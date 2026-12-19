@@ -1,6 +1,8 @@
 # 数据与本地环境
 /data/
 /dev-data/
+/test-data/
+/feature-data/
 *.db
 *.db-shm
 *.db-wal

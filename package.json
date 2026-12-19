@@ -14,6 +14,7 @@
     "e2e:extended": "node tests/e2e/extended.mjs",
     "e2e:journal": "node tests/e2e/journal.mjs",
     "e2e:fresh-ui": "node tests/e2e/fresh-ui.mjs",
-    "e2e:tablet": "node tests/e2e/tablet.mjs"
+    "e2e:tablet": "node tests/e2e/tablet.mjs",
+    "e2e:features": "node tests/e2e/features.mjs"
   }
 }

@@ -49,6 +49,14 @@ export interface SaveMeta {
   deleted: boolean;
   created_at: number;
   updated_at: number;
+  /** Best-effort metadata extracted from the game's save/global files. */
+  kind?: "slot" | "autosave" | "config" | "global" | "other" | string;
+  slot?: number;
+  playtime?: string;
+  characters?: string[];
+  location?: string;
+  timestamp?: number;
+  backup?: boolean;
 }
 
 export interface Revision {

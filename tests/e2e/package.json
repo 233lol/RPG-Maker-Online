@@ -9,6 +9,7 @@
     "journal": "node journal.mjs",
     "fresh-ui": "node fresh-ui.mjs",
     "tablet": "node tablet.mjs",
+    "features": "node features.mjs",
     "shots": "node ui-shots.mjs"
   },
   "devDependencies": {

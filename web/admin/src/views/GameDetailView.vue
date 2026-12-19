@@ -9,6 +9,7 @@ import {
   Download,
   Edit,
   Files,
+  FolderOpened,
   Refresh,
   Star,
   StarFilled,
@@ -74,10 +75,67 @@ function reasonLabel(reason: string): string {
       return "游戏内保存";
     case "import":
       return "管理器导入";
+    case "import-local":
+      return "原目录导入";
     case "restore":
       return "历史恢复";
     default:
       return reason || "保存";
+  }
+}
+
+function slotLabel(s: SaveMeta): string {
+  switch (s.kind) {
+    case "slot":
+      return `槽位 ${s.slot ?? "?"}${s.backup ? " · 备份" : ""}`;
+    case "autosave":
+      return "自动存档";
+    case "config":
+      return "配置";
+    case "global":
+      return "全局读档信息";
+    case "other":
+      return "插件数据";
+    default:
+      return s.name;
+  }
+}
+
+function saveSummary(s: SaveMeta): string[] {
+  const parts: string[] = [];
+  if (s.playtime) parts.push(`游玩 ${s.playtime}`);
+  if (s.location) parts.push(s.location);
+  if (s.characters && s.characters.length) parts.push(s.characters.join(" / "));
+  return parts;
+}
+
+/* ---------- import saves from the original game folder (admin) ---------- */
+const importingLocal = ref(false);
+
+async function importLocalSaves() {
+  try {
+    await ElMessageBox.confirm(
+      "将读取原始游戏目录下 save 文件夹中的存档文件，并导入 / 覆盖到当前管理员账号的云端存档。原目录中的文件只会被读取，不会被修改或删除；被覆盖的云端存档仍保留在历史版本中。",
+      "导入原目录存档",
+      { type: "warning", confirmButtonText: "开始导入", cancelButtonText: "取消" }
+    );
+  } catch {
+    return;
+  }
+  importingLocal.value = true;
+  try {
+    const res = await api<{ source_dir: string; imported: string[]; unchanged: string[]; skipped: { name: string; reason: string }[] }>(
+      `/admin/games/${id}/import-local-saves`,
+      { method: "POST" }
+    );
+    const parts = [`新导入 ${res.imported.length} 个`, `未变化 ${res.unchanged.length} 个`];
+    if (res.skipped.length) parts.push(`跳过 ${res.skipped.length} 个`);
+    ElMessage.success(`原目录存档处理完成：${parts.join("，")}`);
+    await load(true);
+  } catch (e: any) {
+    ElMessage.error(e?.message || "导入原目录存档失败");
+  } finally {
+    importingLocal.value = false;
   }
 }
 
@@ -376,10 +434,14 @@ function levelLabel(level: string): string {
         </div>
 
         <el-table v-if="detail.saves.length" :data="detail.saves" style="width: 100%">
-          <el-table-column label="文件名" min-width="210">
+          <el-table-column label="存档" min-width="270">
             <template #default="{ row }">
+              <div class="save-title-row">
+                <span class="save-slot">{{ slotLabel(row) }}</span>
+                <span v-if="row.deleted" class="deleted-tag">已删除</span>
+              </div>
+              <div v-if="saveSummary(row).length" class="save-summary">{{ saveSummary(row).join(" · ") }}</div>
               <span class="file-name mono">{{ row.name }}</span>
-              <span v-if="row.deleted" class="deleted-tag">已删除</span>
             </template>
           </el-table-column>
           <el-table-column label="大小" width="110">
@@ -418,6 +480,12 @@ function levelLabel(level: string): string {
           <div>
             <h2>管理员信息</h2>
             <p>游戏以只读方式原地挂载，下面的目录中的任何文件都不会被修改。</p>
+          </div>
+          <div class="section-actions">
+            <el-button type="primary" plain :loading="importingLocal" :disabled="detail.root_exists === false" @click="importLocalSaves">
+              <el-icon><FolderOpened /></el-icon>
+              <span>导入原目录存档</span>
+            </el-button>
           </div>
         </div>
         <dl class="kv">
@@ -765,8 +833,28 @@ function levelLabel(level: string): string {
   font-size: 11.5px;
 }
 .file-name {
-  font-size: 13px;
-  color: #e6e9f7;
+  display: block;
+  margin-top: 3px;
+  font-size: 11.5px;
+  color: var(--faint);
+}
+.save-title-row {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+.save-slot {
+  font-size: 13.5px;
+  font-weight: 700;
+  color: #f1f3fb;
+}
+.save-summary {
+  margin-top: 3px;
+  color: #b8c0da;
+  font-size: 12px;
+  line-height: 1.5;
+  word-break: break-word;
 }
 .deleted-tag {
   display: inline-block;

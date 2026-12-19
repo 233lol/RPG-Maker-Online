@@ -6,6 +6,8 @@
 - **Vue 3 管理端**：中文界面，游戏库、存档历史/导入导出、管理员扫描登记、用户管理。
 - **游戏原文件零修改**：原地只读挂载，不复制、不覆盖；`index.html` 只在 HTTP 响应中注入运行时。
 - **数据库云端存档**：MV/MZ 的存档、`config`、`global`、自动存档与备份文件以原始格式保存在 SQLite；换浏览器登录同一账号即可继续游玩。
+- **存档识别与迁移**：自动解析存档槽位、游玩时间、所在地图与队伍角色；管理员可一键把原游戏目录 `save/` 中的桌面存档导入云端。
+- **可安装的 PWA 管理端**：带图标、manifest 与 Service Worker，可添加到平板主屏幕并在断网时打开管理器外壳。
 
 ## 快速开始
 
@@ -106,7 +108,14 @@ MZ 的保存链路本身是 Promise，但运行时仍按同一套机制处理以
 ### 存档管理
 
 - 详情页列出云端全部存档文件（含已删除墓碑），支持下载、删除、历史版本下载/恢复。
+- **槽位识别与摘要**：列表会区分槽位、自动存档、配置、全局读档信息和插件数据，并尽量从引擎格式中提取：
+  - 游玩时间（`system._framesOnSave`，按 60 帧/秒换算）；
+  - 当前地图名（`data/MapInfos.json` + `map._mapId`）；
+  - 队伍成员（`party._actors` + `data/Actors.json`）。若游戏通过事件/插件动态设置角色名而 `Actors.json` 中为空，则回退显示为“角色 N”；
+  - 保存时间（优先取 `global` 存档中的时间戳）。
+  - MV 使用 LZString Base64 解压，MZ 使用 zlib 解压，均在 Go 服务端完成；无法识别的自定义/插件存档只显示基础信息，不影响同步。解析结果按文件哈希缓存。
 - **导出全部** 将当前有效存档打包为 zip；**导入存档** 可多选桌面版 `save/` 目录下的原始文件，导入为一个新版本。
+- **导入原目录存档（管理员）**：详情页“管理员信息”卡片中的按钮会以只读方式读取原游戏 `save/` 目录（MV 为 `www/save/`，MZ 为根目录 `save/`），把其中合法的存档文件导入/覆盖到当前管理员的云端存档；内容未变化的文件会跳过，被覆盖的旧云存档保留在历史版本中。`Telegram@smzmj` 等不符合命名规则的文件或目录会被跳过并列在结果中。原始文件不会被修改或删除，适合把已有的桌面版进度迁移到云端。
 - 注意：游戏内读档列表由引擎的 `global` 存档维护。单独删除/恢复某个槽位后，游戏内列表可能要等 `global` 刷新；整批导入/导出的语义更一致。界面中对此有提示。
 
 ## 平板与触屏支持
@@ -116,6 +125,17 @@ MZ 的保存链路本身是 Promise，但运行时仍按同一套机制处理以
 - 响应式布局：iPad / Android 平板横屏（如 1024×768）与竖屏（768×1024）均无页面级横向溢出；游戏库自动排成 2–3 列，详情页统计卡片自适应列数，表格在窄屏内横向滚动。
 - 触控优化：粗指针设备自动增大按钮、输入框、导航项和分页切换的点击区域；关闭触屏上容易“粘住”的卡片悬停位移效果；弹窗上边距缩小，给横屏留出更多空间。
 - 支持刘海/圆角屏安全区域（`env(safe-area-inset-*)`）与 `viewport-fit=cover`；“添加到主屏幕”后以独立窗口运行。
+
+### 安装到主屏幕（PWA）
+
+管理器站点提供 `manifest.webmanifest`、192/512 图标、maskable 图标与 `apple-touch-icon`。Chrome / Edge 地址栏会出现“安装应用”，iPadOS / Android 浏览器可通过“添加到主屏幕”以独立窗口打开管理器。
+
+Service Worker（`/sw.js`）只在生产构建中注册：
+
+- 页面导航采用网络优先，离线时回退到已缓存的管理器外壳；
+- 带哈希的 `/assets/*`、图标和 manifest 采用缓存优先；
+- 不拦截 `/api/`、`/launch/` 和游戏运行路径，因此登录、存档同步和游戏运行始终访问实时服务端；
+- 离线能力仅覆盖管理器界面外壳，离线时游戏无法运行，联网后重新登录即可。
 
 ### 游戏内虚拟手柄
 
@@ -203,6 +223,8 @@ server {
 - 目前只镜像引擎经虚拟文件系统写入的存档与配置；插件若绕过引擎直接使用 `localStorage`、IndexedDB 或网络服务保存额外数据，不会进入云端数据库。
 - 运行时没有拦截 `localforage` 等浏览器存储；MZ 在 NW 兼容模式下核心存档走的是虚拟文件系统。
 - 游戏内音频自动播放受浏览器策略限制，通常需要一次点击/按键后才能播放（RPG Maker 标题画面一般会等待输入）。
+- 存档摘要解析是尽力而为：经过深度魔改、额外加密的存档可能只显示文件名；成员名来自静态数据，动态改名会显示为“角色 N”；地点取当前地图在 `MapInfos.json` 中的名称。
+- 离线 PWA 外壳只保证管理器界面可打开，不提供离线游戏或离线存档编辑。
 - 虚拟手柄使用 MV/MZ 默认键位（Z / X / Esc / Shift / 方向键）；如果游戏插件完全重写了按键映射，可能需要按游戏扩展键位。虚拟手柄不包含 F5、F8 等调试键。
 - iOS Safari 对非视频元素不提供标准全屏 API；可通过“添加到主屏幕”获得更沉浸的显示效果。横屏或全屏时请保持设备方向解锁。
 - 单机与中小规模多用户使用 SQLite（单连接、WAL）足够；更大规模需要替换为 PostgreSQL 等存储层。
@@ -217,8 +239,11 @@ node tests/e2e/extended.mjs         # 持久化、版本恢复、双标签冲突
 node tests/e2e/journal.mjs          # 断网写入 → 刷新后日志恢复上传
 node tests/e2e/fresh-ui.mjs         # 全新实例：初始化 → 扫描登记 → 游戏库 → 创建用户（默认 8090 端口）
 node tests/e2e/tablet.mjs           # 平板回归：768/1024 响应式布局 + 触屏虚拟手柄按键/多指/切换（默认 8090）
+node tests/e2e/features.mjs         # 原目录存档导入、槽位/摘要解析、PWA 离线外壳（默认 8090，会清空测试账号存档！）
 node tests/e2e/ui-shots.mjs         # 可选：截取管理器各页面用于目视检查
 ```
+
+`fresh-ui.mjs`、`tablet.mjs`、`features.mjs` 默认连接 `http://localhost:8090`，请使用独立测试数据目录启动服务（例如 `.\rmo.exe -addr 127.0.0.1:8090 -data .\test-data`）。其中 `features.mjs` 会先删除管理员在测试实例中 MV/MZ 游戏下的现有云端存档再重新导入，**切勿指向存放真实进度的数据库**。
 
 E2E 脚本默认使用 `http://localhost:8080`、管理员 `admin / admin12345`，需要库中至少各有一个 MV 与 MZ 游戏；可用环境变量 `RMO_BASE`、`RMO_USER`、`RMO_PASS`、`RMO_BROWSER`、`RMO_HEADLESS=0` 覆盖。脚本位于 `tests/e2e`，使用 `playwright-core` 驱动本机 Edge/Chrome，不额外下载浏览器。
 
@@ -237,11 +262,15 @@ E2E 脚本默认使用 `http://localhost:8080`、管理员 `admin / admin12345`�
 ├─ games.go                            MV/MZ 扫描、元数据、登记、刷新
 ├─ api.go                              管理器 API、存档管理、导入导出、启动
 ├─ runtime.go                          子域入口、HTML 注入、静态服务、运行时 API
+├─ saves_meta.go                       MV/MZ 存档解码（LZString/zlib）与槽位摘要
+├─ local_import.go                     原目录 save/ 只读导入
 ├─ embed.go                            go:embed 前端与运行时构建产物
-├─ app_test.go                         Go 单元/集成测试
+├─ app_test.go / saves_meta_test.go    Go 单元/集成测试
 ├─ web/
 │  ├─ admin/                           Vue 3 + Element Plus 管理端
+│  │  └─ public/                       manifest、Service Worker、PWA 图标
 │  └─ runtime/                         TypeScript 运行时（esbuild → 单文件 IIFE）
+├─ scripts/gen-icons.ps1               重新生成 PWA 图标的脚本
 ├─ tests/e2e/                          Playwright-core 回归脚本
 ├─ build.ps1                           Windows 一键构建脚本
 └─ package.json                        根构建脚本（pnpm）

@@ -44,6 +44,8 @@ func newTestEnv(t *testing.T) *testEnv {
 	mustWrite("www/js/rpg_core.js", "window.RPGMAKER_NAME='MV';")
 	mustWrite("www/js/plugin.js", "console.log('plugin');")
 	mustWrite("www/data/System.json", `{"gameTitle":"测试 </script><script>alert(1)</script>"}`)
+	mustWrite("www/data/Actors.json", `[null,{"name":"Alice","characterName":"Actor1","faceName":"Face1"},{"name":"Bob","characterName":"Actor2","faceName":"Face2"}]`)
+	mustWrite("www/data/MapInfos.json", `[null,{"id":1,"name":"Start"},{"id":2,"name":"Forest"}]`)
 	mustWrite("www/save/file9.rpgsave", "ORIGINAL DESKTOP SAVE")
 	mustWrite("package.json", `{"name":"fixture","version":"2.3.4","window":{"title":"Fixture"}}`)
 
@@ -542,7 +544,7 @@ func TestFixtureDirectoryWalker(t *testing.T) {
 		}
 		return nil
 	})
-	if err != nil || count != 6 {
-		t.Fatalf("fixture file count=%d err=%v, want 6", count, err)
+	if err != nil || count != 8 {
+		t.Fatalf("fixture file count=%d err=%v, want 8", count, err)
 	}
 }

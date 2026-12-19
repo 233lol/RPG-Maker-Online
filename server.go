@@ -12,19 +12,38 @@ import (
 	"os/signal"
 	"path"
 	"strings"
+	"sync"
 	"syscall"
 	"time"
 )
 
 type App struct {
-	cfg   Config
-	store *Store
-	web   fs.FS
-	index []byte
+	cfg          Config
+	store        *Store
+	web          fs.FS
+	index        []byte
+	summaryMu    sync.Mutex
+	summaryCache map[string]SaveSummary
+}
+
+func (a *App) getCachedSummary(key string) (SaveSummary, bool) {
+	a.summaryMu.Lock()
+	defer a.summaryMu.Unlock()
+	s, ok := a.summaryCache[key]
+	return s, ok
+}
+
+func (a *App) putCachedSummary(key string, s SaveSummary) {
+	a.summaryMu.Lock()
+	defer a.summaryMu.Unlock()
+	if len(a.summaryCache) > 1500 {
+		a.summaryCache = map[string]SaveSummary{}
+	}
+	a.summaryCache[key] = s
 }
 
 func NewApp(cfg Config, store *Store) (*App, error) {
-	a := &App{cfg: cfg, store: store, web: adminDistFS()}
+	a := &App{cfg: cfg, store: store, web: adminDistFS(), summaryCache: map[string]SaveSummary{}}
 	idx, err := fs.ReadFile(a.web, "index.html")
 	if err != nil {
 		return nil, err

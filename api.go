@@ -203,9 +203,10 @@ func (a *App) handleGameRoot(w http.ResponseWriter, r *http.Request, id int64) {
 		gameOut.RootPath = ""
 		gameOut.WebRoot = ""
 	}
+	saveViews := a.enrichSaveMetas(u.ID, g, saves)
 	resp := map[string]any{
 		"game": gameOut, "favorite": st.Favorite, "last_played_at": st.LastPlayedAt, "play_count": st.PlayCount,
-		"saves": saves, "max_save_bytes": a.cfg.MaxSaveBytes, "is_admin": isAdmin,
+		"saves": saveViews, "max_save_bytes": a.cfg.MaxSaveBytes, "is_admin": isAdmin,
 		"has_icon": g.IconPath != "", "history_keep": a.cfg.HistoryKeep,
 	}
 	if isAdmin {
@@ -294,7 +295,6 @@ func (a *App) handleSaves(w http.ResponseWriter, r *http.Request, gameID int64, 
 	if !ok {
 		return
 	}
-	_ = game
 	if !a.mutationAllowed(w, r) {
 		return
 	}
@@ -308,7 +308,7 @@ func (a *App) handleSaves(w http.ResponseWriter, r *http.Request, gameID int64, 
 				writeError(w, 500, "读取存档失败")
 				return
 			}
-			writeJSON(w, 200, map[string]any{"saves": saves, "max_save_bytes": a.cfg.MaxSaveBytes})
+			writeJSON(w, 200, map[string]any{"saves": a.enrichSaveMetas(u.ID, game, saves), "max_save_bytes": a.cfg.MaxSaveBytes})
 		case http.MethodPost:
 			a.importSaves(w, r, u, gameID)
 		default:
@@ -576,7 +576,7 @@ func (a *App) apiAdmin(w http.ResponseWriter, r *http.Request) {
 	case rest == "users" || strings.HasPrefix(rest, "users/"):
 		a.apiAdminUsers(w, r)
 	case strings.HasPrefix(rest, "games/"):
-		a.apiAdminGame(w, r, strings.TrimPrefix(rest, "games/"))
+		a.apiAdminGame(w, r, u, strings.TrimPrefix(rest, "games/"))
 	default:
 		writeError(w, 404, "not found")
 	}
@@ -590,11 +590,25 @@ func (a *App) apiAdminUsers(w http.ResponseWriter, r *http.Request) {
 	a.handleAdminUserByID(w, r)
 }
 
-func (a *App) apiAdminGame(w http.ResponseWriter, r *http.Request, rest string) {
+func (a *App) apiAdminGame(w http.ResponseWriter, r *http.Request, admin User, rest string) {
 	parts := strings.Split(strings.Trim(rest, "/"), "/")
 	id, ok := parseID(parts[0])
 	if !ok {
 		writeError(w, 400, "无效的游戏 ID")
+		return
+	}
+	if len(parts) == 2 && parts[1] == "import-local-saves" && r.Method == http.MethodPost {
+		g, err := a.store.GetGame(id)
+		if err != nil {
+			writeError(w, 404, "游戏不存在")
+			return
+		}
+		res, err := a.ImportLocalSaves(admin, g)
+		if err != nil {
+			writeError(w, 400, err.Error())
+			return
+		}
+		writeJSON(w, 200, res)
 		return
 	}
 	if len(parts) == 1 && r.Method == http.MethodDelete {
