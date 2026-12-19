@@ -177,6 +177,27 @@ async function removeUser(u: User) {
   }
 }
 
+async function forceLogout(u: User) {
+  try {
+    await ElMessageBox.confirm(
+      `确定让用户“${u.username}”的所有设备退出登录吗？其正在运行的游戏会话也会被终止，需要重新启动游戏。`,
+      "强制下线",
+      { type: "warning", confirmButtonText: "强制下线", cancelButtonText: "取消" }
+    );
+  } catch {
+    return;
+  }
+  busyId.value = u.id;
+  try {
+    await api(`/admin/users/${u.id}/logout`, { method: "POST" });
+    ElMessage.success("已强制该用户所有设备下线");
+  } catch (e: any) {
+    ElMessage.error(e?.message || "操作失败");
+  } finally {
+    busyId.value = null;
+  }
+}
+
 function formatDate(ts: number): string {
   return new Date(ts * 1000).toLocaleDateString("zh-CN", { year: "numeric", month: "2-digit", day: "2-digit" });
 }
@@ -239,10 +260,13 @@ function formatDate(ts: number): string {
             <span class="status-tag" :class="row.disabled ? 'off' : 'on'">{{ row.disabled ? "已禁用" : "正常" }}</span>
           </template>
         </el-table-column>
-        <el-table-column label="操作" width="350" fixed="right">
+        <el-table-column label="操作" width="420" fixed="right">
           <template #default="{ row }">
             <el-button link type="primary" @click="openQuota(row)"><el-icon><Coin /></el-icon>配额</el-button>
             <el-button link type="primary" @click="openReset(row)"><el-icon><Key /></el-icon>重置密码</el-button>
+            <el-button v-if="row.id !== auth.user?.id" link type="warning" :loading="busyId === row.id" @click="forceLogout(row)">
+              强制下线
+            </el-button>
             <el-button v-if="row.id !== auth.user?.id" link :type="row.disabled ? 'success' : 'warning'" :loading="busyId === row.id" @click="toggleDisabled(row)">
               {{ row.disabled ? "启用" : "禁用" }}
             </el-button>
@@ -301,6 +325,7 @@ function formatDate(ts: number): string {
           <el-input v-model="resetPassword" type="password" show-password placeholder="请输入新密码" autocomplete="new-password" />
         </el-form-item>
       </el-form>
+      <p class="dialog-hint">重置密码后，该用户在所有设备上的管理器登录会话与游戏运行会话都会被立即退出，需要使用新密码重新登录。</p>
       <template #footer>
         <el-button @click="resetVisible = false">取消</el-button>
         <el-button type="primary" :loading="resetSaving" @click="saveReset">保存新密码</el-button>

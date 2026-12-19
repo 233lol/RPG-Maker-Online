@@ -1025,6 +1025,88 @@ func TestAdminDatabaseBackup(t *testing.T) {
 	}
 }
 
+func TestAdminForceLogoutAndPasswordResetRevokesSessions(t *testing.T) {
+	env := newTestEnv(t)
+	env.setupAndRegister()
+	origin := map[string]string{"Origin": "http://localhost"}
+	jsonHdr := map[string]string{"Origin": "http://localhost", "Content-Type": "application/json"}
+
+	// Create a player account.
+	res := env.request(http.MethodPost, "localhost", "/api/v1/admin/users",
+		jsonBody(t, map[string]string{"username": "player1", "password": "pass12345", "role": "user"}),
+		[]*http.Cookie{env.cookie}, jsonHdr)
+	if res.StatusCode != 201 {
+		t.Fatalf("create user status=%d body=%s", res.StatusCode, readBody(t, res))
+	}
+	var created struct {
+		User User `json:"user"`
+	}
+	_ = json.NewDecoder(res.Body).Decode(&created)
+	res.Body.Close()
+	pid := jsonNumber(created.User.ID)
+
+	login := func(password string) (*http.Cookie, int) {
+		res := env.request(http.MethodPost, "localhost", "/api/v1/login",
+			jsonBody(t, map[string]string{"username": "player1", "password": password}), nil, jsonHdr)
+		code := res.StatusCode
+		c := findCookie(res.Cookies(), sessionCookie)
+		res.Body.Close()
+		return c, code
+	}
+	checkMe := func(c *http.Cookie, want int) {
+		res := env.request(http.MethodGet, "localhost", "/api/v1/me", nil, []*http.Cookie{c}, nil)
+		res.Body.Close()
+		if res.StatusCode != want {
+			t.Fatalf("/me status=%d, want %d", res.StatusCode, want)
+		}
+	}
+
+	pc, code := login("pass12345")
+	if code != 200 || pc == nil {
+		t.Fatalf("player login status=%d", code)
+	}
+	checkMe(pc, 200)
+
+	// Admin force logout terminates the player's manager sessions.
+	res = env.request(http.MethodPost, "localhost", "/api/v1/admin/users/"+pid+"/logout", nil,
+		[]*http.Cookie{env.cookie}, origin)
+	if res.StatusCode != 200 {
+		t.Fatalf("force logout status=%d body=%s", res.StatusCode, readBody(t, res))
+	}
+	res.Body.Close()
+	checkMe(pc, 401)
+
+	// Password reset also revokes existing sessions.
+	pc, code = login("pass12345")
+	if code != 200 || pc == nil {
+		t.Fatalf("second player login status=%d", code)
+	}
+	res = env.request(http.MethodPatch, "localhost", "/api/v1/admin/users/"+pid,
+		jsonBody(t, map[string]string{"password": "newpass456"}),
+		[]*http.Cookie{env.cookie}, jsonHdr)
+	if res.StatusCode != 200 {
+		t.Fatalf("reset password status=%d body=%s", res.StatusCode, readBody(t, res))
+	}
+	res.Body.Close()
+	checkMe(pc, 401)
+	if _, code := login("pass12345"); code != 401 {
+		t.Fatalf("old password login status=%d, want 401", code)
+	}
+	pc2, code := login("newpass456")
+	if code != 200 || pc2 == nil {
+		t.Fatalf("new password login status=%d", code)
+	}
+	checkMe(pc2, 200)
+
+	// Admin cannot force-logout themselves through the admin endpoint.
+	res = env.request(http.MethodPost, "localhost", "/api/v1/admin/users/1/logout", nil,
+		[]*http.Cookie{env.cookie}, origin)
+	res.Body.Close()
+	if res.StatusCode != 400 {
+		t.Fatalf("self force logout status=%d, want 400", res.StatusCode)
+	}
+}
+
 func TestScanAndRegisterValidation(t *testing.T) {
 	env := newTestEnv(t)
 	// Not logged in / no users yet: admin API must reject.

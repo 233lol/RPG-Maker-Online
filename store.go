@@ -539,6 +539,12 @@ func (s *Store) DeleteOtherSessions(userID int64, keepTokenHash string) error {
 	return err
 }
 
+// DeleteSessionsByUser revokes every manager session of a user.
+func (s *Store) DeleteSessionsByUser(userID int64) error {
+	_, err := s.db.Exec(`DELETE FROM sessions WHERE user_id=?`, userID)
+	return err
+}
+
 // TouchSession refreshes a session's last-seen timestamp at most once a minute.
 func (s *Store) TouchSession(tokenHash string) {
 	ts := now()

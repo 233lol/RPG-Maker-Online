@@ -591,12 +591,31 @@ func (a *App) handleAdminUsers(w http.ResponseWriter, r *http.Request) {
 }
 
 func (a *App) handleAdminUserByID(w http.ResponseWriter, r *http.Request) {
-	id, err := strconv.ParseInt(strings.TrimPrefix(r.URL.Path, "/api/v1/admin/users/"), 10, 64)
-	if err != nil {
+	rest := strings.TrimPrefix(r.URL.Path, "/api/v1/admin/users/")
+	parts := strings.Split(strings.Trim(rest, "/"), "/")
+	id, err := strconv.ParseInt(parts[0], 10, 64)
+	if err != nil || len(parts) > 2 {
 		writeError(w, 400, "bad id")
 		return
 	}
 	me, _ := a.currentManagerUser(r)
+	if len(parts) == 2 && parts[1] == "logout" && r.Method == http.MethodPost {
+		if id == me.ID {
+			writeError(w, 400, "请在顶部栏退出当前账号")
+			return
+		}
+		if _, err := a.store.GetUser(id); err != nil {
+			writeError(w, 404, "用户不存在")
+			return
+		}
+		if err := a.store.DeleteSessionsByUser(id); err != nil {
+			writeError(w, 500, "退出登录失败")
+			return
+		}
+		a.store.DeleteRuntimeSessionsByUser(id)
+		writeJSON(w, 200, map[string]any{"ok": true})
+		return
+	}
 	if r.Method == http.MethodPatch {
 		var req struct {
 			Role       *string `json:"role"`
@@ -652,6 +671,18 @@ func (a *App) handleAdminUserByID(w http.ResponseWriter, r *http.Request) {
 			}
 		}
 		if disabled {
+			a.store.DeleteRuntimeSessionsByUser(id)
+		}
+		if req.Password != nil {
+			// Resetting another user's password must also end their existing
+			// logins and game runtime sessions.
+			if id == me.ID {
+				if tok := bearerOrCookie(r); tok != "" {
+					_ = a.store.DeleteOtherSessions(id, sha256hex(tok))
+				}
+			} else {
+				_ = a.store.DeleteSessionsByUser(id)
+			}
 			a.store.DeleteRuntimeSessionsByUser(id)
 		}
 		u, _ := a.store.GetUser(id)
