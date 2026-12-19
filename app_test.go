@@ -1,6 +1,7 @@
 package main
 
 import (
+	"archive/zip"
 	"bytes"
 	"encoding/json"
 	"io"
@@ -566,6 +567,97 @@ func TestManagerSavesRevisionImportExport(t *testing.T) {
 	if got := readBody(t, res); got != "v4" {
 		t.Fatalf("download after restoring deleted file = %q, want v4", got)
 	}
+}
+
+func TestImportSavesFromZip(t *testing.T) {
+	env := newTestEnv(t)
+	env.setupAndRegister()
+	gid := jsonNumber(env.game.ID)
+
+	var zbuf bytes.Buffer
+	zw := zip.NewWriter(&zbuf)
+	add := func(name, content string) {
+		w, err := zw.Create(name)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if _, err := io.WriteString(w, content); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if _, err := zw.Create("save/"); err != nil {
+		t.Fatal(err)
+	}
+	add("save/file8.rpgsave", "zip-eight")
+	add("backup/nested/config.rpgsave", "zip-config")
+	add("__MACOSX/save/._file8.rpgsave", "junk")
+	add(".DS_Store", "junk")
+	add("other/config.rpgsave", "duplicate")
+	if err := zw.Close(); err != nil {
+		t.Fatal(err)
+	}
+
+	var buf bytes.Buffer
+	mw := multipart.NewWriter(&buf)
+	fw, _ := mw.CreateFormFile("files", "backup.zip")
+	_, _ = fw.Write(zbuf.Bytes())
+	_ = mw.Close()
+	res := env.request(http.MethodPost, "localhost", "/api/v1/games/"+gid+"/saves", buf.Bytes(), []*http.Cookie{env.cookie},
+		map[string]string{"Content-Type": mw.FormDataContentType(), "Origin": "http://localhost"})
+	if res.StatusCode != 200 {
+		t.Fatalf("zip import status=%d body=%s", res.StatusCode, readBody(t, res))
+	}
+	var out struct {
+		Imported []struct {
+			Name string `json:"name"`
+		} `json:"imported"`
+		Skipped []string `json:"skipped"`
+	}
+	if err := json.NewDecoder(res.Body).Decode(&out); err != nil {
+		t.Fatal(err)
+	}
+	res.Body.Close()
+	if len(out.Imported) != 2 || len(out.Skipped) != 3 {
+		t.Fatalf("unexpected zip import result: %+v", out)
+	}
+	names := map[string]bool{}
+	for _, it := range out.Imported {
+		names[it.Name] = true
+	}
+	if !names["file8.rpgsave"] || !names["config.rpgsave"] {
+		t.Fatalf("missing imported files: %+v", out.Imported)
+	}
+
+	res = env.request(http.MethodGet, "localhost", "/api/v1/games/"+gid+"/saves", nil, []*http.Cookie{env.cookie}, nil)
+	var list struct {
+		Saves []SaveMeta `json:"saves"`
+	}
+	_ = json.NewDecoder(res.Body).Decode(&list)
+	res.Body.Close()
+	byName := map[string]SaveMeta{}
+	for _, s := range list.Saves {
+		byName[s.Name] = s
+	}
+	if byName["file8.rpgsave"].ID == 0 || byName["config.rpgsave"].ID == 0 {
+		t.Fatalf("imported saves missing from list: %+v", list.Saves)
+	}
+	res = env.request(http.MethodGet, "localhost", "/api/v1/games/"+gid+"/saves/"+jsonNumber(byName["file8.rpgsave"].ID)+"/download", nil, []*http.Cookie{env.cookie}, nil)
+	if got := readBody(t, res); got != "zip-eight" {
+		t.Fatalf("downloaded zip save = %q", got)
+	}
+
+	// A non-zip payload with .zip name must be rejected cleanly.
+	var bad bytes.Buffer
+	mw2 := multipart.NewWriter(&bad)
+	fw2, _ := mw2.CreateFormFile("files", "broken.zip")
+	_, _ = fw2.Write([]byte("not a zip file"))
+	_ = mw2.Close()
+	res = env.request(http.MethodPost, "localhost", "/api/v1/games/"+gid+"/saves", bad.Bytes(), []*http.Cookie{env.cookie},
+		map[string]string{"Content-Type": mw2.FormDataContentType(), "Origin": "http://localhost"})
+	if res.StatusCode != 400 {
+		t.Fatalf("broken zip status=%d, want 400", res.StatusCode)
+	}
+	res.Body.Close()
 }
 
 func TestScanAndRegisterValidation(t *testing.T) {

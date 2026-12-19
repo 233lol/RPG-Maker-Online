@@ -174,8 +174,9 @@ async function onFilesSelected(ev: Event) {
   for (const f of files) fd.append("files", f, f.name);
   importing.value = true;
   try {
-    const res = await api<{ imported: { name: string }[] }>(`/games/${id}/saves`, { method: "POST", body: fd });
-    ElMessage.success(`已导入 ${res.imported.length} 个存档文件`);
+    const res = await api<{ imported: { name: string }[]; skipped?: string[] }>(`/games/${id}/saves`, { method: "POST", body: fd });
+    const skipped = res.skipped?.length || 0;
+    ElMessage.success(skipped ? `已导入 ${res.imported.length} 个存档文件，跳过 ${skipped} 个非存档文件` : `已导入 ${res.imported.length} 个存档文件`);
     await load(true);
   } catch (e: any) {
     ElMessage.error(e?.message || "导入失败");
@@ -503,9 +504,9 @@ function levelLabel(level: string): string {
           </div>
           <div class="section-actions">
             <input ref="fileInput" type="file" multiple class="hidden-input" @change="onFilesSelected" />
-            <el-button :loading="importing" @click="pickFiles">
+            <el-button :loading="importing" title="可选择多个存档文件，或一个包含存档文件的 zip 压缩包" @click="pickFiles">
               <el-icon><Upload /></el-icon>
-              <span>导入存档</span>
+              <span>导入存档 / zip</span>
             </el-button>
             <el-button :disabled="!activeSaves.length" @click="exportAll">
               <el-icon><Download /></el-icon>
