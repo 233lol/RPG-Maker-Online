@@ -211,7 +211,23 @@ func main() {
 	}()
 	stop := make(chan os.Signal, 1)
 	signal.Notify(stop, os.Interrupt, syscall.SIGTERM)
+	janitorStop := make(chan struct{})
+	go func() {
+		ticker := time.NewTicker(30 * time.Minute)
+		defer ticker.Stop()
+		for {
+			select {
+			case <-ticker.C:
+				if err := store.CleanupExpired(); err != nil {
+					log.Printf("cleanup expired auth artifacts: %v", err)
+				}
+			case <-janitorStop:
+				return
+			}
+		}
+	}()
 	<-stop
+	close(janitorStop)
 	ctx, cancel := context.WithTimeout(context.Background(), 8*time.Second)
 	defer cancel()
 	_ = srv.Shutdown(ctx)

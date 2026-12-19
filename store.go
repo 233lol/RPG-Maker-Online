@@ -94,11 +94,24 @@ func OpenStore(dataDir string) (*Store, error) {
 		return nil, err
 	}
 	// Opportunistic cleanup of expired auth artifacts.
-	ts := now()
-	_, _ = db.Exec(`DELETE FROM sessions WHERE expires_at < ?`, ts)
-	_, _ = db.Exec(`DELETE FROM launch_tickets WHERE expires_at < ?`, ts-3600)
-	_, _ = db.Exec(`DELETE FROM runtime_sessions WHERE expires_at < ?`, ts)
+	_ = s.CleanupExpired()
 	return s, nil
+}
+
+// CleanupExpired removes expired manager sessions, launch tickets and runtime
+// sessions. It is called on startup and periodically by the server.
+func (s *Store) CleanupExpired() error {
+	ts := now()
+	if _, err := s.db.Exec(`DELETE FROM sessions WHERE expires_at < ?`, ts); err != nil {
+		return err
+	}
+	if _, err := s.db.Exec(`DELETE FROM launch_tickets WHERE expires_at < ?`, ts-3600); err != nil {
+		return err
+	}
+	if _, err := s.db.Exec(`DELETE FROM runtime_sessions WHERE expires_at < ?`, ts); err != nil {
+		return err
+	}
+	return nil
 }
 
 func (s *Store) Close() error { return s.db.Close() }

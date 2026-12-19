@@ -744,6 +744,37 @@ func TestStaticAssetCachingAndGzip(t *testing.T) {
 	}
 }
 
+func TestCleanupExpiredAuthArtifacts(t *testing.T) {
+	env := newTestEnv(t)
+	env.setupAndRegister()
+	ts := now()
+	if _, err := env.store.db.Exec(`INSERT INTO sessions(token_hash,user_id,expires_at,created_at) VALUES('old',1,?,?)`, ts-10, ts-100); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := env.store.db.Exec(`INSERT INTO runtime_sessions(token_hash,user_id,game_id,expires_at,created_at,last_seen_at) VALUES('old',1,?,?,?,?)`, env.game.ID, ts-10, ts-100, ts-100); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := env.store.db.Exec(`INSERT INTO sessions(token_hash,user_id,expires_at,created_at) VALUES('live',1,?,?)`, ts+3600, ts); err != nil {
+		t.Fatal(err)
+	}
+	if err := env.store.CleanupExpired(); err != nil {
+		t.Fatal(err)
+	}
+	var count int
+	if err := env.store.db.QueryRow(`SELECT COUNT(*) FROM sessions WHERE token_hash IN ('old','live')`).Scan(&count); err != nil {
+		t.Fatal(err)
+	}
+	if count != 1 {
+		t.Fatalf("sessions after cleanup = %d, want 1", count)
+	}
+	if err := env.store.db.QueryRow(`SELECT COUNT(*) FROM runtime_sessions`).Scan(&count); err != nil {
+		t.Fatal(err)
+	}
+	if count != 0 {
+		t.Fatalf("runtime_sessions after cleanup = %d, want 0", count)
+	}
+}
+
 func TestScanAndRegisterValidation(t *testing.T) {
 	env := newTestEnv(t)
 	// Not logged in / no users yet: admin API must reject.
