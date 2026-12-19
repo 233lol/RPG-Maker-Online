@@ -33,6 +33,58 @@ const iconFailed = ref(false);
 const fileInput = ref<HTMLInputElement | null>(null);
 const importing = ref(false);
 const deletingId = ref<number | null>(null);
+const coverInput = ref<HTMLInputElement | null>(null);
+const coverUploading = ref(false);
+const coverStamp = ref(Date.now());
+
+function pickCover() {
+  coverInput.value?.click();
+}
+
+async function onCoverSelected(ev: Event) {
+  const input = ev.target as HTMLInputElement;
+  const files = Array.from(input.files || []);
+  input.value = "";
+  if (!files.length) return;
+  const fd = new FormData();
+  fd.append("cover", files[0], files[0].name);
+  coverUploading.value = true;
+  try {
+    await api(`/admin/games/${id}/cover`, { method: "POST", body: fd });
+    ElMessage.success("封面已更新");
+    iconFailed.value = false;
+    coverStamp.value = Date.now();
+    await load(true);
+  } catch (e: any) {
+    ElMessage.error(e?.message || "上传封面失败");
+  } finally {
+    coverUploading.value = false;
+  }
+}
+
+async function removeCover() {
+  try {
+    await ElMessageBox.confirm("确定移除自定义封面并恢复为游戏原目录图标吗？", "移除自定义封面", {
+      type: "warning",
+      confirmButtonText: "移除",
+      cancelButtonText: "取消",
+    });
+  } catch {
+    return;
+  }
+  coverUploading.value = true;
+  try {
+    await api(`/admin/games/${id}/cover`, { method: "DELETE" });
+    ElMessage.success("已移除自定义封面");
+    iconFailed.value = false;
+    coverStamp.value = Date.now();
+    await load(true);
+  } catch (e: any) {
+    ElMessage.error(e?.message || "移除失败");
+  } finally {
+    coverUploading.value = false;
+  }
+}
 
 const events = ref<EventItem[]>([]);
 const eventLevel = ref("all");
@@ -484,7 +536,7 @@ function levelLabel(level: string): string {
       <!-- hero -->
       <section class="hero panel">
         <div class="hero-cover" :class="`v${detail.game.id % 5}`">
-          <img v-if="detail.has_icon && !iconFailed" :src="`/api/v1/games/${id}/icon`" :alt="detail.game.name" @error="iconFailed = true" />
+          <img v-if="detail.has_icon && !iconFailed" :src="`/api/v1/games/${id}/icon?v=${coverStamp}`" :alt="detail.game.name" @error="iconFailed = true" />
           <span v-else class="hero-mono">{{ detail.game.name.slice(0, 1).toUpperCase() }}</span>
         </div>
         <div class="hero-main">
@@ -777,6 +829,22 @@ function levelLabel(level: string): string {
     <!-- edit dialog -->
     <el-dialog v-model="editVisible" title="编辑游戏信息" width="min(560px, 94vw)">
       <el-form label-position="top">
+        <el-form-item label="游戏封面（PNG / JPEG / GIF / WebP，最大 2 MB）">
+          <div class="cover-edit-row">
+            <div class="cover-edit-preview">
+              <img v-if="detail?.has_icon && !iconFailed" :src="`/api/v1/games/${id}/icon?v=${coverStamp}`" alt="" @error="iconFailed = true" />
+              <span v-else>暂无封面</span>
+            </div>
+            <div class="cover-edit-actions">
+              <input ref="coverInput" type="file" accept="image/png,image/jpeg,image/gif,image/webp" class="hidden-input" @change="onCoverSelected" />
+              <div class="cover-edit-buttons">
+                <el-button size="small" :loading="coverUploading" @click="pickCover">上传封面</el-button>
+                <el-button v-if="detail?.custom_cover" size="small" type="danger" plain :loading="coverUploading" @click="removeCover">移除自定义封面</el-button>
+              </div>
+              <span class="cover-edit-hint">{{ detail?.custom_cover ? "当前使用上传的自定义封面" : "当前使用游戏原目录图标（如有）" }}</span>
+            </div>
+          </div>
+        </el-form-item>
         <el-form-item label="显示名称">
           <el-input v-model="editForm.name" maxlength="120" show-word-limit />
         </el-form-item>
@@ -1224,6 +1292,45 @@ function levelLabel(level: string): string {
 
 .history-body {
   min-height: 120px;
+}
+.cover-edit-row {
+  display: flex;
+  align-items: center;
+  gap: 14px;
+  width: 100%;
+}
+.cover-edit-preview {
+  width: 82px;
+  height: 82px;
+  flex: none;
+  border-radius: 12px;
+  overflow: hidden;
+  display: grid;
+  place-items: center;
+  background: rgba(8, 10, 18, 0.4);
+  border: 1px solid var(--line);
+  color: var(--muted);
+  font-size: 12px;
+}
+.cover-edit-preview img {
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+}
+.cover-edit-actions {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  min-width: 0;
+}
+.cover-edit-buttons {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+.cover-edit-hint {
+  color: var(--muted);
+  font-size: 12px;
 }
 .history-tip {
   margin: 0 0 13px;

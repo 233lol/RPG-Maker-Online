@@ -256,6 +256,13 @@ func (s *Store) migrate() error {
 			seconds INTEGER NOT NULL DEFAULT 0,
 			PRIMARY KEY (user_id, game_id, day)
 		)`,
+		`CREATE TABLE IF NOT EXISTS game_covers (
+			game_id INTEGER PRIMARY KEY REFERENCES games(id) ON DELETE CASCADE,
+			data BLOB NOT NULL,
+			content_type TEXT NOT NULL,
+			size INTEGER NOT NULL,
+			updated_at INTEGER NOT NULL
+		)`,
 		`CREATE INDEX IF NOT EXISTS idx_saves_user_game ON save_files(user_id, game_id)`,
 		`CREATE INDEX IF NOT EXISTS idx_revisions_file ON save_revisions(save_file_id, version DESC)`,
 		`CREATE INDEX IF NOT EXISTS idx_events_game ON game_events(game_id, id DESC)`,

@@ -1363,6 +1363,95 @@ func TestPlaytimeHeartbeatAndReports(t *testing.T) {
 	}
 }
 
+func TestGameCoverUploadAndFallback(t *testing.T) {
+	env := newTestEnv(t)
+	env.setupAndRegister()
+	gid := jsonNumber(env.game.ID)
+	origin := map[string]string{"Origin": "http://localhost"}
+
+	png := []byte("\x89PNG\r\n\x1a\n\x00\x00\x00\rIHDR\x00\x00\x00\x01\x00\x00\x00\x01\x08\x06\x00\x00\x00")
+	upload := func(data []byte, filename string) *http.Response {
+		var b bytes.Buffer
+		w := multipart.NewWriter(&b)
+		fw, _ := w.CreateFormFile("cover", filename)
+		_, _ = fw.Write(data)
+		_ = w.Close()
+		hdr := map[string]string{"Origin": "http://localhost", "Content-Type": w.FormDataContentType()}
+		return env.request(http.MethodPost, "localhost", "/api/v1/admin/games/"+gid+"/cover", b.Bytes(), []*http.Cookie{env.cookie}, hdr)
+	}
+
+	// Non-image payload is rejected.
+	res := upload([]byte("not an image"), "bad.txt")
+	res.Body.Close()
+	if res.StatusCode != 400 {
+		t.Fatalf("non-image cover status=%d, want 400", res.StatusCode)
+	}
+	// Oversized image is rejected.
+	big := append(append([]byte{}, png...), bytes.Repeat([]byte{0}, maxCoverBytes+10)...)
+	res = upload(big, "big.png")
+	res.Body.Close()
+	if res.StatusCode != 413 {
+		t.Fatalf("oversized cover status=%d, want 413", res.StatusCode)
+	}
+	// Valid PNG upload.
+	res = upload(png, "cover.png")
+	if res.StatusCode != 200 {
+		t.Fatalf("upload cover status=%d body=%s", res.StatusCode, readBody(t, res))
+	}
+	res.Body.Close()
+
+	res = env.request(http.MethodGet, "localhost", "/api/v1/games/"+gid+"/icon", nil, []*http.Cookie{env.cookie}, nil)
+	body, _ := io.ReadAll(res.Body)
+	res.Body.Close()
+	if res.StatusCode != 200 || res.Header.Get("Content-Type") != "image/png" || !bytes.Equal(body, png) {
+		t.Fatalf("cover download status=%d ct=%q len=%d", res.StatusCode, res.Header.Get("Content-Type"), len(body))
+	}
+	if res.Header.Get("ETag") == "" {
+		t.Fatal("cover response missing ETag")
+	}
+	res = env.request(http.MethodGet, "localhost", "/api/v1/games/"+gid, nil, []*http.Cookie{env.cookie}, nil)
+	var detail struct {
+		HasIcon     bool `json:"has_icon"`
+		CustomCover bool `json:"custom_cover"`
+	}
+	_ = json.NewDecoder(res.Body).Decode(&detail)
+	res.Body.Close()
+	if !detail.HasIcon || !detail.CustomCover {
+		t.Fatalf("detail after cover upload: %+v", detail)
+	}
+	res = env.request(http.MethodGet, "localhost", "/api/v1/games", nil, []*http.Cookie{env.cookie}, nil)
+	var list struct {
+		Games []struct {
+			ID      int64 `json:"id"`
+			HasIcon bool  `json:"has_icon"`
+		} `json:"games"`
+	}
+	_ = json.NewDecoder(res.Body).Decode(&list)
+	res.Body.Close()
+	if len(list.Games) != 1 || !list.Games[0].HasIcon {
+		t.Fatalf("list has_icon after cover upload: %+v", list.Games)
+	}
+
+	// Remove custom cover: fallback to (missing) original icon.
+	res = env.request(http.MethodDelete, "localhost", "/api/v1/admin/games/"+gid+"/cover", nil, []*http.Cookie{env.cookie}, origin)
+	if res.StatusCode != 200 {
+		t.Fatalf("delete cover status=%d body=%s", res.StatusCode, readBody(t, res))
+	}
+	res.Body.Close()
+	res = env.request(http.MethodGet, "localhost", "/api/v1/games/"+gid+"/icon", nil, []*http.Cookie{env.cookie}, nil)
+	res.Body.Close()
+	if res.StatusCode != 404 {
+		t.Fatalf("icon after cover removal status=%d, want 404", res.StatusCode)
+	}
+	res = env.request(http.MethodGet, "localhost", "/api/v1/games/"+gid, nil, []*http.Cookie{env.cookie}, nil)
+	detail.HasIcon, detail.CustomCover = true, true
+	_ = json.NewDecoder(res.Body).Decode(&detail)
+	res.Body.Close()
+	if detail.HasIcon || detail.CustomCover {
+		t.Fatalf("detail after cover removal: %+v", detail)
+	}
+}
+
 func TestScanAndRegisterValidation(t *testing.T) {
 	env := newTestEnv(t)
 	// Not logged in / no users yet: admin API must reject.

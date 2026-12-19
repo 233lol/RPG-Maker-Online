@@ -85,6 +85,7 @@ func (a *App) listGames(w http.ResponseWriter, u User) {
 	}
 	states, _ := a.store.MapUserGameStates(u.ID)
 	counts, _ := a.store.SaveCounts(u.ID)
+	covers, _ := a.store.GameCoverIDs()
 	out := make([]map[string]any, 0, len(games))
 	for _, g := range games {
 		st := states[g.ID]
@@ -92,7 +93,7 @@ func (a *App) listGames(w http.ResponseWriter, u User) {
 		out = append(out, map[string]any{
 			"id": g.ID, "key": g.Key, "name": g.Name, "engine": g.Engine,
 			"title": g.Title, "version": g.Version, "description": g.Description,
-			"tags": g.Tags, "enabled": g.Enabled, "has_icon": g.IconPath != "",
+			"tags": g.Tags, "enabled": g.Enabled, "has_icon": g.IconPath != "" || covers[g.ID],
 			"favorite": st.Favorite, "last_played_at": st.LastPlayedAt, "play_count": st.PlayCount,
 			"playtime_seconds": st.PlaytimeSeconds,
 			"save_count":       cnt[0], "save_bytes": cnt[1],
@@ -214,11 +215,12 @@ func (a *App) handleGameRoot(w http.ResponseWriter, r *http.Request, id int64) {
 		writeError(w, 500, "读取快照失败")
 		return
 	}
+	customCover := a.store.HasGameCover(id)
 	resp := map[string]any{
 		"game": gameOut, "favorite": st.Favorite, "last_played_at": st.LastPlayedAt, "play_count": st.PlayCount,
 		"playtime_seconds": st.PlaytimeSeconds,
 		"saves":            saveViews, "max_save_bytes": a.cfg.MaxSaveBytes, "is_admin": isAdmin,
-		"has_icon": g.IconPath != "", "history_keep": a.cfg.HistoryKeep,
+		"has_icon": g.IconPath != "" || customCover, "custom_cover": customCover, "history_keep": a.cfg.HistoryKeep,
 		"snapshots": snapshots, "snapshot_limit": a.cfg.SnapshotLimit,
 	}
 	if isAdmin {
@@ -264,6 +266,10 @@ func (a *App) handleGameIcon(w http.ResponseWriter, r *http.Request, id int64) {
 	}
 	g, ok := a.gameAccess(w, r, u, id)
 	if !ok {
+		return
+	}
+	if cover, ct, err := a.store.GetGameCover(id); err == nil {
+		serveBytesCached(w, r, "cover", cover, ct, "private, max-age=300", "")
 		return
 	}
 	if g.IconPath == "" {
@@ -767,6 +773,10 @@ func (a *App) apiAdminGame(w http.ResponseWriter, r *http.Request, admin User, r
 	id, ok := parseID(parts[0])
 	if !ok {
 		writeError(w, 400, "无效的游戏 ID")
+		return
+	}
+	if len(parts) == 2 && parts[1] == "cover" {
+		a.handleAdminGameCover(w, r, admin, id)
 		return
 	}
 	if len(parts) == 2 && parts[1] == "import-local-saves" && r.Method == http.MethodPost {

@@ -150,6 +150,7 @@ export interface GameDetail {
   max_save_bytes: number;
   is_admin: boolean;
   has_icon: boolean;
+  custom_cover?: boolean;
   history_keep: number;
   events?: EventItem[];
   root_exists?: boolean;
