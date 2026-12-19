@@ -94,7 +94,8 @@ func (a *App) listGames(w http.ResponseWriter, u User) {
 			"title": g.Title, "version": g.Version, "description": g.Description,
 			"tags": g.Tags, "enabled": g.Enabled, "has_icon": g.IconPath != "",
 			"favorite": st.Favorite, "last_played_at": st.LastPlayedAt, "play_count": st.PlayCount,
-			"save_count": cnt[0], "save_bytes": cnt[1],
+			"playtime_seconds": st.PlaytimeSeconds,
+			"save_count":       cnt[0], "save_bytes": cnt[1],
 		})
 	}
 	writeJSON(w, 200, map[string]any{"games": out})
@@ -215,7 +216,8 @@ func (a *App) handleGameRoot(w http.ResponseWriter, r *http.Request, id int64) {
 	}
 	resp := map[string]any{
 		"game": gameOut, "favorite": st.Favorite, "last_played_at": st.LastPlayedAt, "play_count": st.PlayCount,
-		"saves": saveViews, "max_save_bytes": a.cfg.MaxSaveBytes, "is_admin": isAdmin,
+		"playtime_seconds": st.PlaytimeSeconds,
+		"saves":            saveViews, "max_save_bytes": a.cfg.MaxSaveBytes, "is_admin": isAdmin,
 		"has_icon": g.IconPath != "", "history_keep": a.cfg.HistoryKeep,
 		"snapshots": snapshots, "snapshot_limit": a.cfg.SnapshotLimit,
 	}
@@ -647,6 +649,8 @@ func (a *App) apiAdmin(w http.ResponseWriter, r *http.Request) {
 		})
 	case rest == "audit" && r.Method == http.MethodGet:
 		a.handleAdminAudit(w, r)
+	case rest == "stats/playtime" && r.Method == http.MethodGet:
+		a.handleAdminPlaytimeStats(w, r)
 	case rest == "backup" && r.Method == http.MethodGet:
 		a.handleAdminBackup(w, r)
 	case rest == "scan" && r.Method == http.MethodPost:

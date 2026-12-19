@@ -23,6 +23,7 @@ export interface GameSummary {
   favorite: boolean;
   last_played_at: number | null;
   play_count: number;
+  playtime_seconds?: number;
   save_count: number;
   save_bytes: number;
 }
@@ -107,11 +108,42 @@ export interface AuditLog {
   created_at: number;
 }
 
+export interface PlaytimeDay {
+  day: string;
+  seconds: number;
+}
+
+export interface GamePlaytime {
+  game_id: number;
+  name: string;
+  engine: string;
+  seconds: number;
+  last_played_at: number | null;
+  play_count: number;
+}
+
+export interface UserPlaytime {
+  user_id: number;
+  username: string;
+  seconds: number;
+  play_count: number;
+}
+
+export interface PlaytimeReport {
+  days: number;
+  total_seconds: number;
+  today_seconds: number;
+  daily: PlaytimeDay[];
+  games: GamePlaytime[];
+  users?: UserPlaytime[];
+}
+
 export interface GameDetail {
   game: GameFull;
   favorite: boolean;
   last_played_at: number | null;
   play_count: number;
+  playtime_seconds?: number;
   saves: SaveMeta[];
   snapshots: Snapshot[];
   snapshot_limit: number;

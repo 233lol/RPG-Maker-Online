@@ -1260,6 +1260,109 @@ func TestRuntimeEventsFilterPaginationAndClear(t *testing.T) {
 	}
 }
 
+func TestPlaytimeHeartbeatAndReports(t *testing.T) {
+	env := newTestEnv(t)
+	env.setupAndRegister()
+	_, rt := env.launchRuntime()
+	host := env.game.Key + ".localhost"
+	gameOrigin := "http://" + host
+	hdr := map[string]string{"Content-Type": "application/json", "Origin": gameOrigin}
+
+	beat := func(cookie *http.Cookie) *http.Response {
+		return env.request(http.MethodPost, host, "/_rmo/api/heartbeat", []byte("{}"), []*http.Cookie{cookie}, hdr)
+	}
+	// Missing cookie is rejected.
+	res := env.request(http.MethodPost, host, "/_rmo/api/heartbeat", []byte("{}"), nil, hdr)
+	res.Body.Close()
+	if res.StatusCode != 401 {
+		t.Fatalf("heartbeat without cookie status=%d", res.StatusCode)
+	}
+	// First heartbeat initializes the timer without crediting time.
+	res = beat(rt)
+	if res.StatusCode != 200 {
+		t.Fatalf("first heartbeat status=%d body=%s", res.StatusCode, readBody(t, res))
+	}
+	var hb struct {
+		Added int64 `json:"added"`
+	}
+	_ = json.NewDecoder(res.Body).Decode(&hb)
+	res.Body.Close()
+	if hb.Added != 0 {
+		t.Fatalf("first heartbeat added=%d, want 0", hb.Added)
+	}
+	// Pretend 90 seconds have elapsed since the previous heartbeat.
+	if _, err := env.store.db.Exec(`UPDATE runtime_sessions SET last_heartbeat_at=? WHERE game_id=?`, now()-90, env.game.ID); err != nil {
+		t.Fatal(err)
+	}
+	res = beat(rt)
+	if res.StatusCode != 200 {
+		t.Fatalf("second heartbeat status=%d body=%s", res.StatusCode, readBody(t, res))
+	}
+	_ = json.NewDecoder(res.Body).Decode(&hb)
+	res.Body.Close()
+	if hb.Added < 90 || hb.Added > 92 {
+		t.Fatalf("second heartbeat added=%d, want ~90", hb.Added)
+	}
+	// Immediate extra heartbeat should not credit extra time.
+	res = beat(rt)
+	_ = json.NewDecoder(res.Body).Decode(&hb)
+	res.Body.Close()
+	if hb.Added != 0 {
+		t.Fatalf("immediate heartbeat added=%d, want 0", hb.Added)
+	}
+
+	type dayEntry struct {
+		Day     string `json:"day"`
+		Seconds int64  `json:"seconds"`
+	}
+	type gameEntry struct {
+		GameID  int64 `json:"game_id"`
+		Seconds int64 `json:"seconds"`
+	}
+	type userEntry struct {
+		Username string `json:"username"`
+		Seconds  int64  `json:"seconds"`
+	}
+	type report struct {
+		Days         int         `json:"days"`
+		TotalSeconds int64       `json:"total_seconds"`
+		TodaySeconds int64       `json:"today_seconds"`
+		Daily        []dayEntry  `json:"daily"`
+		Games        []gameEntry `json:"games"`
+		Users        []userEntry `json:"users"`
+	}
+	res = env.request(http.MethodGet, "localhost", "/api/v1/stats/playtime?days=7", nil, []*http.Cookie{env.cookie}, nil)
+	if res.StatusCode != 200 {
+		t.Fatalf("user stats status=%d body=%s", res.StatusCode, readBody(t, res))
+	}
+	var ur report
+	_ = json.NewDecoder(res.Body).Decode(&ur)
+	res.Body.Close()
+	if ur.Days != 7 || len(ur.Daily) != 7 || ur.TotalSeconds < 90 || ur.TodaySeconds < 90 {
+		t.Fatalf("unexpected user stats: %+v", ur)
+	}
+	if len(ur.Games) != 1 || ur.Games[0].GameID != env.game.ID || ur.Games[0].Seconds != ur.TotalSeconds {
+		t.Fatalf("unexpected user game stats: %+v", ur.Games)
+	}
+	if ur.Daily[6].Seconds != ur.TodaySeconds {
+		t.Fatalf("daily last day=%d, today=%d", ur.Daily[6].Seconds, ur.TodaySeconds)
+	}
+
+	res = env.request(http.MethodGet, "localhost", "/api/v1/admin/stats/playtime?days=7", nil, []*http.Cookie{env.cookie}, nil)
+	if res.StatusCode != 200 {
+		t.Fatalf("admin stats status=%d body=%s", res.StatusCode, readBody(t, res))
+	}
+	var ar report
+	_ = json.NewDecoder(res.Body).Decode(&ar)
+	res.Body.Close()
+	if ar.TotalSeconds != ur.TotalSeconds || len(ar.Users) != 1 || ar.Users[0].Username != "admin" || ar.Users[0].Seconds != ur.TotalSeconds {
+		t.Fatalf("unexpected global stats: %+v", ar)
+	}
+	if len(ar.Games) != 1 || ar.Games[0].Seconds != ur.TotalSeconds {
+		t.Fatalf("unexpected global game stats: %+v", ar.Games)
+	}
+}
+
 func TestScanAndRegisterValidation(t *testing.T) {
 	env := newTestEnv(t)
 	// Not logged in / no users yet: admin API must reject.

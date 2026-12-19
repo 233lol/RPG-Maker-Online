@@ -7,6 +7,7 @@ import GameDetailView from "./views/GameDetailView.vue";
 import AdminGamesView from "./views/AdminGamesView.vue";
 import AdminUsersView from "./views/AdminUsersView.vue";
 import AdminAuditView from "./views/AdminAuditView.vue";
+import StatsView from "./views/StatsView.vue";
 
 const router = createRouter({
   history: createWebHistory(),
@@ -15,6 +16,7 @@ const router = createRouter({
     { path: "/login", name: "login", component: LoginView, meta: { bare: true, title: "登录" } },
     { path: "/", redirect: "/library" },
     { path: "/library", name: "library", component: LibraryView, meta: { auth: true, title: "游戏库" } },
+    { path: "/stats", name: "stats", component: StatsView, meta: { auth: true, title: "游玩统计" } },
     { path: "/games/:id(\\d+)", name: "game", component: GameDetailView, meta: { auth: true, title: "游戏详情" } },
     { path: "/admin/games", name: "admin-games", component: AdminGamesView, meta: { auth: true, admin: true, title: "游戏管理" } },
     { path: "/admin/users", name: "admin-users", component: AdminUsersView, meta: { auth: true, admin: true, title: "用户管理" } },

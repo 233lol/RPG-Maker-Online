@@ -164,6 +164,27 @@ declare global {
   // ---------- start recovery + sync ----------
   syncer.start();
 
+  // ---------- playtime heartbeat (active visible time only) ----------
+  const heartbeat = () => {
+    try {
+      if (document.visibilityState === "hidden") return;
+      void fetch(boot.apiBase + "/heartbeat", {
+        method: "POST",
+        credentials: "same-origin",
+        headers: { "Content-Type": "application/json" },
+        body: "{}",
+        keepalive: true,
+      }).catch(() => {});
+    } catch {
+      /* ignore */
+    }
+  };
+  heartbeat();
+  window.setInterval(heartbeat, 30000);
+  document.addEventListener("visibilitychange", () => {
+    if (document.visibilityState === "visible") heartbeat();
+  });
+
   // ---------- Cheat UI shortcuts while an off-screen input keeps focus ----------
   // Some games / name-entry plugins keep focus on a visually hidden <input>.
   // The Cheat UI intentionally ignores shortcuts inside editable elements, so

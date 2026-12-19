@@ -249,6 +249,13 @@ func (s *Store) migrate() error {
 			ip TEXT NOT NULL DEFAULT '',
 			created_at INTEGER NOT NULL
 		)`,
+		`CREATE TABLE IF NOT EXISTS playtime_daily (
+			user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+			game_id INTEGER NOT NULL REFERENCES games(id) ON DELETE CASCADE,
+			day TEXT NOT NULL,
+			seconds INTEGER NOT NULL DEFAULT 0,
+			PRIMARY KEY (user_id, game_id, day)
+		)`,
 		`CREATE INDEX IF NOT EXISTS idx_saves_user_game ON save_files(user_id, game_id)`,
 		`CREATE INDEX IF NOT EXISTS idx_revisions_file ON save_revisions(save_file_id, version DESC)`,
 		`CREATE INDEX IF NOT EXISTS idx_events_game ON game_events(game_id, id DESC)`,
@@ -273,6 +280,12 @@ func (s *Store) migrate() error {
 		if err := s.ensureColumn("sessions", col.name, col.ddl); err != nil {
 			return fmt.Errorf("migrate sessions.%s: %w", col.name, err)
 		}
+	}
+	if err := s.ensureColumn("runtime_sessions", "last_heartbeat_at", "INTEGER NOT NULL DEFAULT 0"); err != nil {
+		return fmt.Errorf("migrate runtime_sessions.last_heartbeat_at: %w", err)
+	}
+	if err := s.ensureColumn("user_games", "playtime_seconds", "INTEGER NOT NULL DEFAULT 0"); err != nil {
+		return fmt.Errorf("migrate user_games.playtime_seconds: %w", err)
 	}
 	// Move legacy inline save blobs into save_blobs so identical content is
 	// stored only once and all read paths can fall back transparently.
@@ -720,16 +733,17 @@ func (s *Store) DeleteGame(id int64) error {
 }
 
 type UserGameState struct {
-	Favorite     bool
-	LastPlayedAt *int64
-	PlayCount    int
+	Favorite        bool
+	LastPlayedAt    *int64
+	PlayCount       int
+	PlaytimeSeconds int64
 }
 
 func (s *Store) GetUserGameState(userID, gameID int64) (UserGameState, error) {
 	var st UserGameState
 	var fav int
 	var lp sql.NullInt64
-	err := s.db.QueryRow(`SELECT favorite,last_played_at,play_count FROM user_games WHERE user_id=? AND game_id=?`, userID, gameID).Scan(&fav, &lp, &st.PlayCount)
+	err := s.db.QueryRow(`SELECT favorite,last_played_at,play_count,playtime_seconds FROM user_games WHERE user_id=? AND game_id=?`, userID, gameID).Scan(&fav, &lp, &st.PlayCount, &st.PlaytimeSeconds)
 	if errors.Is(err, sql.ErrNoRows) {
 		return st, nil
 	}
@@ -745,7 +759,7 @@ func (s *Store) GetUserGameState(userID, gameID int64) (UserGameState, error) {
 }
 
 func (s *Store) MapUserGameStates(userID int64) (map[int64]UserGameState, error) {
-	rows, err := s.db.Query(`SELECT game_id,favorite,last_played_at,play_count FROM user_games WHERE user_id=?`, userID)
+	rows, err := s.db.Query(`SELECT game_id,favorite,last_played_at,play_count,playtime_seconds FROM user_games WHERE user_id=?`, userID)
 	if err != nil {
 		return nil, err
 	}
@@ -756,10 +770,11 @@ func (s *Store) MapUserGameStates(userID int64) (map[int64]UserGameState, error)
 		var fav int
 		var lp sql.NullInt64
 		var cnt int
-		if err := rows.Scan(&gid, &fav, &lp, &cnt); err != nil {
+		var pts int64
+		if err := rows.Scan(&gid, &fav, &lp, &cnt, &pts); err != nil {
 			return nil, err
 		}
-		st := UserGameState{Favorite: fav != 0, PlayCount: cnt}
+		st := UserGameState{Favorite: fav != 0, PlayCount: cnt, PlaytimeSeconds: pts}
 		if lp.Valid {
 			v := lp.Int64
 			st.LastPlayedAt = &v

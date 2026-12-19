@@ -78,6 +78,15 @@ function formatTime(ts: number | null): string {
   return d.toLocaleDateString("zh-CN", { year: "numeric", month: "2-digit", day: "2-digit" });
 }
 
+function formatDuration(sec: number): string {
+  if (!sec) return "0 分钟";
+  const h = Math.floor(sec / 3600);
+  const m = Math.floor((sec % 3600) / 60);
+  if (h > 0) return m > 0 ? `${h} 小时 ${m} 分` : `${h} 小时`;
+  if (m > 0) return `${m} 分钟`;
+  return `${sec} 秒`;
+}
+
 function tagList(tags: string): string[] {
   return tags
     .split(/[,，\s]+/)
@@ -218,6 +227,10 @@ function initialOf(g: GameSummary): string {
           <h3 :title="g.name">{{ g.name }}</h3>
           <div class="meta-row">
             <span><el-icon><VideoPlay /></el-icon> {{ formatTime(g.last_played_at) }}</span>
+            <template v-if="g.playtime_seconds">
+              <span class="dot">·</span>
+              <span>累计 {{ formatDuration(g.playtime_seconds) }}</span>
+            </template>
             <span class="dot">·</span>
             <span>{{ g.save_count }} 个存档</span>
             <template v-if="g.save_bytes > 0">

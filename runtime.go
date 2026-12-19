@@ -516,6 +516,29 @@ func (a *App) handleRuntimeAPI(w http.ResponseWriter, r *http.Request, g Game) {
 		return
 	}
 
+	if rest == "heartbeat" && r.Method == http.MethodPost {
+		if !sameOrigin(r) {
+			writeError(w, 403, "跨站请求被拒绝")
+			return
+		}
+		tok, err := r.Cookie(runtimeCookie)
+		if err != nil || tok.Value == "" {
+			writeError(w, 401, "运行会话已失效，请从管理器重新启动游戏")
+			return
+		}
+		added, err := a.store.RecordPlayHeartbeat(sha256hex(tok.Value), g.ID, a.cfg.runtimeTTL(), 180)
+		if errors.Is(err, errNotFound) {
+			writeError(w, 401, "运行会话已失效，请从管理器重新启动游戏")
+			return
+		}
+		if err != nil {
+			writeError(w, 500, "记录游玩时间失败")
+			return
+		}
+		writeJSON(w, 200, map[string]any{"ok": true, "added": added})
+		return
+	}
+
 	u, ok := a.runtimeUser(w, r, g, true)
 	if !ok {
 		return

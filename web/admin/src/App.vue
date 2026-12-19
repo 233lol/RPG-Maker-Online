@@ -2,7 +2,7 @@
 import { computed, reactive, ref } from "vue";
 import { useRoute, useRouter } from "vue-router";
 import { ElMessage, ElMessageBox } from "element-plus";
-import { Key, Monitor, VideoPlay, Setting, User, SwitchButton, Document } from "@element-plus/icons-vue";
+import { Key, Monitor, VideoPlay, Setting, User, SwitchButton, Document, TrendCharts } from "@element-plus/icons-vue";
 import { auth, api } from "./api";
 import type { ManagerSession } from "./types";
 
@@ -127,6 +127,10 @@ async function revokeSession(s: ManagerSession) {
         <router-link to="/library" class="nav-link">
           <el-icon><VideoPlay /></el-icon>
           <span>游戏库</span>
+        </router-link>
+        <router-link to="/stats" class="nav-link">
+          <el-icon><TrendCharts /></el-icon>
+          <span>游玩统计</span>
         </router-link>
         <template v-if="auth.user?.role === 'admin'">
           <router-link to="/admin/games" class="nav-link">

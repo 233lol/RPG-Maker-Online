@@ -107,6 +107,15 @@ function formatBytes(n: number): string {
   return `${(n / 1024 / 1024 / 1024).toFixed(2)} GB`;
 }
 
+function formatDuration(sec: number): string {
+  if (!sec) return "0 分钟";
+  const h = Math.floor(sec / 3600);
+  const m = Math.floor((sec % 3600) / 60);
+  if (h > 0) return m > 0 ? `${h} 小时 ${m} 分` : `${h} 小时`;
+  if (m > 0) return `${m} 分钟`;
+  return `${sec} 秒`;
+}
+
 function formatDateTime(ts: number | null | undefined): string {
   if (!ts) return "—";
   return new Date(ts * 1000).toLocaleString("zh-CN", {
@@ -528,6 +537,13 @@ function levelLabel(level: string): string {
           </div>
         </div>
         <div class="stat-card panel">
+          <span class="stat-icon green"><el-icon><Clock /></el-icon></span>
+          <div>
+            <div class="stat-value small">{{ formatDuration(detail.playtime_seconds || 0) }}</div>
+            <div class="stat-label">累计游玩</div>
+          </div>
+        </div>
+        <div class="stat-card panel">
           <span class="stat-icon amber"><el-icon><VideoPlay /></el-icon></span>
           <div>
             <div class="stat-value">{{ detail.play_count }}</div>
@@ -940,7 +956,7 @@ function levelLabel(level: string): string {
 
 .stat-grid {
   display: grid;
-  grid-template-columns: repeat(4, 1fr);
+  grid-template-columns: repeat(5, minmax(0, 1fr));
   gap: 14px;
   margin-bottom: 18px;
 }
