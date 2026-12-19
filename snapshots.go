@@ -1,0 +1,410 @@
+package main
+
+import (
+	"archive/zip"
+	"database/sql"
+	"errors"
+	"fmt"
+	"net/http"
+	"sort"
+	"strconv"
+	"strings"
+	"time"
+	"unicode/utf8"
+)
+
+// Snapshot is a user-named point-in-time copy of all active cloud saves of a game.
+type Snapshot struct {
+	ID        int64  `json:"id"`
+	Name      string `json:"name"`
+	Note      string `json:"note"`
+	FileCount int    `json:"file_count"`
+	TotalSize int64  `json:"total_size"`
+	CreatedAt int64  `json:"created_at"`
+}
+
+// SnapshotEntry is a single save file stored inside a snapshot.
+type SnapshotEntry struct {
+	Name    string
+	Size    int64
+	SHA256  string
+	Version int64
+	Data    []byte
+}
+
+func (s *Store) ListSnapshots(userID, gameID int64) ([]Snapshot, error) {
+	rows, err := s.db.Query(`SELECT id,name,note,file_count,total_size,created_at
+		FROM save_snapshots WHERE user_id=? AND game_id=? ORDER BY id DESC`, userID, gameID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	out := []Snapshot{}
+	for rows.Next() {
+		var snap Snapshot
+		if err := rows.Scan(&snap.ID, &snap.Name, &snap.Note, &snap.FileCount, &snap.TotalSize, &snap.CreatedAt); err != nil {
+			return nil, err
+		}
+		out = append(out, snap)
+	}
+	return out, rows.Err()
+}
+
+func (s *Store) GetSnapshot(userID, gameID, snapshotID int64) (Snapshot, []SnapshotEntry, error) {
+	var snap Snapshot
+	err := s.db.QueryRow(`SELECT id,name,note,file_count,total_size,created_at
+		FROM save_snapshots WHERE id=? AND user_id=? AND game_id=?`, snapshotID, userID, gameID).
+		Scan(&snap.ID, &snap.Name, &snap.Note, &snap.FileCount, &snap.TotalSize, &snap.CreatedAt)
+	if errors.Is(err, sql.ErrNoRows) {
+		return snap, nil, errNotFound
+	}
+	if err != nil {
+		return snap, nil, err
+	}
+	rows, err := s.db.Query(`SELECT name,size,sha256,version,data FROM save_snapshot_files WHERE snapshot_id=? ORDER BY name`, snapshotID)
+	if err != nil {
+		return snap, nil, err
+	}
+	defer rows.Close()
+	files := []SnapshotEntry{}
+	for rows.Next() {
+		var f SnapshotEntry
+		if err := rows.Scan(&f.Name, &f.Size, &f.SHA256, &f.Version, &f.Data); err != nil {
+			return snap, nil, err
+		}
+		files = append(files, f)
+	}
+	return snap, files, rows.Err()
+}
+
+// CreateSnapshot freezes all active saves of the user's game into a new snapshot.
+func (s *Store) CreateSnapshot(userID, gameID int64, name, note string, limit int) (Snapshot, error) {
+	tx, err := s.db.Begin()
+	if err != nil {
+		return Snapshot{}, err
+	}
+	defer tx.Rollback()
+
+	if limit > 0 {
+		var count int
+		if err := tx.QueryRow(`SELECT COUNT(*) FROM save_snapshots WHERE user_id=? AND game_id=?`, userID, gameID).Scan(&count); err != nil {
+			return Snapshot{}, err
+		}
+		if count >= limit {
+			return Snapshot{}, errSnapshotLimit
+		}
+	}
+
+	rows, err := tx.Query(`SELECT name,data,size,sha256,version FROM save_files
+		WHERE user_id=? AND game_id=? AND deleted_at IS NULL ORDER BY name`, userID, gameID)
+	if err != nil {
+		return Snapshot{}, err
+	}
+	files := []SnapshotEntry{}
+	var total int64
+	for rows.Next() {
+		var f SnapshotEntry
+		if err := rows.Scan(&f.Name, &f.Data, &f.Size, &f.SHA256, &f.Version); err != nil {
+			rows.Close()
+			return Snapshot{}, err
+		}
+		total += f.Size
+		files = append(files, f)
+	}
+	if err := rows.Close(); err != nil {
+		return Snapshot{}, err
+	}
+	if len(files) == 0 {
+		return Snapshot{}, errNoSaves
+	}
+
+	ts := now()
+	res, err := tx.Exec(`INSERT INTO save_snapshots(user_id,game_id,name,note,file_count,total_size,created_at)
+		VALUES(?,?,?,?,?,?,?)`, userID, gameID, name, note, len(files), total, ts)
+	if err != nil {
+		return Snapshot{}, err
+	}
+	id, _ := res.LastInsertId()
+	for _, f := range files {
+		if _, err := tx.Exec(`INSERT INTO save_snapshot_files(snapshot_id,name,data,size,sha256,version) VALUES(?,?,?,?,?,?)`,
+			id, f.Name, f.Data, f.Size, f.SHA256, f.Version); err != nil {
+			return Snapshot{}, err
+		}
+	}
+	if err := tx.Commit(); err != nil {
+		return Snapshot{}, err
+	}
+	return Snapshot{ID: id, Name: name, Note: note, FileCount: len(files), TotalSize: total, CreatedAt: ts}, nil
+}
+
+func (s *Store) DeleteSnapshot(userID, gameID, snapshotID int64) error {
+	res, err := s.db.Exec(`DELETE FROM save_snapshots WHERE id=? AND user_id=? AND game_id=?`, snapshotID, userID, gameID)
+	if err != nil {
+		return err
+	}
+	n, _ := res.RowsAffected()
+	if n == 0 {
+		return errNotFound
+	}
+	return nil
+}
+
+// RestoreSnapshot rolls the game's cloud saves back to exactly the snapshot's
+// file set: snapshot files get new versions (reason "snapshot") and active
+// files created after the snapshot are tombstoned. Existing history is kept.
+func (s *Store) RestoreSnapshot(userID, gameID, snapshotID int64, keep int) ([]string, []string, error) {
+	tx, err := s.db.Begin()
+	if err != nil {
+		return nil, nil, err
+	}
+	defer tx.Rollback()
+
+	var exists int64
+	if err := tx.QueryRow(`SELECT id FROM save_snapshots WHERE id=? AND user_id=? AND game_id=?`, snapshotID, userID, gameID).Scan(&exists); err != nil {
+		if errors.Is(err, sql.ErrNoRows) {
+			return nil, nil, errNotFound
+		}
+		return nil, nil, err
+	}
+
+	rows, err := tx.Query(`SELECT name,data,size,sha256 FROM save_snapshot_files WHERE snapshot_id=? ORDER BY name`, snapshotID)
+	if err != nil {
+		return nil, nil, err
+	}
+	snapFiles := []SnapshotEntry{}
+	snapSet := map[string]bool{}
+	var snapTotal int64
+	for rows.Next() {
+		var f SnapshotEntry
+		if err := rows.Scan(&f.Name, &f.Data, &f.Size, &f.SHA256); err != nil {
+			rows.Close()
+			return nil, nil, err
+		}
+		snapFiles = append(snapFiles, f)
+		snapSet[f.Name] = true
+		snapTotal += f.Size
+	}
+	if err := rows.Close(); err != nil {
+		return nil, nil, err
+	}
+
+	// Enforce quota against the post-restore total (other games + snapshot size).
+	var quota int64
+	if err := tx.QueryRow(`SELECT quota_bytes FROM users WHERE id=?`, userID).Scan(&quota); err != nil {
+		return nil, nil, err
+	}
+	if quota > 0 {
+		var other int64
+		if err := tx.QueryRow(`SELECT COALESCE(SUM(size),0) FROM save_files
+			WHERE user_id=? AND game_id<>? AND deleted_at IS NULL`, userID, gameID).Scan(&other); err != nil {
+			return nil, nil, err
+		}
+		if other+snapTotal > quota {
+			return nil, nil, errQuotaExceeded
+		}
+	}
+
+	type curFile struct {
+		id      int64
+		version int64
+		sha256  string
+		deleted bool
+	}
+	cur := map[string]curFile{}
+	rows, err = tx.Query(`SELECT id,name,version,sha256,deleted_at FROM save_files WHERE user_id=? AND game_id=?`, userID, gameID)
+	if err != nil {
+		return nil, nil, err
+	}
+	for rows.Next() {
+		var id, version int64
+		var name, sha string
+		var deleted sql.NullInt64
+		if err := rows.Scan(&id, &name, &version, &sha, &deleted); err != nil {
+			rows.Close()
+			return nil, nil, err
+		}
+		cur[name] = curFile{id: id, version: version, sha256: sha, deleted: deleted.Valid}
+	}
+	if err := rows.Close(); err != nil {
+		return nil, nil, err
+	}
+
+	ts := now()
+	restored := []string{}
+	removed := []string{}
+	for _, f := range snapFiles {
+		c, ok := cur[f.Name]
+		if !ok {
+			res, err := tx.Exec(`INSERT INTO save_files(user_id,game_id,name,data,size,sha256,version,deleted_at,created_at,updated_at)
+				VALUES(?,?,?,?,?,?,1,NULL,?,?)`, userID, gameID, f.Name, f.Data, f.Size, f.SHA256, ts, ts)
+			if err != nil {
+				return nil, nil, err
+			}
+			id, _ := res.LastInsertId()
+			if _, err := tx.Exec(`INSERT INTO save_revisions(save_file_id,version,data,size,sha256,reason,created_at)
+				VALUES(?,?,?,?,?,?,?)`, id, 1, f.Data, f.Size, f.SHA256, "snapshot", ts); err != nil {
+				return nil, nil, err
+			}
+			restored = append(restored, f.Name)
+			continue
+		}
+		if !c.deleted && c.sha256 == f.SHA256 {
+			continue
+		}
+		newVersion := c.version + 1
+		if _, err := tx.Exec(`UPDATE save_files SET data=?, size=?, sha256=?, version=?, deleted_at=NULL, updated_at=? WHERE id=?`,
+			f.Data, f.Size, f.SHA256, newVersion, ts, c.id); err != nil {
+			return nil, nil, err
+		}
+		if _, err := tx.Exec(`INSERT INTO save_revisions(save_file_id,version,data,size,sha256,reason,created_at)
+			VALUES(?,?,?,?,?,?,?)`, c.id, newVersion, f.Data, f.Size, f.SHA256, "snapshot", ts); err != nil {
+			return nil, nil, err
+		}
+		if err := trimRevisions(tx, c.id, keep); err != nil {
+			return nil, nil, err
+		}
+		restored = append(restored, f.Name)
+	}
+
+	for name, c := range cur {
+		if snapSet[name] || c.deleted {
+			continue
+		}
+		newVersion := c.version + 1
+		if _, err := tx.Exec(`UPDATE save_files SET version=?, deleted_at=?, updated_at=? WHERE id=?`, newVersion, ts, ts, c.id); err != nil {
+			return nil, nil, err
+		}
+		removed = append(removed, name)
+	}
+
+	sort.Strings(restored)
+	sort.Strings(removed)
+	if err := tx.Commit(); err != nil {
+		return nil, nil, err
+	}
+	return restored, removed, nil
+}
+
+// ---------- API handlers ----------
+
+func (a *App) handleSnapshots(w http.ResponseWriter, r *http.Request, gameID int64, parts []string) {
+	u, ok := a.requireUser(w, r)
+	if !ok {
+		return
+	}
+	if _, ok := a.gameAccess(w, r, u, gameID); !ok {
+		return
+	}
+	if !a.mutationAllowed(w, r) {
+		return
+	}
+	if len(parts) == 0 || parts[0] == "" {
+		switch r.Method {
+		case http.MethodGet:
+			snaps, err := a.store.ListSnapshots(u.ID, gameID)
+			if err != nil {
+				writeError(w, 500, "读取快照失败")
+				return
+			}
+			writeJSON(w, 200, map[string]any{"snapshots": snaps, "limit": a.cfg.SnapshotLimit})
+		case http.MethodPost:
+			a.createSnapshot(w, r, u, gameID)
+		default:
+			writeError(w, 405, "method not allowed")
+		}
+		return
+	}
+	sid, ok := parseID(parts[0])
+	if !ok {
+		writeError(w, 400, "无效的快照 ID")
+		return
+	}
+	switch {
+	case len(parts) == 1 && r.Method == http.MethodDelete:
+		if err := a.store.DeleteSnapshot(u.ID, gameID, sid); errors.Is(err, errNotFound) {
+			writeError(w, 404, "快照不存在")
+			return
+		} else if err != nil {
+			writeError(w, 500, "删除快照失败")
+			return
+		}
+		writeJSON(w, 200, map[string]any{"ok": true})
+	case len(parts) == 2 && parts[1] == "restore" && r.Method == http.MethodPost:
+		restored, removed, err := a.store.RestoreSnapshot(u.ID, gameID, sid, a.cfg.HistoryKeep)
+		if errors.Is(err, errNotFound) {
+			writeError(w, 404, "快照不存在")
+			return
+		}
+		if errors.Is(err, errQuotaExceeded) {
+			writeError(w, 413, "超出账号存储配额，无法回滚该快照")
+			return
+		}
+		if err != nil {
+			writeError(w, 500, "回滚快照失败")
+			return
+		}
+		writeJSON(w, 200, map[string]any{"restored": restored, "removed": removed})
+	case len(parts) == 2 && parts[1] == "download" && r.Method == http.MethodGet:
+		snap, files, err := a.store.GetSnapshot(u.ID, gameID, sid)
+		if errors.Is(err, errNotFound) {
+			writeError(w, 404, "快照不存在")
+			return
+		}
+		if err != nil {
+			writeError(w, 500, "读取快照失败")
+			return
+		}
+		w.Header().Set("Content-Type", "application/zip")
+		w.Header().Set("Content-Disposition", fmt.Sprintf(`attachment; filename="game-%d-snapshot-%d.zip"`, gameID, snap.ID))
+		w.Header().Set("Cache-Control", "no-store")
+		zw := zip.NewWriter(w)
+		for _, f := range files {
+			fw, err := zw.Create(f.Name)
+			if err != nil {
+				return
+			}
+			_, _ = fw.Write(f.Data)
+		}
+		_ = zw.Close()
+	default:
+		writeError(w, 404, "not found")
+	}
+}
+
+func (a *App) createSnapshot(w http.ResponseWriter, r *http.Request, u User, gameID int64) {
+	var req struct {
+		Name string `json:"name"`
+		Note string `json:"note"`
+	}
+	if err := readJSON(r, &req); err != nil {
+		writeError(w, 400, "请求格式错误")
+		return
+	}
+	name := strings.TrimSpace(req.Name)
+	if name == "" {
+		name = "快照 " + time.Now().Format("2006-01-02 15:04:05")
+	}
+	note := strings.TrimSpace(req.Note)
+	if utf8.RuneCountInString(name) > 120 {
+		writeError(w, 400, "快照名称不能超过 120 个字符")
+		return
+	}
+	if utf8.RuneCountInString(note) > 500 {
+		writeError(w, 400, "快照备注不能超过 500 个字符")
+		return
+	}
+	snap, err := a.store.CreateSnapshot(u.ID, gameID, name, note, a.cfg.SnapshotLimit)
+	if errors.Is(err, errNoSaves) {
+		writeError(w, 400, "当前没有可快照的云端存档")
+		return
+	}
+	if errors.Is(err, errSnapshotLimit) {
+		writeError(w, 409, "快照数量已达上限（"+strconv.Itoa(a.cfg.SnapshotLimit)+" 个），请先删除旧快照")
+		return
+	}
+	if err != nil {
+		writeError(w, 500, "创建快照失败")
+		return
+	}
+	writeJSON(w, 201, map[string]any{"snapshot": snap})
+}

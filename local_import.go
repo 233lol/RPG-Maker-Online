@@ -107,6 +107,10 @@ func (a *App) ImportLocalSaves(user User, g Game) (localImportResult, error) {
 			continue
 		}
 		if _, err := a.store.ManagerPutSave(user.ID, g.ID, name, data, sha, "import-local", a.cfg.HistoryKeep); err != nil {
+			if errors.Is(err, errQuotaExceeded) {
+				res.Skipped = append(res.Skipped, localImportSkip{Name: name, Reason: "超出账号存储配额"})
+				continue
+			}
 			res.Skipped = append(res.Skipped, localImportSkip{Name: name, Reason: "写入数据库失败"})
 			continue
 		}

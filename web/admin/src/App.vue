@@ -1,12 +1,48 @@
 <script setup lang="ts">
-import { computed } from "vue";
+import { computed, reactive, ref } from "vue";
 import { useRoute, useRouter } from "vue-router";
-import { VideoPlay, Setting, User, SwitchButton } from "@element-plus/icons-vue";
+import { ElMessage } from "element-plus";
+import { Key, VideoPlay, Setting, User, SwitchButton } from "@element-plus/icons-vue";
 import { auth, api } from "./api";
 
 const route = useRoute();
 const router = useRouter();
 const bare = computed(() => !!route.meta.bare);
+
+const passwordVisible = ref(false);
+const passwordSaving = ref(false);
+const passwordForm = reactive({ old_password: "", new_password: "", confirm: "" });
+
+function openPassword() {
+  passwordForm.old_password = "";
+  passwordForm.new_password = "";
+  passwordForm.confirm = "";
+  passwordVisible.value = true;
+}
+
+async function savePassword() {
+  if (!passwordForm.old_password || !passwordForm.new_password) {
+    ElMessage.warning("请填写当前密码和新密码");
+    return;
+  }
+  if (passwordForm.new_password !== passwordForm.confirm) {
+    ElMessage.warning("两次输入的新密码不一致");
+    return;
+  }
+  passwordSaving.value = true;
+  try {
+    await api("/me/password", {
+      method: "POST",
+      body: { old_password: passwordForm.old_password, new_password: passwordForm.new_password },
+    });
+    ElMessage.success("密码已修改，其他设备与游戏会话已退出");
+    passwordVisible.value = false;
+  } catch (e: any) {
+    ElMessage.error(e?.message || "修改密码失败");
+  } finally {
+    passwordSaving.value = false;
+  }
+}
 
 async function logout() {
   try {
@@ -63,6 +99,10 @@ async function logout() {
           <span class="user-name">{{ auth.user?.username }}</span>
           <span v-if="auth.user?.role === 'admin'" class="role-tag">管理员</span>
         </div>
+        <el-button text class="pw-btn" title="修改密码" @click="openPassword">
+          <el-icon><Key /></el-icon>
+          <span>修改密码</span>
+        </el-button>
         <el-button text class="logout-btn" @click="logout">
           <el-icon><SwitchButton /></el-icon>
           <span>退出</span>
@@ -81,5 +121,24 @@ async function logout() {
     <footer class="footer">
       RPG Maker Online · 原始游戏目录只读挂载 · 存档保存于服务端数据库
     </footer>
+
+    <el-dialog v-model="passwordVisible" title="修改密码" width="min(420px, 94vw)">
+      <el-form label-position="top" @submit.prevent="savePassword">
+        <el-form-item label="当前密码">
+          <el-input v-model="passwordForm.old_password" type="password" show-password autocomplete="current-password" />
+        </el-form-item>
+        <el-form-item label="新密码">
+          <el-input v-model="passwordForm.new_password" type="password" show-password autocomplete="new-password" />
+        </el-form-item>
+        <el-form-item label="确认新密码">
+          <el-input v-model="passwordForm.confirm" type="password" show-password autocomplete="new-password" @keyup.enter="savePassword" />
+        </el-form-item>
+      </el-form>
+      <p class="dialog-hint">修改密码后，其他设备上的管理器登录和所有游戏运行会话会被立即退出，当前设备保持登录。</p>
+      <template #footer>
+        <el-button @click="passwordVisible = false">取消</el-button>
+        <el-button type="primary" :loading="passwordSaving" @click="savePassword">保存新密码</el-button>
+      </template>
+    </el-dialog>
   </div>
 </template>

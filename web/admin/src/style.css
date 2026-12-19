@@ -220,11 +220,13 @@ a {
   background: rgba(255, 182, 92, 0.15);
   border: 1px solid rgba(255, 182, 92, 0.28);
 }
-.logout-btn {
+.logout-btn,
+.pw-btn {
   color: var(--muted) !important;
   padding: 8px 10px !important;
 }
-.logout-btn:hover {
+.logout-btn:hover,
+.pw-btn:hover {
   color: var(--text) !important;
 }
 
@@ -549,7 +551,8 @@ a {
   .user-name {
     display: none;
   }
-  .logout-btn span {
+  .logout-btn span,
+  .pw-btn span {
     display: none;
   }
 }

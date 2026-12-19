@@ -589,6 +589,10 @@ func (a *App) handleRuntimeAPI(w http.ResponseWriter, r *http.Request, g Game) {
 			writeJSON(w, 409, map[string]any{"error": "conflict", "version": cur, "deleted": del})
 			return
 		}
+		if errors.Is(err, errQuotaExceeded) {
+			writeError(w, 413, "超出账号存储配额，无法保存该存档，请联系管理员调整配额")
+			return
+		}
 		if err != nil {
 			writeError(w, 500, "保存失败")
 			return

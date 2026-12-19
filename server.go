@@ -26,6 +26,8 @@ type App struct {
 	summaryCache  map[string]SaveSummary
 	cheatFS       fs.FS
 	cheatEmbedded bool
+	loginMu       sync.Mutex
+	loginAttempts map[string]*loginAttempt
 }
 
 func (a *App) getCachedSummary(key string) (SaveSummary, bool) {
@@ -46,7 +48,7 @@ func (a *App) putCachedSummary(key string, s SaveSummary) {
 
 func NewApp(cfg Config, store *Store) (*App, error) {
 	cheatFS, cheatEmbedded := embeddedCheatFS()
-	a := &App{cfg: cfg, store: store, web: adminDistFS(), summaryCache: map[string]SaveSummary{}, cheatFS: cheatFS, cheatEmbedded: cheatEmbedded}
+	a := &App{cfg: cfg, store: store, web: adminDistFS(), summaryCache: map[string]SaveSummary{}, cheatFS: cheatFS, cheatEmbedded: cheatEmbedded, loginAttempts: map[string]*loginAttempt{}}
 	idx, err := fs.ReadFile(a.web, "index.html")
 	if err != nil {
 		return nil, err
@@ -122,6 +124,9 @@ func (a *App) routeAPI(w http.ResponseWriter, r *http.Request) {
 		return
 	case "/api/v1/me":
 		a.handleMe(w, r)
+		return
+	case "/api/v1/me/password":
+		a.handleChangePassword(w, r)
 		return
 	case "/api/v1/register":
 		a.handleRegister(w, r)

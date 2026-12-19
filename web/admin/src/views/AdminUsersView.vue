@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { onMounted, reactive, ref } from "vue";
 import { ElMessage, ElMessageBox } from "element-plus";
-import { Plus, Refresh, User as UserIcon, Key, Delete } from "@element-plus/icons-vue";
+import { Coin, Plus, Refresh, User as UserIcon, Key, Delete } from "@element-plus/icons-vue";
 import { api, auth } from "../api";
 import type { User } from "../types";
 
@@ -17,6 +17,45 @@ const resetVisible = ref(false);
 const resetSaving = ref(false);
 const resetTarget = ref<User | null>(null);
 const resetPassword = ref("");
+
+const quotaVisible = ref(false);
+const quotaSaving = ref(false);
+const quotaTarget = ref<User | null>(null);
+const quotaMb = ref(0);
+
+function formatBytes(n: number): string {
+  if (!n) return "0 B";
+  if (n < 1024) return `${n} B`;
+  if (n < 1024 * 1024) return `${(n / 1024).toFixed(1)} KB`;
+  if (n < 1024 * 1024 * 1024) return `${(n / 1024 / 1024).toFixed(1)} MB`;
+  return `${(n / 1024 / 1024 / 1024).toFixed(2)} GB`;
+}
+
+function openQuota(u: User) {
+  quotaTarget.value = u;
+  quotaMb.value = u.quota_bytes > 0 ? Math.round((u.quota_bytes / (1024 * 1024)) * 100) / 100 : 0;
+  quotaVisible.value = true;
+}
+
+async function saveQuota() {
+  if (!quotaTarget.value) return;
+  if (quotaMb.value < 0 || Number.isNaN(quotaMb.value)) {
+    ElMessage.warning("配额不能为负数");
+    return;
+  }
+  quotaSaving.value = true;
+  try {
+    const quotaBytes = Math.round(quotaMb.value * 1024 * 1024);
+    await api(`/admin/users/${quotaTarget.value.id}`, { method: "PATCH", body: { quota_bytes: quotaBytes } });
+    ElMessage.success(quotaBytes > 0 ? `配额已设为 ${formatBytes(quotaBytes)}` : "已取消该用户的存储配额限制");
+    quotaVisible.value = false;
+    await load(true);
+  } catch (e: any) {
+    ElMessage.error(e?.message || "设置配额失败");
+  } finally {
+    quotaSaving.value = false;
+  }
+}
 
 async function load(silent = false) {
   if (!silent) loading.value = true;
@@ -187,13 +226,22 @@ function formatDate(ts: number): string {
             </el-select>
           </template>
         </el-table-column>
+        <el-table-column label="存档 / 配额" min-width="170">
+          <template #default="{ row }">
+            <div class="quota-used" :class="{ over: row.quota_bytes > 0 && (row.save_bytes || 0) > row.quota_bytes }">
+              {{ formatBytes(row.save_bytes || 0) }} / {{ row.quota_bytes > 0 ? formatBytes(row.quota_bytes) : "不限" }}
+            </div>
+            <div class="quota-sub">{{ row.save_count || 0 }} 个云端存档</div>
+          </template>
+        </el-table-column>
         <el-table-column label="状态" width="100">
           <template #default="{ row }">
             <span class="status-tag" :class="row.disabled ? 'off' : 'on'">{{ row.disabled ? "已禁用" : "正常" }}</span>
           </template>
         </el-table-column>
-        <el-table-column label="操作" width="280" fixed="right">
+        <el-table-column label="操作" width="350" fixed="right">
           <template #default="{ row }">
+            <el-button link type="primary" @click="openQuota(row)"><el-icon><Coin /></el-icon>配额</el-button>
             <el-button link type="primary" @click="openReset(row)"><el-icon><Key /></el-icon>重置密码</el-button>
             <el-button v-if="row.id !== auth.user?.id" link :type="row.disabled ? 'success' : 'warning'" :loading="busyId === row.id" @click="toggleDisabled(row)">
               {{ row.disabled ? "启用" : "禁用" }}
@@ -229,6 +277,21 @@ function formatDate(ts: number): string {
       <template #footer>
         <el-button @click="addVisible = false">取消</el-button>
         <el-button type="primary" :loading="addSaving" @click="createUser">创建用户</el-button>
+      </template>
+    </el-dialog>
+
+    <el-dialog v-model="quotaVisible" :title="`存档配额 · ${quotaTarget?.username || ''}`" width="min(420px, 94vw)">
+      <el-form label-position="top" @submit.prevent>
+        <el-form-item label="配额上限（MB，0 表示不限制）">
+          <el-input-number v-model="quotaMb" :min="0" :max="1048576" :step="64" :precision="0" controls-position="right" style="width: 100%" />
+        </el-form-item>
+      </el-form>
+      <p class="dialog-hint">
+        当前已用 {{ formatBytes(quotaTarget?.save_bytes || 0) }}（{{ quotaTarget?.save_count || 0 }} 个云端存档）。超出配额后，游戏内新存档、导入与历史恢复会被拒绝；已有存档与快照不受影响。
+      </p>
+      <template #footer>
+        <el-button @click="quotaVisible = false">取消</el-button>
+        <el-button type="primary" :loading="quotaSaving" @click="saveQuota">保存配额</el-button>
       </template>
     </el-dialog>
 
@@ -323,6 +386,20 @@ function formatDate(ts: number): string {
   color: var(--muted);
   font-size: 12.5px;
   line-height: 1.7;
+}
+.quota-used {
+  font-size: 12.5px;
+  font-weight: 600;
+  color: var(--text);
+  white-space: nowrap;
+}
+.quota-used.over {
+  color: #ffb3ba;
+}
+.quota-sub {
+  margin-top: 2px;
+  color: var(--faint);
+  font-size: 11.5px;
 }
 .empty-box.small {
   padding: 36px 18px;

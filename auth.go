@@ -242,6 +242,87 @@ func (a *App) startManagerSession(w http.ResponseWriter, userID int64) {
 	a.setSessionCookie(w, tok, int(a.cfg.sessionTTL().Seconds()))
 }
 
+type loginAttempt struct {
+	fails       int
+	last        time.Time
+	lockedUntil time.Time
+}
+
+func clientIP(r *http.Request) string {
+	host, _, err := net.SplitHostPort(r.RemoteAddr)
+	if err == nil && host != "" {
+		return host
+	}
+	return r.RemoteAddr
+}
+
+// loginBlocked reports whether the IP currently has a temporary login lockout.
+func (a *App) loginBlocked(key string) (bool, int) {
+	a.loginMu.Lock()
+	defer a.loginMu.Unlock()
+	at := a.loginAttempts[key]
+	if at == nil || at.lockedUntil.IsZero() {
+		return false, 0
+	}
+	now := time.Now()
+	if !now.Before(at.lockedUntil) {
+		delete(a.loginAttempts, key)
+		return false, 0
+	}
+	retry := int(at.lockedUntil.Sub(now) / time.Second)
+	if at.lockedUntil.Sub(now)%time.Second != 0 {
+		retry++
+	}
+	if retry < 1 {
+		retry = 1
+	}
+	return true, retry
+}
+
+func (a *App) recordLoginFailure(key string) {
+	if a.cfg.LoginMaxFails <= 0 {
+		return
+	}
+	lockMinutes := a.cfg.LoginLockMinutes
+	if lockMinutes < 1 {
+		lockMinutes = 5
+	}
+	lockFor := time.Duration(lockMinutes) * time.Minute
+	now := time.Now()
+	a.loginMu.Lock()
+	defer a.loginMu.Unlock()
+	if a.loginAttempts == nil {
+		a.loginAttempts = map[string]*loginAttempt{}
+	}
+	if len(a.loginAttempts) > 2000 {
+		for k, v := range a.loginAttempts {
+			if now.After(v.lockedUntil) && now.Sub(v.last) > lockFor {
+				delete(a.loginAttempts, k)
+			}
+		}
+	}
+	at := a.loginAttempts[key]
+	if at == nil {
+		at = &loginAttempt{}
+		a.loginAttempts[key] = at
+	} else if !at.lockedUntil.IsZero() || now.Sub(at.last) > lockFor {
+		at.fails = 0
+		at.lockedUntil = time.Time{}
+	}
+	at.fails++
+	at.last = now
+	if at.fails >= a.cfg.LoginMaxFails {
+		at.lockedUntil = now.Add(lockFor)
+		at.fails = 0
+	}
+}
+
+func (a *App) clearLoginAttempts(key string) {
+	a.loginMu.Lock()
+	delete(a.loginAttempts, key)
+	a.loginMu.Unlock()
+}
+
 func (a *App) handleLogin(w http.ResponseWriter, r *http.Request) {
 	if r.Method != http.MethodPost {
 		writeError(w, 405, "method not allowed")
@@ -256,8 +337,15 @@ func (a *App) handleLogin(w http.ResponseWriter, r *http.Request) {
 		writeError(w, 400, "请求格式错误")
 		return
 	}
+	limitKey := "ip:" + clientIP(r)
+	if locked, retry := a.loginBlocked(limitKey); locked {
+		w.Header().Set("Retry-After", strconv.Itoa(retry))
+		writeError(w, 429, "登录尝试过于频繁，请稍后再试")
+		return
+	}
 	u, err := a.store.GetUserByUsername(strings.TrimSpace(req.Username))
 	if err != nil || !verifyPassword(req.Password, u.PasswordHash) {
+		a.recordLoginFailure(limitKey)
 		writeError(w, 401, "用户名或密码错误")
 		return
 	}
@@ -265,8 +353,59 @@ func (a *App) handleLogin(w http.ResponseWriter, r *http.Request) {
 		writeError(w, 403, "账号已被禁用")
 		return
 	}
+	a.clearLoginAttempts(limitKey)
 	a.startManagerSession(w, u.ID)
 	writeJSON(w, 200, map[string]any{"user": u})
+}
+
+// handleChangePassword lets a logged-in user rotate their own password. Other
+// manager sessions and all active game runtime sessions are revoked.
+func (a *App) handleChangePassword(w http.ResponseWriter, r *http.Request) {
+	if r.Method != http.MethodPost {
+		writeError(w, 405, "method not allowed")
+		return
+	}
+	if !sameOrigin(r) {
+		writeError(w, 403, "跨站请求被拒绝")
+		return
+	}
+	u, ok := a.currentManagerUser(r)
+	if !ok {
+		writeError(w, 401, "未登录或登录已过期")
+		return
+	}
+	var req struct {
+		OldPassword string `json:"old_password"`
+		NewPassword string `json:"new_password"`
+	}
+	if err := readJSON(r, &req); err != nil {
+		writeError(w, 400, "请求格式错误")
+		return
+	}
+	if req.OldPassword == "" || req.NewPassword == "" {
+		writeError(w, 400, "请填写当前密码和新密码")
+		return
+	}
+	if !verifyPassword(req.OldPassword, u.PasswordHash) {
+		writeError(w, 400, "当前密码不正确")
+		return
+	}
+	hash, err := hashPassword(req.NewPassword)
+	if err != nil {
+		writeError(w, 500, "密码处理失败")
+		return
+	}
+	if err := a.store.UpdateUserPassword(u.ID, hash); err != nil {
+		writeError(w, 500, "修改密码失败")
+		return
+	}
+	keep := ""
+	if tok := bearerOrCookie(r); tok != "" {
+		keep = sha256hex(tok)
+	}
+	_ = a.store.DeleteOtherSessions(u.ID, keep)
+	a.store.DeleteRuntimeSessionsByUser(u.ID)
+	writeJSON(w, 200, map[string]any{"ok": true})
 }
 
 func (a *App) handleLogout(w http.ResponseWriter, r *http.Request) {
@@ -335,6 +474,12 @@ func (a *App) handleRegister(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, 201, map[string]any{"user": u})
 }
 
+type AdminUserView struct {
+	User
+	SaveCount int64 `json:"save_count"`
+	SaveBytes int64 `json:"save_bytes"`
+}
+
 func (a *App) handleAdminUsers(w http.ResponseWriter, r *http.Request) {
 	switch r.Method {
 	case http.MethodGet:
@@ -343,7 +488,13 @@ func (a *App) handleAdminUsers(w http.ResponseWriter, r *http.Request) {
 			writeError(w, 500, "读取用户失败")
 			return
 		}
-		writeJSON(w, 200, map[string]any{"users": users})
+		usage, _ := a.store.UserUsage()
+		views := make([]AdminUserView, 0, len(users))
+		for _, u := range users {
+			c := usage[u.ID]
+			views = append(views, AdminUserView{User: u, SaveCount: c[0], SaveBytes: c[1]})
+		}
+		writeJSON(w, 200, map[string]any{"users": views})
 	case http.MethodPost:
 		var req struct {
 			Username string `json:"username"`
@@ -391,12 +542,17 @@ func (a *App) handleAdminUserByID(w http.ResponseWriter, r *http.Request) {
 	me, _ := a.currentManagerUser(r)
 	if r.Method == http.MethodPatch {
 		var req struct {
-			Role     *string `json:"role"`
-			Disabled *bool   `json:"disabled"`
-			Password *string `json:"password"`
+			Role       *string `json:"role"`
+			Disabled   *bool   `json:"disabled"`
+			Password   *string `json:"password"`
+			QuotaBytes *int64  `json:"quota_bytes"`
 		}
 		if err := readJSON(r, &req); err != nil {
 			writeError(w, 400, "请求格式错误")
+			return
+		}
+		if req.QuotaBytes != nil && *req.QuotaBytes < 0 {
+			writeError(w, 400, "存储配额不能为负数")
 			return
 		}
 		target, err := a.store.GetUser(id)
@@ -431,6 +587,12 @@ func (a *App) handleAdminUserByID(w http.ResponseWriter, r *http.Request) {
 		if err := a.store.UpdateUser(id, role, disabled, hash); err != nil {
 			writeError(w, 500, "更新失败")
 			return
+		}
+		if req.QuotaBytes != nil {
+			if err := a.store.UpdateUserQuota(id, *req.QuotaBytes); err != nil {
+				writeError(w, 500, "更新配额失败")
+				return
+			}
 		}
 		if disabled {
 			a.store.DeleteRuntimeSessionsByUser(id)

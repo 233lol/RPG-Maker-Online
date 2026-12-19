@@ -27,6 +27,9 @@ type Config struct {
 	SessionTTLDays   int
 	RuntimeTTLHours  int
 	AllowOpenRegistr bool
+	SnapshotLimit    int
+	LoginMaxFails    int
+	LoginLockMinutes int
 }
 
 func env(key, fallback string) string {
@@ -60,6 +63,18 @@ func envInt(key string, fallback int) int {
 	return n
 }
 
+func envNonNegInt(key string, fallback int) int {
+	v := strings.TrimSpace(os.Getenv(key))
+	if v == "" {
+		return fallback
+	}
+	n, err := strconv.Atoi(v)
+	if err != nil || n < 0 {
+		return fallback
+	}
+	return n
+}
+
 func loadConfig() Config {
 	cfg := Config{}
 	flag.StringVar(&cfg.Addr, "addr", env("RMO_ADDR", "127.0.0.1:8080"), "listen address")
@@ -78,8 +93,20 @@ func loadConfig() Config {
 	flag.IntVar(&cfg.SessionTTLDays, "session-days", envInt("RMO_SESSION_DAYS", 30), "manager session lifetime in days")
 	flag.IntVar(&cfg.RuntimeTTLHours, "runtime-hours", envInt("RMO_RUNTIME_HOURS", 24), "game runtime session lifetime in hours")
 	flag.BoolVar(&cfg.AllowOpenRegistr, "open-registration", envBool("RMO_ALLOW_REGISTRATION", false), "allow self-registration")
+	flag.IntVar(&cfg.SnapshotLimit, "snapshot-limit", envInt("RMO_SNAPSHOT_LIMIT", 20), "maximum save snapshots kept per user and game")
+	flag.IntVar(&cfg.LoginMaxFails, "login-max-fails", envNonNegInt("RMO_LOGIN_MAX_FAILS", 10), "failed login attempts per IP before temporary lock (0 disables)")
+	flag.IntVar(&cfg.LoginLockMinutes, "login-lock-minutes", envInt("RMO_LOGIN_LOCK_MINUTES", 5), "login lock duration in minutes")
 	flag.Parse()
 
+	if cfg.SnapshotLimit < 1 {
+		cfg.SnapshotLimit = 1
+	}
+	if cfg.LoginMaxFails < 0 {
+		cfg.LoginMaxFails = 0
+	}
+	if cfg.LoginLockMinutes < 1 {
+		cfg.LoginLockMinutes = 1
+	}
 	cfg.MaxSaveBytes *= 1024 * 1024
 	for _, r := range strings.Split(roots, ";") {
 		r = strings.TrimSpace(r)

@@ -3,6 +3,9 @@ export interface User {
   username: string;
   role: "admin" | "user";
   disabled: boolean;
+  quota_bytes: number;
+  save_count?: number;
+  save_bytes?: number;
   created_at: number;
 }
 
@@ -75,12 +78,23 @@ export interface EventItem {
   created_at: number;
 }
 
+export interface Snapshot {
+  id: number;
+  name: string;
+  note: string;
+  file_count: number;
+  total_size: number;
+  created_at: number;
+}
+
 export interface GameDetail {
   game: GameFull;
   favorite: boolean;
   last_played_at: number | null;
   play_count: number;
   saves: SaveMeta[];
+  snapshots: Snapshot[];
+  snapshot_limit: number;
   max_save_bytes: number;
   is_admin: boolean;
   has_icon: boolean;
@@ -111,6 +125,7 @@ export interface AdminInfo {
   history_keep: number;
   game_domain: string;
   allow_registration: boolean;
+  snapshot_limit: number;
 }
 
 export interface GameListResponse {

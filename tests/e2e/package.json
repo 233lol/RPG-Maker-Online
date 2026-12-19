@@ -11,6 +11,7 @@
     "tablet": "node tablet.mjs",
     "features": "node features.mjs",
     "cheat": "node cheat.mjs",
+    "snapshots": "node snapshots.mjs",
     "shots": "node ui-shots.mjs"
   },
   "devDependencies": {

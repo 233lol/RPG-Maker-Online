@@ -52,6 +52,7 @@ func newTestEnv(t *testing.T) *testEnv {
 	cfg := Config{
 		DataDir: dataDir, GameBaseDomain: "localhost", GameScheme: "http",
 		MaxSaveBytes: 1 << 20, HistoryKeep: 3, SessionTTLDays: 1, RuntimeTTLHours: 1,
+		SnapshotLimit: 5, LoginMaxFails: 10, LoginLockMinutes: 5,
 	}
 	st, err := OpenStore(dataDir)
 	if err != nil {
@@ -708,6 +709,356 @@ func TestInjectGameHTMLNormalizesViewport(t *testing.T) {
 	out3 := injectGameHTML([]byte(`<body>hi</body>`), "<script>BOOT</script>")
 	if !strings.HasPrefix(out3, `<meta name="viewport"`) || !strings.Contains(out3, "<script>BOOT</script>") {
 		t.Errorf("viewport/boot not prepended when head is missing: %s", out3)
+	}
+}
+
+func TestSaveSnapshotCreateRestoreDownloadAndLimit(t *testing.T) {
+	env := newTestEnv(t)
+	env.setupAndRegister()
+	env.app.cfg.SnapshotLimit = 2
+	_, rt := env.launchRuntime()
+	host := env.game.Key + ".localhost"
+	gameOrigin := "http://" + host
+	gid := jsonNumber(env.game.ID)
+	admin, err := env.store.GetUserByUsername("admin")
+	if err != nil {
+		t.Fatal(err)
+	}
+	put := func(base int, name, body string) {
+		t.Helper()
+		res := env.request(http.MethodPut, host, "/_rmo/api/files/"+name, []byte(body), []*http.Cookie{rt},
+			map[string]string{"X-RMO-Base-Version": jsonNumber(int64(base)), "Origin": gameOrigin})
+		if res.StatusCode != 200 {
+			t.Fatalf("PUT %s base %d status=%d body=%s", name, base, res.StatusCode, readBody(t, res))
+		}
+		res.Body.Close()
+	}
+	managerReq := func(method, target string, body []byte, contentType string) *http.Response {
+		h := map[string]string{"Origin": "http://localhost"}
+		if contentType != "" {
+			h["Content-Type"] = contentType
+		}
+		return env.request(method, "localhost", target, body, []*http.Cookie{env.cookie}, h)
+	}
+
+	// No saves yet: snapshot creation must fail cleanly.
+	res := managerReq(http.MethodPost, "/api/v1/games/"+gid+"/snapshots", jsonBody(t, map[string]string{"name": "empty"}), "application/json")
+	if res.StatusCode != 400 {
+		t.Fatalf("snapshot with no saves status=%d body=%s", res.StatusCode, readBody(t, res))
+	}
+	res.Body.Close()
+
+	put(0, "file1.rpgsave", "save-one-v1")
+	put(0, "file2.rpgsave", "save-two-v1")
+
+	// Create snapshot #1 and #2, then hit the configured limit of 2.
+	res = managerReq(http.MethodPost, "/api/v1/games/"+gid+"/snapshots", jsonBody(t, map[string]string{"name": "Chapter 1", "note": "before boss"}), "application/json")
+	if res.StatusCode != 201 {
+		t.Fatalf("create snapshot status=%d body=%s", res.StatusCode, readBody(t, res))
+	}
+	var created struct {
+		Snapshot Snapshot `json:"snapshot"`
+	}
+	_ = json.NewDecoder(res.Body).Decode(&created)
+	res.Body.Close()
+	if created.Snapshot.ID == 0 || created.Snapshot.FileCount != 2 || created.Snapshot.TotalSize != int64(len("save-one-v1")+len("save-two-v1")) {
+		t.Fatalf("unexpected snapshot: %+v", created.Snapshot)
+	}
+	res = managerReq(http.MethodPost, "/api/v1/games/"+gid+"/snapshots", jsonBody(t, map[string]string{"name": "Chapter 2"}), "application/json")
+	if res.StatusCode != 201 {
+		t.Fatalf("create second snapshot status=%d body=%s", res.StatusCode, readBody(t, res))
+	}
+	var second struct {
+		Snapshot Snapshot `json:"snapshot"`
+	}
+	_ = json.NewDecoder(res.Body).Decode(&second)
+	res.Body.Close()
+	res = managerReq(http.MethodPost, "/api/v1/games/"+gid+"/snapshots", jsonBody(t, map[string]string{"name": "over limit"}), "application/json")
+	if res.StatusCode != 409 {
+		t.Fatalf("snapshot over limit status=%d body=%s", res.StatusCode, readBody(t, res))
+	}
+	res.Body.Close()
+
+	// Game detail exposes snapshots and the configured limit.
+	res = env.request(http.MethodGet, "localhost", "/api/v1/games/"+gid, nil, []*http.Cookie{env.cookie}, nil)
+	var detail struct {
+		Snapshots     []Snapshot `json:"snapshots"`
+		SnapshotLimit int        `json:"snapshot_limit"`
+	}
+	_ = json.NewDecoder(res.Body).Decode(&detail)
+	res.Body.Close()
+	if len(detail.Snapshots) != 2 || detail.SnapshotLimit != 2 {
+		t.Fatalf("detail snapshots=%d limit=%d", len(detail.Snapshots), detail.SnapshotLimit)
+	}
+
+	// Mutate after snapshot #1: update file1, delete file2, add file3.
+	put(1, "file1.rpgsave", "save-one-v2")
+	res = env.request(http.MethodDelete, host, "/_rmo/api/files/file2.rpgsave", nil, []*http.Cookie{rt},
+		map[string]string{"X-RMO-Base-Version": "1", "Origin": gameOrigin})
+	if res.StatusCode != 200 {
+		t.Fatalf("delete file2 status=%d body=%s", res.StatusCode, readBody(t, res))
+	}
+	res.Body.Close()
+	put(0, "file3.rpgsave", "new-after-snapshot")
+
+	// Download snapshot zip.
+	res = managerReq(http.MethodGet, "/api/v1/games/"+gid+"/snapshots/"+jsonNumber(created.Snapshot.ID)+"/download", nil, "")
+	zipData := readBody(t, res)
+	if res.StatusCode != 200 || !strings.HasPrefix(zipData, "PK") {
+		t.Fatalf("snapshot download status=%d len=%d", res.StatusCode, len(zipData))
+	}
+
+	// Restore snapshot #1: file1/file2 return to v1 content, file3 is tombstoned.
+	res = managerReq(http.MethodPost, "/api/v1/games/"+gid+"/snapshots/"+jsonNumber(created.Snapshot.ID)+"/restore", nil, "")
+	if res.StatusCode != 200 {
+		t.Fatalf("restore snapshot status=%d body=%s", res.StatusCode, readBody(t, res))
+	}
+	var restored struct {
+		Restored []string `json:"restored"`
+		Removed  []string `json:"removed"`
+	}
+	_ = json.NewDecoder(res.Body).Decode(&restored)
+	res.Body.Close()
+	if len(restored.Restored) != 2 || len(restored.Removed) != 1 || restored.Removed[0] != "file3.rpgsave" {
+		t.Fatalf("unexpected restore result: %+v", restored)
+	}
+	f1, _ := env.store.GetSaveFileByName(admin.ID, env.game.ID, "file1.rpgsave")
+	if string(f1.Data) != "save-one-v1" || f1.Version != 3 || f1.Deleted {
+		t.Fatalf("file1 after restore: data=%q version=%d deleted=%v", f1.Data, f1.Version, f1.Deleted)
+	}
+	f2, _ := env.store.GetSaveFileByName(admin.ID, env.game.ID, "file2.rpgsave")
+	if string(f2.Data) != "save-two-v1" || f2.Deleted {
+		t.Fatalf("file2 after restore: data=%q deleted=%v", f2.Data, f2.Deleted)
+	}
+	f3, _ := env.store.GetSaveFileByName(admin.ID, env.game.ID, "file3.rpgsave")
+	if !f3.Deleted {
+		t.Fatalf("file3 should be tombstoned after restore")
+	}
+	revs, _ := env.store.ListRevisions(f1.ID)
+	if len(revs) == 0 || revs[0].Reason != "snapshot" {
+		t.Fatalf("expected snapshot revision for file1, got %+v", revs)
+	}
+
+	// Deleting a snapshot frees the slot; deleting again is 404.
+	res = managerReq(http.MethodDelete, "/api/v1/games/"+gid+"/snapshots/"+jsonNumber(second.Snapshot.ID), nil, "")
+	if res.StatusCode != 200 {
+		t.Fatalf("delete snapshot status=%d body=%s", res.StatusCode, readBody(t, res))
+	}
+	res.Body.Close()
+	res = managerReq(http.MethodDelete, "/api/v1/games/"+gid+"/snapshots/"+jsonNumber(second.Snapshot.ID), nil, "")
+	if res.StatusCode != 404 {
+		t.Fatalf("delete missing snapshot status=%d", res.StatusCode)
+	}
+	res.Body.Close()
+
+	// Regular players cannot see or restore the admin's snapshot.
+	player, err := env.store.CreateUser("player", "x", "user")
+	if err != nil {
+		t.Fatal(err)
+	}
+	playerSess := randomToken(16)
+	_ = env.store.CreateSession(sha256hex(playerSess), player.ID, time.Now().Add(time.Hour).Unix())
+	pc := &http.Cookie{Name: sessionCookie, Value: playerSess}
+	res = env.request(http.MethodGet, "localhost", "/api/v1/games/"+gid+"/snapshots", nil, []*http.Cookie{pc}, nil)
+	if res.StatusCode != 200 {
+		t.Fatalf("player list snapshots status=%d", res.StatusCode)
+	}
+	var playerList struct {
+		Snapshots []Snapshot `json:"snapshots"`
+	}
+	_ = json.NewDecoder(res.Body).Decode(&playerList)
+	res.Body.Close()
+	if len(playerList.Snapshots) != 0 {
+		t.Fatalf("player saw %d admin snapshots", len(playerList.Snapshots))
+	}
+	res = env.request(http.MethodPost, "localhost", "/api/v1/games/"+gid+"/snapshots/"+jsonNumber(created.Snapshot.ID)+"/restore", nil, []*http.Cookie{pc},
+		map[string]string{"Origin": "http://localhost"})
+	if res.StatusCode != 404 {
+		t.Fatalf("player restore admin snapshot status=%d, want 404", res.StatusCode)
+	}
+	res.Body.Close()
+}
+
+func TestUserQuotaEnforced(t *testing.T) {
+	env := newTestEnv(t)
+	env.setupAndRegister()
+	_, rt := env.launchRuntime()
+	host := env.game.Key + ".localhost"
+	gameOrigin := "http://" + host
+	admin, _ := env.store.GetUserByUsername("admin")
+	uid := jsonNumber(admin.ID)
+
+	// Admin sets a 10-byte quota for the user.
+	res := env.request(http.MethodPatch, "localhost", "/api/v1/admin/users/"+uid, jsonBody(t, map[string]int64{"quota_bytes": 10}),
+		[]*http.Cookie{env.cookie}, map[string]string{"Content-Type": "application/json", "Origin": "http://localhost"})
+	if res.StatusCode != 200 {
+		t.Fatalf("set quota status=%d body=%s", res.StatusCode, readBody(t, res))
+	}
+	var patched struct {
+		User User `json:"user"`
+	}
+	_ = json.NewDecoder(res.Body).Decode(&patched)
+	res.Body.Close()
+	if patched.User.QuotaBytes != 10 {
+		t.Fatalf("quota_bytes=%d, want 10", patched.User.QuotaBytes)
+	}
+	// Negative quota is rejected.
+	res = env.request(http.MethodPatch, "localhost", "/api/v1/admin/users/"+uid, jsonBody(t, map[string]int64{"quota_bytes": -1}),
+		[]*http.Cookie{env.cookie}, map[string]string{"Content-Type": "application/json", "Origin": "http://localhost"})
+	if res.StatusCode != 400 {
+		t.Fatalf("negative quota status=%d, want 400", res.StatusCode)
+	}
+	res.Body.Close()
+
+	put := func(base int, name, body string) *http.Response {
+		return env.request(http.MethodPut, host, "/_rmo/api/files/"+name, []byte(body), []*http.Cookie{rt},
+			map[string]string{"X-RMO-Base-Version": jsonNumber(int64(base)), "Origin": gameOrigin})
+	}
+	res = put(0, "file1.rpgsave", "123456")
+	if res.StatusCode != 200 {
+		t.Fatalf("first save status=%d body=%s", res.StatusCode, readBody(t, res))
+	}
+	res.Body.Close()
+	res = put(0, "file2.rpgsave", "12345") // total 11 > 10
+	if res.StatusCode != 413 {
+		t.Fatalf("over quota save status=%d body=%s", res.StatusCode, readBody(t, res))
+	}
+	res.Body.Close()
+	// Overwriting the same file within quota is allowed.
+	res = put(1, "file1.rpgsave", "1234567890")
+	if res.StatusCode != 200 {
+		t.Fatalf("overwrite within quota status=%d body=%s", res.StatusCode, readBody(t, res))
+	}
+	res.Body.Close()
+	// Manager import is also blocked by quota.
+	big := bytes.Repeat([]byte("a"), 10)
+	if _, err := env.store.ManagerPutSave(admin.ID, env.game.ID, "big.rpgsave", big, sha256bytes(big), "import", 3); err != errQuotaExceeded {
+		t.Fatalf("ManagerPutSave over quota err=%v, want errQuotaExceeded", err)
+	}
+	// Deleting the active save frees space for a new file.
+	res = env.request(http.MethodDelete, host, "/_rmo/api/files/file1.rpgsave", nil, []*http.Cookie{rt},
+		map[string]string{"X-RMO-Base-Version": "2", "Origin": gameOrigin})
+	if res.StatusCode != 200 {
+		t.Fatalf("delete file1 status=%d", res.StatusCode)
+	}
+	res.Body.Close()
+	res = put(0, "file2.rpgsave", "x")
+	if res.StatusCode != 200 {
+		t.Fatalf("save after freeing quota status=%d body=%s", res.StatusCode, readBody(t, res))
+	}
+	res.Body.Close()
+	// Admin user list reports quota and usage.
+	res = env.request(http.MethodGet, "localhost", "/api/v1/admin/users", nil, []*http.Cookie{env.cookie}, nil)
+	var users struct {
+		Users []AdminUserView `json:"users"`
+	}
+	_ = json.NewDecoder(res.Body).Decode(&users)
+	res.Body.Close()
+	if len(users.Users) != 1 || users.Users[0].QuotaBytes != 10 || users.Users[0].SaveBytes != 1 || users.Users[0].SaveCount != 1 {
+		t.Fatalf("unexpected admin users view: %+v", users.Users)
+	}
+}
+
+func TestChangePasswordRevokesOtherSessions(t *testing.T) {
+	env := newTestEnv(t)
+	env.setupAndRegister()
+	_, rt := env.launchRuntime()
+	host := env.game.Key + ".localhost"
+
+	// Second manager login for the same user.
+	res := env.request(http.MethodPost, "localhost", "/api/v1/login", jsonBody(t, map[string]string{"username": "admin", "password": "password123"}),
+		nil, map[string]string{"Content-Type": "application/json", "Origin": "http://localhost"})
+	if res.StatusCode != 200 {
+		t.Fatalf("second login status=%d", res.StatusCode)
+	}
+	otherCookie := findCookie(res.Cookies(), sessionCookie)
+	res.Body.Close()
+	if otherCookie == nil {
+		t.Fatal("no cookie from second login")
+	}
+
+	// Wrong current password must fail.
+	res = env.request(http.MethodPost, "localhost", "/api/v1/me/password", jsonBody(t, map[string]string{"old_password": "wrong", "new_password": "newpass"}),
+		[]*http.Cookie{env.cookie}, map[string]string{"Content-Type": "application/json", "Origin": "http://localhost"})
+	if res.StatusCode != 400 {
+		t.Fatalf("wrong old password status=%d, want 400", res.StatusCode)
+	}
+	res.Body.Close()
+
+	res = env.request(http.MethodPost, "localhost", "/api/v1/me/password", jsonBody(t, map[string]string{"old_password": "password123", "new_password": "newpass"}),
+		[]*http.Cookie{env.cookie}, map[string]string{"Content-Type": "application/json", "Origin": "http://localhost"})
+	if res.StatusCode != 200 {
+		t.Fatalf("change password status=%d body=%s", res.StatusCode, readBody(t, res))
+	}
+	res.Body.Close()
+
+	// Current session remains valid; other manager session and runtime session are revoked.
+	res = env.request(http.MethodGet, "localhost", "/api/v1/me", nil, []*http.Cookie{env.cookie}, nil)
+	if res.StatusCode != 200 {
+		t.Fatalf("current session after password change=%d", res.StatusCode)
+	}
+	res.Body.Close()
+	res = env.request(http.MethodGet, "localhost", "/api/v1/me", nil, []*http.Cookie{otherCookie}, nil)
+	if res.StatusCode != 401 {
+		t.Fatalf("other session after password change=%d, want 401", res.StatusCode)
+	}
+	res.Body.Close()
+	res = env.request(http.MethodGet, host, "/", nil, []*http.Cookie{rt}, nil)
+	if res.StatusCode != 401 {
+		t.Fatalf("runtime session after password change=%d, want 401", res.StatusCode)
+	}
+	res.Body.Close()
+
+	// Old password no longer works; new password does.
+	res = env.request(http.MethodPost, "localhost", "/api/v1/login", jsonBody(t, map[string]string{"username": "admin", "password": "password123"}),
+		nil, map[string]string{"Content-Type": "application/json", "Origin": "http://localhost"})
+	if res.StatusCode != 401 {
+		t.Fatalf("old password login status=%d, want 401", res.StatusCode)
+	}
+	res.Body.Close()
+	res = env.request(http.MethodPost, "localhost", "/api/v1/login", jsonBody(t, map[string]string{"username": "admin", "password": "newpass"}),
+		nil, map[string]string{"Content-Type": "application/json", "Origin": "http://localhost"})
+	if res.StatusCode != 200 {
+		t.Fatalf("new password login status=%d", res.StatusCode)
+	}
+	res.Body.Close()
+}
+
+func TestLoginRateLimit(t *testing.T) {
+	env := newTestEnv(t)
+	env.setupAndRegister()
+	env.app.cfg.LoginMaxFails = 3
+	env.app.cfg.LoginLockMinutes = 5
+	login := func(password string) *http.Response {
+		return env.request(http.MethodPost, "localhost", "/api/v1/login", jsonBody(t, map[string]string{"username": "admin", "password": password}),
+			nil, map[string]string{"Content-Type": "application/json", "Origin": "http://localhost"})
+	}
+	for i := 0; i < 3; i++ {
+		res := login("wrong")
+		if res.StatusCode != 401 {
+			t.Fatalf("failed login %d status=%d, want 401", i, res.StatusCode)
+		}
+		res.Body.Close()
+	}
+	res := login("password123")
+	if res.StatusCode != 429 {
+		t.Fatalf("locked login status=%d, want 429", res.StatusCode)
+	}
+	if res.Header.Get("Retry-After") == "" {
+		t.Error("429 response missing Retry-After header")
+	}
+	res.Body.Close()
+
+	// Another IP is unaffected by the lock.
+	req := httptest.NewRequest(http.MethodPost, "http://localhost/api/v1/login", bytes.NewReader(jsonBody(t, map[string]string{"username": "admin", "password": "password123"})))
+	req.Host = "localhost"
+	req.RemoteAddr = "198.51.100.7:4444"
+	req.Header.Set("Content-Type", "application/json")
+	req.Header.Set("Origin", "http://localhost")
+	rec := httptest.NewRecorder()
+	env.app.ServeHTTP(rec, req)
+	if rec.Code != 200 {
+		t.Fatalf("other IP login status=%d body=%s", rec.Code, rec.Body.String())
 	}
 }
 

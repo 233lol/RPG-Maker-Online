@@ -14,8 +14,11 @@ import (
 )
 
 var (
-	errNotFound = errors.New("not found")
-	errConflict = errors.New("conflict")
+	errNotFound      = errors.New("not found")
+	errConflict      = errors.New("conflict")
+	errQuotaExceeded = errors.New("quota exceeded")
+	errSnapshotLimit = errors.New("snapshot limit reached")
+	errNoSaves       = errors.New("no saves")
 )
 
 type Store struct {
@@ -28,6 +31,7 @@ type User struct {
 	PasswordHash string `json:"-"`
 	Role         string `json:"role"`
 	Disabled     bool   `json:"disabled"`
+	QuotaBytes   int64  `json:"quota_bytes"`
 	CreatedAt    int64  `json:"created_at"`
 }
 
@@ -188,16 +192,70 @@ func (s *Store) migrate() error {
 			message TEXT NOT NULL,
 			created_at INTEGER NOT NULL
 		)`,
+		`CREATE TABLE IF NOT EXISTS save_snapshots (
+			id INTEGER PRIMARY KEY AUTOINCREMENT,
+			user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+			game_id INTEGER NOT NULL REFERENCES games(id) ON DELETE CASCADE,
+			name TEXT NOT NULL,
+			note TEXT NOT NULL DEFAULT '',
+			file_count INTEGER NOT NULL,
+			total_size INTEGER NOT NULL,
+			created_at INTEGER NOT NULL
+		)`,
+		`CREATE TABLE IF NOT EXISTS save_snapshot_files (
+			snapshot_id INTEGER NOT NULL REFERENCES save_snapshots(id) ON DELETE CASCADE,
+			name TEXT NOT NULL,
+			data BLOB NOT NULL,
+			size INTEGER NOT NULL,
+			sha256 TEXT NOT NULL,
+			version INTEGER NOT NULL DEFAULT 0,
+			PRIMARY KEY (snapshot_id, name)
+		)`,
 		`CREATE INDEX IF NOT EXISTS idx_saves_user_game ON save_files(user_id, game_id)`,
 		`CREATE INDEX IF NOT EXISTS idx_revisions_file ON save_revisions(save_file_id, version DESC)`,
 		`CREATE INDEX IF NOT EXISTS idx_events_game ON game_events(game_id, id DESC)`,
+		`CREATE INDEX IF NOT EXISTS idx_snapshots_user_game ON save_snapshots(user_id, game_id, id DESC)`,
 	}
 	for _, stmt := range stmts {
 		if _, err := s.db.Exec(stmt); err != nil {
 			return fmt.Errorf("migrate: %w", err)
 		}
 	}
+	if err := s.ensureColumn("users", "quota_bytes", "INTEGER NOT NULL DEFAULT 0"); err != nil {
+		return fmt.Errorf("migrate users.quota_bytes: %w", err)
+	}
 	return nil
+}
+
+// ensureColumn adds a column to an existing table when it is missing. This is
+// the lightweight migration path used by older databases created before the
+// column existed (CREATE TABLE IF NOT EXISTS does not alter existing tables).
+func (s *Store) ensureColumn(table, column, ddl string) error {
+	rows, err := s.db.Query(`PRAGMA table_info(` + table + `)`)
+	if err != nil {
+		return err
+	}
+	found := false
+	for rows.Next() {
+		var cid, notNull, pk int
+		var name, ctype string
+		var dflt sql.NullString
+		if err := rows.Scan(&cid, &name, &ctype, &notNull, &dflt, &pk); err != nil {
+			rows.Close()
+			return err
+		}
+		if strings.EqualFold(name, column) {
+			found = true
+		}
+	}
+	if err := rows.Close(); err != nil {
+		return err
+	}
+	if found {
+		return nil
+	}
+	_, err = s.db.Exec(`ALTER TABLE ` + table + ` ADD COLUMN ` + column + ` ` + ddl)
+	return err
 }
 
 func now() int64 { return time.Now().Unix() }
@@ -219,18 +277,20 @@ func (s *Store) CreateUser(username, hash, role string) (User, error) {
 	return u, nil
 }
 
+const userCols = `id,username,password_hash,role,disabled,quota_bytes,created_at`
+
 func (s *Store) GetUserByUsername(username string) (User, error) {
-	return scanUser(s.db.QueryRow(`SELECT id,username,password_hash,role,disabled,created_at FROM users WHERE username=?`, username))
+	return scanUser(s.db.QueryRow(`SELECT `+userCols+` FROM users WHERE username=?`, username))
 }
 
 func (s *Store) GetUser(id int64) (User, error) {
-	return scanUser(s.db.QueryRow(`SELECT id,username,password_hash,role,disabled,created_at FROM users WHERE id=?`, id))
+	return scanUser(s.db.QueryRow(`SELECT `+userCols+` FROM users WHERE id=?`, id))
 }
 
 func scanUser(row *sql.Row) (User, error) {
 	var u User
 	var disabled int
-	err := row.Scan(&u.ID, &u.Username, &u.PasswordHash, &u.Role, &disabled, &u.CreatedAt)
+	err := row.Scan(&u.ID, &u.Username, &u.PasswordHash, &u.Role, &disabled, &u.QuotaBytes, &u.CreatedAt)
 	if errors.Is(err, sql.ErrNoRows) {
 		return u, errNotFound
 	}
@@ -239,7 +299,7 @@ func scanUser(row *sql.Row) (User, error) {
 }
 
 func (s *Store) ListUsers() ([]User, error) {
-	rows, err := s.db.Query(`SELECT id,username,password_hash,role,disabled,created_at FROM users ORDER BY id`)
+	rows, err := s.db.Query(`SELECT ` + userCols + ` FROM users ORDER BY id`)
 	if err != nil {
 		return nil, err
 	}
@@ -248,7 +308,7 @@ func (s *Store) ListUsers() ([]User, error) {
 	for rows.Next() {
 		var u User
 		var disabled int
-		if err := rows.Scan(&u.ID, &u.Username, &u.PasswordHash, &u.Role, &disabled, &u.CreatedAt); err != nil {
+		if err := rows.Scan(&u.ID, &u.Username, &u.PasswordHash, &u.Role, &disabled, &u.QuotaBytes, &u.CreatedAt); err != nil {
 			return nil, err
 		}
 		u.Disabled = disabled != 0
@@ -264,6 +324,34 @@ func (s *Store) UpdateUser(id int64, role string, disabled bool, hash string) er
 	}
 	_, err := s.db.Exec(`UPDATE users SET role=?, disabled=? WHERE id=?`, role, boolInt(disabled), id)
 	return err
+}
+
+func (s *Store) UpdateUserPassword(id int64, hash string) error {
+	_, err := s.db.Exec(`UPDATE users SET password_hash=? WHERE id=?`, hash, id)
+	return err
+}
+
+func (s *Store) UpdateUserQuota(id, quotaBytes int64) error {
+	_, err := s.db.Exec(`UPDATE users SET quota_bytes=? WHERE id=?`, quotaBytes, id)
+	return err
+}
+
+// UserUsage returns active save counts and bytes per user.
+func (s *Store) UserUsage() (map[int64][2]int64, error) {
+	rows, err := s.db.Query(`SELECT user_id, COUNT(*), COALESCE(SUM(size),0) FROM save_files WHERE deleted_at IS NULL GROUP BY user_id`)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	out := map[int64][2]int64{}
+	for rows.Next() {
+		var uid, cnt, total int64
+		if err := rows.Scan(&uid, &cnt, &total); err != nil {
+			return nil, err
+		}
+		out[uid] = [2]int64{cnt, total}
+	}
+	return out, rows.Err()
 }
 
 func (s *Store) DeleteUser(id int64) error {
@@ -288,9 +376,9 @@ func (s *Store) CreateSession(tokenHash string, userID int64, expiresAt int64) e
 func (s *Store) GetSessionUser(tokenHash string) (User, error) {
 	var u User
 	var disabled int
-	err := s.db.QueryRow(`SELECT u.id,u.username,u.password_hash,u.role,u.disabled,u.created_at
+	err := s.db.QueryRow(`SELECT u.id,u.username,u.password_hash,u.role,u.disabled,u.quota_bytes,u.created_at
 		FROM sessions s JOIN users u ON u.id=s.user_id WHERE s.token_hash=? AND s.expires_at>?`, tokenHash, now()).
-		Scan(&u.ID, &u.Username, &u.PasswordHash, &u.Role, &disabled, &u.CreatedAt)
+		Scan(&u.ID, &u.Username, &u.PasswordHash, &u.Role, &disabled, &u.QuotaBytes, &u.CreatedAt)
 	if errors.Is(err, sql.ErrNoRows) {
 		return u, errNotFound
 	}
@@ -300,6 +388,12 @@ func (s *Store) GetSessionUser(tokenHash string) (User, error) {
 
 func (s *Store) DeleteSession(tokenHash string) error {
 	_, err := s.db.Exec(`DELETE FROM sessions WHERE token_hash=?`, tokenHash)
+	return err
+}
+
+// DeleteOtherSessions revokes every manager session for the user except keepTokenHash.
+func (s *Store) DeleteOtherSessions(userID int64, keepTokenHash string) error {
+	_, err := s.db.Exec(`DELETE FROM sessions WHERE user_id=? AND token_hash<>?`, userID, keepTokenHash)
 	return err
 }
 
@@ -358,9 +452,9 @@ func (s *Store) GetRuntimeSession(tokenHash string, gameID int64, ttl time.Durat
 	var u User
 	var disabled int
 	var expires int64
-	err := s.db.QueryRow(`SELECT u.id,u.username,u.password_hash,u.role,u.disabled,u.created_at,rs.expires_at
+	err := s.db.QueryRow(`SELECT u.id,u.username,u.password_hash,u.role,u.disabled,u.quota_bytes,u.created_at,rs.expires_at
 		FROM runtime_sessions rs JOIN users u ON u.id=rs.user_id
-		WHERE rs.token_hash=? AND rs.game_id=?`, tokenHash, gameID).Scan(&u.ID, &u.Username, &u.PasswordHash, &u.Role, &disabled, &u.CreatedAt, &expires)
+		WHERE rs.token_hash=? AND rs.game_id=?`, tokenHash, gameID).Scan(&u.ID, &u.Username, &u.PasswordHash, &u.Role, &disabled, &u.QuotaBytes, &u.CreatedAt, &expires)
 	if errors.Is(err, sql.ErrNoRows) {
 		return u, errNotFound
 	}
@@ -665,6 +759,33 @@ func (s *Store) GetSaveFileByID(id, userID, gameID int64) (SaveFile, error) {
 	return f, err
 }
 
+// checkQuota verifies that replacing/adding a save file keeps the user's active
+// saves within quota_bytes. excludeFileID removes the file being overwritten
+// from the current active total. quota_bytes <= 0 means unlimited.
+func checkQuota(tx *sql.Tx, userID, excludeFileID, addBytes int64) error {
+	var quota int64
+	if err := tx.QueryRow(`SELECT quota_bytes FROM users WHERE id=?`, userID).Scan(&quota); err != nil {
+		return err
+	}
+	if quota <= 0 {
+		return nil
+	}
+	q := `SELECT COALESCE(SUM(size),0) FROM save_files WHERE user_id=? AND deleted_at IS NULL`
+	args := []any{userID}
+	if excludeFileID > 0 {
+		q += ` AND id<>?`
+		args = append(args, excludeFileID)
+	}
+	var used int64
+	if err := tx.QueryRow(q, args...).Scan(&used); err != nil {
+		return err
+	}
+	if used+addBytes > quota {
+		return errQuotaExceeded
+	}
+	return nil
+}
+
 // PutSaveFile writes a save file transactionally with optimistic concurrency.
 // baseVersion == 0 means "must not currently exist (or must be a fresh tombstone/never created)".
 func (s *Store) PutSaveFile(userID, gameID int64, name string, data []byte, sha string, baseVersion int64, reason string, keep int) (SaveMeta, error) {
@@ -680,6 +801,9 @@ func (s *Store) PutSaveFile(userID, gameID int64, name string, data []byte, sha 
 	if errors.Is(err, sql.ErrNoRows) {
 		if baseVersion != 0 {
 			return SaveMeta{}, errConflict
+		}
+		if err := checkQuota(tx, userID, 0, int64(len(data))); err != nil {
+			return SaveMeta{}, err
 		}
 		newVersion := int64(1)
 		res, err := tx.Exec(`INSERT INTO save_files(user_id,game_id,name,data,size,sha256,version,deleted_at,created_at,updated_at) VALUES(?,?,?,?,?,?,?,NULL,?,?)`,
@@ -698,6 +822,9 @@ func (s *Store) PutSaveFile(userID, gameID int64, name string, data []byte, sha 
 	} else {
 		if version != baseVersion {
 			return SaveMeta{}, errConflict
+		}
+		if err := checkQuota(tx, userID, id, int64(len(data))); err != nil {
+			return SaveMeta{}, err
 		}
 		newVersion := version + 1
 		if _, err := tx.Exec(`UPDATE save_files SET data=?, size=?, sha256=?, version=?, deleted_at=NULL, updated_at=? WHERE id=?`,
@@ -819,6 +946,9 @@ func (s *Store) ManagerPutSave(userID, gameID int64, name string, data []byte, s
 	var id, version int64
 	err = tx.QueryRow(`SELECT id,version FROM save_files WHERE user_id=? AND game_id=? AND name=?`, userID, gameID, name).Scan(&id, &version)
 	if errors.Is(err, sql.ErrNoRows) {
+		if err := checkQuota(tx, userID, 0, int64(len(data))); err != nil {
+			return SaveMeta{}, err
+		}
 		version = 1
 		res, err := tx.Exec(`INSERT INTO save_files(user_id,game_id,name,data,size,sha256,version,deleted_at,created_at,updated_at) VALUES(?,?,?,?,?,?,?,NULL,?,?)`,
 			userID, gameID, name, data, len(data), sha, version, ts, ts)
@@ -829,6 +959,9 @@ func (s *Store) ManagerPutSave(userID, gameID int64, name string, data []byte, s
 	} else if err != nil {
 		return SaveMeta{}, err
 	} else {
+		if err := checkQuota(tx, userID, id, int64(len(data))); err != nil {
+			return SaveMeta{}, err
+		}
 		version++
 		if _, err := tx.Exec(`UPDATE save_files SET data=?, size=?, sha256=?, version=?, deleted_at=NULL, updated_at=? WHERE id=?`, data, len(data), sha, version, ts, id); err != nil {
 			return SaveMeta{}, err

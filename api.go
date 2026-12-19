@@ -117,6 +117,8 @@ func (a *App) apiGame(w http.ResponseWriter, r *http.Request) {
 		a.handleGameIcon(w, r, id)
 	case "saves":
 		a.handleSaves(w, r, id, parts[2:])
+	case "snapshots":
+		a.handleSnapshots(w, r, id, parts[2:])
 	default:
 		writeError(w, 404, "not found")
 	}
@@ -204,10 +206,16 @@ func (a *App) handleGameRoot(w http.ResponseWriter, r *http.Request, id int64) {
 		gameOut.WebRoot = ""
 	}
 	saveViews := a.enrichSaveMetas(u.ID, g, saves)
+	snapshots, err := a.store.ListSnapshots(u.ID, id)
+	if err != nil {
+		writeError(w, 500, "读取快照失败")
+		return
+	}
 	resp := map[string]any{
 		"game": gameOut, "favorite": st.Favorite, "last_played_at": st.LastPlayedAt, "play_count": st.PlayCount,
 		"saves": saveViews, "max_save_bytes": a.cfg.MaxSaveBytes, "is_admin": isAdmin,
 		"has_icon": g.IconPath != "", "history_keep": a.cfg.HistoryKeep,
+		"snapshots": snapshots, "snapshot_limit": a.cfg.SnapshotLimit,
 	}
 	if isAdmin {
 		resp["root_exists"] = dirExists(g.RootPath)
@@ -379,6 +387,10 @@ func (a *App) handleSaves(w http.ResponseWriter, r *http.Request, gameID int64, 
 			return
 		}
 		meta, err := a.store.ManagerPutSave(u.ID, gameID, f.Name, rev.Data, rev.SHA256, "restore", a.cfg.HistoryKeep)
+		if errors.Is(err, errQuotaExceeded) {
+			writeError(w, 413, "超出账号存储配额，无法恢复该版本")
+			return
+		}
 		if err != nil {
 			writeError(w, 500, "恢复失败")
 			return
@@ -476,6 +488,10 @@ func (a *App) importSaves(w http.ResponseWriter, r *http.Request, u User, gameID
 			return
 		}
 		if _, err := a.store.ManagerPutSave(u.ID, gameID, rawName, data, sha256bytes(data), "import", a.cfg.HistoryKeep); err != nil {
+			if errors.Is(err, errQuotaExceeded) {
+				writeError(w, 413, "超出账号存储配额，无法导入："+rawName)
+				return
+			}
 			writeError(w, 500, "保存失败："+rawName)
 			return
 		}
@@ -525,7 +541,7 @@ func (a *App) apiAdmin(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, 200, map[string]any{
 			"library_roots": a.cfg.LibraryRoots, "max_save_mb": a.cfg.MaxSaveBytes >> 20,
 			"history_keep": a.cfg.HistoryKeep, "game_domain": a.cfg.GameBaseDomain,
-			"allow_registration": a.cfg.AllowOpenRegistr,
+			"allow_registration": a.cfg.AllowOpenRegistr, "snapshot_limit": a.cfg.SnapshotLimit,
 		})
 	case rest == "scan" && r.Method == http.MethodPost:
 		var req struct {

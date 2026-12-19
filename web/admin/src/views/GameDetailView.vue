@@ -4,6 +4,7 @@ import { useRoute, useRouter } from "vue-router";
 import { ElMessage, ElMessageBox } from "element-plus";
 import {
   ArrowLeft,
+  Camera,
   Clock,
   Delete,
   Download,
@@ -11,6 +12,7 @@ import {
   Files,
   FolderOpened,
   Refresh,
+  RefreshLeft,
   Star,
   StarFilled,
   Upload,
@@ -18,7 +20,7 @@ import {
   Warning,
 } from "@element-plus/icons-vue";
 import { api } from "../api";
-import type { EventItem, GameDetail, Revision, SaveMeta } from "../types";
+import type { EventItem, GameDetail, Revision, SaveMeta, Snapshot } from "../types";
 
 const route = useRoute();
 const router = useRouter();
@@ -79,6 +81,8 @@ function reasonLabel(reason: string): string {
       return "原目录导入";
     case "restore":
       return "历史恢复";
+    case "snapshot":
+      return "快照回滚";
     default:
       return reason || "保存";
   }
@@ -269,6 +273,93 @@ async function restoreRevision(rev: Revision) {
     await load(true);
   } catch (e: any) {
     ElMessage.error(e?.message || "恢复失败");
+  }
+}
+
+/* ---------- snapshots ---------- */
+const snapshots = computed(() => detail.value?.snapshots || []);
+const snapshotDialogVisible = ref(false);
+const snapshotSaving = ref(false);
+const snapshotForm = reactive({ name: "", note: "" });
+const snapshotBusyId = ref<number | null>(null);
+const restoringSnapshotId = ref<number | null>(null);
+
+function openSnapshotDialog() {
+  snapshotForm.name = "";
+  snapshotForm.note = "";
+  snapshotDialogVisible.value = true;
+}
+
+async function createSnapshot() {
+  snapshotSaving.value = true;
+  try {
+    await api(`/games/${id}/snapshots`, {
+      method: "POST",
+      body: { name: snapshotForm.name.trim(), note: snapshotForm.note.trim() },
+    });
+    ElMessage.success("快照已创建");
+    snapshotDialogVisible.value = false;
+    await load(true);
+  } catch (e: any) {
+    ElMessage.error(e?.message || "创建快照失败");
+  } finally {
+    snapshotSaving.value = false;
+  }
+}
+
+async function restoreSnapshot(s: Snapshot) {
+  try {
+    await ElMessageBox.confirm(
+      `确定把云端存档整体回滚到快照“${s.name}”吗？快照中包含的 ${s.file_count} 个文件会恢复为当时内容，快照之后新增的存档会被删除（历史版本仍保留）；正在运行的游戏需要重新启动。`,
+      "回滚存档快照",
+      { type: "warning", confirmButtonText: "回滚到此快照", cancelButtonText: "取消" }
+    );
+  } catch {
+    return;
+  }
+  restoringSnapshotId.value = s.id;
+  try {
+    const res = await api<{ restored: string[]; removed: string[] }>(`/games/${id}/snapshots/${s.id}/restore`, { method: "POST" });
+    const parts = [`恢复 ${res.restored.length} 个文件`];
+    if (res.removed.length) parts.push(`移除 ${res.removed.length} 个快照之后新增的文件`);
+    ElMessage.success(`已回滚快照：${parts.join("，")}`);
+    await load(true);
+  } catch (e: any) {
+    ElMessage.error(e?.message || "回滚快照失败");
+  } finally {
+    restoringSnapshotId.value = null;
+  }
+}
+
+function downloadSnapshot(s: Snapshot) {
+  const a = document.createElement("a");
+  a.href = `/api/v1/games/${id}/snapshots/${s.id}/download`;
+  a.download = "";
+  document.body.appendChild(a);
+  a.click();
+  a.remove();
+}
+
+async function deleteSnapshot(s: Snapshot) {
+  try {
+    await ElMessageBox.confirm(`确定删除快照“${s.name}”吗？已回滚到该快照的存档内容不会受影响，但该快照将无法再次恢复。`, "删除快照", {
+      type: "warning",
+      confirmButtonText: "删除",
+      cancelButtonText: "取消",
+      confirmButtonClass: "el-button--danger",
+    });
+  } catch {
+    return;
+  }
+  snapshotBusyId.value = s.id;
+  try {
+    await api(`/games/${id}/snapshots/${s.id}`, { method: "DELETE" });
+    ElMessage.success("快照已删除");
+    await load(true);
+  } catch (e: any) {
+    ElMessage.error(e?.message || "删除快照失败");
+  } finally {
+    snapshotBusyId.value = null;
   }
 }
 
@@ -474,6 +565,58 @@ function levelLabel(level: string): string {
         </div>
       </section>
 
+      <!-- snapshots -->
+      <section class="panel snapshots-panel">
+        <div class="section-head">
+          <div>
+            <h2>存档快照</h2>
+            <p>把当前全部云端存档冻结为一个时间点，可随时整包下载或回滚。快照独立保存，每个游戏最多 {{ detail.snapshot_limit }} 个。</p>
+          </div>
+          <div class="section-actions">
+            <el-button type="primary" plain :disabled="!activeSaves.length" @click="openSnapshotDialog">
+              <el-icon><Camera /></el-icon>
+              <span>创建快照</span>
+            </el-button>
+            <el-button circle title="刷新" @click="load(true)">
+              <el-icon><Refresh /></el-icon>
+            </el-button>
+          </div>
+        </div>
+
+        <el-table v-if="snapshots.length" :data="snapshots" style="width: 100%">
+          <el-table-column label="快照" min-width="220">
+            <template #default="{ row }">
+              <div class="snap-name">{{ row.name }}</div>
+              <div v-if="row.note" class="snap-note">{{ row.note }}</div>
+            </template>
+          </el-table-column>
+          <el-table-column label="内容" width="170">
+            <template #default="{ row }">{{ row.file_count }} 个文件 · {{ formatBytes(row.total_size) }}</template>
+          </el-table-column>
+          <el-table-column label="创建时间" width="175">
+            <template #default="{ row }">{{ formatDateTime(row.created_at) }}</template>
+          </el-table-column>
+          <el-table-column label="操作" width="230" fixed="right">
+            <template #default="{ row }">
+              <el-button link type="warning" :loading="restoringSnapshotId === row.id" @click="restoreSnapshot(row)">
+                <el-icon><RefreshLeft /></el-icon>回滚
+              </el-button>
+              <el-button link type="primary" @click="downloadSnapshot(row)">
+                <el-icon><Download /></el-icon>下载
+              </el-button>
+              <el-button link type="danger" :loading="snapshotBusyId === row.id" @click="deleteSnapshot(row)">
+                <el-icon><Delete /></el-icon>删除
+              </el-button>
+            </template>
+          </el-table-column>
+        </el-table>
+        <div v-else class="empty-box small">
+          <el-icon :size="34" style="color: var(--faint)"><Camera /></el-icon>
+          <div class="big">还没有存档快照</div>
+          <p>在重要剧情节点或尝试危险操作前创建一个快照，之后可以一键把整套云端存档恢复到当时的状态。</p>
+        </div>
+      </section>
+
       <!-- admin info -->
       <section v-if="detail.is_admin" class="panel admin-panel">
         <div class="section-head compact">
@@ -533,6 +676,23 @@ function levelLabel(level: string): string {
         </el-table>
         <div v-else-if="!historyLoading" class="empty-box small"><p>暂无历史版本</p></div>
       </div>
+    </el-dialog>
+
+    <!-- snapshot create dialog -->
+    <el-dialog v-model="snapshotDialogVisible" title="创建存档快照" width="min(520px, 94vw)">
+      <el-form label-position="top" @submit.prevent>
+        <el-form-item label="快照名称（可选）">
+          <el-input v-model="snapshotForm.name" maxlength="120" show-word-limit placeholder="例如：第三章通关前（留空则按当前时间命名）" />
+        </el-form-item>
+        <el-form-item label="备注（可选）">
+          <el-input v-model="snapshotForm.note" type="textarea" :rows="3" maxlength="500" show-word-limit placeholder="记录这个时间点的进度或目的" />
+        </el-form-item>
+      </el-form>
+      <p class="history-tip">将冻结当前的 {{ activeSaves.length }} 个云端存档文件（共 {{ formatBytes(totalBytes) }}）。快照不会随历史版本清理而丢失。</p>
+      <template #footer>
+        <el-button @click="snapshotDialogVisible = false">取消</el-button>
+        <el-button type="primary" :loading="snapshotSaving" @click="createSnapshot">创建快照</el-button>
+      </template>
     </el-dialog>
 
     <!-- edit dialog -->
@@ -774,9 +934,23 @@ function levelLabel(level: string): string {
 }
 
 .saves-panel,
+.snapshots-panel,
 .admin-panel {
   padding: 22px 24px 24px;
   margin-bottom: 18px;
+}
+.snap-name {
+  font-size: 13.5px;
+  font-weight: 700;
+  color: #f1f3fb;
+  word-break: break-word;
+}
+.snap-note {
+  margin-top: 3px;
+  color: var(--muted);
+  font-size: 12px;
+  line-height: 1.5;
+  word-break: break-word;
 }
 .section-head {
   display: flex;
@@ -977,6 +1151,7 @@ function levelLabel(level: string): string {
     grid-template-columns: 1fr;
   }
   .saves-panel,
+  .snapshots-panel,
   .admin-panel {
     padding: 18px 16px 18px;
   }
