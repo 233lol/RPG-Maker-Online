@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"html"
 	"io"
+	"io/fs"
 	"mime"
 	"net/http"
 	"os"
@@ -68,13 +69,30 @@ func rootFileContains(root *os.Root, rel, needle string) bool {
 	return strings.Contains(string(b), needle)
 }
 
-func (a *App) gameHasCheat(root *os.Root, webRel string) bool {
-	if a.cfg.CheatDir != "" {
-		if st, err := os.Stat(filepath.Join(a.cfg.CheatDir, "init", "import.js")); err == nil && !st.IsDir() {
-			return true
-		}
+func (a *App) cheatDirValid() bool {
+	if a.cfg.CheatDir == "" {
+		return false
 	}
+	st, err := os.Stat(filepath.Join(a.cfg.CheatDir, "init", "import.js"))
+	return err == nil && !st.IsDir()
+}
+
+func (a *App) localCheatExists(root *os.Root, webRel string) bool {
 	return rootFileExists(root, filepath.ToSlash(filepath.Join(webRel, "cheat", "init", "import.js")))
+}
+
+func (a *App) embeddedCheatEnabled() bool {
+	return a.cheatEmbedded && a.cheatFS != nil && !a.cfg.DisableCheat
+}
+
+func (a *App) gameHasCheat(root *os.Root, webRel string) bool {
+	if a.cheatDirValid() {
+		return true
+	}
+	if a.localCheatExists(root, webRel) {
+		return true
+	}
+	return a.embeddedCheatEnabled()
 }
 
 func cheatAlreadyReferenced(raw []byte, root *os.Root, webRel string) bool {
@@ -376,6 +394,46 @@ func (a *App) serveStaticGameFile(w http.ResponseWriter, r *http.Request, root *
 	http.ServeContent(w, r, path.Base(displayName), st.ModTime(), f)
 }
 
+// serveEmbeddedCheatFile serves a file from the cheat UI bundled into the
+// binary. HTML entry points (standalone.html, map.html) receive runtime.js so
+// popout windows inherit the nw/process/fs shims, matching the disk override.
+func (a *App) serveEmbeddedCheatFile(w http.ResponseWriter, r *http.Request, name string) {
+	if unsafePath(name) || name == "" {
+		http.NotFound(w, r)
+		return
+	}
+	clean := strings.TrimPrefix(path.Clean("/"+name), "/")
+	if clean == "" || clean == "." {
+		http.NotFound(w, r)
+		return
+	}
+	data, err := fs.ReadFile(a.cheatFS, clean)
+	if err != nil {
+		http.NotFound(w, r)
+		return
+	}
+	ct := contentTypeFor(clean)
+	h := w.Header()
+	h.Set("Content-Type", ct)
+	h.Set("X-Content-Type-Options", "nosniff")
+	if strings.HasPrefix(strings.ToLower(ct), "text/html") {
+		out := injectHeadScript(data, runtimeScriptTag)
+		h.Set("Cache-Control", "private, no-cache")
+		h.Set("Content-Length", strconv.Itoa(len(out)))
+		w.WriteHeader(http.StatusOK)
+		if r.Method != http.MethodHead {
+			_, _ = w.Write(out)
+		}
+		return
+	}
+	h.Set("Cache-Control", "private, max-age=3600")
+	h.Set("Content-Length", strconv.Itoa(len(data)))
+	w.WriteHeader(http.StatusOK)
+	if r.Method != http.MethodHead {
+		_, _ = w.Write(data)
+	}
+}
+
 func (a *App) serveGameAsset(w http.ResponseWriter, r *http.Request, g Game) {
 	rawPath := r.URL.Path
 	if unsafePath(rawPath) {
@@ -392,18 +450,6 @@ func (a *App) serveGameAsset(w http.ResponseWriter, r *http.Request, g Game) {
 		http.NotFound(w, r)
 		return
 	}
-	// -cheat-dir serves /cheat/* for every registered game without touching
-	// the game directory at all.
-	if strings.HasPrefix(relURL, "cheat/") && a.cfg.CheatDir != "" {
-		root, err := os.OpenRoot(a.cfg.CheatDir)
-		if err != nil {
-			http.NotFound(w, r)
-			return
-		}
-		defer root.Close()
-		a.serveStaticGameFile(w, r, root, strings.TrimPrefix(relURL, "cheat/"), relURL)
-		return
-	}
 	root, err := os.OpenRoot(g.RootPath)
 	if err != nil {
 		http.NotFound(w, r)
@@ -414,6 +460,24 @@ func (a *App) serveGameAsset(w http.ResponseWriter, r *http.Request, g Game) {
 	if err != nil {
 		http.NotFound(w, r)
 		return
+	}
+	// /cheat/* precedence: explicit -cheat-dir override > cheat folder inside the
+	// game > bundled embedded cheat UI. The game's own files are never modified.
+	if strings.HasPrefix(relURL, "cheat/") {
+		if a.cheatDirValid() {
+			cheatRoot, err := os.OpenRoot(a.cfg.CheatDir)
+			if err != nil {
+				http.NotFound(w, r)
+				return
+			}
+			defer cheatRoot.Close()
+			a.serveStaticGameFile(w, r, cheatRoot, strings.TrimPrefix(relURL, "cheat/"), relURL)
+			return
+		}
+		if !a.localCheatExists(root, webRel) && a.embeddedCheatEnabled() {
+			a.serveEmbeddedCheatFile(w, r, strings.TrimPrefix(relURL, "cheat/"))
+			return
+		}
 	}
 	full := filepath.ToSlash(filepath.Join(webRel, filepath.FromSlash(relURL)))
 	a.serveStaticGameFile(w, r, root, full, relURL)

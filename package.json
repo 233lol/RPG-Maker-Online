@@ -4,7 +4,9 @@
   "version": "0.1.0",
   "description": "Run RPG Maker MV/MZ games in the browser with database-backed cloud saves",
   "scripts": {
-    "build": "pnpm run build:runtime && pnpm run build:admin",
+    "build": "pnpm run build:cheat && pnpm run build:runtime && pnpm run build:admin",
+    "build:cheat": "node scripts/build-cheat.mjs",
+    "build:cheat:force": "node scripts/build-cheat.mjs --force",
     "build:runtime": "pnpm --dir web/runtime build",
     "build:admin": "pnpm --dir web/admin build",
     "typecheck": "pnpm --dir web/runtime typecheck && pnpm --dir web/admin typecheck",
@@ -15,6 +17,7 @@
     "e2e:journal": "node tests/e2e/journal.mjs",
     "e2e:fresh-ui": "node tests/e2e/fresh-ui.mjs",
     "e2e:tablet": "node tests/e2e/tablet.mjs",
-    "e2e:features": "node tests/e2e/features.mjs"
+    "e2e:features": "node tests/e2e/features.mjs",
+    "e2e:cheat": "node tests/e2e/cheat.mjs"
   }
 }

@@ -3,6 +3,7 @@
 /dev-data/
 /test-data/
 /feature-data/
+/cheat-data/
 *.db
 *.db-shm
 *.db-wal

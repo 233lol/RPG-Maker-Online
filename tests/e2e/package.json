@@ -10,6 +10,7 @@
     "fresh-ui": "node fresh-ui.mjs",
     "tablet": "node tablet.mjs",
     "features": "node features.mjs",
+    "cheat": "node cheat.mjs",
     "shots": "node ui-shots.mjs"
   },
   "devDependencies": {

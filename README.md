@@ -14,12 +14,15 @@
 环境要求：Go 1.24+（实测 1.27）、Node.js 20+、pnpm 12（实测 12.28）、Chromium 内核浏览器（Chrome / Edge）。
 
 ```powershell
-# 1. 构建前端与运行时（生成 web/*/dist，供 go:embed 嵌入）
+# 0. 克隆仓库后初始化子模块（作弊 UI 源码，已初始化可跳过）
+git submodule update --init --recursive
+
+# 1. 构建作弊 UI、前端与运行时（产物生成到 third_party/.../cheat 与 web/*/dist）
 pnpm --dir web/runtime install
 pnpm --dir web/admin install
 pnpm run check
 
-# 2. 测试并编译
+# 2. 测试并编译（作弊 UI 与前端产物通过 go:embed 一起打进 rmo.exe）
 go test ./...
 go build -o rmo.exe .
 
@@ -28,7 +31,7 @@ $env:RMO_LIBRARY_ROOTS = "C:\Games"
 .\rmo.exe -data .\data
 ```
 
-也可以直接运行 `.\build.ps1` 完成安装依赖、构建、测试、编译。
+也可以直接运行 `.\build.ps1` 完成子模块初始化、依赖安装、构建、测试、编译。`pnpm run build:cheat` 会在子模块缺少生成文件时自动安装依赖并构建；已存在生成文件时默认跳过，更新子模块后可用 `pnpm run build:cheat:force` 强制重建。生成的作弊 UI 文件被其子模块 `.gitignore` 忽略，但会被打包进 `rmo.exe`，运行时无需额外目录。
 
 启动后：
 
@@ -54,7 +57,8 @@ $env:RMO_LIBRARY_ROOTS = "C:\Games"
 | `-game-port` | `RMO_GAME_PORT` | 空 | 游戏子域端口；为空时沿用管理器请求的端口 |
 | `-public-url` | `RMO_PUBLIC_URL` | 空 | 管理器对外地址，如 `https://rmo.example.com`；公网部署必填 |
 | `-library-roots` | `RMO_LIBRARY_ROOTS` | 空 | 预设的游戏库根目录，多个用分号 `;` 分隔 |
-| `-cheat-dir` | `RMO_CHEAT_DIR` | 空 | 作弊插件目录（内含 `init/import.js`，如本插件仓库的 `cheat-engine/www/cheat`）；设置后所有游戏都通过 `/cheat/` 加载它，无需修改游戏目录 |
+| `-cheat-dir` | `RMO_CHEAT_DIR` | 空 | 可选：用磁盘目录覆盖内置作弊 UI（目录需含 `init/import.js`）；默认直接使用打包进二进制内的作弊 UI |
+| `-no-cheat` | `RMO_NO_CHEAT` | `false` | 禁用内置作弊 UI；游戏目录内自带的 `cheat/init/import.js` 仍会生效 |
 | `-cookie-secure` | `RMO_COOKIE_SECURE` | `false` | 为 Cookie 加 `Secure`（HTTPS 部署设为 `true`） |
 | `-max-save-mb` | `RMO_MAX_SAVE_MB` | `32` | 单个存档文件上限（MiB） |
 | `-history-keep` | `RMO_HISTORY_KEEP` | `10` | 每个存档文件保留的历史版本数 |
@@ -74,14 +78,22 @@ RPG Maker MV/MZ 的桌面版依赖 NW.js。实测本地样本中，不少插件�
 - 原始游戏目录中的 `save/` 不会被静态服务或虚拟文件系统读取，避免与桌面版本地存档混淆。
 - 兼容层实现了 Cheat UI 插件用到的 `fs.openSync` / `closeSync` / `fsyncSync` / `rmSync` 及 fd 读写等接口。
 
-### 作弊插件（Cheat UI）适配
+### 内置作弊 UI（Cheat UI，已打包进 rmo.exe）
 
-[RPG-Maker-MV-MZ-Cheat-UI-Plugin-Plus](https://github.com/233lol/RPG-Maker-MV-MZ-Cheat-UI-Plugin-Plus) 可以直接在 RMO 的游戏子域里运行（按 <kbd>Ctrl</kbd>+<kbd>C</kbd> 呼出）：
+[RPG-Maker-MV-MZ-Cheat-UI-Plugin-Plus](https://github.com/233lol/RPG-Maker-MV-MZ-Cheat-UI-Plugin-Plus) 以 Git 子模块 `third_party/cheat-ui` 的形式集成，构建产物通过 `go:embed` 直接打进 `rmo.exe`。启动后**无需任何参数**，所有已登记游戏在浏览器中按 <kbd>Ctrl</kbd>+<kbd>C</kbd> 即可呼出/关闭作弊窗口（<kbd>Ctrl</kbd>+<kbd>P</kbd> 功能查找等快捷键同样可用）。
 
-- **零修改挂载**：启动时传 `-cheat-dir <目录>`（或设置环境变量 `RMO_CHEAT_DIR`）指向构建好的 `cheat` 目录（含 `init/import.js`，即本仓库的 `cheat-engine/www/cheat`），RMO 会把 `/cheat/*` 映射到该目录，并在游戏 `index.html` 响应里注入加载器，不需要复制文件或修改 `main.js`。
-- **游戏目录内安装**：如果游戏的 web 根目录里已经有 `cheat/init/import.js`，RMO 也会自动检测并注入加载器（`main.js` 已包含作弊入口时不会重复注入）。
-- **独立窗口 / 地图窗口**：静态 HTML 资源响应同样会注入 `/_rmo/runtime.js`；子窗口复用游戏窗口的 `nw` / `process` / `require` / 虚拟文件系统。
-- **设置持久化**：插件数据（快捷键、外观、存档时间机器、快照等，位于 `<webroot>/cheat-settings/`）按游戏子域保存在浏览器 `localStorage`，不进入云端存档数据库；清除站点数据会重置这些设置，且受浏览器本地存储配额限制。游戏存档本身仍走云端同步。
+- **零配置、零修改**：RMO 直接从二进制内的嵌入文件系统响应 `/cheat/*`，并在游戏 `index.html` 响应中注入加载器；不会写入游戏目录，也不会修改 `main.js` 或任何原文件。
+- **资源来源优先级**：
+  1. 显式 `-cheat-dir`（或 `RMO_CHEAT_DIR`）指向的磁盘目录（覆盖内置版本）；
+  2. 游戏 web 根目录里已有的 `cheat/init/import.js`（游戏目录内安装的版本优先）；
+  3. 内置嵌入的作弊 UI。
+  当 `main.js` / `index.html` / `FOSSILindex.html` 已包含 `cheat/init/import.js` 引用时不会重复注入。
+- **直接访问 Web 资源**：游戏子域下的 `/cheat/init/import.js`、`/cheat/init/setup.js`、`/cheat/version.js`、`/cheat/standalone.html`、`/cheat/map.html` 及 CSS/字体/chunk 均由 `rmo.exe` 内置提供。
+- **独立窗口 / 地图窗口**：作弊 UI 的 `standalone.html`、`map.html` 等 HTML 响应同样会注入 `/_rmo/runtime.js`，弹窗复用游戏窗口的 `nw` / `process` / `require` / 虚拟文件系统。
+- **隐藏输入框兼容**：部分游戏/插件（如姓名输入辅助）会把焦点留在屏幕外的隐藏 `<input>` 上；运行时会把 Ctrl/Alt 等快捷键事件重定向到 `window`，确保此类游戏里 <kbd>Ctrl</kbd>+<kbd>C</kbd> 仍能正常呼出作弊窗口。
+- **设置持久化**：插件数据（快捷键、外观、存档时间机器、快照等，位于 `<webroot>/cheat-settings/`）按游戏子域保存在浏览器 `localStorage`，不进入云端存档数据库；清除站点数据会重置这些设置。游戏存档本身仍走云端同步。
+- **禁用 / 更换版本**：`-no-cheat`（或 `RMO_NO_CHEAT=true`）可禁用内置作弊 UI；更新子模块后运行 `git submodule update --remote third_party/cheat-ui`、`pnpm run build:cheat:force` 并重新 `go build` 即可升级内置版本。
+- **说明**：生成的作弊 UI JS 被其子模块自身 `.gitignore` 忽略，因此新克隆的子模块必须经过一次构建（`pnpm run build` / `pnpm run build:cheat` / `.\build.ps1` 已自动处理）才会被嵌入二进制；若未构建，RMO 会自动回退为不加载内置作弊 UI，不影响游戏运行。
 
 每个游戏运行在独立子域，拥有独立的运行 Cookie 和同源策略边界；管理器的登录 Cookie 不会被游戏页面访问。
 
@@ -251,10 +263,11 @@ node tests/e2e/journal.mjs          # 断网写入 → 刷新后日志恢复上�
 node tests/e2e/fresh-ui.mjs         # 全新实例：初始化 → 扫描登记 → 游戏库 → 创建用户（默认 8090 端口）
 node tests/e2e/tablet.mjs           # 平板回归：768/1024 响应式布局 + 触屏虚拟手柄按键/多指/切换（默认 8090）
 node tests/e2e/features.mjs         # 原目录存档导入、槽位/摘要解析、PWA 离线外壳（默认 8090，会清空测试账号存档！）
+node tests/e2e/cheat.mjs            # 内置作弊 UI：自动注入、Ctrl+C 开关、嵌入资源、原目录未修改（默认 8090）
 node tests/e2e/ui-shots.mjs         # 可选：截取管理器各页面用于目视检查
 ```
 
-`fresh-ui.mjs`、`tablet.mjs`、`features.mjs` 默认连接 `http://localhost:8090`，请使用独立测试数据目录启动服务（例如 `.\rmo.exe -addr 127.0.0.1:8090 -data .\test-data`）。其中 `features.mjs` 会先删除管理员在测试实例中 MV/MZ 游戏下的现有云端存档再重新导入，**切勿指向存放真实进度的数据库**。
+`fresh-ui.mjs`、`tablet.mjs`、`features.mjs`、`cheat.mjs` 默认连接 `http://localhost:8090`，请使用独立测试数据目录启动服务（例如 `.\rmo.exe -addr 127.0.0.1:8090 -data .\test-data`）。其中 `features.mjs` 会先删除管理员在测试实例中 MV/MZ 游戏下的现有云端存档再重新导入，**切勿指向存放真实进度的数据库**。
 
 E2E 脚本默认使用 `http://localhost:8080`、管理员 `admin / admin12345`，需要库中至少各有一个 MV 与 MZ 游戏；可用环境变量 `RMO_BASE`、`RMO_USER`、`RMO_PASS`、`RMO_BROWSER`、`RMO_HEADLESS=0` 覆盖。脚本位于 `tests/e2e`，使用 `playwright-core` 驱动本机 Edge/Chrome，不额外下载浏览器。
 
@@ -275,13 +288,16 @@ E2E 脚本默认使用 `http://localhost:8080`、管理员 `admin / admin12345`�
 ├─ runtime.go                          子域入口、HTML 注入、静态服务、运行时 API
 ├─ saves_meta.go                       MV/MZ 存档解码（LZString/zlib）与槽位摘要
 ├─ local_import.go                     原目录 save/ 只读导入
-├─ embed.go                            go:embed 前端与运行时构建产物
+├─ embed.go                            go:embed 管理端、运行时与内置作弊 UI
 ├─ app_test.go / saves_meta_test.go    Go 单元/集成测试
 ├─ web/
 │  ├─ admin/                           Vue 3 + Element Plus 管理端
 │  │  └─ public/                       manifest、Service Worker、PWA 图标
 │  └─ runtime/                         TypeScript 运行时（esbuild → 单文件 IIFE）
-├─ scripts/gen-icons.ps1               重新生成 PWA 图标的脚本
+├─ third_party/cheat-ui/               Git 子模块：Cheat UI 源码与构建产物来源
+├─ scripts/
+│  ├─ gen-icons.ps1                    重新生成 PWA 图标的脚本
+│  └─ build-cheat.mjs                  构建子模块作弊 UI 资源的脚本
 ├─ tests/e2e/                          Playwright-core 回归脚本
 ├─ build.ps1                           Windows 一键构建脚本
 └─ package.json                        根构建脚本（pnpm）

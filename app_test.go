@@ -368,15 +368,46 @@ func TestCheatPluginInjectionAndStaticServing(t *testing.T) {
 		}
 	}
 
-	// No cheat directory: index stays free of the cheat loader.
+	// Bundled cheat UI (embedded from third_party/cheat-ui) is enabled by default.
+	if env.app.cheatEmbedded {
+		res := env.request(http.MethodGet, host, "/", nil, cookies, nil)
+		html := readBody(t, res)
+		for _, want := range []string{`src="cheat/init/import.js"`, "window.__CHEAT_APPLIED__"} {
+			if !strings.Contains(html, want) {
+				t.Errorf("bundled cheat loader injection missing %q", want)
+			}
+		}
+		res = env.request(http.MethodGet, host, "/cheat/init/import.js", nil, cookies, nil)
+		if body := readBody(t, res); res.StatusCode != 200 || len(body) < 100 {
+			t.Fatalf("bundled import.js not served: status=%d len=%d", res.StatusCode, len(body))
+		}
+		res = env.request(http.MethodGet, host, "/cheat/standalone.html", nil, cookies, nil)
+		if res.StatusCode != 200 {
+			t.Fatalf("bundled standalone.html status = %d", res.StatusCode)
+		}
+		if childHTML := readBody(t, res); !strings.Contains(childHTML, `src="/_rmo/runtime.js"`) {
+			t.Error("bundled cheat child HTML missing runtime.js injection")
+		}
+	} else {
+		t.Log("bundled cheat assets were not built; skipping embedded-asset assertions")
+	}
+
+	// -no-cheat disables the bundled cheat UI for games without a local cheat folder.
+	env.app.cfg.DisableCheat = true
 	res := env.request(http.MethodGet, host, "/", nil, cookies, nil)
 	html := readBody(t, res)
 	if strings.Contains(html, "cheat/init/import.js") {
-		t.Fatal("cheat loader injected without a cheat directory")
+		t.Fatal("cheat loader injected while -no-cheat is set")
 	}
+	res = env.request(http.MethodGet, host, "/cheat/init/import.js", nil, cookies, nil)
+	if res.StatusCode != 404 {
+		t.Fatalf("-no-cheat should not serve bundled cheat assets, status=%d", res.StatusCode)
+	}
+	res.Body.Close()
+	env.app.cfg.DisableCheat = false
 
-	// Cheat directory inside webroot: loader is injected into index.html
-	// without modifying main.js / index.html.
+	// Cheat directory inside webroot takes precedence over the bundled assets:
+	// loader is injected into index.html without modifying main.js / index.html.
 	mustWrite("www/cheat/init/import.js", "console.log('cheat');")
 	mustWrite("www/cheat/standalone.html", "<!doctype html><html><head><title>Cheat</title></head><body><script type=module src='init/standalone.js'></script></body></html>")
 	res = env.request(http.MethodGet, host, "/", nil, cookies, nil)

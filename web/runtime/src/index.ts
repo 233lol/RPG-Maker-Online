@@ -164,6 +164,77 @@ declare global {
   // ---------- start recovery + sync ----------
   syncer.start();
 
+  // ---------- Cheat UI shortcuts while an off-screen input keeps focus ----------
+  // Some games / name-entry plugins keep focus on a visually hidden <input>.
+  // The Cheat UI intentionally ignores shortcuts inside editable elements, so
+  // modifier shortcuts would never reach it. Retarget those events to window
+  // only when the focused field is effectively invisible.
+  window.addEventListener("keydown", (ev) => {
+    if (ev.target === window) return;
+    if (!(window as any).__CHEAT_APPLIED__) return;
+    if (!(ev.ctrlKey || ev.altKey || ev.metaKey || ev.keyCode === 123)) return;
+    const t = ev.target as HTMLElement | null;
+    if (!t || !t.tagName) return;
+    const tag = t.tagName;
+    if (tag !== "INPUT" && tag !== "TEXTAREA" && tag !== "SELECT" && !t.isContentEditable) return;
+    const r = t.getBoundingClientRect();
+    const cs = window.getComputedStyle(t);
+    const hidden =
+      cs.display === "none" ||
+      cs.visibility === "hidden" ||
+      Number(cs.opacity) === 0 ||
+      r.width <= 2 ||
+      r.height <= 2 ||
+      r.right <= 0 ||
+      r.bottom <= 0 ||
+      r.left >= window.innerWidth ||
+      r.top >= window.innerHeight;
+    if (!hidden) return;
+    try {
+      const copy = new KeyboardEvent(ev.type, {
+        key: ev.key,
+        code: ev.code,
+        location: ev.location,
+        ctrlKey: ev.ctrlKey,
+        altKey: ev.altKey,
+        shiftKey: ev.shiftKey,
+        metaKey: ev.metaKey,
+        repeat: ev.repeat,
+        bubbles: true,
+        cancelable: true,
+      });
+      if (copy.keyCode !== ev.keyCode) Object.defineProperty(copy, "keyCode", { get: () => ev.keyCode });
+      if (copy.which !== ev.which) Object.defineProperty(copy, "which", { get: () => ev.which });
+      window.dispatchEvent(copy);
+    } catch {
+      /* ignore */
+    }
+  });
+
+  // ---------- Keep game mouse/touch input working while Cheat UI is closed ----------
+  // The cheat plugin mounts a full-screen #app layer (max z-index). While its
+  // window is closed that layer would swallow clicks aimed at the canvas, so
+  // mark it idle (pointer-events: none) until a cheat modal/overlay is open.
+  const cheatIdleStyle = document.createElement("style");
+  cheatIdleStyle.id = "rmo-cheat-idle-style";
+  cheatIdleStyle.textContent = `#app[data-rmo-cheat-idle="1"]{pointer-events:none !important;}`;
+  (document.head || document.documentElement).appendChild(cheatIdleStyle);
+  const syncCheatIdle = () => {
+    if (!(window as any).__CHEAT_APPLIED__) return;
+    const app = document.getElementById("app");
+    if (!app) return;
+    const open = !!app.querySelector("#cheat-modal, .cheat-window, .v-overlay--active, .v-menu__content, .v-dialog, .v-snackbar--active");
+    if (open) app.removeAttribute("data-rmo-cheat-idle");
+    else app.setAttribute("data-rmo-cheat-idle", "1");
+  };
+  try {
+    new MutationObserver(() => syncCheatIdle()).observe(document.documentElement, { childList: true, subtree: true });
+  } catch {
+    /* ignore */
+  }
+  syncCheatIdle();
+  window.setInterval(syncCheatIdle, 500);
+
   // ---------- error reporting ----------
   window.addEventListener("error", (ev) => {
     const msg = ev.message || "Script error";

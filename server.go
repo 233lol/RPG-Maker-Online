@@ -18,12 +18,14 @@ import (
 )
 
 type App struct {
-	cfg          Config
-	store        *Store
-	web          fs.FS
-	index        []byte
-	summaryMu    sync.Mutex
-	summaryCache map[string]SaveSummary
+	cfg           Config
+	store         *Store
+	web           fs.FS
+	index         []byte
+	summaryMu     sync.Mutex
+	summaryCache  map[string]SaveSummary
+	cheatFS       fs.FS
+	cheatEmbedded bool
 }
 
 func (a *App) getCachedSummary(key string) (SaveSummary, bool) {
@@ -43,7 +45,8 @@ func (a *App) putCachedSummary(key string, s SaveSummary) {
 }
 
 func NewApp(cfg Config, store *Store) (*App, error) {
-	a := &App{cfg: cfg, store: store, web: adminDistFS(), summaryCache: map[string]SaveSummary{}}
+	cheatFS, cheatEmbedded := embeddedCheatFS()
+	a := &App{cfg: cfg, store: store, web: adminDistFS(), summaryCache: map[string]SaveSummary{}, cheatFS: cheatFS, cheatEmbedded: cheatEmbedded}
 	idx, err := fs.ReadFile(a.web, "index.html")
 	if err != nil {
 		return nil, err

@@ -97,6 +97,9 @@ async function main() {
     }, null, { timeout: 25000 });
     // Input state only exists after Scene_Boot initialized the Input module.
     await gp.waitForFunction(() => typeof SceneManager !== "undefined" && SceneManager._scene && typeof Input !== "undefined" && Input._currentState && typeof Input._currentState === "object", null, { timeout: 25000 });
+    // The bundled cheat plugin is injected on load; wait until its idle layer
+    // has been marked click-through so pointer hit-testing is representative.
+    await gp.waitForFunction(() => !!document.querySelector('#app[data-rmo-cheat-idle="1"]'), null, { timeout: 15000 });
     return gp;
   }
 

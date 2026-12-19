@@ -51,14 +51,27 @@ async function main() {
       if (typeof StorageManager === "undefined") return false;
       return e === "mv" ? typeof StorageManager.save === "function" : typeof StorageManager.saveObject === "function";
     }, null, { timeout: 25000 });
+    // Wait for Scene_Boot/Input initialization so saves happen against a booted game.
+    await page.waitForFunction(() => typeof SceneManager !== "undefined" && SceneManager._scene && typeof Input !== "undefined" && Input._currentState && typeof Input._currentState === "object", null, { timeout: 25000 });
     return page;
   }
 
   async function waitSynced(page, timeout = 15000) {
-    await page.waitForFunction(() => {
-      const s = window.__RMO__?.status();
-      return s && s.state === "synced" && s.pending === 0;
-    }, null, { timeout });
+    try {
+      await page.waitForFunction(() => {
+        const s = window.__RMO__?.status();
+        return s && s.state === "synced" && s.pending === 0;
+      }, null, { timeout });
+    } catch (err) {
+      const diag = await page.evaluate(() => ({
+        status: window.__RMO__?.status(),
+        files: window.__RMO__ ? [...window.__RMO__.vfs.files.keys()] : [],
+        journal: Object.keys(localStorage).filter((k) => k.startsWith("__rmo_journal_v1__:")),
+        cheat: window.__CHEAT_APPLIED__,
+        idle: document.getElementById("app")?.getAttribute("data-rmo-cheat-idle") || null,
+      }));
+      throw new Error(`waitSynced timeout: ${JSON.stringify(diag)}`);
+    }
   }
 
   async function saves(gameId) {

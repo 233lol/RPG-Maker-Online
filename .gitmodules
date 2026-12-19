@@ -1,0 +1,3 @@
+[submodule "third_party/cheat-ui"]
+	path = third_party/cheat-ui
+	url = https://github.com/233lol/RPG-Maker-MV-MZ-Cheat-UI-Plugin-Plus.git

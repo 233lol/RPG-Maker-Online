@@ -27,6 +27,7 @@ const page = await context.newPage();
 page.on("dialog", (d) => d.accept().catch(() => {}));
 await page.goto(launch.headers()["location"], { waitUntil: "domcontentloaded" });
 await page.waitForFunction(() => window.__RMO__ && typeof StorageManager !== "undefined" && typeof StorageManager.saveObject === "function", null, { timeout: 25000 });
+await page.waitForFunction(() => typeof SceneManager !== "undefined" && SceneManager._scene && typeof Input !== "undefined" && Input._currentState && typeof Input._currentState === "object", null, { timeout: 25000 });
 await page.waitForFunction(() => window.__RMO__.status().state === "synced");
 
 // Simulate offline: reject all runtime API requests inside this page.
