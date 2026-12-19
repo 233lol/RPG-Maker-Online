@@ -87,6 +87,16 @@ export interface Snapshot {
   created_at: number;
 }
 
+export interface ManagerSession {
+  id: string;
+  created_at: number;
+  expires_at: number;
+  last_seen_at: number;
+  ip: string;
+  user_agent: string;
+  current: boolean;
+}
+
 export interface GameDetail {
   game: GameFull;
   favorite: boolean;

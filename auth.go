@@ -130,10 +130,12 @@ func (a *App) currentManagerUser(r *http.Request) (User, bool) {
 	if tok == "" {
 		return User{}, false
 	}
-	u, err := a.store.GetSessionUser(sha256hex(tok))
+	hash := sha256hex(tok)
+	u, err := a.store.GetSessionUser(hash)
 	if err != nil || u.Disabled {
 		return User{}, false
 	}
+	a.store.TouchSession(hash)
 	return u, true
 }
 
@@ -232,13 +234,21 @@ func (a *App) handleSetup(w http.ResponseWriter, r *http.Request) {
 		writeError(w, 500, "创建账号失败")
 		return
 	}
-	a.startManagerSession(w, u.ID)
+	a.startManagerSession(w, r, u.ID)
 	writeJSON(w, 201, map[string]any{"user": u})
 }
 
-func (a *App) startManagerSession(w http.ResponseWriter, userID int64) {
+func requestUserAgent(r *http.Request) string {
+	ua := strings.TrimSpace(r.Header.Get("User-Agent"))
+	if len(ua) > 300 {
+		ua = ua[:300]
+	}
+	return ua
+}
+
+func (a *App) startManagerSession(w http.ResponseWriter, r *http.Request, userID int64) {
 	tok := randomToken(32)
-	_ = a.store.CreateSession(sha256hex(tok), userID, now()+int64(a.cfg.sessionTTL().Seconds()))
+	_ = a.store.CreateSession(sha256hex(tok), userID, now()+int64(a.cfg.sessionTTL().Seconds()), clientIP(r), requestUserAgent(r))
 	a.setSessionCookie(w, tok, int(a.cfg.sessionTTL().Seconds()))
 }
 
@@ -354,7 +364,7 @@ func (a *App) handleLogin(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	a.clearLoginAttempts(limitKey)
-	a.startManagerSession(w, u.ID)
+	a.startManagerSession(w, r, u.ID)
 	writeJSON(w, 200, map[string]any{"user": u})
 }
 
@@ -470,8 +480,55 @@ func (a *App) handleRegister(w http.ResponseWriter, r *http.Request) {
 		writeError(w, 409, "用户名已存在")
 		return
 	}
-	a.startManagerSession(w, u.ID)
+	a.startManagerSession(w, r, u.ID)
 	writeJSON(w, 201, map[string]any{"user": u})
+}
+
+func (a *App) handleMeSessions(w http.ResponseWriter, r *http.Request) {
+	u, ok := a.currentManagerUser(r)
+	if !ok {
+		writeError(w, 401, "未登录或登录已过期")
+		return
+	}
+	currentHash := ""
+	if tok := bearerOrCookie(r); tok != "" {
+		currentHash = sha256hex(tok)
+	}
+	switch r.Method {
+	case http.MethodGet:
+		list, err := a.store.ListSessions(u.ID, currentHash)
+		if err != nil {
+			writeError(w, 500, "读取登录设备失败")
+			return
+		}
+		writeJSON(w, 200, map[string]any{"sessions": list})
+	case http.MethodDelete:
+		if !sameOrigin(r) {
+			writeError(w, 403, "跨站请求被拒绝")
+			return
+		}
+		id := strings.Trim(strings.TrimPrefix(r.URL.Path, "/api/v1/me/sessions/"), "/")
+		if id == "" || strings.Contains(id, "/") {
+			writeError(w, 400, "无效的会话 ID")
+			return
+		}
+		if currentHash != "" && id == sessionPublicID(currentHash) {
+			writeError(w, 400, "当前设备请使用“退出”按钮退出登录")
+			return
+		}
+		found, err := a.store.DeleteSessionByPublicID(u.ID, id)
+		if err != nil {
+			writeError(w, 500, "退出该设备失败")
+			return
+		}
+		if !found {
+			writeError(w, 404, "登录会话不存在或已失效")
+			return
+		}
+		writeJSON(w, 200, map[string]any{"ok": true})
+	default:
+		writeError(w, 405, "method not allowed")
+	}
 }
 
 type AdminUserView struct {

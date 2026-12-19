@@ -775,6 +775,106 @@ func TestCleanupExpiredAuthArtifacts(t *testing.T) {
 	}
 }
 
+func TestManagerSessionListAndRevoke(t *testing.T) {
+	env := newTestEnv(t)
+	env.setupAndRegister()
+
+	// Log in from a second "device".
+	res := env.request(http.MethodPost, "localhost", "/api/v1/login",
+		jsonBody(t, map[string]string{"username": "admin", "password": "password123"}), nil,
+		map[string]string{"Content-Type": "application/json", "Origin": "http://localhost", "User-Agent": "TestBrowser/1.0"})
+	if res.StatusCode != 200 {
+		t.Fatalf("login status=%d body=%s", res.StatusCode, readBody(t, res))
+	}
+	second := findCookie(res.Cookies(), sessionCookie)
+	res.Body.Close()
+	if second == nil {
+		t.Fatal("second login produced no session cookie")
+	}
+
+	type sessionItem struct {
+		ID         string `json:"id"`
+		IP         string `json:"ip"`
+		UserAgent  string `json:"user_agent"`
+		Current    bool   `json:"current"`
+		CreatedAt  int64  `json:"created_at"`
+		LastSeenAt int64  `json:"last_seen_at"`
+	}
+	fetch := func(c *http.Cookie) []sessionItem {
+		res := env.request(http.MethodGet, "localhost", "/api/v1/me/sessions", nil, []*http.Cookie{c}, nil)
+		if res.StatusCode != 200 {
+			t.Fatalf("sessions status=%d body=%s", res.StatusCode, readBody(t, res))
+		}
+		var out struct {
+			Sessions []sessionItem `json:"sessions"`
+		}
+		if err := json.NewDecoder(res.Body).Decode(&out); err != nil {
+			t.Fatal(err)
+		}
+		res.Body.Close()
+		return out.Sessions
+	}
+
+	sessions := fetch(env.cookie)
+	if len(sessions) != 2 {
+		t.Fatalf("session count = %d, want 2 (%+v)", len(sessions), sessions)
+	}
+	currentCount := 0
+	var otherID string
+	for _, s := range sessions {
+		if s.IP == "" || s.CreatedAt == 0 || s.LastSeenAt == 0 {
+			t.Fatalf("session missing metadata: %+v", s)
+		}
+		if s.Current {
+			currentCount++
+		} else {
+			otherID = s.ID
+			if !strings.Contains(s.UserAgent, "TestBrowser") {
+				t.Fatalf("other session user agent = %q", s.UserAgent)
+			}
+		}
+	}
+	if currentCount != 1 || otherID == "" {
+		t.Fatalf("unexpected current flags: %+v", sessions)
+	}
+
+	// Revoke the other device; its cookie must stop working.
+	res = env.request(http.MethodDelete, "localhost", "/api/v1/me/sessions/"+otherID, nil, []*http.Cookie{env.cookie},
+		map[string]string{"Origin": "http://localhost"})
+	if res.StatusCode != 200 {
+		t.Fatalf("revoke status=%d body=%s", res.StatusCode, readBody(t, res))
+	}
+	res.Body.Close()
+	res = env.request(http.MethodGet, "localhost", "/api/v1/me", nil, []*http.Cookie{second}, nil)
+	res.Body.Close()
+	if res.StatusCode != 401 {
+		t.Fatalf("revoked session /me status=%d, want 401", res.StatusCode)
+	}
+	if got := fetch(env.cookie); len(got) != 1 {
+		t.Fatalf("sessions after revoke = %d, want 1", len(got))
+	}
+
+	// Current session cannot be revoked through this endpoint; unknown IDs 404.
+	currentID := ""
+	for _, s := range fetch(env.cookie) {
+		if s.Current {
+			currentID = s.ID
+		}
+	}
+	res = env.request(http.MethodDelete, "localhost", "/api/v1/me/sessions/"+currentID, nil, []*http.Cookie{env.cookie},
+		map[string]string{"Origin": "http://localhost"})
+	if res.StatusCode != 400 {
+		t.Fatalf("revoking current session status=%d, want 400", res.StatusCode)
+	}
+	res.Body.Close()
+	res = env.request(http.MethodDelete, "localhost", "/api/v1/me/sessions/deadbeefdeadbeef", nil, []*http.Cookie{env.cookie},
+		map[string]string{"Origin": "http://localhost"})
+	if res.StatusCode != 404 {
+		t.Fatalf("revoking unknown session status=%d, want 404", res.StatusCode)
+	}
+	res.Body.Close()
+}
+
 func TestScanAndRegisterValidation(t *testing.T) {
 	env := newTestEnv(t)
 	// Not logged in / no users yet: admin API must reject.
@@ -803,7 +903,7 @@ func TestScanAndRegisterValidation(t *testing.T) {
 	env.store.CreateUser("player", "x", "user")
 	player, _ := env.store.GetUserByUsername("player")
 	playerSess := randomToken(16)
-	_ = env.store.CreateSession(sha256hex(playerSess), player.ID, time.Now().Add(time.Hour).Unix())
+	_ = env.store.CreateSession(sha256hex(playerSess), player.ID, time.Now().Add(time.Hour).Unix(), "", "")
 	pc := &http.Cookie{Name: sessionCookie, Value: playerSess}
 
 	res = env.request(http.MethodGet, "localhost", "/api/v1/admin/users", nil, []*http.Cookie{pc}, nil)
@@ -1064,7 +1164,7 @@ func TestSaveSnapshotCreateRestoreDownloadAndLimit(t *testing.T) {
 		t.Fatal(err)
 	}
 	playerSess := randomToken(16)
-	_ = env.store.CreateSession(sha256hex(playerSess), player.ID, time.Now().Add(time.Hour).Unix())
+	_ = env.store.CreateSession(sha256hex(playerSess), player.ID, time.Now().Add(time.Hour).Unix(), "", "")
 	pc := &http.Cookie{Name: sessionCookie, Value: playerSess}
 	res = env.request(http.MethodGet, "localhost", "/api/v1/games/"+gid+"/snapshots", nil, []*http.Cookie{pc}, nil)
 	if res.StatusCode != 200 {

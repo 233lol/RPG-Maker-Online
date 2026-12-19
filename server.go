@@ -131,6 +131,10 @@ func (a *App) routeAPI(w http.ResponseWriter, r *http.Request) {
 		a.handleRegister(w, r)
 		return
 	}
+	if p == "/api/v1/me/sessions" || strings.HasPrefix(p, "/api/v1/me/sessions/") {
+		a.handleMeSessions(w, r)
+		return
+	}
 	if p == "/api/v1/games" || strings.HasPrefix(p, "/api/v1/games/") {
 		if p == "/api/v1/games" || p == "/api/v1/games/" {
 			a.apiGames(w, r)

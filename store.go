@@ -237,6 +237,15 @@ func (s *Store) migrate() error {
 	if err := s.ensureColumn("users", "quota_bytes", "INTEGER NOT NULL DEFAULT 0"); err != nil {
 		return fmt.Errorf("migrate users.quota_bytes: %w", err)
 	}
+	for _, col := range []struct{ name, ddl string }{
+		{"last_seen_at", "INTEGER NOT NULL DEFAULT 0"},
+		{"ip", "TEXT NOT NULL DEFAULT ''"},
+		{"user_agent", "TEXT NOT NULL DEFAULT ''"},
+	} {
+		if err := s.ensureColumn("sessions", col.name, col.ddl); err != nil {
+			return fmt.Errorf("migrate sessions.%s: %w", col.name, err)
+		}
+	}
 	return nil
 }
 
@@ -381,9 +390,80 @@ func boolInt(b bool) int {
 
 // ---------- sessions ----------
 
-func (s *Store) CreateSession(tokenHash string, userID int64, expiresAt int64) error {
-	_, err := s.db.Exec(`INSERT INTO sessions(token_hash,user_id,expires_at,created_at) VALUES(?,?,?,?)`, tokenHash, userID, expiresAt, now())
+func (s *Store) CreateSession(tokenHash string, userID int64, expiresAt int64, ip, userAgent string) error {
+	ts := now()
+	_, err := s.db.Exec(`INSERT INTO sessions(token_hash,user_id,expires_at,created_at,last_seen_at,ip,user_agent) VALUES(?,?,?,?,?,?,?)`,
+		tokenHash, userID, expiresAt, ts, ts, ip, userAgent)
 	return err
+}
+
+// ManagerSession is a manager login session exposed to its owner. ID is a
+// one-way derived public identifier; the stored token hash is never returned.
+type ManagerSession struct {
+	ID         string `json:"id"`
+	CreatedAt  int64  `json:"created_at"`
+	ExpiresAt  int64  `json:"expires_at"`
+	LastSeenAt int64  `json:"last_seen_at"`
+	IP         string `json:"ip"`
+	UserAgent  string `json:"user_agent"`
+	Current    bool   `json:"current"`
+}
+
+func sessionPublicID(tokenHash string) string {
+	return sha256hex("rmo-session:" + tokenHash)[:16]
+}
+
+func (s *Store) ListSessions(userID int64, currentTokenHash string) ([]ManagerSession, error) {
+	rows, err := s.db.Query(`SELECT token_hash,created_at,expires_at,last_seen_at,ip,user_agent
+		FROM sessions WHERE user_id=? AND expires_at>? ORDER BY created_at DESC, token_hash`, userID, now())
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	out := []ManagerSession{}
+	for rows.Next() {
+		var hash string
+		var m ManagerSession
+		if err := rows.Scan(&hash, &m.CreatedAt, &m.ExpiresAt, &m.LastSeenAt, &m.IP, &m.UserAgent); err != nil {
+			return nil, err
+		}
+		m.ID = sessionPublicID(hash)
+		m.Current = currentTokenHash != "" && hash == currentTokenHash
+		out = append(out, m)
+	}
+	return out, rows.Err()
+}
+
+// DeleteSessionByPublicID revokes one of userID's sessions identified by the
+// opaque public ID returned from ListSessions. It reports whether it existed.
+func (s *Store) DeleteSessionByPublicID(userID int64, id string) (bool, error) {
+	rows, err := s.db.Query(`SELECT token_hash FROM sessions WHERE user_id=?`, userID)
+	if err != nil {
+		return false, err
+	}
+	target := ""
+	for rows.Next() {
+		var hash string
+		if err := rows.Scan(&hash); err != nil {
+			rows.Close()
+			return false, err
+		}
+		if sessionPublicID(hash) == id {
+			target = hash
+		}
+	}
+	if err := rows.Close(); err != nil {
+		return false, err
+	}
+	if target == "" {
+		return false, nil
+	}
+	res, err := s.db.Exec(`DELETE FROM sessions WHERE token_hash=? AND user_id=?`, target, userID)
+	if err != nil {
+		return false, err
+	}
+	n, _ := res.RowsAffected()
+	return n > 0, nil
 }
 
 func (s *Store) GetSessionUser(tokenHash string) (User, error) {
@@ -408,6 +488,12 @@ func (s *Store) DeleteSession(tokenHash string) error {
 func (s *Store) DeleteOtherSessions(userID int64, keepTokenHash string) error {
 	_, err := s.db.Exec(`DELETE FROM sessions WHERE user_id=? AND token_hash<>?`, userID, keepTokenHash)
 	return err
+}
+
+// TouchSession refreshes a session's last-seen timestamp at most once a minute.
+func (s *Store) TouchSession(tokenHash string) {
+	ts := now()
+	_, _ = s.db.Exec(`UPDATE sessions SET last_seen_at=? WHERE token_hash=? AND last_seen_at < ?`, ts, tokenHash, ts-60)
 }
 
 // ---------- launch tickets & runtime sessions ----------

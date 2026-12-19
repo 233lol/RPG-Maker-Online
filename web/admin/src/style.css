@@ -552,6 +552,7 @@ a {
     display: none;
   }
   .logout-btn span,
+  .device-btn span,
   .pw-btn span {
     display: none;
   }
