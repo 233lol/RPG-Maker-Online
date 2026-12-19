@@ -38,6 +38,10 @@ const actionLabels: Record<string, string> = {
   snapshot_create: "创建快照",
   snapshot_restore: "回滚快照",
   snapshot_delete: "删除快照",
+  admin_save_delete: "管理员删除存档",
+  admin_save_restore: "管理员恢复存档",
+  admin_snapshot_delete: "管理员删除快照",
+  admin_snapshot_restore: "管理员回滚快照",
 };
 
 function actionLabel(action: string): string {

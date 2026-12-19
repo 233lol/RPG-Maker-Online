@@ -1,11 +1,13 @@
 <script setup lang="ts">
 import { onMounted, reactive, ref } from "vue";
+import { useRouter } from "vue-router";
 import { ElMessage, ElMessageBox } from "element-plus";
-import { Coin, Plus, Refresh, User as UserIcon, Key, Delete } from "@element-plus/icons-vue";
+import { Coin, Plus, Refresh, User as UserIcon, Key, Delete, Files } from "@element-plus/icons-vue";
 import { api, auth } from "../api";
 import type { User } from "../types";
 
 const users = ref<User[]>([]);
+const router = useRouter();
 const loading = ref(false);
 const busyId = ref<number | null>(null);
 
@@ -260,8 +262,9 @@ function formatDate(ts: number): string {
             <span class="status-tag" :class="row.disabled ? 'off' : 'on'">{{ row.disabled ? "已禁用" : "正常" }}</span>
           </template>
         </el-table-column>
-        <el-table-column label="操作" width="420" fixed="right">
+        <el-table-column label="操作" width="470" fixed="right">
           <template #default="{ row }">
+            <el-button link type="primary" @click="router.push(`/admin/users/${row.id}/saves`)"><el-icon><Files /></el-icon>存档</el-button>
             <el-button link type="primary" @click="openQuota(row)"><el-icon><Coin /></el-icon>配额</el-button>
             <el-button link type="primary" @click="openReset(row)"><el-icon><Key /></el-icon>重置密码</el-button>
             <el-button v-if="row.id !== auth.user?.id" link type="warning" :loading="busyId === row.id" @click="forceLogout(row)">

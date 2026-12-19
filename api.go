@@ -761,8 +761,38 @@ func (a *App) handleAdminBackup(w http.ResponseWriter, r *http.Request) {
 }
 
 func (a *App) apiAdminUsers(w http.ResponseWriter, r *http.Request) {
-	if r.URL.Path == "/api/v1/admin/users" || strings.TrimSuffix(r.URL.Path, "/") == "/api/v1/admin/users" {
+	rest := strings.Trim(strings.TrimPrefix(r.URL.Path, "/api/v1/admin/users"), "/")
+	if rest == "" {
 		a.handleAdminUsers(w, r)
+		return
+	}
+	parts := strings.Split(rest, "/")
+	if len(parts) >= 2 && parts[1] == "games" {
+		uid, ok := parseID(parts[0])
+		if !ok {
+			writeError(w, 400, "无效的用户 ID")
+			return
+		}
+		if len(parts) == 2 {
+			a.handleAdminUserGames(w, r, uid)
+			return
+		}
+		if len(parts) >= 4 {
+			gid, ok := parseID(parts[2])
+			if !ok {
+				writeError(w, 400, "无效的游戏 ID")
+				return
+			}
+			switch parts[3] {
+			case "saves":
+				a.handleAdminUserSaves(w, r, uid, gid, parts[4:])
+				return
+			case "snapshots":
+				a.handleAdminUserSnapshots(w, r, uid, gid, parts[4:])
+				return
+			}
+		}
+		writeError(w, 404, "not found")
 		return
 	}
 	a.handleAdminUserByID(w, r)

@@ -1,0 +1,294 @@
+package main
+
+import (
+	"archive/zip"
+	"errors"
+	"fmt"
+	"net/http"
+	"strconv"
+)
+
+// handleAdminUserGames lists all games with the target user's playtime/save stats.
+func (a *App) handleAdminUserGames(w http.ResponseWriter, r *http.Request, uid int64) {
+	if r.Method != http.MethodGet {
+		writeError(w, 405, "method not allowed")
+		return
+	}
+	target, err := a.store.GetUser(uid)
+	if err != nil {
+		writeError(w, 404, "用户不存在")
+		return
+	}
+	games, err := a.store.ListGames(true)
+	if err != nil {
+		writeError(w, 500, "读取游戏列表失败")
+		return
+	}
+	states, _ := a.store.MapUserGameStates(uid)
+	counts, _ := a.store.SaveCounts(uid)
+	covers, _ := a.store.GameCoverIDs()
+	out := make([]map[string]any, 0, len(games))
+	for _, g := range games {
+		st := states[g.ID]
+		cnt := counts[g.ID]
+		out = append(out, map[string]any{
+			"id": g.ID, "name": g.Name, "engine": g.Engine, "enabled": g.Enabled,
+			"has_icon":   g.IconPath != "" || covers[g.ID],
+			"save_count": cnt[0], "save_bytes": cnt[1],
+			"playtime_seconds": st.PlaytimeSeconds, "last_played_at": st.LastPlayedAt,
+		})
+	}
+	writeJSON(w, 200, map[string]any{
+		"user": map[string]any{
+			"id": target.ID, "username": target.Username, "role": target.Role,
+			"disabled": target.Disabled, "quota_bytes": target.QuotaBytes, "created_at": target.CreatedAt,
+		},
+		"games": out,
+	})
+}
+
+// handleAdminUserSaves lets an administrator inspect and manage another user's
+// cloud saves of a game (list, download, delete, revision history and restore).
+func (a *App) handleAdminUserSaves(w http.ResponseWriter, r *http.Request, uid, gid int64, parts []string) {
+	admin, ok := a.requireAdmin(w, r)
+	if !ok {
+		return
+	}
+	if !a.mutationAllowed(w, r) {
+		return
+	}
+	target, err := a.store.GetUser(uid)
+	if err != nil {
+		writeError(w, 404, "用户不存在")
+		return
+	}
+	game, err := a.store.GetGame(gid)
+	if err != nil {
+		writeError(w, 404, "游戏不存在")
+		return
+	}
+	if len(parts) == 0 || parts[0] == "" {
+		if r.Method != http.MethodGet {
+			writeError(w, 405, "method not allowed")
+			return
+		}
+		saves, err := a.store.ListSaveMetas(uid, gid)
+		if err != nil {
+			writeError(w, 500, "读取存档失败")
+			return
+		}
+		snaps, err := a.store.ListSnapshots(uid, gid)
+		if err != nil {
+			writeError(w, 500, "读取快照失败")
+			return
+		}
+		counts, _ := a.store.SaveCounts(uid)
+		states, _ := a.store.MapUserGameStates(uid)
+		st := states[gid]
+		writeJSON(w, 200, map[string]any{
+			"user": map[string]any{
+				"id": target.ID, "username": target.Username, "role": target.Role,
+				"disabled": target.Disabled, "quota_bytes": target.QuotaBytes, "created_at": target.CreatedAt,
+			},
+			"game": map[string]any{
+				"id": game.ID, "key": game.Key, "name": game.Name, "engine": game.Engine,
+			},
+			"saves":            a.enrichSaveMetas(uid, game, saves),
+			"snapshots":        snaps,
+			"snapshot_limit":   a.cfg.SnapshotLimit,
+			"history_keep":     a.cfg.HistoryKeep,
+			"max_save_bytes":   a.cfg.MaxSaveBytes,
+			"save_count":       counts[gid][0],
+			"save_bytes":       counts[gid][1],
+			"playtime_seconds": st.PlaytimeSeconds,
+			"last_played_at":   st.LastPlayedAt,
+		})
+		return
+	}
+	sid, ok := parseID(parts[0])
+	if !ok {
+		writeError(w, 400, "无效的存档 ID")
+		return
+	}
+	f, err := a.store.GetSaveFileByID(sid, uid, gid)
+	if errors.Is(err, errNotFound) {
+		writeError(w, 404, "存档不存在")
+		return
+	}
+	if err != nil {
+		writeError(w, 500, "读取存档失败")
+		return
+	}
+	detailPrefix := fmt.Sprintf("用户 %s / 游戏 %s", target.Username, game.Name)
+	if len(parts) == 1 {
+		if r.Method != http.MethodDelete {
+			writeError(w, 405, "method not allowed")
+			return
+		}
+		meta, err := a.store.DeleteSaveFile(uid, gid, f.Name, f.Version)
+		if errors.Is(err, errConflict) {
+			writeError(w, 409, "存档版本已变化，请刷新后重试")
+			return
+		}
+		if err != nil {
+			writeError(w, 500, "删除失败")
+			return
+		}
+		a.audit(r, &admin, "", "admin_save_delete", detailPrefix+" / "+f.Name)
+		writeJSON(w, 200, map[string]any{"save": meta})
+		return
+	}
+	switch {
+	case parts[1] == "download" && r.Method == http.MethodGet:
+		a.sendSaveDownload(w, r, f.Name, f.Data, f.SHA256, f.UpdatedAt)
+	case parts[1] == "revisions" && len(parts) == 2 && r.Method == http.MethodGet:
+		revs, err := a.store.ListRevisions(f.ID)
+		if err != nil {
+			writeError(w, 500, "读取历史版本失败")
+			return
+		}
+		writeJSON(w, 200, map[string]any{
+			"revisions": revs,
+			"file":      map[string]any{"id": f.ID, "name": f.Name, "version": f.Version, "deleted": f.Deleted},
+		})
+	case parts[1] == "restore" && r.Method == http.MethodPost:
+		var req struct {
+			Version int64 `json:"version"`
+		}
+		if err := readJSON(r, &req); err != nil || req.Version <= 0 {
+			writeError(w, 400, "请求格式错误")
+			return
+		}
+		rev, err := a.store.GetRevision(f.ID, req.Version)
+		if errors.Is(err, errNotFound) {
+			writeError(w, 404, "历史版本不存在")
+			return
+		}
+		if err != nil {
+			writeError(w, 500, "读取历史版本失败")
+			return
+		}
+		meta, err := a.store.ManagerPutSave(uid, gid, f.Name, rev.Data, rev.SHA256, "restore", a.cfg.HistoryKeep)
+		if errors.Is(err, errQuotaExceeded) {
+			writeError(w, 413, "目标用户超出账号存储配额，无法恢复该版本")
+			return
+		}
+		if err != nil {
+			writeError(w, 500, "恢复失败")
+			return
+		}
+		a.audit(r, &admin, "", "admin_save_restore", fmt.Sprintf("%s / %s → v%d", detailPrefix, f.Name, req.Version))
+		writeJSON(w, 200, map[string]any{"save": meta})
+	case len(parts) == 4 && parts[1] == "revisions" && parts[3] == "download" && r.Method == http.MethodGet:
+		ver, err := strconv.ParseInt(parts[2], 10, 64)
+		if err != nil {
+			writeError(w, 400, "无效版本号")
+			return
+		}
+		rev, err := a.store.GetRevision(f.ID, ver)
+		if errors.Is(err, errNotFound) {
+			writeError(w, 404, "历史版本不存在")
+			return
+		}
+		if err != nil {
+			writeError(w, 500, "读取历史版本失败")
+			return
+		}
+		a.sendSaveDownload(w, r, f.Name, rev.Data, rev.SHA256, rev.CreatedAt)
+	default:
+		writeError(w, 404, "not found")
+	}
+}
+
+// handleAdminUserSnapshots lets an administrator list/download/restore/delete
+// another user's cloud snapshots for a game.
+func (a *App) handleAdminUserSnapshots(w http.ResponseWriter, r *http.Request, uid, gid int64, parts []string) {
+	admin, ok := a.requireAdmin(w, r)
+	if !ok {
+		return
+	}
+	if !a.mutationAllowed(w, r) {
+		return
+	}
+	target, err := a.store.GetUser(uid)
+	if err != nil {
+		writeError(w, 404, "用户不存在")
+		return
+	}
+	game, err := a.store.GetGame(gid)
+	if err != nil {
+		writeError(w, 404, "游戏不存在")
+		return
+	}
+	detailPrefix := fmt.Sprintf("用户 %s / 游戏 %s", target.Username, game.Name)
+	if len(parts) == 0 || parts[0] == "" {
+		if r.Method != http.MethodGet {
+			writeError(w, 405, "method not allowed")
+			return
+		}
+		snaps, err := a.store.ListSnapshots(uid, gid)
+		if err != nil {
+			writeError(w, 500, "读取快照失败")
+			return
+		}
+		writeJSON(w, 200, map[string]any{"snapshots": snaps, "snapshot_limit": a.cfg.SnapshotLimit})
+		return
+	}
+	sid, ok := parseID(parts[0])
+	if !ok {
+		writeError(w, 400, "无效的快照 ID")
+		return
+	}
+	switch {
+	case len(parts) == 1 && r.Method == http.MethodDelete:
+		if err := a.store.DeleteSnapshot(uid, gid, sid); errors.Is(err, errNotFound) {
+			writeError(w, 404, "快照不存在")
+			return
+		} else if err != nil {
+			writeError(w, 500, "删除快照失败")
+			return
+		}
+		a.audit(r, &admin, "", "admin_snapshot_delete", fmt.Sprintf("%s / 快照 #%d", detailPrefix, sid))
+		writeJSON(w, 200, map[string]any{"ok": true})
+	case len(parts) == 2 && parts[1] == "restore" && r.Method == http.MethodPost:
+		restored, removed, err := a.store.RestoreSnapshot(uid, gid, sid, a.cfg.HistoryKeep)
+		if errors.Is(err, errNotFound) {
+			writeError(w, 404, "快照不存在")
+			return
+		}
+		if errors.Is(err, errQuotaExceeded) {
+			writeError(w, 413, "目标用户超出账号存储配额，无法回滚该快照")
+			return
+		}
+		if err != nil {
+			writeError(w, 500, "回滚快照失败")
+			return
+		}
+		a.audit(r, &admin, "", "admin_snapshot_restore", fmt.Sprintf("%s / 快照 #%d（恢复 %d，移除 %d）", detailPrefix, sid, len(restored), len(removed)))
+		writeJSON(w, 200, map[string]any{"restored": restored, "removed": removed})
+	case len(parts) == 2 && parts[1] == "download" && r.Method == http.MethodGet:
+		snap, files, err := a.store.GetSnapshot(uid, gid, sid)
+		if errors.Is(err, errNotFound) {
+			writeError(w, 404, "快照不存在")
+			return
+		}
+		if err != nil {
+			writeError(w, 500, "读取快照失败")
+			return
+		}
+		w.Header().Set("Content-Type", "application/zip")
+		w.Header().Set("Content-Disposition", fmt.Sprintf(`attachment; filename="user-%d-game-%d-snapshot-%d.zip"`, uid, gid, snap.ID))
+		w.Header().Set("Cache-Control", "no-store")
+		zw := zip.NewWriter(w)
+		for _, f := range files {
+			fw, err := zw.Create(f.Name)
+			if err != nil {
+				return
+			}
+			_, _ = fw.Write(f.Data)
+		}
+		_ = zw.Close()
+	default:
+		writeError(w, 404, "not found")
+	}
+}

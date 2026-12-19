@@ -1551,6 +1551,143 @@ func TestPluginStorageSyncApi(t *testing.T) {
 	}
 }
 
+func TestAdminUserSavesAndSnapshots(t *testing.T) {
+	env := newTestEnv(t)
+	env.setupAndRegister()
+	jsonHdr := map[string]string{"Content-Type": "application/json", "Origin": "http://localhost"}
+	origin := map[string]string{"Origin": "http://localhost"}
+
+	res := env.request(http.MethodPost, "localhost", "/api/v1/admin/users",
+		jsonBody(t, map[string]string{"username": "player3", "password": "pass12345", "role": "user"}),
+		[]*http.Cookie{env.cookie}, jsonHdr)
+	if res.StatusCode != 201 {
+		t.Fatalf("create user status=%d body=%s", res.StatusCode, readBody(t, res))
+	}
+	var created struct {
+		User User `json:"user"`
+	}
+	_ = json.NewDecoder(res.Body).Decode(&created)
+	res.Body.Close()
+	pid := created.User.ID
+	uidStr := jsonNumber(pid)
+	gid := jsonNumber(env.game.ID)
+
+	// Seed target user's saves and snapshot directly in the store.
+	data1 := []byte("target-save-v1")
+	if _, err := env.store.ManagerPutSave(pid, env.game.ID, "file1.rpgsave", data1, sha256bytes(data1), "game", 5); err != nil {
+		t.Fatal(err)
+	}
+	data2 := []byte("target-save-v2")
+	if _, err := env.store.ManagerPutSave(pid, env.game.ID, "file1.rpgsave", data2, sha256bytes(data2), "game", 5); err != nil {
+		t.Fatal(err)
+	}
+	snap, err := env.store.CreateSnapshot(pid, env.game.ID, "admin-view-snap", "", 5)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	// Game list for the target user.
+	res = env.request(http.MethodGet, "localhost", "/api/v1/admin/users/"+uidStr+"/games", nil, []*http.Cookie{env.cookie}, nil)
+	if res.StatusCode != 200 {
+		t.Fatalf("admin user games status=%d body=%s", res.StatusCode, readBody(t, res))
+	}
+	var gamesOut struct {
+		User  map[string]any `json:"user"`
+		Games []struct {
+			ID        int64 `json:"id"`
+			SaveCount int64 `json:"save_count"`
+		} `json:"games"`
+	}
+	_ = json.NewDecoder(res.Body).Decode(&gamesOut)
+	res.Body.Close()
+	if gamesOut.User["username"] != "player3" || len(gamesOut.Games) != 1 || gamesOut.Games[0].ID != env.game.ID || gamesOut.Games[0].SaveCount != 1 {
+		t.Fatalf("unexpected admin user games: %+v", gamesOut)
+	}
+
+	// Saves + snapshots listing.
+	res = env.request(http.MethodGet, "localhost", "/api/v1/admin/users/"+uidStr+"/games/"+gid+"/saves", nil, []*http.Cookie{env.cookie}, nil)
+	if res.StatusCode != 200 {
+		t.Fatalf("admin saves list status=%d body=%s", res.StatusCode, readBody(t, res))
+	}
+	var savesOut struct {
+		Saves     []SaveMeta `json:"saves"`
+		Snapshots []Snapshot `json:"snapshots"`
+		RunGame   any        `json:"-"`
+	}
+	_ = json.NewDecoder(res.Body).Decode(&savesOut)
+	res.Body.Close()
+	if len(savesOut.Saves) != 1 || savesOut.Saves[0].Name != "file1.rpgsave" || len(savesOut.Snapshots) != 1 {
+		t.Fatalf("unexpected admin saves list: %+v", savesOut)
+	}
+	saveID := jsonNumber(savesOut.Saves[0].ID)
+
+	// Download target save.
+	res = env.request(http.MethodGet, "localhost", "/api/v1/admin/users/"+uidStr+"/games/"+gid+"/saves/"+saveID+"/download", nil, []*http.Cookie{env.cookie}, nil)
+	if res.StatusCode != 200 || readBody(t, res) != string(data2) {
+		t.Fatalf("admin download mismatch status=%d", res.StatusCode)
+	}
+	// History and restore old version.
+	res = env.request(http.MethodGet, "localhost", "/api/v1/admin/users/"+uidStr+"/games/"+gid+"/saves/"+saveID+"/revisions", nil, []*http.Cookie{env.cookie}, nil)
+	if res.StatusCode != 200 {
+		t.Fatalf("admin revisions status=%d", res.StatusCode)
+	}
+	var revsOut struct {
+		Revisions []Revision `json:"revisions"`
+	}
+	_ = json.NewDecoder(res.Body).Decode(&revsOut)
+	res.Body.Close()
+	if len(revsOut.Revisions) != 2 {
+		t.Fatalf("admin revisions len=%d", len(revsOut.Revisions))
+	}
+	res = env.request(http.MethodPost, "localhost", "/api/v1/admin/users/"+uidStr+"/games/"+gid+"/saves/"+saveID+"/restore",
+		jsonBody(t, map[string]int{"version": 1}), []*http.Cookie{env.cookie}, jsonHdr)
+	if res.StatusCode != 200 {
+		t.Fatalf("admin restore status=%d body=%s", res.StatusCode, readBody(t, res))
+	}
+	res.Body.Close()
+	res = env.request(http.MethodGet, "localhost", "/api/v1/admin/users/"+uidStr+"/games/"+gid+"/saves/"+saveID+"/download", nil, []*http.Cookie{env.cookie}, nil)
+	if got := readBody(t, res); got != string(data1) {
+		t.Fatalf("target save after admin restore = %q, want %q", got, data1)
+	}
+
+	// Snapshot download and restore through admin endpoints.
+	snapPath := "/api/v1/admin/users/" + uidStr + "/games/" + gid + "/snapshots/" + jsonNumber(snap.ID)
+	res = env.request(http.MethodGet, "localhost", snapPath+"/download", nil, []*http.Cookie{env.cookie}, nil)
+	zb, _ := io.ReadAll(res.Body)
+	res.Body.Close()
+	if res.StatusCode != 200 || !bytes.HasPrefix(zb, []byte("PK")) {
+		t.Fatalf("admin snapshot download status=%d len=%d", res.StatusCode, len(zb))
+	}
+	res = env.request(http.MethodPost, "localhost", snapPath+"/restore", nil, []*http.Cookie{env.cookie}, origin)
+	if res.StatusCode != 200 {
+		t.Fatalf("admin snapshot restore status=%d body=%s", res.StatusCode, readBody(t, res))
+	}
+	res.Body.Close()
+	res = env.request(http.MethodDelete, "localhost", snapPath, nil, []*http.Cookie{env.cookie}, origin)
+	if res.StatusCode != 200 {
+		t.Fatalf("admin snapshot delete status=%d body=%s", res.StatusCode, readBody(t, res))
+	}
+	res.Body.Close()
+
+	// Delete target save.
+	res = env.request(http.MethodDelete, "localhost", "/api/v1/admin/users/"+uidStr+"/games/"+gid+"/saves/"+saveID, nil, []*http.Cookie{env.cookie}, origin)
+	if res.StatusCode != 200 {
+		t.Fatalf("admin delete save status=%d body=%s", res.StatusCode, readBody(t, res))
+	}
+	res.Body.Close()
+
+	// Regular users must be denied.
+	res = env.request(http.MethodPost, "localhost", "/api/v1/login",
+		jsonBody(t, map[string]string{"username": "player3", "password": "pass12345"}), nil, jsonHdr)
+	pc := findCookie(res.Cookies(), sessionCookie)
+	res.Body.Close()
+	res = env.request(http.MethodGet, "localhost", "/api/v1/admin/users/1/games", nil, []*http.Cookie{pc}, nil)
+	res.Body.Close()
+	if res.StatusCode != 403 && res.StatusCode != 401 {
+		t.Fatalf("regular user admin saves access status=%d", res.StatusCode)
+	}
+}
+
 func TestScanAndRegisterValidation(t *testing.T) {
 	env := newTestEnv(t)
 	// Not logged in / no users yet: admin API must reject.

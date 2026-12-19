@@ -1,0 +1,563 @@
+<script setup lang="ts">
+import { computed, onMounted, ref } from "vue";
+import { useRoute, useRouter } from "vue-router";
+import { ElMessage, ElMessageBox } from "element-plus";
+import { ArrowLeft, Refresh } from "@element-plus/icons-vue";
+import { api } from "../api";
+import type { SaveMeta, Snapshot, Revision } from "../types";
+
+interface AdminUserInfo {
+  id: number;
+  username: string;
+  role: string;
+  disabled: boolean;
+  quota_bytes: number;
+  created_at: number;
+}
+
+interface AdminUserGame {
+  id: number;
+  name: string;
+  engine: string;
+  enabled: boolean;
+  has_icon: boolean;
+  save_count: number;
+  save_bytes: number;
+  playtime_seconds: number;
+  last_played_at: number | null;
+}
+
+interface SaveListView {
+  user: AdminUserInfo;
+  game: { id: number; key: string; name: string; engine: string };
+  saves: SaveMeta[];
+  snapshots: Snapshot[];
+  snapshot_limit: number;
+  history_keep: number;
+  max_save_bytes: number;
+  save_count: number;
+  save_bytes: number;
+  playtime_seconds: number;
+  last_played_at: number | null;
+}
+
+const route = useRoute();
+const router = useRouter();
+const uid = Number(route.params.id);
+
+const loading = ref(true);
+const error = ref("");
+const user = ref<AdminUserInfo | null>(null);
+const games = ref<AdminUserGame[]>([]);
+const gameId = ref<number | null>(null);
+const detail = ref<SaveListView | null>(null);
+const detailLoading = ref(false);
+const deletingId = ref<number | null>(null);
+const restoringSnapId = ref<number | null>(null);
+const deletingSnapId = ref<number | null>(null);
+
+const saves = computed(() => detail.value?.saves || []);
+
+async function loadGames(first = false) {
+  loading.value = true;
+  error.value = "";
+  try {
+    const res = await api<{ user: AdminUserInfo; games: AdminUserGame[] }>(`/admin/users/${uid}/games`);
+    user.value = res.user;
+    games.value = res.games;
+    if (first || gameId.value === null || !res.games.some((g) => g.id === gameId.value)) {
+      const withSaves = res.games.find((g) => g.save_count > 0);
+      gameId.value = (withSaves || res.games[0])?.id ?? null;
+    }
+    if (gameId.value !== null) await loadDetail();
+  } catch (e: any) {
+    error.value = e?.message || "读取用户存档失败";
+  } finally {
+    loading.value = false;
+  }
+}
+
+async function loadDetail() {
+  if (gameId.value === null) return;
+  detailLoading.value = true;
+  try {
+    detail.value = await api<SaveListView>(`/admin/users/${uid}/games/${gameId.value}/saves`);
+  } catch (e: any) {
+    ElMessage.error(e?.message || "读取存档列表失败");
+  } finally {
+    detailLoading.value = false;
+  }
+}
+
+function basePath(): string {
+  return `/admin/users/${uid}/games/${gameId.value}`;
+}
+
+function formatBytes(n: number): string {
+  if (!n) return "0 B";
+  if (n < 1024) return `${n} B`;
+  if (n < 1024 * 1024) return `${(n / 1024).toFixed(1)} KB`;
+  if (n < 1024 * 1024 * 1024) return `${(n / 1024 / 1024).toFixed(2)} MB`;
+  return `${(n / 1024 / 1024 / 1024).toFixed(2)} GB`;
+}
+
+function formatDuration(sec: number): string {
+  if (!sec) return "0 分钟";
+  const h = Math.floor(sec / 3600);
+  const m = Math.floor((sec % 3600) / 60);
+  if (h > 0) return m > 0 ? `${h} 小时 ${m} 分` : `${h} 小时`;
+  if (m > 0) return `${m} 分钟`;
+  return `${sec} 秒`;
+}
+
+function formatDateTime(ts: number | null | undefined): string {
+  if (!ts) return "—";
+  return new Date(ts * 1000).toLocaleString("zh-CN", {
+    year: "numeric",
+    month: "2-digit",
+    day: "2-digit",
+    hour: "2-digit",
+    minute: "2-digit",
+    hour12: false,
+  });
+}
+
+function saveSummary(s: SaveMeta): string {
+  const parts: string[] = [];
+  if (s.playtime) parts.push(s.playtime);
+  if (s.location) parts.push(s.location);
+  if (s.characters?.length) parts.push(s.characters.join("、"));
+  return parts.join(" · ");
+}
+
+function kindLabel(s: SaveMeta): string {
+  if (s.kind === "slot") return s.slot ? `存档槽 ${s.slot}` : "存档槽";
+  if (s.kind === "autosave") return "自动存档";
+  if (s.kind === "config") return "配置";
+  if (s.kind === "global") return "读档索引";
+  return "存档 / 插件";
+}
+
+function downloadSave(s: SaveMeta) {
+  window.location.href = `/api/v1${basePath()}/saves/${s.id}/download`;
+}
+
+async function deleteSave(s: SaveMeta) {
+  try {
+    await ElMessageBox.confirm(
+      `确定删除用户“${user.value?.username}”的存档 “${s.name}” 吗？历史版本仍会保留，删除操作会记入审计日志。`,
+      "删除用户存档",
+      { type: "warning", confirmButtonText: "删除", cancelButtonText: "取消", confirmButtonClass: "el-button--danger" }
+    );
+  } catch {
+    return;
+  }
+  deletingId.value = s.id;
+  try {
+    await api(`${basePath()}/saves/${s.id}`, { method: "DELETE" });
+    ElMessage.success("已删除该用户的存档");
+    await loadDetail();
+  } catch (e: any) {
+    ElMessage.error(e?.message || "删除失败");
+  } finally {
+    deletingId.value = null;
+  }
+}
+
+// ---------- history ----------
+const historyVisible = ref(false);
+const historyLoading = ref(false);
+const historyFile = ref<SaveMeta | null>(null);
+const revisions = ref<Revision[]>([]);
+
+async function openHistory(s: SaveMeta) {
+  historyFile.value = s;
+  historyVisible.value = true;
+  historyLoading.value = true;
+  revisions.value = [];
+  try {
+    const res = await api<{ revisions: Revision[] }>(`${basePath()}/saves/${s.id}/revisions`);
+    revisions.value = res.revisions;
+  } catch (e: any) {
+    ElMessage.error(e?.message || "读取历史版本失败");
+  } finally {
+    historyLoading.value = false;
+  }
+}
+
+function reasonLabel(reason: string): string {
+  const map: Record<string, string> = {
+    game: "游戏保存",
+    import: "导入",
+    "import-local": "原目录导入",
+    restore: "历史恢复",
+    snapshot: "快照回滚",
+  };
+  return map[reason] || reason || "未知";
+}
+
+function downloadRevision(rev: Revision) {
+  if (!historyFile.value) return;
+  window.location.href = `/api/v1${basePath()}/saves/${historyFile.value.id}/revisions/${rev.version}/download`;
+}
+
+async function restoreRevision(rev: Revision) {
+  if (!historyFile.value) return;
+  try {
+    await ElMessageBox.confirm(
+      `确定将 “${historyFile.value.name}” 恢复为 v${rev.version} 吗？会生成一个新版本，当前内容仍保留在历史中。`,
+      "恢复历史版本",
+      { type: "warning", confirmButtonText: "恢复", cancelButtonText: "取消" }
+    );
+  } catch {
+    return;
+  }
+  try {
+    await api(`${basePath()}/saves/${historyFile.value.id}/restore`, { method: "POST", body: { version: rev.version } });
+    ElMessage.success("已恢复历史版本");
+    await openHistory(historyFile.value);
+    await loadDetail();
+  } catch (e: any) {
+    ElMessage.error(e?.message || "恢复失败");
+  }
+}
+
+// ---------- snapshots ----------
+function downloadSnapshot(snap: Snapshot) {
+  window.location.href = `/api/v1${basePath()}/snapshots/${snap.id}/download`;
+}
+
+async function restoreSnapshot(snap: Snapshot) {
+  try {
+    await ElMessageBox.confirm(
+      `确定将该用户的快照“${snap.name}”回滚到当前存档吗？快照之后新增的存档会被移除（历史版本仍保留）。`,
+      "回滚快照",
+      { type: "warning", confirmButtonText: "回滚", cancelButtonText: "取消" }
+    );
+  } catch {
+    return;
+  }
+  restoringSnapId.value = snap.id;
+  try {
+    await api(`${basePath()}/snapshots/${snap.id}/restore`, { method: "POST" });
+    ElMessage.success("已回滚快照");
+    await loadDetail();
+  } catch (e: any) {
+    ElMessage.error(e?.message || "回滚失败");
+  } finally {
+    restoringSnapId.value = null;
+  }
+}
+
+async function deleteSnapshot(snap: Snapshot) {
+  try {
+    await ElMessageBox.confirm(`确定删除快照“${snap.name}”吗？`, "删除快照", {
+      type: "warning",
+      confirmButtonText: "删除",
+      cancelButtonText: "取消",
+      confirmButtonClass: "el-button--danger",
+    });
+  } catch {
+    return;
+  }
+  deletingSnapId.value = snap.id;
+  try {
+    await api(`${basePath()}/snapshots/${snap.id}`, { method: "DELETE" });
+    ElMessage.success("快照已删除");
+    await loadDetail();
+  } catch (e: any) {
+    ElMessage.error(e?.message || "删除失败");
+  } finally {
+    deletingSnapId.value = null;
+  }
+}
+
+onMounted(() => void loadGames(true));
+</script>
+
+<template>
+  <div class="page">
+    <div class="page-head">
+      <div>
+        <p class="eyebrow">ADMIN · USER SAVES</p>
+        <h1>用户存档 · {{ user?.username || `#${uid}` }}</h1>
+        <p class="sub">管理员可查看并管理该用户的云端存档、历史版本与快照；所有管理操作都会记入审计日志。</p>
+      </div>
+      <div class="head-actions">
+        <el-button @click="router.push('/admin/users')"><el-icon><ArrowLeft /></el-icon><span>返回用户管理</span></el-button>
+        <el-button :loading="detailLoading" circle title="刷新" @click="loadGames(false)"><el-icon><Refresh /></el-icon></el-button>
+      </div>
+    </div>
+
+    <div v-if="error" class="panel error-panel">
+      <span>{{ error }}</span>
+      <el-button size="small" @click="loadGames(true)">重试</el-button>
+    </div>
+
+    <template v-else>
+      <section class="panel toolbar-panel">
+        <div class="toolbar-row">
+          <label>选择游戏</label>
+          <el-select v-model="gameId" style="width: 260px" :disabled="!games.length" @change="loadDetail()">
+            <el-option v-for="g in games" :key="g.id" :value="g.id" :label="`${g.name}（${g.engine.toUpperCase()} · ${g.save_count} 个存档）`" />
+          </el-select>
+          <span v-if="user" class="quota-text">
+            配额：{{ formatBytes(detail?.save_bytes || 0) }} / {{ user.quota_bytes > 0 ? formatBytes(user.quota_bytes) : "不限" }}
+          </span>
+        </div>
+      </section>
+
+      <template v-if="detail">
+        <section class="stat-grid">
+          <div class="panel stat-card">
+            <div class="stat-value">{{ saves.filter((s) => !s.deleted).length }}</div>
+            <div class="stat-label">有效云端存档</div>
+          </div>
+          <div class="panel stat-card">
+            <div class="stat-value">{{ formatBytes(detail.save_bytes) }}</div>
+            <div class="stat-label">存档占用</div>
+          </div>
+          <div class="panel stat-card">
+            <div class="stat-value">{{ formatDuration(detail.playtime_seconds) }}</div>
+            <div class="stat-label">累计游玩</div>
+          </div>
+          <div class="panel stat-card">
+            <div class="stat-value">{{ formatDateTime(detail.last_played_at) }}</div>
+            <div class="stat-label">最近游玩</div>
+          </div>
+        </section>
+
+        <section class="panel panel-pad">
+          <div class="section-head">
+            <div>
+              <h2>云端存档</h2>
+              <p>{{ detail.game.name }} · 覆盖或恢复会保留历史版本（每文件最近 {{ detail.history_keep }} 个）。</p>
+            </div>
+          </div>
+          <el-table v-if="detail.saves.length" :data="detail.saves" style="width: 100%">
+            <el-table-column label="存档" min-width="240">
+              <template #default="{ row }">
+                <div class="save-title-row">
+                  <span class="save-kind">{{ kindLabel(row) }}</span>
+                  <span v-if="row.deleted" class="deleted-tag">已删除</span>
+                </div>
+                <span class="file-name">{{ row.name }}</span>
+                <div v-if="saveSummary(row)" class="save-summary">{{ saveSummary(row) }}</div>
+              </template>
+            </el-table-column>
+            <el-table-column label="大小" width="100">
+              <template #default="{ row }">{{ formatBytes(row.size) }}</template>
+            </el-table-column>
+            <el-table-column label="版本" width="80">
+              <template #default="{ row }"><span class="mono">v{{ row.version }}</span></template>
+            </el-table-column>
+            <el-table-column label="更新时间" width="180">
+              <template #default="{ row }">{{ formatDateTime(row.updated_at) }}</template>
+            </el-table-column>
+            <el-table-column label="操作" width="220" fixed="right">
+              <template #default="{ row }">
+                <el-button link type="primary" :disabled="row.deleted" @click="downloadSave(row)">下载</el-button>
+                <el-button link type="primary" @click="openHistory(row)">历史</el-button>
+                <el-button v-if="!row.deleted" link type="danger" :loading="deletingId === row.id" @click="deleteSave(row)">删除</el-button>
+              </template>
+            </el-table-column>
+          </el-table>
+          <div v-else-if="detailLoading" class="empty-inline">正在读取…</div>
+          <div v-else class="empty-inline">该用户在这个游戏下还没有云端存档。</div>
+        </section>
+
+        <section class="panel panel-pad">
+          <div class="section-head">
+            <div>
+              <h2>存档快照（{{ detail.snapshots.length }} / {{ detail.snapshot_limit }}）</h2>
+              <p>可下载整包 zip、回滚到快照时间点或删除快照。</p>
+            </div>
+          </div>
+          <el-table v-if="detail.snapshots.length" :data="detail.snapshots" style="width: 100%">
+            <el-table-column label="快照" min-width="220">
+              <template #default="{ row }">
+                <strong>{{ row.name }}</strong>
+                <div v-if="row.note" class="snap-note">{{ row.note }}</div>
+              </template>
+            </el-table-column>
+            <el-table-column label="文件数" width="90">
+              <template #default="{ row }">{{ row.file_count }}</template>
+            </el-table-column>
+            <el-table-column label="大小" width="110">
+              <template #default="{ row }">{{ formatBytes(row.total_size) }}</template>
+            </el-table-column>
+            <el-table-column label="创建时间" width="180">
+              <template #default="{ row }">{{ formatDateTime(row.created_at) }}</template>
+            </el-table-column>
+            <el-table-column label="操作" width="220" fixed="right">
+              <template #default="{ row }">
+                <el-button link type="warning" :loading="restoringSnapId === row.id" @click="restoreSnapshot(row)">回滚</el-button>
+                <el-button link type="primary" @click="downloadSnapshot(row)">下载</el-button>
+                <el-button link type="danger" :loading="deletingSnapId === row.id" @click="deleteSnapshot(row)">删除</el-button>
+              </template>
+            </el-table-column>
+          </el-table>
+          <div v-else class="empty-inline">该用户在这个游戏下还没有快照。</div>
+        </section>
+      </template>
+      <div v-else-if="loading" class="panel empty-box">正在读取…</div>
+      <div v-else-if="!games.length" class="panel empty-box">服务器上还没有登记游戏。</div>
+    </template>
+
+    <el-dialog v-model="historyVisible" :title="`历史版本 · ${historyFile?.name || ''}`" width="min(760px, 94vw)">
+      <div v-loading="historyLoading" class="history-body">
+        <p class="history-tip">恢复历史版本会把该版本内容写回目标用户的当前存档，并生成一个新的版本号；当前内容不会被丢弃。</p>
+        <el-table v-if="revisions.length" :data="revisions" max-height="420">
+          <el-table-column label="版本" width="82">
+            <template #default="{ row }"><span class="mono">v{{ row.version }}</span></template>
+          </el-table-column>
+          <el-table-column label="大小" width="100">
+            <template #default="{ row }">{{ formatBytes(row.size) }}</template>
+          </el-table-column>
+          <el-table-column label="时间" width="170">
+            <template #default="{ row }">{{ formatDateTime(row.created_at) }}</template>
+          </el-table-column>
+          <el-table-column label="来源" width="110">
+            <template #default="{ row }">{{ reasonLabel(row.reason) }}</template>
+          </el-table-column>
+          <el-table-column label="操作" min-width="150">
+            <template #default="{ row }">
+              <el-button link type="primary" @click="downloadRevision(row)">下载</el-button>
+              <el-button link type="warning" @click="restoreRevision(row)">恢复此版本</el-button>
+            </template>
+          </el-table-column>
+        </el-table>
+        <div v-else-if="!historyLoading" class="empty-inline">暂无历史版本</div>
+      </div>
+    </el-dialog>
+  </div>
+</template>
+
+<style scoped>
+.head-actions {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+.error-panel {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 14px 18px;
+  color: #ffb4b4;
+}
+.toolbar-panel {
+  padding: 14px 18px;
+  margin-bottom: 16px;
+}
+.toolbar-row {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 12px;
+}
+.toolbar-row label {
+  color: var(--muted);
+  font-size: 12.5px;
+}
+.quota-text {
+  color: var(--muted);
+  font-size: 12.5px;
+}
+.stat-grid {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 14px;
+  margin-bottom: 16px;
+}
+.stat-card {
+  padding: 16px 18px;
+}
+.stat-value {
+  font-size: 19px;
+  font-weight: 700;
+  color: var(--text);
+}
+.stat-label {
+  margin-top: 4px;
+  color: var(--muted);
+  font-size: 12px;
+}
+.panel-pad {
+  padding: 18px 20px;
+  margin-bottom: 16px;
+}
+.section-head {
+  display: flex;
+  justify-content: space-between;
+  gap: 12px;
+  margin-bottom: 12px;
+}
+.section-head h2 {
+  margin: 0;
+  font-size: 16px;
+}
+.section-head p {
+  margin: 4px 0 0;
+  color: var(--muted);
+  font-size: 12px;
+}
+.save-title-row {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+.save-kind {
+  font-size: 12px;
+  color: var(--muted);
+}
+.deleted-tag {
+  padding: 1px 6px;
+  border-radius: 5px;
+  font-size: 10.5px;
+  color: #ff9aa2;
+  background: rgba(255, 123, 134, 0.13);
+}
+.file-name {
+  display: block;
+  margin-top: 2px;
+  font-size: 12px;
+  color: var(--faint);
+  word-break: break-all;
+}
+.save-summary {
+  margin-top: 4px;
+  font-size: 12px;
+  color: var(--mint, #8fe6d0);
+}
+.snap-note {
+  margin-top: 3px;
+  color: var(--muted);
+  font-size: 12px;
+}
+.mono {
+  font-family: ui-monospace, SFMono-Regular, Consolas, monospace;
+  font-size: 12px;
+}
+.empty-inline {
+  padding: 26px 0;
+  text-align: center;
+  color: var(--muted);
+  font-size: 13px;
+}
+.history-body {
+  min-height: 120px;
+}
+.history-tip {
+  margin: 0 0 13px;
+  color: var(--muted);
+  font-size: 12.5px;
+  line-height: 1.65;
+}
+@media (max-width: 960px) {
+  .stat-grid {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+}
+</style>
