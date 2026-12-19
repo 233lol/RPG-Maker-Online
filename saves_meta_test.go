@@ -52,6 +52,27 @@ func TestLZStringDecompressCompatibility(t *testing.T) {
 	}
 }
 
+func TestLZStringMalformedInputDoesNotPanic(t *testing.T) {
+	inputs := []string{
+		"zip-eight",
+		"!!!!",
+		"AAAA",
+		"////",
+		"zzzzzzzzzzzzzzzzzzzzzzzz",
+	}
+	for _, in := range inputs {
+		func() {
+			defer func() {
+				if r := recover(); r != nil {
+					t.Fatalf("lzDecompressBase64(%q) panicked: %v", in, r)
+				}
+			}()
+			_, _ = lzDecompressBase64(in)
+			_, _ = decodeSaveJSON("mv", []byte(in))
+		}()
+	}
+}
+
 func TestDecodeAndSummarizeMZSave(t *testing.T) {
 	jsonText := `{"system":{"_framesOnSave":7200},"party":{"_actors":[1,2]},"map":{"_mapId":2}}`
 	raw, err := decodeSaveJSON("mz", encodeMZForTest(t, jsonText))

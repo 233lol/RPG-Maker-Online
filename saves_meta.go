@@ -229,6 +229,8 @@ func lzDecompressUnits(units []uint16) (string, error) {
 			entry = []uint16{uint16(c)}
 		case 2:
 			return "", nil
+		default:
+			return "", errors.New("invalid lzstring header")
 		}
 		dictionary = append(dictionary, entry)
 		w = entry
@@ -260,9 +262,18 @@ func lzDecompressUnits(units []uint16) (string, error) {
 			var entry []uint16
 			if c < len(dictionary) {
 				entry = dictionary[c]
+				if len(entry) == 0 {
+					return "", errors.New("invalid lzstring data")
+				}
 			} else if c == dictSize {
+				if len(w) == 0 {
+					return "", errors.New("invalid lzstring data")
+				}
 				entry = append(append([]uint16{}, w...), w[0])
 			} else {
+				return "", errors.New("invalid lzstring data")
+			}
+			if len(entry) == 0 {
 				return "", errors.New("invalid lzstring data")
 			}
 			result = append(result, entry...)
