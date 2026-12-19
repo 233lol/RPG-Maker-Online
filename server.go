@@ -1,7 +1,6 @@
 package main
 
 import (
-	"bytes"
 	"context"
 	"errors"
 	"io/fs"
@@ -164,13 +163,11 @@ func (a *App) serveSPA(w http.ResponseWriter, r *http.Request) {
 	rel := strings.TrimPrefix(p, "/")
 	if rel != "" && rel != "." {
 		if b, err := fs.ReadFile(a.web, rel); err == nil {
-			w.Header().Set("Content-Type", contentTypeFor(rel))
+			cc := "no-cache"
 			if strings.HasPrefix(p, "/assets/") {
-				w.Header().Set("Cache-Control", "public, max-age=31536000, immutable")
-			} else {
-				w.Header().Set("Cache-Control", "no-cache")
+				cc = "public, max-age=31536000, immutable"
 			}
-			http.ServeContent(w, r, path.Base(rel), time.Time{}, bytes.NewReader(b))
+			serveBytesCached(w, r, path.Base(rel), b, contentTypeFor(rel), cc, "")
 			return
 		}
 		if strings.HasPrefix(p, "/assets/") || strings.HasPrefix(p, "/runtime/") {
@@ -178,12 +175,7 @@ func (a *App) serveSPA(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 	}
-	w.Header().Set("Content-Type", "text/html; charset=utf-8")
-	w.Header().Set("Cache-Control", "no-cache")
-	w.WriteHeader(http.StatusOK)
-	if r.Method != http.MethodHead {
-		_, _ = w.Write(a.index)
-	}
+	serveBytesCached(w, r, "index.html", a.index, "text/html; charset=utf-8", "no-cache", "")
 }
 
 func main() {

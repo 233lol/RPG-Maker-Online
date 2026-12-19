@@ -3,6 +3,7 @@ package main
 import (
 	"archive/zip"
 	"bytes"
+	"compress/gzip"
 	"encoding/json"
 	"io"
 	"io/fs"
@@ -658,6 +659,89 @@ func TestImportSavesFromZip(t *testing.T) {
 		t.Fatalf("broken zip status=%d, want 400", res.StatusCode)
 	}
 	res.Body.Close()
+}
+
+func TestStaticAssetCachingAndGzip(t *testing.T) {
+	env := newTestEnv(t)
+	env.setupAndRegister()
+	_, rt := env.launchRuntime()
+	host := env.game.Key + ".localhost"
+	cookies := []*http.Cookie{rt}
+
+	// Plain static asset: ETag + max-age, then conditional 304.
+	res := env.request(http.MethodGet, host, "/js/plugin.js", nil, cookies, nil)
+	body := readBody(t, res)
+	if res.StatusCode != 200 || body != "console.log('plugin');" {
+		t.Fatalf("static plugin.js status=%d body=%q", res.StatusCode, body)
+	}
+	etag := res.Header.Get("ETag")
+	if etag == "" || !strings.Contains(res.Header.Get("Cache-Control"), "max-age=300") {
+		t.Fatalf("missing caching headers: ETag=%q Cache-Control=%q", etag, res.Header.Get("Cache-Control"))
+	}
+	res = env.request(http.MethodGet, host, "/js/plugin.js", nil, cookies, map[string]string{"If-None-Match": etag})
+	res.Body.Close()
+	if res.StatusCode != http.StatusNotModified {
+		t.Fatalf("conditional plugin.js status=%d, want 304", res.StatusCode)
+	}
+
+	// Gzip negotiation on compressible game assets (above the size threshold).
+	bigJS := strings.Repeat("console.log('big plugin asset');\n", 32)
+	bigPath := filepath.Join(env.gameDir, "www", "js", "big.js")
+	if err := os.WriteFile(bigPath, []byte(bigJS), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	res = env.request(http.MethodGet, host, "/js/big.js", nil, cookies, map[string]string{"Accept-Encoding": "gzip"})
+	if res.Header.Get("Content-Encoding") != "gzip" {
+		t.Fatalf("gzip asset missing Content-Encoding: %v", res.Header)
+	}
+	zr, err := gzip.NewReader(res.Body)
+	if err != nil {
+		t.Fatal(err)
+	}
+	got, _ := io.ReadAll(zr)
+	zr.Close()
+	res.Body.Close()
+	if string(got) != bigJS {
+		t.Fatalf("gzip asset body mismatch (len=%d want %d)", len(got), len(bigJS))
+	}
+
+	// Range requests are served uncompressed.
+	res = env.request(http.MethodGet, host, "/js/big.js", nil, cookies, map[string]string{"Accept-Encoding": "gzip", "Range": "bytes=0-6"})
+	if res.StatusCode != http.StatusPartialContent || res.Header.Get("Content-Encoding") != "" || readBody(t, res) != "console" {
+		t.Fatalf("range request mismatch status=%d encoding=%q", res.StatusCode, res.Header.Get("Content-Encoding"))
+	}
+
+	// Runtime JS is gzipped and supports ETag revalidation.
+	res = env.request(http.MethodGet, host, "/_rmo/runtime.js", nil, cookies, map[string]string{"Accept-Encoding": "gzip"})
+	if res.StatusCode != 200 || res.Header.Get("Content-Encoding") != "gzip" {
+		t.Fatalf("runtime.js status=%d encoding=%q", res.StatusCode, res.Header.Get("Content-Encoding"))
+	}
+	rtEtag := res.Header.Get("ETag")
+	res.Body.Close()
+	if rtEtag == "" {
+		t.Fatal("runtime.js missing ETag")
+	}
+	res = env.request(http.MethodGet, host, "/_rmo/runtime.js", nil, cookies, map[string]string{"If-None-Match": rtEtag})
+	res.Body.Close()
+	if res.StatusCode != http.StatusNotModified {
+		t.Fatalf("runtime.js conditional status=%d, want 304", res.StatusCode)
+	}
+
+	// Boot HTML is gzipped when accepted.
+	res = env.request(http.MethodGet, host, "/", nil, cookies, map[string]string{"Accept-Encoding": "gzip"})
+	if res.StatusCode != 200 || res.Header.Get("Content-Encoding") != "gzip" {
+		t.Fatalf("index status=%d encoding=%q", res.StatusCode, res.Header.Get("Content-Encoding"))
+	}
+	zr, err = gzip.NewReader(res.Body)
+	if err != nil {
+		t.Fatal(err)
+	}
+	htmlBody, _ := io.ReadAll(zr)
+	zr.Close()
+	res.Body.Close()
+	if !strings.Contains(string(htmlBody), "__RMO_BOOT__") {
+		t.Fatal("gzipped boot HTML missing __RMO_BOOT__")
+	}
 }
 
 func TestScanAndRegisterValidation(t *testing.T) {

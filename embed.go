@@ -1,8 +1,11 @@
 package main
 
 import (
+	"crypto/sha256"
 	"embed"
+	"encoding/hex"
 	"io/fs"
+	"sync"
 )
 
 //go:embed all:web/admin/dist web/runtime/dist
@@ -44,4 +47,21 @@ func runtimeJS() []byte {
 		panic(err)
 	}
 	return b
+}
+
+var runtimeAssetOnce sync.Once
+var runtimeAssetBytes []byte
+var runtimeAssetHash string
+
+// runtimeAsset returns the embedded runtime bundle and its content hash. The
+// hash is used both as the boot revision and as the HTTP ETag/cache key so it
+// stays stable across restarts until the bundle is rebuilt.
+func runtimeAsset() ([]byte, string) {
+	runtimeAssetOnce.Do(func() {
+		b := runtimeJS()
+		sum := sha256.Sum256(b)
+		runtimeAssetBytes = b
+		runtimeAssetHash = hex.EncodeToString(sum[:8])
+	})
+	return runtimeAssetBytes, runtimeAssetHash
 }

@@ -1,6 +1,7 @@
 package main
 
 import (
+	"bytes"
 	"encoding/base64"
 	"encoding/json"
 	"errors"
@@ -16,7 +17,6 @@ import (
 	"regexp"
 	"strconv"
 	"strings"
-	"time"
 )
 
 var headOpenRe = regexp.MustCompile(`(?i)<head\b[^>]*>`)
@@ -176,8 +176,6 @@ type bootFile struct {
 	Data    string `json:"data"`
 }
 
-var runtimeVersion = fmt.Sprintf("%d", time.Now().Unix())
-
 // serveGameHost handles all requests on a per-game subdomain.
 func (a *App) serveGameHost(w http.ResponseWriter, r *http.Request, key string) {
 	g, err := a.store.GetGameByKey(key)
@@ -190,9 +188,8 @@ func (a *App) serveGameHost(w http.ResponseWriter, r *http.Request, key string) 
 
 	p := r.URL.Path
 	if p == "/_rmo/runtime.js" {
-		w.Header().Set("Content-Type", "text/javascript; charset=utf-8")
-		w.Header().Set("Cache-Control", "no-cache")
-		_, _ = w.Write(runtimeJS())
+		b, hash := runtimeAsset()
+		serveBytesCached(w, r, "runtime.js", b, "text/javascript; charset=utf-8", "no-cache", `W/"`+hash+`"`)
 		return
 	}
 	if p == "/_rmo/enter" {
@@ -314,7 +311,7 @@ func (a *App) serveInjectedIndex(w http.ResponseWriter, r *http.Request, g Game,
 		Tombstones: tombstones,
 		Manager:    a.managerURLFromGameHost(r),
 		MaxSave:    a.cfg.MaxSaveBytes,
-		Revision:   runtimeVersion,
+		Revision:   func() string { _, h := runtimeAsset(); return h }(),
 	}
 	jb, err := json.Marshal(boot)
 	if err != nil {
@@ -330,16 +327,8 @@ func (a *App) serveInjectedIndex(w http.ResponseWriter, r *http.Request, g Game,
 	}
 
 	out := injectGameHTML(raw, inject)
-
-	h := w.Header()
-	h.Set("Content-Type", "text/html; charset=utf-8")
-	h.Set("Cache-Control", "no-store, max-age=0")
-	h.Set("X-RMO-Game", g.Key)
-	h.Set("Content-Length", strconv.Itoa(len(out)))
-	w.WriteHeader(http.StatusOK)
-	if r.Method != http.MethodHead {
-		_, _ = io.WriteString(w, out)
-	}
+	w.Header().Set("X-RMO-Game", g.Key)
+	serveBytesCached(w, r, "index.html", []byte(out), "text/html; charset=utf-8", "no-store, max-age=0", "")
 }
 
 func unsafePath(p string) bool {
@@ -370,9 +359,7 @@ func (a *App) serveStaticGameFile(w http.ResponseWriter, r *http.Request, root *
 		return
 	}
 	ct := contentTypeFor(displayName)
-	h := w.Header()
-	h.Set("Content-Type", ct)
-	h.Set("Cache-Control", "private, max-age=60")
+	etag := fileETag(st.ModTime(), st.Size())
 	// Every HTML page served from the game host (cheat standalone/map windows,
 	// FOSSIL frames, ...) gets runtime.js so child windows inherit the opener's
 	// nw/process/fs shims. The game's own index.html goes through
@@ -384,12 +371,28 @@ func (a *App) serveStaticGameFile(w http.ResponseWriter, r *http.Request, root *
 			return
 		}
 		out := injectHeadScript(raw, runtimeScriptTag)
-		h.Set("Content-Length", strconv.Itoa(len(out)))
-		w.WriteHeader(http.StatusOK)
-		if r.Method != http.MethodHead {
-			_, _ = io.WriteString(w, string(out))
-		}
+		serveBytesCached(w, r, path.Base(displayName), out, ct, "private, no-cache", "")
 		return
+	}
+	h := w.Header()
+	h.Set("Content-Type", ct)
+	h.Set("Cache-Control", "private, max-age=300")
+	h.Set("X-Content-Type-Options", "nosniff")
+	h.Set("ETag", etag)
+	compressible := isCompressibleContentType(ct)
+	if compressible {
+		h.Add("Vary", "Accept-Encoding")
+	}
+	if compressible && st.Size() >= smallGzipThreshold && st.Size() <= 32<<20 &&
+		acceptsGzip(r) && r.Header.Get("Range") == "" &&
+		(r.Method == http.MethodGet || r.Method == http.MethodHead) {
+		raw, readErr := io.ReadAll(io.LimitReader(f, 32<<20))
+		if readErr == nil && int64(len(raw)) == st.Size() {
+			h.Set("Content-Encoding", "gzip")
+			http.ServeContent(w, r, path.Base(displayName), st.ModTime(), bytes.NewReader(gzipBytes(raw)))
+			return
+		}
+		_, _ = f.Seek(0, io.SeekStart)
 	}
 	http.ServeContent(w, r, path.Base(displayName), st.ModTime(), f)
 }
@@ -413,25 +416,12 @@ func (a *App) serveEmbeddedCheatFile(w http.ResponseWriter, r *http.Request, nam
 		return
 	}
 	ct := contentTypeFor(clean)
-	h := w.Header()
-	h.Set("Content-Type", ct)
-	h.Set("X-Content-Type-Options", "nosniff")
 	if strings.HasPrefix(strings.ToLower(ct), "text/html") {
 		out := injectHeadScript(data, runtimeScriptTag)
-		h.Set("Cache-Control", "private, no-cache")
-		h.Set("Content-Length", strconv.Itoa(len(out)))
-		w.WriteHeader(http.StatusOK)
-		if r.Method != http.MethodHead {
-			_, _ = w.Write(out)
-		}
+		serveBytesCached(w, r, path.Base(clean), out, ct, "private, no-cache", "")
 		return
 	}
-	h.Set("Cache-Control", "private, max-age=3600")
-	h.Set("Content-Length", strconv.Itoa(len(data)))
-	w.WriteHeader(http.StatusOK)
-	if r.Method != http.MethodHead {
-		_, _ = w.Write(data)
-	}
+	serveBytesCached(w, r, path.Base(clean), data, ct, "private, max-age=3600", "")
 }
 
 func (a *App) serveGameAsset(w http.ResponseWriter, r *http.Request, g Game) {
