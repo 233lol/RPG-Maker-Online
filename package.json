@@ -19,6 +19,7 @@
     "e2e:tablet": "node tests/e2e/tablet.mjs",
     "e2e:features": "node tests/e2e/features.mjs",
     "e2e:cheat": "node tests/e2e/cheat.mjs",
-    "e2e:snapshots": "node tests/e2e/snapshots.mjs"
+    "e2e:snapshots": "node tests/e2e/snapshots.mjs",
+    "e2e:reviews": "node tests/e2e/reviews-announcements.mjs"
   }
 }

@@ -112,7 +112,10 @@ func (s *Store) CreateAnnouncement(title, body, level string, active bool, creat
 }
 
 func (s *Store) UpdateAnnouncement(id int64, title, body, level string, active bool) (Announcement, error) {
-	res, err := s.db.Exec(`UPDATE announcements SET title=?, body=?, level=?, active=?, updated_at=? WHERE id=?`,
+	// Bump updated_at strictly past the previous value even when an edit happens
+	// in the same second; player-side dismissal is keyed by updated_at so an
+	// edited announcement must re-appear and list ordering stays stable.
+	res, err := s.db.Exec(`UPDATE announcements SET title=?, body=?, level=?, active=?, updated_at=MAX(?, updated_at+1) WHERE id=?`,
 		title, body, level, boolInt(active), now(), id)
 	if err != nil {
 		return Announcement{}, err

@@ -12,6 +12,7 @@
     "features": "node features.mjs",
     "cheat": "node cheat.mjs",
     "snapshots": "node snapshots.mjs",
+    "reviews": "node reviews-announcements.mjs",
     "shots": "node ui-shots.mjs"
   },
   "devDependencies": {

@@ -670,7 +670,7 @@ func (a *App) apiAdmin(w http.ResponseWriter, r *http.Request) {
 		})
 	case rest == "audit" && r.Method == http.MethodGet:
 		a.handleAdminAudit(w, r)
-	case rest == "overview" && r.Method == http.MethodGet:
+	case rest == "overview":
 		a.handleAdminOverview(w, r)
 	case rest == "announcements" || strings.HasPrefix(rest, "announcements/"):
 		a.handleAdminAnnouncements(w, r, u, strings.Trim(strings.TrimPrefix(rest, "announcements"), "/"))

@@ -3,10 +3,46 @@ package main
 import (
 	"encoding/json"
 	"fmt"
+	"io"
 	"net/http"
 	"strings"
 	"testing"
 )
+
+func createUserViaAdmin(t *testing.T, env *testEnv, username, password, role string) User {
+	t.Helper()
+	res := env.request(http.MethodPost, "localhost", "/api/v1/admin/users",
+		jsonBody(t, map[string]string{"username": username, "password": password, "role": role}),
+		[]*http.Cookie{env.cookie}, map[string]string{"Origin": "http://localhost", "Content-Type": "application/json"})
+	defer res.Body.Close()
+	if res.StatusCode != 201 {
+		b, _ := io.ReadAll(res.Body)
+		t.Fatalf("create user %s status=%d body=%s", username, res.StatusCode, string(b))
+	}
+	var out struct {
+		User User `json:"user"`
+	}
+	if err := json.NewDecoder(res.Body).Decode(&out); err != nil {
+		t.Fatalf("decode created user: %v", err)
+	}
+	return out.User
+}
+
+func loginAs(t *testing.T, env *testEnv, username, password string) *http.Cookie {
+	t.Helper()
+	res := env.request(http.MethodPost, "localhost", "/api/v1/login",
+		jsonBody(t, map[string]string{"username": username, "password": password}), nil,
+		map[string]string{"Origin": "http://localhost", "Content-Type": "application/json"})
+	if res.StatusCode != 200 {
+		t.Fatalf("login %s status=%d body=%s", username, res.StatusCode, readBody(t, res))
+	}
+	c := findCookie(res.Cookies(), sessionCookie)
+	res.Body.Close()
+	if c == nil {
+		t.Fatalf("login %s returned no session cookie", username)
+	}
+	return c
+}
 
 func TestGameReviewsAnnouncementsAndOverview(t *testing.T) {
 	env := newTestEnv(t)
@@ -323,4 +359,180 @@ func TestGameReviewsAnnouncementsAndOverview(t *testing.T) {
 	if overview.Announcements != 0 || overview.Reviews != 0 {
 		t.Fatalf("unexpected overview content counts: %+v", overview)
 	}
+}
+
+func TestGameReviewEdgeCasesAndAccess(t *testing.T) {
+	env := newTestEnv(t)
+	env.setupAndRegister()
+	jsonHdr := map[string]string{"Origin": "http://localhost", "Content-Type": "application/json"}
+	originOnly := map[string]string{"Origin": "http://localhost"}
+	gid := jsonNumber(env.game.ID)
+	gamePath := "/api/v1/games/" + gid
+
+	player := createUserViaAdmin(t, env, "reviewer1", "pass12345", "user")
+	pc := loginAs(t, env, "reviewer1", "pass12345")
+
+	expect := func(label string, res *http.Response, want int) string {
+		t.Helper()
+		body := readBody(t, res)
+		if res.StatusCode != want {
+			t.Fatalf("%s status=%d want=%d body=%s", label, res.StatusCode, want, body)
+		}
+		return body
+	}
+	decode := func(res *http.Response, v any) {
+		t.Helper()
+		defer res.Body.Close()
+		if err := json.NewDecoder(res.Body).Decode(v); err != nil {
+			t.Fatalf("decode response: %v", err)
+		}
+	}
+
+	// Authentication / CSRF / method / JSON validation.
+	expect("unauthenticated review", env.request(http.MethodPost, "localhost", gamePath+"/review",
+		jsonBody(t, map[string]any{"rating": 5, "comment": "x"}), nil, jsonHdr), 401)
+	expect("cross-origin review", env.request(http.MethodPost, "localhost", gamePath+"/review",
+		jsonBody(t, map[string]any{"rating": 5, "comment": "x"}), []*http.Cookie{pc},
+		map[string]string{"Origin": "http://evil.example", "Content-Type": "application/json"}), 403)
+	expect("invalid json review", env.request(http.MethodPost, "localhost", gamePath+"/review",
+		[]byte("{"), []*http.Cookie{pc}, jsonHdr), 400)
+	expect("missing rating", env.request(http.MethodPost, "localhost", gamePath+"/review",
+		jsonBody(t, map[string]any{"comment": "no stars"}), []*http.Cookie{pc}, jsonHdr), 400)
+	expect("GET own review route", env.request(http.MethodGet, "localhost", gamePath+"/review",
+		nil, []*http.Cookie{pc}, nil), 405)
+
+	// Exactly 500 runes is accepted.
+	maxComment := strings.Repeat("好", 500)
+	res := env.request(http.MethodPost, "localhost", gamePath+"/review",
+		jsonBody(t, map[string]any{"rating": 5, "comment": maxComment}), []*http.Cookie{pc}, jsonHdr)
+	expect("500-rune comment", res, 200)
+
+	// Updating preserves created_at and trims the new comment.
+	oldCreated := now() - 100
+	if _, err := env.store.db.Exec(`UPDATE game_reviews SET created_at=? WHERE game_id=? AND user_id=?`, oldCreated, env.game.ID, player.ID); err != nil {
+		t.Fatal(err)
+	}
+	res = env.request(http.MethodPut, "localhost", gamePath+"/review",
+		jsonBody(t, map[string]any{"rating": 4, "comment": "  更新  "}), []*http.Cookie{pc}, jsonHdr)
+	expect("update own review (PUT)", res, 200)
+	stored, err := env.store.GetUserReview(player.ID, env.game.ID)
+	if err != nil || stored == nil {
+		t.Fatalf("stored review: %v %v", stored, err)
+	}
+	if stored.CreatedAt != oldCreated || stored.UpdatedAt <= oldCreated {
+		t.Fatalf("review timestamps: created=%d updated=%d old=%d", stored.CreatedAt, stored.UpdatedAt, oldCreated)
+	}
+	if stored.Rating != 4 || stored.Comment != "更新" {
+		t.Fatalf("stored review content: %+v", stored)
+	}
+
+	// Listing supports limit while aggregate stats always cover all reviews.
+	res = env.request(http.MethodGet, "localhost", gamePath+"/reviews?limit=1", nil, []*http.Cookie{pc}, nil)
+	var listResp struct {
+		Reviews     []GameReview `json:"reviews"`
+		RatingAvg   float64      `json:"rating_avg"`
+		RatingCount int          `json:"rating_count"`
+	}
+	decode(res, &listResp)
+	if len(listResp.Reviews) != 1 || listResp.RatingCount != 1 || listResp.RatingAvg != 4 {
+		t.Fatalf("limit=1 reviews response: %+v", listResp)
+	}
+
+	// Add two more reviews (admin + player2): 5, 4, 4 -> 4.33 average.
+	expect("admin review", env.request(http.MethodPost, "localhost", gamePath+"/review",
+		jsonBody(t, map[string]any{"rating": 5, "comment": "admin"}), []*http.Cookie{env.cookie}, jsonHdr), 200)
+	player2 := createUserViaAdmin(t, env, "reviewer2", "pass12345", "user")
+	pc2 := loginAs(t, env, "reviewer2", "pass12345")
+	res = env.request(http.MethodPost, "localhost", gamePath+"/review",
+		jsonBody(t, map[string]any{"rating": 4, "comment": "player2"}), []*http.Cookie{pc2}, jsonHdr)
+	if res.StatusCode != 200 {
+		t.Fatalf("player2 review status=%d body=%s", res.StatusCode, readBody(t, res))
+	}
+	var statsResp struct {
+		RatingAvg   float64 `json:"rating_avg"`
+		RatingCount int     `json:"rating_count"`
+	}
+	decode(res, &statsResp)
+	if statsResp.RatingAvg != 4.33 || statsResp.RatingCount != 3 {
+		t.Fatalf("aggregate stats: %+v, want avg 4.33 count 3", statsResp)
+	}
+
+	// Invalid/negative limits fall back to the default and return all reviews.
+	for _, q := range []string{"?limit=abc", "?limit=-5", "?limit=0"} {
+		res = env.request(http.MethodGet, "localhost", gamePath+"/reviews"+q, nil, []*http.Cookie{pc}, nil)
+		decode(res, &listResp)
+		if len(listResp.Reviews) != 3 {
+			t.Fatalf("reviews%s returned %d, want 3", q, len(listResp.Reviews))
+		}
+	}
+
+	// Game list reflects the aggregate rating.
+	res = env.request(http.MethodGet, "localhost", "/api/v1/games", nil, []*http.Cookie{pc}, nil)
+	var gamesResp struct {
+		Games []map[string]any `json:"games"`
+	}
+	decode(res, &gamesResp)
+	if len(gamesResp.Games) != 1 || gamesResp.Games[0]["rating_count"].(float64) != 3 || gamesResp.Games[0]["rating_avg"].(float64) != 4.33 {
+		t.Fatalf("list rating fields: %+v", gamesResp.Games)
+	}
+
+	// Unknown routes / bodies for moderation.
+	expect("admin delete unknown player", env.request(http.MethodDelete, "localhost",
+		gamePath+"/reviews/9999", nil, []*http.Cookie{env.cookie}, originOnly), 404)
+	expect("admin delete on unknown game", env.request(http.MethodDelete, "localhost",
+		"/api/v1/games/9999/reviews/"+jsonNumber(player.ID), nil, []*http.Cookie{env.cookie}, originOnly), 404)
+	expect("GET admin review delete route", env.request(http.MethodGet, "localhost",
+		gamePath+"/reviews/"+jsonNumber(player.ID), nil, []*http.Cookie{env.cookie}, nil), 405)
+	expect("player review on unknown game", env.request(http.MethodPost, "localhost",
+		"/api/v1/games/9999/review", jsonBody(t, map[string]any{"rating": 5}), []*http.Cookie{pc}, jsonHdr), 404)
+
+	// Cross-origin delete of own review is rejected and the review remains.
+	expect("cross-origin own delete", env.request(http.MethodDelete, "localhost", gamePath+"/review", nil,
+		[]*http.Cookie{pc}, map[string]string{"Origin": "http://evil.example"}), 403)
+	if r, _ := env.store.GetUserReview(player.ID, env.game.ID); r == nil {
+		t.Fatal("review disappeared after rejected cross-origin delete")
+	}
+
+	// Disabled games are hidden from regular players but still manageable by admins.
+	expect("disable game", env.request(http.MethodPatch, "localhost", gamePath,
+		jsonBody(t, map[string]any{"enabled": false}), []*http.Cookie{env.cookie}, jsonHdr), 200)
+	expect("player review on disabled game", env.request(http.MethodPost, "localhost", gamePath+"/review",
+		jsonBody(t, map[string]any{"rating": 5, "comment": "hidden"}), []*http.Cookie{pc}, jsonHdr), 404)
+	expect("player reviews on disabled game", env.request(http.MethodGet, "localhost", gamePath+"/reviews",
+		nil, []*http.Cookie{pc}, nil), 404)
+	expect("player detail on disabled game", env.request(http.MethodGet, "localhost", gamePath,
+		nil, []*http.Cookie{pc}, nil), 404)
+	expect("admin review on disabled game", env.request(http.MethodPost, "localhost", gamePath+"/review",
+		jsonBody(t, map[string]any{"rating": 5, "comment": "admin still edits"}), []*http.Cookie{env.cookie}, jsonHdr), 200)
+	expect("admin reviews on disabled game", env.request(http.MethodGet, "localhost", gamePath+"/reviews",
+		nil, []*http.Cookie{env.cookie}, nil), 200)
+	expect("re-enable game", env.request(http.MethodPatch, "localhost", gamePath,
+		jsonBody(t, map[string]any{"enabled": true}), []*http.Cookie{env.cookie}, jsonHdr), 200)
+
+	// Deleting a user cascades their review.
+	player3 := createUserViaAdmin(t, env, "reviewer3", "pass12345", "user")
+	pc3 := loginAs(t, env, "reviewer3", "pass12345")
+	expect("player3 review", env.request(http.MethodPost, "localhost", gamePath+"/review",
+		jsonBody(t, map[string]any{"rating": 2, "comment": "temp"}), []*http.Cookie{pc3}, jsonHdr), 200)
+	expect("delete player3", env.request(http.MethodDelete, "localhost", "/api/v1/admin/users/"+jsonNumber(player3.ID),
+		nil, []*http.Cookie{env.cookie}, originOnly), 200)
+	var remaining int
+	if err := env.store.db.QueryRow(`SELECT COUNT(*) FROM game_reviews WHERE user_id=?`, player3.ID).Scan(&remaining); err != nil {
+		t.Fatal(err)
+	}
+	if remaining != 0 {
+		t.Fatalf("reviews remain after user delete: %d", remaining)
+	}
+
+	// Deleting a game cascades all its reviews.
+	expect("delete game", env.request(http.MethodDelete, "localhost", "/api/v1/admin/games/"+gid,
+		nil, []*http.Cookie{env.cookie}, originOnly), 200)
+	if err := env.store.db.QueryRow(`SELECT COUNT(*) FROM game_reviews WHERE game_id=?`, env.game.ID).Scan(&remaining); err != nil {
+		t.Fatal(err)
+	}
+	if remaining != 0 {
+		t.Fatalf("reviews remain after game delete: %d", remaining)
+	}
+	_ = player2
+	_ = pc2
 }
