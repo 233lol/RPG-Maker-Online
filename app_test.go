@@ -875,6 +875,125 @@ func TestManagerSessionListAndRevoke(t *testing.T) {
 	res.Body.Close()
 }
 
+func TestSaveBlobDeduplicationAndGC(t *testing.T) {
+	env := newTestEnv(t)
+	env.setupAndRegister()
+	st := env.store
+	uid := int64(1)
+	gid := env.game.ID
+
+	dup := []byte("duplicated-save-content")
+	sha := sha256bytes(dup)
+	if _, err := st.ManagerPutSave(uid, gid, "a.rpgsave", dup, sha, "game", 5); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := st.ManagerPutSave(uid, gid, "a.rpgsave", dup, sha, "game", 5); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := st.ManagerPutSave(uid, gid, "b.rpgsave", dup, sha, "game", 5); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := st.CreateSnapshot(uid, gid, "snap", "", 5); err != nil {
+		t.Fatal(err)
+	}
+
+	var blobCount int
+	if err := st.db.QueryRow(`SELECT COUNT(*) FROM save_blobs`).Scan(&blobCount); err != nil {
+		t.Fatal(err)
+	}
+	if blobCount != 1 {
+		t.Fatalf("save_blobs count = %d, want 1", blobCount)
+	}
+	for _, table := range []string{"save_files", "save_revisions", "save_snapshot_files"} {
+		var total int64
+		if err := st.db.QueryRow(`SELECT COALESCE(SUM(length(data)),0) FROM ` + table).Scan(&total); err != nil {
+			t.Fatal(err)
+		}
+		if total != 0 {
+			t.Fatalf("%s still holds %d inline bytes", table, total)
+		}
+	}
+
+	f, err := st.GetSaveFileByName(uid, gid, "a.rpgsave")
+	if err != nil || !bytes.Equal(f.Data, dup) {
+		t.Fatalf("GetSaveFileByName data=%q err=%v", f.Data, err)
+	}
+	rev, err := st.GetRevision(f.ID, f.Version)
+	if err != nil || !bytes.Equal(rev.Data, dup) {
+		t.Fatalf("GetRevision data=%q err=%v", rev.Data, err)
+	}
+	snaps, err := st.ListSnapshots(uid, gid)
+	if err != nil || len(snaps) != 1 {
+		t.Fatalf("snapshots=%v err=%v", snaps, err)
+	}
+	_, entries, err := st.GetSnapshot(uid, gid, snaps[0].ID)
+	if err != nil || len(entries) != 2 || !bytes.Equal(entries[0].Data, dup) {
+		t.Fatalf("snapshot entries=%d err=%v", len(entries), err)
+	}
+	files, err := st.SnapshotFiles(uid, gid)
+	if err != nil || len(files) != 2 || !bytes.Equal(files[0].Data, dup) {
+		t.Fatalf("SnapshotFiles=%d err=%v", len(files), err)
+	}
+
+	// Snapshot restore must also read deduplicated data correctly.
+	if _, err := st.ManagerPutSave(uid, gid, "a.rpgsave", []byte("new-content"), sha256bytes([]byte("new-content")), "game", 5); err != nil {
+		t.Fatal(err)
+	}
+	if _, _, err := st.RestoreSnapshot(uid, gid, snaps[0].ID, 5); err != nil {
+		t.Fatal(err)
+	}
+	f, _ = st.GetSaveFileByName(uid, gid, "a.rpgsave")
+	if !bytes.Equal(f.Data, dup) {
+		t.Fatalf("restored save data=%q, want duplicated content", f.Data)
+	}
+
+	// Legacy inline rows are migrated into save_blobs on migrate().
+	legacy := []byte("legacy-inline-payload")
+	legacySha := sha256bytes(legacy)
+	if _, err := st.db.Exec(`INSERT INTO save_files(user_id,game_id,name,data,size,sha256,version,deleted_at,created_at,updated_at)
+		VALUES(?,?,?,?,?,?,1,NULL,?,?)`, uid, gid, "legacy.rpgsave", legacy, len(legacy), legacySha, now(), now()); err != nil {
+		t.Fatal(err)
+	}
+	if err := st.migrate(); err != nil {
+		t.Fatal(err)
+	}
+	var legacyInline int64
+	if err := st.db.QueryRow(`SELECT length(data) FROM save_files WHERE name='legacy.rpgsave'`).Scan(&legacyInline); err != nil {
+		t.Fatal(err)
+	}
+	if legacyInline != 0 {
+		t.Fatalf("legacy inline data not cleared (len=%d)", legacyInline)
+	}
+	lf, err := st.GetSaveFileByName(uid, gid, "legacy.rpgsave")
+	if err != nil || !bytes.Equal(lf.Data, legacy) {
+		t.Fatalf("legacy save read data=%q err=%v", lf.Data, err)
+	}
+
+	// Orphan blob cleanup: delete a user and verify their unique blob is removed.
+	u2, err := st.CreateUser("tempuser", "hash", "user")
+	if err != nil {
+		t.Fatal(err)
+	}
+	only := []byte("user2-only-content")
+	onlySha := sha256bytes(only)
+	if _, err := st.ManagerPutSave(u2.ID, gid, "only.rpgsave", only, onlySha, "game", 5); err != nil {
+		t.Fatal(err)
+	}
+	if err := st.DeleteUser(u2.ID); err != nil {
+		t.Fatal(err)
+	}
+	if err := st.CleanupOrphanBlobs(); err != nil {
+		t.Fatal(err)
+	}
+	var gone int
+	if err := st.db.QueryRow(`SELECT COUNT(*) FROM save_blobs WHERE sha256=?`, onlySha).Scan(&gone); err != nil {
+		t.Fatal(err)
+	}
+	if gone != 0 {
+		t.Fatalf("orphan blob for deleted user still present")
+	}
+}
+
 func TestScanAndRegisterValidation(t *testing.T) {
 	env := newTestEnv(t)
 	// Not logged in / no users yet: admin API must reject.

@@ -61,7 +61,9 @@ func (s *Store) GetSnapshot(userID, gameID, snapshotID int64) (Snapshot, []Snaps
 	if err != nil {
 		return snap, nil, err
 	}
-	rows, err := s.db.Query(`SELECT name,size,sha256,version,data FROM save_snapshot_files WHERE snapshot_id=? ORDER BY name`, snapshotID)
+	rows, err := s.db.Query(`SELECT f.name,f.size,f.sha256,f.version,COALESCE(b.data,f.data)
+		FROM save_snapshot_files f LEFT JOIN save_blobs b ON b.sha256=f.sha256
+		WHERE f.snapshot_id=? ORDER BY f.name`, snapshotID)
 	if err != nil {
 		return snap, nil, err
 	}
@@ -95,8 +97,9 @@ func (s *Store) CreateSnapshot(userID, gameID int64, name, note string, limit in
 		}
 	}
 
-	rows, err := tx.Query(`SELECT name,data,size,sha256,version FROM save_files
-		WHERE user_id=? AND game_id=? AND deleted_at IS NULL ORDER BY name`, userID, gameID)
+	rows, err := tx.Query(`SELECT f.name,COALESCE(b.data,f.data),f.size,f.sha256,f.version
+		FROM save_files f LEFT JOIN save_blobs b ON b.sha256=f.sha256
+		WHERE f.user_id=? AND f.game_id=? AND f.deleted_at IS NULL ORDER BY f.name`, userID, gameID)
 	if err != nil {
 		return Snapshot{}, err
 	}
@@ -126,8 +129,11 @@ func (s *Store) CreateSnapshot(userID, gameID int64, name, note string, limit in
 	}
 	id, _ := res.LastInsertId()
 	for _, f := range files {
+		if err := putBlobTx(tx, f.SHA256, f.Data); err != nil {
+			return Snapshot{}, err
+		}
 		if _, err := tx.Exec(`INSERT INTO save_snapshot_files(snapshot_id,name,data,size,sha256,version) VALUES(?,?,?,?,?,?)`,
-			id, f.Name, f.Data, f.Size, f.SHA256, f.Version); err != nil {
+			id, f.Name, emptyBlob, f.Size, f.SHA256, f.Version); err != nil {
 			return Snapshot{}, err
 		}
 	}
@@ -167,7 +173,9 @@ func (s *Store) RestoreSnapshot(userID, gameID, snapshotID int64, keep int) ([]s
 		return nil, nil, err
 	}
 
-	rows, err := tx.Query(`SELECT name,data,size,sha256 FROM save_snapshot_files WHERE snapshot_id=? ORDER BY name`, snapshotID)
+	rows, err := tx.Query(`SELECT f.name,COALESCE(b.data,f.data),f.size,f.sha256
+		FROM save_snapshot_files f LEFT JOIN save_blobs b ON b.sha256=f.sha256
+		WHERE f.snapshot_id=? ORDER BY f.name`, snapshotID)
 	if err != nil {
 		return nil, nil, err
 	}
@@ -233,16 +241,19 @@ func (s *Store) RestoreSnapshot(userID, gameID, snapshotID int64, keep int) ([]s
 	restored := []string{}
 	removed := []string{}
 	for _, f := range snapFiles {
+		if err := putBlobTx(tx, f.SHA256, f.Data); err != nil {
+			return nil, nil, err
+		}
 		c, ok := cur[f.Name]
 		if !ok {
 			res, err := tx.Exec(`INSERT INTO save_files(user_id,game_id,name,data,size,sha256,version,deleted_at,created_at,updated_at)
-				VALUES(?,?,?,?,?,?,1,NULL,?,?)`, userID, gameID, f.Name, f.Data, f.Size, f.SHA256, ts, ts)
+				VALUES(?,?,?,?,?,?,1,NULL,?,?)`, userID, gameID, f.Name, emptyBlob, f.Size, f.SHA256, ts, ts)
 			if err != nil {
 				return nil, nil, err
 			}
 			id, _ := res.LastInsertId()
 			if _, err := tx.Exec(`INSERT INTO save_revisions(save_file_id,version,data,size,sha256,reason,created_at)
-				VALUES(?,?,?,?,?,?,?)`, id, 1, f.Data, f.Size, f.SHA256, "snapshot", ts); err != nil {
+				VALUES(?,?,?,?,?,?,?)`, id, 1, emptyBlob, f.Size, f.SHA256, "snapshot", ts); err != nil {
 				return nil, nil, err
 			}
 			restored = append(restored, f.Name)
@@ -253,11 +264,11 @@ func (s *Store) RestoreSnapshot(userID, gameID, snapshotID int64, keep int) ([]s
 		}
 		newVersion := c.version + 1
 		if _, err := tx.Exec(`UPDATE save_files SET data=?, size=?, sha256=?, version=?, deleted_at=NULL, updated_at=? WHERE id=?`,
-			f.Data, f.Size, f.SHA256, newVersion, ts, c.id); err != nil {
+			emptyBlob, f.Size, f.SHA256, newVersion, ts, c.id); err != nil {
 			return nil, nil, err
 		}
 		if _, err := tx.Exec(`INSERT INTO save_revisions(save_file_id,version,data,size,sha256,reason,created_at)
-			VALUES(?,?,?,?,?,?,?)`, c.id, newVersion, f.Data, f.Size, f.SHA256, "snapshot", ts); err != nil {
+			VALUES(?,?,?,?,?,?,?)`, c.id, newVersion, emptyBlob, f.Size, f.SHA256, "snapshot", ts); err != nil {
 			return nil, nil, err
 		}
 		if err := trimRevisions(tx, c.id, keep); err != nil {

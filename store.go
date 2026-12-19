@@ -13,6 +13,10 @@ import (
 	_ "modernc.org/sqlite"
 )
 
+// emptyBlob is stored in legacy inline data columns; actual content lives once
+// per SHA-256 in save_blobs and is joined transparently on read.
+var emptyBlob = []byte{}
+
 var (
 	errNotFound      = errors.New("not found")
 	errConflict      = errors.New("conflict")
@@ -224,10 +228,18 @@ func (s *Store) migrate() error {
 			version INTEGER NOT NULL DEFAULT 0,
 			PRIMARY KEY (snapshot_id, name)
 		)`,
+		`CREATE TABLE IF NOT EXISTS save_blobs (
+			sha256 TEXT PRIMARY KEY,
+			data BLOB NOT NULL,
+			size INTEGER NOT NULL
+		)`,
 		`CREATE INDEX IF NOT EXISTS idx_saves_user_game ON save_files(user_id, game_id)`,
 		`CREATE INDEX IF NOT EXISTS idx_revisions_file ON save_revisions(save_file_id, version DESC)`,
 		`CREATE INDEX IF NOT EXISTS idx_events_game ON game_events(game_id, id DESC)`,
 		`CREATE INDEX IF NOT EXISTS idx_snapshots_user_game ON save_snapshots(user_id, game_id, id DESC)`,
+		`CREATE INDEX IF NOT EXISTS idx_save_files_sha ON save_files(sha256)`,
+		`CREATE INDEX IF NOT EXISTS idx_revisions_sha ON save_revisions(sha256)`,
+		`CREATE INDEX IF NOT EXISTS idx_snapshot_files_sha ON save_snapshot_files(sha256)`,
 	}
 	for _, stmt := range stmts {
 		if _, err := s.db.Exec(stmt); err != nil {
@@ -246,7 +258,37 @@ func (s *Store) migrate() error {
 			return fmt.Errorf("migrate sessions.%s: %w", col.name, err)
 		}
 	}
+	// Move legacy inline save blobs into save_blobs so identical content is
+	// stored only once and all read paths can fall back transparently.
+	legacy := []struct{ table string }{
+		{"save_files"}, {"save_revisions"}, {"save_snapshot_files"},
+	}
+	for _, l := range legacy {
+		if _, err := s.db.Exec(`INSERT OR IGNORE INTO save_blobs(sha256,data,size) SELECT sha256,data,size FROM ` + l.table + ` WHERE length(data)>0`); err != nil {
+			return fmt.Errorf("migrate blobs from %s: %w", l.table, err)
+		}
+		if _, err := s.db.Exec(`UPDATE ` + l.table + ` SET data=x'' WHERE length(data)>0 AND EXISTS(SELECT 1 FROM save_blobs b WHERE b.sha256=` + l.table + `.sha256)`); err != nil {
+			return fmt.Errorf("clear legacy blobs in %s: %w", l.table, err)
+		}
+	}
 	return nil
+}
+
+// putBlobTx stores content once per SHA-256. data may be truncated to zero
+// bytes in the referring row; read paths join save_blobs by sha256.
+func putBlobTx(tx *sql.Tx, sha string, data []byte) error {
+	_, err := tx.Exec(`INSERT OR IGNORE INTO save_blobs(sha256,data,size) VALUES(?,?,?)`, sha, data, len(data))
+	return err
+}
+
+// CleanupOrphanBlobs removes content blobs no longer referenced by any save,
+// revision or snapshot. It runs opportunistically after deletions.
+func (s *Store) CleanupOrphanBlobs() error {
+	_, err := s.db.Exec(`DELETE FROM save_blobs WHERE
+		NOT EXISTS(SELECT 1 FROM save_files f WHERE f.sha256=save_blobs.sha256)
+		AND NOT EXISTS(SELECT 1 FROM save_revisions r WHERE r.sha256=save_blobs.sha256)
+		AND NOT EXISTS(SELECT 1 FROM save_snapshot_files sf WHERE sf.sha256=save_blobs.sha256)`)
+	return err
 }
 
 // ensureColumn adds a column to an existing table when it is missing. This is
@@ -809,7 +851,9 @@ func (s *Store) SnapshotTombstones(userID, gameID int64) ([]SnapshotTombstone, e
 
 // SnapshotFiles returns all active save files (with data) for runtime boot.
 func (s *Store) SnapshotFiles(userID, gameID int64) ([]SnapshotFile, error) {
-	rows, err := s.db.Query(`SELECT name,version,data FROM save_files WHERE user_id=? AND game_id=? AND deleted_at IS NULL ORDER BY name`, userID, gameID)
+	rows, err := s.db.Query(`SELECT f.name,f.version,COALESCE(b.data,f.data) FROM save_files f
+		LEFT JOIN save_blobs b ON b.sha256=f.sha256
+		WHERE f.user_id=? AND f.game_id=? AND f.deleted_at IS NULL ORDER BY f.name`, userID, gameID)
 	if err != nil {
 		return nil, err
 	}
@@ -828,7 +872,9 @@ func (s *Store) SnapshotFiles(userID, gameID int64) ([]SnapshotFile, error) {
 func (s *Store) GetSaveFileByName(userID, gameID int64, name string) (SaveFile, error) {
 	var f SaveFile
 	var deleted sql.NullInt64
-	err := s.db.QueryRow(`SELECT id,user_id,game_id,name,data,size,sha256,version,deleted_at,created_at,updated_at FROM save_files WHERE user_id=? AND game_id=? AND name=?`, userID, gameID, name).
+	err := s.db.QueryRow(`SELECT f.id,f.user_id,f.game_id,f.name,COALESCE(b.data,f.data),f.size,f.sha256,f.version,f.deleted_at,f.created_at,f.updated_at
+		FROM save_files f LEFT JOIN save_blobs b ON b.sha256=f.sha256
+		WHERE f.user_id=? AND f.game_id=? AND f.name=?`, userID, gameID, name).
 		Scan(&f.ID, &f.UserID, &f.GameID, &f.Name, &f.Data, &f.Size, &f.SHA256, &f.Version, &deleted, &f.CreatedAt, &f.UpdatedAt)
 	if errors.Is(err, sql.ErrNoRows) {
 		return f, errNotFound
@@ -846,7 +892,9 @@ func (s *Store) GetSaveFileByName(userID, gameID int64, name string) (SaveFile, 
 func (s *Store) GetSaveFileByID(id, userID, gameID int64) (SaveFile, error) {
 	var f SaveFile
 	var deleted sql.NullInt64
-	err := s.db.QueryRow(`SELECT id,user_id,game_id,name,data,size,sha256,version,deleted_at,created_at,updated_at FROM save_files WHERE id=? AND user_id=? AND game_id=?`, id, userID, gameID).
+	err := s.db.QueryRow(`SELECT f.id,f.user_id,f.game_id,f.name,COALESCE(b.data,f.data),f.size,f.sha256,f.version,f.deleted_at,f.created_at,f.updated_at
+		FROM save_files f LEFT JOIN save_blobs b ON b.sha256=f.sha256
+		WHERE f.id=? AND f.user_id=? AND f.game_id=?`, id, userID, gameID).
 		Scan(&f.ID, &f.UserID, &f.GameID, &f.Name, &f.Data, &f.Size, &f.SHA256, &f.Version, &deleted, &f.CreatedAt, &f.UpdatedAt)
 	if errors.Is(err, sql.ErrNoRows) {
 		return f, errNotFound
@@ -904,16 +952,19 @@ func (s *Store) PutSaveFile(userID, gameID int64, name string, data []byte, sha 
 		if err := checkQuota(tx, userID, 0, int64(len(data))); err != nil {
 			return SaveMeta{}, err
 		}
+		if err := putBlobTx(tx, sha, data); err != nil {
+			return SaveMeta{}, err
+		}
 		newVersion := int64(1)
 		res, err := tx.Exec(`INSERT INTO save_files(user_id,game_id,name,data,size,sha256,version,deleted_at,created_at,updated_at) VALUES(?,?,?,?,?,?,?,NULL,?,?)`,
-			userID, gameID, name, data, len(data), sha, newVersion, ts, ts)
+			userID, gameID, name, emptyBlob, len(data), sha, newVersion, ts, ts)
 		if err != nil {
 			return SaveMeta{}, err
 		}
 		id, _ = res.LastInsertId()
 		version = newVersion
 		if _, err := tx.Exec(`INSERT INTO save_revisions(save_file_id,version,data,size,sha256,reason,created_at) VALUES(?,?,?,?,?,?,?)`,
-			id, version, data, len(data), sha, reason, ts); err != nil {
+			id, version, emptyBlob, len(data), sha, reason, ts); err != nil {
 			return SaveMeta{}, err
 		}
 	} else if err != nil {
@@ -925,13 +976,16 @@ func (s *Store) PutSaveFile(userID, gameID int64, name string, data []byte, sha 
 		if err := checkQuota(tx, userID, id, int64(len(data))); err != nil {
 			return SaveMeta{}, err
 		}
+		if err := putBlobTx(tx, sha, data); err != nil {
+			return SaveMeta{}, err
+		}
 		newVersion := version + 1
 		if _, err := tx.Exec(`UPDATE save_files SET data=?, size=?, sha256=?, version=?, deleted_at=NULL, updated_at=? WHERE id=?`,
-			data, len(data), sha, newVersion, ts, id); err != nil {
+			emptyBlob, len(data), sha, newVersion, ts, id); err != nil {
 			return SaveMeta{}, err
 		}
 		if _, err := tx.Exec(`INSERT INTO save_revisions(save_file_id,version,data,size,sha256,reason,created_at) VALUES(?,?,?,?,?,?,?)`,
-			id, newVersion, data, len(data), sha, reason, ts); err != nil {
+			id, newVersion, emptyBlob, len(data), sha, reason, ts); err != nil {
 			return SaveMeta{}, err
 		}
 		version = newVersion
@@ -1025,7 +1079,9 @@ func (s *Store) ListRevisions(fileID int64) ([]Revision, error) {
 
 func (s *Store) GetRevision(fileID, version int64) (Revision, error) {
 	var r Revision
-	err := s.db.QueryRow(`SELECT id,version,size,sha256,reason,created_at,data FROM save_revisions WHERE save_file_id=? AND version=?`, fileID, version).
+	err := s.db.QueryRow(`SELECT r.id,r.version,r.size,r.sha256,r.reason,r.created_at,COALESCE(b.data,r.data)
+		FROM save_revisions r LEFT JOIN save_blobs b ON b.sha256=r.sha256
+		WHERE r.save_file_id=? AND r.version=?`, fileID, version).
 		Scan(&r.ID, &r.Version, &r.Size, &r.SHA256, &r.Reason, &r.CreatedAt, &r.Data)
 	if errors.Is(err, sql.ErrNoRows) {
 		return r, errNotFound
@@ -1048,9 +1104,12 @@ func (s *Store) ManagerPutSave(userID, gameID int64, name string, data []byte, s
 		if err := checkQuota(tx, userID, 0, int64(len(data))); err != nil {
 			return SaveMeta{}, err
 		}
+		if err := putBlobTx(tx, sha, data); err != nil {
+			return SaveMeta{}, err
+		}
 		version = 1
 		res, err := tx.Exec(`INSERT INTO save_files(user_id,game_id,name,data,size,sha256,version,deleted_at,created_at,updated_at) VALUES(?,?,?,?,?,?,?,NULL,?,?)`,
-			userID, gameID, name, data, len(data), sha, version, ts, ts)
+			userID, gameID, name, emptyBlob, len(data), sha, version, ts, ts)
 		if err != nil {
 			return SaveMeta{}, err
 		}
@@ -1061,12 +1120,15 @@ func (s *Store) ManagerPutSave(userID, gameID int64, name string, data []byte, s
 		if err := checkQuota(tx, userID, id, int64(len(data))); err != nil {
 			return SaveMeta{}, err
 		}
+		if err := putBlobTx(tx, sha, data); err != nil {
+			return SaveMeta{}, err
+		}
 		version++
-		if _, err := tx.Exec(`UPDATE save_files SET data=?, size=?, sha256=?, version=?, deleted_at=NULL, updated_at=? WHERE id=?`, data, len(data), sha, version, ts, id); err != nil {
+		if _, err := tx.Exec(`UPDATE save_files SET data=?, size=?, sha256=?, version=?, deleted_at=NULL, updated_at=? WHERE id=?`, emptyBlob, len(data), sha, version, ts, id); err != nil {
 			return SaveMeta{}, err
 		}
 	}
-	if _, err := tx.Exec(`INSERT INTO save_revisions(save_file_id,version,data,size,sha256,reason,created_at) VALUES(?,?,?,?,?,?,?)`, id, version, data, len(data), sha, reason, ts); err != nil {
+	if _, err := tx.Exec(`INSERT INTO save_revisions(save_file_id,version,data,size,sha256,reason,created_at) VALUES(?,?,?,?,?,?,?)`, id, version, emptyBlob, len(data), sha, reason, ts); err != nil {
 		return SaveMeta{}, err
 	}
 	if err := trimRevisions(tx, id, keep); err != nil {

@@ -225,6 +225,9 @@ func main() {
 				if err := store.CleanupExpired(); err != nil {
 					log.Printf("cleanup expired auth artifacts: %v", err)
 				}
+				if err := store.CleanupOrphanBlobs(); err != nil {
+					log.Printf("cleanup orphan save blobs: %v", err)
+				}
 			case <-janitorStop:
 				return
 			}
