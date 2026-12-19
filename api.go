@@ -1,0 +1,668 @@
+package main
+
+import (
+	"archive/zip"
+	"errors"
+	"fmt"
+	"io"
+	"mime"
+	"net/http"
+	"os"
+	"path/filepath"
+	"strconv"
+	"strings"
+	"time"
+)
+
+func parseID(s string) (int64, bool) {
+	id, err := strconv.ParseInt(s, 10, 64)
+	return id, err == nil && id > 0
+}
+
+func (a *App) requireUser(w http.ResponseWriter, r *http.Request) (User, bool) {
+	u, ok := a.currentManagerUser(r)
+	if !ok {
+		writeError(w, 401, "未登录或登录已过期")
+		return u, false
+	}
+	return u, true
+}
+
+func (a *App) requireAdmin(w http.ResponseWriter, r *http.Request) (User, bool) {
+	u, ok := a.requireUser(w, r)
+	if !ok {
+		return u, false
+	}
+	if u.Role != "admin" {
+		writeError(w, 403, "需要管理员权限")
+		return u, false
+	}
+	return u, true
+}
+
+func (a *App) mutationAllowed(w http.ResponseWriter, r *http.Request) bool {
+	if r.Method == http.MethodGet || r.Method == http.MethodHead {
+		return true
+	}
+	if !sameOrigin(r) {
+		writeError(w, 403, "跨站请求被拒绝")
+		return false
+	}
+	return true
+}
+
+// gameAccess returns a game the user is allowed to play/view.
+func (a *App) gameAccess(w http.ResponseWriter, r *http.Request, user User, id int64) (Game, bool) {
+	g, err := a.store.GetGame(id)
+	if err != nil || (!g.Enabled && user.Role != "admin") {
+		writeError(w, 404, "游戏不存在")
+		return g, false
+	}
+	return g, true
+}
+
+// ---------- /api/v1/games ----------
+
+func (a *App) apiGames(w http.ResponseWriter, r *http.Request) {
+	u, ok := a.requireUser(w, r)
+	if !ok {
+		return
+	}
+	if r.Method != http.MethodGet {
+		writeError(w, 405, "method not allowed")
+		return
+	}
+	a.listGames(w, u)
+}
+
+func (a *App) listGames(w http.ResponseWriter, u User) {
+	games, err := a.store.ListGames(u.Role == "admin")
+	if err != nil {
+		writeError(w, 500, "读取游戏列表失败")
+		return
+	}
+	states, _ := a.store.MapUserGameStates(u.ID)
+	counts, _ := a.store.SaveCounts(u.ID)
+	out := make([]map[string]any, 0, len(games))
+	for _, g := range games {
+		st := states[g.ID]
+		cnt := counts[g.ID]
+		out = append(out, map[string]any{
+			"id": g.ID, "key": g.Key, "name": g.Name, "engine": g.Engine,
+			"title": g.Title, "version": g.Version, "description": g.Description,
+			"tags": g.Tags, "enabled": g.Enabled, "has_icon": g.IconPath != "",
+			"favorite": st.Favorite, "last_played_at": st.LastPlayedAt, "play_count": st.PlayCount,
+			"save_count": cnt[0], "save_bytes": cnt[1],
+		})
+	}
+	writeJSON(w, 200, map[string]any{"games": out})
+}
+
+func (a *App) apiGame(w http.ResponseWriter, r *http.Request) {
+	rest := strings.TrimPrefix(r.URL.Path, "/api/v1/games/")
+	parts := strings.Split(strings.Trim(rest, "/"), "/")
+	id, ok := parseID(parts[0])
+	if !ok {
+		writeError(w, 400, "无效的游戏 ID")
+		return
+	}
+	if len(parts) == 1 {
+		a.handleGameRoot(w, r, id)
+		return
+	}
+	switch parts[1] {
+	case "favorite":
+		a.handleFavorite(w, r, id)
+	case "icon":
+		a.handleGameIcon(w, r, id)
+	case "saves":
+		a.handleSaves(w, r, id, parts[2:])
+	default:
+		writeError(w, 404, "not found")
+	}
+}
+
+func (a *App) handleGameRoot(w http.ResponseWriter, r *http.Request, id int64) {
+	u, ok := a.requireUser(w, r)
+	if !ok {
+		return
+	}
+	if r.Method == http.MethodPatch {
+		if u.Role != "admin" {
+			writeError(w, 403, "需要管理员权限")
+			return
+		}
+		if !a.mutationAllowed(w, r) {
+			return
+		}
+		g, ok := a.gameAccess(w, r, u, id)
+		if !ok {
+			return
+		}
+		_ = g
+		var req struct {
+			Name        *string `json:"name"`
+			Description *string `json:"description"`
+			Tags        *string `json:"tags"`
+			Enabled     *bool   `json:"enabled"`
+		}
+		if err := readJSON(r, &req); err != nil {
+			writeError(w, 400, "请求格式错误")
+			return
+		}
+		if req.Name != nil {
+			g.Name = strings.TrimSpace(*req.Name)
+			if g.Name == "" || len(g.Name) > 120 {
+				writeError(w, 400, "游戏名称需为 1-120 个字符")
+				return
+			}
+		}
+		if req.Description != nil {
+			g.Description = strings.TrimSpace(*req.Description)
+			if len(g.Description) > 2000 {
+				writeError(w, 400, "简介太长")
+				return
+			}
+		}
+		if req.Tags != nil {
+			g.Tags = strings.TrimSpace(*req.Tags)
+			if len(g.Tags) > 200 {
+				writeError(w, 400, "标签太长")
+				return
+			}
+		}
+		if req.Enabled != nil {
+			g.Enabled = *req.Enabled
+		}
+		if err := a.store.UpdateGameFields(id, g.Name, g.Description, g.Tags, g.Enabled); err != nil {
+			writeError(w, 500, "保存失败")
+			return
+		}
+		g, _ = a.store.GetGame(id)
+		writeJSON(w, 200, map[string]any{"game": g})
+		return
+	}
+	if r.Method != http.MethodGet {
+		writeError(w, 405, "method not allowed")
+		return
+	}
+	g, ok := a.gameAccess(w, r, u, id)
+	if !ok {
+		return
+	}
+	st, _ := a.store.GetUserGameState(u.ID, id)
+	saves, err := a.store.ListSaveMetas(u.ID, id)
+	if err != nil {
+		writeError(w, 500, "读取存档失败")
+		return
+	}
+	// Never expose server filesystem paths to regular players.
+	isAdmin := u.Role == "admin"
+	gameOut := g
+	if !isAdmin {
+		gameOut.RootPath = ""
+		gameOut.WebRoot = ""
+	}
+	resp := map[string]any{
+		"game": gameOut, "favorite": st.Favorite, "last_played_at": st.LastPlayedAt, "play_count": st.PlayCount,
+		"saves": saves, "max_save_bytes": a.cfg.MaxSaveBytes, "is_admin": isAdmin,
+		"has_icon": g.IconPath != "", "history_keep": a.cfg.HistoryKeep,
+	}
+	if isAdmin {
+		resp["root_exists"] = dirExists(g.RootPath)
+		events, _ := a.store.ListEvents(id, 20)
+		resp["events"] = events
+	}
+	writeJSON(w, 200, resp)
+}
+
+func dirExists(p string) bool {
+	st, err := os.Stat(p)
+	return err == nil && st.IsDir()
+}
+
+func (a *App) handleFavorite(w http.ResponseWriter, r *http.Request, id int64) {
+	u, ok := a.requireUser(w, r)
+	if !ok {
+		return
+	}
+	if r.Method != http.MethodPost {
+		writeError(w, 405, "method not allowed")
+		return
+	}
+	if !a.mutationAllowed(w, r) {
+		return
+	}
+	if _, ok := a.gameAccess(w, r, u, id); !ok {
+		return
+	}
+	fav, err := a.store.ToggleFavorite(u.ID, id)
+	if err != nil {
+		writeError(w, 500, "操作失败")
+		return
+	}
+	writeJSON(w, 200, map[string]any{"favorite": fav})
+}
+
+func (a *App) handleGameIcon(w http.ResponseWriter, r *http.Request, id int64) {
+	u, ok := a.requireUser(w, r)
+	if !ok {
+		return
+	}
+	g, ok := a.gameAccess(w, r, u, id)
+	if !ok {
+		return
+	}
+	if g.IconPath == "" {
+		writeError(w, 404, "no icon")
+		return
+	}
+	root, err := os.OpenRoot(g.RootPath)
+	if err != nil {
+		writeError(w, 404, "icon missing")
+		return
+	}
+	defer root.Close()
+	f, err := root.Open(filepath.FromSlash(g.IconPath))
+	if err != nil {
+		writeError(w, 404, "icon missing")
+		return
+	}
+	defer f.Close()
+	st, err := f.Stat()
+	if err != nil || st.IsDir() || st.Size() > 8<<20 {
+		writeError(w, 404, "icon missing")
+		return
+	}
+	ct := mime.TypeByExtension(strings.ToLower(filepath.Ext(g.IconPath)))
+	if ct == "" {
+		ct = "image/png"
+	}
+	w.Header().Set("Content-Type", ct)
+	w.Header().Set("Cache-Control", "private, max-age=300")
+	http.ServeContent(w, r, filepath.Base(g.IconPath), st.ModTime(), f)
+}
+
+// ---------- save file management ----------
+
+func (a *App) handleSaves(w http.ResponseWriter, r *http.Request, gameID int64, parts []string) {
+	u, ok := a.requireUser(w, r)
+	if !ok {
+		return
+	}
+	game, ok := a.gameAccess(w, r, u, gameID)
+	if !ok {
+		return
+	}
+	_ = game
+	if !a.mutationAllowed(w, r) {
+		return
+	}
+
+	// /saves
+	if len(parts) == 0 || parts[0] == "" {
+		switch r.Method {
+		case http.MethodGet:
+			saves, err := a.store.ListSaveMetas(u.ID, gameID)
+			if err != nil {
+				writeError(w, 500, "读取存档失败")
+				return
+			}
+			writeJSON(w, 200, map[string]any{"saves": saves, "max_save_bytes": a.cfg.MaxSaveBytes})
+		case http.MethodPost:
+			a.importSaves(w, r, u, gameID)
+		default:
+			writeError(w, 405, "method not allowed")
+		}
+		return
+	}
+	if parts[0] == "export" && r.Method == http.MethodGet {
+		a.exportSaves(w, r, u, gameID)
+		return
+	}
+	sid, ok := parseID(parts[0])
+	if !ok {
+		writeError(w, 400, "无效的存档 ID")
+		return
+	}
+	f, err := a.store.GetSaveFileByID(sid, u.ID, gameID)
+	if errors.Is(err, errNotFound) {
+		writeError(w, 404, "存档不存在")
+		return
+	}
+	if err != nil {
+		writeError(w, 500, "读取存档失败")
+		return
+	}
+	if len(parts) == 1 {
+		if r.Method == http.MethodDelete {
+			meta, err := a.store.DeleteSaveFile(u.ID, gameID, f.Name, f.Version)
+			if errors.Is(err, errConflict) {
+				writeError(w, 409, "存档版本已变化，请刷新后重试")
+				return
+			}
+			if err != nil {
+				writeError(w, 500, "删除失败")
+				return
+			}
+			writeJSON(w, 200, map[string]any{"save": meta})
+			return
+		}
+		writeError(w, 405, "method not allowed")
+		return
+	}
+	switch {
+	case parts[1] == "download" && r.Method == http.MethodGet:
+		a.sendSaveDownload(w, r, f.Name, f.Data, f.SHA256, f.UpdatedAt)
+	case parts[1] == "revisions" && len(parts) == 2 && r.Method == http.MethodGet:
+		revs, err := a.store.ListRevisions(f.ID)
+		if err != nil {
+			writeError(w, 500, "读取历史版本失败")
+			return
+		}
+		writeJSON(w, 200, map[string]any{"revisions": revs, "file": map[string]any{"id": f.ID, "name": f.Name, "version": f.Version, "deleted": f.Deleted}})
+	case parts[1] == "restore" && r.Method == http.MethodPost:
+		var req struct {
+			Version int64 `json:"version"`
+		}
+		if err := readJSON(r, &req); err != nil || req.Version <= 0 {
+			writeError(w, 400, "请求格式错误")
+			return
+		}
+		rev, err := a.store.GetRevision(f.ID, req.Version)
+		if errors.Is(err, errNotFound) {
+			writeError(w, 404, "历史版本不存在")
+			return
+		}
+		if err != nil {
+			writeError(w, 500, "读取历史版本失败")
+			return
+		}
+		meta, err := a.store.ManagerPutSave(u.ID, gameID, f.Name, rev.Data, rev.SHA256, "restore", a.cfg.HistoryKeep)
+		if err != nil {
+			writeError(w, 500, "恢复失败")
+			return
+		}
+		writeJSON(w, 200, map[string]any{"save": meta})
+	case len(parts) == 4 && parts[1] == "revisions" && parts[3] == "download" && r.Method == http.MethodGet:
+		ver, err := strconv.ParseInt(parts[2], 10, 64)
+		if err != nil {
+			writeError(w, 400, "无效版本号")
+			return
+		}
+		rev, err := a.store.GetRevision(f.ID, ver)
+		if errors.Is(err, errNotFound) {
+			writeError(w, 404, "历史版本不存在")
+			return
+		}
+		if err != nil {
+			writeError(w, 500, "读取历史版本失败")
+			return
+		}
+		a.sendSaveDownload(w, r, f.Name, rev.Data, rev.SHA256, rev.CreatedAt)
+	default:
+		writeError(w, 404, "not found")
+	}
+}
+
+func (a *App) sendSaveDownload(w http.ResponseWriter, r *http.Request, name string, data []byte, sha string, ts int64) {
+	w.Header().Set("Content-Type", "application/octet-stream")
+	w.Header().Set("Content-Disposition", fmt.Sprintf(`attachment; filename="%s"`, safeASCIIFilename(name)))
+	w.Header().Set("Content-Length", strconv.Itoa(len(data)))
+	w.Header().Set("Cache-Control", "no-store")
+	w.Header().Set("X-Content-Type-Options", "nosniff")
+	w.WriteHeader(200)
+	if r.Method != http.MethodHead {
+		_, _ = w.Write(data)
+	}
+}
+
+func safeASCIIFilename(name string) string {
+	var b strings.Builder
+	for _, r := range name {
+		if r >= 0x20 && r < 0x7f && r != '"' && r != '\\' && r != ';' {
+			b.WriteRune(r)
+		} else {
+			b.WriteByte('_')
+		}
+	}
+	if b.Len() == 0 {
+		return "save.bin"
+	}
+	return b.String()
+}
+
+func (a *App) importSaves(w http.ResponseWriter, r *http.Request, u User, gameID int64) {
+	maxTotal := a.cfg.MaxSaveBytes * 20
+	r.Body = http.MaxBytesReader(w, r.Body, maxTotal)
+	mr, err := r.MultipartReader()
+	if err != nil {
+		writeError(w, 400, "请使用 multipart/form-data 上传存档")
+		return
+	}
+	type imported struct {
+		Name string `json:"name"`
+	}
+	done := []imported{}
+	for count := 0; count < 200; count++ {
+		part, err := mr.NextPart()
+		if err == io.EOF {
+			break
+		}
+		if err != nil {
+			writeError(w, 413, "上传内容过大或格式错误")
+			return
+		}
+		rawName := part.FileName()
+		if rawName == "" {
+			part.Close()
+			continue
+		}
+		rawName = strings.ReplaceAll(rawName, "\\", "/")
+		rawName = filepath.Base(rawName)
+		if !validSaveName(rawName) {
+			part.Close()
+			writeError(w, 400, "非法存档文件名："+rawName)
+			return
+		}
+		data, err := io.ReadAll(io.LimitReader(part, a.cfg.MaxSaveBytes+1))
+		part.Close()
+		if err != nil {
+			writeError(w, 400, "读取上传内容失败")
+			return
+		}
+		if int64(len(data)) > a.cfg.MaxSaveBytes {
+			writeError(w, 413, "存档文件过大："+rawName)
+			return
+		}
+		if _, err := a.store.ManagerPutSave(u.ID, gameID, rawName, data, sha256bytes(data), "import", a.cfg.HistoryKeep); err != nil {
+			writeError(w, 500, "保存失败："+rawName)
+			return
+		}
+		done = append(done, imported{Name: rawName})
+	}
+	if len(done) == 0 {
+		writeError(w, 400, "没有收到存档文件")
+		return
+	}
+	writeJSON(w, 200, map[string]any{"imported": done})
+}
+
+func (a *App) exportSaves(w http.ResponseWriter, r *http.Request, u User, gameID int64) {
+	files, err := a.store.SnapshotFiles(u.ID, gameID)
+	if err != nil {
+		writeError(w, 500, "读取存档失败")
+		return
+	}
+	w.Header().Set("Content-Type", "application/zip")
+	w.Header().Set("Content-Disposition", fmt.Sprintf(`attachment; filename="game-%d-saves.zip"`, gameID))
+	w.Header().Set("Cache-Control", "no-store")
+	zw := zip.NewWriter(w)
+	for _, f := range files {
+		fw, err := zw.Create(f.Name)
+		if err != nil {
+			return
+		}
+		_, _ = fw.Write(f.Data)
+	}
+	_ = zw.Close()
+}
+
+// ---------- admin: games & scan ----------
+
+func (a *App) apiAdmin(w http.ResponseWriter, r *http.Request) {
+	u, ok := a.requireAdmin(w, r)
+	if !ok {
+		return
+	}
+	_ = u
+	if !a.mutationAllowed(w, r) {
+		return
+	}
+	rest := strings.Trim(strings.TrimPrefix(r.URL.Path, "/api/v1/admin/"), "/")
+	switch {
+	case rest == "info" && r.Method == http.MethodGet:
+		writeJSON(w, 200, map[string]any{
+			"library_roots": a.cfg.LibraryRoots, "max_save_mb": a.cfg.MaxSaveBytes >> 20,
+			"history_keep": a.cfg.HistoryKeep, "game_domain": a.cfg.GameBaseDomain,
+			"allow_registration": a.cfg.AllowOpenRegistr,
+		})
+	case rest == "scan" && r.Method == http.MethodPost:
+		var req struct {
+			Path string `json:"path"`
+		}
+		if err := readJSON(r, &req); err != nil || strings.TrimSpace(req.Path) == "" {
+			writeError(w, 400, "请输入服务器上的目录路径")
+			return
+		}
+		cands, err := a.ScanGames(strings.TrimSpace(req.Path))
+		if err != nil {
+			writeError(w, 400, err.Error())
+			return
+		}
+		writeJSON(w, 200, map[string]any{"candidates": cands})
+	case rest == "games" && r.Method == http.MethodPost:
+		var req struct {
+			Paths []string `json:"paths"`
+			Path  string   `json:"path"`
+		}
+		if err := readJSON(r, &req); err != nil {
+			writeError(w, 400, "请求格式错误")
+			return
+		}
+		if req.Path != "" {
+			req.Paths = append(req.Paths, req.Path)
+		}
+		if len(req.Paths) == 0 || len(req.Paths) > 500 {
+			writeError(w, 400, "请选择 1-500 个游戏")
+			return
+		}
+		added := []Game{}
+		skipped := []string{}
+		failed := []map[string]string{}
+		for _, p := range req.Paths {
+			g, cand, err := a.RegisterGame(p)
+			if err != nil {
+				failed = append(failed, map[string]string{"path": p, "error": err.Error()})
+				continue
+			}
+			if cand.Already {
+				skipped = append(skipped, g.Name)
+				continue
+			}
+			added = append(added, g)
+		}
+		writeJSON(w, 200, map[string]any{"added": added, "skipped": skipped, "failed": failed})
+	case rest == "users" || strings.HasPrefix(rest, "users/"):
+		a.apiAdminUsers(w, r)
+	case strings.HasPrefix(rest, "games/"):
+		a.apiAdminGame(w, r, strings.TrimPrefix(rest, "games/"))
+	default:
+		writeError(w, 404, "not found")
+	}
+}
+
+func (a *App) apiAdminUsers(w http.ResponseWriter, r *http.Request) {
+	if r.URL.Path == "/api/v1/admin/users" || strings.TrimSuffix(r.URL.Path, "/") == "/api/v1/admin/users" {
+		a.handleAdminUsers(w, r)
+		return
+	}
+	a.handleAdminUserByID(w, r)
+}
+
+func (a *App) apiAdminGame(w http.ResponseWriter, r *http.Request, rest string) {
+	parts := strings.Split(strings.Trim(rest, "/"), "/")
+	id, ok := parseID(parts[0])
+	if !ok {
+		writeError(w, 400, "无效的游戏 ID")
+		return
+	}
+	if len(parts) == 1 && r.Method == http.MethodDelete {
+		if err := a.store.DeleteGame(id); err != nil {
+			writeError(w, 500, "删除失败")
+			return
+		}
+		writeJSON(w, 200, map[string]any{"ok": true})
+		return
+	}
+	if len(parts) == 2 && parts[1] == "refresh" && r.Method == http.MethodPost {
+		g, err := a.RefreshGame(id)
+		if err != nil {
+			writeError(w, 400, err.Error())
+			return
+		}
+		writeJSON(w, 200, map[string]any{"game": g})
+		return
+	}
+	if len(parts) == 2 && parts[1] == "events" && r.Method == http.MethodGet {
+		events, err := a.store.ListEvents(id, 100)
+		if err != nil {
+			writeError(w, 500, "读取日志失败")
+			return
+		}
+		writeJSON(w, 200, map[string]any{"events": events})
+		return
+	}
+	writeError(w, 404, "not found")
+}
+
+// ---------- launch (manager origin, top-level POST) ----------
+
+func (a *App) handleLaunch(w http.ResponseWriter, r *http.Request) {
+	if r.Method != http.MethodPost {
+		writeError(w, 405, "请从管理器点击开始游戏")
+		return
+	}
+	if !sameOrigin(r) {
+		writeError(w, 403, "跨站请求被拒绝")
+		return
+	}
+	u, ok := a.currentManagerUser(r)
+	if !ok {
+		http.Redirect(w, r, "/login", http.StatusSeeOther)
+		return
+	}
+	idStr := strings.Trim(strings.TrimPrefix(r.URL.Path, "/launch/"), "/")
+	id, ok := parseID(idStr)
+	if !ok {
+		writeError(w, 400, "无效的游戏 ID")
+		return
+	}
+	g, err := a.store.GetGame(id)
+	if err != nil || !g.Enabled {
+		writeError(w, 404, "游戏不存在或已停用")
+		return
+	}
+	if !dirExists(g.RootPath) {
+		writeError(w, 409, "游戏原目录不存在："+g.RootPath)
+		return
+	}
+	ticket := randomToken(32)
+	if err := a.store.CreateLaunchTicket(sha256hex(ticket), u.ID, g.ID, 2*time.Minute); err != nil {
+		writeError(w, 500, "创建启动票据失败")
+		return
+	}
+	target := a.gameOrigin(r, g.Key) + "/_rmo/enter?ticket=" + ticket
+	w.Header().Set("Cache-Control", "no-store")
+	http.Redirect(w, r, target, http.StatusSeeOther)
+}

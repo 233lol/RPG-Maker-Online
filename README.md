@@ -1,0 +1,226 @@
+# RPG Maker Online
+
+在浏览器里运行、管理多个 RPG Maker MV / MZ 游戏的自托管游戏管理器。
+
+- **Go 单二进制服务**：管理器站点 + 各游戏独立子域 + 静态资源 + 存档同步 API + SQLite。
+- **Vue 3 管理端**：中文界面，游戏库、存档历史/导入导出、管理员扫描登记、用户管理。
+- **游戏原文件零修改**：原地只读挂载，不复制、不覆盖；`index.html` 只在 HTTP 响应中注入运行时。
+- **数据库云端存档**：MV/MZ 的存档、`config`、`global`、自动存档与备份文件以原始格式保存在 SQLite；换浏览器登录同一账号即可继续游玩。
+
+## 快速开始
+
+环境要求：Go 1.24+（实测 1.27）、Node.js 20+、pnpm 12（实测 12.28）、Chromium 内核浏览器（Chrome / Edge）。
+
+```powershell
+# 1. 构建前端与运行时（生成 web/*/dist，供 go:embed 嵌入）
+pnpm --dir web/runtime install
+pnpm --dir web/admin install
+pnpm run check
+
+# 2. 测试并编译
+go test ./...
+go build -o rmo.exe .
+
+# 3. 启动（示例：把本机 C:\Games 作为游戏库根目录）
+$env:RMO_LIBRARY_ROOTS = "C:\Games"
+.\rmo.exe -data .\data
+```
+
+也可以直接运行 `.\build.ps1` 完成安装依赖、构建、测试、编译。
+
+启动后：
+
+1. 打开 <http://localhost:8080>，首次进入按提示创建管理员账号。
+2. 进入 **游戏管理**，输入服务器上的游戏目录并点击 **扫描目录**（会自动查找两层目录内的 MV/MZ 游戏）。
+3. 勾选检测到的游戏并 **登记所选**。
+4. 回到 **游戏库**，点击 **开始游戏**，游戏会在新标签页以独立子域运行。
+
+本地模式下游戏地址形如 `http://g8k2m4q.localhost:8080/`。`*.localhost` 会被现代浏览器解析到本机回环地址，无需配置 hosts。
+
+> 修改前端或运行时源码后需要重新执行 `pnpm run build` 再 `go build`，因为构建产物通过 `go:embed` 编进二进制。
+
+## 配置
+
+所有配置都可通过命令行参数或同名环境变量（`RMO_*`）设置：
+
+| 参数 | 环境变量 | 默认值 | 说明 |
+|---|---|---|---|
+| `-addr` | `RMO_ADDR` | `127.0.0.1:8080` | 监听地址；局域网访问需改为 `0.0.0.0:8080`（并配置域名，见下文） |
+| `-data` | `RMO_DATA_DIR` | `./data` | 数据目录，包含 `rmo.db` |
+| `-game-domain` | `RMO_GAME_BASE_DOMAIN` | `localhost` | 游戏子域后缀，游戏地址为 `<key>.<domain>` |
+| `-game-scheme` | `RMO_GAME_SCHEME` | `http` | 游戏子域使用的协议（HTTPS 部署改为 `https`） |
+| `-game-port` | `RMO_GAME_PORT` | 空 | 游戏子域端口；为空时沿用管理器请求的端口 |
+| `-public-url` | `RMO_PUBLIC_URL` | 空 | 管理器对外地址，如 `https://rmo.example.com`；公网部署必填 |
+| `-library-roots` | `RMO_LIBRARY_ROOTS` | 空 | 预设的游戏库根目录，多个用分号 `;` 分隔 |
+| `-cookie-secure` | `RMO_COOKIE_SECURE` | `false` | 为 Cookie 加 `Secure`（HTTPS 部署设为 `true`） |
+| `-max-save-mb` | `RMO_MAX_SAVE_MB` | `32` | 单个存档文件上限（MiB） |
+| `-history-keep` | `RMO_HISTORY_KEEP` | `10` | 每个存档文件保留的历史版本数 |
+| `-session-days` | `RMO_SESSION_DAYS` | `30` | 管理器登录会话有效天数 |
+| `-runtime-hours` | `RMO_RUNTIME_HOURS` | `24` | 游戏运行会话有效小时数（同步时自动续期） |
+| `-open-registration` | `RMO_ALLOW_REGISTRATION` | `false` | 是否允许登录页自助注册；默认由管理员创建账号 |
+
+## 工作原理
+
+### 游戏运行与 NW.js 兼容层
+
+RPG Maker MV/MZ 的桌面版依赖 NW.js。实测本地样本中，不少插件在加载阶段就调用 `require('nw.gui')`、`require('fs')`。运行时（`web/runtime`）在游戏脚本之前注入，提供：
+
+- `nw` / `nw.gui`、`process`、`Buffer`、`require` 白名单（`fs`、`path`、`buffer`、`os`、`util`、`events` 等）。
+- **虚拟文件系统**：`<webroot>/save/**` 的读写进入内存并同步到服务端；游戏目录其他位置只读（按需同步读取原始资源）；其余写入只存在于当前会话的临时内存，绝不写回磁盘。
+- 引擎因此继续使用自身的存档格式与读写逻辑（MV 的 `.rpgsave`、MZ 的 `.rmmzsave` 及 `_` 备份等），服务端只保存原始字节，不解析、不改写存档内容。
+- 原始游戏目录中的 `save/` 不会被静态服务或虚拟文件系统读取，避免与桌面版本地存档混淆。
+
+每个游戏运行在独立子域，拥有独立的运行 Cookie 和同源策略边界；管理器的登录 Cookie 不会被游戏页面访问。
+
+### 启动流程
+
+1. 管理器中点击“开始游戏”，向管理器提交一次性、2 分钟有效的启动票据。
+2. 重定向到 `http://<key>.<domain>/_rmo/enter?ticket=...`，校验票据后设置该游戏子域的 `HttpOnly` 运行 Cookie，再跳回干净地址 `/`。
+3. 服务端读取原始 `index.html`，仅在响应中注入：
+   - `window.__RMO_BOOT__`：当前用户、游戏信息、运行会话以及该游戏全部存档文件快照（base64）；
+   - `/_rmo/runtime.js`：运行时桥接脚本。
+4. 运行时先恢复虚拟文件系统，再让游戏脚本执行。
+
+### 存档同步
+
+- 每个存档文件独立版本号。写入/删除都携带 `X-RMO-Base-Version`，服务端在事务中比对版本；版本不一致返回 `409`。
+- 文件列表与其他设备/标签页冲突时，游戏右下角状态条显示 **存档冲突**，弹窗提供：
+  - 用本地版本覆盖云端（服务端生成新版本，旧版本仍保存在历史中）；
+  - 下载本地副本；
+  - 放弃本地更改并重新加载。
+- 每个文件保留最近 `history-keep` 个历史版本，可在管理器的 **存档管理 → 历史** 中下载或恢复。
+- 已删除文件以墓碑（tombstone）形式保留版本号，并随启动快照下发，因此新开的页面可以正确重建同名存档而不会误报冲突。
+- 已删除文件可以在历史弹窗中恢复。
+- 管理端删除/恢复/导入与运行中的游戏同时操作时，运行端通过版本号检测冲突，不会静默覆盖。
+
+**写入时机说明**：MV 的 `StorageManager.save` 是同步 API，浏览器无法在游戏调用栈里等待网络返回。运行时采用：
+
+1. 内存立即可见；
+2. 写入 `localStorage` 待同步日志（超过约 1 MB 的文件使用 IndexedDB 日志）；
+3. 后台顺序同步到服务端，状态条实时显示“正在同步 / 云端已同步 / 同步失败 / 冲突”；
+4. 同步成功后清除日志；失败时自动退避重试，并可点击状态条手动重试；
+5. 页面关闭前若有未同步内容会触发浏览器离开确认；网络中断后刷新页面，日志会在启动时同步恢复并重新上传，不会丢失。
+
+MZ 的保存链路本身是 Promise，但运行时仍按同一套机制处理以保持一致。数据库始终是已确认存档的事实来源，本地日志只是待上传队列。
+
+### 存档管理
+
+- 详情页列出云端全部存档文件（含已删除墓碑），支持下载、删除、历史版本下载/恢复。
+- **导出全部** 将当前有效存档打包为 zip；**导入存档** 可多选桌面版 `save/` 目录下的原始文件，导入为一个新版本。
+- 注意：游戏内读档列表由引擎的 `global` 存档维护。单独删除/恢复某个槽位后，游戏内列表可能要等 `global` 刷新；整批导入/导出的语义更一致。界面中对此有提示。
+
+## 生产部署
+
+公网使用需要：
+
+- 一个管理器域名，如 `rmo.example.com`；
+- 一个泛域名指向同一服务，如 `*.games.example.com`（通配 DNS 记录 + 通配 TLS 证书）；
+- 反向代理保留原始 `Host` 头并转发到 Go 服务（Go 根据 Host 区分管理器与游戏子域）。
+
+示例配置：
+
+```powershell
+$env:RMO_ADDR = "127.0.0.1:8080"
+$env:RMO_PUBLIC_URL = "https://rmo.example.com"
+$env:RMO_GAME_BASE_DOMAIN = "games.example.com"
+$env:RMO_GAME_SCHEME = "https"
+$env:RMO_COOKIE_SECURE = "true"
+$env:RMO_LIBRARY_ROOTS = "D:\RPGMakerGames"
+.\rmo.exe -data D:\rmo-data
+```
+
+Caddy 示例（通配证书需按 Caddy 文档配置 DNS challenge）：
+
+```caddyfile
+rmo.example.com, *.games.example.com {
+    reverse_proxy 127.0.0.1:8080
+}
+```
+
+Nginx 示例片段：
+
+```nginx
+server {
+    listen 443 ssl;
+    server_name rmo.example.com *.games.example.com;
+    # ssl_certificate ...; ssl_certificate_key ...;
+    location / {
+        proxy_pass http://127.0.0.1:8080;
+        proxy_set_header Host $host;
+        proxy_set_header X-Forwarded-Proto $scheme;
+        client_max_body_size 64m;
+    }
+}
+```
+
+部署提示：
+
+- 游戏目录以只读方式挂载/授权给服务进程即可；程序从不写入游戏目录。
+- 数据目录（`rmo.db`、WAL 文件）需要可写并纳入备份。备份前可先停止服务，或使用 SQLite 在线备份。
+- 若通过局域网 IP 直接访问，`*.localhost` 无法从其他设备解析；请使用真实域名 + 泛域名解析，或在各客户端配置 hosts。`RMO_PUBLIC_URL` 必须设置为玩家实际访问管理器的地址。
+
+## 安全说明
+
+- 密码使用 Argon2id；管理器会话与运行会话只保存随机令牌的 SHA-256 哈希；Cookie 均为 `HttpOnly`、`SameSite=Lax`，HTTPS 下应开启 `-cookie-secure`。
+- 管理器与游戏使用不同子域；运行 Cookie 仅在其游戏子域生效，存档 API 按运行会话绑定的用户 + 游戏隔离。
+- 所有写接口校验 `Origin` 与 Host 一致，配合 `SameSite=Lax` 降低 CSRF 风险（无 Origin 的非浏览器客户端请求不受影响）。
+- 静态游戏文件通过 `os.OpenRoot` 限定在登记目录内，拒绝路径穿越；`/save/**`、`/_rmo/**` 与隐藏路径不对外提供。
+- HTML 注入前对 JSON 做转义（`<` 等），避免游戏标题或存档名破坏脚本标签。
+- 普通玩家访问游戏详情时不会返回服务器文件系统路径。
+- 游戏本身是受信任的本地内容：它与运行时同源，因此游戏脚本理论上可以调用当前游戏子域的存档 API；但无法读取管理器 Cookie 或其他游戏域的数据。
+- 运行时不会执行任意 Node.js 代码；未支持的模块会返回空实现并记录到管理端“最近运行诊断”。
+
+## 已知限制
+
+- 不模拟完整 NW.js / Node.js：Steamworks/Greenworks、`child_process`、原生模块、系统级文件访问、写任意目录等功能不可用；依赖这些功能的插件功能会退化，但核心游戏与存档通常可运行。
+- 目前只镜像引擎经虚拟文件系统写入的存档与配置；插件若绕过引擎直接使用 `localStorage`、IndexedDB 或网络服务保存额外数据，不会进入云端数据库。
+- 运行时没有拦截 `localforage` 等浏览器存储；MZ 在 NW 兼容模式下核心存档走的是虚拟文件系统。
+- 游戏内音频自动播放受浏览器策略限制，通常需要一次点击/按键后才能播放（RPG Maker 标题画面一般会等待输入）。
+- 单机与中小规模多用户使用 SQLite（单连接、WAL）足够；更大规模需要替换为 PostgreSQL 等存储层。
+- 未实现登录限流、两步验证、存档加密存储等高级安全功能；公网部署请放在 HTTPS 后并限制不必要的访问。
+
+## 测试
+
+```powershell
+go test ./...                       # Go 单元/集成测试（无需真实游戏）
+node tests/e2e/smoke.mjs            # 真实 MV/MZ 冒烟 + 截图（需先启动服务并登记游戏）
+node tests/e2e/extended.mjs         # 持久化、版本恢复、双标签冲突、导入导出、删除/恢复
+node tests/e2e/journal.mjs          # 断网写入 → 刷新后日志恢复上传
+node tests/e2e/fresh-ui.mjs         # 全新实例：初始化 → 扫描登记 → 游戏库 → 创建用户（默认 8090 端口）
+node tests/e2e/ui-shots.mjs         # 可选：截取管理器各页面用于目视检查
+```
+
+E2E 脚本默认使用 `http://localhost:8080`、管理员 `admin / admin12345`，需要库中至少各有一个 MV 与 MZ 游戏；可用环境变量 `RMO_BASE`、`RMO_USER`、`RMO_PASS`、`RMO_BROWSER`、`RMO_HEADLESS=0` 覆盖。脚本位于 `tests/e2e`，使用 `playwright-core` 驱动本机 Edge/Chrome，不额外下载浏览器。
+
+已用本机真实样本验证：
+
+- MV：`CallGate`（`www/` 结构，含多个要求 NW.js 的插件）——到标题画面并正常渲染、真实插件启动写入的存档成功入库。
+- MZ：`異世界モン娘悦楽記`（根目录结构，含 `fs`/`nw.gui` 插件）——到启动画面并正常渲染、存档往返成功。
+
+## 目录结构
+
+```text
+.
+├─ main.go / server.go / config.go     入口、配置、Host 路由、SPA 服务
+├─ store.go                            SQLite 架构、事务化存档版本/历史
+├─ auth.go                             密码、会话、启动票据、运行 Cookie
+├─ games.go                            MV/MZ 扫描、元数据、登记、刷新
+├─ api.go                              管理器 API、存档管理、导入导出、启动
+├─ runtime.go                          子域入口、HTML 注入、静态服务、运行时 API
+├─ embed.go                            go:embed 前端与运行时构建产物
+├─ app_test.go                         Go 单元/集成测试
+├─ web/
+│  ├─ admin/                           Vue 3 + Element Plus 管理端
+│  └─ runtime/                         TypeScript 运行时（esbuild → 单文件 IIFE）
+├─ tests/e2e/                          Playwright-core 回归脚本
+├─ build.ps1                           Windows 一键构建脚本
+└─ package.json                        根构建脚本（pnpm）
+```
+
+## 后续可扩展方向
+
+- 桌面版存档目录一键导入、按游戏识别槽位元数据（等级、章节、游玩时间）。
+- 管理端直接展示游戏内槽位缩略图与信息，并提供整包时间点回滚。
+- 将 `localStorage` / `localforage` 插件数据一并镜像到服务端。
+- 管理员可配置每个用户的存档配额、审计日志、登录限流与二步验证。
+- PostgreSQL 存储后端与 OIDC / 反向代理单点登录。

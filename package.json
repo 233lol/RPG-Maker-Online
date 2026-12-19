@@ -1,0 +1,18 @@
+{
+  "name": "rpg-maker-online",
+  "private": true,
+  "version": "0.1.0",
+  "description": "Run RPG Maker MV/MZ games in the browser with database-backed cloud saves",
+  "scripts": {
+    "build": "pnpm run build:runtime && pnpm run build:admin",
+    "build:runtime": "pnpm --dir web/runtime build",
+    "build:admin": "pnpm --dir web/admin build",
+    "typecheck": "pnpm --dir web/runtime typecheck && pnpm --dir web/admin typecheck",
+    "dev:admin": "pnpm --dir web/admin dev",
+    "check": "pnpm run typecheck && pnpm run build",
+    "e2e:smoke": "node tests/e2e/smoke.mjs",
+    "e2e:extended": "node tests/e2e/extended.mjs",
+    "e2e:journal": "node tests/e2e/journal.mjs",
+    "e2e:fresh-ui": "node tests/e2e/fresh-ui.mjs"
+  }
+}

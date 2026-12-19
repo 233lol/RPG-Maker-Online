@@ -1,0 +1,115 @@
+export interface User {
+  id: number;
+  username: string;
+  role: "admin" | "user";
+  disabled: boolean;
+  created_at: number;
+}
+
+export interface GameSummary {
+  id: number;
+  key: string;
+  name: string;
+  engine: "mv" | "mz";
+  title: string;
+  version: string;
+  description: string;
+  tags: string;
+  enabled: boolean;
+  has_icon: boolean;
+  favorite: boolean;
+  last_played_at: number | null;
+  play_count: number;
+  save_count: number;
+  save_bytes: number;
+}
+
+export interface GameFull {
+  id: number;
+  key: string;
+  name: string;
+  engine: "mv" | "mz";
+  root_path: string;
+  web_root: string;
+  title: string;
+  version: string;
+  description: string;
+  tags: string;
+  enabled: boolean;
+  created_at: number;
+  updated_at: number;
+}
+
+export interface SaveMeta {
+  id: number;
+  name: string;
+  size: number;
+  sha256: string;
+  version: number;
+  deleted: boolean;
+  created_at: number;
+  updated_at: number;
+}
+
+export interface Revision {
+  id: number;
+  version: number;
+  size: number;
+  sha256: string;
+  reason: string;
+  created_at: number;
+}
+
+export interface EventItem {
+  id: number;
+  level: string;
+  message: string;
+  created_at: number;
+}
+
+export interface GameDetail {
+  game: GameFull;
+  favorite: boolean;
+  last_played_at: number | null;
+  play_count: number;
+  saves: SaveMeta[];
+  max_save_bytes: number;
+  is_admin: boolean;
+  has_icon: boolean;
+  history_keep: number;
+  events?: EventItem[];
+  root_exists?: boolean;
+  web_root?: string;
+}
+
+export interface Candidate {
+  path: string;
+  name: string;
+  engine: "mv" | "mz";
+  web_root: string;
+  title: string;
+  version: string;
+  icon_path: string;
+  has_icon: boolean;
+  already: boolean;
+  game_id?: number;
+  game_key?: string;
+  directory: string;
+}
+
+export interface AdminInfo {
+  library_roots: string[];
+  max_save_mb: number;
+  history_keep: number;
+  game_domain: string;
+  allow_registration: boolean;
+}
+
+export interface GameListResponse {
+  games: GameSummary[];
+}
+
+export interface SaveListResponse {
+  saves: SaveMeta[];
+  max_save_bytes: number;
+}

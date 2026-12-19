@@ -1,0 +1,16 @@
+{
+  "name": "rmo-e2e",
+  "private": true,
+  "version": "0.1.0",
+  "type": "module",
+  "scripts": {
+    "smoke": "node smoke.mjs",
+    "extended": "node extended.mjs",
+    "journal": "node journal.mjs",
+    "fresh-ui": "node fresh-ui.mjs",
+    "shots": "node ui-shots.mjs"
+  },
+  "devDependencies": {
+    "playwright-core": "^1.50.0"
+  }
+}

@@ -1,0 +1,507 @@
+package main
+
+import (
+	"crypto/rand"
+	"crypto/sha256"
+	"crypto/subtle"
+	"encoding/base64"
+	"encoding/hex"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"io"
+	"net"
+	"net/http"
+	"strconv"
+	"strings"
+	"time"
+
+	"golang.org/x/crypto/argon2"
+)
+
+const (
+	sessionCookie = "rmo_session"
+	runtimeCookie = "_rmo_rt"
+)
+
+func randomToken(n int) string {
+	b := make([]byte, n)
+	if _, err := rand.Read(b); err != nil {
+		panic(err)
+	}
+	return base64.RawURLEncoding.EncodeToString(b)
+}
+
+func sha256hex(s string) string {
+	h := sha256.Sum256([]byte(s))
+	return hex.EncodeToString(h[:])
+}
+
+func sha256bytes(b []byte) string {
+	h := sha256.Sum256(b)
+	return hex.EncodeToString(h[:])
+}
+
+func hashPassword(password string) (string, error) {
+	salt := make([]byte, 16)
+	if _, err := rand.Read(salt); err != nil {
+		return "", err
+	}
+	const memory = 64 * 1024
+	const iterations = 2
+	const parallelism = 2
+	key := argon2.IDKey([]byte(password), salt, iterations, memory, parallelism, 32)
+	return fmt.Sprintf("$argon2id$v=%d$m=%d,t=%d,p=%d$%s$%s", argon2.Version, memory, iterations, parallelism,
+		base64.RawStdEncoding.EncodeToString(salt), base64.RawStdEncoding.EncodeToString(key)), nil
+}
+
+func verifyPassword(password, encoded string) bool {
+	parts := strings.Split(encoded, "$")
+	if len(parts) != 6 || parts[1] != "argon2id" {
+		return false
+	}
+	var memory, iterations uint32
+	var parallelism uint8
+	if _, err := fmt.Sscanf(parts[3], "m=%d,t=%d,p=%d", &memory, &iterations, &parallelism); err != nil {
+		return false
+	}
+	salt, err := base64.RawStdEncoding.DecodeString(parts[4])
+	if err != nil {
+		return false
+	}
+	want, err := base64.RawStdEncoding.DecodeString(parts[5])
+	if err != nil {
+		return false
+	}
+	got := argon2.IDKey([]byte(password), salt, iterations, memory, parallelism, uint32(len(want)))
+	return subtle.ConstantTimeCompare(got, want) == 1
+}
+
+func writeJSON(w http.ResponseWriter, status int, v any) {
+	w.Header().Set("Content-Type", "application/json; charset=utf-8")
+	w.WriteHeader(status)
+	_ = json.NewEncoder(w).Encode(v)
+}
+
+func writeError(w http.ResponseWriter, status int, msg string) {
+	writeJSON(w, status, map[string]any{"error": msg})
+}
+
+func readJSON(r *http.Request, v any) error {
+	dec := json.NewDecoder(io.LimitReader(r.Body, 1<<20))
+	return dec.Decode(v)
+}
+
+func bearerOrCookie(r *http.Request) string {
+	c, err := r.Cookie(sessionCookie)
+	if err != nil {
+		return ""
+	}
+	return c.Value
+}
+
+func (a *App) setSessionCookie(w http.ResponseWriter, token string, maxAge int) {
+	http.SetCookie(w, &http.Cookie{
+		Name:     sessionCookie,
+		Value:    token,
+		Path:     "/",
+		MaxAge:   maxAge,
+		HttpOnly: true,
+		Secure:   a.cfg.CookieSecure,
+		SameSite: http.SameSiteLaxMode,
+	})
+}
+
+func (a *App) gameRuntimeCookie(w http.ResponseWriter, token string, maxAge int) {
+	http.SetCookie(w, &http.Cookie{
+		Name:     runtimeCookie,
+		Value:    token,
+		Path:     "/",
+		MaxAge:   maxAge,
+		HttpOnly: true,
+		Secure:   a.cfg.CookieSecure,
+		SameSite: http.SameSiteLaxMode,
+	})
+}
+
+// currentManagerUser resolves the logged-in manager user from the session cookie.
+func (a *App) currentManagerUser(r *http.Request) (User, bool) {
+	tok := bearerOrCookie(r)
+	if tok == "" {
+		return User{}, false
+	}
+	u, err := a.store.GetSessionUser(sha256hex(tok))
+	if err != nil || u.Disabled {
+		return User{}, false
+	}
+	return u, true
+}
+
+// sameOrigin rejects browser requests whose Origin header points at another site.
+// Requests without an Origin header (curl, same-origin GETs) are allowed.
+func sameOrigin(r *http.Request) bool {
+	origin := r.Header.Get("Origin")
+	if origin == "" {
+		return true
+	}
+	u, err := parseOrigin(origin)
+	if err != nil {
+		return false
+	}
+	return strings.EqualFold(u, r.Host)
+}
+
+func parseOrigin(origin string) (string, error) {
+	origin = strings.TrimSuffix(origin, "/")
+	if i := strings.Index(origin, "://"); i >= 0 {
+		origin = origin[i+3:]
+	}
+	if origin == "" || strings.ContainsAny(origin, "/?#") {
+		return "", errors.New("bad origin")
+	}
+	return origin, nil
+}
+
+// ---------- handlers ----------
+
+func (a *App) handleStatus(w http.ResponseWriter, r *http.Request) {
+	n, err := a.store.CountUsers()
+	if err != nil {
+		writeError(w, 500, "数据库错误")
+		return
+	}
+	resp := map[string]any{"needs_setup": n == 0, "user": nil, "allow_registration": a.cfg.AllowOpenRegistr}
+	if u, ok := a.currentManagerUser(r); ok {
+		resp["user"] = u
+	}
+	writeJSON(w, 200, resp)
+}
+
+type credentials struct {
+	Username string `json:"username"`
+	Password string `json:"password"`
+}
+
+func validUsername(s string) bool {
+	if len(s) < 3 || len(s) > 32 {
+		return false
+	}
+	for _, r := range s {
+		if !(r >= 'a' && r <= 'z' || r >= 'A' && r <= 'Z' || r >= '0' && r <= '9' || r == '_' || r == '-' || r == '.') {
+			return false
+		}
+	}
+	return true
+}
+
+func (a *App) handleSetup(w http.ResponseWriter, r *http.Request) {
+	if r.Method != http.MethodPost {
+		writeError(w, 405, "method not allowed")
+		return
+	}
+	if !sameOrigin(r) {
+		writeError(w, 403, "bad origin")
+		return
+	}
+	n, err := a.store.CountUsers()
+	if err != nil || n > 0 {
+		writeError(w, 409, "已完成初始化")
+		return
+	}
+	var req credentials
+	if err := readJSON(r, &req); err != nil {
+		writeError(w, 400, "请求格式错误")
+		return
+	}
+	req.Username = strings.TrimSpace(req.Username)
+	if !validUsername(req.Username) {
+		writeError(w, 400, "用户名需为 3-32 位字母、数字、下划线、横线或点")
+		return
+	}
+	if len(req.Password) < 8 {
+		writeError(w, 400, "密码至少 8 位")
+		return
+	}
+	hash, err := hashPassword(req.Password)
+	if err != nil {
+		writeError(w, 500, "密码处理失败")
+		return
+	}
+	u, err := a.store.CreateUser(req.Username, hash, "admin")
+	if err != nil {
+		writeError(w, 500, "创建账号失败")
+		return
+	}
+	a.startManagerSession(w, u.ID)
+	writeJSON(w, 201, map[string]any{"user": u})
+}
+
+func (a *App) startManagerSession(w http.ResponseWriter, userID int64) {
+	tok := randomToken(32)
+	_ = a.store.CreateSession(sha256hex(tok), userID, now()+int64(a.cfg.sessionTTL().Seconds()))
+	a.setSessionCookie(w, tok, int(a.cfg.sessionTTL().Seconds()))
+}
+
+func (a *App) handleLogin(w http.ResponseWriter, r *http.Request) {
+	if r.Method != http.MethodPost {
+		writeError(w, 405, "method not allowed")
+		return
+	}
+	if !sameOrigin(r) {
+		writeError(w, 403, "bad origin")
+		return
+	}
+	var req credentials
+	if err := readJSON(r, &req); err != nil {
+		writeError(w, 400, "请求格式错误")
+		return
+	}
+	u, err := a.store.GetUserByUsername(strings.TrimSpace(req.Username))
+	if err != nil || !verifyPassword(req.Password, u.PasswordHash) {
+		writeError(w, 401, "用户名或密码错误")
+		return
+	}
+	if u.Disabled {
+		writeError(w, 403, "账号已被禁用")
+		return
+	}
+	a.startManagerSession(w, u.ID)
+	writeJSON(w, 200, map[string]any{"user": u})
+}
+
+func (a *App) handleLogout(w http.ResponseWriter, r *http.Request) {
+	if r.Method != http.MethodPost {
+		writeError(w, 405, "method not allowed")
+		return
+	}
+	if !sameOrigin(r) {
+		writeError(w, 403, "跨站请求被拒绝")
+		return
+	}
+	if tok := bearerOrCookie(r); tok != "" {
+		_ = a.store.DeleteSession(sha256hex(tok))
+	}
+	a.setSessionCookie(w, "", -1)
+	writeJSON(w, 200, map[string]any{"ok": true})
+}
+
+func (a *App) handleMe(w http.ResponseWriter, r *http.Request) {
+	u, ok := a.currentManagerUser(r)
+	if !ok {
+		writeError(w, 401, "未登录")
+		return
+	}
+	writeJSON(w, 200, map[string]any{"user": u})
+}
+
+func (a *App) handleRegister(w http.ResponseWriter, r *http.Request) {
+	if !a.cfg.AllowOpenRegistr {
+		writeError(w, 403, "未开放注册")
+		return
+	}
+	if r.Method != http.MethodPost {
+		writeError(w, 405, "method not allowed")
+		return
+	}
+	if !sameOrigin(r) {
+		writeError(w, 403, "bad origin")
+		return
+	}
+	var req credentials
+	if err := readJSON(r, &req); err != nil {
+		writeError(w, 400, "请求格式错误")
+		return
+	}
+	req.Username = strings.TrimSpace(req.Username)
+	if !validUsername(req.Username) || len(req.Password) < 8 {
+		writeError(w, 400, "用户名或密码不符合要求")
+		return
+	}
+	hash, err := hashPassword(req.Password)
+	if err != nil {
+		writeError(w, 500, "密码处理失败")
+		return
+	}
+	u, err := a.store.CreateUser(req.Username, hash, "user")
+	if err != nil {
+		writeError(w, 409, "用户名已存在")
+		return
+	}
+	a.startManagerSession(w, u.ID)
+	writeJSON(w, 201, map[string]any{"user": u})
+}
+
+func (a *App) handleAdminUsers(w http.ResponseWriter, r *http.Request) {
+	switch r.Method {
+	case http.MethodGet:
+		users, err := a.store.ListUsers()
+		if err != nil {
+			writeError(w, 500, "读取用户失败")
+			return
+		}
+		writeJSON(w, 200, map[string]any{"users": users})
+	case http.MethodPost:
+		var req struct {
+			Username string `json:"username"`
+			Password string `json:"password"`
+			Role     string `json:"role"`
+		}
+		if err := readJSON(r, &req); err != nil {
+			writeError(w, 400, "请求格式错误")
+			return
+		}
+		req.Username = strings.TrimSpace(req.Username)
+		if !validUsername(req.Username) {
+			writeError(w, 400, "用户名需为 3-32 位字母、数字、下划线、横线或点")
+			return
+		}
+		if len(req.Password) < 8 {
+			writeError(w, 400, "密码至少 8 位")
+			return
+		}
+		if req.Role != "admin" {
+			req.Role = "user"
+		}
+		hash, err := hashPassword(req.Password)
+		if err != nil {
+			writeError(w, 500, "密码处理失败")
+			return
+		}
+		u, err := a.store.CreateUser(req.Username, hash, req.Role)
+		if err != nil {
+			writeError(w, 409, "用户名已存在")
+			return
+		}
+		writeJSON(w, 201, map[string]any{"user": u})
+	default:
+		writeError(w, 405, "method not allowed")
+	}
+}
+
+func (a *App) handleAdminUserByID(w http.ResponseWriter, r *http.Request) {
+	id, err := strconv.ParseInt(strings.TrimPrefix(r.URL.Path, "/api/v1/admin/users/"), 10, 64)
+	if err != nil {
+		writeError(w, 400, "bad id")
+		return
+	}
+	me, _ := a.currentManagerUser(r)
+	if r.Method == http.MethodPatch {
+		var req struct {
+			Role     *string `json:"role"`
+			Disabled *bool   `json:"disabled"`
+			Password *string `json:"password"`
+		}
+		if err := readJSON(r, &req); err != nil {
+			writeError(w, 400, "请求格式错误")
+			return
+		}
+		target, err := a.store.GetUser(id)
+		if err != nil {
+			writeError(w, 404, "用户不存在")
+			return
+		}
+		role := target.Role
+		if req.Role != nil && (*req.Role == "admin" || *req.Role == "user") {
+			role = *req.Role
+		}
+		disabled := target.Disabled
+		if req.Disabled != nil {
+			disabled = *req.Disabled
+		}
+		if target.ID == me.ID && (disabled || role != "admin") {
+			writeError(w, 400, "不能禁用自己或移除自己的管理员权限")
+			return
+		}
+		hash := ""
+		if req.Password != nil {
+			if len(*req.Password) < 8 {
+				writeError(w, 400, "密码至少 8 位")
+				return
+			}
+			hash, err = hashPassword(*req.Password)
+			if err != nil {
+				writeError(w, 500, "密码处理失败")
+				return
+			}
+		}
+		if err := a.store.UpdateUser(id, role, disabled, hash); err != nil {
+			writeError(w, 500, "更新失败")
+			return
+		}
+		if disabled {
+			a.store.DeleteRuntimeSessionsByUser(id)
+		}
+		u, _ := a.store.GetUser(id)
+		writeJSON(w, 200, map[string]any{"user": u})
+		return
+	}
+	if r.Method == http.MethodDelete {
+		if id == me.ID {
+			writeError(w, 400, "不能删除自己")
+			return
+		}
+		if err := a.store.DeleteUser(id); err != nil {
+			writeError(w, 500, "删除失败")
+			return
+		}
+		writeJSON(w, 200, map[string]any{"ok": true})
+		return
+	}
+	writeError(w, 405, "method not allowed")
+}
+
+// managerURLFromGameHost derives the public manager URL while handling a
+// request on a per-game subdomain (where r.Host is the game host).
+func (a *App) managerURLFromGameHost(r *http.Request) string {
+	if a.cfg.PublicURL != "" {
+		return strings.TrimRight(a.cfg.PublicURL, "/")
+	}
+	port := ""
+	if _, p, err := net.SplitHostPort(r.Host); err == nil {
+		port = p
+	} else if la, ok := r.Context().Value(http.LocalAddrContextKey).(net.Addr); ok {
+		if _, p, err := net.SplitHostPort(la.String()); err == nil {
+			port = p
+		}
+	}
+	return a.cfg.managerFallback(port)
+}
+
+// gameURLFor builds the per-game origin URL for the current request.
+func (a *App) gameOrigin(r *http.Request, key string) string {
+	port := a.cfg.GamePort
+	if port == "" {
+		if _, p, err := net.SplitHostPort(r.Host); err == nil {
+			port = p
+		} else if la, ok := r.Context().Value(http.LocalAddrContextKey).(net.Addr); ok {
+			if _, p, err := net.SplitHostPort(la.String()); err == nil {
+				port = p
+			}
+		}
+	}
+	if a.cfg.GameScheme == "https" && port == "443" {
+		port = ""
+	}
+	if a.cfg.GameScheme == "http" && port == "80" {
+		port = ""
+	}
+	host := key + "." + a.cfg.GameBaseDomain
+	if port != "" {
+		host += ":" + port
+	}
+	return a.cfg.GameScheme + "://" + host
+}
+
+// managerURL derives the manager origin, preferring configured PublicURL.
+func (a *App) managerURL(r *http.Request) string {
+	if a.cfg.PublicURL != "" {
+		return strings.TrimRight(a.cfg.PublicURL, "/")
+	}
+	scheme := "http"
+	if r.TLS != nil {
+		scheme = "https"
+	}
+	return scheme + "://" + r.Host
+}
+
+var _ = time.Now

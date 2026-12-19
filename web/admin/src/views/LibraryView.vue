@@ -1,0 +1,635 @@
+<script setup lang="ts">
+import { computed, onMounted, ref } from "vue";
+import { useRouter } from "vue-router";
+import { ElMessage } from "element-plus";
+import { Search, Star, StarFilled, Refresh, Setting, VideoPlay } from "@element-plus/icons-vue";
+import { api, auth } from "../api";
+import type { GameListResponse, GameSummary } from "../types";
+
+const router = useRouter();
+const games = ref<GameSummary[]>([]);
+const loading = ref(true);
+const error = ref("");
+const search = ref("");
+const filter = ref<"all" | "favorite" | "played">("all");
+const sort = ref<"recent" | "name" | "favorite" | "saves">("recent");
+const launchingId = ref<number | null>(null);
+const failedIcons = ref<Record<number, boolean>>({});
+
+async function load(silent = false) {
+  if (!silent) loading.value = true;
+  error.value = "";
+  try {
+    const res = await api<GameListResponse>("/games");
+    games.value = res.games;
+  } catch (e: any) {
+    error.value = e?.message || "读取游戏库失败";
+  } finally {
+    loading.value = false;
+  }
+}
+
+onMounted(() => void load());
+
+const filtered = computed(() => {
+  const q = search.value.trim().toLowerCase();
+  let list = games.value.filter((g) => {
+    if (filter.value === "favorite" && !g.favorite) return false;
+    if (filter.value === "played" && !g.last_played_at) return false;
+    if (!q) return true;
+    return [g.name, g.title, g.description, g.tags, g.engine, g.version].join(" ").toLowerCase().includes(q);
+  });
+  list = [...list];
+  switch (sort.value) {
+    case "name":
+      list.sort((a, b) => a.name.localeCompare(b.name, "zh-Hans-CN"));
+      break;
+    case "favorite":
+      list.sort((a, b) => Number(b.favorite) - Number(a.favorite) || (b.last_played_at || 0) - (a.last_played_at || 0) || a.name.localeCompare(b.name, "zh-Hans-CN"));
+      break;
+    case "saves":
+      list.sort((a, b) => b.save_count - a.save_count || a.name.localeCompare(b.name, "zh-Hans-CN"));
+      break;
+    default:
+      list.sort((a, b) => (b.last_played_at || 0) - (a.last_played_at || 0) || Number(b.favorite) - Number(a.favorite) || a.name.localeCompare(b.name, "zh-Hans-CN"));
+  }
+  return list;
+});
+
+const favoriteCount = computed(() => games.value.filter((g) => g.favorite).length);
+const playedCount = computed(() => games.value.filter((g) => g.last_played_at).length);
+
+function formatBytes(n: number): string {
+  if (!n) return "0 B";
+  if (n < 1024) return `${n} B`;
+  if (n < 1024 * 1024) return `${(n / 1024).toFixed(1)} KB`;
+  if (n < 1024 * 1024 * 1024) return `${(n / 1024 / 1024).toFixed(1)} MB`;
+  return `${(n / 1024 / 1024 / 1024).toFixed(2)} GB`;
+}
+
+function formatTime(ts: number | null): string {
+  if (!ts) return "尚未游玩";
+  const d = new Date(ts * 1000);
+  const diff = Date.now() - d.getTime();
+  if (diff < 60_000) return "刚刚";
+  if (diff < 3_600_000) return `${Math.floor(diff / 60_000)} 分钟前`;
+  if (diff < 86_400_000) return `${Math.floor(diff / 3_600_000)} 小时前`;
+  if (diff < 7 * 86_400_000) return `${Math.floor(diff / 86_400_000)} 天前`;
+  return d.toLocaleDateString("zh-CN", { year: "numeric", month: "2-digit", day: "2-digit" });
+}
+
+function tagList(tags: string): string[] {
+  return tags
+    .split(/[,，\s]+/)
+    .map((t) => t.trim())
+    .filter(Boolean)
+    .slice(0, 3);
+}
+
+async function toggleFavorite(g: GameSummary) {
+  const prev = g.favorite;
+  g.favorite = !prev;
+  try {
+    const res = await api<{ favorite: boolean }>(`/games/${g.id}/favorite`, { method: "POST" });
+    g.favorite = res.favorite;
+  } catch (e: any) {
+    g.favorite = prev;
+    ElMessage.error(e?.message || "操作失败");
+  }
+}
+
+function onLaunch(g: GameSummary) {
+  launchingId.value = g.id;
+  // The form opens the game in a new tab; refresh shortly afterwards so the
+  // "last played" state reflects the new session.
+  window.setTimeout(() => {
+    launchingId.value = null;
+    void load(true);
+  }, 1400);
+}
+
+function initialOf(g: GameSummary): string {
+  const s = (g.name || "?").trim();
+  return s ? s.slice(0, 1).toUpperCase() : "?";
+}
+</script>
+
+<template>
+  <div class="page library-page">
+    <div class="page-head">
+      <div>
+        <p class="eyebrow">LIBRARY</p>
+        <h1>我的游戏库</h1>
+        <p class="sub">
+          共 {{ games.length }} 个游戏 · {{ favoriteCount }} 个收藏 · {{ playedCount }} 个玩过
+          <template v-if="auth.user?.role === 'admin'"> · 原始目录只读挂载，原文件不会被修改</template>
+        </p>
+      </div>
+      <div class="head-actions">
+        <el-button v-if="auth.user?.role === 'admin'" @click="router.push('/admin/games')">
+          <el-icon><Setting /></el-icon>
+          <span>管理游戏</span>
+        </el-button>
+        <el-button :loading="loading" circle title="刷新" @click="load()">
+          <el-icon><Refresh /></el-icon>
+        </el-button>
+      </div>
+    </div>
+
+    <div class="toolbar panel">
+      <el-input v-model="search" class="toolbar-search" size="large" clearable placeholder="搜索游戏名称、标签或简介…">
+        <template #prefix><el-icon><Search /></el-icon></template>
+      </el-input>
+      <div class="seg">
+        <button :class="{ active: filter === 'all' }" @click="filter = 'all'">全部 <em>{{ games.length }}</em></button>
+        <button :class="{ active: filter === 'favorite' }" @click="filter = 'favorite'">收藏 <em>{{ favoriteCount }}</em></button>
+        <button :class="{ active: filter === 'played' }" @click="filter = 'played'">玩过 <em>{{ playedCount }}</em></button>
+      </div>
+      <el-select v-model="sort" class="sort-select" size="large" style="width: 150px">
+        <el-option label="最近游玩" value="recent" />
+        <el-option label="收藏优先" value="favorite" />
+        <el-option label="存档最多" value="saves" />
+        <el-option label="按名称" value="name" />
+      </el-select>
+    </div>
+
+    <div v-if="error" class="error-panel panel">
+      <div>{{ error }}</div>
+      <el-button size="small" @click="load()">重试</el-button>
+    </div>
+
+    <div v-if="loading" class="game-grid">
+      <div v-for="i in 8" :key="i" class="game-card skeleton">
+        <div class="cover shimmer"></div>
+        <div class="card-body">
+          <div class="line shimmer w70"></div>
+          <div class="line shimmer w45"></div>
+          <div class="line shimmer w90"></div>
+        </div>
+      </div>
+    </div>
+
+    <template v-else-if="games.length === 0">
+      <div class="panel empty-box">
+        <el-icon :size="42" style="color: var(--accent)"><VideoPlay /></el-icon>
+        <div class="big">游戏库还是空的</div>
+        <template v-if="auth.user?.role === 'admin'">
+          <p>前往“游戏管理”扫描服务器上的 RPG Maker MV / MZ 游戏目录，登记后即可在浏览器中运行。</p>
+          <el-button type="primary" @click="router.push('/admin/games')">去添加游戏</el-button>
+        </template>
+        <p v-else>管理员还没有登记游戏，请稍后再来看看。</p>
+      </div>
+    </template>
+
+    <template v-else-if="filtered.length === 0">
+      <div class="panel empty-box">
+        <el-icon :size="38" style="color: var(--faint)"><Search /></el-icon>
+        <div class="big">没有找到匹配的游戏</div>
+        <p>试试更换关键词，或切换筛选条件。</p>
+        <el-button @click="search = ''; filter = 'all'">清除筛选</el-button>
+      </div>
+    </template>
+
+    <div v-else class="game-grid">
+      <article v-for="g in filtered" :key="g.id" class="game-card" :class="{ disabled: !g.enabled }">
+        <div class="cover" :class="`v${g.id % 5}`">
+          <img
+            v-if="g.has_icon && !failedIcons[g.id]"
+            class="cover-img"
+            :src="`/api/v1/games/${g.id}/icon`"
+            :alt="g.name"
+            loading="lazy"
+            @error="failedIcons[g.id] = true"
+          />
+          <div v-else class="cover-fallback">
+            <span class="monogram">{{ initialOf(g) }}</span>
+            <span class="cover-sub">{{ g.engine === "mv" ? "RPG Maker MV" : "RPG Maker MZ" }}</span>
+          </div>
+          <div class="cover-shade"></div>
+          <span class="engine-badge cover-engine" :class="g.engine">{{ g.engine.toUpperCase() }}</span>
+          <button class="fav-btn" :class="{ active: g.favorite }" :title="g.favorite ? '取消收藏' : '收藏'" @click="toggleFavorite(g)">
+            <el-icon><StarFilled v-if="g.favorite" /><Star v-else /></el-icon>
+          </button>
+          <span v-if="!g.enabled" class="disabled-chip">已停用</span>
+          <span v-if="g.last_played_at" class="played-chip">{{ formatTime(g.last_played_at) }}</span>
+        </div>
+
+        <div class="card-body">
+          <h3 :title="g.name">{{ g.name }}</h3>
+          <div class="meta-row">
+            <span><el-icon><VideoPlay /></el-icon> {{ formatTime(g.last_played_at) }}</span>
+            <span class="dot">·</span>
+            <span>{{ g.save_count }} 个存档</span>
+            <template v-if="g.save_bytes > 0">
+              <span class="dot">·</span>
+              <span>{{ formatBytes(g.save_bytes) }}</span>
+            </template>
+          </div>
+          <p class="desc">{{ g.description || "在浏览器中直接运行，存档自动保存到云端数据库。" }}</p>
+          <div class="tag-row">
+            <span v-if="g.version" class="tag-pill">v{{ g.version }}</span>
+            <span v-for="t in tagList(g.tags)" :key="t" class="tag-pill">{{ t }}</span>
+          </div>
+          <div class="card-actions">
+            <form :action="`/launch/${g.id}`" method="post" target="_blank" class="launch-form" @submit="onLaunch(g)">
+              <button type="submit" class="play-btn" :disabled="!g.enabled || launchingId === g.id">
+                <svg viewBox="0 0 24 24" width="15" height="15" aria-hidden="true"><path d="M8 5.5v13l11-6.5-11-6.5Z" fill="currentColor" /></svg>
+                <span>{{ launchingId === g.id ? "正在启动…" : "开始游戏" }}</span>
+              </button>
+            </form>
+            <router-link :to="`/games/${g.id}`" class="manage-btn">存档管理</router-link>
+          </div>
+        </div>
+      </article>
+    </div>
+  </div>
+</template>
+
+<style scoped>
+.head-actions {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.toolbar {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  flex-wrap: wrap;
+  padding: 12px;
+  margin-bottom: 22px;
+  border-radius: 16px;
+}
+.toolbar-search {
+  flex: 1;
+  min-width: 220px;
+}
+.toolbar-search :deep(.el-input__wrapper) {
+  background: rgba(8, 10, 18, 0.4);
+  box-shadow: 0 0 0 1px var(--line) inset;
+  border-radius: 11px;
+}
+.seg {
+  display: flex;
+  padding: 3px;
+  gap: 2px;
+  border-radius: 11px;
+  background: rgba(8, 10, 18, 0.42);
+  border: 1px solid var(--line);
+}
+.seg button {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  padding: 8px 12px;
+  border: 0;
+  border-radius: 8px;
+  background: transparent;
+  color: var(--muted);
+  font: 500 13px var(--font);
+  cursor: pointer;
+  white-space: nowrap;
+  transition: all 0.16s ease;
+}
+.seg button em {
+  font-style: normal;
+  font-size: 11px;
+  color: var(--faint);
+}
+.seg button:hover {
+  color: var(--text);
+}
+.seg button.active {
+  color: #fff;
+  background: rgba(127, 143, 255, 0.22);
+  box-shadow: inset 0 0 0 1px rgba(140, 155, 255, 0.25);
+}
+.seg button.active em {
+  color: #cdd4ff;
+}
+
+.error-panel {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 18px 20px;
+  margin-bottom: 18px;
+  color: #ffb3ba;
+}
+
+.game-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(272px, 1fr));
+  gap: 20px;
+}
+
+.game-card {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+  border-radius: var(--radius);
+  background: linear-gradient(180deg, rgba(28, 33, 54, 0.92), rgba(18, 22, 36, 0.96));
+  border: 1px solid var(--line);
+  box-shadow: 0 14px 40px rgba(0, 0, 0, 0.24);
+  transition: transform 0.22s ease, border-color 0.22s ease, box-shadow 0.22s ease;
+}
+.game-card:hover {
+  transform: translateY(-4px);
+  border-color: rgba(140, 155, 255, 0.36);
+  box-shadow: 0 24px 54px rgba(0, 0, 0, 0.38);
+}
+.game-card.disabled {
+  opacity: 0.72;
+}
+
+.cover {
+  position: relative;
+  height: 158px;
+  overflow: hidden;
+  background: linear-gradient(135deg, #3f4c9a, #232b57);
+}
+.cover.v0 {
+  background: linear-gradient(135deg, #4b3f8f, #22274d);
+}
+.cover.v1 {
+  background: linear-gradient(135deg, #215c5c, #182b3c);
+}
+.cover.v2 {
+  background: linear-gradient(135deg, #7a4532, #2e2230);
+}
+.cover.v3 {
+  background: linear-gradient(135deg, #3c4f86, #1c2546);
+}
+.cover.v4 {
+  background: linear-gradient(135deg, #6b3466, #251d40);
+}
+.cover-img {
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  display: block;
+  transition: transform 0.4s ease;
+}
+.game-card:hover .cover-img {
+  transform: scale(1.045);
+}
+.cover-fallback {
+  position: absolute;
+  inset: 0;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 4px;
+  background-image: radial-gradient(circle at 22% 18%, rgba(255, 255, 255, 0.2), transparent 45%),
+    linear-gradient(135deg, rgba(255, 255, 255, 0.06), transparent 60%);
+}
+.monogram {
+  font-size: 56px;
+  font-weight: 800;
+  color: rgba(255, 255, 255, 0.9);
+  text-shadow: 0 8px 26px rgba(0, 0, 0, 0.32);
+  line-height: 1;
+}
+.cover-sub {
+  font-size: 10.5px;
+  letter-spacing: 2.2px;
+  text-transform: uppercase;
+  color: rgba(255, 255, 255, 0.6);
+  font-weight: 600;
+}
+.cover-shade {
+  position: absolute;
+  inset: 0;
+  background: linear-gradient(180deg, rgba(6, 8, 16, 0.16) 0%, transparent 35%, rgba(8, 10, 18, 0.62) 100%);
+  pointer-events: none;
+}
+.cover-engine {
+  position: absolute;
+  top: 11px;
+  left: 11px;
+  backdrop-filter: blur(8px);
+  background-color: rgba(10, 12, 22, 0.55);
+}
+.fav-btn {
+  position: absolute;
+  top: 9px;
+  right: 9px;
+  display: grid;
+  place-items: center;
+  width: 32px;
+  height: 32px;
+  border-radius: 50%;
+  border: 1px solid rgba(255, 255, 255, 0.18);
+  background: rgba(10, 12, 22, 0.5);
+  backdrop-filter: blur(8px);
+  color: #e7e9f5;
+  cursor: pointer;
+  font-size: 16px;
+  transition: all 0.16s ease;
+}
+.fav-btn:hover {
+  background: rgba(20, 24, 42, 0.8);
+  transform: scale(1.06);
+}
+.fav-btn.active {
+  color: #ffd166;
+  border-color: rgba(255, 209, 102, 0.5);
+  background: rgba(60, 44, 12, 0.68);
+}
+.disabled-chip,
+.played-chip {
+  position: absolute;
+  bottom: 10px;
+  padding: 3px 8px;
+  border-radius: 7px;
+  font-size: 11px;
+  font-weight: 600;
+  backdrop-filter: blur(8px);
+}
+.played-chip {
+  right: 10px;
+  color: #e9ecff;
+  background: rgba(10, 12, 22, 0.55);
+  border: 1px solid rgba(255, 255, 255, 0.1);
+}
+.disabled-chip {
+  left: 10px;
+  color: #ffd0d4;
+  background: rgba(110, 28, 38, 0.8);
+}
+
+.card-body {
+  display: flex;
+  flex-direction: column;
+  flex: 1;
+  padding: 15px 16px 16px;
+}
+.card-body h3 {
+  margin: 0;
+  font-size: 16px;
+  line-height: 1.4;
+  font-weight: 700;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  display: -webkit-box;
+  -webkit-line-clamp: 2;
+  -webkit-box-orient: vertical;
+  min-height: 22px;
+}
+.meta-row {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 5px;
+  margin-top: 7px;
+  color: var(--muted);
+  font-size: 12px;
+}
+.meta-row span {
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+}
+.meta-row .dot {
+  color: var(--faint);
+}
+.desc {
+  margin: 10px 0 0;
+  color: var(--faint);
+  font-size: 12.5px;
+  line-height: 1.6;
+  overflow: hidden;
+  display: -webkit-box;
+  -webkit-line-clamp: 2;
+  -webkit-box-orient: vertical;
+  min-height: 40px;
+}
+.tag-row {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  margin-top: 12px;
+  min-height: 24px;
+}
+.tag-row .tag-pill {
+  font-size: 11px;
+  padding: 2px 8px;
+}
+.card-actions {
+  display: flex;
+  align-items: center;
+  gap: 9px;
+  margin-top: 16px;
+}
+.launch-form {
+  flex: 1;
+  display: flex;
+}
+.play-btn {
+  flex: 1;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 7px;
+  height: 38px;
+  padding: 0 14px;
+  border: 0;
+  border-radius: 10px;
+  background: linear-gradient(135deg, #8b9aff, #6f80f5);
+  color: #0d1020;
+  font: 700 13.5px var(--font);
+  cursor: pointer;
+  box-shadow: 0 8px 22px rgba(111, 128, 245, 0.3);
+  transition: all 0.18s ease;
+}
+.play-btn:hover:not(:disabled) {
+  filter: brightness(1.08);
+  transform: translateY(-1px);
+  box-shadow: 0 11px 26px rgba(111, 128, 245, 0.38);
+}
+.play-btn:disabled {
+  opacity: 0.55;
+  cursor: not-allowed;
+  box-shadow: none;
+}
+.manage-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  height: 38px;
+  padding: 0 13px;
+  border-radius: 10px;
+  color: var(--muted);
+  font-size: 13px;
+  font-weight: 600;
+  background: rgba(255, 255, 255, 0.045);
+  border: 1px solid var(--line);
+  transition: all 0.16s ease;
+  white-space: nowrap;
+}
+.manage-btn:hover {
+  color: #fff;
+  border-color: rgba(140, 155, 255, 0.35);
+  background: rgba(127, 143, 255, 0.12);
+}
+
+/* skeleton */
+.game-card.skeleton {
+  pointer-events: none;
+}
+.skeleton .cover {
+  height: 158px;
+}
+.shimmer {
+  background: linear-gradient(90deg, rgba(255, 255, 255, 0.045) 25%, rgba(255, 255, 255, 0.09) 37%, rgba(255, 255, 255, 0.045) 63%);
+  background-size: 400% 100%;
+  animation: shimmer 1.3s infinite linear;
+}
+@keyframes shimmer {
+  0% {
+    background-position: 100% 0;
+  }
+  100% {
+    background-position: 0 0;
+  }
+}
+.line {
+  height: 12px;
+  border-radius: 6px;
+  margin-bottom: 12px;
+}
+.line.w70 {
+  width: 70%;
+  height: 16px;
+}
+.line.w45 {
+  width: 45%;
+}
+.line.w90 {
+  width: 90%;
+  margin-top: 8px;
+}
+
+@media (max-width: 640px) {
+  .toolbar {
+    align-items: stretch;
+  }
+  .toolbar-search {
+    flex-basis: 100%;
+  }
+  .seg {
+    flex: 1;
+    justify-content: space-between;
+  }
+  .sort-select {
+    width: 128px !important;
+  }
+  .game-grid {
+    grid-template-columns: 1fr;
+  }
+}
+</style>

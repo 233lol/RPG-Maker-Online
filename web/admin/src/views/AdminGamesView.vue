@@ -1,0 +1,573 @@
+<script setup lang="ts">
+import { computed, onMounted, ref } from "vue";
+import { useRouter } from "vue-router";
+import { ElMessage, ElMessageBox } from "element-plus";
+import { Refresh, Search, Plus, Delete, Monitor, FolderOpened, VideoPlay } from "@element-plus/icons-vue";
+import { api } from "../api";
+import type { AdminInfo, Candidate, GameListResponse, GameSummary } from "../types";
+
+const router = useRouter();
+const info = ref<AdminInfo | null>(null);
+const games = ref<GameSummary[]>([]);
+const loadingGames = ref(true);
+const scanPath = ref("");
+const scanning = ref(false);
+const scanningDone = ref(false);
+const candidates = ref<Candidate[]>([]);
+const selected = ref<string[]>([]);
+const adding = ref(false);
+const resultNote = ref("");
+const busyId = ref<number | null>(null);
+const failedIcons = ref<Record<number, boolean>>({});
+
+async function loadGames(silent = false) {
+  if (!silent) loadingGames.value = true;
+  try {
+    const res = await api<GameListResponse>("/games");
+    games.value = res.games;
+  } catch (e: any) {
+    ElMessage.error(e?.message || "读取游戏列表失败");
+  } finally {
+    loadingGames.value = false;
+  }
+}
+
+async function loadInfo() {
+  try {
+    info.value = await api<AdminInfo>("/admin/info");
+    if (!scanPath.value && info.value.library_roots.length) scanPath.value = info.value.library_roots[0];
+  } catch (e: any) {
+    ElMessage.error(e?.message || "读取配置失败");
+  }
+}
+
+onMounted(() => {
+  void loadInfo();
+  void loadGames();
+});
+
+const addable = computed(() => candidates.value.filter((c) => !c.already));
+const allSelected = computed(() => addable.value.length > 0 && addable.value.every((c) => selected.value.includes(c.path)));
+
+async function scan(showMessage = true, keepNote = false) {
+  const p = scanPath.value.trim();
+  if (!p) {
+    ElMessage.warning("请输入服务器上的游戏目录路径");
+    return;
+  }
+  scanning.value = true;
+  if (!keepNote) resultNote.value = "";
+  try {
+    const res = await api<{ candidates: Candidate[] }>("/admin/scan", { method: "POST", body: { path: p } });
+    candidates.value = res.candidates;
+    selected.value = res.candidates.filter((c) => !c.already).map((c) => c.path);
+    scanningDone.value = true;
+    if (showMessage) {
+      if (res.candidates.length === 0) ElMessage.warning("该目录下没有检测到 RPG Maker MV / MZ 游戏");
+      else ElMessage.success(`找到 ${res.candidates.length} 个游戏，其中 ${res.candidates.filter((c) => !c.already).length} 个可以登记`);
+    }
+  } catch (e: any) {
+    ElMessage.error(e?.message || "扫描失败");
+  } finally {
+    scanning.value = false;
+  }
+}
+
+function useRoot(root: string) {
+  scanPath.value = root;
+  void scan();
+}
+
+function toggleSelect(path: string) {
+  const i = selected.value.indexOf(path);
+  if (i >= 0) selected.value.splice(i, 1);
+  else selected.value.push(path);
+}
+
+function toggleAll() {
+  if (allSelected.value) selected.value = [];
+  else selected.value = addable.value.map((c) => c.path);
+}
+
+async function addSelected() {
+  if (!selected.value.length) {
+    ElMessage.warning("请先勾选要登记的游戏");
+    return;
+  }
+  adding.value = true;
+  try {
+    const res = await api<{ added: { name: string }[]; skipped: string[]; failed: { path: string; error: string }[] }>("/admin/games", {
+      method: "POST",
+      body: { paths: selected.value },
+    });
+    const parts = [`成功登记 ${res.added.length} 个`];
+    if (res.skipped.length) parts.push(`跳过已登记 ${res.skipped.length} 个`);
+    if (res.failed.length) parts.push(`失败 ${res.failed.length} 个`);
+    resultNote.value = parts.join("，") + (res.failed.length ? `。失败示例：${res.failed[0].path}（${res.failed[0].error}）` : "。现在可以去游戏库启动了。");
+    ElMessage.success(`已登记 ${res.added.length} 个游戏`);
+    await loadGames(true);
+    if (scanPath.value.trim()) await scan(false, true);
+  } catch (e: any) {
+    ElMessage.error(e?.message || "登记失败");
+  } finally {
+    adding.value = false;
+  }
+}
+
+async function toggleEnabled(g: GameSummary, enabled: boolean) {
+  busyId.value = g.id;
+  try {
+    await api(`/games/${g.id}`, { method: "PATCH", body: { enabled } });
+    g.enabled = enabled;
+    ElMessage.success(enabled ? "已启用" : "已停用");
+  } catch (e: any) {
+    ElMessage.error(e?.message || "操作失败");
+  } finally {
+    busyId.value = null;
+  }
+}
+
+async function refreshGame(g: GameSummary) {
+  busyId.value = g.id;
+  try {
+    await api(`/admin/games/${g.id}/refresh`, { method: "POST" });
+    ElMessage.success("已重新读取游戏元数据");
+    await loadGames(true);
+  } catch (e: any) {
+    ElMessage.error(e?.message || "刷新失败");
+  } finally {
+    busyId.value = null;
+  }
+}
+
+async function removeGame(g: GameSummary) {
+  try {
+    await ElMessageBox.confirm(
+      `确定移除“${g.name}”的登记吗？这会同时删除所有玩家在该游戏下的云端存档，但不会删除或修改磁盘上的原始游戏目录。`,
+      "移除游戏登记",
+      { type: "warning", confirmButtonText: "移除登记", cancelButtonText: "取消", confirmButtonClass: "el-button--danger" }
+    );
+  } catch {
+    return;
+  }
+  busyId.value = g.id;
+  try {
+    await api(`/admin/games/${g.id}`, { method: "DELETE" });
+    ElMessage.success("已移除游戏登记");
+    await loadGames(true);
+    if (scanningDone.value && scanPath.value.trim()) await scan(false);
+  } catch (e: any) {
+    ElMessage.error(e?.message || "移除失败");
+  } finally {
+    busyId.value = null;
+  }
+}
+
+function formatBytes(n: number): string {
+  if (!n) return "0 B";
+  if (n < 1024 * 1024) return `${(n / 1024).toFixed(1)} KB`;
+  return `${(n / 1024 / 1024).toFixed(2)} MB`;
+}
+</script>
+
+<template>
+  <div class="page">
+    <div class="page-head">
+      <div>
+        <p class="eyebrow">ADMIN · GAMES</p>
+        <h1>游戏管理</h1>
+        <p class="sub">扫描服务器上的 RPG Maker MV / MZ 游戏并原地只读登记；原始游戏目录不会被复制或修改。</p>
+      </div>
+    </div>
+
+    <section class="panel scan-panel">
+      <div class="panel-title">
+        <span class="title-icon"><el-icon><FolderOpened /></el-icon></span>
+        <div>
+          <h2>扫描并登记游戏</h2>
+          <p>输入服务器上的目录路径（最多向下查找两层）。也可以直接点击已配置的游戏库根目录。</p>
+        </div>
+      </div>
+
+      <div v-if="info?.library_roots.length" class="root-chips">
+        <span class="chips-label">已配置根目录</span>
+        <button v-for="r in info.library_roots" :key="r" class="root-chip" :class="{ active: scanPath === r }" @click="useRoot(r)">
+          {{ r }}
+        </button>
+      </div>
+
+      <div class="scan-row">
+        <el-input v-model="scanPath" size="large" clearable placeholder="例如 D:\Games 或 /srv/games" @keyup.enter="scan()">
+          <template #prefix><el-icon><Search /></el-icon></template>
+        </el-input>
+        <el-button type="primary" size="large" :loading="scanning" @click="scan()">
+          <el-icon><Search /></el-icon>
+          <span>扫描目录</span>
+        </el-button>
+      </div>
+      <p class="hint">
+        配置项 <code>RMO_LIBRARY_ROOTS</code> 或 <code>-library-roots</code> 可以预设常用根目录（用分号分隔）。扫描只读取少量元数据，不会哈希或遍历全部资源文件。
+        <template v-if="info">当前子域后缀：<code>.{{ info.game_domain }}</code>，单存档上限：<code>{{ info.max_save_mb }} MB</code>。</template>
+      </p>
+    </section>
+
+    <transition name="page">
+      <section v-if="scanningDone" class="panel candidates-panel">
+        <div class="section-head">
+          <div>
+            <h2>扫描结果 <em>{{ candidates.length }}</em></h2>
+            <p>检测到的游戏如下。已登记的游戏会自动跳过；取消勾选即可不添加。</p>
+          </div>
+          <div class="section-actions" v-if="candidates.length">
+            <el-button size="small" @click="toggleAll" :disabled="!addable.length">{{ allSelected ? "取消全选" : "全选可添加" }}</el-button>
+            <el-button type="primary" :loading="adding" :disabled="!selected.length" @click="addSelected">
+              <el-icon><Plus /></el-icon>
+              <span>登记所选（{{ selected.length }}）</span>
+            </el-button>
+          </div>
+        </div>
+
+        <el-alert v-if="resultNote" :title="resultNote" type="success" :closable="false" show-icon class="result-note" />
+
+        <el-table v-if="candidates.length" :data="candidates" style="width: 100%">
+          <el-table-column width="50">
+            <template #default="{ row }">
+              <el-checkbox :model-value="selected.includes(row.path)" :disabled="row.already" @change="toggleSelect(row.path)" />
+            </template>
+          </el-table-column>
+          <el-table-column label="游戏" min-width="230">
+            <template #default="{ row }">
+              <div class="cand-name">{{ row.name }}</div>
+              <div class="cand-dir">{{ row.directory }}</div>
+            </template>
+          </el-table-column>
+          <el-table-column label="引擎" width="86">
+            <template #default="{ row }"><span class="engine-badge" :class="row.engine">{{ row.engine.toUpperCase() }}</span></template>
+          </el-table-column>
+          <el-table-column label="版本" width="90">
+            <template #default="{ row }">v{{ row.version }}</template>
+          </el-table-column>
+          <el-table-column label="服务器路径" min-width="260">
+            <template #default="{ row }"><span class="mono path-text">{{ row.path }}</span></template>
+          </el-table-column>
+          <el-table-column label="状态" width="100">
+            <template #default="{ row }">
+              <span v-if="row.already" class="state-tag added">已登记</span>
+              <span v-else class="state-tag ready">可添加</span>
+            </template>
+          </el-table-column>
+        </el-table>
+        <div v-else class="empty-box small">
+          <el-icon :size="34" style="color: var(--faint)"><FolderOpened /></el-icon>
+          <div class="big">没有检测到 RPG Maker MV / MZ 游戏</div>
+          <p>请确认目录中包含 <code>www/js/rpg_core.js</code>（MV）或 <code>js/rmmz_core.js</code>（MZ），且存在 <code>index.html</code>。</p>
+        </div>
+      </section>
+    </transition>
+
+    <section class="panel games-panel">
+      <div class="section-head">
+        <div>
+          <h2>已登记游戏 <em>{{ games.length }}</em></h2>
+          <p>停用后普通玩家看不到该游戏，管理员仍可在游戏库中看到；启动次数与存档数据保持不变。</p>
+        </div>
+        <el-button :loading="loadingGames" @click="loadGames()">
+          <el-icon><Refresh /></el-icon>
+          <span>刷新</span>
+        </el-button>
+      </div>
+
+      <el-table v-if="games.length" :data="games" style="width: 100%">
+        <el-table-column label="游戏" min-width="250">
+          <template #default="{ row }">
+            <div class="game-cell">
+              <div class="mini-cover" :class="`v${row.id % 5}`">
+                <img v-if="row.has_icon && !failedIcons[row.id]" :src="`/api/v1/games/${row.id}/icon`" alt="" @error="failedIcons[row.id] = true" />
+                <span v-else>{{ row.name.slice(0, 1).toUpperCase() }}</span>
+              </div>
+              <div class="game-cell-text">
+                <router-link :to="`/games/${row.id}`" class="game-link">{{ row.name }}</router-link>
+                <span class="game-key mono">{{ row.key }}</span>
+              </div>
+            </div>
+          </template>
+        </el-table-column>
+        <el-table-column label="引擎" width="80">
+          <template #default="{ row }"><span class="engine-badge" :class="row.engine">{{ row.engine.toUpperCase() }}</span></template>
+        </el-table-column>
+        <el-table-column label="存档" width="130">
+          <template #default="{ row }">{{ row.save_count }} 个 · {{ formatBytes(row.save_bytes) }}</template>
+        </el-table-column>
+        <el-table-column label="启用" width="86">
+          <template #default="{ row }">
+            <el-switch :model-value="row.enabled" :loading="busyId === row.id" @change="(v: string | number | boolean) => toggleEnabled(row, Boolean(v))" />
+          </template>
+        </el-table-column>
+        <el-table-column label="操作" width="250" fixed="right">
+          <template #default="{ row }">
+            <el-button link type="primary" @click="router.push(`/games/${row.id}`)">
+              <el-icon><VideoPlay /></el-icon>详情
+            </el-button>
+            <el-button link type="primary" :loading="busyId === row.id" @click="refreshGame(row)">刷新信息</el-button>
+            <el-button link type="danger" :loading="busyId === row.id" @click="removeGame(row)">
+              <el-icon><Delete /></el-icon>移除
+            </el-button>
+          </template>
+        </el-table-column>
+      </el-table>
+      <div v-else-if="!loadingGames" class="empty-box small">
+        <el-icon :size="34" style="color: var(--faint)"><Monitor /></el-icon>
+        <div class="big">还没有登记任何游戏</div>
+        <p>在上方输入游戏所在目录并扫描，勾选检测到的游戏后点击“登记所选”。</p>
+      </div>
+    </section>
+  </div>
+</template>
+
+<style scoped>
+section {
+  margin-bottom: 18px;
+}
+.scan-panel,
+.candidates-panel,
+.games-panel {
+  padding: 22px 24px 24px;
+}
+.panel-title {
+  display: flex;
+  align-items: flex-start;
+  gap: 12px;
+  margin-bottom: 16px;
+}
+.title-icon {
+  display: grid;
+  place-items: center;
+  width: 38px;
+  height: 38px;
+  flex: none;
+  border-radius: 11px;
+  color: #b8c1ff;
+  background: rgba(127, 143, 255, 0.14);
+  border: 1px solid rgba(127, 143, 255, 0.2);
+  font-size: 18px;
+}
+.panel-title h2 {
+  margin: 0;
+  font-size: 17px;
+}
+.panel-title p {
+  margin: 5px 0 0;
+  color: var(--muted);
+  font-size: 12.5px;
+  line-height: 1.6;
+}
+.root-chips {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 7px;
+  margin-bottom: 12px;
+}
+.chips-label {
+  color: var(--faint);
+  font-size: 12px;
+  margin-right: 2px;
+}
+.root-chip {
+  max-width: 100%;
+  padding: 5px 10px;
+  border-radius: 8px;
+  border: 1px solid var(--line);
+  background: rgba(255, 255, 255, 0.04);
+  color: var(--muted);
+  font: 500 12px var(--font);
+  cursor: pointer;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  transition: all 0.15s ease;
+}
+.root-chip:hover,
+.root-chip.active {
+  color: #fff;
+  border-color: rgba(140, 155, 255, 0.4);
+  background: rgba(127, 143, 255, 0.13);
+}
+.scan-row {
+  display: flex;
+  gap: 10px;
+  align-items: center;
+}
+.scan-row :deep(.el-input__wrapper) {
+  background: rgba(8, 10, 18, 0.42);
+  border-radius: 11px;
+}
+.scan-row .el-button {
+  height: 40px;
+  border-radius: 11px;
+  padding: 0 18px;
+}
+.hint {
+  margin: 12px 0 0;
+  color: var(--faint);
+  font-size: 12px;
+  line-height: 1.7;
+}
+.hint code,
+.empty-box code {
+  padding: 1px 5px;
+  border-radius: 4px;
+  background: rgba(255, 255, 255, 0.07);
+  font-family: ui-monospace, Consolas, monospace;
+  font-size: 11.5px;
+  color: #c3cae5;
+}
+
+.section-head {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 14px;
+  flex-wrap: wrap;
+  margin-bottom: 14px;
+}
+.section-head h2 {
+  margin: 0;
+  font-size: 17px;
+}
+.section-head h2 em {
+  font-style: normal;
+  margin-left: 5px;
+  padding: 1px 8px;
+  border-radius: 99px;
+  background: rgba(255, 255, 255, 0.07);
+  color: var(--muted);
+  font-size: 12px;
+  font-weight: 600;
+}
+.section-head p {
+  margin: 5px 0 0;
+  color: var(--muted);
+  font-size: 12.5px;
+  line-height: 1.6;
+}
+.section-actions {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+.result-note {
+  margin-bottom: 12px;
+}
+.cand-name {
+  font-weight: 600;
+}
+.cand-dir {
+  color: var(--faint);
+  font-size: 11.5px;
+  margin-top: 2px;
+}
+.path-text {
+  color: var(--muted);
+  font-size: 12px;
+  word-break: break-all;
+}
+.state-tag {
+  display: inline-flex;
+  padding: 2px 8px;
+  border-radius: 99px;
+  font-size: 11.5px;
+  font-weight: 600;
+}
+.state-tag.added {
+  color: #9ff0df;
+  background: rgba(80, 218, 186, 0.12);
+  border: 1px solid rgba(80, 218, 186, 0.25);
+}
+.state-tag.ready {
+  color: #c5ceff;
+  background: rgba(127, 143, 255, 0.14);
+  border: 1px solid rgba(127, 143, 255, 0.28);
+}
+.game-cell {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
+.mini-cover {
+  width: 36px;
+  height: 36px;
+  flex: none;
+  border-radius: 9px;
+  overflow: hidden;
+  display: grid;
+  place-items: center;
+  background: linear-gradient(135deg, #4b3f8f, #22274d);
+  color: rgba(255, 255, 255, 0.9);
+  font-weight: 800;
+  font-size: 15px;
+}
+.mini-cover.v0 {
+  background: linear-gradient(135deg, #4b3f8f, #22274d);
+}
+.mini-cover.v1 {
+  background: linear-gradient(135deg, #215c5c, #182b3c);
+}
+.mini-cover.v2 {
+  background: linear-gradient(135deg, #7a4532, #2e2230);
+}
+.mini-cover.v3 {
+  background: linear-gradient(135deg, #3c4f86, #1c2546);
+}
+.mini-cover.v4 {
+  background: linear-gradient(135deg, #6b3466, #251d40);
+}
+.mini-cover img {
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+}
+.game-cell-text {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+  line-height: 1.35;
+}
+.game-link {
+  font-weight: 600;
+  color: var(--text);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.game-link:hover {
+  color: #b8c1ff;
+}
+.game-key {
+  color: var(--faint);
+  font-size: 11px;
+  margin-top: 2px;
+}
+.empty-box.small {
+  padding: 36px 18px;
+}
+.empty-box p {
+  margin: 0;
+  max-width: 520px;
+  line-height: 1.7;
+  font-size: 13px;
+}
+
+@media (max-width: 620px) {
+  .scan-row {
+    flex-direction: column;
+    align-items: stretch;
+  }
+  .scan-panel,
+  .candidates-panel,
+  .games-panel {
+    padding: 18px 16px;
+  }
+}
+</style>

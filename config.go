@@ -1,0 +1,108 @@
+package main
+
+import (
+	"flag"
+	"fmt"
+	"os"
+	"path/filepath"
+	"strconv"
+	"strings"
+	"time"
+)
+
+// Config holds all runtime configuration. Values come from flags or env vars.
+type Config struct {
+	Addr             string
+	DataDir          string
+	GameBaseDomain   string
+	GameScheme       string
+	GamePort         string
+	PublicURL        string
+	LibraryRoots     []string
+	CookieSecure     bool
+	MaxSaveBytes     int64
+	HistoryKeep      int
+	SessionTTLDays   int
+	RuntimeTTLHours  int
+	AllowOpenRegistr bool
+}
+
+func env(key, fallback string) string {
+	if v := strings.TrimSpace(os.Getenv(key)); v != "" {
+		return v
+	}
+	return fallback
+}
+
+func envBool(key string, fallback bool) bool {
+	v := strings.TrimSpace(os.Getenv(key))
+	if v == "" {
+		return fallback
+	}
+	b, err := strconv.ParseBool(v)
+	if err != nil {
+		return fallback
+	}
+	return b
+}
+
+func envInt(key string, fallback int) int {
+	v := strings.TrimSpace(os.Getenv(key))
+	if v == "" {
+		return fallback
+	}
+	n, err := strconv.Atoi(v)
+	if err != nil || n <= 0 {
+		return fallback
+	}
+	return n
+}
+
+func loadConfig() Config {
+	cfg := Config{}
+	flag.StringVar(&cfg.Addr, "addr", env("RMO_ADDR", "127.0.0.1:8080"), "listen address")
+	flag.StringVar(&cfg.DataDir, "data", env("RMO_DATA_DIR", "./data"), "data directory")
+	flag.StringVar(&cfg.GameBaseDomain, "game-domain", env("RMO_GAME_BASE_DOMAIN", "localhost"), "base domain for per-game subdomains")
+	flag.StringVar(&cfg.GameScheme, "game-scheme", env("RMO_GAME_SCHEME", "http"), "scheme used for game origins")
+	flag.StringVar(&cfg.GamePort, "game-port", env("RMO_GAME_PORT", ""), "port used for game origins (defaults to manager port)")
+	flag.StringVar(&cfg.PublicURL, "public-url", env("RMO_PUBLIC_URL", ""), "public manager URL, e.g. https://rmo.example.com")
+	roots := env("RMO_LIBRARY_ROOTS", "")
+	flag.StringVar(&roots, "library-roots", roots, "semicolon separated directories that can be scanned")
+	flag.BoolVar(&cfg.CookieSecure, "cookie-secure", envBool("RMO_COOKIE_SECURE", false), "set Secure on cookies (use with HTTPS)")
+	flag.Int64Var(&cfg.MaxSaveBytes, "max-save-mb", int64(envInt("RMO_MAX_SAVE_MB", 32)), "maximum bytes per save file, in MiB")
+	flag.IntVar(&cfg.HistoryKeep, "history-keep", envInt("RMO_HISTORY_KEEP", 10), "save revisions kept per file")
+	flag.IntVar(&cfg.SessionTTLDays, "session-days", envInt("RMO_SESSION_DAYS", 30), "manager session lifetime in days")
+	flag.IntVar(&cfg.RuntimeTTLHours, "runtime-hours", envInt("RMO_RUNTIME_HOURS", 24), "game runtime session lifetime in hours")
+	flag.BoolVar(&cfg.AllowOpenRegistr, "open-registration", envBool("RMO_ALLOW_REGISTRATION", false), "allow self-registration")
+	flag.Parse()
+
+	cfg.MaxSaveBytes *= 1024 * 1024
+	for _, r := range strings.Split(roots, ";") {
+		r = strings.TrimSpace(r)
+		if r != "" {
+			cfg.LibraryRoots = append(cfg.LibraryRoots, r)
+		}
+	}
+	if abs, err := filepath.Abs(cfg.DataDir); err == nil {
+		cfg.DataDir = abs
+	}
+	cfg.GameBaseDomain = strings.ToLower(strings.TrimSuffix(strings.TrimSpace(cfg.GameBaseDomain), "."))
+	cfg.GameScheme = strings.ToLower(cfg.GameScheme)
+	return cfg
+}
+
+func (c Config) sessionTTL() time.Duration { return time.Duration(c.SessionTTLDays) * 24 * time.Hour }
+func (c Config) runtimeTTL() time.Duration { return time.Duration(c.RuntimeTTLHours) * time.Hour }
+func (c Config) managerFallback(port string) string {
+	if c.PublicURL != "" {
+		return strings.TrimRight(c.PublicURL, "/")
+	}
+	host := c.GameBaseDomain
+	if host == "" {
+		host = "localhost"
+	}
+	if port != "" && port != "80" && port != "443" {
+		return fmt.Sprintf("%s://%s:%s", c.GameScheme, host, port)
+	}
+	return fmt.Sprintf("%s://%s", c.GameScheme, host)
+}

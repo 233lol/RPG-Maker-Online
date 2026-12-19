@@ -1,0 +1,19 @@
+# 数据与本地环境
+/data/
+/dev-data/
+*.db
+*.db-shm
+*.db-wal
+/rmo.exe
+*.log
+
+# 依赖与构建缓存
+node_modules/
+.vite/
+*.tsbuildinfo
+
+# 编辑器
+.idea/
+.vscode/
+.DS_Store
+Thumbs.db

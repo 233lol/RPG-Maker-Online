@@ -1,0 +1,191 @@
+// Extended save-sync regression: persistence across relaunch, real engine saves,
+// conflict detection/resolution, history restore and manager import/export.
+import { chromium } from "playwright-core";
+import fs from "node:fs";
+import path from "node:path";
+import os from "node:os";
+import assert from "node:assert/strict";
+
+const BASE = process.env.RMO_BASE || "http://localhost:8080";
+const USER = process.env.RMO_USER || "admin";
+const PASS = process.env.RMO_PASS || "admin12345";
+const executablePath =
+  process.env.RMO_BROWSER ||
+  ["C:/Program Files (x86)/Microsoft/Edge/Application/msedge.exe", "C:/Program Files/Microsoft/Edge/Application/msedge.exe", "C:/Program Files/Google/Chrome/Application/chrome.exe"].find((p) => fs.existsSync(p));
+
+const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+// Unique names per run keep the regression idempotent against an existing DB.
+const RID = Math.floor(100 + Math.random() * 800);
+const MV_SLOT = RID;
+const MV_NAME = `file${RID}.rpgsave`;
+const MZ_FILE = `file${RID}`;
+const MZ_NAME = `${MZ_FILE}.rmmzsave`;
+const CONF_FILE = `conf${RID}`;
+const CONF_NAME = `${CONF_FILE}.rmmzsave`;
+const IMP_NAME = `imported${RID}.rmmzsave`;
+
+async function main() {
+  if (!executablePath) throw new Error("No Chromium-based browser found; set RMO_BROWSER");
+  const browser = await chromium.launch({ executablePath, headless: process.env.RMO_HEADLESS !== "0", args: ["--autoplay-policy=no-user-gesture-required"] });
+  const context = await browser.newContext({ viewport: { width: 1280, height: 820 } });
+  const req = context.request;
+  const login = await req.post(BASE + "/api/v1/login", { data: { username: USER, password: PASS } });
+  assert.equal(login.status(), 200, "login");
+  const gamesRes = await (await req.get(BASE + "/api/v1/games")).json();
+  const mv = gamesRes.games.find((g) => g.engine === "mv");
+  const mz = gamesRes.games.find((g) => g.engine === "mz");
+  assert.ok(mv && mz, "need one MV and one MZ game registered");
+  console.log("testing games:", { mv: mv.name, mz: mz.name });
+
+  async function openGame(gameId) {
+    const res = await req.post(`${BASE}/launch/${gameId}`, { maxRedirects: 0 });
+    assert.equal(res.status(), 303, "launch ticket");
+    const loc = res.headers()["location"];
+    assert.ok(loc, "launch location");
+    const page = await context.newPage();
+    page.on("dialog", (d) => d.accept().catch(() => {}));
+    await page.goto(loc, { waitUntil: "domcontentloaded" });
+    await page.waitForFunction(() => !!window.__RMO__, null, { timeout: 20000 });
+    await page.waitForFunction(() => {
+      const e = window.__RMO__?.boot?.game?.engine;
+      if (typeof StorageManager === "undefined") return false;
+      return e === "mv" ? typeof StorageManager.save === "function" : typeof StorageManager.saveObject === "function";
+    }, null, { timeout: 25000 });
+    return page;
+  }
+
+  async function waitSynced(page, timeout = 15000) {
+    await page.waitForFunction(() => {
+      const s = window.__RMO__?.status();
+      return s && s.state === "synced" && s.pending === 0;
+    }, null, { timeout });
+  }
+
+  async function saves(gameId) {
+    const j = await (await req.get(`${BASE}/api/v1/games/${gameId}/saves`)).json();
+    return j.saves || [];
+  }
+
+  async function saveMeta(gameId, name) {
+    return (await saves(gameId)).find((s) => s.name === name);
+  }
+
+  // ---------- 1. engine save / relaunch / load (MV) ----------
+  console.log("\n[1] MV engine save → relaunch → load");
+  let p = await openGame(mv.id);
+  await p.evaluate((slot) => {
+    const payload = { marker: "mv-persist", stamp: Date.now(), blob: "x".repeat(30000) };
+    StorageManager.save(slot, JSON.stringify(payload));
+    window.__expected = payload;
+  }, MV_SLOT);
+  const expectedMv = await p.evaluate(() => window.__expected);
+  await waitSynced(p);
+  await p.close();
+  assert.ok(await saveMeta(mv.id, MV_NAME), `${MV_NAME} stored in DB`);
+
+  p = await openGame(mv.id);
+  const gotMv = await p.evaluate((slot) => JSON.parse(StorageManager.load(slot)), MV_SLOT);
+  await p.evaluate((slot) => StorageManager.remove(slot), MV_SLOT);
+  await waitSynced(p);
+  await p.close();
+  assert.equal(gotMv.marker, expectedMv.marker);
+  assert.equal(gotMv.stamp, expectedMv.stamp);
+  assert.equal(gotMv.blob.length, 30000);
+  assert.equal((await saveMeta(mv.id, MV_NAME)).deleted, true, "delete tombstone synced");
+  console.log("  MV persistence + delete OK");
+
+  // ---------- 2. MZ save / relaunch / load + manager history restore ----------
+  console.log("\n[2] MZ engine save → relaunch → load; manager restores an older revision");
+  p = await openGame(mz.id);
+  await p.evaluate(async (name) => {
+    await StorageManager.saveObject(name, { marker: "mz-v1", stamp: 111, blob: "a".repeat(12000) });
+  }, MZ_FILE);
+  await waitSynced(p);
+  await p.evaluate(async (name) => {
+    await StorageManager.saveObject(name, { marker: "mz-v2", stamp: 222 });
+  }, MZ_FILE);
+  await waitSynced(p);
+  await p.close();
+  const meta63 = await saveMeta(mz.id, MZ_NAME);
+  assert.equal(meta63.version, 2, "version after second save");
+  const revRes = await (await req.get(`${BASE}/api/v1/games/${mz.id}/saves/${meta63.id}/revisions`)).json();
+  assert.ok(revRes.revisions.some((r) => r.version === 1), "revision v1 exists");
+  const restore = await req.post(`${BASE}/api/v1/games/${mz.id}/saves/${meta63.id}/restore`, { data: { version: 1 } });
+  assert.equal(restore.status(), 200, "restore accepted");
+  assert.equal((await restore.json()).save.version, 3, "restore creates version 3");
+  p = await openGame(mz.id);
+  const gotMz = await p.evaluate((name) => StorageManager.loadObject(name), MZ_FILE);
+  assert.equal(gotMz.marker, "mz-v1", "older revision visible after relaunch");
+  assert.equal(gotMz.blob.length, 12000);
+  // manager download matches stored bytes
+  const dl = await req.get(`${BASE}/api/v1/games/${mz.id}/saves/${meta63.id}/download`);
+  assert.equal(dl.status(), 200);
+  const dlBytes = await dl.body();
+  const curMeta63 = await saveMeta(mz.id, MZ_NAME);
+  assert.equal(dlBytes.length, curMeta63.size, "download size matches DB");
+  const rev2dl = await req.get(`${BASE}/api/v1/games/${mz.id}/saves/${meta63.id}/revisions/2/download`);
+  assert.equal((await rev2dl.body()).length, meta63.size, "historical revision v2 downloadable");
+  await p.close();
+  console.log("  MZ persistence + manager restore OK");
+
+  // ---------- 3. multi-tab conflict + resolve with local overwrite ----------
+  console.log("\n[3] Two tabs save the same new slot → conflict → overwrite with local");
+  const a = await openGame(mz.id);
+  const b = await openGame(mz.id);
+  await a.evaluate(async (name) => StorageManager.saveObject(name, { marker: "tab-A", from: "A" }), CONF_FILE);
+  await waitSynced(a);
+  await b.evaluate(async (name) => StorageManager.saveObject(name, { marker: "tab-B", from: "B" }), CONF_FILE);
+  await b.waitForFunction(() => window.__RMO__.status().state === "conflict", null, { timeout: 15000 });
+  const cs = await b.evaluate(() => window.__RMO__.status());
+  assert.equal(cs.conflict.name, CONF_NAME);
+  assert.equal(cs.conflict.serverVersion, 1);
+  await b.waitForSelector("#rmo-sync-host button.danger", { state: "visible", timeout: 5000 });
+  await b.locator("#rmo-sync-host button.danger").click();
+  await waitSynced(b);
+  await b.waitForFunction(() => {
+    const s = window.__RMO__.status();
+    return s.state === "synced" && s.pending === 0 && !s.conflict;
+  }, null, { timeout: 15000 });
+  await a.close();
+  await b.close();
+  const meta64 = await saveMeta(mz.id, CONF_NAME);
+  assert.equal(meta64.version, 2, "overwrite produced version 2");
+  const c = await openGame(mz.id);
+  const got64 = await c.evaluate((name) => StorageManager.loadObject(name), CONF_FILE);
+  assert.equal(got64.marker, "tab-B");
+  assert.equal(got64.from, "B");
+  await c.close();
+  console.log("  conflict detection + overwrite resolution OK");
+
+  // ---------- 4. manager import / export / delete ----------
+  console.log("\n[4] Manager import / export / delete");
+  const srcMeta = await saveMeta(mz.id, MZ_NAME);
+  const raw = await (await req.get(`${BASE}/api/v1/games/${mz.id}/saves/${srcMeta.id}/download`)).body();
+  const imp = await req.post(`${BASE}/api/v1/games/${mz.id}/saves`, { multipart: { files: { name: IMP_NAME, mimeType: "application/octet-stream", buffer: raw } } });
+  assert.equal(imp.status(), 200, "import accepted");
+  const impMeta = await saveMeta(mz.id, IMP_NAME);
+  assert.ok(impMeta && !impMeta.deleted, "imported save exists");
+  const exp = await req.get(`${BASE}/api/v1/games/${mz.id}/saves/export`);
+  assert.equal(exp.status(), 200);
+  const zip = await exp.body();
+  assert.ok(zip.length > 100 && zip[0] === 0x50 && zip[1] === 0x4b, "export is a zip");
+  const del = await req.delete(`${BASE}/api/v1/games/${mz.id}/saves/${impMeta.id}`);
+  assert.equal(del.status(), 200);
+  assert.equal((await saveMeta(mz.id, IMP_NAME)).deleted, true);
+  // restore deleted file from history
+  const rr = await (await req.get(`${BASE}/api/v1/games/${mz.id}/saves/${impMeta.id}/revisions`)).json();
+  const back = await req.post(`${BASE}/api/v1/games/${mz.id}/saves/${impMeta.id}/restore`, { data: { version: rr.revisions[0].version } });
+  assert.equal(back.status(), 200);
+  const after = await saveMeta(mz.id, IMP_NAME);
+  assert.equal(after.deleted, false, "deleted save can be restored from revision");
+  console.log("  import/export/delete/undelete OK");
+
+  await context.close();
+  await browser.close();
+  console.log("\nALL EXTENDED E2E CHECKS PASSED");
+}
+
+main().catch((e) => {
+  console.error("EXTENDED E2E FAILED:", e);
+  process.exit(1);
+});

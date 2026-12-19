@@ -1,0 +1,902 @@
+<script setup lang="ts">
+import { computed, onMounted, reactive, ref } from "vue";
+import { useRoute, useRouter } from "vue-router";
+import { ElMessage, ElMessageBox } from "element-plus";
+import {
+  ArrowLeft,
+  Clock,
+  Delete,
+  Download,
+  Edit,
+  Files,
+  Refresh,
+  Star,
+  StarFilled,
+  Upload,
+  VideoPlay,
+  Warning,
+} from "@element-plus/icons-vue";
+import { api } from "../api";
+import type { EventItem, GameDetail, Revision, SaveMeta } from "../types";
+
+const route = useRoute();
+const router = useRouter();
+const id = Number(route.params.id);
+
+const detail = ref<GameDetail | null>(null);
+const loading = ref(true);
+const error = ref("");
+const iconFailed = ref(false);
+const fileInput = ref<HTMLInputElement | null>(null);
+const importing = ref(false);
+const deletingId = ref<number | null>(null);
+
+async function load(silent = false) {
+  if (!silent) loading.value = true;
+  error.value = "";
+  try {
+    detail.value = await api<GameDetail>(`/games/${id}`);
+  } catch (e: any) {
+    error.value = e?.message || "读取游戏详情失败";
+  } finally {
+    loading.value = false;
+  }
+}
+
+onMounted(() => void load());
+
+const activeSaves = computed(() => (detail.value?.saves || []).filter((s) => !s.deleted));
+const totalBytes = computed(() => activeSaves.value.reduce((sum, s) => sum + s.size, 0));
+
+function formatBytes(n: number): string {
+  if (!n) return "0 B";
+  if (n < 1024) return `${n} B`;
+  if (n < 1024 * 1024) return `${(n / 1024).toFixed(1)} KB`;
+  if (n < 1024 * 1024 * 1024) return `${(n / 1024 / 1024).toFixed(2)} MB`;
+  return `${(n / 1024 / 1024 / 1024).toFixed(2)} GB`;
+}
+
+function formatDateTime(ts: number | null | undefined): string {
+  if (!ts) return "—";
+  return new Date(ts * 1000).toLocaleString("zh-CN", {
+    year: "numeric",
+    month: "2-digit",
+    day: "2-digit",
+    hour: "2-digit",
+    minute: "2-digit",
+    hour12: false,
+  });
+}
+
+function reasonLabel(reason: string): string {
+  switch (reason) {
+    case "game":
+      return "游戏内保存";
+    case "import":
+      return "管理器导入";
+    case "restore":
+      return "历史恢复";
+    default:
+      return reason || "保存";
+  }
+}
+
+function tagList(tags: string): string[] {
+  return tags
+    .split(/[,，\s]+/)
+    .map((t) => t.trim())
+    .filter(Boolean);
+}
+
+async function toggleFavorite() {
+  if (!detail.value) return;
+  try {
+    const res = await api<{ favorite: boolean }>(`/games/${id}/favorite`, { method: "POST" });
+    detail.value.favorite = res.favorite;
+  } catch (e: any) {
+    ElMessage.error(e?.message || "操作失败");
+  }
+}
+
+/* ---------- import / export / download ---------- */
+function pickFiles() {
+  fileInput.value?.click();
+}
+
+async function onFilesSelected(ev: Event) {
+  const input = ev.target as HTMLInputElement;
+  const files = Array.from(input.files || []);
+  input.value = "";
+  if (!files.length) return;
+  const fd = new FormData();
+  for (const f of files) fd.append("files", f, f.name);
+  importing.value = true;
+  try {
+    const res = await api<{ imported: { name: string }[] }>(`/games/${id}/saves`, { method: "POST", body: fd });
+    ElMessage.success(`已导入 ${res.imported.length} 个存档文件`);
+    await load(true);
+  } catch (e: any) {
+    ElMessage.error(e?.message || "导入失败");
+  } finally {
+    importing.value = false;
+  }
+}
+
+function downloadSave(s: SaveMeta) {
+  const a = document.createElement("a");
+  a.href = `/api/v1/games/${id}/saves/${s.id}/download`;
+  a.download = s.name;
+  document.body.appendChild(a);
+  a.click();
+  a.remove();
+}
+
+function exportAll() {
+  const a = document.createElement("a");
+  a.href = `/api/v1/games/${id}/saves/export`;
+  a.download = "";
+  document.body.appendChild(a);
+  a.click();
+  a.remove();
+}
+
+async function deleteSave(s: SaveMeta) {
+  try {
+    await ElMessageBox.confirm(
+      `确定删除云端存档 “${s.name}” 吗？删除后游戏内的读档列表可能需要等 global 存档刷新，历史版本仍可在恢复窗口中找到。`,
+      "删除存档",
+      { type: "warning", confirmButtonText: "删除", cancelButtonText: "取消", confirmButtonClass: "el-button--danger" }
+    );
+  } catch {
+    return;
+  }
+  deletingId.value = s.id;
+  try {
+    await api(`/games/${id}/saves/${s.id}`, { method: "DELETE" });
+    ElMessage.success("已删除存档，历史记录仍保留");
+    await load(true);
+  } catch (e: any) {
+    ElMessage.error(e?.message || "删除失败");
+  } finally {
+    deletingId.value = null;
+  }
+}
+
+/* ---------- history ---------- */
+const historyVisible = ref(false);
+const historyLoading = ref(false);
+const historyFile = ref<SaveMeta | null>(null);
+const revisions = ref<Revision[]>([]);
+
+async function openHistory(s: SaveMeta) {
+  historyFile.value = s;
+  revisions.value = [];
+  historyVisible.value = true;
+  historyLoading.value = true;
+  try {
+    const res = await api<{ revisions: Revision[] }>(`/games/${id}/saves/${s.id}/revisions`);
+    revisions.value = res.revisions;
+  } catch (e: any) {
+    ElMessage.error(e?.message || "读取历史版本失败");
+  } finally {
+    historyLoading.value = false;
+  }
+}
+
+function downloadRevision(rev: Revision) {
+  if (!historyFile.value) return;
+  const a = document.createElement("a");
+  a.href = `/api/v1/games/${id}/saves/${historyFile.value.id}/revisions/${rev.version}/download`;
+  a.download = historyFile.value.name;
+  document.body.appendChild(a);
+  a.click();
+  a.remove();
+}
+
+async function restoreRevision(rev: Revision) {
+  if (!historyFile.value) return;
+  try {
+    await ElMessageBox.confirm(
+      `确定将 “${historyFile.value.name}” 恢复到版本 v${rev.version} 吗？当前内容会作为新版本保留在历史记录中，正在运行的游戏需要重新启动后才能读到恢复后的内容。`,
+      "恢复历史版本",
+      { type: "warning", confirmButtonText: "恢复此版本", cancelButtonText: "取消" }
+    );
+  } catch {
+    return;
+  }
+  try {
+    await api(`/games/${id}/saves/${historyFile.value.id}/restore`, { method: "POST", body: { version: rev.version } });
+    ElMessage.success(`已恢复到 v${rev.version}`);
+    historyVisible.value = false;
+    await load(true);
+  } catch (e: any) {
+    ElMessage.error(e?.message || "恢复失败");
+  }
+}
+
+/* ---------- admin edit ---------- */
+const editVisible = ref(false);
+const editSaving = ref(false);
+const editForm = reactive({ name: "", description: "", tags: "", enabled: true });
+
+function openEdit() {
+  if (!detail.value) return;
+  const g = detail.value.game;
+  editForm.name = g.name;
+  editForm.description = g.description;
+  editForm.tags = g.tags;
+  editForm.enabled = g.enabled;
+  editVisible.value = true;
+}
+
+async function saveEdit() {
+  if (!editForm.name.trim()) {
+    ElMessage.warning("游戏名称不能为空");
+    return;
+  }
+  editSaving.value = true;
+  try {
+    await api(`/games/${id}`, { method: "PATCH", body: { ...editForm, name: editForm.name.trim() } });
+    ElMessage.success("已保存");
+    editVisible.value = false;
+    await load(true);
+  } catch (e: any) {
+    ElMessage.error(e?.message || "保存失败");
+  } finally {
+    editSaving.value = false;
+  }
+}
+
+function levelLabel(level: string): string {
+  if (level === "error") return "错误";
+  if (level === "warn") return "警告";
+  return "信息";
+}
+</script>
+
+<template>
+  <div class="page detail-page">
+    <div class="crumb-row">
+      <button class="back-link" @click="router.push('/library')">
+        <el-icon><ArrowLeft /></el-icon>
+        <span>返回游戏库</span>
+      </button>
+    </div>
+
+    <div v-if="error" class="panel empty-box">
+      <div class="big">{{ error }}</div>
+      <el-button @click="load()">重试</el-button>
+    </div>
+
+    <div v-else-if="loading" class="panel empty-box">
+      <el-icon class="is-loading" :size="28"><Refresh /></el-icon>
+      <div class="muted">正在读取游戏信息…</div>
+    </div>
+
+    <template v-else-if="detail">
+      <!-- hero -->
+      <section class="hero panel">
+        <div class="hero-cover" :class="`v${detail.game.id % 5}`">
+          <img v-if="detail.has_icon && !iconFailed" :src="`/api/v1/games/${id}/icon`" :alt="detail.game.name" @error="iconFailed = true" />
+          <span v-else class="hero-mono">{{ detail.game.name.slice(0, 1).toUpperCase() }}</span>
+        </div>
+        <div class="hero-main">
+          <div class="hero-badges">
+            <span class="engine-badge" :class="detail.game.engine">{{ detail.game.engine.toUpperCase() }}</span>
+            <span v-if="detail.game.version" class="tag-pill">v{{ detail.game.version }}</span>
+            <span v-if="!detail.game.enabled" class="state-badge off">已停用</span>
+            <span v-else-if="detail.root_exists === false" class="state-badge off">原目录丢失</span>
+            <span v-else class="state-badge on">可运行</span>
+            <span v-if="detail.favorite" class="state-badge fav">已收藏</span>
+          </div>
+          <h1>{{ detail.game.name }}</h1>
+          <p class="hero-desc">{{ detail.game.description || "这个游戏还没有简介。管理员可以在游戏详情中补充介绍和标签。" }}</p>
+          <div v-if="tagList(detail.game.tags).length" class="tag-row">
+            <span v-for="t in tagList(detail.game.tags)" :key="t" class="tag-pill">{{ t }}</span>
+          </div>
+          <div class="hero-actions">
+            <form :action="`/launch/${id}`" method="post" target="_blank">
+              <button type="submit" class="play-btn" :disabled="!detail.game.enabled">
+                <svg viewBox="0 0 24 24" width="16" height="16" aria-hidden="true"><path d="M8 5.5v13l11-6.5-11-6.5Z" fill="currentColor" /></svg>
+                <span>开始游戏</span>
+              </button>
+            </form>
+            <el-button size="large" @click="toggleFavorite">
+              <el-icon><StarFilled v-if="detail.favorite" /><Star v-else /></el-icon>
+              <span>{{ detail.favorite ? "取消收藏" : "收藏" }}</span>
+            </el-button>
+            <el-button v-if="detail.is_admin" size="large" @click="openEdit">
+              <el-icon><Edit /></el-icon>
+              <span>编辑信息</span>
+            </el-button>
+          </div>
+        </div>
+      </section>
+
+      <!-- stats -->
+      <section class="stat-grid">
+        <div class="stat-card panel">
+          <span class="stat-icon"><el-icon><Files /></el-icon></span>
+          <div>
+            <div class="stat-value">{{ activeSaves.length }}</div>
+            <div class="stat-label">云端存档文件</div>
+          </div>
+        </div>
+        <div class="stat-card panel">
+          <span class="stat-icon green"><el-icon><Download /></el-icon></span>
+          <div>
+            <div class="stat-value">{{ formatBytes(totalBytes) }}</div>
+            <div class="stat-label">云端占用空间</div>
+          </div>
+        </div>
+        <div class="stat-card panel">
+          <span class="stat-icon amber"><el-icon><VideoPlay /></el-icon></span>
+          <div>
+            <div class="stat-value">{{ detail.play_count }}</div>
+            <div class="stat-label">启动次数</div>
+          </div>
+        </div>
+        <div class="stat-card panel">
+          <span class="stat-icon purple"><el-icon><Clock /></el-icon></span>
+          <div>
+            <div class="stat-value small">{{ formatDateTime(detail.last_played_at) }}</div>
+            <div class="stat-label">最近游玩</div>
+          </div>
+        </div>
+      </section>
+
+      <!-- saves -->
+      <section class="panel saves-panel">
+        <div class="section-head">
+          <div>
+            <h2>云端存档</h2>
+            <p>存档保存在服务端数据库，按账号隔离。导入 / 导出内容为引擎原始存档文件。</p>
+          </div>
+          <div class="section-actions">
+            <input ref="fileInput" type="file" multiple class="hidden-input" @change="onFilesSelected" />
+            <el-button :loading="importing" @click="pickFiles">
+              <el-icon><Upload /></el-icon>
+              <span>导入存档</span>
+            </el-button>
+            <el-button :disabled="!activeSaves.length" @click="exportAll">
+              <el-icon><Download /></el-icon>
+              <span>导出全部</span>
+            </el-button>
+            <el-button circle title="刷新" @click="load(true)">
+              <el-icon><Refresh /></el-icon>
+            </el-button>
+          </div>
+        </div>
+
+        <div class="caveat">
+          <el-icon><Warning /></el-icon>
+          <span>
+            提示：游戏内的读档列表由 <code>global</code> 存档维护。单独删除或恢复某个槽位文件后，若游戏内列表没有立即变化，属于引擎的元数据缓存现象；整批导入 / 导出一致性更好。覆盖存档会保留历史版本（每个文件保留最近 {{ detail.history_keep }} 个版本）。
+          </span>
+        </div>
+
+        <el-table v-if="detail.saves.length" :data="detail.saves" style="width: 100%">
+          <el-table-column label="文件名" min-width="210">
+            <template #default="{ row }">
+              <span class="file-name mono">{{ row.name }}</span>
+              <span v-if="row.deleted" class="deleted-tag">已删除</span>
+            </template>
+          </el-table-column>
+          <el-table-column label="大小" width="110">
+            <template #default="{ row }">{{ formatBytes(row.size) }}</template>
+          </el-table-column>
+          <el-table-column label="版本" width="90">
+            <template #default="{ row }"><span class="mono">v{{ row.version }}</span></template>
+          </el-table-column>
+          <el-table-column label="更新时间" width="175">
+            <template #default="{ row }">{{ formatDateTime(row.updated_at) }}</template>
+          </el-table-column>
+          <el-table-column label="操作" width="230" fixed="right">
+            <template #default="{ row }">
+              <el-button link type="primary" :disabled="row.deleted" @click="downloadSave(row)">
+                <el-icon><Download /></el-icon>下载
+              </el-button>
+              <el-button link type="primary" @click="openHistory(row)">
+                <el-icon><Clock /></el-icon>历史
+              </el-button>
+              <el-button v-if="!row.deleted" link type="danger" :loading="deletingId === row.id" @click="deleteSave(row)">
+                <el-icon><Delete /></el-icon>删除
+              </el-button>
+            </template>
+          </el-table-column>
+        </el-table>
+        <div v-else class="empty-box small">
+          <el-icon :size="34" style="color: var(--faint)"><Files /></el-icon>
+          <div class="big">还没有云端存档</div>
+          <p>点击“开始游戏”进入游戏并保存一次，存档就会自动同步到这里。也可以导入桌面版的原始存档文件。</p>
+        </div>
+      </section>
+
+      <!-- admin info -->
+      <section v-if="detail.is_admin" class="panel admin-panel">
+        <div class="section-head compact">
+          <div>
+            <h2>管理员信息</h2>
+            <p>游戏以只读方式原地挂载，下面的目录中的任何文件都不会被修改。</p>
+          </div>
+        </div>
+        <dl class="kv">
+          <div><dt>原始目录</dt><dd class="mono">{{ detail.game.root_path }}</dd></div>
+          <div><dt>Web 根目录</dt><dd class="mono">{{ detail.game.web_root }}/</dd></div>
+          <div><dt>游戏 Key</dt><dd class="mono">{{ detail.game.key }}</dd></div>
+          <div><dt>单文件上限</dt><dd>{{ Math.round(detail.max_save_bytes / 1024 / 1024) }} MB</dd></div>
+        </dl>
+        <template v-if="detail.events && detail.events.length">
+          <h3 class="events-title">最近运行诊断</h3>
+          <div class="event-list">
+            <div v-for="ev in detail.events" :key="ev.id" class="event-row" :class="ev.level">
+              <span class="event-level">{{ levelLabel(ev.level) }}</span>
+              <span class="event-msg">{{ ev.message }}</span>
+              <span class="event-time">{{ formatDateTime(ev.created_at) }}</span>
+            </div>
+          </div>
+        </template>
+      </section>
+    </template>
+
+    <!-- history dialog -->
+    <el-dialog v-model="historyVisible" :title="`历史版本 · ${historyFile?.name || ''}`" width="min(760px, 94vw)">
+      <div v-loading="historyLoading" class="history-body">
+        <p class="history-tip">恢复历史版本会把该版本内容写回当前存档，并生成一个新的版本号；原当前内容不会被丢弃。</p>
+        <el-table v-if="revisions.length" :data="revisions" max-height="420">
+          <el-table-column label="版本" width="82">
+            <template #default="{ row }"><span class="mono">v{{ row.version }}</span></template>
+          </el-table-column>
+          <el-table-column label="大小" width="100">
+            <template #default="{ row }">{{ formatBytes(row.size) }}</template>
+          </el-table-column>
+          <el-table-column label="时间" width="170">
+            <template #default="{ row }">{{ formatDateTime(row.created_at) }}</template>
+          </el-table-column>
+          <el-table-column label="来源" width="110">
+            <template #default="{ row }">{{ reasonLabel(row.reason) }}</template>
+          </el-table-column>
+          <el-table-column label="操作" min-width="150">
+            <template #default="{ row }">
+              <el-button link type="primary" @click="downloadRevision(row)">下载</el-button>
+              <el-button link type="warning" @click="restoreRevision(row)">恢复此版本</el-button>
+            </template>
+          </el-table-column>
+        </el-table>
+        <div v-else-if="!historyLoading" class="empty-box small"><p>暂无历史版本</p></div>
+      </div>
+    </el-dialog>
+
+    <!-- edit dialog -->
+    <el-dialog v-model="editVisible" title="编辑游戏信息" width="min(560px, 94vw)">
+      <el-form label-position="top">
+        <el-form-item label="显示名称">
+          <el-input v-model="editForm.name" maxlength="120" show-word-limit />
+        </el-form-item>
+        <el-form-item label="简介">
+          <el-input v-model="editForm.description" type="textarea" :rows="4" maxlength="2000" show-word-limit placeholder="展示在游戏库卡片和详情页上的介绍" />
+        </el-form-item>
+        <el-form-item label="标签（空格或逗号分隔）">
+          <el-input v-model="editForm.tags" maxlength="200" placeholder="例如：RPG 奇幻 剧情" />
+        </el-form-item>
+        <el-form-item label="启用状态">
+          <el-switch v-model="editForm.enabled" active-text="允许玩家启动" inactive-text="停用" />
+        </el-form-item>
+      </el-form>
+      <template #footer>
+        <el-button @click="editVisible = false">取消</el-button>
+        <el-button type="primary" :loading="editSaving" @click="saveEdit">保存</el-button>
+      </template>
+    </el-dialog>
+  </div>
+</template>
+
+<style scoped>
+.crumb-row {
+  margin-bottom: 14px;
+}
+.back-link {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  padding: 6px 10px 6px 6px;
+  margin-left: -6px;
+  border: 0;
+  border-radius: 9px;
+  background: transparent;
+  color: var(--muted);
+  font: 500 13.5px var(--font);
+  cursor: pointer;
+  transition: all 0.15s ease;
+}
+.back-link:hover {
+  color: #fff;
+  background: rgba(255, 255, 255, 0.05);
+}
+
+.hero {
+  display: flex;
+  gap: 26px;
+  padding: 26px;
+  margin-bottom: 18px;
+}
+.hero-cover {
+  flex: none;
+  width: 156px;
+  height: 156px;
+  border-radius: 18px;
+  overflow: hidden;
+  display: grid;
+  place-items: center;
+  background: linear-gradient(135deg, #4b3f8f, #22274d);
+  box-shadow: 0 16px 36px rgba(0, 0, 0, 0.36), inset 0 0 0 1px rgba(255, 255, 255, 0.12);
+}
+.hero-cover.v0 {
+  background: linear-gradient(135deg, #4b3f8f, #22274d);
+}
+.hero-cover.v1 {
+  background: linear-gradient(135deg, #215c5c, #182b3c);
+}
+.hero-cover.v2 {
+  background: linear-gradient(135deg, #7a4532, #2e2230);
+}
+.hero-cover.v3 {
+  background: linear-gradient(135deg, #3c4f86, #1c2546);
+}
+.hero-cover.v4 {
+  background: linear-gradient(135deg, #6b3466, #251d40);
+}
+.hero-cover img {
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  display: block;
+}
+.hero-mono {
+  font-size: 68px;
+  font-weight: 800;
+  color: rgba(255, 255, 255, 0.92);
+  text-shadow: 0 10px 28px rgba(0, 0, 0, 0.3);
+}
+.hero-main {
+  flex: 1;
+  min-width: 0;
+}
+.hero-badges {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 7px;
+  margin-bottom: 9px;
+}
+.state-badge {
+  display: inline-flex;
+  align-items: center;
+  padding: 3px 9px;
+  border-radius: 99px;
+  font-size: 11.5px;
+  font-weight: 600;
+}
+.state-badge.on {
+  color: #8ff0d8;
+  background: rgba(80, 218, 186, 0.13);
+  border: 1px solid rgba(80, 218, 186, 0.28);
+}
+.state-badge.off {
+  color: #ffc1c6;
+  background: rgba(255, 110, 122, 0.13);
+  border: 1px solid rgba(255, 110, 122, 0.28);
+}
+.state-badge.fav {
+  color: #ffdd9b;
+  background: rgba(255, 200, 100, 0.12);
+  border: 1px solid rgba(255, 200, 100, 0.28);
+}
+.hero h1 {
+  margin: 0;
+  font-size: 26px;
+  line-height: 1.3;
+  letter-spacing: 0.3px;
+  word-break: break-word;
+}
+.hero-desc {
+  margin: 10px 0 0;
+  color: var(--muted);
+  line-height: 1.75;
+  max-width: 780px;
+  white-space: pre-line;
+}
+.tag-row {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  margin-top: 12px;
+}
+.hero-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 10px;
+  margin-top: 20px;
+}
+.hero-actions form {
+  display: flex;
+}
+.play-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  height: 40px;
+  padding: 0 22px;
+  border: 0;
+  border-radius: 10px;
+  background: linear-gradient(135deg, #8b9aff, #6f80f5);
+  color: #0d1020;
+  font: 700 14px var(--font);
+  cursor: pointer;
+  box-shadow: 0 10px 24px rgba(111, 128, 245, 0.32);
+  transition: all 0.18s ease;
+}
+.play-btn:hover:not(:disabled) {
+  filter: brightness(1.08);
+  transform: translateY(-1px);
+}
+.play-btn:disabled {
+  opacity: 0.5;
+  cursor: not-allowed;
+  box-shadow: none;
+}
+
+.stat-grid {
+  display: grid;
+  grid-template-columns: repeat(4, 1fr);
+  gap: 14px;
+  margin-bottom: 18px;
+}
+.stat-card {
+  display: flex;
+  align-items: center;
+  gap: 13px;
+  padding: 16px 17px;
+  border-radius: 15px;
+}
+.stat-icon {
+  display: grid;
+  place-items: center;
+  width: 40px;
+  height: 40px;
+  flex: none;
+  border-radius: 12px;
+  font-size: 18px;
+  color: #b8c1ff;
+  background: rgba(127, 143, 255, 0.14);
+  border: 1px solid rgba(127, 143, 255, 0.2);
+}
+.stat-icon.green {
+  color: #8ff0d8;
+  background: rgba(80, 218, 186, 0.12);
+  border-color: rgba(80, 218, 186, 0.2);
+}
+.stat-icon.amber {
+  color: #ffd18a;
+  background: rgba(255, 180, 80, 0.12);
+  border-color: rgba(255, 180, 80, 0.2);
+}
+.stat-icon.purple {
+  color: #e1b8ff;
+  background: rgba(200, 130, 255, 0.12);
+  border-color: rgba(200, 130, 255, 0.2);
+}
+.stat-value {
+  font-size: 21px;
+  font-weight: 800;
+  line-height: 1.25;
+  letter-spacing: 0.2px;
+  white-space: nowrap;
+}
+.stat-value.small {
+  font-size: 13.5px;
+  font-weight: 700;
+  line-height: 1.4;
+}
+.stat-label {
+  margin-top: 3px;
+  color: var(--faint);
+  font-size: 12px;
+}
+
+.saves-panel,
+.admin-panel {
+  padding: 22px 24px 24px;
+  margin-bottom: 18px;
+}
+.section-head {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 16px;
+  flex-wrap: wrap;
+  margin-bottom: 14px;
+}
+.section-head.compact {
+  margin-bottom: 12px;
+}
+.section-head h2 {
+  margin: 0;
+  font-size: 18px;
+  letter-spacing: 0.2px;
+}
+.section-head p {
+  margin: 6px 0 0;
+  color: var(--muted);
+  font-size: 12.5px;
+  line-height: 1.6;
+}
+.section-actions {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+.hidden-input {
+  display: none;
+}
+.caveat {
+  display: flex;
+  gap: 8px;
+  align-items: flex-start;
+  padding: 10px 13px;
+  margin-bottom: 14px;
+  border-radius: 11px;
+  background: rgba(255, 182, 92, 0.075);
+  border: 1px solid rgba(255, 182, 92, 0.2);
+  color: #e7c695;
+  font-size: 12.5px;
+  line-height: 1.65;
+}
+.caveat .el-icon {
+  margin-top: 3px;
+  flex: none;
+}
+.caveat code {
+  padding: 1px 5px;
+  border-radius: 4px;
+  background: rgba(255, 255, 255, 0.09);
+  font-size: 11.5px;
+}
+.file-name {
+  font-size: 13px;
+  color: #e6e9f7;
+}
+.deleted-tag {
+  display: inline-block;
+  margin-left: 7px;
+  padding: 1px 7px;
+  border-radius: 99px;
+  font-size: 10.5px;
+  color: #ffb3ba;
+  background: rgba(255, 110, 122, 0.14);
+  border: 1px solid rgba(255, 110, 122, 0.25);
+}
+.empty-box.small {
+  padding: 38px 18px;
+}
+.empty-box p {
+  margin: 0;
+  max-width: 520px;
+  line-height: 1.7;
+  font-size: 13px;
+}
+
+.kv {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 12px 22px;
+  margin: 0;
+}
+.kv > div {
+  min-width: 0;
+}
+.kv dt {
+  color: var(--faint);
+  font-size: 11.5px;
+  margin-bottom: 4px;
+}
+.kv dd {
+  margin: 0;
+  color: var(--text);
+  font-size: 13px;
+  word-break: break-all;
+  line-height: 1.55;
+}
+.events-title {
+  margin: 20px 0 9px;
+  font-size: 14px;
+  color: var(--muted);
+  font-weight: 600;
+}
+.event-list {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  max-height: 230px;
+  overflow: auto;
+}
+.event-row {
+  display: grid;
+  grid-template-columns: 46px 1fr auto;
+  gap: 9px;
+  align-items: start;
+  padding: 8px 10px;
+  border-radius: 9px;
+  background: rgba(255, 255, 255, 0.03);
+  font-size: 12px;
+  line-height: 1.55;
+}
+.event-level {
+  font-weight: 700;
+  color: #ffb3ba;
+}
+.event-row.warn .event-level {
+  color: #ffd18a;
+}
+.event-row.info .event-level {
+  color: #9fb0ff;
+}
+.event-msg {
+  color: #ccd1e3;
+  word-break: break-word;
+}
+.event-time {
+  color: var(--faint);
+  white-space: nowrap;
+  font-size: 11px;
+}
+
+.history-body {
+  min-height: 120px;
+}
+.history-tip {
+  margin: 0 0 13px;
+  color: var(--muted);
+  font-size: 12.5px;
+  line-height: 1.65;
+}
+
+@media (max-width: 960px) {
+  .stat-grid {
+    grid-template-columns: repeat(2, 1fr);
+  }
+}
+@media (max-width: 700px) {
+  .hero {
+    flex-direction: column;
+    gap: 16px;
+    padding: 20px;
+  }
+  .hero-cover {
+    width: 112px;
+    height: 112px;
+    border-radius: 16px;
+  }
+  .hero-mono {
+    font-size: 50px;
+  }
+  .stat-grid {
+    grid-template-columns: 1fr 1fr;
+  }
+  .kv {
+    grid-template-columns: 1fr;
+  }
+  .saves-panel,
+  .admin-panel {
+    padding: 18px 16px 18px;
+  }
+  .event-row {
+    grid-template-columns: 42px 1fr;
+  }
+  .event-time {
+    display: none;
+  }
+}
+</style>

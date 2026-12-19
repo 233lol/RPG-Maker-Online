@@ -1,0 +1,174 @@
+import { Buffer } from "buffer";
+import { createFS } from "./fs";
+import { installShims } from "./nw";
+import { Syncer, SyncSnapshot } from "./sync";
+import { RuntimeUI } from "./ui";
+import { base64ToBytes, utf8Decode, utf8Encode } from "./util";
+import { VirtualFS } from "./vfs";
+
+interface Boot {
+  game: { id: number; key: string; name: string; engine: string };
+  user: { id: number; username: string };
+  virtual: { root: string; webroot: string };
+  apiBase: string;
+  files: { name: string; version: number; data: string }[];
+  tombstones?: { name: string; version: number }[];
+  managerUrl: string;
+  maxSaveBytes: number;
+}
+
+declare global {
+  interface Window {
+    __RMO_BOOT__: Boot;
+    __RMO__: any;
+    __rmoDiscarding?: boolean;
+    require: any;
+    process: any;
+    nw: any;
+  }
+}
+
+(function bootstrap() {
+  if (window.__RMO__) return;
+  const boot = window.__RMO_BOOT__;
+  if (!boot || !boot.game || !boot.virtual) {
+    console.error("[RMO] missing boot configuration");
+    return;
+  }
+
+  // ---------- initial files from the server snapshot ----------
+  const decoded = (boot.files || []).map((f) => ({
+    name: f.name,
+    version: f.version,
+    bytes: base64ToBytes(f.data),
+  }));
+  const initial = decoded.map((f) => ({ name: f.name, version: f.version, bytes: f.bytes }));
+
+  // ---------- read-only access to original game assets for fake fs ----------
+  const assetLoader = (rel: string): Uint8Array | null => {
+    try {
+      const url = "/" + rel.split("/").map(encodeURIComponent).join("/");
+      const xhr = new XMLHttpRequest();
+      xhr.open("GET", url, false);
+      xhr.responseType = "arraybuffer";
+      xhr.send();
+      if (xhr.status >= 200 && xhr.status < 300 && xhr.response) {
+        return new Uint8Array(xhr.response as ArrayBuffer);
+      }
+    } catch {
+      /* missing asset or blocked sync XHR */
+    }
+    return null;
+  };
+
+  const vfs = new VirtualFS(boot.virtual.root, boot.virtual.webroot, initial, assetLoader);
+  const syncer = new Syncer(boot, vfs, initial, boot.tombstones || []);
+  vfs.onLocalChange = (name) => syncer.markDirty(name);
+
+  // ---------- diagnostics ----------
+  const reported = new Set<string>();
+  const reportEvent = (level: "error" | "warn" | "info", message: string) => {
+    message = String(message || "").slice(0, 1500);
+    const key = level + ":" + message;
+    if (!message || reported.has(key) || reported.size >= 80) return;
+    reported.add(key);
+    try {
+      void fetch(boot.apiBase + "/events", {
+        method: "POST",
+        credentials: "same-origin",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ level, message }),
+        keepalive: true,
+      }).catch(() => {});
+    } catch {
+      /* ignore */
+    }
+  };
+  const warn = (message: string) => {
+    console.warn("[RMO] " + message);
+    reportEvent("warn", message);
+  };
+  vfs.onWarn = (message) => warn(message);
+
+  const fsModule = createFS(vfs, warn);
+
+  // ---------- NW.js / Node compatibility layer ----------
+  let ui: RuntimeUI | null = null;
+  const nativeClose = window.close ? window.close.bind(window) : null;
+  let quitting = false;
+  const quit = () => {
+    if (quitting) return;
+    quitting = true;
+    void (async () => {
+      // Give pending saves a short window to reach the server; the journal
+      // keeps anything that still has not been acknowledged.
+      await syncer.waitIdle(2000);
+      vfs.clearScratch();
+      try {
+        nativeClose?.();
+      } catch {
+        /* ignore */
+      }
+      setTimeout(() => {
+        try {
+          window.location.href = boot.managerUrl || "/";
+        } catch {
+          /* ignore */
+        }
+      }, 450);
+    })();
+  };
+
+  installShims(boot, fsModule, { quit, warn });
+
+  try {
+    window.close = quit as any;
+  } catch {
+    /* ignore */
+  }
+
+  // ---------- sync status UI ----------
+  ui = new RuntimeUI(syncer, boot.managerUrl || "/");
+  syncer.subscribe((snap: SyncSnapshot) => ui?.update(snap));
+
+  // ---------- start recovery + sync ----------
+  syncer.start();
+
+  // ---------- error reporting ----------
+  window.addEventListener("error", (ev) => {
+    const msg = ev.message || "Script error";
+    if (/ResizeObserver loop/i.test(msg)) return;
+    const where = ev.filename ? ` @ ${ev.filename}:${ev.lineno || 0}` : "";
+    reportEvent("error", msg + where);
+  });
+  window.addEventListener("unhandledrejection", (ev) => {
+    const r: any = (ev as PromiseRejectionEvent).reason;
+    reportEvent("error", "Unhandled rejection: " + (r && (r.stack || r.message) ? r.stack || r.message : String(r)));
+  });
+
+  // ---------- unload protection ----------
+  window.addEventListener("beforeunload", (e) => {
+    if (window.__rmoDiscarding) return;
+    const snap = syncer.snapshot();
+    if (snap.state !== "synced" && (snap.pending > 0 || snap.state === "syncing" || snap.state === "conflict")) {
+      e.preventDefault();
+      e.returnValue = "";
+    }
+  });
+  window.addEventListener("online", () => syncer.retryNow());
+
+  // ---------- expose API for debugging and tests ----------
+  window.__RMO__ = {
+    version: "1.0.0",
+    boot,
+    vfs,
+    fs: fsModule,
+    syncer,
+    Buffer,
+    quit,
+    flush: (ms = 5000) => syncer.waitIdle(ms),
+    status: () => syncer.snapshot(),
+    utf8Decode,
+    utf8Encode,
+  };
+})();

@@ -1,0 +1,44 @@
+import { createRouter, createWebHistory } from "vue-router";
+import { auth, refreshStatus } from "./api";
+import SetupView from "./views/SetupView.vue";
+import LoginView from "./views/LoginView.vue";
+import LibraryView from "./views/LibraryView.vue";
+import GameDetailView from "./views/GameDetailView.vue";
+import AdminGamesView from "./views/AdminGamesView.vue";
+import AdminUsersView from "./views/AdminUsersView.vue";
+
+const router = createRouter({
+  history: createWebHistory(),
+  routes: [
+    { path: "/setup", name: "setup", component: SetupView, meta: { bare: true, title: "初始化" } },
+    { path: "/login", name: "login", component: LoginView, meta: { bare: true, title: "登录" } },
+    { path: "/", redirect: "/library" },
+    { path: "/library", name: "library", component: LibraryView, meta: { auth: true, title: "游戏库" } },
+    { path: "/games/:id(\\d+)", name: "game", component: GameDetailView, meta: { auth: true, title: "游戏详情" } },
+    { path: "/admin/games", name: "admin-games", component: AdminGamesView, meta: { auth: true, admin: true, title: "游戏管理" } },
+    { path: "/admin/users", name: "admin-users", component: AdminUsersView, meta: { auth: true, admin: true, title: "用户管理" } },
+    { path: "/:pathMatch(.*)*", redirect: "/library" },
+  ],
+});
+
+router.beforeEach(async (to) => {
+  try {
+    await refreshStatus(auth.ready);
+  } catch {
+    if (to.name !== "login" && to.name !== "setup") return { name: "login" };
+    return true;
+  }
+  if (auth.needsSetup && to.name !== "setup") return { name: "setup" };
+  if (!auth.needsSetup && to.name === "setup") return { name: "library" };
+  if (to.meta.auth && !auth.user) return { name: "login", query: { redirect: to.fullPath } };
+  if (to.name === "login" && auth.user) return { name: "library" };
+  if (to.meta.admin && auth.user?.role !== "admin") return { name: "library" };
+  return true;
+});
+
+router.afterEach((to) => {
+  const t = (to.meta.title as string) || "";
+  document.title = t ? `${t} · RPG Maker Online` : "RPG Maker Online";
+});
+
+export default router;

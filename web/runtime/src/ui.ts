@@ -1,0 +1,211 @@
+import { Syncer, SyncSnapshot } from "./sync";
+
+const CSS = `
+:host { all: initial; }
+* { box-sizing: border-box; }
+.pill {
+  position: fixed; right: 14px; bottom: 12px; z-index: 2147483647;
+  display: flex; align-items: center; gap: 7px;
+  padding: 6px 11px; border-radius: 999px;
+  font: 500 12px/1.2 "Microsoft YaHei", system-ui, -apple-system, "Segoe UI", sans-serif;
+  color: #eef1ff; background: rgba(20, 22, 34, .82); border: 1px solid rgba(255,255,255,.14);
+  box-shadow: 0 4px 18px rgba(0,0,0,.28); backdrop-filter: blur(8px);
+  cursor: pointer; user-select: none; max-width: 320px; white-space: nowrap;
+  transition: opacity .25s ease, background .2s ease, border-color .2s ease;
+}
+.pill:hover { opacity: 1 !important; }
+.pill .dot { width: 8px; height: 8px; border-radius: 50%; background: #7ee2a8; flex: none; box-shadow: 0 0 8px rgba(126,226,168,.6); }
+.pill[data-state="synced"] { opacity: .5; }
+.pill[data-state="syncing"] .dot { background: #ffd166; box-shadow: 0 0 8px rgba(255,209,102,.7); animation: pulse 1.1s infinite ease-in-out; }
+.pill[data-state="error"] { opacity: 1; border-color: rgba(255,120,120,.55); background: rgba(64,22,26,.9); }
+.pill[data-state="error"] .dot { background: #ff7b7b; box-shadow: 0 0 8px rgba(255,123,123,.7); }
+.pill[data-state="conflict"] { opacity: 1; border-color: rgba(255,190,90,.65); background: rgba(66,44,12,.92); }
+.pill[data-state="conflict"] .dot { background: #ffbe5a; box-shadow: 0 0 8px rgba(255,190,90,.7); }
+.pill[data-state="auth"] { opacity: 1; border-color: rgba(255,120,120,.55); background: rgba(64,22,26,.92); }
+.pill[data-state="auth"] .dot { background: #ff7b7b; }
+@keyframes pulse { 0%,100% { opacity: 1; } 50% { opacity: .35; } }
+.backdrop {
+  position: fixed; inset: 0; z-index: 2147483646; display: none; pointer-events: auto;
+  align-items: center; justify-content: center; padding: 20px;
+  background: rgba(6, 7, 12, .72); backdrop-filter: blur(4px);
+  font: 14px/1.65 "Microsoft YaHei", system-ui, -apple-system, "Segoe UI", sans-serif; color: #e9ecf5;
+}
+.backdrop.show { display: flex; }
+.modal {
+  width: min(480px, 100%); padding: 24px 26px 20px; border-radius: 16px;
+  background: linear-gradient(180deg, #23263a, #1a1c2b); border: 1px solid rgba(255,255,255,.12);
+  box-shadow: 0 24px 70px rgba(0,0,0,.5);
+}
+.modal h3 { margin: 0 0 10px; font-size: 18px; font-weight: 700; color: #fff; }
+.modal p { margin: 0 0 10px; color: #c3c8dc; }
+.modal code {
+  display: inline-block; margin: 2px 0 12px; padding: 3px 8px; border-radius: 6px;
+  background: rgba(255,255,255,.08); color: #ffd58a; font: 12px/1.4 ui-monospace, Consolas, monospace;
+  word-break: break-all;
+}
+.actions { display: flex; flex-wrap: wrap; gap: 9px; margin-top: 16px; }
+button {
+  font: 600 13px/1 "Microsoft YaHei", system-ui, sans-serif; color: #0e1020;
+  padding: 10px 14px; border-radius: 9px; border: 0; cursor: pointer;
+  background: #aab4ff; transition: filter .15s ease, transform .05s ease;
+}
+button:hover { filter: brightness(1.08); }
+button:active { transform: translateY(1px); }
+button.ghost { background: rgba(255,255,255,.1); color: #e9ecf5; }
+button.danger { background: #ffb35c; }
+button:disabled { opacity: .4; cursor: not-allowed; }
+.hint { font-size: 12px; color: #8e95ad; margin-top: 12px; }
+`;
+
+export class RuntimeUI {
+  readonly host: HTMLElement;
+  private root: ShadowRoot;
+  private pill: HTMLElement;
+  private dot: HTMLElement;
+  private label: HTMLElement;
+  private backdrop: HTMLElement;
+  private modalBody: HTMLElement;
+  private syncer: Syncer;
+  private managerUrl: string;
+  private lastConflictKey = "";
+
+  constructor(syncer: Syncer, managerUrl: string) {
+    this.syncer = syncer;
+    this.managerUrl = managerUrl;
+    this.host = document.createElement("div");
+    this.host.id = "rmo-sync-host";
+    this.host.setAttribute(
+      "style",
+      "position:fixed;inset:0;width:0;height:0;z-index:2147483647;pointer-events:none;"
+    );
+    this.root = this.host.attachShadow({ mode: "open" });
+    const style = document.createElement("style");
+    style.textContent = CSS;
+    this.root.appendChild(style);
+
+    this.pill = document.createElement("div");
+    this.pill.className = "pill";
+    this.pill.setAttribute("role", "status");
+    this.pill.title = "云端存档状态";
+    this.dot = document.createElement("span");
+    this.dot.className = "dot";
+    this.label = document.createElement("span");
+    this.label.className = "label";
+    this.pill.append(this.dot, this.label);
+    this.pill.style.pointerEvents = "auto";
+    this.root.appendChild(this.pill);
+
+    this.backdrop = document.createElement("div");
+    this.backdrop.className = "backdrop";
+    this.modalBody = document.createElement("div");
+    this.modalBody.className = "modal";
+    this.backdrop.appendChild(this.modalBody);
+    this.root.appendChild(this.backdrop);
+
+    for (const ev of ["keydown", "keyup", "keypress", "mousedown", "mouseup", "click", "pointerdown", "pointerup", "touchstart", "touchend", "wheel", "contextmenu"]) {
+      this.host.addEventListener(ev, (e) => e.stopPropagation());
+    }
+    this.pill.addEventListener("click", () => this.onPillClick());
+    document.addEventListener("fullscreenchange", () => this.reattach());
+    window.setInterval(() => this.reattach(), 1500);
+    this.reattach();
+  }
+
+  reattach() {
+    const target = (document.fullscreenElement as HTMLElement | null) || document.body || document.documentElement;
+    if (target && this.host.parentElement !== target) {
+      target.appendChild(this.host);
+    }
+  }
+
+  update(snap: SyncSnapshot) {
+    this.pill.dataset.state = snap.state;
+    let text = "云端已同步";
+    if (snap.state === "syncing") text = snap.pending > 0 ? `正在同步存档 (${snap.pending})` : "正在同步存档…";
+    else if (snap.state === "error") text = "同步失败 · 点击重试";
+    else if (snap.state === "conflict") text = "存档冲突 · 点击处理";
+    else if (snap.state === "auth") text = "会话已过期 · 返回管理器";
+    this.label.textContent = text;
+    this.pill.title = snap.message || "云端存档状态";
+
+    if (snap.state === "conflict" && snap.conflict) {
+      const key = `${snap.conflict.name}:${snap.conflict.serverVersion}:${snap.conflict.local?.length ?? -1}`;
+      if (key !== this.lastConflictKey) {
+        this.lastConflictKey = key;
+        this.showConflict(snap);
+      }
+      this.backdrop.classList.add("show");
+    } else {
+      this.backdrop.classList.remove("show");
+      this.lastConflictKey = "";
+      this.modalBody.innerHTML = "";
+    }
+  }
+
+  private onPillClick() {
+    const snap = this.syncer.snapshot();
+    if (snap.state === "error") {
+      this.syncer.retryNow();
+    } else if (snap.state === "auth") {
+      window.location.href = this.managerUrl;
+    } else if (snap.state === "conflict") {
+      this.backdrop.classList.add("show");
+    }
+  }
+
+  private showConflict(snap: SyncSnapshot) {
+    const c = snap.conflict!;
+    const body = this.modalBody;
+    body.innerHTML = "";
+    const h = document.createElement("h3");
+    h.textContent = "存档同步冲突";
+    const p1 = document.createElement("p");
+    p1.textContent = "这个存档文件已在其他页面、设备或管理端被修改，为避免覆盖较新的进度，云端同步已暂停：";
+    const code = document.createElement("code");
+    code.textContent = c.name;
+    const p2 = document.createElement("p");
+    p2.textContent = c.serverDeleted
+      ? "云端当前已删除该存档。你可以用本地版本重新创建它，或放弃本地更改并重新加载。"
+      : "可以直接用当前页面的本地版本覆盖云端（旧版本仍会保留在历史记录里），也可以先下载本地副本再重新加载。";
+    const actions = document.createElement("div");
+    actions.className = "actions";
+
+    const btnOverwrite = document.createElement("button");
+    btnOverwrite.className = "danger";
+    btnOverwrite.textContent = "用本地版本覆盖云端";
+    btnOverwrite.addEventListener("click", () => {
+      if (!window.confirm("确定用当前页面的本地版本覆盖云端存档吗？")) return;
+      this.backdrop.classList.remove("show");
+      this.syncer.resolveOverwrite();
+    });
+
+    const btnDownload = document.createElement("button");
+    btnDownload.className = "ghost";
+    btnDownload.textContent = "下载本地副本";
+    btnDownload.disabled = !c.local;
+    btnDownload.addEventListener("click", () => {
+      if (!c.local) return;
+      const blob = new Blob([c.local as unknown as BlobPart], { type: "application/octet-stream" });
+      const a = document.createElement("a");
+      a.href = URL.createObjectURL(blob);
+      a.download = c.name + ".local";
+      a.click();
+      setTimeout(() => URL.revokeObjectURL(a.href), 5000);
+    });
+
+    const btnDiscard = document.createElement("button");
+    btnDiscard.className = "ghost";
+    btnDiscard.textContent = "放弃本地并重新加载";
+    btnDiscard.addEventListener("click", () => {
+      if (!window.confirm("确定放弃当前页面尚未同步的更改并重新加载吗？")) return;
+      (window as any).__rmoDiscarding = true;
+      window.location.reload();
+    });
+
+    actions.append(btnOverwrite, btnDownload, btnDiscard);
+    const hint = document.createElement("div");
+    hint.className = "hint";
+    hint.textContent = "提示：多个标签页同时游玩同一游戏时，通常只有最后保存的页面能直接同步成功。";
+    body.append(h, p1, code, p2, actions, hint);
+  }
+}

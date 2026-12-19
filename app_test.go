@@ -1,0 +1,522 @@
+package main
+
+import (
+	"bytes"
+	"encoding/json"
+	"io"
+	"io/fs"
+	"mime/multipart"
+	"net/http"
+	"net/http/httptest"
+	"net/url"
+	"os"
+	"path/filepath"
+	"strings"
+	"testing"
+	"time"
+)
+
+type testEnv struct {
+	t       *testing.T
+	app     *App
+	store   *Store
+	cfg     Config
+	cookie  *http.Cookie
+	gameDir string
+	game    Game
+}
+
+func newTestEnv(t *testing.T) *testEnv {
+	t.Helper()
+	base := t.TempDir()
+	dataDir := filepath.Join(base, "data")
+	gameDir := filepath.Join(base, "games", "FixtureGame")
+	mustWrite := func(rel, content string) {
+		p := filepath.Join(gameDir, filepath.FromSlash(rel))
+		if err := os.MkdirAll(filepath.Dir(p), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(p, []byte(content), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	mustWrite("www/index.html", "<!doctype html><html><head><title>Fixture</title></head><body><script src=\"js/rpg_core.js\"></script></body></html>")
+	mustWrite("www/js/rpg_core.js", "window.RPGMAKER_NAME='MV';")
+	mustWrite("www/js/plugin.js", "console.log('plugin');")
+	mustWrite("www/data/System.json", `{"gameTitle":"测试 </script><script>alert(1)</script>"}`)
+	mustWrite("www/save/file9.rpgsave", "ORIGINAL DESKTOP SAVE")
+	mustWrite("package.json", `{"name":"fixture","version":"2.3.4","window":{"title":"Fixture"}}`)
+
+	cfg := Config{
+		DataDir: dataDir, GameBaseDomain: "localhost", GameScheme: "http",
+		MaxSaveBytes: 1 << 20, HistoryKeep: 3, SessionTTLDays: 1, RuntimeTTLHours: 1,
+	}
+	st, err := OpenStore(dataDir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { st.Close() })
+	app, err := NewApp(cfg, st)
+	if err != nil {
+		t.Fatal(err)
+	}
+	env := &testEnv{t: t, app: app, store: st, cfg: cfg, gameDir: gameDir}
+	return env
+}
+
+func (e *testEnv) request(method, host, target string, body []byte, cookies []*http.Cookie, headers map[string]string) *http.Response {
+	e.t.Helper()
+	var rd io.Reader
+	if body != nil {
+		rd = bytes.NewReader(body)
+	}
+	req := httptest.NewRequest(method, "http://"+host+target, rd)
+	req.Host = host
+	for _, c := range cookies {
+		req.AddCookie(c)
+	}
+	for k, v := range headers {
+		req.Header.Set(k, v)
+	}
+	rec := httptest.NewRecorder()
+	e.app.ServeHTTP(rec, req)
+	return rec.Result()
+}
+
+func jsonBody(t *testing.T, v any) []byte {
+	t.Helper()
+	b, err := json.Marshal(v)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return b
+}
+
+func readBody(t *testing.T, res *http.Response) string {
+	t.Helper()
+	defer res.Body.Close()
+	b, err := io.ReadAll(res.Body)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return string(b)
+}
+
+func findCookie(cookies []*http.Cookie, name string) *http.Cookie {
+	for _, c := range cookies {
+		if c.Name == name {
+			return c
+		}
+	}
+	return nil
+}
+
+func (e *testEnv) setupAndRegister() {
+	e.t.Helper()
+	res := e.request(http.MethodPost, "localhost", "/api/v1/setup", jsonBody(e.t, map[string]string{"username": "admin", "password": "password123"}), nil, map[string]string{"Content-Type": "application/json", "Origin": "http://localhost"})
+	if res.StatusCode != 201 {
+		e.t.Fatalf("setup status = %d body=%s", res.StatusCode, readBody(e.t, res))
+	}
+	e.cookie = findCookie(res.Cookies(), sessionCookie)
+	if e.cookie == nil {
+		e.t.Fatal("no session cookie")
+	}
+	res.Body.Close()
+
+	// second setup must be rejected
+	res = e.request(http.MethodPost, "localhost", "/api/v1/setup", jsonBody(e.t, map[string]string{"username": "admin2", "password": "password123"}), nil, nil)
+	if res.StatusCode != 409 {
+		e.t.Fatalf("second setup status = %d", res.StatusCode)
+	}
+	res.Body.Close()
+
+	res = e.request(http.MethodPost, "localhost", "/api/v1/admin/games", jsonBody(e.t, map[string]any{"paths": []string{e.gameDir}}), []*http.Cookie{e.cookie}, map[string]string{"Content-Type": "application/json", "Origin": "http://localhost"})
+	if res.StatusCode != 200 {
+		e.t.Fatalf("register status = %d body=%s", res.StatusCode, readBody(e.t, res))
+	}
+	raw, _ := io.ReadAll(res.Body)
+	res.Body.Close()
+	var reg struct {
+		Added   []Game `json:"added"`
+		Skipped []string
+		Failed  []struct {
+			Path  string `json:"path"`
+			Error string `json:"error"`
+		} `json:"failed"`
+	}
+	if err := json.Unmarshal(raw, &reg); err != nil {
+		e.t.Fatal(err)
+	}
+	if len(reg.Added) != 1 {
+		e.t.Fatalf("expected 1 added game, got %s", string(raw))
+	}
+	e.game = reg.Added[0]
+	if e.game.Engine != "mv" || e.game.Key == "" {
+		e.t.Fatalf("unexpected game: %+v", e.game)
+	}
+}
+
+func (e *testEnv) launchRuntime() (*url.URL, *http.Cookie) {
+	e.t.Helper()
+	host := e.game.Key + ".localhost"
+	res := e.request(http.MethodPost, "localhost", "/launch/"+jsonNumber(e.game.ID), nil, []*http.Cookie{e.cookie}, map[string]string{"Origin": "http://localhost"})
+	if res.StatusCode != 303 {
+		e.t.Fatalf("launch status = %d body=%s", res.StatusCode, readBody(e.t, res))
+	}
+	loc, err := url.Parse(res.Header.Get("Location"))
+	if err != nil {
+		e.t.Fatal(err)
+	}
+	res.Body.Close()
+	if loc.Host != host {
+		e.t.Fatalf("launch redirect host = %q, want %q", loc.Host, host)
+	}
+	if strings.Contains(loc.Path, "/_rmo/enter") == false || loc.Query().Get("ticket") == "" {
+		e.t.Fatalf("unexpected launch location: %s", loc.String())
+	}
+	res = e.request(http.MethodGet, host, loc.RequestURI(), nil, nil, nil)
+	if res.StatusCode != 303 {
+		e.t.Fatalf("enter status = %d body=%s", res.StatusCode, readBody(e.t, res))
+	}
+	rt := findCookie(res.Cookies(), runtimeCookie)
+	res.Body.Close()
+	if rt == nil {
+		e.t.Fatal("no runtime cookie")
+	}
+	// tickets are single-use
+	res = e.request(http.MethodGet, host, loc.RequestURI(), nil, nil, nil)
+	if res.StatusCode != 403 {
+		e.t.Fatalf("reused ticket status = %d, want 403", res.StatusCode)
+	}
+	res.Body.Close()
+	return loc, rt
+}
+
+func jsonNumber(n int64) string {
+	b, _ := json.Marshal(n)
+	return string(b)
+}
+
+func TestLaunchInjectAndRuntimeSaveFlow(t *testing.T) {
+	env := newTestEnv(t)
+	env.setupAndRegister()
+	_, rt := env.launchRuntime()
+	host := env.game.Key + ".localhost"
+	gameOrigin := "http://" + host
+
+	rawIndex, err := os.ReadFile(filepath.Join(env.gameDir, "www", "index.html"))
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	// Index injection: boot config first, no raw </script> from metadata.
+	res := env.request(http.MethodGet, host, "/", nil, []*http.Cookie{rt}, nil)
+	if res.StatusCode != 200 {
+		t.Fatalf("index status = %d", res.StatusCode)
+	}
+	html := readBody(t, res)
+	for _, want := range []string{"window.__RMO_BOOT__=", `src="/_rmo/runtime.js"`, `\u003c/script`, `"managerUrl":"http://localhost"`, `"engine":"mv"`, `"webroot":"/rpg/www"`} {
+		if !strings.Contains(html, want) {
+			t.Errorf("injected html missing %q", want)
+		}
+	}
+	if strings.Contains(html, "<script>alert(1)</script>") {
+		t.Error("metadata was not escaped in injected HTML")
+	}
+	if strings.Contains(html, "ORIGINAL DESKTOP SAVE") {
+		t.Error("original desktop save leaked into index")
+	}
+
+	// Without cookie the index must not render.
+	res = env.request(http.MethodGet, host, "/", nil, nil, nil)
+	if res.StatusCode != 401 {
+		t.Fatalf("index without runtime cookie = %d, want 401", res.StatusCode)
+	}
+	res.Body.Close()
+
+	// Original desktop save folder is never served.
+	res = env.request(http.MethodGet, host, "/save/file9.rpgsave", nil, []*http.Cookie{rt}, nil)
+	if res.StatusCode != 404 {
+		t.Fatalf("original save static status = %d, want 404", res.StatusCode)
+	}
+	res.Body.Close()
+
+	// Static game asset is served unchanged.
+	res = env.request(http.MethodGet, host, "/js/plugin.js", nil, []*http.Cookie{rt}, nil)
+	if res.StatusCode != 200 || readBody(t, res) != "console.log('plugin');" {
+		t.Fatalf("static plugin.js not served correctly")
+	}
+
+	// Runtime save: create → conflict → update → delete → tombstone in boot → recreate.
+	put := func(base int, body string) *http.Response {
+		return env.request(http.MethodPut, host, "/_rmo/api/files/file1.rpgsave", []byte(body), []*http.Cookie{rt},
+			map[string]string{"X-RMO-Base-Version": jsonNumber(int64(base)), "Origin": gameOrigin})
+	}
+	res = put(0, "hello")
+	if res.StatusCode != 200 {
+		t.Fatalf("first PUT status = %d body=%s", res.StatusCode, readBody(t, res))
+	}
+	var meta SaveMeta
+	_ = json.NewDecoder(res.Body).Decode(&meta)
+	res.Body.Close()
+	if meta.Version != 1 || meta.Size != 5 {
+		t.Fatalf("unexpected meta after PUT: %+v", meta)
+	}
+	res = put(0, "stale")
+	if res.StatusCode != 409 {
+		t.Fatalf("stale PUT status = %d, want 409", res.StatusCode)
+	}
+	var conflict struct {
+		Version int64 `json:"version"`
+		Deleted bool  `json:"deleted"`
+	}
+	_ = json.NewDecoder(res.Body).Decode(&conflict)
+	res.Body.Close()
+	if conflict.Version != 1 || conflict.Deleted {
+		t.Fatalf("unexpected conflict payload: %+v", conflict)
+	}
+	res = put(1, "hello-v2")
+	res.Body.Close()
+	if res.StatusCode != 200 {
+		t.Fatalf("second PUT status = %d", res.StatusCode)
+	}
+
+	// Source-of-truth snapshot in the injected boot.
+	res = env.request(http.MethodGet, host, "/", nil, []*http.Cookie{rt}, nil)
+	html = readBody(t, res)
+	if !strings.Contains(html, `"name":"file1.rpgsave"`) || !strings.Contains(html, `"version":2`) {
+		t.Error("boot snapshot missing saved file/version")
+	}
+	// base64("hello-v2")
+	if !strings.Contains(html, "aGVsbG8tdjI=") {
+		t.Error("boot snapshot missing save bytes")
+	}
+
+	res = env.request(http.MethodDelete, host, "/_rmo/api/files/file1.rpgsave", nil, []*http.Cookie{rt},
+		map[string]string{"X-RMO-Base-Version": "2", "Origin": gameOrigin})
+	if res.StatusCode != 200 {
+		t.Fatalf("DELETE status = %d body=%s", res.StatusCode, readBody(t, res))
+	}
+	res.Body.Close()
+
+	// Snapshot now carries a tombstone so fresh tabs can recreate the file.
+	res = env.request(http.MethodGet, host, "/", nil, []*http.Cookie{rt}, nil)
+	html = readBody(t, res)
+	if !strings.Contains(html, `"tombstones":[{"name":"file1.rpgsave","version":3}]`) {
+		t.Errorf("boot snapshot missing tombstone after delete")
+	}
+	res = put(0, "should-conflict-with-tombstone")
+	if res.StatusCode != 409 {
+		t.Fatalf("recreate with base 0 status = %d, want 409", res.StatusCode)
+	}
+	res.Body.Close()
+	res = put(3, "recreated")
+	if res.StatusCode != 200 {
+		t.Fatalf("recreate with tombstone base status = %d body=%s", res.StatusCode, readBody(t, res))
+	}
+	res.Body.Close()
+
+	// Sessions: no cookie / non-admin protections.
+	res = env.request(http.MethodGet, host, "/_rmo/api/files", nil, nil, nil)
+	if res.StatusCode != 401 {
+		t.Fatalf("runtime API without cookie = %d, want 401", res.StatusCode)
+	}
+	res.Body.Close()
+	res = env.request(http.MethodGet, "localhost", "/api/v1/games", nil, nil, nil)
+	if res.StatusCode != 401 {
+		t.Fatalf("manager API without cookie = %d, want 401", res.StatusCode)
+	}
+	res.Body.Close()
+
+	// Cross-origin mutation must be rejected.
+	res = env.request(http.MethodPut, host, "/_rmo/api/files/file2.rpgsave", []byte("x"), []*http.Cookie{rt},
+		map[string]string{"X-RMO-Base-Version": "0", "Origin": "http://evil.example"})
+	if res.StatusCode != 403 {
+		t.Fatalf("cross-origin PUT status = %d, want 403", res.StatusCode)
+	}
+	res.Body.Close()
+
+	// Original game directory is untouched by all of the above.
+	afterIndex, _ := os.ReadFile(filepath.Join(env.gameDir, "www", "index.html"))
+	if !bytes.Equal(rawIndex, afterIndex) {
+		t.Error("original index.html was modified")
+	}
+	if _, err := os.Stat(filepath.Join(env.gameDir, "www", "save", "file1.rpgsave")); !os.IsNotExist(err) {
+		t.Error("save file was written into the original game directory")
+	}
+	if st, err := os.Stat(filepath.Join(env.gameDir, "www", "save", "file9.rpgsave")); err != nil || st.Size() != int64(len("ORIGINAL DESKTOP SAVE")) {
+		t.Error("original desktop save was modified")
+	}
+}
+
+func TestManagerSavesRevisionImportExport(t *testing.T) {
+	env := newTestEnv(t)
+	env.setupAndRegister()
+	_, rt := env.launchRuntime()
+	host := env.game.Key + ".localhost"
+	gameOrigin := "http://" + host
+	put := func(base int, name, body string) {
+		res := env.request(http.MethodPut, host, "/_rmo/api/files/"+name, []byte(body), []*http.Cookie{rt},
+			map[string]string{"X-RMO-Base-Version": jsonNumber(int64(base)), "Origin": gameOrigin})
+		if res.StatusCode != 200 {
+			t.Fatalf("PUT %s base %d status=%d body=%s", name, base, res.StatusCode, readBody(t, res))
+		}
+		res.Body.Close()
+	}
+	put(0, "file2.rpgsave", "v1")
+	put(1, "file2.rpgsave", "v2")
+	put(2, "file2.rpgsave", "v3")
+	put(3, "file2.rpgsave", "v4")
+
+	gid := jsonNumber(env.game.ID)
+	res := env.request(http.MethodGet, "localhost", "/api/v1/games/"+gid+"/saves", nil, []*http.Cookie{env.cookie}, nil)
+	var list struct {
+		Saves []SaveMeta `json:"saves"`
+	}
+	_ = json.NewDecoder(res.Body).Decode(&list)
+	res.Body.Close()
+	var file SaveMeta
+	for _, s := range list.Saves {
+		if s.Name == "file2.rpgsave" {
+			file = s
+		}
+	}
+	if file.ID == 0 || file.Version != 4 {
+		t.Fatalf("unexpected save meta: %+v", file)
+	}
+
+	// Revisions trimmed to keep=3.
+	res = env.request(http.MethodGet, "localhost", "/api/v1/games/"+gid+"/saves/"+jsonNumber(file.ID)+"/revisions", nil, []*http.Cookie{env.cookie}, nil)
+	var revs struct {
+		Revisions []Revision `json:"revisions"`
+	}
+	_ = json.NewDecoder(res.Body).Decode(&revs)
+	res.Body.Close()
+	if len(revs.Revisions) != 3 || revs.Revisions[0].Version != 4 || revs.Revisions[2].Version != 2 {
+		t.Fatalf("unexpected revisions: %+v", revs.Revisions)
+	}
+
+	// Restore v2 via manager (no Origin needed if omitted? include same-origin Origin).
+	res = env.request(http.MethodPost, "localhost", "/api/v1/games/"+gid+"/saves/"+jsonNumber(file.ID)+"/restore",
+		jsonBody(t, map[string]int{"version": 2}), []*http.Cookie{env.cookie}, map[string]string{"Content-Type": "application/json", "Origin": "http://localhost"})
+	if res.StatusCode != 200 {
+		t.Fatalf("restore status=%d body=%s", res.StatusCode, readBody(t, res))
+	}
+	res.Body.Close()
+	res = env.request(http.MethodGet, "localhost", "/api/v1/games/"+gid+"/saves/"+jsonNumber(file.ID)+"/download", nil, []*http.Cookie{env.cookie}, nil)
+	if got := readBody(t, res); got != "v2" {
+		t.Fatalf("download after restore = %q, want v2", got)
+	}
+
+	// Multipart import of two files, then export zip.
+	var buf bytes.Buffer
+	mw := multipart.NewWriter(&buf)
+	for _, f := range []struct{ name, data string }{{"file7.rpgsave", "seven"}, {"config.rpgsave", "cfg"}} {
+		fw, _ := mw.CreateFormFile("files", f.name)
+		_, _ = io.WriteString(fw, f.data)
+	}
+	_ = mw.Close()
+	res = env.request(http.MethodPost, "localhost", "/api/v1/games/"+gid+"/saves", buf.Bytes(), []*http.Cookie{env.cookie},
+		map[string]string{"Content-Type": mw.FormDataContentType(), "Origin": "http://localhost"})
+	if res.StatusCode != 200 {
+		t.Fatalf("import status=%d body=%s", res.StatusCode, readBody(t, res))
+	}
+	res.Body.Close()
+	res = env.request(http.MethodGet, "localhost", "/api/v1/games/"+gid+"/saves/export", nil, []*http.Cookie{env.cookie}, nil)
+	zipData := readBody(t, res)
+	if res.StatusCode != 200 || !strings.HasPrefix(zipData, "PK") {
+		t.Fatalf("export did not return a zip (status=%d len=%d)", res.StatusCode, len(zipData))
+	}
+
+	// Delete (tombstone) and restore from history.
+	res = env.request(http.MethodDelete, "localhost", "/api/v1/games/"+gid+"/saves/"+jsonNumber(file.ID), nil, []*http.Cookie{env.cookie}, map[string]string{"Origin": "http://localhost"})
+	if res.StatusCode != 200 {
+		t.Fatalf("manager delete status=%d body=%s", res.StatusCode, readBody(t, res))
+	}
+	res.Body.Close()
+	res = env.request(http.MethodPost, "localhost", "/api/v1/games/"+gid+"/saves/"+jsonNumber(file.ID)+"/restore",
+		jsonBody(t, map[string]int{"version": 4}), []*http.Cookie{env.cookie}, map[string]string{"Content-Type": "application/json", "Origin": "http://localhost"})
+	if res.StatusCode != 200 {
+		t.Fatalf("restore after delete status=%d", res.StatusCode)
+	}
+	res.Body.Close()
+	res = env.request(http.MethodGet, "localhost", "/api/v1/games/"+gid+"/saves/"+jsonNumber(file.ID)+"/download", nil, []*http.Cookie{env.cookie}, nil)
+	if got := readBody(t, res); got != "v4" {
+		t.Fatalf("download after restoring deleted file = %q, want v4", got)
+	}
+}
+
+func TestScanAndRegisterValidation(t *testing.T) {
+	env := newTestEnv(t)
+	// Not logged in / no users yet: admin API must reject.
+	res := env.request(http.MethodPost, "localhost", "/api/v1/admin/scan", jsonBody(t, map[string]string{"path": env.gameDir}), nil, nil)
+	if res.StatusCode != 401 {
+		t.Fatalf("scan without auth = %d, want 401", res.StatusCode)
+	}
+	res.Body.Close()
+
+	env.setupAndRegister()
+	// Scanning the game directory finds the fixture and marks it as already registered.
+	res = env.request(http.MethodPost, "localhost", "/api/v1/admin/scan", jsonBody(t, map[string]string{"path": filepath.Dir(env.gameDir)}), []*http.Cookie{env.cookie},
+		map[string]string{"Content-Type": "application/json", "Origin": "http://localhost"})
+	if res.StatusCode != 200 {
+		t.Fatalf("scan status=%d body=%s", res.StatusCode, readBody(t, res))
+	}
+	var scan struct {
+		Candidates []GameCandidate `json:"candidates"`
+	}
+	_ = json.NewDecoder(res.Body).Decode(&scan)
+	res.Body.Close()
+	if len(scan.Candidates) != 1 || !scan.Candidates[0].Already || scan.Candidates[0].Engine != "mv" || scan.Candidates[0].Directory != "FixtureGame" {
+		t.Fatalf("unexpected scan result: %+v", scan.Candidates)
+	}
+	// Regular users must not see admin endpoints, server paths, or other users' data.
+	env.store.CreateUser("player", "x", "user")
+	player, _ := env.store.GetUserByUsername("player")
+	playerSess := randomToken(16)
+	_ = env.store.CreateSession(sha256hex(playerSess), player.ID, time.Now().Add(time.Hour).Unix())
+	pc := &http.Cookie{Name: sessionCookie, Value: playerSess}
+
+	res = env.request(http.MethodGet, "localhost", "/api/v1/admin/users", nil, []*http.Cookie{pc}, nil)
+	if res.StatusCode != 403 {
+		t.Fatalf("player admin status=%d, want 403", res.StatusCode)
+	}
+	res.Body.Close()
+	res = env.request(http.MethodGet, "localhost", "/api/v1/games/"+jsonNumber(env.game.ID), nil, []*http.Cookie{pc}, nil)
+	body := readBody(t, res)
+	if res.StatusCode != 200 {
+		t.Fatalf("player game detail status=%d", res.StatusCode)
+	}
+	if strings.Contains(body, env.gameDir) || strings.Contains(body, `"root_path"`) || strings.Contains(body, `"web_root"`) {
+		t.Error("server filesystem path leaked to regular player")
+	}
+
+	// Player saves are isolated: fixture save placed via runtime for admin is not visible to player.
+	res = env.request(http.MethodGet, "localhost", "/api/v1/games/"+jsonNumber(env.game.ID)+"/saves", nil, []*http.Cookie{pc}, nil)
+	var psaves struct {
+		Saves []SaveMeta `json:"saves"`
+	}
+	_ = json.NewDecoder(res.Body).Decode(&psaves)
+	res.Body.Close()
+	if len(psaves.Saves) != 0 {
+		t.Errorf("new player saw %d saves, want 0", len(psaves.Saves))
+	}
+}
+
+// Ensure fixture game files can be walked without surprises and keep helpers used.
+func TestFixtureDirectoryWalker(t *testing.T) {
+	env := newTestEnv(t)
+	count := 0
+	err := filepath.WalkDir(env.gameDir, func(p string, d fs.DirEntry, err error) error {
+		if err != nil {
+			return err
+		}
+		if !d.IsDir() {
+			count++
+		}
+		return nil
+	})
+	if err != nil || count != 6 {
+		t.Fatalf("fixture file count=%d err=%v, want 6", count, err)
+	}
+}

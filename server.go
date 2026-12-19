@@ -1,0 +1,207 @@
+package main
+
+import (
+	"bytes"
+	"context"
+	"errors"
+	"io/fs"
+	"log"
+	"net"
+	"net/http"
+	"os"
+	"os/signal"
+	"path"
+	"strings"
+	"syscall"
+	"time"
+)
+
+type App struct {
+	cfg   Config
+	store *Store
+	web   fs.FS
+	index []byte
+}
+
+func NewApp(cfg Config, store *Store) (*App, error) {
+	a := &App{cfg: cfg, store: store, web: adminDistFS()}
+	idx, err := fs.ReadFile(a.web, "index.html")
+	if err != nil {
+		return nil, err
+	}
+	a.index = idx
+	return a, nil
+}
+
+func hostOnly(hostport string) string {
+	hostport = strings.TrimSpace(hostport)
+	if h, _, err := net.SplitHostPort(hostport); err == nil {
+		hostport = h
+	}
+	hostport = strings.Trim(hostport, "[]")
+	hostport = strings.TrimSuffix(hostport, ".")
+	return strings.ToLower(hostport)
+}
+
+// gameKeyFromHost returns the game key when the request targets a game subdomain.
+func (a *App) gameKeyFromHost(hostport string) (string, bool) {
+	host := hostOnly(hostport)
+	suffix := "." + a.cfg.GameBaseDomain
+	if a.cfg.GameBaseDomain == "" || !strings.HasSuffix(host, suffix) {
+		return "", false
+	}
+	key := strings.TrimSuffix(host, suffix)
+	if key == "" || strings.Contains(key, ".") {
+		return "", false
+	}
+	return key, true
+}
+
+func (a *App) ServeHTTP(w http.ResponseWriter, r *http.Request) {
+	if key, ok := a.gameKeyFromHost(r.Host); ok {
+		a.serveGameHost(w, r, key)
+		return
+	}
+	a.serveManager(w, r)
+}
+
+func (a *App) serveManager(w http.ResponseWriter, r *http.Request) {
+	h := w.Header()
+	h.Set("X-Content-Type-Options", "nosniff")
+	h.Set("X-Frame-Options", "DENY")
+	h.Set("Referrer-Policy", "same-origin")
+	p := r.URL.Path
+	if strings.HasPrefix(p, "/api/v1/") {
+		h.Set("Cache-Control", "no-store")
+		a.routeAPI(w, r)
+		return
+	}
+	if strings.HasPrefix(p, "/launch/") {
+		a.handleLaunch(w, r)
+		return
+	}
+	a.serveSPA(w, r)
+}
+
+func (a *App) routeAPI(w http.ResponseWriter, r *http.Request) {
+	p := r.URL.Path
+	switch p {
+	case "/api/v1/status":
+		a.handleStatus(w, r)
+		return
+	case "/api/v1/setup":
+		a.handleSetup(w, r)
+		return
+	case "/api/v1/login":
+		a.handleLogin(w, r)
+		return
+	case "/api/v1/logout":
+		a.handleLogout(w, r)
+		return
+	case "/api/v1/me":
+		a.handleMe(w, r)
+		return
+	case "/api/v1/register":
+		a.handleRegister(w, r)
+		return
+	}
+	if p == "/api/v1/games" || strings.HasPrefix(p, "/api/v1/games/") {
+		if p == "/api/v1/games" || p == "/api/v1/games/" {
+			a.apiGames(w, r)
+		} else {
+			a.apiGame(w, r)
+		}
+		return
+	}
+	if strings.HasPrefix(p, "/api/v1/admin/") {
+		a.apiAdmin(w, r)
+		return
+	}
+	writeError(w, 404, "接口不存在")
+}
+
+func (a *App) serveSPA(w http.ResponseWriter, r *http.Request) {
+	if r.Method != http.MethodGet && r.Method != http.MethodHead {
+		http.Error(w, "method not allowed", http.StatusMethodNotAllowed)
+		return
+	}
+	p := path.Clean("/" + r.URL.Path)
+	if unsafePath(r.URL.Path) {
+		http.NotFound(w, r)
+		return
+	}
+	if strings.HasPrefix(p, "/api/") || p == "/launch" {
+		http.NotFound(w, r)
+		return
+	}
+	rel := strings.TrimPrefix(p, "/")
+	if rel != "" && rel != "." {
+		if b, err := fs.ReadFile(a.web, rel); err == nil {
+			w.Header().Set("Content-Type", contentTypeFor(rel))
+			if strings.HasPrefix(p, "/assets/") {
+				w.Header().Set("Cache-Control", "public, max-age=31536000, immutable")
+			} else {
+				w.Header().Set("Cache-Control", "no-cache")
+			}
+			http.ServeContent(w, r, path.Base(rel), time.Time{}, bytes.NewReader(b))
+			return
+		}
+		if strings.HasPrefix(p, "/assets/") || strings.HasPrefix(p, "/runtime/") {
+			http.NotFound(w, r)
+			return
+		}
+	}
+	w.Header().Set("Content-Type", "text/html; charset=utf-8")
+	w.Header().Set("Cache-Control", "no-cache")
+	w.WriteHeader(http.StatusOK)
+	if r.Method != http.MethodHead {
+		_, _ = w.Write(a.index)
+	}
+}
+
+func main() {
+	cfg := loadConfig()
+	if err := os.MkdirAll(cfg.DataDir, 0o755); err != nil {
+		log.Fatalf("create data dir: %v", err)
+	}
+	store, err := OpenStore(cfg.DataDir)
+	if err != nil {
+		log.Fatalf("open database: %v", err)
+	}
+	defer store.Close()
+	app, err := NewApp(cfg, store)
+	if err != nil {
+		log.Fatalf("init app (did you run frontend/runtime builds?): %v", err)
+	}
+	srv := &http.Server{
+		Addr:              cfg.Addr,
+		Handler:           app,
+		ReadHeaderTimeout: 10 * time.Second,
+		IdleTimeout:       120 * time.Second,
+	}
+	ln, err := net.Listen("tcp", cfg.Addr)
+	if err != nil {
+		log.Fatalf("listen %s: %v", cfg.Addr, err)
+	}
+	go func() {
+		log.Printf("RPG Maker Online listening on http://%s", ln.Addr().String())
+		log.Printf("Manager: http://localhost:%s  Game origins: http://<game-key>.%s:%s", portOf(ln.Addr().String()), cfg.GameBaseDomain, portOf(ln.Addr().String()))
+		if err := srv.Serve(ln); err != nil && !errors.Is(err, http.ErrServerClosed) {
+			log.Fatalf("server error: %v", err)
+		}
+	}()
+	stop := make(chan os.Signal, 1)
+	signal.Notify(stop, os.Interrupt, syscall.SIGTERM)
+	<-stop
+	ctx, cancel := context.WithTimeout(context.Background(), 8*time.Second)
+	defer cancel()
+	_ = srv.Shutdown(ctx)
+}
+
+func portOf(addr string) string {
+	_, p, err := net.SplitHostPort(addr)
+	if err != nil {
+		return "8080"
+	}
+	return p
+}

@@ -1,0 +1,499 @@
+import { VirtualFS } from "./vfs";
+import { base64ToBytes, bytesEqual, bytesToBase64 } from "./util";
+
+export type SyncState = "synced" | "syncing" | "error" | "conflict" | "auth";
+
+export interface ConflictInfo {
+  name: string;
+  local: Uint8Array | null;
+  serverVersion: number;
+  serverDeleted: boolean;
+}
+
+export interface SyncSnapshot {
+  state: SyncState;
+  pending: number;
+  message: string;
+  conflict: ConflictInfo | null;
+}
+
+interface BootLike {
+  apiBase: string;
+}
+
+interface SyncedEntry {
+  version: number;
+  bytes?: Uint8Array;
+  deleted: boolean;
+}
+
+interface Op {
+  name: string;
+  kind: "put" | "delete";
+  data?: Uint8Array;
+  base: number;
+}
+
+interface JournalRecord {
+  name: string;
+  deleted: boolean;
+  baseVersion: number;
+  data?: string;
+  bytes?: ArrayBuffer;
+}
+
+const LS_PREFIX = "__rmo_journal_v1__:";
+const IDB_NAME = "rmo-journal";
+const IDB_STORE = "entries";
+const LOCAL_JOURNAL_LIMIT = 1_000_000; // characters; larger payloads go to IndexedDB
+
+function openJournalDB(): Promise<IDBDatabase | null> {
+  return new Promise((resolve) => {
+    try {
+      if (typeof indexedDB === "undefined") return resolve(null);
+      const req = indexedDB.open(IDB_NAME, 1);
+      req.onupgradeneeded = () => {
+        const db = req.result;
+        if (!db.objectStoreNames.contains(IDB_STORE)) db.createObjectStore(IDB_STORE, { keyPath: "name" });
+      };
+      req.onsuccess = () => resolve(req.result);
+      req.onerror = () => resolve(null);
+      req.onblocked = () => resolve(null);
+    } catch {
+      resolve(null);
+    }
+  });
+}
+
+async function idbPut(rec: JournalRecord): Promise<void> {
+  const db = await openJournalDB();
+  if (!db) return;
+  await new Promise<void>((resolve) => {
+    try {
+      const tx = db.transaction(IDB_STORE, "readwrite");
+      tx.objectStore(IDB_STORE).put(rec);
+      tx.oncomplete = () => resolve();
+      tx.onerror = () => resolve();
+      tx.onabort = () => resolve();
+    } catch {
+      resolve();
+    }
+  });
+  db.close();
+}
+
+async function idbDelete(name: string): Promise<void> {
+  const db = await openJournalDB();
+  if (!db) return;
+  await new Promise<void>((resolve) => {
+    try {
+      const tx = db.transaction(IDB_STORE, "readwrite");
+      tx.objectStore(IDB_STORE).delete(name);
+      tx.oncomplete = () => resolve();
+      tx.onerror = () => resolve();
+      tx.onabort = () => resolve();
+    } catch {
+      resolve();
+    }
+  });
+  db.close();
+}
+
+async function idbAll(): Promise<JournalRecord[]> {
+  const db = await openJournalDB();
+  if (!db) return [];
+  const out = await new Promise<JournalRecord[]>((resolve) => {
+    try {
+      const tx = db.transaction(IDB_STORE, "readonly");
+      const req = tx.objectStore(IDB_STORE).getAll();
+      req.onsuccess = () => resolve((req.result as JournalRecord[]) || []);
+      req.onerror = () => resolve([]);
+    } catch {
+      resolve([]);
+    }
+  });
+  db.close();
+  return out;
+}
+
+export class Syncer {
+  private vfs: VirtualFS;
+  private apiBase: string;
+  private synced = new Map<string, SyncedEntry>();
+  private initial = new Map<string, { version: number; bytes?: Uint8Array; deleted: boolean }>();
+  private forceOps = new Map<string, number>();
+  private state: SyncState = "synced";
+  private message = "";
+  private timer: any = null;
+  private running = false;
+  private retryDelay = 1000;
+  private conflict: ConflictInfo | null = null;
+  private listeners = new Set<(s: SyncSnapshot) => void>();
+  private started = false;
+
+  constructor(
+    boot: BootLike,
+    vfs: VirtualFS,
+    initial: { name: string; version: number; bytes: Uint8Array }[],
+    tombstones: { name: string; version: number }[] = []
+  ) {
+    this.vfs = vfs;
+    this.apiBase = boot.apiBase;
+    for (const f of initial) {
+      this.synced.set(f.name, { version: f.version, bytes: f.bytes, deleted: false });
+      this.initial.set(f.name, { version: f.version, bytes: f.bytes, deleted: false });
+    }
+    for (const t of tombstones) {
+      this.synced.set(t.name, { version: t.version, deleted: true });
+      this.initial.set(t.name, { version: t.version, deleted: true });
+    }
+  }
+
+  subscribe(fn: (s: SyncSnapshot) => void): () => void {
+    this.listeners.add(fn);
+    fn(this.snapshot());
+    return () => this.listeners.delete(fn);
+  }
+
+  snapshot(): SyncSnapshot {
+    return { state: this.state, pending: this.pendingOps().length, message: this.message, conflict: this.conflict };
+  }
+
+  private emit() {
+    const snap = this.snapshot();
+    for (const fn of this.listeners) fn(snap);
+  }
+
+  private setState(state: SyncState, message = "") {
+    if (this.state === state && this.message === message) return;
+    this.state = state;
+    this.message = message;
+    this.emit();
+  }
+
+  /** Starts journal recovery (synchronous localStorage part runs before game scripts). */
+  start() {
+    if (this.started) return;
+    this.started = true;
+    this.recoverLocalJournal();
+    // Recover large IndexedDB journal entries before the first network sync pass.
+    void this.recoverIDBJournal().finally(() => {
+      if (this.pendingOps().length > 0) {
+        this.setState("syncing");
+        this.schedule(0);
+      }
+    });
+  }
+
+  /** Called by VirtualFS for each save-directory mutation. */
+  markDirty(name: string) {
+    this.writeJournal(name);
+    if (this.conflict || this.state === "auth") {
+      this.emit();
+      return;
+    }
+    if (this.state !== "syncing" && this.state !== "error") this.setState("syncing");
+    this.schedule(30);
+  }
+
+  retryNow() {
+    if (this.state === "error") {
+      this.retryDelay = 1000;
+      this.setState("syncing");
+      this.schedule(0);
+    }
+  }
+
+  /** Resolve a conflict by overwriting the server with the local version. */
+  resolveOverwrite() {
+    const c = this.conflict;
+    if (!c) return;
+    this.conflict = null;
+    this.forceOps.set(c.name, c.serverVersion);
+    this.retryDelay = 1000;
+    this.setState("syncing");
+    this.schedule(0);
+  }
+
+  async waitIdle(timeoutMs: number): Promise<boolean> {
+    const deadline = Date.now() + timeoutMs;
+    while (Date.now() < deadline) {
+      if (!this.running && this.state === "synced" && this.pendingOps().length === 0) return true;
+      if (this.state === "conflict" || this.state === "auth" || this.state === "error") return false;
+      await new Promise((r) => setTimeout(r, 40));
+    }
+    return false;
+  }
+
+  // ---------- journal ----------
+
+  private writeJournal(name: string) {
+    const local = this.vfs.files.get(name);
+    const baseVersion = this.synced.get(name)?.version ?? 0;
+    const rec: JournalRecord = { name, deleted: !local, baseVersion };
+    try {
+      localStorage.removeItem(LS_PREFIX + name);
+    } catch {
+      /* ignore */
+    }
+    if (local && local.length <= LOCAL_JOURNAL_LIMIT) {
+      rec.data = bytesToBase64(local);
+      try {
+        localStorage.setItem(LS_PREFIX + name, JSON.stringify(rec));
+        void idbDelete(name);
+        return;
+      } catch {
+        // Quota exceeded or storage blocked: fall through to IndexedDB.
+      }
+    }
+    if (local) rec.bytes = local.buffer.slice(local.byteOffset, local.byteOffset + local.byteLength) as ArrayBuffer;
+    void idbPut(rec);
+  }
+
+  private removeJournal(name: string) {
+    try {
+      localStorage.removeItem(LS_PREFIX + name);
+    } catch {
+      /* ignore */
+    }
+    void idbDelete(name);
+  }
+
+  private applyRecovered(rec: JournalRecord, bytes: Uint8Array | null): boolean {
+    const name = rec.name;
+    const server = this.initial.get(name);
+    if (rec.deleted) {
+      // Only an active server file with the same version can be deleted by recovery.
+      if (server && !server.deleted && server.version === rec.baseVersion) {
+        this.vfs.deleteLocalFile(name);
+        return true;
+      }
+      this.removeJournal(name);
+      return false;
+    }
+    if (!bytes) {
+      this.removeJournal(name);
+      return false;
+    }
+    // A matching tombstone version means the file was recreated after a delete.
+    if (server && server.deleted) {
+      if (server.version === rec.baseVersion) {
+        this.vfs.setLocalFile(name, bytes);
+        return true;
+      }
+      this.removeJournal(name);
+      return false;
+    }
+    if (!server) {
+      if (rec.baseVersion === 0) {
+        this.vfs.setLocalFile(name, bytes);
+        return true;
+      }
+      this.removeJournal(name);
+      return false;
+    }
+    if (server.version === rec.baseVersion && !bytesEqual(server.bytes, bytes)) {
+      this.vfs.setLocalFile(name, bytes);
+      return true;
+    }
+    this.removeJournal(name);
+    return false;
+  }
+
+  private recoverLocalJournal() {
+    try {
+      const keys: string[] = [];
+      for (let i = 0; i < localStorage.length; i++) {
+        const k = localStorage.key(i);
+        if (k && k.startsWith(LS_PREFIX)) keys.push(k);
+      }
+      for (const k of keys) {
+        try {
+          const rec = JSON.parse(localStorage.getItem(k) || "null") as JournalRecord | null;
+          if (!rec || typeof rec.name !== "string") {
+            localStorage.removeItem(k);
+            continue;
+          }
+          const bytes = rec.deleted ? null : base64ToBytes(rec.data || "");
+          this.applyRecovered(rec, bytes);
+        } catch {
+          localStorage.removeItem(k);
+        }
+      }
+    } catch {
+      /* localStorage unavailable */
+    }
+  }
+
+  private async recoverIDBJournal() {
+    // Local journal entries are written synchronously and take precedence.
+    const localNames = new Set<string>();
+    try {
+      for (let i = 0; i < localStorage.length; i++) {
+        const k = localStorage.key(i);
+        if (k && k.startsWith(LS_PREFIX)) localNames.add(k.slice(LS_PREFIX.length));
+      }
+    } catch {
+      /* ignore */
+    }
+    const recs = await idbAll();
+    for (const rec of recs) {
+      if (!rec || typeof rec.name !== "string") continue;
+      if (localNames.has(rec.name)) continue;
+      const bytes = rec.deleted ? null : new Uint8Array(rec.bytes || new ArrayBuffer(0));
+      const applied = this.applyRecovered(rec, bytes);
+      if (!applied && !rec.deleted) {
+        // applyRecovered already removed the journal when stale.
+      }
+    }
+  }
+
+  // ---------- sync loop ----------
+
+  private schedule(delay: number) {
+    if (this.state === "conflict" || this.state === "auth") return;
+    if (this.timer !== null) clearTimeout(this.timer);
+    this.timer = setTimeout(() => {
+      this.timer = null;
+      void this.run();
+    }, delay);
+  }
+
+  private pendingOps(): Op[] {
+    const names = new Set<string>();
+    for (const n of this.vfs.files.keys()) names.add(n);
+    for (const n of this.synced.keys()) names.add(n);
+    for (const n of this.forceOps.keys()) names.add(n);
+    const ops: Op[] = [];
+    for (const name of names) {
+      const l = this.vfs.files.get(name);
+      const s = this.synced.get(name);
+      const forced = this.forceOps.get(name);
+      if (forced !== undefined) {
+        ops.push(l ? { name, kind: "put", data: l, base: forced } : { name, kind: "delete", base: forced });
+        continue;
+      }
+      if (l) {
+        if (!s) ops.push({ name, kind: "put", data: l, base: 0 });
+        else if (s.deleted) ops.push({ name, kind: "put", data: l, base: s.version });
+        else if (!s.bytes || !bytesEqual(l, s.bytes)) ops.push({ name, kind: "put", data: l, base: s.version });
+      } else if (s && !s.deleted) {
+        ops.push({ name, kind: "delete", base: s.version });
+      }
+    }
+    return ops;
+  }
+
+  private async run() {
+    if (this.running || this.state === "conflict" || this.state === "auth") return;
+    this.running = true;
+    let failed = false;
+    try {
+      for (let guard = 0; guard < 1000; guard++) {
+        const ops = this.pendingOps();
+        if (ops.length === 0) {
+          if (!this.conflict && this.snapshot().state !== "auth") {
+            this.retryDelay = 1000;
+            this.setState("synced");
+          }
+          break;
+        }
+        if (this.state !== "syncing") this.setState("syncing");
+        let stop = false;
+        for (const op of ops) {
+          const ok = await this.execute(op);
+          if (!ok) {
+            stop = true;
+            break;
+          }
+        }
+        if (stop) break;
+      }
+    } catch (err: any) {
+      failed = true;
+      this.setState("error", networkMessage(err));
+      this.schedule(this.retryDelay);
+      this.retryDelay = Math.min(this.retryDelay * 2, 10000);
+    } finally {
+      this.running = false;
+      if (!failed && this.state === "syncing" && !this.timer && this.pendingOps().length === 0) {
+        this.setState("synced");
+      }
+      this.emit();
+    }
+  }
+
+  private async execute(op: Op): Promise<boolean> {
+    const url = `${this.apiBase}/files/${encodeURIComponent(op.name)}`;
+    const headers: Record<string, string> = { "X-RMO-Base-Version": String(op.base) };
+    let res: Response;
+    if (op.kind === "put") {
+      headers["Content-Type"] = "application/octet-stream";
+      res = await fetch(url, {
+        method: "PUT",
+        credentials: "same-origin",
+        headers,
+        body: op.data as unknown as BodyInit,
+      });
+    } else {
+      res = await fetch(url, { method: "DELETE", credentials: "same-origin", headers });
+    }
+    if (res.status === 409) {
+      const info = (await res.json().catch(() => ({}))) as { version?: number; deleted?: boolean };
+      this.forceOps.delete(op.name);
+      this.conflict = {
+        name: op.name,
+        local: this.vfs.files.get(op.name) ?? null,
+        serverVersion: info.version ?? 0,
+        serverDeleted: info.deleted !== false,
+      };
+      this.setState("conflict", `存档 ${op.name} 在云端已被其他页面或设备修改`);
+      return false;
+    }
+    if (res.status === 401) {
+      this.forceOps.delete(op.name);
+      this.setState("auth", "运行会话已过期，请回到管理器重新启动游戏");
+      return false;
+    }
+    if (!res.ok) {
+      let msg = `HTTP ${res.status}`;
+      try {
+        const j = await res.json();
+        if (j && j.error) msg = j.error;
+      } catch {
+        /* ignore */
+      }
+      throw new Error(msg);
+    }
+    let meta: { version?: number } = {};
+    try {
+      meta = await res.json();
+    } catch {
+      /* ignore */
+    }
+    if (op.kind === "put") {
+      const versions = Number(meta.version ?? op.base + 1);
+      this.synced.set(op.name, { version: versions, bytes: op.data, deleted: false });
+      this.forceOps.delete(op.name);
+    } else {
+      const versions = Number(meta.version ?? op.base + 1);
+      this.synced.set(op.name, { version: versions, deleted: true });
+      this.forceOps.delete(op.name);
+    }
+    this.refreshJournalAfterAck(op);
+    return true;
+  }
+
+  /** Removes the journal only if the local state still matches what was acknowledged. */
+  private refreshJournalAfterAck(op: Op) {
+    const local = this.vfs.files.get(op.name);
+    const stillMatches = op.kind === "put" ? !!local && !!op.data && bytesEqual(local, op.data) : !local;
+    if (stillMatches) this.removeJournal(op.name);
+    else this.writeJournal(op.name);
+  }
+}
+
+function networkMessage(err: any): string {
+  const m = err && err.message ? String(err.message) : "网络错误";
+  return "同步失败：" + m;
+}

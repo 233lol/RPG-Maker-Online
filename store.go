@@ -1,0 +1,886 @@
+package main
+
+import (
+	"database/sql"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"os"
+	"path/filepath"
+	"strings"
+	"time"
+
+	_ "modernc.org/sqlite"
+)
+
+var (
+	errNotFound = errors.New("not found")
+	errConflict = errors.New("conflict")
+)
+
+type Store struct {
+	db *sql.DB
+}
+
+type User struct {
+	ID           int64  `json:"id"`
+	Username     string `json:"username"`
+	PasswordHash string `json:"-"`
+	Role         string `json:"role"`
+	Disabled     bool   `json:"disabled"`
+	CreatedAt    int64  `json:"created_at"`
+}
+
+type Game struct {
+	ID          int64  `json:"id"`
+	Key         string `json:"key"`
+	Name        string `json:"name"`
+	Engine      string `json:"engine"`
+	RootPath    string `json:"root_path,omitempty"`
+	WebRoot     string `json:"web_root,omitempty"`
+	Title       string `json:"title"`
+	Version     string `json:"version"`
+	IconPath    string `json:"-"`
+	Description string `json:"description"`
+	Tags        string `json:"tags"`
+	Enabled     bool   `json:"enabled"`
+	CreatedAt   int64  `json:"created_at"`
+	UpdatedAt   int64  `json:"updated_at"`
+}
+
+type SaveFile struct {
+	ID        int64  `json:"id"`
+	UserID    int64  `json:"-"`
+	GameID    int64  `json:"-"`
+	Name      string `json:"name"`
+	Data      []byte `json:"-"`
+	Size      int64  `json:"size"`
+	SHA256    string `json:"sha256"`
+	Version   int64  `json:"version"`
+	Deleted   bool   `json:"deleted"`
+	DeletedAt *int64 `json:"deleted_at,omitempty"`
+	CreatedAt int64  `json:"created_at"`
+	UpdatedAt int64  `json:"updated_at"`
+}
+
+type Revision struct {
+	ID        int64  `json:"id"`
+	Version   int64  `json:"version"`
+	Size      int64  `json:"size"`
+	SHA256    string `json:"sha256"`
+	Reason    string `json:"reason"`
+	CreatedAt int64  `json:"created_at"`
+	Data      []byte `json:"-"`
+}
+
+func OpenStore(dataDir string) (*Store, error) {
+	if err := os.MkdirAll(dataDir, 0o755); err != nil {
+		return nil, err
+	}
+	dbPath := filepath.Join(dataDir, "rmo.db")
+	dsn := "file:" + filepath.ToSlash(dbPath) + "?_pragma=busy_timeout(8000)&_pragma=journal_mode(WAL)&_pragma=foreign_keys(ON)&_pragma=synchronous(NORMAL)"
+	db, err := sql.Open("sqlite", dsn)
+	if err != nil {
+		return nil, err
+	}
+	db.SetMaxOpenConns(1)
+	s := &Store{db: db}
+	if err := s.migrate(); err != nil {
+		db.Close()
+		return nil, err
+	}
+	// Opportunistic cleanup of expired auth artifacts.
+	ts := now()
+	_, _ = db.Exec(`DELETE FROM sessions WHERE expires_at < ?`, ts)
+	_, _ = db.Exec(`DELETE FROM launch_tickets WHERE expires_at < ?`, ts-3600)
+	_, _ = db.Exec(`DELETE FROM runtime_sessions WHERE expires_at < ?`, ts)
+	return s, nil
+}
+
+func (s *Store) Close() error { return s.db.Close() }
+
+func (s *Store) migrate() error {
+	stmts := []string{
+		`CREATE TABLE IF NOT EXISTS users (
+			id INTEGER PRIMARY KEY AUTOINCREMENT,
+			username TEXT NOT NULL UNIQUE COLLATE NOCASE,
+			password_hash TEXT NOT NULL,
+			role TEXT NOT NULL DEFAULT 'user',
+			disabled INTEGER NOT NULL DEFAULT 0,
+			created_at INTEGER NOT NULL
+		)`,
+		`CREATE TABLE IF NOT EXISTS sessions (
+			token_hash TEXT PRIMARY KEY,
+			user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+			expires_at INTEGER NOT NULL,
+			created_at INTEGER NOT NULL
+		)`,
+		`CREATE TABLE IF NOT EXISTS games (
+			id INTEGER PRIMARY KEY AUTOINCREMENT,
+			key TEXT NOT NULL UNIQUE,
+			name TEXT NOT NULL,
+			engine TEXT NOT NULL,
+			root_path TEXT NOT NULL UNIQUE,
+			web_root TEXT NOT NULL,
+			title TEXT NOT NULL DEFAULT '',
+			version TEXT NOT NULL DEFAULT '',
+			icon_path TEXT NOT NULL DEFAULT '',
+			description TEXT NOT NULL DEFAULT '',
+			tags TEXT NOT NULL DEFAULT '',
+			enabled INTEGER NOT NULL DEFAULT 1,
+			meta_json TEXT NOT NULL DEFAULT '{}',
+			created_at INTEGER NOT NULL,
+			updated_at INTEGER NOT NULL
+		)`,
+		`CREATE TABLE IF NOT EXISTS user_games (
+			user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+			game_id INTEGER NOT NULL REFERENCES games(id) ON DELETE CASCADE,
+			favorite INTEGER NOT NULL DEFAULT 0,
+			last_played_at INTEGER,
+			play_count INTEGER NOT NULL DEFAULT 0,
+			PRIMARY KEY (user_id, game_id)
+		)`,
+		`CREATE TABLE IF NOT EXISTS launch_tickets (
+			ticket_hash TEXT PRIMARY KEY,
+			user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+			game_id INTEGER NOT NULL REFERENCES games(id) ON DELETE CASCADE,
+			expires_at INTEGER NOT NULL,
+			used_at INTEGER
+		)`,
+		`CREATE TABLE IF NOT EXISTS runtime_sessions (
+			token_hash TEXT PRIMARY KEY,
+			user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+			game_id INTEGER NOT NULL REFERENCES games(id) ON DELETE CASCADE,
+			expires_at INTEGER NOT NULL,
+			created_at INTEGER NOT NULL,
+			last_seen_at INTEGER NOT NULL
+		)`,
+		`CREATE TABLE IF NOT EXISTS save_files (
+			id INTEGER PRIMARY KEY AUTOINCREMENT,
+			user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+			game_id INTEGER NOT NULL REFERENCES games(id) ON DELETE CASCADE,
+			name TEXT NOT NULL,
+			data BLOB NOT NULL,
+			size INTEGER NOT NULL,
+			sha256 TEXT NOT NULL,
+			version INTEGER NOT NULL DEFAULT 0,
+			deleted_at INTEGER,
+			created_at INTEGER NOT NULL,
+			updated_at INTEGER NOT NULL,
+			UNIQUE(user_id, game_id, name)
+		)`,
+		`CREATE TABLE IF NOT EXISTS save_revisions (
+			id INTEGER PRIMARY KEY AUTOINCREMENT,
+			save_file_id INTEGER NOT NULL REFERENCES save_files(id) ON DELETE CASCADE,
+			version INTEGER NOT NULL,
+			data BLOB NOT NULL,
+			size INTEGER NOT NULL,
+			sha256 TEXT NOT NULL,
+			reason TEXT NOT NULL DEFAULT '',
+			created_at INTEGER NOT NULL,
+			UNIQUE(save_file_id, version)
+		)`,
+		`CREATE TABLE IF NOT EXISTS game_events (
+			id INTEGER PRIMARY KEY AUTOINCREMENT,
+			game_id INTEGER NOT NULL REFERENCES games(id) ON DELETE CASCADE,
+			user_id INTEGER REFERENCES users(id) ON DELETE SET NULL,
+			level TEXT NOT NULL,
+			message TEXT NOT NULL,
+			created_at INTEGER NOT NULL
+		)`,
+		`CREATE INDEX IF NOT EXISTS idx_saves_user_game ON save_files(user_id, game_id)`,
+		`CREATE INDEX IF NOT EXISTS idx_revisions_file ON save_revisions(save_file_id, version DESC)`,
+		`CREATE INDEX IF NOT EXISTS idx_events_game ON game_events(game_id, id DESC)`,
+	}
+	for _, stmt := range stmts {
+		if _, err := s.db.Exec(stmt); err != nil {
+			return fmt.Errorf("migrate: %w", err)
+		}
+	}
+	return nil
+}
+
+func now() int64 { return time.Now().Unix() }
+
+// ---------- users ----------
+
+func (s *Store) CountUsers() (int, error) {
+	var n int
+	return n, s.db.QueryRow(`SELECT COUNT(*) FROM users`).Scan(&n)
+}
+
+func (s *Store) CreateUser(username, hash, role string) (User, error) {
+	u := User{Username: username, PasswordHash: hash, Role: role, CreatedAt: now()}
+	res, err := s.db.Exec(`INSERT INTO users(username,password_hash,role,created_at) VALUES(?,?,?,?)`, username, hash, role, u.CreatedAt)
+	if err != nil {
+		return u, err
+	}
+	u.ID, _ = res.LastInsertId()
+	return u, nil
+}
+
+func (s *Store) GetUserByUsername(username string) (User, error) {
+	return scanUser(s.db.QueryRow(`SELECT id,username,password_hash,role,disabled,created_at FROM users WHERE username=?`, username))
+}
+
+func (s *Store) GetUser(id int64) (User, error) {
+	return scanUser(s.db.QueryRow(`SELECT id,username,password_hash,role,disabled,created_at FROM users WHERE id=?`, id))
+}
+
+func scanUser(row *sql.Row) (User, error) {
+	var u User
+	var disabled int
+	err := row.Scan(&u.ID, &u.Username, &u.PasswordHash, &u.Role, &disabled, &u.CreatedAt)
+	if errors.Is(err, sql.ErrNoRows) {
+		return u, errNotFound
+	}
+	u.Disabled = disabled != 0
+	return u, err
+}
+
+func (s *Store) ListUsers() ([]User, error) {
+	rows, err := s.db.Query(`SELECT id,username,password_hash,role,disabled,created_at FROM users ORDER BY id`)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	users := []User{}
+	for rows.Next() {
+		var u User
+		var disabled int
+		if err := rows.Scan(&u.ID, &u.Username, &u.PasswordHash, &u.Role, &disabled, &u.CreatedAt); err != nil {
+			return nil, err
+		}
+		u.Disabled = disabled != 0
+		users = append(users, u)
+	}
+	return users, rows.Err()
+}
+
+func (s *Store) UpdateUser(id int64, role string, disabled bool, hash string) error {
+	if hash != "" {
+		_, err := s.db.Exec(`UPDATE users SET role=?, disabled=?, password_hash=? WHERE id=?`, role, boolInt(disabled), hash, id)
+		return err
+	}
+	_, err := s.db.Exec(`UPDATE users SET role=?, disabled=? WHERE id=?`, role, boolInt(disabled), id)
+	return err
+}
+
+func (s *Store) DeleteUser(id int64) error {
+	_, err := s.db.Exec(`DELETE FROM users WHERE id=?`, id)
+	return err
+}
+
+func boolInt(b bool) int {
+	if b {
+		return 1
+	}
+	return 0
+}
+
+// ---------- sessions ----------
+
+func (s *Store) CreateSession(tokenHash string, userID int64, expiresAt int64) error {
+	_, err := s.db.Exec(`INSERT INTO sessions(token_hash,user_id,expires_at,created_at) VALUES(?,?,?,?)`, tokenHash, userID, expiresAt, now())
+	return err
+}
+
+func (s *Store) GetSessionUser(tokenHash string) (User, error) {
+	var u User
+	var disabled int
+	err := s.db.QueryRow(`SELECT u.id,u.username,u.password_hash,u.role,u.disabled,u.created_at
+		FROM sessions s JOIN users u ON u.id=s.user_id WHERE s.token_hash=? AND s.expires_at>?`, tokenHash, now()).
+		Scan(&u.ID, &u.Username, &u.PasswordHash, &u.Role, &disabled, &u.CreatedAt)
+	if errors.Is(err, sql.ErrNoRows) {
+		return u, errNotFound
+	}
+	u.Disabled = disabled != 0
+	return u, err
+}
+
+func (s *Store) DeleteSession(tokenHash string) error {
+	_, err := s.db.Exec(`DELETE FROM sessions WHERE token_hash=?`, tokenHash)
+	return err
+}
+
+// ---------- launch tickets & runtime sessions ----------
+
+func (s *Store) CreateLaunchTicket(ticketHash string, userID, gameID int64, ttl time.Duration) error {
+	_, err := s.db.Exec(`INSERT INTO launch_tickets(ticket_hash,user_id,game_id,expires_at) VALUES(?,?,?,?)`, ticketHash, userID, gameID, now()+int64(ttl.Seconds()))
+	return err
+}
+
+// ConsumeLaunchTicket atomically validates and consumes a single-use ticket.
+func (s *Store) ConsumeLaunchTicket(ticketHash string, gameID int64) (int64, int64, error) {
+	tx, err := s.db.Begin()
+	if err != nil {
+		return 0, 0, err
+	}
+	defer tx.Rollback()
+	var userID, tGameID, expires int64
+	var used sql.NullInt64
+	err = tx.QueryRow(`SELECT user_id, game_id, expires_at, used_at FROM launch_tickets WHERE ticket_hash=?`, ticketHash).Scan(&userID, &tGameID, &expires, &used)
+	if errors.Is(err, sql.ErrNoRows) {
+		return 0, 0, errNotFound
+	}
+	if err != nil {
+		return 0, 0, err
+	}
+	ts := now()
+	if used.Valid || expires < ts || tGameID != gameID {
+		return 0, 0, errors.New("ticket expired or invalid")
+	}
+	if _, err := tx.Exec(`UPDATE launch_tickets SET used_at=? WHERE ticket_hash=?`, ts, ticketHash); err != nil {
+		return 0, 0, err
+	}
+	var disabled int
+	if err := tx.QueryRow(`SELECT disabled FROM users WHERE id=?`, userID).Scan(&disabled); err != nil {
+		return 0, 0, errNotFound
+	}
+	if disabled != 0 {
+		return 0, 0, errors.New("user disabled")
+	}
+	return userID, tGameID, tx.Commit()
+}
+
+func (s *Store) CreateRuntimeSession(tokenHash string, userID, gameID int64, ttl time.Duration) error {
+	ts := now()
+	_, err := s.db.Exec(`INSERT INTO runtime_sessions(token_hash,user_id,game_id,expires_at,created_at,last_seen_at) VALUES(?,?,?,?,?,?)`,
+		tokenHash, userID, gameID, ts+int64(ttl.Seconds()), ts, ts)
+	if err == nil {
+		_, _ = s.db.Exec(`INSERT INTO user_games(user_id,game_id,last_played_at,play_count) VALUES(?,?,?,1)
+			ON CONFLICT(user_id,game_id) DO UPDATE SET last_played_at=excluded.last_played_at, play_count=play_count+1`, userID, gameID, ts)
+	}
+	return err
+}
+
+func (s *Store) GetRuntimeSession(tokenHash string, gameID int64, ttl time.Duration, touch bool) (User, error) {
+	var u User
+	var disabled int
+	var expires int64
+	err := s.db.QueryRow(`SELECT u.id,u.username,u.password_hash,u.role,u.disabled,u.created_at,rs.expires_at
+		FROM runtime_sessions rs JOIN users u ON u.id=rs.user_id
+		WHERE rs.token_hash=? AND rs.game_id=?`, tokenHash, gameID).Scan(&u.ID, &u.Username, &u.PasswordHash, &u.Role, &disabled, &u.CreatedAt, &expires)
+	if errors.Is(err, sql.ErrNoRows) {
+		return u, errNotFound
+	}
+	if err != nil {
+		return u, err
+	}
+	if expires < now() {
+		_, _ = s.db.Exec(`DELETE FROM runtime_sessions WHERE token_hash=?`, tokenHash)
+		return u, errNotFound
+	}
+	u.Disabled = disabled != 0
+	if u.Disabled {
+		return u, errNotFound
+	}
+	if touch {
+		_, _ = s.db.Exec(`UPDATE runtime_sessions SET expires_at=?, last_seen_at=? WHERE token_hash=?`, now()+int64(ttl.Seconds()), now(), tokenHash)
+	}
+	return u, nil
+}
+
+func (s *Store) DeleteRuntimeSessionsByUser(userID int64) {
+	_, _ = s.db.Exec(`DELETE FROM runtime_sessions WHERE user_id=?`, userID)
+}
+
+// ---------- games ----------
+
+const gameCols = `id,key,name,engine,root_path,web_root,title,version,icon_path,description,tags,enabled,created_at,updated_at`
+
+func scanGame(sc interface{ Scan(...any) error }) (Game, error) {
+	var g Game
+	var enabled int
+	err := sc.Scan(&g.ID, &g.Key, &g.Name, &g.Engine, &g.RootPath, &g.WebRoot, &g.Title, &g.Version, &g.IconPath, &g.Description, &g.Tags, &enabled, &g.CreatedAt, &g.UpdatedAt)
+	if errors.Is(err, sql.ErrNoRows) {
+		return g, errNotFound
+	}
+	g.Enabled = enabled != 0
+	return g, err
+}
+
+func (s *Store) ListGames(includeDisabled bool) ([]Game, error) {
+	q := `SELECT ` + gameCols + ` FROM games`
+	if !includeDisabled {
+		q += ` WHERE enabled=1`
+	}
+	q += ` ORDER BY name COLLATE NOCASE`
+	rows, err := s.db.Query(q)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	games := []Game{}
+	for rows.Next() {
+		g, err := scanGame(rows)
+		if err != nil {
+			return nil, err
+		}
+		games = append(games, g)
+	}
+	return games, rows.Err()
+}
+
+func (s *Store) GetGame(id int64) (Game, error) {
+	return scanGame(s.db.QueryRow(`SELECT `+gameCols+` FROM games WHERE id=?`, id))
+}
+
+func (s *Store) GetGameByKey(key string) (Game, error) {
+	return scanGame(s.db.QueryRow(`SELECT `+gameCols+` FROM games WHERE key=?`, key))
+}
+
+func (s *Store) GetGameByRoot(root string) (Game, error) {
+	return scanGame(s.db.QueryRow(`SELECT `+gameCols+` FROM games WHERE root_path=?`, root))
+}
+
+func (s *Store) CreateGame(g Game) (Game, error) {
+	ts := now()
+	res, err := s.db.Exec(`INSERT INTO games(key,name,engine,root_path,web_root,title,version,icon_path,description,tags,enabled,created_at,updated_at)
+		VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?)`, g.Key, g.Name, g.Engine, g.RootPath, g.WebRoot, g.Title, g.Version, g.IconPath, g.Description, g.Tags, boolInt(g.Enabled), ts, ts)
+	if err != nil {
+		return g, err
+	}
+	g.ID, _ = res.LastInsertId()
+	g.CreatedAt, g.UpdatedAt = ts, ts
+	return g, nil
+}
+
+func (s *Store) UpdateGameMeta(id int64, name, title, version, iconPath, description, tags string, enabled bool) error {
+	_, err := s.db.Exec(`UPDATE games SET name=?, title=?, version=?, icon_path=?, description=?, tags=?, enabled=?, updated_at=? WHERE id=?`,
+		name, title, version, iconPath, description, tags, boolInt(enabled), now(), id)
+	return err
+}
+
+func (s *Store) UpdateGameFields(id int64, name, description, tags string, enabled bool) error {
+	_, err := s.db.Exec(`UPDATE games SET name=?, description=?, tags=?, enabled=?, updated_at=? WHERE id=?`, name, description, tags, boolInt(enabled), now(), id)
+	return err
+}
+
+func (s *Store) DeleteGame(id int64) error {
+	_, err := s.db.Exec(`DELETE FROM games WHERE id=?`, id)
+	return err
+}
+
+type UserGameState struct {
+	Favorite     bool
+	LastPlayedAt *int64
+	PlayCount    int
+}
+
+func (s *Store) GetUserGameState(userID, gameID int64) (UserGameState, error) {
+	var st UserGameState
+	var fav int
+	var lp sql.NullInt64
+	err := s.db.QueryRow(`SELECT favorite,last_played_at,play_count FROM user_games WHERE user_id=? AND game_id=?`, userID, gameID).Scan(&fav, &lp, &st.PlayCount)
+	if errors.Is(err, sql.ErrNoRows) {
+		return st, nil
+	}
+	if err != nil {
+		return st, err
+	}
+	st.Favorite = fav != 0
+	if lp.Valid {
+		v := lp.Int64
+		st.LastPlayedAt = &v
+	}
+	return st, nil
+}
+
+func (s *Store) MapUserGameStates(userID int64) (map[int64]UserGameState, error) {
+	rows, err := s.db.Query(`SELECT game_id,favorite,last_played_at,play_count FROM user_games WHERE user_id=?`, userID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	out := map[int64]UserGameState{}
+	for rows.Next() {
+		var gid int64
+		var fav int
+		var lp sql.NullInt64
+		var cnt int
+		if err := rows.Scan(&gid, &fav, &lp, &cnt); err != nil {
+			return nil, err
+		}
+		st := UserGameState{Favorite: fav != 0, PlayCount: cnt}
+		if lp.Valid {
+			v := lp.Int64
+			st.LastPlayedAt = &v
+		}
+		out[gid] = st
+	}
+	return out, rows.Err()
+}
+
+func (s *Store) ToggleFavorite(userID, gameID int64) (bool, error) {
+	_, err := s.db.Exec(`INSERT INTO user_games(user_id,game_id,favorite) VALUES(?,?,1)
+		ON CONFLICT(user_id,game_id) DO UPDATE SET favorite=1-favorite`, userID, gameID)
+	if err != nil {
+		return false, err
+	}
+	var fav int
+	err = s.db.QueryRow(`SELECT favorite FROM user_games WHERE user_id=? AND game_id=?`, userID, gameID).Scan(&fav)
+	return fav != 0, err
+}
+
+// ---------- save files ----------
+
+type SaveMeta struct {
+	ID        int64  `json:"id"`
+	Name      string `json:"name"`
+	Size      int64  `json:"size"`
+	SHA256    string `json:"sha256"`
+	Version   int64  `json:"version"`
+	Deleted   bool   `json:"deleted"`
+	CreatedAt int64  `json:"created_at"`
+	UpdatedAt int64  `json:"updated_at"`
+}
+
+func scanSaveMeta(sc interface{ Scan(...any) error }) (SaveMeta, error) {
+	var m SaveMeta
+	var deleted sql.NullInt64
+	err := sc.Scan(&m.ID, &m.Name, &m.Size, &m.SHA256, &m.Version, &deleted, &m.CreatedAt, &m.UpdatedAt)
+	if errors.Is(err, sql.ErrNoRows) {
+		return m, errNotFound
+	}
+	if deleted.Valid {
+		m.Deleted = true
+	}
+	return m, err
+}
+
+func (s *Store) ListSaveMetas(userID, gameID int64) ([]SaveMeta, error) {
+	rows, err := s.db.Query(`SELECT id,name,size,sha256,version,deleted_at,created_at,updated_at FROM save_files WHERE user_id=? AND game_id=? ORDER BY name`, userID, gameID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	out := []SaveMeta{}
+	for rows.Next() {
+		m, err := scanSaveMeta(rows)
+		if err != nil {
+			return nil, err
+		}
+		out = append(out, m)
+	}
+	return out, rows.Err()
+}
+
+// SaveCounts returns per-game active save counts and total bytes for a user.
+func (s *Store) SaveCounts(userID int64) (map[int64][2]int64, error) {
+	rows, err := s.db.Query(`SELECT game_id, COUNT(*), COALESCE(SUM(size),0) FROM save_files WHERE user_id=? AND deleted_at IS NULL GROUP BY game_id`, userID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	out := map[int64][2]int64{}
+	for rows.Next() {
+		var gid, cnt, total int64
+		if err := rows.Scan(&gid, &cnt, &total); err != nil {
+			return nil, err
+		}
+		out[gid] = [2]int64{cnt, total}
+	}
+	return out, rows.Err()
+}
+
+type SnapshotFile struct {
+	Name    string `json:"name"`
+	Version int64  `json:"version"`
+	Data    []byte `json:"-"`
+}
+
+type SnapshotTombstone struct {
+	Name    string `json:"name"`
+	Version int64  `json:"version"`
+}
+
+// SnapshotTombstones returns deleted save names and their tombstone versions so
+// clients can safely recreate a previously deleted file without a false conflict.
+func (s *Store) SnapshotTombstones(userID, gameID int64) ([]SnapshotTombstone, error) {
+	rows, err := s.db.Query(`SELECT name,version FROM save_files WHERE user_id=? AND game_id=? AND deleted_at IS NOT NULL ORDER BY name`, userID, gameID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	out := []SnapshotTombstone{}
+	for rows.Next() {
+		var t SnapshotTombstone
+		if err := rows.Scan(&t.Name, &t.Version); err != nil {
+			return nil, err
+		}
+		out = append(out, t)
+	}
+	return out, rows.Err()
+}
+
+// SnapshotFiles returns all active save files (with data) for runtime boot.
+func (s *Store) SnapshotFiles(userID, gameID int64) ([]SnapshotFile, error) {
+	rows, err := s.db.Query(`SELECT name,version,data FROM save_files WHERE user_id=? AND game_id=? AND deleted_at IS NULL ORDER BY name`, userID, gameID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	out := []SnapshotFile{}
+	for rows.Next() {
+		var f SnapshotFile
+		if err := rows.Scan(&f.Name, &f.Version, &f.Data); err != nil {
+			return nil, err
+		}
+		out = append(out, f)
+	}
+	return out, rows.Err()
+}
+
+func (s *Store) GetSaveFileByName(userID, gameID int64, name string) (SaveFile, error) {
+	var f SaveFile
+	var deleted sql.NullInt64
+	err := s.db.QueryRow(`SELECT id,user_id,game_id,name,data,size,sha256,version,deleted_at,created_at,updated_at FROM save_files WHERE user_id=? AND game_id=? AND name=?`, userID, gameID, name).
+		Scan(&f.ID, &f.UserID, &f.GameID, &f.Name, &f.Data, &f.Size, &f.SHA256, &f.Version, &deleted, &f.CreatedAt, &f.UpdatedAt)
+	if errors.Is(err, sql.ErrNoRows) {
+		return f, errNotFound
+	}
+	if err != nil {
+		return f, err
+	}
+	if deleted.Valid {
+		f.Deleted = true
+		f.DeletedAt = &deleted.Int64
+	}
+	return f, nil
+}
+
+func (s *Store) GetSaveFileByID(id, userID, gameID int64) (SaveFile, error) {
+	var f SaveFile
+	var deleted sql.NullInt64
+	err := s.db.QueryRow(`SELECT id,user_id,game_id,name,data,size,sha256,version,deleted_at,created_at,updated_at FROM save_files WHERE id=? AND user_id=? AND game_id=?`, id, userID, gameID).
+		Scan(&f.ID, &f.UserID, &f.GameID, &f.Name, &f.Data, &f.Size, &f.SHA256, &f.Version, &deleted, &f.CreatedAt, &f.UpdatedAt)
+	if errors.Is(err, sql.ErrNoRows) {
+		return f, errNotFound
+	}
+	if deleted.Valid {
+		f.Deleted = true
+		f.DeletedAt = &deleted.Int64
+	}
+	return f, err
+}
+
+// PutSaveFile writes a save file transactionally with optimistic concurrency.
+// baseVersion == 0 means "must not currently exist (or must be a fresh tombstone/never created)".
+func (s *Store) PutSaveFile(userID, gameID int64, name string, data []byte, sha string, baseVersion int64, reason string, keep int) (SaveMeta, error) {
+	tx, err := s.db.Begin()
+	if err != nil {
+		return SaveMeta{}, err
+	}
+	defer tx.Rollback()
+	ts := now()
+	var id, version int64
+	var deleted sql.NullInt64
+	err = tx.QueryRow(`SELECT id,version,deleted_at FROM save_files WHERE user_id=? AND game_id=? AND name=?`, userID, gameID, name).Scan(&id, &version, &deleted)
+	if errors.Is(err, sql.ErrNoRows) {
+		if baseVersion != 0 {
+			return SaveMeta{}, errConflict
+		}
+		newVersion := int64(1)
+		res, err := tx.Exec(`INSERT INTO save_files(user_id,game_id,name,data,size,sha256,version,deleted_at,created_at,updated_at) VALUES(?,?,?,?,?,?,?,NULL,?,?)`,
+			userID, gameID, name, data, len(data), sha, newVersion, ts, ts)
+		if err != nil {
+			return SaveMeta{}, err
+		}
+		id, _ = res.LastInsertId()
+		version = newVersion
+		if _, err := tx.Exec(`INSERT INTO save_revisions(save_file_id,version,data,size,sha256,reason,created_at) VALUES(?,?,?,?,?,?,?)`,
+			id, version, data, len(data), sha, reason, ts); err != nil {
+			return SaveMeta{}, err
+		}
+	} else if err != nil {
+		return SaveMeta{}, err
+	} else {
+		if version != baseVersion {
+			return SaveMeta{}, errConflict
+		}
+		newVersion := version + 1
+		if _, err := tx.Exec(`UPDATE save_files SET data=?, size=?, sha256=?, version=?, deleted_at=NULL, updated_at=? WHERE id=?`,
+			data, len(data), sha, newVersion, ts, id); err != nil {
+			return SaveMeta{}, err
+		}
+		if _, err := tx.Exec(`INSERT INTO save_revisions(save_file_id,version,data,size,sha256,reason,created_at) VALUES(?,?,?,?,?,?,?)`,
+			id, newVersion, data, len(data), sha, reason, ts); err != nil {
+			return SaveMeta{}, err
+		}
+		version = newVersion
+	}
+	if err := trimRevisions(tx, id, keep); err != nil {
+		return SaveMeta{}, err
+	}
+	if err := tx.Commit(); err != nil {
+		return SaveMeta{}, err
+	}
+	return SaveMeta{ID: id, Name: name, Size: int64(len(data)), SHA256: sha, Version: version, CreatedAt: ts, UpdatedAt: ts}, nil
+}
+
+func trimRevisions(tx *sql.Tx, fileID int64, keep int) error {
+	if keep < 1 {
+		keep = 1
+	}
+	_, err := tx.Exec(`DELETE FROM save_revisions WHERE save_file_id=? AND id NOT IN (
+		SELECT id FROM save_revisions WHERE save_file_id=? ORDER BY version DESC LIMIT ?)`, fileID, fileID, keep)
+	return err
+}
+
+// DeleteSaveFile soft-deletes a save file by bumping its version (tombstone).
+func (s *Store) DeleteSaveFile(userID, gameID int64, name string, baseVersion int64) (SaveMeta, error) {
+	tx, err := s.db.Begin()
+	if err != nil {
+		return SaveMeta{}, err
+	}
+	defer tx.Rollback()
+	ts := now()
+	var id, version, size, createdAt int64
+	var sha string
+	var deleted sql.NullInt64
+	err = tx.QueryRow(`SELECT id,version,size,sha256,deleted_at,created_at FROM save_files WHERE user_id=? AND game_id=? AND name=?`, userID, gameID, name).Scan(&id, &version, &size, &sha, &deleted, &createdAt)
+	if errors.Is(err, sql.ErrNoRows) {
+		if baseVersion == 0 {
+			return SaveMeta{Name: name, Deleted: true, Version: 0, UpdatedAt: ts}, nil
+		}
+		return SaveMeta{}, errConflict
+	}
+	if err != nil {
+		return SaveMeta{}, err
+	}
+	if version != baseVersion {
+		return SaveMeta{}, errConflict
+	}
+	if deleted.Valid {
+		return SaveMeta{ID: id, Name: name, Size: size, SHA256: sha, Version: version, Deleted: true, CreatedAt: createdAt, UpdatedAt: deleted.Int64}, nil
+	}
+	newVersion := version + 1
+	if _, err := tx.Exec(`UPDATE save_files SET version=?, deleted_at=?, updated_at=? WHERE id=?`, newVersion, ts, ts, id); err != nil {
+		return SaveMeta{}, err
+	}
+	if err := tx.Commit(); err != nil {
+		return SaveMeta{}, err
+	}
+	return SaveMeta{ID: id, Name: name, Size: size, SHA256: sha, Version: newVersion, Deleted: true, CreatedAt: createdAt, UpdatedAt: ts}, nil
+}
+
+// CurrentSaveVersion returns current version and deletion state (0,true if absent).
+func (s *Store) CurrentSaveVersion(userID, gameID int64, name string) (int64, bool, error) {
+	var v int64
+	var deleted sql.NullInt64
+	err := s.db.QueryRow(`SELECT version,deleted_at FROM save_files WHERE user_id=? AND game_id=? AND name=?`, userID, gameID, name).Scan(&v, &deleted)
+	if errors.Is(err, sql.ErrNoRows) {
+		return 0, true, nil
+	}
+	if err != nil {
+		return 0, true, err
+	}
+	return v, deleted.Valid, nil
+}
+
+// ListRevisions lists all content revisions of a save file, newest first.
+func (s *Store) ListRevisions(fileID int64) ([]Revision, error) {
+	rows, err := s.db.Query(`SELECT id,version,size,sha256,reason,created_at FROM save_revisions WHERE save_file_id=? ORDER BY version DESC`, fileID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	out := []Revision{}
+	for rows.Next() {
+		var r Revision
+		if err := rows.Scan(&r.ID, &r.Version, &r.Size, &r.SHA256, &r.Reason, &r.CreatedAt); err != nil {
+			return nil, err
+		}
+		out = append(out, r)
+	}
+	return out, rows.Err()
+}
+
+func (s *Store) GetRevision(fileID, version int64) (Revision, error) {
+	var r Revision
+	err := s.db.QueryRow(`SELECT id,version,size,sha256,reason,created_at,data FROM save_revisions WHERE save_file_id=? AND version=?`, fileID, version).
+		Scan(&r.ID, &r.Version, &r.Size, &r.SHA256, &r.Reason, &r.CreatedAt, &r.Data)
+	if errors.Is(err, sql.ErrNoRows) {
+		return r, errNotFound
+	}
+	return r, err
+}
+
+// ManagerPutSave overwrites/restores a save file from the manager UI. It ignores
+// optimistic concurrency because the caller is the manager acting on current state.
+func (s *Store) ManagerPutSave(userID, gameID int64, name string, data []byte, sha, reason string, keep int) (SaveMeta, error) {
+	tx, err := s.db.Begin()
+	if err != nil {
+		return SaveMeta{}, err
+	}
+	defer tx.Rollback()
+	ts := now()
+	var id, version int64
+	err = tx.QueryRow(`SELECT id,version FROM save_files WHERE user_id=? AND game_id=? AND name=?`, userID, gameID, name).Scan(&id, &version)
+	if errors.Is(err, sql.ErrNoRows) {
+		version = 1
+		res, err := tx.Exec(`INSERT INTO save_files(user_id,game_id,name,data,size,sha256,version,deleted_at,created_at,updated_at) VALUES(?,?,?,?,?,?,?,NULL,?,?)`,
+			userID, gameID, name, data, len(data), sha, version, ts, ts)
+		if err != nil {
+			return SaveMeta{}, err
+		}
+		id, _ = res.LastInsertId()
+	} else if err != nil {
+		return SaveMeta{}, err
+	} else {
+		version++
+		if _, err := tx.Exec(`UPDATE save_files SET data=?, size=?, sha256=?, version=?, deleted_at=NULL, updated_at=? WHERE id=?`, data, len(data), sha, version, ts, id); err != nil {
+			return SaveMeta{}, err
+		}
+	}
+	if _, err := tx.Exec(`INSERT INTO save_revisions(save_file_id,version,data,size,sha256,reason,created_at) VALUES(?,?,?,?,?,?,?)`, id, version, data, len(data), sha, reason, ts); err != nil {
+		return SaveMeta{}, err
+	}
+	if err := trimRevisions(tx, id, keep); err != nil {
+		return SaveMeta{}, err
+	}
+	if err := tx.Commit(); err != nil {
+		return SaveMeta{}, err
+	}
+	return SaveMeta{ID: id, Name: name, Size: int64(len(data)), SHA256: sha, Version: version, CreatedAt: ts, UpdatedAt: ts}, nil
+}
+
+func (s *Store) DeleteAllSaves(userID, gameID int64) error {
+	_, err := s.db.Exec(`DELETE FROM save_files WHERE user_id=? AND game_id=?`, userID, gameID)
+	return err
+}
+
+// ---------- events ----------
+
+func (s *Store) AddEvent(gameID int64, userID *int64, level, message string) {
+	if len(message) > 2000 {
+		message = message[:2000]
+	}
+	_, _ = s.db.Exec(`INSERT INTO game_events(game_id,user_id,level,message,created_at) VALUES(?,?,?,?,?)`, gameID, userID, level, message, now())
+	_, _ = s.db.Exec(`DELETE FROM game_events WHERE id NOT IN (SELECT id FROM game_events ORDER BY id DESC LIMIT 2000)`)
+}
+
+func (s *Store) ListEvents(gameID int64, limit int) ([]map[string]any, error) {
+	rows, err := s.db.Query(`SELECT id,level,message,created_at FROM game_events WHERE game_id=? ORDER BY id DESC LIMIT ?`, gameID, limit)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	out := []map[string]any{}
+	for rows.Next() {
+		var id, created int64
+		var level, message string
+		if err := rows.Scan(&id, &level, &message, &created); err != nil {
+			return nil, err
+		}
+		out = append(out, map[string]any{"id": id, "level": level, "message": message, "created_at": created})
+	}
+	return out, rows.Err()
+}
+
+// metaJSON is a tiny helper for any future game metadata storage.
+func metaJSON(v any) string {
+	b, _ := json.Marshal(v)
+	return strings.TrimSpace(string(b))
+}

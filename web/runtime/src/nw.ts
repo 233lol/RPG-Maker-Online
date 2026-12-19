@@ -1,0 +1,306 @@
+import { Buffer } from "buffer";
+import pathModule from "./path";
+
+export interface ShimHooks {
+  quit: () => void;
+  warn: (message: string) => void;
+}
+
+function lazyStub(moduleName: string): any {
+  const fn: any = function () {
+    return lazyStub(moduleName);
+  };
+  return new Proxy(fn, {
+    get(target, prop) {
+      if (prop === "then") return undefined;
+      if (prop === Symbol.toPrimitive) return () => 0;
+      if (prop === Symbol.iterator) return undefined;
+      if (prop === "toJSON") return () => ({});
+      if (prop === "prototype") return target.prototype;
+      return lazyStub(moduleName);
+    },
+    apply() {
+      return lazyStub(moduleName);
+    },
+    construct() {
+      return {};
+    },
+  });
+}
+
+class SimpleEmitter {
+  private listeners = new Map<string, Function[]>();
+  on(event: string, fn: Function) {
+    const arr = this.listeners.get(event) || [];
+    arr.push(fn);
+    this.listeners.set(event, arr);
+    return this;
+  }
+  once(event: string, fn: Function) {
+    const wrap = (...args: any[]) => {
+      this.removeListener(event, wrap);
+      fn(...args);
+    };
+    return this.on(event, wrap);
+  }
+  addListener(event: string, fn: Function) {
+    return this.on(event, fn);
+  }
+  removeListener(event: string, fn: Function) {
+    const arr = this.listeners.get(event) || [];
+    this.listeners.set(event, arr.filter((f) => f !== fn));
+    return this;
+  }
+  off(event: string, fn: Function) {
+    return this.removeListener(event, fn);
+  }
+  emit(event: string, ...args: any[]) {
+    for (const fn of [...(this.listeners.get(event) || [])]) {
+      try {
+        fn(...args);
+      } catch (e) {
+        console.error(e);
+      }
+    }
+    return true;
+  }
+  removeAllListeners(event?: string) {
+    if (event) this.listeners.delete(event);
+    else this.listeners.clear();
+    return this;
+  }
+}
+
+export function installShims(
+  boot: any,
+  fsModule: any,
+  hooks: ShimHooks
+): { nw: any; process: any; require: (name: string) => any } {
+  const w = window as any;
+  const warn = hooks.warn;
+  const virtualFilename = boot.virtual.webroot.replace(/\/+$/, "") + "/index.html";
+
+  // ---------- nw / nw.gui ----------
+  const closeHandlers: Function[] = [];
+  const win: any = {
+    title: boot.game?.name || "RPG Maker Game",
+    x: 0, y: 0, width: window.innerWidth, height: window.innerHeight,
+    menu: null,
+    on(event: string, fn: Function) {
+      if (event === "close") closeHandlers.push(fn);
+      return win;
+    },
+    once(event: string, fn: Function) {
+      return win.on(event, fn);
+    },
+    removeListener(event: string, fn: Function) {
+      if (event === "close") {
+        const i = closeHandlers.indexOf(fn);
+        if (i >= 0) closeHandlers.splice(i, 1);
+      }
+      return win;
+    },
+    show() {}, hide() {}, focus() { try { window.focus(); } catch { /* ignore */ } }, blur() {},
+    minimize() {}, maximize() {}, unmaximize() {}, restore() {}, resizeTo() {}, moveTo() {},
+    setAlwaysOnTop() {}, setResizable() {}, setVisible() {}, setShowInTaskbar() {},
+    isDevToolsOpen() { return false; },
+    showDevTools() { warn("DevTools are not available inside the browser game runtime"); },
+    closeDevTools() {},
+    reload() { location.reload(); },
+    reloadIgnoringCache() { location.reload(); },
+    enterFullscreen() { try { document.documentElement.requestFullscreen?.(); } catch { /* ignore */ } },
+    leaveFullscreen() { try { document.exitFullscreen?.(); } catch { /* ignore */ } },
+    toggleFullscreen() {
+      if (document.fullscreenElement) win.leaveFullscreen();
+      else win.enterFullscreen();
+    },
+    isFullscreen() { return !!document.fullscreenElement; },
+    close(force?: boolean) {
+      if (closeHandlers.length) {
+        const ev: any = { type: "close" };
+        for (const fn of [...closeHandlers]) {
+          try {
+            fn.call(ev);
+          } catch (e) {
+            console.error(e);
+          }
+        }
+        if (ev.close === true) return;
+      }
+      hooks.quit();
+    },
+  };
+  const WindowNS = { get: () => win, open: (url: string) => { window.open(url, "_blank", "noopener"); return win; } };
+  const AppNS: any = {
+    argv: [],
+    fullArgv: [],
+    dataPath: "/rpg",
+    Manifest: { name: boot.game?.name || "game", main: "index.html", window: { title: boot.game?.name || "" } },
+    quit() { hooks.quit(); },
+    closeAllWindows() { hooks.quit(); },
+    crash() {},
+    clearCache() {},
+    getProxyForURL() { return ""; },
+  };
+  const ShellNS = {
+    openExternal(url: string) {
+      try {
+        const u = new URL(String(url), location.href);
+        if (u.protocol === "http:" || u.protocol === "https:") window.open(u.href, "_blank", "noopener");
+        else warn("Blocked non-http external URL: " + url);
+      } catch {
+        warn("Blocked invalid external URL");
+      }
+    },
+    openItem() {},
+    showItemInFolder() {},
+  };
+  const ClipboardNS = {
+    get() {
+      return {
+        setText(text: string) {
+          try { void navigator.clipboard?.writeText(String(text)); } catch { /* ignore */ }
+        },
+        getText() {
+          try { return navigator.clipboard ? "" : ""; } catch { return ""; }
+        },
+        clear() {},
+      };
+    },
+  };
+  class NwMenuItem {
+    constructor(public options: any = {}) {}
+  }
+  class NwMenu {
+    items: any[] = [];
+    constructor(public options: any = {}) {}
+    append(item: any) { this.items.push(item); }
+    insert(item: any) { this.items.push(item); }
+    remove() {}
+    popup() {}
+    createMacBuiltin() {}
+  }
+  class NwTray {
+    constructor(public options: any = {}) {}
+    removeAll() {}
+  }
+  const nw: any = {
+    App: AppNS, Window: WindowNS, Shell: ShellNS, Clipboard: ClipboardNS,
+    Menu: NwMenu, MenuItem: NwMenuItem, Tray: NwTray,
+  };
+  nw.gui = nw;
+
+  // ---------- process ----------
+  const processObj: any = {
+    title: "browser",
+    browser: false,
+    type: "renderer",
+    platform: "win32",
+    arch: "x64",
+    argv: [],
+    execArgv: [],
+    env: {},
+    pid: 1,
+    versions: { node: "18.18.0", nw: "0.0.0-rmo", chrome: "120.0.0.0", v8: "12.0.0.0" },
+    release: { name: "node", sourceUrl: "" },
+    mainModule: {
+      id: ".",
+      filename: virtualFilename,
+      loaded: true,
+      paths: [],
+      require: (name: string) => requireFn(name),
+    },
+    cwd: () => "/rpg",
+    chdir: () => {},
+    nextTick: (fn: Function, ...args: any[]) => queueMicrotask(() => fn(...args)),
+    exit: () => hooks.quit(),
+    abort: () => hooks.quit(),
+    on: () => processObj,
+    once: () => processObj,
+    off: () => processObj,
+    removeListener: () => processObj,
+    emit: () => false,
+    hrtime: Object.assign((prev?: [number, number]) => {
+      const t = performance.now() / 1000;
+      return [Math.floor(t), Math.floor((t % 1) * 1e9)];
+    }, { bigint: () => BigInt(Math.floor(performance.now() * 1e6)) }),
+    memoryUsage: () => ({ rss: 0, heapTotal: 0, heapUsed: 0, external: 0 }),
+    uptime: () => performance.now() / 1000,
+  };
+
+  // ---------- built-in modules ----------
+  const os = {
+    EOL: "\n", platform: () => "win32", arch: () => "x64", type: () => "Windows_NT", release: () => "10.0.0",
+    tmpdir: () => "/tmp", homedir: () => "/home/player", cpus: () => [], totalmem: () => 8 * 1024 ** 3,
+    freemem: () => 4 * 1024 ** 3, hostname: () => "browser", endianness: () => "LE",
+  };
+  const util = {
+    inherits(ctor: any, superCtor: any) {
+      ctor.super_ = superCtor;
+      Object.setPrototypeOf(ctor.prototype, superCtor.prototype);
+    },
+    format(...args: any[]) {
+      return args.map((a) => (typeof a === "string" ? a : (() => { try { return JSON.stringify(a); } catch { return String(a); } })())).join(" ");
+    },
+    inspect(v: any) {
+      try { return JSON.stringify(v); } catch { return String(v); }
+    },
+    deprecate(fn: any) { return fn; },
+    promisify(fn: any) {
+      return (...args: any[]) => new Promise((resolve, reject) => fn(...args, (e: any, r: any) => (e ? reject(e) : resolve(r))));
+    },
+    types: {},
+  };
+  const bufferModule = { Buffer, SlowBuffer: Buffer, INSPECT_MAX_BYTES: 50, kMaxLength: 0x7fffffff };
+
+  const directModules: Record<string, any> = {
+    fs: fsModule,
+    "fs/promises": fsModule.promises,
+    "original-fs": fsModule,
+    path: pathModule,
+    "path/posix": pathModule,
+    "path/win32": pathModule,
+    buffer: bufferModule,
+    "nw.gui": nw,
+    nw: nw,
+    os,
+    util,
+    events: { EventEmitter: SimpleEmitter },
+    process: processObj,
+    assert: Object.assign((v: any, msg?: string) => { if (!v) throw new Error(msg || "Assertion failed"); }, { ok(v: any, msg?: string) { if (!v) throw new Error(msg || "Assertion failed"); }, equal(a: any, b: any) { if (a != b) throw new Error("Assertion failed"); }, strictEqual(a: any, b: any) { if (a !== b) throw new Error("Assertion failed"); } }),
+  };
+
+  const warnedModules = new Set<string>();
+  const requireFn = (name: string): any => {
+    const key = String(name).replace(/^node:/, "");
+    if (key in directModules) return directModules[key];
+    // Resolve relative files to just their basename; most plugins only require built-ins.
+    if (!warnedModules.has(key)) {
+      warnedModules.add(key);
+      warn(`不支持的 Node 模块：${name}（已使用空实现兜底）`);
+    }
+    return lazyStub(key);
+  };
+  (requireFn as any).resolve = (name: string) => String(name);
+  (requireFn as any).cache = {};
+
+  w.require = requireFn;
+  w.process = processObj;
+  w.nw = nw;
+  w.global = window;
+  w.Buffer = Buffer;
+  try {
+    w.chrome = w.chrome || {};
+    w.chrome.runtime = Object.assign(w.chrome.runtime || {}, { reload: () => location.reload(), id: "rmo-browser-runtime" });
+  } catch {
+    try {
+      Object.defineProperty(w, "chrome", { value: { runtime: { reload: () => location.reload() } }, configurable: true });
+    } catch { /* ignore */ }
+  }
+  try {
+    if (typeof w.__dirname === "undefined") w.__dirname = boot.virtual.webroot;
+    if (typeof w.__filename === "undefined") w.__filename = virtualFilename;
+  } catch { /* ignore */ }
+
+  return { nw, process: processObj, require: requireFn };
+}
