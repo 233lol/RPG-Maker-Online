@@ -1,0 +1,48 @@
+// Human-readable labels and severities for audit log action names. Shared by
+// the audit page and the admin overview dashboard.
+const actionLabels: Record<string, string> = {
+  setup: "初始化管理员",
+  login: "登录",
+  login_failed: "登录失败",
+  logout: "退出登录",
+  register: "自助注册",
+  password_change: "修改密码",
+  session_revoke: "撤销登录设备",
+  user_create: "创建用户",
+  user_update: "修改用户",
+  user_delete: "删除用户",
+  user_force_logout: "强制下线",
+  game_register: "登记游戏",
+  game_delete: "移除游戏",
+  game_refresh: "刷新游戏信息",
+  game_cover_update: "更新游戏封面",
+  game_cover_delete: "移除游戏封面",
+  import_local_saves: "导入原目录存档",
+  backup_download: "下载数据库备份",
+  save_import: "导入存档",
+  save_export: "导出存档",
+  save_delete: "删除存档",
+  save_restore: "恢复历史版本",
+  snapshot_create: "创建快照",
+  snapshot_restore: "回滚快照",
+  snapshot_delete: "删除快照",
+  admin_save_delete: "管理员删除存档",
+  admin_save_restore: "管理员恢复存档",
+  admin_snapshot_delete: "管理员删除快照",
+  admin_snapshot_restore: "管理员回滚快照",
+  review_delete: "删除玩家评价",
+  announcement_create: "发布公告",
+  announcement_update: "更新公告",
+  announcement_delete: "删除公告",
+};
+
+export function auditActionLabel(action: string): string {
+  return actionLabels[action] || action;
+}
+
+export function auditActionType(action: string): "success" | "warning" | "danger" | "info" {
+  if (["login_failed", "user_delete", "user_force_logout", "game_delete", "save_delete", "snapshot_delete", "review_delete", "announcement_delete"].includes(action)) return "danger";
+  if (["password_change", "user_update", "session_revoke", "snapshot_restore", "save_restore", "import_local_saves", "announcement_update"].includes(action)) return "warning";
+  if (["setup", "login", "register", "user_create", "game_register", "announcement_create"].includes(action)) return "success";
+  return "info";
+}

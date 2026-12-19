@@ -13,7 +13,8 @@ const loading = ref(true);
 const error = ref("");
 const search = ref("");
 const filter = ref<"all" | "favorite" | "played">("all");
-const sort = ref<"recent" | "name" | "favorite" | "saves">("recent");
+const sort = ref<"recent" | "name" | "favorite" | "saves" | "rating" | "playtime">("recent");
+const selectedTag = ref("");
 const launchingId = ref<number | null>(null);
 const failedIcons = ref<Record<number, boolean>>({});
 
@@ -37,25 +38,55 @@ const filtered = computed(() => {
   let list = games.value.filter((g) => {
     if (filter.value === "favorite" && !g.favorite) return false;
     if (filter.value === "played" && !g.last_played_at) return false;
+    if (selectedTag.value && !splitTags(g.tags).includes(selectedTag.value)) return false;
     if (!q) return true;
     return [g.name, g.title, g.description, g.tags, g.engine, g.version].join(" ").toLowerCase().includes(q);
   });
   list = [...list];
+  const byName = (a: GameSummary, b: GameSummary) => a.name.localeCompare(b.name, "zh-Hans-CN");
+  const byRecent = (a: GameSummary, b: GameSummary) => (b.last_played_at || 0) - (a.last_played_at || 0);
   switch (sort.value) {
     case "name":
-      list.sort((a, b) => a.name.localeCompare(b.name, "zh-Hans-CN"));
+      list.sort(byName);
       break;
     case "favorite":
-      list.sort((a, b) => Number(b.favorite) - Number(a.favorite) || (b.last_played_at || 0) - (a.last_played_at || 0) || a.name.localeCompare(b.name, "zh-Hans-CN"));
+      list.sort((a, b) => Number(b.favorite) - Number(a.favorite) || byRecent(a, b) || byName(a, b));
       break;
     case "saves":
-      list.sort((a, b) => b.save_count - a.save_count || a.name.localeCompare(b.name, "zh-Hans-CN"));
+      list.sort((a, b) => b.save_count - a.save_count || byName(a, b));
+      break;
+    case "rating":
+      list.sort((a, b) => (b.rating_avg || 0) - (a.rating_avg || 0) || (b.rating_count || 0) - (a.rating_count || 0) || byRecent(a, b) || byName(a, b));
+      break;
+    case "playtime":
+      list.sort((a, b) => (b.playtime_seconds || 0) - (a.playtime_seconds || 0) || byRecent(a, b) || byName(a, b));
       break;
     default:
-      list.sort((a, b) => (b.last_played_at || 0) - (a.last_played_at || 0) || Number(b.favorite) - Number(a.favorite) || a.name.localeCompare(b.name, "zh-Hans-CN"));
+      list.sort((a, b) => byRecent(a, b) || Number(b.favorite) - Number(a.favorite) || byName(a, b));
   }
   return list;
 });
+
+const tagOptions = computed(() => {
+  const counts = new Map<string, number>();
+  for (const g of games.value) {
+    for (const tag of splitTags(g.tags)) counts.set(tag, (counts.get(tag) || 0) + 1);
+  }
+  return [...counts.entries()]
+    .sort((a, b) => b[1] - a[1] || a[0].localeCompare(b[0], "zh-Hans-CN"))
+    .slice(0, 12)
+    .map(([name, count]) => ({ name, count }));
+});
+
+function toggleTag(tag: string) {
+  selectedTag.value = selectedTag.value === tag ? "" : tag;
+}
+
+function resetFilters() {
+  search.value = "";
+  filter.value = "all";
+  selectedTag.value = "";
+}
 
 const favoriteCount = computed(() => games.value.filter((g) => g.favorite).length);
 const playedCount = computed(() => games.value.filter((g) => g.last_played_at).length);
@@ -93,12 +124,15 @@ function formatDuration(sec: number): string {
   return `${sec} 秒`;
 }
 
-function tagList(tags: string): string[] {
+function splitTags(tags: string): string[] {
   return tags
     .split(/[,，\s]+/)
-    .map((t) => t.trim())
-    .filter(Boolean)
-    .slice(0, 3);
+    .map((s) => s.trim())
+    .filter(Boolean);
+}
+
+function tagList(tags: string): string[] {
+  return splitTags(tags).slice(0, 3);
 }
 
 async function toggleFavorite(g: GameSummary) {
@@ -163,9 +197,24 @@ function initialOf(g: GameSummary): string {
       <el-select v-model="sort" class="sort-select" size="large" style="width: 150px">
         <el-option :label="t('最近游玩')" value="recent" />
         <el-option :label="t('收藏优先')" value="favorite" />
+        <el-option :label="t('评分最高')" value="rating" />
+        <el-option :label="t('游玩时长')" value="playtime" />
         <el-option :label="t('存档最多')" value="saves" />
         <el-option :label="t('按名称')" value="name" />
       </el-select>
+      <div v-if="tagOptions.length" class="tag-filter">
+        <span class="filter-label">{{ t("标签") }}</span>
+        <button
+          v-for="tag in tagOptions"
+          :key="tag.name"
+          class="filter-chip"
+          :class="{ active: selectedTag === tag.name }"
+          @click="toggleTag(tag.name)"
+        >
+          {{ tag.name }} <em>{{ tag.count }}</em>
+        </button>
+        <button v-if="selectedTag" class="filter-clear" @click="selectedTag = ''">{{ t("清除标签") }}</button>
+      </div>
     </div>
 
     <div v-if="error" class="error-panel panel">
@@ -201,7 +250,7 @@ function initialOf(g: GameSummary): string {
         <el-icon :size="38" style="color: var(--faint)"><Search /></el-icon>
         <div class="big">{{ t("没有找到匹配的游戏") }}</div>
         <p>{{ t("试试更换关键词，或切换筛选条件。") }}</p>
-        <el-button @click="search = ''; filter = 'all'">{{ t("清除筛选") }}</el-button>
+        <el-button @click="resetFilters">{{ t("清除筛选") }}</el-button>
       </div>
     </template>
 
@@ -232,6 +281,10 @@ function initialOf(g: GameSummary): string {
         <div class="card-body">
           <h3 :title="g.name">{{ g.name }}</h3>
           <div class="meta-row">
+            <template v-if="g.rating_count">
+              <span class="rating-inline"><el-icon><StarFilled /></el-icon> {{ (g.rating_avg || 0).toFixed(1) }} ({{ g.rating_count }})</span>
+              <span class="dot">·</span>
+            </template>
             <span><el-icon><VideoPlay /></el-icon> {{ formatTime(g.last_played_at) }}</span>
             <template v-if="g.playtime_seconds">
               <span class="dot">·</span>
@@ -283,6 +336,70 @@ function initialOf(g: GameSummary): string {
 .toolbar-search {
   flex: 1;
   min-width: 220px;
+}
+.tag-filter {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 6px;
+  width: 100%;
+  padding-top: 10px;
+  margin-top: 2px;
+  border-top: 1px solid var(--line);
+}
+.filter-label {
+  color: var(--faint);
+  font-size: 12px;
+  margin-right: 2px;
+}
+.filter-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 4px 9px;
+  border-radius: 99px;
+  border: 1px solid var(--line);
+  background: rgba(255, 255, 255, 0.035);
+  color: var(--muted);
+  font: 500 12px var(--font);
+  cursor: pointer;
+  transition: all 0.15s ease;
+}
+.filter-chip em {
+  font-style: normal;
+  font-size: 10.5px;
+  color: var(--faint);
+}
+.filter-chip:hover {
+  color: var(--text);
+  border-color: rgba(140, 155, 255, 0.38);
+}
+.filter-chip.active {
+  color: #fff;
+  border-color: rgba(140, 155, 255, 0.55);
+  background: rgba(127, 143, 255, 0.22);
+}
+.filter-chip.active em {
+  color: #cdd4ff;
+}
+.filter-clear {
+  margin-left: 2px;
+  border: 0;
+  background: transparent;
+  color: var(--accent);
+  font: 500 12px var(--font);
+  cursor: pointer;
+  padding: 4px 6px;
+}
+.filter-clear:hover {
+  text-decoration: underline;
+}
+.rating-inline {
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+  color: #ffd18a;
+  font-weight: 600;
 }
 .toolbar-search :deep(.el-input__wrapper) {
   background: rgba(8, 10, 18, 0.4);

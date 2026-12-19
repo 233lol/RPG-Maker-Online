@@ -14,6 +14,10 @@
 - **国际化与主题**：管理端支持中文/English 即时切换（含 Element Plus 组件语言）与深色/浅色主题切换，偏好保存在浏览器本地。
 - **插件存储云同步**：游戏运行时把非 RMO 的 `localStorage` 键和 IndexedDB（含 localforage）记录同步到云端，换设备启动时自动恢复。
 - **管理员查看用户存档**：用户管理页可进入任意用户的存档页，查看/下载/删除其云端存档、恢复历史版本，以及下载/回滚/删除快照。
+- **游戏评分与评价**：玩家可给每个游戏打 1-5 星并写评价，游戏库卡片与详情页展示平均分；管理员可在游戏详情中删除任意玩家评价并记入审计日志。
+- **站点公告**：管理员在“公告管理”发布/停用公告，启用中的公告显示在管理器顶部横幅，玩家可逐条关闭，公告更新后会重新展示。
+- **管理概览仪表盘**：集中展示用户、游戏、云端存档、评价、快照、活跃会话、数据库占用与全站游玩时长，并提供游戏游玩排行与最近管理操作。
+- **游戏库增强**：支持按标签筛选，按评分、游玩时长排序，快捷查看评分分布。
 - **可安装的 PWA 管理端**：带图标、manifest 与 Service Worker，可添加到平板主屏幕并在断网时打开管理器外壳。
 
 ## 快速开始
@@ -168,6 +172,10 @@ MZ 的保存链路本身是 Promise，但运行时仍按同一套机制处理以
 - **插件存储同步**：运行时 `storage_sync.ts` 把所有非 `__rmo_*` 的 `localStorage` 键以 `ls:<key>`、把非 RMO 的 IndexedDB 数据库（如 localforage）记录以 `idb:<db>/<store>/<key>` 与 `idbmeta:` 模式定义同步到服务端 `game_storage` 表；启动快照 `window.__RMO_BOOT__.storage` 会先同步恢复 localStorage，再异步恢复 IndexedDB。每键独立版本，冲突时以云端为准；限制为最多 500 条 / 总计 4 MB / 单条 256 KB，`Blob` 等不可 JSON 序列化的特殊值会被忽略。
 - **管理员用户存档管理**：`/api/v1/admin/users/{id}/games` 返回目标用户各游戏存档统计，`/api/v1/admin/users/{id}/games/{gid}/saves/...` 与 `/snapshots/...` 支持列表、下载、删除、历史版本与恢复、快照下载/回滚/删除；前端“用户管理 → 存档”进入目标用户存档页，所有写操作记入审计日志。
 - **登录失败限流**：同一来源 IP 在锁定窗口内连续输错密码达到阈值（默认 10 次）会被临时锁定（默认 5 分钟），返回 HTTP 429。成功登录会清除计数；可通过 `-login-max-fails 0` 关闭。
+- **游戏评分与评价**：`game_reviews` 表按 `(game_id, user_id)` 保存每位玩家对每个游戏的一条评价（1-5 星，可选最多 500 字评论）。`POST /api/v1/games/{id}/review` 提交或更新、`DELETE` 删除自己的评价，`GET /api/v1/games/{id}/reviews` 列出评价与平均分；`GET /api/v1/games/{id}` 与游戏列表也会返回 `rating_avg` / `rating_count` / `my_review`。管理员可用 `DELETE /api/v1/games/{id}/reviews/{userId}` 删除任意玩家评价并记入审计日志。详情页可评分、改评、删评；游戏库卡片展示评分并支持按评分排序。
+- **站点公告**：`announcements` 表保存标题、内容、级别（`info` / `success` / `warning` / `error`）与启用状态。登录用户通过 `GET /api/v1/announcements` 获取最多 5 条启用公告，管理器顶部横幅可逐条关闭（`localStorage` 记录 `rmo_dismissed_announcements` 的 `id -> updated_at`，公告更新后会重新展示）；管理员在“公告管理”页通过 `GET/POST /api/v1/admin/announcements` 与 `PATCH/DELETE /api/v1/admin/announcements/{id}` 维护，写操作记入审计日志。
+- **管理概览仪表盘**：`GET /api/v1/admin/overview` 汇总用户/管理员/禁用数、游戏数与启用数、有效云端存档数与字节数、历史版本、快照、评价与平均分、生效公告、活跃管理会话/运行会话、去重内容块数量与体积、全站游玩时长、错误诊断数、数据库文件占用、游戏游玩排行（前 5）和最近 8 条审计记录；“管理概览”页提供快捷入口与下载数据库备份。
+- **标签筛选与排序**：游戏库工具栏汇总各游戏标签，支持点击标签筛选（可与搜索/收藏/玩过组合），并支持按评分最高、游玩时长、存档最多、名称等排序。
 - 注意：游戏内读档列表由引擎的 `global` 存档维护。单独删除/恢复某个槽位后，游戏内列表可能要等 `global` 刷新；整批导入/导出的语义更一致。界面中对此有提示。
 
 ## 平板与触屏支持
@@ -319,6 +327,9 @@ E2E 脚本默认使用 `http://localhost:8080`、管理员 `admin / admin12345`�
 ├─ api.go                              管理器 API、存档管理、导入导出、启动
 ├─ runtime.go                          子域入口、HTML 注入、静态服务、运行时 API
 ├─ saves_meta.go                       MV/MZ 存档解码（LZString/zlib）与槽位摘要
+├─ reviews.go                          游戏评分/评价模型、统计与 API
+├─ announcements.go                    站点公告模型与管理员/玩家 API
+├─ overview.go                         管理概览统计与仪表盘 API
 ├─ snapshots.go                        整包存档快照（创建/下载/回滚/删除）与 API
 ├─ local_import.go                     原目录 save/ 只读导入
 ├─ embed.go                            go:embed 管理端、运行时与内置作弊 UI

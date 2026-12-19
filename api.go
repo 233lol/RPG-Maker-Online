@@ -86,10 +86,12 @@ func (a *App) listGames(w http.ResponseWriter, u User) {
 	states, _ := a.store.MapUserGameStates(u.ID)
 	counts, _ := a.store.SaveCounts(u.ID)
 	covers, _ := a.store.GameCoverIDs()
+	ratings, _ := a.store.MapGameRatings()
 	out := make([]map[string]any, 0, len(games))
 	for _, g := range games {
 		st := states[g.ID]
 		cnt := counts[g.ID]
+		rating := ratings[g.ID]
 		out = append(out, map[string]any{
 			"id": g.ID, "key": g.Key, "name": g.Name, "engine": g.Engine,
 			"title": g.Title, "version": g.Version, "description": g.Description,
@@ -97,6 +99,7 @@ func (a *App) listGames(w http.ResponseWriter, u User) {
 			"favorite": st.Favorite, "last_played_at": st.LastPlayedAt, "play_count": st.PlayCount,
 			"playtime_seconds": st.PlaytimeSeconds,
 			"save_count":       cnt[0], "save_bytes": cnt[1],
+			"rating_avg": rating.Average, "rating_count": rating.Count,
 		})
 	}
 	writeJSON(w, 200, map[string]any{"games": out})
@@ -119,6 +122,10 @@ func (a *App) apiGame(w http.ResponseWriter, r *http.Request) {
 		a.handleFavorite(w, r, id)
 	case "icon":
 		a.handleGameIcon(w, r, id)
+	case "review":
+		a.handleGameReview(w, r, id)
+	case "reviews":
+		a.handleGameReviews(w, r, id, parts[2:])
 	case "saves":
 		a.handleSaves(w, r, id, parts[2:])
 	case "snapshots":
@@ -216,12 +223,20 @@ func (a *App) handleGameRoot(w http.ResponseWriter, r *http.Request, id int64) {
 		return
 	}
 	customCover := a.store.HasGameCover(id)
+	ratingStats, _ := a.store.GetGameRatingStats(id)
+	reviews, _ := a.store.ListGameReviews(id, 50)
+	myReview, _ := a.store.GetUserReview(u.ID, id)
+	if reviews == nil {
+		reviews = []GameReview{}
+	}
 	resp := map[string]any{
 		"game": gameOut, "favorite": st.Favorite, "last_played_at": st.LastPlayedAt, "play_count": st.PlayCount,
 		"playtime_seconds": st.PlaytimeSeconds,
 		"saves":            saveViews, "max_save_bytes": a.cfg.MaxSaveBytes, "is_admin": isAdmin,
 		"has_icon": g.IconPath != "" || customCover, "custom_cover": customCover, "history_keep": a.cfg.HistoryKeep,
 		"snapshots": snapshots, "snapshot_limit": a.cfg.SnapshotLimit,
+		"rating_avg": ratingStats.Average, "rating_count": ratingStats.Count,
+		"my_review": myReview, "reviews": reviews,
 	}
 	if isAdmin {
 		resp["root_exists"] = dirExists(g.RootPath)
@@ -655,6 +670,10 @@ func (a *App) apiAdmin(w http.ResponseWriter, r *http.Request) {
 		})
 	case rest == "audit" && r.Method == http.MethodGet:
 		a.handleAdminAudit(w, r)
+	case rest == "overview" && r.Method == http.MethodGet:
+		a.handleAdminOverview(w, r)
+	case rest == "announcements" || strings.HasPrefix(rest, "announcements/"):
+		a.handleAdminAnnouncements(w, r, u, strings.Trim(strings.TrimPrefix(rest, "announcements"), "/"))
 	case rest == "stats/playtime" && r.Method == http.MethodGet:
 		a.handleAdminPlaytimeStats(w, r)
 	case rest == "backup" && r.Method == http.MethodGet:

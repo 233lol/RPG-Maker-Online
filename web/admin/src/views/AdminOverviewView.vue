@@ -1,0 +1,468 @@
+<script setup lang="ts">
+import { onMounted, ref } from "vue";
+import { useRouter } from "vue-router";
+import {
+  Refresh,
+  User,
+  Setting,
+  Files,
+  Star,
+  Camera,
+  Monitor,
+  Download,
+  Coin,
+  Warning,
+  VideoPlay,
+  Bell,
+  Document,
+} from "@element-plus/icons-vue";
+import { api } from "../api";
+import type { AdminOverview } from "../types";
+import { t, locale } from "../i18n";
+import { auditActionLabel, auditActionType } from "../labels";
+
+const router = useRouter();
+const overview = ref<AdminOverview | null>(null);
+const loading = ref(true);
+const error = ref("");
+
+async function load(silent = false) {
+  if (!silent) loading.value = true;
+  error.value = "";
+  try {
+    overview.value = await api<AdminOverview>("/admin/overview");
+  } catch (e: any) {
+    error.value = e?.message || t("读取管理概览失败");
+  } finally {
+    loading.value = false;
+  }
+}
+
+onMounted(() => void load());
+
+function formatBytes(n: number): string {
+  if (!n) return "0 B";
+  if (n < 1024) return `${n} B`;
+  if (n < 1024 * 1024) return `${(n / 1024).toFixed(1)} KB`;
+  if (n < 1024 * 1024 * 1024) return `${(n / 1024 / 1024).toFixed(1)} MB`;
+  return `${(n / 1024 / 1024 / 1024).toFixed(2)} GB`;
+}
+
+function formatDuration(sec: number): string {
+  if (!sec) return t("0 分钟");
+  const h = Math.floor(sec / 3600);
+  const m = Math.floor((sec % 3600) / 60);
+  if (locale.value === "en") {
+    if (h > 0) return m > 0 ? `${h}h ${m}m` : `${h}h`;
+    if (m > 0) return `${m}m`;
+    return `${sec}s`;
+  }
+  if (h > 0) return m > 0 ? `${h} 小时 ${m} 分` : `${h} 小时`;
+  if (m > 0) return `${m} 分钟`;
+  return `${sec} 秒`;
+}
+
+function formatTime(ts: number): string {
+  if (!ts) return "—";
+  return new Date(ts * 1000).toLocaleString(locale.value === "en" ? "en-US" : "zh-CN", {
+    year: "numeric",
+    month: "2-digit",
+    day: "2-digit",
+    hour: "2-digit",
+    minute: "2-digit",
+    hour12: false,
+  });
+}
+
+function downloadBackup() {
+  window.location.href = "/api/v1/admin/backup";
+}
+</script>
+
+<template>
+  <div class="page overview-page">
+    <div class="page-head">
+      <div>
+        <p class="eyebrow">ADMIN · OVERVIEW</p>
+        <h1>{{ t("管理概览") }}</h1>
+        <p class="sub">{{ t("集中查看玩家、游戏、云端存档、评价与运行会话的整体状态，并快速进入常用管理页面。") }}</p>
+      </div>
+      <div class="head-actions">
+        <el-button :loading="loading" circle :title="t('刷新')" @click="load()">
+          <el-icon><Refresh /></el-icon>
+        </el-button>
+        <el-button @click="router.push('/admin/games')">
+          <el-icon><Setting /></el-icon>
+          <span>{{ t("游戏管理") }}</span>
+        </el-button>
+        <el-button @click="router.push('/admin/announcements')">
+          <el-icon><Bell /></el-icon>
+          <span>{{ t("公告管理") }}</span>
+        </el-button>
+        <el-button type="primary" plain @click="downloadBackup">
+          <el-icon><Download /></el-icon>
+          <span>{{ t("下载数据库备份") }}</span>
+        </el-button>
+      </div>
+    </div>
+
+    <div v-if="error" class="panel error-panel">
+      <span>{{ error }}</span>
+      <el-button size="small" @click="load()">{{ t("重试") }}</el-button>
+    </div>
+
+    <div v-else-if="loading && !overview" class="panel empty-box">
+      <el-icon class="is-loading" :size="26"><Refresh /></el-icon>
+      <div class="muted">{{ t("正在读取…") }}</div>
+    </div>
+
+    <template v-else-if="overview">
+      <section class="stat-grid">
+        <div class="panel stat-card">
+          <span class="stat-icon"><el-icon><User /></el-icon></span>
+          <div class="stat-body">
+            <div class="stat-value">{{ overview.users }}</div>
+            <div class="stat-label">{{ t("用户总数") }}</div>
+            <div class="stat-meta">{{ t("管理员 {a} · 已禁用 {d}", { a: overview.admins, d: overview.disabled_users }) }}</div>
+          </div>
+        </div>
+        <div class="panel stat-card">
+          <span class="stat-icon green"><el-icon><Setting /></el-icon></span>
+          <div class="stat-body">
+            <div class="stat-value">{{ overview.games }}</div>
+            <div class="stat-label">{{ t("已登记游戏") }}</div>
+            <div class="stat-meta">{{ t("启用中 {n} 个", { n: overview.enabled_games }) }}</div>
+          </div>
+        </div>
+        <div class="panel stat-card">
+          <span class="stat-icon purple"><el-icon><Files /></el-icon></span>
+          <div class="stat-body">
+            <div class="stat-value">{{ overview.save_files }}</div>
+            <div class="stat-label">{{ t("云端存档文件") }}</div>
+            <div class="stat-meta">{{ formatBytes(overview.save_bytes) }} · {{ t("历史版本 {n}", { n: overview.revisions }) }}</div>
+          </div>
+        </div>
+        <div class="panel stat-card">
+          <span class="stat-icon amber"><el-icon><Star /></el-icon></span>
+          <div class="stat-body">
+            <div class="stat-value">{{ overview.reviews }}</div>
+            <div class="stat-label">{{ t("玩家评价") }}</div>
+            <div class="stat-meta">{{ overview.rating_avg > 0 ? t("平均 {n} 星", { n: overview.rating_avg.toFixed(1) }) : t("暂无评分") }}</div>
+          </div>
+        </div>
+        <div class="panel stat-card">
+          <span class="stat-icon"><el-icon><Camera /></el-icon></span>
+          <div class="stat-body">
+            <div class="stat-value">{{ overview.snapshots }}</div>
+            <div class="stat-label">{{ t("存档快照") }}</div>
+            <div class="stat-meta">{{ t("独立于历史版本保留") }}</div>
+          </div>
+        </div>
+        <div class="panel stat-card">
+          <span class="stat-icon green"><el-icon><Monitor /></el-icon></span>
+          <div class="stat-body">
+            <div class="stat-value">{{ overview.active_sessions }}</div>
+            <div class="stat-label">{{ t("活跃管理会话") }}</div>
+            <div class="stat-meta">{{ t("正在运行的游戏会话 {n}", { n: overview.active_runtime_sessions }) }}</div>
+          </div>
+        </div>
+        <div class="panel stat-card">
+          <span class="stat-icon purple"><el-icon><Coin /></el-icon></span>
+          <div class="stat-body">
+            <div class="stat-value small">{{ formatDuration(overview.playtime_seconds) }}</div>
+            <div class="stat-label">{{ t("全站累计游玩时长") }}</div>
+            <div class="stat-meta">{{ t("按 30 秒心跳累计") }}</div>
+          </div>
+        </div>
+        <div class="panel stat-card">
+          <span class="stat-icon amber"><el-icon><Document /></el-icon></span>
+          <div class="stat-body">
+            <div class="stat-value small">{{ formatBytes(overview.db_bytes) }}</div>
+            <div class="stat-label">{{ t("数据库占用") }}</div>
+            <div class="stat-meta">{{ t("去重内容 {c} 份 · {b}", { c: overview.blob_count, b: formatBytes(overview.blob_bytes) }) }}</div>
+          </div>
+        </div>
+      </section>
+
+      <div v-if="overview.error_events > 0 || overview.active_announcements > 0" class="notice-row">
+        <router-link v-if="overview.error_events > 0" to="/admin/games" class="notice-item danger">
+          <el-icon><Warning /></el-icon>
+          <span>{{ t("运行诊断中有 {n} 条错误记录，前往游戏详情查看。", { n: overview.error_events }) }}</span>
+        </router-link>
+        <router-link v-if="overview.active_announcements > 0" to="/admin/announcements" class="notice-item">
+          <el-icon><Bell /></el-icon>
+          <span>{{ t("当前有 {n} 条生效中的玩家公告。", { n: overview.active_announcements }) }}</span>
+        </router-link>
+      </div>
+
+      <div class="overview-grid">
+        <section class="panel table-panel">
+          <div class="section-head">
+            <div>
+              <h2>{{ t("游戏游玩排行") }}</h2>
+              <p>{{ t("按全站累计游玩时长排序，最多显示前 5 个游戏。") }}</p>
+            </div>
+            <el-button size="small" @click="load(true)">
+              <el-icon><Refresh /></el-icon>
+              {{ t("刷新") }}
+            </el-button>
+          </div>
+          <el-table v-if="overview.top_games.length" :data="overview.top_games" style="width: 100%">
+            <el-table-column :label="t('游戏')" min-width="180">
+              <template #default="{ row }">
+                <router-link :to="`/games/${row.game_id}`" class="game-link">
+                  <el-icon><VideoPlay /></el-icon>
+                  {{ row.name }}
+                </router-link>
+              </template>
+            </el-table-column>
+            <el-table-column :label="t('引擎')" width="78">
+              <template #default="{ row }"><span class="engine-pill" :class="row.engine">{{ row.engine.toUpperCase() }}</span></template>
+            </el-table-column>
+            <el-table-column :label="t('累计游玩时长')" width="126">
+              <template #default="{ row }">{{ formatDuration(row.playtime_seconds) }}</template>
+            </el-table-column>
+            <el-table-column :label="t('启动次数')" width="88">
+              <template #default="{ row }">{{ row.play_count }}</template>
+            </el-table-column>
+          </el-table>
+          <div v-else class="empty-inline">{{ t("还没有游戏游玩记录。") }}</div>
+        </section>
+
+        <section class="panel table-panel">
+          <div class="section-head">
+            <div>
+              <h2>{{ t("最近管理操作") }}</h2>
+              <p>{{ t("来自审计日志的最新 8 条记录。") }}</p>
+            </div>
+            <el-button size="small" @click="router.push('/admin/audit')">{{ t("全部日志") }}</el-button>
+          </div>
+          <div v-if="overview.recent_audit.length" class="audit-list">
+            <div v-for="log in overview.recent_audit" :key="log.id" class="audit-row">
+              <div class="audit-row-head">
+                <el-tag :type="auditActionType(log.action)" size="small" effect="plain">{{ t(auditActionLabel(log.action)) }}</el-tag>
+                <span class="audit-user">{{ log.username || "—" }}</span>
+                <span class="audit-time">{{ formatTime(log.created_at) }}</span>
+              </div>
+              <div v-if="log.detail" class="audit-detail">{{ log.detail }}</div>
+            </div>
+          </div>
+          <div v-else class="empty-inline">{{ t("暂无审计记录") }}</div>
+        </section>
+      </div>
+    </template>
+  </div>
+</template>
+
+<style scoped>
+.head-actions {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+.error-panel {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 16px 20px;
+  color: #ffb4b4;
+}
+.stat-grid {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 14px;
+  margin-bottom: 16px;
+}
+.stat-card {
+  display: flex;
+  align-items: flex-start;
+  gap: 12px;
+  padding: 17px;
+  min-width: 0;
+}
+.stat-icon {
+  width: 40px;
+  height: 40px;
+  border-radius: 12px;
+  display: grid;
+  place-items: center;
+  font-size: 19px;
+  color: #aab7ff;
+  background: rgba(127, 143, 255, 0.14);
+  border: 1px solid rgba(127, 143, 255, 0.22);
+  flex: none;
+}
+.stat-icon.green {
+  color: #7ef0d2;
+  background: rgba(95, 227, 192, 0.12);
+  border-color: rgba(95, 227, 192, 0.22);
+}
+.stat-icon.purple {
+  color: #d5b3ff;
+  background: rgba(186, 140, 255, 0.13);
+  border-color: rgba(186, 140, 255, 0.22);
+}
+.stat-icon.amber {
+  color: #ffd18a;
+  background: rgba(255, 182, 92, 0.12);
+  border-color: rgba(255, 182, 92, 0.22);
+}
+.stat-body {
+  min-width: 0;
+}
+.stat-value {
+  font-size: 22px;
+  font-weight: 700;
+  color: var(--text);
+  line-height: 1.25;
+  font-variant-numeric: tabular-nums;
+}
+.stat-value.small {
+  font-size: 17px;
+  line-height: 1.6;
+  overflow-wrap: anywhere;
+}
+.stat-label {
+  margin-top: 3px;
+  color: var(--muted);
+  font-size: 12.5px;
+}
+.stat-meta {
+  margin-top: 4px;
+  color: var(--faint);
+  font-size: 11.5px;
+  line-height: 1.45;
+  overflow-wrap: anywhere;
+}
+.notice-row {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  margin-bottom: 16px;
+}
+.notice-item {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 10px 14px;
+  border-radius: 12px;
+  border: 1px solid rgba(127, 143, 255, 0.28);
+  background: rgba(127, 143, 255, 0.09);
+  color: #c5ceff;
+  font-size: 12.5px;
+  text-decoration: none;
+  transition: background 0.15s ease;
+}
+.notice-item:hover {
+  background: rgba(127, 143, 255, 0.15);
+}
+.notice-item.danger {
+  border-color: rgba(255, 123, 134, 0.32);
+  background: rgba(255, 123, 134, 0.09);
+  color: #ffb7bd;
+}
+.overview-grid {
+  display: grid;
+  grid-template-columns: minmax(0, 1.1fr) minmax(0, 0.9fr);
+  gap: 16px;
+  align-items: start;
+}
+.table-panel {
+  padding: 18px 20px;
+}
+.section-head {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 12px;
+  margin-bottom: 14px;
+}
+.section-head h2 {
+  margin: 0;
+  font-size: 16px;
+}
+.section-head p {
+  margin: 4px 0 0;
+  color: var(--muted);
+  font-size: 12px;
+}
+.game-link {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  color: #aab7ff;
+}
+.engine-pill {
+  display: inline-block;
+  padding: 2px 7px;
+  border-radius: 6px;
+  font-size: 11px;
+  font-weight: 700;
+  background: rgba(127, 143, 255, 0.14);
+  color: #aab7ff;
+}
+.engine-pill.mz {
+  background: rgba(95, 227, 192, 0.12);
+  color: #7ef0d2;
+}
+.audit-list {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+.audit-row {
+  padding: 10px 12px;
+  border: 1px solid var(--line);
+  border-radius: 11px;
+  background: rgba(8, 10, 18, 0.26);
+}
+.audit-row-head {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+.audit-user {
+  color: var(--text);
+  font-size: 12px;
+  font-weight: 600;
+}
+.audit-time {
+  margin-left: auto;
+  color: var(--faint);
+  font-size: 11px;
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+.audit-detail {
+  margin-top: 6px;
+  color: var(--muted);
+  font-size: 12px;
+  line-height: 1.55;
+  overflow-wrap: anywhere;
+}
+.empty-inline {
+  padding: 26px 0;
+  text-align: center;
+  color: var(--muted);
+  font-size: 13px;
+}
+@media (max-width: 1080px) {
+  .stat-grid {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+  .overview-grid {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}
+@media (max-width: 560px) {
+  .stat-grid {
+    grid-template-columns: minmax(0, 1fr);
+  }
+  .stat-card {
+    align-items: center;
+  }
+}
+</style>

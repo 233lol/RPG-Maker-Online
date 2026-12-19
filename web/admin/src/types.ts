@@ -26,6 +26,63 @@ export interface GameSummary {
   playtime_seconds?: number;
   save_count: number;
   save_bytes: number;
+  rating_avg?: number;
+  rating_count?: number;
+}
+
+export interface GameReview {
+  game_id: number;
+  user_id: number;
+  username: string;
+  rating: number;
+  comment: string;
+  created_at: number;
+  updated_at: number;
+}
+
+export interface Announcement {
+  id: number;
+  title: string;
+  body: string;
+  level: "info" | "success" | "warning" | "error" | string;
+  active: boolean;
+  created_by?: number;
+  created_at: number;
+  updated_at: number;
+}
+
+export interface OverviewGame {
+  game_id: number;
+  name: string;
+  engine: "mv" | "mz" | string;
+  playtime_seconds: number;
+  play_count: number;
+}
+
+export interface AdminOverview {
+  users: number;
+  admins: number;
+  disabled_users: number;
+  games: number;
+  enabled_games: number;
+  save_files: number;
+  save_bytes: number;
+  revisions: number;
+  snapshots: number;
+  reviews: number;
+  rating_avg: number;
+  announcements: number;
+  active_announcements: number;
+  active_sessions: number;
+  active_runtime_sessions: number;
+  blob_count: number;
+  blob_bytes: number;
+  playtime_seconds: number;
+  error_events: number;
+  audit_logs: number;
+  db_bytes: number;
+  top_games: OverviewGame[];
+  recent_audit: AuditLog[];
 }
 
 export interface GameFull {
@@ -155,6 +212,10 @@ export interface GameDetail {
   events?: EventItem[];
   root_exists?: boolean;
   web_root?: string;
+  rating_avg?: number;
+  rating_count?: number;
+  my_review?: GameReview | null;
+  reviews?: GameReview[];
 }
 
 export interface Candidate {

@@ -19,8 +19,8 @@ import {
   VideoPlay,
   Warning,
 } from "@element-plus/icons-vue";
-import { api } from "../api";
-import type { EventItem, GameDetail, Revision, SaveMeta, Snapshot } from "../types";
+import { api, auth } from "../api";
+import type { EventItem, GameDetail, GameReview, Revision, SaveMeta, Snapshot } from "../types";
 import { t, locale } from "../i18n";
 
 const route = useRoute();
@@ -92,12 +92,23 @@ const eventLevel = ref("all");
 const eventsHasMore = ref(false);
 const eventsLoading = ref(false);
 
+const reviewDraft = reactive({ rating: 0, comment: "" });
+const reviewSaving = ref(false);
+const deletingReviewId = ref<number | null>(null);
+
+function syncReviewDraft() {
+  const mine = detail.value?.my_review;
+  reviewDraft.rating = mine?.rating || 0;
+  reviewDraft.comment = mine?.comment || "";
+}
+
 async function load(silent = false) {
   if (!silent) loading.value = true;
   error.value = "";
   try {
     const d = await api<GameDetail>(`/games/${id}`);
     detail.value = d;
+    syncReviewDraft();
     events.value = d.events || [];
     eventsHasMore.value = (d.events?.length || 0) >= 20;
     eventLevel.value = "all";
@@ -105,6 +116,81 @@ async function load(silent = false) {
     error.value = e?.message || "读取游戏详情失败";
   } finally {
     loading.value = false;
+  }
+}
+
+async function saveReview() {
+  if (reviewDraft.rating < 1 || reviewDraft.rating > 5) {
+    ElMessage.warning(t("请先选择 1-5 星评分"));
+    return;
+  }
+  const had = !!detail.value?.my_review;
+  reviewSaving.value = true;
+  try {
+    await api(`/games/${id}/review`, {
+      method: "POST",
+      body: { rating: reviewDraft.rating, comment: reviewDraft.comment.trim() },
+    });
+    ElMessage.success(had ? t("评价已更新") : t("评价已提交"));
+    await load(true);
+  } catch (e: any) {
+    ElMessage.error(e?.message || t("保存评价失败"));
+  } finally {
+    reviewSaving.value = false;
+  }
+}
+
+async function deleteMyReview() {
+  try {
+    await ElMessageBox.confirm(t("确定删除你对这个游戏的评价吗？"), t("删除我的评价"), {
+      type: "warning",
+      confirmButtonText: t("删除评价"),
+      cancelButtonText: t("取消"),
+      confirmButtonClass: "el-button--danger",
+    });
+  } catch {
+    return;
+  }
+  reviewSaving.value = true;
+  try {
+    await api(`/games/${id}/review`, { method: "DELETE" });
+    ElMessage.success(t("评价已删除"));
+    await load(true);
+  } catch (e: any) {
+    ElMessage.error(e?.message || t("删除评价失败"));
+  } finally {
+    reviewSaving.value = false;
+  }
+}
+
+async function deleteReview(rev: GameReview) {
+  if (rev.user_id === auth.user?.id) {
+    await deleteMyReview();
+    return;
+  }
+  try {
+    await ElMessageBox.confirm(
+      t("确定删除玩家“{name}”对游戏的评价吗？", { name: rev.username || `#${rev.user_id}` }),
+      t("删除玩家评价"),
+      {
+        type: "warning",
+        confirmButtonText: t("删除评价"),
+        cancelButtonText: t("取消"),
+        confirmButtonClass: "el-button--danger",
+      }
+    );
+  } catch {
+    return;
+  }
+  deletingReviewId.value = rev.user_id;
+  try {
+    await api(`/games/${id}/reviews/${rev.user_id}`, { method: "DELETE" });
+    ElMessage.success(t("评价已删除"));
+    await load(true);
+  } catch (e: any) {
+    ElMessage.error(e?.message || t("删除评价失败"));
+  } finally {
+    deletingReviewId.value = null;
   }
 }
 
@@ -555,6 +641,7 @@ function levelLabel(level: string): string {
             <span v-else-if="detail.root_exists === false" class="state-badge off">{{ t("原目录丢失") }}</span>
             <span v-else class="state-badge on">{{ t("可运行") }}</span>
             <span v-if="detail.favorite" class="state-badge fav">{{ t("已收藏") }}</span>
+            <span v-if="detail.rating_count" class="state-badge fav">{{ (detail.rating_avg || 0).toFixed(1) }} ★ ({{ detail.rating_count }})</span>
           </div>
           <h1>{{ detail.game.name }}</h1>
           <p class="hero-desc">{{ detail.game.description || t("这个游戏还没有简介。管理员可以在游戏详情中补充介绍和标签。") }}</p>
@@ -739,6 +826,77 @@ function levelLabel(level: string): string {
           <el-icon :size="34" style="color: var(--faint)"><Camera /></el-icon>
           <div class="big">{{ t("还没有存档快照") }}</div>
           <p>{{ t("在重要剧情节点或尝试危险操作前创建一个快照，之后可以一键把整套云端存档恢复到当时的状态。") }}</p>
+        </div>
+      </section>
+
+      <!-- reviews -->
+      <section class="panel reviews-panel">
+        <div class="section-head">
+          <div>
+            <h2>{{ t("玩家评价") }}</h2>
+            <p>{{ t("评分与评价对所有玩家可见；每位玩家每个游戏只能提交一条评价，可随时修改或删除。") }}</p>
+          </div>
+          <div class="rating-summary">
+            <el-rate :model-value="detail.rating_avg || 0" disabled allow-half />
+            <span class="rating-score">{{ detail.rating_count ? (detail.rating_avg || 0).toFixed(1) : t("暂无评分") }}</span>
+            <span class="rating-count">{{ t("{n} 条评价", { n: detail.rating_count || 0 }) }}</span>
+          </div>
+        </div>
+
+        <div class="review-editor">
+          <div class="review-editor-head">
+            <strong>{{ detail.my_review ? t("我的评价") : t("写下你的评价") }}</strong>
+            <span v-if="detail.my_review" class="review-edited">
+              {{ t("上次更新：") }}{{ formatDateTime(detail.my_review.updated_at) }}
+            </span>
+          </div>
+          <div class="review-form-grid">
+            <el-rate v-model="reviewDraft.rating" size="large" />
+            <el-input
+              v-model="reviewDraft.comment"
+              type="textarea"
+              :rows="3"
+              maxlength="500"
+              show-word-limit
+              :placeholder="t('分享你的游玩感受（可选）…')"
+            />
+          </div>
+          <div class="review-editor-actions">
+            <el-button type="primary" :loading="reviewSaving" :disabled="reviewDraft.rating < 1" @click="saveReview">
+              {{ detail.my_review ? t("更新评价") : t("提交评价") }}
+            </el-button>
+            <el-button v-if="detail.my_review" type="danger" plain :loading="reviewSaving" @click="deleteMyReview">
+              {{ t("删除我的评价") }}
+            </el-button>
+          </div>
+        </div>
+
+        <div v-if="(detail.reviews || []).length" class="review-list">
+          <div v-for="rev in detail.reviews || []" :key="rev.user_id" class="review-item">
+            <div class="review-item-head">
+              <span class="review-author">{{ rev.username || t("玩家") }}</span>
+              <el-rate :model-value="rev.rating" disabled size="small" />
+              <span class="review-time">{{ formatDateTime(rev.updated_at) }}</span>
+              <el-button
+                v-if="detail.is_admin"
+                link
+                type="danger"
+                size="small"
+                class="review-admin-del"
+                :loading="deletingReviewId === rev.user_id"
+                @click="deleteReview(rev)"
+              >
+                <el-icon><Delete /></el-icon>{{ t("删除评价") }}
+              </el-button>
+            </div>
+            <p v-if="rev.comment" class="review-comment">{{ rev.comment }}</p>
+            <p v-else class="review-comment muted">{{ t("该玩家只留下了评分。") }}</p>
+          </div>
+        </div>
+        <div v-else class="empty-box small">
+          <el-icon :size="30" style="color: var(--faint)"><StarFilled /></el-icon>
+          <div class="big">{{ t("还没有玩家评价") }}</div>
+          <p>{{ t("成为第一个评价这个游戏的玩家吧。") }}</p>
         </div>
       </section>
 
@@ -1090,6 +1248,7 @@ function levelLabel(level: string): string {
 
 .saves-panel,
 .snapshots-panel,
+.reviews-panel,
 .admin-panel {
   padding: 22px 24px 24px;
   margin-bottom: 18px;
@@ -1347,6 +1506,97 @@ function levelLabel(level: string): string {
   line-height: 1.65;
 }
 
+.rating-summary {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+.rating-score {
+  font-size: 18px;
+  font-weight: 700;
+  color: #ffd18a;
+  font-variant-numeric: tabular-nums;
+}
+.rating-count {
+  color: var(--muted);
+  font-size: 12px;
+}
+.review-editor {
+  padding: 14px 16px;
+  border: 1px solid var(--line);
+  border-radius: 13px;
+  background: rgba(8, 10, 18, 0.28);
+  margin-bottom: 18px;
+}
+.review-editor-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  flex-wrap: wrap;
+  margin-bottom: 10px;
+  font-size: 13.5px;
+}
+.review-edited {
+  color: var(--faint);
+  font-size: 11.5px;
+}
+.review-form-grid {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+.review-form-grid :deep(.el-textarea__inner) {
+  background: rgba(8, 10, 18, 0.42);
+  border-radius: 10px;
+}
+.review-editor-actions {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+  margin-top: 12px;
+}
+.review-list {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+.review-item {
+  padding: 12px 14px;
+  border: 1px solid var(--line);
+  border-radius: 12px;
+  background: rgba(255, 255, 255, 0.022);
+}
+.review-item-head {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+.review-author {
+  font-size: 13px;
+  font-weight: 600;
+  color: var(--text);
+}
+.review-time {
+  color: var(--faint);
+  font-size: 11.5px;
+  font-variant-numeric: tabular-nums;
+}
+.review-admin-del {
+  margin-left: auto;
+}
+.review-comment {
+  margin: 7px 0 0;
+  color: var(--muted);
+  font-size: 13px;
+  line-height: 1.65;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+
 @media (max-width: 960px) {
   .stat-grid {
     grid-template-columns: repeat(2, 1fr);
@@ -1374,6 +1624,7 @@ function levelLabel(level: string): string {
   }
   .saves-panel,
   .snapshots-panel,
+  .reviews-panel,
   .admin-panel {
     padding: 18px 16px 18px;
   }

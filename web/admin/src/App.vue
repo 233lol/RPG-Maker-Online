@@ -1,12 +1,12 @@
 <script setup lang="ts">
-import { computed, reactive, ref } from "vue";
+import { computed, reactive, ref, watch } from "vue";
 import { useRoute, useRouter } from "vue-router";
 import { ElMessage, ElMessageBox } from "element-plus";
-import { Key, Monitor, VideoPlay, Setting, User, SwitchButton, Document, TrendCharts, Sunny, Moon } from "@element-plus/icons-vue";
+import { Key, Monitor, VideoPlay, Setting, User, SwitchButton, Document, TrendCharts, Sunny, Moon, DataAnalysis, Bell, Close } from "@element-plus/icons-vue";
 import zhCn from "element-plus/es/locale/lang/zh-cn";
 import enLocale from "element-plus/es/locale/lang/en";
 import { auth, api } from "./api";
-import type { ManagerSession } from "./types";
+import type { Announcement, ManagerSession } from "./types";
 import { t, locale, toggleLocale } from "./i18n";
 import { theme, toggleTheme } from "./theme";
 
@@ -91,6 +91,61 @@ function formatSessionTime(ts: number): string {
   });
 }
 
+const DISMISSED_KEY = "rmo_dismissed_announcements";
+const announcements = ref<Announcement[]>([]);
+const dismissedAnnouncements = ref<Record<string, number>>({});
+
+function loadDismissedAnnouncements() {
+  try {
+    const raw = localStorage.getItem(DISMISSED_KEY);
+    if (raw) {
+      const parsed = JSON.parse(raw);
+      dismissedAnnouncements.value = parsed && typeof parsed === "object" ? parsed : {};
+    }
+  } catch {
+    dismissedAnnouncements.value = {};
+  }
+}
+
+function dismissAnnouncement(a: Announcement) {
+  dismissedAnnouncements.value = { ...dismissedAnnouncements.value, [String(a.id)]: a.updated_at };
+  try {
+    localStorage.setItem(DISMISSED_KEY, JSON.stringify(dismissedAnnouncements.value));
+  } catch {
+    /* ignore */
+  }
+}
+
+const visibleAnnouncements = computed(() =>
+  announcements.value.filter((a) => dismissedAnnouncements.value[String(a.id)] !== a.updated_at)
+);
+
+async function loadAnnouncements() {
+  if (!auth.user) {
+    announcements.value = [];
+    return;
+  }
+  try {
+    const res = await api<{ announcements: Announcement[] }>("/announcements");
+    announcements.value = res.announcements || [];
+  } catch {
+    /* announcements are an enhancement; ignore fetch failures */
+  }
+}
+
+watch(
+  () => auth.user?.id,
+  (id) => {
+    if (id) {
+      loadDismissedAnnouncements();
+      void loadAnnouncements();
+    } else {
+      announcements.value = [];
+    }
+  },
+  { immediate: true }
+);
+
 async function revokeSession(s: ManagerSession) {
   try {
     await ElMessageBox.confirm(
@@ -146,9 +201,17 @@ async function revokeSession(s: ManagerSession) {
             <span>{{ t("游玩统计") }}</span>
           </router-link>
           <template v-if="auth.user?.role === 'admin'">
+            <router-link to="/admin/overview" class="nav-link">
+              <el-icon><DataAnalysis /></el-icon>
+              <span>{{ t("管理概览") }}</span>
+            </router-link>
             <router-link to="/admin/games" class="nav-link">
               <el-icon><Setting /></el-icon>
               <span>{{ t("游戏管理") }}</span>
+            </router-link>
+            <router-link to="/admin/announcements" class="nav-link">
+              <el-icon><Bell /></el-icon>
+              <span>{{ t("公告管理") }}</span>
             </router-link>
             <router-link to="/admin/users" class="nav-link">
               <el-icon><User /></el-icon>
@@ -190,6 +253,18 @@ async function revokeSession(s: ManagerSession) {
       </header>
 
       <main class="main">
+        <div v-if="visibleAnnouncements.length" class="announcement-stack">
+          <div v-for="a in visibleAnnouncements" :key="a.id" class="announcement-banner" :class="a.level">
+            <el-icon class="ann-icon"><Bell /></el-icon>
+            <div class="ann-body">
+              <strong>{{ a.title }}</strong>
+              <p>{{ a.body }}</p>
+            </div>
+            <button class="ann-close" :title="t('关闭')" :aria-label="t('关闭')" @click="dismissAnnouncement(a)">
+              <el-icon><Close /></el-icon>
+            </button>
+          </div>
+        </div>
         <router-view v-slot="{ Component }">
           <transition name="page" mode="out-in">
             <component :is="Component" :key="route.fullPath" />
@@ -260,6 +335,93 @@ async function revokeSession(s: ManagerSession) {
 </template>
 
 <style scoped>
+.announcement-stack {
+  width: 100%;
+  max-width: 1260px;
+  margin: 0 auto;
+  padding: 18px 28px 0;
+  padding-left: max(28px, env(safe-area-inset-left));
+  padding-right: max(28px, env(safe-area-inset-right));
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+.announcement-banner {
+  display: flex;
+  align-items: flex-start;
+  gap: 10px;
+  padding: 11px 13px;
+  border-radius: 13px;
+  border: 1px solid rgba(127, 143, 255, 0.28);
+  background: rgba(127, 143, 255, 0.1);
+  color: var(--text);
+}
+.announcement-banner.success {
+  border-color: rgba(92, 201, 142, 0.32);
+  background: rgba(92, 201, 142, 0.1);
+}
+.announcement-banner.warning {
+  border-color: rgba(255, 182, 92, 0.34);
+  background: rgba(255, 182, 92, 0.1);
+}
+.announcement-banner.error {
+  border-color: rgba(255, 123, 134, 0.36);
+  background: rgba(255, 123, 134, 0.11);
+}
+.ann-icon {
+  flex: none;
+  margin-top: 2px;
+  color: var(--accent);
+  font-size: 16px;
+}
+.announcement-banner.success .ann-icon {
+  color: #6fd49a;
+}
+.announcement-banner.warning .ann-icon {
+  color: var(--warn);
+}
+.announcement-banner.error .ann-icon {
+  color: var(--danger);
+}
+.ann-body {
+  flex: 1;
+  min-width: 0;
+}
+.ann-body strong {
+  display: block;
+  font-size: 13.5px;
+  line-height: 1.45;
+}
+.ann-body p {
+  margin: 3px 0 0;
+  color: var(--muted);
+  font-size: 12.5px;
+  line-height: 1.6;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+.ann-close {
+  flex: none;
+  display: grid;
+  place-items: center;
+  width: 26px;
+  height: 26px;
+  border: 0;
+  border-radius: 8px;
+  background: transparent;
+  color: var(--muted);
+  cursor: pointer;
+  transition: all 0.15s ease;
+}
+.ann-close:hover {
+  color: var(--text);
+  background: rgba(255, 255, 255, 0.08);
+}
+@media (max-width: 720px) {
+  .announcement-stack {
+    padding: 14px 14px 0;
+  }
+}
 .sessions-hint {
   margin: 0 0 14px;
 }
