@@ -240,6 +240,15 @@ func (s *Store) migrate() error {
 			data BLOB NOT NULL,
 			size INTEGER NOT NULL
 		)`,
+		`CREATE TABLE IF NOT EXISTS audit_logs (
+			id INTEGER PRIMARY KEY AUTOINCREMENT,
+			user_id INTEGER REFERENCES users(id) ON DELETE SET NULL,
+			username TEXT NOT NULL DEFAULT '',
+			action TEXT NOT NULL,
+			detail TEXT NOT NULL DEFAULT '',
+			ip TEXT NOT NULL DEFAULT '',
+			created_at INTEGER NOT NULL
+		)`,
 		`CREATE INDEX IF NOT EXISTS idx_saves_user_game ON save_files(user_id, game_id)`,
 		`CREATE INDEX IF NOT EXISTS idx_revisions_file ON save_revisions(save_file_id, version DESC)`,
 		`CREATE INDEX IF NOT EXISTS idx_events_game ON game_events(game_id, id DESC)`,

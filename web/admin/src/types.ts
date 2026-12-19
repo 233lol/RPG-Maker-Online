@@ -97,6 +97,16 @@ export interface ManagerSession {
   current: boolean;
 }
 
+export interface AuditLog {
+  id: number;
+  user_id?: number;
+  username: string;
+  action: string;
+  detail: string;
+  ip: string;
+  created_at: number;
+}
+
 export interface GameDetail {
   game: GameFull;
   favorite: boolean;

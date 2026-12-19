@@ -339,6 +339,7 @@ func (a *App) handleSnapshots(w http.ResponseWriter, r *http.Request, gameID int
 			writeError(w, 500, "删除快照失败")
 			return
 		}
+		a.audit(r, &u, "", "snapshot_delete", fmt.Sprintf("游戏 #%d：删除快照 #%d", gameID, sid))
 		writeJSON(w, 200, map[string]any{"ok": true})
 	case len(parts) == 2 && parts[1] == "restore" && r.Method == http.MethodPost:
 		restored, removed, err := a.store.RestoreSnapshot(u.ID, gameID, sid, a.cfg.HistoryKeep)
@@ -354,6 +355,7 @@ func (a *App) handleSnapshots(w http.ResponseWriter, r *http.Request, gameID int
 			writeError(w, 500, "回滚快照失败")
 			return
 		}
+		a.audit(r, &u, "", "snapshot_restore", fmt.Sprintf("游戏 #%d：回滚快照 #%d（恢复 %d，移除 %d）", gameID, sid, len(restored), len(removed)))
 		writeJSON(w, 200, map[string]any{"restored": restored, "removed": removed})
 	case len(parts) == 2 && parts[1] == "download" && r.Method == http.MethodGet:
 		snap, files, err := a.store.GetSnapshot(u.ID, gameID, sid)
@@ -417,5 +419,6 @@ func (a *App) createSnapshot(w http.ResponseWriter, r *http.Request, u User, gam
 		writeError(w, 500, "创建快照失败")
 		return
 	}
+	a.audit(r, &u, "", "snapshot_create", fmt.Sprintf("游戏 #%d：创建快照 #%d（%s，%d 个文件）", gameID, snap.ID, snap.Name, snap.FileCount))
 	writeJSON(w, 201, map[string]any{"snapshot": snap})
 }

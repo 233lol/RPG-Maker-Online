@@ -355,6 +355,7 @@ func (a *App) handleSaves(w http.ResponseWriter, r *http.Request, gameID int64, 
 				writeError(w, 500, "删除失败")
 				return
 			}
+			a.audit(r, &u, "", "save_delete", game.Name+" / "+f.Name)
 			writeJSON(w, 200, map[string]any{"save": meta})
 			return
 		}
@@ -397,6 +398,7 @@ func (a *App) handleSaves(w http.ResponseWriter, r *http.Request, gameID int64, 
 			writeError(w, 500, "恢复失败")
 			return
 		}
+		a.audit(r, &u, "", "save_restore", fmt.Sprintf("%s / %s → v%d", game.Name, f.Name, req.Version))
 		writeJSON(w, 200, map[string]any{"save": meta})
 	case len(parts) == 4 && parts[1] == "revisions" && parts[3] == "download" && r.Method == http.MethodGet:
 		ver, err := strconv.ParseInt(parts[2], 10, 64)
@@ -536,6 +538,7 @@ func (a *App) importSaves(w http.ResponseWriter, r *http.Request, u User, gameID
 		writeError(w, 400, "没有收到存档文件")
 		return
 	}
+	a.audit(r, &u, "", "save_import", fmt.Sprintf("游戏 #%d：导入 %d 个文件", gameID, len(done)))
 	writeJSON(w, 200, map[string]any{"imported": done, "skipped": skipped})
 }
 
@@ -611,6 +614,7 @@ func (a *App) exportSaves(w http.ResponseWriter, r *http.Request, u User, gameID
 	w.Header().Set("Content-Type", "application/zip")
 	w.Header().Set("Content-Disposition", fmt.Sprintf(`attachment; filename="game-%d-saves.zip"`, gameID))
 	w.Header().Set("Cache-Control", "no-store")
+	a.audit(r, &u, "", "save_export", fmt.Sprintf("游戏 #%d：导出 %d 个存档文件", gameID, len(files)))
 	zw := zip.NewWriter(w)
 	for _, f := range files {
 		fw, err := zw.Create(f.Name)
@@ -641,6 +645,8 @@ func (a *App) apiAdmin(w http.ResponseWriter, r *http.Request) {
 			"history_keep": a.cfg.HistoryKeep, "game_domain": a.cfg.GameBaseDomain,
 			"allow_registration": a.cfg.AllowOpenRegistr, "snapshot_limit": a.cfg.SnapshotLimit,
 		})
+	case rest == "audit" && r.Method == http.MethodGet:
+		a.handleAdminAudit(w, r)
 	case rest == "backup" && r.Method == http.MethodGet:
 		a.handleAdminBackup(w, r)
 	case rest == "scan" && r.Method == http.MethodPost:
@@ -676,6 +682,7 @@ func (a *App) apiAdmin(w http.ResponseWriter, r *http.Request) {
 		added := []Game{}
 		skipped := []string{}
 		failed := []map[string]string{}
+		names := []string{}
 		for _, p := range req.Paths {
 			g, cand, err := a.RegisterGame(p)
 			if err != nil {
@@ -687,6 +694,10 @@ func (a *App) apiAdmin(w http.ResponseWriter, r *http.Request) {
 				continue
 			}
 			added = append(added, g)
+			names = append(names, g.Name)
+		}
+		if len(names) > 0 {
+			a.audit(r, &u, "", "game_register", "登记游戏："+strings.Join(names, "、"))
 		}
 		writeJSON(w, 200, map[string]any{"added": added, "skipped": skipped, "failed": failed})
 	case rest == "users" || strings.HasPrefix(rest, "users/"):
@@ -725,6 +736,9 @@ func (a *App) handleAdminBackup(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	name := "rmo-backup-" + time.Now().Format("20060102-150405") + ".db"
+	if me, ok := a.currentManagerUser(r); ok {
+		a.audit(r, &me, "", "backup_download", "下载数据库在线备份")
+	}
 	w.Header().Set("Content-Type", "application/octet-stream")
 	w.Header().Set("Content-Disposition", fmt.Sprintf(`attachment; filename="%s"`, name))
 	w.Header().Set("Cache-Control", "no-store")
@@ -762,14 +776,21 @@ func (a *App) apiAdminGame(w http.ResponseWriter, r *http.Request, admin User, r
 			writeError(w, 400, err.Error())
 			return
 		}
+		a.audit(r, &admin, "", "import_local_saves", fmt.Sprintf("%s：导入 %d 个（未变化 %d，跳过 %d）", g.Name, len(res.Imported), len(res.Unchanged), len(res.Skipped)))
 		writeJSON(w, 200, res)
 		return
 	}
 	if len(parts) == 1 && r.Method == http.MethodDelete {
+		g, err := a.store.GetGame(id)
+		if err != nil {
+			writeError(w, 404, "游戏不存在")
+			return
+		}
 		if err := a.store.DeleteGame(id); err != nil {
 			writeError(w, 500, "删除失败")
 			return
 		}
+		a.audit(r, &admin, "", "game_delete", "移除游戏登记："+g.Name)
 		writeJSON(w, 200, map[string]any{"ok": true})
 		return
 	}
@@ -779,6 +800,7 @@ func (a *App) apiAdminGame(w http.ResponseWriter, r *http.Request, admin User, r
 			writeError(w, 400, err.Error())
 			return
 		}
+		a.audit(r, &admin, "", "game_refresh", "刷新游戏信息："+g.Name)
 		writeJSON(w, 200, map[string]any{"game": g})
 		return
 	}

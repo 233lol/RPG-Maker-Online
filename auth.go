@@ -235,6 +235,7 @@ func (a *App) handleSetup(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	a.startManagerSession(w, r, u.ID)
+	a.audit(r, &u, u.Username, "setup", "初始化管理员账号")
 	writeJSON(w, 201, map[string]any{"user": u})
 }
 
@@ -356,15 +357,18 @@ func (a *App) handleLogin(w http.ResponseWriter, r *http.Request) {
 	u, err := a.store.GetUserByUsername(strings.TrimSpace(req.Username))
 	if err != nil || !verifyPassword(req.Password, u.PasswordHash) {
 		a.recordLoginFailure(limitKey)
+		a.audit(r, nil, strings.TrimSpace(req.Username), "login_failed", "用户名或密码错误")
 		writeError(w, 401, "用户名或密码错误")
 		return
 	}
 	if u.Disabled {
+		a.audit(r, nil, u.Username, "login_failed", "账号已被禁用")
 		writeError(w, 403, "账号已被禁用")
 		return
 	}
 	a.clearLoginAttempts(limitKey)
 	a.startManagerSession(w, r, u.ID)
+	a.audit(r, &u, u.Username, "login", requestUserAgent(r))
 	writeJSON(w, 200, map[string]any{"user": u})
 }
 
@@ -415,6 +419,7 @@ func (a *App) handleChangePassword(w http.ResponseWriter, r *http.Request) {
 	}
 	_ = a.store.DeleteOtherSessions(u.ID, keep)
 	a.store.DeleteRuntimeSessionsByUser(u.ID)
+	a.audit(r, &u, "", "password_change", "修改密码并退出其他会话")
 	writeJSON(w, 200, map[string]any{"ok": true})
 }
 
@@ -427,8 +432,12 @@ func (a *App) handleLogout(w http.ResponseWriter, r *http.Request) {
 		writeError(w, 403, "跨站请求被拒绝")
 		return
 	}
+	u, _ := a.currentManagerUser(r)
 	if tok := bearerOrCookie(r); tok != "" {
 		_ = a.store.DeleteSession(sha256hex(tok))
+	}
+	if u.ID != 0 {
+		a.audit(r, &u, "", "logout", "")
 	}
 	a.setSessionCookie(w, "", -1)
 	writeJSON(w, 200, map[string]any{"ok": true})
@@ -481,6 +490,7 @@ func (a *App) handleRegister(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	a.startManagerSession(w, r, u.ID)
+	a.audit(r, &u, u.Username, "register", "自助注册")
 	writeJSON(w, 201, map[string]any{"user": u})
 }
 
@@ -525,6 +535,7 @@ func (a *App) handleMeSessions(w http.ResponseWriter, r *http.Request) {
 			writeError(w, 404, "登录会话不存在或已失效")
 			return
 		}
+		a.audit(r, &u, "", "session_revoke", "撤销登录会话 "+id)
 		writeJSON(w, 200, map[string]any{"ok": true})
 	default:
 		writeError(w, 405, "method not allowed")
@@ -584,6 +595,8 @@ func (a *App) handleAdminUsers(w http.ResponseWriter, r *http.Request) {
 			writeError(w, 409, "用户名已存在")
 			return
 		}
+		me, _ := a.currentManagerUser(r)
+		a.audit(r, &me, "", "user_create", fmt.Sprintf("创建用户 %s（角色 %s）", req.Username, req.Role))
 		writeJSON(w, 201, map[string]any{"user": u})
 	default:
 		writeError(w, 405, "method not allowed")
@@ -604,7 +617,8 @@ func (a *App) handleAdminUserByID(w http.ResponseWriter, r *http.Request) {
 			writeError(w, 400, "请在顶部栏退出当前账号")
 			return
 		}
-		if _, err := a.store.GetUser(id); err != nil {
+		target, err := a.store.GetUser(id)
+		if err != nil {
 			writeError(w, 404, "用户不存在")
 			return
 		}
@@ -613,6 +627,7 @@ func (a *App) handleAdminUserByID(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		a.store.DeleteRuntimeSessionsByUser(id)
+		a.audit(r, &me, "", "user_force_logout", "强制用户 "+target.Username+" 下线")
 		writeJSON(w, 200, map[string]any{"ok": true})
 		return
 	}
@@ -685,6 +700,26 @@ func (a *App) handleAdminUserByID(w http.ResponseWriter, r *http.Request) {
 			}
 			a.store.DeleteRuntimeSessionsByUser(id)
 		}
+		changes := []string{}
+		if role != target.Role {
+			changes = append(changes, "角色 "+target.Role+"→"+role)
+		}
+		if disabled != target.Disabled {
+			if disabled {
+				changes = append(changes, "禁用账号")
+			} else {
+				changes = append(changes, "启用账号")
+			}
+		}
+		if req.QuotaBytes != nil {
+			changes = append(changes, fmt.Sprintf("配额=%d", *req.QuotaBytes))
+		}
+		if req.Password != nil {
+			changes = append(changes, "重置密码")
+		}
+		if len(changes) > 0 {
+			a.audit(r, &me, "", "user_update", "用户 "+target.Username+"："+strings.Join(changes, "，"))
+		}
 		u, _ := a.store.GetUser(id)
 		writeJSON(w, 200, map[string]any{"user": u})
 		return
@@ -694,10 +729,16 @@ func (a *App) handleAdminUserByID(w http.ResponseWriter, r *http.Request) {
 			writeError(w, 400, "不能删除自己")
 			return
 		}
+		target, err := a.store.GetUser(id)
+		if err != nil {
+			writeError(w, 404, "用户不存在")
+			return
+		}
 		if err := a.store.DeleteUser(id); err != nil {
 			writeError(w, 500, "删除失败")
 			return
 		}
+		a.audit(r, &me, "", "user_delete", "删除用户 "+target.Username)
 		writeJSON(w, 200, map[string]any{"ok": true})
 		return
 	}

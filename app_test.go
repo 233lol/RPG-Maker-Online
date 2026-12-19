@@ -1107,6 +1107,92 @@ func TestAdminForceLogoutAndPasswordResetRevokesSessions(t *testing.T) {
 	}
 }
 
+func TestAuditLogRecordsSecurityEvents(t *testing.T) {
+	env := newTestEnv(t)
+	env.setupAndRegister()
+	jsonHdr := map[string]string{"Content-Type": "application/json", "Origin": "http://localhost"}
+
+	// Failed login (wrong password) is audited.
+	res := env.request(http.MethodPost, "localhost", "/api/v1/login",
+		jsonBody(t, map[string]string{"username": "admin", "password": "wrong"}), nil, jsonHdr)
+	res.Body.Close()
+	if res.StatusCode != 401 {
+		t.Fatalf("bad login status=%d", res.StatusCode)
+	}
+	// Successful login is audited.
+	res = env.request(http.MethodPost, "localhost", "/api/v1/login",
+		jsonBody(t, map[string]string{"username": "admin", "password": "password123"}), nil, jsonHdr)
+	res.Body.Close()
+	if res.StatusCode != 200 {
+		t.Fatalf("login status=%d", res.StatusCode)
+	}
+	// Admin action creating a user is audited.
+	res = env.request(http.MethodPost, "localhost", "/api/v1/admin/users",
+		jsonBody(t, map[string]string{"username": "player2", "password": "pass12345", "role": "user"}),
+		[]*http.Cookie{env.cookie}, jsonHdr)
+	if res.StatusCode != 201 {
+		t.Fatalf("create user status=%d body=%s", res.StatusCode, readBody(t, res))
+	}
+	res.Body.Close()
+
+	fetch := func(query string) []AuditLog {
+		res := env.request(http.MethodGet, "localhost", "/api/v1/admin/audit"+query, nil, []*http.Cookie{env.cookie}, nil)
+		if res.StatusCode != 200 {
+			t.Fatalf("audit status=%d body=%s", res.StatusCode, readBody(t, res))
+		}
+		var out struct {
+			Logs []AuditLog `json:"logs"`
+		}
+		if err := json.NewDecoder(res.Body).Decode(&out); err != nil {
+			t.Fatal(err)
+		}
+		res.Body.Close()
+		return out.Logs
+	}
+	all := fetch("?limit=50")
+	if len(all) < 4 {
+		t.Fatalf("audit log entries = %d, want >= 4 (%+v)", len(all), all)
+	}
+	seen := map[string]AuditLog{}
+	for _, e := range all {
+		seen[e.Action] = e
+		if e.IP == "" {
+			t.Fatalf("audit entry missing IP: %+v", e)
+		}
+	}
+	for _, action := range []string{"setup", "login_failed", "login", "user_create"} {
+		if _, ok := seen[action]; !ok {
+			t.Fatalf("missing audit action %q in %+v", action, all)
+		}
+	}
+	if seen["login_failed"].Username != "admin" || seen["user_create"].Username != "admin" {
+		t.Fatalf("unexpected audit usernames: %+v", seen)
+	}
+	if !strings.Contains(seen["user_create"].Detail, "player2") {
+		t.Fatalf("user_create detail = %q", seen["user_create"].Detail)
+	}
+	// Pagination with before_id returns older entries.
+	page := fetch("?limit=2")
+	if len(page) != 2 {
+		t.Fatalf("limit=2 returned %d entries", len(page))
+	}
+	older := fetch("?limit=50&before_id=" + jsonNumber(page[len(page)-1].ID))
+	if len(older) == 0 || older[0].ID >= page[len(page)-1].ID {
+		t.Fatalf("before_id pagination returned wrong entries: %+v", older)
+	}
+
+	// Non-admin users are rejected.
+	res = env.request(http.MethodPost, "localhost", "/api/v1/login",
+		jsonBody(t, map[string]string{"username": "player2", "password": "pass12345"}), nil, jsonHdr)
+	pc := findCookie(res.Cookies(), sessionCookie)
+	res.Body.Close()
+	res = env.request(http.MethodGet, "localhost", "/api/v1/admin/audit", nil, []*http.Cookie{pc}, nil)
+	res.Body.Close()
+	if res.StatusCode != 403 && res.StatusCode != 401 {
+		t.Fatalf("regular user audit access status=%d, want 401/403", res.StatusCode)
+	}
+}
+
 func TestScanAndRegisterValidation(t *testing.T) {
 	env := newTestEnv(t)
 	// Not logged in / no users yet: admin API must reject.
