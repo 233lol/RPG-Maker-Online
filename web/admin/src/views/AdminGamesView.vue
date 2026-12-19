@@ -2,7 +2,7 @@
 import { computed, onMounted, ref } from "vue";
 import { useRouter } from "vue-router";
 import { ElMessage, ElMessageBox } from "element-plus";
-import { Refresh, Search, Plus, Delete, Monitor, FolderOpened, VideoPlay } from "@element-plus/icons-vue";
+import { Refresh, Search, Plus, Delete, Monitor, FolderOpened, VideoPlay, Download } from "@element-plus/icons-vue";
 import { api } from "../api";
 import type { AdminInfo, Candidate, GameListResponse, GameSummary } from "../types";
 
@@ -168,6 +168,10 @@ function formatBytes(n: number): string {
   if (n < 1024 * 1024) return `${(n / 1024).toFixed(1)} KB`;
   return `${(n / 1024 / 1024).toFixed(2)} MB`;
 }
+
+function downloadBackup() {
+  window.location.href = "/api/v1/admin/backup";
+}
 </script>
 
 <template>
@@ -178,6 +182,10 @@ function formatBytes(n: number): string {
         <h1>游戏管理</h1>
         <p class="sub">扫描服务器上的 RPG Maker MV / MZ 游戏并原地只读登记；原始游戏目录不会被复制或修改。</p>
       </div>
+      <el-button class="backup-btn" title="下载包含全部账号、游戏、存档、历史版本与快照的 SQLite 在线备份" @click="downloadBackup">
+        <el-icon><Download /></el-icon>
+        <span>下载数据库备份</span>
+      </el-button>
     </div>
 
     <section class="panel scan-panel">

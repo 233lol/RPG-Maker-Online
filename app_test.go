@@ -994,6 +994,37 @@ func TestSaveBlobDeduplicationAndGC(t *testing.T) {
 	}
 }
 
+func TestAdminDatabaseBackup(t *testing.T) {
+	env := newTestEnv(t)
+	env.setupAndRegister()
+
+	res := env.request(http.MethodGet, "localhost", "/api/v1/admin/backup", nil, nil, nil)
+	res.Body.Close()
+	if res.StatusCode != 401 && res.StatusCode != 403 {
+		t.Fatalf("unauthenticated backup status=%d, want 401/403", res.StatusCode)
+	}
+
+	res = env.request(http.MethodGet, "localhost", "/api/v1/admin/backup", nil, []*http.Cookie{env.cookie}, nil)
+	if res.StatusCode != 200 {
+		t.Fatalf("backup status=%d body=%s", res.StatusCode, readBody(t, res))
+	}
+	data, err := io.ReadAll(res.Body)
+	res.Body.Close()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(data) < 16 || !bytes.HasPrefix(data, []byte("SQLite format 3\x00")) {
+		t.Fatalf("backup is not a SQLite database (len=%d)", len(data))
+	}
+	cd := res.Header.Get("Content-Disposition")
+	if !strings.Contains(cd, "rmo-backup-") || !strings.Contains(cd, ".db") {
+		t.Fatalf("unexpected backup Content-Disposition: %q", cd)
+	}
+	if res.Header.Get("Cache-Control") != "no-store" {
+		t.Fatalf("backup Cache-Control = %q", res.Header.Get("Cache-Control"))
+	}
+}
+
 func TestScanAndRegisterValidation(t *testing.T) {
 	env := newTestEnv(t)
 	// Not logged in / no users yet: admin API must reject.

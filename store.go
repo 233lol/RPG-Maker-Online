@@ -120,6 +120,13 @@ func (s *Store) CleanupExpired() error {
 
 func (s *Store) Close() error { return s.db.Close() }
 
+// BackupTo writes a consistent online backup of the SQLite database to path
+// using VACUUM INTO (the destination file must not exist).
+func (s *Store) BackupTo(path string) error {
+	_, err := s.db.Exec(`VACUUM INTO ?`, path)
+	return err
+}
+
 func (s *Store) migrate() error {
 	stmts := []string{
 		`CREATE TABLE IF NOT EXISTS users (

@@ -641,6 +641,8 @@ func (a *App) apiAdmin(w http.ResponseWriter, r *http.Request) {
 			"history_keep": a.cfg.HistoryKeep, "game_domain": a.cfg.GameBaseDomain,
 			"allow_registration": a.cfg.AllowOpenRegistr, "snapshot_limit": a.cfg.SnapshotLimit,
 		})
+	case rest == "backup" && r.Method == http.MethodGet:
+		a.handleAdminBackup(w, r)
 	case rest == "scan" && r.Method == http.MethodPost:
 		var req struct {
 			Path string `json:"path"`
@@ -693,6 +695,44 @@ func (a *App) apiAdmin(w http.ResponseWriter, r *http.Request) {
 		a.apiAdminGame(w, r, u, strings.TrimPrefix(rest, "games/"))
 	default:
 		writeError(w, 404, "not found")
+	}
+}
+
+// handleAdminBackup streams a consistent online backup of the SQLite database
+// (accounts, games, saves, revisions, snapshots). The backup is generated into
+// an isolated temp directory and removed after the response completes.
+func (a *App) handleAdminBackup(w http.ResponseWriter, r *http.Request) {
+	dir, err := os.MkdirTemp("", "rmo-backup-*")
+	if err != nil {
+		writeError(w, 500, "创建备份临时目录失败")
+		return
+	}
+	defer os.RemoveAll(dir)
+	path := filepath.Join(dir, "rmo.db")
+	if err := a.store.BackupTo(path); err != nil {
+		writeError(w, 500, "生成数据库备份失败")
+		return
+	}
+	f, err := os.Open(path)
+	if err != nil {
+		writeError(w, 500, "读取数据库备份失败")
+		return
+	}
+	defer f.Close()
+	st, err := f.Stat()
+	if err != nil {
+		writeError(w, 500, "读取数据库备份失败")
+		return
+	}
+	name := "rmo-backup-" + time.Now().Format("20060102-150405") + ".db"
+	w.Header().Set("Content-Type", "application/octet-stream")
+	w.Header().Set("Content-Disposition", fmt.Sprintf(`attachment; filename="%s"`, name))
+	w.Header().Set("Cache-Control", "no-store")
+	w.Header().Set("X-Content-Type-Options", "nosniff")
+	w.Header().Set("Content-Length", strconv.FormatInt(st.Size(), 10))
+	w.WriteHeader(200)
+	if r.Method != http.MethodHead {
+		_, _ = io.Copy(w, f)
 	}
 }
 
