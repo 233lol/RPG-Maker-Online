@@ -19,6 +19,7 @@ type Config struct {
 	GamePort         string
 	PublicURL        string
 	LibraryRoots     []string
+	CheatDir         string
 	CookieSecure     bool
 	MaxSaveBytes     int64
 	HistoryKeep      int
@@ -68,6 +69,7 @@ func loadConfig() Config {
 	flag.StringVar(&cfg.PublicURL, "public-url", env("RMO_PUBLIC_URL", ""), "public manager URL, e.g. https://rmo.example.com")
 	roots := env("RMO_LIBRARY_ROOTS", "")
 	flag.StringVar(&roots, "library-roots", roots, "semicolon separated directories that can be scanned")
+	flag.StringVar(&cfg.CheatDir, "cheat-dir", env("RMO_CHEAT_DIR", ""), "optional directory containing the cheat UI plugin (with init/import.js), served at /cheat/ for every game")
 	flag.BoolVar(&cfg.CookieSecure, "cookie-secure", envBool("RMO_COOKIE_SECURE", false), "set Secure on cookies (use with HTTPS)")
 	flag.Int64Var(&cfg.MaxSaveBytes, "max-save-mb", int64(envInt("RMO_MAX_SAVE_MB", 32)), "maximum bytes per save file, in MiB")
 	flag.IntVar(&cfg.HistoryKeep, "history-keep", envInt("RMO_HISTORY_KEEP", 10), "save revisions kept per file")
@@ -85,6 +87,11 @@ func loadConfig() Config {
 	}
 	if abs, err := filepath.Abs(cfg.DataDir); err == nil {
 		cfg.DataDir = abs
+	}
+	if cfg.CheatDir != "" {
+		if abs, err := filepath.Abs(cfg.CheatDir); err == nil {
+			cfg.CheatDir = abs
+		}
 	}
 	cfg.GameBaseDomain = strings.ToLower(strings.TrimSuffix(strings.TrimSpace(cfg.GameBaseDomain), "."))
 	cfg.GameScheme = strings.ToLower(cfg.GameScheme)

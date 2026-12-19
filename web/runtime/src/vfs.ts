@@ -1,4 +1,5 @@
 import * as path from "./path";
+import { base64ToBytes, bytesToBase64 } from "./util";
 
 export interface InitialFile {
   name: string;
@@ -50,15 +51,24 @@ function statDir(): StatInfo {
  * VirtualFS keeps all writes under <webroot>/save in memory (and later in the
  * server database). Everything else is scratch space or read-only game assets.
  */
+// Cheat UI plugin (and similar in-game tools) store their own settings next
+// to the game data instead of in save/. Those writes are not cloud-synced,
+// but they must survive a page reload. They live under <webroot>/cheat-settings
+// and are mirrored to localStorage of the per-game origin (one subdomain per
+// game, so keys cannot leak between games).
+const PERSISTED_SETTINGS_PREFIX = "__rmo_cheat_settings_v1__:";
+
 export class VirtualFS {
   readonly root: string;
   readonly webroot: string;
   readonly saveDir: string;
+  readonly settingsDir: string;
   readonly files = new Map<string, Uint8Array>();
   private scratch = new Map<string, Uint8Array>();
   private scratchDirs = new Set<string>();
   private assetCache = new Map<string, Uint8Array>();
   private loader: AssetLoader;
+  private storageWarned = false;
 
   // Called for every persisted save-directory mutation (name relative to saveDir).
   onLocalChange: (name: string) => void = () => {};
@@ -68,6 +78,7 @@ export class VirtualFS {
     this.root = path.normalize(root);
     this.webroot = path.normalize(webroot);
     this.saveDir = path.join(this.webroot, "save");
+    this.settingsDir = path.join(this.webroot, "cheat-settings");
     this.loader = loader;
     for (const f of initial) {
       this.files.set(f.name, f.bytes);
@@ -76,6 +87,100 @@ export class VirtualFS {
     this.scratchDirs.add(this.root);
     this.scratchDirs.add(this.webroot);
     this.scratchDirs.add(this.saveDir);
+    this.loadPersistedSettings();
+  }
+
+  // Returns the path relative to settingsDir when p lies inside it, else null.
+  private settingsRelOf(p: string): string | null {
+    const n = path.normalize(p);
+    if (n === this.settingsDir) return "";
+    if (n.startsWith(this.settingsDir + "/")) return n.slice(this.settingsDir.length + 1);
+    return null;
+  }
+
+  private storageKey(rel: string): string {
+    return PERSISTED_SETTINGS_PREFIX + encodeURIComponent(rel);
+  }
+
+  private loadPersistedSettings(): void {
+    let storage: Storage | null = null;
+    try {
+      storage = typeof localStorage !== "undefined" ? localStorage : null;
+    } catch {
+      storage = null;
+    }
+    if (!storage) return;
+    try {
+      const keys: string[] = [];
+      for (let i = 0; i < storage.length; i++) {
+        const key = storage.key(i);
+        if (key && key.startsWith(PERSISTED_SETTINGS_PREFIX)) keys.push(key);
+      }
+      for (const key of keys) {
+        try {
+          const rel = decodeURIComponent(key.slice(PERSISTED_SETTINGS_PREFIX.length));
+          if (!rel || rel.startsWith("/") || rel.split("/").includes("..")) continue;
+          const b64 = storage.getItem(key);
+          if (!b64) continue;
+          const full = this.settingsDir + "/" + rel;
+          this.scratch.set(full, base64ToBytes(b64));
+          this.ensureScratchParent(full);
+        } catch {
+          /* ignore malformed entry */
+        }
+      }
+    } catch {
+      /* localStorage unavailable */
+    }
+  }
+
+  private persistSetting(p: string, bytes: Uint8Array): void {
+    const rel = this.settingsRelOf(p);
+    if (rel === null || rel === "") return;
+    try {
+      localStorage.setItem(this.storageKey(rel), bytesToBase64(bytes));
+    } catch (e: any) {
+      if (!this.storageWarned) {
+        this.storageWarned = true;
+        const name = e && e.name ? String(e.name) : "Error";
+        this.onWarn(`cheat-settings 无法写入浏览器本地存储（${name}），当前会话内仍可使用`);
+      }
+    }
+  }
+
+  private removeSetting(p: string): void {
+    const rel = this.settingsRelOf(p);
+    if (rel === null || rel === "") return;
+    try {
+      localStorage.removeItem(this.storageKey(rel));
+    } catch {
+      /* ignore */
+    }
+  }
+
+  private removeSettingTree(dirRel: string): void {
+    try {
+      const prefix = PERSISTED_SETTINGS_PREFIX;
+      const keys: string[] = [];
+      for (let i = 0; i < localStorage.length; i++) {
+        const key = localStorage.key(i);
+        if (key && key.startsWith(prefix)) keys.push(key);
+      }
+      const marker = dirRel ? dirRel + "/" : "";
+      for (const key of keys) {
+        let rel = "";
+        try {
+          rel = decodeURIComponent(key.slice(prefix.length));
+        } catch {
+          continue;
+        }
+        if (!dirRel || rel === dirRel || rel.startsWith(marker)) {
+          localStorage.removeItem(key);
+        }
+      }
+    } catch {
+      /* ignore */
+    }
   }
 
   /** Returns the flat save file name if p points directly inside the save directory. */
@@ -116,7 +221,11 @@ export class VirtualFS {
     const n = path.normalize(p);
     const name = this.saveNameOf(n);
     if (name) return this.files.get(name) ?? null;
-    if (this.scratch.has(n)) return this.scratch.get(n)!;
+    const data = this.scratch.get(n);
+    if (data) return data;
+    if (this.scratchDirs.has(n)) return null;
+    // Settings live only in scratch / localStorage; never probe the game host.
+    if (this.settingsRelOf(n) !== null) return null;
     return this.loadAsset(n);
   }
 
@@ -139,15 +248,10 @@ export class VirtualFS {
       this.onLocalChange(name);
       return;
     }
-    const rel = this.webRelOf(n);
-    if (rel !== null) {
-      // Writing into game/webroot outside save is never written to disk.
-      this.scratch.set(n, bytes);
-      this.scratchDirs.add(path.dirname(n));
-      return;
-    }
+    // Writing into game/webroot outside save is never written to disk.
     this.scratch.set(n, bytes);
     this.ensureScratchParent(n);
+    this.persistSetting(n, bytes);
   }
 
   appendFileBytes(p: string, extra: Uint8Array): void {
@@ -178,6 +282,7 @@ export class VirtualFS {
     }
     if (this.scratch.has(n)) {
       this.scratch.delete(n);
+      this.removeSetting(n);
       return;
     }
     if (this.exists(n)) {
@@ -209,7 +314,10 @@ export class VirtualFS {
     const data = this.readFileBytes(a);
     if (data === null) {
       if (this.isDirectory(a)) {
-        this.scratchDirs.add(b);
+        if (!this.isDirectory(b)) {
+          this.scratchDirs.add(b);
+          this.ensureScratchParent(b + "/x");
+        }
         return;
       }
       throw fsError("ENOENT", `ENOENT: no such file, rename '${oldP}'`);
@@ -247,7 +355,7 @@ export class VirtualFS {
   }
 
   exists(p: string): boolean {
-    return this.readFileBytes(p) !== null || this.isDirectory(p);
+    return this.isDirectory(p) || this.readFileBytes(p) !== null;
   }
 
   stat(p: string): StatInfo {
@@ -260,6 +368,7 @@ export class VirtualFS {
 
   readdir(p: string): string[] {
     const n = path.normalize(p);
+    if (!this.exists(n)) throw fsError("ENOENT", `ENOENT: no such file or directory, scandir '${p}'`);
     if (!this.isDirectory(n)) throw fsError("ENOTDIR", `ENOTDIR: not a directory, scandir '${p}'`);
     const names = new Set<string>();
     const add = (full: string) => {
@@ -293,6 +402,38 @@ export class VirtualFS {
     }
     if (!this.scratchDirs.has(n)) throw fsError("ENOENT", `ENOENT: no such directory, rmdir '${p}'`);
     this.scratchDirs.delete(n);
+    const rel = this.settingsRelOf(n);
+    if (rel !== null) this.removeSettingTree(rel);
+  }
+
+  /** rmSync(p, { recursive, force }) */
+  rm(p: string, recursive = false, force = false): void {
+    const n = path.normalize(p);
+    if (n === this.saveDir) {
+      throw fsError("EPERM", `EPERM: cannot remove virtual save root '${p}'`);
+    }
+    if (this.readFileBytes(n) !== null) {
+      this.unlink(n);
+      return;
+    }
+    if (this.isDirectory(n)) {
+      const prefix = n.endsWith("/") ? n : n + "/";
+      const files = [...this.scratch.keys()].filter((key) => key.startsWith(prefix));
+      const dirs = [...this.scratchDirs].filter((key) => key === n || key.startsWith(prefix));
+      if (!recursive && (files.length > 0 || dirs.some((key) => key !== n))) {
+        throw fsError("ENOTEMPTY", `ENOTEMPTY: directory not empty, rm '${p}'`);
+      }
+      for (const file of files) {
+        this.scratch.delete(file);
+        this.removeSetting(file);
+      }
+      for (const dir of dirs) this.scratchDirs.delete(dir);
+      const rel = this.settingsRelOf(n);
+      if (rel !== null) this.removeSettingTree(rel);
+      return;
+    }
+    if (force) return;
+    throw fsError("ENOENT", `ENOENT: no such file or directory, rm '${p}'`);
   }
 
   /** Removes all scratch files (called on unload, never touches real disk). */

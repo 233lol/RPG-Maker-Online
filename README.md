@@ -54,6 +54,7 @@ $env:RMO_LIBRARY_ROOTS = "C:\Games"
 | `-game-port` | `RMO_GAME_PORT` | 空 | 游戏子域端口；为空时沿用管理器请求的端口 |
 | `-public-url` | `RMO_PUBLIC_URL` | 空 | 管理器对外地址，如 `https://rmo.example.com`；公网部署必填 |
 | `-library-roots` | `RMO_LIBRARY_ROOTS` | 空 | 预设的游戏库根目录，多个用分号 `;` 分隔 |
+| `-cheat-dir` | `RMO_CHEAT_DIR` | 空 | 作弊插件目录（内含 `init/import.js`，如本插件仓库的 `cheat-engine/www/cheat`）；设置后所有游戏都通过 `/cheat/` 加载它，无需修改游戏目录 |
 | `-cookie-secure` | `RMO_COOKIE_SECURE` | `false` | 为 Cookie 加 `Secure`（HTTPS 部署设为 `true`） |
 | `-max-save-mb` | `RMO_MAX_SAVE_MB` | `32` | 单个存档文件上限（MiB） |
 | `-history-keep` | `RMO_HISTORY_KEEP` | `10` | 每个存档文件保留的历史版本数 |
@@ -68,9 +69,19 @@ $env:RMO_LIBRARY_ROOTS = "C:\Games"
 RPG Maker MV/MZ 的桌面版依赖 NW.js。实测本地样本中，不少插件在加载阶段就调用 `require('nw.gui')`、`require('fs')`。运行时（`web/runtime`）在游戏脚本之前注入，提供：
 
 - `nw` / `nw.gui`、`process`、`Buffer`、`require` 白名单（`fs`、`path`、`buffer`、`os`、`util`、`events` 等）。
-- **虚拟文件系统**：`<webroot>/save/**` 的读写进入内存并同步到服务端；游戏目录其他位置只读（按需同步读取原始资源）；其余写入只存在于当前会话的临时内存，绝不写回磁盘。
+- **虚拟文件系统**：`<webroot>/save/**` 的读写进入内存并同步到服务端；游戏目录其他位置只读（按需同步读取原始资源）；`<webroot>/cheat-settings/**` 会镜像到该游戏子域的 `localStorage`，刷新页面后仍保留（作弊插件等工具自己的设置）；其余写入只存在于当前会话的临时内存，绝不写回磁盘。
 - 引擎因此继续使用自身的存档格式与读写逻辑（MV 的 `.rpgsave`、MZ 的 `.rmmzsave` 及 `_` 备份等），服务端只保存原始字节，不解析、不改写存档内容。
 - 原始游戏目录中的 `save/` 不会被静态服务或虚拟文件系统读取，避免与桌面版本地存档混淆。
+- 兼容层实现了 Cheat UI 插件用到的 `fs.openSync` / `closeSync` / `fsyncSync` / `rmSync` 及 fd 读写等接口。
+
+### 作弊插件（Cheat UI）适配
+
+[RPG-Maker-MV-MZ-Cheat-UI-Plugin-Plus](https://github.com/233lol/RPG-Maker-MV-MZ-Cheat-UI-Plugin-Plus) 可以直接在 RMO 的游戏子域里运行（按 <kbd>Ctrl</kbd>+<kbd>C</kbd> 呼出）：
+
+- **零修改挂载**：启动时传 `-cheat-dir <目录>`（或设置环境变量 `RMO_CHEAT_DIR`）指向构建好的 `cheat` 目录（含 `init/import.js`，即本仓库的 `cheat-engine/www/cheat`），RMO 会把 `/cheat/*` 映射到该目录，并在游戏 `index.html` 响应里注入加载器，不需要复制文件或修改 `main.js`。
+- **游戏目录内安装**：如果游戏的 web 根目录里已经有 `cheat/init/import.js`，RMO 也会自动检测并注入加载器（`main.js` 已包含作弊入口时不会重复注入）。
+- **独立窗口 / 地图窗口**：静态 HTML 资源响应同样会注入 `/_rmo/runtime.js`；子窗口复用游戏窗口的 `nw` / `process` / `require` / 虚拟文件系统。
+- **设置持久化**：插件数据（快捷键、外观、存档时间机器、快照等，位于 `<webroot>/cheat-settings/`）按游戏子域保存在浏览器 `localStorage`，不进入云端存档数据库；清除站点数据会重置这些设置，且受浏览器本地存储配额限制。游戏存档本身仍走云端同步。
 
 每个游戏运行在独立子域，拥有独立的运行 Cookie 和同源策略边界；管理器的登录 Cookie 不会被游戏页面访问。
 

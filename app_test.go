@@ -351,6 +351,94 @@ func TestLaunchInjectAndRuntimeSaveFlow(t *testing.T) {
 	}
 }
 
+func TestCheatPluginInjectionAndStaticServing(t *testing.T) {
+	env := newTestEnv(t)
+	env.setupAndRegister()
+	_, rt := env.launchRuntime()
+	host := env.game.Key + ".localhost"
+	cookies := []*http.Cookie{rt}
+
+	mustWrite := func(rel, content string) {
+		p := filepath.Join(env.gameDir, filepath.FromSlash(rel))
+		if err := os.MkdirAll(filepath.Dir(p), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(p, []byte(content), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	// No cheat directory: index stays free of the cheat loader.
+	res := env.request(http.MethodGet, host, "/", nil, cookies, nil)
+	html := readBody(t, res)
+	if strings.Contains(html, "cheat/init/import.js") {
+		t.Fatal("cheat loader injected without a cheat directory")
+	}
+
+	// Cheat directory inside webroot: loader is injected into index.html
+	// without modifying main.js / index.html.
+	mustWrite("www/cheat/init/import.js", "console.log('cheat');")
+	mustWrite("www/cheat/standalone.html", "<!doctype html><html><head><title>Cheat</title></head><body><script type=module src='init/standalone.js'></script></body></html>")
+	res = env.request(http.MethodGet, host, "/", nil, cookies, nil)
+	html = readBody(t, res)
+	for _, want := range []string{`src="cheat/init/import.js"`, "window.__CHEAT_APPLIED__"} {
+		if !strings.Contains(html, want) {
+			t.Errorf("cheat loader injection missing %q", want)
+		}
+	}
+
+	// Cheat static asset is served from the game webroot.
+	res = env.request(http.MethodGet, host, "/cheat/init/import.js", nil, cookies, nil)
+	if res.StatusCode != 200 || readBody(t, res) != "console.log('cheat');" {
+		t.Fatal("cheat asset not served from game webroot")
+	}
+
+	// HTML assets (cheat popout / map window) get runtime.js injected so the
+	// child window inherits the opener's shims.
+	res = env.request(http.MethodGet, host, "/cheat/standalone.html", nil, cookies, nil)
+	if res.StatusCode != 200 {
+		t.Fatalf("standalone status = %d", res.StatusCode)
+	}
+	childHTML := readBody(t, res)
+	if !strings.Contains(childHTML, `src="/_rmo/runtime.js"`) {
+		t.Error("child HTML missing runtime.js injection")
+	}
+
+	// main.js already references the cheat: no duplicate loader is injected.
+	mustWrite("www/js/main.js", "PluginManager.loadScript('../../cheat/init/import.js');")
+	res = env.request(http.MethodGet, host, "/", nil, cookies, nil)
+	html = readBody(t, res)
+	if strings.Contains(html, "window.__RPG_CHEAT_UI_PATCH_LOADING__") {
+		t.Error("cheat loader injected even though main.js already references import.js")
+	}
+
+	// -cheat-dir serves /cheat/* for games that do not contain the plugin.
+	cheatDir := filepath.Join(t.TempDir(), "cheat")
+	if err := os.MkdirAll(filepath.Join(cheatDir, "init"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(cheatDir, "init", "import.js"), []byte("globalCheat();"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.RemoveAll(filepath.Join(env.gameDir, "www", "cheat")); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Remove(filepath.Join(env.gameDir, "www", "js", "main.js")); err != nil {
+		t.Fatal(err)
+	}
+	env.app.cfg.CheatDir = cheatDir
+
+	res = env.request(http.MethodGet, host, "/cheat/init/import.js", nil, cookies, nil)
+	if res.StatusCode != 200 || readBody(t, res) != "globalCheat();" {
+		t.Fatal("-cheat-dir asset not served")
+	}
+	res = env.request(http.MethodGet, host, "/", nil, cookies, nil)
+	html = readBody(t, res)
+	if !strings.Contains(html, `src="cheat/init/import.js"`) {
+		t.Error("-cheat-dir did not trigger cheat loader injection")
+	}
+}
+
 func TestManagerSavesRevisionImportExport(t *testing.T) {
 	env := newTestEnv(t)
 	env.setupAndRegister()

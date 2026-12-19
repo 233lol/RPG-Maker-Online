@@ -32,7 +32,37 @@ declare global {
   if (window.__RMO__) return;
   const boot = window.__RMO_BOOT__;
   if (!boot || !boot.game || !boot.virtual) {
-    console.error("[RMO] missing boot configuration");
+    // Child windows (cheat popout / map windows, FOSSIL frames, ...) only get
+    // runtime.js injected into their static HTML. Share the NW.js compatibility
+    // shims of the game window so fs/nw/process point at the same virtual FS.
+    try {
+      const opener = window.opener as any;
+      const parent = opener && opener.__RMO__;
+      if (parent) {
+        const w = window as any;
+        for (const key of ["require", "process", "nw", "Buffer"]) {
+          try {
+            w[key] = opener[key];
+          } catch {
+            /* ignore */
+          }
+        }
+        try {
+          if (typeof (w as any).__dirname === "undefined") w.__dirname = opener.__dirname;
+          if (typeof (w as any).__filename === "undefined") w.__filename = opener.__filename;
+        } catch {
+          /* ignore */
+        }
+        try {
+          w.global = window;
+        } catch {
+          /* ignore */
+        }
+        w.__RMO__ = parent;
+      }
+    } catch {
+      /* cross-origin opener or standalone page without runtime parent */
+    }
     return;
   }
 

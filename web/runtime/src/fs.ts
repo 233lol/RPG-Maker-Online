@@ -45,6 +45,18 @@ function makeStats(vfs: VirtualFS, p: string) {
 }
 
 export function createFS(vfs: VirtualFS, warn: (msg: string) => void) {
+  let nextFd = 100;
+  const openFiles = new Map<number, { path: string; append: boolean }>();
+
+  function pathOf(p: any): string {
+    if (typeof p === "number") {
+      const entry = openFiles.get(p);
+      if (!entry) throw fsError("EBADF", `EBADF: bad file descriptor, '${p}'`);
+      return entry.path;
+    }
+    return String(p);
+  }
+
   const sync = {
     existsSync(p: any): boolean {
       return vfs.exists(String(p));
@@ -52,19 +64,64 @@ export function createFS(vfs: VirtualFS, warn: (msg: string) => void) {
     accessSync(p: any): void {
       if (!vfs.exists(String(p))) throw fsError("ENOENT", `ENOENT: no such file or directory, access '${p}'`);
     },
+    openSync(p: any, flags: any = "r", _mode?: any): number {
+      const filePath = String(p);
+      const flag = typeof flags === "number" ? (flags & 3) === 0 ? "r" : (flags & 3) === 1 ? "w" : "r+" : String(flags || "r");
+      const exists = vfs.exists(filePath);
+      const isDir = exists && vfs.isDirectory(filePath);
+      if (flag.includes("x") && exists) {
+        throw fsError("EEXIST", `EEXIST: file already exists, open '${filePath}'`);
+      }
+      if (flag.startsWith("r") && !flag.includes("+") && !exists) {
+        throw fsError("ENOENT", `ENOENT: no such file or directory, open '${filePath}'`);
+      }
+      if (isDir && !flag.startsWith("r")) {
+        throw fsError("EISDIR", `EISDIR: illegal operation on a directory, open '${filePath}'`);
+      }
+      if (!exists && (flag.includes("w") || flag.includes("a"))) {
+        vfs.writeFileBytes(filePath, new Uint8Array(0));
+      }
+      if (exists && !isDir && (flag === "w" || flag === "w+")) {
+        vfs.writeFileBytes(filePath, new Uint8Array(0));
+      }
+      const fd = nextFd++;
+      openFiles.set(fd, { path: filePath, append: flag.startsWith("a") });
+      return fd;
+    },
+    closeSync(fd: any): void {
+      const key = Number(fd);
+      if (!openFiles.has(key)) throw fsError("EBADF", `EBADF: bad file descriptor, close '${fd}'`);
+      openFiles.delete(key);
+    },
+    fsyncSync(fd: any): void {
+      const key = Number(fd);
+      if (!openFiles.has(key)) throw fsError("EBADF", `EBADF: bad file descriptor, fsync '${fd}'`);
+    },
+    fdatasyncSync(fd: any): void {
+      const key = Number(fd);
+      if (!openFiles.has(key)) throw fsError("EBADF", `EBADF: bad file descriptor, fdatasync '${fd}'`);
+    },
     readFileSync(p: any, options?: Options): any {
-      const data = vfs.readFileBytes(String(p));
-      if (!data) throw fsError("ENOENT", `ENOENT: no such file or directory, open '${p}'`);
+      const filePath = pathOf(p);
+      const data = vfs.readFileBytes(filePath);
+      if (!data) throw fsError("ENOENT", `ENOENT: no such file or directory, open '${filePath}'`);
       const enc = encOf(options);
       const buf = Buffer.from(data);
       if (enc) return buf.toString(enc as any);
       return buf;
     },
     writeFileSync(p: any, data: any, options?: Options): void {
+      if (typeof p === "number") {
+        const entry = openFiles.get(p);
+        if (!entry) throw fsError("EBADF", `EBADF: bad file descriptor, write '${p}'`);
+        if (entry.append) vfs.appendFileBytes(entry.path, toBytes(data, options));
+        else vfs.writeFileBytes(entry.path, toBytes(data, options));
+        return;
+      }
       vfs.writeFileBytes(String(p), toBytes(data, options));
     },
     appendFileSync(p: any, data: any, options?: Options): void {
-      vfs.appendFileBytes(String(p), toBytes(data, options));
+      vfs.appendFileBytes(pathOf(p), toBytes(data, options));
     },
     copyFileSync(src: any, dest: any): void {
       vfs.copyFile(String(src), String(dest));
@@ -97,14 +154,19 @@ export function createFS(vfs: VirtualFS, warn: (msg: string) => void) {
       }
       return names;
     },
+    rmSync(p: any, options?: any): void {
+      const recursive = !!(options && typeof options === "object" && options.recursive);
+      const force = !!(options && typeof options === "object" && options.force);
+      vfs.rm(String(p), recursive, force);
+    },
     statSync(p: any): any {
-      return makeStats(vfs, String(p));
+      return makeStats(vfs, pathOf(p));
     },
     lstatSync(p: any): any {
-      return makeStats(vfs, String(p));
+      return makeStats(vfs, pathOf(p));
     },
     realpathSync(p: any): string {
-      const s = String(p);
+      const s = pathOf(p);
       if (s.startsWith("/")) return s;
       return vfs.root + "/" + s;
     },
@@ -170,11 +232,16 @@ export function createFS(vfs: VirtualFS, warn: (msg: string) => void) {
     rename: callbackify(sync.renameSync),
     unlink: callbackify(sync.unlinkSync),
     rmdir: callbackify(sync.rmdirSync),
+    rm: callbackify(sync.rmSync),
     mkdir: callbackify(sync.mkdirSync),
     readdir: callbackify(sync.readdirSync),
     stat: callbackify(sync.statSync),
     lstat: callbackify(sync.lstatSync),
     realpath: callbackify(sync.realpathSync),
+    open: callbackify(sync.openSync),
+    close: callbackify(sync.closeSync),
+    fsync: callbackify(sync.fsyncSync),
+    fdatasync: callbackify(sync.fdatasyncSync),
     access(p: any, mode?: any, cb?: any) {
       const callback = typeof mode === "function" ? mode : cb;
       try {

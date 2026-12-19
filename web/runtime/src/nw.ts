@@ -135,6 +135,7 @@ export function installShims(
     argv: [],
     fullArgv: [],
     dataPath: "/rpg",
+    startPath: boot.virtual.root,
     Manifest: { name: boot.game?.name || "game", main: "index.html", window: { title: boot.game?.name || "" } },
     quit() { hooks.quit(); },
     closeAllWindows() { hooks.quit(); },

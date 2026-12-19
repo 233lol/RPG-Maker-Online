@@ -23,6 +23,73 @@ var viewportMetaRe = regexp.MustCompile(`(?i)<meta\b[^>]*\bname\s*=\s*["']viewpo
 
 const gameViewportMeta = `<meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no, viewport-fit=cover">`
 
+const runtimeScriptTag = `<script src="/_rmo/runtime.js"></script>`
+
+// Injected into a game's index.html when a cheat plugin directory is
+// available (either inside <webroot>/cheat or via -cheat-dir) and main.js /
+// index.html does not already load it. Waiting for the load event keeps the
+// engine's own script order intact without modifying any game file.
+const cheatLoaderTag = `<script>(function(){function load(){if(window.__CHEAT_APPLIED__||window.__RPG_CHEAT_UI_PATCH_LOADING__)return;var s=document.createElement("script");s.type="text/javascript";s.src="cheat/init/import.js";s.async=false;(document.body||document.head||document.documentElement).appendChild(s);}if(document.readyState==="complete")load();else window.addEventListener("load",load,{once:true});})();</script>`
+
+func injectHeadScript(raw []byte, tag string) []byte {
+	out := string(raw)
+	if loc := headOpenRe.FindStringIndex(out); loc != nil {
+		return []byte(out[:loc[1]] + tag + out[loc[1]:])
+	}
+	if loc := strings.Index(strings.ToLower(out), "<html"); loc >= 0 {
+		if end := strings.Index(out[loc:], ">"); end >= 0 {
+			pos := loc + end + 1
+			return []byte(out[:pos] + tag + out[pos:])
+		}
+	}
+	return []byte(tag + out)
+}
+
+func rootFileExists(root *os.Root, rel string) bool {
+	f, err := root.Open(filepath.FromSlash(strings.TrimPrefix(rel, "/")))
+	if err != nil {
+		return false
+	}
+	defer f.Close()
+	st, err := f.Stat()
+	return err == nil && !st.IsDir()
+}
+
+func rootFileContains(root *os.Root, rel, needle string) bool {
+	f, err := root.Open(filepath.FromSlash(strings.TrimPrefix(rel, "/")))
+	if err != nil {
+		return false
+	}
+	defer f.Close()
+	b, err := io.ReadAll(io.LimitReader(f, 4<<20))
+	if err != nil {
+		return false
+	}
+	return strings.Contains(string(b), needle)
+}
+
+func (a *App) gameHasCheat(root *os.Root, webRel string) bool {
+	if a.cfg.CheatDir != "" {
+		if st, err := os.Stat(filepath.Join(a.cfg.CheatDir, "init", "import.js")); err == nil && !st.IsDir() {
+			return true
+		}
+	}
+	return rootFileExists(root, filepath.ToSlash(filepath.Join(webRel, "cheat", "init", "import.js")))
+}
+
+func cheatAlreadyReferenced(raw []byte, root *os.Root, webRel string) bool {
+	const needle = "cheat/init/import.js"
+	if strings.Contains(string(raw), needle) {
+		return true
+	}
+	for _, rel := range []string{"js/main.js", "FOSSILindex.html"} {
+		if rootFileContains(root, filepath.ToSlash(filepath.Join(webRel, filepath.FromSlash(rel))), needle) {
+			return true
+		}
+	}
+	return false
+}
+
 // injectGameHTML rewrites only the HTTP response: it normalizes the viewport
 // meta for tablets/safe-area handling and prepends the boot + runtime scripts.
 func injectGameHTML(raw []byte, inject string) string {
@@ -239,7 +306,10 @@ func (a *App) serveInjectedIndex(w http.ResponseWriter, r *http.Request, g Game,
 	safeJSON := strings.ReplaceAll(string(jb), "<", `\u003c`)
 	safeJSON = strings.ReplaceAll(safeJSON, "\u2028", `\u2028`)
 	safeJSON = strings.ReplaceAll(safeJSON, "\u2029", `\u2029`)
-	inject := `<script>window.__RMO_BOOT__=` + safeJSON + `;</script><script src="/_rmo/runtime.js"></script>`
+	inject := `<script>window.__RMO_BOOT__=` + safeJSON + `;</script>` + runtimeScriptTag
+	if a.gameHasCheat(root, webRel) && !cheatAlreadyReferenced(raw, root, webRel) {
+		inject += cheatLoaderTag
+	}
 
 	out := injectGameHTML(raw, inject)
 
@@ -269,6 +339,43 @@ func unsafePath(p string) bool {
 	return false
 }
 
+func (a *App) serveStaticGameFile(w http.ResponseWriter, r *http.Request, root *os.Root, rootRel, displayName string) {
+	f, err := root.Open(filepath.FromSlash(strings.TrimPrefix(rootRel, "/")))
+	if err != nil {
+		http.NotFound(w, r)
+		return
+	}
+	defer f.Close()
+	st, err := f.Stat()
+	if err != nil || st.IsDir() {
+		http.NotFound(w, r)
+		return
+	}
+	ct := contentTypeFor(displayName)
+	h := w.Header()
+	h.Set("Content-Type", ct)
+	h.Set("Cache-Control", "private, max-age=60")
+	// Every HTML page served from the game host (cheat standalone/map windows,
+	// FOSSIL frames, ...) gets runtime.js so child windows inherit the opener's
+	// nw/process/fs shims. The game's own index.html goes through
+	// serveInjectedIndex instead.
+	if strings.HasPrefix(strings.ToLower(ct), "text/html") && st.Size() <= 4<<20 {
+		raw, readErr := io.ReadAll(io.LimitReader(f, 4<<20))
+		if readErr != nil {
+			http.Error(w, "读取页面失败", http.StatusInternalServerError)
+			return
+		}
+		out := injectHeadScript(raw, runtimeScriptTag)
+		h.Set("Content-Length", strconv.Itoa(len(out)))
+		w.WriteHeader(http.StatusOK)
+		if r.Method != http.MethodHead {
+			_, _ = io.WriteString(w, string(out))
+		}
+		return
+	}
+	http.ServeContent(w, r, path.Base(displayName), st.ModTime(), f)
+}
+
 func (a *App) serveGameAsset(w http.ResponseWriter, r *http.Request, g Game) {
 	rawPath := r.URL.Path
 	if unsafePath(rawPath) {
@@ -285,6 +392,18 @@ func (a *App) serveGameAsset(w http.ResponseWriter, r *http.Request, g Game) {
 		http.NotFound(w, r)
 		return
 	}
+	// -cheat-dir serves /cheat/* for every registered game without touching
+	// the game directory at all.
+	if strings.HasPrefix(relURL, "cheat/") && a.cfg.CheatDir != "" {
+		root, err := os.OpenRoot(a.cfg.CheatDir)
+		if err != nil {
+			http.NotFound(w, r)
+			return
+		}
+		defer root.Close()
+		a.serveStaticGameFile(w, r, root, strings.TrimPrefix(relURL, "cheat/"), relURL)
+		return
+	}
 	root, err := os.OpenRoot(g.RootPath)
 	if err != nil {
 		http.NotFound(w, r)
@@ -297,21 +416,7 @@ func (a *App) serveGameAsset(w http.ResponseWriter, r *http.Request, g Game) {
 		return
 	}
 	full := filepath.ToSlash(filepath.Join(webRel, filepath.FromSlash(relURL)))
-	f, err := root.Open(filepath.FromSlash(full))
-	if err != nil {
-		http.NotFound(w, r)
-		return
-	}
-	defer f.Close()
-	st, err := f.Stat()
-	if err != nil || st.IsDir() {
-		http.NotFound(w, r)
-		return
-	}
-	h := w.Header()
-	h.Set("Content-Type", contentTypeFor(relURL))
-	h.Set("Cache-Control", "private, max-age=60")
-	http.ServeContent(w, r, path.Base(relURL), st.ModTime(), f)
+	a.serveStaticGameFile(w, r, root, full, relURL)
 }
 
 // ---------- runtime API (on game host) ----------
