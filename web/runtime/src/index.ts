@@ -2,6 +2,7 @@ import { Buffer } from "buffer";
 import { createFS } from "./fs";
 import { installShims } from "./nw";
 import { Syncer, SyncSnapshot } from "./sync";
+import { StorageSyncer, StorageBootEntry } from "./storage_sync";
 import { RuntimeUI } from "./ui";
 import { base64ToBytes, utf8Decode, utf8Encode } from "./util";
 import { VirtualFS } from "./vfs";
@@ -13,6 +14,7 @@ interface Boot {
   apiBase: string;
   files: { name: string; version: number; data: string }[];
   tombstones?: { name: string; version: number }[];
+  storage?: StorageBootEntry[];
   managerUrl: string;
   maxSaveBytes: number;
 }
@@ -164,6 +166,14 @@ declare global {
   // ---------- start recovery + sync ----------
   syncer.start();
 
+  // ---------- plugin localStorage / IndexedDB cloud sync ----------
+  const storageSyncer = new StorageSyncer(boot);
+  try {
+    storageSyncer.start();
+  } catch {
+    /* plugin storage sync is best-effort */
+  }
+
   // ---------- playtime heartbeat (active visible time only) ----------
   const heartbeat = () => {
     try {
@@ -286,6 +296,7 @@ declare global {
     vfs,
     fs: fsModule,
     syncer,
+    storageSyncer,
     Buffer,
     quit,
     flush: (ms = 5000) => syncer.waitIdle(ms),

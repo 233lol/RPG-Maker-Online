@@ -165,6 +165,7 @@ type runtimeBoot struct {
 	APIBase    string              `json:"apiBase"`
 	Files      []bootFile          `json:"files"`
 	Tombstones []SnapshotTombstone `json:"tombstones"`
+	Storage    []StorageEntry      `json:"storage,omitempty"`
 	Manager    string              `json:"managerUrl"`
 	MaxSave    int64               `json:"maxSaveBytes"`
 	Revision   string              `json:"runtimeVersion"`
@@ -298,6 +299,7 @@ func (a *App) serveInjectedIndex(w http.ResponseWriter, r *http.Request, g Game,
 	if tombstones == nil {
 		tombstones = []SnapshotTombstone{}
 	}
+	storage, _ := a.store.ListStorage(u.ID, g.ID)
 	virtualWeb := "/rpg"
 	if g.Engine == "mv" {
 		virtualWeb = "/rpg/www"
@@ -309,6 +311,7 @@ func (a *App) serveInjectedIndex(w http.ResponseWriter, r *http.Request, g Game,
 		APIBase:    "/_rmo/api",
 		Files:      bootFiles,
 		Tombstones: tombstones,
+		Storage:    storage,
 		Manager:    a.managerURLFromGameHost(r),
 		MaxSave:    a.cfg.MaxSaveBytes,
 		Revision:   func() string { _, h := runtimeAsset(); return h }(),
@@ -545,6 +548,42 @@ func (a *App) handleRuntimeAPI(w http.ResponseWriter, r *http.Request, g Game) {
 	}
 	if r.Method != http.MethodGet && r.Method != http.MethodHead && !sameOrigin(r) {
 		writeError(w, 403, "跨站请求被拒绝")
+		return
+	}
+	if rest == "storage" {
+		switch r.Method {
+		case http.MethodGet:
+			entries, err := a.store.ListStorage(u.ID, g.ID)
+			if err != nil {
+				writeError(w, 500, "读取插件存储失败")
+				return
+			}
+			writeJSON(w, 200, map[string]any{"entries": entries})
+		case http.MethodPost:
+			var req struct {
+				Changes []StorageChange `json:"changes"`
+			}
+			if err := readJSON(r, &req); err != nil {
+				writeError(w, 400, "请求格式错误")
+				return
+			}
+			res, err := a.store.ApplyStorageChanges(u.ID, g.ID, req.Changes)
+			if errors.Is(err, errStorageInvalid) {
+				writeError(w, 400, "非法的插件存储键")
+				return
+			}
+			if errors.Is(err, errStorageLimit) {
+				writeError(w, 413, "插件存储超出容量限制（最多 500 条 / 4 MB，单条 256 KB）")
+				return
+			}
+			if err != nil {
+				writeError(w, 500, "保存插件存储失败")
+				return
+			}
+			writeJSON(w, 200, res)
+		default:
+			writeError(w, 405, "method not allowed")
+		}
 		return
 	}
 	if rest == "files" && r.Method == http.MethodGet {

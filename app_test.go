@@ -1452,6 +1452,105 @@ func TestGameCoverUploadAndFallback(t *testing.T) {
 	}
 }
 
+func TestPluginStorageSyncApi(t *testing.T) {
+	env := newTestEnv(t)
+	env.setupAndRegister()
+	_, rt := env.launchRuntime()
+	host := env.game.Key + ".localhost"
+	gameOrigin := "http://" + host
+	hdr := map[string]string{"Content-Type": "application/json", "Origin": gameOrigin}
+	cookies := []*http.Cookie{rt}
+
+	post := func(changes []map[string]any) *http.Response {
+		return env.request(http.MethodPost, host, "/_rmo/api/storage", jsonBody(t, map[string]any{"changes": changes}), cookies, hdr)
+	}
+	// Put two entries (localStorage + IndexedDB namespaced keys).
+	res := post([]map[string]any{
+		{"key": "ls:questFlag", "value": "yes", "base_version": 0},
+		{"key": `idb:localforage/keyvaluepairs/%22k%22`, "value": `{"a":1}`, "base_version": 0},
+	})
+	if res.StatusCode != 200 {
+		t.Fatalf("storage put status=%d body=%s", res.StatusCode, readBody(t, res))
+	}
+	var out struct {
+		Applied []StorageEntry `json:"applied"`
+	}
+	_ = json.NewDecoder(res.Body).Decode(&out)
+	res.Body.Close()
+	if len(out.Applied) != 2 || out.Applied[0].Version != 1 || out.Applied[1].Version != 1 {
+		t.Fatalf("unexpected applied entries: %+v", out.Applied)
+	}
+
+	// Stale base version conflicts and returns the current server value.
+	res = post([]map[string]any{{"key": "ls:questFlag", "value": "no", "base_version": 0}})
+	if res.StatusCode != 200 {
+		t.Fatalf("conflict status=%d body=%s", res.StatusCode, readBody(t, res))
+	}
+	var conflict struct {
+		Applied   []StorageEntry `json:"applied"`
+		Conflicts []StorageEntry `json:"conflicts"`
+	}
+	_ = json.NewDecoder(res.Body).Decode(&conflict)
+	res.Body.Close()
+	if len(conflict.Applied) != 0 || len(conflict.Conflicts) != 1 || conflict.Conflicts[0].Value != "yes" || conflict.Conflicts[0].Version != 1 {
+		t.Fatalf("unexpected conflict result: %+v", conflict)
+	}
+
+	// Correct base version updates the value; null value deletes it.
+	res = post([]map[string]any{{"key": "ls:questFlag", "value": "no", "base_version": 1}})
+	var updated struct {
+		Applied []StorageEntry `json:"applied"`
+	}
+	_ = json.NewDecoder(res.Body).Decode(&updated)
+	res.Body.Close()
+	if len(updated.Applied) != 1 || updated.Applied[0].Version != 2 || updated.Applied[0].Value != "no" {
+		t.Fatalf("unexpected update result: %+v", updated)
+	}
+	res = post([]map[string]any{{"key": "ls:questFlag", "value": nil, "base_version": 2}})
+	var deleted struct {
+		Applied []StorageEntry `json:"applied"`
+	}
+	_ = json.NewDecoder(res.Body).Decode(&deleted)
+	res.Body.Close()
+	if len(deleted.Applied) != 1 || !deleted.Applied[0].Deleted || deleted.Applied[0].Version != 3 {
+		t.Fatalf("unexpected delete result: %+v", deleted)
+	}
+
+	// GET lists only remaining entries.
+	res = env.request(http.MethodGet, host, "/_rmo/api/storage", nil, cookies, nil)
+	if res.StatusCode != 200 {
+		t.Fatalf("storage get status=%d", res.StatusCode)
+	}
+	var listed struct {
+		Entries []StorageEntry `json:"entries"`
+	}
+	_ = json.NewDecoder(res.Body).Decode(&listed)
+	res.Body.Close()
+	if len(listed.Entries) != 1 || listed.Entries[0].Key != `idb:localforage/keyvaluepairs/%22k%22` {
+		t.Fatalf("unexpected storage list: %+v", listed.Entries)
+	}
+
+	// Boot HTML includes synced storage entries so localStorage can restore synchronously.
+	res = env.request(http.MethodGet, host, "/", nil, cookies, nil)
+	bootHTML := readBody(t, res)
+	if !strings.Contains(bootHTML, `"storage":[`) || !strings.Contains(bootHTML, "idb:localforage") {
+		t.Fatal("boot HTML missing synced storage snapshot")
+	}
+
+	// Oversized value and invalid key are rejected.
+	big := strings.Repeat("a", storageMaxValueBytes+1)
+	res = post([]map[string]any{{"key": "ls:big", "value": big, "base_version": 0}})
+	res.Body.Close()
+	if res.StatusCode != 413 {
+		t.Fatalf("oversized value status=%d, want 413", res.StatusCode)
+	}
+	res = post([]map[string]any{{"key": strings.Repeat("k", storageMaxKeyLen+1), "value": "x", "base_version": 0}})
+	res.Body.Close()
+	if res.StatusCode != 400 {
+		t.Fatalf("invalid key status=%d, want 400", res.StatusCode)
+	}
+}
+
 func TestScanAndRegisterValidation(t *testing.T) {
 	env := newTestEnv(t)
 	// Not logged in / no users yet: admin API must reject.

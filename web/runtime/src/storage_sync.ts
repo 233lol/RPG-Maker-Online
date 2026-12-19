@@ -1,0 +1,584 @@
+import { base64ToBytes, bytesToBase64 } from "./util";
+
+// Cloud sync for plugin persistence data:
+// - localStorage keys not owned by RMO itself are synced as "ls:<key>".
+// - IndexedDB records (used by localforage and similar plugins) are synced
+//   generically as "idb:<db>/<store>/<encoded key>" plus "idbmeta:..." entries
+//   describing object stores so a fresh browser can recreate them.
+// Versions are per key; boot data is applied before game scripts run so
+// localStorage-based plugins see cloud data immediately.
+
+export interface StorageBootEntry {
+  key: string;
+  value: string;
+  version: number;
+}
+
+interface BootStorage {
+  apiBase: string;
+  storage?: StorageBootEntry[];
+}
+
+interface ServerEntry {
+  value: string;
+  version: number;
+}
+
+interface Change {
+  key: string;
+  value: string | null;
+  base_version: number;
+}
+
+interface StorageEntry {
+  key: string;
+  value: string;
+  version: number;
+  deleted?: boolean;
+}
+
+interface IDBStoreMeta {
+  keyPath?: string | string[] | null;
+  autoIncrement?: boolean;
+}
+
+const META_KEY = "__rmo_storage_versions_v1__";
+const LS_PREFIX = "ls:";
+const IDB_PREFIX = "idb:";
+const IDB_META_PREFIX = "idbmeta:";
+const MAX_KEY_LEN = 500;
+const MAX_VALUE_CHARS = 250_000;
+const MAX_CHANGES_PER_PUSH = 100;
+
+function isInternalKey(key: string): boolean {
+  return key.startsWith("__rmo_");
+}
+
+function enc(s: string): string {
+  return encodeURIComponent(s);
+}
+
+function encodeValue(v: any): any {
+  if (v === null || typeof v === "string" || typeof v === "number" || typeof v === "boolean") return v;
+  if (v === undefined) return { $rmo: "undef" };
+  if (typeof v === "bigint") return { $rmo: "bigint", v: v.toString() };
+  if (typeof v === "function" || typeof v === "symbol") return { $rmo: "undef" };
+  if (v instanceof Date) return { $rmo: "date", v: v.getTime() };
+  if (v instanceof ArrayBuffer) return { $rmo: "ab", v: bytesToBase64(new Uint8Array(v)) };
+  if (ArrayBuffer.isView(v)) {
+    const view = v as any;
+    return { $rmo: "ta", c: view.constructor?.name || "Uint8Array", v: bytesToBase64(new Uint8Array(v.buffer, v.byteOffset, v.byteLength)) };
+  }
+  if (Array.isArray(v)) return { $rmo: "arr", v: v.map(encodeValue) };
+  if (typeof v === "object") {
+    const out: Record<string, any> = {};
+    for (const k of Object.keys(v)) {
+      try {
+        out[k] = encodeValue((v as any)[k]);
+      } catch {
+        out[k] = { $rmo: "undef" };
+      }
+    }
+    return { $rmo: "obj", v: out };
+  }
+  return { $rmo: "undef" };
+}
+
+function decodeValue(v: any): any {
+  if (v && typeof v === "object" && typeof v.$rmo === "string") {
+    switch (v.$rmo) {
+      case "undef":
+        return undefined;
+      case "bigint": {
+        try {
+          return BigInt(v.v);
+        } catch {
+          return 0;
+        }
+      }
+      case "date":
+        return new Date(v.v);
+      case "ab": {
+        const bytes = base64ToBytes(v.v || "");
+        return bytes.buffer.slice(bytes.byteOffset, bytes.byteOffset + bytes.byteLength);
+      }
+      case "ta": {
+        const bytes = base64ToBytes(v.v || "");
+        try {
+          const Ctor = (globalThis as any)[v.c];
+          if (typeof Ctor === "function") return new Ctor(bytes.buffer.slice(bytes.byteOffset, bytes.byteOffset + bytes.byteLength));
+        } catch {
+          /* fall through */
+        }
+        return bytes;
+      }
+      case "arr":
+        return Array.isArray(v.v) ? v.v.map(decodeValue) : [];
+      case "obj": {
+        const out: Record<string, any> = {};
+        for (const k of Object.keys(v.v || {})) out[k] = decodeValue(v.v[k]);
+        return out;
+      }
+    }
+  }
+  return v;
+}
+
+function readLocalUserStorage(): Map<string, string> {
+  const out = new Map<string, string>();
+  try {
+    for (let i = 0; i < localStorage.length; i++) {
+      const key = localStorage.key(i);
+      if (!key || isInternalKey(key)) continue;
+      const value = localStorage.getItem(key);
+      if (value !== null) out.set(key, value);
+    }
+  } catch {
+    /* localStorage unavailable */
+  }
+  return out;
+}
+
+function reqAll<T>(req: IDBRequest): Promise<T> {
+  return new Promise((resolve) => {
+    req.onsuccess = () => resolve(req.result as T);
+    req.onerror = () => resolve([] as any);
+  });
+}
+
+function openExistingDB(name: string): Promise<IDBDatabase | null> {
+  return new Promise((resolve) => {
+    try {
+      if (typeof indexedDB === "undefined") return resolve(null);
+      const req = indexedDB.open(name);
+      req.onsuccess = () => resolve(req.result);
+      req.onerror = () => resolve(null);
+      req.onblocked = () => resolve(null);
+    } catch {
+      resolve(null);
+    }
+  });
+}
+
+async function ensureStore(dbName: string, storeName: string, meta: IDBStoreMeta | null): Promise<IDBDatabase | null> {
+  let db = await openExistingDB(dbName);
+  if (db && db.objectStoreNames.contains(storeName)) return db;
+  const version = db ? db.version + 1 : 1;
+  if (db) {
+    try {
+      db.close();
+    } catch {
+      /* ignore */
+    }
+  }
+  return await new Promise((resolve) => {
+    try {
+      const req = indexedDB.open(dbName, version);
+      req.onupgradeneeded = () => {
+        const d = req.result;
+        if (!d.objectStoreNames.contains(storeName)) {
+          const opts: any = {};
+          if (meta && meta.keyPath !== null && meta.keyPath !== undefined) opts.keyPath = meta.keyPath;
+          if (meta && meta.autoIncrement) opts.autoIncrement = true;
+          try {
+            d.createObjectStore(storeName, opts);
+          } catch {
+            try {
+              d.createObjectStore(storeName);
+            } catch {
+              /* ignore */
+            }
+          }
+        }
+      };
+      req.onsuccess = () => resolve(req.result);
+      req.onerror = () => resolve(null);
+      req.onblocked = () => resolve(null);
+    } catch {
+      resolve(null);
+    }
+  });
+}
+
+function parseStorageKey(key: string): { db: string; store: string; pk?: any; meta: boolean } | null {
+  try {
+    if (key.startsWith(IDB_META_PREFIX)) {
+      const rest = key.slice(IDB_META_PREFIX.length);
+      const i = rest.indexOf("/");
+      if (i < 0) return null;
+      return { db: decodeURIComponent(rest.slice(0, i)), store: decodeURIComponent(rest.slice(i + 1)), meta: true };
+    }
+    if (key.startsWith(IDB_PREFIX)) {
+      const rest = key.slice(IDB_PREFIX.length);
+      const i = rest.indexOf("/");
+      if (i < 0) return null;
+      const j = rest.indexOf("/", i + 1);
+      if (j < 0) return null;
+      const db = decodeURIComponent(rest.slice(0, i));
+      const store = decodeURIComponent(rest.slice(i + 1, j));
+      let pk: any = JSON.parse(decodeURIComponent(rest.slice(j + 1)));
+      return { db, store, pk, meta: false };
+    }
+  } catch {
+    return null;
+  }
+  return null;
+}
+
+async function applyIDBEntry(entry: StorageEntry, server: Map<string, ServerEntry>): Promise<void> {
+  if (typeof indexedDB === "undefined") return;
+  const parsed = parseStorageKey(entry.key);
+  if (!parsed) return;
+  if (parsed.meta) {
+    if (entry.deleted) return;
+    let meta: IDBStoreMeta | null = null;
+    try {
+      meta = JSON.parse(entry.value);
+    } catch {
+      meta = null;
+    }
+    const db = await ensureStore(parsed.db, parsed.store, meta);
+    try {
+      db?.close();
+    } catch {
+      /* ignore */
+    }
+    return;
+  }
+  if (entry.deleted) {
+    const db = await openExistingDB(parsed.db);
+    if (!db) return;
+    try {
+      if (db.objectStoreNames.contains(parsed.store)) {
+        await new Promise<void>((resolve) => {
+          try {
+            const tx = db.transaction(parsed.store, "readwrite");
+            tx.objectStore(parsed.store).delete(parsed.pk);
+            tx.oncomplete = () => resolve();
+            tx.onerror = () => resolve();
+            tx.onabort = () => resolve();
+          } catch {
+            resolve();
+          }
+        });
+      }
+    } finally {
+      try {
+        db.close();
+      } catch {
+        /* ignore */
+      }
+    }
+    return;
+  }
+  let meta: IDBStoreMeta | null = null;
+  const metaEntry = server.get(`${IDB_META_PREFIX}${enc(parsed.db)}/${enc(parsed.store)}`);
+  if (metaEntry) {
+    try {
+      meta = JSON.parse(metaEntry.value);
+    } catch {
+      meta = null;
+    }
+  }
+  const db = await ensureStore(parsed.db, parsed.store, meta);
+  if (!db) return;
+  try {
+    let decoded: any;
+    try {
+      decoded = decodeValue(JSON.parse(entry.value));
+    } catch {
+      return;
+    }
+    await new Promise<void>((resolve) => {
+      try {
+        const tx = db.transaction(parsed.store, "readwrite");
+        const store = tx.objectStore(parsed.store);
+        try {
+          if (store.keyPath !== null && store.keyPath !== undefined) store.put(decoded);
+          else store.put(decoded, parsed.pk);
+        } catch {
+          try {
+            store.put(decoded, parsed.pk);
+          } catch {
+            /* ignore incompatible value */
+          }
+        }
+        tx.oncomplete = () => resolve();
+        tx.onerror = () => resolve();
+        tx.onabort = () => resolve();
+      } catch {
+        resolve();
+      }
+    });
+  } finally {
+    try {
+      db.close();
+    } catch {
+      /* ignore */
+    }
+  }
+}
+
+async function scanLocalIDB(): Promise<{ values: Map<string, string>; present: Set<string> }> {
+  const values = new Map<string, string>();
+  const present = new Set<string>();
+  if (typeof indexedDB === "undefined") return { values, present };
+  let names: string[] = [];
+  try {
+    const anyIDB: any = indexedDB;
+    if (typeof anyIDB.databases === "function") {
+      const dbs = await anyIDB.databases();
+      names = (dbs || []).map((d: any) => d && d.name).filter((n: any) => typeof n === "string" && n.length > 0);
+    } else {
+      names = ["localforage"];
+    }
+  } catch {
+    names = [];
+  }
+  for (const dbName of names) {
+    if (dbName === "rmo-journal" || dbName.startsWith("__rmo")) continue;
+    const db = await openExistingDB(dbName);
+    if (!db) continue;
+    try {
+      const stores: string[] = Array.from(db.objectStoreNames);
+      for (const storeName of stores) {
+        try {
+          const tx = db.transaction(storeName, "readonly");
+          const store = tx.objectStore(storeName);
+          const metaKey = `${IDB_META_PREFIX}${enc(dbName)}/${enc(storeName)}`;
+          if (metaKey.length <= MAX_KEY_LEN) {
+            const meta = JSON.stringify({ keyPath: store.keyPath ?? null, autoIncrement: !!store.autoIncrement });
+            values.set(metaKey, meta);
+            present.add(metaKey);
+          }
+          const keys = await reqAll<any[]>(store.getAllKeys());
+          const vals = await reqAll<any[]>(store.getAll());
+          for (let i = 0; i < keys.length; i++) {
+            let keyJson: string;
+            try {
+              keyJson = JSON.stringify(keys[i]);
+            } catch {
+              continue;
+            }
+            if (keyJson === undefined) continue;
+            const skey = `${IDB_PREFIX}${enc(dbName)}/${enc(storeName)}/${encodeURIComponent(keyJson)}`;
+            if (skey.length > MAX_KEY_LEN) continue;
+            present.add(skey);
+            let serialized: string | undefined;
+            try {
+              serialized = JSON.stringify(encodeValue(vals[i]));
+            } catch {
+              serialized = undefined;
+            }
+            if (serialized !== undefined && serialized.length <= MAX_VALUE_CHARS) values.set(skey, serialized);
+          }
+        } catch {
+          /* store scan failed; skip */
+        }
+      }
+    } finally {
+      try {
+        db.close();
+      } catch {
+        /* ignore */
+      }
+    }
+  }
+  return { values, present };
+}
+
+export class StorageSyncer {
+  private boot: BootStorage;
+  private server = new Map<string, ServerEntry>();
+  private meta: Record<string, number> = {};
+  private priorMeta: Record<string, number> = {};
+  private pushing = false;
+  private idbScanning = false;
+  private idbReady = false;
+  private warned = false;
+
+  constructor(boot: BootStorage) {
+    this.boot = boot;
+    for (const e of boot.storage || []) {
+      this.server.set(e.key, { value: e.value, version: e.version });
+    }
+    this.meta = this.readMeta();
+    this.priorMeta = { ...this.meta };
+  }
+
+  private readMeta(): Record<string, number> {
+    try {
+      const raw = localStorage.getItem(META_KEY);
+      const obj = raw ? JSON.parse(raw) : {};
+      return obj && typeof obj === "object" ? obj : {};
+    } catch {
+      return {};
+    }
+  }
+
+  private persistMeta() {
+    try {
+      localStorage.setItem(META_KEY, JSON.stringify(this.meta));
+    } catch {
+      /* ignore */
+    }
+  }
+
+  // Applies cloud localStorage entries synchronously before game scripts run.
+  private applyBootLocalStorage() {
+    try {
+      for (const key of Object.keys(this.priorMeta)) {
+        if (key.startsWith(LS_PREFIX) && !this.server.has(key)) {
+          localStorage.removeItem(key.slice(LS_PREFIX.length));
+        }
+      }
+    } catch {
+      /* ignore */
+    }
+    const nextMeta: Record<string, number> = {};
+    for (const [key, val] of this.server) {
+      if (key.startsWith(LS_PREFIX)) {
+        const lk = key.slice(LS_PREFIX.length);
+        if (val.value.length <= MAX_VALUE_CHARS) {
+          try {
+            if (localStorage.getItem(lk) !== val.value) localStorage.setItem(lk, val.value);
+          } catch {
+            /* quota or unavailable */
+          }
+        }
+      }
+      nextMeta[key] = val.version;
+    }
+    this.meta = nextMeta;
+    this.persistMeta();
+  }
+
+  start() {
+    this.applyBootLocalStorage();
+    window.setInterval(() => void this.pollLocalStorage(), 2000);
+    window.setTimeout(() => void this.pollLocalStorage(), 400);
+    void this.initIDB();
+  }
+
+  private async initIDB() {
+    await this.restoreIDB();
+    this.idbReady = true;
+    window.setInterval(() => void this.pollIDB(), 8000);
+    window.setTimeout(() => void this.pollIDB(), 800);
+  }
+
+  private async restoreIDB() {
+    const metas: StorageEntry[] = [];
+    const data: StorageEntry[] = [];
+    for (const [key, val] of this.server) {
+      const entry: StorageEntry = { key, value: val.value, version: val.version };
+      if (key.startsWith(IDB_META_PREFIX)) metas.push(entry);
+      else if (key.startsWith(IDB_PREFIX)) data.push(entry);
+    }
+    for (const e of metas) await applyIDBEntry(e, this.server);
+    for (const e of data) await applyIDBEntry(e, this.server);
+    for (const key of Object.keys(this.priorMeta)) {
+      if (key.startsWith(IDB_PREFIX) && !this.server.has(key)) {
+        await applyIDBEntry({ key, value: "", version: 0, deleted: true }, this.server);
+      }
+    }
+  }
+
+  private async pollLocalStorage() {
+    if (this.pushing) return;
+    const local = readLocalUserStorage();
+    const present = new Set<string>();
+    const changes: Change[] = [];
+    for (const [key, value] of local) {
+      const skey = LS_PREFIX + key;
+      if (skey.length > MAX_KEY_LEN) continue;
+      present.add(skey);
+      const sv = this.server.get(skey);
+      if (!sv || sv.value !== value) {
+        if (value.length > MAX_VALUE_CHARS) {
+          if (!this.warned) {
+            this.warned = true;
+            console.warn("[RMO] 部分 localStorage 插件数据过大，未同步到云端");
+          }
+          continue;
+        }
+        changes.push({ key: skey, value, base_version: sv ? sv.version : 0 });
+      }
+    }
+    for (const [key, sv] of Array.from(this.server)) {
+      if (key.startsWith(LS_PREFIX) && !present.has(key)) {
+        changes.push({ key, value: null, base_version: sv.version });
+      }
+    }
+    await this.push(changes);
+  }
+
+  private async pollIDB() {
+    if (!this.idbReady || this.idbScanning || this.pushing) return;
+    this.idbScanning = true;
+    try {
+      const { values, present } = await scanLocalIDB();
+      const changes: Change[] = [];
+      for (const [key, value] of values) {
+        const sv = this.server.get(key);
+        if (!sv || sv.value !== value) {
+          changes.push({ key, value, base_version: sv ? sv.version : 0 });
+        }
+      }
+      for (const [key, sv] of Array.from(this.server)) {
+        if ((key.startsWith(IDB_PREFIX) || key.startsWith(IDB_META_PREFIX)) && !present.has(key)) {
+          changes.push({ key, value: null, base_version: sv.version });
+        }
+      }
+      await this.push(changes);
+    } finally {
+      this.idbScanning = false;
+    }
+  }
+
+  private applyServerState(e: StorageEntry) {
+    if (e.deleted) {
+      this.server.delete(e.key);
+      delete this.meta[e.key];
+    } else {
+      this.server.set(e.key, { value: e.value, version: e.version });
+      this.meta[e.key] = e.version;
+    }
+    this.persistMeta();
+  }
+
+  private async push(changes: Change[]) {
+    if (!changes.length || this.pushing) return;
+    const batch = changes.slice(0, MAX_CHANGES_PER_PUSH);
+    this.pushing = true;
+    try {
+      const res = await fetch(this.boot.apiBase + "/storage", {
+        method: "POST",
+        credentials: "same-origin",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ changes: batch }),
+      });
+      if (!res.ok) return;
+      const data = (await res.json()) as { applied?: StorageEntry[]; conflicts?: StorageEntry[] };
+      for (const e of data.applied || []) this.applyServerState(e);
+      for (const e of data.conflicts || []) {
+        this.applyServerState(e);
+        if (e.key.startsWith(LS_PREFIX)) {
+          const lk = e.key.slice(LS_PREFIX.length);
+          try {
+            if (e.deleted) localStorage.removeItem(lk);
+            else if (localStorage.getItem(lk) !== e.value) localStorage.setItem(lk, e.value);
+          } catch {
+            /* ignore */
+          }
+        } else if (e.key.startsWith(IDB_PREFIX) || e.key.startsWith(IDB_META_PREFIX)) {
+          await applyIDBEntry(e, this.server);
+        }
+      }
+    } catch {
+      /* retry on next poll */
+    } finally {
+      this.pushing = false;
+    }
+  }
+}
