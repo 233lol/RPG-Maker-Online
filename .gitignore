@@ -5,6 +5,7 @@
 *.db-shm
 *.db-wal
 /rmo.exe
+/rmo.exe~
 *.log
 
 # 依赖与构建缓存

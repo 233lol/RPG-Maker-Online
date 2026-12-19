@@ -215,7 +215,7 @@ func TestLaunchInjectAndRuntimeSaveFlow(t *testing.T) {
 		t.Fatalf("index status = %d", res.StatusCode)
 	}
 	html := readBody(t, res)
-	for _, want := range []string{"window.__RMO_BOOT__=", `src="/_rmo/runtime.js"`, `\u003c/script`, `"managerUrl":"http://localhost"`, `"engine":"mv"`, `"webroot":"/rpg/www"`} {
+	for _, want := range []string{"window.__RMO_BOOT__=", `src="/_rmo/runtime.js"`, `\u003c/script`, `"managerUrl":"http://localhost"`, `"engine":"mv"`, `"webroot":"/rpg/www"`, `width=device-width`, `viewport-fit=cover`} {
 		if !strings.Contains(html, want) {
 			t.Errorf("injected html missing %q", want)
 		}
@@ -500,6 +500,32 @@ func TestScanAndRegisterValidation(t *testing.T) {
 	res.Body.Close()
 	if len(psaves.Saves) != 0 {
 		t.Errorf("new player saw %d saves, want 0", len(psaves.Saves))
+	}
+}
+
+func TestInjectGameHTMLNormalizesViewport(t *testing.T) {
+	// Existing narrow viewport meta is replaced, not duplicated.
+	raw := []byte(`<!doctype html><html><head><meta name="viewport" content="user-scalable=no"><title>x</title></head><body></body></html>`)
+	out := injectGameHTML(raw, "<script>BOOT</script>")
+	if strings.Count(out, `name="viewport"`) != 1 {
+		t.Fatalf("expected exactly one viewport meta, got: %s", out)
+	}
+	if !strings.Contains(out, `content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no, viewport-fit=cover"`) {
+		t.Error("viewport meta was not normalized for tablets")
+	}
+	if !strings.Contains(out, `<head><script>BOOT</script>`) || !strings.Contains(out, `<title>x</title></head>`) {
+		t.Errorf("injection order unexpected: %s", out)
+	}
+	// Attribute order/content-before-name variants are also recognized.
+	raw2 := []byte(`<html><head><meta content="width=980" name='viewport'></head><body></body></html>`)
+	out2 := injectGameHTML(raw2, "<script>BOOT</script>")
+	if strings.Count(out2, `name="viewport"`) != 1 || strings.Contains(out2, "name='viewport'") || strings.Contains(out2, "width=980") {
+		t.Errorf("content-first viewport meta not replaced: %s", out2)
+	}
+	// No head tag: injected before the document.
+	out3 := injectGameHTML([]byte(`<body>hi</body>`), "<script>BOOT</script>")
+	if !strings.HasPrefix(out3, `<meta name="viewport"`) || !strings.Contains(out3, "<script>BOOT</script>") {
+		t.Errorf("viewport/boot not prepended when head is missing: %s", out3)
 	}
 }
 

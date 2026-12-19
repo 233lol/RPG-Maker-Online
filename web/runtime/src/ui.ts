@@ -1,10 +1,17 @@
 import { Syncer, SyncSnapshot } from "./sync";
+import { TouchControls } from "./touch";
 
 const CSS = `
-:host { all: initial; }
+:host {
+  all: initial;
+  /* Some game plugins walk document.body/html children and reset inline z-index;
+     !important here keeps the runtime overlay above the game canvas. */
+  position: fixed !important; inset: 0 !important; width: 0 !important; height: 0 !important;
+  z-index: 2147483647 !important; pointer-events: none !important;
+}
 * { box-sizing: border-box; }
 .pill {
-  position: fixed; right: 14px; bottom: 12px; z-index: 2147483647;
+  position: fixed; right: calc(14px + env(safe-area-inset-right)); bottom: calc(12px + env(safe-area-inset-bottom)); z-index: 2147483647;
   display: flex; align-items: center; gap: 7px;
   padding: 6px 11px; border-radius: 999px;
   font: 500 12px/1.2 "Microsoft YaHei", system-ui, -apple-system, "Segoe UI", sans-serif;
@@ -14,6 +21,9 @@ const CSS = `
   transition: opacity .25s ease, background .2s ease, border-color .2s ease;
 }
 .pill:hover { opacity: 1 !important; }
+:host([data-touch="1"]) .pill {
+  top: calc(10px + env(safe-area-inset-top)); bottom: auto; right: calc(12px + env(safe-area-inset-right));
+}
 .pill .dot { width: 8px; height: 8px; border-radius: 50%; background: #7ee2a8; flex: none; box-shadow: 0 0 8px rgba(126,226,168,.6); }
 .pill[data-state="synced"] { opacity: .5; }
 .pill[data-state="syncing"] .dot { background: #ffd166; box-shadow: 0 0 8px rgba(255,209,102,.7); animation: pulse 1.1s infinite ease-in-out; }
@@ -101,6 +111,10 @@ export class RuntimeUI {
     this.modalBody.className = "modal";
     this.backdrop.appendChild(this.modalBody);
     this.root.appendChild(this.backdrop);
+
+    new TouchControls(this.root, (visible) => {
+      this.host.dataset.touch = visible ? "1" : "0";
+    });
 
     for (const ev of ["keydown", "keyup", "keypress", "mousedown", "mouseup", "click", "pointerdown", "pointerup", "touchstart", "touchend", "wheel", "contextmenu"]) {
       this.host.addEventListener(ev, (e) => e.stopPropagation());

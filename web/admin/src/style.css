@@ -93,6 +93,7 @@ a {
 /* ---------- shell ---------- */
 .shell {
   min-height: 100vh;
+  min-height: 100dvh;
   display: flex;
   flex-direction: column;
 }
@@ -106,6 +107,8 @@ a {
   gap: 28px;
   height: 68px;
   padding: 0 32px;
+  padding-left: max(32px, env(safe-area-inset-left));
+  padding-right: max(32px, env(safe-area-inset-right));
   background: rgba(11, 13, 21, 0.78);
   backdrop-filter: blur(18px);
   border-bottom: 1px solid var(--line);
@@ -232,6 +235,7 @@ a {
 
 .footer {
   padding: 22px 24px 26px;
+  padding-bottom: max(26px, env(safe-area-inset-bottom));
   text-align: center;
   color: var(--faint);
   font-size: 12px;
@@ -244,6 +248,9 @@ a {
   max-width: 1260px;
   margin: 0 auto;
   padding: 30px 28px 56px;
+  padding-left: max(28px, env(safe-area-inset-left));
+  padding-right: max(28px, env(safe-area-inset-right));
+  padding-bottom: max(56px, env(safe-area-inset-bottom));
 }
 
 .page-head {
@@ -339,9 +346,10 @@ a {
 /* ---------- auth pages ---------- */
 .bare-shell {
   min-height: 100vh;
+  min-height: 100dvh;
   display: grid;
   place-items: center;
-  padding: 28px 18px;
+  padding: max(28px, env(safe-area-inset-top)) max(18px, env(safe-area-inset-right)) max(28px, env(safe-area-inset-bottom)) max(18px, env(safe-area-inset-left));
 }
 
 .auth-card {
@@ -450,6 +458,55 @@ a {
   border-radius: 10px;
 }
 
+/* ---------- touch devices (tablets / touch laptops) ---------- */
+@media (pointer: coarse) {
+  body {
+    background-attachment: scroll;
+  }
+  .el-button {
+    min-height: 40px;
+    padding-left: 15px;
+    padding-right: 15px;
+  }
+  .el-button.is-circle {
+    width: 40px;
+    padding: 0;
+  }
+  .el-button.is-link {
+    min-height: 36px;
+    padding: 6px 5px;
+  }
+  .el-input__wrapper,
+  .el-select__wrapper {
+    min-height: 40px;
+  }
+  .auth-card .el-button {
+    min-height: 44px;
+  }
+  .seg button {
+    padding-top: 10px !important;
+    padding-bottom: 10px !important;
+  }
+  .nav-link {
+    padding-top: 11px;
+    padding-bottom: 11px;
+  }
+  .play-btn,
+  .manage-btn {
+    height: 42px !important;
+  }
+  .game-card:hover {
+    transform: none !important;
+    box-shadow: 0 14px 40px rgba(0, 0, 0, 0.24) !important;
+  }
+  .game-card:hover .cover-img {
+    transform: none !important;
+  }
+  .el-dialog {
+    margin-top: 6vh !important;
+  }
+}
+
 /* page transition */
 .page-enter-active,
 .page-leave-active {
@@ -469,7 +526,7 @@ a {
     height: auto;
     flex-wrap: wrap;
     gap: 10px 14px;
-    padding: 12px 16px;
+    padding: 12px max(16px, env(safe-area-inset-right)) 12px max(16px, env(safe-area-inset-left));
   }
   .nav {
     order: 3;
@@ -484,7 +541,7 @@ a {
     display: none;
   }
   .page {
-    padding: 22px 16px 44px;
+    padding: 22px max(16px, env(safe-area-inset-right)) max(44px, env(safe-area-inset-bottom)) max(16px, env(safe-area-inset-left));
   }
   .page-head h1 {
     font-size: 23px;

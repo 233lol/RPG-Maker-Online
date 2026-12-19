@@ -19,6 +19,32 @@ import (
 )
 
 var headOpenRe = regexp.MustCompile(`(?i)<head\b[^>]*>`)
+var viewportMetaRe = regexp.MustCompile(`(?i)<meta\b[^>]*\bname\s*=\s*["']viewport["'][^>]*>`)
+
+const gameViewportMeta = `<meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no, viewport-fit=cover">`
+
+// injectGameHTML rewrites only the HTTP response: it normalizes the viewport
+// meta for tablets/safe-area handling and prepends the boot + runtime scripts.
+func injectGameHTML(raw []byte, inject string) string {
+	out := string(raw)
+	if loc := viewportMetaRe.FindStringIndex(out); loc != nil {
+		out = out[:loc[0]] + gameViewportMeta + out[loc[1]:]
+	} else {
+		// Most MV/MZ index.html files have no width=device-width viewport meta;
+		// add one so tablets lay the canvas out at device width.
+		inject = gameViewportMeta + inject
+	}
+	if loc := headOpenRe.FindStringIndex(out); loc != nil {
+		return out[:loc[1]] + inject + out[loc[1]:]
+	}
+	if loc := strings.Index(strings.ToLower(out), "<html"); loc >= 0 {
+		if end := strings.Index(out[loc:], ">"); end >= 0 {
+			pos := loc + end + 1
+			return out[:pos] + inject + out[pos:]
+		}
+	}
+	return inject + out
+}
 
 var mimeByExt = map[string]string{
 	".html": "text/html; charset=utf-8", ".htm": "text/html; charset=utf-8",
@@ -214,19 +240,7 @@ func (a *App) serveInjectedIndex(w http.ResponseWriter, r *http.Request, g Game,
 	safeJSON = strings.ReplaceAll(safeJSON, "\u2029", `\u2029`)
 	inject := `<script>window.__RMO_BOOT__=` + safeJSON + `;</script><script src="/_rmo/runtime.js"></script>`
 
-	out := string(raw)
-	if loc := headOpenRe.FindStringIndex(out); loc != nil {
-		out = out[:loc[1]] + inject + out[loc[1]:]
-	} else if loc := strings.Index(strings.ToLower(out), "<html"); loc >= 0 {
-		if end := strings.Index(out[loc:], ">"); end >= 0 {
-			pos := loc + end + 1
-			out = out[:pos] + inject + out[pos:]
-		} else {
-			out = inject + out
-		}
-	} else {
-		out = inject + out
-	}
+	out := injectGameHTML(raw, inject)
 
 	h := w.Header()
 	h.Set("Content-Type", "text/html; charset=utf-8")

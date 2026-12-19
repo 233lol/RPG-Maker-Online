@@ -1,0 +1,286 @@
+// On-screen gamepad for tablets and other touch devices. Buttons synthesize the
+// keyboard events that RPG Maker's Input module already listens for.
+
+interface KeyInfo {
+  key: string;
+  code: string;
+}
+
+const KEY_INFO: Record<number, KeyInfo> = {
+  37: { key: "ArrowLeft", code: "ArrowLeft" },
+  38: { key: "ArrowUp", code: "ArrowUp" },
+  39: { key: "ArrowRight", code: "ArrowRight" },
+  40: { key: "ArrowDown", code: "ArrowDown" },
+  90: { key: "z", code: "KeyZ" },
+  88: { key: "x", code: "KeyX" },
+  27: { key: "Escape", code: "Escape" },
+  16: { key: "Shift", code: "ShiftLeft" },
+};
+
+const STORAGE_KEY = "__rmo_touch_controls__";
+
+function dispatchKey(type: "keydown" | "keyup", keyCode: number) {
+  const info = KEY_INFO[keyCode] || { key: "", code: "" };
+  // A plain Event with defined key fields works on Safari/iPadOS where the
+  // KeyboardEvent constructor ignores keyCode/which.
+  const ev = new Event(type, { bubbles: true, cancelable: true });
+  Object.defineProperties(ev, {
+    keyCode: { get: () => keyCode },
+    which: { get: () => keyCode },
+    charCode: { get: () => 0 },
+    key: { get: () => info.key },
+    code: { get: () => info.code },
+    repeat: { get: () => false },
+    altKey: { get: () => false },
+    ctrlKey: { get: () => false },
+    metaKey: { get: () => false },
+    shiftKey: { get: () => keyCode === 16 },
+  });
+  document.dispatchEvent(ev);
+}
+
+const CSS = `
+.rmo-touch, .rmo-touch * { box-sizing: border-box; -webkit-tap-highlight-color: transparent; }
+.rmo-touch {
+  position: fixed; inset: 0; z-index: 2147483640; pointer-events: none; user-select: none; -webkit-user-select: none;
+  font: 600 12px/1 "Microsoft YaHei UI", "Microsoft YaHei", system-ui, -apple-system, sans-serif;
+  -webkit-user-select: none; -webkit-touch-callout: none;
+}
+.rmo-touch.hidden { display: none; }
+.rmo-touch .pad {
+  position: fixed; left: calc(16px + env(safe-area-inset-left));
+  bottom: calc(16px + env(safe-area-inset-bottom));
+  width: 162px; height: 162px; pointer-events: none;
+}
+.rmo-touch .actions {
+  position: fixed; right: calc(16px + env(safe-area-inset-right));
+  bottom: calc(16px + env(safe-area-inset-bottom));
+  width: 196px; height: 156px; pointer-events: none;
+}
+.rmo-touch .tbtn {
+  position: absolute; display: flex; flex-direction: column; align-items: center; justify-content: center;
+  gap: 2px; margin: 0; padding: 0; pointer-events: auto; touch-action: none; cursor: pointer;
+  color: rgba(255, 255, 255, .9); background: rgba(17, 20, 34, .42);
+  border: 1px solid rgba(255, 255, 255, .24); box-shadow: 0 5px 18px rgba(0, 0, 0, .22);
+  backdrop-filter: blur(6px); -webkit-backdrop-filter: blur(6px);
+  font: 700 17px/1 "Microsoft YaHei UI", system-ui, sans-serif;
+  transition: background .08s ease, border-color .08s ease, transform .08s ease;
+  outline: none; -webkit-appearance: none; appearance: none;
+}
+.rmo-touch .tbtn svg { width: 22px; height: 22px; display: block; opacity: .92; }
+.rmo-touch .tbtn small { font-size: 9.5px; font-weight: 600; opacity: .62; letter-spacing: .5px; }
+.rmo-touch .tbtn.pressed {
+  background: rgba(127, 143, 255, .58); border-color: rgba(200, 208, 255, .9);
+  transform: scale(.94); color: #fff;
+}
+.rmo-touch .pad .tbtn { width: 54px; height: 54px; border-radius: 16px; }
+.rmo-touch .pad .up { left: 54px; top: 0; }
+.rmo-touch .pad .left { left: 0; top: 54px; }
+.rmo-touch .pad .right { left: 108px; top: 54px; }
+.rmo-touch .pad .down { left: 54px; top: 108px; }
+.rmo-touch .pad::after {
+  content: ""; position: absolute; left: 72px; top: 72px; width: 18px; height: 18px;
+  border-radius: 6px; background: rgba(17, 20, 34, .38); border: 1px solid rgba(255, 255, 255, .14);
+}
+.rmo-touch .actions .a {
+  right: 0; bottom: 10px; width: 68px; height: 68px; border-radius: 50%; font-size: 20px;
+  background: rgba(127, 143, 255, .3); border-color: rgba(178, 190, 255, .5);
+}
+.rmo-touch .actions .b { right: 80px; bottom: 48px; width: 58px; height: 58px; border-radius: 50%; font-size: 17px; }
+.rmo-touch .actions .shift { right: 6px; bottom: 92px; width: 58px; height: 40px; border-radius: 14px; font-size: 12.5px; }
+.rmo-touch .actions .menu { right: 140px; bottom: 6px; width: 48px; height: 40px; border-radius: 14px; font-size: 17px; }
+.rmo-touch .rotate-hint {
+  display: none; position: fixed; top: calc(10px + env(safe-area-inset-top)); left: 50%; transform: translateX(-50%);
+  padding: 6px 12px; border-radius: 999px; white-space: nowrap; pointer-events: none;
+  background: rgba(17, 20, 34, .62); border: 1px solid rgba(255, 255, 255, .14);
+  color: rgba(255, 255, 255, .82); font-size: 11.5px; font-weight: 500;
+  backdrop-filter: blur(8px); -webkit-backdrop-filter: blur(8px);
+}
+@media (orientation: portrait) and (max-width: 820px) {
+  .rmo-touch .rotate-hint { display: block; }
+}
+@media (max-width: 640px), (max-height: 440px) {
+  .rmo-touch .pad { transform: scale(.86); transform-origin: left bottom; }
+  .rmo-touch .actions { transform: scale(.86); transform-origin: right bottom; }
+}
+.rmo-touch-toggle {
+  position: fixed; left: 50%; transform: translateX(-50%);
+  bottom: calc(8px + env(safe-area-inset-bottom)); z-index: 2147483645;
+  display: inline-flex; align-items: center; gap: 5px; padding: 6px 11px;
+  border-radius: 999px; border: 1px solid rgba(255, 255, 255, .16);
+  background: rgba(17, 20, 34, .55); color: rgba(255, 255, 255, .88);
+  font: 600 11.5px/1 "Microsoft YaHei UI", "Microsoft YaHei", system-ui, sans-serif;
+  pointer-events: auto; cursor: pointer; touch-action: manipulation;
+  backdrop-filter: blur(8px); -webkit-backdrop-filter: blur(8px);
+  box-shadow: 0 4px 16px rgba(0, 0, 0, .22); opacity: .55;
+  transition: opacity .15s ease, background .15s ease;
+  -webkit-tap-highlight-color: transparent; user-select: none; -webkit-user-select: none;
+}
+.rmo-touch-toggle:active { background: rgba(127, 143, 255, .35); }
+.rmo-touch-toggle:hover, .rmo-touch-toggle.on { opacity: .95; }
+.rmo-touch-toggle svg { width: 14px; height: 14px; display: block; }
+`;
+
+function readStored(): string | null {
+  try {
+    return localStorage.getItem(STORAGE_KEY);
+  } catch {
+    return null;
+  }
+}
+
+function writeStored(value: boolean) {
+  try {
+    localStorage.setItem(STORAGE_KEY, value ? "1" : "0");
+  } catch {
+    /* ignore */
+  }
+}
+
+export class TouchControls {
+  private root: ShadowRoot;
+  private layer: HTMLDivElement;
+  private toggleBtn: HTMLButtonElement;
+  private supported: boolean;
+  private visible = false;
+  private pointers = new Map<number, { btn: HTMLButtonElement; kc: number }>();
+  private keyCounts = new Map<number, number>();
+  private onVisibility: (visible: boolean) => void;
+
+  constructor(root: ShadowRoot, onVisibility: (visible: boolean) => void) {
+    this.root = root;
+    this.onVisibility = onVisibility;
+
+    const coarse = typeof window.matchMedia === "function" && window.matchMedia("(pointer: coarse)").matches;
+    const anyCoarse = typeof window.matchMedia === "function" && window.matchMedia("(any-pointer: coarse)").matches;
+    const maxTouch = navigator.maxTouchPoints || 0;
+    const hasHover = typeof window.matchMedia === "function" && window.matchMedia("(hover: hover)").matches;
+    this.supported = coarse || anyCoarse || maxTouch > 0 || "ontouchstart" in window;
+
+    const style = document.createElement("style");
+    style.textContent = CSS;
+    root.appendChild(style);
+
+    this.layer = document.createElement("div");
+    this.layer.className = "rmo-touch hidden";
+    this.layer.setAttribute("aria-label", "触屏游戏控制");
+    this.layer.innerHTML = `
+      <div class="pad" role="group" aria-label="方向键">
+        <button type="button" tabindex="-1" class="tbtn up" data-key="38" aria-label="上">
+          <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 6l7 8h-4v4H9v-4H5l7-8Z" fill="currentColor"/></svg>
+        </button>
+        <button type="button" tabindex="-1" class="tbtn left" data-key="37" aria-label="左">
+          <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 12l8-7v4h4v6h-4v4l-8-7Z" fill="currentColor"/></svg>
+        </button>
+        <button type="button" tabindex="-1" class="tbtn right" data-key="39" aria-label="右">
+          <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M18 12l-8 7v-4H6V9h4V5l8 7Z" fill="currentColor"/></svg>
+        </button>
+        <button type="button" tabindex="-1" class="tbtn down" data-key="40" aria-label="下">
+          <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 18l-7-8h4V6h6v4h4l-7 8Z" fill="currentColor"/></svg>
+        </button>
+      </div>
+      <div class="actions" role="group" aria-label="动作键">
+        <button type="button" tabindex="-1" class="tbtn menu" data-key="27" aria-label="菜单">≡<small>菜单</small></button>
+        <button type="button" tabindex="-1" class="tbtn shift" data-key="16" aria-label="加速">加速<small>按住</small></button>
+        <button type="button" tabindex="-1" class="tbtn b" data-key="88" aria-label="取消">B<small>取消</small></button>
+        <button type="button" tabindex="-1" class="tbtn a" data-key="90" aria-label="确认">A<small>确认</small></button>
+      </div>
+      <div class="rotate-hint">横屏游玩体验更佳</div>
+    `;
+    root.appendChild(this.layer);
+
+    this.toggleBtn = document.createElement("button");
+    this.toggleBtn.type = "button";
+    this.toggleBtn.className = "rmo-touch-toggle";
+    this.toggleBtn.setAttribute("aria-label", "显示或隐藏触屏按键");
+    this.toggleBtn.innerHTML = `<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M7.2 7.5h9.6a4.2 4.2 0 0 1 4.1 3.4l.7 4.1a2.8 2.8 0 0 1-4.9 2.2l-1.1-1.2H8.4l-1.1 1.2a2.8 2.8 0 0 1-4.9-2.2l.7-4.1a4.2 4.2 0 0 1 4.1-3.4Zm.3 3v1.6H5.9v1.7h1.6v1.6h1.7v-1.6h1.6v-1.7H9.2V10.5H7.5Zm8.5.2a1 1 0 1 0 0 2 1 1 0 0 0 0-2Zm-2.2 2.4a1 1 0 1 0 0 2 1 1 0 0 0 0-2Z" fill="currentColor"/></svg><span>手柄</span>`;
+    root.appendChild(this.toggleBtn);
+
+    if (!this.supported) {
+      this.layer.remove();
+      this.toggleBtn.remove();
+      this.onVisibility(false);
+      return;
+    }
+
+    const saved = readStored();
+    // Default: show on devices whose primary pointer is touch. Touchscreen
+    // laptops keep the controls hidden but can enable them with the toggle.
+    this.visible = saved === "1" ? true : saved === "0" ? false : coarse || (anyCoarse && !hasHover);
+    this.apply();
+    this.toggleBtn.addEventListener("click", (e) => {
+      e.preventDefault();
+      e.stopPropagation();
+      this.setVisible(!this.visible, true);
+    });
+
+    this.layer.querySelectorAll<HTMLButtonElement>("[data-key]").forEach((btn) => {
+      btn.addEventListener("pointerdown", (e) => this.press(btn, e));
+      btn.addEventListener("pointerup", (e) => this.release(e));
+      btn.addEventListener("pointercancel", (e) => this.release(e));
+      btn.addEventListener("lostpointercapture", (e) => this.release(e));
+      btn.addEventListener("contextmenu", (e) => e.preventDefault());
+    });
+
+    window.addEventListener("blur", () => this.releaseAll());
+    document.addEventListener("visibilitychange", () => {
+      if (document.hidden) this.releaseAll();
+    });
+  }
+
+  private setVisible(visible: boolean, persist: boolean) {
+    if (this.visible === visible) return;
+    this.visible = visible;
+    if (!visible) this.releaseAll();
+    if (persist) writeStored(visible);
+    this.apply();
+  }
+
+  private apply() {
+    this.layer.classList.toggle("hidden", !this.visible);
+    this.toggleBtn.classList.toggle("on", this.visible);
+    this.onVisibility(this.visible);
+  }
+
+  private press(btn: HTMLButtonElement, e: PointerEvent) {
+    e.preventDefault();
+    e.stopPropagation();
+    if (this.pointers.has(e.pointerId)) return;
+    const kc = Number(btn.dataset.key);
+    if (!kc) return;
+    try {
+      btn.setPointerCapture(e.pointerId);
+    } catch {
+      /* ignore */
+    }
+    this.pointers.set(e.pointerId, { btn, kc });
+    const count = this.keyCounts.get(kc) || 0;
+    this.keyCounts.set(kc, count + 1);
+    btn.classList.add("pressed");
+    if (count === 0) dispatchKey("keydown", kc);
+  }
+
+  private release(e: PointerEvent) {
+    const rec = this.pointers.get(e.pointerId);
+    if (!rec) return;
+    e.preventDefault();
+    e.stopPropagation();
+    this.pointers.delete(e.pointerId);
+    rec.btn.classList.remove("pressed");
+    const count = (this.keyCounts.get(rec.kc) || 1) - 1;
+    if (count <= 0) {
+      this.keyCounts.delete(rec.kc);
+      dispatchKey("keyup", rec.kc);
+    } else {
+      this.keyCounts.set(rec.kc, count);
+    }
+  }
+
+  private releaseAll() {
+    const keys = Array.from(this.keyCounts.keys());
+    this.keyCounts.clear();
+    for (const rec of this.pointers.values()) rec.btn.classList.remove("pressed");
+    this.pointers.clear();
+    for (const kc of keys) dispatchKey("keyup", kc);
+  }
+}
