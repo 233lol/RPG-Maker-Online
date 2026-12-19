@@ -18,8 +18,8 @@ async function submit() {
     error.value = "请填写用户名和密码";
     return;
   }
-  if (mode.value === "register" && form.password.length < 8) {
-    error.value = "密码至少需要 8 位";
+  if (mode.value === "register" && !form.password) {
+    error.value = "请输入密码";
     return;
   }
   loading.value = true;
@@ -74,7 +74,7 @@ async function submit() {
           size="large"
           type="password"
           show-password
-          :placeholder="mode === 'register' ? '至少 8 位' : '密码'"
+          :placeholder="mode === 'register' ? '请输入密码' : '密码'"
           :autocomplete="mode === 'login' ? 'current-password' : 'new-password'"
         />
       </el-form-item>

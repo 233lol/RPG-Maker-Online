@@ -15,8 +15,8 @@ async function submit() {
     error.value = "请填写用户名和密码";
     return;
   }
-  if (form.password.length < 8) {
-    error.value = "密码至少需要 8 位";
+  if (!form.password) {
+    error.value = "请输入密码";
     return;
   }
   if (form.password !== form.confirm) {
@@ -67,7 +67,7 @@ async function submit() {
         <el-input v-model="form.username" size="large" placeholder="3-32 位字母、数字、下划线、横线或点" autocomplete="username" autofocus />
       </el-form-item>
       <el-form-item label="密码">
-        <el-input v-model="form.password" size="large" type="password" show-password placeholder="至少 8 位" autocomplete="new-password" />
+        <el-input v-model="form.password" size="large" type="password" show-password placeholder="请输入密码" autocomplete="new-password" />
       </el-form-item>
       <el-form-item label="确认密码">
         <el-input v-model="form.confirm" size="large" type="password" show-password placeholder="再次输入密码" autocomplete="new-password" />

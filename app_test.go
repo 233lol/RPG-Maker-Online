@@ -505,6 +505,67 @@ func TestScanAndRegisterValidation(t *testing.T) {
 	}
 }
 
+func TestPasswordHasNoLengthRestriction(t *testing.T) {
+	env := newTestEnv(t)
+	// Setup with a 1-character password must succeed.
+	res := env.request(http.MethodPost, "localhost", "/api/v1/setup", jsonBody(t, map[string]string{"username": "admin", "password": "1"}), nil,
+		map[string]string{"Content-Type": "application/json", "Origin": "http://localhost"})
+	if res.StatusCode != 201 {
+		t.Fatalf("setup with 1-char password status = %d body=%s", res.StatusCode, readBody(t, res))
+	}
+	adminCookie := findCookie(res.Cookies(), sessionCookie)
+	res.Body.Close()
+	if adminCookie == nil {
+		t.Fatal("no session cookie from setup")
+	}
+
+	// Admin creates a user with a 1-character password and resets it to another 1-character password.
+	res = env.request(http.MethodPost, "localhost", "/api/v1/admin/users", jsonBody(t, map[string]string{"username": "user1", "password": "a", "role": "user"}),
+		[]*http.Cookie{adminCookie}, map[string]string{"Content-Type": "application/json", "Origin": "http://localhost"})
+	if res.StatusCode != 201 {
+		t.Fatalf("create user with 1-char password status = %d body=%s", res.StatusCode, readBody(t, res))
+	}
+	var created struct {
+		User User `json:"user"`
+	}
+	_ = json.NewDecoder(res.Body).Decode(&created)
+	res.Body.Close()
+	res = env.request(http.MethodPatch, "localhost", "/api/v1/admin/users/"+jsonNumber(created.User.ID), jsonBody(t, map[string]string{"password": "b"}),
+		[]*http.Cookie{adminCookie}, map[string]string{"Origin": "http://localhost"})
+	if res.StatusCode != 200 {
+		t.Fatalf("reset to 1-char password status = %d body=%s", res.StatusCode, readBody(t, res))
+	}
+	res.Body.Close()
+
+	// New password works, old one does not.
+	res = env.request(http.MethodPost, "localhost", "/api/v1/login", jsonBody(t, map[string]string{"username": "user1", "password": "b"}), nil,
+		map[string]string{"Content-Type": "application/json", "Origin": "http://localhost"})
+	if res.StatusCode != 200 {
+		t.Fatalf("login with 1-char password status = %d", res.StatusCode)
+	}
+	res.Body.Close()
+	res = env.request(http.MethodPost, "localhost", "/api/v1/login", jsonBody(t, map[string]string{"username": "user1", "password": "a"}), nil,
+		map[string]string{"Content-Type": "application/json", "Origin": "http://localhost"})
+	if res.StatusCode != 401 {
+		t.Fatalf("login with old password status = %d, want 401", res.StatusCode)
+	}
+	res.Body.Close()
+
+	// Empty passwords are still rejected.
+	res = env.request(http.MethodPost, "localhost", "/api/v1/admin/users", jsonBody(t, map[string]string{"username": "u2", "password": "", "role": "user"}),
+		[]*http.Cookie{adminCookie}, map[string]string{"Content-Type": "application/json", "Origin": "http://localhost"})
+	if res.StatusCode != 400 {
+		t.Fatalf("create user with empty password status = %d, want 400", res.StatusCode)
+	}
+	res.Body.Close()
+	res = env.request(http.MethodPatch, "localhost", "/api/v1/admin/users/"+jsonNumber(created.User.ID), jsonBody(t, map[string]string{"password": ""}),
+		[]*http.Cookie{adminCookie}, map[string]string{"Origin": "http://localhost"})
+	if res.StatusCode != 400 {
+		t.Fatalf("reset to empty password status = %d, want 400", res.StatusCode)
+	}
+	res.Body.Close()
+}
+
 func TestInjectGameHTMLNormalizesViewport(t *testing.T) {
 	// Existing narrow viewport meta is replaced, not duplicated.
 	raw := []byte(`<!doctype html><html><head><meta name="viewport" content="user-scalable=no"><title>x</title></head><body></body></html>`)

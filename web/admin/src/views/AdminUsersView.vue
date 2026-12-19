@@ -40,8 +40,8 @@ function openAdd() {
 }
 
 async function createUser() {
-  if (!addForm.username.trim() || addForm.password.length < 8) {
-    ElMessage.warning("请填写用户名，密码至少 8 位");
+  if (!addForm.username.trim() || !addForm.password) {
+    ElMessage.warning("请填写用户名和密码");
     return;
   }
   addSaving.value = true;
@@ -65,8 +65,8 @@ function openReset(u: User) {
 
 async function saveReset() {
   if (!resetTarget.value) return;
-  if (resetPassword.value.length < 8) {
-    ElMessage.warning("新密码至少 8 位");
+  if (!resetPassword.value) {
+    ElMessage.warning("请输入新密码");
     return;
   }
   resetSaving.value = true;
@@ -216,7 +216,7 @@ function formatDate(ts: number): string {
           <el-input v-model="addForm.username" placeholder="3-32 位字母、数字、下划线、横线或点" maxlength="32" autocomplete="off" />
         </el-form-item>
         <el-form-item label="初始密码">
-          <el-input v-model="addForm.password" type="password" show-password placeholder="至少 8 位" autocomplete="new-password" />
+          <el-input v-model="addForm.password" type="password" show-password placeholder="请输入密码" autocomplete="new-password" />
         </el-form-item>
         <el-form-item label="角色">
           <el-radio-group v-model="addForm.role">
@@ -235,7 +235,7 @@ function formatDate(ts: number): string {
     <el-dialog v-model="resetVisible" :title="`重置密码 · ${resetTarget?.username || ''}`" width="min(420px, 94vw)">
       <el-form label-position="top" @submit.prevent>
         <el-form-item label="新密码">
-          <el-input v-model="resetPassword" type="password" show-password placeholder="至少 8 位" autocomplete="new-password" />
+          <el-input v-model="resetPassword" type="password" show-password placeholder="请输入新密码" autocomplete="new-password" />
         </el-form-item>
       </el-form>
       <template #footer>

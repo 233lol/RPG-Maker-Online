@@ -218,8 +218,8 @@ func (a *App) handleSetup(w http.ResponseWriter, r *http.Request) {
 		writeError(w, 400, "用户名需为 3-32 位字母、数字、下划线、横线或点")
 		return
 	}
-	if len(req.Password) < 8 {
-		writeError(w, 400, "密码至少 8 位")
+	if req.Password == "" {
+		writeError(w, 400, "密码不能为空")
 		return
 	}
 	hash, err := hashPassword(req.Password)
@@ -313,8 +313,12 @@ func (a *App) handleRegister(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	req.Username = strings.TrimSpace(req.Username)
-	if !validUsername(req.Username) || len(req.Password) < 8 {
-		writeError(w, 400, "用户名或密码不符合要求")
+	if !validUsername(req.Username) {
+		writeError(w, 400, "用户名不符合要求")
+		return
+	}
+	if req.Password == "" {
+		writeError(w, 400, "密码不能为空")
 		return
 	}
 	hash, err := hashPassword(req.Password)
@@ -355,8 +359,8 @@ func (a *App) handleAdminUsers(w http.ResponseWriter, r *http.Request) {
 			writeError(w, 400, "用户名需为 3-32 位字母、数字、下划线、横线或点")
 			return
 		}
-		if len(req.Password) < 8 {
-			writeError(w, 400, "密码至少 8 位")
+		if req.Password == "" {
+			writeError(w, 400, "密码不能为空")
 			return
 		}
 		if req.Role != "admin" {
@@ -414,8 +418,8 @@ func (a *App) handleAdminUserByID(w http.ResponseWriter, r *http.Request) {
 		}
 		hash := ""
 		if req.Password != nil {
-			if len(*req.Password) < 8 {
-				writeError(w, 400, "密码至少 8 位")
+			if *req.Password == "" {
+				writeError(w, 400, "密码不能为空")
 				return
 			}
 			hash, err = hashPassword(*req.Password)
