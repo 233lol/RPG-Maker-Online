@@ -5,6 +5,7 @@ import { ElMessage, ElMessageBox } from "element-plus";
 import { Coin, Plus, Refresh, User as UserIcon, Key, Delete, Files } from "@element-plus/icons-vue";
 import { api, auth } from "../api";
 import type { User } from "../types";
+import { t, locale } from "../i18n";
 
 const users = ref<User[]>([]);
 const router = useRouter();
@@ -210,32 +211,32 @@ function formatDate(ts: number): string {
     <div class="page-head">
       <div>
         <p class="eyebrow">ADMIN · USERS</p>
-        <h1>用户管理</h1>
-        <p class="sub">每个玩家的存档按账号隔离保存在数据库。禁用或删除用户会立即终止其正在进行的游戏会话。</p>
+        <h1>{{ t("用户管理") }}</h1>
+        <p class="sub">{{ t("每个玩家的存档按账号隔离保存在数据库。禁用或删除用户会立即终止其正在进行的游戏会话。") }}</p>
       </div>
       <div class="head-actions">
-        <el-button :loading="loading" circle title="刷新" @click="load()"><el-icon><Refresh /></el-icon></el-button>
-        <el-button type="primary" @click="openAdd"><el-icon><Plus /></el-icon><span>新建用户</span></el-button>
+        <el-button :loading="loading" circle :title="t('刷新')" @click="load()"><el-icon><Refresh /></el-icon></el-button>
+        <el-button type="primary" @click="openAdd"><el-icon><Plus /></el-icon><span>{{ t("新建用户") }}</span></el-button>
       </div>
     </div>
 
     <section class="panel users-panel">
       <el-table v-if="users.length" :data="users" style="width: 100%">
-        <el-table-column label="用户" min-width="200">
+        <el-table-column :label="t('用户')" min-width="200">
           <template #default="{ row }">
             <div class="user-cell">
               <span class="user-avatar" :class="{ admin: row.role === 'admin', disabled: row.disabled }">{{ row.username.slice(0, 1).toUpperCase() }}</span>
               <div>
                 <div class="user-name">
                   {{ row.username }}
-                  <span v-if="row.id === auth.user?.id" class="self-tag">当前账号</span>
+                  <span v-if="row.id === auth.user?.id" class="self-tag">{{ t("当前账号") }}</span>
                 </div>
-                <div class="user-id">ID {{ row.id }} · 创建于 {{ formatDate(row.created_at) }}</div>
+                <div class="user-id">ID {{ row.id }} · {{ t("创建于") }} {{ formatDate(row.created_at) }}</div>
               </div>
             </div>
           </template>
         </el-table-column>
-        <el-table-column label="角色" width="132">
+        <el-table-column :label="t('角色')" width="132">
           <template #default="{ row }">
             <el-select
               :model-value="row.role"
@@ -244,94 +245,94 @@ function formatDate(ts: number): string {
               :disabled="row.id === auth.user?.id || row.id === 1 || busyId === row.id"
               @change="(v: string) => changeRole(row, v)"
             >
-              <el-option label="管理员" value="admin" />
-              <el-option label="玩家" value="user" />
+              <el-option :label="t('管理员')" value="admin" />
+              <el-option :label="t('玩家')" value="user" />
             </el-select>
           </template>
         </el-table-column>
-        <el-table-column label="存档 / 配额" min-width="170">
+        <el-table-column :label="t('存档 / 配额')" min-width="170">
           <template #default="{ row }">
             <div class="quota-used" :class="{ over: row.quota_bytes > 0 && (row.save_bytes || 0) > row.quota_bytes }">
-              {{ formatBytes(row.save_bytes || 0) }} / {{ row.quota_bytes > 0 ? formatBytes(row.quota_bytes) : "不限" }}
+              {{ formatBytes(row.save_bytes || 0) }} / {{ row.quota_bytes > 0 ? formatBytes(row.quota_bytes) : t("不限") }}
             </div>
-            <div class="quota-sub">{{ row.save_count || 0 }} 个云端存档</div>
+            <div class="quota-sub">{{ t("{n} 个云端存档", { n: row.save_count || 0 }) }}</div>
           </template>
         </el-table-column>
-        <el-table-column label="状态" width="100">
+        <el-table-column :label="t('状态')" width="100">
           <template #default="{ row }">
-            <span class="status-tag" :class="row.disabled ? 'off' : 'on'">{{ row.disabled ? "已禁用" : "正常" }}</span>
+            <span class="status-tag" :class="row.disabled ? 'off' : 'on'">{{ row.disabled ? t("已禁用") : t("正常") }}</span>
           </template>
         </el-table-column>
-        <el-table-column label="操作" width="470" fixed="right">
+        <el-table-column :label="t('操作')" width="470" fixed="right">
           <template #default="{ row }">
-            <el-button link type="primary" @click="router.push(`/admin/users/${row.id}/saves`)"><el-icon><Files /></el-icon>存档</el-button>
-            <el-button link type="primary" @click="openQuota(row)"><el-icon><Coin /></el-icon>配额</el-button>
-            <el-button link type="primary" @click="openReset(row)"><el-icon><Key /></el-icon>重置密码</el-button>
+            <el-button link type="primary" @click="router.push(`/admin/users/${row.id}/saves`)"><el-icon><Files /></el-icon>{{ t("存档") }}</el-button>
+            <el-button link type="primary" @click="openQuota(row)"><el-icon><Coin /></el-icon>{{ t("配额") }}</el-button>
+            <el-button link type="primary" @click="openReset(row)"><el-icon><Key /></el-icon>{{ t("重置密码") }}</el-button>
             <el-button v-if="row.id !== auth.user?.id" link type="warning" :loading="busyId === row.id" @click="forceLogout(row)">
-              强制下线
+              {{ t("强制下线") }}
             </el-button>
             <el-button v-if="row.id !== auth.user?.id" link :type="row.disabled ? 'success' : 'warning'" :loading="busyId === row.id" @click="toggleDisabled(row)">
-              {{ row.disabled ? "启用" : "禁用" }}
+              {{ row.disabled ? t("启用") : t("禁用") }}
             </el-button>
             <el-button v-if="row.id !== auth.user?.id && row.id !== 1" link type="danger" :loading="busyId === row.id" @click="removeUser(row)">
-              <el-icon><Delete /></el-icon>删除
+              <el-icon><Delete /></el-icon>{{ t("删除") }}
             </el-button>
           </template>
         </el-table-column>
       </el-table>
       <div v-else-if="!loading" class="empty-box small">
         <el-icon :size="34" style="color: var(--faint)"><UserIcon /></el-icon>
-        <div class="big">还没有用户</div>
+        <div class="big">{{ t("还没有用户") }}</div>
       </div>
     </section>
 
-    <el-dialog v-model="addVisible" title="新建用户" width="min(440px, 94vw)">
+    <el-dialog v-model="addVisible" :title="t('新建用户')" width="min(440px, 94vw)">
       <el-form label-position="top" @submit.prevent>
-        <el-form-item label="用户名">
-          <el-input v-model="addForm.username" placeholder="3-32 位字母、数字、下划线、横线或点" maxlength="32" autocomplete="off" />
+        <el-form-item :label="t('用户名')">
+          <el-input v-model="addForm.username" :placeholder="t('3-32 位字母、数字、下划线、横线或点')" maxlength="32" autocomplete="off" />
         </el-form-item>
-        <el-form-item label="初始密码">
-          <el-input v-model="addForm.password" type="password" show-password placeholder="请输入密码" autocomplete="new-password" />
+        <el-form-item :label="t('初始密码')">
+          <el-input v-model="addForm.password" type="password" show-password :placeholder="t('请输入密码')" autocomplete="new-password" />
         </el-form-item>
-        <el-form-item label="角色">
+        <el-form-item :label="t('角色')">
           <el-radio-group v-model="addForm.role">
-            <el-radio-button value="user">玩家</el-radio-button>
-            <el-radio-button value="admin">管理员</el-radio-button>
+            <el-radio-button value="user">{{ t("玩家") }}</el-radio-button>
+            <el-radio-button value="admin">{{ t("管理员") }}</el-radio-button>
           </el-radio-group>
         </el-form-item>
       </el-form>
-      <p class="dialog-hint">玩家可以查看游戏库、运行游戏并管理自己的存档；管理员还可以扫描 / 登记游戏、编辑游戏信息和管理用户。</p>
+      <p class="dialog-hint">{{ t("玩家可以查看游戏库、运行游戏并管理自己的存档；管理员还可以扫描 / 登记游戏、编辑游戏信息和管理用户。") }}</p>
       <template #footer>
-        <el-button @click="addVisible = false">取消</el-button>
-        <el-button type="primary" :loading="addSaving" @click="createUser">创建用户</el-button>
+        <el-button @click="addVisible = false">{{ t("取消") }}</el-button>
+        <el-button type="primary" :loading="addSaving" @click="createUser">{{ t("创建用户") }}</el-button>
       </template>
     </el-dialog>
 
-    <el-dialog v-model="quotaVisible" :title="`存档配额 · ${quotaTarget?.username || ''}`" width="min(420px, 94vw)">
+    <el-dialog v-model="quotaVisible" :title="`${t('存档配额')} · ${quotaTarget?.username || ''}`" width="min(420px, 94vw)">
       <el-form label-position="top" @submit.prevent>
-        <el-form-item label="配额上限（MB，0 表示不限制）">
+        <el-form-item :label="t('配额上限（MB，0 表示不限制）')">
           <el-input-number v-model="quotaMb" :min="0" :max="1048576" :step="64" :precision="0" controls-position="right" style="width: 100%" />
         </el-form-item>
       </el-form>
       <p class="dialog-hint">
-        当前已用 {{ formatBytes(quotaTarget?.save_bytes || 0) }}（{{ quotaTarget?.save_count || 0 }} 个云端存档）。超出配额后，游戏内新存档、导入与历史恢复会被拒绝；已有存档与快照不受影响。
+        {{ t("当前已用 {n}（{c} 个云端存档）。超出配额后，游戏内新存档、导入与历史恢复会被拒绝；已有存档与快照不受影响。", { n: formatBytes(quotaTarget?.save_bytes || 0), c: quotaTarget?.save_count || 0 }) }}
       </p>
       <template #footer>
-        <el-button @click="quotaVisible = false">取消</el-button>
-        <el-button type="primary" :loading="quotaSaving" @click="saveQuota">保存配额</el-button>
+        <el-button @click="quotaVisible = false">{{ t("取消") }}</el-button>
+        <el-button type="primary" :loading="quotaSaving" @click="saveQuota">{{ t("保存配额") }}</el-button>
       </template>
     </el-dialog>
 
-    <el-dialog v-model="resetVisible" :title="`重置密码 · ${resetTarget?.username || ''}`" width="min(420px, 94vw)">
+    <el-dialog v-model="resetVisible" :title="`${t('重置密码')} · ${resetTarget?.username || ''}`" width="min(420px, 94vw)">
       <el-form label-position="top" @submit.prevent>
-        <el-form-item label="新密码">
-          <el-input v-model="resetPassword" type="password" show-password placeholder="请输入新密码" autocomplete="new-password" />
+        <el-form-item :label="t('新密码')">
+          <el-input v-model="resetPassword" type="password" show-password :placeholder="t('请输入密码')" autocomplete="new-password" />
         </el-form-item>
       </el-form>
-      <p class="dialog-hint">重置密码后，该用户在所有设备上的管理器登录会话与游戏运行会话都会被立即退出，需要使用新密码重新登录。</p>
+      <p class="dialog-hint">{{ t("重置密码后，该用户在所有设备上的管理器登录会话与游戏运行会话都会被立即退出，需要使用新密码重新登录。") }}</p>
       <template #footer>
-        <el-button @click="resetVisible = false">取消</el-button>
-        <el-button type="primary" :loading="resetSaving" @click="saveReset">保存新密码</el-button>
+        <el-button @click="resetVisible = false">{{ t("取消") }}</el-button>
+        <el-button type="primary" :loading="resetSaving" @click="saveReset">{{ t("保存新密码") }}</el-button>
       </template>
     </el-dialog>
   </div>

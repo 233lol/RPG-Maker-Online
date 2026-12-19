@@ -5,6 +5,7 @@ import { ElMessage, ElMessageBox } from "element-plus";
 import { Refresh, Search, Plus, Delete, Monitor, FolderOpened, VideoPlay, Download } from "@element-plus/icons-vue";
 import { api } from "../api";
 import type { AdminInfo, Candidate, GameListResponse, GameSummary } from "../types";
+import { t } from "../i18n";
 
 const router = useRouter();
 const info = ref<AdminInfo | null>(null);
@@ -179,12 +180,12 @@ function downloadBackup() {
     <div class="page-head">
       <div>
         <p class="eyebrow">ADMIN · GAMES</p>
-        <h1>游戏管理</h1>
-        <p class="sub">扫描服务器上的 RPG Maker MV / MZ 游戏并原地只读登记；原始游戏目录不会被复制或修改。</p>
+        <h1>{{ t("游戏管理") }}</h1>
+        <p class="sub">{{ t("扫描服务器上的 RPG Maker MV / MZ 游戏并原地只读登记；原始游戏目录不会被复制或修改。") }}</p>
       </div>
-      <el-button class="backup-btn" title="下载包含全部账号、游戏、存档、历史版本与快照的 SQLite 在线备份" @click="downloadBackup">
+      <el-button class="backup-btn" :title="t('下载包含全部账号、游戏、存档、历史版本与快照的 SQLite 在线备份')" @click="downloadBackup">
         <el-icon><Download /></el-icon>
-        <span>下载数据库备份</span>
+        <span>{{ t("下载数据库备份") }}</span>
       </el-button>
     </div>
 
@@ -192,13 +193,13 @@ function downloadBackup() {
       <div class="panel-title">
         <span class="title-icon"><el-icon><FolderOpened /></el-icon></span>
         <div>
-          <h2>扫描并登记游戏</h2>
-          <p>输入服务器上的目录路径（最多向下查找两层）。也可以直接点击已配置的游戏库根目录。</p>
+          <h2>{{ t("扫描并登记游戏") }}</h2>
+          <p>{{ t("输入服务器上的目录路径（最多向下查找两层）。也可以直接点击已配置的游戏库根目录。") }}</p>
         </div>
       </div>
 
       <div v-if="info?.library_roots.length" class="root-chips">
-        <span class="chips-label">已配置根目录</span>
+        <span class="chips-label">{{ t("已配置根目录") }}</span>
         <button v-for="r in info.library_roots" :key="r" class="root-chip" :class="{ active: scanPath === r }" @click="useRoot(r)">
           {{ r }}
         </button>
@@ -210,7 +211,7 @@ function downloadBackup() {
         </el-input>
         <el-button type="primary" size="large" :loading="scanning" @click="scan()">
           <el-icon><Search /></el-icon>
-          <span>扫描目录</span>
+          <span>{{ t("扫描目录") }}</span>
         </el-button>
       </div>
       <p class="hint">
@@ -223,14 +224,14 @@ function downloadBackup() {
       <section v-if="scanningDone" class="panel candidates-panel">
         <div class="section-head">
           <div>
-            <h2>扫描结果 <em>{{ candidates.length }}</em></h2>
-            <p>检测到的游戏如下。已登记的游戏会自动跳过；取消勾选即可不添加。</p>
+            <h2>{{ t("扫描结果") }} <em>{{ candidates.length }}</em></h2>
+            <p>{{ t("检测到的游戏如下。已登记的游戏会自动跳过；取消勾选即可不添加。") }}</p>
           </div>
           <div class="section-actions" v-if="candidates.length">
-            <el-button size="small" @click="toggleAll" :disabled="!addable.length">{{ allSelected ? "取消全选" : "全选可添加" }}</el-button>
+            <el-button size="small" @click="toggleAll" :disabled="!addable.length">{{ allSelected ? t("取消全选") : t("全选可添加") }}</el-button>
             <el-button type="primary" :loading="adding" :disabled="!selected.length" @click="addSelected">
               <el-icon><Plus /></el-icon>
-              <span>登记所选（{{ selected.length }}）</span>
+              <span>{{ t("登记所选") }}（{{ selected.length }}）</span>
             </el-button>
           </div>
         </div>
@@ -276,7 +277,7 @@ function downloadBackup() {
     <section class="panel games-panel">
       <div class="section-head">
         <div>
-          <h2>已登记游戏 <em>{{ games.length }}</em></h2>
+          <h2>{{ t("已登记游戏") }} <em>{{ games.length }}</em></h2>
           <p>停用后普通玩家看不到该游戏，管理员仍可在游戏库中看到；启动次数与存档数据保持不变。</p>
         </div>
         <el-button :loading="loadingGames" @click="loadGames()">

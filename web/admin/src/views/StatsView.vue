@@ -4,6 +4,7 @@ import { ElMessage } from "element-plus";
 import { Refresh, Clock, VideoPlay, TrendCharts, Trophy } from "@element-plus/icons-vue";
 import { api, auth } from "../api";
 import type { PlaytimeReport } from "../types";
+import { t, locale } from "../i18n";
 
 const days = ref(30);
 const loading = ref(true);
@@ -22,7 +23,7 @@ async function load() {
       report.value = await api<PlaytimeReport>(`/stats/playtime?days=${days.value}`);
     }
   } catch (e: any) {
-    ElMessage.error(e?.message || "读取游玩统计失败");
+    ElMessage.error(e?.message || t("读取游玩统计失败"));
   } finally {
     loading.value = false;
   }
@@ -50,9 +51,14 @@ function showLabel(i: number, len: number): boolean {
 }
 
 function formatDuration(sec: number): string {
-  if (!sec) return "0 分钟";
+  if (!sec) return t("0 分钟");
   const h = Math.floor(sec / 3600);
   const m = Math.floor((sec % 3600) / 60);
+  if (locale.value === "en") {
+    if (h > 0) return m > 0 ? `${h}h ${m}m` : `${h}h`;
+    if (m > 0) return `${m}m`;
+    return `${sec}s`;
+  }
   if (h > 0) return m > 0 ? `${h} 小时 ${m} 分` : `${h} 小时`;
   if (m > 0) return `${m} 分钟`;
   return `${sec} 秒`;
@@ -60,7 +66,7 @@ function formatDuration(sec: number): string {
 
 function formatDateTime(ts: number | null): string {
   if (!ts) return "—";
-  return new Date(ts * 1000).toLocaleString("zh-CN", {
+  return new Date(ts * 1000).toLocaleString(locale.value === "en" ? "en-US" : "zh-CN", {
     year: "numeric",
     month: "2-digit",
     day: "2-digit",
@@ -79,23 +85,23 @@ onMounted(() => void load());
     <div class="page-head">
       <div>
         <p class="eyebrow">STATS</p>
-        <h1>游玩统计</h1>
-        <p class="sub">统计游戏内活跃游玩时长（页面可见时按 30 秒心跳累计），支持按天、按游戏和全站维度查看。</p>
+        <h1>{{ t("游玩统计") }}</h1>
+        <p class="sub">{{ t("统计游戏内活跃游玩时长（页面可见时按 30 秒心跳累计），支持按天、按游戏和全站维度查看。") }}</p>
       </div>
       <div class="head-actions">
-        <el-select v-model="days" size="default" style="width: 120px">
-          <el-option :value="7" label="最近 7 天" />
-          <el-option :value="14" label="最近 14 天" />
-          <el-option :value="30" label="最近 30 天" />
-          <el-option :value="90" label="最近 90 天" />
+        <el-select v-model="days" size="default" style="width: 130px">
+          <el-option :value="7" :label="t('最近 7 天')" />
+          <el-option :value="14" :label="t('最近 14 天')" />
+          <el-option :value="30" :label="t('最近 30 天')" />
+          <el-option :value="90" :label="t('最近 90 天')" />
         </el-select>
-        <el-button :loading="loading" circle title="刷新" @click="load()"><el-icon><Refresh /></el-icon></el-button>
+        <el-button :loading="loading" circle :title="t('刷新')" @click="load()"><el-icon><Refresh /></el-icon></el-button>
       </div>
     </div>
 
     <div v-if="isAdmin" class="seg scope-seg">
-      <button :class="{ active: scope === 'me' }" @click="scope = 'me'">我的统计</button>
-      <button :class="{ active: scope === 'all' }" @click="scope = 'all'">全站统计</button>
+      <button :class="{ active: scope === 'me' }" @click="scope = 'me'">{{ t("我的统计") }}</button>
+      <button :class="{ active: scope === 'all' }" @click="scope = 'all'">{{ t("全站统计") }}</button>
     </div>
 
     <section class="stat-grid">
@@ -103,28 +109,28 @@ onMounted(() => void load());
         <span class="stat-icon"><el-icon><Clock /></el-icon></span>
         <div>
           <div class="stat-value">{{ formatDuration(current?.total_seconds || 0) }}</div>
-          <div class="stat-label">累计游玩时长</div>
+          <div class="stat-label">{{ t("累计游玩时长") }}</div>
         </div>
       </div>
       <div class="panel stat-card">
         <span class="stat-icon green"><el-icon><TrendCharts /></el-icon></span>
         <div>
           <div class="stat-value">{{ formatDuration(current?.today_seconds || 0) }}</div>
-          <div class="stat-label">今日游玩</div>
+          <div class="stat-label">{{ t("今日游玩") }}</div>
         </div>
       </div>
       <div class="panel stat-card">
         <span class="stat-icon purple"><el-icon><VideoPlay /></el-icon></span>
         <div>
           <div class="stat-value">{{ formatDuration(avgDaily) }}</div>
-          <div class="stat-label">周期日均</div>
+          <div class="stat-label">{{ t("周期日均") }}</div>
         </div>
       </div>
       <div class="panel stat-card">
         <span class="stat-icon amber"><el-icon><Trophy /></el-icon></span>
         <div>
           <div class="stat-value">{{ current?.games.length || 0 }}</div>
-          <div class="stat-label">有记录的游戏数</div>
+          <div class="stat-label">{{ t("有记录的游戏数") }}</div>
         </div>
       </div>
     </section>
@@ -132,8 +138,8 @@ onMounted(() => void load());
     <section class="panel chart-panel">
       <div class="section-head">
         <div>
-          <h2>每日游玩时长</h2>
-          <p>最近 {{ current?.days || days }} 天，按服务器本地日期汇总</p>
+          <h2>{{ t("每日游玩时长") }}</h2>
+          <p>{{ t("最近 {n} 天，按服务器本地日期汇总", { n: current?.days || days }) }}</p>
         </div>
       </div>
       <div class="bar-chart">
@@ -154,49 +160,49 @@ onMounted(() => void load());
     <section class="panel table-panel">
       <div class="section-head">
         <div>
-          <h2>{{ scope === "all" && isAdmin ? "全站游戏排行" : "各游戏游玩时长" }}</h2>
-          <p>按累计时长从高到低排序</p>
+          <h2>{{ scope === "all" && isAdmin ? t("全站游戏排行") : t("各游戏游玩时长") }}</h2>
+          <p>{{ t("按累计时长从高到低排序") }}</p>
         </div>
       </div>
       <el-table v-if="current?.games.length" :data="current.games" style="width: 100%">
-        <el-table-column label="游戏" min-width="220">
+        <el-table-column :label="t('游戏')" min-width="220">
           <template #default="{ row }">
             <router-link v-if="scope !== 'all'" :to="`/games/${row.game_id}`" class="game-link">{{ row.name }}</router-link>
             <span v-else>{{ row.name }}</span>
           </template>
         </el-table-column>
-        <el-table-column label="引擎" width="90">
+        <el-table-column :label="t('引擎')" width="90">
           <template #default="{ row }"><span class="engine-pill" :class="row.engine">{{ row.engine.toUpperCase() }}</span></template>
         </el-table-column>
-        <el-table-column label="累计时长" width="160">
+        <el-table-column :label="t('累计游玩时长')" width="160">
           <template #default="{ row }">{{ formatDuration(row.seconds) }}</template>
         </el-table-column>
-        <el-table-column label="启动次数" width="110">
+        <el-table-column :label="t('启动次数')" width="110">
           <template #default="{ row }">{{ row.play_count }}</template>
         </el-table-column>
-        <el-table-column label="最近游玩" width="190">
+        <el-table-column :label="t('最近游玩')" width="190">
           <template #default="{ row }">{{ formatDateTime(row.last_played_at) }}</template>
         </el-table-column>
       </el-table>
-      <div v-else-if="loading" class="empty-inline">正在读取…</div>
-      <div v-else class="empty-inline">暂无游玩记录，启动任意游戏后会自动开始统计。</div>
+      <div v-else-if="loading" class="empty-inline">{{ t("正在读取…") }}</div>
+      <div v-else class="empty-inline">{{ t("暂无游玩记录，启动任意游戏后会自动开始统计。") }}</div>
     </section>
 
     <section v-if="scope === 'all' && isAdmin && current?.users?.length" class="panel table-panel">
       <div class="section-head">
         <div>
-          <h2>玩家游玩排行</h2>
-          <p>按累计游玩时长从高到低排序</p>
+          <h2>{{ t("玩家游玩排行") }}</h2>
+          <p>{{ t("按累计时长从高到低排序") }}</p>
         </div>
       </div>
       <el-table :data="current.users" style="width: 100%">
-        <el-table-column label="玩家" min-width="180">
+        <el-table-column :label="t('用户')" min-width="180">
           <template #default="{ row }">{{ row.username }}</template>
         </el-table-column>
-        <el-table-column label="累计时长" width="180">
+        <el-table-column :label="t('累计游玩时长')" width="180">
           <template #default="{ row }">{{ formatDuration(row.seconds) }}</template>
         </el-table-column>
-        <el-table-column label="启动次数" width="120">
+        <el-table-column :label="t('启动次数')" width="120">
           <template #default="{ row }">{{ row.play_count }}</template>
         </el-table-column>
       </el-table>

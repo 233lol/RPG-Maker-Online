@@ -4,6 +4,7 @@ import { ElMessage } from "element-plus";
 import { Refresh, Document } from "@element-plus/icons-vue";
 import { api } from "../api";
 import type { AuditLog } from "../types";
+import { t, locale } from "../i18n";
 
 const PAGE = 100;
 const logs = ref<AuditLog[]>([]);
@@ -63,7 +64,7 @@ async function load(silent = false) {
     logs.value = res.logs;
     hasMore.value = res.logs.length === PAGE;
   } catch (e: any) {
-    error.value = e?.message || "读取审计日志失败";
+    error.value = e?.message || t("读取审计日志失败");
   } finally {
     loading.value = false;
   }
@@ -78,7 +79,7 @@ async function loadMore() {
     logs.value.push(...res.logs);
     hasMore.value = res.logs.length === PAGE;
   } catch (e: any) {
-    ElMessage.error(e?.message || "加载更多失败");
+    ElMessage.error(e?.message || t("加载更多失败"));
   } finally {
     loadingMore.value = false;
   }
@@ -86,7 +87,7 @@ async function loadMore() {
 
 function formatTime(ts: number): string {
   if (!ts) return "-";
-  return new Date(ts * 1000).toLocaleString("zh-CN", {
+  return new Date(ts * 1000).toLocaleString(locale.value === "en" ? "en-US" : "zh-CN", {
     year: "numeric",
     month: "2-digit",
     day: "2-digit",
@@ -105,46 +106,46 @@ onMounted(() => void load());
     <div class="page-head">
       <div>
         <p class="eyebrow">ADMIN · AUDIT</p>
-        <h1>审计日志</h1>
-        <p class="sub">记录登录、改密、管理员操作、存档导入导出、历史恢复与快照回滚等安全相关事件，最多保留最近 5000 条。</p>
+        <h1>{{ t("审计日志") }}</h1>
+        <p class="sub">{{ t("记录登录、改密、管理员操作、存档导入导出、历史恢复与快照回滚等安全相关事件，最多保留最近 5000 条。") }}</p>
       </div>
       <div class="head-actions">
-        <el-button :loading="loading" circle title="刷新" @click="load()"><el-icon><Refresh /></el-icon></el-button>
+        <el-button :loading="loading" circle :title="t('刷新')" @click="load()"><el-icon><Refresh /></el-icon></el-button>
       </div>
     </div>
 
     <div v-if="error" class="panel error-panel">
       <span>{{ error }}</span>
-      <el-button size="small" @click="load()">重试</el-button>
+      <el-button size="small" @click="load()">{{ t("重试") }}</el-button>
     </div>
 
     <section v-else class="panel audit-panel">
       <el-table v-if="logs.length" :data="logs" style="width: 100%">
-        <el-table-column label="时间" width="180">
+        <el-table-column :label="t('时间')" width="180">
           <template #default="{ row }"><span class="audit-time">{{ formatTime(row.created_at) }}</span></template>
         </el-table-column>
-        <el-table-column label="操作" width="150">
+        <el-table-column :label="t('操作')" width="170">
           <template #default="{ row }">
-            <el-tag :type="actionType(row.action)" size="small" effect="plain">{{ actionLabel(row.action) }}</el-tag>
+            <el-tag :type="actionType(row.action)" size="small" effect="plain">{{ t(actionLabel(row.action)) }}</el-tag>
           </template>
         </el-table-column>
-        <el-table-column label="用户" width="140" show-overflow-tooltip>
+        <el-table-column :label="t('用户')" width="140" show-overflow-tooltip>
           <template #default="{ row }">{{ row.username || "—" }}</template>
         </el-table-column>
-        <el-table-column label="详情" min-width="260" show-overflow-tooltip>
+        <el-table-column :label="t('详情')" min-width="260" show-overflow-tooltip>
           <template #default="{ row }">{{ row.detail || "—" }}</template>
         </el-table-column>
-        <el-table-column label="来源 IP" width="150">
+        <el-table-column :label="t('来源 IP')" width="150">
           <template #default="{ row }"><span class="audit-ip">{{ row.ip || "—" }}</span></template>
         </el-table-column>
       </el-table>
-      <div v-else-if="loading" class="audit-empty">正在读取…</div>
+      <div v-else-if="loading" class="audit-empty">{{ t("正在读取…") }}</div>
       <div v-else class="empty-box small">
         <el-icon :size="34" style="color: var(--faint)"><Document /></el-icon>
-        <div class="big">暂无审计记录</div>
+        <div class="big">{{ t("暂无审计记录") }}</div>
       </div>
       <div v-if="hasMore" class="load-more">
-        <el-button :loading="loadingMore" @click="loadMore">加载更早的记录</el-button>
+        <el-button :loading="loadingMore" @click="loadMore">{{ t("加载更早的记录") }}</el-button>
       </div>
     </section>
   </div>

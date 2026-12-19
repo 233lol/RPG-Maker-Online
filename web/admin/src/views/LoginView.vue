@@ -3,6 +3,7 @@ import { computed, reactive, ref } from "vue";
 import { useRoute, useRouter } from "vue-router";
 import { api, auth, refreshStatus } from "../api";
 import type { User } from "../types";
+import { t } from "../i18n";
 
 const route = useRoute();
 const router = useRouter();
@@ -15,11 +16,11 @@ const showRegister = computed(() => auth.allowRegistration);
 async function submit() {
   error.value = "";
   if (!form.username.trim() || !form.password) {
-    error.value = "请填写用户名和密码";
+    error.value = t("请填写用户名和密码");
     return;
   }
   if (mode.value === "register" && !form.password) {
-    error.value = "请输入密码";
+    error.value = t("请输入密码");
     return;
   }
   loading.value = true;
@@ -34,7 +35,7 @@ async function submit() {
     const redirect = typeof route.query.redirect === "string" && route.query.redirect.startsWith("/") ? route.query.redirect : "/library";
     router.replace(redirect);
   } catch (e: any) {
-    error.value = e?.message || "操作失败";
+    error.value = e?.message || t("操作失败");
   } finally {
     loading.value = false;
   }
@@ -54,43 +55,43 @@ async function submit() {
       </span>
       <div class="brand-text">
         <strong>RPG Maker Online</strong>
-        <small>云端游戏管理器</small>
+        <small>{{ t("云端游戏管理器") }}</small>
       </div>
     </div>
 
-    <h1>{{ mode === "login" ? "欢迎回来" : "注册新账号" }}</h1>
+    <h1>{{ mode === "login" ? t("欢迎回来") : t("注册新账号") }}</h1>
     <p class="lead">
-      {{ mode === "login" ? "登录后即可在浏览器中运行 RPG Maker MV / MZ 游戏，并从任意设备继续你的云端存档。" : "注册后即可游玩游戏库中的游戏，存档按账号隔离保存在服务端。" }}
+      {{ mode === "login" ? t("登录后即可在浏览器中运行 RPG Maker MV / MZ 游戏，并从任意设备继续你的云端存档。") : t("注册后即可游玩游戏库中的游戏，存档按账号隔离保存在服务端。") }}
     </p>
 
     <div v-if="error" class="auth-error">{{ error }}</div>
     <el-form label-position="top" @submit.prevent="submit">
-      <el-form-item label="用户名">
-        <el-input v-model="form.username" size="large" placeholder="用户名" autocomplete="username" autofocus />
+      <el-form-item :label="t('用户名')">
+        <el-input v-model="form.username" size="large" :placeholder="t('用户名')" autocomplete="username" autofocus />
       </el-form-item>
-      <el-form-item label="密码">
+      <el-form-item :label="t('密码')">
         <el-input
           v-model="form.password"
           size="large"
           type="password"
           show-password
-          :placeholder="mode === 'register' ? '请输入密码' : '密码'"
+          :placeholder="mode === 'register' ? t('请输入密码') : t('密码')"
           :autocomplete="mode === 'login' ? 'current-password' : 'new-password'"
         />
       </el-form-item>
       <el-button type="primary" native-type="submit" :loading="loading">
-        {{ mode === "login" ? "登录" : "注册并登录" }}
+        {{ mode === "login" ? t("登录") : t("注册并登录") }}
       </el-button>
     </el-form>
 
     <div v-if="showRegister" class="auth-switch">
       <template v-if="mode === 'login'">
-        还没有账号？<a @click="mode = 'register'; error = ''">立即注册</a>
+        {{ t("还没有账号？") }}<a @click="mode = 'register'; error = ''">{{ t("立即注册") }}</a>
       </template>
       <template v-else>
-        已有账号？<a @click="mode = 'login'; error = ''">返回登录</a>
+        {{ t("已有账号？") }}<a @click="mode = 'login'; error = ''">{{ t("返回登录") }}</a>
       </template>
     </div>
-    <div class="auth-foot">存档自动保存到服务端数据库，换浏览器也能继续游玩。</div>
+    <div class="auth-foot">{{ t("存档自动保存到服务端数据库，换浏览器也能继续游玩。") }}</div>
   </div>
 </template>

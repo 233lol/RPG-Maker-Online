@@ -5,6 +5,7 @@ import { ElMessage } from "element-plus";
 import { Search, Star, StarFilled, Refresh, Setting, VideoPlay } from "@element-plus/icons-vue";
 import { api, auth } from "../api";
 import type { GameListResponse, GameSummary } from "../types";
+import { t, locale } from "../i18n";
 
 const router = useRouter();
 const games = ref<GameSummary[]>([]);
@@ -68,20 +69,25 @@ function formatBytes(n: number): string {
 }
 
 function formatTime(ts: number | null): string {
-  if (!ts) return "尚未游玩";
+  if (!ts) return t("尚未游玩");
   const d = new Date(ts * 1000);
   const diff = Date.now() - d.getTime();
-  if (diff < 60_000) return "刚刚";
-  if (diff < 3_600_000) return `${Math.floor(diff / 60_000)} 分钟前`;
-  if (diff < 86_400_000) return `${Math.floor(diff / 3_600_000)} 小时前`;
-  if (diff < 7 * 86_400_000) return `${Math.floor(diff / 86_400_000)} 天前`;
-  return d.toLocaleDateString("zh-CN", { year: "numeric", month: "2-digit", day: "2-digit" });
+  if (diff < 60_000) return t("刚刚");
+  if (diff < 3_600_000) return locale.value === "en" ? `${Math.floor(diff / 60_000)}m ago` : `${Math.floor(diff / 60_000)} 分钟前`;
+  if (diff < 86_400_000) return locale.value === "en" ? `${Math.floor(diff / 3_600_000)}h ago` : `${Math.floor(diff / 3_600_000)} 小时前`;
+  if (diff < 7 * 86_400_000) return locale.value === "en" ? `${Math.floor(diff / 86_400_000)}d ago` : `${Math.floor(diff / 86_400_000)} 天前`;
+  return d.toLocaleDateString(locale.value === "en" ? "en-US" : "zh-CN", { year: "numeric", month: "2-digit", day: "2-digit" });
 }
 
 function formatDuration(sec: number): string {
-  if (!sec) return "0 分钟";
+  if (!sec) return t("0 分钟");
   const h = Math.floor(sec / 3600);
   const m = Math.floor((sec % 3600) / 60);
+  if (locale.value === "en") {
+    if (h > 0) return m > 0 ? `${h}h ${m}m` : `${h}h`;
+    if (m > 0) return `${m}m`;
+    return `${sec}s`;
+  }
   if (h > 0) return m > 0 ? `${h} 小时 ${m} 分` : `${h} 小时`;
   if (m > 0) return `${m} 分钟`;
   return `${sec} 秒`;
@@ -128,43 +134,43 @@ function initialOf(g: GameSummary): string {
     <div class="page-head">
       <div>
         <p class="eyebrow">LIBRARY</p>
-        <h1>我的游戏库</h1>
+        <h1>{{ t("我的游戏库") }}</h1>
         <p class="sub">
-          共 {{ games.length }} 个游戏 · {{ favoriteCount }} 个收藏 · {{ playedCount }} 个玩过
-          <template v-if="auth.user?.role === 'admin'"> · 原始目录只读挂载，原文件不会被修改</template>
+          {{ t("共 {n} 个游戏", { n: games.length }) }} · {{ favoriteCount }} {{ t("个收藏") }} · {{ playedCount }} {{ t("个玩过") }}
+          <template v-if="auth.user?.role === 'admin'"> · {{ t("原始目录只读挂载，原文件不会被修改") }}</template>
         </p>
       </div>
       <div class="head-actions">
         <el-button v-if="auth.user?.role === 'admin'" @click="router.push('/admin/games')">
           <el-icon><Setting /></el-icon>
-          <span>管理游戏</span>
+          <span>{{ t("管理游戏") }}</span>
         </el-button>
-        <el-button :loading="loading" circle title="刷新" @click="load()">
+        <el-button :loading="loading" circle :title="t('刷新')" @click="load()">
           <el-icon><Refresh /></el-icon>
         </el-button>
       </div>
     </div>
 
     <div class="toolbar panel">
-      <el-input v-model="search" class="toolbar-search" size="large" clearable placeholder="搜索游戏名称、标签或简介…">
+      <el-input v-model="search" class="toolbar-search" size="large" clearable :placeholder="t('搜索游戏名称、标签或简介…')">
         <template #prefix><el-icon><Search /></el-icon></template>
       </el-input>
       <div class="seg">
-        <button :class="{ active: filter === 'all' }" @click="filter = 'all'">全部 <em>{{ games.length }}</em></button>
-        <button :class="{ active: filter === 'favorite' }" @click="filter = 'favorite'">收藏 <em>{{ favoriteCount }}</em></button>
-        <button :class="{ active: filter === 'played' }" @click="filter = 'played'">玩过 <em>{{ playedCount }}</em></button>
+        <button :class="{ active: filter === 'all' }" @click="filter = 'all'">{{ t("全部") }} <em>{{ games.length }}</em></button>
+        <button :class="{ active: filter === 'favorite' }" @click="filter = 'favorite'">{{ t("收藏") }} <em>{{ favoriteCount }}</em></button>
+        <button :class="{ active: filter === 'played' }" @click="filter = 'played'">{{ t("玩过") }} <em>{{ playedCount }}</em></button>
       </div>
       <el-select v-model="sort" class="sort-select" size="large" style="width: 150px">
-        <el-option label="最近游玩" value="recent" />
-        <el-option label="收藏优先" value="favorite" />
-        <el-option label="存档最多" value="saves" />
-        <el-option label="按名称" value="name" />
+        <el-option :label="t('最近游玩')" value="recent" />
+        <el-option :label="t('收藏优先')" value="favorite" />
+        <el-option :label="t('存档最多')" value="saves" />
+        <el-option :label="t('按名称')" value="name" />
       </el-select>
     </div>
 
     <div v-if="error" class="error-panel panel">
       <div>{{ error }}</div>
-      <el-button size="small" @click="load()">重试</el-button>
+      <el-button size="small" @click="load()">{{ t("重试") }}</el-button>
     </div>
 
     <div v-if="loading" class="game-grid">
@@ -181,21 +187,21 @@ function initialOf(g: GameSummary): string {
     <template v-else-if="games.length === 0">
       <div class="panel empty-box">
         <el-icon :size="42" style="color: var(--accent)"><VideoPlay /></el-icon>
-        <div class="big">游戏库还是空的</div>
+        <div class="big">{{ t("游戏库还是空的") }}</div>
         <template v-if="auth.user?.role === 'admin'">
-          <p>前往“游戏管理”扫描服务器上的 RPG Maker MV / MZ 游戏目录，登记后即可在浏览器中运行。</p>
-          <el-button type="primary" @click="router.push('/admin/games')">去添加游戏</el-button>
+          <p>{{ t("前往“游戏管理”扫描服务器上的 RPG Maker MV / MZ 游戏目录，登记后即可在浏览器中运行。") }}</p>
+          <el-button type="primary" @click="router.push('/admin/games')">{{ t("去添加游戏") }}</el-button>
         </template>
-        <p v-else>管理员还没有登记游戏，请稍后再来看看。</p>
+        <p v-else>{{ t("管理员还没有登记游戏，请稍后再来看看。") }}</p>
       </div>
     </template>
 
     <template v-else-if="filtered.length === 0">
       <div class="panel empty-box">
         <el-icon :size="38" style="color: var(--faint)"><Search /></el-icon>
-        <div class="big">没有找到匹配的游戏</div>
-        <p>试试更换关键词，或切换筛选条件。</p>
-        <el-button @click="search = ''; filter = 'all'">清除筛选</el-button>
+        <div class="big">{{ t("没有找到匹配的游戏") }}</div>
+        <p>{{ t("试试更换关键词，或切换筛选条件。") }}</p>
+        <el-button @click="search = ''; filter = 'all'">{{ t("清除筛选") }}</el-button>
       </div>
     </template>
 
@@ -216,10 +222,10 @@ function initialOf(g: GameSummary): string {
           </div>
           <div class="cover-shade"></div>
           <span class="engine-badge cover-engine" :class="g.engine">{{ g.engine.toUpperCase() }}</span>
-          <button class="fav-btn" :class="{ active: g.favorite }" :title="g.favorite ? '取消收藏' : '收藏'" @click="toggleFavorite(g)">
+          <button class="fav-btn" :class="{ active: g.favorite }" :title="g.favorite ? t('取消收藏') : t('收藏')" @click="toggleFavorite(g)">
             <el-icon><StarFilled v-if="g.favorite" /><Star v-else /></el-icon>
           </button>
-          <span v-if="!g.enabled" class="disabled-chip">已停用</span>
+          <span v-if="!g.enabled" class="disabled-chip">{{ t("已停用") }}</span>
           <span v-if="g.last_played_at" class="played-chip">{{ formatTime(g.last_played_at) }}</span>
         </div>
 
@@ -229,16 +235,16 @@ function initialOf(g: GameSummary): string {
             <span><el-icon><VideoPlay /></el-icon> {{ formatTime(g.last_played_at) }}</span>
             <template v-if="g.playtime_seconds">
               <span class="dot">·</span>
-              <span>累计 {{ formatDuration(g.playtime_seconds) }}</span>
+              <span>{{ t("累计") }} {{ formatDuration(g.playtime_seconds) }}</span>
             </template>
             <span class="dot">·</span>
-            <span>{{ g.save_count }} 个存档</span>
+            <span>{{ t("{n} 个存档", { n: g.save_count }) }}</span>
             <template v-if="g.save_bytes > 0">
               <span class="dot">·</span>
               <span>{{ formatBytes(g.save_bytes) }}</span>
             </template>
           </div>
-          <p class="desc">{{ g.description || "在浏览器中直接运行，存档自动保存到云端数据库。" }}</p>
+          <p class="desc">{{ g.description || t("在浏览器中直接运行，存档自动保存到云端数据库。") }}</p>
           <div class="tag-row">
             <span v-if="g.version" class="tag-pill">v{{ g.version }}</span>
             <span v-for="t in tagList(g.tags)" :key="t" class="tag-pill">{{ t }}</span>
@@ -247,10 +253,10 @@ function initialOf(g: GameSummary): string {
             <form :action="`/launch/${g.id}`" method="post" target="_blank" class="launch-form" @submit="onLaunch(g)">
               <button type="submit" class="play-btn" :disabled="!g.enabled || launchingId === g.id">
                 <svg viewBox="0 0 24 24" width="15" height="15" aria-hidden="true"><path d="M8 5.5v13l11-6.5-11-6.5Z" fill="currentColor" /></svg>
-                <span>{{ launchingId === g.id ? "正在启动…" : "开始游戏" }}</span>
+                <span>{{ launchingId === g.id ? t("正在启动…") : t("开始游戏") }}</span>
               </button>
             </form>
-            <router-link :to="`/games/${g.id}`" class="manage-btn">存档管理</router-link>
+            <router-link :to="`/games/${g.id}`" class="manage-btn">{{ t("存档管理") }}</router-link>
           </div>
         </div>
       </article>

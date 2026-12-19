@@ -5,6 +5,7 @@ import { ElMessage, ElMessageBox } from "element-plus";
 import { ArrowLeft, Refresh } from "@element-plus/icons-vue";
 import { api } from "../api";
 import type { SaveMeta, Snapshot, Revision } from "../types";
+import { t, locale } from "../i18n";
 
 interface AdminUserInfo {
   id: number;
@@ -186,14 +187,20 @@ async function openHistory(s: SaveMeta) {
 }
 
 function reasonLabel(reason: string): string {
-  const map: Record<string, string> = {
-    game: "游戏保存",
-    import: "导入",
-    "import-local": "原目录导入",
-    restore: "历史恢复",
-    snapshot: "快照回滚",
-  };
-  return map[reason] || reason || "未知";
+  switch (reason) {
+    case "game":
+      return t("游戏内保存");
+    case "import":
+      return t("管理器导入");
+    case "import-local":
+      return t("原目录导入");
+    case "restore":
+      return t("历史恢复");
+    case "snapshot":
+      return t("快照回滚");
+    default:
+      return reason || t("保存");
+  }
 }
 
 function downloadRevision(rev: Revision) {
@@ -280,12 +287,12 @@ onMounted(() => void loadGames(true));
     <div class="page-head">
       <div>
         <p class="eyebrow">ADMIN · USER SAVES</p>
-        <h1>用户存档 · {{ user?.username || `#${uid}` }}</h1>
-        <p class="sub">管理员可查看并管理该用户的云端存档、历史版本与快照；所有管理操作都会记入审计日志。</p>
+        <h1>{{ t("用户存档 · {name}", { name: user?.username || `#${uid}` }) }}</h1>
+        <p class="sub">{{ t("管理员可查看并管理该用户的云端存档、历史版本与快照；所有管理操作都会记入审计日志。") }}</p>
       </div>
       <div class="head-actions">
-        <el-button @click="router.push('/admin/users')"><el-icon><ArrowLeft /></el-icon><span>返回用户管理</span></el-button>
-        <el-button :loading="detailLoading" circle title="刷新" @click="loadGames(false)"><el-icon><Refresh /></el-icon></el-button>
+        <el-button @click="router.push('/admin/users')"><el-icon><ArrowLeft /></el-icon><span>{{ t("返回用户管理") }}</span></el-button>
+        <el-button :loading="detailLoading" circle :title="t('刷新')" @click="loadGames(false)"><el-icon><Refresh /></el-icon></el-button>
       </div>
     </div>
 
@@ -297,12 +304,12 @@ onMounted(() => void loadGames(true));
     <template v-else>
       <section class="panel toolbar-panel">
         <div class="toolbar-row">
-          <label>选择游戏</label>
-          <el-select v-model="gameId" style="width: 260px" :disabled="!games.length" @change="loadDetail()">
-            <el-option v-for="g in games" :key="g.id" :value="g.id" :label="`${g.name}（${g.engine.toUpperCase()} · ${g.save_count} 个存档）`" />
+          <label>{{ t("选择游戏") }}</label>
+          <el-select v-model="gameId" style="width: 300px" :disabled="!games.length" @change="loadDetail()">
+            <el-option v-for="g in games" :key="g.id" :value="g.id" :label="`${g.name}（${g.engine.toUpperCase()} · ${t('{n} 个存档', { n: g.save_count })}）`" />
           </el-select>
           <span v-if="user" class="quota-text">
-            配额：{{ formatBytes(detail?.save_bytes || 0) }} / {{ user.quota_bytes > 0 ? formatBytes(user.quota_bytes) : "不限" }}
+            {{ t("配额：") }}{{ formatBytes(detail?.save_bytes || 0) }} / {{ user.quota_bytes > 0 ? formatBytes(user.quota_bytes) : t("不限") }}
           </span>
         </div>
       </section>
@@ -311,31 +318,31 @@ onMounted(() => void loadGames(true));
         <section class="stat-grid">
           <div class="panel stat-card">
             <div class="stat-value">{{ saves.filter((s) => !s.deleted).length }}</div>
-            <div class="stat-label">有效云端存档</div>
+            <div class="stat-label">{{ t("有效云端存档") }}</div>
           </div>
           <div class="panel stat-card">
             <div class="stat-value">{{ formatBytes(detail.save_bytes) }}</div>
-            <div class="stat-label">存档占用</div>
+            <div class="stat-label">{{ t("存档占用") }}</div>
           </div>
           <div class="panel stat-card">
             <div class="stat-value">{{ formatDuration(detail.playtime_seconds) }}</div>
-            <div class="stat-label">累计游玩</div>
+            <div class="stat-label">{{ t("累计游玩") }}</div>
           </div>
           <div class="panel stat-card">
             <div class="stat-value">{{ formatDateTime(detail.last_played_at) }}</div>
-            <div class="stat-label">最近游玩</div>
+            <div class="stat-label">{{ t("最近游玩") }}</div>
           </div>
         </section>
 
         <section class="panel panel-pad">
           <div class="section-head">
             <div>
-              <h2>云端存档</h2>
-              <p>{{ detail.game.name }} · 覆盖或恢复会保留历史版本（每文件最近 {{ detail.history_keep }} 个）。</p>
+              <h2>{{ t("云端存档") }}</h2>
+              <p>{{ detail.game.name }} · {{ t("覆盖或恢复会保留历史版本（每文件最近 {n} 个）。", { n: detail.history_keep }) }}</p>
             </div>
           </div>
           <el-table v-if="detail.saves.length" :data="detail.saves" style="width: 100%">
-            <el-table-column label="存档" min-width="240">
+            <el-table-column :label="t('存档')" min-width="240">
               <template #default="{ row }">
                 <div class="save-title-row">
                   <span class="save-kind">{{ kindLabel(row) }}</span>

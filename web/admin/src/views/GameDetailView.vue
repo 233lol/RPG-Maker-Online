@@ -21,6 +21,7 @@ import {
 } from "@element-plus/icons-vue";
 import { api } from "../api";
 import type { EventItem, GameDetail, Revision, SaveMeta, Snapshot } from "../types";
+import { t, locale } from "../i18n";
 
 const route = useRoute();
 const router = useRouter();
@@ -160,9 +161,14 @@ function formatBytes(n: number): string {
 }
 
 function formatDuration(sec: number): string {
-  if (!sec) return "0 分钟";
+  if (!sec) return t("0 分钟");
   const h = Math.floor(sec / 3600);
   const m = Math.floor((sec % 3600) / 60);
+  if (locale.value === "en") {
+    if (h > 0) return m > 0 ? `${h}h ${m}m` : `${h}h`;
+    if (m > 0) return `${m}m`;
+    return `${sec}s`;
+  }
   if (h > 0) return m > 0 ? `${h} 小时 ${m} 分` : `${h} 小时`;
   if (m > 0) return `${m} 分钟`;
   return `${sec} 秒`;
@@ -183,32 +189,34 @@ function formatDateTime(ts: number | null | undefined): string {
 function reasonLabel(reason: string): string {
   switch (reason) {
     case "game":
-      return "游戏内保存";
+      return t("游戏内保存");
     case "import":
-      return "管理器导入";
+      return t("管理器导入");
     case "import-local":
-      return "原目录导入";
+      return t("原目录导入");
     case "restore":
-      return "历史恢复";
+      return t("历史恢复");
     case "snapshot":
-      return "快照回滚";
+      return t("快照回滚");
     default:
-      return reason || "保存";
+      return reason || t("保存");
   }
 }
 
 function slotLabel(s: SaveMeta): string {
   switch (s.kind) {
     case "slot":
-      return `槽位 ${s.slot ?? "?"}${s.backup ? " · 备份" : ""}`;
+      return locale.value === "en"
+        ? `Slot ${s.slot ?? "?"}${s.backup ? " · Backup" : ""}`
+        : `槽位 ${s.slot ?? "?"}${s.backup ? " · 备份" : ""}`;
     case "autosave":
-      return "自动存档";
+      return t("自动存档");
     case "config":
-      return "配置";
+      return t("配置");
     case "global":
-      return "全局读档信息";
+      return t("全局读档信息");
     case "other":
-      return "插件数据";
+      return t("插件数据");
     default:
       return s.name;
   }
@@ -216,7 +224,7 @@ function slotLabel(s: SaveMeta): string {
 
 function saveSummary(s: SaveMeta): string[] {
   const parts: string[] = [];
-  if (s.playtime) parts.push(`游玩 ${s.playtime}`);
+  if (s.playtime) parts.push(`${t("游玩")} ${s.playtime}`);
   if (s.location) parts.push(s.location);
   if (s.characters && s.characters.length) parts.push(s.characters.join(" / "));
   return parts;
@@ -507,9 +515,9 @@ async function saveEdit() {
 }
 
 function levelLabel(level: string): string {
-  if (level === "error") return "错误";
-  if (level === "warn") return "警告";
-  return "信息";
+  if (level === "error") return t("错误");
+  if (level === "warn") return t("警告");
+  return t("信息");
 }
 </script>
 
@@ -518,13 +526,13 @@ function levelLabel(level: string): string {
     <div class="crumb-row">
       <button class="back-link" @click="router.push('/library')">
         <el-icon><ArrowLeft /></el-icon>
-        <span>返回游戏库</span>
+        <span>{{ t("返回游戏库") }}</span>
       </button>
     </div>
 
     <div v-if="error" class="panel empty-box">
       <div class="big">{{ error }}</div>
-      <el-button @click="load()">重试</el-button>
+      <el-button @click="load()">{{ t("重试") }}</el-button>
     </div>
 
     <div v-else-if="loading" class="panel empty-box">
@@ -543,13 +551,13 @@ function levelLabel(level: string): string {
           <div class="hero-badges">
             <span class="engine-badge" :class="detail.game.engine">{{ detail.game.engine.toUpperCase() }}</span>
             <span v-if="detail.game.version" class="tag-pill">v{{ detail.game.version }}</span>
-            <span v-if="!detail.game.enabled" class="state-badge off">已停用</span>
-            <span v-else-if="detail.root_exists === false" class="state-badge off">原目录丢失</span>
-            <span v-else class="state-badge on">可运行</span>
-            <span v-if="detail.favorite" class="state-badge fav">已收藏</span>
+            <span v-if="!detail.game.enabled" class="state-badge off">{{ t("已停用") }}</span>
+            <span v-else-if="detail.root_exists === false" class="state-badge off">{{ t("原目录丢失") }}</span>
+            <span v-else class="state-badge on">{{ t("可运行") }}</span>
+            <span v-if="detail.favorite" class="state-badge fav">{{ t("已收藏") }}</span>
           </div>
           <h1>{{ detail.game.name }}</h1>
-          <p class="hero-desc">{{ detail.game.description || "这个游戏还没有简介。管理员可以在游戏详情中补充介绍和标签。" }}</p>
+          <p class="hero-desc">{{ detail.game.description || t("这个游戏还没有简介。管理员可以在游戏详情中补充介绍和标签。") }}</p>
           <div v-if="tagList(detail.game.tags).length" class="tag-row">
             <span v-for="t in tagList(detail.game.tags)" :key="t" class="tag-pill">{{ t }}</span>
           </div>
@@ -557,16 +565,16 @@ function levelLabel(level: string): string {
             <form :action="`/launch/${id}`" method="post" target="_blank">
               <button type="submit" class="play-btn" :disabled="!detail.game.enabled">
                 <svg viewBox="0 0 24 24" width="16" height="16" aria-hidden="true"><path d="M8 5.5v13l11-6.5-11-6.5Z" fill="currentColor" /></svg>
-                <span>开始游戏</span>
+                <span>{{ t("开始游戏") }}</span>
               </button>
             </form>
             <el-button size="large" @click="toggleFavorite">
               <el-icon><StarFilled v-if="detail.favorite" /><Star v-else /></el-icon>
-              <span>{{ detail.favorite ? "取消收藏" : "收藏" }}</span>
+              <span>{{ detail.favorite ? t("取消收藏") : t("收藏") }}</span>
             </el-button>
             <el-button v-if="detail.is_admin" size="large" @click="openEdit">
               <el-icon><Edit /></el-icon>
-              <span>编辑信息</span>
+              <span>{{ t("编辑信息") }}</span>
             </el-button>
           </div>
         </div>
@@ -578,35 +586,35 @@ function levelLabel(level: string): string {
           <span class="stat-icon"><el-icon><Files /></el-icon></span>
           <div>
             <div class="stat-value">{{ activeSaves.length }}</div>
-            <div class="stat-label">云端存档文件</div>
+            <div class="stat-label">{{ t("云端存档文件") }}</div>
           </div>
         </div>
         <div class="stat-card panel">
           <span class="stat-icon green"><el-icon><Download /></el-icon></span>
           <div>
             <div class="stat-value">{{ formatBytes(totalBytes) }}</div>
-            <div class="stat-label">云端占用空间</div>
+            <div class="stat-label">{{ t("云端占用空间") }}</div>
           </div>
         </div>
         <div class="stat-card panel">
           <span class="stat-icon green"><el-icon><Clock /></el-icon></span>
           <div>
             <div class="stat-value small">{{ formatDuration(detail.playtime_seconds || 0) }}</div>
-            <div class="stat-label">累计游玩</div>
+            <div class="stat-label">{{ t("累计游玩") }}</div>
           </div>
         </div>
         <div class="stat-card panel">
           <span class="stat-icon amber"><el-icon><VideoPlay /></el-icon></span>
           <div>
             <div class="stat-value">{{ detail.play_count }}</div>
-            <div class="stat-label">启动次数</div>
+            <div class="stat-label">{{ t("启动次数") }}</div>
           </div>
         </div>
         <div class="stat-card panel">
           <span class="stat-icon purple"><el-icon><Clock /></el-icon></span>
           <div>
             <div class="stat-value small">{{ formatDateTime(detail.last_played_at) }}</div>
-            <div class="stat-label">最近游玩</div>
+            <div class="stat-label">{{ t("最近游玩") }}</div>
           </div>
         </div>
       </section>
@@ -615,20 +623,20 @@ function levelLabel(level: string): string {
       <section class="panel saves-panel">
         <div class="section-head">
           <div>
-            <h2>云端存档</h2>
-            <p>存档保存在服务端数据库，按账号隔离。导入 / 导出内容为引擎原始存档文件。</p>
+            <h2>{{ t("云端存档") }}</h2>
+            <p>{{ t("存档保存在服务端数据库，按账号隔离。导入 / 导出内容为引擎原始存档文件。") }}</p>
           </div>
           <div class="section-actions">
             <input ref="fileInput" type="file" multiple class="hidden-input" @change="onFilesSelected" />
-            <el-button :loading="importing" title="可选择多个存档文件，或一个包含存档文件的 zip 压缩包" @click="pickFiles">
+            <el-button :loading="importing" :title="t('可导入为 zip 压缩包或选择多个存档文件')" @click="pickFiles">
               <el-icon><Upload /></el-icon>
-              <span>导入存档 / zip</span>
+              <span>{{ t("导入存档 / zip") }}</span>
             </el-button>
             <el-button :disabled="!activeSaves.length" @click="exportAll">
               <el-icon><Download /></el-icon>
-              <span>导出全部</span>
+              <span>{{ t("导出全部") }}</span>
             </el-button>
-            <el-button circle title="刷新" @click="load(true)">
+            <el-button circle :title="t('刷新')" @click="load(true)">
               <el-icon><Refresh /></el-icon>
             </el-button>
           </div>
@@ -637,48 +645,48 @@ function levelLabel(level: string): string {
         <div class="caveat">
           <el-icon><Warning /></el-icon>
           <span>
-            提示：游戏内的读档列表由 <code>global</code> 存档维护。单独删除或恢复某个槽位文件后，若游戏内列表没有立即变化，属于引擎的元数据缓存现象；整批导入 / 导出一致性更好。覆盖存档会保留历史版本（每个文件保留最近 {{ detail.history_keep }} 个版本）。
+            {{ t("提示：") }}{{ t("游戏内读档列表由 global 存档维护。单独删除或恢复某个槽位后，若游戏内列表没有立即变化，属于引擎的元数据缓存现象；整批导入 / 导出一致性更好。") }}{{ t("覆盖存档会保留历史版本") }}（{{ detail.history_keep }}）。
           </span>
         </div>
 
         <el-table v-if="detail.saves.length" :data="detail.saves" style="width: 100%">
-          <el-table-column label="存档" min-width="270">
+          <el-table-column :label="t('存档')" min-width="270">
             <template #default="{ row }">
               <div class="save-title-row">
                 <span class="save-slot">{{ slotLabel(row) }}</span>
-                <span v-if="row.deleted" class="deleted-tag">已删除</span>
+                <span v-if="row.deleted" class="deleted-tag">{{ t("已删除") }}</span>
               </div>
               <div v-if="saveSummary(row).length" class="save-summary">{{ saveSummary(row).join(" · ") }}</div>
               <span class="file-name mono">{{ row.name }}</span>
             </template>
           </el-table-column>
-          <el-table-column label="大小" width="110">
+          <el-table-column :label="t('大小')" width="110">
             <template #default="{ row }">{{ formatBytes(row.size) }}</template>
           </el-table-column>
-          <el-table-column label="版本" width="90">
+          <el-table-column :label="t('版本')" width="90">
             <template #default="{ row }"><span class="mono">v{{ row.version }}</span></template>
           </el-table-column>
-          <el-table-column label="更新时间" width="175">
+          <el-table-column :label="t('更新时间')" width="175">
             <template #default="{ row }">{{ formatDateTime(row.updated_at) }}</template>
           </el-table-column>
-          <el-table-column label="操作" width="230" fixed="right">
+          <el-table-column :label="t('操作')" width="230" fixed="right">
             <template #default="{ row }">
               <el-button link type="primary" :disabled="row.deleted" @click="downloadSave(row)">
-                <el-icon><Download /></el-icon>下载
+                <el-icon><Download /></el-icon>{{ t("下载") }}
               </el-button>
               <el-button link type="primary" @click="openHistory(row)">
-                <el-icon><Clock /></el-icon>历史
+                <el-icon><Clock /></el-icon>{{ t("历史") }}
               </el-button>
               <el-button v-if="!row.deleted" link type="danger" :loading="deletingId === row.id" @click="deleteSave(row)">
-                <el-icon><Delete /></el-icon>删除
+                <el-icon><Delete /></el-icon>{{ t("删除") }}
               </el-button>
             </template>
           </el-table-column>
         </el-table>
         <div v-else class="empty-box small">
           <el-icon :size="34" style="color: var(--faint)"><Files /></el-icon>
-          <div class="big">还没有云端存档</div>
-          <p>点击“开始游戏”进入游戏并保存一次，存档就会自动同步到这里。也可以导入桌面版的原始存档文件。</p>
+          <div class="big">{{ t("还没有云端存档") }}</div>
+          <p>{{ t("点击“开始游戏”进入游戏并保存一次，存档就会自动同步到这里。也可以导入桌面版的原始存档文件。") }}</p>
         </div>
       </section>
 
@@ -686,51 +694,51 @@ function levelLabel(level: string): string {
       <section class="panel snapshots-panel">
         <div class="section-head">
           <div>
-            <h2>存档快照</h2>
-            <p>把当前全部云端存档冻结为一个时间点，可随时整包下载或回滚。快照独立保存，每个游戏最多 {{ detail.snapshot_limit }} 个。</p>
+            <h2>{{ t("存档快照") }}</h2>
+            <p>{{ t("把当前全部云端存档冻结为一个时间点，可随时整包下载或回滚。快照独立保存，每个游戏最多 {n} 个。", { n: detail.snapshot_limit }) }}</p>
           </div>
           <div class="section-actions">
             <el-button type="primary" plain :disabled="!activeSaves.length" @click="openSnapshotDialog">
               <el-icon><Camera /></el-icon>
-              <span>创建快照</span>
+              <span>{{ t("创建快照") }}</span>
             </el-button>
-            <el-button circle title="刷新" @click="load(true)">
+            <el-button circle :title="t('刷新')" @click="load(true)">
               <el-icon><Refresh /></el-icon>
             </el-button>
           </div>
         </div>
 
         <el-table v-if="snapshots.length" :data="snapshots" style="width: 100%">
-          <el-table-column label="快照" min-width="220">
+          <el-table-column :label="t('快照')" min-width="220">
             <template #default="{ row }">
               <div class="snap-name">{{ row.name }}</div>
               <div v-if="row.note" class="snap-note">{{ row.note }}</div>
             </template>
           </el-table-column>
-          <el-table-column label="内容" width="170">
-            <template #default="{ row }">{{ row.file_count }} 个文件 · {{ formatBytes(row.total_size) }}</template>
+          <el-table-column :label="t('内容')" width="170">
+            <template #default="{ row }">{{ t("{n} 个文件", { n: row.file_count }) }} · {{ formatBytes(row.total_size) }}</template>
           </el-table-column>
-          <el-table-column label="创建时间" width="175">
+          <el-table-column :label="t('创建时间')" width="175">
             <template #default="{ row }">{{ formatDateTime(row.created_at) }}</template>
           </el-table-column>
-          <el-table-column label="操作" width="230" fixed="right">
+          <el-table-column :label="t('操作')" width="230" fixed="right">
             <template #default="{ row }">
               <el-button link type="warning" :loading="restoringSnapshotId === row.id" @click="restoreSnapshot(row)">
-                <el-icon><RefreshLeft /></el-icon>回滚
+                <el-icon><RefreshLeft /></el-icon>{{ t("回滚") }}
               </el-button>
               <el-button link type="primary" @click="downloadSnapshot(row)">
-                <el-icon><Download /></el-icon>下载
+                <el-icon><Download /></el-icon>{{ t("下载") }}
               </el-button>
               <el-button link type="danger" :loading="snapshotBusyId === row.id" @click="deleteSnapshot(row)">
-                <el-icon><Delete /></el-icon>删除
+                <el-icon><Delete /></el-icon>{{ t("删除") }}
               </el-button>
             </template>
           </el-table-column>
         </el-table>
         <div v-else class="empty-box small">
           <el-icon :size="34" style="color: var(--faint)"><Camera /></el-icon>
-          <div class="big">还没有存档快照</div>
-          <p>在重要剧情节点或尝试危险操作前创建一个快照，之后可以一键把整套云端存档恢复到当时的状态。</p>
+          <div class="big">{{ t("还没有存档快照") }}</div>
+          <p>{{ t("在重要剧情节点或尝试危险操作前创建一个快照，之后可以一键把整套云端存档恢复到当时的状态。") }}</p>
         </div>
       </section>
 
@@ -738,33 +746,33 @@ function levelLabel(level: string): string {
       <section v-if="detail.is_admin" class="panel admin-panel">
         <div class="section-head compact">
           <div>
-            <h2>管理员信息</h2>
-            <p>游戏以只读方式原地挂载，下面的目录中的任何文件都不会被修改。</p>
+            <h2>{{ t("管理员信息") }}</h2>
+            <p>{{ t("游戏以只读方式原地挂载，下面的目录中的任何文件都不会被修改。") }}</p>
           </div>
           <div class="section-actions">
             <el-button type="primary" plain :loading="importingLocal" :disabled="detail.root_exists === false" @click="importLocalSaves">
               <el-icon><FolderOpened /></el-icon>
-              <span>导入原目录存档</span>
+              <span>{{ t("导入原目录存档") }}</span>
             </el-button>
           </div>
         </div>
         <dl class="kv">
-          <div><dt>原始目录</dt><dd class="mono">{{ detail.game.root_path }}</dd></div>
-          <div><dt>Web 根目录</dt><dd class="mono">{{ detail.game.web_root }}/</dd></div>
-          <div><dt>游戏 Key</dt><dd class="mono">{{ detail.game.key }}</dd></div>
-          <div><dt>单文件上限</dt><dd>{{ Math.round(detail.max_save_bytes / 1024 / 1024) }} MB</dd></div>
+          <div><dt>{{ t("原始目录") }}</dt><dd class="mono">{{ detail.game.root_path }}</dd></div>
+          <div><dt>{{ t("Web 根目录") }}</dt><dd class="mono">{{ detail.game.web_root }}/</dd></div>
+          <div><dt>{{ t("游戏 Key") }}</dt><dd class="mono">{{ detail.game.key }}</dd></div>
+          <div><dt>{{ t("单文件上限") }}</dt><dd>{{ Math.round(detail.max_save_bytes / 1024 / 1024) }} MB</dd></div>
         </dl>
         <div class="events-head">
-          <h3 class="events-title">最近运行诊断</h3>
+          <h3 class="events-title">{{ t("最近运行诊断") }}</h3>
           <div class="events-tools">
-            <el-select v-model="eventLevel" size="small" style="width: 110px" @change="loadEvents(false)">
-              <el-option label="全部级别" value="all" />
-              <el-option label="错误" value="error" />
-              <el-option label="警告" value="warn" />
-              <el-option label="信息" value="info" />
+            <el-select v-model="eventLevel" size="small" style="width: 120px" @change="loadEvents(false)">
+              <el-option :label="t('全部级别')" value="all" />
+              <el-option :label="t('错误')" value="error" />
+              <el-option :label="t('警告')" value="warn" />
+              <el-option :label="t('信息')" value="info" />
             </el-select>
-            <el-button size="small" :loading="eventsLoading" @click="loadEvents(false)">刷新</el-button>
-            <el-button size="small" type="danger" plain :disabled="!events.length || eventsLoading" @click="clearEvents">清空</el-button>
+            <el-button size="small" :loading="eventsLoading" @click="loadEvents(false)">{{ t("刷新") }}</el-button>
+            <el-button size="small" type="danger" plain :disabled="!events.length || eventsLoading" @click="clearEvents">{{ t("清空") }}</el-button>
           </div>
         </div>
         <div v-if="events.length" class="event-list">
@@ -774,93 +782,93 @@ function levelLabel(level: string): string {
             <span class="event-time">{{ formatDateTime(ev.created_at) }}</span>
           </div>
         </div>
-        <div v-else class="events-empty">暂无运行诊断记录</div>
+        <div v-else class="events-empty">{{ t("暂无运行诊断记录") }}</div>
         <div v-if="eventsHasMore" class="events-more">
-          <el-button size="small" :loading="eventsLoading" @click="loadEvents(true)">加载更多</el-button>
+          <el-button size="small" :loading="eventsLoading" @click="loadEvents(true)">{{ t("加载更多") }}</el-button>
         </div>
       </section>
     </template>
 
     <!-- history dialog -->
-    <el-dialog v-model="historyVisible" :title="`历史版本 · ${historyFile?.name || ''}`" width="min(760px, 94vw)">
+    <el-dialog v-model="historyVisible" :title="`${t('历史版本')} · ${historyFile?.name || ''}`" width="min(760px, 94vw)">
       <div v-loading="historyLoading" class="history-body">
-        <p class="history-tip">恢复历史版本会把该版本内容写回当前存档，并生成一个新的版本号；原当前内容不会被丢弃。</p>
+        <p class="history-tip">{{ t("恢复历史版本会把该版本内容写回当前存档，并生成一个新的版本号；原当前内容不会被丢弃。") }}</p>
         <el-table v-if="revisions.length" :data="revisions" max-height="420">
-          <el-table-column label="版本" width="82">
+          <el-table-column :label="t('版本')" width="82">
             <template #default="{ row }"><span class="mono">v{{ row.version }}</span></template>
           </el-table-column>
-          <el-table-column label="大小" width="100">
+          <el-table-column :label="t('大小')" width="100">
             <template #default="{ row }">{{ formatBytes(row.size) }}</template>
           </el-table-column>
-          <el-table-column label="时间" width="170">
+          <el-table-column :label="t('时间')" width="170">
             <template #default="{ row }">{{ formatDateTime(row.created_at) }}</template>
           </el-table-column>
-          <el-table-column label="来源" width="110">
-            <template #default="{ row }">{{ reasonLabel(row.reason) }}</template>
+          <el-table-column :label="t('来源')" width="110">
+            <template #default="{ row }">{{ t(reasonLabel(row.reason)) }}</template>
           </el-table-column>
-          <el-table-column label="操作" min-width="150">
+          <el-table-column :label="t('操作')" min-width="150">
             <template #default="{ row }">
-              <el-button link type="primary" @click="downloadRevision(row)">下载</el-button>
-              <el-button link type="warning" @click="restoreRevision(row)">恢复此版本</el-button>
+              <el-button link type="primary" @click="downloadRevision(row)">{{ t("下载") }}</el-button>
+              <el-button link type="warning" @click="restoreRevision(row)">{{ t("恢复此版本") }}</el-button>
             </template>
           </el-table-column>
         </el-table>
-        <div v-else-if="!historyLoading" class="empty-box small"><p>暂无历史版本</p></div>
+        <div v-else-if="!historyLoading" class="empty-box small"><p>{{ t("暂无历史版本") }}</p></div>
       </div>
     </el-dialog>
 
     <!-- snapshot create dialog -->
-    <el-dialog v-model="snapshotDialogVisible" title="创建存档快照" width="min(520px, 94vw)">
+    <el-dialog v-model="snapshotDialogVisible" :title="t('创建存档快照')" width="min(520px, 94vw)">
       <el-form label-position="top" @submit.prevent>
-        <el-form-item label="快照名称（可选）">
-          <el-input v-model="snapshotForm.name" maxlength="120" show-word-limit placeholder="例如：第三章通关前（留空则按当前时间命名）" />
+        <el-form-item :label="t('快照名称（可选）')">
+          <el-input v-model="snapshotForm.name" maxlength="120" show-word-limit :placeholder="t('例如：第三章通关前（留空则按当前时间命名）')" />
         </el-form-item>
-        <el-form-item label="备注（可选）">
-          <el-input v-model="snapshotForm.note" type="textarea" :rows="3" maxlength="500" show-word-limit placeholder="记录这个时间点的进度或目的" />
+        <el-form-item :label="t('备注（可选）')">
+          <el-input v-model="snapshotForm.note" type="textarea" :rows="3" maxlength="500" show-word-limit :placeholder="t('记录这个时间点的进度或目的')" />
         </el-form-item>
       </el-form>
-      <p class="history-tip">将冻结当前的 {{ activeSaves.length }} 个云端存档文件（共 {{ formatBytes(totalBytes) }}）。快照不会随历史版本清理而丢失。</p>
+      <p class="history-tip">{{ t("将冻结当前的 {n} 个云端存档文件（共 {s}）。快照不会随历史版本清理而丢失。", { n: activeSaves.length, s: formatBytes(totalBytes) }) }}</p>
       <template #footer>
-        <el-button @click="snapshotDialogVisible = false">取消</el-button>
-        <el-button type="primary" :loading="snapshotSaving" @click="createSnapshot">创建快照</el-button>
+        <el-button @click="snapshotDialogVisible = false">{{ t("取消") }}</el-button>
+        <el-button type="primary" :loading="snapshotSaving" @click="createSnapshot">{{ t("创建快照") }}</el-button>
       </template>
     </el-dialog>
 
     <!-- edit dialog -->
-    <el-dialog v-model="editVisible" title="编辑游戏信息" width="min(560px, 94vw)">
+    <el-dialog v-model="editVisible" :title="t('编辑游戏信息')" width="min(560px, 94vw)">
       <el-form label-position="top">
-        <el-form-item label="游戏封面（PNG / JPEG / GIF / WebP，最大 2 MB）">
+        <el-form-item :label="t('游戏封面（PNG / JPEG / GIF / WebP，最大 2 MB）')">
           <div class="cover-edit-row">
             <div class="cover-edit-preview">
               <img v-if="detail?.has_icon && !iconFailed" :src="`/api/v1/games/${id}/icon?v=${coverStamp}`" alt="" @error="iconFailed = true" />
-              <span v-else>暂无封面</span>
+              <span v-else>{{ t("暂无封面") }}</span>
             </div>
             <div class="cover-edit-actions">
               <input ref="coverInput" type="file" accept="image/png,image/jpeg,image/gif,image/webp" class="hidden-input" @change="onCoverSelected" />
               <div class="cover-edit-buttons">
-                <el-button size="small" :loading="coverUploading" @click="pickCover">上传封面</el-button>
-                <el-button v-if="detail?.custom_cover" size="small" type="danger" plain :loading="coverUploading" @click="removeCover">移除自定义封面</el-button>
+                <el-button size="small" :loading="coverUploading" @click="pickCover">{{ t("上传封面") }}</el-button>
+                <el-button v-if="detail?.custom_cover" size="small" type="danger" plain :loading="coverUploading" @click="removeCover">{{ t("移除自定义封面") }}</el-button>
               </div>
-              <span class="cover-edit-hint">{{ detail?.custom_cover ? "当前使用上传的自定义封面" : "当前使用游戏原目录图标（如有）" }}</span>
+              <span class="cover-edit-hint">{{ detail?.custom_cover ? t("当前使用上传的自定义封面") : t("当前使用游戏原目录图标（如有）") }}</span>
             </div>
           </div>
         </el-form-item>
-        <el-form-item label="显示名称">
+        <el-form-item :label="t('显示名称')">
           <el-input v-model="editForm.name" maxlength="120" show-word-limit />
         </el-form-item>
-        <el-form-item label="简介">
-          <el-input v-model="editForm.description" type="textarea" :rows="4" maxlength="2000" show-word-limit placeholder="展示在游戏库卡片和详情页上的介绍" />
+        <el-form-item :label="t('简介')">
+          <el-input v-model="editForm.description" type="textarea" :rows="4" maxlength="2000" show-word-limit :placeholder="t('展示在游戏库卡片和详情页上的介绍')" />
         </el-form-item>
-        <el-form-item label="标签（空格或逗号分隔）">
-          <el-input v-model="editForm.tags" maxlength="200" placeholder="例如：RPG 奇幻 剧情" />
+        <el-form-item :label="t('标签（空格或逗号分隔）')">
+          <el-input v-model="editForm.tags" maxlength="200" :placeholder="t('例如：RPG 奇幻 剧情')" />
         </el-form-item>
-        <el-form-item label="启用状态">
-          <el-switch v-model="editForm.enabled" active-text="允许玩家启动" inactive-text="停用" />
+        <el-form-item :label="t('启用状态')">
+          <el-switch v-model="editForm.enabled" :active-text="t('允许玩家启动')" :inactive-text="t('停用')" />
         </el-form-item>
       </el-form>
       <template #footer>
-        <el-button @click="editVisible = false">取消</el-button>
-        <el-button type="primary" :loading="editSaving" @click="saveEdit">保存</el-button>
+        <el-button @click="editVisible = false">{{ t("取消") }}</el-button>
+        <el-button type="primary" :loading="editSaving" @click="saveEdit">{{ t("保存") }}</el-button>
       </template>
     </el-dialog>
   </div>

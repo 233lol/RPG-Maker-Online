@@ -1,5 +1,6 @@
 import { createRouter, createWebHistory } from "vue-router";
 import { auth, refreshStatus } from "./api";
+import { locale, t } from "./i18n";
 import SetupView from "./views/SetupView.vue";
 import LoginView from "./views/LoginView.vue";
 import LibraryView from "./views/LibraryView.vue";
@@ -43,8 +44,9 @@ router.beforeEach(async (to) => {
 });
 
 router.afterEach((to) => {
-  const t = (to.meta.title as string) || "";
-  document.title = t ? `${t} · RPG Maker Online` : "RPG Maker Online";
+  const title = (to.meta.title as string) || "";
+  const localized = title ? t(title) : "";
+  document.title = localized ? `${localized} · RPG Maker Online` : "RPG Maker Online";
 });
 
 export default router;

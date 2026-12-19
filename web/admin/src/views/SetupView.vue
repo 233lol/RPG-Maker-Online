@@ -3,6 +3,7 @@ import { reactive, ref } from "vue";
 import { useRouter } from "vue-router";
 import { api, auth } from "../api";
 import type { User } from "../types";
+import { t } from "../i18n";
 
 const router = useRouter();
 const form = reactive({ username: "", password: "", confirm: "" });
@@ -12,15 +13,15 @@ const error = ref("");
 async function submit() {
   error.value = "";
   if (!form.username.trim() || !form.password) {
-    error.value = "请填写用户名和密码";
+    error.value = t("请填写用户名和密码");
     return;
   }
   if (!form.password) {
-    error.value = "请输入密码";
+    error.value = t("请输入密码");
     return;
   }
   if (form.password !== form.confirm) {
-    error.value = "两次输入的密码不一致";
+    error.value = t("两次输入的密码不一致");
     return;
   }
   loading.value = true;
@@ -34,7 +35,7 @@ async function submit() {
     auth.ready = true;
     router.replace("/library");
   } catch (e: any) {
-    error.value = e?.message || "初始化失败";
+    error.value = e?.message || t("初始化失败");
   } finally {
     loading.value = false;
   }
@@ -54,26 +55,26 @@ async function submit() {
       </span>
       <div class="brand-text">
         <strong>RPG Maker Online</strong>
-        <small>云端游戏管理器</small>
+        <small>{{ t("云端游戏管理器") }}</small>
       </div>
     </div>
 
-    <h1>初始化管理员账号</h1>
-    <p class="lead">这是首次启动。创建一个管理员账号，用于管理游戏库、扫描游戏和创建其他玩家账号。</p>
+    <h1>{{ t("初始化管理员账号") }}</h1>
+    <p class="lead">{{ t("这是首次启动。创建一个管理员账号，用于管理游戏库、扫描游戏和创建其他玩家账号。") }}</p>
 
     <div v-if="error" class="auth-error">{{ error }}</div>
     <el-form label-position="top" @submit.prevent="submit">
-      <el-form-item label="管理员用户名">
-        <el-input v-model="form.username" size="large" placeholder="3-32 位字母、数字、下划线、横线或点" autocomplete="username" autofocus />
+      <el-form-item :label="t('管理员用户名')">
+        <el-input v-model="form.username" size="large" :placeholder="t('3-32 位字母、数字、下划线、横线或点')" autocomplete="username" autofocus />
       </el-form-item>
-      <el-form-item label="密码">
-        <el-input v-model="form.password" size="large" type="password" show-password placeholder="请输入密码" autocomplete="new-password" />
+      <el-form-item :label="t('密码')">
+        <el-input v-model="form.password" size="large" type="password" show-password :placeholder="t('请输入密码')" autocomplete="new-password" />
       </el-form-item>
-      <el-form-item label="确认密码">
-        <el-input v-model="form.confirm" size="large" type="password" show-password placeholder="再次输入密码" autocomplete="new-password" />
+      <el-form-item :label="t('确认密码')">
+        <el-input v-model="form.confirm" size="large" type="password" show-password :placeholder="t('再次输入密码')" autocomplete="new-password" />
       </el-form-item>
-      <el-button type="primary" native-type="submit" :loading="loading">创建并进入游戏库</el-button>
+      <el-button type="primary" native-type="submit" :loading="loading">{{ t("创建并进入游戏库") }}</el-button>
     </el-form>
-    <div class="auth-foot">游戏原文件不会被修改，存档会保存在服务端数据库中。</div>
+    <div class="auth-foot">{{ t("游戏原文件不会被修改，存档会保存在服务端数据库中。") }}</div>
   </div>
 </template>
