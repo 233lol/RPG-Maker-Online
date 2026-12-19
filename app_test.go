@@ -1193,6 +1193,73 @@ func TestAuditLogRecordsSecurityEvents(t *testing.T) {
 	}
 }
 
+func TestRuntimeEventsFilterPaginationAndClear(t *testing.T) {
+	env := newTestEnv(t)
+	env.setupAndRegister()
+	_, rt := env.launchRuntime()
+	host := env.game.Key + ".localhost"
+	gameOrigin := "http://" + host
+	post := func(level, msg string) {
+		res := env.request(http.MethodPost, host, "/_rmo/api/events",
+			jsonBody(t, map[string]string{"level": level, "message": msg}),
+			[]*http.Cookie{rt}, map[string]string{"Content-Type": "application/json", "Origin": gameOrigin})
+		if res.StatusCode != 200 {
+			t.Fatalf("post event status=%d body=%s", res.StatusCode, readBody(t, res))
+		}
+		res.Body.Close()
+	}
+	post("error", "boom")
+	post("warn", "careful")
+	post("info", "note")
+
+	gid := jsonNumber(env.game.ID)
+	type eventItem struct {
+		ID        int64  `json:"id"`
+		Level     string `json:"level"`
+		Message   string `json:"message"`
+		CreatedAt int64  `json:"created_at"`
+	}
+	fetch := func(query string) []eventItem {
+		res := env.request(http.MethodGet, "localhost", "/api/v1/admin/games/"+gid+"/events"+query, nil, []*http.Cookie{env.cookie}, nil)
+		if res.StatusCode != 200 {
+			t.Fatalf("events status=%d body=%s", res.StatusCode, readBody(t, res))
+		}
+		var out struct {
+			Events []eventItem `json:"events"`
+		}
+		if err := json.NewDecoder(res.Body).Decode(&out); err != nil {
+			t.Fatal(err)
+		}
+		res.Body.Close()
+		return out.Events
+	}
+	all := fetch("?limit=50")
+	if len(all) != 3 || all[0].Message != "note" || all[2].Message != "boom" {
+		t.Fatalf("events order unexpected: %+v", all)
+	}
+	errs := fetch("?level=error")
+	if len(errs) != 1 || errs[0].Message != "boom" {
+		t.Fatalf("error filter unexpected: %+v", errs)
+	}
+	page := fetch("?limit=2")
+	if len(page) != 2 {
+		t.Fatalf("limit=2 returned %d events", len(page))
+	}
+	older := fetch("?limit=2&before_id=" + jsonNumber(page[1].ID))
+	if len(older) != 1 || older[0].Message != "boom" {
+		t.Fatalf("before_id pagination unexpected: %+v", older)
+	}
+	res := env.request(http.MethodDelete, "localhost", "/api/v1/admin/games/"+gid+"/events", nil,
+		[]*http.Cookie{env.cookie}, map[string]string{"Origin": "http://localhost"})
+	if res.StatusCode != 200 {
+		t.Fatalf("clear events status=%d body=%s", res.StatusCode, readBody(t, res))
+	}
+	res.Body.Close()
+	if left := fetch(""); len(left) != 0 {
+		t.Fatalf("events after clear = %d, want 0", len(left))
+	}
+}
+
 func TestScanAndRegisterValidation(t *testing.T) {
 	env := newTestEnv(t)
 	// Not logged in / no users yet: admin API must reject.

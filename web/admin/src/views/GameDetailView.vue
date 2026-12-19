@@ -34,15 +34,63 @@ const fileInput = ref<HTMLInputElement | null>(null);
 const importing = ref(false);
 const deletingId = ref<number | null>(null);
 
+const events = ref<EventItem[]>([]);
+const eventLevel = ref("all");
+const eventsHasMore = ref(false);
+const eventsLoading = ref(false);
+
 async function load(silent = false) {
   if (!silent) loading.value = true;
   error.value = "";
   try {
-    detail.value = await api<GameDetail>(`/games/${id}`);
+    const d = await api<GameDetail>(`/games/${id}`);
+    detail.value = d;
+    events.value = d.events || [];
+    eventsHasMore.value = (d.events?.length || 0) >= 20;
+    eventLevel.value = "all";
   } catch (e: any) {
     error.value = e?.message || "读取游戏详情失败";
   } finally {
     loading.value = false;
+  }
+}
+
+async function loadEvents(more = false) {
+  if (eventsLoading.value) return;
+  eventsLoading.value = true;
+  try {
+    const q = new URLSearchParams({ limit: "50" });
+    if (eventLevel.value !== "all") q.set("level", eventLevel.value);
+    if (more && events.value.length) q.set("before_id", String(events.value[events.value.length - 1].id));
+    const res = await api<{ events: EventItem[] }>(`/admin/games/${id}/events?${q.toString()}`);
+    if (more) events.value.push(...res.events);
+    else events.value = res.events;
+    eventsHasMore.value = res.events.length === 50;
+  } catch (e: any) {
+    ElMessage.error(e?.message || "读取运行诊断失败");
+  } finally {
+    eventsLoading.value = false;
+  }
+}
+
+async function clearEvents() {
+  try {
+    await ElMessageBox.confirm("确定清空该游戏的全部运行诊断日志吗？该操作不会影响存档。", "清空诊断日志", {
+      type: "warning",
+      confirmButtonText: "清空",
+      cancelButtonText: "取消",
+      confirmButtonClass: "el-button--danger",
+    });
+  } catch {
+    return;
+  }
+  try {
+    await api(`/admin/games/${id}/events`, { method: "DELETE" });
+    events.value = [];
+    eventsHasMore.value = false;
+    ElMessage.success("已清空运行诊断日志");
+  } catch (e: any) {
+    ElMessage.error(e?.message || "清空失败");
   }
 }
 
@@ -638,16 +686,30 @@ function levelLabel(level: string): string {
           <div><dt>游戏 Key</dt><dd class="mono">{{ detail.game.key }}</dd></div>
           <div><dt>单文件上限</dt><dd>{{ Math.round(detail.max_save_bytes / 1024 / 1024) }} MB</dd></div>
         </dl>
-        <template v-if="detail.events && detail.events.length">
+        <div class="events-head">
           <h3 class="events-title">最近运行诊断</h3>
-          <div class="event-list">
-            <div v-for="ev in detail.events" :key="ev.id" class="event-row" :class="ev.level">
-              <span class="event-level">{{ levelLabel(ev.level) }}</span>
-              <span class="event-msg">{{ ev.message }}</span>
-              <span class="event-time">{{ formatDateTime(ev.created_at) }}</span>
-            </div>
+          <div class="events-tools">
+            <el-select v-model="eventLevel" size="small" style="width: 110px" @change="loadEvents(false)">
+              <el-option label="全部级别" value="all" />
+              <el-option label="错误" value="error" />
+              <el-option label="警告" value="warn" />
+              <el-option label="信息" value="info" />
+            </el-select>
+            <el-button size="small" :loading="eventsLoading" @click="loadEvents(false)">刷新</el-button>
+            <el-button size="small" type="danger" plain :disabled="!events.length || eventsLoading" @click="clearEvents">清空</el-button>
           </div>
-        </template>
+        </div>
+        <div v-if="events.length" class="event-list">
+          <div v-for="ev in events" :key="ev.id" class="event-row" :class="ev.level">
+            <span class="event-level">{{ levelLabel(ev.level) }}</span>
+            <span class="event-msg">{{ ev.message }}</span>
+            <span class="event-time">{{ formatDateTime(ev.created_at) }}</span>
+          </div>
+        </div>
+        <div v-else class="events-empty">暂无运行诊断记录</div>
+        <div v-if="eventsHasMore" class="events-more">
+          <el-button size="small" :loading="eventsLoading" @click="loadEvents(true)">加载更多</el-button>
+        </div>
       </section>
     </template>
 
@@ -1077,6 +1139,34 @@ function levelLabel(level: string): string {
   font-size: 14px;
   color: var(--muted);
   font-weight: 600;
+}
+.events-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 10px;
+  margin-top: 20px;
+  margin-bottom: 9px;
+}
+.events-head .events-title {
+  margin: 0;
+}
+.events-tools {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+.events-empty {
+  padding: 14px 10px;
+  color: var(--muted);
+  font-size: 12.5px;
+}
+.events-more {
+  display: flex;
+  justify-content: center;
+  margin-top: 10px;
 }
 .event-list {
   display: flex;

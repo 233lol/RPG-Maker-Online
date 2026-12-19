@@ -804,13 +804,31 @@ func (a *App) apiAdminGame(w http.ResponseWriter, r *http.Request, admin User, r
 		writeJSON(w, 200, map[string]any{"game": g})
 		return
 	}
-	if len(parts) == 2 && parts[1] == "events" && r.Method == http.MethodGet {
-		events, err := a.store.ListEvents(id, 100)
-		if err != nil {
-			writeError(w, 500, "读取日志失败")
-			return
+	if len(parts) == 2 && parts[1] == "events" {
+		switch r.Method {
+		case http.MethodGet:
+			limit, _ := strconv.Atoi(r.URL.Query().Get("limit"))
+			before, _ := strconv.ParseInt(r.URL.Query().Get("before_id"), 10, 64)
+			level := r.URL.Query().Get("level")
+			if level != "error" && level != "warn" && level != "info" {
+				level = ""
+			}
+			events, err := a.store.ListEventsFiltered(id, before, level, limit)
+			if err != nil {
+				writeError(w, 500, "读取日志失败")
+				return
+			}
+			writeJSON(w, 200, map[string]any{"events": events})
+		case http.MethodDelete:
+			if err := a.store.ClearEvents(id); err != nil {
+				writeError(w, 500, "清空日志失败")
+				return
+			}
+			a.audit(r, &admin, "", "events_clear", fmt.Sprintf("游戏 #%d：清空运行诊断日志", id))
+			writeJSON(w, 200, map[string]any{"ok": true})
+		default:
+			writeError(w, 405, "method not allowed")
 		}
-		writeJSON(w, 200, map[string]any{"events": events})
 		return
 	}
 	writeError(w, 404, "not found")
