@@ -142,6 +142,7 @@ export interface Snapshot {
   note: string;
   file_count: number;
   total_size: number;
+  auto: boolean;
   created_at: number;
 }
 

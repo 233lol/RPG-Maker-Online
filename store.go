@@ -224,6 +224,7 @@ func (s *Store) migrate() error {
 			note TEXT NOT NULL DEFAULT '',
 			file_count INTEGER NOT NULL,
 			total_size INTEGER NOT NULL,
+			auto INTEGER NOT NULL DEFAULT 0,
 			created_at INTEGER NOT NULL
 		)`,
 		`CREATE TABLE IF NOT EXISTS save_snapshot_files (
@@ -323,6 +324,9 @@ func (s *Store) migrate() error {
 	}
 	if err := s.ensureColumn("user_games", "playtime_seconds", "INTEGER NOT NULL DEFAULT 0"); err != nil {
 		return fmt.Errorf("migrate user_games.playtime_seconds: %w", err)
+	}
+	if err := s.ensureColumn("save_snapshots", "auto", "INTEGER NOT NULL DEFAULT 0"); err != nil {
+		return fmt.Errorf("migrate save_snapshots.auto: %w", err)
 	}
 	// Move legacy inline save blobs into save_blobs so identical content is
 	// stored only once and all read paths can fall back transparently.
@@ -1080,6 +1084,22 @@ func trimRevisions(tx *sql.Tx, fileID int64, keep int) error {
 	_, err := tx.Exec(`DELETE FROM save_revisions WHERE save_file_id=? AND id NOT IN (
 		SELECT id FROM save_revisions WHERE save_file_id=? ORDER BY version DESC LIMIT ?)`, fileID, fileID, keep)
 	return err
+}
+
+// PruneOldRevisions deletes revision history entries older than maxAge while
+// always keeping the newest revision of every save file. maxAge <= 0 is a no-op.
+func (s *Store) PruneOldRevisions(maxAge time.Duration, ts int64) (int64, error) {
+	if maxAge <= 0 {
+		return 0, nil
+	}
+	cutoff := ts - int64(maxAge.Seconds())
+	res, err := s.db.Exec(`DELETE FROM save_revisions WHERE created_at < ? AND EXISTS (
+		SELECT 1 FROM save_revisions newer
+		WHERE newer.save_file_id = save_revisions.save_file_id AND newer.version > save_revisions.version)`, cutoff)
+	if err != nil {
+		return 0, err
+	}
+	return res.RowsAffected()
 }
 
 // DeleteSaveFile soft-deletes a save file by bumping its version (tombstone).

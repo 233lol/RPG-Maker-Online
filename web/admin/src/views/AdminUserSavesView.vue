@@ -384,6 +384,7 @@ onMounted(() => void loadGames(true));
             <el-table-column label="快照" min-width="220">
               <template #default="{ row }">
                 <strong>{{ row.name }}</strong>
+                <el-tag v-if="row.auto" size="small" type="info" effect="plain" style="margin-left: 6px">{{ t("自动") }}</el-tag>
                 <div v-if="row.note" class="snap-note">{{ row.note }}</div>
               </template>
             </el-table-column>

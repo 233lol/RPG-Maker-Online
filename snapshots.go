@@ -20,6 +20,7 @@ type Snapshot struct {
 	Note      string `json:"note"`
 	FileCount int    `json:"file_count"`
 	TotalSize int64  `json:"total_size"`
+	Auto      bool   `json:"auto"`
 	CreatedAt int64  `json:"created_at"`
 }
 
@@ -33,7 +34,7 @@ type SnapshotEntry struct {
 }
 
 func (s *Store) ListSnapshots(userID, gameID int64) ([]Snapshot, error) {
-	rows, err := s.db.Query(`SELECT id,name,note,file_count,total_size,created_at
+	rows, err := s.db.Query(`SELECT id,name,note,file_count,total_size,auto,created_at
 		FROM save_snapshots WHERE user_id=? AND game_id=? ORDER BY id DESC`, userID, gameID)
 	if err != nil {
 		return nil, err
@@ -42,9 +43,11 @@ func (s *Store) ListSnapshots(userID, gameID int64) ([]Snapshot, error) {
 	out := []Snapshot{}
 	for rows.Next() {
 		var snap Snapshot
-		if err := rows.Scan(&snap.ID, &snap.Name, &snap.Note, &snap.FileCount, &snap.TotalSize, &snap.CreatedAt); err != nil {
+		var auto int
+		if err := rows.Scan(&snap.ID, &snap.Name, &snap.Note, &snap.FileCount, &snap.TotalSize, &auto, &snap.CreatedAt); err != nil {
 			return nil, err
 		}
+		snap.Auto = auto != 0
 		out = append(out, snap)
 	}
 	return out, rows.Err()
@@ -52,15 +55,17 @@ func (s *Store) ListSnapshots(userID, gameID int64) ([]Snapshot, error) {
 
 func (s *Store) GetSnapshot(userID, gameID, snapshotID int64) (Snapshot, []SnapshotEntry, error) {
 	var snap Snapshot
-	err := s.db.QueryRow(`SELECT id,name,note,file_count,total_size,created_at
+	var auto int
+	err := s.db.QueryRow(`SELECT id,name,note,file_count,total_size,auto,created_at
 		FROM save_snapshots WHERE id=? AND user_id=? AND game_id=?`, snapshotID, userID, gameID).
-		Scan(&snap.ID, &snap.Name, &snap.Note, &snap.FileCount, &snap.TotalSize, &snap.CreatedAt)
+		Scan(&snap.ID, &snap.Name, &snap.Note, &snap.FileCount, &snap.TotalSize, &auto, &snap.CreatedAt)
 	if errors.Is(err, sql.ErrNoRows) {
 		return snap, nil, errNotFound
 	}
 	if err != nil {
 		return snap, nil, err
 	}
+	snap.Auto = auto != 0
 	rows, err := s.db.Query(`SELECT f.name,f.size,f.sha256,f.version,COALESCE(b.data,f.data)
 		FROM save_snapshot_files f LEFT JOIN save_blobs b ON b.sha256=f.sha256
 		WHERE f.snapshot_id=? ORDER BY f.name`, snapshotID)
@@ -80,7 +85,13 @@ func (s *Store) GetSnapshot(userID, gameID, snapshotID int64) (Snapshot, []Snaps
 }
 
 // CreateSnapshot freezes all active saves of the user's game into a new snapshot.
+// When the per-game snapshot limit is reached, the oldest automatic snapshot is
+// evicted to make room for a manual one.
 func (s *Store) CreateSnapshot(userID, gameID int64, name, note string, limit int) (Snapshot, error) {
+	return s.createSnapshot(userID, gameID, name, note, limit, false, now())
+}
+
+func (s *Store) createSnapshot(userID, gameID int64, name, note string, limit int, auto bool, ts int64) (Snapshot, error) {
 	tx, err := s.db.Begin()
 	if err != nil {
 		return Snapshot{}, err
@@ -88,12 +99,22 @@ func (s *Store) CreateSnapshot(userID, gameID int64, name, note string, limit in
 	defer tx.Rollback()
 
 	if limit > 0 {
-		var count int
-		if err := tx.QueryRow(`SELECT COUNT(*) FROM save_snapshots WHERE user_id=? AND game_id=?`, userID, gameID).Scan(&count); err != nil {
-			return Snapshot{}, err
-		}
-		if count >= limit {
-			return Snapshot{}, errSnapshotLimit
+		for {
+			var count int
+			if err := tx.QueryRow(`SELECT COUNT(*) FROM save_snapshots WHERE user_id=? AND game_id=?`, userID, gameID).Scan(&count); err != nil {
+				return Snapshot{}, err
+			}
+			if count < limit {
+				break
+			}
+			res, err := tx.Exec(`DELETE FROM save_snapshots WHERE id = (
+				SELECT id FROM save_snapshots WHERE user_id=? AND game_id=? AND auto=1 ORDER BY id ASC LIMIT 1)`, userID, gameID)
+			if err != nil {
+				return Snapshot{}, err
+			}
+			if n, _ := res.RowsAffected(); n == 0 {
+				return Snapshot{}, errSnapshotLimit
+			}
 		}
 	}
 
@@ -121,9 +142,8 @@ func (s *Store) CreateSnapshot(userID, gameID int64, name, note string, limit in
 		return Snapshot{}, errNoSaves
 	}
 
-	ts := now()
-	res, err := tx.Exec(`INSERT INTO save_snapshots(user_id,game_id,name,note,file_count,total_size,created_at)
-		VALUES(?,?,?,?,?,?,?)`, userID, gameID, name, note, len(files), total, ts)
+	res, err := tx.Exec(`INSERT INTO save_snapshots(user_id,game_id,name,note,file_count,total_size,auto,created_at)
+		VALUES(?,?,?,?,?,?,?,?)`, userID, gameID, name, note, len(files), total, boolInt(auto), ts)
 	if err != nil {
 		return Snapshot{}, err
 	}
@@ -140,7 +160,180 @@ func (s *Store) CreateSnapshot(userID, gameID int64, name, note string, limit in
 	if err := tx.Commit(); err != nil {
 		return Snapshot{}, err
 	}
-	return Snapshot{ID: id, Name: name, Note: note, FileCount: len(files), TotalSize: total, CreatedAt: ts}, nil
+	return Snapshot{ID: id, Name: name, Note: note, FileCount: len(files), TotalSize: total, Auto: auto, CreatedAt: ts}, nil
+}
+
+// CreateAutoSnapshots creates due automatic snapshots for every user/game pair
+// with active saves. A new snapshot is only taken when the active save content
+// differs from the latest automatic snapshot and the interval has elapsed.
+// Automatic snapshots beyond keep are pruned.
+func (s *Store) CreateAutoSnapshots(interval time.Duration, keep, limit int, ts int64) (int, error) {
+	if interval <= 0 {
+		return 0, nil
+	}
+	if keep < 1 {
+		keep = 1
+	}
+	rows, err := s.db.Query(`SELECT DISTINCT user_id, game_id FROM save_files WHERE deleted_at IS NULL ORDER BY user_id, game_id`)
+	if err != nil {
+		return 0, err
+	}
+	type pair struct{ userID, gameID int64 }
+	var pairs []pair
+	for rows.Next() {
+		var p pair
+		if err := rows.Scan(&p.userID, &p.gameID); err != nil {
+			rows.Close()
+			return 0, err
+		}
+		pairs = append(pairs, p)
+	}
+	if err := rows.Err(); err != nil {
+		rows.Close()
+		return 0, err
+	}
+	if err := rows.Close(); err != nil {
+		return 0, err
+	}
+	created := 0
+	for _, p := range pairs {
+		ok, err := s.createAutoSnapshot(p.userID, p.gameID, interval, keep, limit, ts)
+		if err != nil {
+			return created, err
+		}
+		if ok {
+			created++
+		}
+	}
+	return created, nil
+}
+
+func (s *Store) createAutoSnapshot(userID, gameID int64, interval time.Duration, keep, limit int, ts int64) (bool, error) {
+	tx, err := s.db.Begin()
+	if err != nil {
+		return false, err
+	}
+	defer tx.Rollback()
+
+	var lastID, lastCreated int64
+	hasLast := true
+	err = tx.QueryRow(`SELECT id,created_at FROM save_snapshots WHERE user_id=? AND game_id=? AND auto=1 ORDER BY id DESC LIMIT 1`, userID, gameID).Scan(&lastID, &lastCreated)
+	if errors.Is(err, sql.ErrNoRows) {
+		hasLast = false
+	} else if err != nil {
+		return false, err
+	}
+	if hasLast && ts-lastCreated < int64(interval.Seconds()) {
+		return false, nil
+	}
+
+	rows, err := tx.Query(`SELECT name,size,sha256,version FROM save_files
+		WHERE user_id=? AND game_id=? AND deleted_at IS NULL ORDER BY name`, userID, gameID)
+	if err != nil {
+		return false, err
+	}
+	files := []SnapshotEntry{}
+	var total int64
+	for rows.Next() {
+		var f SnapshotEntry
+		if err := rows.Scan(&f.Name, &f.Size, &f.SHA256, &f.Version); err != nil {
+			rows.Close()
+			return false, err
+		}
+		total += f.Size
+		files = append(files, f)
+	}
+	if err := rows.Err(); err != nil {
+		rows.Close()
+		return false, err
+	}
+	if err := rows.Close(); err != nil {
+		return false, err
+	}
+	if len(files) == 0 {
+		return false, nil
+	}
+
+	if hasLast {
+		rows, err := tx.Query(`SELECT name,sha256 FROM save_snapshot_files WHERE snapshot_id=? ORDER BY name`, lastID)
+		if err != nil {
+			return false, err
+		}
+		same := true
+		i := 0
+		for rows.Next() {
+			var name, sha string
+			if err := rows.Scan(&name, &sha); err != nil {
+				rows.Close()
+				return false, err
+			}
+			if i >= len(files) || files[i].Name != name || files[i].SHA256 != sha {
+				same = false
+			}
+			i++
+		}
+		if err := rows.Err(); err != nil {
+			rows.Close()
+			return false, err
+		}
+		if err := rows.Close(); err != nil {
+			return false, err
+		}
+		if same && i == len(files) {
+			return false, nil
+		}
+	}
+
+	if limit > 0 {
+		for {
+			var count int
+			if err := tx.QueryRow(`SELECT COUNT(*) FROM save_snapshots WHERE user_id=? AND game_id=?`, userID, gameID).Scan(&count); err != nil {
+				return false, err
+			}
+			if count < limit {
+				break
+			}
+			res, err := tx.Exec(`DELETE FROM save_snapshots WHERE id = (
+				SELECT id FROM save_snapshots WHERE user_id=? AND game_id=? AND auto=1 ORDER BY id ASC LIMIT 1)`, userID, gameID)
+			if err != nil {
+				return false, err
+			}
+			if n, _ := res.RowsAffected(); n == 0 {
+				return false, nil
+			}
+		}
+	}
+
+	name := "自动快照 " + time.Unix(ts, 0).Format("2006-01-02 15:04:05")
+	res, err := tx.Exec(`INSERT INTO save_snapshots(user_id,game_id,name,note,file_count,total_size,auto,created_at)
+		VALUES(?,?,?,?,?,?,1,?)`, userID, gameID, name, "", len(files), total, ts)
+	if err != nil {
+		return false, err
+	}
+	id, _ := res.LastInsertId()
+	for _, f := range files {
+		if _, err := tx.Exec(`INSERT INTO save_snapshot_files(snapshot_id,name,data,size,sha256,version) VALUES(?,?,?,?,?,?)`,
+			id, f.Name, emptyBlob, f.Size, f.SHA256, f.Version); err != nil {
+			return false, err
+		}
+	}
+	if _, err := tx.Exec(`DELETE FROM save_snapshots WHERE user_id=? AND game_id=? AND auto=1 AND id NOT IN (
+		SELECT id FROM save_snapshots WHERE user_id=? AND game_id=? AND auto=1 ORDER BY id DESC LIMIT ?)`,
+		userID, gameID, userID, gameID, keep); err != nil {
+		return false, err
+	}
+	if err := tx.Commit(); err != nil {
+		return false, err
+	}
+	return true, nil
+}
+
+// RunAutoSnapshots creates due automatic snapshots using the configured interval.
+func (a *App) RunAutoSnapshots(ts time.Time) (int, error) {
+	if a.cfg.AutoSnapshotHours <= 0 {
+		return 0, nil
+	}
+	return a.store.CreateAutoSnapshots(time.Duration(a.cfg.AutoSnapshotHours)*time.Hour, a.cfg.AutoSnapshotKeep, a.cfg.SnapshotLimit, ts.Unix())
 }
 
 func (s *Store) DeleteSnapshot(userID, gameID, snapshotID int64) error {

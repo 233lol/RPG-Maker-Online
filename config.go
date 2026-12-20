@@ -12,24 +12,27 @@ import (
 
 // Config holds all runtime configuration. Values come from flags or env vars.
 type Config struct {
-	Addr             string
-	DataDir          string
-	GameBaseDomain   string
-	GameScheme       string
-	GamePort         string
-	PublicURL        string
-	LibraryRoots     []string
-	CheatDir         string
-	DisableCheat     bool
-	CookieSecure     bool
-	MaxSaveBytes     int64
-	HistoryKeep      int
-	SessionTTLDays   int
-	RuntimeTTLHours  int
-	AllowOpenRegistr bool
-	SnapshotLimit    int
-	LoginMaxFails    int
-	LoginLockMinutes int
+	Addr              string
+	DataDir           string
+	GameBaseDomain    string
+	GameScheme        string
+	GamePort          string
+	PublicURL         string
+	LibraryRoots      []string
+	CheatDir          string
+	DisableCheat      bool
+	CookieSecure      bool
+	MaxSaveBytes      int64
+	HistoryKeep       int
+	SessionTTLDays    int
+	RuntimeTTLHours   int
+	AllowOpenRegistr  bool
+	SnapshotLimit     int
+	LoginMaxFails     int
+	LoginLockMinutes  int
+	AutoSnapshotHours int
+	AutoSnapshotKeep  int
+	HistoryMaxAgeDays int
 }
 
 func env(key, fallback string) string {
@@ -96,10 +99,22 @@ func loadConfig() Config {
 	flag.IntVar(&cfg.SnapshotLimit, "snapshot-limit", envInt("RMO_SNAPSHOT_LIMIT", 20), "maximum save snapshots kept per user and game")
 	flag.IntVar(&cfg.LoginMaxFails, "login-max-fails", envNonNegInt("RMO_LOGIN_MAX_FAILS", 10), "failed login attempts per IP before temporary lock (0 disables)")
 	flag.IntVar(&cfg.LoginLockMinutes, "login-lock-minutes", envInt("RMO_LOGIN_LOCK_MINUTES", 5), "login lock duration in minutes")
+	flag.IntVar(&cfg.AutoSnapshotHours, "auto-snapshot-hours", envNonNegInt("RMO_AUTO_SNAPSHOT_HOURS", 24), "automatic snapshot interval in hours (0 disables)")
+	flag.IntVar(&cfg.AutoSnapshotKeep, "auto-snapshot-keep", envInt("RMO_AUTO_SNAPSHOT_KEEP", 5), "automatic snapshots kept per user and game")
+	flag.IntVar(&cfg.HistoryMaxAgeDays, "history-max-age-days", envNonNegInt("RMO_HISTORY_MAX_AGE_DAYS", 0), "delete save revisions older than this many days (0 keeps all)")
 	flag.Parse()
 
 	if cfg.SnapshotLimit < 1 {
 		cfg.SnapshotLimit = 1
+	}
+	if cfg.AutoSnapshotHours < 0 {
+		cfg.AutoSnapshotHours = 0
+	}
+	if cfg.AutoSnapshotKeep < 1 {
+		cfg.AutoSnapshotKeep = 1
+	}
+	if cfg.HistoryMaxAgeDays < 0 {
+		cfg.HistoryMaxAgeDays = 0
 	}
 	if cfg.LoginMaxFails < 0 {
 		cfg.LoginMaxFails = 0

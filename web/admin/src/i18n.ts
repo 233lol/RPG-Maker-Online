@@ -286,6 +286,7 @@ const en: Record<string, string> = {
   "累计游玩": "Total playtime",
   "存档快照（{c} / {l}）": "Snapshots ({c} / {l})",
   "快照": "Snapshot",
+  "自动": "Auto",
   "文件数": "Files",
   "大小": "Size",
   "创建时间": "Created",
@@ -391,8 +392,8 @@ const en: Record<string, string> = {
   "点击“开始游戏”进入游戏并保存一次，存档就会自动同步到这里。也可以导入桌面版的原始存档文件。":
     "Click Play, enter the game and save once; the save will sync here automatically. You can also import desktop save files.",
   "存档快照": "Save snapshots",
-  "把当前全部云端存档冻结为一个时间点，可随时整包下载或回滚。快照独立保存，每个游戏最多 {n} 个。":
-    "Freeze all current cloud saves as a point-in-time snapshot that can be downloaded or rolled back. Snapshots are kept independently, up to {n} per game.",
+  "把当前全部云端存档冻结为一个时间点，可随时整包下载或回滚。快照独立保存，每个游戏最多 {n} 个；带“自动”标记的是系统定时创建的快照。":
+    "Freeze all current cloud saves as a point-in-time snapshot that can be downloaded or rolled back. Snapshots are kept independently, up to {n} per game; snapshots marked Auto are created periodically by the server.",
   "{n} 个文件": "{n} files",
   "还没有存档快照": "No snapshots yet",
   "在重要剧情节点或尝试危险操作前创建一个快照，之后可以一键把整套云端存档恢复到当时的状态。":

@@ -225,17 +225,35 @@ func main() {
 	signal.Notify(stop, os.Interrupt, syscall.SIGTERM)
 	janitorStop := make(chan struct{})
 	go func() {
+		runMaintenance := func() {
+			if err := store.CleanupExpired(); err != nil {
+				log.Printf("cleanup expired auth artifacts: %v", err)
+			}
+			if err := store.CleanupOrphanBlobs(); err != nil {
+				log.Printf("cleanup orphan save blobs: %v", err)
+			}
+			if app.cfg.AutoSnapshotHours > 0 {
+				if n, err := app.RunAutoSnapshots(time.Now()); err != nil {
+					log.Printf("automatic save snapshots: %v", err)
+				} else if n > 0 {
+					log.Printf("created %d automatic save snapshot(s)", n)
+				}
+			}
+			if app.cfg.HistoryMaxAgeDays > 0 {
+				if n, err := store.PruneOldRevisions(time.Duration(app.cfg.HistoryMaxAgeDays)*24*time.Hour, now()); err != nil {
+					log.Printf("prune old save revisions: %v", err)
+				} else if n > 0 {
+					log.Printf("pruned %d old save revision(s)", n)
+				}
+			}
+		}
+		runMaintenance()
 		ticker := time.NewTicker(30 * time.Minute)
 		defer ticker.Stop()
 		for {
 			select {
 			case <-ticker.C:
-				if err := store.CleanupExpired(); err != nil {
-					log.Printf("cleanup expired auth artifacts: %v", err)
-				}
-				if err := store.CleanupOrphanBlobs(); err != nil {
-					log.Printf("cleanup orphan save blobs: %v", err)
-				}
+				runMaintenance()
 			case <-janitorStop:
 				return
 			}

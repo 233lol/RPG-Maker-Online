@@ -782,7 +782,7 @@ function levelLabel(level: string): string {
         <div class="section-head">
           <div>
             <h2>{{ t("存档快照") }}</h2>
-            <p>{{ t("把当前全部云端存档冻结为一个时间点，可随时整包下载或回滚。快照独立保存，每个游戏最多 {n} 个。", { n: detail.snapshot_limit }) }}</p>
+            <p>{{ t("把当前全部云端存档冻结为一个时间点，可随时整包下载或回滚。快照独立保存，每个游戏最多 {n} 个；带“自动”标记的是系统定时创建的快照。", { n: detail.snapshot_limit }) }}</p>
           </div>
           <div class="section-actions">
             <el-button type="primary" plain :disabled="!activeSaves.length" @click="openSnapshotDialog">
@@ -798,7 +798,10 @@ function levelLabel(level: string): string {
         <el-table v-if="snapshots.length" :data="snapshots" style="width: 100%">
           <el-table-column :label="t('快照')" min-width="220">
             <template #default="{ row }">
-              <div class="snap-name">{{ row.name }}</div>
+              <div class="snap-name">
+                {{ row.name }}
+                <el-tag v-if="row.auto" size="small" type="info" effect="plain">{{ t("自动") }}</el-tag>
+              </div>
               <div v-if="row.note" class="snap-note">{{ row.note }}</div>
             </template>
           </el-table-column>
