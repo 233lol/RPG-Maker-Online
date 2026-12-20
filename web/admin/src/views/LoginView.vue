@@ -12,9 +12,46 @@ const form = reactive({ username: "", password: "" });
 const loading = ref(false);
 const error = ref("");
 const showRegister = computed(() => auth.allowRegistration);
+const totpRequired = ref(false);
+const challenge = ref("");
+const code = ref("");
+
+function finishLogin(user: User) {
+  auth.user = user;
+  auth.needsSetup = false;
+  const redirect = typeof route.query.redirect === "string" && route.query.redirect.startsWith("/") ? route.query.redirect : "/library";
+  return router.replace(redirect);
+}
+
+function backToPassword() {
+  totpRequired.value = false;
+  challenge.value = "";
+  code.value = "";
+  error.value = "";
+}
 
 async function submit() {
   error.value = "";
+  if (totpRequired.value) {
+    if (!code.value.trim()) {
+      error.value = t("请输入验证码");
+      return;
+    }
+    loading.value = true;
+    try {
+      const res = await api<{ user: User }>("/login/totp", {
+        method: "POST",
+        body: { challenge: challenge.value, code: code.value.trim() },
+      });
+      await refreshStatus(true).catch(() => undefined);
+      await finishLogin(res.user);
+    } catch (e: any) {
+      error.value = e?.message || t("操作失败");
+    } finally {
+      loading.value = false;
+    }
+    return;
+  }
   if (!form.username.trim() || !form.password) {
     error.value = t("请填写用户名和密码");
     return;
@@ -25,15 +62,20 @@ async function submit() {
   }
   loading.value = true;
   try {
-    const res = await api<{ user: User }>(mode.value === "login" ? "/login" : "/register", {
+    const res = await api<{ user?: User; totp_required?: boolean; challenge?: string }>(mode.value === "login" ? "/login" : "/register", {
       method: "POST",
       body: { username: form.username.trim(), password: form.password },
     });
-    auth.user = res.user;
-    auth.needsSetup = false;
-    await refreshStatus(true).catch(() => undefined);
-    const redirect = typeof route.query.redirect === "string" && route.query.redirect.startsWith("/") ? route.query.redirect : "/library";
-    router.replace(redirect);
+    if (res.totp_required && res.challenge) {
+      challenge.value = res.challenge;
+      code.value = "";
+      totpRequired.value = true;
+      return;
+    }
+    if (res.user) {
+      await refreshStatus(true).catch(() => undefined);
+      await finishLogin(res.user);
+    }
   } catch (e: any) {
     error.value = e?.message || t("操作失败");
   } finally {
@@ -59,13 +101,28 @@ async function submit() {
       </div>
     </div>
 
-    <h1>{{ mode === "login" ? t("欢迎回来") : t("注册新账号") }}</h1>
+    <h1>{{ totpRequired ? t("登录验证") : mode === "login" ? t("欢迎回来") : t("注册新账号") }}</h1>
     <p class="lead">
-      {{ mode === "login" ? t("登录后即可在浏览器中运行 RPG Maker MV / MZ 游戏，并从任意设备继续你的云端存档。") : t("注册后即可游玩游戏库中的游戏，存档按账号隔离保存在服务端。") }}
+      {{ totpRequired ? t("请输入验证器中的 6 位验证码，或使用一个恢复码。") : mode === "login" ? t("登录后即可在浏览器中运行 RPG Maker MV / MZ 游戏，并从任意设备继续你的云端存档。") : t("注册后即可游玩游戏库中的游戏，存档按账号隔离保存在服务端。") }}
     </p>
 
     <div v-if="error" class="auth-error">{{ error }}</div>
-    <el-form label-position="top" @submit.prevent="submit">
+    <el-form v-if="totpRequired" label-position="top" @submit.prevent="submit">
+      <el-form-item :label="t('验证码或恢复码')">
+        <el-input
+          v-model="code"
+          size="large"
+          :placeholder="t('验证码或恢复码')"
+          autocomplete="one-time-code"
+          inputmode="text"
+          autofocus
+        />
+      </el-form-item>
+      <el-button type="primary" native-type="submit" :loading="loading">
+        {{ t("验证并登录") }}
+      </el-button>
+    </el-form>
+    <el-form v-else label-position="top" @submit.prevent="submit">
       <el-form-item :label="t('用户名')">
         <el-input v-model="form.username" size="large" :placeholder="t('用户名')" autocomplete="username" autofocus />
       </el-form-item>
@@ -84,7 +141,10 @@ async function submit() {
       </el-button>
     </el-form>
 
-    <div v-if="showRegister" class="auth-switch">
+    <div v-if="totpRequired" class="auth-switch">
+      <a @click="backToPassword">{{ t("返回上一步") }}</a>
+    </div>
+    <div v-else-if="showRegister" class="auth-switch">
       <template v-if="mode === 'login'">
         {{ t("还没有账号？") }}<a @click="mode = 'register'; error = ''">{{ t("立即注册") }}</a>
       </template>

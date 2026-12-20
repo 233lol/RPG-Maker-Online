@@ -60,7 +60,7 @@ export async function api<T>(path: string, opts: ApiOptions = {}): Promise<T> {
     }
   }
   if (!res.ok) {
-    if (res.status === 401 && path !== "/login") {
+    if (res.status === 401 && path !== "/login" && path !== "/login/totp") {
       auth.user = null;
       unauthorizedHandler?.();
     }

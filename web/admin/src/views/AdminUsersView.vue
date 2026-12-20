@@ -180,6 +180,19 @@ async function removeUser(u: User) {
   }
 }
 
+async function resetTOTP(u: User) {
+  try {
+    await ElMessageBox.confirm(
+      `确定重置用户“${u.username}”的两步验证吗？重置后该用户登录时不再需要验证码，可以重新设置。`,
+      t("重置两步验证"),
+      { type: "warning", confirmButtonText: t("重置两步验证"), cancelButtonText: t("取消") }
+    );
+  } catch {
+    return;
+  }
+  await patchUser(u, { reset_totp: true }, "已重置该用户的两步验证");
+}
+
 async function forceLogout(u: User) {
   try {
     await ElMessageBox.confirm(
@@ -230,6 +243,7 @@ function formatDate(ts: number): string {
                 <div class="user-name">
                   {{ row.username }}
                   <span v-if="row.id === auth.user?.id" class="self-tag">{{ t("当前账号") }}</span>
+                  <span v-if="row.totp_enabled" class="totp-tag" :title="t('两步验证')">2FA</span>
                 </div>
                 <div class="user-id">ID {{ row.id }} · {{ t("创建于") }} {{ formatDate(row.created_at) }}</div>
               </div>
@@ -263,11 +277,14 @@ function formatDate(ts: number): string {
             <span class="status-tag" :class="row.disabled ? 'off' : 'on'">{{ row.disabled ? t("已禁用") : t("正常") }}</span>
           </template>
         </el-table-column>
-        <el-table-column :label="t('操作')" width="470" fixed="right">
+        <el-table-column :label="t('操作')" width="590" fixed="right">
           <template #default="{ row }">
             <el-button link type="primary" @click="router.push(`/admin/users/${row.id}/saves`)"><el-icon><Files /></el-icon>{{ t("存档") }}</el-button>
             <el-button link type="primary" @click="openQuota(row)"><el-icon><Coin /></el-icon>{{ t("配额") }}</el-button>
             <el-button link type="primary" @click="openReset(row)"><el-icon><Key /></el-icon>{{ t("重置密码") }}</el-button>
+            <el-button v-if="row.totp_enabled && row.id !== auth.user?.id" link type="warning" :loading="busyId === row.id" @click="resetTOTP(row)">
+              {{ t("重置两步验证") }}
+            </el-button>
             <el-button v-if="row.id !== auth.user?.id" link type="warning" :loading="busyId === row.id" @click="forceLogout(row)">
               {{ t("强制下线") }}
             </el-button>
@@ -392,6 +409,15 @@ function formatDate(ts: number): string {
   color: #c0c9ff;
   font-size: 10.5px;
   font-weight: 600;
+}
+.totp-tag {
+  padding: 1px 6px;
+  border-radius: 99px;
+  background: rgba(80, 218, 186, 0.12);
+  border: 1px solid rgba(80, 218, 186, 0.25);
+  color: #9ff0df;
+  font-size: 10.5px;
+  font-weight: 700;
 }
 .status-tag {
   display: inline-flex;

@@ -2,7 +2,7 @@
 import { computed, reactive, ref, watch } from "vue";
 import { useRoute, useRouter } from "vue-router";
 import { ElMessage, ElMessageBox } from "element-plus";
-import { Key, Monitor, VideoPlay, Setting, User, SwitchButton, Document, TrendCharts, Sunny, Moon, DataAnalysis, Bell, Close } from "@element-plus/icons-vue";
+import { Key, Lock, Monitor, VideoPlay, Setting, User, SwitchButton, Document, TrendCharts, Sunny, Moon, DataAnalysis, Bell, Close } from "@element-plus/icons-vue";
 import zhCn from "element-plus/es/locale/lang/zh-cn";
 import enLocale from "element-plus/es/locale/lang/en";
 import { auth, api } from "./api";
@@ -58,6 +58,90 @@ async function logout() {
   }
   auth.user = null;
   router.replace("/login");
+}
+
+const totpVisible = ref(false);
+const totpLoading = ref(false);
+const totpSaving = ref(false);
+const totpSetup = ref<{ secret: string; otpauth_url: string; issuer: string; account: string } | null>(null);
+const totpCode = ref("");
+const totpPassword = ref("");
+const totpRecoveryCodes = ref<string[]>([]);
+
+function resetTOTPState() {
+  totpSetup.value = null;
+  totpCode.value = "";
+  totpPassword.value = "";
+  totpRecoveryCodes.value = [];
+}
+
+function openTOTP() {
+  resetTOTPState();
+  totpVisible.value = true;
+}
+
+async function startTOTPSetup() {
+  totpLoading.value = true;
+  try {
+    const res = await api<{ secret: string; otpauth_url: string; issuer: string; account: string }>("/me/totp/setup", { method: "POST" });
+    totpSetup.value = res;
+    totpCode.value = "";
+    totpRecoveryCodes.value = [];
+  } catch (e: any) {
+    ElMessage.error(e?.message || t("生成密钥失败"));
+  } finally {
+    totpLoading.value = false;
+  }
+}
+
+async function enableTOTP() {
+  if (!totpCode.value.trim()) {
+    ElMessage.warning(t("请输入验证码"));
+    return;
+  }
+  totpSaving.value = true;
+  try {
+    const res = await api<{ ok: boolean; recovery_codes: string[] }>("/me/totp/enable", {
+      method: "POST",
+      body: { code: totpCode.value.trim() },
+    });
+    totpRecoveryCodes.value = res.recovery_codes || [];
+    totpSetup.value = null;
+    if (auth.user) auth.user.totp_enabled = true;
+    ElMessage.success(t("两步验证已启用"));
+  } catch (e: any) {
+    ElMessage.error(e?.message || t("启用失败"));
+  } finally {
+    totpSaving.value = false;
+  }
+}
+
+async function disableTOTP() {
+  if (!totpPassword.value) {
+    ElMessage.warning(t("请输入当前密码"));
+    return;
+  }
+  totpSaving.value = true;
+  try {
+    await api("/me/totp/disable", { method: "POST", body: { password: totpPassword.value } });
+    if (auth.user) auth.user.totp_enabled = false;
+    resetTOTPState();
+    ElMessage.success(t("两步验证已关闭"));
+    totpVisible.value = false;
+  } catch (e: any) {
+    ElMessage.error(e?.message || t("关闭失败"));
+  } finally {
+    totpSaving.value = false;
+  }
+}
+
+async function copyText(text: string) {
+  try {
+    await navigator.clipboard.writeText(text);
+    ElMessage.success(t("已复制"));
+  } catch {
+    ElMessage.warning(t("复制失败，请手动复制"));
+  }
 }
 
 const sessionsVisible = ref(false);
@@ -245,6 +329,10 @@ async function revokeSession(s: ManagerSession) {
             <el-icon><Key /></el-icon>
             <span>{{ t("修改密码") }}</span>
           </el-button>
+          <el-button text class="pw-btn" :title="t('两步验证')" @click="openTOTP">
+            <el-icon><Lock /></el-icon>
+            <span>{{ t("两步验证") }}</span>
+          </el-button>
           <el-button text class="logout-btn" @click="logout">
             <el-icon><SwitchButton /></el-icon>
             <span>{{ t("退出") }}</span>
@@ -292,6 +380,62 @@ async function revokeSession(s: ManagerSession) {
         <template #footer>
           <el-button @click="passwordVisible = false">{{ t("取消") }}</el-button>
           <el-button type="primary" :loading="passwordSaving" @click="savePassword">{{ t("保存新密码") }}</el-button>
+        </template>
+      </el-dialog>
+
+      <el-dialog v-model="totpVisible" :title="t('两步验证（TOTP）')" width="min(520px, 94vw)" @closed="resetTOTPState">
+        <template v-if="totpRecoveryCodes.length">
+          <p class="dialog-hint">{{ t("请妥善保存以下恢复码。它们只能显示这一次；丢失验证器时可用恢复码登录，每个恢复码只能使用一次。") }}</p>
+          <div class="recovery-codes">
+            <code v-for="c in totpRecoveryCodes" :key="c">{{ c }}</code>
+          </div>
+          <el-button size="small" @click="copyText(totpRecoveryCodes.join('\n'))">{{ t("复制") }}</el-button>
+        </template>
+        <template v-else-if="auth.user?.totp_enabled">
+          <p class="dialog-hint">{{ t("两步验证已启用") }} · {{ t("开启后，登录时需要输入验证器中的 6 位验证码。") }}</p>
+          <el-form label-position="top" @submit.prevent="disableTOTP">
+            <el-form-item :label="t('当前密码')">
+              <el-input v-model="totpPassword" type="password" show-password autocomplete="current-password" />
+            </el-form-item>
+          </el-form>
+          <p class="dialog-hint">{{ t("关闭后登录只需要密码。需要输入当前密码确认。") }}</p>
+        </template>
+        <template v-else-if="totpSetup">
+          <p class="dialog-hint">{{ t("在验证器应用中手动添加账号，或导入下面的密钥：") }}</p>
+          <div class="totp-secret">
+            <div><span>{{ t("账号") }}</span><code>{{ totpSetup.account }}</code></div>
+            <div><span>{{ t("密钥") }}</span><code>{{ totpSetup.secret }}</code></div>
+          </div>
+          <div class="totp-copy-actions">
+            <el-button size="small" @click="copyText(totpSetup.secret)">{{ t("复制密钥") }}</el-button>
+            <el-button size="small" @click="copyText(totpSetup.otpauth_url)">{{ t("复制 otpauth 链接") }}</el-button>
+          </div>
+          <el-form label-position="top" @submit.prevent="enableTOTP">
+            <el-form-item :label="t('验证码（6 位）')">
+              <el-input v-model="totpCode" maxlength="6" inputmode="numeric" autocomplete="one-time-code" />
+            </el-form-item>
+          </el-form>
+        </template>
+        <template v-else>
+          <p class="dialog-hint">{{ t("使用 Google Authenticator、Microsoft Authenticator、1Password 等验证器应用保护账号登录。") }}</p>
+          <p class="dialog-hint">{{ t("开启后，登录时需要输入验证器中的 6 位验证码。") }}</p>
+        </template>
+        <template #footer>
+          <template v-if="totpRecoveryCodes.length">
+            <el-button type="primary" @click="totpVisible = false">{{ t("我已保存恢复码") }}</el-button>
+          </template>
+          <template v-else-if="auth.user?.totp_enabled">
+            <el-button @click="totpVisible = false">{{ t("取消") }}</el-button>
+            <el-button type="danger" :loading="totpSaving" @click="disableTOTP">{{ t("关闭两步验证") }}</el-button>
+          </template>
+          <template v-else-if="totpSetup">
+            <el-button @click="totpSetup = null">{{ t("取消") }}</el-button>
+            <el-button type="primary" :loading="totpSaving" @click="enableTOTP">{{ t("验证并启用") }}</el-button>
+          </template>
+          <template v-else>
+            <el-button @click="totpVisible = false">{{ t("取消") }}</el-button>
+            <el-button type="primary" :loading="totpLoading" @click="startTOTPSetup">{{ t("开始设置") }}</el-button>
+          </template>
         </template>
       </el-dialog>
 
@@ -485,5 +629,57 @@ async function revokeSession(s: ManagerSession) {
   margin-top: 5px;
   color: var(--muted);
   font-size: 12px;
+}
+.recovery-codes {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 8px;
+  margin: 14px 0;
+  padding: 12px;
+  border: 1px solid var(--line);
+  border-radius: 12px;
+  background: rgba(8, 10, 18, 0.28);
+}
+.recovery-codes code {
+  font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+  font-size: 13.5px;
+  letter-spacing: 0.04em;
+  text-align: center;
+  user-select: all;
+}
+.totp-secret {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  margin: 12px 0 10px;
+  padding: 12px 14px;
+  border: 1px solid var(--line);
+  border-radius: 12px;
+  background: rgba(8, 10, 18, 0.28);
+}
+.totp-secret > div {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  min-width: 0;
+}
+.totp-secret span {
+  flex: none;
+  width: 52px;
+  color: var(--muted);
+  font-size: 12px;
+}
+.totp-secret code {
+  min-width: 0;
+  font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+  font-size: 13px;
+  word-break: break-all;
+  user-select: all;
+}
+.totp-copy-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin-bottom: 12px;
 }
 </style>

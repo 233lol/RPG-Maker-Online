@@ -4,6 +4,7 @@ export interface User {
   role: "admin" | "user";
   disabled: boolean;
   quota_bytes: number;
+  totp_enabled?: boolean;
   save_count?: number;
   save_bytes?: number;
   created_at: number;

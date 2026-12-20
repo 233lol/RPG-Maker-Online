@@ -366,6 +366,21 @@ func (a *App) handleLogin(w http.ResponseWriter, r *http.Request) {
 		writeError(w, 403, "账号已被禁用")
 		return
 	}
+	totp, err := a.store.GetUserTOTP(u.ID)
+	if err != nil {
+		writeError(w, 500, "读取两步验证设置失败")
+		return
+	}
+	if totp.Enabled && totp.Secret != "" {
+		a.clearLoginAttempts(limitKey)
+		challenge := randomToken(32)
+		if err := a.store.CreateLoginChallenge(sha256hex(challenge), u.ID, loginChallengeTTL); err != nil {
+			writeError(w, 500, "创建登录验证失败")
+			return
+		}
+		writeJSON(w, 200, map[string]any{"totp_required": true, "challenge": challenge})
+		return
+	}
 	a.clearLoginAttempts(limitKey)
 	a.startManagerSession(w, r, u.ID)
 	a.audit(r, &u, u.Username, "login", requestUserAgent(r))
@@ -413,6 +428,7 @@ func (a *App) handleChangePassword(w http.ResponseWriter, r *http.Request) {
 		writeError(w, 500, "修改密码失败")
 		return
 	}
+	a.store.DeleteLoginChallengesByUser(u.ID)
 	keep := ""
 	if tok := bearerOrCookie(r); tok != "" {
 		keep = sha256hex(tok)
@@ -626,6 +642,7 @@ func (a *App) handleAdminUserByID(w http.ResponseWriter, r *http.Request) {
 			writeError(w, 500, "退出登录失败")
 			return
 		}
+		a.store.DeleteLoginChallengesByUser(id)
 		a.store.DeleteRuntimeSessionsByUser(id)
 		a.audit(r, &me, "", "user_force_logout", "强制用户 "+target.Username+" 下线")
 		writeJSON(w, 200, map[string]any{"ok": true})
@@ -637,6 +654,7 @@ func (a *App) handleAdminUserByID(w http.ResponseWriter, r *http.Request) {
 			Disabled   *bool   `json:"disabled"`
 			Password   *string `json:"password"`
 			QuotaBytes *int64  `json:"quota_bytes"`
+			ResetTOTP  *bool   `json:"reset_totp"`
 		}
 		if err := readJSON(r, &req); err != nil {
 			writeError(w, 400, "请求格式错误")
@@ -663,6 +681,10 @@ func (a *App) handleAdminUserByID(w http.ResponseWriter, r *http.Request) {
 			writeError(w, 400, "不能禁用自己或移除自己的管理员权限")
 			return
 		}
+		if target.ID == me.ID && req.ResetTOTP != nil && *req.ResetTOTP {
+			writeError(w, 400, "请通过顶部栏“两步验证”关闭自己的两步验证")
+			return
+		}
 		hash := ""
 		if req.Password != nil {
 			if *req.Password == "" {
@@ -685,12 +707,20 @@ func (a *App) handleAdminUserByID(w http.ResponseWriter, r *http.Request) {
 				return
 			}
 		}
+		if req.ResetTOTP != nil && *req.ResetTOTP {
+			if err := a.store.DisableUserTOTP(id); err != nil {
+				writeError(w, 500, "重置两步验证失败")
+				return
+			}
+		}
 		if disabled {
+			a.store.DeleteLoginChallengesByUser(id)
 			a.store.DeleteRuntimeSessionsByUser(id)
 		}
 		if req.Password != nil {
 			// Resetting another user's password must also end their existing
 			// logins and game runtime sessions.
+			a.store.DeleteLoginChallengesByUser(id)
 			if id == me.ID {
 				if tok := bearerOrCookie(r); tok != "" {
 					_ = a.store.DeleteOtherSessions(id, sha256hex(tok))
@@ -716,6 +746,9 @@ func (a *App) handleAdminUserByID(w http.ResponseWriter, r *http.Request) {
 		}
 		if req.Password != nil {
 			changes = append(changes, "重置密码")
+		}
+		if req.ResetTOTP != nil && *req.ResetTOTP && target.TOTPEnabled {
+			changes = append(changes, "重置两步验证")
 		}
 		if len(changes) > 0 {
 			a.audit(r, &me, "", "user_update", "用户 "+target.Username+"："+strings.Join(changes, "，"))

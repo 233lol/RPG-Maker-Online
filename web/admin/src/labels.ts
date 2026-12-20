@@ -7,6 +7,8 @@ const actionLabels: Record<string, string> = {
   logout: "退出登录",
   register: "自助注册",
   password_change: "修改密码",
+  totp_enable: "启用两步验证",
+  totp_disable: "关闭两步验证",
   session_revoke: "撤销登录设备",
   user_create: "创建用户",
   user_update: "修改用户",
@@ -42,7 +44,7 @@ export function auditActionLabel(action: string): string {
 
 export function auditActionType(action: string): "success" | "warning" | "danger" | "info" {
   if (["login_failed", "user_delete", "user_force_logout", "game_delete", "save_delete", "snapshot_delete", "review_delete", "announcement_delete"].includes(action)) return "danger";
-  if (["password_change", "user_update", "session_revoke", "snapshot_restore", "save_restore", "import_local_saves", "announcement_update"].includes(action)) return "warning";
-  if (["setup", "login", "register", "user_create", "game_register", "announcement_create"].includes(action)) return "success";
+  if (["password_change", "user_update", "session_revoke", "snapshot_restore", "save_restore", "import_local_saves", "announcement_update", "totp_disable"].includes(action)) return "warning";
+  if (["setup", "login", "register", "user_create", "game_register", "announcement_create", "totp_enable"].includes(action)) return "success";
   return "info";
 }

@@ -36,6 +36,7 @@ type User struct {
 	Role         string `json:"role"`
 	Disabled     bool   `json:"disabled"`
 	QuotaBytes   int64  `json:"quota_bytes"`
+	TOTPEnabled  bool   `json:"totp_enabled"`
 	CreatedAt    int64  `json:"created_at"`
 }
 
@@ -115,6 +116,9 @@ func (s *Store) CleanupExpired() error {
 	if _, err := s.db.Exec(`DELETE FROM runtime_sessions WHERE expires_at < ?`, ts); err != nil {
 		return err
 	}
+	if _, err := s.db.Exec(`DELETE FROM login_challenges WHERE expires_at < ?`, ts); err != nil {
+		return err
+	}
 	return nil
 }
 
@@ -135,6 +139,15 @@ func (s *Store) migrate() error {
 			password_hash TEXT NOT NULL,
 			role TEXT NOT NULL DEFAULT 'user',
 			disabled INTEGER NOT NULL DEFAULT 0,
+			totp_secret TEXT NOT NULL DEFAULT '',
+			totp_enabled INTEGER NOT NULL DEFAULT 0,
+			totp_recovery TEXT NOT NULL DEFAULT '',
+			created_at INTEGER NOT NULL
+		)`,
+		`CREATE TABLE IF NOT EXISTS login_challenges (
+			token_hash TEXT PRIMARY KEY,
+			user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+			expires_at INTEGER NOT NULL,
 			created_at INTEGER NOT NULL
 		)`,
 		`CREATE TABLE IF NOT EXISTS sessions (
@@ -311,6 +324,15 @@ func (s *Store) migrate() error {
 		return fmt.Errorf("migrate users.quota_bytes: %w", err)
 	}
 	for _, col := range []struct{ name, ddl string }{
+		{"totp_secret", "TEXT NOT NULL DEFAULT ''"},
+		{"totp_enabled", "INTEGER NOT NULL DEFAULT 0"},
+		{"totp_recovery", "TEXT NOT NULL DEFAULT ''"},
+	} {
+		if err := s.ensureColumn("users", col.name, col.ddl); err != nil {
+			return fmt.Errorf("migrate users.%s: %w", col.name, err)
+		}
+	}
+	for _, col := range []struct{ name, ddl string }{
 		{"last_seen_at", "INTEGER NOT NULL DEFAULT 0"},
 		{"ip", "TEXT NOT NULL DEFAULT ''"},
 		{"user_agent", "TEXT NOT NULL DEFAULT ''"},
@@ -411,7 +433,7 @@ func (s *Store) CreateUser(username, hash, role string) (User, error) {
 	return u, nil
 }
 
-const userCols = `id,username,password_hash,role,disabled,quota_bytes,created_at`
+const userCols = `id,username,password_hash,role,disabled,quota_bytes,totp_enabled,created_at`
 
 func (s *Store) GetUserByUsername(username string) (User, error) {
 	return scanUser(s.db.QueryRow(`SELECT `+userCols+` FROM users WHERE username=?`, username))
@@ -423,12 +445,13 @@ func (s *Store) GetUser(id int64) (User, error) {
 
 func scanUser(row *sql.Row) (User, error) {
 	var u User
-	var disabled int
-	err := row.Scan(&u.ID, &u.Username, &u.PasswordHash, &u.Role, &disabled, &u.QuotaBytes, &u.CreatedAt)
+	var disabled, totpEnabled int
+	err := row.Scan(&u.ID, &u.Username, &u.PasswordHash, &u.Role, &disabled, &u.QuotaBytes, &totpEnabled, &u.CreatedAt)
 	if errors.Is(err, sql.ErrNoRows) {
 		return u, errNotFound
 	}
 	u.Disabled = disabled != 0
+	u.TOTPEnabled = totpEnabled != 0
 	return u, err
 }
 
@@ -441,11 +464,12 @@ func (s *Store) ListUsers() ([]User, error) {
 	users := []User{}
 	for rows.Next() {
 		var u User
-		var disabled int
-		if err := rows.Scan(&u.ID, &u.Username, &u.PasswordHash, &u.Role, &disabled, &u.QuotaBytes, &u.CreatedAt); err != nil {
+		var disabled, totpEnabled int
+		if err := rows.Scan(&u.ID, &u.Username, &u.PasswordHash, &u.Role, &disabled, &u.QuotaBytes, &totpEnabled, &u.CreatedAt); err != nil {
 			return nil, err
 		}
 		u.Disabled = disabled != 0
+		u.TOTPEnabled = totpEnabled != 0
 		users = append(users, u)
 	}
 	return users, rows.Err()
@@ -580,14 +604,15 @@ func (s *Store) DeleteSessionByPublicID(userID int64, id string) (bool, error) {
 
 func (s *Store) GetSessionUser(tokenHash string) (User, error) {
 	var u User
-	var disabled int
-	err := s.db.QueryRow(`SELECT u.id,u.username,u.password_hash,u.role,u.disabled,u.quota_bytes,u.created_at
+	var disabled, totpEnabled int
+	err := s.db.QueryRow(`SELECT u.id,u.username,u.password_hash,u.role,u.disabled,u.quota_bytes,u.totp_enabled,u.created_at
 		FROM sessions s JOIN users u ON u.id=s.user_id WHERE s.token_hash=? AND s.expires_at>?`, tokenHash, now()).
-		Scan(&u.ID, &u.Username, &u.PasswordHash, &u.Role, &disabled, &u.QuotaBytes, &u.CreatedAt)
+		Scan(&u.ID, &u.Username, &u.PasswordHash, &u.Role, &disabled, &u.QuotaBytes, &totpEnabled, &u.CreatedAt)
 	if errors.Is(err, sql.ErrNoRows) {
 		return u, errNotFound
 	}
 	u.Disabled = disabled != 0
+	u.TOTPEnabled = totpEnabled != 0
 	return u, err
 }
 
@@ -667,11 +692,11 @@ func (s *Store) CreateRuntimeSession(tokenHash string, userID, gameID int64, ttl
 
 func (s *Store) GetRuntimeSession(tokenHash string, gameID int64, ttl time.Duration, touch bool) (User, error) {
 	var u User
-	var disabled int
+	var disabled, totpEnabled int
 	var expires int64
-	err := s.db.QueryRow(`SELECT u.id,u.username,u.password_hash,u.role,u.disabled,u.quota_bytes,u.created_at,rs.expires_at
+	err := s.db.QueryRow(`SELECT u.id,u.username,u.password_hash,u.role,u.disabled,u.quota_bytes,u.totp_enabled,u.created_at,rs.expires_at
 		FROM runtime_sessions rs JOIN users u ON u.id=rs.user_id
-		WHERE rs.token_hash=? AND rs.game_id=?`, tokenHash, gameID).Scan(&u.ID, &u.Username, &u.PasswordHash, &u.Role, &disabled, &u.QuotaBytes, &u.CreatedAt, &expires)
+		WHERE rs.token_hash=? AND rs.game_id=?`, tokenHash, gameID).Scan(&u.ID, &u.Username, &u.PasswordHash, &u.Role, &disabled, &u.QuotaBytes, &totpEnabled, &u.CreatedAt, &expires)
 	if errors.Is(err, sql.ErrNoRows) {
 		return u, errNotFound
 	}
@@ -683,6 +708,7 @@ func (s *Store) GetRuntimeSession(tokenHash string, gameID int64, ttl time.Durat
 		return u, errNotFound
 	}
 	u.Disabled = disabled != 0
+	u.TOTPEnabled = totpEnabled != 0
 	if u.Disabled {
 		return u, errNotFound
 	}

@@ -118,6 +118,9 @@ func (a *App) routeAPI(w http.ResponseWriter, r *http.Request) {
 	case "/api/v1/login":
 		a.handleLogin(w, r)
 		return
+	case "/api/v1/login/totp":
+		a.handleLoginTOTP(w, r)
+		return
 	case "/api/v1/logout":
 		a.handleLogout(w, r)
 		return
@@ -133,6 +136,10 @@ func (a *App) routeAPI(w http.ResponseWriter, r *http.Request) {
 	}
 	if p == "/api/v1/me/sessions" || strings.HasPrefix(p, "/api/v1/me/sessions/") {
 		a.handleMeSessions(w, r)
+		return
+	}
+	if strings.HasPrefix(p, "/api/v1/me/totp/") {
+		a.handleMeTOTP(w, r)
 		return
 	}
 	if p == "/api/v1/stats/playtime" {
