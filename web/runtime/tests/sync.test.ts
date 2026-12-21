@@ -249,6 +249,49 @@ test("lazy boot save files stay clean until loaded and then sync edits", async (
   assert.equal(loadedVersion, 2);
 });
 
+test("large save files upload in resumable chunks", async () => {
+  const calls: any[] = [];
+  let startCount = 0;
+  (globalThis as any).fetch = async (url: string, init: any) => {
+    calls.push({ url, method: init?.method, headers: init?.headers, size: init?.body?.length ?? 0 });
+    if (url.endsWith("/uploads") && init?.method === "POST") {
+      startCount++;
+      const received = startCount === 1 ? 512 * 1024 : 0;
+      return fakeResponse(200, { id: "upload_1234567890abcdef", received });
+    }
+    if (url.includes("/uploads/upload_1234567890abcdef")) {
+      const offset = Number(init.headers["X-RMO-Chunk-Offset"]);
+      const next = offset + Number(init.body?.length || 0);
+      const total = 1200 * 1024;
+      if (next >= total) return fakeResponse(200, { received: next, completed: true, version: 5 });
+      return fakeResponse(200, { received: next, completed: false });
+    }
+    return fakeResponse(404, {});
+  };
+  const vfs = new VirtualFS("/rpg", "/rpg/www", [], () => null);
+  const syncer = new Syncer({ apiBase: "/_rmo/api" }, vfs, [], []);
+  const payload = new Uint8Array(1200 * 1024).fill(7);
+  vfs.writeFileBytes("/rpg/www/save/big.rpgsave", payload);
+  await (syncer as any).run();
+  const snap = syncer.snapshot();
+  assert.equal(snap.state, "synced");
+  assert.equal(snap.pending, 0);
+  assert.equal(calls[0].url, "/_rmo/api/uploads");
+  assert.equal(calls.length, 3); // start + 2 remaining chunks after resume
+  assert.equal(calls[1].headers["X-RMO-Chunk-Offset"], String(512 * 1024));
+});
+
+test("cancelPending reverts a queued local change", async () => {
+  const vfs = new VirtualFS("/rpg", "/rpg/www", [], () => null);
+  const syncer = new Syncer({ apiBase: "/_rmo/api" }, vfs, [], []);
+  vfs.writeFileBytes("/rpg/www/save/new.rpgsave", new Uint8Array([1, 2, 3]));
+  assert.equal(syncer.snapshot().pending, 1);
+  assert.equal(syncer.cancelPending("new.rpgsave"), true);
+  assert.equal(syncer.snapshot().pending, 0);
+  assert.equal(vfs.readFileBytes("/rpg/www/save/new.rpgsave"), null);
+  assert.equal(syncer.cancelPending("missing.rpgsave"), false);
+});
+
 test("pausing sync postpones uploads until resumed", async () => {
   let calls = 0;
   (globalThis as any).fetch = async () => {

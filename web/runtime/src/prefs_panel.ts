@@ -66,6 +66,9 @@ input[type=text] {
 .tip { color: #8e95ad; font-size: 12px; margin-top: 12px; line-height: 1.55; }
 .section-title { margin: 16px 0 6px; padding-top: 12px; border-top: 1px solid rgba(255,255,255,.08); color: #dfe3f5; font-weight: 700; font-size: 13px; }
 .status { margin-top: 12px; padding: 10px 12px; border-radius: 9px; background: rgba(255,255,255,.05); color: #c3c8dc; font-size: 12px; line-height: 1.6; white-space: pre-line; }
+.pending { margin-top: 8px; display: flex; flex-direction: column; gap: 6px; }
+.pending .pending-row { display: flex; align-items: center; justify-content: space-between; gap: 10px; font-size: 12px; color: #c3c8dc; }
+.pending button { font: 600 11px/1 inherit; padding: 5px 9px; border-radius: 7px; border: 1px solid rgba(255,255,255,.16); background: rgba(255,255,255,.08); color: #e9ecf5; cursor: pointer; }
 .quick { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 14px; padding-top: 12px; border-top: 1px solid rgba(255,255,255,.08); }
 .quick button.btn { padding: 8px 12px; font-size: 12px; }
 .actions { display: flex; justify-content: flex-end; gap: 9px; margin-top: 16px; }
@@ -109,6 +112,7 @@ export interface RuntimeStatusSnapshot {
   sync: string;
   storage: string;
   gamepads: string;
+  pendingFiles?: string[];
 }
 
 export interface PrefsPanelActions {
@@ -118,6 +122,7 @@ export interface PrefsPanelActions {
   onClearPluginStorage?: () => void;
   onToggleSyncPause?: () => void;
   isSyncPaused?: () => boolean;
+  onCancelPendingFile?: (name: string) => void;
   getStatus?: () => RuntimeStatusSnapshot;
 }
 
@@ -318,6 +323,7 @@ export class PrefsPanel {
         ).join("")}
       </div>
       <div class="status" data-field="status">${tr("正在读取运行状态…", "Loading runtime status…")}</div>
+      <div class="pending" data-field="pending"></div>
       <div class="tip">${tr(
         "设置会按账号与游戏保存到云端，换设备后自动恢复。按键映射仅影响运行时虚拟手柄与原生手柄，不修改游戏文件。",
         "Settings are saved per account and game in the cloud and restored on other devices. Key mappings only affect the runtime pads and never modify game files.",
@@ -349,11 +355,35 @@ export class PrefsPanel {
       this.backdrop.innerHTML = "";
     };
     const statusEl = modal.querySelector<HTMLElement>('[data-field="status"]');
+    const pendingEl = modal.querySelector<HTMLElement>('[data-field="pending"]');
     const renderStatus = () => {
       if (!statusEl || !this.actions.getStatus) return;
       try {
         const s = this.actions.getStatus();
         statusEl.textContent = `${tr("存档同步", "Save sync")}: ${s.sync}\n${tr("插件存储", "Plugin storage")}: ${s.storage}\n${tr("手柄", "Gamepads")}: ${s.gamepads}`;
+        if (pendingEl) {
+          const files = s.pendingFiles || [];
+          const key = files.join("\n");
+          if (pendingEl.dataset.key !== key) {
+            pendingEl.dataset.key = key;
+            pendingEl.innerHTML = "";
+            for (const name of files) {
+              const row = document.createElement("div");
+              row.className = "pending-row";
+              const label = document.createElement("span");
+              label.textContent = name;
+              const btn = document.createElement("button");
+              btn.type = "button";
+              btn.textContent = tr("取消", "Cancel");
+              btn.addEventListener("click", () => {
+                this.actions.onCancelPendingFile?.(name);
+                renderStatus();
+              });
+              row.append(label, btn);
+              pendingEl.appendChild(row);
+            }
+          }
+        }
       } catch {
         /* ignore status errors */
       }

@@ -518,6 +518,15 @@ export class VirtualFS {
     this.onPathChange(full, "rename");
   }
 
+  /** Restores a lazy-boot placeholder for a save file without loading its data. */
+  restoreLazySave(name: string, version: number): void {
+    this.files.delete(name);
+    this.lazySaves.set(name, version);
+    const full = this.saveDir + "/" + name;
+    this.mtimes.set(full, Date.now());
+    this.onPathChange(full, "change");
+  }
+
   unlink(p: string): void {
     const n = this.resolvePath(p, false);
     const linkTarget = this.symlinks.get(n);

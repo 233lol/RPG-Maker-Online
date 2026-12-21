@@ -16,6 +16,7 @@ export interface SyncSnapshot {
   pending: number;
   pendingBytes: number;
   pendingNames: string[];
+  progress: { name: string; sent: number; total: number } | null;
   conflictCount: number;
   lastSyncedAt: number;
   message: string;
@@ -179,6 +180,7 @@ export class Syncer {
   private tabId = Math.random().toString(36).slice(2);
   private peerChanged = false;
   private paused = false;
+  private progress: { name: string; sent: number; total: number } | null = null;
   private lockName = "";
   onRemoteFilesChanged?: (names: string[]) => void;
 
@@ -265,6 +267,7 @@ export class Syncer {
       pending: ops.length,
       pendingBytes,
       pendingNames: ops.map((op) => op.name),
+      progress: this.progress ? { ...this.progress } : null,
       conflictCount: this.conflicts.length,
       lastSyncedAt: this.lastSyncedAt,
       message: this.message,
@@ -343,6 +346,40 @@ export class Syncer {
       else this.setState("syncing");
       this.schedule(0);
     }
+  }
+
+  /** Cancels one queued local save change and restores the last synced state. */
+  cancelPending(name: string): boolean {
+    if (!this.hasLocalChange(name) && !this.forceOps.has(name)) return false;
+    this.removeJournal(name);
+    this.forceOps.delete(name);
+    const idx = this.conflicts.findIndex((c) => c.name === name);
+    if (idx >= 0) {
+      this.conflicts.splice(idx, 1);
+      this.conflicted.delete(name);
+    }
+    const s = this.synced.get(name);
+    if (s && !s.deleted && s.bytes) {
+      this.lazyNames.delete(name);
+      this.vfs.setLocalFile(name, s.bytes);
+    } else if (s && !s.deleted) {
+      this.vfs.restoreLazySave(name, s.version);
+      this.lazyNames.add(name);
+    } else {
+      this.lazyNames.delete(name);
+      this.vfs.deleteLocalFile(name);
+    }
+    this.invalidateOps();
+    if (this.conflicts.length) this.syncConflictState();
+    else if (this.state === "conflict") {
+      this.setState(this.pendingOps().length ? "syncing" : "synced");
+      if (this.pendingOps().length) this.schedule(0);
+    } else if (this.state === "syncing" && this.pendingOps().length === 0) {
+      this.setState("synced");
+    } else {
+      this.emit();
+    }
+    return true;
   }
 
   /** Called by VirtualFS for each save-directory mutation. */
@@ -824,7 +861,9 @@ export class Syncer {
         : null;
     let res: Response;
     try {
-      if (op.kind === "put") {
+      if (op.kind === "put" && op.data && op.data.length > 512 * 1024) {
+        res = (await this.uploadChunked(op)) as any;
+      } else if (op.kind === "put") {
         headers["Content-Type"] = "application/octet-stream";
         let requestBody: any = op.data;
         if (op.data && op.data.length > 8192) {
@@ -918,6 +957,107 @@ export class Syncer {
     this.refreshJournalAfterAck(op);
     this.notifyPeers(op.name);
     return true;
+  }
+
+  private async timedFetch(url: string, init: RequestInit): Promise<Response> {
+    const controller = typeof AbortController !== "undefined" ? new AbortController() : null;
+    const timeout =
+      controller && this.requestTimeoutMs > 0
+        ? setTimeout(() => {
+            try {
+              controller.abort();
+            } catch {
+              /* ignore */
+            }
+          }, this.requestTimeoutMs)
+        : null;
+    try {
+      return await fetch(url, { ...init, signal: controller?.signal });
+    } catch (err: any) {
+      if (controller?.signal.aborted) throw new Error(tr("请求超时", "Request timed out"));
+      throw err;
+    } finally {
+      if (timeout !== null) clearTimeout(timeout);
+    }
+  }
+
+  private async uploadChunked(op: Op): Promise<{ status: number; ok: boolean; json: () => Promise<any> }> {
+    const data = op.data!;
+    const chunkSize = 512 * 1024;
+    this.progress = { name: op.name, sent: 0, total: data.length };
+    this.emit();
+    try {
+      return await this.uploadChunkedInner(op, data, chunkSize);
+    } finally {
+      this.progress = null;
+      this.emit();
+    }
+  }
+
+  private async uploadChunkedInner(
+    op: Op,
+    data: Uint8Array,
+    chunkSize: number
+  ): Promise<{ status: number; ok: boolean; json: () => Promise<any> }> {
+    const startRes = await this.timedFetch(`${this.apiBase}/uploads`, {
+      method: "POST",
+      credentials: "same-origin",
+      headers: { "Content-Type": "application/json", "Accept-Language": runtimeAcceptLanguage() },
+      body: JSON.stringify({
+        name: op.name,
+        base_version: op.base,
+        total_size: data.length,
+        reason: "game",
+      }),
+    });
+    if (!startRes.ok) return startRes as any;
+    const start = (await startRes.json().catch(() => ({}))) as { id?: string; received?: number };
+    if (!start.id) throw new Error("invalid upload session response");
+    let offset = Math.max(0, Math.min(Number(start.received) || 0, data.length));
+    if (this.progress) {
+      this.progress.sent = offset;
+      this.emit();
+    }
+    while (offset < data.length) {
+      const end = Math.min(data.length, offset + chunkSize);
+      const chunkRes = await this.timedFetch(`${this.apiBase}/uploads/${encodeURIComponent(start.id)}`, {
+        method: "PUT",
+        credentials: "same-origin",
+        headers: {
+          "Content-Type": "application/octet-stream",
+          "X-RMO-Chunk-Offset": String(offset),
+          "Accept-Language": runtimeAcceptLanguage(),
+        },
+        body: data.subarray(offset, end) as unknown as BodyInit,
+      });
+      if (chunkRes.status === 409) {
+        const j = (await chunkRes.json().catch(() => ({}))) as { received?: number; code?: string };
+        if (typeof j.received === "number" && j.received >= 0 && j.received <= data.length) {
+          offset = j.received;
+          continue;
+        }
+        return { status: 409, ok: false, json: async () => j };
+      }
+      if (!chunkRes.ok) return chunkRes as any;
+      const j = (await chunkRes.json().catch(() => ({}))) as {
+        received?: number;
+        completed?: boolean;
+        version?: number;
+        save?: { version?: number };
+      };
+      if (j.completed) {
+        const version = typeof j.version === "number" ? j.version : j.save?.version;
+        return { status: 200, ok: true, json: async () => ({ version }) };
+      }
+      const next = typeof j.received === "number" ? j.received : end;
+      if (next <= offset) throw new Error("upload stalled");
+      offset = next;
+      if (this.progress) {
+        this.progress.sent = offset;
+        this.emit();
+      }
+    }
+    throw new Error("upload did not complete");
   }
 
   /** Removes the journal only if the local state still matches what was acknowledged. */

@@ -222,7 +222,11 @@ export class RuntimeUI {
       text =
         snap.pending > 0
           ? tr("正在同步存档", "Syncing saves") +
-            ` (${snap.pending}${snap.pendingBytes > 0 ? " · " + formatBytes(snap.pendingBytes) : ""})`
+            ` (${snap.pending}${snap.pendingBytes > 0 ? " · " + formatBytes(snap.pendingBytes) : ""}${
+              snap.progress && snap.progress.total > 0
+                ? ` · ${snap.progress.name} ${Math.min(100, Math.round((snap.progress.sent / snap.progress.total) * 100))}%`
+                : ""
+            })`
           : tr("正在同步存档…", "Syncing saves…");
     else if (snap.state === "error") text = tr("同步失败 · 点击重试", "Sync failed · Click to retry");
     else if (snap.state === "conflict")

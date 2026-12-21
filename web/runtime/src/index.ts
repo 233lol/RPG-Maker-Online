@@ -444,6 +444,9 @@ declare global {
         syncer.setPaused(!syncer.isPaused());
       },
       isSyncPaused: () => syncer.isPaused(),
+      onCancelPendingFile: (name) => {
+        syncer.cancelPending(name);
+      },
       getStatus: () => {
         const snap = syncer.snapshot();
         let syncText = formatStateText(snap.state);
@@ -479,7 +482,7 @@ declare global {
                 )
                 .join("; ")
             : tr("未连接", "None");
-        return { sync: syncText, storage: storageText, gamepads: gpText };
+        return { sync: syncText, storage: storageText, gamepads: gpText, pendingFiles: snap.pendingNames.slice(0, 20) };
       },
     },
     ui.root
