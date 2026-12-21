@@ -115,6 +115,7 @@ export class VirtualFS {
     this.scratchDirs.add(this.root);
     this.scratchDirs.add(this.webroot);
     this.scratchDirs.add(this.saveDir);
+    this.scratchDirs.add(this.settingsDir);
     this.loadPersistedSettings();
   }
 

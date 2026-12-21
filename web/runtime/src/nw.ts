@@ -160,7 +160,180 @@ export function installShims(
       hooks.quit();
     },
   };
-  const WindowNS = { get: () => win, open: (url: string) => { window.open(url, "_blank", "noopener"); return win; } };
+  const makeChildWindow = (child: any): any => {
+    const childWin: any = {
+      _window: child,
+      x: 0,
+      y: 0,
+      width: 800,
+      height: 600,
+      menu: null,
+      title: boot.game?.name || "RPG Maker Game",
+      show() {
+        try {
+          child?.focus?.();
+        } catch {
+          /* ignore */
+        }
+      },
+      hide() {
+        try {
+          child?.blur?.();
+        } catch {
+          /* ignore */
+        }
+      },
+      focus() {
+        try {
+          child?.focus?.();
+        } catch {
+          /* ignore */
+        }
+      },
+      blur() {},
+      minimize() {},
+      maximize() {},
+      unmaximize() {},
+      restore() {},
+      resizeTo(w: number, h: number) {
+        try {
+          child?.resizeTo?.(w, h);
+        } catch {
+          /* ignore */
+        }
+      },
+      moveTo(x: number, y: number) {
+        try {
+          child?.moveTo?.(x, y);
+        } catch {
+          /* ignore */
+        }
+      },
+      setAlwaysOnTop() {},
+      setResizable() {},
+      setVisible() {},
+      setShowInTaskbar() {},
+      isDevToolsOpen() {
+        return false;
+      },
+      showDevTools() {
+        warn("DevTools are not available inside the browser game runtime");
+      },
+      closeDevTools() {},
+      reload() {
+        try {
+          child?.location?.reload?.();
+        } catch {
+          /* ignore */
+        }
+      },
+      reloadIgnoringCache() {
+        try {
+          child?.location?.reload?.();
+        } catch {
+          /* ignore */
+        }
+      },
+      enterFullscreen() {
+        try {
+          child?.document?.documentElement?.requestFullscreen?.();
+        } catch {
+          /* ignore */
+        }
+      },
+      leaveFullscreen() {
+        try {
+          child?.document?.exitFullscreen?.();
+        } catch {
+          /* ignore */
+        }
+      },
+      toggleFullscreen() {
+        if (child?.document?.fullscreenElement) childWin.leaveFullscreen();
+        else childWin.enterFullscreen();
+      },
+      isFullscreen() {
+        return !!child?.document?.fullscreenElement;
+      },
+      on(event: string, fn: Function) {
+        if (event === "loaded" || event === "document-start" || event === "document-end") {
+          const target = child || window;
+          try {
+            if (event === "loaded") target.addEventListener?.("load", () => fn.call(childWin), { once: true });
+            else fn.call(childWin);
+          } catch {
+            /* ignore */
+          }
+        }
+        return childWin;
+      },
+      once(event: string, fn: Function) {
+        return childWin.on(event, fn);
+      },
+      removeListener() {
+        return childWin;
+      },
+      close() {
+        try {
+          child?.close?.();
+        } catch {
+          /* ignore */
+        }
+      },
+    };
+    return childWin;
+  };
+  const WindowNS = {
+    get: (id?: any) => {
+      if (id && typeof id === "object") return makeChildWindow(id);
+      return win;
+    },
+    open: (url: string, options?: any, callback?: any) => {
+      let opts: any = options || {};
+      let cb = callback;
+      if (typeof options === "function") {
+        cb = options;
+        opts = {};
+      }
+      const features: string[] = [];
+      if (typeof opts.width === "number") features.push(`width=${opts.width}`);
+      if (typeof opts.height === "number") features.push(`height=${opts.height}`);
+      if (typeof opts.x === "number") features.push(`left=${opts.x}`);
+      if (typeof opts.y === "number") features.push(`top=${opts.y}`);
+      let child: any = null;
+      try {
+        child = window.open(String(url), opts.id || "_blank", features.join(","));
+      } catch {
+        child = null;
+      }
+      const childWin = makeChildWindow(child);
+      if (typeof cb === "function") {
+        try {
+          if (child && typeof child.addEventListener === "function") {
+            const onLoad = () => {
+              try {
+                cb.call(childWin, childWin);
+              } catch (e) {
+                console.error(e);
+              }
+            };
+            child.addEventListener("load", onLoad, { once: true });
+          } else {
+            setTimeout(() => {
+              try {
+                cb.call(childWin, childWin);
+              } catch (e) {
+                console.error(e);
+              }
+            }, 0);
+          }
+        } catch {
+          /* ignore */
+        }
+      }
+      return childWin;
+    },
+  };
 
   // ---------- global shortcuts (nw.Shortcut / nw.App.registerGlobalHotKey) ----------
   interface ShortcutBinding {
@@ -234,7 +407,7 @@ export function installShims(
   const AppNS: any = {
     argv: [],
     fullArgv: [],
-    dataPath: "/rpg",
+    dataPath: boot.virtual.webroot.replace(/\/+$/, "") + "/cheat-settings",
     startPath: boot.virtual.root,
     Manifest: { name: boot.game?.name || "game", main: "index.html", window: { title: boot.game?.name || "" } },
     quit() { hooks.quit(); },
@@ -315,20 +488,182 @@ export function installShims(
     },
   };
   class NwMenuItem {
-    constructor(public options: any = {}) {}
+    label = "";
+    type = "normal";
+    enabled = true;
+    checked = false;
+    click: Function | null = null;
+    submenu: any = null;
+    icon = "";
+    tooltip = "";
+    constructor(options: any = {}) {
+      Object.assign(this, options || {});
+      if (typeof this.click !== "function") this.click = null;
+    }
   }
+  let activeMenuEl: HTMLElement | null = null;
+  let activeMenuCleanup: (() => void) | null = null;
+  const closeActiveMenu = () => {
+    try {
+      activeMenuCleanup?.();
+    } catch {
+      /* ignore */
+    }
+    activeMenuCleanup = null;
+    try {
+      activeMenuEl?.remove();
+    } catch {
+      /* ignore */
+    }
+    activeMenuEl = null;
+  };
   class NwMenu {
     items: any[] = [];
     constructor(public options: any = {}) {}
-    append(item: any) { this.items.push(item); }
-    insert(item: any) { this.items.push(item); }
-    remove() {}
-    popup() {}
+    append(item: any) {
+      this.items.push(item instanceof NwMenuItem ? item : new NwMenuItem(item));
+    }
+    insert(item: any) {
+      this.items.push(item instanceof NwMenuItem ? item : new NwMenuItem(item));
+    }
+    remove(item?: any) {
+      if (!item) this.items = [];
+      else {
+        const i = this.items.indexOf(item);
+        if (i >= 0) this.items.splice(i, 1);
+      }
+    }
+    popup(x?: number, y?: number, _callback?: Function) {
+      try {
+        if (typeof document === "undefined" || !document.body) return;
+        closeActiveMenu();
+        const root = document.createElement("div");
+        const sh = root.attachShadow ? root.attachShadow({ mode: "open" }) : root;
+        const style = document.createElement("style");
+        style.textContent = `
+          .menu { position: fixed; z-index: 2147483647; min-width: 160px; padding: 6px 4px; border-radius: 10px;
+            background: rgba(24, 27, 40, .96); border: 1px solid rgba(255,255,255,.16); color: #eef1ff;
+            box-shadow: 0 16px 40px rgba(0,0,0,.45); font: 13px/1.4 "Microsoft YaHei", system-ui, sans-serif; }
+          .item { display: flex; align-items: center; gap: 8px; padding: 7px 10px; border-radius: 6px; cursor: pointer; white-space: nowrap; }
+          .item:hover { background: rgba(140, 155, 255, .22); }
+          .item.disabled { opacity: .45; pointer-events: none; }
+          .item.separator { padding: 0; height: 1px; margin: 5px 8px; background: rgba(255,255,255,.12); pointer-events: none; }
+          .what { width: 14px; text-align: center; opacity: .8; }
+        `;
+        sh.appendChild(style);
+        const menuEl = document.createElement("div");
+        menuEl.className = "menu";
+        const posX = typeof x === "number" && x > 0 ? x : Math.max(8, (window.innerWidth || 800) / 2 - 90);
+        const posY = typeof y === "number" && y > 0 ? y : Math.max(8, (window.innerHeight || 600) / 2 - 80);
+        menuEl.style.left = `${posX}px`;
+        menuEl.style.top = `${posY}px`;
+        for (const raw of this.items) {
+          const item = raw instanceof NwMenuItem ? raw : new NwMenuItem(raw);
+          if (item.type === "separator") {
+            const sep = document.createElement("div");
+            sep.className = "item separator";
+            menuEl.appendChild(sep);
+            continue;
+          }
+          if (item.type === "checkbox") {
+            const row = document.createElement("div");
+            row.className = "item" + (item.enabled === false ? " disabled" : "");
+            const mark = document.createElement("span");
+            mark.className = "what";
+            mark.textContent = item.checked ? "✓" : "";
+            const label = document.createElement("span");
+            label.textContent = item.label || "";
+            row.append(mark, label);
+            row.addEventListener("click", (e) => {
+              e.preventDefault();
+              e.stopPropagation();
+              closeActiveMenu();
+              try {
+                item.click?.(item);
+              } catch (err) {
+                console.error(err);
+              }
+            });
+            menuEl.appendChild(row);
+            continue;
+          }
+          const row = document.createElement("div");
+          row.className = "item" + (item.enabled === false ? " disabled" : "");
+          const label = document.createElement("span");
+          label.textContent = item.label || "";
+          row.appendChild(label);
+          if (item.submenu && Array.isArray(item.submenu.items)) {
+            const arrow = document.createElement("span");
+            arrow.style.marginLeft = "auto";
+            arrow.textContent = "›";
+            row.appendChild(arrow);
+            row.addEventListener("mouseenter", () => {
+              // Simple nested popup anchored to the right of this row.
+              try {
+                const r = row.getBoundingClientRect();
+                item.submenu.popup(r.right + 2, r.top, _callback);
+              } catch {
+                /* ignore */
+              }
+            });
+          } else {
+            row.addEventListener("click", (e) => {
+              e.preventDefault();
+              e.stopPropagation();
+              closeActiveMenu();
+              try {
+                item.click?.(item);
+              } catch (err) {
+                console.error(err);
+              }
+            });
+          }
+          menuEl.appendChild(row);
+        }
+        sh.appendChild(menuEl);
+        document.body.appendChild(root);
+        const onDown = (e: Event) => {
+          if (e.target !== root) closeActiveMenu();
+        };
+        const onKey = (e: KeyboardEvent) => {
+          if (e.key === "Escape") closeActiveMenu();
+        };
+        document.addEventListener("mousedown", onDown, true);
+        document.addEventListener("keydown", onKey, true);
+        activeMenuEl = root;
+        activeMenuCleanup = () => {
+          document.removeEventListener("mousedown", onDown, true);
+          document.removeEventListener("keydown", onKey, true);
+        };
+      } catch {
+        /* DOM unavailable */
+      }
+    }
     createMacBuiltin() {}
   }
   class NwTray {
-    constructor(public options: any = {}) {}
-    removeAll() {}
+    title: any;
+    tooltip = "";
+    menu: any = null;
+    icon: any = null;
+    constructor(public options: any = {}) {
+      if (options && typeof options === "object") Object.assign(this, options);
+    }
+    show() {}
+    hide() {}
+    removeAll() {
+      this.menu = null;
+      this.icon = null;
+    }
+    setImage(icon: any) {
+      this.icon = icon;
+    }
+    setTitle(title: any) {
+      this.title = title;
+    }
+    setToolTip(tip: string) {
+      this.tooltip = String(tip || "");
+    }
   }
   const nw: any = {
     App: AppNS, Window: WindowNS, Shell: ShellNS, Clipboard: ClipboardNS,

@@ -121,6 +121,18 @@ test("nw shims provide clipboard text, process stdio and EventEmitter helpers", 
     assert.equal(ee.listenerCount("x"), 2);
     ee.emit("x");
     assert.deepEqual(order, ["first", "last"]);
+
+    assert.equal(nw.App.dataPath, "/rpg/www/cheat-settings");
+    assert.equal(fs.statSync(nw.App.dataPath).isDirectory(), true);
+    const item = new nw.MenuItem({ label: "Open", click: () => {} });
+    const menu = new nw.Menu();
+    menu.append(item);
+    assert.equal(menu.items.length, 1);
+    const tray = new nw.Tray({ title: "T", tooltip: "tip" });
+    tray.setToolTip("new");
+    assert.equal(tray.tooltip, "new");
+    tray.removeAll();
+    assert.equal(tray.menu, null);
   } finally {
     if (prevWindow === undefined) delete (globalThis as any).window;
     else (globalThis as any).window = prevWindow;

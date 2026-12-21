@@ -126,7 +126,7 @@ test("VirtualFS lists and detects real asset directories through dirLoader", () 
   assert.equal(vfs.isDirectory("/rpg/www/data"), true);
   assert.equal(vfs.isDirectory("/rpg/www/data/maps"), true);
   assert.equal(vfs.stat("/rpg/www/data").isDirectory(), true);
-  assert.deepEqual(vfs.readdir("/rpg/www").sort(), ["data", "index.html", "save"]);
+  assert.deepEqual(vfs.readdir("/rpg/www").sort(), ["cheat-settings", "data", "index.html", "save"]);
   assert.deepEqual(vfs.readdir("/rpg/www/data").sort(), ["System.json", "maps"]);
   assert.equal(vfs.readFileBytes("/rpg/www/data/System.json")?.length, 1);
   assert.ok(dirCalls.filter((d) => d === "").length <= 1);
