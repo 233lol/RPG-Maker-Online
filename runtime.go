@@ -751,6 +751,10 @@ func (a *App) handleRuntimeAPI(w http.ResponseWriter, r *http.Request, g Game) {
 		writeError(w, 403, "跨站请求被拒绝")
 		return
 	}
+	if rest == "uploads" || strings.HasPrefix(rest, "uploads/") {
+		a.handleRuntimeUploads(w, r, g, u, rest)
+		return
+	}
 	if rest == "assets" {
 		if r.Method != http.MethodGet && r.Method != http.MethodHead {
 			writeError(w, 405, "method not allowed")

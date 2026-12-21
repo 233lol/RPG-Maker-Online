@@ -365,6 +365,17 @@ func (s *Store) migrate() error {
 			created_at INTEGER NOT NULL,
 			updated_at INTEGER NOT NULL
 		)`,
+		`CREATE TABLE IF NOT EXISTS upload_sessions (
+			id TEXT PRIMARY KEY,
+			user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+			game_id INTEGER NOT NULL REFERENCES games(id) ON DELETE CASCADE,
+			name TEXT NOT NULL,
+			base_version INTEGER NOT NULL,
+			total_size INTEGER NOT NULL,
+			received INTEGER NOT NULL DEFAULT 0,
+			reason TEXT NOT NULL DEFAULT 'game',
+			created_at INTEGER NOT NULL
+		)`,
 		`CREATE INDEX IF NOT EXISTS idx_reviews_game ON game_reviews(game_id, updated_at DESC)`,
 		`CREATE INDEX IF NOT EXISTS idx_announcements_active ON announcements(active, updated_at DESC)`,
 		`CREATE INDEX IF NOT EXISTS idx_saves_user_game ON save_files(user_id, game_id)`,
