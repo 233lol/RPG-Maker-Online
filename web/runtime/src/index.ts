@@ -433,9 +433,23 @@ declare global {
   // ---------- playtime heartbeat (active visible time only) ----------
   let hiddenSince = 0;
   let pendingHiddenSeconds = 0;
+  let lastActivityAt = Date.now();
+  let idleSince = 0;
+  const idleThresholdMs = 120000;
   const heartbeat = () => {
     try {
       if (document.visibilityState === "hidden") return;
+      if (Date.now() - lastActivityAt > idleThresholdMs) {
+        if (idleSince === 0) {
+          idleSince = Date.now();
+          heartbeatBeacon();
+        }
+        return;
+      }
+      if (idleSince > 0) {
+        pendingHiddenSeconds += Math.max(0, Math.round((Date.now() - idleSince) / 1000));
+        idleSince = 0;
+      }
       const gap = Math.max(0, Math.round(pendingHiddenSeconds));
       pendingHiddenSeconds = 0;
       void fetch(boot.apiBase + "/heartbeat", {
@@ -464,6 +478,23 @@ declare global {
       /* ignore */
     }
   };
+  const onUserActivity = () => {
+    lastActivityAt = Date.now();
+    if (idleSince > 0 && document.visibilityState !== "hidden") {
+      pendingHiddenSeconds += Math.max(0, Math.round((Date.now() - idleSince) / 1000));
+      idleSince = 0;
+      heartbeat();
+    }
+  };
+  try {
+    window.addEventListener("pointerdown", onUserActivity, { capture: true, passive: true } as any);
+    window.addEventListener("pointermove", onUserActivity, { capture: true, passive: true } as any);
+    window.addEventListener("keydown", onUserActivity, true);
+    window.addEventListener("touchstart", onUserActivity, { capture: true, passive: true } as any);
+    window.addEventListener("wheel", onUserActivity, { capture: true, passive: true } as any);
+  } catch {
+    /* ignore */
+  }
   heartbeat();
   window.setInterval(heartbeat, 30000);
   window.addEventListener("pagehide", () => {
