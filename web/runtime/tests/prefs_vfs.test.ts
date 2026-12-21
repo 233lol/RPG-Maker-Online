@@ -64,6 +64,19 @@ test("VirtualFS warns when writing to nested save paths that cannot sync", () =>
   assert.match(warnings[0], /子目录/);
 });
 
+test("VirtualFS caches asset loads and remembers missing assets", () => {
+  const calls: string[] = [];
+  const vfs = new VirtualFS("/rpg", "/rpg/www", [], (rel) => {
+    calls.push(rel);
+    return rel === "data/Map001.json" ? new Uint8Array([1, 2]) : null;
+  });
+  assert.deepEqual(Array.from(vfs.readFileBytes("/rpg/www/data/Map001.json") || []), [1, 2]);
+  assert.deepEqual(Array.from(vfs.readFileBytes("/rpg/www/data/Map001.json") || []), [1, 2]);
+  assert.equal(vfs.readFileBytes("/rpg/www/data/missing.json"), null);
+  assert.equal(vfs.readFileBytes("/rpg/www/data/missing.json"), null);
+  assert.deepEqual(calls, ["data/Map001.json", "data/missing.json"]);
+});
+
 test("dispatchKey sends synthetic key events with engine-compatible fields", () => {
   const events: any[] = [];
   (globalThis as any).document = {

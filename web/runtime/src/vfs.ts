@@ -66,6 +66,7 @@ export class VirtualFS {
   private scratch = new Map<string, Uint8Array>();
   private scratchDirs = new Set<string>();
   private assetCache = new Map<string, Uint8Array>();
+  private missingAssets = new Set<string>();
   private mtimes = new Map<string, number>();
   private loader: AssetLoader;
   private storageWarned = false;
@@ -224,7 +225,9 @@ export class VirtualFS {
   private loadAsset(p: string): Uint8Array | null {
     const rel = this.webRelOf(p);
     if (rel === null || rel === "") return null;
-    if (this.assetCache.has(rel)) return this.assetCache.get(rel)!;
+    const cached = this.assetCache.get(rel);
+    if (cached) return cached;
+    if (this.missingAssets.has(rel)) return null;
     let data: Uint8Array | null = null;
     try {
       data = this.loader(rel);
@@ -232,6 +235,7 @@ export class VirtualFS {
       data = null;
     }
     if (data) this.assetCache.set(rel, data);
+    else this.missingAssets.add(rel);
     return data;
   }
 
