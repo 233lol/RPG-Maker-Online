@@ -4,6 +4,7 @@ import { useRoute, useRouter } from "vue-router";
 import { ElMessage, ElMessageBox } from "element-plus";
 import { ArrowLeft, Refresh } from "@element-plus/icons-vue";
 import { api } from "../api";
+import { usePagination } from "../pagination";
 import type { SaveMeta, Snapshot, Revision } from "../types";
 import { t, locale } from "../i18n";
 
@@ -58,6 +59,19 @@ const restoringSnapId = ref<number | null>(null);
 const deletingSnapId = ref<number | null>(null);
 
 const saves = computed(() => detail.value?.saves || []);
+const {
+  page: savePage,
+  pageSize: savePageSize,
+  total: saveTotal,
+  paged: pagedSaves,
+} = usePagination(saves, 50);
+const allSnapshots = computed(() => detail.value?.snapshots || []);
+const {
+  page: snapPage,
+  pageSize: snapPageSize,
+  total: snapTotal,
+  paged: pagedSnapshots,
+} = usePagination(allSnapshots, 50);
 
 async function loadGames(first = false) {
   loading.value = true;
@@ -420,8 +434,8 @@ onMounted(() => void loadGames(true));
               <el-button size="small" type="danger" plain :loading="batchSaving" @click="batchDeleteSaves">批量删除 ({{ selectedSaveIds.length }})</el-button>
             </div>
           </div>
-          <el-table ref="saveTable" v-if="detail.saves.length" :data="detail.saves" row-key="id" style="width: 100%" @selection-change="onSavesSelection">
-            <el-table-column type="selection" width="46" :selectable="(row: SaveMeta) => !row.deleted" />
+          <el-table ref="saveTable" v-if="detail.saves.length" :data="pagedSaves" row-key="id" style="width: 100%" @selection-change="onSavesSelection">
+            <el-table-column type="selection" width="46" :reserve-selection="true" :selectable="(row: SaveMeta) => !row.deleted" />
             <el-table-column :label="t('存档')" min-width="240">
               <template #default="{ row }">
                 <div class="save-title-row">
@@ -449,8 +463,19 @@ onMounted(() => void loadGames(true));
               </template>
             </el-table-column>
           </el-table>
-          <div v-else-if="detailLoading" class="empty-inline">正在读取…</div>
-          <div v-else class="empty-inline">该用户在这个游戏下还没有云端存档。</div>
+          <div v-if="saveTotal > 20" class="table-pager">
+            <el-pagination
+              v-model:current-page="savePage"
+              v-model:page-size="savePageSize"
+              :total="saveTotal"
+              :page-sizes="[20, 50, 100, 200]"
+              layout="total, sizes, prev, pager, next"
+              background
+              small
+            />
+          </div>
+          <div v-if="!detail.saves.length && detailLoading" class="empty-inline">正在读取…</div>
+          <div v-else-if="!detail.saves.length" class="empty-inline">该用户在这个游戏下还没有云端存档。</div>
         </section>
 
         <section class="panel panel-pad">
@@ -463,8 +488,8 @@ onMounted(() => void loadGames(true));
               <el-button size="small" type="danger" plain :loading="batchSaving" @click="batchDeleteSnapshots">批量删除 ({{ selectedSnapIds.length }})</el-button>
             </div>
           </div>
-          <el-table ref="snapTable" v-if="detail.snapshots.length" :data="detail.snapshots" row-key="id" style="width: 100%" @selection-change="onSnapsSelection">
-            <el-table-column type="selection" width="46" />
+          <el-table ref="snapTable" v-if="detail.snapshots.length" :data="pagedSnapshots" row-key="id" style="width: 100%" @selection-change="onSnapsSelection">
+            <el-table-column type="selection" width="46" :reserve-selection="true" />
             <el-table-column label="快照" min-width="220">
               <template #default="{ row }">
                 <strong>{{ row.name }}</strong>
@@ -490,7 +515,18 @@ onMounted(() => void loadGames(true));
               </template>
             </el-table-column>
           </el-table>
-          <div v-else class="empty-inline">该用户在这个游戏下还没有快照。</div>
+          <div v-if="snapTotal > 20" class="table-pager">
+            <el-pagination
+              v-model:current-page="snapPage"
+              v-model:page-size="snapPageSize"
+              :total="snapTotal"
+              :page-sizes="[20, 50, 100, 200]"
+              layout="total, sizes, prev, pager, next"
+              background
+              small
+            />
+          </div>
+          <div v-if="!detail.snapshots.length" class="empty-inline">该用户在这个游戏下还没有快照。</div>
         </section>
       </template>
       <div v-else-if="loading" class="panel empty-box">正在读取…</div>
@@ -586,6 +622,13 @@ onMounted(() => void loadGames(true));
 .panel-pad {
   padding: 18px 20px;
   margin-bottom: 16px;
+}
+.table-pager {
+  display: flex;
+  justify-content: flex-end;
+  margin-top: 12px;
+  max-width: 100%;
+  overflow-x: auto;
 }
 .section-head {
   display: flex;

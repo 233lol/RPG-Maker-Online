@@ -20,6 +20,7 @@ import {
   Warning,
 } from "@element-plus/icons-vue";
 import { api, auth } from "../api";
+import { usePagination } from "../pagination";
 import type { EventItem, GameDetail, GameReview, Revision, SaveDiffEntry, SaveDiffResponse, SaveMeta, SaveSummary, Snapshot } from "../types";
 import { t, locale } from "../i18n";
 
@@ -466,6 +467,14 @@ const saveTable = ref<{ clearSelection: () => void } | null>(null);
 const selectedSaveIds = ref<number[]>([]);
 const batchSaving = ref(false);
 
+const savesSource = computed(() => detail.value?.saves || []);
+const {
+  page: savePage,
+  pageSize: savePageSize,
+  total: saveTotal,
+  paged: pagedSaves,
+} = usePagination(savesSource, 50);
+
 function onSaveSelectionChange(rows: SaveMeta[]) {
   selectedSaveIds.value = rows.filter((r) => !r.deleted).map((r) => r.id);
 }
@@ -590,6 +599,12 @@ async function restoreRevision(rev: Revision) {
 
 /* ---------- snapshots ---------- */
 const snapshots = computed(() => detail.value?.snapshots || []);
+const {
+  page: snapshotPage,
+  pageSize: snapshotPageSize,
+  total: snapshotTotal,
+  paged: pagedSnapshots,
+} = usePagination(snapshots, 50);
 const snapshotDialogVisible = ref(false);
 const snapshotSaving = ref(false);
 const snapshotForm = reactive({ name: "", note: "" });
@@ -1083,8 +1098,8 @@ function levelLabel(level: string): string {
           </span>
         </div>
 
-        <el-table ref="saveTable" v-if="detail.saves.length" :data="detail.saves" row-key="id" style="width: 100%" @selection-change="onSaveSelectionChange">
-          <el-table-column type="selection" width="46" :selectable="(row: SaveMeta) => !row.deleted" />
+        <el-table ref="saveTable" v-if="detail.saves.length" :data="pagedSaves" row-key="id" style="width: 100%" @selection-change="onSaveSelectionChange">
+          <el-table-column type="selection" width="46" :reserve-selection="true" :selectable="(row: SaveMeta) => !row.deleted" />
           <el-table-column :label="t('存档')" min-width="270">
             <template #default="{ row }">
               <div class="save-title-row">
@@ -1118,7 +1133,18 @@ function levelLabel(level: string): string {
             </template>
           </el-table-column>
         </el-table>
-        <div v-else class="empty-box small">
+        <div v-if="saveTotal > 20" class="table-pager">
+          <el-pagination
+            v-model:current-page="savePage"
+            v-model:page-size="savePageSize"
+            :total="saveTotal"
+            :page-sizes="[20, 50, 100, 200]"
+            layout="total, sizes, prev, pager, next"
+            background
+            small
+          />
+        </div>
+        <div v-if="!detail.saves.length" class="empty-box small">
           <el-icon :size="34" style="color: var(--faint)"><Files /></el-icon>
           <div class="big">{{ t("还没有云端存档") }}</div>
           <p>{{ t("点击“开始游戏”进入游戏并保存一次，存档就会自动同步到这里。也可以导入桌面版的原始存档文件。") }}</p>
@@ -1151,8 +1177,8 @@ function levelLabel(level: string): string {
           </div>
         </div>
 
-        <el-table ref="snapshotTable" v-if="snapshots.length" :data="snapshots" row-key="id" style="width: 100%" @selection-change="onSnapshotSelectionChange">
-          <el-table-column type="selection" width="46" />
+        <el-table ref="snapshotTable" v-if="snapshots.length" :data="pagedSnapshots" row-key="id" style="width: 100%" @selection-change="onSnapshotSelectionChange">
+          <el-table-column type="selection" width="46" :reserve-selection="true" />
           <el-table-column :label="t('快照')" min-width="220">
             <template #default="{ row }">
               <div class="snap-name">
@@ -1190,7 +1216,18 @@ function levelLabel(level: string): string {
             </template>
           </el-table-column>
         </el-table>
-        <div v-else class="empty-box small">
+        <div v-if="snapshotTotal > 20" class="table-pager">
+          <el-pagination
+            v-model:current-page="snapshotPage"
+            v-model:page-size="snapshotPageSize"
+            :total="snapshotTotal"
+            :page-sizes="[20, 50, 100, 200]"
+            layout="total, sizes, prev, pager, next"
+            background
+            small
+          />
+        </div>
+        <div v-if="!snapshots.length" class="empty-box small">
           <el-icon :size="34" style="color: var(--faint)"><Camera /></el-icon>
           <div class="big">{{ t("还没有存档快照") }}</div>
           <p>{{ t("在重要剧情节点或尝试危险操作前创建一个快照，之后可以一键把整套云端存档恢复到当时的状态。") }}</p>
@@ -1728,6 +1765,13 @@ function levelLabel(level: string): string {
 .admin-panel {
   padding: 22px 24px 24px;
   margin-bottom: 18px;
+}
+.table-pager {
+  display: flex;
+  justify-content: flex-end;
+  margin-top: 12px;
+  max-width: 100%;
+  overflow-x: auto;
 }
 .snap-name {
   font-size: 13.5px;

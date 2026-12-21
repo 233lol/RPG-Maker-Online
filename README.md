@@ -181,13 +181,13 @@ MZ 的保存链路本身是 Promise，但运行时仍按同一套机制处理以
 
 ### 存档管理
 
-- 详情页列出云端全部存档文件（含已删除墓碑），支持下载、删除、历史版本下载/恢复。
+- 详情页列出云端全部存档文件（含已删除墓碑），支持下载、删除、历史版本下载/恢复；存档列表、普通详情快照列表与管理员用户存档页的存档/快照列表超过 20 条时自动分页（默认 50 条/页，可切换 20/50/100/200，勾选通过保留选择跨页保持）。
 - **槽位识别与摘要**：列表会区分槽位、自动存档、配置、全局读档信息和插件数据，并尽量从引擎格式中提取：
   - 游玩时间（`system._framesOnSave`，按 60 帧/秒换算）；
-  - 当前地图名（`data/MapInfos.json` + `map._mapId`）；
-  - 队伍成员（`party._actors` + `data/Actors.json`）。若游戏通过事件/插件动态设置角色名而 `Actors.json` 中为空，则回退显示为“角色 N”；
+  - 当前地图名（优先使用存档中的动态显示名 `map._displayName`，否则回退 `data/MapInfos.json` + `map._mapId`）；
+  - 队伍成员（`party._actors`；优先使用存档中运行时角色名 `actors._data[id]._name`，否则回退 `data/Actors.json`，仍缺失则显示“角色 N”）；
   - 保存时间（优先取 `global` 存档中的时间戳）。
-  - MV 使用 LZString Base64 解压，MZ 使用 zlib 解压，均在 Go 服务端完成；无法识别的自定义/插件存档只显示基础信息，不影响同步。解析结果按文件哈希缓存。
+  - MV 使用 LZString Base64 解压，MZ 使用 zlib 解压，均在 Go 服务端完成；无法识别的自定义/插件存档只显示基础信息，不影响同步；无法解析的槽位/自动存档会标记为“未识别存档格式”。解析结果按文件哈希缓存。
 - **导出全部** 将当前有效存档打包为 zip；**导入存档 / zip** 可多选桌面版 `save/` 目录下的原始文件，或直接上传包含存档文件的 zip 压缩包（压缩包内的目录、`__MACOSX` 等非存档文件会被自动跳过），导入为一个新版本。zip 上传会先写入临时文件并完整校验条目与体积，再逐个解压导入（总解压上限默认 128 MB，且始终至少允许单个存档上限大小），避免大压缩包占用大量内存。
 - **导入原目录存档（管理员）**：详情页“管理员信息”卡片中的按钮会以只读方式读取原游戏 `save/` 目录（MV 为 `www/save/`，MZ 为根目录 `save/`），把其中合法的存档文件导入/覆盖到当前管理员的云端存档；内容未变化的文件会跳过，被覆盖的旧云存档保留在历史版本中。`Telegram@smzmj` 等不符合命名规则的文件或目录会被跳过并列在结果中。原始文件不会被修改或删除，适合把已有的桌面版进度迁移到云端。
 - **整包快照（时间点备份）**：详情页的“存档快照”区域可以把当前全部有效云端存档冻结成一个命名快照（可写备注）。之后可以：
@@ -207,7 +207,7 @@ MZ 的保存链路本身是 Promise，但运行时仍按同一套机制处理以
 - **游玩时长统计**：游戏页面可见时运行时每 30 秒发送一次心跳，服务端按上次心跳间隔（单次最多 180 秒）累计到 `user_games.playtime_seconds` 与 `playtime_daily`；“游玩统计”页提供最近 7/14/30/90 天的每日柱状图、各游戏时长与启动次数，管理员可切换查看全站游戏排行与玩家排行。
 - **自定义游戏封面**：管理员在游戏详情“编辑游戏信息”中可上传（最大 2 MB、自动嗅探 PNG/JPEG/GIF/WebP）或移除自定义封面；封面保存在 `game_covers` 表，存在时优先于游戏原目录图标并通过 `/api/v1/games/{id}/icon` 带 ETag 输出，移除后自动回退原目录图标。
 - **管理端国际化与主题**：`web/admin/src/i18n.ts` 提供以中文文案为 key 的轻量 i18n（缺失英文时自动回退中文），`theme.ts` 管理深色/浅色主题；顶部栏可一键切换语言与主题，偏好保存在 `localStorage`（`rmo_locale` / `rmo_theme`），`index.html` 内联脚本避免主题闪烁。API 错误响应统一为 `{error, code}`，并按 `Accept-Language` 返回中文或英文文案；运行时状态条、冲突弹窗与触屏虚拟手柄也跟随浏览器语言显示中文/英文。
-- **插件存储同步**：运行时 `storage_sync.ts` 把所有非 `__rmo_*` 的 `localStorage` 键以 `ls:<key>`、把非 RMO 的 IndexedDB 数据库（如 localforage）记录以 `idb:<db>/<store>/<key>` 与 `idbmeta:` 模式定义同步到服务端 `game_storage` 表；启动快照 `window.__RMO_BOOT__.storage` 会先同步恢复 localStorage，再异步恢复 IndexedDB。每键独立版本，冲突时逐个询问用户选择本地覆盖或云端版本；限制为最多 500 条 / 总计 4 MB / 单条 256 KB，支持 Map/Set/RegExp/Date/TypedArray/BigInt/Blob/File 等值（通过异步编码）。
+- **插件存储同步**：运行时 `storage_sync.ts` 把所有非 `__rmo_*` 的 `localStorage` 键以 `ls:<key>`、把非 RMO 的 IndexedDB 数据库（如 localforage）记录以 `idb:<db>/<store>/<key>` 与 `idbmeta:` 模式定义同步到服务端 `game_storage` 表；启动快照 `window.__RMO_BOOT__.storage` 会先同步恢复 localStorage，再异步恢复 IndexedDB。每键独立版本，冲突时逐个询问用户选择本地覆盖或云端版本；默认限制为最多 500 条 / 总计 4 MB / 单条 256 KB（可用 `-storage-max-entries` / `-storage-max-total-kb` / `-storage-max-value-kb` 调整），运行设置面板显示当前占用与上限，支持 Map/Set/RegExp/Date/TypedArray/BigInt/Blob/File 等值（通过异步编码）。
 - **管理员用户存档管理**：`/api/v1/admin/users/{id}/games` 返回目标用户各游戏存档统计，`/api/v1/admin/users/{id}/games/{gid}/saves/...` 与 `/snapshots/...` 支持列表、下载、删除、历史版本与恢复、快照下载/回滚/删除；前端“用户管理 → 存档”进入目标用户存档页，所有写操作记入审计日志。
 - **登录失败限流**：同一来源 IP 在锁定窗口内连续输错密码达到阈值（默认 10 次）会被临时锁定（默认 5 分钟），返回 HTTP 429。成功登录会清除计数；可通过 `-login-max-fails 0` 关闭。
 - **游戏评分与评价**：`game_reviews` 表按 `(game_id, user_id)` 保存每位玩家对每个游戏的一条评价（1-5 星，可选最多 500 字评论）。`POST /api/v1/games/{id}/review` 提交或更新、`DELETE` 删除自己的评价，`GET /api/v1/games/{id}/reviews` 列出评价与平均分；`GET /api/v1/games/{id}` 与游戏列表也会返回 `rating_avg` / `rating_count` / `my_review`。管理员可用 `DELETE /api/v1/games/{id}/reviews/{userId}` 删除任意玩家评价并记入审计日志。详情页可评分、改评、删评；游戏库卡片展示评分并支持按评分排序。

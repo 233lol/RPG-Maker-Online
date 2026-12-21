@@ -579,6 +579,7 @@ const en: Record<string, string> = {
   "没有差异": "No differences",
   "新增": "Added",
   "已修改": "Changed",
+  "配额不能为负数": "Quota cannot be negative",
   "未变化": "Unchanged",
   "未识别存档格式": "Unrecognized save format",
   "对比失败": "Comparison failed",
