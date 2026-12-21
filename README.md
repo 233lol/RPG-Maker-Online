@@ -352,6 +352,7 @@ node tests/e2e/snapshots.mjs        # 存档快照、用户配额、自助修改
 node tests/e2e/reviews-announcements.mjs  # 评价提交/修改/管理员删除、游戏库标签筛选与评分、公告发布/关闭/编辑重显/停用/删除、管理概览（默认 8090）
 node tests/e2e/ui-shots.mjs         # 可选：截取管理器各页面用于目视检查
 node tests/e2e/api-fixtures.mjs     # 自包含 API 回归：用 tests/fixtures/games.mjs 生成合成 MV/MZ 夹具并自启服务，无需真实游戏或浏览器
+node tests/e2e/browser-fixtures.mjs # 自包含浏览器 E2E：用合成夹具验证初始化、扫描登记、详情页、路径模式游戏运行、设置/全局默认/预设导出与插件存储同步（CI 使用）
 pnpm --dir web/runtime test        # 运行时纯逻辑单测（偏好规范化、虚拟文件系统、合成按键事件）
 ```
 

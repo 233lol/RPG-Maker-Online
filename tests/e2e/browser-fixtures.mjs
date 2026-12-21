@@ -1,0 +1,300 @@
+// Self-contained browser E2E regression using synthetic MV/MZ fixture games,
+// a freshly built server binary and a Chromium-based browser.
+//   RMO_BIN=./rmo node tests/e2e/browser-fixtures.mjs
+// Covers: first-run setup UI, scan/register UI, manager detail page, path-mode
+// game runtime, root-absolute CSS/fetch rewrite, runtime settings/global
+// defaults/preset export and plugin storage sync.
+import { spawn } from "node:child_process";
+import fs from "node:fs";
+import os from "node:os";
+import path from "node:path";
+import assert from "node:assert/strict";
+import { fileURLToPath } from "node:url";
+import { chromium } from "playwright-core";
+import { createFixtureGames } from "../fixtures/games.mjs";
+
+const repoRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "../..");
+const bin = process.env.RMO_BIN || path.join(repoRoot, process.platform === "win32" ? "rmo.exe" : "rmo");
+const port = Number(process.env.RMO_TEST_PORT || 18091);
+const BASE = `http://127.0.0.1:${port}`;
+const HEADLESS = process.env.RMO_HEADLESS !== "0";
+const ADMIN_USER = "admin";
+const ADMIN_PASS = "admin12345";
+
+function findBrowser() {
+  if (process.env.RMO_BROWSER && fs.existsSync(process.env.RMO_BROWSER)) return process.env.RMO_BROWSER;
+  const candidates = [
+    "/usr/bin/google-chrome",
+    "/usr/bin/google-chrome-stable",
+    "/usr/bin/chromium",
+    "/usr/bin/chromium-browser",
+    "/snap/bin/chromium",
+    "C:/Program Files/Google/Chrome/Application/chrome.exe",
+    "C:/Program Files (x86)/Microsoft/Edge/Application/msedge.exe",
+    "C:/Program Files/Microsoft/Edge/Application/msedge.exe",
+    "/Applications/Google Chrome.app/Contents/MacOS/Google Chrome",
+  ];
+  return candidates.find((p) => fs.existsSync(p));
+}
+
+const tmp = fs.mkdtempSync(path.join(os.tmpdir(), "rmo-browser-fixture-"));
+const fixtures = createFixtureGames(path.join(tmp, "games"));
+const dataDir = path.join(tmp, "data");
+
+let logs = "";
+function startServer() {
+  const child = spawn(
+    bin,
+    [
+      "-addr", `127.0.0.1:${port}`,
+      "-data", dataDir,
+      "-library-roots", fixtures.root,
+      "-backup-hours", "0",
+      "-auto-snapshot-hours", "0",
+      "-game-routing", "path",
+    ],
+    { cwd: repoRoot, stdio: ["ignore", "pipe", "pipe"] }
+  );
+  child.stdout.on("data", (d) => (logs += d));
+  child.stderr.on("data", (d) => (logs += d));
+  return child;
+}
+
+async function waitReady(child) {
+  const deadline = Date.now() + 20000;
+  let exited = null;
+  child.once("exit", (code) => (exited = code));
+  while (Date.now() < deadline) {
+    if (exited !== null) throw new Error(`server exited early with code ${exited}`);
+    try {
+      const res = await fetch(BASE + "/api/v1/status");
+      if (res.ok) return;
+    } catch {
+      /* not listening yet */
+    }
+    await new Promise((r) => setTimeout(r, 100));
+  }
+  throw new Error("server did not become ready");
+}
+
+const executablePath = findBrowser();
+const child = startServer();
+let browser = null;
+
+async function main() {
+  if (!executablePath) throw new Error("No Chromium-based browser found; set RMO_BROWSER");
+  await waitReady(child);
+
+  browser = await chromium.launch({
+    executablePath,
+    headless: HEADLESS,
+    args: [
+      ...(process.platform === "linux" ? ["--no-sandbox", "--disable-dev-shm-usage"] : []),
+      "--autoplay-policy=no-user-gesture-required",
+    ],
+  });
+  const context = await browser.newContext({ viewport: { width: 1360, height: 900 }, locale: "zh-CN" });
+  const page = await context.newPage();
+  page.on("dialog", (d) => d.accept().catch(() => {}));
+  const pageErrors = [];
+  page.on("pageerror", (e) => pageErrors.push(e.message));
+
+  // ---------- 1. First-run setup via UI ----------
+  console.log("[1] first-run setup UI");
+  await page.goto(BASE + "/", { waitUntil: "domcontentloaded" });
+  await page.waitForURL("**/setup", { timeout: 15000 });
+  await page.getByPlaceholder(/3-32 位字母/).fill(ADMIN_USER);
+  await page.getByPlaceholder(/请输入密码|至少 8 位/).fill(ADMIN_PASS);
+  await page.getByPlaceholder("再次输入密码").fill(ADMIN_PASS);
+  await page.getByRole("button", { name: "创建并进入游戏库" }).click();
+  await page.waitForURL("**/library", { timeout: 15000 });
+  await page.waitForSelector(".empty-box, .game-card", { timeout: 10000 });
+  console.log("  setup + empty library OK");
+
+  // ---------- 2. Scan + register fixture games via UI ----------
+  console.log("[2] scan + register UI");
+  await page.getByRole("link", { name: "游戏管理", exact: true }).click();
+  await page.waitForSelector(".scan-panel");
+  await page.locator(".scan-row input").fill(fixtures.root);
+  await page.getByRole("button", { name: "扫描目录" }).click();
+  await page.waitForFunction(() => document.querySelectorAll(".cand-name").length >= 2, null, { timeout: 15000 });
+  assert.equal(await page.locator(".cand-name").count(), 2, "both fixture games detected");
+  await page.getByRole("button", { name: /登记所选/ }).click();
+  await page.waitForSelector(".result-note", { timeout: 15000 });
+  const note = await page.locator(".result-note").innerText();
+  assert.match(note, /成功登记\s*2\s*个/, `registration result: ${note}`);
+
+  const req = context.request;
+  assert.equal((await req.post(BASE + "/api/v1/login", { data: { username: ADMIN_USER, password: ADMIN_PASS } })).status(), 200, "api login");
+  const games = (await (await req.get(BASE + "/api/v1/games")).json()).games;
+  const mv = games.find((g) => g.engine === "mv");
+  const mz = games.find((g) => g.engine === "mz");
+  assert.ok(mv && mz, "fixture MV and MZ games listed");
+  console.log("  registered:", mv.name, mz.name);
+
+  // ---------- 3. Manager library + detail page summary/snapshot ----------
+  console.log("[3] library + game detail UI");
+  await page.getByRole("link", { name: "游戏库", exact: true }).click();
+  await page.waitForSelector(".game-card", { timeout: 10000 });
+  assert.equal(await page.locator(".game-card").count(), 2, "library shows both fixtures");
+
+  // Upload an intentionally unparseable slot save and create a snapshot.
+  const uploadStatus = await page.evaluate(async (gameId) => {
+    const fd = new FormData();
+    fd.append("files", new File(["not-a-real-save"], "file1.rpgsave", { type: "application/octet-stream" }));
+    const res = await fetch(`/api/v1/games/${gameId}/saves`, { method: "POST", credentials: "same-origin", body: fd });
+    return res.status;
+  }, mv.id);
+  assert.equal(uploadStatus, 200, "upload fixture save");
+  const snapStatus = await page.evaluate(async (gameId) => {
+    const res = await fetch(`/api/v1/games/${gameId}/snapshots`, {
+      method: "POST",
+      credentials: "same-origin",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ name: "ci-snapshot", note: "fixture snapshot" }),
+    });
+    return res.status;
+  }, mv.id);
+  assert.equal(snapStatus, 201, "create fixture snapshot");
+
+  await page.goto(`${BASE}/games/${mv.id}`, { waitUntil: "networkidle" });
+  await page.waitForSelector(".saves-panel .el-table__row");
+  const savesText = await page.locator(".saves-panel").innerText();
+  assert.match(savesText, /未识别存档格式/, "unparseable slot save flagged in UI");
+  assert.ok(savesText.includes("file1.rpgsave"), "save filename listed");
+  const snapText = await page.locator(".snapshots-panel").innerText();
+  assert.ok(snapText.includes("ci-snapshot"), "snapshot listed in detail UI");
+
+  // ---------- 4. Path-mode game runtime + settings/storage ----------
+  console.log("[4] path-mode game runtime UI");
+  const gameContext = await browser.newContext({
+    viewport: { width: 1024, height: 768 },
+    hasTouch: true,
+    isMobile: true,
+    locale: "zh-CN",
+  });
+  const gameReq = gameContext.request;
+  assert.equal(
+    (await gameReq.post(BASE + "/api/v1/login", { data: { username: ADMIN_USER, password: ADMIN_PASS } })).status(),
+    200,
+    "game context login"
+  );
+  const launch = await gameReq.post(`${BASE}/launch/${mv.id}`, { maxRedirects: 0 });
+  assert.equal(launch.status(), 303, "path-mode launch ticket");
+  const enterUrl = new URL(launch.headers()["location"], BASE).toString();
+  assert.ok(enterUrl.includes(`/play/${mv.key}/_rmo/enter`), `path-mode enter URL: ${enterUrl}`);
+
+  const gp = await gameContext.newPage();
+  const gameErrors = [];
+  const assetRequests = [];
+  gp.on("dialog", (d) => d.accept().catch(() => {}));
+  gp.on("pageerror", (e) => gameErrors.push(e.message));
+  gp.on("request", (r) => {
+    if (r.url().includes("/img/pixel.png")) assetRequests.push(r.url());
+  });
+  await gp.goto(enterUrl, { waitUntil: "domcontentloaded" });
+  await gp.waitForFunction(
+    () => {
+      const R = window.__RMO__;
+      if (!R || typeof R.status !== "function") return false;
+      const state = R.status().state;
+      return state === "synced" || state === "paused";
+    },
+    null,
+    { timeout: 20000 }
+  );
+  const boot = await gp.evaluate(() => ({
+    base: window.__RMO__.boot.base,
+    apiBase: window.__RMO__.boot.apiBase,
+    engine: window.__RMO__.boot.game.engine,
+  }));
+  assert.equal(boot.base, `/play/${mv.key}`);
+  assert.equal(boot.apiBase, `/play/${mv.key}/_rmo/api`);
+  assert.equal(boot.engine, "mv");
+
+  // Server-rewritten CSS root-absolute url(/img/...) resolves under the game base.
+  const bg = await gp.evaluate(() => getComputedStyle(document.querySelector(".fixture-bg")).backgroundImage);
+  assert.ok(bg.includes(`/play/${mv.key}/img/pixel.png`), `CSS background rewritten: ${bg}`);
+  assert.ok(
+    assetRequests.some((u) => new URL(u).pathname === `/play/${mv.key}/img/pixel.png`),
+    "browser requested prefixed root-absolute CSS asset"
+  );
+
+  // Runtime fetch wrapper rewrites root-absolute game asset requests.
+  const sysResp = await gp.evaluate(async () => {
+    const r = await fetch("/data/System.json");
+    return { status: r.status, text: await r.text() };
+  });
+  assert.equal(sysResp.status, 200, "runtime fetch root-absolute asset");
+  assert.match(sysResp.text, /Fixture MV/);
+
+  // Touch UI gear + settings panel with storage usage, debug keys and global defaults.
+  await gp.waitForFunction(() => !!document.querySelector("#rmo-sync-host")?.shadowRoot?.querySelector(".gear"), null, { timeout: 10000 });
+  assert.equal(await gp.locator("#rmo-sync-host .rmo-touch").count(), 1, "touch controls rendered");
+  await gp.locator("#rmo-sync-host .gear").click();
+  await gp.waitForSelector("#rmo-sync-host .backdrop.show .modal", { timeout: 5000 });
+  const statusText = await gp.locator("#rmo-sync-host .modal .status").innerText();
+  assert.match(statusText, /存档同步|Save sync/);
+  assert.match(statusText, /插件存储|Plugin storage/);
+  assert.match(statusText, /\d+\/\d+ (项|entries)/, `storage count/limit: ${statusText}`);
+  assert.match(statusText, /\/\s*\d+(\.\d+)?\s*(B|KB|MB)/, `storage bytes/limit: ${statusText}`);
+  await gp.locator('#rmo-sync-host input[data-field="showDebugKeys"]').check();
+  await gp.locator('#rmo-sync-host input[data-field="saveGlobal"]').check();
+  await gp.locator('#rmo-sync-host button[data-action="save"]').click();
+  await gp.waitForFunction(() => window.__RMO__.prefs.prefs.showDebugKeys === true, null, { timeout: 5000 });
+  await gp.waitForFunction(() => window.__RMO__.prefs.globalPrefs?.showDebugKeys === true, null, { timeout: 5000 });
+  const debugVisible = await gp.evaluate(() => {
+    const sr = document.querySelector("#rmo-sync-host").shadowRoot;
+    const debug = sr.querySelector(".rmo-touch .debug");
+    return !!debug && debug.classList.contains("show-debug") && sr.querySelectorAll(".rmo-touch .debug .debug-key").length === 2;
+  });
+  assert.equal(debugVisible, true, "F5/F8 debug keys shown after saving global defaults");
+
+  // Preset export fills the textarea with versioned JSON.
+  await gp.locator("#rmo-sync-host .gear").click();
+  await gp.waitForSelector("#rmo-sync-host .backdrop.show .modal", { timeout: 5000 });
+  await gp.locator('#rmo-sync-host button[data-action="export-preset"]').click();
+  const presetText = await gp.locator('#rmo-sync-host textarea[data-field="preset"]').inputValue();
+  const preset = JSON.parse(presetText);
+  assert.equal(preset.format, "rmo-runtime-preset");
+  assert.equal(preset.prefs.showDebugKeys, true);
+  await gp.locator('#rmo-sync-host button[data-action="cancel"]').click();
+
+  // Plugin localStorage entry is synced to the server under the path-mode API.
+  await gp.evaluate(() => localStorage.setItem("ci_plugin_key", "ci-value"));
+  await gp.waitForFunction(() => window.__RMO__.storageSyncer.status().entries >= 1, null, { timeout: 12000 });
+  const stored = await gp.evaluate(async () => {
+    const res = await fetch(window.__RMO__.boot.apiBase + "/storage", { credentials: "same-origin" });
+    return res.json();
+  });
+  const entry = (stored.entries || []).find((e) => e.key === "ls:ci_plugin_key");
+  assert.ok(entry && entry.value === "ci-value", "plugin storage synced to server");
+
+  assert.deepEqual(gameErrors, [], `game page errors: ${gameErrors.join("; ")}`);
+  assert.deepEqual(pageErrors, [], `manager page errors: ${pageErrors.join("; ")}`);
+  await gameContext.close();
+  await context.close();
+  console.log("synthetic fixture browser E2E OK");
+}
+
+try {
+  await main();
+} catch (err) {
+  console.error("FIXTURE BROWSER E2E FAILED:", err);
+  if (logs) console.error(logs.slice(-4000));
+  process.exitCode = 1;
+} finally {
+  if (browser) await browser.close().catch(() => {});
+  child.kill("SIGTERM");
+  await new Promise((r) => {
+    const timer = setTimeout(() => {
+      child.kill("SIGKILL");
+      r();
+    }, 5000);
+    child.once("exit", () => {
+      clearTimeout(timer);
+      r();
+    });
+  });
+  fs.rmSync(tmp, { recursive: true, force: true });
+}

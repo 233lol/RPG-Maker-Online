@@ -33,6 +33,17 @@ jobs:
         env:
           RMO_BIN: ./rmo
         run: node tests/e2e/api-fixtures.mjs
+      - name: Install E2E browser dependencies
+        run: pnpm --dir tests/e2e install --frozen-lockfile
+      - name: Setup Chrome for browser E2E
+        id: setup-chrome
+        uses: browser-actions/setup-chrome@v1
+      - name: Synthetic fixture browser regression
+        env:
+          RMO_BIN: ./rmo
+          RMO_BROWSER: ${{ steps.setup-chrome.outputs.chrome-path }}
+          RMO_HEADLESS: "1"
+        run: node tests/e2e/browser-fixtures.mjs
 
   web:
     runs-on: ubuntu-latest

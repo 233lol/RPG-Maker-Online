@@ -13,7 +13,8 @@
     "cheat": "node cheat.mjs",
     "snapshots": "node snapshots.mjs",
     "reviews": "node reviews-announcements.mjs",
-    "shots": "node ui-shots.mjs"
+    "shots": "node ui-shots.mjs",
+    "browser-fixtures": "node browser-fixtures.mjs"
   },
   "devDependencies": {
     "playwright-core": "^1.50.0"
