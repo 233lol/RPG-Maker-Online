@@ -220,10 +220,23 @@ declare global {
       /* ignore */
     }
   };
+  const heartbeatBeacon = () => {
+    try {
+      if (typeof navigator.sendBeacon !== "function") return;
+      const blob = new Blob(["{}"], { type: "application/json" });
+      navigator.sendBeacon(boot.apiBase + "/heartbeat", blob);
+    } catch {
+      /* ignore */
+    }
+  };
   heartbeat();
   window.setInterval(heartbeat, 30000);
+  window.addEventListener("pagehide", () => {
+    if (document.visibilityState !== "hidden") heartbeatBeacon();
+  });
   document.addEventListener("visibilitychange", () => {
     if (document.visibilityState === "visible") heartbeat();
+    else heartbeatBeacon();
   });
 
   // ---------- Cheat UI shortcuts while an off-screen input keeps focus ----------
