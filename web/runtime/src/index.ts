@@ -506,6 +506,9 @@ declare global {
 
   // ---------- start recovery + sync ----------
   syncer.start();
+  syncer.onAutoMerged = (name) => {
+    ui?.notify(tr("已自动合并云端与本地修改：", "Auto-merged cloud and local changes: ") + name);
+  };
   syncer.onRemoteFilesChanged = (names) => {
     try {
       const dm: any = (window as any).DataManager;

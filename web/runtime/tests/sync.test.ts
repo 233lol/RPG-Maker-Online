@@ -327,6 +327,54 @@ test("cancelPending reverts a queued local change", async () => {
   assert.equal(syncer.cancelPending("missing.rpgsave"), false);
 });
 
+test("non-overlapping line changes auto-merge on conflict", async () => {
+  const calls: string[] = [];
+  let putCount = 0;
+  (globalThis as any).fetch = async (url: string, init: any) => {
+    const method = init?.method || "GET";
+    calls.push(`${method} ${url}`);
+    if (method === "PUT") {
+      putCount++;
+      if (putCount === 1) return fakeResponse(409, { version: 2, deleted: false });
+      return fakeResponse(200, { version: 3 });
+    }
+    if (method === "GET" && url.endsWith("/merge.rpgsave")) {
+      return fakeResponse(200, new TextEncoder().encode("a\nb\nc-server\n"), { "X-RMO-Version": "2" });
+    }
+    return fakeResponse(404, {});
+  };
+  const initial = [{ name: "merge.rpgsave", version: 1, bytes: new TextEncoder().encode("a\nb\nc\n") }];
+  const vfs = new VirtualFS("/rpg", "/rpg/www", initial, () => null);
+  const syncer = new Syncer({ apiBase: "/_rmo/api" }, vfs, initial, []);
+  const merged: string[] = [];
+  syncer.onAutoMerged = (n) => merged.push(n);
+  vfs.writeFileBytes("/rpg/www/save/merge.rpgsave", new TextEncoder().encode("a-local\nb\nc\n"));
+  await (syncer as any).run();
+  assert.equal(syncer.snapshot().state, "synced");
+  assert.equal(syncer.snapshot().conflict, null);
+  assert.deepEqual(merged, ["merge.rpgsave"]);
+  assert.equal(new TextDecoder().decode(vfs.readFileBytes("/rpg/www/save/merge.rpgsave")!), "a-local\nb\nc-server\n");
+  assert.deepEqual(calls, ["PUT /_rmo/api/files/merge.rpgsave", "GET /_rmo/api/files/merge.rpgsave", "PUT /_rmo/api/files/merge.rpgsave"]);
+});
+
+test("overlapping conflict still requires user action", async () => {
+  (globalThis as any).fetch = async (url: string, init: any) => {
+    const method = init?.method || "GET";
+    if (method === "PUT") return fakeResponse(409, { version: 2, deleted: false });
+    if (method === "GET" && url.endsWith("/merge2.rpgsave")) {
+      return fakeResponse(200, new TextEncoder().encode("a-server\nb\nc\n"), { "X-RMO-Version": "2" });
+    }
+    return fakeResponse(404, {});
+  };
+  const initial = [{ name: "merge2.rpgsave", version: 1, bytes: new TextEncoder().encode("a\nb\nc\n") }];
+  const vfs = new VirtualFS("/rpg", "/rpg/www", initial, () => null);
+  const syncer = new Syncer({ apiBase: "/_rmo/api" }, vfs, initial, []);
+  vfs.writeFileBytes("/rpg/www/save/merge2.rpgsave", new TextEncoder().encode("a-local\nb\nc\n"));
+  await (syncer as any).run();
+  assert.equal(syncer.snapshot().state, "conflict");
+  assert.equal(syncer.snapshot().conflict?.name, "merge2.rpgsave");
+});
+
 test("pausing sync postpones uploads until resumed", async () => {
   let calls = 0;
   (globalThis as any).fetch = async () => {

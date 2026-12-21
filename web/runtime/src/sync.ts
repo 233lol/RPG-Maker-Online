@@ -183,6 +183,7 @@ export class Syncer {
   private progress: { name: string; sent: number; total: number } | null = null;
   private lockName = "";
   onRemoteFilesChanged?: (names: string[]) => void;
+  onAutoMerged?: (name: string) => void;
 
   constructor(
     boot: BootLike,
@@ -896,8 +897,23 @@ export class Syncer {
     if (res.status === 409) {
       const info = (await res.json().catch(() => ({}))) as { version?: number; deleted?: boolean };
       this.forceOps.delete(op.name);
-      this.conflicted.add(op.name);
       this.invalidateOps();
+      if (op.kind === "put" && !info.deleted) {
+        const merged = await this.tryAutoMergeWithServer(op.name, info.version || 0);
+        if (merged) {
+          this.synced.set(op.name, { version: merged.serverVersion, bytes: merged.serverBytes, deleted: false });
+          this.vfs.setLocalFile(op.name, merged.mergedBytes);
+          this.writeJournal(op.name);
+          this.invalidateOps();
+          try {
+            this.onAutoMerged?.(op.name);
+          } catch {
+            /* ignore listener errors */
+          }
+          return true;
+        }
+      }
+      this.conflicted.add(op.name);
       const conflict: ConflictInfo = {
         name: op.name,
         local: this.vfs.files.get(op.name) ?? null,
@@ -1071,6 +1087,93 @@ export class Syncer {
       }
     }
     throw new Error("upload did not complete");
+  }
+
+  private async tryAutoMergeWithServer(
+    name: string,
+    serverVersionHint: number
+  ): Promise<{ mergedBytes: Uint8Array; serverBytes: Uint8Array; serverVersion: number } | null> {
+    const base = this.synced.get(name);
+    const localBytes = this.vfs.files.get(name);
+    if (!base || base.deleted || !base.bytes || !localBytes || !base.bytes.length) return null;
+    let fetched: { bytes: Uint8Array; version: number | null } | null = null;
+    try {
+      fetched = await this.fetchRemoteFileWithTimeout(name);
+    } catch {
+      return null;
+    }
+    if (!fetched || !fetched.bytes.length) return null;
+    const serverBytes = fetched.bytes;
+    const serverVersion = fetched.version ?? serverVersionHint;
+    if (!serverVersion) return null;
+    const decode = (bytes: Uint8Array): string | null => {
+      let bad = 0;
+      const sample = Math.min(bytes.length, 4096);
+      for (let i = 0; i < sample; i++) {
+        const b = bytes[i];
+        if (b < 9 || (b > 13 && b < 32)) bad++;
+      }
+      if (sample > 0 && bad > sample * 0.02) return null;
+      try {
+        return new TextDecoder("utf-8").decode(bytes);
+      } catch {
+        return null;
+      }
+    };
+    const baseText = decode(base.bytes);
+    const localText = decode(localBytes);
+    const serverText = decode(serverBytes);
+    if (baseText === null || localText === null || serverText === null) return null;
+    if (!baseText.includes("\n")) return null;
+    const newline = baseText.includes("\r\n") ? "\r\n" : "\n";
+    const split = (text: string) => text.split(/\r?\n/);
+    const baseLines = split(baseText);
+    const localLines = split(localText);
+    const serverLines = split(serverText);
+    if (baseLines.length > 5000 || localLines.length > 5000 || serverLines.length > 5000) return null;
+    interface Hunk {
+      start: number;
+      end: number;
+      lines: string[];
+    }
+    const hunkOf = (other: string[]): Hunk | null => {
+      let pre = 0;
+      while (pre < baseLines.length && pre < other.length && baseLines[pre] === other[pre]) pre++;
+      let suf = 0;
+      while (
+        suf < baseLines.length - pre &&
+        suf < other.length - pre &&
+        baseLines[baseLines.length - 1 - suf] === other[other.length - 1 - suf]
+      ) {
+        suf++;
+      }
+      const end = baseLines.length - suf;
+      const lines = other.slice(pre, other.length - suf);
+      if (pre === end && lines.length === 0) return null;
+      return { start: pre, end, lines };
+    };
+    const lh = hunkOf(localLines);
+    const sh = hunkOf(serverLines);
+    if (!lh && !sh) return null;
+    const changes: Hunk[] = [];
+    if (lh) changes.push(lh);
+    if (sh) changes.push(sh);
+    if (lh && sh) {
+      const lIns = lh.start === lh.end;
+      const sIns = sh.start === sh.end;
+      let overlap: boolean;
+      if (lIns && sIns) overlap = lh.start === sh.start;
+      else if (lIns) overlap = lh.start > sh.start && lh.start < sh.end;
+      else if (sIns) overlap = sh.start > lh.start && sh.start < lh.end;
+      else overlap = lh.start < sh.end && sh.start < lh.end;
+      if (overlap) return null;
+    }
+    changes.sort((a, b) => b.start - a.start);
+    let merged = baseLines.slice();
+    for (const h of changes) merged.splice(h.start, h.end - h.start, ...h.lines);
+    const mergedText = merged.join(newline);
+    const mergedBytes = new TextEncoder().encode(mergedText);
+    return { mergedBytes, serverBytes, serverVersion };
   }
 
   /** Removes the journal only if the local state still matches what was acknowledged. */
