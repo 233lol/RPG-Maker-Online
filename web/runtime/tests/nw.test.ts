@@ -43,6 +43,40 @@ test("nw require loads local CommonJS modules from game assets", () => {
   }
 });
 
+test("nw.Shortcut registers global hotkeys against window keydown", () => {
+  const prevWindow = (globalThis as any).window;
+  const listeners: Function[] = [];
+  (globalThis as any).window = {
+    innerWidth: 640,
+    innerHeight: 480,
+    addEventListener(type: string, fn: Function) {
+      if (type === "keydown") listeners.push(fn);
+    },
+  };
+  try {
+    const vfs = new VirtualFS("/rpg", "/rpg/www", [], () => null);
+    const fs = createFS(vfs, () => {});
+    const { nw } = installShims(
+      { game: { name: "G" }, virtual: { root: "/rpg", webroot: "/rpg/www" } },
+      fs,
+      { quit() {}, warn() {} }
+    );
+    let fired = 0;
+    const sc = new nw.Shortcut({ key: "Ctrl+Shift+K", active: () => fired++ });
+    assert.equal(nw.App.registerGlobalHotKey(sc), true);
+    const ev: any = { ctrlKey: true, shiftKey: true, altKey: false, metaKey: false, key: "K", preventDefault() {} };
+    for (const fn of listeners) fn(ev);
+    assert.equal(fired, 1);
+    nw.App.unregisterGlobalHotKey(sc);
+    for (const fn of listeners) fn(ev);
+    assert.equal(fired, 1);
+    assert.equal(nw.App.registerGlobalHotKey({ key: "" }), false);
+  } finally {
+    if (prevWindow === undefined) delete (globalThis as any).window;
+    else (globalThis as any).window = prevWindow;
+  }
+});
+
 test("nw shims provide clipboard text, process stdio and EventEmitter helpers", () => {
   const prevWindow = (globalThis as any).window;
   (globalThis as any).window = { innerWidth: 640, innerHeight: 480 };

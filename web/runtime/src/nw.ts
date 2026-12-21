@@ -159,6 +159,76 @@ export function installShims(
     },
   };
   const WindowNS = { get: () => win, open: (url: string) => { window.open(url, "_blank", "noopener"); return win; } };
+
+  // ---------- global shortcuts (nw.Shortcut / nw.App.registerGlobalHotKey) ----------
+  interface ShortcutBinding {
+    key: string;
+    active?: Function;
+    failed?: Function;
+  }
+  class NwShortcut {
+    key = "";
+    active?: Function;
+    failed?: Function;
+    constructor(options: any = {}) {
+      if (typeof options === "string") this.key = options;
+      else {
+        this.key = typeof options.key === "string" ? options.key : "";
+        this.active = typeof options.active === "function" ? options.active : undefined;
+        this.failed = typeof options.failed === "function" ? options.failed : undefined;
+      }
+    }
+  }
+  const globalShortcuts = new Map<string, ShortcutBinding>();
+  const normalizeShortcutKey = (key: string) => {
+    const parts = String(key || "")
+      .split("+")
+      .map((p) => p.trim())
+      .filter(Boolean);
+    const mods = new Set<string>();
+    let main = "";
+    for (const part of parts) {
+      const low = part.toLowerCase();
+      if (low === "ctrl" || low === "control" || low === "cmdorctrl") mods.add("ctrl");
+      else if (low === "alt") mods.add("alt");
+      else if (low === "shift") mods.add("shift");
+      else if (low === "meta" || low === "cmd" || low === "command" || low === "win" || low === "super") mods.add("meta");
+      else main = part;
+    }
+    if (!main) return null;
+    return { mods, key: main.toLowerCase() };
+  };
+  const onGlobalHotKey = (ev: KeyboardEvent) => {
+    if (!globalShortcuts.size) return;
+    const key = String((ev as any).key || "").toLowerCase();
+    for (const [id, binding] of globalShortcuts) {
+      const parsed = normalizeShortcutKey(binding.key);
+      if (!parsed) continue;
+      if (!!ev.ctrlKey !== parsed.mods.has("ctrl")) continue;
+      if (!!ev.altKey !== parsed.mods.has("alt")) continue;
+      if (!!ev.shiftKey !== parsed.mods.has("shift")) continue;
+      if (!!ev.metaKey !== parsed.mods.has("meta")) continue;
+      if (key !== parsed.key) continue;
+      try {
+        ev.preventDefault?.();
+      } catch {
+        /* ignore */
+      }
+      try {
+        binding.active?.();
+      } catch (e) {
+        console.error(e);
+      }
+      void id;
+      break;
+    }
+  };
+  try {
+    if (typeof window.addEventListener === "function") window.addEventListener("keydown", onGlobalHotKey, true);
+  } catch {
+    /* ignore */
+  }
+
   const AppNS: any = {
     argv: [],
     fullArgv: [],
@@ -170,6 +240,45 @@ export function installShims(
     crash() {},
     clearCache() {},
     getProxyForURL() { return ""; },
+    registerGlobalHotKey(shortcut: any, callback?: Function) {
+      const binding: ShortcutBinding =
+        shortcut instanceof NwShortcut
+          ? { key: shortcut.key, active: shortcut.active, failed: shortcut.failed }
+          : {
+              key: shortcut && typeof shortcut.key === "string" ? shortcut.key : "",
+              active: shortcut && typeof shortcut.active === "function" ? shortcut.active : callback,
+              failed: shortcut && typeof shortcut.failed === "function" ? shortcut.failed : undefined,
+            };
+      const parsed = normalizeShortcutKey(binding.key);
+      if (!parsed) {
+        try {
+          binding.failed?.("Invalid shortcut key");
+        } catch {
+          /* ignore */
+        }
+        return false;
+      }
+      binding.key = Array.from(parsed.mods)
+        .map((m): string => (m === "ctrl" ? "Ctrl" : m === "alt" ? "Alt" : m === "shift" ? "Shift" : "Meta"))
+        .concat(parsed.key.length === 1 ? parsed.key.toUpperCase() : parsed.key)
+        .join("+");
+      globalShortcuts.set(binding.key.toLowerCase(), binding);
+      return true;
+    },
+    unregisterGlobalHotKey(shortcut: any) {
+      const key = shortcut instanceof NwShortcut ? shortcut.key : shortcut && shortcut.key;
+      const parsed = normalizeShortcutKey(String(key || ""));
+      if (!parsed) return;
+      const norm = Array.from(parsed.mods)
+        .map((m): string => (m === "ctrl" ? "Ctrl" : m === "alt" ? "Alt" : m === "shift" ? "Shift" : "Meta"))
+        .concat(parsed.key.length === 1 ? parsed.key.toUpperCase() : parsed.key)
+        .join("+")
+        .toLowerCase();
+      globalShortcuts.delete(norm);
+    },
+    unregisterAllGlobalHotKeys() {
+      globalShortcuts.clear();
+    },
   };
   const ShellNS = {
     openExternal(url: string) {
@@ -221,7 +330,7 @@ export function installShims(
   }
   const nw: any = {
     App: AppNS, Window: WindowNS, Shell: ShellNS, Clipboard: ClipboardNS,
-    Menu: NwMenu, MenuItem: NwMenuItem, Tray: NwTray,
+    Menu: NwMenu, MenuItem: NwMenuItem, Tray: NwTray, Shortcut: NwShortcut,
   };
   nw.gui = nw;
 
