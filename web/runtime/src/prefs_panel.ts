@@ -3,9 +3,11 @@ import {
   DEFAULT_GAMEPAD_KEYS,
   PrefsStore,
   type GamepadAction,
+  type ExtraTouchKey,
   type GamepadDeadzone,
   type RuntimePrefs,
   type TouchButtonId,
+  type TouchButtonSize,
   type TouchLayout,
   type TouchOpacity,
   type TouchScale,
@@ -54,6 +56,10 @@ select {
   padding: 6px 8px; font: inherit; min-width: 130px;
 }
 input[type=checkbox] { width: 18px; height: 18px; accent-color: #8f9bff; }
+input[type=text] {
+  background: #23263a; color: #eef1ff; border: 1px solid rgba(255,255,255,.18); border-radius: 8px;
+  padding: 6px 8px; font: inherit; min-width: 140px;
+}
 .keys { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px 14px; margin-top: 12px; }
 .keys .row { border: 0; padding: 2px 0; }
 .keys select { min-width: 96px; }
@@ -224,6 +230,8 @@ export class PrefsPanel {
     const deadzoneVal = p.gamepadDeadzone || "medium";
     const vibrationVal = p.gamepadVibration !== false;
     const keys = { ...DEFAULT_KEYS, ...(p.keys || {}) };
+    const buttonSizes = p.buttonSizes || {};
+    const extraKeysText = (p.extraKeys || []).map((k) => `${k.code}:${k.label}`).join(", ");
     const gkeys: Record<GamepadAction, number> = { ...DEFAULT_GAMEPAD_KEYS };
     for (const id of Object.keys(DEFAULT_GAMEPAD_KEYS) as GamepadAction[]) {
       if ((id as string) in keys) gkeys[id] = (keys as any)[id];
@@ -269,6 +277,9 @@ export class PrefsPanel {
       <div class="row"><label>${tr("显示 F5/F8 调试键", "Show F5/F8 debug keys")}</label>
         <input type="checkbox" data-field="showDebugKeys"${debugKeysVal ? " checked" : ""} />
       </div>
+      <div class="row"><label>${tr("自定义额外按键（键码:标签，逗号分隔）", "Custom extra keys (code:label, comma separated)")}</label>
+        <input type="text" data-field="extraKeys" value="${extraKeysText.replace(/"/g, "&quot;")}" placeholder="117:F6, 118:F7" />
+      </div>
       <div class="row"><label>${tr("原生手柄（Gamepad API）", "Native gamepad (Gamepad API)")}</label>
         <input type="checkbox" data-field="gamepad"${gamepadVal ? " checked" : ""} />
       </div>
@@ -287,6 +298,17 @@ export class PrefsPanel {
         ${BUTTON_LABELS.map(
           (b) => `<div class="row"><label>${tr(b.zh, b.en)}</label><select data-key="${b.id}">${keyOptions(keys[b.id])}</select></div>`,
         ).join("")}
+      </div>
+      <div class="section-title">${tr("触屏单键大小", "Touch button sizes")}</div>
+      <div class="keys">
+        ${BUTTON_LABELS.map((b) => {
+          const val = buttonSizes[b.id] || "normal";
+          return `<div class="row"><label>${tr(b.zh, b.en)}</label><select data-btnsize="${b.id}">
+            <option value="small"${val === "small" ? " selected" : ""}>${tr("小", "Small")}</option>
+            <option value="normal"${val === "normal" ? " selected" : ""}>${tr("中", "Normal")}</option>
+            <option value="large"${val === "large" ? " selected" : ""}>${tr("大", "Large")}</option>
+          </select></div>`;
+        }).join("")}
       </div>
       <div class="section-title">${tr("原生手柄映射（可覆盖触屏键位）", "Native gamepad mapping (overrides touch keys)")}</div>
       <div class="keys">
@@ -418,6 +440,8 @@ export class PrefsPanel {
         showDebugKeys: false,
         touchPadOffset: { x: 0, y: 0 },
         touchActionsOffset: { x: 0, y: 0 },
+        buttonSizes: {},
+        extraKeys: [],
         gamepad: true,
         gamepadDeadzone: "medium",
         gamepadVibration: true,
@@ -451,6 +475,25 @@ export class PrefsPanel {
         const v = Number(s.value);
         if (id && v > 0) nextGamepadKeys[id] = v;
       });
+      const nextButtonSizes: Partial<Record<TouchButtonId, TouchButtonSize>> = {};
+      modal.querySelectorAll<HTMLSelectElement>("select[data-btnsize]").forEach((s) => {
+        const id = s.dataset.btnsize as TouchButtonId;
+        const v = s.value as TouchButtonSize;
+        if (id && (v === "small" || v === "normal" || v === "large")) nextButtonSizes[id] = v;
+      });
+      const extraText = modal.querySelector<HTMLInputElement>('input[data-field="extraKeys"]')?.value || "";
+      const nextExtraKeys: ExtraTouchKey[] = [];
+      for (const token of extraText.split(/[,;]+/)) {
+        const part = token.trim();
+        if (!part) continue;
+        const m = /^(\d+)(?:\s*[:=]\s*(.+))?$/.exec(part);
+        if (!m) continue;
+        const code = Number(m[1]);
+        if (!Number.isInteger(code) || code <= 0 || code > 255) continue;
+        const label = (m[2] || `K${code}`).trim().slice(0, 8);
+        nextExtraKeys.push({ code, label });
+        if (nextExtraKeys.length >= 8) break;
+      }
       const next: Partial<RuntimePrefs> = {
         touch,
         layout,
@@ -464,6 +507,8 @@ export class PrefsPanel {
         gamepadVibration,
         keys: nextKeys,
         gamepadKeys: nextGamepadKeys,
+        buttonSizes: nextButtonSizes,
+        extraKeys: nextExtraKeys,
       };
       this.store.update(next);
       this.onChange(this.store.prefs);

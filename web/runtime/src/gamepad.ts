@@ -185,10 +185,19 @@ export class GamepadController {
         if (y >= dead) states.down = true;
       };
       applyAxis(pad.axes[0] || 0, pad.axes[1] || 0);
-      if (states.left) nowDown.add(this.keys.left);
-      if (states.right) nowDown.add(this.keys.right);
-      if (states.up) nowDown.add(this.keys.up);
-      if (states.down) nowDown.add(this.keys.down);
+      const rightStates: StickState = { left: false, right: false, up: false, down: false };
+      const applyAxisTo = (target: StickState, x: number, y: number) => {
+        const dead = this.deadzone;
+        if (x <= -dead) target.left = true;
+        if (x >= dead) target.right = true;
+        if (y <= -dead) target.up = true;
+        if (y >= dead) target.down = true;
+      };
+      applyAxisTo(rightStates, pad.axes[2] || 0, pad.axes[3] || 0);
+      if (states.left || rightStates.left) nowDown.add(this.keys.left);
+      if (states.right || rightStates.right) nowDown.add(this.keys.right);
+      if (states.up || rightStates.up) nowDown.add(this.keys.up);
+      if (states.down || rightStates.down) nowDown.add(this.keys.down);
       const trigL = Math.max(Number(pad.buttons[6]?.value) || 0, Number(pad.axes[4]) || 0);
       const trigR = Math.max(Number(pad.buttons[7]?.value) || 0, Number(pad.axes[5]) || 0);
       if (trigL > 0.5) nowDown.add(this.keys.triggerL);

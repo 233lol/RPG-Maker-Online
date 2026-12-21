@@ -36,6 +36,14 @@ type Config struct {
 	BackupDir         string
 	BackupHours       int
 	BackupKeep        int
+	BootLazyMiB       int
+}
+
+func (c Config) bootLazyBytes() int64 {
+	if c.BootLazyMiB > 0 {
+		return int64(c.BootLazyMiB) << 20
+	}
+	return bootLazyBytesThreshold
 }
 
 func env(key, fallback string) string {
@@ -108,6 +116,7 @@ func loadConfig() Config {
 	flag.StringVar(&cfg.BackupDir, "backup-dir", env("RMO_BACKUP_DIR", ""), "directory for automatic backups (default <data>/backups)")
 	flag.IntVar(&cfg.BackupHours, "backup-hours", envNonNegInt("RMO_BACKUP_HOURS", 24), "automatic database backup interval in hours (0 disables)")
 	flag.IntVar(&cfg.BackupKeep, "backup-keep", envInt("RMO_BACKUP_KEEP", 7), "number of automatic database backups to keep")
+	flag.IntVar(&cfg.BootLazyMiB, "boot-lazy-mb", envInt("RMO_BOOT_LAZY_MB", 2), "total save size threshold (MiB) for lazy boot save loading")
 	flag.Parse()
 
 	if cfg.SnapshotLimit < 1 {

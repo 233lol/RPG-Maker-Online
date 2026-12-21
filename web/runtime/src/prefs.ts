@@ -7,7 +7,12 @@ export type TouchVisibility = "auto" | "on" | "off";
 export type TouchLayout = "default" | "left";
 export type TouchScale = "small" | "medium" | "large";
 export type TouchOpacity = "low" | "normal" | "high";
+export type TouchButtonSize = "small" | "normal" | "large";
 export type GamepadDeadzone = "low" | "medium" | "high";
+export interface ExtraTouchKey {
+  code: number;
+  label: string;
+}
 export type GamepadAction =
   | "a"
   | "b"
@@ -40,6 +45,8 @@ export interface RuntimePrefs {
   showDebugKeys?: boolean;
   touchPadOffset?: PointOffset;
   touchActionsOffset?: PointOffset;
+  buttonSizes?: Partial<Record<TouchButtonId, TouchButtonSize>>;
+  extraKeys?: ExtraTouchKey[];
   keys?: Partial<Record<TouchButtonId, number>>;
   gamepad?: boolean;
   gamepadDeadzone?: GamepadDeadzone;
@@ -105,6 +112,30 @@ export function normalizePrefs(input: any): RuntimePrefs {
   if (padOffset) out.touchPadOffset = padOffset;
   const actionsOffset = normOffset(raw.touchActionsOffset);
   if (actionsOffset) out.touchActionsOffset = actionsOffset;
+  if (raw.buttonSizes && typeof raw.buttonSizes === "object") {
+    const sizes: Partial<Record<TouchButtonId, TouchButtonSize>> = {};
+    for (const id of Object.keys(DEFAULT_KEYS) as TouchButtonId[]) {
+      const v = raw.buttonSizes[id];
+      if (v === "small" || v === "normal" || v === "large") sizes[id] = v;
+    }
+    if (Object.keys(sizes).length) out.buttonSizes = sizes;
+  }
+  if (Array.isArray(raw.extraKeys)) {
+    const extras: ExtraTouchKey[] = [];
+    for (const item of raw.extraKeys.slice(0, 8)) {
+      let code = NaN;
+      let label = "";
+      if (typeof item === "number") code = Number(item);
+      else if (item && typeof item === "object") {
+        code = Number(item.code);
+        label = typeof item.label === "string" ? item.label.trim().slice(0, 8) : "";
+      }
+      if (!Number.isInteger(code) || code <= 0 || code > 255) continue;
+      if (!label) label = `K${code}`;
+      extras.push({ code, label });
+    }
+    if (extras.length) out.extraKeys = extras;
+  }
   if (raw.keys && typeof raw.keys === "object") {
     const keys: Partial<Record<TouchButtonId, number>> = {};
     for (const id of Object.keys(DEFAULT_KEYS) as TouchButtonId[]) {

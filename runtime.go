@@ -361,7 +361,7 @@ func (a *App) buildBootPayload(g Game, u User, managerURL, revision string, meta
 	for _, f := range files {
 		totalSaveBytes += int64(len(f.Data))
 	}
-	lazySaveData := totalSaveBytes > bootLazyBytesThreshold
+	lazySaveData := totalSaveBytes > a.cfg.bootLazyBytes()
 	bootFiles := make([]bootFile, 0, len(files))
 	for _, f := range files {
 		bf := bootFile{Name: f.Name, Version: f.Version}

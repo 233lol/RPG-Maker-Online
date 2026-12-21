@@ -112,6 +112,31 @@ declare global {
 
   // ---------- audio autoplay unlock tracking ----------
   const audioContexts: any[] = [];
+  const pendingMedia: any[] = [];
+  try {
+    const mediaProto: any = typeof HTMLMediaElement !== "undefined" ? HTMLMediaElement.prototype : null;
+    if (mediaProto && typeof mediaProto.play === "function" && !mediaProto.__rmoWrapped) {
+      const originalPlay = mediaProto.play;
+      mediaProto.play = function (this: any, ...args: any[]) {
+        const result = originalPlay.apply(this, args);
+        if (result && typeof result.catch === "function") {
+          result.catch((err: any) => {
+            if (err && (err.name === "NotAllowedError" || /user gesture|interact/i.test(String(err.message || "")))) {
+              try {
+                if (!pendingMedia.includes(this)) pendingMedia.push(this);
+              } catch {
+                /* ignore */
+              }
+            }
+          });
+        }
+        return result;
+      };
+      mediaProto.__rmoWrapped = true;
+    }
+  } catch {
+    /* ignore */
+  }
   try {
     const OrigAudioContext: any = (window as any).AudioContext || (window as any).webkitAudioContext;
     if (typeof OrigAudioContext === "function") {
@@ -319,6 +344,14 @@ declare global {
         /* ignore */
       }
     }
+    for (const el of pendingMedia.splice(0)) {
+      try {
+        const p = el?.play?.();
+        if (p && typeof p.catch === "function") p.catch(() => {});
+      } catch {
+        /* ignore */
+      }
+    }
     ui?.hideAudioHint();
   };
   document.addEventListener("pointerdown", unlockAudio, true);
@@ -326,7 +359,7 @@ declare global {
   document.addEventListener("keydown", unlockAudio, true);
   const checkAudioHint = () => {
     if (audioUnlocked) return;
-    if (audioContexts.some((ctx) => ctx && ctx.state === "suspended")) ui?.showAudioHint();
+    if (pendingMedia.length > 0 || audioContexts.some((ctx) => ctx && ctx.state === "suspended")) ui?.showAudioHint();
   };
   window.setTimeout(checkAudioHint, 600);
   window.setInterval(checkAudioHint, 1200);
@@ -353,6 +386,8 @@ declare global {
       ui?.touch.applyLayout(prefs.layout === "left" ? "left" : "default");
       ui?.touch.applyScale(prefs.touchScale || "medium");
       ui?.touch.applyOpacity(prefs.touchOpacity || "normal");
+      ui?.touch.applyButtonSizes(prefs.buttonSizes);
+      ui?.touch.applyExtraKeys(prefs.extraKeys || []);
       ui?.touch.applyShowDebug(!!prefs.showDebugKeys);
       ui?.touch.applyOffsets(prefs.touchPadOffset, prefs.touchActionsOffset);
       ui?.setStatusVisible(!prefs.hideStatus);

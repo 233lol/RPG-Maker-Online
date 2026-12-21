@@ -2,8 +2,10 @@ import { browserIsEnglish } from "./util";
 import { dispatchKey } from "./input";
 import {
   DEFAULT_KEYS,
+  type ExtraTouchKey,
   type PointOffset,
   type TouchButtonId,
+  type TouchButtonSize,
   type TouchLayout,
   type TouchOpacity,
   type TouchScale,
@@ -45,10 +47,11 @@ const CSS = `
 }
 .rmo-touch .debug {
   position: fixed; left: calc(12px + env(safe-area-inset-left)); top: calc(12px + env(safe-area-inset-top));
-  display: flex; gap: 8px; pointer-events: none;
+  display: flex; flex-wrap: wrap; gap: 8px; pointer-events: none; max-width: 60vw;
 }
 .rmo-touch .debug.hidden { display: none; }
-.rmo-touch .debug .tbtn { position: static; width: 44px; height: 34px; border-radius: 12px; font-size: 12px; }
+.rmo-touch .debug:not(.show-debug) .debug-key { display: none; }
+.rmo-touch .debug .tbtn { position: static; min-width: 44px; padding: 0 8px; height: 34px; border-radius: 12px; font-size: 12px; }
 .rmo-touch.editing .pad, .rmo-touch.editing .actions {
   pointer-events: auto; touch-action: none; cursor: move;
   outline: 2px dashed rgba(180, 200, 255, .75); outline-offset: 4px; border-radius: 16px;
@@ -70,6 +73,7 @@ const CSS = `
   backdrop-filter: blur(6px); -webkit-backdrop-filter: blur(6px);
   font: 700 17px/1 "Microsoft YaHei UI", system-ui, sans-serif;
   opacity: var(--rmo-touch-opacity);
+  transform: scale(var(--rmo-btn-scale, 1)); transform-origin: center;
   transition: background .08s ease, border-color .08s ease, transform .08s ease, opacity .12s ease;
   outline: none; -webkit-appearance: none; appearance: none;
 }
@@ -77,7 +81,7 @@ const CSS = `
 .rmo-touch .tbtn small { font-size: 9.5px; font-weight: 600; opacity: .62; letter-spacing: .5px; }
 .rmo-touch .tbtn.pressed {
   background: rgba(127, 143, 255, .58); border-color: rgba(200, 208, 255, .9);
-  transform: scale(.94); color: #fff;
+  transform: scale(calc(var(--rmo-btn-scale, 1) * .94)); color: #fff;
 }
 .rmo-touch .pad .tbtn { width: 54px; height: 54px; border-radius: 16px; }
 .rmo-touch .pad .up { left: 54px; top: 0; }
@@ -164,6 +168,9 @@ export class TouchControls {
   private editMode = false;
   private padOffset: PointOffset = { x: 0, y: 0 };
   private actionsOffset: PointOffset = { x: 0, y: 0 };
+  private showDebug = false;
+  private extraKeys: ExtraTouchKey[] = [];
+  private buttonSizes: Partial<Record<TouchButtonId, TouchButtonSize>> = {};
   onToggle?: (visible: boolean) => void;
   onOffsetsChange?: (pad: PointOffset, actions: PointOffset) => void;
 
@@ -208,8 +215,8 @@ export class TouchControls {
         <button type="button" tabindex="-1" class="tbtn a" data-btn="a" data-key="90" aria-label="${label("确认", "Confirm")}">A<small>${label("确认", "Confirm")}</small></button>
       </div>
       <div class="debug hidden">
-        <button type="button" tabindex="-1" class="tbtn" data-btn="f5" data-key="116" aria-label="F5">F5</button>
-        <button type="button" tabindex="-1" class="tbtn" data-btn="f8" data-key="119" aria-label="F8">F8</button>
+        <button type="button" tabindex="-1" class="tbtn debug-key" data-btn="f5" data-key="116" aria-label="F5">F5</button>
+        <button type="button" tabindex="-1" class="tbtn debug-key" data-btn="f8" data-key="119" aria-label="F8">F8</button>
       </div>
       <button type="button" tabindex="-1" class="edit-done" aria-label="${label("完成布局调整", "Done editing layout")}">${label("完成", "Done")}</button>
       <div class="rotate-hint">${label("横屏游玩体验更佳", "Landscape mode works best")}</div>
@@ -258,13 +265,7 @@ export class TouchControls {
       this.onToggle?.(next);
     });
 
-    this.layer.querySelectorAll<HTMLButtonElement>("[data-key]").forEach((btn) => {
-      btn.addEventListener("pointerdown", (e) => this.press(btn, e));
-      btn.addEventListener("pointerup", (e) => this.release(e));
-      btn.addEventListener("pointercancel", (e) => this.release(e));
-      btn.addEventListener("lostpointercapture", (e) => this.release(e));
-      btn.addEventListener("contextmenu", (e) => e.preventDefault());
-    });
+    this.layer.querySelectorAll<HTMLButtonElement>("[data-key]").forEach((btn) => this.wireTouchButton(btn));
 
     window.addEventListener("blur", () => this.releaseAll());
     document.addEventListener("visibilitychange", () => {
@@ -306,12 +307,57 @@ export class TouchControls {
     }
   }
 
+  private wireTouchButton(btn: HTMLButtonElement) {
+    btn.addEventListener("pointerdown", (e) => this.press(btn, e));
+    btn.addEventListener("pointerup", (e) => this.release(e));
+    btn.addEventListener("pointercancel", (e) => this.release(e));
+    btn.addEventListener("lostpointercapture", (e) => this.release(e));
+    btn.addEventListener("contextmenu", (e) => e.preventDefault());
+  }
+
+  private updateDebugVisibility() {
+    if (!this.debugEl) return;
+    this.debugEl.classList.toggle("show-debug", this.showDebug);
+    this.debugEl.classList.toggle("hidden", !(this.showDebug || this.extraKeys.length > 0));
+  }
+
   applyShowDebug(show: boolean) {
-    try {
-      this.debugEl?.classList.toggle("hidden", !show);
-    } catch {
-      /* ignore */
+    this.showDebug = !!show;
+    this.updateDebugVisibility();
+  }
+
+  applyExtraKeys(keys: ExtraTouchKey[]) {
+    this.extraKeys = Array.isArray(keys) ? keys.slice(0, 8) : [];
+    if (!this.debugEl) return;
+    this.debugEl.querySelectorAll(".extra-key").forEach((el) => el.remove());
+    for (const key of this.extraKeys) {
+      const btn = document.createElement("button");
+      btn.type = "button";
+      btn.tabIndex = -1;
+      btn.className = "tbtn extra-key";
+      btn.dataset.btn = "extra_" + key.code;
+      btn.dataset.key = String(key.code);
+      btn.textContent = key.label || `K${key.code}`;
+      btn.setAttribute("aria-label", key.label || `K${key.code}`);
+      this.wireTouchButton(btn);
+      this.debugEl.appendChild(btn);
     }
+    this.applyButtonSizes(this.buttonSizes);
+    this.updateDebugVisibility();
+  }
+
+  applyButtonSizes(sizes?: Partial<Record<TouchButtonId, TouchButtonSize>>) {
+    this.buttonSizes = { ...(sizes || {}) };
+    const scaleMap: Record<TouchButtonSize, number> = { small: 0.78, normal: 1, large: 1.22 };
+    this.layer.querySelectorAll<HTMLButtonElement>("[data-btn]").forEach((btn) => {
+      const id = btn.dataset.btn as TouchButtonId;
+      if (id && id in DEFAULT_KEYS) {
+        const size = this.buttonSizes[id] || "normal";
+        btn.style.setProperty("--rmo-btn-scale", String(scaleMap[size] || 1));
+      } else {
+        btn.style.removeProperty("--rmo-btn-scale");
+      }
+    });
   }
 
   applyOffsets(pad?: PointOffset, actions?: PointOffset) {
