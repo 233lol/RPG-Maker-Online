@@ -349,7 +349,7 @@ func unsafePath(p string) bool {
 	return false
 }
 
-func (a *App) serveStaticGameFile(w http.ResponseWriter, r *http.Request, root *os.Root, rootRel, displayName string) {
+func (a *App) serveStaticGameFile(w http.ResponseWriter, r *http.Request, root *os.Root, rootRel, displayName, cacheNS string) {
 	f, err := root.Open(filepath.FromSlash(strings.TrimPrefix(rootRel, "/")))
 	if err != nil {
 		http.NotFound(w, r)
@@ -389,10 +389,17 @@ func (a *App) serveStaticGameFile(w http.ResponseWriter, r *http.Request, root *
 	if compressible && st.Size() >= smallGzipThreshold && st.Size() <= 32<<20 &&
 		acceptsGzip(r) && r.Header.Get("Range") == "" &&
 		(r.Method == http.MethodGet || r.Method == http.MethodHead) {
+		cacheKey := "static|" + cacheNS + "|" + rootRel + "|" + etag
+		if gz, ok := responseGzipCache.get(cacheKey); ok {
+			h.Set("Content-Encoding", "gzip")
+			http.ServeContent(w, r, path.Base(displayName), st.ModTime(), bytes.NewReader(gz))
+			return
+		}
 		raw, readErr := io.ReadAll(io.LimitReader(f, 32<<20))
 		if readErr == nil && int64(len(raw)) == st.Size() {
+			gz := gzipBytesCached(cacheKey, raw)
 			h.Set("Content-Encoding", "gzip")
-			http.ServeContent(w, r, path.Base(displayName), st.ModTime(), bytes.NewReader(gzipBytes(raw)))
+			http.ServeContent(w, r, path.Base(displayName), st.ModTime(), bytes.NewReader(gz))
 			return
 		}
 		_, _ = f.Seek(0, io.SeekStart)
@@ -464,7 +471,7 @@ func (a *App) serveGameAsset(w http.ResponseWriter, r *http.Request, g Game, u U
 				return
 			}
 			defer cheatRoot.Close()
-			a.serveStaticGameFile(w, r, cheatRoot, strings.TrimPrefix(relURL, "cheat/"), relURL)
+			a.serveStaticGameFile(w, r, cheatRoot, strings.TrimPrefix(relURL, "cheat/"), relURL, "cheatdir|"+a.cfg.CheatDir)
 			return
 		}
 		if !a.localCheatExists(root, webRel) && a.embeddedCheatEnabled() {
@@ -473,7 +480,7 @@ func (a *App) serveGameAsset(w http.ResponseWriter, r *http.Request, g Game, u U
 		}
 	}
 	full := filepath.ToSlash(filepath.Join(webRel, filepath.FromSlash(relURL)))
-	a.serveStaticGameFile(w, r, root, full, relURL)
+	a.serveStaticGameFile(w, r, root, full, relURL, "game|"+g.Key+"|"+g.RootPath)
 }
 
 // ---------- runtime API (on game host) ----------

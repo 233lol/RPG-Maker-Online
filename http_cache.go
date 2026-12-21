@@ -3,6 +3,7 @@ package main
 import (
 	"bytes"
 	"compress/gzip"
+	"container/list"
 	"fmt"
 	"hash/fnv"
 	"io"
@@ -21,6 +22,75 @@ func fileETag(mod time.Time, size int64) string {
 const smallGzipThreshold = 256
 
 var gzipPool = sync.Pool{New: func() any { return gzip.NewWriter(io.Discard) }}
+
+// gzipCache is a bounded LRU cache for compressed response bodies. Game assets
+// are immutable in practice, so caching the gzip stream avoids re-reading and
+// recompressing large JS/JSON files on every client request.
+type gzipCache struct {
+	mu       sync.Mutex
+	maxBytes int64
+	maxEntry int
+	bytes    int64
+	ll       *list.List
+	entries  map[string]*list.Element
+}
+
+type gzipCacheEntry struct {
+	key  string
+	data []byte
+}
+
+func newGzipCache(maxBytes int64, maxEntry int) *gzipCache {
+	return &gzipCache{maxBytes: maxBytes, maxEntry: maxEntry, ll: list.New(), entries: map[string]*list.Element{}}
+}
+
+func (c *gzipCache) get(key string) ([]byte, bool) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	elem, ok := c.entries[key]
+	if !ok {
+		return nil, false
+	}
+	c.ll.MoveToFront(elem)
+	return elem.Value.(*gzipCacheEntry).data, true
+}
+
+func (c *gzipCache) put(key string, data []byte) []byte {
+	if len(data) == 0 || (c.maxEntry > 0 && len(data) > c.maxEntry) {
+		return data
+	}
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	if elem, ok := c.entries[key]; ok {
+		entry := elem.Value.(*gzipCacheEntry)
+		c.bytes -= int64(len(entry.data))
+		entry.data = data
+		c.bytes += int64(len(data))
+		c.ll.MoveToFront(elem)
+	} else {
+		elem := c.ll.PushFront(&gzipCacheEntry{key: key, data: data})
+		c.entries[key] = elem
+		c.bytes += int64(len(data))
+	}
+	for c.bytes > c.maxBytes {
+		back := c.ll.Back()
+		if back == nil {
+			break
+		}
+		entry := back.Value.(*gzipCacheEntry)
+		c.ll.Remove(back)
+		delete(c.entries, entry.key)
+		c.bytes -= int64(len(entry.data))
+	}
+	return data
+}
+
+const (
+	gzipCacheMaxBytes = 64 << 20
+	gzipCacheMaxEntry = 8 << 20
+)
+
+var responseGzipCache = newGzipCache(gzipCacheMaxBytes, gzipCacheMaxEntry)
 
 // acceptsGzip reports whether the client explicitly accepts gzip (honoring q=0
 // and wildcard encodings).
@@ -93,6 +163,16 @@ func gzipBytes(data []byte) []byte {
 	return buf.Bytes()
 }
 
+// gzipBytesCached returns a cached gzip stream for key, compressing and caching
+// data on a miss. Keys must uniquely identify the uncompressed content.
+func gzipBytesCached(key string, data []byte) []byte {
+	if gz, ok := responseGzipCache.get(key); ok {
+		return gz
+	}
+	gz := gzipBytes(data)
+	return responseGzipCache.put(key, gz)
+}
+
 // serveBytesCached serves an in-memory response with ETag revalidation and
 // gzip negotiation. cacheControl must be a complete Cache-Control value.
 func serveBytesCached(w http.ResponseWriter, r *http.Request, name string, data []byte, ct, cacheControl, etag string) {
@@ -109,7 +189,8 @@ func serveBytesCached(w http.ResponseWriter, r *http.Request, name string, data 
 	}
 	body := data
 	if compressible && len(data) >= smallGzipThreshold && acceptsGzip(r) && r.Header.Get("Range") == "" {
-		body = gzipBytes(data)
+		cacheKey := etag + "|" + ct + "|" + strconv.Itoa(len(data))
+		body = gzipBytesCached(cacheKey, data)
 		h.Set("Content-Encoding", "gzip")
 	}
 	http.ServeContent(w, r, name, time.Time{}, bytes.NewReader(body))
