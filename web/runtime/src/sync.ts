@@ -177,6 +177,7 @@ export class Syncer {
   private channel: BroadcastChannel | null = null;
   private tabId = Math.random().toString(36).slice(2);
   private peerChanged = false;
+  private lockName = "";
   onRemoteFilesChanged?: (names: string[]) => void;
 
   constructor(
@@ -198,12 +199,33 @@ export class Syncer {
     }
     try {
       const gameKey = boot.game && boot.game.key;
+      if (gameKey) this.lockName = `rmo-sync:${boot.user?.id ?? 0}:${gameKey}`;
       if (gameKey && typeof BroadcastChannel !== "undefined") {
         this.channel = new BroadcastChannel(`rmo-sync:${boot.user?.id ?? 0}:${gameKey}`);
         this.channel.onmessage = (ev) => this.onPeerMessage(ev);
       }
     } catch {
       this.channel = null;
+    }
+  }
+
+  private async acquireSyncLock(): Promise<() => void> {
+    const locks = typeof navigator !== "undefined" ? (navigator as any).locks : null;
+    if (!locks || !this.lockName || typeof locks.request !== "function") return () => {};
+    try {
+      let release: () => void = () => {};
+      await new Promise<void>((resolve, reject) => {
+        const request = locks.request(this.lockName, { mode: "exclusive" }, () => {
+          resolve();
+          return new Promise<void>((done) => {
+            release = done;
+          });
+        });
+        if (request && typeof request.catch === "function") request.catch(reject);
+      });
+      return release;
+    } catch {
+      return () => {};
     }
   }
 
@@ -437,6 +459,7 @@ export class Syncer {
     if (this.pulling || this.running || this.state === "auth") return;
     if (this.state === "conflict" || this.state === "error" || this.state === "syncing") return;
     this.pulling = true;
+    const releaseLock = await this.acquireSyncLock();
     const controller = typeof AbortController !== "undefined" ? new AbortController() : null;
     const timeout =
       controller && this.requestTimeoutMs > 0
@@ -525,6 +548,7 @@ export class Syncer {
       /* best-effort; focus/online events will retry */
     } finally {
       if (timeout !== null) clearTimeout(timeout);
+      releaseLock();
       this.pulling = false;
     }
   }
@@ -709,6 +733,7 @@ export class Syncer {
   private async run() {
     if (this.running || this.state === "auth") return;
     this.running = true;
+    const releaseLock = await this.acquireSyncLock();
     let failed = false;
     try {
       for (let guard = 0; guard < 1000; guard++) {
@@ -738,6 +763,7 @@ export class Syncer {
       this.schedule(this.retryDelay);
       this.retryDelay = Math.min(this.retryDelay * 2, 10000);
     } finally {
+      releaseLock();
       this.running = false;
       if (!failed && this.state === "syncing" && !this.timer && this.pendingOps().length === 0) {
         this.setState(this.conflicts.length ? "conflict" : "synced", this.conflicts.length ? this.conflictMessage(this.conflicts[0]) : "");
