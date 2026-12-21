@@ -187,6 +187,7 @@ var errorPrefixes = []errorPrefix{
 	{`存档文件过大：`, `Save file is too large: `},
 	{`非法存档文件名：`, `Invalid save file name: `},
 	{`快照数量已达上限（`, `Snapshot limit reached (`},
+	{`插件存储超出容量限制（`, `Plugin storage limit exceeded (`},
 	{`游戏原目录不存在：`, `Game source directory does not exist: `},
 }
 

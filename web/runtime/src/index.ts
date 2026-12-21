@@ -22,6 +22,8 @@ interface Boot {
   files: { name: string; version: number; data?: string }[];
   tombstones?: { name: string; version: number }[];
   storage?: StorageBootEntry[];
+  storageLimits?: { maxEntries?: number; maxTotalBytes?: number; maxValueBytes?: number };
+  storageUsage?: { count?: number; bytes?: number };
   prefs?: Record<string, any>;
   prefsVersion?: number;
   managerUrl: string;
@@ -470,6 +472,15 @@ declare global {
     gamepad.setEnabled(prefs.gamepad !== false);
     prefsPanel?.setTouchVisible(!!ui?.touch.isShown);
   };
+  const formatStorageSize = (bytes: number): string => {
+    const n = Number(bytes) || 0;
+    if (n >= 1 << 20) {
+      const mb = n / (1 << 20);
+      return (Number.isInteger(mb) ? mb.toFixed(0) : mb.toFixed(1)) + " MB";
+    }
+    if (n >= 1024) return Math.max(1, Math.round(n / 1024)) + " KB";
+    return n + " B";
+  };
   const formatStateText = (state: string): string => {
     if (state === "synced") return tr("已同步", "Synced");
     if (state === "syncing") return tr("同步中", "Syncing");
@@ -526,7 +537,7 @@ declare global {
           : st.lastSyncedAt > 0
             ? tr("已同步", "Synced") + ` · ${new Date(st.lastSyncedAt).toLocaleTimeString()}`
             : tr("暂无变化", "No changes yet");
-        storageText += ` · ${st.entries} ${tr("项", "entries")}`;
+        storageText += ` · ${st.entries}/${st.maxEntries} ${tr("项", "entries")} · ${formatStorageSize(st.bytes)} / ${formatStorageSize(st.maxTotalBytes)}`;
         if (st.lastWarning) storageText += ` · ${st.lastWarning}`;
         const gp = gamepad.getStatus();
         let gpText = !gp.enabled

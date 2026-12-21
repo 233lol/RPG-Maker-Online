@@ -67,6 +67,7 @@ func (a *App) clearCaches() {
 }
 
 func NewApp(cfg Config, store *Store) (*App, error) {
+	store.SetStorageLimits(cfg.storageLimits())
 	cheatFS, cheatEmbedded := embeddedCheatFS()
 	a := &App{cfg: cfg, store: store, web: adminDistFS(), summaryCache: map[string]SaveSummary{}, gameDataCache: map[gameDataCacheKey]*gameData{}, bootCache: map[bootCacheKey]bootCacheEntry{}, cheatFS: cheatFS, cheatEmbedded: cheatEmbedded, loginAttempts: map[string]*loginAttempt{}}
 	idx, err := fs.ReadFile(a.web, "index.html")

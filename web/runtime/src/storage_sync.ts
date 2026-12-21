@@ -15,9 +15,16 @@ export interface StorageBootEntry {
   version: number;
 }
 
+interface StorageLimitsBoot {
+  maxEntries?: number;
+  maxTotalBytes?: number;
+  maxValueBytes?: number;
+}
+
 interface BootStorage {
   apiBase: string;
   storage?: StorageBootEntry[];
+  storageLimits?: StorageLimitsBoot;
   game?: { key?: string };
   user?: { id?: number };
 }
@@ -469,7 +476,11 @@ async function applyIDBEntry(entry: StorageEntry, server: Map<string, ServerEntr
   }
 }
 
-async function scanLocalIDB(onlyStores?: Set<string>): Promise<{ values: Map<string, string>; present: Set<string>; complete: boolean; oversized: string[] }> {
+async function scanLocalIDB(
+  onlyStores?: Set<string>,
+  maxValueBytes: number = MAX_VALUE_BYTES
+): Promise<{ values: Map<string, string>; present: Set<string>; complete: boolean; oversized: string[] }> {
+  const effectiveValueLimit = maxValueBytes > 0 ? maxValueBytes : MAX_VALUE_BYTES;
   const values = new Map<string, string>();
   const present = new Set<string>();
   const oversized: string[] = [];
@@ -530,7 +541,7 @@ async function scanLocalIDB(onlyStores?: Set<string>): Promise<{ values: Map<str
             } catch {
               serialized = undefined;
             }
-            if (serialized !== undefined && utf8ByteLength(serialized) <= MAX_VALUE_BYTES) {
+            if (serialized !== undefined && utf8ByteLength(serialized) <= effectiveValueLimit) {
               values.set(skey, serialized);
             } else {
               complete = false;
@@ -558,6 +569,10 @@ async function scanLocalIDB(onlyStores?: Set<string>): Promise<{ values: Map<str
 export class StorageSyncer {
   private boot: BootStorage;
   private server = new Map<string, ServerEntry>();
+  private serverBytes = 0;
+  private maxValueBytes = MAX_VALUE_BYTES;
+  private maxTotalBytes = 4 << 20;
+  private maxEntries = 500;
   private meta: Record<string, number> = {};
   private priorMeta: Record<string, number> = {};
   // Cloud entries whose initial restore into localStorage/IndexedDB failed.
@@ -591,6 +606,10 @@ export class StorageSyncer {
       lastError: this.lastError,
       lastWarning: Array.from(this.warnedMessages).slice(-1)[0] || "",
       entries: this.server.size,
+      bytes: this.serverBytes,
+      maxEntries: this.maxEntries,
+      maxTotalBytes: this.maxTotalBytes,
+      maxValueBytes: this.maxValueBytes,
     };
   }
   private lsTimer: number | null = null;
@@ -650,8 +669,13 @@ export class StorageSyncer {
 
   constructor(boot: BootStorage) {
     this.boot = boot;
+    const limits = boot.storageLimits || {};
+    if (typeof limits.maxValueBytes === "number" && limits.maxValueBytes > 0) this.maxValueBytes = Math.floor(limits.maxValueBytes);
+    if (typeof limits.maxTotalBytes === "number" && limits.maxTotalBytes > 0) this.maxTotalBytes = Math.floor(limits.maxTotalBytes);
+    if (typeof limits.maxEntries === "number" && limits.maxEntries > 0) this.maxEntries = Math.floor(limits.maxEntries);
     for (const e of boot.storage || []) {
       this.server.set(e.key, { value: e.value, version: e.version });
+      this.serverBytes += utf8ByteLength(e.value);
     }
     this.meta = this.readMeta();
     this.priorMeta = { ...this.meta };
@@ -710,7 +734,7 @@ export class StorageSyncer {
       if (key.startsWith(LS_PREFIX)) {
         const lk = key.slice(LS_PREFIX.length);
         let restored = false;
-        if (utf8ByteLength(val.value) <= MAX_VALUE_BYTES) {
+        if (utf8ByteLength(val.value) <= this.maxValueBytes) {
           try {
             if (localStorage.getItem(lk) !== val.value) localStorage.setItem(lk, val.value);
             restored = localStorage.getItem(lk) === val.value;
@@ -927,6 +951,18 @@ export class StorageSyncer {
     }
   }
 
+  private limitKB(bytes: number): number {
+    return Math.max(1, Math.round(bytes / 1024));
+  }
+
+  private limitMB(bytes: number): string {
+    if (bytes >= 1 << 20) {
+      const mb = bytes / (1 << 20);
+      return (Number.isInteger(mb) ? mb.toFixed(0) : mb.toFixed(1)) + " MB";
+    }
+    return this.limitKB(bytes) + " KB";
+  }
+
   private warnOversized(source: string, keys: string[]): void {
     const unique = Array.from(new Set(keys));
     if (!unique.length) return;
@@ -935,7 +971,7 @@ export class StorageSyncer {
       .map((k) => (k.length > 48 ? k.slice(0, 45) + "…" : k))
       .join(", ");
     const extra = unique.length > 3 ? ` 等 ${unique.length} 条` : "";
-    this.warn(`部分 ${source} 插件数据超过单条 256 KB 上限，未同步到云端：${sample}${extra}`);
+    this.warn(`部分 ${source} 插件数据超过单条 ${this.limitKB(this.maxValueBytes)} KB 上限，未同步到云端：${sample}${extra}`);
   }
 
   private async pollLocalStorage(): Promise<boolean> {
@@ -977,7 +1013,7 @@ export class StorageSyncer {
       this.unrestoredLS.delete(skey);
       const sv = this.server.get(skey);
       if (!sv || sv.value !== value) {
-        if (utf8ByteLength(value) > MAX_VALUE_BYTES) {
+        if (utf8ByteLength(value) > this.maxValueBytes) {
           oversized.push(key);
           continue;
         }
@@ -1008,14 +1044,14 @@ export class StorageSyncer {
         onlyStores = new Set(this.dirtyIDBStores);
         this.dirtyIDBStores.clear();
       }
-      let { values, present, complete, oversized } = await scanLocalIDB(onlyStores);
+      let { values, present, complete, oversized } = await scanLocalIDB(onlyStores, this.maxValueBytes);
       if (this.sawIDBClear) {
         this.sawIDBClear = false;
         onlyStores = undefined;
         const hadCloud = Array.from(this.server.keys()).some((k) => k.startsWith(IDB_PREFIX) || k.startsWith(IDB_META_PREFIX));
         if (hadCloud) {
           await this.restoreIDB();
-          const scanned = await scanLocalIDB();
+          const scanned = await scanLocalIDB(undefined, this.maxValueBytes);
           values = scanned.values;
           present = scanned.present;
           complete = scanned.complete;
@@ -1056,13 +1092,17 @@ export class StorageSyncer {
   private applyServerState(e: StorageEntry) {
     this.unrestoredLS.delete(e.key);
     this.unrestoredIDB.delete(e.key);
+    const prev = this.server.get(e.key);
+    if (prev) this.serverBytes -= utf8ByteLength(prev.value);
     if (e.deleted) {
       this.server.delete(e.key);
       delete this.meta[e.key];
     } else {
       this.server.set(e.key, { value: e.value, version: e.version });
+      this.serverBytes += utf8ByteLength(e.value);
       this.meta[e.key] = e.version;
     }
+    if (this.serverBytes < 0) this.serverBytes = 0;
     this.persistMeta();
   }
 
@@ -1080,7 +1120,11 @@ export class StorageSyncer {
       if (!res.ok) {
         this.lastError = `HTTP ${res.status}`;
         if (res.status === 413) {
-          this.warn("插件存储超出容量限制，部分数据未能同步到云端（最多 500 条 / 4 MB，单条 256 KB）");
+          this.warn(
+            `插件存储超出容量限制，部分数据未能同步到云端（最多 ${this.maxEntries} 条 / ${this.limitMB(
+              this.maxTotalBytes
+            )}，单条 ${this.limitKB(this.maxValueBytes)} KB）`
+          );
         } else if (res.status === 401) {
           this.warn("运行会话已过期，插件存储无法同步；请返回管理器重新启动游戏");
         } else if (res.status >= 400) {

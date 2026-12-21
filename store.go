@@ -27,9 +27,26 @@ var (
 	errSnapshotLocked = errors.New("snapshot is locked")
 )
 
+// StorageLimits bounds plugin storage per user and game.
+type StorageLimits struct {
+	MaxValueBytes int
+	MaxTotalBytes int
+	MaxEntries    int
+}
+
+func defaultStorageLimits() StorageLimits {
+	return StorageLimits{
+		MaxValueBytes: storageMaxValueBytes,
+		MaxTotalBytes: storageMaxTotalBytes,
+		MaxEntries:    storageMaxEntries,
+	}
+}
+
 type Store struct {
 	db     *sql.DB
 	dbPath string
+
+	storageLimits StorageLimits
 
 	// Read-through caches for hot game-host lookups. All writes in this file
 	// invalidate the corresponding cache after committing their DB changes.
@@ -105,6 +122,33 @@ type Revision struct {
 	Data      []byte `json:"-"`
 }
 
+// SetStorageLimits applies non-positive fields as defaults and is intended to
+// be called once at startup before serving requests.
+func (s *Store) SetStorageLimits(l StorageLimits) {
+	d := defaultStorageLimits()
+	if l.MaxValueBytes <= 0 {
+		l.MaxValueBytes = d.MaxValueBytes
+	}
+	if l.MaxTotalBytes <= 0 {
+		l.MaxTotalBytes = d.MaxTotalBytes
+	}
+	if l.MaxEntries <= 0 {
+		l.MaxEntries = d.MaxEntries
+	}
+	if l.MaxTotalBytes < l.MaxValueBytes {
+		l.MaxTotalBytes = l.MaxValueBytes
+	}
+	s.storageLimits = l
+}
+
+func (s *Store) StorageLimits() StorageLimits {
+	l := s.storageLimits
+	if l.MaxValueBytes <= 0 || l.MaxTotalBytes <= 0 || l.MaxEntries <= 0 {
+		return defaultStorageLimits()
+	}
+	return l
+}
+
 func sqliteDSN(dbPath string) string {
 	return "file:" + filepath.ToSlash(dbPath) + "?_pragma=busy_timeout(8000)&_pragma=journal_mode(WAL)&_pragma=foreign_keys(ON)&_pragma=synchronous(NORMAL)"
 }
@@ -120,12 +164,13 @@ func OpenStore(dataDir string) (*Store, error) {
 	}
 	db.SetMaxOpenConns(1)
 	s := &Store{
-		db:           db,
-		dbPath:       dbPath,
-		gamesByID:    map[int64]Game{},
-		gamesByKey:   map[string]Game{},
-		gamesByRoot:  map[string]Game{},
-		runtimeCache: map[runtimeSessionCacheKey]runtimeSessionCacheEntry{},
+		db:            db,
+		dbPath:        dbPath,
+		storageLimits: defaultStorageLimits(),
+		gamesByID:     map[int64]Game{},
+		gamesByKey:    map[string]Game{},
+		gamesByRoot:   map[string]Game{},
+		runtimeCache:  map[runtimeSessionCacheKey]runtimeSessionCacheEntry{},
 	}
 	if err := s.migrate(); err != nil {
 		db.Close()

@@ -295,6 +295,40 @@ test("localStorage clear is restored from cloud instead of deleting cloud data",
   assert.match(warnings[0], /恢复/);
 });
 
+test("storage sync reports usage and honors boot storage limits", async () => {
+  const { store } = installLocalStorage();
+  const calls = installFetchSpy();
+  const syncer = new StorageSyncer({
+    apiBase: "/_rmo/api",
+    storage: [{ key: "ls:a", value: "1234", version: 1 }],
+    storageLimits: { maxEntries: 20, maxTotalBytes: 4096, maxValueBytes: 1024 },
+  });
+  let st = syncer.status();
+  assert.equal(st.entries, 1);
+  assert.equal(st.bytes, 4);
+  assert.equal(st.maxEntries, 20);
+  assert.equal(st.maxTotalBytes, 4096);
+  assert.equal(st.maxValueBytes, 1024);
+
+  const warnings: string[] = [];
+  syncer.onWarn = (m) => warnings.push(m);
+  store.set("a", "1234");
+  store.set("big", "x".repeat(1100));
+  assert.equal(await (syncer as any).pollLocalStorage(), false);
+  assert.equal(calls.length, 0);
+  assert.ok(warnings.some((w) => /1 KB/.test(w) && /big/.test(w)));
+
+  (globalThis as any).fetch = async () => ({
+    ok: true,
+    status: 200,
+    json: async () => ({ applied: [{ key: "ls:b", value: "123456", version: 1 }], conflicts: [] }),
+  });
+  await (syncer as any).push([{ key: "ls:b", value: "123456", base_version: 0 }]);
+  st = syncer.status();
+  assert.equal(st.entries, 2);
+  assert.equal(st.bytes, 10);
+});
+
 test("storage sync reports server limit errors once", async () => {
   installLocalStorage();
   let calls = 0;

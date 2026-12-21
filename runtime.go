@@ -165,20 +165,33 @@ func contentTypeFor(name string) string {
 	return "application/octet-stream"
 }
 
+type runtimeStorageLimits struct {
+	MaxEntries    int `json:"maxEntries"`
+	MaxTotalBytes int `json:"maxTotalBytes"`
+	MaxValueBytes int `json:"maxValueBytes"`
+}
+
+type runtimeStorageUsage struct {
+	Count int   `json:"count"`
+	Bytes int64 `json:"bytes"`
+}
+
 type runtimeBoot struct {
-	Game       map[string]any      `json:"game"`
-	User       map[string]any      `json:"user"`
-	Virtual    map[string]any      `json:"virtual"`
-	Base       string              `json:"base,omitempty"`
-	APIBase    string              `json:"apiBase"`
-	Files      []bootFile          `json:"files"`
-	Tombstones []SnapshotTombstone `json:"tombstones"`
-	Storage    []StorageEntry      `json:"storage,omitempty"`
-	Prefs      json.RawMessage     `json:"prefs,omitempty"`
-	PrefsVer   int64               `json:"prefsVersion,omitempty"`
-	Manager    string              `json:"managerUrl"`
-	MaxSave    int64               `json:"maxSaveBytes"`
-	Revision   string              `json:"runtimeVersion"`
+	Game          map[string]any        `json:"game"`
+	User          map[string]any        `json:"user"`
+	Virtual       map[string]any        `json:"virtual"`
+	Base          string                `json:"base,omitempty"`
+	APIBase       string                `json:"apiBase"`
+	Files         []bootFile            `json:"files"`
+	Tombstones    []SnapshotTombstone   `json:"tombstones"`
+	Storage       []StorageEntry        `json:"storage,omitempty"`
+	StorageLimits *runtimeStorageLimits `json:"storageLimits,omitempty"`
+	StorageUsage  *runtimeStorageUsage  `json:"storageUsage,omitempty"`
+	Prefs         json.RawMessage       `json:"prefs,omitempty"`
+	PrefsVer      int64                 `json:"prefsVersion,omitempty"`
+	Manager       string                `json:"managerUrl"`
+	MaxSave       int64                 `json:"maxSaveBytes"`
+	Revision      string                `json:"runtimeVersion"`
 }
 
 type bootFile struct {
@@ -331,10 +344,23 @@ type bootCacheEntry struct {
 	payload []byte
 }
 
-func bootStateETag(g Game, u User, managerURL, base string, maxSave int64, revision string, metas []SaveMeta, versions []StorageVersion, prefsVersion int64) string {
+func storageLimitError(l StorageLimits) string {
+	total := fmt.Sprintf("%d KB", l.MaxTotalBytes>>10)
+	if l.MaxTotalBytes%(1<<20) == 0 {
+		total = fmt.Sprintf("%d MB", l.MaxTotalBytes>>20)
+	}
+	value := fmt.Sprintf("%d KB", l.MaxValueBytes>>10)
+	if l.MaxValueBytes%(1<<20) == 0 && l.MaxValueBytes >= 1<<20 {
+		value = fmt.Sprintf("%d MB", l.MaxValueBytes>>20)
+	}
+	return fmt.Sprintf("插件存储超出容量限制（最多 %d 条 / %s，单条 %s）", l.MaxEntries, total, value)
+}
+
+func bootStateETag(g Game, u User, managerURL, base string, maxSave int64, revision string, metas []SaveMeta, versions []StorageVersion, prefsVersion int64, limits StorageLimits) string {
 	var b strings.Builder
 	fmt.Fprintf(&b, "g:%d:%s:%s:%s:%d;", g.ID, g.Key, g.Name, g.Engine, g.UpdatedAt)
 	fmt.Fprintf(&b, "u:%d:%s;m:%s;base:%s;max:%d;rev:%s;", u.ID, u.Username, managerURL, base, maxSave, revision)
+	fmt.Fprintf(&b, "lim:%d:%d:%d;", limits.MaxEntries, limits.MaxTotalBytes, limits.MaxValueBytes)
 	for _, m := range metas {
 		fmt.Fprintf(&b, "f:%d:%s:%d:%s:%d:%t;", m.ID, m.Name, m.Version, m.SHA256, m.Size, m.Deleted)
 	}
@@ -388,20 +414,27 @@ func (a *App) buildBootPayload(g Game, u User, managerURL, base, revision string
 	if g.Engine == "mv" {
 		virtualWeb = "/rpg/www"
 	}
+	limits := a.store.StorageLimits()
+	var storageBytes int64
+	for _, e := range storage {
+		storageBytes += int64(len(e.Value))
+	}
 	boot := runtimeBoot{
-		Game:       map[string]any{"id": g.ID, "key": g.Key, "name": g.Name, "engine": g.Engine},
-		User:       map[string]any{"id": u.ID, "username": u.Username},
-		Virtual:    map[string]any{"root": "/rpg", "webroot": virtualWeb},
-		Base:       base,
-		APIBase:    base + "/_rmo/api",
-		Files:      bootFiles,
-		Tombstones: tombstones,
-		Storage:    storage,
-		Prefs:      prefs,
-		PrefsVer:   prefsVersion,
-		Manager:    managerURL,
-		MaxSave:    a.cfg.MaxSaveBytes,
-		Revision:   revision,
+		Game:          map[string]any{"id": g.ID, "key": g.Key, "name": g.Name, "engine": g.Engine},
+		User:          map[string]any{"id": u.ID, "username": u.Username},
+		Virtual:       map[string]any{"root": "/rpg", "webroot": virtualWeb},
+		Base:          base,
+		APIBase:       base + "/_rmo/api",
+		Files:         bootFiles,
+		Tombstones:    tombstones,
+		Storage:       storage,
+		StorageLimits: &runtimeStorageLimits{MaxEntries: limits.MaxEntries, MaxTotalBytes: limits.MaxTotalBytes, MaxValueBytes: limits.MaxValueBytes},
+		StorageUsage:  &runtimeStorageUsage{Count: len(storage), Bytes: storageBytes},
+		Prefs:         prefs,
+		PrefsVer:      prefsVersion,
+		Manager:       managerURL,
+		MaxSave:       a.cfg.MaxSaveBytes,
+		Revision:      revision,
 	}
 	jb, err := json.Marshal(boot)
 	if err != nil {
@@ -431,7 +464,8 @@ func (a *App) serveBootJS(w http.ResponseWriter, r *http.Request, g Game, u User
 		http.Error(w, "读取运行偏好失败", http.StatusInternalServerError)
 		return
 	}
-	etag := bootStateETag(g, u, managerURL, base, a.cfg.MaxSaveBytes, revision, metas, versions, prefsVersion)
+	limits := a.store.StorageLimits()
+	etag := bootStateETag(g, u, managerURL, base, a.cfg.MaxSaveBytes, revision, metas, versions, prefsVersion, limits)
 	if etagMatches(r.Header.Get("If-None-Match"), etag) {
 		w.Header().Set("ETag", etag)
 		w.Header().Set("Cache-Control", "private, no-cache")
@@ -458,7 +492,7 @@ func (a *App) serveBootJS(w http.ResponseWriter, r *http.Request, g Game, u User
 	for i, e := range storage {
 		dataVersions[i] = StorageVersion{Key: e.Key, Version: e.Version}
 	}
-	responseEtag := bootStateETag(g, u, managerURL, base, a.cfg.MaxSaveBytes, revision, dataMetas, dataVersions, prefsVersion)
+	responseEtag := bootStateETag(g, u, managerURL, base, a.cfg.MaxSaveBytes, revision, dataMetas, dataVersions, prefsVersion, limits)
 	if etagMatches(r.Header.Get("If-None-Match"), responseEtag) {
 		w.Header().Set("ETag", responseEtag)
 		w.Header().Set("Cache-Control", "private, no-cache")
@@ -866,7 +900,7 @@ func (a *App) handleRuntimeAPI(w http.ResponseWriter, r *http.Request, g Game) {
 				return
 			}
 			if errors.Is(err, errStorageLimit) {
-				writeError(w, 413, "插件存储超出容量限制（最多 500 条 / 4 MB，单条 256 KB）")
+				writeError(w, 413, storageLimitError(a.store.StorageLimits()))
 				return
 			}
 			if err != nil {

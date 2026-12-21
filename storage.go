@@ -99,7 +99,8 @@ func (s *Store) ApplyStorageChanges(userID, gameID int64, changes []StorageChang
 	if len(changes) == 0 {
 		return res, nil
 	}
-	if len(changes) > storageMaxEntries*2 {
+	limits := s.StorageLimits()
+	if len(changes) > limits.MaxEntries*2 {
 		return res, errStorageLimit
 	}
 	tx, err := s.db.Begin()
@@ -170,18 +171,18 @@ func (s *Store) ApplyStorageChanges(userID, gameID int64, changes []StorageChang
 			continue
 		}
 		val := *ch.Value
-		if len(val) > storageMaxValueBytes {
+		if len(val) > limits.MaxValueBytes {
 			return res, errStorageLimit
 		}
 		newSize := len(val)
-		if !ok && count+1 > storageMaxEntries {
+		if !ok && count+1 > limits.MaxEntries {
 			return res, errStorageLimit
 		}
 		if ok {
-			if total-cur.size+newSize > storageMaxTotalBytes {
+			if total-cur.size+newSize > limits.MaxTotalBytes {
 				return res, errStorageLimit
 			}
-		} else if total+newSize > storageMaxTotalBytes {
+		} else if total+newSize > limits.MaxTotalBytes {
 			return res, errStorageLimit
 		}
 		newVersion := cur.version + 1

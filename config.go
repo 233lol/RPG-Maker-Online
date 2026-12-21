@@ -40,6 +40,9 @@ type Config struct {
 	BackupHours       int
 	BackupKeep        int
 	BootLazyMiB       int
+	StorageMaxValueKB int
+	StorageMaxTotalKB int
+	StorageMaxEntries int
 }
 
 func (c Config) bootLazyBytes() int64 {
@@ -122,6 +125,9 @@ func loadConfig() Config {
 	flag.IntVar(&cfg.BackupHours, "backup-hours", envNonNegInt("RMO_BACKUP_HOURS", 24), "automatic database backup interval in hours (0 disables)")
 	flag.IntVar(&cfg.BackupKeep, "backup-keep", envInt("RMO_BACKUP_KEEP", 7), "number of automatic database backups to keep")
 	flag.IntVar(&cfg.BootLazyMiB, "boot-lazy-mb", envInt("RMO_BOOT_LAZY_MB", 2), "total save size threshold (MiB) for lazy boot save loading")
+	flag.IntVar(&cfg.StorageMaxValueKB, "storage-max-value-kb", envInt("RMO_STORAGE_MAX_VALUE_KB", 256), "maximum size per plugin storage entry in KiB")
+	flag.IntVar(&cfg.StorageMaxTotalKB, "storage-max-total-kb", envInt("RMO_STORAGE_MAX_TOTAL_KB", 4096), "maximum total plugin storage size per user and game in KiB")
+	flag.IntVar(&cfg.StorageMaxEntries, "storage-max-entries", envInt("RMO_STORAGE_MAX_ENTRIES", 500), "maximum number of plugin storage entries per user and game")
 	flag.Parse()
 
 	if cfg.SnapshotLimit < 1 {
@@ -147,6 +153,18 @@ func loadConfig() Config {
 	}
 	if cfg.BackupKeep < 1 {
 		cfg.BackupKeep = 1
+	}
+	if cfg.StorageMaxValueKB < 1 {
+		cfg.StorageMaxValueKB = 256
+	}
+	if cfg.StorageMaxTotalKB < 1 {
+		cfg.StorageMaxTotalKB = 4096
+	}
+	if cfg.StorageMaxEntries < 1 {
+		cfg.StorageMaxEntries = 500
+	}
+	if cfg.StorageMaxTotalKB < cfg.StorageMaxValueKB {
+		cfg.StorageMaxTotalKB = cfg.StorageMaxValueKB
 	}
 	cfg.MaxSaveBytes *= 1024 * 1024
 	for _, r := range strings.Split(roots, ";") {
@@ -231,6 +249,21 @@ func (c Config) pathRoutingEnabled() bool {
 func (c Config) gamePathPrefix() string { return normalizeGamePathPrefix(c.GamePathPrefix) }
 
 func (c Config) sessionTTL() time.Duration { return time.Duration(c.SessionTTLDays) * 24 * time.Hour }
+func (c Config) storageLimits() StorageLimits {
+	valueKB := c.StorageMaxValueKB
+	if valueKB <= 0 {
+		valueKB = storageMaxValueBytes >> 10
+	}
+	totalKB := c.StorageMaxTotalKB
+	if totalKB <= 0 {
+		totalKB = storageMaxTotalBytes >> 10
+	}
+	entries := c.StorageMaxEntries
+	if entries <= 0 {
+		entries = storageMaxEntries
+	}
+	return StorageLimits{MaxValueBytes: valueKB << 10, MaxTotalBytes: totalKB << 10, MaxEntries: entries}
+}
 func (c Config) runtimeTTL() time.Duration { return time.Duration(c.RuntimeTTLHours) * time.Hour }
 func (c Config) managerFallback(port string) string {
 	if c.PublicURL != "" {
