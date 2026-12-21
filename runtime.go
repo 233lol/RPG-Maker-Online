@@ -976,13 +976,13 @@ func (a *App) handleRuntimeAPI(w http.ResponseWriter, r *http.Request, g Game) {
 		}
 		f, err := root.Open(name)
 		if err != nil {
-			writeError(w, 404, "目录不存在")
+			w.WriteHeader(http.StatusNoContent)
 			return
 		}
 		defer f.Close()
 		st, err := f.Stat()
 		if err != nil || !st.IsDir() {
-			writeError(w, 404, "目录不存在")
+			w.WriteHeader(http.StatusNoContent)
 			return
 		}
 		entries, err := f.ReadDir(-1)

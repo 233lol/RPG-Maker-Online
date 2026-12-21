@@ -274,6 +274,13 @@ async function main() {
     "browser requested prefixed root-absolute CSS asset"
   );
 
+  // Missing asset directories return 204 (no 404 console noise for fs probes).
+  const missingDirStatus = await gp.evaluate(async () => {
+    const res = await fetch(window.__RMO__.boot.apiBase + "/assets?dir=__rmo_missing_dir__", { credentials: "same-origin" });
+    return res.status;
+  });
+  assert.equal(missingDirStatus, 204, "missing asset dir probe returns 204");
+
   // Runtime fetch wrapper rewrites root-absolute game asset requests.
   const sysResp = await gp.evaluate(async () => {
     const r = await fetch("/data/System.json");

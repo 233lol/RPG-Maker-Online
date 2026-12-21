@@ -266,7 +266,7 @@ declare global {
         void fetch(boot.apiBase + "/assets?dir=" + encodeURIComponent(dir), {
           credentials: "same-origin",
         })
-          .then((res) => (res.ok ? res.json() : null))
+          .then((res) => (res.status === 204 || res.status === 404 ? null : res.ok ? res.json() : null))
           .then((data) => {
             if (data && Array.isArray(data.entries)) {
               const entries = data.entries

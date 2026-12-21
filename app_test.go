@@ -256,6 +256,14 @@ func TestRuntimeAssetDirectoryListing(t *testing.T) {
 	if status, _ := list("save", rt); status != 404 {
 		t.Fatalf("save listing status=%d, want 404", status)
 	}
+	// Missing/non-directory paths answer 204 so virtual fs probes do not emit
+	// noisy 404 console errors in the browser.
+	if status, entries := list("no-such-dir", rt); status != 204 || len(entries) != 0 {
+		t.Fatalf("missing dir listing = %d %+v, want 204", status, entries)
+	}
+	if status, _ := list("index.html", rt); status != 204 {
+		t.Fatalf("file listing status=%d, want 204", status)
+	}
 	res := env.request(http.MethodGet, host, "/_rmo/api/assets?dir=", nil, nil, nil)
 	res.Body.Close()
 	if res.StatusCode != 401 {
