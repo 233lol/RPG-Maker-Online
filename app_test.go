@@ -296,6 +296,19 @@ func TestRuntimeSaveGzipUpload(t *testing.T) {
 		t.Fatalf("bad gzip status=%d, want 400", res.StatusCode)
 	}
 	res.Body.Close()
+	// Nested and Unicode save names are supported.
+	nested := url.PathEscape("sub/存档.rpgsave")
+	res = env.request(http.MethodPut, host, "/_rmo/api/files/"+nested, []byte("nested-data"), []*http.Cookie{rt}, map[string]string{
+		"X-RMO-Base-Version": "0",
+	})
+	if res.StatusCode != 200 {
+		t.Fatalf("nested put status=%d body=%s", res.StatusCode, readBody(t, res))
+	}
+	res.Body.Close()
+	res = env.request(http.MethodGet, host, "/_rmo/api/files/"+nested, nil, []*http.Cookie{rt}, nil)
+	if res.StatusCode != 200 || readBody(t, res) != "nested-data" {
+		t.Fatalf("nested get status=%d", res.StatusCode)
+	}
 }
 
 func TestLaunchInjectAndRuntimeSaveFlow(t *testing.T) {

@@ -211,7 +211,7 @@ export class VirtualFS {
     if (this.scratchDirs.has(n)) return true;
     if (this.isDirectoryRaw(n)) return true;
     const name = this.saveNameOf(n);
-    if (name) return this.files.has(name) || this.lazySaves.has(name);
+    if (name) return this.files.has(name) || this.lazySaves.has(name) || this.saveSubdirExists(name);
     if (this.readFileBytesRaw(n) !== null) return true;
     return false;
   }
@@ -259,7 +259,11 @@ export class VirtualFS {
   private isDirectoryRaw(n: string): boolean {
     if (this.scratch.has(n)) return false;
     if (this.scratchDirs.has(n)) return true;
-    if (this.saveNameOf(n)) return false;
+    const saveName = this.saveNameOf(n);
+    if (saveName) {
+      if (this.files.has(saveName) || this.lazySaves.has(saveName)) return false;
+      return this.saveSubdirExists(saveName);
+    }
     if (this.files.has(n)) return false;
     // Ancestors of the virtual hierarchy are directories.
     for (const known of [this.root, this.webroot, this.saveDir]) {
@@ -377,13 +381,20 @@ export class VirtualFS {
     }
   }
 
-  /** Returns the flat save file name if p points directly inside the save directory. */
+  /** Returns the relative save file name (may contain subdirectories). */
   saveNameOf(p: string): string | null {
     const n = path.normalize(p);
     if (!n.startsWith(this.saveDir + "/")) return null;
     const rel = n.slice(this.saveDir.length + 1);
-    if (!rel || rel.includes("/")) return null;
+    if (!rel || rel.endsWith("/")) return null;
     return rel;
+  }
+
+  private saveSubdirExists(rel: string): boolean {
+    const prefix = rel ? rel + "/" : "";
+    for (const k of this.files.keys()) if (k.startsWith(prefix)) return true;
+    for (const k of this.lazySaves.keys()) if (k.startsWith(prefix)) return true;
+    return false;
   }
 
   isSaveDir(p: string): boolean {
@@ -567,6 +578,21 @@ export class VirtualFS {
     const nameA = this.saveNameOf(a);
     const nameB = this.saveNameOf(b);
     if (nameA && nameB) {
+      if (this.saveSubdirExists(nameA) && !this.files.has(nameA)) {
+        // Renaming a save subdirectory: move every file under it.
+        const prefix = nameA + "/";
+        const moved: [string, string, Uint8Array][] = [];
+        for (const [key, val] of Array.from(this.files)) {
+          if (key.startsWith(prefix)) moved.push([key, nameB + "/" + key.slice(prefix.length), val]);
+        }
+        for (const [from, to, val] of moved) {
+          this.files.delete(from);
+          this.files.set(to, val);
+          this.onLocalChange(from);
+          this.onLocalChange(to);
+        }
+        return;
+      }
       const data = this.files.get(nameA);
       if (!data) throw fsError("ENOENT", `ENOENT: no such file, rename '${oldP}'`);
       const mtime = this.mtimeOf(a);
@@ -639,10 +665,8 @@ export class VirtualFS {
       if (!rest) return;
       names.add(rest.split("/")[0]);
     };
-    if (n === this.saveDir) {
-      for (const k of this.files.keys()) names.add(k);
-      for (const k of this.lazySaves.keys()) names.add(k);
-    }
+    for (const k of this.files.keys()) add(this.saveDir + "/" + k);
+    for (const k of this.lazySaves.keys()) add(this.saveDir + "/" + k);
     for (const k of this.scratch.keys()) add(k);
     for (const k of this.scratchDirs) add(k);
     const rel = this.webRelOf(n);
@@ -658,6 +682,14 @@ export class VirtualFS {
     if (this.existsRaw(n)) {
       if (this.isDirectoryRaw(n)) return;
       throw fsError("EEXIST", `EEXIST: file already exists, mkdir '${p}'`);
+    }
+    if (n === this.saveDir || n.startsWith(this.saveDir + "/")) {
+      // Save subdirectories are implicit in the file paths; mark them as
+      // directories in scratch space for stat()/exists().
+      this.scratchDirs.add(n);
+      this.ensureScratchParent(n + "/x");
+      this.onPathChange(n, "rename");
+      return;
     }
     this.scratchDirs.add(n);
     this.ensureScratchParent(n + "/x");
@@ -695,13 +727,23 @@ export class VirtualFS {
       const prefix = n.endsWith("/") ? n : n + "/";
       const files = [...this.scratch.keys()].filter((key) => key.startsWith(prefix));
       const dirs = [...this.scratchDirs].filter((key) => key === n || key.startsWith(prefix));
-      if (!recursive && (files.length > 0 || dirs.some((key) => key !== n))) {
+      const saveRel = this.saveNameOf(n);
+      const saveFiles = saveRel
+        ? [...this.files.keys()].filter((key) => key === saveRel || key.startsWith(saveRel + "/"))
+        : [];
+      if (!recursive && (files.length > 0 || saveFiles.length > 0 || dirs.some((key) => key !== n))) {
         throw fsError("ENOTEMPTY", `ENOTEMPTY: directory not empty, rm '${p}'`);
       }
       for (const file of files) {
         this.scratch.delete(file);
         this.removeSetting(file);
         this.onPathChange(file, "rename");
+      }
+      for (const file of saveFiles) {
+        this.files.delete(file);
+        this.mtimes.delete(this.saveDir + "/" + file);
+        this.onLocalChange(file);
+        this.onPathChange(this.saveDir + "/" + file, "rename");
       }
       for (const dir of dirs) this.scratchDirs.delete(dir);
       const rel = this.settingsRelOf(n);

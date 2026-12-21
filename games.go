@@ -237,13 +237,22 @@ func randomGameKey() string {
 	return "g" + string(b)
 }
 
-var saveNameRe = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$`)
+var saveNameRe = regexp.MustCompile(`^[\p{L}\p{N}][\p{L}\p{N}._-]{0,127}$`)
 
 func validSaveName(name string) bool {
-	if !saveNameRe.MatchString(name) {
+	if name == "" || len(name) > 512 || strings.HasPrefix(name, "/") || strings.HasSuffix(name, "/") {
 		return false
 	}
-	return name != "." && name != ".."
+	segments := strings.Split(name, "/")
+	if len(segments) > 8 {
+		return false
+	}
+	for _, seg := range segments {
+		if seg == "." || seg == ".." || !saveNameRe.MatchString(seg) {
+			return false
+		}
+	}
+	return true
 }
 
 // RegisterGame registers a game directory without touching any file inside it.
