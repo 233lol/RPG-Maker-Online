@@ -74,6 +74,8 @@ export class VirtualFS {
 
   // Called for every persisted save-directory mutation (name relative to saveDir).
   onLocalChange: (name: string) => void = () => {};
+  // Called for any virtual file/directory mutation (used by fs.watch/watchFile).
+  onPathChange: (path: string, kind: "change" | "rename") => void = () => {};
   onWarn: (message: string) => void = () => {};
 
   constructor(root: string, webroot: string, initial: InitialFile[], loader: AssetLoader) {
@@ -269,6 +271,7 @@ export class VirtualFS {
       this.files.set(name, bytes);
       this.mtimes.set(n, Date.now());
       this.onLocalChange(name);
+      this.onPathChange(n, "change");
       return;
     }
     if (n.startsWith(this.saveDir + "/") && !this.warnedNestedSave.has(n)) {
@@ -280,6 +283,7 @@ export class VirtualFS {
     this.mtimes.set(n, Date.now());
     this.ensureScratchParent(n);
     this.persistSetting(n, bytes);
+    this.onPathChange(n, "change");
   }
 
   appendFileBytes(p: string, extra: Uint8Array): void {
@@ -290,15 +294,19 @@ export class VirtualFS {
     this.writeFileBytes(p, merged);
   }
 
-  /** Used by journal recovery; does not fire change notifications. */
+  /** Used by journal recovery / remote pull; does not fire sync change notifications. */
   setLocalFile(name: string, bytes: Uint8Array): void {
     this.files.set(name, bytes);
-    this.mtimes.set(this.saveDir + "/" + name, Date.now());
+    const full = this.saveDir + "/" + name;
+    this.mtimes.set(full, Date.now());
+    this.onPathChange(full, "change");
   }
 
   deleteLocalFile(name: string): void {
     this.files.delete(name);
-    this.mtimes.delete(this.saveDir + "/" + name);
+    const full = this.saveDir + "/" + name;
+    this.mtimes.delete(full);
+    this.onPathChange(full, "rename");
   }
 
   unlink(p: string): void {
@@ -309,12 +317,14 @@ export class VirtualFS {
       this.files.delete(name);
       this.mtimes.delete(n);
       this.onLocalChange(name);
+      this.onPathChange(n, "rename");
       return;
     }
     if (this.scratch.has(n)) {
       this.scratch.delete(n);
       this.mtimes.delete(n);
       this.removeSetting(n);
+      this.onPathChange(n, "rename");
       return;
     }
     if (this.exists(n)) {
@@ -344,6 +354,8 @@ export class VirtualFS {
       this.mtimes.set(b, mtime);
       this.onLocalChange(nameA);
       this.onLocalChange(nameB);
+      this.onPathChange(a, "rename");
+      this.onPathChange(b, "rename");
       return;
     }
     const data = this.readFileBytes(a);
@@ -352,6 +364,8 @@ export class VirtualFS {
         if (!this.isDirectory(b)) {
           this.scratchDirs.add(b);
           this.ensureScratchParent(b + "/x");
+          this.onPathChange(a, "rename");
+          this.onPathChange(b, "rename");
         }
         return;
       }
@@ -428,6 +442,7 @@ export class VirtualFS {
     }
     this.scratchDirs.add(n);
     this.ensureScratchParent(n + "/x");
+    this.onPathChange(n, "rename");
   }
 
   rmdir(p: string): void {
@@ -439,6 +454,7 @@ export class VirtualFS {
     this.scratchDirs.delete(n);
     const rel = this.settingsRelOf(n);
     if (rel !== null) this.removeSettingTree(rel);
+    this.onPathChange(n, "rename");
   }
 
   /** rmSync(p, { recursive, force }) */
@@ -461,10 +477,12 @@ export class VirtualFS {
       for (const file of files) {
         this.scratch.delete(file);
         this.removeSetting(file);
+        this.onPathChange(file, "rename");
       }
       for (const dir of dirs) this.scratchDirs.delete(dir);
       const rel = this.settingsRelOf(n);
       if (rel !== null) this.removeSettingTree(rel);
+      this.onPathChange(n, "rename");
       return;
     }
     if (force) return;

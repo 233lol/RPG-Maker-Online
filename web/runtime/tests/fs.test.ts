@@ -59,6 +59,36 @@ test("fs stream shims read and write save files", async () => {
   assert.deepEqual(chunks, ["ab", "cd", "ef"]);
 });
 
+test("fs cpSync, opendirSync, mkdtempSync and watch shims work", async () => {
+  const { fs } = makeFS();
+  const dir = "/rpg/www/save/dir";
+  fs.mkdirSync(dir, { recursive: true });
+  fs.writeFileSync(dir + "/a.txt", "one");
+  fs.writeFileSync(dir + "/b.txt", "two");
+  fs.cpSync(dir, dir + "_copy", { recursive: true });
+  assert.equal(fs.readFileSync(dir + "_copy/a.txt", "utf8"), "one");
+  assert.equal(fs.readFileSync(dir + "_copy/b.txt", "utf8"), "two");
+
+  const entries: string[] = [];
+  for await (const ent of fs.opendirSync(dir + "_copy")) entries.push(ent.name);
+  assert.deepEqual(entries.sort(), ["a.txt", "b.txt"]);
+
+  const tmp = fs.mkdtempSync("/tmp/rmo-");
+  assert.ok(fs.statSync(tmp).isDirectory());
+
+  const events: string[][] = [];
+  const watch = fs.watch(dir + "/a.txt", (ev: string, name: string) => events.push([ev, name]));
+  fs.writeFileSync(dir + "/a.txt", "updated");
+  const wfEvents: number[][] = [];
+  fs.watchFile(dir + "/b.txt", (curr: any, prev: any) => wfEvents.push([curr.size, prev.size]));
+  fs.writeFileSync(dir + "/b.txt", "longer");
+  await new Promise((r) => setTimeout(r, 5));
+  watch.close();
+  fs.unwatchFile(dir + "/b.txt");
+  assert.deepEqual(events, [["change", "a.txt"]]);
+  assert.deepEqual(wfEvents, [[6, 3]]);
+});
+
 test("fs utimesSync updates stable virtual mtimes", () => {
   const { fs } = makeFS();
   const p = "/rpg/www/save/time.rpgsave";

@@ -1,4 +1,5 @@
 import { Buffer } from "buffer";
+import * as pathModule from "./path";
 import { VirtualFS } from "./vfs";
 
 type Encoding = "utf8" | "utf16le" | "ucs2" | "latin1" | "binary" | "base64" | "base64url" | "hex" | "ascii" | string;
@@ -66,6 +67,97 @@ export function createFS(vfs: VirtualFS, warn: (msg: string) => void) {
     pos: number;
   }
   const openFiles = new Map<number, OpenFile>();
+
+  interface WatchEntry {
+    path: string;
+    isDir: boolean;
+    recursive: boolean;
+    listener: ((eventType: string, filename: string | null) => void) | null;
+    eventListeners: { change: Function[]; error: Function[] };
+    closed: boolean;
+    on?: (event: string, fn: Function) => any;
+    once?: (event: string, fn: Function) => any;
+    off?: (event: string, fn: Function) => any;
+    close?: () => void;
+    ref?: () => any;
+    unref?: () => any;
+  }
+  const vfsWatchers = new Set<WatchEntry>();
+  interface WatchFileEntry {
+    listener: (curr: any, prev: any) => void;
+    prev: any;
+    closed: boolean;
+  }
+  const fileWatchers = new Map<string, Set<WatchFileEntry>>();
+
+  function safeStats(n: string): any {
+    try {
+      if (vfs.exists(n)) return makeStats(vfs, n);
+    } catch {
+      /* ignore */
+    }
+    return {
+      size: 0,
+      mtimeMs: 0,
+      atimeMs: 0,
+      ctimeMs: 0,
+      birthtimeMs: 0,
+      mtime: new Date(0),
+      atime: new Date(0),
+      ctime: new Date(0),
+      birthtime: new Date(0),
+      isFile: () => false,
+      isDirectory: () => false,
+      isSymbolicLink: () => false,
+    };
+  }
+
+  vfs.onPathChange = (changedPath: string, kind: "change" | "rename") => {
+    const changed = pathModule.normalize(changedPath);
+    for (const w of Array.from(vfsWatchers)) {
+      if (w.closed) continue;
+      let filename: string | null = null;
+      if (w.isDir) {
+        if (w.recursive) {
+          if (changed !== w.path && !changed.startsWith(w.path + "/")) continue;
+          filename = w.path === "/" ? changed.slice(1) : changed.slice(w.path.length + 1);
+        } else {
+          if (pathModule.dirname(changed) !== w.path) continue;
+          filename = pathModule.basename(changed);
+        }
+      } else {
+        if (changed !== w.path) continue;
+        filename = pathModule.basename(changed);
+      }
+      const eventType = kind === "rename" ? "rename" : "change";
+      queueMicrotask(() => {
+        if (w.closed) return;
+        try {
+          w.listener?.(eventType, filename);
+          for (const fn of [...(w.eventListeners.change || [])]) fn(eventType, filename);
+        } catch (e) {
+          console.error(e);
+        }
+      });
+    }
+    const entries = fileWatchers.get(changed);
+    if (entries && entries.size) {
+      const curr = safeStats(changed);
+      for (const entry of Array.from(entries)) {
+        if (entry.closed) continue;
+        const prev = entry.prev;
+        entry.prev = curr;
+        queueMicrotask(() => {
+          if (entry.closed) return;
+          try {
+            entry.listener(curr, prev);
+          } catch (e) {
+            console.error(e);
+          }
+        });
+      }
+    }
+  };
 
   function entryOf(p: any): OpenFile {
     const fd = Number(p);
@@ -490,8 +582,192 @@ export function createFS(vfs: VirtualFS, warn: (msg: string) => void) {
     appendFileSync(p: any, data: any, options?: Options): void {
       vfs.appendFileBytes(pathOf(p), toBytes(data, options));
     },
-    copyFileSync(src: any, dest: any): void {
+    copyFileSync(src: any, dest: any, mode?: number): void {
+      if ((Number(mode) || 0) & 1 && vfs.exists(String(dest))) {
+        throw fsError("EEXIST", `EEXIST: file already exists, copyfile '${src}' -> '${dest}'`);
+      }
       vfs.copyFile(String(src), String(dest));
+    },
+    cpSync(src: any, dest: any, options?: any): void {
+      const a = pathModule.normalize(String(src));
+      const b = pathModule.normalize(String(dest));
+      const recursive = !!(options && typeof options === "object" && options.recursive);
+      if (!vfs.exists(a)) throw fsError("ENOENT", `ENOENT: no such file or directory, cp '${src}'`);
+      if (vfs.isDirectory(a)) {
+        if (!recursive) throw fsError("ERR_FS_EISDIR", `ERR_FS_EISDIR: path is a directory, cp '${src}'`);
+        vfs.mkdir(b);
+        for (const name of vfs.readdir(a)) {
+          const childSrc = pathModule.join(a, name);
+          const childDst = pathModule.join(b, name);
+          const child = (sync as any).cpSync;
+          child(childSrc, childDst, options);
+        }
+        return;
+      }
+      vfs.copyFile(a, b);
+    },
+    opendirSync(p: any): any {
+      const dirPath = pathModule.normalize(String(p));
+      if (!vfs.exists(dirPath)) throw fsError("ENOENT", `ENOENT: no such file or directory, scandir '${p}'`);
+      if (!vfs.isDirectory(dirPath)) throw fsError("ENOTDIR", `ENOTDIR: not a directory, scandir '${p}'`);
+      const entries = vfs.readdir(dirPath).map((name) => {
+        const full = pathModule.join(dirPath, name);
+        return {
+          name,
+          path: dirPath,
+          isFile: () => vfs.exists(full) && !vfs.isDirectory(full),
+          isDirectory: () => vfs.isDirectory(full),
+          isSymbolicLink: () => false,
+        };
+      });
+      let index = 0;
+      const dir: any = {
+        path: dirPath,
+        closed: false,
+        readSync() {
+          if (this.closed) throw fsError("ERR_DIR_CLOSED", "Directory handle was closed");
+          return index < entries.length ? entries[index++] : null;
+        },
+        closeSync() {
+          this.closed = true;
+        },
+        close(cb?: Function) {
+          this.closed = true;
+          if (cb) queueMicrotask(() => cb(null));
+        },
+        [Symbol.asyncIterator]() {
+          return {
+            next: async () => {
+              if (dir.closed) return { value: undefined, done: true };
+              const value = index < entries.length ? entries[index++] : null;
+              return value ? { value, done: false } : { value: undefined, done: true };
+            },
+            return: async () => {
+              dir.closed = true;
+              return { value: undefined, done: true };
+            },
+          };
+        },
+      };
+      return dir;
+    },
+    mkdtempSync(prefix: any): string {
+      const base = pathModule.normalize(String(prefix));
+      for (let i = 0; i < 20; i++) {
+        let suffix = "";
+        for (let j = 0; j < 6; j++) suffix += "abcdefghijklmnopqrstuvwxyz0123456789"[Math.floor(Math.random() * 36)];
+        const candidate = base + suffix;
+        if (!vfs.exists(candidate)) {
+          vfs.mkdir(candidate);
+          return candidate;
+        }
+      }
+      throw fsError("EEXIST", `EEXIST: could not create temporary directory under '${prefix}'`);
+    },
+    watch(p: any, optionsOrListener?: any, maybeListener?: any): any {
+      const watchPath = pathModule.normalize(String(p));
+      let options: any = {};
+      let listener: any = null;
+      if (typeof optionsOrListener === "function") listener = optionsOrListener;
+      else {
+        options = optionsOrListener || {};
+        listener = maybeListener || null;
+      }
+      if (!vfs.exists(watchPath)) throw fsError("ENOENT", `ENOENT: no such file or directory, watch '${p}'`);
+      const entry: WatchEntry = {
+        path: watchPath,
+        isDir: vfs.isDirectory(watchPath),
+        recursive: !!options.recursive,
+        listener: typeof listener === "function" ? listener : null,
+        eventListeners: { change: [], error: [] },
+        closed: false,
+      };
+      const watcher: any = {
+        close() {
+          entry.closed = true;
+          vfsWatchers.delete(entry);
+        },
+        ref() {
+          return watcher;
+        },
+        unref() {
+          return watcher;
+        },
+        on(event: string, fn: Function) {
+          if (event === "change") entry.eventListeners.change.push(fn);
+          else if (event === "error") entry.eventListeners.error.push(fn);
+          return watcher;
+        },
+        once(event: string, fn: Function) {
+          const wrap = (...args: any[]) => {
+            watcher.off(event, wrap);
+            fn(...args);
+          };
+          return watcher.on(event, wrap);
+        },
+        off(event: string, fn: Function) {
+          if (event === "change") entry.eventListeners.change = entry.eventListeners.change.filter((f) => f !== fn);
+          else if (event === "error") entry.eventListeners.error = entry.eventListeners.error.filter((f) => f !== fn);
+          return watcher;
+        },
+        removeListener(event: string, fn: Function) {
+          return watcher.off(event, fn);
+        },
+        addListener(event: string, fn: Function) {
+          return watcher.on(event, fn);
+        },
+        emit() {
+          return false;
+        },
+      };
+      vfsWatchers.add(entry);
+      return watcher;
+    },
+    watchFile(p: any, optionsOrListener?: any, maybeListener?: any): any {
+      const watchPath = pathModule.normalize(String(p));
+      const listener = typeof optionsOrListener === "function" ? optionsOrListener : maybeListener;
+      if (typeof listener !== "function") throw fsError("ERR_INVALID_ARG_TYPE", "watchFile listener must be a function");
+      const entry: WatchFileEntry = { listener, prev: safeStats(watchPath), closed: false };
+      let set = fileWatchers.get(watchPath);
+      if (!set) {
+        set = new Set();
+        fileWatchers.set(watchPath, set);
+      }
+      set.add(entry);
+      const watcher: any = {
+        close() {
+          entry.closed = true;
+          const current = fileWatchers.get(watchPath);
+          if (current) {
+            current.delete(entry);
+            if (!current.size) fileWatchers.delete(watchPath);
+          }
+        },
+        ref() {
+          return watcher;
+        },
+        unref() {
+          return watcher;
+        },
+        on() {
+          return watcher;
+        },
+        off() {
+          return watcher;
+        },
+      };
+      return watcher;
+    },
+    unwatchFile(p: any, listener?: Function): void {
+      const watchPath = pathModule.normalize(String(p));
+      const set = fileWatchers.get(watchPath);
+      if (!set) return;
+      for (const entry of Array.from(set)) {
+        if (listener && entry.listener !== listener) continue;
+        entry.closed = true;
+        set.delete(entry);
+      }
+      if (!set.size) fileWatchers.delete(watchPath);
     },
     renameSync(oldP: any, newP: any): void {
       vfs.rename(String(oldP), String(newP));
@@ -693,6 +969,9 @@ export function createFS(vfs: VirtualFS, warn: (msg: string) => void) {
     writeFile: callbackify(sync.writeFileSync),
     appendFile: callbackify(sync.appendFileSync),
     copyFile: callbackify(sync.copyFileSync),
+    cp: callbackify(sync.cpSync),
+    opendir: callbackify(sync.opendirSync),
+    mkdtemp: callbackify(sync.mkdtempSync),
     rename: callbackify(sync.renameSync),
     unlink: callbackify(sync.unlinkSync),
     rmdir: callbackify(sync.rmdirSync),
