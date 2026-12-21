@@ -2,6 +2,8 @@ import {
   DEFAULT_KEYS,
   DEFAULT_GAMEPAD_KEYS,
   PrefsStore,
+  parsePreset,
+  serializePreset,
   type GamepadAction,
   type ExtraTouchKey,
   type GamepadDeadzone,
@@ -60,6 +62,12 @@ input[type=text] {
   background: #23263a; color: #eef1ff; border: 1px solid rgba(255,255,255,.18); border-radius: 8px;
   padding: 6px 8px; font: inherit; min-width: 140px;
 }
+textarea[data-field=preset] {
+  width: 100%; min-height: 64px; resize: vertical; box-sizing: border-box;
+  background: #191b29; color: #eef1ff; border: 1px solid rgba(255,255,255,.18); border-radius: 8px;
+  padding: 8px; font: 12px/1.45 ui-monospace, SFMono-Regular, Consolas, monospace;
+}
+.preset-actions { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 8px; }
 .keys { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px 14px; margin-top: 12px; }
 .keys .row { border: 0; padding: 2px 0; }
 .keys select { min-width: 96px; }
@@ -324,6 +332,15 @@ export class PrefsPanel {
             `<div class="row"><label>${tr(b.zh, b.en)}</label><select data-gkey="${b.id}">${keyOptions(gkeys[b.id])}</select></div>`,
         ).join("")}
       </div>
+      <div class="section-title">${tr("配置导入/导出", "Import / export settings")}</div>
+      <textarea data-field="preset" rows="3" placeholder="${tr(
+        "点击“导出已保存配置”生成文本，或粘贴配置后点击“应用粘贴的配置”（仅覆盖配置中出现的字段）",
+        "Click Export saved settings to generate text, or paste a preset and click Apply (only fields present in the preset are overwritten)",
+      )}"></textarea>
+      <div class="preset-actions">
+        <button type="button" class="btn ghost" data-action="export-preset">${tr("导出已保存配置", "Export saved settings")}</button>
+        <button type="button" class="btn ghost" data-action="apply-preset">${tr("应用粘贴的配置", "Apply pasted settings")}</button>
+      </div>
       <div class="status" data-field="status">${tr("正在读取运行状态…", "Loading runtime status…")}</div>
       <div class="pending" data-field="pending"></div>
       <div class="tip">${tr(
@@ -491,6 +508,54 @@ export class PrefsPanel {
         keys: {},
         gamepadKeys: {},
       });
+      this.onChange(this.store.prefs);
+      close();
+    });
+    const presetEl = modal.querySelector<HTMLTextAreaElement>('textarea[data-field="preset"]');
+    modal.querySelector<HTMLButtonElement>('[data-action="export-preset"]')?.addEventListener("click", (e) => {
+      const btn = e.currentTarget as HTMLButtonElement;
+      const text = serializePreset(this.store.prefs);
+      if (presetEl) {
+        presetEl.value = text;
+        try {
+          presetEl.select();
+        } catch {
+          /* ignore */
+        }
+      }
+      const resetLabel = () => {
+        if (btn.isConnected) btn.textContent = tr("导出已保存配置", "Export saved settings");
+      };
+      try {
+        const clip = typeof navigator !== "undefined" ? (navigator as any).clipboard : null;
+        if (clip && typeof clip.writeText === "function") {
+          void clip.writeText(text).then(
+            () => {
+              btn.textContent = tr("已复制到剪贴板", "Copied to clipboard");
+            },
+            () => {
+              btn.textContent = tr("已填入文本框，请手动复制", "Filled text box — copy manually");
+            }
+          );
+        } else {
+          btn.textContent = tr("已填入文本框，请手动复制", "Filled text box — copy manually");
+        }
+      } catch {
+        btn.textContent = tr("已填入文本框，请手动复制", "Filled text box — copy manually");
+      }
+      setTimeout(resetLabel, 1800);
+    });
+    modal.querySelector<HTMLButtonElement>('[data-action="apply-preset"]')?.addEventListener("click", (e) => {
+      const btn = e.currentTarget as HTMLButtonElement;
+      const imported = parsePreset(presetEl ? presetEl.value : "");
+      if (!imported) {
+        btn.textContent = tr("配置格式无效", "Invalid preset");
+        setTimeout(() => {
+          if (btn.isConnected) btn.textContent = tr("应用粘贴的配置", "Apply pasted settings");
+        }, 1600);
+        return;
+      }
+      this.store.update(imported);
       this.onChange(this.store.prefs);
       close();
     });

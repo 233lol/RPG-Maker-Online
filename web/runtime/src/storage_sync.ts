@@ -50,7 +50,29 @@ const LS_PREFIX = "ls:";
 const IDB_PREFIX = "idb:";
 const IDB_META_PREFIX = "idbmeta:";
 const MAX_KEY_LEN = 500;
-const MAX_VALUE_CHARS = 250_000;
+// Server limit is 256 KiB of UTF-8 per value; JS string length (UTF-16 code
+// units) underestimates non-ASCII payloads, so always measure encoded bytes.
+const MAX_VALUE_BYTES = 256 * 1024;
+export function utf8ByteLength(s: string): number {
+  let bytes = 0;
+  for (let i = 0; i < s.length; i++) {
+    const c = s.charCodeAt(i);
+    if (c < 0x80) bytes += 1;
+    else if (c < 0x800) bytes += 2;
+    else if (c >= 0xd800 && c <= 0xdbff && i + 1 < s.length) {
+      const d = s.charCodeAt(i + 1);
+      if (d >= 0xdc00 && d <= 0xdfff) {
+        bytes += 4;
+        i++;
+      } else {
+        bytes += 3;
+      }
+    } else {
+      bytes += 3;
+    }
+  }
+  return bytes;
+}
 const MAX_CHANGES_PER_PUSH = 100;
 const LS_POLL_MIN = 2000;
 const LS_POLL_MAX = 10000;
@@ -447,10 +469,11 @@ async function applyIDBEntry(entry: StorageEntry, server: Map<string, ServerEntr
   }
 }
 
-async function scanLocalIDB(onlyStores?: Set<string>): Promise<{ values: Map<string, string>; present: Set<string>; complete: boolean }> {
+async function scanLocalIDB(onlyStores?: Set<string>): Promise<{ values: Map<string, string>; present: Set<string>; complete: boolean; oversized: string[] }> {
   const values = new Map<string, string>();
   const present = new Set<string>();
-  if (typeof indexedDB === "undefined") return { values, present, complete: false };
+  const oversized: string[] = [];
+  if (typeof indexedDB === "undefined") return { values, present, complete: false, oversized };
   let names: string[] = [];
   try {
     const anyIDB: any = indexedDB;
@@ -461,7 +484,7 @@ async function scanLocalIDB(onlyStores?: Set<string>): Promise<{ values: Map<str
       names = ["localforage"];
     }
   } catch {
-    return { values, present, complete: false };
+    return { values, present, complete: false, oversized };
   }
   let complete = true;
   const seenStores = new Set<string>();
@@ -507,8 +530,12 @@ async function scanLocalIDB(onlyStores?: Set<string>): Promise<{ values: Map<str
             } catch {
               serialized = undefined;
             }
-            if (serialized !== undefined && serialized.length <= MAX_VALUE_CHARS) values.set(skey, serialized);
-            else complete = false;
+            if (serialized !== undefined && utf8ByteLength(serialized) <= MAX_VALUE_BYTES) {
+              values.set(skey, serialized);
+            } else {
+              complete = false;
+              if (serialized !== undefined) oversized.push(skey);
+            }
           }
         } catch {
           complete = false;
@@ -525,7 +552,7 @@ async function scanLocalIDB(onlyStores?: Set<string>): Promise<{ values: Map<str
   if (onlyStores) {
     for (const token of onlyStores) if (!seenStores.has(token)) complete = false;
   }
-  return { values, present, complete };
+  return { values, present, complete, oversized };
 }
 
 export class StorageSyncer {
@@ -683,7 +710,7 @@ export class StorageSyncer {
       if (key.startsWith(LS_PREFIX)) {
         const lk = key.slice(LS_PREFIX.length);
         let restored = false;
-        if (val.value.length <= MAX_VALUE_CHARS) {
+        if (utf8ByteLength(val.value) <= MAX_VALUE_BYTES) {
           try {
             if (localStorage.getItem(lk) !== val.value) localStorage.setItem(lk, val.value);
             restored = localStorage.getItem(lk) === val.value;
@@ -900,6 +927,17 @@ export class StorageSyncer {
     }
   }
 
+  private warnOversized(source: string, keys: string[]): void {
+    const unique = Array.from(new Set(keys));
+    if (!unique.length) return;
+    const sample = unique
+      .slice(0, 3)
+      .map((k) => (k.length > 48 ? k.slice(0, 45) + "…" : k))
+      .join(", ");
+    const extra = unique.length > 3 ? ` 等 ${unique.length} 条` : "";
+    this.warn(`部分 ${source} 插件数据超过单条 256 KB 上限，未同步到云端：${sample}${extra}`);
+  }
+
   private async pollLocalStorage(): Promise<boolean> {
     if (this.pushing) return true;
     let { available, values: local } = readLocalUserStorage();
@@ -931,6 +969,7 @@ export class StorageSyncer {
     }
     const present = new Set<string>();
     const changes: Change[] = [];
+    const oversized: string[] = [];
     for (const [key, value] of local) {
       const skey = LS_PREFIX + key;
       if (skey.length > MAX_KEY_LEN) continue;
@@ -938,13 +977,14 @@ export class StorageSyncer {
       this.unrestoredLS.delete(skey);
       const sv = this.server.get(skey);
       if (!sv || sv.value !== value) {
-        if (value.length > MAX_VALUE_CHARS) {
-          this.warn("部分 localStorage 插件数据过大，未同步到云端");
+        if (utf8ByteLength(value) > MAX_VALUE_BYTES) {
+          oversized.push(key);
           continue;
         }
         changes.push({ key: skey, value, base_version: sv ? sv.version : 0 });
       }
     }
+    if (oversized.length) this.warnOversized("localStorage", oversized);
     for (const [key, sv] of Array.from(this.server)) {
       if (key.startsWith(LS_PREFIX) && !present.has(key)) {
         if (this.unrestoredLS.has(key)) continue;
@@ -968,7 +1008,7 @@ export class StorageSyncer {
         onlyStores = new Set(this.dirtyIDBStores);
         this.dirtyIDBStores.clear();
       }
-      let { values, present, complete } = await scanLocalIDB(onlyStores);
+      let { values, present, complete, oversized } = await scanLocalIDB(onlyStores);
       if (this.sawIDBClear) {
         this.sawIDBClear = false;
         onlyStores = undefined;
@@ -979,9 +1019,11 @@ export class StorageSyncer {
           values = scanned.values;
           present = scanned.present;
           complete = scanned.complete;
+          oversized = scanned.oversized;
           this.warn("检测到 IndexedDB 插件数据被清空，已恢复云端数据并暂停删除以避免误删");
         }
       }
+      if (oversized.length) this.warnOversized("IndexedDB", oversized);
       const changes: Change[] = [];
       for (const [key, value] of values) {
         this.unrestoredIDB.delete(key);

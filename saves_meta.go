@@ -387,6 +387,8 @@ func formatPlaytime(frames int64) string {
 	return fmt.Sprintf("%02d:%02d:%02d", h, m, s)
 }
 
+// extractJSONArray decodes a JsonEx array, which is normally a plain JSON
+// array but can be wrapped as {"@c": id, "@a": [...]} in older MV saves.
 func extractJSONArray(raw json.RawMessage) []json.RawMessage {
 	if len(raw) == 0 {
 		return nil
@@ -402,6 +404,59 @@ func extractJSONArray(raw json.RawMessage) []json.RawMessage {
 		return obj.A
 	}
 	return nil
+}
+
+// extractDynamicActorNames reads Game_Actors from a decoded save document.
+// Plugins and events may rename actors at runtime; those names live in
+// "_name" on each serialized Game_Actor entry and override Actors.json for
+// display. Missing/older/malformed structures simply yield no names.
+func extractDynamicActorNames(saveJSON []byte) map[int]string {
+	var doc struct {
+		Actors     json.RawMessage `json:"actors"`
+		GameActors json.RawMessage `json:"gameActors"`
+	}
+	if json.Unmarshal(saveJSON, &doc) != nil {
+		return nil
+	}
+	var names map[int]string
+	collect := func(raw json.RawMessage) {
+		if len(raw) == 0 {
+			return
+		}
+		arr := extractJSONArray(raw)
+		if arr == nil {
+			// Normal JsonEx object form: {"@":"Game_Actors","_data":[...]}.
+			var obj struct {
+				Data json.RawMessage `json:"_data"`
+			}
+			if json.Unmarshal(raw, &obj) != nil {
+				return
+			}
+			arr = extractJSONArray(obj.Data)
+		}
+		for i, item := range arr {
+			if i == 0 || i > 9999 || len(item) == 0 || string(item) == "null" {
+				continue
+			}
+			var actor struct {
+				Name string `json:"_name"`
+			}
+			if json.Unmarshal(item, &actor) != nil {
+				continue
+			}
+			name := strings.TrimSpace(actor.Name)
+			if name == "" {
+				continue
+			}
+			if names == nil {
+				names = map[int]string{}
+			}
+			names[i] = name
+		}
+	}
+	collect(doc.Actors)
+	collect(doc.GameActors)
+	return names
 }
 
 // summarizeSaveJSON extracts playtime, party actor names and map display name
@@ -425,6 +480,7 @@ func summarizeSaveJSON(raw []byte, gd *gameData) (SaveSummary, bool) {
 		// Not a recognizable RPG Maker save document (e.g. a test/custom file).
 		return SaveSummary{}, false
 	}
+	runtimeNames := extractDynamicActorNames(raw)
 	sum := SaveSummary{}
 	if doc.System.FramesOnSave != nil {
 		sum.Playtime = formatPlaytime(int64(*doc.System.FramesOnSave))
@@ -441,19 +497,23 @@ func summarizeSaveJSON(raw []byte, gd *gameData) (SaveSummary, bool) {
 			}
 			id = ref.A[0]
 		}
-		if id > 0 && id < len(gd.actors) {
-			name := strings.TrimSpace(gd.actors[id].Name)
-			if name == "" {
-				// Some games assign display names dynamically via events/plugins,
-				// leaving Actors.json empty; still show which party members exist.
-				name = fmt.Sprintf("角色 %d", id)
-			}
-			if !seen[name] {
-				seen[name] = true
-				sum.Characters = append(sum.Characters, name)
-				if len(sum.Characters) >= 4 {
-					break
-				}
+		if id <= 0 || id > 9999 {
+			continue
+		}
+		name := runtimeNames[id]
+		if name == "" && id < len(gd.actors) {
+			name = strings.TrimSpace(gd.actors[id].Name)
+		}
+		if name == "" {
+			// Some games assign display names dynamically via events/plugins,
+			// leaving Actors.json empty; still show which party members exist.
+			name = fmt.Sprintf("角色 %d", id)
+		}
+		if !seen[name] {
+			seen[name] = true
+			sum.Characters = append(sum.Characters, name)
+			if len(sum.Characters) >= 4 {
+				break
 			}
 		}
 	}

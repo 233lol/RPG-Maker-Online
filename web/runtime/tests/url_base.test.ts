@@ -1,0 +1,80 @@
+import test from "node:test";
+import assert from "node:assert/strict";
+import { rewritePathModeAssetUrl, installPathModeAssetRewrite } from "../src/url_base.ts";
+
+test("rewritePathModeAssetUrl prefixes root-absolute asset paths", () => {
+  assert.equal(rewritePathModeAssetUrl("/img/pictures/a.png", "/play/abc123"), "/play/abc123/img/pictures/a.png");
+  assert.equal(rewritePathModeAssetUrl("/data/System.json?v=2#x", "/play/abc123/"), "/play/abc123/data/System.json?v=2#x");
+  assert.equal(rewritePathModeAssetUrl("/audio/bgm/theme.m4a", "/play/abc123"), "/play/abc123/audio/bgm/theme.m4a");
+});
+
+test("rewritePathModeAssetUrl leaves relative, external and manager URLs alone", () => {
+  const base = "/play/abc123";
+  for (const url of [
+    "img/pictures/a.png",
+    "js/plugins.js",
+    "//cdn.example.com/lib.js",
+    "https://cdn.example.com/lib.js",
+    "/play/abc123/img/a.png",
+    "/play/other/img/a.png",
+    "/api/v1/status",
+    "/launch/1",
+    "/_rmo/api/prefs",
+    "/cheat/init/import.js",
+    "/assets/index.js",
+  ]) {
+    assert.equal(rewritePathModeAssetUrl(url, base), url, url);
+  }
+  assert.equal(rewritePathModeAssetUrl("/img/a.png", ""), "/img/a.png");
+});
+
+test("rewritePathModeAssetUrl handles same-origin absolute URLs", () => {
+  const prev = (globalThis as any).location;
+  (globalThis as any).location = { href: "http://localhost:8080/play/abc123/index.html" };
+  try {
+    assert.equal(
+      rewritePathModeAssetUrl("http://localhost:8080/img/a.png?x=1", "/play/abc123"),
+      "http://localhost:8080/play/abc123/img/a.png?x=1"
+    );
+    assert.equal(
+      rewritePathModeAssetUrl("http://localhost:9999/img/a.png", "/play/abc123"),
+      "http://localhost:9999/img/a.png"
+    );
+  } finally {
+    if (prev === undefined) delete (globalThis as any).location;
+    else (globalThis as any).location = prev;
+  }
+});
+
+test("installPathModeAssetRewrite wraps XHR open once and rewrites URLs", () => {
+  const prevXHR = (globalThis as any).XMLHttpRequest;
+  const prevWindow = (globalThis as any).window;
+  class FakeXHR {
+    opened: any[] = [];
+    open(method: string, url: any, ...rest: any[]) {
+      this.opened.push([method, url, ...rest]);
+    }
+  }
+  (globalThis as any).XMLHttpRequest = FakeXHR;
+  (globalThis as any).window = { fetch: async () => ({ ok: true }) };
+  try {
+    installPathModeAssetRewrite("/play/key1");
+    installPathModeAssetRewrite("/play/key1");
+    const xhr = new FakeXHR();
+    xhr.open("GET", "/img/a.png", true);
+    xhr.open("GET", "data/Map001.json", true);
+    xhr.open("GET", "/_rmo/api/files", false);
+    xhr.open("GET", "/play/key1/audio/a.ogg", true);
+    assert.deepEqual(xhr.opened, [
+      ["GET", "/play/key1/img/a.png", true],
+      ["GET", "data/Map001.json", true],
+      ["GET", "/_rmo/api/files", false],
+      ["GET", "/play/key1/audio/a.ogg", true],
+    ]);
+  } finally {
+    if (prevXHR === undefined) delete (globalThis as any).XMLHttpRequest;
+    else (globalThis as any).XMLHttpRequest = prevXHR;
+    if (prevWindow === undefined) delete (globalThis as any).window;
+    else (globalThis as any).window = prevWindow;
+  }
+});

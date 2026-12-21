@@ -11,6 +11,7 @@ import { base64ToBytes, tr, utf8Decode, utf8Encode } from "./util";
 import { DiagnosticsReporter, FpsMeter, installConsoleCapture } from "./diagnostics";
 import { VirtualFS } from "./vfs";
 import { installStorageScope } from "./scope_storage";
+import { installPathModeAssetRewrite } from "./url_base";
 
 interface Boot {
   game: { id: number; key: string; name: string; engine: string };
@@ -136,6 +137,7 @@ declare global {
 
   installStorageScope(boot.game.key, boot.base);
   const assetBase = (boot.base || "").replace(/\/+$/, "");
+  installPathModeAssetRewrite(assetBase);
 
   // ---------- audio autoplay unlock tracking ----------
   const audioContexts: any[] = [];
@@ -290,7 +292,7 @@ declare global {
         "js/plugins.js",
         "package.json",
       ]) {
-        void fetch("/" + file, { credentials: "same-origin" }).catch(() => {});
+        void fetch(assetBase + "/" + file, { credentials: "same-origin" }).catch(() => {});
       }
     }, 600);
   } catch {

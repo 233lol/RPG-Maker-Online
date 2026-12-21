@@ -155,6 +155,32 @@ export function normalizePrefs(input: any): RuntimePrefs {
   return out;
 }
 
+export const PRESET_FORMAT_VERSION = 1;
+
+export function serializePreset(prefs: RuntimePrefs): string {
+  return JSON.stringify({ format: "rmo-runtime-preset", version: PRESET_FORMAT_VERSION, prefs: normalizePrefs(prefs) }, null, 2);
+}
+
+// parsePreset accepts the JSON produced by serializePreset as well as a plain
+// RuntimePrefs object, returning only validated fields (or null when invalid).
+export function parsePreset(text: string): RuntimePrefs | null {
+  let parsed: any;
+  try {
+    parsed = JSON.parse(String(text || "").trim());
+  } catch {
+    return null;
+  }
+  if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) return null;
+  let raw = parsed;
+  if (parsed.prefs !== undefined) {
+    if (typeof parsed.prefs !== "object" || parsed.prefs === null || Array.isArray(parsed.prefs)) return null;
+    if (parsed.version !== undefined && parsed.version !== PRESET_FORMAT_VERSION) return null;
+    raw = parsed.prefs;
+  }
+  const normalized = normalizePrefs(raw);
+  return Object.keys(normalized).length ? normalized : null;
+}
+
 export class PrefsStore {
   prefs: RuntimePrefs;
   version: number;

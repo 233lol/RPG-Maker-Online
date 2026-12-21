@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { StorageSyncer, decodeValue, encodeValue, encodeValueAsync, storeTokenOfKey } from "../src/storage_sync.ts";
+import { StorageSyncer, decodeValue, encodeValue, encodeValueAsync, storeTokenOfKey, utf8ByteLength } from "../src/storage_sync.ts";
 
 function installLocalStorage(opts: { failKey?: string } = {}) {
   const store = new Map<string, string>();
@@ -232,6 +232,26 @@ test("storage sync broadcasts change notifications to other tabs", async () => {
     if (prevWindow === undefined) delete (globalThis as any).window;
     else (globalThis as any).window = prevWindow;
   }
+});
+
+test("utf8ByteLength matches UTF-8 byte counts and storage sync skips oversized values", async () => {
+  assert.equal(utf8ByteLength("abc"), 3);
+  assert.equal(utf8ByteLength("中文"), 6);
+  assert.equal(utf8ByteLength("😀"), 4);
+  const { store } = installLocalStorage();
+  const calls = installFetchSpy();
+  const big = "中".repeat(90000); // 90k UTF-16 units but 270k UTF-8 bytes (> 256 KiB)
+  assert.ok(big.length < 256 * 1024);
+  store.set("big", big);
+  store.set("small", "ok");
+  const warnings: string[] = [];
+  const syncer = new StorageSyncer({ apiBase: "/_rmo/api", storage: [] });
+  syncer.onWarn = (m) => warnings.push(m);
+  await (syncer as any).pollLocalStorage();
+  assert.equal(calls.length, 1);
+  const body = JSON.parse(calls[0].init.body);
+  assert.deepEqual(body.changes.map((c: any) => c.key), ["ls:small"]);
+  assert.ok(warnings.some((w) => /256 KB/.test(w) && /big/.test(w)));
 });
 
 test("storage sync does not delete cloud entries whose local restore failed", async () => {

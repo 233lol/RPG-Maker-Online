@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { DEFAULT_KEYS, PrefsStore, normalizePrefs } from "../src/prefs.ts";
+import { DEFAULT_KEYS, PrefsStore, normalizePrefs, parsePreset, serializePreset } from "../src/prefs.ts";
 import { VirtualFS } from "../src/vfs.ts";
 import { KEY_INFO, dispatchKey } from "../src/input.ts";
 import { GAMEPAD_BUTTONS, deadzoneFor, gamepadKeyMap } from "../src/gamepad.ts";
@@ -52,6 +52,30 @@ test("normalizePrefs rejects malformed input and restores defaults", () => {
   assert.deepEqual(normalizePrefs({ touch: "maybe", layout: "right", keys: [] }), {});
   assert.equal(DEFAULT_KEYS.up, 38);
   assert.equal(DEFAULT_KEYS.a, 90);
+});
+
+test("runtime control presets serialize and parse safely", () => {
+  const source = {
+    layout: "left" as const,
+    touchScale: "large" as const,
+    showDebugKeys: true,
+    keys: { a: 67, b: 86 },
+    gamepadKeys: { a: 65 },
+    extraKeys: [{ code: 117, label: "F6" }],
+    hideStatus: true,
+  };
+  const text = serializePreset(source);
+  const parsed = parsePreset(text);
+  assert.deepEqual(parsed, normalizePrefs(source));
+  // Plain RuntimePrefs objects are accepted too, with invalid fields dropped.
+  assert.deepEqual(parsePreset(JSON.stringify({ layout: "left", touch: "bogus", keys: { a: 67, bad: 1 } })), {
+    layout: "left",
+    keys: { a: 67 },
+  });
+  assert.equal(parsePreset("not json"), null);
+  assert.equal(parsePreset("{}"), null);
+  assert.equal(parsePreset(JSON.stringify({ version: 99, prefs: { layout: "left" } })), null);
+  assert.equal(parsePreset(JSON.stringify({ prefs: { layout: "nope" } })), null);
 });
 
 test("PrefsStore applies prefs changes from other tabs via storage events", () => {

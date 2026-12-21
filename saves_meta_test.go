@@ -93,6 +93,47 @@ func TestDecodeAndSummarizeMZSave(t *testing.T) {
 	}
 }
 
+func TestSummarizeSaveDynamicActorNames(t *testing.T) {
+	gd := &gameData{
+		engine: "mz",
+		actors: []actorInfo{{}, {Name: "Static Hero"}, {Name: "Mina"}},
+		maps:   map[int]string{3: "Castle"},
+	}
+	raw := []byte(`{
+		"system":{"_framesOnSave":120},
+		"party":{"_actors":[1,2,3]},
+		"actors":{"@":"Game_Actors","_data":[null,{"@":"Game_Actor","_name":"Renamed Hero"},{"@":"Game_Actor","_name":"  "},null]},
+		"map":{"_mapId":3}
+	}`)
+	sum, ok := summarizeSaveJSON(raw, gd)
+	if !ok {
+		t.Fatal("summarize failed")
+	}
+	want := []string{"Renamed Hero", "Mina", "角色 3"}
+	if len(sum.Characters) != len(want) {
+		t.Fatalf("characters = %v, want %v", sum.Characters, want)
+	}
+	for i := range want {
+		if sum.Characters[i] != want[i] {
+			t.Errorf("characters[%d] = %q, want %q", i, sum.Characters[i], want[i])
+		}
+	}
+	if sum.Location != "Castle" || sum.Playtime != "00:00:02" {
+		t.Errorf("unexpected summary: %+v", sum)
+	}
+
+	// Older JsonEx wrappers and a missing Actors.json entry still resolve names.
+	raw2 := []byte(`{
+		"system":{"_framesOnSave":60},
+		"party":{"_actors":[{"@a":[2]}]},
+		"gameActors":{"@a":[null,{"_name":"Wrapped Hero"},{"_name":"From Array"}]}
+	}`)
+	sum2, ok := summarizeSaveJSON(raw2, &gameData{engine: "mv"})
+	if !ok || len(sum2.Characters) != 1 || sum2.Characters[0] != "From Array" {
+		t.Fatalf("wrapped actor names not parsed: %+v ok=%v", sum2, ok)
+	}
+}
+
 func TestClassifySaveNames(t *testing.T) {
 	cases := []struct {
 		name    string
