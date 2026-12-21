@@ -37,7 +37,7 @@ jobs:
         run: pnpm --dir tests/e2e install --frozen-lockfile
       - name: Setup Chrome for browser E2E
         id: setup-chrome
-        uses: browser-actions/setup-chrome@v1
+        uses: browser-actions/setup-chrome@v2
       - name: Synthetic fixture browser regression
         env:
           RMO_BIN: ./rmo
