@@ -105,11 +105,74 @@ export function encodeValue(v: any, seen: WeakSet<object> = new WeakSet()): any 
   return { $rmo: "undef" };
 }
 
+export async function encodeValueAsync(v: any, seen: WeakSet<object> = new WeakSet()): Promise<any> {
+  if (typeof Blob !== "undefined" && v instanceof Blob) {
+    const bytes = new Uint8Array(await v.arrayBuffer());
+    const out: any = { $rmo: "blob", t: typeof v.type === "string" ? v.type : "", v: bytesToBase64(bytes) };
+    const name = (v as any).name;
+    if (typeof name === "string" && name) out.f = name;
+    return out;
+  }
+  if (
+    v === null ||
+    typeof v !== "object" ||
+    v instanceof Date ||
+    v instanceof RegExp ||
+    v instanceof ArrayBuffer ||
+    ArrayBuffer.isView(v)
+  ) {
+    return encodeValue(v, seen);
+  }
+  if (seen.has(v)) return { $rmo: "undef" };
+  seen.add(v);
+  try {
+    if (v instanceof Map) {
+      const entries: any[] = [];
+      for (const [k, val] of v) entries.push([await encodeValueAsync(k, seen), await encodeValueAsync(val, seen)]);
+      return { $rmo: "map", v: entries };
+    }
+    if (v instanceof Set) {
+      const items: any[] = [];
+      for (const val of v) items.push(await encodeValueAsync(val, seen));
+      return { $rmo: "set", v: items };
+    }
+    if (Array.isArray(v)) {
+      const items: any[] = [];
+      for (const item of v) items.push(await encodeValueAsync(item, seen));
+      return { $rmo: "arr", v: items };
+    }
+    const out: Record<string, any> = {};
+    for (const k of Object.keys(v)) {
+      try {
+        out[k] = await encodeValueAsync((v as any)[k], seen);
+      } catch {
+        out[k] = { $rmo: "undef" };
+      }
+    }
+    return { $rmo: "obj", v: out };
+  } finally {
+    seen.delete(v);
+  }
+}
+
 export function decodeValue(v: any): any {
   if (v && typeof v === "object" && typeof v.$rmo === "string") {
     switch (v.$rmo) {
       case "undef":
         return undefined;
+      case "blob": {
+        const bytes = base64ToBytes(v.v || "");
+        const type = typeof v.t === "string" ? v.t : "";
+        try {
+          if (typeof v.f === "string" && v.f && typeof (globalThis as any).File === "function") {
+            return new (globalThis as any).File([bytes as unknown as BlobPart], v.f, { type });
+          }
+          if (typeof Blob === "function") return new Blob([bytes as unknown as BlobPart], { type });
+        } catch {
+          /* fall through to bytes */
+        }
+        return bytes;
+      }
       case "bigint": {
         try {
           return BigInt(v.v);
@@ -420,7 +483,7 @@ async function scanLocalIDB(): Promise<{ values: Map<string, string>; present: S
             present.add(skey);
             let serialized: string | undefined;
             try {
-              serialized = JSON.stringify(encodeValue(vals[i]));
+              serialized = JSON.stringify(await encodeValueAsync(vals[i]));
             } catch {
               serialized = undefined;
             }

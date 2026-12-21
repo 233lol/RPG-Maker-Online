@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { StorageSyncer, decodeValue, encodeValue } from "../src/storage_sync.ts";
+import { StorageSyncer, decodeValue, encodeValue, encodeValueAsync } from "../src/storage_sync.ts";
 
 function installLocalStorage(opts: { failKey?: string } = {}) {
   const store = new Map<string, string>();
@@ -113,6 +113,16 @@ test("IndexedDB hook notifies the storage syncer on writes", () => {
     if (prevStore === undefined) delete (globalThis as any).IDBObjectStore;
     else (globalThis as any).IDBObjectStore = prevStore;
   }
+});
+
+test("storage value codec round-trips Blob values asynchronously", async () => {
+  const blob = new Blob([new Uint8Array([1, 2, 3])], { type: "application/x-test" });
+  const encoded = JSON.parse(JSON.stringify(await encodeValueAsync({ blob, list: [blob] })));
+  const decoded = decodeValue(encoded);
+  assert.ok(decoded.blob instanceof Blob);
+  assert.equal(decoded.blob.type, "application/x-test");
+  assert.deepEqual(Array.from(new Uint8Array(await decoded.blob.arrayBuffer())), [1, 2, 3]);
+  assert.deepEqual(Array.from(new Uint8Array(await decoded.list[0].arrayBuffer())), [1, 2, 3]);
 });
 
 test("storage sync does not delete cloud entries whose local restore failed", async () => {
