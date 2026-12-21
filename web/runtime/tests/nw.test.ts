@@ -13,12 +13,17 @@ test("nw require loads local CommonJS modules from game assets", () => {
         "exports.add = (a, b) => a + b;\nexports.dir = __dirname;\n"
       ),
       "js/main.js": new TextEncoder().encode(
-        "const util = require('./util');\nconst data = require('../config.json');\nconst pkg = require('./pkg');\nconst dep = require('helper');\nmodule.exports = { sum: util.add(2, 3), value: data.value, dir: util.dir, pkg: pkg.name, dep: dep.name };\n"
+        "const util = require('./util');\nconst data = require('../config.json');\nconst pkg = require('./pkg');\nconst dep = require('helper');\nconst ex = require('expkg');\nconst esmMod = require('./esm.mjs');\nconst drv = require('C:/Games/Fixture/www/js/util.js');\nmodule.exports = { sum: util.add(2, 3), value: data.value, dir: util.dir, pkg: pkg.name, dep: dep.name, ex: ex.name, esm: esmMod.default.value, named: esmMod.double(4), drv: drv.add(1, 1) };\n"
       ),
       "js/pkg/package.json": new TextEncoder().encode(JSON.stringify({ main: "lib/entry.js" })),
       "js/pkg/lib/entry.js": new TextEncoder().encode("module.exports = { name: 'pkg-main' };\n"),
+      "js/esm.mjs": new TextEncoder().encode(
+        "export default ({ value: 7 });\nexport const double = (n) => n * 2;\n"
+      ),
       "node_modules/helper/package.json": new TextEncoder().encode(JSON.stringify({ main: "index.js" })),
       "node_modules/helper/index.js": new TextEncoder().encode("module.exports = { name: 'node-modules-helper' };\n"),
+      "node_modules/expkg/package.json": new TextEncoder().encode(JSON.stringify({ exports: { ".": { require: "./cjs.js", import: "./esm.js" } } })),
+      "node_modules/expkg/cjs.js": new TextEncoder().encode("module.exports = { name: 'exports-require' };\n"),
       "config.json": new TextEncoder().encode(JSON.stringify({ value: 42 })),
     };
     const vfs = new VirtualFS("/rpg", "/rpg/www", [], (rel) => files[rel] ?? null);
@@ -35,6 +40,10 @@ test("nw require loads local CommonJS modules from game assets", () => {
     assert.equal(mod.dir, "/rpg/www/js");
     assert.equal(mod.pkg, "pkg-main");
     assert.equal(mod.dep, "node-modules-helper");
+    assert.equal(mod.ex, "exports-require");
+    assert.equal(mod.esm, 7);
+    assert.equal(mod.named, 8);
+    assert.equal(mod.drv, 2);
     assert.equal(require("./js/main.js").sum, 5);
     assert.deepEqual(warnings, []);
   } finally {

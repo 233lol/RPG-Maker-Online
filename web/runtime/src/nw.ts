@@ -478,8 +478,11 @@ export function installShims(
   // ---------- local CommonJS module loader ----------
   const moduleCache: Record<string, any> = {};
   const resolveModuleFile = (request: string, baseDir?: string): string | null => {
-    const req = String(request || "");
+    let req = String(request || "");
     if (!req) return null;
+    const driveMatch = /^([A-Za-z]):[\\/](.*)$/.exec(req);
+    const driveTail = driveMatch ? "/" + driveMatch[2].replace(/\\/g, "/") : "";
+    if (driveMatch) req = driveTail;
     const tryFile = (candidate: string): string | null => {
       const norm = pathModule.normalize(candidate);
       try {
@@ -489,27 +492,52 @@ export function installShims(
       }
       return null;
     };
+    const pickExportTarget = (value: any): string | null => {
+      if (typeof value === "string") return value;
+      if (value && typeof value === "object") {
+        for (const key of ["require", "node", "default", "import"]) {
+          if (key in value) {
+            const picked = pickExportTarget(value[key]);
+            if (picked) return picked;
+          }
+        }
+      }
+      return null;
+    };
     const tryDir = (dir: string): string | null => {
       const pkgFile = tryFile(pathModule.join(dir, "package.json"));
       if (pkgFile) {
         try {
           const pkg = JSON.parse(String(fsModule.readFileSync(pkgFile, "utf8")));
-          const main = pkg && typeof pkg.main === "string" ? pkg.main.trim() : "";
-          if (main && main !== "." && main !== "./") {
-            const resolvedMain = tryFileOrDir(pathModule.join(dir, main));
-            if (resolvedMain) return resolvedMain;
+          let entry = "";
+          if (pkg && pkg.exports !== undefined) {
+            if (typeof pkg.exports === "string") entry = pkg.exports;
+            else if (pkg.exports && typeof pkg.exports === "object") {
+              if (pkg.exports["."] !== undefined) entry = pickExportTarget(pkg.exports["."]) || "";
+              else if (!Object.keys(pkg.exports).some((k) => k.startsWith("."))) entry = pickExportTarget(pkg.exports) || "";
+            }
+          }
+          if (!entry && pkg && typeof pkg.main === "string") entry = pkg.main.trim();
+          if (entry && entry !== "." && entry !== "./") {
+            const resolvedEntry = tryFileOrDir(pathModule.join(dir, entry));
+            if (resolvedEntry) return resolvedEntry;
           }
         } catch {
           /* invalid package.json */
         }
       }
-      return tryFile(pathModule.join(dir, "index.js")) ?? tryFile(pathModule.join(dir, "index.json"));
+      return (
+        tryFile(pathModule.join(dir, "index.js")) ??
+        tryFile(pathModule.join(dir, "index.cjs")) ??
+        tryFile(pathModule.join(dir, "index.mjs")) ??
+        tryFile(pathModule.join(dir, "index.json"))
+      );
     };
     const tryFileOrDir = (candidate: string): string | null => {
       const norm = pathModule.normalize(candidate);
       const exact = tryFile(norm);
       if (exact) return exact;
-      for (const ext of [".js", ".json"]) {
+      for (const ext of [".js", ".cjs", ".mjs", ".json"]) {
         const f = tryFile(norm + ext);
         if (f) return f;
       }
@@ -523,8 +551,21 @@ export function installShims(
       : baseDir
         ? [baseDir, boot.virtual.webroot, boot.virtual.root]
         : [boot.virtual.webroot, boot.virtual.root];
+    const candidates: string[] = [];
     for (const base of bases) {
       const candidate = base ? pathModule.join(base, req) : pathModule.normalize(req);
+      candidates.push(candidate);
+    }
+    if (driveMatch) {
+      for (const base of [boot.virtual.webroot, boot.virtual.root]) {
+        const lower = req.toLowerCase();
+        for (const marker of ["/www/", "/rpg/", "/game/"]) {
+          const idx = lower.lastIndexOf(marker);
+          if (idx >= 0) candidates.push(pathModule.join(base, req.slice(idx + marker.length)));
+        }
+      }
+    }
+    for (const candidate of candidates) {
       const resolved = tryFileOrDir(candidate);
       if (resolved) return resolved;
     }
@@ -550,7 +591,64 @@ export function installShims(
       if (/\.json$/i.test(filename)) {
         mod.exports = JSON.parse(String(fsModule.readFileSync(filename, "utf8")));
       } else {
-        const code = String(fsModule.readFileSync(filename, "utf8"));
+        let code = String(fsModule.readFileSync(filename, "utf8"));
+        // Minimal ESM-to-CommonJS rewrite for simple local modules.
+        if (/^\s*(?:import|export)\s/m.test(code)) {
+          const exportedNames: string[] = [];
+          code = code.replace(/import\.meta\.url/g, JSON.stringify("file://" + filename));
+          code = code.replace(
+            /^\s*import\s+([\s\S]*?)\s+from\s+["']([^"']+)["'];?/gm,
+            (_m, clause: string, spec: string) => {
+              const c = clause.trim();
+              if (c.startsWith("* as ")) return `const ${c.slice(5).trim()} = require(${JSON.stringify(spec)});`;
+              if (c.startsWith("{")) {
+                const inner = c.slice(1, -1).replace(/\s+as\s+/g, ": ");
+                return `const { ${inner} } = require(${JSON.stringify(spec)});`;
+              }
+              const parts = c.split(",").map((x) => x.trim()).filter(Boolean);
+              const def = parts[0];
+              const rest = parts.slice(1);
+              const tmp = `__rmo_esm_${Math.random().toString(36).slice(2)}`;
+              let out = `const ${tmp} = require(${JSON.stringify(spec)}); const ${def} = ${tmp} && ${tmp}.default !== undefined ? ${tmp}.default : ${tmp};`;
+              for (const p of rest) {
+                if (p.startsWith("{")) {
+                  const inner = p.slice(1, -1).replace(/\s+as\s+/g, ": ");
+                  out += ` const { ${inner} } = ${tmp};`;
+                } else if (p.startsWith("* as ")) {
+                  out += ` const ${p.slice(5).trim()} = ${tmp};`;
+                }
+              }
+              return out;
+            }
+          );
+          code = code.replace(/^\s*import\s+["']([^"']+)["'];?/gm, (_m, spec: string) => `require(${JSON.stringify(spec)});`);
+          code = code.replace(/^\s*export\s+default\s+/gm, "module.exports.default = ");
+          code = code.replace(/^\s*export\s+\{([^}]*)\};?/gm, (_m, names: string) => {
+            for (const part of names.split(",")) {
+              const p = part.trim();
+              if (!p) continue;
+              const m2 = /^(\S+)\s+as\s+(\S+)$/.exec(p);
+              const local = m2 ? m2[1] : p;
+              const remote = m2 ? m2[2] : p;
+              exportedNames.push(`${remote}:${local}`);
+            }
+            return "";
+          });
+          code = code.replace(
+            /^(\s*)export\s+(async\s+function|function|class|const|let|var)\s+([A-Za-z_$][\w$]*)/gm,
+            (_m, indent: string, kind: string, name: string) => {
+              exportedNames.push(`${name}:${name}`);
+              return `${indent}${kind} ${name}`;
+            }
+          );
+          code = code.replace(/^(\s*)export\s+\*\s+from\s+["']([^"']+)["'];?/gm, (_m, _indent: string, spec: string) => `Object.assign(exports, require(${JSON.stringify(spec)}));`);
+          if (exportedNames.length) {
+            code += "\n" + exportedNames.map((e) => {
+              const [remote, local] = e.split(":");
+              return remote === local ? `exports.${local} = ${local};` : `exports[${JSON.stringify(remote)}] = ${local};`;
+            }).join("\n");
+          }
+        }
         const dir = pathModule.dirname(filename);
         const localRequire: any = (name: string) => requireFrom(name, dir);
         localRequire.resolve = (name: string) => resolveModuleFile(String(name), dir) ?? String(name);
