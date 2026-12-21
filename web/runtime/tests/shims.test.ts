@@ -125,6 +125,11 @@ test("zlib shim interoperates with Node zlib for deflate/gzip inflate", () => {
     assert.deepEqual(arr(nodeZlib.inflateRawSync(zlibShim.deflateRawSync(raw))), arr(raw));
     assert.deepEqual(arr(nodeZlib.gunzipSync(zlibShim.gzipSync(raw))), arr(raw));
   }
+  const repeat = new TextEncoder().encode("RPG Maker save data ".repeat(500));
+  const compressed = zlibShim.deflateSync(repeat);
+  assert.ok(compressed.length < repeat.length / 4, `expected compression, got ${compressed.length}/${repeat.length}`);
+  assert.deepEqual(Array.from(new Uint8Array(nodeZlib.inflateSync(compressed))), Array.from(repeat));
+  assert.ok(zlibShim.gzipSync(repeat).length < repeat.length / 4);
   assert.equal(zlibShim.crc32(new TextEncoder().encode("123456789")), 0xcbf43926);
   let called = false;
   zlibShim.gzip("abc", (err: any, buf: any) => {

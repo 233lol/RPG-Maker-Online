@@ -75,6 +75,116 @@ function rawDeflateStored(data: Uint8Array): Uint8Array {
   return concat(blocks);
 }
 
+class BitWriter {
+  private bytes: number[] = [];
+  private cur = 0;
+  private bits = 0;
+  writeBit(bit: number) {
+    this.cur |= (bit & 1) << this.bits;
+    this.bits++;
+    if (this.bits === 8) {
+      this.bytes.push(this.cur);
+      this.cur = 0;
+      this.bits = 0;
+    }
+  }
+  writeBitsLSB(value: number, count: number) {
+    for (let i = 0; i < count; i++) this.writeBit((value >>> i) & 1);
+  }
+  writeBitsMSB(code: number, count: number) {
+    for (let i = count - 1; i >= 0; i--) this.writeBit((code >>> i) & 1);
+  }
+  finish(): Uint8Array {
+    if (this.bits > 0) {
+      this.bytes.push(this.cur);
+      this.cur = 0;
+      this.bits = 0;
+    }
+    return Uint8Array.from(this.bytes);
+  }
+}
+
+function writeFixedLiteral(bw: BitWriter, sym: number) {
+  if (sym <= 143) bw.writeBitsMSB(0x30 + sym, 8);
+  else if (sym <= 255) bw.writeBitsMSB(0x190 + (sym - 144), 9);
+  else if (sym <= 279) bw.writeBitsMSB(sym - 256, 7);
+  else bw.writeBitsMSB(0xc0 + (sym - 280), 8);
+}
+
+function rawDeflateFixed(data: Uint8Array): Uint8Array {
+  const bw = new BitWriter();
+  bw.writeBit(1); // BFINAL
+  bw.writeBitsLSB(1, 2); // BTYPE=01 fixed Huffman
+  const HASH_SIZE = 1 << 15;
+  const head = new Int32Array(HASH_SIZE);
+  head.fill(-1);
+  const prev = new Int32Array(32768);
+  prev.fill(-1);
+  const hashAt = (pos: number): number => {
+    const h = ((data[pos] << 10) ^ (data[pos + 1] << 5) ^ data[pos + 2]) & (HASH_SIZE - 1);
+    return h;
+  };
+  const insert = (pos: number) => {
+    if (pos + 2 >= data.length) return;
+    const h = hashAt(pos);
+    prev[pos & 32767] = head[h];
+    head[h] = pos;
+  };
+  let i = 0;
+  while (i < data.length) {
+    let bestLen = 0;
+    let bestDist = 0;
+    if (i + 2 < data.length) {
+      const h = hashAt(i);
+      let cand = head[h];
+      let chain = 0;
+      const maxLen = Math.min(258, data.length - i);
+      while (cand >= 0 && i - cand <= 32768 && chain < 64) {
+        chain++;
+        if (data[cand] === data[i] && data[cand + 1] === data[i + 1] && data[cand + 2] === data[i + 2]) {
+          let len = 3;
+          while (len < maxLen && data[cand + len] === data[i + len]) len++;
+          if (len > bestLen) {
+            bestLen = len;
+            bestDist = i - cand;
+            if (len === maxLen) break;
+          }
+        }
+        cand = prev[cand & 32767];
+      }
+    }
+    if (bestLen >= 3) {
+      let li = 28;
+      while (li > 0 && bestLen < LENGTH_BASE[li]) li--;
+      writeFixedLiteral(bw, 257 + li);
+      if (LENGTH_EXTRA[li]) bw.writeBitsLSB(bestLen - LENGTH_BASE[li], LENGTH_EXTRA[li]);
+      let di = 29;
+      while (di > 0 && bestDist < DIST_BASE[di]) di--;
+      bw.writeBitsMSB(di, 5);
+      if (DIST_EXTRA[di]) bw.writeBitsLSB(bestDist - DIST_BASE[di], DIST_EXTRA[di]);
+      for (let k = 0; k < bestLen; k++) insert(i + k);
+      i += bestLen;
+    } else {
+      writeFixedLiteral(bw, data[i]);
+      insert(i);
+      i++;
+    }
+  }
+  writeFixedLiteral(bw, 256);
+  return bw.finish();
+}
+
+function rawDeflate(data: Uint8Array): Uint8Array {
+  const stored = rawDeflateStored(data);
+  if (data.length < 32) return stored;
+  try {
+    const compressed = rawDeflateFixed(data);
+    return compressed.length < stored.length ? compressed : stored;
+  } catch {
+    return stored;
+  }
+}
+
 class BitReader {
   private pos = 0;
   private bitBuf = 0;
@@ -289,12 +399,12 @@ function u32be(bytes: Uint8Array, off: number): number {
 }
 
 export function deflateRawSync(data: any): Uint8Array {
-  return rawDeflateStored(toBytes(data));
+  return rawDeflate(toBytes(data));
 }
 
 export function deflateSync(data: any): Uint8Array {
   const raw = toBytes(data);
-  const body = rawDeflateStored(raw);
+  const body = rawDeflate(raw);
   const out = new Uint8Array(2 + body.length + 4);
   out[0] = 0x78;
   out[1] = 0x01;
@@ -309,7 +419,7 @@ export function deflateSync(data: any): Uint8Array {
 
 export function gzipSync(data: any): Uint8Array {
   const raw = toBytes(data);
-  const body = rawDeflateStored(raw);
+  const body = rawDeflate(raw);
   const out = new Uint8Array(10 + body.length + 8);
   out[0] = 0x1f;
   out[1] = 0x8b;
