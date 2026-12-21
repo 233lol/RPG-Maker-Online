@@ -12,6 +12,7 @@ import { DiagnosticsReporter, FpsMeter, installConsoleCapture } from "./diagnost
 import { VirtualFS } from "./vfs";
 import { installStorageScope } from "./scope_storage";
 import { installPathModeAssetRewrite } from "./url_base";
+import { isCheatMenuAvailable, openCheatMenu } from "./cheat_control";
 
 interface Boot {
   game: { id: number; key: string; name: string; engine: string };
@@ -503,6 +504,12 @@ declare global {
     applyPrefs,
     {
       onSyncNow: () => syncer.syncNow(),
+      onOpenCheat: () => {
+        if (!openCheatMenu(window as any)) {
+          ui?.notify(tr("未检测到内置作弊菜单，可能已被管理员禁用。", "Built-in cheat menu is unavailable; it may be disabled for this game."));
+        }
+      },
+      isCheatMenuAvailable: () => isCheatMenuAvailable(window as any),
       onReturnToManager: () => quit(),
       onEditTouchLayout: () => {
         ui?.touch.beginEdit();

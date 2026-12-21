@@ -1534,7 +1534,12 @@ function levelLabel(level: string): string {
           <el-input v-model="editForm.tags" maxlength="200" :placeholder="t('例如：RPG 奇幻 剧情')" />
         </el-form-item>
         <el-form-item :label="t('启用状态')">
-          <el-switch v-model="editForm.enabled" :active-text="t('允许玩家启动')" :inactive-text="t('停用')" />
+          <div class="enable-switch">
+            <el-switch v-model="editForm.enabled" />
+            <span class="enable-switch-text" :class="{ off: !editForm.enabled }">
+              {{ editForm.enabled ? t("已启用，玩家可以启动") : t("已停用，玩家无法启动") }}
+            </span>
+          </div>
         </el-form-item>
       </el-form>
       <template #footer>
@@ -2215,5 +2220,19 @@ function levelLabel(level: string): string {
   .event-time {
     display: none;
   }
+}
+.enable-switch {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 10px;
+}
+.enable-switch-text {
+  color: var(--accent-2);
+  font-size: 13px;
+  font-weight: 600;
+}
+.enable-switch-text.off {
+  color: var(--muted);
 }
 </style>

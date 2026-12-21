@@ -375,7 +375,7 @@ function formatDate(ts: number): string {
             <span class="status-tag" :class="row.disabled ? 'off' : 'on'">{{ row.disabled ? t("已禁用") : t("正常") }}</span>
           </template>
         </el-table-column>
-        <el-table-column :label="t('操作')" width="590" fixed="right">
+        <el-table-column :label="t('操作')" width="380" fixed="right" class-name="user-actions-col">
           <template #default="{ row }">
             <el-button link type="primary" @click="router.push(`/admin/users/${row.id}/saves`)"><el-icon><Files /></el-icon>{{ t("存档") }}</el-button>
             <el-button link type="primary" @click="openQuota(row)"><el-icon><Coin /></el-icon>{{ t("配额") }}</el-button>
@@ -514,6 +514,19 @@ function formatDate(ts: number): string {
 }
 .users-panel {
   padding: 10px 18px 18px;
+}
+.users-panel :deep(.user-actions-col .cell) {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 2px 8px;
+}
+.users-panel :deep(.user-actions-col .el-button + .el-button) {
+  margin-left: 0;
+}
+.users-panel :deep(.user-actions-col .el-button.is-link) {
+  height: auto;
+  padding: 2px 0;
 }
 .user-cell {
   display: flex;

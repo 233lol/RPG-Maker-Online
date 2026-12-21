@@ -113,7 +113,7 @@ RPG Maker MV/MZ 的桌面版依赖 NW.js。实测本地样本中，不少插件�
 
 ### 内置作弊 UI（Cheat UI，已打包进 rmo.exe）
 
-[RPG-Maker-MV-MZ-Cheat-UI-Plugin-Plus](https://github.com/233lol/RPG-Maker-MV-MZ-Cheat-UI-Plugin-Plus) 以 Git 子模块 `third_party/cheat-ui` 的形式集成，构建产物通过 `go:embed` 直接打进 `rmo.exe`。启动后**无需任何参数**，所有已登记游戏在浏览器中按 <kbd>Ctrl</kbd>+<kbd>C</kbd> 即可呼出/关闭作弊窗口（<kbd>Ctrl</kbd>+<kbd>P</kbd> 功能查找等快捷键同样可用）。
+[RPG-Maker-MV-MZ-Cheat-UI-Plugin-Plus](https://github.com/233lol/RPG-Maker-MV-MZ-Cheat-UI-Plugin-Plus) 以 Git 子模块 `third_party/cheat-ui` 的形式集成，构建产物通过 `go:embed` 直接打进 `rmo.exe`。启动后**无需任何参数**，所有已登记游戏在浏览器中按 <kbd>Ctrl</kbd>+<kbd>C</kbd> 即可呼出/关闭作弊窗口（<kbd>Ctrl</kbd>+<kbd>P</kbd> 功能查找等快捷键同样可用）；也可以在游戏内“运行设置”面板点击 **打开作弊菜单** 按钮（触屏设备同样可用）。
 
 - **零配置、零修改**：RMO 直接从二进制内的嵌入文件系统响应 `/cheat/*`，并在游戏 `index.html` 响应中注入加载器；不会写入游戏目录，也不会修改 `main.js` 或任何原文件。
 - **资源来源优先级**：

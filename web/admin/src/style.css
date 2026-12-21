@@ -13,6 +13,9 @@
   --warn: #ffb65c;
   --danger: #ff7b86;
   --radius: 18px;
+  --panel-solid: #171c2d;
+  --panel-header: #222739;
+  --panel-hover: #1d2336;
   --font: "Microsoft YaHei UI", "Microsoft YaHei", "PingFang SC", "HarmonyOS Sans SC", system-ui, -apple-system, "Segoe UI", sans-serif;
 }
 
@@ -436,6 +439,22 @@ a {
   font-weight: 600;
   font-size: 12.5px;
 }
+/* Sticky columns must be opaque while horizontally scrolling; the table
+   itself stays transparent over the panel gradient. */
+.el-table .el-table-fixed-column--left,
+.el-table .el-table-fixed-column--right {
+  background: var(--panel-solid) !important;
+}
+.el-table th.el-table-fixed-column--left,
+.el-table th.el-table-fixed-column--right {
+  background: var(--panel-header) !important;
+}
+.el-table__body tr:hover > td.el-table-fixed-column--left,
+.el-table__body tr:hover > td.el-table-fixed-column--right,
+.el-table__body tr.hover-row > td.el-table-fixed-column--left,
+.el-table__body tr.hover-row > td.el-table-fixed-column--right {
+  background: var(--panel-hover) !important;
+}
 .el-dialog {
   border-radius: 18px !important;
   border: 1px solid var(--line-strong);
@@ -564,6 +583,9 @@ html[data-theme="light"] {
   --bg-soft: #e9edf7;
   --panel: #ffffff;
   --panel-2: #f4f6fc;
+  --panel-solid: #ffffff;
+  --panel-header: #f5f7fd;
+  --panel-hover: #f0f3fb;
   --line: rgba(25, 35, 70, 0.12);
   --line-strong: rgba(25, 35, 70, 0.22);
   --text: #18203a;

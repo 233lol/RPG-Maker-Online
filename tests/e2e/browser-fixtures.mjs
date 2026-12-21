@@ -193,6 +193,32 @@ async function main() {
   const firstChecked = await rows.first().locator(".el-checkbox").evaluate((el) => el.classList.contains("is-checked"));
   assert.equal(firstChecked, true, "previous page selection remains checked");
 
+  // Admin users table: action column must not cover the status column at the
+  // default desktop width (regression for oversized fixed action width).
+  await page.goto(`${BASE}/admin/users`, { waitUntil: "networkidle" });
+  await page.waitForSelector(".users-panel .el-table__row");
+  const usersLayout = await page.evaluate(() => {
+    const table = document.querySelector(".users-panel .el-table");
+    if (!table) return null;
+    const action = table.querySelector(".el-table__header-wrapper th.user-actions-col");
+    const status = action && action.previousElementSibling;
+    const wrap = table.querySelector(".el-scrollbar__wrap");
+    const actionRect = action && action.getBoundingClientRect();
+    const statusRect = status && status.getBoundingClientRect();
+    return {
+      scrollWidth: wrap ? wrap.scrollWidth : table.scrollWidth,
+      clientWidth: wrap ? wrap.clientWidth : table.clientWidth,
+      statusRight: statusRect ? statusRect.right : null,
+      actionsLeft: actionRect ? actionRect.left : null,
+    };
+  });
+  assert.ok(usersLayout, "users table rendered");
+  assert.ok(usersLayout.scrollWidth <= usersLayout.clientWidth + 1, `users table should fit without horizontal scroll: ${JSON.stringify(usersLayout)}`);
+  assert.ok(
+    usersLayout.statusRight !== null && usersLayout.actionsLeft !== null && usersLayout.statusRight <= usersLayout.actionsLeft + 1,
+    `users table columns overlap: ${JSON.stringify(usersLayout)}`
+  );
+
   // ---------- 4. Path-mode game runtime + settings/storage ----------
   console.log("[4] path-mode game runtime UI");
   const gameContext = await browser.newContext({
@@ -259,6 +285,24 @@ async function main() {
   // Touch UI gear + settings panel with storage usage, debug keys and global defaults.
   await gp.waitForFunction(() => !!document.querySelector("#rmo-sync-host")?.shadowRoot?.querySelector(".gear"), null, { timeout: 10000 });
   assert.equal(await gp.locator("#rmo-sync-host .rmo-touch").count(), 1, "touch controls rendered");
+  await gp.locator("#rmo-sync-host .gear").click();
+  await gp.waitForSelector("#rmo-sync-host .backdrop.show .modal", { timeout: 5000 });
+  // Sticky top-right close button works without scrolling to the bottom.
+  const closeTop = gp.locator('#rmo-sync-host button[data-action="close-top"]');
+  assert.equal(await closeTop.isVisible(), true, "settings top close button visible");
+  await gp.evaluate(() => {
+    const modal = document.querySelector("#rmo-sync-host").shadowRoot.querySelector(".modal");
+    modal.scrollTop = modal.scrollHeight;
+  });
+  const closeVisibleAfterScroll = await closeTop.evaluate((el) => {
+    const modal = el.closest(".modal");
+    const r = el.getBoundingClientRect();
+    const m = modal.getBoundingClientRect();
+    return r.top >= m.top - 1 && r.bottom <= m.bottom + 1 && r.width > 0;
+  });
+  assert.equal(closeVisibleAfterScroll, true, "settings top close button stays visible after scrolling");
+  await closeTop.click();
+  await gp.waitForFunction(() => !document.querySelector("#rmo-sync-host").shadowRoot.querySelector(".backdrop.show"), null, { timeout: 5000 });
   await gp.locator("#rmo-sync-host .gear").click();
   await gp.waitForSelector("#rmo-sync-host .backdrop.show .modal", { timeout: 5000 });
   const statusText = await gp.locator("#rmo-sync-host .modal .status").innerText();

@@ -50,7 +50,27 @@ const CSS = `
   background: linear-gradient(180deg, #23263a, #1a1c2b); border: 1px solid rgba(255,255,255,.12);
   box-shadow: 0 24px 70px rgba(0,0,0,.5);
 }
-h3 { margin: 0 0 14px; font-size: 17px; font-weight: 700; color: #fff; }
+.modal-head {
+  position: sticky;
+  top: -22px;
+  z-index: 2;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  margin: -22px -24px 14px;
+  padding: 18px 18px 12px 24px;
+  background: #23263a;
+  border-bottom: 1px solid rgba(255,255,255,.08);
+}
+.modal-head h3 { margin: 0; font-size: 17px; font-weight: 700; color: #fff; }
+.modal-close {
+  flex: none; width: 30px; height: 30px; padding: 0; border-radius: 8px;
+  border: 1px solid rgba(255,255,255,.14); background: rgba(255,255,255,.06);
+  color: #dfe3f5; font: 400 20px/1 system-ui, sans-serif; cursor: pointer;
+  display: grid; place-items: center;
+}
+.modal-close:hover { background: rgba(255,255,255,.12); color: #fff; }
 .row { display: flex; align-items: center; justify-content: space-between; gap: 12px; padding: 8px 0; border-bottom: 1px solid rgba(255,255,255,.08); }
 .row label { color: #c3c8dc; }
 select {
@@ -131,6 +151,8 @@ export interface PrefsPanelActions {
   onToggleSyncPause?: () => void;
   isSyncPaused?: () => boolean;
   onCancelPendingFile?: (name: string) => void;
+  onOpenCheat?: () => void;
+  isCheatMenuAvailable?: () => boolean;
   getStatus?: () => RuntimeStatusSnapshot;
 }
 
@@ -252,8 +274,12 @@ export class PrefsPanel {
     }
     const keyOptions = (selected: number) =>
       KEY_OPTIONS.map((o) => `<option value="${o.code}"${o.code === selected ? " selected" : ""}>${o.label}</option>`).join("");
+    const cheatAvailable = !!this.actions.onOpenCheat && (this.actions.isCheatMenuAvailable?.() ?? true);
     modal.innerHTML = `
-      <h3>${tr("运行设置", "Runtime settings")}</h3>
+      <div class="modal-head">
+        <h3>${tr("运行设置", "Runtime settings")}</h3>
+        <button type="button" class="modal-close" data-action="close-top" aria-label="${tr("关闭", "Close")}" title="${tr("关闭", "Close")}">×</button>
+      </div>
       <div class="row"><label>${tr("触屏手柄", "Touch controls")}</label>
         <select data-field="touch">
           <option value="auto"${touchVal === "auto" ? " selected" : ""}>${tr("自动", "Auto")}</option>
@@ -351,6 +377,7 @@ export class PrefsPanel {
         "Settings are saved per account and game in the cloud and restored on other devices. Key mappings only affect the runtime pads and never modify game files.",
       )}</div>
       <div class="quick">
+        ${cheatAvailable ? `<button type="button" class="btn ghost" data-action="cheat">${tr("打开作弊菜单（Ctrl+C）", "Open cheat menu (Ctrl+C)")}</button>` : ""}
         <button type="button" class="btn ghost" data-action="sync">${tr("立即同步", "Sync now")}</button>
         <button type="button" class="btn ghost" data-action="pause">${this.actions.isSyncPaused?.() ? tr("继续同步", "Resume sync") : tr("暂停同步", "Pause sync")}</button>
         <button type="button" class="btn ghost" data-action="edit-layout">${tr("调整触屏布局", "Move touch controls")}</button>
@@ -361,6 +388,7 @@ export class PrefsPanel {
         <button type="button" class="btn ghost" data-action="clear-storage">${tr("清除插件存储", "Clear plugin storage")}</button>
         <button type="button" class="btn ghost" data-action="reset">${tr("恢复默认设置", "Reset defaults")}</button>
       </div>
+      ${cheatAvailable ? `<div class="tip">${tr("游戏中也可以按 Ctrl+C 打开或关闭作弊菜单。", "You can also press Ctrl+C in the game to open or close the cheat menu.")}</div>` : ""}
       <div class="actions">
         <button type="button" class="btn ghost" data-action="cancel">${tr("取消", "Cancel")}</button>
         <button type="button" class="btn" data-action="save">${tr("保存", "Save")}</button>
@@ -414,7 +442,12 @@ export class PrefsPanel {
     renderStatus();
     if (this.statusTimer !== null) clearInterval(this.statusTimer);
     this.statusTimer = window.setInterval(renderStatus, 500);
+    modal.querySelector<HTMLButtonElement>('[data-action="close-top"]')?.addEventListener("click", close);
     modal.querySelector<HTMLButtonElement>('[data-action="cancel"]')?.addEventListener("click", close);
+    modal.querySelector<HTMLButtonElement>('[data-action="cheat"]')?.addEventListener("click", () => {
+      close();
+      this.actions.onOpenCheat?.();
+    });
     modal.querySelector<HTMLButtonElement>('[data-action="sync"]')?.addEventListener("click", (e) => {
       this.actions.onSyncNow?.();
       const btn = e.currentTarget as HTMLButtonElement;

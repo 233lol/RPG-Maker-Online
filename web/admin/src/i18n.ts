@@ -359,6 +359,8 @@ const en: Record<string, string> = {
   "标签（空格或逗号分隔）": "Tags (space or comma separated)",
   "启用状态": "Enabled",
   "允许玩家启动": "Allow players to launch",
+  "已启用，玩家可以启动": "Enabled - players can launch the game",
+  "已停用，玩家无法启动": "Disabled - players cannot launch the game",
   "停用": "Disable",
   "保存": "Save",
   "创建存档快照": "Create save snapshot",
