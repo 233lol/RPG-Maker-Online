@@ -68,6 +68,14 @@ button.ghost { background: rgba(255,255,255,.1); color: #e9ecf5; }
 button.danger { background: #ffb35c; }
 button:disabled { opacity: .4; cursor: not-allowed; }
 .hint { font-size: 12px; color: #8e95ad; margin-top: 12px; }
+.diff {
+  margin-top: 10px; padding: 10px 12px; max-height: 200px; overflow: auto; border-radius: 9px;
+  background: rgba(255,255,255,.05); border: 1px solid rgba(255,255,255,.08);
+  font: 11.5px/1.45 ui-monospace, Consolas, monospace; white-space: pre-wrap; word-break: break-all; color: #c3c8dc;
+}
+.diff .add { color: #8fe3a5; }
+.diff .del { color: #ff9b9b; }
+.diff .ctx { color: #8e95ad; }
 .notice {
   position: fixed; left: 50%; bottom: calc(74px + env(safe-area-inset-bottom)); transform: translateX(-50%);
   max-width: min(420px, calc(100vw - 32px)); padding: 8px 14px; border-radius: 10px;
@@ -332,6 +340,94 @@ export class RuntimeUI {
       downloadBytes(c.local, ".local");
     });
 
+    const decodeText = (bytes: Uint8Array): string | null => {
+      let bad = 0;
+      const sample = Math.min(bytes.length, 4096);
+      for (let i = 0; i < sample; i++) {
+        const b = bytes[i];
+        if (b < 9 || (b > 13 && b < 32)) bad++;
+      }
+      if (sample > 0 && bad > sample * 0.05) return null;
+      try {
+        return new TextDecoder("utf-8").decode(bytes);
+      } catch {
+        return null;
+      }
+    };
+    const renderDiff = (container: HTMLElement, local: Uint8Array, server: Uint8Array) => {
+      container.innerHTML = "";
+      const lText = decodeText(local);
+      const sText = decodeText(server);
+      if (lText === null || sText === null) {
+        container.textContent =
+          tr("本地 ", "Local ") +
+          local.length +
+          tr(" 字节 / 云端 ", " bytes / cloud ") +
+          server.length +
+          tr(" 字节（二进制内容，仅显示大小差异）", " bytes (binary content; size comparison only)");
+        return;
+      }
+      const a = lText.split(/\r?\n/);
+      const b = sText.split(/\r?\n/);
+      let prefix = 0;
+      while (prefix < a.length && prefix < b.length && a[prefix] === b[prefix]) prefix++;
+      let suffix = 0;
+      while (
+        suffix < a.length - prefix &&
+        suffix < b.length - prefix &&
+        a[a.length - 1 - suffix] === b[b.length - 1 - suffix]
+      ) {
+        suffix++;
+      }
+      const removed = a.slice(prefix, a.length - suffix);
+      const added = b.slice(prefix, b.length - suffix);
+      if (removed.length === 0 && added.length === 0) {
+        container.textContent = tr("文本内容相同（字节或编码存在差异）", "Text content is identical (byte/encoding differs)");
+        return;
+      }
+      const pushLine = (text: string, cls: string) => {
+        if (container.childElementCount >= 120) return;
+        const line = document.createElement("div");
+        line.className = cls;
+        line.textContent = text;
+        container.appendChild(line);
+      };
+      for (let i = Math.max(0, prefix - 2); i < prefix; i++) pushLine("  " + a[i], "ctx");
+      for (const line of removed.slice(0, 60)) pushLine("- " + line, "del");
+      if (removed.length > 60) pushLine(`- … (+${removed.length - 60})`, "del");
+      for (const line of added.slice(0, 60)) pushLine("+ " + line, "add");
+      if (added.length > 60) pushLine(`+ … (+${added.length - 60})`, "add");
+      for (let i = a.length - suffix; i < Math.min(a.length, a.length - suffix + 2); i++) pushLine("  " + a[i], "ctx");
+    };
+
+    const btnDiff = document.createElement("button");
+    btnDiff.className = "ghost";
+    btnDiff.textContent = tr("对比差异", "Compare");
+    btnDiff.disabled = !c.local || c.serverDeleted;
+    btnDiff.addEventListener("click", async () => {
+      if (btnDiff.disabled || !c.local) return;
+      btnDiff.disabled = true;
+      btnDiff.textContent = tr("正在对比…", "Comparing…");
+      try {
+        const data = await this.syncer.fetchServerCopy(c.name);
+        if (!data) {
+          btnDiff.textContent = tr("云端版本不存在", "Cloud version not found");
+          return;
+        }
+        const diffEl = document.createElement("div");
+        diffEl.className = "diff";
+        renderDiff(diffEl, c.local, data);
+        const old = body.querySelector(".diff");
+        if (old) old.remove();
+        body.insertBefore(diffEl, actions);
+        btnDiff.textContent = tr("对比差异", "Compare");
+        btnDiff.disabled = false;
+      } catch {
+        btnDiff.textContent = tr("对比失败，点击重试", "Compare failed, click to retry");
+        btnDiff.disabled = false;
+      }
+    });
+
     const btnServer = document.createElement("button");
     btnServer.className = "ghost";
     btnServer.textContent = tr("下载云端版本", "Download cloud version");
@@ -378,7 +474,7 @@ export class RuntimeUI {
       window.location.reload();
     });
 
-    actions.append(btnOverwrite, btnServer, btnDownload, btnDiscard);
+    actions.append(btnOverwrite, btnDiff, btnServer, btnDownload, btnDiscard);
     const hint = document.createElement("div");
     hint.className = "hint";
     hint.textContent =
