@@ -171,6 +171,48 @@ test("pullRemote removes files deleted remotely", async () => {
   assert.equal(syncer.snapshot().pending, 0);
 });
 
+test("BroadcastChannel peers pull saves uploaded by another tab", async () => {
+  const instances: any[] = [];
+  class FakeBroadcastChannel {
+    onmessage: ((ev: any) => void) | null = null;
+    constructor(public name: string) {
+      instances.push(this);
+    }
+    postMessage(data: any) {
+      for (const inst of instances) {
+        if (inst !== this) queueMicrotask(() => inst.onmessage?.({ data }));
+      }
+    }
+  }
+  const prevBC = (globalThis as any).BroadcastChannel;
+  (globalThis as any).BroadcastChannel = FakeBroadcastChannel;
+  try {
+    (globalThis as any).fetch = async (url: string, init: any) => {
+      const method = init?.method || "GET";
+      if (method === "PUT") return fakeResponse(200, { version: 2 });
+      if (url.endsWith("/files")) {
+        return fakeResponse(200, { files: [{ name: "a.rpgsave", version: 2, deleted: false }] });
+      }
+      if (url.endsWith("/a.rpgsave")) return fakeResponse(200, new Uint8Array([7]), { "X-RMO-Version": "2" });
+      return fakeResponse(404, {});
+    };
+    const boot = { apiBase: "/_rmo/api", game: { key: "game1" }, user: { id: 1 } };
+    const vfsA = new VirtualFS("/rpg", "/rpg/www", [], () => null);
+    const vfsB = new VirtualFS("/rpg", "/rpg/www", [], () => null);
+    const syncerA = new Syncer(boot, vfsA, [], []);
+    const syncerB = new Syncer(boot, vfsB, [], []);
+    vfsA.writeFileBytes("/rpg/www/save/a.rpgsave", new Uint8Array([7]));
+    syncerA.syncNow();
+    assert.equal(await syncerA.waitIdle(1000), true);
+    await new Promise((r) => setTimeout(r, 30));
+    assert.deepEqual(Array.from(vfsB.readFileBytes("/rpg/www/save/a.rpgsave") || []), [7]);
+    assert.equal(syncerB.snapshot().pending, 0);
+  } finally {
+    if (prevBC === undefined) delete (globalThis as any).BroadcastChannel;
+    else (globalThis as any).BroadcastChannel = prevBC;
+  }
+});
+
 test("discardPending removes journaled save changes", async () => {
   const store = installLocalStorage();
   const vfs = new VirtualFS("/rpg", "/rpg/www", [], () => null);

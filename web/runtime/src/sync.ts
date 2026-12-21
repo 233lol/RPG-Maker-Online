@@ -19,6 +19,8 @@ export interface SyncSnapshot {
 
 interface BootLike {
   apiBase: string;
+  game?: { key?: string };
+  user?: { id?: number };
 }
 
 interface SyncedEntry {
@@ -166,6 +168,9 @@ export class Syncer {
   private listeners = new Set<(s: SyncSnapshot) => void>();
   private started = false;
   private cachedOps: Op[] | null = null;
+  private channel: BroadcastChannel | null = null;
+  private tabId = Math.random().toString(36).slice(2);
+  private peerChanged = false;
 
   constructor(
     boot: BootLike,
@@ -182,6 +187,34 @@ export class Syncer {
     for (const t of tombstones) {
       this.synced.set(t.name, { version: t.version, deleted: true });
       this.initial.set(t.name, { version: t.version, deleted: true });
+    }
+    try {
+      const gameKey = boot.game && boot.game.key;
+      if (gameKey && typeof BroadcastChannel !== "undefined") {
+        this.channel = new BroadcastChannel(`rmo-sync:${boot.user?.id ?? 0}:${gameKey}`);
+        this.channel.onmessage = (ev) => this.onPeerMessage(ev);
+      }
+    } catch {
+      this.channel = null;
+    }
+  }
+
+  private onPeerMessage(ev: MessageEvent) {
+    const data = ev && ev.data;
+    if (!data || data.type !== "files" || data.tab === this.tabId) return;
+    if (this.state === "synced" && !this.pulling && !this.running) {
+      void this.pullRemote();
+    } else {
+      this.peerChanged = true;
+    }
+  }
+
+  private notifyPeers(name?: string) {
+    if (!this.channel) return;
+    try {
+      this.channel.postMessage({ type: "files", tab: this.tabId, name: name || "" });
+    } catch {
+      /* channel closed or unsupported */
     }
   }
 
@@ -661,6 +694,10 @@ export class Syncer {
         this.setState(this.conflicts.length ? "conflict" : "synced", this.conflicts.length ? this.conflictMessage(this.conflicts[0]) : "");
       }
       this.emit();
+      if (this.peerChanged) {
+        this.peerChanged = false;
+        if (this.state === "synced" && !this.pulling && !this.running) void this.pullRemote();
+      }
     }
   }
 
@@ -763,6 +800,7 @@ export class Syncer {
     }
     this.invalidateOps();
     this.refreshJournalAfterAck(op);
+    this.notifyPeers(op.name);
     return true;
   }
 
