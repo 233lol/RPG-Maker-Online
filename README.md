@@ -102,7 +102,7 @@ RPG Maker MV/MZ 的桌面版依赖 NW.js。实测本地样本中，不少插件�
 - **虚拟文件系统**：`<webroot>/save/**` 的读写进入内存并同步到服务端；游戏目录其他位置只读（按需同步读取原始资源并缓存命中/缺失结果，`readdir`/`stat` 可通过运行时目录接口列出真实资源目录）；`<webroot>/cheat-settings/**` 会镜像到该游戏子域的 `localStorage`，刷新页面后仍保留（作弊插件等工具自己的设置）；其余写入只存在于当前会话的临时内存，绝不写回磁盘。`save/` 子目录不受云端同步支持，写入时会记录兼容诊断警告。
 - 引擎因此继续使用自身的存档格式与读写逻辑（MV 的 `.rpgsave`、MZ 的 `.rmmzsave` 及 `_` 备份等），服务端只保存原始字节，不解析、不改写存档内容。
 - 原始游戏目录中的 `save/` 不会被静态服务或虚拟文件系统读取，避免与桌面版本地存档混淆。
-- 兼容层实现了 `fs` 的 fd 读写（`readSync`/`writeSync`/`fstatSync`/`ftruncateSync`）、`fs.promises.open` FileHandle、读写流（`createReadStream`/`createWriteStream`）、`watch`/`watchFile`、`cpSync`、`opendirSync`、`mkdtempSync`、稳定的虚拟 `mtime`/`utimesSync`，以及 `crypto` 的 `createHash`（md5/sha1/sha256）、`createHmac`、`randomBytes` 等常用接口。
+- 兼容层实现了 `fs` 的 fd 读写（`readSync`/`writeSync`/`fstatSync`/`ftruncateSync`）、`fs.promises.open` FileHandle、读写流（`createReadStream`/`createWriteStream`）、`watch`/`watchFile`、`cpSync`、`opendirSync`、`mkdtempSync`、稳定的虚拟 `mtime`/`utimesSync`，以及 `crypto` 的 `createHash`（md5/sha1/sha256）、`createHmac`、`randomBytes`、`nw.Shortcut` 全局快捷键等常用接口。`window.__RMO__.version` 与 `window.__RMO__.metrics()` 可用于调试运行版本、启动耗时和同步状态。
 
 ### 内置作弊 UI（Cheat UI，已打包进 rmo.exe）
 
@@ -230,7 +230,7 @@ Service Worker（`/sw.js`）只在生产构建中注册：
 - 多指同时按住（例如方向 + 加速）通过 Pointer Events 独立跟踪，每个手指单独释放；窗口失焦或切到后台时自动松开所有按键，避免“卡键”。
 - 同步状态条在虚拟手柄显示时自动移到右上角，不与按键重叠；竖屏时顶部提示“横屏游玩体验更佳”。
 - 运行设置（齿轮）支持调整触屏手柄大小（小/中/大）、透明度（低/中/高）、布局、按键映射、原生手柄自定义键位/摇杆死区/震动、隐藏同步状态条、立即同步、全屏切换、返回管理器和恢复默认设置；设置按账号与游戏云端同步，离线修改会在联网/切回前台时重试上传。
-- 插件写入 `localStorage` 或 IndexedDB 时会被运行时监听并立即触发同步，不再只依赖定时全量扫描。
+- 插件写入 `localStorage` 或 IndexedDB 时会被运行时监听并立即触发同步，不再只依赖定时全量扫描；运行时重置会按账号与游戏同步到其他标签页。若游戏运行期间浏览器存储被整体清空，运行时会恢复云端插件数据而不是把清空误判为删除；插件存储超限、同步失败等情况会在游戏内显示提示并写入运行诊断。
 - 按键通过合成 DOM 键盘事件驱动引擎原生 `Input`，因此与键盘、手柄映射插件使用的输入链路一致。
 
 > 平板通过局域网访问时，`*.localhost` 只在平板本机解析，必须使用真实域名 + 泛域名解析（见“生产部署”），或在平板配置 hosts 指向服务器。管理器 `RMO_PUBLIC_URL` 也应为平板可访问的地址。
@@ -301,7 +301,7 @@ server {
 ## 已知限制
 
 - 不模拟完整 NW.js / Node.js：Steamworks/Greenworks、`child_process`、原生模块、系统级文件访问、写任意目录等功能不可用；依赖这些功能的插件功能会退化，但核心游戏与存档通常可运行。
-- 目前只镜像引擎经虚拟文件系统写入的存档与配置；插件写入 `localStorage` 与 IndexedDB（含 localforage）的数据会通过插件存储同步进入云端（受 500 条 / 4 MB 限制，支持 Map/Set/RegExp/Date/TypedArray/BigInt 等常见值，但不支持 Blob/File 等需要异步读取的值），但通过网络服务或仅在内存中保存的数据不会同步。`save/` 子目录不会被同步。
+- 目前只镜像引擎经虚拟文件系统写入的存档与配置；插件写入 `localStorage` 与 IndexedDB（含 localforage）的数据会通过插件存储同步进入云端（受 500 条 / 4 MB 限制，支持 Map/Set/RegExp/Date/TypedArray/BigInt/Blob/File 等常见值，单条编码后仍受 256 KB 限制），但通过网络服务或仅在内存中保存的数据不会同步。`save/` 子目录不会被同步。
 - 运行时没有拦截 `localforage` 等浏览器存储；MZ 在 NW 兼容模式下核心存档走的是虚拟文件系统。
 - 游戏内音频自动播放受浏览器策略限制，通常需要一次点击/按键后才能播放（RPG Maker 标题画面一般会等待输入）。
 - 存档摘要解析是尽力而为：经过深度魔改、额外加密的存档可能只显示文件名；成员名来自静态数据，动态改名会显示为“角色 N”；地点取当前地图在 `MapInfos.json` 中的名称。
