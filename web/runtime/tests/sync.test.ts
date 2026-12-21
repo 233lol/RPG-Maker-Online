@@ -79,6 +79,7 @@ test("a conflict on one file does not block syncing other saves", async () => {
   assert.equal(calls.length, 2);
   assert.equal(snap.state, "conflict");
   assert.equal(snap.conflict?.name, "a.rpgsave");
+  assert.equal(snap.conflictCount, 1);
   assert.equal(snap.pending, 0);
   syncer.resolveOverwrite();
   await syncer.waitIdle(1000);

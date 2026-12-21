@@ -15,6 +15,7 @@ export interface SyncSnapshot {
   pending: number;
   pendingBytes: number;
   pendingNames: string[];
+  conflictCount: number;
   lastSyncedAt: number;
   message: string;
   conflict: ConflictInfo | null;
@@ -237,6 +238,7 @@ export class Syncer {
       pending: ops.length,
       pendingBytes,
       pendingNames: ops.map((op) => op.name),
+      conflictCount: this.conflicts.length,
       lastSyncedAt: this.lastSyncedAt,
       message: this.message,
       conflict: this.conflicts[0] ?? null,

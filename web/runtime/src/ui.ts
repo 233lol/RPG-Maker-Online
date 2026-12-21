@@ -185,7 +185,11 @@ export class RuntimeUI {
             ` (${snap.pending}${snap.pendingBytes > 0 ? " · " + formatBytes(snap.pendingBytes) : ""})`
           : tr("正在同步存档…", "Syncing saves…");
     else if (snap.state === "error") text = tr("同步失败 · 点击重试", "Sync failed · Click to retry");
-    else if (snap.state === "conflict") text = tr("存档冲突 · 点击处理", "Save conflict · Click to resolve");
+    else if (snap.state === "conflict")
+      text =
+        snap.conflictCount > 1
+          ? tr("存档冲突", "Save conflict") + ` (${snap.conflictCount}) · ` + tr("点击处理", "Click to resolve")
+          : tr("存档冲突 · 点击处理", "Save conflict · Click to resolve");
     else if (snap.state === "auth") text = tr("会话已过期 · 返回管理器", "Session expired · Return to manager");
     this.label.textContent = text;
     let title = snap.message || tr("云端存档状态", "Cloud save status");
@@ -233,7 +237,9 @@ export class RuntimeUI {
     const body = this.modalBody;
     body.innerHTML = "";
     const h = document.createElement("h3");
-    h.textContent = tr("存档同步冲突", "Save sync conflict");
+    h.textContent =
+      tr("存档同步冲突", "Save sync conflict") +
+      (snap.conflictCount > 1 ? ` (${snap.conflictCount})` : "");
     const p1 = document.createElement("p");
     p1.textContent = tr(
       "这个存档文件已在其他页面、设备或管理端被修改，为避免覆盖较新的进度，云端同步已暂停：",
@@ -340,10 +346,17 @@ export class RuntimeUI {
     actions.append(btnOverwrite, btnServer, btnDownload, btnDiscard);
     const hint = document.createElement("div");
     hint.className = "hint";
-    hint.textContent = tr(
-      "提示：多个标签页同时游玩同一游戏时，通常只有最后保存的页面能直接同步成功。覆盖前可先下载云端版本备份。",
-      "Tip: when multiple tabs play the same game, usually only the last page that saved can sync directly. Download the cloud version before overwriting if you want a backup."
-    );
+    hint.textContent =
+      (snap.conflictCount > 1
+        ? tr(
+            `还有 ${snap.conflictCount - 1} 个存档冲突将在处理后依次显示。`,
+            `${snap.conflictCount - 1} more save conflicts will appear after this one. `
+          )
+        : "") +
+      tr(
+        "提示：多个标签页同时游玩同一游戏时，通常只有最后保存的页面能直接同步成功。覆盖前可先下载云端版本备份。",
+        "Tip: when multiple tabs play the same game, usually only the last page that saved can sync directly. Download the cloud version before overwriting if you want a backup."
+      );
     body.append(h, p1, code, p2, actions, hint);
   }
 }
