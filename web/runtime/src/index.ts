@@ -351,7 +351,11 @@ declare global {
       getStatus: () => {
         const snap = syncer.snapshot();
         let syncText = formatStateText(snap.state);
-        if (snap.pending > 0) syncText += ` · ${snap.pending}`;
+        if (snap.pending > 0) {
+          const names = snap.pendingNames.slice(0, 5).join(", ");
+          const more = snap.pendingNames.length > 5 ? ` +${snap.pendingNames.length - 5}` : "";
+          syncText += ` · ${snap.pending} (${names}${more})`;
+        }
         if (snap.state === "synced" && snap.lastSyncedAt > 0) {
           try {
             syncText += ` · ${new Date(snap.lastSyncedAt).toLocaleTimeString()}`;
