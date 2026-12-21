@@ -66,6 +66,15 @@ button.ghost { background: rgba(255,255,255,.1); color: #e9ecf5; }
 button.danger { background: #ffb35c; }
 button:disabled { opacity: .4; cursor: not-allowed; }
 .hint { font-size: 12px; color: #8e95ad; margin-top: 12px; }
+.notice {
+  position: fixed; left: 50%; bottom: calc(74px + env(safe-area-inset-bottom)); transform: translateX(-50%);
+  max-width: min(420px, calc(100vw - 32px)); padding: 8px 14px; border-radius: 10px;
+  background: rgba(30, 34, 52, .92); border: 1px solid rgba(255, 190, 90, .5); color: #f4f1e8;
+  font-size: 12px; line-height: 1.5; text-align: center; pointer-events: none;
+  box-shadow: 0 8px 26px rgba(0,0,0,.35); opacity: 0; transition: opacity .2s ease;
+  z-index: 2147483647;
+}
+.notice.show { opacity: 1; }
 `;
 
 function formatBytes(n: number): string {
@@ -83,6 +92,8 @@ export class RuntimeUI {
   private label: HTMLElement;
   private backdrop: HTMLElement;
   private modalBody: HTMLElement;
+  private notice: HTMLElement;
+  private noticeTimer: number | null = null;
   private syncer: Syncer;
   private managerUrl: string;
   private lastConflictKey = "";
@@ -121,6 +132,11 @@ export class RuntimeUI {
     this.backdrop.appendChild(this.modalBody);
     this.root.appendChild(this.backdrop);
 
+    this.notice = document.createElement("div");
+    this.notice.className = "notice";
+    this.notice.setAttribute("role", "alert");
+    this.root.appendChild(this.notice);
+
     this.touch = new TouchControls(this.root, (visible) => {
       this.host.dataset.touch = visible ? "1" : "0";
     });
@@ -143,6 +159,20 @@ export class RuntimeUI {
 
   setStatusVisible(visible: boolean) {
     this.pill.style.display = visible ? "" : "none";
+  }
+
+  notify(message: string, durationMs = 5000) {
+    try {
+      this.notice.textContent = message;
+      this.notice.classList.add("show");
+      if (this.noticeTimer !== null) clearTimeout(this.noticeTimer);
+      this.noticeTimer = window.setTimeout(() => {
+        this.noticeTimer = null;
+        this.notice.classList.remove("show");
+      }, durationMs);
+    } catch {
+      /* ignore */
+    }
   }
 
   update(snap: SyncSnapshot) {
