@@ -17,6 +17,7 @@
     "e2e:journal": "node tests/e2e/journal.mjs",
     "e2e:fresh-ui": "node tests/e2e/fresh-ui.mjs",
     "e2e:tablet": "node tests/e2e/tablet.mjs",
+    "e2e:runtime-ui": "node tests/e2e/runtime-ui.mjs",
     "e2e:features": "node tests/e2e/features.mjs",
     "e2e:cheat": "node tests/e2e/cheat.mjs",
     "e2e:snapshots": "node tests/e2e/snapshots.mjs",
