@@ -24,6 +24,7 @@
     "e2e:reviews": "node tests/e2e/reviews-announcements.mjs",
     "e2e:fixtures": "node tests/e2e/api-fixtures.mjs",
     "e2e:browser-fixtures": "node tests/e2e/browser-fixtures.mjs",
-    "test:runtime": "pnpm --dir web/runtime test"
+    "test:runtime": "pnpm --dir web/runtime test",
+    "test:admin": "pnpm --dir web/admin test"
   }
 }

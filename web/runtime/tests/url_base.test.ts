@@ -78,3 +78,65 @@ test("installPathModeAssetRewrite wraps XHR open once and rewrites URLs", () => 
     else (globalThis as any).window = prevWindow;
   }
 });
+
+test("installPathModeAssetRewrite wraps fetch once and rewrites strings and URL objects", async () => {
+  const prevWindow = (globalThis as any).window;
+  const prevLocation = (globalThis as any).location;
+  const calls: any[] = [];
+  (globalThis as any).location = { href: "http://game.local/play/key1/index.html" };
+  (globalThis as any).window = {
+    fetch: async (input: any, init?: any) => {
+      calls.push(input instanceof URL ? input.href : input);
+      return { ok: true, init };
+    },
+  };
+  try {
+    installPathModeAssetRewrite("/play/key1/");
+    installPathModeAssetRewrite("/play/key1/");
+    const w = (globalThis as any).window;
+    await w.fetch("/img/a.png", { method: "GET" });
+    await w.fetch(new URL("/data/System.json", "http://game.local/play/key1/"));
+    await w.fetch("/_rmo/api/prefs");
+    await w.fetch("data/Map001.json");
+    assert.deepEqual(calls, [
+      "/play/key1/img/a.png",
+      "http://game.local/play/key1/data/System.json",
+      "/_rmo/api/prefs",
+      "data/Map001.json",
+    ]);
+  } finally {
+    if (prevWindow === undefined) delete (globalThis as any).window;
+    else (globalThis as any).window = prevWindow;
+    if (prevLocation === undefined) delete (globalThis as any).location;
+    else (globalThis as any).location = prevLocation;
+  }
+});
+
+test("installPathModeAssetRewrite wraps DOM src properties", () => {
+  const prevWindow = (globalThis as any).window;
+  class FakeImage {
+    private value = "";
+    get src() {
+      return this.value;
+    }
+    set src(v: string) {
+      this.value = v;
+    }
+  }
+  (globalThis as any).window = { HTMLImageElement: FakeImage };
+  try {
+    installPathModeAssetRewrite("/play/key1");
+    const img = new FakeImage();
+    img.src = "/img/a.png";
+    assert.equal(img.src, "/play/key1/img/a.png");
+    img.src = "img/relative.png";
+    assert.equal(img.src, "img/relative.png");
+    img.src = "/play/key1/img/already.png";
+    assert.equal(img.src, "/play/key1/img/already.png");
+    img.src = "/assets/manager.js";
+    assert.equal(img.src, "/assets/manager.js");
+  } finally {
+    if (prevWindow === undefined) delete (globalThis as any).window;
+    else (globalThis as any).window = prevWindow;
+  }
+});

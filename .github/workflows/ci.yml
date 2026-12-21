@@ -63,3 +63,7 @@ jobs:
           pnpm --dir web/admin install --frozen-lockfile
       - name: Typecheck and build web assets
         run: pnpm run check
+      - name: Runtime unit tests
+        run: pnpm --dir web/runtime test
+      - name: Admin unit tests
+        run: pnpm --dir web/admin test

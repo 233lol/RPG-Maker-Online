@@ -6,7 +6,8 @@
   "scripts": {
     "dev": "vite",
     "build": "node scripts/clean-dist.mjs && vite build",
-    "typecheck": "vue-tsc --noEmit"
+    "typecheck": "vue-tsc --noEmit",
+    "test": "node --experimental-strip-types --test tests/pagination.test.ts"
   },
   "dependencies": {
     "@element-plus/icons-vue": "^2.3.1",

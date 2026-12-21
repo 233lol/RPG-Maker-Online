@@ -138,14 +138,17 @@ async function main() {
   await page.waitForSelector(".game-card", { timeout: 10000 });
   assert.equal(await page.locator(".game-card").count(), 2, "library shows both fixtures");
 
-  // Upload an intentionally unparseable slot save and create a snapshot.
+  // Upload 55 intentionally unparseable slot saves so the detail table
+  // paginates (default 50 rows per page), then create a snapshot.
   const uploadStatus = await page.evaluate(async (gameId) => {
     const fd = new FormData();
-    fd.append("files", new File(["not-a-real-save"], "file1.rpgsave", { type: "application/octet-stream" }));
+    for (let i = 1; i <= 55; i++) {
+      fd.append("files", new File(["not-a-real-save"], `file${i}.rpgsave`, { type: "application/octet-stream" }));
+    }
     const res = await fetch(`/api/v1/games/${gameId}/saves`, { method: "POST", credentials: "same-origin", body: fd });
     return res.status;
   }, mv.id);
-  assert.equal(uploadStatus, 200, "upload fixture save");
+  assert.equal(uploadStatus, 200, "upload fixture saves");
   const snapStatus = await page.evaluate(async (gameId) => {
     const res = await fetch(`/api/v1/games/${gameId}/snapshots`, {
       method: "POST",
@@ -159,11 +162,36 @@ async function main() {
 
   await page.goto(`${BASE}/games/${mv.id}`, { waitUntil: "networkidle" });
   await page.waitForSelector(".saves-panel .el-table__row");
+  const rows = page.locator(".saves-panel .el-table__body-wrapper .el-table__row");
+  assert.equal(await rows.count(), 50, "default page size renders 50 rows");
+  const pager = page.locator(".saves-panel .el-pagination");
+  await pager.waitFor({ state: "visible", timeout: 5000 });
+  const pagerText = await pager.innerText();
+  assert.match(pagerText, /\b55\b/, `pagination total: ${pagerText}`);
   const savesText = await page.locator(".saves-panel").innerText();
   assert.match(savesText, /未识别存档格式/, "unparseable slot save flagged in UI");
   assert.ok(savesText.includes("file1.rpgsave"), "save filename listed");
   const snapText = await page.locator(".snapshots-panel").innerText();
   assert.ok(snapText.includes("ci-snapshot"), "snapshot listed in detail UI");
+
+  // Selection is preserved across pages (reserve-selection) and reflected in
+  // the batch action counter.
+  await rows.first().locator(".el-checkbox").click();
+  await page.locator(".saves-panel .el-pager li.number").filter({ hasText: /^2$/ }).click();
+  await page.waitForFunction(() => document.querySelectorAll(".saves-panel .el-table__body-wrapper .el-table__row").length === 5, null, {
+    timeout: 5000,
+  });
+  assert.equal(await rows.count(), 5, "second page renders the remaining 5 rows");
+  await rows.first().locator(".el-checkbox").click();
+  await page.waitForFunction(() => (document.querySelector(".saves-panel")?.textContent || "").includes("(2)"), null, {
+    timeout: 5000,
+  });
+  await page.locator(".saves-panel .el-pagination .btn-prev").click();
+  await page.waitForFunction(() => document.querySelectorAll(".saves-panel .el-table__body-wrapper .el-table__row").length === 50, null, {
+    timeout: 5000,
+  });
+  const firstChecked = await rows.first().locator(".el-checkbox").evaluate((el) => el.classList.contains("is-checked"));
+  assert.equal(firstChecked, true, "previous page selection remains checked");
 
   // ---------- 4. Path-mode game runtime + settings/storage ----------
   console.log("[4] path-mode game runtime UI");
