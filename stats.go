@@ -11,7 +11,9 @@ import (
 
 // RecordPlayHeartbeat extends the runtime session and credits active playtime
 // based on the gap since the previous heartbeat, capped at maxDelta seconds.
-func (s *Store) RecordPlayHeartbeat(tokenHash string, gameID int64, ttl time.Duration, maxDelta int64) (int64, error) {
+// idleSeconds is time the page spent hidden/backgrounded and is subtracted
+// from the credited delta.
+func (s *Store) RecordPlayHeartbeat(tokenHash string, gameID int64, ttl time.Duration, maxDelta, idleSeconds int64) (int64, error) {
 	tx, err := s.db.Begin()
 	if err != nil {
 		return 0, err
@@ -37,6 +39,12 @@ func (s *Store) RecordPlayHeartbeat(tokenHash string, gameID int64, ttl time.Dur
 		added = ts - lastHB
 		if added > maxDelta {
 			added = maxDelta
+		}
+		if idleSeconds > 0 {
+			added -= idleSeconds
+			if added < 0 {
+				added = 0
+			}
 		}
 	}
 	if added > 0 {

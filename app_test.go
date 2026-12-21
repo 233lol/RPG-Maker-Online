@@ -1329,6 +1329,19 @@ func TestPlaytimeHeartbeatAndReports(t *testing.T) {
 	if hb.Added != 0 {
 		t.Fatalf("immediate heartbeat added=%d, want 0", hb.Added)
 	}
+	// Hidden/backgrounded time is subtracted from the credited delta.
+	if _, err := env.store.db.Exec(`UPDATE runtime_sessions SET last_heartbeat_at=? WHERE game_id=?`, now()-90, env.game.ID); err != nil {
+		t.Fatal(err)
+	}
+	res = env.request(http.MethodPost, host, "/_rmo/api/heartbeat", []byte(`{"hidden_seconds":60}`), []*http.Cookie{rt}, hdr)
+	if res.StatusCode != 200 {
+		t.Fatalf("hidden heartbeat status=%d body=%s", res.StatusCode, readBody(t, res))
+	}
+	_ = json.NewDecoder(res.Body).Decode(&hb)
+	res.Body.Close()
+	if hb.Added < 29 || hb.Added > 32 {
+		t.Fatalf("hidden heartbeat added=%d, want ~30", hb.Added)
+	}
 
 	type dayEntry struct {
 		Day     string `json:"day"`

@@ -229,16 +229,26 @@ declare global {
   }
 
   // ---------- playtime heartbeat (active visible time only) ----------
+  let hiddenSince = 0;
+  let pendingHiddenSeconds = 0;
   const heartbeat = () => {
     try {
       if (document.visibilityState === "hidden") return;
+      const gap = Math.max(0, Math.round(pendingHiddenSeconds));
+      pendingHiddenSeconds = 0;
       void fetch(boot.apiBase + "/heartbeat", {
         method: "POST",
         credentials: "same-origin",
         headers: { "Content-Type": "application/json" },
-        body: "{}",
+        body: JSON.stringify(gap > 0 ? { hidden_seconds: gap } : {}),
         keepalive: true,
-      }).catch(() => {});
+      })
+        .then((res) => {
+          if (!res.ok && gap > 0) pendingHiddenSeconds += gap;
+        })
+        .catch(() => {
+          if (gap > 0) pendingHiddenSeconds += gap;
+        });
     } catch {
       /* ignore */
     }
@@ -258,8 +268,16 @@ declare global {
     if (document.visibilityState !== "hidden") heartbeatBeacon();
   });
   document.addEventListener("visibilitychange", () => {
-    if (document.visibilityState === "visible") heartbeat();
-    else heartbeatBeacon();
+    if (document.visibilityState === "visible") {
+      if (hiddenSince > 0) {
+        pendingHiddenSeconds += Math.max(0, Math.round((Date.now() - hiddenSince) / 1000));
+        hiddenSince = 0;
+      }
+      heartbeat();
+    } else {
+      hiddenSince = Date.now();
+      heartbeatBeacon();
+    }
   });
 
   // ---------- Cheat UI shortcuts while an off-screen input keeps focus ----------
