@@ -1,5 +1,6 @@
 import { Buffer } from "buffer";
 import { createAesCipheriv, createAesDecipheriv } from "./aes";
+// SHA-3 / scrypt helpers live in this module to keep the crypto shim self-contained.
 
 // Small synchronous hash/HMAC/random shim for plugins that require("crypto").
 // Supports md5, sha1 and sha256 for createHash/createHmac.
@@ -428,6 +429,211 @@ function sha384(data: Uint8Array): Uint8Array {
   return sha512Core(data, getSha512Tables().h384, 48);
 }
 
+const U64 = 0xffffffffffffffffn;
+const SHA3_RC = [
+  0x0000000000000001n, 0x0000000000008082n, 0x800000000000808an, 0x8000000080008000n,
+  0x000000000000808bn, 0x0000000080000001n, 0x8000000080008081n, 0x8000000000008009n,
+  0x000000000000008an, 0x0000000000000088n, 0x0000000080008009n, 0x000000008000000an,
+  0x000000008000808bn, 0x800000000000008bn, 0x8000000000008089n, 0x8000000000008003n,
+  0x8000000000008002n, 0x8000000000000080n, 0x000000000000800an, 0x800000008000000an,
+  0x8000000080008081n, 0x8000000000008080n, 0x0000000080000001n, 0x8000000080008008n,
+];
+const SHA3_ROT = [
+  0, 1, 62, 28, 27,
+  36, 44, 6, 55, 20,
+  3, 10, 43, 25, 39,
+  41, 45, 15, 21, 8,
+  18, 2, 61, 56, 14,
+];
+
+function rotl64(x: bigint, n: number): bigint {
+  if (n === 0) return x & U64;
+  const s = BigInt(n);
+  return ((x << s) | (x >> BigInt(64 - n))) & U64;
+}
+
+function keccakF(state: bigint[]) {
+  const C = new Array<bigint>(5);
+  const D = new Array<bigint>(5);
+  const B = new Array<bigint>(25);
+  for (let round = 0; round < 24; round++) {
+    for (let x = 0; x < 5; x++) C[x] = state[x] ^ state[x + 5] ^ state[x + 10] ^ state[x + 15] ^ state[x + 20];
+    for (let x = 0; x < 5; x++) D[x] = C[(x + 4) % 5] ^ rotl64(C[(x + 1) % 5], 1);
+    for (let y = 0; y < 5; y++) for (let x = 0; x < 5; x++) state[x + 5 * y] ^= D[x];
+    for (let y = 0; y < 5; y++) {
+      for (let x = 0; x < 5; x++) {
+        B[y + 5 * ((2 * x + 3 * y) % 5)] = rotl64(state[x + 5 * y], SHA3_ROT[x + 5 * y]);
+      }
+    }
+    for (let y = 0; y < 5; y++) {
+      for (let x = 0; x < 5; x++) {
+        state[x + 5 * y] =
+          B[x + 5 * y] ^ ((~B[((x + 1) % 5) + 5 * y] & U64) & B[((x + 2) % 5) + 5 * y]);
+      }
+    }
+    state[0] ^= SHA3_RC[round];
+  }
+}
+
+function sha3(data: Uint8Array, rateBytes: number, outLen: number): Uint8Array {
+  const state = new Array<bigint>(25).fill(0n);
+  const lanes = rateBytes / 8;
+  const absorb = (block: Uint8Array) => {
+    for (let i = 0; i < lanes; i++) {
+      let v = 0n;
+      for (let j = 0; j < 8; j++) v |= BigInt(block[i * 8 + j]) << BigInt(8 * j);
+      state[i] ^= v;
+    }
+    keccakF(state);
+  };
+  let off = 0;
+  while (data.length - off >= rateBytes) {
+    absorb(data.subarray(off, off + rateBytes));
+    off += rateBytes;
+  }
+  const finalBlock = new Uint8Array(rateBytes);
+  const rem = data.length - off;
+  finalBlock.set(data.subarray(off), 0);
+  finalBlock[rem] ^= 0x06;
+  finalBlock[rateBytes - 1] ^= 0x80;
+  absorb(finalBlock);
+  const out = new Uint8Array(outLen);
+  for (let i = 0; i < outLen; i++) {
+    out[i] = Number((state[Math.floor(i / 8)] >> BigInt(8 * (i % 8))) & 0xffn);
+  }
+  return out;
+}
+
+function sha3_224(data: Uint8Array) {
+  return sha3(data, 144, 28);
+}
+function sha3_256(data: Uint8Array) {
+  return sha3(data, 136, 32);
+}
+function sha3_384(data: Uint8Array) {
+  return sha3(data, 104, 48);
+}
+function sha3_512(data: Uint8Array) {
+  return sha3(data, 72, 64);
+}
+
+function salsa20_8(input: Uint32Array): Uint32Array {
+  const x = new Uint32Array(input);
+  const R = (a: number, b: number) => (((a << b) | (a >>> (32 - b))) >>> 0);
+  for (let i = 0; i < 8; i += 2) {
+    x[4] ^= R((x[0] + x[12]) >>> 0, 7);
+    x[8] ^= R((x[4] + x[0]) >>> 0, 9);
+    x[12] ^= R((x[8] + x[4]) >>> 0, 13);
+    x[0] ^= R((x[12] + x[8]) >>> 0, 18);
+    x[9] ^= R((x[5] + x[1]) >>> 0, 7);
+    x[13] ^= R((x[9] + x[5]) >>> 0, 9);
+    x[1] ^= R((x[13] + x[9]) >>> 0, 13);
+    x[5] ^= R((x[1] + x[13]) >>> 0, 18);
+    x[14] ^= R((x[10] + x[6]) >>> 0, 7);
+    x[2] ^= R((x[14] + x[10]) >>> 0, 9);
+    x[6] ^= R((x[2] + x[14]) >>> 0, 13);
+    x[10] ^= R((x[6] + x[2]) >>> 0, 18);
+    x[3] ^= R((x[15] + x[11]) >>> 0, 7);
+    x[7] ^= R((x[3] + x[15]) >>> 0, 9);
+    x[11] ^= R((x[7] + x[3]) >>> 0, 13);
+    x[15] ^= R((x[11] + x[7]) >>> 0, 18);
+    x[1] ^= R((x[0] + x[3]) >>> 0, 7);
+    x[2] ^= R((x[1] + x[0]) >>> 0, 9);
+    x[3] ^= R((x[2] + x[1]) >>> 0, 13);
+    x[0] ^= R((x[3] + x[2]) >>> 0, 18);
+    x[6] ^= R((x[5] + x[4]) >>> 0, 7);
+    x[7] ^= R((x[6] + x[5]) >>> 0, 9);
+    x[4] ^= R((x[7] + x[6]) >>> 0, 13);
+    x[5] ^= R((x[4] + x[7]) >>> 0, 18);
+    x[11] ^= R((x[10] + x[9]) >>> 0, 7);
+    x[8] ^= R((x[11] + x[10]) >>> 0, 9);
+    x[9] ^= R((x[8] + x[11]) >>> 0, 13);
+    x[10] ^= R((x[9] + x[8]) >>> 0, 18);
+    x[12] ^= R((x[15] + x[14]) >>> 0, 7);
+    x[13] ^= R((x[12] + x[15]) >>> 0, 9);
+    x[14] ^= R((x[13] + x[12]) >>> 0, 13);
+    x[15] ^= R((x[14] + x[13]) >>> 0, 18);
+  }
+  for (let i = 0; i < 16; i++) x[i] = (x[i] + input[i]) >>> 0;
+  return x;
+}
+
+function blockMix(input: Uint32Array, r: number): Uint32Array {
+  const blocks = 2 * r;
+  let x: Uint32Array = new Uint32Array(input.subarray((blocks - 1) * 16, blocks * 16));
+  const y: Uint32Array = new Uint32Array(blocks * 16);
+  for (let i = 0; i < blocks; i++) {
+    for (let j = 0; j < 16; j++) x[j] ^= input[i * 16 + j];
+    x = salsa20_8(x);
+    const outBlock = i % 2 === 0 ? i / 2 : r + (i - 1) / 2;
+    y.set(x, outBlock * 16);
+  }
+  return y;
+}
+
+function romix(input: Uint32Array, N: number, r: number): Uint32Array {
+  const blockWords = 32 * r;
+  let X: Uint32Array = new Uint32Array(input);
+  const V: Uint32Array = new Uint32Array(N * blockWords);
+  for (let i = 0; i < N; i++) {
+    V.set(X, i * blockWords);
+    X = blockMix(X, r);
+  }
+  const mask = N - 1;
+  for (let i = 0; i < N; i++) {
+    const j = X[(2 * r - 1) * 16] & mask;
+    const vj = V.subarray(j * blockWords, (j + 1) * blockWords);
+    for (let k = 0; k < blockWords; k++) X[k] ^= vj[k];
+    X = blockMix(X, r);
+  }
+  return X;
+}
+
+function bytesToWordsLE(bytes: Uint8Array): Uint32Array {
+  const out = new Uint32Array(bytes.length / 4);
+  for (let i = 0; i < out.length; i++) {
+    out[i] =
+      (bytes[i * 4] | (bytes[i * 4 + 1] << 8) | (bytes[i * 4 + 2] << 16) | (bytes[i * 4 + 3] << 24)) >>> 0;
+  }
+  return out;
+}
+
+function wordsToBytesLE(words: Uint32Array): Uint8Array {
+  const out = new Uint8Array(words.length * 4);
+  for (let i = 0; i < words.length; i++) {
+    const w = words[i];
+    out[i * 4] = w & 0xff;
+    out[i * 4 + 1] = (w >>> 8) & 0xff;
+    out[i * 4 + 2] = (w >>> 16) & 0xff;
+    out[i * 4 + 3] = (w >>> 24) & 0xff;
+  }
+  return out;
+}
+
+export function scryptSync(password: any, salt: any, keylen: number, options?: any): Buffer {
+  const opts = options || {};
+  const N = Math.trunc(Number(opts.N) || 16384);
+  const r = Math.trunc(Number(opts.r) || 8);
+  const p = Math.trunc(Number(opts.p) || 1);
+  const maxmem = Number(opts.maxmem) || 32 * 1024 * 1024;
+  if (N < 2 || (N & (N - 1)) !== 0) throw new RangeError("Invalid scrypt N parameter");
+  if (r <= 0 || p <= 0) throw new RangeError("Invalid scrypt r/p parameter");
+  if (128 * r * N > maxmem + 128 * r * p) throw new RangeError("scrypt memory limit exceeded");
+  const length = Math.trunc(Number(keylen));
+  if (!Number.isFinite(length) || length < 0) throw new RangeError("Invalid keylen");
+  const pwd = toBytes(password);
+  const saltBytes = toBytes(salt);
+  const blockSize = 128 * r;
+  const B = pbkdf2Sync(pwd, saltBytes, 1, p * blockSize, "sha256");
+  const result = new Uint8Array(p * blockSize);
+  for (let i = 0; i < p; i++) {
+    const words = bytesToWordsLE(new Uint8Array(B.subarray(i * blockSize, (i + 1) * blockSize)));
+    const mixed = romix(words, N, r);
+    result.set(wordsToBytesLE(mixed), i * blockSize);
+  }
+  return pbkdf2Sync(pwd, result, 1, length, "sha256");
+}
+
 type HashFn = (data: Uint8Array) => Uint8Array;
 
 function normalizeAlgorithm(algorithm: string): string {
@@ -443,12 +649,21 @@ function hashFnFor(algorithm: string): HashFn {
   if (name === "sha256") return sha256;
   if (name === "sha384") return sha384;
   if (name === "sha512") return sha512;
+  if (name === "sha3224") return sha3_224;
+  if (name === "sha3256") return sha3_256;
+  if (name === "sha3384") return sha3_384;
+  if (name === "sha3512") return sha3_512;
   throw new Error(`Digest method not supported: ${algorithm}`);
 }
 
 function blockSizeFor(algorithm: string): number {
   const name = normalizeAlgorithm(algorithm);
-  return name === "sha512" || name === "sha384" ? 128 : 64;
+  if (name === "sha512" || name === "sha384") return 128;
+  if (name === "sha3224") return 144;
+  if (name === "sha3256") return 136;
+  if (name === "sha3384") return 104;
+  if (name === "sha3512") return 72;
+  return 64;
 }
 
 class Hash {
@@ -613,17 +828,31 @@ export const cryptoShim = {
     }
   },
   getCiphers() {
-    return [
-      "aes-128-cbc",
-      "aes-192-cbc",
-      "aes-256-cbc",
-      "aes-128-ecb",
-      "aes-192-ecb",
-      "aes-256-ecb",
-      "aes-128-ctr",
-      "aes-192-ctr",
-      "aes-256-ctr",
-    ];
+    const out: string[] = [];
+    for (const bits of ["128", "192", "256"]) {
+      for (const mode of ["cbc", "ecb", "ctr", "cfb", "cfb8", "ofb", "gcm"]) out.push(`aes-${bits}-${mode}`);
+    }
+    return out;
+  },
+  scryptSync,
+  scrypt(password: any, salt: any, keylen: number, options: any, callback?: any) {
+    let opts = options;
+    let cb = callback;
+    if (typeof opts === "function") {
+      cb = opts;
+      opts = {};
+    }
+    try {
+      const out = scryptSync(password, salt, keylen, opts);
+      if (typeof cb === "function") queueMicrotask(() => cb(null, out));
+      return out;
+    } catch (e) {
+      if (typeof cb === "function") {
+        queueMicrotask(() => cb(e));
+        return;
+      }
+      throw e;
+    }
   },
   randomBytes,
   randomUUID() {
@@ -669,7 +898,7 @@ export const cryptoShim = {
     return diff === 0;
   },
   getHashes() {
-    return ["md5", "sha1", "sha256", "sha384", "sha512"];
+    return ["md5", "sha1", "sha256", "sha384", "sha512", "sha3-224", "sha3-256", "sha3-384", "sha3-512"];
   },
   webcrypto: (globalThis as any).crypto,
 };

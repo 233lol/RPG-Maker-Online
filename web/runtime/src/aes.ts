@@ -177,23 +177,27 @@ export interface AesCipherOptions {
 
 export class AesCipher {
   private encrypt: boolean;
-  private mode: "ecb" | "cbc" | "ctr";
+  private mode: "ecb" | "cbc" | "ctr" | "cfb" | "cfb8" | "ofb";
   private words: Uint32Array;
   private iv: Uint8Array;
   private prev: Uint8Array;
   private counter: Uint8Array;
+  private streamKs: Uint8Array = new Uint8Array(16);
+  private streamPos = 16;
+  private streamFeedback: Uint8Array;
+  private cfbBlock: Uint8Array = new Uint8Array(16);
   private buffer: Uint8Array = new Uint8Array(0);
   private autoPadding: boolean;
 
   constructor(algorithm: string, keyInput: any, ivInput: any, encrypt: boolean, options?: AesCipherOptions) {
-    const m = /^aes-(128|192|256)-(ecb|cbc|ctr)$/i.exec(String(algorithm || ""));
+    const m = /^aes-(128|192|256)-(ecb|cbc|ctr|cfb8|cfb|ofb)$/i.exec(String(algorithm || ""));
     if (!m) throw new Error(`Cipher method not supported: ${algorithm}`);
     const keyBytesLength = Number(m[1]) / 8;
     const key = toBytes(keyInput);
     if (key.length !== keyBytesLength) {
       throw new Error(`Invalid key length for ${algorithm}: expected ${keyBytesLength} bytes`);
     }
-    this.mode = m[2].toLowerCase() as "ecb" | "cbc" | "ctr";
+    this.mode = m[2].toLowerCase() as "ecb" | "cbc" | "ctr" | "cfb" | "cfb8" | "ofb";
     this.encrypt = encrypt;
     this.words = expandKey(key);
     this.autoPadding = options && options.autoPadding === false ? false : true;
@@ -206,6 +210,7 @@ export class AesCipher {
     this.iv = iv;
     this.prev = new Uint8Array(iv);
     this.counter = new Uint8Array(iv);
+    this.streamFeedback = new Uint8Array(iv);
   }
 
   setAutoPadding(enabled = true) {
@@ -217,6 +222,38 @@ export class AesCipher {
     if (typeof inputEncoding === "function") inputEncoding = undefined;
     const inBytes = toBytes(data, typeof inputEncoding === "string" ? inputEncoding : undefined);
     const outEnc = typeof outputEncoding === "string" ? outputEncoding : undefined;
+    if (this.mode === "cfb8") {
+      const out = new Uint8Array(inBytes.length);
+      for (let p = 0; p < inBytes.length; p++) {
+        const ks = encryptBlock(this.words, this.streamFeedback);
+        const b = inBytes[p] ^ ks[0];
+        out[p] = b;
+        const fb = this.encrypt ? b : inBytes[p];
+        this.streamFeedback.copyWithin(0, 1);
+        this.streamFeedback[15] = fb;
+      }
+      return outputBytes(out, outEnc);
+    }
+    if (this.mode === "cfb" || this.mode === "ofb") {
+      const out = new Uint8Array(inBytes.length);
+      for (let p = 0; p < inBytes.length; p++) {
+        if (this.streamPos >= 16) {
+          this.streamKs = encryptBlock(this.words, this.streamFeedback);
+          this.streamPos = 0;
+          if (this.mode === "ofb") this.streamFeedback = new Uint8Array(this.streamKs);
+        }
+        const b = inBytes[p] ^ this.streamKs[this.streamPos];
+        out[p] = b;
+        if (this.mode === "cfb") {
+          this.cfbBlock[this.streamPos] = this.encrypt ? b : inBytes[p];
+        }
+        this.streamPos++;
+        if (this.mode === "cfb" && this.streamPos >= 16) {
+          this.streamFeedback = new Uint8Array(this.cfbBlock);
+        }
+      }
+      return outputBytes(out, outEnc);
+    }
     if (this.mode === "ctr") {
       const out = new Uint8Array(inBytes.length);
       let offset = 0;
@@ -269,7 +306,9 @@ export class AesCipher {
   final(outputEncoding?: any): any {
     const outEnc = typeof outputEncoding === "string" ? outputEncoding : undefined;
     let out: Uint8Array = new Uint8Array(0);
-    if (this.mode === "ctr") return outputBytes(out, outEnc);
+    if (this.mode === "ctr" || this.mode === "cfb" || this.mode === "cfb8" || this.mode === "ofb") {
+      return outputBytes(out, outEnc);
+    }
     const blockSize = 16;
     if (this.encrypt) {
       let data = this.buffer;
@@ -330,10 +369,217 @@ export class AesCipher {
   }
 }
 
+const MASK128 = (1n << 128n) - 1n;
+const GHASH_R = 0xe1000000000000000000000000000000n;
+
+function gf128Mul(x: bigint, y: bigint): bigint {
+  let z = 0n;
+  let v = y;
+  for (let i = 0; i < 128; i++) {
+    if ((x >> BigInt(127 - i)) & 1n) z ^= v;
+    const lsb = v & 1n;
+    v >>= 1n;
+    if (lsb) v ^= GHASH_R;
+  }
+  return z & MASK128;
+}
+
+function bytesToBigIntBE(bytes: Uint8Array, offset = 0, length = bytes.length - offset): bigint {
+  let v = 0n;
+  for (let i = 0; i < length; i++) v = (v << 8n) | BigInt(bytes[offset + i] || 0);
+  return v;
+}
+
+function bigIntToBytesBE(v: bigint, length = 16): Uint8Array {
+  const out = new Uint8Array(length);
+  let x = v;
+  for (let i = length - 1; i >= 0; i--) {
+    out[i] = Number(x & 0xffn);
+    x >>= 8n;
+  }
+  return out;
+}
+
+function inc32(counter: Uint8Array) {
+  for (let i = 15; i >= 12; i--) {
+    counter[i] = (counter[i] + 1) & 0xff;
+    if (counter[i] !== 0) break;
+  }
+}
+
+export class AesGcmCipher {
+  private encrypt: boolean;
+  private words: Uint32Array;
+  private h: bigint;
+  private j0: Uint8Array;
+  private counter: Uint8Array;
+  private ks: Uint8Array = new Uint8Array(16);
+  private ksPos = 16;
+  private aadBuffer: Uint8Array = new Uint8Array(0);
+  private aadFlushed = false;
+  private ctBuffer: Uint8Array = new Uint8Array(16);
+  private ctBufferLen = 0;
+  private ctTotal = 0n;
+  private ghashX = 0n;
+  private authTag: Uint8Array | null = null;
+  private expectedTag: Uint8Array | null = null;
+
+  constructor(algorithm: string, keyInput: any, ivInput: any, encrypt: boolean) {
+    const m = /^aes-(128|192|256)-gcm$/i.exec(String(algorithm || ""));
+    if (!m) throw new Error(`Cipher method not supported: ${algorithm}`);
+    const key = toBytes(keyInput);
+    if (key.length !== Number(m[1]) / 8) throw new Error(`Invalid key length for ${algorithm}`);
+    if (ivInput === undefined || ivInput === null) throw new Error("Missing IV for cipher");
+    const iv = toBytes(ivInput);
+    this.encrypt = encrypt;
+    this.words = expandKey(key);
+    this.h = bytesToBigIntBE(encryptBlock(this.words, new Uint8Array(16)));
+    if (iv.length === 12) {
+      this.j0 = new Uint8Array(16);
+      this.j0.set(iv, 0);
+      this.j0[15] = 1;
+    } else {
+      // GHASH(IV || padding || length block) with zero initial state.
+      const ivPadded = concat16(iv);
+      let x = 0n;
+      for (let off = 0; off < ivPadded.length; off += 16) {
+        x = gf128Mul(x ^ bytesToBigIntBE(ivPadded, off, 16), this.h);
+      }
+      const lenBlock = new Uint8Array(16);
+      const ivBits = BigInt(iv.length) * 8n;
+      for (let i = 0; i < 8; i++) lenBlock[15 - i] = Number((ivBits >> BigInt(i * 8)) & 0xffn);
+      x = gf128Mul(x ^ bytesToBigIntBE(lenBlock), this.h);
+      this.j0 = bigIntToBytesBE(x, 16);
+    }
+    this.counter = new Uint8Array(this.j0);
+    inc32(this.counter);
+  }
+
+  setAAD(data: any) {
+    const bytes = toBytes(data);
+    if (this.aadFlushed) {
+      // Rare: feed extra AAD as an additional padded block.
+      const padded = concat16(bytes);
+      for (let off = 0; off < padded.length; off += 16) {
+        this.ghashX = gf128Mul(this.ghashX ^ bytesToBigIntBE(padded, off, 16), this.h);
+      }
+      this.ctTotal = this.ctTotal; // no-op
+      return this;
+    }
+    const merged = new Uint8Array(this.aadBuffer.length + bytes.length);
+    merged.set(this.aadBuffer, 0);
+    merged.set(bytes, this.aadBuffer.length);
+    this.aadBuffer = merged;
+    return this;
+  }
+
+  setAuthTag(tag: any) {
+    this.expectedTag = toBytes(tag);
+    return this;
+  }
+
+  getAuthTag(): Buffer {
+    return Buffer.from(this.authTag || new Uint8Array(16));
+  }
+
+  setAutoPadding(_enabled = true) {
+    return this;
+  }
+
+  private flushAad() {
+    if (this.aadFlushed) return;
+    this.aadFlushed = true;
+    if (this.aadBuffer.length > 0) {
+      const padded = concat16(this.aadBuffer);
+      for (let off = 0; off < padded.length; off += 16) {
+        this.ghashX = gf128Mul(this.ghashX ^ bytesToBigIntBE(padded, off, 16), this.h);
+      }
+    }
+  }
+
+  private feedCipherByte(b: number) {
+    this.flushAad();
+    this.ctBuffer[this.ctBufferLen++] = b;
+    this.ctTotal++;
+    if (this.ctBufferLen === 16) {
+      this.ghashX = gf128Mul(this.ghashX ^ bytesToBigIntBE(this.ctBuffer, 0, 16), this.h);
+      this.ctBufferLen = 0;
+    }
+  }
+
+  private finishGhash(): bigint {
+    this.flushAad();
+    if (this.ctBufferLen > 0) {
+      const padded = new Uint8Array(16);
+      padded.set(this.ctBuffer.subarray(0, this.ctBufferLen));
+      this.ghashX = gf128Mul(this.ghashX ^ bytesToBigIntBE(padded, 0, 16), this.h);
+      this.ctBufferLen = 0;
+    }
+    const lenBlock = new Uint8Array(16);
+    const aBits = BigInt(this.aadBuffer.length) * 8n;
+    for (let i = 0; i < 8; i++) {
+      lenBlock[7 - i] = Number((aBits >> BigInt(i * 8)) & 0xffn);
+      lenBlock[15 - i] = Number((this.ctTotal * 8n >> BigInt(i * 8)) & 0xffn);
+    }
+    this.ghashX = gf128Mul(this.ghashX ^ bytesToBigIntBE(lenBlock), this.h);
+    return this.ghashX;
+  }
+
+  update(data: any, inputEncoding?: any, outputEncoding?: any): any {
+    const inBytes = toBytes(data, typeof inputEncoding === "string" ? inputEncoding : undefined);
+    const outEnc = typeof outputEncoding === "string" ? outputEncoding : undefined;
+    const out = new Uint8Array(inBytes.length);
+    for (let i = 0; i < inBytes.length; i++) {
+      if (this.ksPos >= 16) {
+        this.ks = encryptBlock(this.words, this.counter);
+        inc32(this.counter);
+        this.ksPos = 0;
+      }
+      const b = inBytes[i] ^ this.ks[this.ksPos++];
+      out[i] = b;
+      this.feedCipherByte(this.encrypt ? b : inBytes[i]);
+    }
+    return outputBytes(out, outEnc);
+  }
+
+  final(outputEncoding?: any): any {
+    if (outputEncoding !== undefined) {
+      // GCM final emits no bytes; encoding ignored.
+    }
+    const ghash = this.finishGhash();
+    const eJ0 = bytesToBigIntBE(encryptBlock(this.words, this.j0));
+    const tag = bigIntToBytesBE(ghash ^ eJ0, 16);
+    if (this.encrypt) {
+      this.authTag = tag;
+      return Buffer.alloc(0);
+    }
+    if (!this.expectedTag) throw new Error("Unsupported state or unable to authenticate data");
+    let diff = 0;
+    const len = Math.min(16, this.expectedTag.length);
+    if (len !== 16) throw new Error("Unsupported state or unable to authenticate data");
+    for (let i = 0; i < 16; i++) diff |= tag[i] ^ this.expectedTag[i];
+    if (diff !== 0) throw new Error("Unsupported state or unable to authenticate data");
+    return Buffer.alloc(0);
+  }
+}
+
+function concat16(bytes: Uint8Array): Uint8Array {
+  const len = Math.ceil(bytes.length / 16) * 16;
+  const out = new Uint8Array(len);
+  out.set(bytes, 0);
+  return out;
+}
+
 export function createAesCipheriv(algorithm: string, key: any, iv: any, options?: AesCipherOptions) {
+  if (/^aes-(128|192|256)-gcm$/i.test(String(algorithm || ""))) {
+    return new AesGcmCipher(algorithm, key, iv, true);
+  }
   return new AesCipher(algorithm, key, iv, true, options);
 }
 
 export function createAesDecipheriv(algorithm: string, key: any, iv: any, options?: AesCipherOptions) {
+  if (/^aes-(128|192|256)-gcm$/i.test(String(algorithm || ""))) {
+    return new AesGcmCipher(algorithm, key, iv, false);
+  }
   return new AesCipher(algorithm, key, iv, false, options);
 }

@@ -9,7 +9,7 @@ import { zlibShim } from "../src/zlib.ts";
 import { httpShim, httpsShim, netShim, dnsShim } from "../src/net_shim.ts";
 
 test("crypto createHash/createHmac match Node crypto", () => {
-  for (const alg of ["md5", "sha1", "sha256", "sha384", "sha512"]) {
+  for (const alg of ["md5", "sha1", "sha256", "sha384", "sha512", "sha3-224", "sha3-256", "sha3-384", "sha3-512"]) {
     for (const input of ["", "abc", "你好 RPG Maker", "x".repeat(200)]) {
       const expected = nodeCrypto.createHash(alg).update(input).digest("hex");
       assert.equal(cryptoShim.createHash(alg).update(input).digest("hex"), expected);
@@ -83,7 +83,16 @@ test("stream shim supports PassThrough, Transform, Readable.from and pipeline", 
 });
 
 test("crypto AES cipher and pbkdf2 match Node crypto", () => {
-  for (const alg of ["aes-128-cbc", "aes-192-cbc", "aes-256-cbc", "aes-128-ecb", "aes-256-ctr"]) {
+  for (const alg of [
+    "aes-128-cbc",
+    "aes-192-cbc",
+    "aes-256-cbc",
+    "aes-128-ecb",
+    "aes-256-ctr",
+    "aes-128-cfb",
+    "aes-256-cfb8",
+    "aes-192-ofb",
+  ]) {
     const bits = Number(/aes-(\d+)/.exec(alg)![1]);
     const key = nodeCrypto.randomBytes(bits / 8);
     const iv = alg.endsWith("ecb") ? null : nodeCrypto.randomBytes(16);
@@ -103,6 +112,37 @@ test("crypto AES cipher and pbkdf2 match Node crypto", () => {
       nodeCrypto.pbkdf2Sync("password", "salt", 25, 40, digest).toString("hex")
     );
   }
+  for (const alg of ["aes-128-gcm", "aes-256-gcm"]) {
+    const bits = Number(/aes-(\d+)/.exec(alg)![1]);
+    const key = nodeCrypto.randomBytes(bits / 8);
+    const iv = nodeCrypto.randomBytes(12);
+    const plain = Buffer.from("hello GCM 你好 ".repeat(4));
+    const aad = Buffer.from("header");
+    const nc = nodeCrypto.createCipheriv(alg, key, iv);
+    nc.setAAD(aad);
+    const nodeOut = Buffer.concat([nc.update(plain), nc.final()]);
+    const nodeTag = nc.getAuthTag();
+    const oc = cryptoShim.createCipheriv(alg, key, iv) as any;
+    oc.setAAD(aad);
+    const ourOut = Buffer.concat([oc.update(plain), oc.final()]);
+    assert.equal(ourOut.toString("hex"), nodeOut.toString("hex"), alg);
+    assert.equal(oc.getAuthTag().toString("hex"), nodeTag.toString("hex"), alg + " tag");
+    const od = cryptoShim.createDecipheriv(alg, key, iv) as any;
+    od.setAAD(aad);
+    od.setAuthTag(nodeTag);
+    const dec = Buffer.concat([od.update(nodeOut), od.final()]);
+    assert.equal(dec.toString("utf8"), plain.toString("utf8"), alg + " decrypt");
+    const bad = cryptoShim.createDecipheriv(alg, key, iv) as any;
+    bad.setAAD(aad);
+    const wrong = Buffer.from(nodeTag);
+    wrong[0] ^= 1;
+    bad.setAuthTag(wrong);
+    assert.throws(() => Buffer.concat([bad.update(nodeOut), bad.final()]));
+  }
+  assert.equal(
+    cryptoShim.scryptSync("password", "salt", 32, { N: 64, r: 8, p: 1 }).toString("hex"),
+    nodeCrypto.scryptSync("password", "salt", 32, { N: 64, r: 8, p: 1 }).toString("hex")
+  );
 });
 
 test("zlib shim interoperates with Node zlib for deflate/gzip inflate", () => {
