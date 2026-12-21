@@ -20,7 +20,7 @@ import {
   Warning,
 } from "@element-plus/icons-vue";
 import { api, auth } from "../api";
-import type { EventItem, GameDetail, GameReview, Revision, SaveMeta, Snapshot } from "../types";
+import type { EventItem, GameDetail, GameReview, Revision, SaveDiffEntry, SaveDiffResponse, SaveMeta, SaveSummary, Snapshot } from "../types";
 import { t, locale } from "../i18n";
 
 const route = useRoute();
@@ -286,6 +286,23 @@ function reasonLabel(reason: string): string {
       return t("快照回滚");
     default:
       return reason || t("保存");
+  }
+}
+
+function kindLabel(kind?: string): string {
+  switch (kind) {
+    case "slot":
+      return "存档槽位";
+    case "autosave":
+      return "自动存档";
+    case "config":
+      return "配置";
+    case "global":
+      return "全局读档信息";
+    case "other":
+      return "插件数据";
+    default:
+      return "文件";
   }
 }
 
@@ -567,6 +584,137 @@ async function deleteSnapshot(s: Snapshot) {
   }
 }
 
+/* ---------- diff ---------- */
+const diffVisible = ref(false);
+const diffLoading = ref(false);
+const diffTitle = ref("");
+const diffFiles = ref<SaveDiffEntry[]>([]);
+const diffStats = reactive({ added: 0, removed: 0, changed: 0, unchanged: 0 });
+const diffShowUnchanged = ref(false);
+
+const snapshotDiffFrom = ref<number | null>(null);
+const snapshotDiffTo = ref<number | null>(null);
+
+const visibleDiffFiles = computed(() =>
+  diffShowUnchanged.value ? diffFiles.value : diffFiles.value.filter((f) => f.status !== "unchanged"),
+);
+
+function statusLabel(status: string): string {
+  switch (status) {
+    case "added":
+      return t("新增");
+    case "removed":
+      return t("移除");
+    case "changed":
+      return t("已修改");
+    default:
+      return t("未变化");
+  }
+}
+
+function summaryLine(s: SaveSummary | undefined, size: number): string {
+  if (!s) return size ? formatBytes(size) : "";
+  const parts: string[] = [];
+  if (s.playtime) parts.push(s.playtime);
+  if (s.location) parts.push(s.location);
+  if (s.characters?.length) parts.push(s.characters.join("、"));
+  if (!parts.length) return formatBytes(size);
+  return parts.join(" · ");
+}
+
+function changedSummary(e: SaveDiffEntry): string {
+  if (e.status === "added") return e.to ? summaryLine(e.to, e.size_to) : formatBytes(e.size_to);
+  if (e.status === "removed") return e.from ? summaryLine(e.from, e.size_from) : formatBytes(e.size_from);
+  const parts: string[] = [];
+  if ((e.from?.playtime || "") !== (e.to?.playtime || "")) parts.push(`${t("游玩时间")}: ${e.from?.playtime || "-"} → ${e.to?.playtime || "-"}`);
+  if ((e.from?.location || "") !== (e.to?.location || "")) parts.push(`${t("地点")}: ${e.from?.location || "-"} → ${e.to?.location || "-"}`);
+  if ((e.from?.characters || []).join(",") !== (e.to?.characters || []).join(",")) {
+    parts.push(`${t("队伍")}: ${(e.from?.characters || []).join("、") || "-"} → ${(e.to?.characters || []).join("、") || "-"}`);
+  }
+  if (!parts.length) parts.push(`${formatBytes(e.size_from)} → ${formatBytes(e.size_to)}`);
+  return parts.join("；");
+}
+
+async function compareSnapshots() {
+  if (!snapshotDiffFrom.value || !snapshotDiffTo.value) {
+    ElMessage.warning(t("请选择两个快照"));
+    return;
+  }
+  if (snapshotDiffFrom.value === snapshotDiffTo.value) {
+    ElMessage.warning(t("请选择两个不同的快照"));
+    return;
+  }
+  diffVisible.value = true;
+  diffLoading.value = true;
+  diffFiles.value = [];
+  diffShowUnchanged.value = false;
+  const fromSnap = snapshots.value.find((s) => s.id === snapshotDiffFrom.value);
+  const toSnap = snapshots.value.find((s) => s.id === snapshotDiffTo.value);
+  diffTitle.value = `${fromSnap?.name || ""} → ${toSnap?.name || ""}`;
+  try {
+    const res = await api<SaveDiffResponse>(`/games/${id}/snapshots/diff?from=${snapshotDiffFrom.value}&to=${snapshotDiffTo.value}`);
+    diffFiles.value = res.files;
+    Object.assign(diffStats, res.stats);
+  } catch (e: any) {
+    ElMessage.error(e?.message || t("对比失败"));
+  } finally {
+    diffLoading.value = false;
+  }
+}
+
+const snapshotCompareVisible = ref(false);
+function openSnapshotCompare() {
+  const list = snapshots.value;
+  if (list.length < 2) {
+    ElMessage.warning(t("至少需要两个快照才能对比"));
+    return;
+  }
+  snapshotDiffTo.value = list[0].id;
+  snapshotDiffFrom.value = list[1].id;
+  snapshotCompareVisible.value = true;
+}
+
+function openSnapshotCompareWith(s: Snapshot) {
+  const list = snapshots.value;
+  const idx = list.findIndex((x) => x.id === s.id);
+  if (idx < 0 || list.length < 2) return;
+  const other = idx + 1 < list.length ? list[idx + 1] : list[idx - 1];
+  if (other.created_at <= s.created_at) {
+    snapshotDiffFrom.value = other.id;
+    snapshotDiffTo.value = s.id;
+  } else {
+    snapshotDiffFrom.value = s.id;
+    snapshotDiffTo.value = other.id;
+  }
+  snapshotCompareVisible.value = true;
+}
+
+async function compareRevision(rev: Revision) {
+  if (!historyFile.value) return;
+  const idx = revisions.value.findIndex((r) => r.version === rev.version);
+  const older = revisions.value[idx + 1];
+  if (!older) {
+    ElMessage.warning(t("没有更早的版本可以对比"));
+    return;
+  }
+  diffVisible.value = true;
+  diffLoading.value = true;
+  diffFiles.value = [];
+  diffShowUnchanged.value = false;
+  diffTitle.value = `${historyFile.value.name} · v${older.version} → v${rev.version}`;
+  try {
+    const res = await api<SaveDiffResponse>(
+      `/games/${id}/saves/${historyFile.value.id}/diff?from=${older.version}&to=${rev.version}`,
+    );
+    diffFiles.value = res.files;
+    Object.assign(diffStats, res.stats);
+  } catch (e: any) {
+    ElMessage.error(e?.message || t("对比失败"));
+  } finally {
+    diffLoading.value = false;
+  }
+}
+
 /* ---------- admin edit ---------- */
 const editVisible = ref(false);
 const editSaving = ref(false);
@@ -785,6 +933,10 @@ function levelLabel(level: string): string {
             <p>{{ t("把当前全部云端存档冻结为一个时间点，可随时整包下载或回滚。快照独立保存，每个游戏最多 {n} 个；带“自动”标记的是系统定时创建的快照。", { n: detail.snapshot_limit }) }}</p>
           </div>
           <div class="section-actions">
+            <el-button v-if="snapshots.length >= 2" plain @click="openSnapshotCompare">
+              <el-icon><Files /></el-icon>
+              <span>{{ t("对比快照") }}</span>
+            </el-button>
             <el-button type="primary" plain :disabled="!activeSaves.length" @click="openSnapshotDialog">
               <el-icon><Camera /></el-icon>
               <span>{{ t("创建快照") }}</span>
@@ -818,6 +970,9 @@ function levelLabel(level: string): string {
               </el-button>
               <el-button link type="primary" @click="downloadSnapshot(row)">
                 <el-icon><Download /></el-icon>{{ t("下载") }}
+              </el-button>
+              <el-button v-if="snapshots.length >= 2" link type="primary" @click="openSnapshotCompareWith(row)">
+                <el-icon><Files /></el-icon>{{ t("对比") }}
               </el-button>
               <el-button link type="danger" :loading="snapshotBusyId === row.id" @click="deleteSnapshot(row)">
                 <el-icon><Delete /></el-icon>{{ t("删除") }}
@@ -970,12 +1125,82 @@ function levelLabel(level: string): string {
           <el-table-column :label="t('操作')" min-width="150">
             <template #default="{ row }">
               <el-button link type="primary" @click="downloadRevision(row)">{{ t("下载") }}</el-button>
+              <el-button
+                v-if="revisions.length > 1"
+                link
+                type="primary"
+                :disabled="revisions[revisions.length - 1].version === row.version"
+                @click="compareRevision(row)"
+              >{{ t("对比") }}</el-button>
               <el-button link type="warning" @click="restoreRevision(row)">{{ t("恢复此版本") }}</el-button>
             </template>
           </el-table-column>
         </el-table>
         <div v-else-if="!historyLoading" class="empty-box small"><p>{{ t("暂无历史版本") }}</p></div>
       </div>
+    </el-dialog>
+
+    <!-- snapshot compare picker -->
+    <el-dialog v-model="snapshotCompareVisible" :title="t('对比快照')" width="min(520px, 94vw)">
+      <p class="history-tip">{{ t("选择两个快照，查看期间新增、移除或修改的存档文件及进度变化。") }}</p>
+      <el-form label-width="72px">
+        <el-form-item :label="t('较早快照')">
+          <el-select v-model="snapshotDiffFrom" style="width: 100%">
+            <el-option v-for="s in snapshots" :key="s.id" :label="`${s.name} · ${formatDateTime(s.created_at)}`" :value="s.id" />
+          </el-select>
+        </el-form-item>
+        <el-form-item :label="t('较新快照')">
+          <el-select v-model="snapshotDiffTo" style="width: 100%">
+            <el-option v-for="s in snapshots" :key="s.id" :label="`${s.name} · ${formatDateTime(s.created_at)}`" :value="s.id" />
+          </el-select>
+        </el-form-item>
+      </el-form>
+      <template #footer>
+        <el-button @click="snapshotCompareVisible = false">{{ t("取消") }}</el-button>
+        <el-button type="primary" @click="snapshotCompareVisible = false; compareSnapshots()">{{ t("开始对比") }}</el-button>
+      </template>
+    </el-dialog>
+
+    <!-- diff result dialog -->
+    <el-dialog v-model="diffVisible" :title="`${t('存档对比')} · ${diffTitle}`" width="min(860px, 96vw)">
+      <div v-loading="diffLoading" class="diff-body">
+        <div class="diff-stats">
+          <el-tag type="success" effect="plain">{{ t("新增") }} {{ diffStats.added }}</el-tag>
+          <el-tag type="warning" effect="plain">{{ t("已修改") }} {{ diffStats.changed }}</el-tag>
+          <el-tag type="danger" effect="plain">{{ t("移除") }} {{ diffStats.removed }}</el-tag>
+          <el-tag type="info" effect="plain">{{ t("未变化") }} {{ diffStats.unchanged }}</el-tag>
+          <el-checkbox v-model="diffShowUnchanged" style="margin-left: auto">{{ t("显示未变化的文件") }}</el-checkbox>
+        </div>
+        <el-table v-if="visibleDiffFiles.length" :data="visibleDiffFiles" max-height="460">
+          <el-table-column :label="t('文件')" min-width="170">
+            <template #default="{ row }">
+              <div class="mono diff-name">{{ row.name }}</div>
+              <div class="diff-kind">{{ t(kindLabel(row.kind)) }}</div>
+            </template>
+          </el-table-column>
+          <el-table-column :label="t('状态')" width="90">
+            <template #default="{ row }">
+              <el-tag
+                size="small"
+                :type="row.status === 'added' ? 'success' : row.status === 'removed' ? 'danger' : row.status === 'changed' ? 'warning' : 'info'"
+                effect="plain"
+              >{{ statusLabel(row.status) }}</el-tag>
+            </template>
+          </el-table-column>
+          <el-table-column :label="t('变化')" min-width="300">
+            <template #default="{ row }">
+              <div v-if="row.status === 'unchanged'" class="diff-same">{{ summaryLine(row.to || row.from, row.size_to || row.size_from) }}</div>
+              <div v-else class="diff-change">{{ changedSummary(row) }}</div>
+            </template>
+          </el-table-column>
+        </el-table>
+        <div v-else-if="!diffLoading" class="empty-box small">
+          <p>{{ diffStats.unchanged ? t("两个版本的内容完全一致") : t("没有差异") }}</p>
+        </div>
+      </div>
+      <template #footer>
+        <el-button @click="diffVisible = false">{{ t("关闭") }}</el-button>
+      </template>
     </el-dialog>
 
     <!-- snapshot create dialog -->
@@ -1501,6 +1726,30 @@ function levelLabel(level: string): string {
 .cover-edit-hint {
   color: var(--muted);
   font-size: 12px;
+}
+.diff-stats {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+  margin-bottom: 12px;
+}
+.diff-name {
+  font-size: 12.5px;
+  word-break: break-all;
+}
+.diff-kind {
+  color: var(--faint);
+  font-size: 11.5px;
+  margin-top: 2px;
+}
+.diff-change {
+  font-size: 13px;
+  line-height: 1.5;
+}
+.diff-same {
+  color: var(--faint);
+  font-size: 13px;
 }
 .history-tip {
   margin: 0 0 13px;

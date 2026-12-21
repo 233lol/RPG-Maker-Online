@@ -496,7 +496,8 @@ func (a *App) handleSnapshots(w http.ResponseWriter, r *http.Request, gameID int
 	if !ok {
 		return
 	}
-	if _, ok := a.gameAccess(w, r, u, gameID); !ok {
+	game, ok := a.gameAccess(w, r, u, gameID)
+	if !ok {
 		return
 	}
 	if !a.mutationAllowed(w, r) {
@@ -516,6 +517,14 @@ func (a *App) handleSnapshots(w http.ResponseWriter, r *http.Request, gameID int
 		default:
 			writeError(w, 405, "method not allowed")
 		}
+		return
+	}
+	if parts[0] == "diff" && len(parts) == 1 {
+		if r.Method != http.MethodGet {
+			writeError(w, 405, "method not allowed")
+			return
+		}
+		a.snapshotDiff(w, r, u, game, gameID)
 		return
 	}
 	sid, ok := parseID(parts[0])

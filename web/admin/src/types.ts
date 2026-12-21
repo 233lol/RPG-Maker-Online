@@ -131,6 +131,35 @@ export interface SaveMeta {
   backup?: boolean;
 }
 
+export interface SaveSummary {
+  kind?: string;
+  slot?: number;
+  playtime?: string;
+  characters?: string[];
+  location?: string;
+  timestamp?: number;
+  backup?: boolean;
+}
+
+export interface SaveDiffEntry {
+  name: string;
+  status: "added" | "removed" | "changed" | "unchanged";
+  kind?: string;
+  slot?: number;
+  backup?: boolean;
+  size_from: number;
+  size_to: number;
+  sha_from?: string;
+  sha_to?: string;
+  from?: SaveSummary;
+  to?: SaveSummary;
+}
+
+export interface SaveDiffResponse {
+  files: SaveDiffEntry[];
+  stats: { added: number; removed: number; changed: number; unchanged: number };
+}
+
 export interface Revision {
   id: number;
   version: number;
