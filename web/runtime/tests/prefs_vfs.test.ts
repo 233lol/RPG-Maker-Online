@@ -12,10 +12,15 @@ test("normalizePrefs keeps valid fields and drops invalid key codes", () => {
     touchScale: "large",
     touchOpacity: "low",
     hideStatus: true,
+    hideGear: true,
+    showDebugKeys: true,
+    touchPadOffset: { x: 20, y: -10 },
+    touchActionsOffset: { x: 5000, y: 4.6 },
     gamepad: false,
     gamepadDeadzone: "high",
     gamepadVibration: false,
     keys: { a: 67, b: "bad", menu: -1, extra: 90 },
+    gamepadKeys: { a: 65, shoulderL: 81, bad: 90 },
     unknown: true,
   });
   assert.deepEqual(p, {
@@ -24,10 +29,15 @@ test("normalizePrefs keeps valid fields and drops invalid key codes", () => {
     touchScale: "large",
     touchOpacity: "low",
     hideStatus: true,
+    hideGear: true,
+    showDebugKeys: true,
+    touchPadOffset: { x: 20, y: -10 },
+    touchActionsOffset: { x: 3000, y: 5 },
     gamepad: false,
     gamepadDeadzone: "high",
     gamepadVibration: false,
     keys: { a: 67 },
+    gamepadKeys: { a: 65, shoulderL: 81 },
   });
   assert.deepEqual(normalizePrefs({ touchScale: "huge", touchOpacity: "max", gamepadDeadzone: "off" }), {});
 });
@@ -68,11 +78,13 @@ test("PrefsStore applies prefs changes from other tabs via storage events", () =
 
 test("gamepad key map honors custom prefs and falls back to defaults", () => {
   assert.equal(GAMEPAD_BUTTONS[0], "a");
-  const custom = gamepadKeyMap({ a: 67, menu: 13, up: "bad" as any });
-  assert.equal(custom.a, 67);
+  const custom = gamepadKeyMap({ a: 67, menu: 13, up: "bad" as any }, { a: 65, shoulderL: 81 });
+  assert.equal(custom.a, 65);
   assert.equal(custom.menu, 13);
   assert.equal(custom.up, DEFAULT_KEYS.up);
   assert.equal(custom.b, DEFAULT_KEYS.b);
+  assert.equal(custom.shoulderL, 81);
+  assert.equal(custom.triggerL, 33);
   assert.equal(deadzoneFor("low"), 0.25);
   assert.equal(deadzoneFor("high"), 0.65);
   assert.equal(deadzoneFor(undefined), 0.45);

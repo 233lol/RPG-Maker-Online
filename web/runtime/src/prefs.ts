@@ -8,6 +8,27 @@ export type TouchLayout = "default" | "left";
 export type TouchScale = "small" | "medium" | "large";
 export type TouchOpacity = "low" | "normal" | "high";
 export type GamepadDeadzone = "low" | "medium" | "high";
+export type GamepadAction =
+  | "a"
+  | "b"
+  | "fast"
+  | "menu"
+  | "up"
+  | "down"
+  | "left"
+  | "right"
+  | "shoulderL"
+  | "shoulderR"
+  | "triggerL"
+  | "triggerR"
+  | "back"
+  | "stickL"
+  | "stickR";
+
+export interface PointOffset {
+  x: number;
+  y: number;
+}
 
 export interface RuntimePrefs {
   touch?: TouchVisibility;
@@ -15,10 +36,15 @@ export interface RuntimePrefs {
   touchScale?: TouchScale;
   touchOpacity?: TouchOpacity;
   hideStatus?: boolean;
+  hideGear?: boolean;
+  showDebugKeys?: boolean;
+  touchPadOffset?: PointOffset;
+  touchActionsOffset?: PointOffset;
   keys?: Partial<Record<TouchButtonId, number>>;
   gamepad?: boolean;
   gamepadDeadzone?: GamepadDeadzone;
   gamepadVibration?: boolean;
+  gamepadKeys?: Partial<Record<GamepadAction, number>>;
 }
 
 export const DEFAULT_KEYS: Record<TouchButtonId, number> = {
@@ -32,6 +58,24 @@ export const DEFAULT_KEYS: Record<TouchButtonId, number> = {
   fast: 16,
 };
 
+export const DEFAULT_GAMEPAD_KEYS: Record<GamepadAction, number> = {
+  a: 90,
+  b: 88,
+  fast: 16,
+  menu: 27,
+  up: 38,
+  down: 40,
+  left: 37,
+  right: 39,
+  shoulderL: 33,
+  shoulderR: 34,
+  triggerL: 33,
+  triggerR: 34,
+  back: 27,
+  stickL: 33,
+  stickR: 34,
+};
+
 const LOCAL_KEY = "__rmo_runtime_prefs__";
 
 export function normalizePrefs(input: any): RuntimePrefs {
@@ -42,11 +86,25 @@ export function normalizePrefs(input: any): RuntimePrefs {
   if (raw.touchScale === "small" || raw.touchScale === "medium" || raw.touchScale === "large") out.touchScale = raw.touchScale;
   if (raw.touchOpacity === "low" || raw.touchOpacity === "normal" || raw.touchOpacity === "high") out.touchOpacity = raw.touchOpacity;
   if (typeof raw.hideStatus === "boolean") out.hideStatus = raw.hideStatus;
+  if (typeof raw.hideGear === "boolean") out.hideGear = raw.hideGear;
+  if (typeof raw.showDebugKeys === "boolean") out.showDebugKeys = raw.showDebugKeys;
   if (typeof raw.gamepad === "boolean") out.gamepad = raw.gamepad;
   if (raw.gamepadDeadzone === "low" || raw.gamepadDeadzone === "medium" || raw.gamepadDeadzone === "high") {
     out.gamepadDeadzone = raw.gamepadDeadzone;
   }
   if (typeof raw.gamepadVibration === "boolean") out.gamepadVibration = raw.gamepadVibration;
+  const normOffset = (value: any): PointOffset | undefined => {
+    if (!value || typeof value !== "object") return undefined;
+    const x = Number(value.x);
+    const y = Number(value.y);
+    if (!Number.isFinite(x) || !Number.isFinite(y)) return undefined;
+    const clamp = (n: number) => Math.max(-3000, Math.min(3000, Math.round(n)));
+    return { x: clamp(x), y: clamp(y) };
+  };
+  const padOffset = normOffset(raw.touchPadOffset);
+  if (padOffset) out.touchPadOffset = padOffset;
+  const actionsOffset = normOffset(raw.touchActionsOffset);
+  if (actionsOffset) out.touchActionsOffset = actionsOffset;
   if (raw.keys && typeof raw.keys === "object") {
     const keys: Partial<Record<TouchButtonId, number>> = {};
     for (const id of Object.keys(DEFAULT_KEYS) as TouchButtonId[]) {
@@ -54,6 +112,14 @@ export function normalizePrefs(input: any): RuntimePrefs {
       if (Number.isInteger(v) && v > 0 && v < 256) keys[id] = v;
     }
     if (Object.keys(keys).length) out.keys = keys;
+  }
+  if (raw.gamepadKeys && typeof raw.gamepadKeys === "object") {
+    const gkeys: Partial<Record<GamepadAction, number>> = {};
+    for (const id of Object.keys(DEFAULT_GAMEPAD_KEYS) as GamepadAction[]) {
+      const v = Number(raw.gamepadKeys[id]);
+      if (Number.isInteger(v) && v > 0 && v < 256) gkeys[id] = v;
+    }
+    if (Object.keys(gkeys).length) out.gamepadKeys = gkeys;
   }
   return out;
 }

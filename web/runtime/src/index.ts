@@ -7,7 +7,7 @@ import { RuntimeUI } from "./ui";
 import { GamepadController } from "./gamepad";
 import { PrefsStore, type RuntimePrefs } from "./prefs";
 import { PrefsPanel } from "./prefs_panel";
-import { base64ToBytes, utf8Decode, utf8Encode } from "./util";
+import { base64ToBytes, tr, utf8Decode, utf8Encode } from "./util";
 import { VirtualFS } from "./vfs";
 
 interface Boot {
@@ -73,6 +73,33 @@ declare global {
       /* cross-origin opener or standalone page without runtime parent */
     }
     return;
+  }
+
+  // ---------- audio autoplay unlock tracking ----------
+  const audioContexts: any[] = [];
+  try {
+    const OrigAudioContext: any = (window as any).AudioContext || (window as any).webkitAudioContext;
+    if (typeof OrigAudioContext === "function") {
+      const WrappedAudioContext: any = function (this: any, ...args: any[]) {
+        const ctx = new OrigAudioContext(...args);
+        try {
+          audioContexts.push(ctx);
+        } catch {
+          /* ignore */
+        }
+        return ctx;
+      };
+      WrappedAudioContext.prototype = OrigAudioContext.prototype;
+      try {
+        Object.setPrototypeOf(WrappedAudioContext, OrigAudioContext);
+      } catch {
+        /* ignore */
+      }
+      (window as any).AudioContext = WrappedAudioContext;
+      if ((window as any).webkitAudioContext) (window as any).webkitAudioContext = WrappedAudioContext;
+    }
+  } catch {
+    /* ignore */
   }
 
   // ---------- initial files from the server snapshot ----------
@@ -230,26 +257,73 @@ declare global {
   ui = new RuntimeUI(syncer, boot.managerUrl || "/");
   syncer.subscribe((snap: SyncSnapshot) => ui?.update(snap));
 
+  let audioUnlocked = false;
+  const unlockAudio = () => {
+    if (audioUnlocked) return;
+    audioUnlocked = true;
+    for (const ctx of audioContexts) {
+      try {
+        if (ctx && ctx.state === "suspended" && typeof ctx.resume === "function") void ctx.resume();
+      } catch {
+        /* ignore */
+      }
+    }
+    ui?.hideAudioHint();
+  };
+  document.addEventListener("pointerdown", unlockAudio, true);
+  document.addEventListener("touchstart", unlockAudio, { capture: true, passive: true } as any);
+  document.addEventListener("keydown", unlockAudio, true);
+  const checkAudioHint = () => {
+    if (audioUnlocked) return;
+    if (audioContexts.some((ctx) => ctx && ctx.state === "suspended")) ui?.showAudioHint();
+  };
+  window.setTimeout(checkAudioHint, 600);
+  window.setInterval(checkAudioHint, 1200);
+
+  // ---------- plugin localStorage / IndexedDB cloud sync ----------
+  const storageSyncer = new StorageSyncer(boot);
+  storageSyncer.onWarn = (message) => {
+    warn(message);
+    ui?.notify(message);
+  };
+
   // ---------- per-game cloud runtime preferences ----------
   const prefsStore = new PrefsStore(boot.apiBase, boot.prefs, boot.prefsVersion || 0);
   const gamepad = new GamepadController();
   let prefsPanel: PrefsPanel | null = null;
+  let lastGamepadCount = 0;
+  gamepad.onGamepadChange = (count) => {
+    if (count > lastGamepadCount) ui?.notify(tr("已连接游戏手柄", "Gamepad connected"));
+    else if (count < lastGamepadCount) ui?.notify(tr("游戏手柄已断开", "Gamepad disconnected"));
+    lastGamepadCount = count;
+  };
   const applyPrefs = (prefs: RuntimePrefs) => {
     try {
       ui?.touch.applyLayout(prefs.layout === "left" ? "left" : "default");
       ui?.touch.applyScale(prefs.touchScale || "medium");
       ui?.touch.applyOpacity(prefs.touchOpacity || "normal");
+      ui?.touch.applyShowDebug(!!prefs.showDebugKeys);
+      ui?.touch.applyOffsets(prefs.touchPadOffset, prefs.touchActionsOffset);
       ui?.setStatusVisible(!prefs.hideStatus);
       ui?.touch.applyKeyMap(prefs.keys);
       ui?.touch.applyPreference(prefs.touch || "auto");
     } catch {
       /* touch pad unavailable */
     }
-    gamepad.setKeyMap(prefs.keys);
+    prefsPanel?.setGearVisible(!prefs.hideGear);
+    gamepad.setKeyMap(prefs.keys, prefs.gamepadKeys);
     gamepad.setDeadzone(prefs.gamepadDeadzone || "medium");
     gamepad.setVibration(prefs.gamepadVibration !== false);
     gamepad.setEnabled(prefs.gamepad !== false);
     prefsPanel?.setTouchVisible(!!ui?.touch.isShown);
+  };
+  const formatStateText = (state: string): string => {
+    if (state === "synced") return tr("已同步", "Synced");
+    if (state === "syncing") return tr("同步中", "Syncing");
+    if (state === "error") return tr("同步失败", "Sync error");
+    if (state === "conflict") return tr("存档冲突", "Conflict");
+    if (state === "auth") return tr("会话已过期", "Session expired");
+    return state;
   };
   prefsPanel = new PrefsPanel(
     prefsStore,
@@ -257,6 +331,44 @@ declare global {
     {
       onSyncNow: () => syncer.syncNow(),
       onReturnToManager: () => quit(),
+      onEditTouchLayout: () => {
+        ui?.touch.beginEdit();
+        ui?.notify(
+          tr("拖动方向键/动作键区域调整位置，完成后点击顶部“完成”", "Drag the D-pad/action groups to reposition, then tap Done")
+        );
+      },
+      getStatus: () => {
+        const snap = syncer.snapshot();
+        let syncText = formatStateText(snap.state);
+        if (snap.pending > 0) syncText += ` · ${snap.pending}`;
+        if (snap.state === "synced" && snap.lastSyncedAt > 0) {
+          try {
+            syncText += ` · ${new Date(snap.lastSyncedAt).toLocaleTimeString()}`;
+          } catch {
+            /* ignore */
+          }
+        }
+        if (snap.state === "error" && snap.message) syncText += ` · ${snap.message}`;
+        const st = storageSyncer.status();
+        let storageText = st.lastError
+          ? tr("同步失败", "Sync error") + ` (${st.lastError})`
+          : st.lastSyncedAt > 0
+            ? tr("已同步", "Synced") + ` · ${new Date(st.lastSyncedAt).toLocaleTimeString()}`
+            : tr("暂无变化", "No changes yet");
+        if (st.lastWarning) storageText += ` · ${st.lastWarning}`;
+        const gp = gamepad.getStatus();
+        let gpText = !gp.enabled
+          ? tr("已禁用", "Disabled")
+          : gp.connected.length
+            ? gp.connected
+                .map(
+                  (p) =>
+                    `${p.id || "Gamepad"}${p.battery !== null ? ` · ${Math.round(p.battery * 100)}%${p.charging ? "⚡" : ""}` : ""}`
+                )
+                .join("; ")
+            : tr("未连接", "None");
+        return { sync: syncText, storage: storageText, gamepads: gpText };
+      },
     },
     ui.root
   );
@@ -264,11 +376,40 @@ declare global {
     prefsStore.update({ touch: visible ? "on" : "off" });
     prefsPanel?.setTouchVisible(visible);
   };
+  ui.touch.onOffsetsChange = (pad, actions) => {
+    prefsStore.update({ touchPadOffset: pad, touchActionsOffset: actions });
+    applyPrefs(prefsStore.prefs);
+  };
   applyPrefs(prefsStore.prefs);
   prefsStore.subscribe((prefs) => applyPrefs(prefs));
 
   // ---------- start recovery + sync ----------
   syncer.start();
+  syncer.onRemoteFilesChanged = (names) => {
+    try {
+      const dm: any = (window as any).DataManager;
+      if (dm && typeof dm.loadGlobalInfo === "function") dm.loadGlobalInfo();
+    } catch {
+      /* ignore */
+    }
+    try {
+      const sm: any = (window as any).SceneManager;
+      const scene = sm && typeof sm.scene === "function" ? sm.scene() : null;
+      const sceneName = scene && scene.constructor ? String(scene.constructor.name || "") : "";
+      if (sceneName === "Scene_Load" || sceneName === "Scene_Save") {
+        if (typeof scene.refresh === "function") scene.refresh();
+      }
+    } catch {
+      /* ignore */
+    }
+    try {
+      window.dispatchEvent(new CustomEvent("rmo:remote-files-changed", { detail: { names } }));
+    } catch {
+      /* ignore */
+    }
+    const shown = names.slice(0, 3).join(", ") + (names.length > 3 ? ` +${names.length - 3}` : "");
+    ui?.notify(tr("检测到云端存档更新：", "Cloud saves updated: ") + shown);
+  };
 
   // Pull save changes made on other devices/pages when the game regains focus.
   let lastRemotePull = 0;
@@ -283,12 +424,6 @@ declare global {
     if (document.visibilityState === "visible") pullRemote();
   });
 
-  // ---------- plugin localStorage / IndexedDB cloud sync ----------
-  const storageSyncer = new StorageSyncer(boot);
-  storageSyncer.onWarn = (message) => {
-    warn(message);
-    ui?.notify(message);
-  };
   try {
     storageSyncer.start();
   } catch {

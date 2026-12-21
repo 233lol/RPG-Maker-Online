@@ -177,6 +177,7 @@ export class Syncer {
   private channel: BroadcastChannel | null = null;
   private tabId = Math.random().toString(36).slice(2);
   private peerChanged = false;
+  onRemoteFilesChanged?: (names: string[]) => void;
 
   constructor(
     boot: BootLike,
@@ -468,6 +469,7 @@ export class Syncer {
         remote.set(m.name, { version: Number(m.version) || 0, deleted: !!m.deleted });
       }
       let changed = false;
+      const changedNames: string[] = [];
       const names = new Set<string>([...this.synced.keys(), ...remote.keys()]);
       for (const name of names) {
         if ((this.state as SyncState) === "auth" || (this.state as SyncState) === "conflict") break;
@@ -486,6 +488,7 @@ export class Syncer {
             this.vfs.deleteLocalFile(name);
             this.synced.set(name, { version: meta.version, deleted: true });
             changed = true;
+            changedNames.push(name);
           }
           continue;
         }
@@ -503,12 +506,20 @@ export class Syncer {
         } else {
           this.vfs.setLocalFile(name, fetched.bytes);
           this.synced.set(name, { version, bytes: fetched.bytes, deleted: false });
+          changedNames.push(name);
         }
         changed = true;
       }
       if (changed) {
         this.invalidateOps();
         this.emit();
+        if (changedNames.length) {
+          try {
+            this.onRemoteFilesChanged?.(changedNames);
+          } catch {
+            /* ignore listener errors */
+          }
+        }
       }
     } catch {
       /* best-effort; focus/online events will retry */

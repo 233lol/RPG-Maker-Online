@@ -1,4 +1,16 @@
-import { DEFAULT_KEYS, PrefsStore, type GamepadDeadzone, type RuntimePrefs, type TouchButtonId, type TouchLayout, type TouchOpacity, type TouchScale, type TouchVisibility } from "./prefs";
+import {
+  DEFAULT_KEYS,
+  DEFAULT_GAMEPAD_KEYS,
+  PrefsStore,
+  type GamepadAction,
+  type GamepadDeadzone,
+  type RuntimePrefs,
+  type TouchButtonId,
+  type TouchLayout,
+  type TouchOpacity,
+  type TouchScale,
+  type TouchVisibility,
+} from "./prefs";
 import { KEY_OPTIONS } from "./input";
 import { tr } from "./util";
 
@@ -18,6 +30,7 @@ const CSS = `
   transition: opacity .2s ease, background .2s ease; padding: 0;
 }
 .gear:hover { opacity: 1; background: rgba(40, 44, 68, .9); }
+.gear.hidden-gear { opacity: 0; pointer-events: none; }
 .gear svg { width: 18px; height: 18px; display: block; }
 :host([data-touch="1"]) .gear {
   top: calc(48px + env(safe-area-inset-top)); bottom: auto; right: calc(12px + env(safe-area-inset-right));
@@ -45,6 +58,8 @@ input[type=checkbox] { width: 18px; height: 18px; accent-color: #8f9bff; }
 .keys .row { border: 0; padding: 2px 0; }
 .keys select { min-width: 96px; }
 .tip { color: #8e95ad; font-size: 12px; margin-top: 12px; line-height: 1.55; }
+.section-title { margin: 16px 0 6px; padding-top: 12px; border-top: 1px solid rgba(255,255,255,.08); color: #dfe3f5; font-weight: 700; font-size: 13px; }
+.status { margin-top: 12px; padding: 10px 12px; border-radius: 9px; background: rgba(255,255,255,.05); color: #c3c8dc; font-size: 12px; line-height: 1.6; white-space: pre-line; }
 .quick { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 14px; padding-top: 12px; border-top: 1px solid rgba(255,255,255,.08); }
 .quick button.btn { padding: 8px 12px; font-size: 12px; }
 .actions { display: flex; justify-content: flex-end; gap: 9px; margin-top: 16px; }
@@ -66,9 +81,35 @@ const BUTTON_LABELS: { id: TouchButtonId; zh: string; en: string }[] = [
   { id: "fast", zh: "加速", en: "Fast" },
 ];
 
+const GAMEPAD_KEY_LABELS: { id: GamepadAction; zh: string; en: string }[] = [
+  { id: "a", zh: "手柄 A", en: "Gamepad A" },
+  { id: "b", zh: "手柄 B", en: "Gamepad B" },
+  { id: "fast", zh: "手柄 X", en: "Gamepad X" },
+  { id: "menu", zh: "手柄 Start", en: "Gamepad Start" },
+  { id: "up", zh: "手柄上", en: "Gamepad Up" },
+  { id: "down", zh: "手柄下", en: "Gamepad Down" },
+  { id: "left", zh: "手柄左", en: "Gamepad Left" },
+  { id: "right", zh: "手柄右", en: "Gamepad Right" },
+  { id: "shoulderL", zh: "左肩键 LB", en: "Left shoulder LB" },
+  { id: "shoulderR", zh: "右肩键 RB", en: "Right shoulder RB" },
+  { id: "triggerL", zh: "左扳机 LT", en: "Left trigger LT" },
+  { id: "triggerR", zh: "右扳机 RT", en: "Right trigger RT" },
+  { id: "back", zh: "返回键 Back/Y", en: "Back/Y button" },
+  { id: "stickL", zh: "左摇杆按下 L3", en: "Left stick L3" },
+  { id: "stickR", zh: "右摇杆按下 R3", en: "Right stick R3" },
+];
+
+export interface RuntimeStatusSnapshot {
+  sync: string;
+  storage: string;
+  gamepads: string;
+}
+
 export interface PrefsPanelActions {
   onSyncNow?: () => void;
   onReturnToManager?: () => void;
+  onEditTouchLayout?: () => void;
+  getStatus?: () => RuntimeStatusSnapshot;
 }
 
 export class PrefsPanel {
@@ -78,6 +119,9 @@ export class PrefsPanel {
   private onChange: (prefs: RuntimePrefs) => void;
   private actions: PrefsPanelActions;
   private backdrop: HTMLElement;
+  private gear: HTMLButtonElement;
+  private gearHidden = false;
+  private statusTimer: number | null = null;
 
   constructor(store: PrefsStore, onChange: (prefs: RuntimePrefs) => void, actions: PrefsPanelActions = {}, sharedRoot?: ShadowRoot) {
     this.store = store;
@@ -102,12 +146,37 @@ export class PrefsPanel {
     gear.title = tr("运行设置", "Runtime settings");
     gear.setAttribute("aria-label", tr("运行设置", "Runtime settings"));
     gear.innerHTML = `<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M19.4 13a7.8 7.8 0 0 0 0-2l2-1.5-2-3.4-2.4 1a7.6 7.6 0 0 0-1.7-1L15 3.5h-4l-.3 2.6a7.6 7.6 0 0 0-1.7 1l-2.4-1-2 3.4 2 1.5a7.8 7.8 0 0 0 0 2l-2 1.5 2 3.4 2.4-1a7.6 7.6 0 0 0 1.7 1l.3 2.6h4l.3-2.6a7.6 7.6 0 0 0 1.7-1l2.4 1 2-3.4-2-1.5ZM13 15.5a3.5 3.5 0 1 1 0-7 3.5 3.5 0 0 1 0 7Z" fill="currentColor"/></svg>`;
+    this.gear = gear;
     this.root.appendChild(gear);
 
     this.backdrop = document.createElement("div");
     this.backdrop.className = "backdrop";
     this.root.appendChild(this.backdrop);
     gear.addEventListener("click", () => this.open());
+
+    // When the gear is hidden for immersive mode, a quick triple-tap in the
+    // top-right corner reopens settings.
+    let cornerTaps: number[] = [];
+    try {
+      document.addEventListener(
+        "pointerdown",
+        (e: PointerEvent) => {
+          if (!this.gearHidden) return;
+          const w = window.innerWidth || document.documentElement.clientWidth || 0;
+          if (e.clientX < w - 64 || e.clientY > 64) return;
+          const now = Date.now();
+          cornerTaps = cornerTaps.filter((t) => now - t < 2000);
+          cornerTaps.push(now);
+          if (cornerTaps.length >= 3) {
+            cornerTaps = [];
+            this.open();
+          }
+        },
+        true
+      );
+    } catch {
+      /* ignore */
+    }
 
     if (!sharedRoot) {
       for (const ev of ["keydown", "keyup", "keypress", "mousedown", "mouseup", "click", "pointerdown", "pointerup", "touchstart", "touchend", "wheel", "contextmenu"]) {
@@ -121,6 +190,15 @@ export class PrefsPanel {
 
   setTouchVisible(visible: boolean) {
     this.host.dataset.touch = visible ? "1" : "0";
+  }
+
+  setGearVisible(visible: boolean) {
+    this.gearHidden = !visible;
+    this.gear.classList.toggle("hidden-gear", !visible);
+  }
+
+  openPanel() {
+    this.open();
   }
 
   reattach() {
@@ -137,10 +215,17 @@ export class PrefsPanel {
     const scaleVal = p.touchScale || "medium";
     const opacityVal = p.touchOpacity || "normal";
     const hideStatusVal = !!p.hideStatus;
+    const hideGearVal = !!p.hideGear;
+    const debugKeysVal = !!p.showDebugKeys;
     const gamepadVal = p.gamepad !== false;
     const deadzoneVal = p.gamepadDeadzone || "medium";
     const vibrationVal = p.gamepadVibration !== false;
     const keys = { ...DEFAULT_KEYS, ...(p.keys || {}) };
+    const gkeys: Record<GamepadAction, number> = { ...DEFAULT_GAMEPAD_KEYS };
+    for (const id of Object.keys(DEFAULT_GAMEPAD_KEYS) as GamepadAction[]) {
+      if ((id as string) in keys) gkeys[id] = (keys as any)[id];
+      if (p.gamepadKeys && typeof p.gamepadKeys[id] === "number") gkeys[id] = p.gamepadKeys[id]!;
+    }
     const keyOptions = (selected: number) =>
       KEY_OPTIONS.map((o) => `<option value="${o.code}"${o.code === selected ? " selected" : ""}>${o.label}</option>`).join("");
     modal.innerHTML = `
@@ -175,6 +260,12 @@ export class PrefsPanel {
       <div class="row"><label>${tr("隐藏同步状态条", "Hide sync status pill")}</label>
         <input type="checkbox" data-field="hideStatus"${hideStatusVal ? " checked" : ""} />
       </div>
+      <div class="row"><label>${tr("隐藏设置按钮（沉浸模式）", "Hide settings gear (immersive)")}</label>
+        <input type="checkbox" data-field="hideGear"${hideGearVal ? " checked" : ""} />
+      </div>
+      <div class="row"><label>${tr("显示 F5/F8 调试键", "Show F5/F8 debug keys")}</label>
+        <input type="checkbox" data-field="showDebugKeys"${debugKeysVal ? " checked" : ""} />
+      </div>
       <div class="row"><label>${tr("原生手柄（Gamepad API）", "Native gamepad (Gamepad API)")}</label>
         <input type="checkbox" data-field="gamepad"${gamepadVal ? " checked" : ""} />
       </div>
@@ -188,17 +279,28 @@ export class PrefsPanel {
       <div class="row"><label>${tr("手柄震动反馈", "Gamepad vibration")}</label>
         <input type="checkbox" data-field="gamepadVibration"${vibrationVal ? " checked" : ""} />
       </div>
+      <div class="section-title">${tr("触屏按键映射", "Touch key mapping")}</div>
       <div class="keys">
         ${BUTTON_LABELS.map(
           (b) => `<div class="row"><label>${tr(b.zh, b.en)}</label><select data-key="${b.id}">${keyOptions(keys[b.id])}</select></div>`,
         ).join("")}
       </div>
+      <div class="section-title">${tr("原生手柄映射（可覆盖触屏键位）", "Native gamepad mapping (overrides touch keys)")}</div>
+      <div class="keys">
+        ${GAMEPAD_KEY_LABELS.map(
+          (b) =>
+            `<div class="row"><label>${tr(b.zh, b.en)}</label><select data-gkey="${b.id}">${keyOptions(gkeys[b.id])}</select></div>`,
+        ).join("")}
+      </div>
+      <div class="status" data-field="status">${tr("正在读取运行状态…", "Loading runtime status…")}</div>
       <div class="tip">${tr(
         "设置会按账号与游戏保存到云端，换设备后自动恢复。按键映射仅影响运行时虚拟手柄与原生手柄，不修改游戏文件。",
         "Settings are saved per account and game in the cloud and restored on other devices. Key mappings only affect the runtime pads and never modify game files.",
       )}</div>
       <div class="quick">
         <button type="button" class="btn ghost" data-action="sync">${tr("立即同步", "Sync now")}</button>
+        <button type="button" class="btn ghost" data-action="edit-layout">${tr("调整触屏布局", "Move touch controls")}</button>
+        <button type="button" class="btn ghost" data-action="orientation">${tr("锁定横屏", "Lock landscape")}</button>
         <button type="button" class="btn ghost" data-action="fullscreen">${document.fullscreenElement ? tr("退出全屏", "Exit fullscreen") : tr("进入全屏", "Enter fullscreen")}</button>
         <button type="button" class="btn ghost" data-action="manager">${tr("返回管理器", "Return to manager")}</button>
         <button type="button" class="btn ghost" data-action="reset">${tr("恢复默认设置", "Reset defaults")}</button>
@@ -212,9 +314,26 @@ export class PrefsPanel {
     this.backdrop.classList.add("show");
 
     const close = () => {
+      if (this.statusTimer !== null) {
+        clearInterval(this.statusTimer);
+        this.statusTimer = null;
+      }
       this.backdrop.classList.remove("show");
       this.backdrop.innerHTML = "";
     };
+    const statusEl = modal.querySelector<HTMLElement>('[data-field="status"]');
+    const renderStatus = () => {
+      if (!statusEl || !this.actions.getStatus) return;
+      try {
+        const s = this.actions.getStatus();
+        statusEl.textContent = `${tr("存档同步", "Save sync")}: ${s.sync}\n${tr("插件存储", "Plugin storage")}: ${s.storage}\n${tr("手柄", "Gamepads")}: ${s.gamepads}`;
+      } catch {
+        /* ignore status errors */
+      }
+    };
+    renderStatus();
+    if (this.statusTimer !== null) clearInterval(this.statusTimer);
+    this.statusTimer = window.setInterval(renderStatus, 500);
     modal.querySelector<HTMLButtonElement>('[data-action="cancel"]')?.addEventListener("click", close);
     modal.querySelector<HTMLButtonElement>('[data-action="sync"]')?.addEventListener("click", (e) => {
       this.actions.onSyncNow?.();
@@ -238,6 +357,31 @@ export class PrefsPanel {
       close();
       this.actions.onReturnToManager?.();
     });
+    modal.querySelector<HTMLButtonElement>('[data-action="edit-layout"]')?.addEventListener("click", () => {
+      close();
+      this.actions.onEditTouchLayout?.();
+    });
+    modal.querySelector<HTMLButtonElement>('[data-action="orientation"]')?.addEventListener("click", async (e) => {
+      const btn = e.currentTarget as HTMLButtonElement;
+      const so: any = typeof screen !== "undefined" ? (screen as any).orientation : null;
+      try {
+        if (so && typeof so.lock === "function") {
+          if (btn.dataset.locked === "1") {
+            so.unlock?.();
+            btn.dataset.locked = "0";
+            btn.textContent = tr("锁定横屏", "Lock landscape");
+          } else {
+            await so.lock("landscape");
+            btn.dataset.locked = "1";
+            btn.textContent = tr("解除方向锁定", "Unlock orientation");
+          }
+        } else {
+          btn.textContent = tr("当前浏览器不支持方向锁定", "Orientation lock unsupported");
+        }
+      } catch {
+        btn.textContent = tr("方向锁定失败（需全屏）", "Lock failed (fullscreen required)");
+      }
+    });
     modal.querySelector<HTMLButtonElement>('[data-action="reset"]')?.addEventListener("click", () => {
       this.store.update({
         touch: "auto",
@@ -245,10 +389,15 @@ export class PrefsPanel {
         touchScale: "medium",
         touchOpacity: "normal",
         hideStatus: false,
+        hideGear: false,
+        showDebugKeys: false,
+        touchPadOffset: { x: 0, y: 0 },
+        touchActionsOffset: { x: 0, y: 0 },
         gamepad: true,
         gamepadDeadzone: "medium",
         gamepadVibration: true,
         keys: {},
+        gamepadKeys: {},
       });
       this.onChange(this.store.prefs);
       close();
@@ -260,6 +409,8 @@ export class PrefsPanel {
       const touchScale = (sel("touchScale") || "medium") as TouchScale;
       const touchOpacity = (sel("touchOpacity") || "normal") as TouchOpacity;
       const hideStatus = !!modal.querySelector<HTMLInputElement>('input[data-field="hideStatus"]')?.checked;
+      const hideGear = !!modal.querySelector<HTMLInputElement>('input[data-field="hideGear"]')?.checked;
+      const showDebugKeys = !!modal.querySelector<HTMLInputElement>('input[data-field="showDebugKeys"]')?.checked;
       const gamepad = !!modal.querySelector<HTMLInputElement>('input[data-field="gamepad"]')?.checked;
       const gamepadDeadzone = (sel("gamepadDeadzone") || "medium") as GamepadDeadzone;
       const gamepadVibration = !!modal.querySelector<HTMLInputElement>('input[data-field="gamepadVibration"]')?.checked;
@@ -269,16 +420,25 @@ export class PrefsPanel {
         const v = Number(s.value);
         if (id && v > 0) nextKeys[id] = v;
       });
+      const nextGamepadKeys: Partial<Record<GamepadAction, number>> = {};
+      modal.querySelectorAll<HTMLSelectElement>("select[data-gkey]").forEach((s) => {
+        const id = s.dataset.gkey as GamepadAction;
+        const v = Number(s.value);
+        if (id && v > 0) nextGamepadKeys[id] = v;
+      });
       const next: Partial<RuntimePrefs> = {
         touch,
         layout,
         touchScale,
         touchOpacity,
         hideStatus,
+        hideGear,
+        showDebugKeys,
         gamepad,
         gamepadDeadzone,
         gamepadVibration,
         keys: nextKeys,
+        gamepadKeys: nextGamepadKeys,
       };
       this.store.update(next);
       this.onChange(this.store.prefs);

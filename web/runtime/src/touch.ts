@@ -1,6 +1,14 @@
 import { browserIsEnglish } from "./util";
 import { dispatchKey } from "./input";
-import { DEFAULT_KEYS, type TouchButtonId, type TouchLayout, type TouchOpacity, type TouchScale, type TouchVisibility } from "./prefs";
+import {
+  DEFAULT_KEYS,
+  type PointOffset,
+  type TouchButtonId,
+  type TouchLayout,
+  type TouchOpacity,
+  type TouchScale,
+  type TouchVisibility,
+} from "./prefs";
 
 // On-screen gamepad for tablets and other touch devices. Buttons synthesize the
 // keyboard events that RPG Maker's Input module already listens for.
@@ -27,14 +35,33 @@ const CSS = `
   position: fixed; left: calc(16px + env(safe-area-inset-left));
   bottom: calc(16px + env(safe-area-inset-bottom));
   width: 162px; height: 162px; pointer-events: none;
-  transform: scale(var(--rmo-touch-base)); transform-origin: left bottom;
+  transform: translate(var(--rmo-tx, 0px), var(--rmo-ty, 0px)) scale(var(--rmo-touch-base)); transform-origin: left bottom;
 }
 .rmo-touch .actions {
   position: fixed; right: calc(16px + env(safe-area-inset-right));
   bottom: calc(16px + env(safe-area-inset-bottom));
   width: 196px; height: 156px; pointer-events: none;
-  transform: scale(var(--rmo-touch-base)); transform-origin: right bottom;
+  transform: translate(var(--rmo-tx, 0px), var(--rmo-ty, 0px)) scale(var(--rmo-touch-base)); transform-origin: right bottom;
 }
+.rmo-touch .debug {
+  position: fixed; left: calc(12px + env(safe-area-inset-left)); top: calc(12px + env(safe-area-inset-top));
+  display: flex; gap: 8px; pointer-events: none;
+}
+.rmo-touch .debug.hidden { display: none; }
+.rmo-touch .debug .tbtn { position: static; width: 44px; height: 34px; border-radius: 12px; font-size: 12px; }
+.rmo-touch.editing .pad, .rmo-touch.editing .actions {
+  pointer-events: auto; touch-action: none; cursor: move;
+  outline: 2px dashed rgba(180, 200, 255, .75); outline-offset: 4px; border-radius: 16px;
+}
+.rmo-touch.editing .pad .tbtn, .rmo-touch.editing .actions .tbtn { pointer-events: none; }
+.rmo-touch .edit-done {
+  display: none; position: fixed; left: 50%; top: calc(12px + env(safe-area-inset-top)); transform: translateX(-50%);
+  z-index: 2147483646; pointer-events: auto; padding: 8px 16px; border-radius: 999px;
+  border: 1px solid rgba(255,255,255,.45); background: rgba(110, 126, 255, .9); color: #fff;
+  font: 600 13px/1 "Microsoft YaHei UI", system-ui, sans-serif; cursor: pointer;
+  box-shadow: 0 6px 20px rgba(0,0,0,.3);
+}
+.rmo-touch.editing .edit-done { display: block; }
 .rmo-touch .tbtn {
   position: absolute; display: flex; flex-direction: column; align-items: center; justify-content: center;
   gap: 2px; margin: 0; padding: 0; pointer-events: auto; touch-action: none; cursor: pointer;
@@ -79,7 +106,7 @@ const CSS = `
   .rmo-touch .rotate-hint { display: block; }
 }
 @media (max-width: 640px), (max-height: 440px) {
-  .rmo-touch .pad, .rmo-touch .actions { transform: scale(calc(var(--rmo-touch-base) * .86)); }
+  .rmo-touch .pad, .rmo-touch .actions { transform: translate(var(--rmo-tx, 0px), var(--rmo-ty, 0px)) scale(calc(var(--rmo-touch-base) * .86)); }
 }
 .rmo-touch-toggle {
   position: fixed; left: 50%; transform: translateX(-50%);
@@ -96,6 +123,10 @@ const CSS = `
 }
 .rmo-touch-toggle:active { background: rgba(127, 143, 255, .35); }
 .rmo-touch-toggle:hover, .rmo-touch-toggle.on { opacity: .95; }
+.rmo-touch-toggle.opacity-low { opacity: .3; }
+.rmo-touch-toggle.opacity-high { opacity: .85; }
+.rmo-touch-toggle.scale-small { font-size: 10px; padding: 4px 8px; }
+.rmo-touch-toggle.scale-large { font-size: 13px; padding: 8px 14px; }
 .rmo-touch-toggle svg { width: 14px; height: 14px; display: block; }
 `;
 
@@ -126,7 +157,15 @@ export class TouchControls {
   private onVisibility: (visible: boolean) => void;
   private preference: TouchVisibility = "auto";
   private defaultVisible = false;
+  private padEl: HTMLElement;
+  private actionsEl: HTMLElement;
+  private debugEl: HTMLElement;
+  private doneBtn: HTMLButtonElement;
+  private editMode = false;
+  private padOffset: PointOffset = { x: 0, y: 0 };
+  private actionsOffset: PointOffset = { x: 0, y: 0 };
   onToggle?: (visible: boolean) => void;
+  onOffsetsChange?: (pad: PointOffset, actions: PointOffset) => void;
 
   constructor(root: ShadowRoot, onVisibility: (visible: boolean) => void) {
     this.root = root;
@@ -168,9 +207,28 @@ export class TouchControls {
         <button type="button" tabindex="-1" class="tbtn b" data-btn="b" data-key="88" aria-label="${label("取消", "Cancel")}">B<small>${label("取消", "Cancel")}</small></button>
         <button type="button" tabindex="-1" class="tbtn a" data-btn="a" data-key="90" aria-label="${label("确认", "Confirm")}">A<small>${label("确认", "Confirm")}</small></button>
       </div>
+      <div class="debug hidden">
+        <button type="button" tabindex="-1" class="tbtn" data-btn="f5" data-key="116" aria-label="F5">F5</button>
+        <button type="button" tabindex="-1" class="tbtn" data-btn="f8" data-key="119" aria-label="F8">F8</button>
+      </div>
+      <button type="button" tabindex="-1" class="edit-done" aria-label="${label("完成布局调整", "Done editing layout")}">${label("完成", "Done")}</button>
       <div class="rotate-hint">${label("横屏游玩体验更佳", "Landscape mode works best")}</div>
     `;
     root.appendChild(this.layer);
+    this.padEl = this.layer.querySelector(".pad") as HTMLElement;
+    this.actionsEl = this.layer.querySelector(".actions") as HTMLElement;
+    this.debugEl = this.layer.querySelector(".debug") as HTMLElement;
+    this.doneBtn = this.layer.querySelector(".edit-done") as HTMLButtonElement;
+    this.doneBtn.addEventListener("click", (e) => {
+      e.preventDefault();
+      e.stopPropagation();
+      this.setEditMode(false);
+    });
+    this.setupGroupDrag(this.padEl, "pad");
+    this.setupGroupDrag(this.actionsEl, "actions");
+    window.addEventListener("keydown", (e) => {
+      if (e.key === "Escape" && this.editMode) this.setEditMode(false);
+    });
 
     this.toggleBtn = document.createElement("button");
     this.toggleBtn.type = "button";
@@ -233,11 +291,97 @@ export class TouchControls {
   applyScale(scale: TouchScale) {
     this.layer.classList.toggle("scale-small", scale === "small");
     this.layer.classList.toggle("scale-large", scale === "large");
+    if (this.toggleBtn) {
+      this.toggleBtn.classList.toggle("scale-small", scale === "small");
+      this.toggleBtn.classList.toggle("scale-large", scale === "large");
+    }
   }
 
   applyOpacity(opacity: TouchOpacity) {
     this.layer.classList.toggle("opacity-low", opacity === "low");
     this.layer.classList.toggle("opacity-high", opacity === "high");
+    if (this.toggleBtn) {
+      this.toggleBtn.classList.toggle("opacity-low", opacity === "low");
+      this.toggleBtn.classList.toggle("opacity-high", opacity === "high");
+    }
+  }
+
+  applyShowDebug(show: boolean) {
+    try {
+      this.debugEl?.classList.toggle("hidden", !show);
+    } catch {
+      /* ignore */
+    }
+  }
+
+  applyOffsets(pad?: PointOffset, actions?: PointOffset) {
+    if (pad) this.padOffset = { x: Math.round(Number(pad.x) || 0), y: Math.round(Number(pad.y) || 0) };
+    if (actions) this.actionsOffset = { x: Math.round(Number(actions.x) || 0), y: Math.round(Number(actions.y) || 0) };
+    this.applyOffsetToEl(this.padEl, this.padOffset.x, this.padOffset.y);
+    this.applyOffsetToEl(this.actionsEl, this.actionsOffset.x, this.actionsOffset.y);
+  }
+
+  private applyOffsetToEl(el: HTMLElement | null, x: number, y: number) {
+    if (!el) return;
+    el.style.setProperty("--rmo-tx", `${x}px`);
+    el.style.setProperty("--rmo-ty", `${y}px`);
+  }
+
+  private setupGroupDrag(el: HTMLElement, kind: "pad" | "actions") {
+    if (!el) return;
+    el.addEventListener("pointerdown", (e) => {
+      if (!this.editMode) return;
+      e.preventDefault();
+      e.stopPropagation();
+      const startX = e.clientX;
+      const startY = e.clientY;
+      const orig = kind === "pad" ? { ...this.padOffset } : { ...this.actionsOffset };
+      try {
+        el.setPointerCapture(e.pointerId);
+      } catch {
+        /* ignore */
+      }
+      const move = (ev: PointerEvent) => {
+        if (!this.editMode) return;
+        const nx = Math.max(-3000, Math.min(3000, Math.round(orig.x + ev.clientX - startX)));
+        const ny = Math.max(-3000, Math.min(3000, Math.round(orig.y + ev.clientY - startY)));
+        if (kind === "pad") this.padOffset = { x: nx, y: ny };
+        else this.actionsOffset = { x: nx, y: ny };
+        this.applyOffsetToEl(el, nx, ny);
+      };
+      const up = () => {
+        el.removeEventListener("pointermove", move);
+        el.removeEventListener("pointerup", up);
+        el.removeEventListener("pointercancel", up);
+        try {
+          el.releasePointerCapture?.(e.pointerId);
+        } catch {
+          /* ignore */
+        }
+        this.onOffsetsChange?.({ ...this.padOffset }, { ...this.actionsOffset });
+      };
+      el.addEventListener("pointermove", move);
+      el.addEventListener("pointerup", up);
+      el.addEventListener("pointercancel", up);
+    });
+  }
+
+  setEditMode(editing: boolean) {
+    if (!this.supported) return;
+    this.editMode = editing;
+    if (editing) {
+      this.releaseAll();
+      if (!this.visible) this.setVisible(true, false);
+    }
+    this.layer.classList.toggle("editing", editing);
+  }
+
+  beginEdit() {
+    this.setEditMode(true);
+  }
+
+  get isEditing(): boolean {
+    return this.editMode;
   }
 
   applyKeyMap(keys?: Partial<Record<TouchButtonId, number>>) {

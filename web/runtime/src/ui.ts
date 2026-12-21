@@ -75,6 +75,14 @@ button:disabled { opacity: .4; cursor: not-allowed; }
   z-index: 2147483647;
 }
 .notice.show { opacity: 1; }
+.audio-hint {
+  position: fixed; left: 50%; top: calc(16px + env(safe-area-inset-top)); transform: translateX(-50%);
+  padding: 7px 14px; border-radius: 999px; background: rgba(20, 22, 34, .86); color: #eef1ff;
+  border: 1px solid rgba(255, 255, 255, .18); font-size: 12px; pointer-events: none;
+  box-shadow: 0 6px 20px rgba(0,0,0,.3); opacity: 0; transition: opacity .25s ease;
+  z-index: 2147483647; max-width: calc(100vw - 32px); text-align: center;
+}
+.audio-hint.show { opacity: 1; }
 `;
 
 function formatBytes(n: number): string {
@@ -94,6 +102,7 @@ export class RuntimeUI {
   private modalBody: HTMLElement;
   private notice: HTMLElement;
   private noticeTimer: number | null = null;
+  private audioHint: HTMLElement;
   private syncer: Syncer;
   private managerUrl: string;
   private lastConflictKey = "";
@@ -137,6 +146,11 @@ export class RuntimeUI {
     this.notice.setAttribute("role", "alert");
     this.root.appendChild(this.notice);
 
+    this.audioHint = document.createElement("div");
+    this.audioHint.className = "audio-hint";
+    this.audioHint.textContent = tr("点击画面任意位置以启用声音", "Click anywhere to enable sound");
+    this.root.appendChild(this.audioHint);
+
     this.touch = new TouchControls(this.root, (visible) => {
       this.host.dataset.touch = visible ? "1" : "0";
     });
@@ -170,6 +184,22 @@ export class RuntimeUI {
         this.noticeTimer = null;
         this.notice.classList.remove("show");
       }, durationMs);
+    } catch {
+      /* ignore */
+    }
+  }
+
+  showAudioHint() {
+    try {
+      this.audioHint.classList.add("show");
+    } catch {
+      /* ignore */
+    }
+  }
+
+  hideAudioHint() {
+    try {
+      this.audioHint.classList.remove("show");
     } catch {
       /* ignore */
     }

@@ -526,7 +526,17 @@ export class StorageSyncer {
   private channel: BroadcastChannel | null = null;
   private tabId = Math.random().toString(36).slice(2);
   private notifyTimer: number | null = null;
+  private lastSyncedAt = 0;
+  private lastError = "";
   onWarn?: (message: string) => void;
+
+  status() {
+    return {
+      lastSyncedAt: this.lastSyncedAt,
+      lastError: this.lastError,
+      lastWarning: Array.from(this.warnedMessages).slice(-1)[0] || "",
+    };
+  }
   private lsTimer: number | null = null;
   private idbTimer: number | null = null;
   private lsDelay = LS_POLL_MIN;
@@ -959,6 +969,7 @@ export class StorageSyncer {
         body: JSON.stringify({ changes: batch }),
       });
       if (!res.ok) {
+        this.lastError = `HTTP ${res.status}`;
         if (res.status === 413) {
           this.warn("插件存储超出容量限制，部分数据未能同步到云端（最多 500 条 / 4 MB，单条 256 KB）");
         } else if (res.status === 401) {
@@ -968,6 +979,8 @@ export class StorageSyncer {
         }
         return;
       }
+      this.lastError = "";
+      this.lastSyncedAt = Date.now();
       const data = (await res.json()) as { applied?: StorageEntry[]; conflicts?: StorageEntry[] };
       for (const e of data.applied || []) this.applyServerState(e);
       for (const e of data.conflicts || []) {
@@ -985,6 +998,7 @@ export class StorageSyncer {
         }
       }
     } catch {
+      this.lastError = "network";
       /* retry on next poll */
     } finally {
       this.pushing = false;

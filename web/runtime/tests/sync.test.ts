@@ -150,9 +150,12 @@ test("pullRemote updates unchanged files from the cloud and skips local edits", 
   ];
   const vfs = new VirtualFS("/rpg", "/rpg/www", initial, () => null);
   const syncer = new Syncer({ apiBase: "/_rmo/api" }, vfs, initial, []);
+  const remoteChanged: string[][] = [];
+  syncer.onRemoteFilesChanged = (names) => remoteChanged.push(names);
   // b has a pending local edit and must not be overwritten by the pull.
   vfs.writeFileBytes("/rpg/www/save/b.rpgsave", new Uint8Array([9]));
   await syncer.pullRemote();
+  assert.deepEqual(remoteChanged, [["a.rpgsave", "c.rpgsave", "new.rpgsave"]]);
   assert.deepEqual(Array.from(vfs.readFileBytes("/rpg/www/save/a.rpgsave") || []), [2]);
   assert.deepEqual(Array.from(vfs.readFileBytes("/rpg/www/save/b.rpgsave") || []), [9]);
   assert.deepEqual(Array.from(vfs.readFileBytes("/rpg/www/save/c.rpgsave") || []), [5]);
