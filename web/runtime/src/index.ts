@@ -22,6 +22,7 @@ interface Boot {
   prefsVersion?: number;
   managerUrl: string;
   maxSaveBytes: number;
+  runtimeVersion?: string;
 }
 
 declare global {
@@ -37,6 +38,7 @@ declare global {
 
 (function bootstrap() {
   if (window.__RMO__) return;
+  const startedAt = typeof performance !== "undefined" ? performance.now() : Date.now();
   const boot = window.__RMO_BOOT__;
   if (!boot || !boot.game || !boot.virtual) {
     // Child windows (cheat popout / map windows, FOSSIL frames, ...) only get
@@ -428,8 +430,10 @@ declare global {
   });
 
   // ---------- expose API for debugging and tests ----------
+  const runtimeVersion = boot.runtimeVersion || "1.0.0";
+  const bootMs = (typeof performance !== "undefined" ? performance.now() : Date.now()) - startedAt;
   window.__RMO__ = {
-    version: "1.0.0",
+    version: runtimeVersion,
     boot,
     vfs,
     fs: fsModule,
@@ -440,6 +444,20 @@ declare global {
     quit,
     flush: (ms = 5000) => syncer.waitIdle(ms),
     status: () => syncer.snapshot(),
+    metrics: () => {
+      const snap = syncer.snapshot();
+      const mem = (performance as any)?.memory;
+      return {
+        version: runtimeVersion,
+        bootMs: Math.round(bootMs * 10) / 10,
+        saveFiles: vfs.files.size,
+        syncState: snap.state,
+        pendingFiles: snap.pending,
+        pendingBytes: snap.pendingBytes,
+        lastSyncedAt: snap.lastSyncedAt,
+        heapUsed: mem && typeof mem.usedJSHeapSize === "number" ? mem.usedJSHeapSize : null,
+      };
+    },
     utf8Decode,
     utf8Encode,
   };
