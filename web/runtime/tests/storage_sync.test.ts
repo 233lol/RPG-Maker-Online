@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { StorageSyncer, decodeValue, encodeValue, encodeValueAsync } from "../src/storage_sync.ts";
+import { StorageSyncer, decodeValue, encodeValue, encodeValueAsync, storeTokenOfKey } from "../src/storage_sync.ts";
 
 function installLocalStorage(opts: { failKey?: string } = {}) {
   const store = new Map<string, string>();
@@ -123,6 +123,46 @@ test("storage value codec round-trips Blob values asynchronously", async () => {
   assert.equal(decoded.blob.type, "application/x-test");
   assert.deepEqual(Array.from(new Uint8Array(await decoded.blob.arrayBuffer())), [1, 2, 3]);
   assert.deepEqual(Array.from(new Uint8Array(await decoded.list[0].arrayBuffer())), [1, 2, 3]);
+});
+
+test("storeTokenOfKey maps storage keys to their IDB store", () => {
+  assert.equal(storeTokenOfKey("idbmeta:mydb/mystore"), "mydb/mystore");
+  assert.equal(storeTokenOfKey("idb:mydb/mystore/%22k%22"), "mydb/mystore");
+  assert.equal(storeTokenOfKey("ls:x"), null);
+});
+
+test("storage sync reports conflicts and clears all plugin storage", async () => {
+  const { store } = installLocalStorage();
+  store.set("local", "1");
+  const calls: any[] = [];
+  (globalThis as any).fetch = async (url: string, init: any) => {
+    calls.push({ url, body: init?.body ? JSON.parse(init.body) : null });
+    return {
+      ok: true,
+      status: 200,
+      json: async () => ({
+        applied: [],
+        conflicts: [{ key: "ls:remote", value: "cloud", version: 2 }],
+      }),
+    };
+  };
+  const warnings: string[] = [];
+  const syncer = new StorageSyncer({
+    apiBase: "/_rmo/api",
+    storage: [
+      { key: "ls:remote", value: "local", version: 1 },
+      { key: "ls:other", value: "x", version: 3 },
+    ],
+  });
+  syncer.onWarn = (m) => warnings.push(m);
+  await (syncer as any).push([{ key: "ls:remote", value: "local", base_version: 1 }]);
+  assert.ok(warnings.some((w) => /冲突/.test(w)));
+  await syncer.clearAll();
+  assert.equal(store.has("local"), false);
+  const lastBody = calls[calls.length - 1].body;
+  assert.ok(Array.isArray(lastBody.changes));
+  assert.ok(lastBody.changes.every((c: any) => c.value === null));
+  assert.ok(lastBody.changes.some((c: any) => c.key === "ls:other"));
 });
 
 test("storage sync broadcasts change notifications to other tabs", async () => {

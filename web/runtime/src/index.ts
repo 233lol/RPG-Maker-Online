@@ -337,6 +337,12 @@ declare global {
           tr("拖动方向键/动作键区域调整位置，完成后点击顶部“完成”", "Drag the D-pad/action groups to reposition, then tap Done")
         );
       },
+      onClearPluginStorage: () => {
+        void storageSyncer.clearAll().then(
+          () => ui?.notify(tr("已清除插件存储数据", "Plugin storage cleared")),
+          () => ui?.notify(tr("清除插件存储失败", "Failed to clear plugin storage"))
+        );
+      },
       getStatus: () => {
         const snap = syncer.snapshot();
         let syncText = formatStateText(snap.state);
@@ -355,6 +361,7 @@ declare global {
           : st.lastSyncedAt > 0
             ? tr("已同步", "Synced") + ` · ${new Date(st.lastSyncedAt).toLocaleTimeString()}`
             : tr("暂无变化", "No changes yet");
+        storageText += ` · ${st.entries} ${tr("项", "entries")}`;
         if (st.lastWarning) storageText += ` · ${st.lastWarning}`;
         const gp = gamepad.getStatus();
         let gpText = !gp.enabled

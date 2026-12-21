@@ -307,6 +307,19 @@ async function ensureStore(dbName: string, storeName: string, meta: IDBStoreMeta
   });
 }
 
+export function storeTokenOfKey(key: string): string | null {
+  if (key.startsWith(IDB_META_PREFIX)) return key.slice(IDB_META_PREFIX.length) || null;
+  if (key.startsWith(IDB_PREFIX)) {
+    const rest = key.slice(IDB_PREFIX.length);
+    const i = rest.indexOf("/");
+    if (i < 0) return null;
+    const j = rest.indexOf("/", i + 1);
+    if (j < 0) return rest;
+    return rest.slice(0, j);
+  }
+  return null;
+}
+
 function parseStorageKey(key: string): { db: string; store: string; pk?: any; meta: boolean } | null {
   try {
     if (key.startsWith(IDB_META_PREFIX)) {
@@ -433,7 +446,7 @@ async function applyIDBEntry(entry: StorageEntry, server: Map<string, ServerEntr
   }
 }
 
-async function scanLocalIDB(): Promise<{ values: Map<string, string>; present: Set<string>; complete: boolean }> {
+async function scanLocalIDB(onlyStores?: Set<string>): Promise<{ values: Map<string, string>; present: Set<string>; complete: boolean }> {
   const values = new Map<string, string>();
   const present = new Set<string>();
   if (typeof indexedDB === "undefined") return { values, present, complete: false };
@@ -450,6 +463,7 @@ async function scanLocalIDB(): Promise<{ values: Map<string, string>; present: S
     return { values, present, complete: false };
   }
   let complete = true;
+  const seenStores = new Set<string>();
   for (const dbName of names) {
     if (dbName === "rmo-journal" || dbName.startsWith("__rmo")) continue;
     const db = await openExistingDB(dbName);
@@ -460,6 +474,9 @@ async function scanLocalIDB(): Promise<{ values: Map<string, string>; present: S
     try {
       const stores: string[] = Array.from(db.objectStoreNames);
       for (const storeName of stores) {
+        const token = `${enc(dbName)}/${enc(storeName)}`;
+        if (onlyStores && !onlyStores.has(token)) continue;
+        seenStores.add(token);
         try {
           const tx = db.transaction(storeName, "readonly");
           const store = tx.objectStore(storeName);
@@ -504,6 +521,9 @@ async function scanLocalIDB(): Promise<{ values: Map<string, string>; present: S
       }
     }
   }
+  if (onlyStores) {
+    for (const token of onlyStores) if (!seenStores.has(token)) complete = false;
+  }
   return { values, present, complete };
 }
 
@@ -522,6 +542,8 @@ export class StorageSyncer {
   private warnedMessages = new Set<string>();
   private sawClear = false;
   private sawIDBClear = false;
+  private dirtyIDBStores = new Set<string>();
+  private idbFullScanNeeded = false;
   private started = false;
   private channel: BroadcastChannel | null = null;
   private tabId = Math.random().toString(36).slice(2);
@@ -535,6 +557,7 @@ export class StorageSyncer {
       lastSyncedAt: this.lastSyncedAt,
       lastError: this.lastError,
       lastWarning: Array.from(this.warnedMessages).slice(-1)[0] || "",
+      entries: this.server.size,
     };
   }
   private lsTimer: number | null = null;
@@ -557,7 +580,13 @@ export class StorageSyncer {
     this.onLocalStorageEvent();
     this.notifyPeers();
   };
-  private onIDBChanged = () => {
+  private onIDBChanged = (ev?: Event) => {
+    const detail = ev && (ev as CustomEvent).detail;
+    if (detail && detail.db && detail.store) {
+      this.dirtyIDBStores.add(`${enc(String(detail.db))}/${enc(String(detail.store))}`);
+    } else {
+      this.idbFullScanNeeded = true;
+    }
     this.onIDBEvent();
     this.notifyPeers();
   };
@@ -682,6 +711,7 @@ export class StorageSyncer {
       });
       window.addEventListener("__rmo-idb-cleared", () => {
         this.sawIDBClear = true;
+        this.idbFullScanNeeded = true;
       });
       this.installLocalStorageHook();
       this.installIDBHook();
@@ -714,7 +744,25 @@ export class StorageSyncer {
               /* ignore */
             }
           }
-          notify();
+          try {
+            let dbName = "";
+            let storeName = "";
+            try {
+              dbName = String(this.transaction?.db?.name || "");
+              storeName = String(this.name || "");
+            } catch {
+              /* ignore */
+            }
+            if (typeof window !== "undefined") {
+              if (dbName && storeName) {
+                window.dispatchEvent(new CustomEvent("__rmo-idb-changed", { detail: { db: dbName, store: storeName, clear: method === "clear" } }));
+              } else {
+                notify();
+              }
+            }
+          } catch {
+            notify();
+          }
           return result;
         };
       }
@@ -906,9 +954,18 @@ export class StorageSyncer {
     if (!this.idbReady || this.idbScanning || this.pushing) return true;
     this.idbScanning = true;
     try {
-      let { values, present, complete } = await scanLocalIDB();
+      let onlyStores: Set<string> | undefined;
+      if (this.idbFullScanNeeded) {
+        this.idbFullScanNeeded = false;
+        this.dirtyIDBStores.clear();
+      } else if (this.dirtyIDBStores.size) {
+        onlyStores = new Set(this.dirtyIDBStores);
+        this.dirtyIDBStores.clear();
+      }
+      let { values, present, complete } = await scanLocalIDB(onlyStores);
       if (this.sawIDBClear) {
         this.sawIDBClear = false;
+        onlyStores = undefined;
         const hadCloud = Array.from(this.server.keys()).some((k) => k.startsWith(IDB_PREFIX) || k.startsWith(IDB_META_PREFIX));
         if (hadCloud) {
           await this.restoreIDB();
@@ -933,6 +990,10 @@ export class StorageSyncer {
         if ((key.startsWith(IDB_PREFIX) || key.startsWith(IDB_META_PREFIX)) && !present.has(key)) {
           if (this.unrestoredIDB.has(key)) continue;
           if (!complete) continue;
+          if (onlyStores) {
+            const token = storeTokenOfKey(key);
+            if (!token || !onlyStores.has(token)) continue;
+          }
           changes.push({ key, value: null, base_version: sv.version });
         }
       }
@@ -983,7 +1044,9 @@ export class StorageSyncer {
       this.lastSyncedAt = Date.now();
       const data = (await res.json()) as { applied?: StorageEntry[]; conflicts?: StorageEntry[] };
       for (const e of data.applied || []) this.applyServerState(e);
+      let conflictCount = 0;
       for (const e of data.conflicts || []) {
+        conflictCount++;
         this.applyServerState(e);
         if (e.key.startsWith(LS_PREFIX)) {
           const lk = e.key.slice(LS_PREFIX.length);
@@ -997,11 +1060,52 @@ export class StorageSyncer {
           await applyIDBEntry(e, this.server);
         }
       }
+      if (conflictCount > 0) {
+        this.warn(`插件存储有 ${conflictCount} 个键与云端冲突，已采用云端版本`);
+      }
     } catch {
       this.lastError = "network";
       /* retry on next poll */
     } finally {
       this.pushing = false;
     }
+  }
+
+  async clearAll(): Promise<void> {
+    const waitPush = async () => {
+      for (let i = 0; i < 40 && this.pushing; i++) await new Promise((r) => setTimeout(r, 50));
+    };
+    const local = readLocalUserStorage();
+    if (local.available) {
+      for (const key of local.values.keys()) {
+        try {
+          localStorage.removeItem(key);
+        } catch {
+          /* ignore */
+        }
+      }
+    }
+    try {
+      const scan = await scanLocalIDB();
+      for (const key of scan.present) {
+        if (!key.startsWith(IDB_PREFIX)) continue;
+        await applyIDBEntry({ key, value: "", version: 0, deleted: true }, this.server);
+      }
+    } catch {
+      /* ignore IndexedDB cleanup errors */
+    }
+    const changes: Change[] = [];
+    for (const [key, val] of Array.from(this.server)) {
+      if (key.startsWith(LS_PREFIX) || key.startsWith(IDB_PREFIX) || key.startsWith(IDB_META_PREFIX)) {
+        changes.push({ key, value: null, base_version: val.version });
+      }
+    }
+    this.dirtyIDBStores.clear();
+    this.idbFullScanNeeded = true;
+    for (let i = 0; i < changes.length; i += MAX_CHANGES_PER_PUSH) {
+      await waitPush();
+      await this.push(changes.slice(i, i + MAX_CHANGES_PER_PUSH));
+    }
+    await waitPush();
   }
 }

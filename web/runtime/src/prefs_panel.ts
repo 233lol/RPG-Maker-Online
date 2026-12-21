@@ -109,6 +109,7 @@ export interface PrefsPanelActions {
   onSyncNow?: () => void;
   onReturnToManager?: () => void;
   onEditTouchLayout?: () => void;
+  onClearPluginStorage?: () => void;
   getStatus?: () => RuntimeStatusSnapshot;
 }
 
@@ -303,6 +304,7 @@ export class PrefsPanel {
         <button type="button" class="btn ghost" data-action="orientation">${tr("锁定横屏", "Lock landscape")}</button>
         <button type="button" class="btn ghost" data-action="fullscreen">${document.fullscreenElement ? tr("退出全屏", "Exit fullscreen") : tr("进入全屏", "Enter fullscreen")}</button>
         <button type="button" class="btn ghost" data-action="manager">${tr("返回管理器", "Return to manager")}</button>
+        <button type="button" class="btn ghost" data-action="clear-storage">${tr("清除插件存储", "Clear plugin storage")}</button>
         <button type="button" class="btn ghost" data-action="reset">${tr("恢复默认设置", "Reset defaults")}</button>
       </div>
       <div class="actions">
@@ -360,6 +362,19 @@ export class PrefsPanel {
     modal.querySelector<HTMLButtonElement>('[data-action="edit-layout"]')?.addEventListener("click", () => {
       close();
       this.actions.onEditTouchLayout?.();
+    });
+    modal.querySelector<HTMLButtonElement>('[data-action="clear-storage"]')?.addEventListener("click", () => {
+      if (
+        !window.confirm(
+          tr(
+            "确定清除该游戏在当前账号下的全部插件存储（localStorage/IndexedDB 云端数据）吗？此操作不可撤销。",
+            "Clear all plugin storage (localStorage/IndexedDB cloud data) for this account and game? This cannot be undone."
+          )
+        )
+      )
+        return;
+      this.actions.onClearPluginStorage?.();
+      close();
     });
     modal.querySelector<HTMLButtonElement>('[data-action="orientation"]')?.addEventListener("click", async (e) => {
       const btn = e.currentTarget as HTMLButtonElement;
