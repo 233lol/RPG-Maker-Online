@@ -40,6 +40,20 @@ test("VirtualFS persists save writes and triggers local change hooks", () => {
   assert.equal(vfs.readFileBytes("/rpg/www/save/file1.rpgsave"), null);
 });
 
+test("VirtualFS warns when writing to nested save paths that cannot sync", () => {
+  const vfs = new VirtualFS("/rpg", "/rpg/www", [], () => null);
+  const warnings: string[] = [];
+  const changed: string[] = [];
+  vfs.onWarn = (msg) => warnings.push(msg);
+  vfs.onLocalChange = (name) => changed.push(name);
+  vfs.writeFileBytes("/rpg/www/save/sub/file1.rpgsave", new Uint8Array([4, 5]));
+  vfs.writeFileBytes("/rpg/www/save/sub/file1.rpgsave", new Uint8Array([6]));
+  assert.deepEqual(Array.from(vfs.readFileBytes("/rpg/www/save/sub/file1.rpgsave") || []), [6]);
+  assert.deepEqual(changed, []);
+  assert.equal(warnings.length, 1);
+  assert.match(warnings[0], /子目录/);
+});
+
 test("dispatchKey sends synthetic key events with engine-compatible fields", () => {
   const events: any[] = [];
   (globalThis as any).document = {

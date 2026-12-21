@@ -69,6 +69,7 @@ export class VirtualFS {
   private assetCache = new Map<string, Uint8Array>();
   private loader: AssetLoader;
   private storageWarned = false;
+  private warnedNestedSave = new Set<string>();
 
   // Called for every persisted save-directory mutation (name relative to saveDir).
   onLocalChange: (name: string) => void = () => {};
@@ -247,6 +248,10 @@ export class VirtualFS {
       this.files.set(name, bytes);
       this.onLocalChange(name);
       return;
+    }
+    if (n.startsWith(this.saveDir + "/") && !this.warnedNestedSave.has(n)) {
+      this.warnedNestedSave.add(n);
+      this.onWarn(`存档子目录不受云端同步支持，写入仅保留在当前会话：${n.slice(this.saveDir.length + 1)}`);
     }
     // Writing into game/webroot outside save is never written to disk.
     this.scratch.set(n, bytes);
