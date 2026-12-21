@@ -46,6 +46,19 @@ class SimpleEmitter {
   addListener(event: string, fn: Function) {
     return this.on(event, fn);
   }
+  prependListener(event: string, fn: Function) {
+    const arr = this.listeners.get(event) || [];
+    arr.unshift(fn);
+    this.listeners.set(event, arr);
+    return this;
+  }
+  prependOnceListener(event: string, fn: Function) {
+    const wrap = (...args: any[]) => {
+      this.removeListener(event, wrap);
+      fn(...args);
+    };
+    return this.prependListener(event, wrap);
+  }
   removeListener(event: string, fn: Function) {
     const arr = this.listeners.get(event) || [];
     this.listeners.set(event, arr.filter((f) => f !== fn));
@@ -53,6 +66,18 @@ class SimpleEmitter {
   }
   off(event: string, fn: Function) {
     return this.removeListener(event, fn);
+  }
+  listenerCount(event: string) {
+    return (this.listeners.get(event) || []).length;
+  }
+  eventNames() {
+    return Array.from(this.listeners.keys());
+  }
+  setMaxListeners() {
+    return this;
+  }
+  getMaxListeners() {
+    return 0;
   }
   emit(event: string, ...args: any[]) {
     for (const fn of [...(this.listeners.get(event) || [])]) {
@@ -156,16 +181,22 @@ export function installShims(
     openItem() {},
     showItemInFolder() {},
   };
+  let clipboardText = "";
   const ClipboardNS = {
     get() {
       return {
         setText(text: string) {
-          try { void navigator.clipboard?.writeText(String(text)); } catch { /* ignore */ }
+          clipboardText = String(text);
+          try { void navigator.clipboard?.writeText(clipboardText); } catch { /* ignore */ }
         },
         getText() {
-          try { return navigator.clipboard ? "" : ""; } catch { return ""; }
+          // Browsers do not allow synchronous clipboard reads; return the last
+          // value written through the shim as the best-effort fallback.
+          return clipboardText;
         },
-        clear() {},
+        clear() {
+          clipboardText = "";
+        },
       };
     },
   };
@@ -192,6 +223,37 @@ export function installShims(
   nw.gui = nw;
 
   // ---------- process ----------
+  const makeProcessStream = (write: (text: string) => void, isTTY = false) => ({
+    isTTY,
+    columns: 80,
+    rows: 24,
+    write(chunk: any, _encoding?: any, cb?: any) {
+      try {
+        write(typeof chunk === "string" ? chunk : Buffer.from(chunk).toString("utf8"));
+      } catch {
+        /* ignore */
+      }
+      const callback = typeof _encoding === "function" ? _encoding : cb;
+      if (typeof callback === "function") queueMicrotask(() => callback(null));
+      return true;
+    },
+    end(chunk?: any) {
+      if (chunk !== undefined) this.write(chunk);
+      return this;
+    },
+    on() {
+      return this;
+    },
+    once() {
+      return this;
+    },
+    off() {
+      return this;
+    },
+    removeListener() {
+      return this;
+    },
+  });
   const processObj: any = {
     title: "browser",
     browser: false,
@@ -202,6 +264,23 @@ export function installShims(
     execArgv: [],
     env: {},
     pid: 1,
+    stdout: makeProcessStream((text) => console.log(text.replace(/\n$/, ""))),
+    stderr: makeProcessStream((text) => console.error(text.replace(/\n$/, "")), true),
+    stdin: {
+      isTTY: false,
+      on() {
+        return this;
+      },
+      once() {
+        return this;
+      },
+      resume() {},
+      pause() {},
+      setEncoding() {
+        return this;
+      },
+      destroy() {},
+    },
     versions: { node: "18.18.0", nw: "0.0.0-rmo", chrome: "120.0.0.0", v8: "12.0.0.0" },
     release: { name: "node", sourceUrl: "" },
     mainModule: {
