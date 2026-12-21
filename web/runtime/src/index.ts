@@ -187,10 +187,15 @@ declare global {
     gamepad.setEnabled(prefs.gamepad !== false);
     prefsPanel?.setTouchVisible(!!ui?.touch.isShown);
   };
-  prefsPanel = new PrefsPanel(prefsStore, applyPrefs, {
-    onSyncNow: () => syncer.syncNow(),
-    onReturnToManager: () => quit(),
-  });
+  prefsPanel = new PrefsPanel(
+    prefsStore,
+    applyPrefs,
+    {
+      onSyncNow: () => syncer.syncNow(),
+      onReturnToManager: () => quit(),
+    },
+    ui.root
+  );
   ui.touch.onToggle = (visible) => {
     prefsStore.update({ touch: visible ? "on" : "off" });
     prefsPanel?.setTouchVisible(visible);

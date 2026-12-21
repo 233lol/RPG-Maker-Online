@@ -70,7 +70,7 @@ button:disabled { opacity: .4; cursor: not-allowed; }
 
 export class RuntimeUI {
   readonly host: HTMLElement;
-  private root: ShadowRoot;
+  readonly root: ShadowRoot;
   private pill: HTMLElement;
   private dot: HTMLElement;
   private label: HTMLElement;

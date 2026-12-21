@@ -79,14 +79,19 @@ export class PrefsPanel {
   private actions: PrefsPanelActions;
   private backdrop: HTMLElement;
 
-  constructor(store: PrefsStore, onChange: (prefs: RuntimePrefs) => void, actions: PrefsPanelActions = {}) {
+  constructor(store: PrefsStore, onChange: (prefs: RuntimePrefs) => void, actions: PrefsPanelActions = {}, sharedRoot?: ShadowRoot) {
     this.store = store;
     this.onChange = onChange;
     this.actions = actions;
-    this.host = document.createElement("div");
-    this.host.id = "rmo-prefs-host";
-    this.host.setAttribute("style", "position:fixed;inset:0;width:0;height:0;z-index:2147483647;pointer-events:none;");
-    this.root = this.host.attachShadow({ mode: "open" });
+    if (sharedRoot) {
+      this.root = sharedRoot;
+      this.host = sharedRoot.host as HTMLElement;
+    } else {
+      this.host = document.createElement("div");
+      this.host.id = "rmo-prefs-host";
+      this.host.setAttribute("style", "position:fixed;inset:0;width:0;height:0;z-index:2147483647;pointer-events:none;");
+      this.root = this.host.attachShadow({ mode: "open" });
+    }
     const style = document.createElement("style");
     style.textContent = CSS;
     this.root.appendChild(style);
@@ -104,12 +109,14 @@ export class PrefsPanel {
     this.root.appendChild(this.backdrop);
     gear.addEventListener("click", () => this.open());
 
-    for (const ev of ["keydown", "keyup", "keypress", "mousedown", "mouseup", "click", "pointerdown", "pointerup", "touchstart", "touchend", "wheel", "contextmenu"]) {
-      this.host.addEventListener(ev, (e) => e.stopPropagation());
+    if (!sharedRoot) {
+      for (const ev of ["keydown", "keyup", "keypress", "mousedown", "mouseup", "click", "pointerdown", "pointerup", "touchstart", "touchend", "wheel", "contextmenu"]) {
+        this.host.addEventListener(ev, (e) => e.stopPropagation());
+      }
+      document.addEventListener("fullscreenchange", () => this.reattach());
+      window.setInterval(() => this.reattach(), 1500);
+      this.reattach();
     }
-    document.addEventListener("fullscreenchange", () => this.reattach());
-    window.setInterval(() => this.reattach(), 1500);
-    this.reattach();
   }
 
   setTouchVisible(visible: boolean) {
