@@ -98,7 +98,28 @@ declare global {
     return null;
   };
 
-  const vfs = new VirtualFS(boot.virtual.root, boot.virtual.webroot, initial, assetLoader);
+  const assetDirLoader = (rel: string) => {
+    try {
+      const url = boot.apiBase + "/assets?dir=" + encodeURIComponent(rel);
+      const xhr = new XMLHttpRequest();
+      xhr.open("GET", url, false);
+      xhr.send();
+      if (xhr.status >= 200 && xhr.status < 300 && xhr.responseText) {
+        const data = JSON.parse(xhr.responseText);
+        if (data && Array.isArray(data.entries)) {
+          return data.entries
+            .filter((e: any) => e && typeof e.name === "string")
+            .map((e: any) => ({ name: e.name, dir: !!e.dir }));
+        }
+        return [];
+      }
+    } catch {
+      /* directory listing unavailable */
+    }
+    return null;
+  };
+
+  const vfs = new VirtualFS(boot.virtual.root, boot.virtual.webroot, initial, assetLoader, assetDirLoader);
   const syncer = new Syncer(boot, vfs, initial, boot.tombstones || []);
   vfs.onLocalChange = (name) => syncer.markDirty(name);
 

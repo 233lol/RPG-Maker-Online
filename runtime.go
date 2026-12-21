@@ -15,6 +15,7 @@ import (
 	"path"
 	"path/filepath"
 	"regexp"
+	"sort"
 	"strconv"
 	"strings"
 )
@@ -709,6 +710,85 @@ func (a *App) handleRuntimeAPI(w http.ResponseWriter, r *http.Request, g Game) {
 	}
 	if r.Method != http.MethodGet && r.Method != http.MethodHead && !sameOrigin(r) {
 		writeError(w, 403, "跨站请求被拒绝")
+		return
+	}
+	if rest == "assets" {
+		if r.Method != http.MethodGet && r.Method != http.MethodHead {
+			writeError(w, 405, "method not allowed")
+			return
+		}
+		dir := strings.TrimSpace(r.URL.Query().Get("dir"))
+		dir = strings.TrimPrefix(strings.ReplaceAll(dir, "\\", "/"), "/")
+		if strings.ContainsRune(dir, 0) {
+			writeError(w, 400, "非法目录路径")
+			return
+		}
+		for _, seg := range strings.Split(dir, "/") {
+			if seg == ".." {
+				writeError(w, 400, "非法目录路径")
+				return
+			}
+		}
+		clean := path.Clean("/" + dir)
+		clean = strings.TrimPrefix(clean, "/")
+		if clean == "." {
+			clean = ""
+		}
+		if unsafePath("/"+clean) {
+			writeError(w, 400, "非法目录路径")
+			return
+		}
+		for _, seg := range strings.Split(clean, "/") {
+			if seg == "" {
+				continue
+			}
+			low := strings.ToLower(seg)
+			if strings.HasPrefix(seg, ".") || low == "save" || low == "_rmo" {
+				writeError(w, 404, "not found")
+				return
+			}
+		}
+		root, err := os.OpenRoot(g.WebRoot)
+		if err != nil {
+			writeError(w, 404, "游戏目录不可用")
+			return
+		}
+		defer root.Close()
+		name := filepath.FromSlash(clean)
+		if name == "" {
+			name = "."
+		}
+		f, err := root.Open(name)
+		if err != nil {
+			writeError(w, 404, "目录不存在")
+			return
+		}
+		defer f.Close()
+		st, err := f.Stat()
+		if err != nil || !st.IsDir() {
+			writeError(w, 404, "目录不存在")
+			return
+		}
+		entries, err := f.ReadDir(-1)
+		if err != nil {
+			writeError(w, 500, "读取目录失败")
+			return
+		}
+		type assetEntry struct {
+			Name string `json:"name"`
+			Dir  bool   `json:"dir"`
+		}
+		out := make([]assetEntry, 0, len(entries))
+		for _, e := range entries {
+			n := e.Name()
+			low := strings.ToLower(n)
+			if strings.HasPrefix(n, ".") || low == "save" || low == "_rmo" {
+				continue
+			}
+			out = append(out, assetEntry{Name: n, Dir: e.IsDir()})
+		}
+		sort.Slice(out, func(i, j int) bool { return out[i].Name < out[j].Name })
+		writeJSON(w, 200, map[string]any{"entries": out})
 		return
 	}
 	if rest == "storage" {

@@ -8,6 +8,11 @@ export interface InitialFile {
 }
 
 export type AssetLoader = (relUrlPath: string) => Uint8Array | null;
+export interface AssetDirEntry {
+  name: string;
+  dir: boolean;
+}
+export type AssetDirLoader = (relUrlPath: string) => AssetDirEntry[] | null;
 
 interface StatInfo {
   isDirectory(): boolean;
@@ -67,8 +72,11 @@ export class VirtualFS {
   private scratchDirs = new Set<string>();
   private assetCache = new Map<string, Uint8Array>();
   private missingAssets = new Set<string>();
+  private assetDirs = new Map<string, AssetDirEntry[]>();
+  private missingDirs = new Set<string>();
   private mtimes = new Map<string, number>();
   private loader: AssetLoader;
+  private dirLoader?: AssetDirLoader;
   private storageWarned = false;
   private warnedNestedSave = new Set<string>();
 
@@ -78,12 +86,13 @@ export class VirtualFS {
   onPathChange: (path: string, kind: "change" | "rename") => void = () => {};
   onWarn: (message: string) => void = () => {};
 
-  constructor(root: string, webroot: string, initial: InitialFile[], loader: AssetLoader) {
+  constructor(root: string, webroot: string, initial: InitialFile[], loader: AssetLoader, dirLoader?: AssetDirLoader) {
     this.root = path.normalize(root);
     this.webroot = path.normalize(webroot);
     this.saveDir = path.join(this.webroot, "save");
     this.settingsDir = path.join(this.webroot, "cheat-settings");
     this.loader = loader;
+    this.dirLoader = dirLoader;
     const now = Date.now();
     for (const f of initial) {
       this.files.set(f.name, f.bytes);
@@ -239,6 +248,34 @@ export class VirtualFS {
     if (data) this.assetCache.set(rel, data);
     else this.missingAssets.add(rel);
     return data;
+  }
+
+  private loadAssetDir(rel: string): AssetDirEntry[] | null {
+    if (!this.dirLoader) return null;
+    const cached = this.assetDirs.get(rel);
+    if (cached) return cached;
+    if (this.missingDirs.has(rel)) return null;
+    let data: AssetDirEntry[] | null = null;
+    try {
+      data = this.dirLoader(rel);
+    } catch {
+      data = null;
+    }
+    if (data) this.assetDirs.set(rel, data);
+    else this.missingDirs.add(rel);
+    return data;
+  }
+
+  private assetIsDirectory(n: string): boolean {
+    if (!this.dirLoader) return false;
+    const rel = this.webRelOf(n);
+    if (rel === null || rel === "") return rel === "";
+    const slash = rel.lastIndexOf("/");
+    const parentRel = slash >= 0 ? rel.slice(0, slash) : "";
+    const name = slash >= 0 ? rel.slice(slash + 1) : rel;
+    if (!name) return true;
+    const list = this.loadAssetDir(parentRel);
+    return !!list && list.some((e) => e.dir && e.name === name);
   }
 
   readFileBytes(p: string): Uint8Array | null {
@@ -400,7 +437,7 @@ export class VirtualFS {
       if (known === n || known.startsWith(n.endsWith("/") ? n : n + "/")) return true;
     }
     if (n === "/") return true;
-    return false;
+    return this.assetIsDirectory(n);
   }
 
   exists(p: string): boolean {
@@ -431,6 +468,11 @@ export class VirtualFS {
     }
     for (const k of this.scratch.keys()) add(k);
     for (const k of this.scratchDirs) add(k);
+    const rel = this.webRelOf(n);
+    if (rel !== null && this.dirLoader) {
+      const list = this.loadAssetDir(rel);
+      if (list) for (const e of list) names.add(e.name);
+    }
     return Array.from(names);
   }
 

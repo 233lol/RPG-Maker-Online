@@ -83,6 +83,29 @@ test("VirtualFS warns when writing to nested save paths that cannot sync", () =>
   assert.match(warnings[0], /子目录/);
 });
 
+test("VirtualFS lists and detects real asset directories through dirLoader", () => {
+  const dirCalls: string[] = [];
+  const vfs = new VirtualFS(
+    "/rpg",
+    "/rpg/www",
+    [],
+    (rel) => (rel === "data/System.json" ? new Uint8Array([1]) : null),
+    (rel) => {
+      dirCalls.push(rel);
+      if (rel === "") return [{ name: "data", dir: true }, { name: "index.html", dir: false }];
+      if (rel === "data") return [{ name: "System.json", dir: false }, { name: "maps", dir: true }];
+      return null;
+    }
+  );
+  assert.equal(vfs.isDirectory("/rpg/www/data"), true);
+  assert.equal(vfs.isDirectory("/rpg/www/data/maps"), true);
+  assert.equal(vfs.stat("/rpg/www/data").isDirectory(), true);
+  assert.deepEqual(vfs.readdir("/rpg/www").sort(), ["data", "index.html", "save"]);
+  assert.deepEqual(vfs.readdir("/rpg/www/data").sort(), ["System.json", "maps"]);
+  assert.equal(vfs.readFileBytes("/rpg/www/data/System.json")?.length, 1);
+  assert.ok(dirCalls.filter((d) => d === "").length <= 1);
+});
+
 test("VirtualFS caches asset loads and remembers missing assets", () => {
   const calls: string[] = [];
   const vfs = new VirtualFS("/rpg", "/rpg/www", [], (rel) => {

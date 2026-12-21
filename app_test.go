@@ -202,6 +202,67 @@ func jsonNumber(n int64) string {
 	return string(b)
 }
 
+func TestRuntimeAssetDirectoryListing(t *testing.T) {
+	env := newTestEnv(t)
+	env.setupAndRegister()
+	_, rt := env.launchRuntime()
+	host := env.game.Key + ".localhost"
+	list := func(dir string, cookie *http.Cookie) (int, []struct {
+		Name string `json:"name"`
+		Dir  bool   `json:"dir"`
+	}) {
+		res := env.request(http.MethodGet, host, "/_rmo/api/assets?dir="+dir, nil, []*http.Cookie{cookie}, nil)
+		defer res.Body.Close()
+		var body struct {
+			Entries []struct {
+				Name string `json:"name"`
+				Dir  bool   `json:"dir"`
+			} `json:"entries"`
+		}
+		if res.StatusCode == 200 {
+			if err := json.NewDecoder(res.Body).Decode(&body); err != nil {
+				t.Fatalf("decode assets body: %v", err)
+			}
+		}
+		return res.StatusCode, body.Entries
+	}
+	status, entries := list("", rt)
+	if status != 200 {
+		t.Fatalf("assets status=%d", status)
+	}
+	names := map[string]bool{}
+	for _, e := range entries {
+		names[e.Name] = e.Dir
+	}
+	if !names["data"] || !names["js"] || names["save"] {
+		t.Fatalf("unexpected root entries: %+v", entries)
+	}
+	status, entries = list("data", rt)
+	if status != 200 {
+		t.Fatalf("data assets status=%d", status)
+	}
+	foundSystem := false
+	for _, e := range entries {
+		if e.Name == "System.json" && !e.Dir {
+			foundSystem = true
+		}
+	}
+	if !foundSystem {
+		t.Fatalf("System.json missing from data listing: %+v", entries)
+	}
+	if status, _ := list("..%2F..", rt); status != 400 && status != 404 {
+		t.Fatalf("traversal status=%d, want 400/404", status)
+	}
+	if status, _ := list("save", rt); status != 404 {
+		t.Fatalf("save listing status=%d, want 404", status)
+	}
+	res := env.request(http.MethodGet, host, "/_rmo/api/assets?dir=", nil, nil, nil)
+	res.Body.Close()
+	if res.StatusCode != 401 {
+		t.Fatalf("assets without cookie status=%d, want 401", res.StatusCode)
+	}
+}
+
 func TestLaunchInjectAndRuntimeSaveFlow(t *testing.T) {
 	env := newTestEnv(t)
 	env.setupAndRegister()
