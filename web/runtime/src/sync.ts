@@ -159,7 +159,9 @@ export class Syncer {
   private timer: any = null;
   private running = false;
   private retryDelay = 1000;
-  private conflict: ConflictInfo | null = null;
+  private conflicts: ConflictInfo[] = [];
+  private conflicted = new Set<string>();
+  private requestTimeoutMs = 30000;
   private listeners = new Set<(s: SyncSnapshot) => void>();
   private started = false;
   private cachedOps: Op[] | null = null;
@@ -189,7 +191,16 @@ export class Syncer {
   }
 
   snapshot(): SyncSnapshot {
-    return { state: this.state, pending: this.pendingOps().length, message: this.message, conflict: this.conflict };
+    return { state: this.state, pending: this.pendingOps().length, message: this.message, conflict: this.conflicts[0] ?? null };
+  }
+
+  private conflictMessage(c: ConflictInfo): string {
+    return tr("存档 ", "Save ") + c.name + tr(" 在云端已被其他页面或设备修改", " was modified in the cloud by another page or device");
+  }
+
+  private syncConflictState() {
+    const c = this.conflicts[0];
+    if (c) this.setState("conflict", this.conflictMessage(c));
   }
 
   /** Must be called whenever local files, synced state or forceOps change. */
@@ -229,31 +240,33 @@ export class Syncer {
   markDirty(name: string) {
     this.invalidateOps();
     this.writeJournal(name);
-    if (this.conflict || this.state === "auth") {
+    if (this.state === "auth") {
       this.emit();
       return;
     }
-    if (this.state !== "syncing" && this.state !== "error") this.setState("syncing");
+    if (this.state !== "syncing" && this.state !== "conflict" && this.state !== "error") this.setState("syncing");
     this.schedule(30);
   }
 
   retryNow() {
     if (this.state === "error") {
       this.retryDelay = 1000;
-      this.setState("syncing");
+      if (this.conflicts.length) this.syncConflictState();
+      else this.setState("syncing");
       this.schedule(0);
     }
   }
 
   /** Resolve a conflict by overwriting the server with the local version. */
   resolveOverwrite() {
-    const c = this.conflict;
+    const c = this.conflicts.shift();
     if (!c) return;
-    this.conflict = null;
+    this.conflicted.delete(c.name);
     this.forceOps.set(c.name, c.serverVersion);
     this.invalidateOps();
     this.retryDelay = 1000;
-    this.setState("syncing");
+    if (this.conflicts.length) this.syncConflictState();
+    else this.setState("syncing");
     this.schedule(0);
   }
 
@@ -446,7 +459,7 @@ export class Syncer {
   // ---------- sync loop ----------
 
   private schedule(delay: number) {
-    if (this.state === "conflict" || this.state === "auth") return;
+    if (this.state === "auth") return;
     if (this.timer !== null) clearTimeout(this.timer);
     this.timer = setTimeout(() => {
       this.timer = null;
@@ -469,6 +482,7 @@ export class Syncer {
         ops.push(l ? { name, kind: "put", data: l, base: forced } : { name, kind: "delete", base: forced });
         continue;
       }
+      if (this.conflicted.has(name)) continue;
       if (l) {
         if (!s) ops.push({ name, kind: "put", data: l, base: 0 });
         else if (s.deleted) ops.push({ name, kind: "put", data: l, base: s.version });
@@ -482,20 +496,21 @@ export class Syncer {
   }
 
   private async run() {
-    if (this.running || this.state === "conflict" || this.state === "auth") return;
+    if (this.running || this.state === "auth") return;
     this.running = true;
     let failed = false;
     try {
       for (let guard = 0; guard < 1000; guard++) {
         const ops = this.pendingOps();
         if (ops.length === 0) {
-          if (!this.conflict && this.snapshot().state !== "auth") {
+          if ((this.state as SyncState) !== "auth") {
             this.retryDelay = 1000;
-            this.setState("synced");
+            if (this.conflicts.length) this.syncConflictState();
+            else this.setState("synced");
           }
           break;
         }
-        if (this.state !== "syncing") this.setState("syncing");
+        if (this.state !== "syncing" && this.state !== "conflict") this.setState("syncing");
         let stop = false;
         for (const op of ops) {
           const ok = await this.execute(op);
@@ -514,7 +529,7 @@ export class Syncer {
     } finally {
       this.running = false;
       if (!failed && this.state === "syncing" && !this.timer && this.pendingOps().length === 0) {
-        this.setState("synced");
+        this.setState(this.conflicts.length ? "conflict" : "synced", this.conflicts.length ? this.conflictMessage(this.conflicts[0]) : "");
       }
       this.emit();
     }
@@ -526,35 +541,70 @@ export class Syncer {
       "X-RMO-Base-Version": String(op.base),
       "Accept-Language": runtimeAcceptLanguage(),
     };
+    const controller = typeof AbortController !== "undefined" ? new AbortController() : null;
+    const timeout =
+      controller && this.requestTimeoutMs > 0
+        ? setTimeout(() => {
+            try {
+              controller.abort();
+            } catch {
+              /* ignore */
+            }
+          }, this.requestTimeoutMs)
+        : null;
     let res: Response;
-    if (op.kind === "put") {
-      headers["Content-Type"] = "application/octet-stream";
-      res = await fetch(url, {
-        method: "PUT",
-        credentials: "same-origin",
-        headers,
-        body: op.data as unknown as BodyInit,
-      });
-    } else {
-      res = await fetch(url, { method: "DELETE", credentials: "same-origin", headers });
+    try {
+      if (op.kind === "put") {
+        headers["Content-Type"] = "application/octet-stream";
+        res = await fetch(url, {
+          method: "PUT",
+          credentials: "same-origin",
+          headers,
+          body: op.data as unknown as BodyInit,
+          signal: controller?.signal,
+        });
+      } else {
+        res = await fetch(url, { method: "DELETE", credentials: "same-origin", headers, signal: controller?.signal });
+      }
+    } catch (err: any) {
+      if (controller?.signal.aborted) throw new Error(tr("请求超时", "Request timed out"));
+      throw err;
+    } finally {
+      if (timeout !== null) clearTimeout(timeout);
     }
     if (res.status === 409) {
       const info = (await res.json().catch(() => ({}))) as { version?: number; deleted?: boolean };
       this.forceOps.delete(op.name);
+      this.conflicted.add(op.name);
       this.invalidateOps();
-      this.conflict = {
+      const conflict: ConflictInfo = {
         name: op.name,
         local: this.vfs.files.get(op.name) ?? null,
         serverVersion: info.version ?? 0,
         serverDeleted: info.deleted !== false,
       };
-      this.setState("conflict", tr("存档 ", "Save ") + op.name + tr(" 在云端已被其他页面或设备修改", " was modified in the cloud by another page or device"));
-      return false;
+      this.conflicts.push(conflict);
+      // Keep syncing unrelated files; only this file waits for user action.
+      this.syncConflictState();
+      return true;
     }
     if (res.status === 401) {
       this.forceOps.delete(op.name);
       this.invalidateOps();
       this.setState("auth", tr("运行会话已过期，请回到管理器重新启动游戏", "Runtime session expired; restart the game from the manager"));
+      return false;
+    }
+    if (res.status >= 400 && res.status < 500 && res.status !== 408 && res.status !== 429) {
+      let msg = `HTTP ${res.status}`;
+      try {
+        const j = await res.json();
+        if (j && j.error) msg = j.error;
+      } catch {
+        /* ignore */
+      }
+      this.forceOps.delete(op.name);
+      this.invalidateOps();
+      this.setState("error", tr("同步失败：", "Sync failed: ") + msg);
       return false;
     }
     if (!res.ok) {

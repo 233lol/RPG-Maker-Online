@@ -29,6 +29,76 @@ function installLocalStorage() {
   return store;
 }
 
+function fakeResponse(status: number, body: any = {}) {
+  return {
+    status,
+    ok: status >= 200 && status < 300,
+    json: async () => body,
+  };
+}
+
+test("permanent 4xx sync errors stop retrying and surface the server message", async () => {
+  const calls: string[] = [];
+  (globalThis as any).fetch = async (url: string) => {
+    calls.push(url);
+    return fakeResponse(413, { error: "quota exceeded" });
+  };
+  const vfs = new VirtualFS("/rpg", "/rpg/www", [], () => null);
+  const syncer = new Syncer({ apiBase: "/_rmo/api" }, vfs, [], []);
+  vfs.writeFileBytes("/rpg/www/save/file1.rpgsave", new Uint8Array([1]));
+  await (syncer as any).run();
+  const snap = syncer.snapshot();
+  assert.equal(snap.state, "error");
+  assert.match(snap.message, /quota exceeded/);
+  assert.equal(calls.length, 1);
+  assert.equal((syncer as any).timer, null);
+});
+
+test("a conflict on one file does not block syncing other saves", async () => {
+  const calls: string[] = [];
+  let conflictOnce = true;
+  (globalThis as any).fetch = async (url: string) => {
+    calls.push(url);
+    if (url.endsWith("/a.rpgsave") && conflictOnce) {
+      conflictOnce = false;
+      return fakeResponse(409, { version: 2, deleted: false });
+    }
+    return fakeResponse(200, { version: 1 });
+  };
+  const vfs = new VirtualFS("/rpg", "/rpg/www", [], () => null);
+  const syncer = new Syncer({ apiBase: "/_rmo/api" }, vfs, [], []);
+  vfs.writeFileBytes("/rpg/www/save/a.rpgsave", new Uint8Array([1]));
+  vfs.writeFileBytes("/rpg/www/save/b.rpgsave", new Uint8Array([2]));
+  await (syncer as any).run();
+  let snap = syncer.snapshot();
+  assert.equal(calls.length, 2);
+  assert.equal(snap.state, "conflict");
+  assert.equal(snap.conflict?.name, "a.rpgsave");
+  assert.equal(snap.pending, 0);
+  syncer.resolveOverwrite();
+  await syncer.waitIdle(1000);
+  snap = syncer.snapshot();
+  assert.equal(snap.state, "synced");
+  assert.equal(snap.conflict, null);
+  assert.equal(calls.length, 3);
+});
+
+test("sync requests time out instead of hanging forever", async () => {
+  (globalThis as any).fetch = async (_url: string, init: any) =>
+    await new Promise((_resolve, reject) => {
+      init?.signal?.addEventListener("abort", () => reject(new Error("aborted")));
+    });
+  const vfs = new VirtualFS("/rpg", "/rpg/www", [], () => null);
+  const syncer = new Syncer({ apiBase: "/_rmo/api" }, vfs, [], []);
+  (syncer as any).requestTimeoutMs = 20;
+  vfs.writeFileBytes("/rpg/www/save/file1.rpgsave", new Uint8Array([1]));
+  await (syncer as any).run();
+  const snap = syncer.snapshot();
+  assert.equal(snap.state, "error");
+  assert.match(snap.message, /timed out|超时/);
+  if ((syncer as any).timer !== null) clearTimeout((syncer as any).timer);
+});
+
 test("discardPending removes journaled save changes", async () => {
   const store = installLocalStorage();
   const vfs = new VirtualFS("/rpg", "/rpg/www", [], () => null);
