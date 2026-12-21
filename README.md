@@ -102,7 +102,8 @@ RPG Maker MV/MZ 的桌面版依赖 NW.js。实测本地样本中，不少插件�
 - **虚拟文件系统**：`<webroot>/save/**` 的读写进入内存并同步到服务端（存档总大小较大时启动包只下发元数据，首次读取时按需拉取）；游戏目录其他位置只读（按需同步读取原始资源并缓存命中/缺失结果，`readdir`/`stat` 可通过运行时目录接口列出真实资源目录，常用目录列表会在启动后异步预取）；`<webroot>/cheat-settings/**` 会镜像到该游戏子域的 `localStorage`，刷新页面后仍保留（作弊插件等工具自己的设置）；其余写入只存在于当前会话的临时内存，绝不写回磁盘。`save/` 子目录不受云端同步支持，写入时会记录兼容诊断警告。
 - 引擎因此继续使用自身的存档格式与读写逻辑（MV 的 `.rpgsave`、MZ 的 `.rmmzsave` 及 `_` 备份等），服务端只保存原始字节，不解析、不改写存档内容。
 - 原始游戏目录中的 `save/` 不会被静态服务或虚拟文件系统读取，避免与桌面版本地存档混淆。
-- 兼容层实现了 `fs` 的 fd 读写（`readSync`/`writeSync`/`fstatSync`/`ftruncateSync`）、`fs.promises.open` FileHandle 与流、读写流、`watch`/`watchFile`/`fs.promises.watch`、`cpSync`、`opendirSync`、`mkdtempSync`、递归 `readdir`、`symlink`/`readlink`/`chmod`、`stat` 的 `bigint` 选项、稳定的虚拟 `mtime`/`utimesSync`；`crypto` 的 `createHash`（md5/sha1/sha256/sha384/sha512）、`createHmac`、`createCipheriv`/`createDecipheriv`（AES CBC/ECB/CTR）、`pbkdf2`、`randomBytes`；`zlib` 的 deflate/inflate/gzip/gunzip/unzip（同步、回调与流）；`nw.Menu` 弹出菜单、`nw.Tray`、`nw.Shortcut` 全局快捷键与子窗口基础行为。`window.__RMO__.version` 与 `window.__RMO__.metrics()` 可用于调试运行版本、启动耗时和同步状态。
+- 兼容层实现了 `fs` 的 fd 读写（`readSync`/`writeSync`/`fstatSync`/`ftruncateSync`）、`fs.promises.open` FileHandle 与流、读写流、`watch`/`watchFile`/`fs.promises.watch`、`cpSync`、`opendirSync`、`mkdtempSync`、递归 `readdir`、`symlink`/`readlink`/`chmod`、`stat` 的 `bigint` 选项、稳定的虚拟 `mtime`/`utimesSync`；`crypto` 的 `createHash`（md5/sha1/sha256/sha384/sha512）、`createHmac`、`createCipheriv`/`createDecipheriv`（AES CBC/ECB/CTR）、`pbkdf2`、`randomBytes`；`zlib` 的 deflate/inflate/gzip/gunzip/unzip（同步、回调与流）；`nw.Menu` 弹出菜单、`nw.Tray`、`nw.Shortcut` 全局快捷键与子窗口基础行为。`window.__RMO__.version` 与 `window.__RMO__.metrics()` 可用于调试运行版本、启动/页面加载耗时、FPS、同步状态、待上传文件、诊断队列和堆内存。
+- 运行诊断按批上报（`POST /_rmo/api/events` 同时兼容单条与 `{events:[...]}` 批量格式），自动捕获 `console.error` / `console.warn`（跳过 `[RMO]` 内部日志）、未捕获异常和 Promise rejection，并在页面离开时用 `sendBeacon` 补发。
 
 ### 内置作弊 UI（Cheat UI，已打包进 rmo.exe）
 
@@ -324,6 +325,7 @@ node tests/e2e/extended.mjs         # 持久化、版本恢复、双标签冲突
 node tests/e2e/journal.mjs          # 断网写入 → 刷新后日志恢复上传
 node tests/e2e/fresh-ui.mjs         # 全新实例：初始化 → 扫描登记 → 游戏库 → 创建用户（默认 8090 端口）
 node tests/e2e/tablet.mjs           # 平板回归：768/1024 响应式布局 + 触屏虚拟手柄按键/多指/切换（默认 8090）
+node tests/e2e/runtime-ui.mjs       # 运行时 UI 回归：设置状态/调试键/触屏布局拖拽/同步暂停/沉浸按钮恢复/重置（默认 8090）
 node tests/e2e/features.mjs         # 原目录存档导入、槽位/摘要解析、PWA 离线外壳（默认 8090，会清空测试账号存档！）
 node tests/e2e/cheat.mjs            # 内置作弊 UI：自动注入、Ctrl+C 开关、嵌入资源、原目录未修改（默认 8090）
 node tests/e2e/snapshots.mjs        # 存档快照、用户配额、自助修改密码 UI 回归（默认 8090，建议独立测试库）
@@ -333,7 +335,7 @@ node tests/e2e/api-fixtures.mjs     # 自包含 API 回归：用 tests/fixtures/
 pnpm --dir web/runtime test        # 运行时纯逻辑单测（偏好规范化、虚拟文件系统、合成按键事件）
 ```
 
-`fresh-ui.mjs`、`tablet.mjs`、`features.mjs`、`cheat.mjs`、`snapshots.mjs`、`reviews-announcements.mjs` 默认连接 `http://localhost:8090`，请使用独立测试数据目录启动服务（例如 `.\rmo.exe -addr 127.0.0.1:8090 -data .\test-data`）。其中 `features.mjs` 会先删除管理员在测试实例中 MV/MZ 游戏下的现有云端存档再重新导入，`snapshots.mjs` 会执行整包回滚（移除快照之后新增的存档），`reviews-announcements.mjs` 会临时为测试游戏追加唯一标签并在结束后恢复、创建并删除测试玩家与公告，**均切勿指向存放真实进度的数据库**。
+`fresh-ui.mjs`、`tablet.mjs`、`runtime-ui.mjs`、`features.mjs`、`cheat.mjs`、`snapshots.mjs`、`reviews-announcements.mjs` 默认连接 `http://localhost:8090`，请使用独立测试数据目录启动服务（例如 `.\rmo.exe -addr 127.0.0.1:8090 -data .\test-data`）。其中 `features.mjs` 会先删除管理员在测试实例中 MV/MZ 游戏下的现有云端存档再重新导入，`snapshots.mjs` 会执行整包回滚（移除快照之后新增的存档），`reviews-announcements.mjs` 会临时为测试游戏追加唯一标签并在结束后恢复、创建并删除测试玩家与公告，**均切勿指向存放真实进度的数据库**。
 
 E2E 脚本默认使用 `http://localhost:8080`、管理员 `admin / admin12345`，需要库中至少各有一个 MV 与 MZ 游戏；可用环境变量 `RMO_BASE`、`RMO_USER`、`RMO_PASS`、`RMO_BROWSER`、`RMO_HEADLESS=0` 覆盖。脚本位于 `tests/e2e`，使用 `playwright-core` 驱动本机 Edge/Chrome，不额外下载浏览器。
 
