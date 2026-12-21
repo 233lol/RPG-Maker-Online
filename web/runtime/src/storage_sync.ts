@@ -128,7 +128,7 @@ function decodeValue(v: any): any {
   return v;
 }
 
-function readLocalUserStorage(): Map<string, string> {
+function readLocalUserStorage(): { available: boolean; values: Map<string, string> } {
   const out = new Map<string, string>();
   try {
     for (let i = 0; i < localStorage.length; i++) {
@@ -137,16 +137,16 @@ function readLocalUserStorage(): Map<string, string> {
       const value = localStorage.getItem(key);
       if (value !== null) out.set(key, value);
     }
+    return { available: true, values: out };
   } catch {
-    /* localStorage unavailable */
+    return { available: false, values: out };
   }
-  return out;
 }
 
 function reqAll<T>(req: IDBRequest): Promise<T> {
-  return new Promise((resolve) => {
+  return new Promise((resolve, reject) => {
     req.onsuccess = () => resolve(req.result as T);
-    req.onerror = () => resolve([] as any);
+    req.onerror = () => reject(req.error || new Error("IndexedDB request failed"));
   });
 }
 
@@ -229,12 +229,12 @@ function parseStorageKey(key: string): { db: string; store: string; pk?: any; me
   return null;
 }
 
-async function applyIDBEntry(entry: StorageEntry, server: Map<string, ServerEntry>): Promise<void> {
-  if (typeof indexedDB === "undefined") return;
+async function applyIDBEntry(entry: StorageEntry, server: Map<string, ServerEntry>): Promise<boolean> {
+  if (typeof indexedDB === "undefined") return false;
   const parsed = parseStorageKey(entry.key);
-  if (!parsed) return;
+  if (!parsed) return false;
   if (parsed.meta) {
-    if (entry.deleted) return;
+    if (entry.deleted) return true;
     let meta: IDBStoreMeta | null = null;
     try {
       meta = JSON.parse(entry.value);
@@ -247,25 +247,26 @@ async function applyIDBEntry(entry: StorageEntry, server: Map<string, ServerEntr
     } catch {
       /* ignore */
     }
-    return;
+    return !!db;
   }
   if (entry.deleted) {
     const db = await openExistingDB(parsed.db);
-    if (!db) return;
+    if (!db) return true;
     try {
       if (db.objectStoreNames.contains(parsed.store)) {
-        await new Promise<void>((resolve) => {
+        return await new Promise<boolean>((resolve) => {
           try {
             const tx = db.transaction(parsed.store, "readwrite");
             tx.objectStore(parsed.store).delete(parsed.pk);
-            tx.oncomplete = () => resolve();
-            tx.onerror = () => resolve();
-            tx.onabort = () => resolve();
+            tx.oncomplete = () => resolve(true);
+            tx.onerror = () => resolve(false);
+            tx.onabort = () => resolve(false);
           } catch {
-            resolve();
+            resolve(false);
           }
         });
       }
+      return true;
     } finally {
       try {
         db.close();
@@ -273,7 +274,6 @@ async function applyIDBEntry(entry: StorageEntry, server: Map<string, ServerEntr
         /* ignore */
       }
     }
-    return;
   }
   let meta: IDBStoreMeta | null = null;
   const metaEntry = server.get(`${IDB_META_PREFIX}${enc(parsed.db)}/${enc(parsed.store)}`);
@@ -285,33 +285,40 @@ async function applyIDBEntry(entry: StorageEntry, server: Map<string, ServerEntr
     }
   }
   const db = await ensureStore(parsed.db, parsed.store, meta);
-  if (!db) return;
+  if (!db) return false;
   try {
     let decoded: any;
     try {
       decoded = decodeValue(JSON.parse(entry.value));
     } catch {
-      return;
+      return false;
     }
-    await new Promise<void>((resolve) => {
+    return await new Promise<boolean>((resolve) => {
       try {
         const tx = db.transaction(parsed.store, "readwrite");
         const store = tx.objectStore(parsed.store);
+        let wrote = false;
         try {
           if (store.keyPath !== null && store.keyPath !== undefined) store.put(decoded);
           else store.put(decoded, parsed.pk);
+          wrote = true;
         } catch {
           try {
             store.put(decoded, parsed.pk);
+            wrote = true;
           } catch {
             /* ignore incompatible value */
           }
         }
-        tx.oncomplete = () => resolve();
-        tx.onerror = () => resolve();
-        tx.onabort = () => resolve();
+        if (!wrote) {
+          resolve(false);
+          return;
+        }
+        tx.oncomplete = () => resolve(true);
+        tx.onerror = () => resolve(false);
+        tx.onabort = () => resolve(false);
       } catch {
-        resolve();
+        resolve(false);
       }
     });
   } finally {
@@ -323,10 +330,10 @@ async function applyIDBEntry(entry: StorageEntry, server: Map<string, ServerEntr
   }
 }
 
-async function scanLocalIDB(): Promise<{ values: Map<string, string>; present: Set<string> }> {
+async function scanLocalIDB(): Promise<{ values: Map<string, string>; present: Set<string>; complete: boolean }> {
   const values = new Map<string, string>();
   const present = new Set<string>();
-  if (typeof indexedDB === "undefined") return { values, present };
+  if (typeof indexedDB === "undefined") return { values, present, complete: false };
   let names: string[] = [];
   try {
     const anyIDB: any = indexedDB;
@@ -337,12 +344,16 @@ async function scanLocalIDB(): Promise<{ values: Map<string, string>; present: S
       names = ["localforage"];
     }
   } catch {
-    names = [];
+    return { values, present, complete: false };
   }
+  let complete = true;
   for (const dbName of names) {
     if (dbName === "rmo-journal" || dbName.startsWith("__rmo")) continue;
     const db = await openExistingDB(dbName);
-    if (!db) continue;
+    if (!db) {
+      complete = false;
+      continue;
+    }
     try {
       const stores: string[] = Array.from(db.objectStoreNames);
       for (const storeName of stores) {
@@ -362,6 +373,7 @@ async function scanLocalIDB(): Promise<{ values: Map<string, string>; present: S
             try {
               keyJson = JSON.stringify(keys[i]);
             } catch {
+              complete = false;
               continue;
             }
             if (keyJson === undefined) continue;
@@ -375,9 +387,10 @@ async function scanLocalIDB(): Promise<{ values: Map<string, string>; present: S
               serialized = undefined;
             }
             if (serialized !== undefined && serialized.length <= MAX_VALUE_CHARS) values.set(skey, serialized);
+            else complete = false;
           }
         } catch {
-          /* store scan failed; skip */
+          complete = false;
         }
       }
     } finally {
@@ -388,7 +401,7 @@ async function scanLocalIDB(): Promise<{ values: Map<string, string>; present: S
       }
     }
   }
-  return { values, present };
+  return { values, present, complete };
 }
 
 export class StorageSyncer {
@@ -396,6 +409,10 @@ export class StorageSyncer {
   private server = new Map<string, ServerEntry>();
   private meta: Record<string, number> = {};
   private priorMeta: Record<string, number> = {};
+  // Cloud entries whose initial restore into localStorage/IndexedDB failed.
+  // Never treat their absence locally as a deletion until they are restored.
+  private unrestoredLS = new Set<string>();
+  private unrestoredIDB = new Set<string>();
   private pushing = false;
   private idbScanning = false;
   private idbReady = false;
@@ -455,13 +472,17 @@ export class StorageSyncer {
     for (const [key, val] of this.server) {
       if (key.startsWith(LS_PREFIX)) {
         const lk = key.slice(LS_PREFIX.length);
+        let restored = false;
         if (val.value.length <= MAX_VALUE_CHARS) {
           try {
             if (localStorage.getItem(lk) !== val.value) localStorage.setItem(lk, val.value);
+            restored = localStorage.getItem(lk) === val.value;
           } catch {
             /* quota or unavailable */
           }
         }
+        if (restored) this.unrestoredLS.delete(key);
+        else this.unrestoredLS.add(key);
       }
       nextMeta[key] = val.version;
     }
@@ -534,8 +555,14 @@ export class StorageSyncer {
       if (key.startsWith(IDB_META_PREFIX)) metas.push(entry);
       else if (key.startsWith(IDB_PREFIX)) data.push(entry);
     }
-    for (const e of metas) await applyIDBEntry(e, this.server);
-    for (const e of data) await applyIDBEntry(e, this.server);
+    const apply = async (e: StorageEntry) => {
+      const ok = await applyIDBEntry(e, this.server);
+      if (e.deleted) this.unrestoredIDB.delete(e.key);
+      else if (ok) this.unrestoredIDB.delete(e.key);
+      else this.unrestoredIDB.add(e.key);
+    };
+    for (const e of metas) await apply(e);
+    for (const e of data) await apply(e);
     for (const key of Object.keys(this.priorMeta)) {
       if (key.startsWith(IDB_PREFIX) && !this.server.has(key)) {
         await applyIDBEntry({ key, value: "", version: 0, deleted: true }, this.server);
@@ -545,13 +572,15 @@ export class StorageSyncer {
 
   private async pollLocalStorage(): Promise<boolean> {
     if (this.pushing) return true;
-    const local = readLocalUserStorage();
+    const { available, values: local } = readLocalUserStorage();
+    if (!available) return false;
     const present = new Set<string>();
     const changes: Change[] = [];
     for (const [key, value] of local) {
       const skey = LS_PREFIX + key;
       if (skey.length > MAX_KEY_LEN) continue;
       present.add(skey);
+      this.unrestoredLS.delete(skey);
       const sv = this.server.get(skey);
       if (!sv || sv.value !== value) {
         if (value.length > MAX_VALUE_CHARS) {
@@ -566,6 +595,7 @@ export class StorageSyncer {
     }
     for (const [key, sv] of Array.from(this.server)) {
       if (key.startsWith(LS_PREFIX) && !present.has(key)) {
+        if (this.unrestoredLS.has(key)) continue;
         changes.push({ key, value: null, base_version: sv.version });
       }
     }
@@ -578,16 +608,21 @@ export class StorageSyncer {
     if (!this.idbReady || this.idbScanning || this.pushing) return true;
     this.idbScanning = true;
     try {
-      const { values, present } = await scanLocalIDB();
+      const { values, present, complete } = await scanLocalIDB();
       const changes: Change[] = [];
       for (const [key, value] of values) {
+        this.unrestoredIDB.delete(key);
         const sv = this.server.get(key);
         if (!sv || sv.value !== value) {
           changes.push({ key, value, base_version: sv ? sv.version : 0 });
         }
       }
+      // Never infer deletions from an incomplete local scan; a missing store/DB
+      // or failed initial restore must not erase cloud data.
       for (const [key, sv] of Array.from(this.server)) {
         if ((key.startsWith(IDB_PREFIX) || key.startsWith(IDB_META_PREFIX)) && !present.has(key)) {
+          if (this.unrestoredIDB.has(key)) continue;
+          if (!complete) continue;
           changes.push({ key, value: null, base_version: sv.version });
         }
       }
@@ -600,6 +635,8 @@ export class StorageSyncer {
   }
 
   private applyServerState(e: StorageEntry) {
+    this.unrestoredLS.delete(e.key);
+    this.unrestoredIDB.delete(e.key);
     if (e.deleted) {
       this.server.delete(e.key);
       delete this.meta[e.key];
