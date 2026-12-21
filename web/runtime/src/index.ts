@@ -243,6 +243,7 @@ declare global {
 
   // ---------- plugin localStorage / IndexedDB cloud sync ----------
   const storageSyncer = new StorageSyncer(boot);
+  storageSyncer.onWarn = (message) => warn(message);
   try {
     storageSyncer.start();
   } catch {

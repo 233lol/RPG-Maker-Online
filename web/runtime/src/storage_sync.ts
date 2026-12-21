@@ -454,8 +454,11 @@ export class StorageSyncer {
   private pushing = false;
   private idbScanning = false;
   private idbReady = false;
-  private warned = false;
+  private warnedMessages = new Set<string>();
+  private sawClear = false;
+  private sawIDBClear = false;
   private started = false;
+  onWarn?: (message: string) => void;
   private lsTimer: number | null = null;
   private idbTimer: number | null = null;
   private lsDelay = LS_POLL_MIN;
@@ -557,6 +560,12 @@ export class StorageSyncer {
       window.addEventListener("online", this.onOnline);
       window.addEventListener("__rmo-storage-changed", this.onLocalStorageEvent);
       window.addEventListener("__rmo-idb-changed", this.onIDBEvent);
+      window.addEventListener("__rmo-localstorage-cleared", () => {
+        this.sawClear = true;
+      });
+      window.addEventListener("__rmo-idb-cleared", () => {
+        this.sawIDBClear = true;
+      });
       this.installLocalStorageHook();
       this.installIDBHook();
     }
@@ -581,6 +590,13 @@ export class StorageSyncer {
         if (typeof original !== "function") continue;
         proto[method] = function (this: any, ...args: any[]) {
           const result = original.apply(this, args);
+          if (method === "clear") {
+            try {
+              if (typeof window !== "undefined") window.dispatchEvent(new Event("__rmo-idb-cleared"));
+            } catch {
+              /* ignore */
+            }
+          }
           notify();
           return result;
         };
@@ -588,6 +604,17 @@ export class StorageSyncer {
       proto.__rmoHooked = true;
     } catch {
       /* patching IndexedDB is best-effort; polling still works */
+    }
+  }
+
+  private warn(msg: string) {
+    if (this.warnedMessages.has(msg)) return;
+    this.warnedMessages.add(msg);
+    try {
+      if (this.onWarn) this.onWarn(msg);
+      else console.warn("[RMO] " + msg);
+    } catch {
+      /* ignore */
     }
   }
 
@@ -609,7 +636,18 @@ export class StorageSyncer {
         proto[method] = function (this: Storage, ...args: any[]) {
           const result = original.apply(this, args);
           try {
-            if (this === localStorage) notify();
+            if (this === localStorage) {
+              if (method === "clear") {
+                // Notify the active syncer instance so cloud plugin data can be
+                // restored instead of being treated as a mass deletion.
+                try {
+                  window.dispatchEvent(new CustomEvent("__rmo-localstorage-cleared"));
+                } catch {
+                  /* ignore */
+                }
+              }
+              notify();
+            }
           } catch {
             /* ignore */
           }
@@ -693,8 +731,33 @@ export class StorageSyncer {
 
   private async pollLocalStorage(): Promise<boolean> {
     if (this.pushing) return true;
-    const { available, values: local } = readLocalUserStorage();
+    let { available, values: local } = readLocalUserStorage();
     if (!available) return false;
+    if (this.sawClear) {
+      this.sawClear = false;
+      let restored = 0;
+      let missingCloud = 0;
+      for (const [key, val] of this.server) {
+        if (!key.startsWith(LS_PREFIX)) continue;
+        missingCloud++;
+        const lk = key.slice(LS_PREFIX.length);
+        let ok = false;
+        try {
+          if (localStorage.getItem(lk) !== val.value) {
+            localStorage.setItem(lk, val.value);
+            restored++;
+          }
+          ok = localStorage.getItem(lk) === val.value;
+        } catch {
+          ok = false;
+        }
+        if (!ok) this.unrestoredLS.add(key);
+      }
+      if (missingCloud > 0) {
+        this.warn("检测到本地浏览器存储被清空，已恢复云端插件数据并暂停删除以避免误删");
+        local = readLocalUserStorage().values;
+      }
+    }
     const present = new Set<string>();
     const changes: Change[] = [];
     for (const [key, value] of local) {
@@ -705,10 +768,7 @@ export class StorageSyncer {
       const sv = this.server.get(skey);
       if (!sv || sv.value !== value) {
         if (value.length > MAX_VALUE_CHARS) {
-          if (!this.warned) {
-            this.warned = true;
-            console.warn("[RMO] 部分 localStorage 插件数据过大，未同步到云端");
-          }
+          this.warn("部分 localStorage 插件数据过大，未同步到云端");
           continue;
         }
         changes.push({ key: skey, value, base_version: sv ? sv.version : 0 });
@@ -729,7 +789,19 @@ export class StorageSyncer {
     if (!this.idbReady || this.idbScanning || this.pushing) return true;
     this.idbScanning = true;
     try {
-      const { values, present, complete } = await scanLocalIDB();
+      let { values, present, complete } = await scanLocalIDB();
+      if (this.sawIDBClear) {
+        this.sawIDBClear = false;
+        const hadCloud = Array.from(this.server.keys()).some((k) => k.startsWith(IDB_PREFIX) || k.startsWith(IDB_META_PREFIX));
+        if (hadCloud) {
+          await this.restoreIDB();
+          const scanned = await scanLocalIDB();
+          values = scanned.values;
+          present = scanned.present;
+          complete = scanned.complete;
+          this.warn("检测到 IndexedDB 插件数据被清空，已恢复云端数据并暂停删除以避免误删");
+        }
+      }
       const changes: Change[] = [];
       for (const [key, value] of values) {
         this.unrestoredIDB.delete(key);
@@ -779,7 +851,16 @@ export class StorageSyncer {
         headers: { "Content-Type": "application/json", "Accept-Language": runtimeAcceptLanguage() },
         body: JSON.stringify({ changes: batch }),
       });
-      if (!res.ok) return;
+      if (!res.ok) {
+        if (res.status === 413) {
+          this.warn("插件存储超出容量限制，部分数据未能同步到云端（最多 500 条 / 4 MB，单条 256 KB）");
+        } else if (res.status === 401) {
+          this.warn("运行会话已过期，插件存储无法同步；请返回管理器重新启动游戏");
+        } else if (res.status >= 400) {
+          this.warn(`插件存储同步失败（HTTP ${res.status}），将在稍后重试`);
+        }
+        return;
+      }
       const data = (await res.json()) as { applied?: StorageEntry[]; conflicts?: StorageEntry[] };
       for (const e of data.applied || []) this.applyServerState(e);
       for (const e of data.conflicts || []) {

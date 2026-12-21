@@ -133,6 +133,46 @@ test("storage sync does not delete cloud entries whose local restore failed", as
   assert.equal(calls.length, 0);
 });
 
+test("localStorage clear is restored from cloud instead of deleting cloud data", async () => {
+  const { store } = installLocalStorage();
+  const calls = installFetchSpy();
+  const warnings: string[] = [];
+  const syncer = new StorageSyncer({
+    apiBase: "/_rmo/api",
+    storage: [
+      { key: "ls:a", value: "1", version: 1 },
+      { key: "ls:b", value: "2", version: 1 },
+    ],
+  });
+  syncer.onWarn = (m) => warnings.push(m);
+  (syncer as any).applyBootLocalStorage();
+  store.clear();
+  (syncer as any).sawClear = true;
+  assert.equal(await (syncer as any).pollLocalStorage(), false);
+  assert.equal(store.get("a"), "1");
+  assert.equal(store.get("b"), "2");
+  assert.equal(calls.length, 0);
+  assert.equal(warnings.length, 1);
+  assert.match(warnings[0], /恢复/);
+});
+
+test("storage sync reports server limit errors once", async () => {
+  installLocalStorage();
+  let calls = 0;
+  (globalThis as any).fetch = async () => {
+    calls++;
+    return { ok: false, status: 413, json: async () => ({ error: "too large" }) };
+  };
+  const warnings: string[] = [];
+  const syncer = new StorageSyncer({ apiBase: "/_rmo/api", storage: [] });
+  syncer.onWarn = (m) => warnings.push(m);
+  await (syncer as any).push([{ key: "ls:x", value: "1", base_version: 0 }]);
+  await (syncer as any).push([{ key: "ls:x", value: "1", base_version: 0 }]);
+  assert.equal(calls, 2);
+  assert.equal(warnings.length, 1);
+  assert.match(warnings[0], /容量限制/);
+});
+
 test("storage sync skips deletion when localStorage is unavailable", async () => {
   const { state } = installLocalStorage();
   const calls = installFetchSpy();
