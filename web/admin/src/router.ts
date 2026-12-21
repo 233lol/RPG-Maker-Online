@@ -1,17 +1,19 @@
 import { createRouter, createWebHistory } from "vue-router";
 import { auth, refreshStatus } from "./api";
 import { locale, t } from "./i18n";
-import SetupView from "./views/SetupView.vue";
-import LoginView from "./views/LoginView.vue";
-import LibraryView from "./views/LibraryView.vue";
-import GameDetailView from "./views/GameDetailView.vue";
-import AdminGamesView from "./views/AdminGamesView.vue";
-import AdminUsersView from "./views/AdminUsersView.vue";
-import AdminAuditView from "./views/AdminAuditView.vue";
-import StatsView from "./views/StatsView.vue";
-import AdminUserSavesView from "./views/AdminUserSavesView.vue";
-import AdminOverviewView from "./views/AdminOverviewView.vue";
-import AdminAnnouncementsView from "./views/AdminAnnouncementsView.vue";
+// Route components are code-split so the initial manager shell only loads the
+// view that is actually opened (important on mobile/tablet connections).
+const SetupView = () => import("./views/SetupView.vue");
+const LoginView = () => import("./views/LoginView.vue");
+const LibraryView = () => import("./views/LibraryView.vue");
+const GameDetailView = () => import("./views/GameDetailView.vue");
+const AdminGamesView = () => import("./views/AdminGamesView.vue");
+const AdminUsersView = () => import("./views/AdminUsersView.vue");
+const AdminAuditView = () => import("./views/AdminAuditView.vue");
+const StatsView = () => import("./views/StatsView.vue");
+const AdminUserSavesView = () => import("./views/AdminUserSavesView.vue");
+const AdminOverviewView = () => import("./views/AdminOverviewView.vue");
+const AdminAnnouncementsView = () => import("./views/AdminAnnouncementsView.vue");
 
 const router = createRouter({
   history: createWebHistory(),
