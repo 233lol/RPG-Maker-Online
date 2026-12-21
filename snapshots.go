@@ -540,6 +540,14 @@ func (a *App) handleSnapshots(w http.ResponseWriter, r *http.Request, gameID int
 		}
 		return
 	}
+	if parts[0] == "batch-delete" && len(parts) == 1 {
+		if r.Method != http.MethodPost {
+			writeError(w, 405, "method not allowed")
+			return
+		}
+		a.handleSnapshotsBatchDelete(w, r, u, u.ID, gameID, "snapshot_batch_delete", fmt.Sprintf("游戏 #%d", gameID))
+		return
+	}
 	if parts[0] == "diff" && len(parts) == 1 {
 		if r.Method != http.MethodGet {
 			writeError(w, 405, "method not allowed")

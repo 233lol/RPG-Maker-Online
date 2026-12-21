@@ -353,6 +353,10 @@ func (a *App) handleSaves(w http.ResponseWriter, r *http.Request, gameID int64, 
 		a.exportSaves(w, r, u, gameID)
 		return
 	}
+	if parts[0] == "batch-delete" && r.Method == http.MethodPost {
+		a.handleSavesBatchDelete(w, r, u, gameID)
+		return
+	}
 	sid, ok := parseID(parts[0])
 	if !ok {
 		writeError(w, 400, "无效的存档 ID")
@@ -704,24 +708,17 @@ func readSaveZip(data []byte, maxFile, maxTotal int64) ([]zipSaveEntry, []string
 }
 
 func (a *App) exportSaves(w http.ResponseWriter, r *http.Request, u User, gameID int64) {
-	files, err := a.store.SnapshotFiles(u.ID, gameID)
+	ids, ok := parseIDList(r.URL.Query().Get("ids"))
+	if !ok {
+		writeError(w, 400, "无效的存档 ID 列表")
+		return
+	}
+	n, err := a.writeSelectedSavesZip(w, r, u.ID, gameID, ids)
 	if err != nil {
 		writeError(w, 500, "读取存档失败")
 		return
 	}
-	w.Header().Set("Content-Type", "application/zip")
-	w.Header().Set("Content-Disposition", fmt.Sprintf(`attachment; filename="game-%d-saves.zip"`, gameID))
-	w.Header().Set("Cache-Control", "no-store")
-	a.audit(r, &u, "", "save_export", fmt.Sprintf("游戏 #%d：导出 %d 个存档文件", gameID, len(files)))
-	zw := zip.NewWriter(w)
-	for _, f := range files {
-		fw, err := zw.Create(f.Name)
-		if err != nil {
-			return
-		}
-		_, _ = fw.Write(f.Data)
-	}
-	_ = zw.Close()
+	a.audit(r, &u, "", "save_export", fmt.Sprintf("游戏 #%d：导出 %d 个存档文件", gameID, n))
 }
 
 // ---------- admin: games & scan ----------

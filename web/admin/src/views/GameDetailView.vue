@@ -423,6 +423,58 @@ function exportAll() {
   a.remove();
 }
 
+const saveTable = ref<{ clearSelection: () => void } | null>(null);
+const selectedSaveIds = ref<number[]>([]);
+const batchSaving = ref(false);
+
+function onSaveSelectionChange(rows: SaveMeta[]) {
+  selectedSaveIds.value = rows.filter((r) => !r.deleted).map((r) => r.id);
+}
+
+function exportSelectedSaves() {
+  if (!selectedSaveIds.value.length) {
+    ElMessage.warning(t("请先勾选要导出的存档"));
+    return;
+  }
+  const a = document.createElement("a");
+  a.href = `/api/v1/games/${id}/saves/export?ids=${selectedSaveIds.value.join(",")}`;
+  a.download = "";
+  document.body.appendChild(a);
+  a.click();
+  a.remove();
+}
+
+async function batchDeleteSaves() {
+  if (!selectedSaveIds.value.length) {
+    ElMessage.warning(t("请先勾选要删除的存档"));
+    return;
+  }
+  try {
+    await ElMessageBox.confirm(
+      t("确定批量删除选中的 {n} 个云端存档吗？删除后历史版本与快照仍会保留。", { n: selectedSaveIds.value.length }),
+      t("批量删除存档"),
+      { type: "warning", confirmButtonText: t("删除"), cancelButtonText: t("取消"), confirmButtonClass: "el-button--danger" },
+    );
+  } catch {
+    return;
+  }
+  batchSaving.value = true;
+  try {
+    const res = await api<{ deleted: string[]; skipped: number[] }>(`/games/${id}/saves/batch-delete`, {
+      method: "POST",
+      body: { ids: selectedSaveIds.value },
+    });
+    ElMessage.success(t("已删除 {n} 个存档", { n: res.deleted.length }));
+    selectedSaveIds.value = [];
+    saveTable.value?.clearSelection();
+    await load(true);
+  } catch (e: any) {
+    ElMessage.error(e?.message || t("批量删除失败"));
+  } finally {
+    batchSaving.value = false;
+  }
+}
+
 async function deleteSave(s: SaveMeta) {
   try {
     await ElMessageBox.confirm(
@@ -584,6 +636,56 @@ async function deleteSnapshot(s: Snapshot) {
     ElMessage.error(e?.message || "删除快照失败");
   } finally {
     snapshotBusyId.value = null;
+  }
+}
+
+const snapshotTable = ref<{ clearSelection: () => void } | null>(null);
+const selectedSnapshotIds = ref<number[]>([]);
+const selectedLockedSnapshotCount = ref(0);
+
+function onSnapshotSelectionChange(rows: Snapshot[]) {
+  selectedSnapshotIds.value = rows.map((r) => r.id);
+  selectedLockedSnapshotCount.value = rows.filter((r) => r.locked).length;
+}
+
+async function batchDeleteSnapshots() {
+  if (!selectedSnapshotIds.value.length) {
+    ElMessage.warning(t("请先勾选要删除的快照"));
+    return;
+  }
+  const locked = selectedLockedSnapshotCount.value;
+  const msg = locked
+    ? t("选中的快照中有 {n} 个已锁定，将继续删除其余快照吗？已锁定的快照会被跳过。", { n: locked })
+    : t("确定批量删除选中的 {n} 个快照吗？该操作无法撤销。", { n: selectedSnapshotIds.value.length });
+  try {
+    await ElMessageBox.confirm(msg, t("批量删除快照"), {
+      type: "warning",
+      confirmButtonText: t("删除"),
+      cancelButtonText: t("取消"),
+      confirmButtonClass: "el-button--danger",
+    });
+  } catch {
+    return;
+  }
+  batchSaving.value = true;
+  try {
+    const res = await api<{ deleted: number[]; locked: number[] }>(`/games/${id}/snapshots/batch-delete`, {
+      method: "POST",
+      body: { ids: selectedSnapshotIds.value, force: false },
+    });
+    if (res.locked.length) {
+      ElMessage.warning(t("已删除 {d} 个快照，跳过 {l} 个已锁定快照", { d: res.deleted.length, l: res.locked.length }));
+    } else {
+      ElMessage.success(t("已删除 {n} 个快照", { n: res.deleted.length }));
+    }
+    selectedSnapshotIds.value = [];
+    selectedLockedSnapshotCount.value = 0;
+    snapshotTable.value?.clearSelection();
+    await load(true);
+  } catch (e: any) {
+    ElMessage.error(e?.message || t("批量删除失败"));
+  } finally {
+    batchSaving.value = false;
   }
 }
 
@@ -920,6 +1022,14 @@ function levelLabel(level: string): string {
               <el-icon><Download /></el-icon>
               <span>{{ t("导出全部") }}</span>
             </el-button>
+            <el-button v-if="selectedSaveIds.length" :loading="batchSaving" @click="exportSelectedSaves">
+              <el-icon><Download /></el-icon>
+              <span>{{ t("导出所选") }} ({{ selectedSaveIds.length }})</span>
+            </el-button>
+            <el-button v-if="selectedSaveIds.length" type="danger" plain :loading="batchSaving" @click="batchDeleteSaves">
+              <el-icon><Delete /></el-icon>
+              <span>{{ t("删除所选") }} ({{ selectedSaveIds.length }})</span>
+            </el-button>
             <el-button circle :title="t('刷新')" @click="load(true)">
               <el-icon><Refresh /></el-icon>
             </el-button>
@@ -933,7 +1043,8 @@ function levelLabel(level: string): string {
           </span>
         </div>
 
-        <el-table v-if="detail.saves.length" :data="detail.saves" style="width: 100%">
+        <el-table ref="saveTable" v-if="detail.saves.length" :data="detail.saves" row-key="id" style="width: 100%" @selection-change="onSaveSelectionChange">
+          <el-table-column type="selection" width="46" :selectable="(row: SaveMeta) => !row.deleted" />
           <el-table-column :label="t('存档')" min-width="270">
             <template #default="{ row }">
               <div class="save-title-row">
@@ -986,6 +1097,10 @@ function levelLabel(level: string): string {
               <el-icon><Files /></el-icon>
               <span>{{ t("对比快照") }}</span>
             </el-button>
+            <el-button v-if="selectedSnapshotIds.length" type="danger" plain :loading="batchSaving" @click="batchDeleteSnapshots">
+              <el-icon><Delete /></el-icon>
+              <span>{{ t("删除所选") }} ({{ selectedSnapshotIds.length }})</span>
+            </el-button>
             <el-button type="primary" plain :disabled="!activeSaves.length" @click="openSnapshotDialog">
               <el-icon><Camera /></el-icon>
               <span>{{ t("创建快照") }}</span>
@@ -996,7 +1111,8 @@ function levelLabel(level: string): string {
           </div>
         </div>
 
-        <el-table v-if="snapshots.length" :data="snapshots" style="width: 100%">
+        <el-table ref="snapshotTable" v-if="snapshots.length" :data="snapshots" row-key="id" style="width: 100%" @selection-change="onSnapshotSelectionChange">
+          <el-table-column type="selection" width="46" />
           <el-table-column :label="t('快照')" min-width="220">
             <template #default="{ row }">
               <div class="snap-name">

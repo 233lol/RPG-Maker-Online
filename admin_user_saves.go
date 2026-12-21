@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"net/http"
 	"strconv"
+	"strings"
 )
 
 // handleAdminUserGames lists all games with the target user's playtime/save stats.
@@ -105,6 +106,40 @@ func (a *App) handleAdminUserSaves(w http.ResponseWriter, r *http.Request, uid, 
 		})
 		return
 	}
+	detailPrefix := fmt.Sprintf("用户 %s / 游戏 %s", target.Username, game.Name)
+	if parts[0] == "batch-delete" && len(parts) == 1 && r.Method == http.MethodPost {
+		var req struct {
+			IDs []int64 `json:"ids"`
+		}
+		if err := readJSON(r, &req); err != nil || len(req.IDs) == 0 || len(req.IDs) > 500 {
+			writeError(w, 400, "请选择 1-500 个存档文件")
+			return
+		}
+		deleted, skipped, err := a.deleteSavesBatch(uid, gid, req.IDs)
+		if err != nil {
+			writeError(w, 500, "批量删除失败")
+			return
+		}
+		if len(deleted) > 0 {
+			a.audit(r, &admin, "", "admin_save_batch_delete", fmt.Sprintf("%s：批量删除 %d 个存档（%s）", detailPrefix, len(deleted), strings.Join(deleted, "、")))
+		}
+		writeJSON(w, 200, map[string]any{"deleted": deleted, "skipped": skipped})
+		return
+	}
+	if parts[0] == "export" && len(parts) == 1 && r.Method == http.MethodGet {
+		ids, ok := parseIDList(r.URL.Query().Get("ids"))
+		if !ok {
+			writeError(w, 400, "无效的存档 ID 列表")
+			return
+		}
+		n, err := a.writeSelectedSavesZip(w, r, uid, gid, ids)
+		if err != nil {
+			writeError(w, 500, "读取存档失败")
+			return
+		}
+		a.audit(r, &admin, "", "admin_save_export", fmt.Sprintf("%s：导出 %d 个存档文件", detailPrefix, n))
+		return
+	}
 	sid, ok := parseID(parts[0])
 	if !ok {
 		writeError(w, 400, "无效的存档 ID")
@@ -119,7 +154,6 @@ func (a *App) handleAdminUserSaves(w http.ResponseWriter, r *http.Request, uid, 
 		writeError(w, 500, "读取存档失败")
 		return
 	}
-	detailPrefix := fmt.Sprintf("用户 %s / 游戏 %s", target.Username, game.Name)
 	if len(parts) == 1 {
 		if r.Method != http.MethodDelete {
 			writeError(w, 405, "method not allowed")
@@ -232,6 +266,10 @@ func (a *App) handleAdminUserSnapshots(w http.ResponseWriter, r *http.Request, u
 			return
 		}
 		writeJSON(w, 200, map[string]any{"snapshots": snaps, "snapshot_limit": a.cfg.SnapshotLimit})
+		return
+	}
+	if parts[0] == "batch-delete" && len(parts) == 1 && r.Method == http.MethodPost {
+		a.handleSnapshotsBatchDelete(w, r, admin, uid, gid, "admin_snapshot_batch_delete", detailPrefix)
 		return
 	}
 	sid, ok := parseID(parts[0])

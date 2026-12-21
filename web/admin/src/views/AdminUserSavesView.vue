@@ -279,6 +279,81 @@ async function deleteSnapshot(snap: Snapshot) {
   }
 }
 
+const selectedSaveIds = ref<number[]>([]);
+const selectedSnapIds = ref<number[]>([]);
+const selectedLockedSnaps = ref(0);
+const batchSaving = ref(false);
+const saveTable = ref<{ clearSelection: () => void } | null>(null);
+const snapTable = ref<{ clearSelection: () => void } | null>(null);
+
+function onSavesSelection(rows: SaveMeta[]) {
+  selectedSaveIds.value = rows.filter((r) => !r.deleted).map((r) => r.id);
+}
+function onSnapsSelection(rows: Snapshot[]) {
+  selectedSnapIds.value = rows.map((r) => r.id);
+  selectedLockedSnaps.value = rows.filter((r) => r.locked).length;
+}
+
+function exportSelectedSaves() {
+  if (!selectedSaveIds.value.length) return;
+  window.location.href = `/api/v1${basePath()}/saves/export?ids=${selectedSaveIds.value.join(",")}`;
+}
+
+async function batchDeleteSaves() {
+  if (!selectedSaveIds.value.length) return;
+  try {
+    await ElMessageBox.confirm(`确定批量删除选中的 ${selectedSaveIds.value.length} 个存档吗？历史版本仍会保留。`, "批量删除存档", {
+      type: "warning",
+      confirmButtonText: "删除",
+      cancelButtonText: "取消",
+      confirmButtonClass: "el-button--danger",
+    });
+  } catch {
+    return;
+  }
+  batchSaving.value = true;
+  try {
+    const res = await api<{ deleted: string[] }>(`${basePath()}/saves/batch-delete`, { method: "POST", body: { ids: selectedSaveIds.value } });
+    ElMessage.success(`已删除 ${res.deleted.length} 个存档`);
+    selectedSaveIds.value = [];
+    saveTable.value?.clearSelection();
+    await loadDetail();
+  } catch (e: any) {
+    ElMessage.error(e?.message || "批量删除失败");
+  } finally {
+    batchSaving.value = false;
+  }
+}
+
+async function batchDeleteSnapshots() {
+  if (!selectedSnapIds.value.length) return;
+  const locked = selectedLockedSnaps.value;
+  try {
+    await ElMessageBox.confirm(
+      locked ? `选中的快照中有 ${locked} 个已锁定，将被跳过。继续删除其余快照吗？` : `确定批量删除选中的 ${selectedSnapIds.value.length} 个快照吗？`,
+      "批量删除快照",
+      { type: "warning", confirmButtonText: "删除", cancelButtonText: "取消", confirmButtonClass: "el-button--danger" },
+    );
+  } catch {
+    return;
+  }
+  batchSaving.value = true;
+  try {
+    const res = await api<{ deleted: number[]; locked: number[] }>(`${basePath()}/snapshots/batch-delete`, {
+      method: "POST",
+      body: { ids: selectedSnapIds.value, force: false },
+    });
+    ElMessage.success(res.locked.length ? `已删除 ${res.deleted.length} 个快照，跳过 ${res.locked.length} 个已锁定快照` : `已删除 ${res.deleted.length} 个快照`);
+    selectedSnapIds.value = [];
+    snapTable.value?.clearSelection();
+    await loadDetail();
+  } catch (e: any) {
+    ElMessage.error(e?.message || "批量删除失败");
+  } finally {
+    batchSaving.value = false;
+  }
+}
+
 onMounted(() => void loadGames(true));
 </script>
 
@@ -340,8 +415,13 @@ onMounted(() => void loadGames(true));
               <h2>{{ t("云端存档") }}</h2>
               <p>{{ detail.game.name }} · {{ t("覆盖或恢复会保留历史版本（每文件最近 {n} 个）。", { n: detail.history_keep }) }}</p>
             </div>
+            <div v-if="selectedSaveIds.length" class="batch-actions">
+              <el-button size="small" :loading="batchSaving" @click="exportSelectedSaves">导出所选 ({{ selectedSaveIds.length }})</el-button>
+              <el-button size="small" type="danger" plain :loading="batchSaving" @click="batchDeleteSaves">批量删除 ({{ selectedSaveIds.length }})</el-button>
+            </div>
           </div>
-          <el-table v-if="detail.saves.length" :data="detail.saves" style="width: 100%">
+          <el-table ref="saveTable" v-if="detail.saves.length" :data="detail.saves" row-key="id" style="width: 100%" @selection-change="onSavesSelection">
+            <el-table-column type="selection" width="46" :selectable="(row: SaveMeta) => !row.deleted" />
             <el-table-column :label="t('存档')" min-width="240">
               <template #default="{ row }">
                 <div class="save-title-row">
@@ -379,12 +459,17 @@ onMounted(() => void loadGames(true));
               <h2>存档快照（{{ detail.snapshots.length }} / {{ detail.snapshot_limit }}）</h2>
               <p>可下载整包 zip、回滚到快照时间点或删除快照。</p>
             </div>
+            <div v-if="selectedSnapIds.length" class="batch-actions">
+              <el-button size="small" type="danger" plain :loading="batchSaving" @click="batchDeleteSnapshots">批量删除 ({{ selectedSnapIds.length }})</el-button>
+            </div>
           </div>
-          <el-table v-if="detail.snapshots.length" :data="detail.snapshots" style="width: 100%">
+          <el-table ref="snapTable" v-if="detail.snapshots.length" :data="detail.snapshots" row-key="id" style="width: 100%" @selection-change="onSnapsSelection">
+            <el-table-column type="selection" width="46" />
             <el-table-column label="快照" min-width="220">
               <template #default="{ row }">
                 <strong>{{ row.name }}</strong>
                 <el-tag v-if="row.auto" size="small" type="info" effect="plain" style="margin-left: 6px">{{ t("自动") }}</el-tag>
+                <el-tag v-if="row.locked" size="small" type="warning" effect="plain" style="margin-left: 6px">{{ t("已锁定") }}</el-tag>
                 <div v-if="row.note" class="snap-note">{{ row.note }}</div>
               </template>
             </el-table-column>
@@ -442,6 +527,12 @@ onMounted(() => void loadGames(true));
 </template>
 
 <style scoped>
+.batch-actions {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex-wrap: wrap;
+}
 .head-actions {
   display: flex;
   align-items: center;

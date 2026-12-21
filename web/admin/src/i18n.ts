@@ -633,6 +633,22 @@ const en: Record<string, string> = {
   "每行一个用户：username,password,role,quota_mb。role 可省略（默认 user），quota_mb 为 0 或省略表示不限。首行表头可保留。":
     "One user per line: username,password,role,quota_mb. role is optional (default user); quota_mb 0 or omitted means unlimited. A header row is allowed.",
   "开始导入": "Import",
+  "请先勾选要导出的存档": "Select the saves to export first",
+  "导出所选": "Export selected",
+  "删除所选": "Delete selected",
+  "批量删除存档": "Delete saves in bulk",
+  "已删除 {n} 个存档": "Deleted {n} saves",
+  "请先勾选要删除的存档": "Select the saves to delete first",
+  "确定批量删除选中的 {n} 个云端存档吗？删除后历史版本与快照仍会保留。":
+    "Delete the {n} selected cloud saves? Revision history and snapshots are kept.",
+  "批量删除失败": "Bulk delete failed",
+  "请先勾选要删除的快照": "Select the snapshots to delete first",
+  "选中的快照中有 {n} 个已锁定，将继续删除其余快照吗？已锁定的快照会被跳过。":
+    "{n} selected snapshots are locked; delete the remaining snapshots? Locked snapshots are skipped.",
+  "批量删除快照": "Delete snapshots in bulk",
+  "确定批量删除选中的 {n} 个快照吗？该操作无法撤销。": "Delete the {n} selected snapshots? This cannot be undone.",
+  "已删除 {d} 个快照，跳过 {l} 个已锁定快照": "Deleted {d} snapshots, skipped {l} locked snapshots",
+  "已删除 {n} 个快照": "Deleted {n} snapshots",
 };
 
 export function t(zh: string, vars?: Record<string, string | number>): string {
