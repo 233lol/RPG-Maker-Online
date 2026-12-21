@@ -1,9 +1,11 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import nodeCrypto from "node:crypto";
+import nodeZlib from "node:zlib";
 import { cryptoShim } from "../src/crypto.ts";
 import { querystringShim, urlShim } from "../src/url_shim.ts";
 import { PassThrough, Readable, Transform, Writable, pipeline } from "../src/stream.ts";
+import { zlibShim } from "../src/zlib.ts";
 
 test("crypto createHash/createHmac match Node crypto", () => {
   for (const alg of ["md5", "sha1", "sha256", "sha512"]) {
@@ -77,6 +79,36 @@ test("stream shim supports PassThrough, Transform, Readable.from and pipeline", 
   src.push("z");
   src.push(null);
   assert.deepEqual(piped, ["z"]);
+});
+
+test("zlib shim interoperates with Node zlib for deflate/gzip inflate", () => {
+  const samples = [
+    new Uint8Array(0),
+    new TextEncoder().encode("hello RPG Maker 你好"),
+    new Uint8Array(100000).map((_, i) => (i * 37 + (i >> 3)) & 0xff),
+  ];
+  for (const raw of samples) {
+    const nodeDeflate = nodeZlib.deflateSync(raw);
+    const nodeGzip = nodeZlib.gzipSync(raw);
+    const nodeRaw = nodeZlib.deflateRawSync(raw);
+    const arr = (x: any) => Array.from(new Uint8Array(x.buffer, x.byteOffset, x.byteLength));
+    assert.deepEqual(arr(zlibShim.inflateSync(nodeDeflate)), arr(raw));
+    assert.deepEqual(arr(zlibShim.inflateRawSync(nodeRaw)), arr(raw));
+    assert.deepEqual(arr(zlibShim.gunzipSync(nodeGzip)), arr(raw));
+    assert.deepEqual(arr(zlibShim.unzipSync(nodeGzip)), arr(raw));
+    assert.deepEqual(arr(zlibShim.unzipSync(nodeDeflate)), arr(raw));
+    assert.deepEqual(arr(nodeZlib.inflateSync(zlibShim.deflateSync(raw))), arr(raw));
+    assert.deepEqual(arr(nodeZlib.inflateRawSync(zlibShim.deflateRawSync(raw))), arr(raw));
+    assert.deepEqual(arr(nodeZlib.gunzipSync(zlibShim.gzipSync(raw))), arr(raw));
+  }
+  assert.equal(zlibShim.crc32(new TextEncoder().encode("123456789")), 0xcbf43926);
+  let called = false;
+  zlibShim.gzip("abc", (err: any, buf: any) => {
+    assert.equal(err, null);
+    assert.deepEqual(Array.from(zlibShim.gunzipSync(buf)), Array.from(new TextEncoder().encode("abc")));
+    called = true;
+  });
+  assert.equal(called, false);
 });
 
 test("url and querystring shims parse/format common inputs", () => {
