@@ -562,10 +562,13 @@ function downloadSnapshot(s: Snapshot) {
 }
 
 async function deleteSnapshot(s: Snapshot) {
+  const msg = s.locked
+    ? `快照“${s.name}”已锁定，确定强制删除吗？已回滚到该快照的存档内容不会受影响，但该快照将无法再次恢复。`
+    : `确定删除快照“${s.name}”吗？已回滚到该快照的存档内容不会受影响，但该快照将无法再次恢复。`;
   try {
-    await ElMessageBox.confirm(`确定删除快照“${s.name}”吗？已回滚到该快照的存档内容不会受影响，但该快照将无法再次恢复。`, "删除快照", {
+    await ElMessageBox.confirm(msg, s.locked ? "删除已锁定快照" : "删除快照", {
       type: "warning",
-      confirmButtonText: "删除",
+      confirmButtonText: s.locked ? "强制删除" : "删除",
       cancelButtonText: "取消",
       confirmButtonClass: "el-button--danger",
     });
@@ -574,11 +577,57 @@ async function deleteSnapshot(s: Snapshot) {
   }
   snapshotBusyId.value = s.id;
   try {
-    await api(`/games/${id}/snapshots/${s.id}`, { method: "DELETE" });
+    await api(`/games/${id}/snapshots/${s.id}${s.locked ? "?force=1" : ""}`, { method: "DELETE" });
     ElMessage.success("快照已删除");
     await load(true);
   } catch (e: any) {
     ElMessage.error(e?.message || "删除快照失败");
+  } finally {
+    snapshotBusyId.value = null;
+  }
+}
+
+const snapshotEditVisible = ref(false);
+const snapshotEditSaving = ref(false);
+const snapshotEditCache = reactive({ id: 0, name: "", note: "", locked: false });
+
+function openSnapshotEdit(s: Snapshot) {
+  snapshotEditCache.id = s.id;
+  snapshotEditCache.name = s.name;
+  snapshotEditCache.note = s.note || "";
+  snapshotEditCache.locked = s.locked;
+  snapshotEditVisible.value = true;
+}
+
+async function saveSnapshotEdit() {
+  if (!snapshotEditCache.name.trim()) {
+    ElMessage.warning(t("请输入快照名称"));
+    return;
+  }
+  snapshotEditSaving.value = true;
+  try {
+    await api(`/games/${id}/snapshots/${snapshotEditCache.id}`, {
+      method: "PATCH",
+      body: { name: snapshotEditCache.name.trim(), note: snapshotEditCache.note.trim(), locked: snapshotEditCache.locked },
+    });
+    ElMessage.success(t("快照已更新"));
+    snapshotEditVisible.value = false;
+    await load(true);
+  } catch (e: any) {
+    ElMessage.error(e?.message || t("保存快照失败"));
+  } finally {
+    snapshotEditSaving.value = false;
+  }
+}
+
+async function toggleSnapshotLock(s: Snapshot) {
+  snapshotBusyId.value = s.id;
+  try {
+    await api(`/games/${id}/snapshots/${s.id}`, { method: "PATCH", body: { locked: !s.locked } });
+    ElMessage.success(s.locked ? t("已解锁快照") : t("已锁定快照"));
+    await load(true);
+  } catch (e: any) {
+    ElMessage.error(e?.message || t("操作失败"));
   } finally {
     snapshotBusyId.value = null;
   }
@@ -953,6 +1002,7 @@ function levelLabel(level: string): string {
               <div class="snap-name">
                 {{ row.name }}
                 <el-tag v-if="row.auto" size="small" type="info" effect="plain">{{ t("自动") }}</el-tag>
+                <el-tag v-if="row.locked" size="small" type="warning" effect="plain">{{ t("已锁定") }}</el-tag>
               </div>
               <div v-if="row.note" class="snap-note">{{ row.note }}</div>
             </template>
@@ -973,6 +1023,10 @@ function levelLabel(level: string): string {
               </el-button>
               <el-button v-if="snapshots.length >= 2" link type="primary" @click="openSnapshotCompareWith(row)">
                 <el-icon><Files /></el-icon>{{ t("对比") }}
+              </el-button>
+              <el-button link type="primary" @click="openSnapshotEdit(row)">{{ t("编辑") }}</el-button>
+              <el-button link :type="row.locked ? 'warning' : 'info'" @click="toggleSnapshotLock(row)">
+                {{ row.locked ? t("解锁") : t("锁定") }}
               </el-button>
               <el-button link type="danger" :loading="snapshotBusyId === row.id" @click="deleteSnapshot(row)">
                 <el-icon><Delete /></el-icon>{{ t("删除") }}
@@ -1200,6 +1254,25 @@ function levelLabel(level: string): string {
       </div>
       <template #footer>
         <el-button @click="diffVisible = false">{{ t("关闭") }}</el-button>
+      </template>
+    </el-dialog>
+
+    <!-- snapshot edit dialog -->
+    <el-dialog v-model="snapshotEditVisible" :title="t('编辑快照')" width="min(520px, 94vw)">
+      <el-form label-position="top">
+        <el-form-item :label="t('快照名称')">
+          <el-input v-model="snapshotEditCache.name" maxlength="120" show-word-limit />
+        </el-form-item>
+        <el-form-item :label="t('备注')">
+          <el-input v-model="snapshotEditCache.note" type="textarea" :rows="3" maxlength="500" show-word-limit />
+        </el-form-item>
+        <el-form-item>
+          <el-checkbox v-model="snapshotEditCache.locked">{{ t("锁定此快照（自动清理与手动淘汰都会跳过它）") }}</el-checkbox>
+        </el-form-item>
+      </el-form>
+      <template #footer>
+        <el-button @click="snapshotEditVisible = false">{{ t("取消") }}</el-button>
+        <el-button type="primary" :loading="snapshotEditSaving" @click="saveSnapshotEdit">{{ t("保存") }}</el-button>
       </template>
     </el-dialog>
 

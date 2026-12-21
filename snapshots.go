@@ -21,6 +21,7 @@ type Snapshot struct {
 	FileCount int    `json:"file_count"`
 	TotalSize int64  `json:"total_size"`
 	Auto      bool   `json:"auto"`
+	Locked    bool   `json:"locked"`
 	CreatedAt int64  `json:"created_at"`
 }
 
@@ -34,7 +35,7 @@ type SnapshotEntry struct {
 }
 
 func (s *Store) ListSnapshots(userID, gameID int64) ([]Snapshot, error) {
-	rows, err := s.db.Query(`SELECT id,name,note,file_count,total_size,auto,created_at
+	rows, err := s.db.Query(`SELECT id,name,note,file_count,total_size,auto,locked,created_at
 		FROM save_snapshots WHERE user_id=? AND game_id=? ORDER BY id DESC`, userID, gameID)
 	if err != nil {
 		return nil, err
@@ -43,11 +44,12 @@ func (s *Store) ListSnapshots(userID, gameID int64) ([]Snapshot, error) {
 	out := []Snapshot{}
 	for rows.Next() {
 		var snap Snapshot
-		var auto int
-		if err := rows.Scan(&snap.ID, &snap.Name, &snap.Note, &snap.FileCount, &snap.TotalSize, &auto, &snap.CreatedAt); err != nil {
+		var auto, locked int
+		if err := rows.Scan(&snap.ID, &snap.Name, &snap.Note, &snap.FileCount, &snap.TotalSize, &auto, &locked, &snap.CreatedAt); err != nil {
 			return nil, err
 		}
 		snap.Auto = auto != 0
+		snap.Locked = locked != 0
 		out = append(out, snap)
 	}
 	return out, rows.Err()
@@ -55,10 +57,10 @@ func (s *Store) ListSnapshots(userID, gameID int64) ([]Snapshot, error) {
 
 func (s *Store) GetSnapshot(userID, gameID, snapshotID int64) (Snapshot, []SnapshotEntry, error) {
 	var snap Snapshot
-	var auto int
-	err := s.db.QueryRow(`SELECT id,name,note,file_count,total_size,auto,created_at
+	var auto, locked int
+	err := s.db.QueryRow(`SELECT id,name,note,file_count,total_size,auto,locked,created_at
 		FROM save_snapshots WHERE id=? AND user_id=? AND game_id=?`, snapshotID, userID, gameID).
-		Scan(&snap.ID, &snap.Name, &snap.Note, &snap.FileCount, &snap.TotalSize, &auto, &snap.CreatedAt)
+		Scan(&snap.ID, &snap.Name, &snap.Note, &snap.FileCount, &snap.TotalSize, &auto, &locked, &snap.CreatedAt)
 	if errors.Is(err, sql.ErrNoRows) {
 		return snap, nil, errNotFound
 	}
@@ -66,6 +68,7 @@ func (s *Store) GetSnapshot(userID, gameID, snapshotID int64) (Snapshot, []Snaps
 		return snap, nil, err
 	}
 	snap.Auto = auto != 0
+	snap.Locked = locked != 0
 	rows, err := s.db.Query(`SELECT f.name,f.size,f.sha256,f.version,COALESCE(b.data,f.data)
 		FROM save_snapshot_files f LEFT JOIN save_blobs b ON b.sha256=f.sha256
 		WHERE f.snapshot_id=? ORDER BY f.name`, snapshotID)
@@ -108,7 +111,7 @@ func (s *Store) createSnapshot(userID, gameID int64, name, note string, limit in
 				break
 			}
 			res, err := tx.Exec(`DELETE FROM save_snapshots WHERE id = (
-				SELECT id FROM save_snapshots WHERE user_id=? AND game_id=? AND auto=1 ORDER BY id ASC LIMIT 1)`, userID, gameID)
+				SELECT id FROM save_snapshots WHERE user_id=? AND game_id=? AND auto=1 AND locked=0 ORDER BY id ASC LIMIT 1)`, userID, gameID)
 			if err != nil {
 				return Snapshot{}, err
 			}
@@ -294,7 +297,7 @@ func (s *Store) createAutoSnapshot(userID, gameID int64, interval time.Duration,
 				break
 			}
 			res, err := tx.Exec(`DELETE FROM save_snapshots WHERE id = (
-				SELECT id FROM save_snapshots WHERE user_id=? AND game_id=? AND auto=1 ORDER BY id ASC LIMIT 1)`, userID, gameID)
+				SELECT id FROM save_snapshots WHERE user_id=? AND game_id=? AND auto=1 AND locked=0 ORDER BY id ASC LIMIT 1)`, userID, gameID)
 			if err != nil {
 				return false, err
 			}
@@ -317,7 +320,7 @@ func (s *Store) createAutoSnapshot(userID, gameID int64, interval time.Duration,
 			return false, err
 		}
 	}
-	if _, err := tx.Exec(`DELETE FROM save_snapshots WHERE user_id=? AND game_id=? AND auto=1 AND id NOT IN (
+	if _, err := tx.Exec(`DELETE FROM save_snapshots WHERE user_id=? AND game_id=? AND auto=1 AND locked=0 AND id NOT IN (
 		SELECT id FROM save_snapshots WHERE user_id=? AND game_id=? AND auto=1 ORDER BY id DESC LIMIT ?)`,
 		userID, gameID, userID, gameID, keep); err != nil {
 		return false, err
@@ -336,16 +339,34 @@ func (a *App) RunAutoSnapshots(ts time.Time) (int, error) {
 	return a.store.CreateAutoSnapshots(time.Duration(a.cfg.AutoSnapshotHours)*time.Hour, a.cfg.AutoSnapshotKeep, a.cfg.SnapshotLimit, ts.Unix())
 }
 
-func (s *Store) DeleteSnapshot(userID, gameID, snapshotID int64) error {
-	res, err := s.db.Exec(`DELETE FROM save_snapshots WHERE id=? AND user_id=? AND game_id=?`, snapshotID, userID, gameID)
+func (s *Store) DeleteSnapshot(userID, gameID, snapshotID int64, force bool) error {
+	var locked int
+	err := s.db.QueryRow(`SELECT locked FROM save_snapshots WHERE id=? AND user_id=? AND game_id=?`, snapshotID, userID, gameID).Scan(&locked)
+	if errors.Is(err, sql.ErrNoRows) {
+		return errNotFound
+	}
 	if err != nil {
 		return err
 	}
-	n, _ := res.RowsAffected()
-	if n == 0 {
-		return errNotFound
+	if locked != 0 && !force {
+		return errSnapshotLocked
 	}
-	return nil
+	_, err = s.db.Exec(`DELETE FROM save_snapshots WHERE id=? AND user_id=? AND game_id=?`, snapshotID, userID, gameID)
+	return err
+}
+
+// UpdateSnapshot edits a snapshot's name, note and locked flag.
+func (s *Store) UpdateSnapshot(userID, gameID, snapshotID int64, name, note string, locked bool) (Snapshot, error) {
+	res, err := s.db.Exec(`UPDATE save_snapshots SET name=?, note=?, locked=? WHERE id=? AND user_id=? AND game_id=?`,
+		name, note, boolInt(locked), snapshotID, userID, gameID)
+	if err != nil {
+		return Snapshot{}, err
+	}
+	if n, _ := res.RowsAffected(); n == 0 {
+		return Snapshot{}, errNotFound
+	}
+	snap, _, err := s.GetSnapshot(userID, gameID, snapshotID)
+	return snap, err
 }
 
 // RestoreSnapshot rolls the game's cloud saves back to exactly the snapshot's
@@ -533,9 +554,15 @@ func (a *App) handleSnapshots(w http.ResponseWriter, r *http.Request, gameID int
 		return
 	}
 	switch {
+	case len(parts) == 1 && r.Method == http.MethodPatch:
+		a.updateSnapshot(w, r, u, gameID, sid)
 	case len(parts) == 1 && r.Method == http.MethodDelete:
-		if err := a.store.DeleteSnapshot(u.ID, gameID, sid); errors.Is(err, errNotFound) {
+		force := r.URL.Query().Get("force") == "1" || r.URL.Query().Get("force") == "true"
+		if err := a.store.DeleteSnapshot(u.ID, gameID, sid, force); errors.Is(err, errNotFound) {
 			writeError(w, 404, "快照不存在")
+			return
+		} else if errors.Is(err, errSnapshotLocked) {
+			writeError(w, 409, "快照已锁定，请先解锁或确认强制删除")
 			return
 		} else if err != nil {
 			writeError(w, 500, "删除快照失败")
@@ -623,4 +650,52 @@ func (a *App) createSnapshot(w http.ResponseWriter, r *http.Request, u User, gam
 	}
 	a.audit(r, &u, "", "snapshot_create", fmt.Sprintf("游戏 #%d：创建快照 #%d（%s，%d 个文件）", gameID, snap.ID, snap.Name, snap.FileCount))
 	writeJSON(w, 201, map[string]any{"snapshot": snap})
+}
+
+func (a *App) updateSnapshot(w http.ResponseWriter, r *http.Request, u User, gameID, sid int64) {
+	var req struct {
+		Name   *string `json:"name"`
+		Note   *string `json:"note"`
+		Locked *bool   `json:"locked"`
+	}
+	if err := readJSON(r, &req); err != nil {
+		writeError(w, 400, "请求格式错误")
+		return
+	}
+	snap, _, err := a.store.GetSnapshot(u.ID, gameID, sid)
+	if errors.Is(err, errNotFound) {
+		writeError(w, 404, "快照不存在")
+		return
+	}
+	if err != nil {
+		writeError(w, 500, "读取快照失败")
+		return
+	}
+	name := snap.Name
+	if req.Name != nil {
+		name = strings.TrimSpace(*req.Name)
+		if name == "" || utf8.RuneCountInString(name) > 120 {
+			writeError(w, 400, "快照名称需为 1-120 个字符")
+			return
+		}
+	}
+	note := snap.Note
+	if req.Note != nil {
+		note = strings.TrimSpace(*req.Note)
+		if utf8.RuneCountInString(note) > 500 {
+			writeError(w, 400, "快照备注不能超过 500 个字符")
+			return
+		}
+	}
+	locked := snap.Locked
+	if req.Locked != nil {
+		locked = *req.Locked
+	}
+	updated, err := a.store.UpdateSnapshot(u.ID, gameID, sid, name, note, locked)
+	if err != nil {
+		writeError(w, 500, "保存快照失败")
+		return
+	}
+	a.audit(r, &u, "", "snapshot_update", fmt.Sprintf("游戏 #%d：更新快照 #%d（锁定=%t）", gameID, sid, locked))
+	writeJSON(w, 200, map[string]any{"snapshot": updated})
 }

@@ -589,6 +589,20 @@ const en: Record<string, string> = {
   "游玩时间": "Playtime",
   "地点": "Location",
   "队伍": "Party",
+  "已锁定": "Locked",
+  "解锁": "Unlock",
+  "锁定": "Lock",
+  "编辑快照": "Edit snapshot",
+  "快照名称": "Snapshot name",
+  "备注": "Note",
+  "锁定此快照（自动清理与手动淘汰都会跳过它）": "Lock this snapshot (skipped by automatic cleanup and manual eviction)",
+  "请输入快照名称": "Please enter a snapshot name",
+  "快照已更新": "Snapshot updated",
+  "保存快照失败": "Failed to save snapshot",
+  "已解锁快照": "Snapshot unlocked",
+  "已锁定快照": "Snapshot locked",
+  "删除已锁定快照": "Delete locked snapshot",
+  "强制删除": "Force delete",
 };
 
 export function t(zh: string, vars?: Record<string, string | number>): string {

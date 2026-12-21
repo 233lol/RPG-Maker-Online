@@ -19,11 +19,12 @@ import (
 var emptyBlob = []byte{}
 
 var (
-	errNotFound      = errors.New("not found")
-	errConflict      = errors.New("conflict")
-	errQuotaExceeded = errors.New("quota exceeded")
-	errSnapshotLimit = errors.New("snapshot limit reached")
-	errNoSaves       = errors.New("no saves")
+	errNotFound       = errors.New("not found")
+	errConflict       = errors.New("conflict")
+	errQuotaExceeded  = errors.New("quota exceeded")
+	errSnapshotLimit  = errors.New("snapshot limit reached")
+	errNoSaves        = errors.New("no saves")
+	errSnapshotLocked = errors.New("snapshot is locked")
 )
 
 type Store struct {
@@ -409,6 +410,9 @@ func (s *Store) migrate() error {
 	}
 	if err := s.ensureColumn("save_snapshots", "auto", "INTEGER NOT NULL DEFAULT 0"); err != nil {
 		return fmt.Errorf("migrate save_snapshots.auto: %w", err)
+	}
+	if err := s.ensureColumn("save_snapshots", "locked", "INTEGER NOT NULL DEFAULT 0"); err != nil {
+		return fmt.Errorf("migrate save_snapshots.locked: %w", err)
 	}
 	// Move legacy inline save blobs into save_blobs so identical content is
 	// stored only once and all read paths can fall back transparently.

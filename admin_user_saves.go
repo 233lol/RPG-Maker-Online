@@ -241,8 +241,12 @@ func (a *App) handleAdminUserSnapshots(w http.ResponseWriter, r *http.Request, u
 	}
 	switch {
 	case len(parts) == 1 && r.Method == http.MethodDelete:
-		if err := a.store.DeleteSnapshot(uid, gid, sid); errors.Is(err, errNotFound) {
+		force := r.URL.Query().Get("force") == "1" || r.URL.Query().Get("force") == "true"
+		if err := a.store.DeleteSnapshot(uid, gid, sid, force); errors.Is(err, errNotFound) {
 			writeError(w, 404, "快照不存在")
+			return
+		} else if errors.Is(err, errSnapshotLocked) {
+			writeError(w, 409, "快照已锁定，请先解锁或确认强制删除")
 			return
 		} else if err != nil {
 			writeError(w, 500, "删除快照失败")

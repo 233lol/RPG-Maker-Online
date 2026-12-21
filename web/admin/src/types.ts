@@ -183,6 +183,7 @@ export interface Snapshot {
   file_count: number;
   total_size: number;
   auto: boolean;
+  locked: boolean;
   created_at: number;
 }
 
