@@ -2,7 +2,7 @@
 import { computed, onMounted, ref } from "vue";
 import { useRouter } from "vue-router";
 import { ElMessage, ElMessageBox } from "element-plus";
-import { Refresh, Search, Plus, Delete, Monitor, FolderOpened, VideoPlay, Download } from "@element-plus/icons-vue";
+import { Refresh, Search, Plus, Delete, Monitor, FolderOpened, VideoPlay, Download, Upload } from "@element-plus/icons-vue";
 import { api } from "../api";
 import type { AdminInfo, Candidate, GameListResponse, GameSummary } from "../types";
 import { t } from "../i18n";
@@ -173,6 +173,42 @@ function formatBytes(n: number): string {
 function downloadBackup() {
   window.location.href = "/api/v1/admin/backup";
 }
+
+const restoreInput = ref<HTMLInputElement | null>(null);
+const restoring = ref(false);
+
+function pickRestoreBackup() {
+  restoreInput.value?.click();
+}
+
+async function onRestoreFileSelected(ev: Event) {
+  const input = ev.target as HTMLInputElement;
+  const files = Array.from(input.files || []);
+  input.value = "";
+  if (!files.length) return;
+  const file = files[0];
+  try {
+    await ElMessageBox.confirm(
+      `确定从备份文件“${file.name}”恢复数据库吗？当前全部账号、游戏、存档、快照与设置都会被备份内容替换；恢复完成后所有会话会被注销，需要重新登录。`,
+      "从备份恢复数据库",
+      { type: "warning", confirmButtonText: "恢复数据库", cancelButtonText: "取消", confirmButtonClass: "el-button--danger" }
+    );
+  } catch {
+    return;
+  }
+  restoring.value = true;
+  try {
+    await api("/admin/restore", { method: "POST", body: file, headers: { "Content-Type": "application/octet-stream" } });
+    ElMessage.success("数据库已恢复，请重新登录");
+    window.setTimeout(() => {
+      window.location.href = "/login";
+    }, 700);
+  } catch (e: any) {
+    ElMessage.error(e?.message || "恢复备份失败");
+  } finally {
+    restoring.value = false;
+  }
+}
 </script>
 
 <template>
@@ -183,10 +219,17 @@ function downloadBackup() {
         <h1>{{ t("游戏管理") }}</h1>
         <p class="sub">{{ t("扫描服务器上的 RPG Maker MV / MZ 游戏并原地只读登记；原始游戏目录不会被复制或修改。") }}</p>
       </div>
-      <el-button class="backup-btn" :title="t('下载包含全部账号、游戏、存档、历史版本与快照的 SQLite 在线备份')" @click="downloadBackup">
-        <el-icon><Download /></el-icon>
-        <span>{{ t("下载数据库备份") }}</span>
-      </el-button>
+      <div class="backup-actions">
+        <el-button class="backup-btn" :title="t('下载包含全部账号、游戏、存档、历史版本与快照的 SQLite 在线备份')" @click="downloadBackup">
+          <el-icon><Download /></el-icon>
+          <span>{{ t("下载数据库备份") }}</span>
+        </el-button>
+        <el-button :loading="restoring" :title="t('上传 SQLite 备份文件并恢复数据库')" @click="pickRestoreBackup">
+          <el-icon><Upload /></el-icon>
+          <span>{{ t("从备份恢复") }}</span>
+        </el-button>
+        <input ref="restoreInput" type="file" accept=".db,application/octet-stream" style="display: none" @change="onRestoreFileSelected" />
+      </div>
     </div>
 
     <section class="panel scan-panel">
@@ -578,5 +621,11 @@ section {
   .games-panel {
     padding: 18px 16px;
   }
+}
+.backup-actions {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
 }
 </style>

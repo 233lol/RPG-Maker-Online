@@ -33,6 +33,9 @@ type Config struct {
 	AutoSnapshotHours int
 	AutoSnapshotKeep  int
 	HistoryMaxAgeDays int
+	BackupDir         string
+	BackupHours       int
+	BackupKeep        int
 }
 
 func env(key, fallback string) string {
@@ -102,6 +105,9 @@ func loadConfig() Config {
 	flag.IntVar(&cfg.AutoSnapshotHours, "auto-snapshot-hours", envNonNegInt("RMO_AUTO_SNAPSHOT_HOURS", 24), "automatic snapshot interval in hours (0 disables)")
 	flag.IntVar(&cfg.AutoSnapshotKeep, "auto-snapshot-keep", envInt("RMO_AUTO_SNAPSHOT_KEEP", 5), "automatic snapshots kept per user and game")
 	flag.IntVar(&cfg.HistoryMaxAgeDays, "history-max-age-days", envNonNegInt("RMO_HISTORY_MAX_AGE_DAYS", 0), "delete save revisions older than this many days (0 keeps all)")
+	flag.StringVar(&cfg.BackupDir, "backup-dir", env("RMO_BACKUP_DIR", ""), "directory for automatic backups (default <data>/backups)")
+	flag.IntVar(&cfg.BackupHours, "backup-hours", envNonNegInt("RMO_BACKUP_HOURS", 24), "automatic database backup interval in hours (0 disables)")
+	flag.IntVar(&cfg.BackupKeep, "backup-keep", envInt("RMO_BACKUP_KEEP", 7), "number of automatic database backups to keep")
 	flag.Parse()
 
 	if cfg.SnapshotLimit < 1 {
@@ -122,6 +128,12 @@ func loadConfig() Config {
 	if cfg.LoginLockMinutes < 1 {
 		cfg.LoginLockMinutes = 1
 	}
+	if cfg.BackupHours < 0 {
+		cfg.BackupHours = 0
+	}
+	if cfg.BackupKeep < 1 {
+		cfg.BackupKeep = 1
+	}
 	cfg.MaxSaveBytes *= 1024 * 1024
 	for _, r := range strings.Split(roots, ";") {
 		r = strings.TrimSpace(r)
@@ -131,6 +143,11 @@ func loadConfig() Config {
 	}
 	if abs, err := filepath.Abs(cfg.DataDir); err == nil {
 		cfg.DataDir = abs
+	}
+	if cfg.BackupDir == "" {
+		cfg.BackupDir = filepath.Join(cfg.DataDir, "backups")
+	} else if abs, err := filepath.Abs(cfg.BackupDir); err == nil {
+		cfg.BackupDir = abs
 	}
 	if cfg.CheatDir != "" {
 		if abs, err := filepath.Abs(cfg.CheatDir); err == nil {

@@ -21,6 +21,8 @@ const actionLabels: Record<string, string> = {
   game_cover_delete: "移除游戏封面",
   import_local_saves: "导入原目录存档",
   backup_download: "下载数据库备份",
+  backup_auto: "自动备份数据库",
+  backup_restore: "从备份恢复数据库",
   save_import: "导入存档",
   save_export: "导出存档",
   save_delete: "删除存档",
@@ -43,7 +45,7 @@ export function auditActionLabel(action: string): string {
 }
 
 export function auditActionType(action: string): "success" | "warning" | "danger" | "info" {
-  if (["login_failed", "user_delete", "user_force_logout", "game_delete", "save_delete", "snapshot_delete", "review_delete", "announcement_delete"].includes(action)) return "danger";
+  if (["login_failed", "user_delete", "user_force_logout", "game_delete", "save_delete", "snapshot_delete", "review_delete", "announcement_delete", "backup_restore"].includes(action)) return "danger";
   if (["password_change", "user_update", "session_revoke", "snapshot_restore", "save_restore", "import_local_saves", "announcement_update", "totp_disable"].includes(action)) return "warning";
   if (["setup", "login", "register", "user_create", "game_register", "announcement_create", "totp_enable"].includes(action)) return "success";
   return "info";

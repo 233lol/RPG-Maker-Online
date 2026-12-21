@@ -555,6 +555,9 @@ const en: Record<string, string> = {
   "历史版本、快照与插件存储按逻辑大小统计；相同内容块在数据库中只保存一份。":
     "Revisions, snapshots and plugin storage are counted as logical bytes; identical content blocks are stored only once in the database.",
   "全生命周期 {n}": "Full lifecycle {n}",
+  "从备份恢复": "Restore from Backup",
+  "上传 SQLite 备份文件并恢复数据库": "Upload a SQLite backup file and restore the database",
+  "恢复备份失败": "Failed to restore backup",
 };
 
 export function t(zh: string, vars?: Record<string, string | number>): string {

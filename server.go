@@ -50,6 +50,22 @@ func (a *App) putCachedSummary(key string, s SaveSummary) {
 	a.summaryCache[key] = s
 }
 
+func (a *App) clearCaches() {
+	a.summaryMu.Lock()
+	a.summaryCache = map[string]SaveSummary{}
+	a.summaryMu.Unlock()
+	a.gameDataMu.Lock()
+	a.gameDataCache = map[gameDataCacheKey]*gameData{}
+	a.gameDataMu.Unlock()
+	a.bootMu.Lock()
+	a.bootCache = map[bootCacheKey]bootCacheEntry{}
+	a.bootCacheSize = 0
+	a.bootMu.Unlock()
+	a.loginMu.Lock()
+	a.loginAttempts = map[string]*loginAttempt{}
+	a.loginMu.Unlock()
+}
+
 func NewApp(cfg Config, store *Store) (*App, error) {
 	cheatFS, cheatEmbedded := embeddedCheatFS()
 	a := &App{cfg: cfg, store: store, web: adminDistFS(), summaryCache: map[string]SaveSummary{}, gameDataCache: map[gameDataCacheKey]*gameData{}, bootCache: map[bootCacheKey]bootCacheEntry{}, cheatFS: cheatFS, cheatEmbedded: cheatEmbedded, loginAttempts: map[string]*loginAttempt{}}
@@ -259,6 +275,13 @@ func main() {
 					log.Printf("prune old save revisions: %v", err)
 				} else if n > 0 {
 					log.Printf("pruned %d old save revision(s)", n)
+				}
+			}
+			if app.cfg.BackupHours > 0 {
+				if path, err := app.RunScheduledBackup(time.Now()); err != nil {
+					log.Printf("scheduled database backup: %v", err)
+				} else if path != "" {
+					log.Printf("database backup written: %s", path)
 				}
 			}
 		}

@@ -154,6 +154,11 @@ func (s *Store) CleanupExpired() error {
 	return nil
 }
 
+func (s *Store) Checkpoint() error {
+	_, err := s.db.Exec(`PRAGMA wal_checkpoint(TRUNCATE)`)
+	return err
+}
+
 func (s *Store) Close() error { return s.db.Close() }
 
 // BackupTo writes a consistent online backup of the SQLite database to path
