@@ -218,6 +218,34 @@ test("BroadcastChannel peers pull saves uploaded by another tab", async () => {
   }
 });
 
+test("lazy boot save files stay clean until loaded and then sync edits", async () => {
+  const calls: string[] = [];
+  (globalThis as any).fetch = async (url: string, init: any) => {
+    calls.push(`${init?.method || "GET"} ${url}`);
+    return fakeResponse(200, { version: 3 });
+  };
+  const initial = [{ name: "lazy.rpgsave", version: 2 }];
+  let loadedVersion = 2;
+  const vfs = new VirtualFS("/rpg", "/rpg/www", initial, () => null, undefined, (name) => {
+    if (name !== "lazy.rpgsave") return null;
+    return { bytes: new Uint8Array([1, 2]), version: loadedVersion };
+  });
+  const syncer = new Syncer({ apiBase: "/_rmo/api" }, vfs, initial, []);
+  vfs.onLocalChange = (name) => syncer.markDirty(name);
+  vfs.onSaveLoaded = (name, bytes, version) => syncer.setLoadedFromServer(name, bytes, version);
+  assert.equal(vfs.exists("/rpg/www/save/lazy.rpgsave"), true);
+  assert.deepEqual(vfs.readdir("/rpg/www/save"), ["lazy.rpgsave"]);
+  assert.equal(syncer.snapshot().pending, 0);
+  assert.deepEqual(Array.from(vfs.readFileBytes("/rpg/www/save/lazy.rpgsave") || []), [1, 2]);
+  assert.equal(syncer.snapshot().pending, 0);
+  vfs.writeFileBytes("/rpg/www/save/lazy.rpgsave", new Uint8Array([9]));
+  assert.equal(syncer.snapshot().pending, 1);
+  await (syncer as any).run();
+  assert.equal(calls.length, 1);
+  assert.match(calls[0], /^PUT /);
+  assert.equal(loadedVersion, 2);
+});
+
 test("discardPending removes journaled save changes", async () => {
   const store = installLocalStorage();
   const vfs = new VirtualFS("/rpg", "/rpg/www", [], () => null);

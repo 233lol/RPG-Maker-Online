@@ -178,8 +178,10 @@ type runtimeBoot struct {
 type bootFile struct {
 	Name    string `json:"name"`
 	Version int64  `json:"version"`
-	Data    string `json:"data"`
+	Data    string `json:"data,omitempty"`
 }
+
+const bootLazyBytesThreshold = 2 << 20
 
 // serveGameHost handles all requests on a per-game subdomain.
 func (a *App) serveGameHost(w http.ResponseWriter, r *http.Request, key string) {
@@ -354,9 +356,18 @@ func etagMatches(header, etag string) bool {
 }
 
 func (a *App) buildBootPayload(g Game, u User, managerURL, revision string, metas []SaveMeta, files []SnapshotFile, storage []StorageEntry, prefs json.RawMessage, prefsVersion int64) ([]byte, error) {
+	var totalSaveBytes int64
+	for _, f := range files {
+		totalSaveBytes += int64(len(f.Data))
+	}
+	lazySaveData := totalSaveBytes > bootLazyBytesThreshold
 	bootFiles := make([]bootFile, 0, len(files))
 	for _, f := range files {
-		bootFiles = append(bootFiles, bootFile{Name: f.Name, Version: f.Version, Data: base64.StdEncoding.EncodeToString(f.Data)})
+		bf := bootFile{Name: f.Name, Version: f.Version}
+		if !lazySaveData {
+			bf.Data = base64.StdEncoding.EncodeToString(f.Data)
+		}
+		bootFiles = append(bootFiles, bf)
 	}
 	tombstones := make([]SnapshotTombstone, 0)
 	for _, m := range metas {

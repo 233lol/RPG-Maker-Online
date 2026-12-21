@@ -8,6 +8,30 @@ import (
 	"testing"
 )
 
+func TestBootPayloadOmitsLargeSaveData(t *testing.T) {
+	env := newTestEnv(t)
+	game := Game{ID: 1, Key: "g", Name: "G", Engine: "mv"}
+	big := SnapshotFile{Name: "big.rpgsave", Version: 3, Data: make([]byte, bootLazyBytesThreshold+1)}
+	payload, err := env.app.buildBootPayload(game, User{ID: 1, Username: "u"}, "", "rev", nil, []SnapshotFile{big}, nil, nil, 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	text := string(payload)
+	if !strings.Contains(text, `"name":"big.rpgsave"`) || !strings.Contains(text, `"version":3`) {
+		t.Fatalf("lazy boot payload missing file metadata: %s", text[:min(len(text), 200)])
+	}
+	if strings.Contains(text, `"data":`) {
+		t.Fatal("large boot payload should omit inline save data")
+	}
+	small, err := env.app.buildBootPayload(game, User{ID: 1, Username: "u"}, "", "rev", nil, []SnapshotFile{{Name: "s.rpgsave", Version: 1, Data: []byte("hi")}}, nil, nil, 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(string(small), `"data":"aGk="`) {
+		t.Fatalf("small boot payload should keep inline save data: %s", string(small))
+	}
+}
+
 func TestBootJSEtagRevalidationAndInvalidation(t *testing.T) {
 	env := newTestEnv(t)
 	env.setupAndRegister()

@@ -168,6 +168,7 @@ export class Syncer {
   private retryDelay = 1000;
   private conflicts: ConflictInfo[] = [];
   private conflicted = new Set<string>();
+  private lazyNames = new Set<string>();
   private requestTimeoutMs = 30000;
   private listeners = new Set<(s: SyncSnapshot) => void>();
   private started = false;
@@ -180,7 +181,7 @@ export class Syncer {
   constructor(
     boot: BootLike,
     vfs: VirtualFS,
-    initial: { name: string; version: number; bytes: Uint8Array }[],
+    initial: { name: string; version: number; bytes?: Uint8Array }[],
     tombstones: { name: string; version: number }[] = []
   ) {
     this.vfs = vfs;
@@ -188,6 +189,7 @@ export class Syncer {
     for (const f of initial) {
       this.synced.set(f.name, { version: f.version, bytes: f.bytes, deleted: false });
       this.initial.set(f.name, { version: f.version, bytes: f.bytes, deleted: false });
+      if (!f.bytes) this.lazyNames.add(f.name);
     }
     for (const t of tombstones) {
       this.synced.set(t.name, { version: t.version, deleted: true });
@@ -288,8 +290,18 @@ export class Syncer {
     });
   }
 
+  /** Called by VirtualFS after a lazily loaded save file arrives from the server. */
+  setLoadedFromServer(name: string, bytes: Uint8Array, version: number | null) {
+    this.lazyNames.delete(name);
+    const prev = this.synced.get(name);
+    const v = version && version > 0 ? version : prev?.version ?? 0;
+    this.synced.set(name, { version: v, bytes, deleted: false });
+    this.invalidateOps();
+  }
+
   /** Called by VirtualFS for each save-directory mutation. */
   markDirty(name: string) {
+    if (!this.vfs.isLazySave(name)) this.lazyNames.delete(name);
     this.invalidateOps();
     this.writeJournal(name);
     if (this.state === "auth") {
@@ -365,6 +377,7 @@ export class Syncer {
   }
 
   private hasLocalChange(name: string): boolean {
+    if (this.lazyNames.has(name) && !this.vfs.files.has(name)) return false;
     const l = this.vfs.files.get(name);
     const s = this.synced.get(name);
     if (l) {
@@ -469,6 +482,7 @@ export class Syncer {
               changed = true;
             }
           } else if (s.version !== meta.version) {
+            this.lazyNames.delete(name);
             this.vfs.deleteLocalFile(name);
             this.synced.set(name, { version: meta.version, deleted: true });
             changed = true;
@@ -483,6 +497,7 @@ export class Syncer {
         }
         if (this.hasLocalChange(name)) continue;
         const version = fetched.version ?? meta.version;
+        this.lazyNames.delete(name);
         if (s && !s.deleted && s.bytes && bytesEqual(fetched.bytes, s.bytes)) {
           this.synced.set(name, { version, bytes: s.bytes, deleted: false });
         } else {
@@ -553,6 +568,7 @@ export class Syncer {
     if (rec.deleted) {
       // Only an active server file with the same version can be deleted by recovery.
       if (server && !server.deleted && server.version === rec.baseVersion) {
+        this.lazyNames.delete(name);
         this.vfs.deleteLocalFile(name);
         return true;
       }
@@ -566,6 +582,7 @@ export class Syncer {
     // A matching tombstone version means the file was recreated after a delete.
     if (server && server.deleted) {
       if (server.version === rec.baseVersion) {
+        this.lazyNames.delete(name);
         this.vfs.setLocalFile(name, bytes);
         return true;
       }
@@ -574,6 +591,7 @@ export class Syncer {
     }
     if (!server) {
       if (rec.baseVersion === 0) {
+        this.lazyNames.delete(name);
         this.vfs.setLocalFile(name, bytes);
         return true;
       }
@@ -581,6 +599,7 @@ export class Syncer {
       return false;
     }
     if (server.version === rec.baseVersion && !bytesEqual(server.bytes, bytes)) {
+      this.lazyNames.delete(name);
       this.vfs.setLocalFile(name, bytes);
       return true;
     }
@@ -663,6 +682,7 @@ export class Syncer {
         continue;
       }
       if (this.conflicted.has(name)) continue;
+      if (this.lazyNames.has(name) && !l) continue;
       if (l) {
         if (!s) ops.push({ name, kind: "put", data: l, base: 0 });
         else if (s.deleted) ops.push({ name, kind: "put", data: l, base: s.version });

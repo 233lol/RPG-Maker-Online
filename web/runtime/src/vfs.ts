@@ -3,7 +3,7 @@ import { base64ToBytes, bytesToBase64 } from "./util";
 
 export interface InitialFile {
   name: string;
-  bytes: Uint8Array;
+  bytes?: Uint8Array;
   version: number;
 }
 
@@ -13,6 +13,11 @@ export interface AssetDirEntry {
   dir: boolean;
 }
 export type AssetDirLoader = (relUrlPath: string) => AssetDirEntry[] | null;
+export interface LoadedSaveFile {
+  bytes: Uint8Array;
+  version: number | null;
+}
+export type SaveFileLoader = (name: string) => LoadedSaveFile | null;
 
 interface StatInfo {
   isDirectory(): boolean;
@@ -79,6 +84,7 @@ export class VirtualFS {
   readonly saveDir: string;
   readonly settingsDir: string;
   readonly files = new Map<string, Uint8Array>();
+  private lazySaves = new Map<string, number>();
   private scratch = new Map<string, Uint8Array>();
   private scratchDirs = new Set<string>();
   private assetCache = new Map<string, Uint8Array>();
@@ -90,6 +96,7 @@ export class VirtualFS {
   private mtimes = new Map<string, number>();
   private loader: AssetLoader;
   private dirLoader?: AssetDirLoader;
+  private saveLoader?: SaveFileLoader;
   private storageWarned = false;
   private warnedNestedSave = new Set<string>();
 
@@ -97,18 +104,29 @@ export class VirtualFS {
   onLocalChange: (name: string) => void = () => {};
   // Called for any virtual file/directory mutation (used by fs.watch/watchFile).
   onPathChange: (path: string, kind: "change" | "rename") => void = () => {};
+  // Called after a lazily boot-loaded save file is fetched from the server.
+  onSaveLoaded: (name: string, bytes: Uint8Array, version: number | null) => void = () => {};
   onWarn: (message: string) => void = () => {};
 
-  constructor(root: string, webroot: string, initial: InitialFile[], loader: AssetLoader, dirLoader?: AssetDirLoader) {
+  constructor(
+    root: string,
+    webroot: string,
+    initial: InitialFile[],
+    loader: AssetLoader,
+    dirLoader?: AssetDirLoader,
+    saveLoader?: SaveFileLoader
+  ) {
     this.root = path.normalize(root);
     this.webroot = path.normalize(webroot);
     this.saveDir = path.join(this.webroot, "save");
     this.settingsDir = path.join(this.webroot, "cheat-settings");
     this.loader = loader;
     this.dirLoader = dirLoader;
+    this.saveLoader = saveLoader;
     const now = Date.now();
     for (const f of initial) {
-      this.files.set(f.name, f.bytes);
+      if (f.bytes) this.files.set(f.name, f.bytes);
+      else this.lazySaves.set(f.name, f.version);
       this.mtimes.set(this.saveDir + "/" + f.name, now);
     }
     this.scratchDirs.add("/");
@@ -193,14 +211,43 @@ export class VirtualFS {
     if (this.scratchDirs.has(n)) return true;
     if (this.isDirectoryRaw(n)) return true;
     const name = this.saveNameOf(n);
-    if (name) return this.files.has(name);
+    if (name) return this.files.has(name) || this.lazySaves.has(name);
     if (this.readFileBytesRaw(n) !== null) return true;
     return false;
   }
 
+  isLazySave(name: string): boolean {
+    return this.lazySaves.has(name);
+  }
+
+  private loadLazySave(name: string): Uint8Array | null {
+    if (!this.lazySaves.has(name)) return null;
+    let loaded: LoadedSaveFile | null = null;
+    try {
+      loaded = this.saveLoader ? this.saveLoader(name) : null;
+    } catch {
+      loaded = null;
+    }
+    if (!loaded) return null;
+    this.lazySaves.delete(name);
+    this.files.set(name, loaded.bytes);
+    const full = this.saveDir + "/" + name;
+    this.mtimes.set(full, Date.now());
+    try {
+      this.onSaveLoaded(name, loaded.bytes, loaded.version);
+    } catch {
+      /* ignore listener errors */
+    }
+    return loaded.bytes;
+  }
+
   private readFileBytesRaw(n: string): Uint8Array | null {
     const name = this.saveNameOf(n);
-    if (name) return this.files.get(name) ?? null;
+    if (name) {
+      if (this.files.has(name)) return this.files.get(name)!;
+      if (this.lazySaves.has(name)) return this.loadLazySave(name);
+      return null;
+    }
     const data = this.scratch.get(n);
     if (data) return data;
     if (this.scratchDirs.has(n)) return null;
@@ -416,6 +463,7 @@ export class VirtualFS {
     const n = this.resolvePath(p, true);
     const name = this.saveNameOf(n);
     if (name) {
+      this.lazySaves.delete(name);
       this.files.set(name, bytes);
       this.mtimes.set(n, Date.now());
       this.onLocalChange(name);
@@ -444,6 +492,7 @@ export class VirtualFS {
 
   /** Used by journal recovery / remote pull; does not fire sync change notifications. */
   setLocalFile(name: string, bytes: Uint8Array): void {
+    this.lazySaves.delete(name);
     this.files.set(name, bytes);
     const full = this.saveDir + "/" + name;
     this.mtimes.set(full, Date.now());
@@ -451,6 +500,7 @@ export class VirtualFS {
   }
 
   deleteLocalFile(name: string): void {
+    this.lazySaves.delete(name);
     this.files.delete(name);
     const full = this.saveDir + "/" + name;
     this.mtimes.delete(full);
@@ -468,7 +518,10 @@ export class VirtualFS {
     }
     const name = this.saveNameOf(n);
     if (name) {
-      if (!this.files.has(name)) throw fsError("ENOENT", `ENOENT: no such file, unlink '${p}'`);
+      if (!this.files.has(name) && !this.lazySaves.has(name)) {
+        throw fsError("ENOENT", `ENOENT: no such file, unlink '${p}'`);
+      }
+      this.lazySaves.delete(name);
       this.files.delete(name);
       this.mtimes.delete(n);
       this.onLocalChange(name);
@@ -588,6 +641,7 @@ export class VirtualFS {
     };
     if (n === this.saveDir) {
       for (const k of this.files.keys()) names.add(k);
+      for (const k of this.lazySaves.keys()) names.add(k);
     }
     for (const k of this.scratch.keys()) add(k);
     for (const k of this.scratchDirs) add(k);

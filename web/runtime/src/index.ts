@@ -15,7 +15,7 @@ interface Boot {
   user: { id: number; username: string };
   virtual: { root: string; webroot: string };
   apiBase: string;
-  files: { name: string; version: number; data: string }[];
+  files: { name: string; version: number; data?: string }[];
   tombstones?: { name: string; version: number }[];
   storage?: StorageBootEntry[];
   prefs?: Record<string, any>;
@@ -76,12 +76,11 @@ declare global {
   }
 
   // ---------- initial files from the server snapshot ----------
-  const decoded = (boot.files || []).map((f) => ({
+  const initial = (boot.files || []).map((f) => ({
     name: f.name,
     version: f.version,
-    bytes: base64ToBytes(f.data),
+    bytes: typeof f.data === "string" ? base64ToBytes(f.data) : undefined,
   }));
-  const initial = decoded.map((f) => ({ name: f.name, version: f.version, bytes: f.bytes }));
 
   // ---------- read-only access to original game assets for fake fs ----------
   const assetLoader = (rel: string): Uint8Array | null => {
@@ -121,7 +120,23 @@ declare global {
     return null;
   };
 
-  const vfs = new VirtualFS(boot.virtual.root, boot.virtual.webroot, initial, assetLoader, assetDirLoader);
+  const saveLoader = (name: string) => {
+    try {
+      const xhr = new XMLHttpRequest();
+      xhr.open("GET", boot.apiBase + "/files/" + encodeURIComponent(name), false);
+      xhr.responseType = "arraybuffer";
+      xhr.send();
+      if (xhr.status >= 200 && xhr.status < 300 && xhr.response) {
+        const bytes = new Uint8Array(xhr.response as ArrayBuffer);
+        const v = Number(xhr.getResponseHeader("X-RMO-Version"));
+        return { bytes, version: Number.isFinite(v) && v > 0 ? v : null };
+      }
+    } catch {
+      /* missing or blocked */
+    }
+    return null;
+  };
+  const vfs = new VirtualFS(boot.virtual.root, boot.virtual.webroot, initial, assetLoader, assetDirLoader, saveLoader);
   // Warm common asset directory listings asynchronously so later fs.readdir /
   // stat calls do not need a blocking synchronous XHR.
   try {
@@ -147,6 +162,7 @@ declare global {
   }
   const syncer = new Syncer(boot, vfs, initial, boot.tombstones || []);
   vfs.onLocalChange = (name) => syncer.markDirty(name);
+  vfs.onSaveLoaded = (name, bytes, version) => syncer.setLoadedFromServer(name, bytes, version);
 
   // ---------- diagnostics ----------
   const reported = new Set<string>();
