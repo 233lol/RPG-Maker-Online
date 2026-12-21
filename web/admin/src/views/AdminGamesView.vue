@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, onMounted, ref } from "vue";
+import { computed, onMounted, reactive, ref } from "vue";
 import { useRouter } from "vue-router";
 import { ElMessage, ElMessageBox } from "element-plus";
 import { Refresh, Search, Plus, Delete, Monitor, FolderOpened, VideoPlay, Download, Upload } from "@element-plus/icons-vue";
@@ -20,6 +20,54 @@ const adding = ref(false);
 const resultNote = ref("");
 const busyId = ref<number | null>(null);
 const failedIcons = ref<Record<number, boolean>>({});
+const selectedGameIds = ref<number[]>([]);
+const batchVisible = ref(false);
+const batchSaving = ref(false);
+const batchForm = reactive({ enabledMode: "keep" as "keep" | "enable" | "disable", tagsAdd: "", tagsRemove: "", clearTags: false });
+
+function onGameSelectionChange(rows: GameSummary[]) {
+  selectedGameIds.value = rows.map((r) => r.id);
+}
+
+function openBatchDialog(rows: GameSummary[]) {
+  if (!rows.length) {
+    ElMessage.warning(t("请先勾选要操作的游戏"));
+    return;
+  }
+  batchForm.enabledMode = "keep";
+  batchForm.tagsAdd = "";
+  batchForm.tagsRemove = "";
+  batchForm.clearTags = false;
+  batchVisible.value = true;
+}
+
+async function submitBatch() {
+  if (batchForm.enabledMode === "keep" && !batchForm.tagsAdd.trim() && !batchForm.tagsRemove.trim() && !batchForm.clearTags) {
+    ElMessage.warning(t("没有需要修改的内容"));
+    return;
+  }
+  batchSaving.value = true;
+  try {
+    const res = await api<{ updated: number }>("/admin/games/batch", {
+      method: "POST",
+      body: {
+        ids: selectedGameIds.value,
+        enabled: batchForm.enabledMode === "keep" ? null : batchForm.enabledMode === "enable",
+        tags_add: batchForm.tagsAdd.trim(),
+        tags_remove: batchForm.tagsRemove.trim(),
+        clear_tags: batchForm.clearTags,
+      },
+    });
+    ElMessage.success(t("已更新 {n} 个游戏", { n: res.updated }));
+    batchVisible.value = false;
+    selectedGameIds.value = [];
+    await loadGames(true);
+  } catch (e: any) {
+    ElMessage.error(e?.message || t("批量更新失败"));
+  } finally {
+    batchSaving.value = false;
+  }
+}
 
 async function loadGames(silent = false) {
   if (!silent) loadingGames.value = true;
@@ -323,13 +371,19 @@ async function onRestoreFileSelected(ev: Event) {
           <h2>{{ t("已登记游戏") }} <em>{{ games.length }}</em></h2>
           <p>停用后普通玩家看不到该游戏，管理员仍可在游戏库中看到；启动次数与存档数据保持不变。</p>
         </div>
-        <el-button :loading="loadingGames" @click="loadGames()">
-          <el-icon><Refresh /></el-icon>
-          <span>刷新</span>
-        </el-button>
+        <div class="head-actions">
+          <el-button v-if="selectedGameIds.length" type="primary" plain @click="openBatchDialog(games.filter((g) => selectedGameIds.includes(g.id)))">
+            {{ t("批量操作") }} ({{ selectedGameIds.length }})
+          </el-button>
+          <el-button :loading="loadingGames" @click="loadGames()">
+            <el-icon><Refresh /></el-icon>
+            <span>刷新</span>
+          </el-button>
+        </div>
       </div>
 
-      <el-table v-if="games.length" :data="games" style="width: 100%">
+      <el-table v-if="games.length" :data="games" row-key="id" style="width: 100%" @selection-change="onGameSelectionChange">
+        <el-table-column type="selection" width="46" />
         <el-table-column label="游戏" min-width="250">
           <template #default="{ row }">
             <div class="game-cell">
@@ -373,10 +427,45 @@ async function onRestoreFileSelected(ev: Event) {
         <p>在上方输入游戏所在目录并扫描，勾选检测到的游戏后点击“登记所选”。</p>
       </div>
     </section>
+
+    <el-dialog v-model="batchVisible" :title="t('批量编辑游戏')" width="min(520px, 94vw)">
+      <p class="batch-tip">{{ t("将对选中的 {n} 个游戏应用以下修改。", { n: selectedGameIds.length }) }}</p>
+      <el-form label-position="top">
+        <el-form-item :label="t('启用状态')">
+          <el-radio-group v-model="batchForm.enabledMode">
+            <el-radio-button value="keep">{{ t("不修改") }}</el-radio-button>
+            <el-radio-button value="enable">{{ t("启用") }}</el-radio-button>
+            <el-radio-button value="disable">{{ t("停用") }}</el-radio-button>
+          </el-radio-group>
+        </el-form-item>
+        <el-form-item :label="t('添加标签')">
+          <el-input v-model="batchForm.tagsAdd" :placeholder="t('用逗号或空格分隔多个标签')" />
+        </el-form-item>
+        <el-form-item :label="t('移除标签')">
+          <el-input v-model="batchForm.tagsRemove" :placeholder="t('用逗号或空格分隔多个标签')" />
+        </el-form-item>
+        <el-form-item>
+          <el-checkbox v-model="batchForm.clearTags">{{ t("清空原有标签后再应用上面的变更") }}</el-checkbox>
+        </el-form-item>
+      </el-form>
+      <template #footer>
+        <el-button @click="batchVisible = false">{{ t("取消") }}</el-button>
+        <el-button type="primary" :loading="batchSaving" @click="submitBatch">{{ t("应用修改") }}</el-button>
+      </template>
+    </el-dialog>
   </div>
 </template>
 
 <style scoped>
+.head-actions {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+.batch-tip {
+  margin: 0 0 12px;
+  color: var(--muted);
+}
 section {
   margin-bottom: 18px;
 }

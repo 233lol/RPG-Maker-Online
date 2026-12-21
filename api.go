@@ -805,6 +805,8 @@ func (a *App) apiAdmin(w http.ResponseWriter, r *http.Request) {
 			a.audit(r, &u, "", "game_register", "登记游戏："+strings.Join(names, "、"))
 		}
 		writeJSON(w, 200, map[string]any{"added": added, "skipped": skipped, "failed": failed})
+	case rest == "games/batch" && r.Method == http.MethodPost:
+		a.handleAdminBatchGames(w, r, u)
 	case rest == "users" || strings.HasPrefix(rest, "users/"):
 		a.apiAdminUsers(w, r)
 	case strings.HasPrefix(rest, "games/"):
@@ -1012,4 +1014,102 @@ func (a *App) handleLaunch(w http.ResponseWriter, r *http.Request) {
 	target := a.gameOrigin(r, g.Key) + "/_rmo/enter?ticket=" + ticket
 	w.Header().Set("Cache-Control", "no-store")
 	http.Redirect(w, r, target, http.StatusSeeOther)
+}
+
+func splitGameTags(s string) []string {
+	parts := strings.FieldsFunc(s, func(r rune) bool {
+		return r == ',' || r == '，' || r == ';' || r == '；' || r == ' ' || r == '\t' || r == '\n'
+	})
+	out := make([]string, 0, len(parts))
+	seen := map[string]bool{}
+	for _, p := range parts {
+		p = strings.TrimSpace(p)
+		if p == "" || seen[p] {
+			continue
+		}
+		seen[p] = true
+		out = append(out, p)
+	}
+	return out
+}
+
+func mergeGameTags(existing string, add, remove string) string {
+	removeSet := map[string]bool{}
+	for _, t := range splitGameTags(remove) {
+		removeSet[t] = true
+	}
+	out := []string{}
+	seen := map[string]bool{}
+	for _, t := range append(splitGameTags(existing), splitGameTags(add)...) {
+		if removeSet[t] || seen[t] {
+			continue
+		}
+		seen[t] = true
+		out = append(out, t)
+	}
+	return strings.Join(out, ", ")
+}
+
+func (a *App) handleAdminBatchGames(w http.ResponseWriter, r *http.Request, admin User) {
+	var req struct {
+		IDs       []int64 `json:"ids"`
+		Enabled   *bool   `json:"enabled"`
+		TagsAdd   string  `json:"tags_add"`
+		TagsRem   string  `json:"tags_remove"`
+		ClearTags bool    `json:"clear_tags"`
+	}
+	if err := readJSON(r, &req); err != nil {
+		writeError(w, 400, "请求格式错误")
+		return
+	}
+	if len(req.IDs) == 0 || len(req.IDs) > 500 {
+		writeError(w, 400, "请选择 1-500 个游戏")
+		return
+	}
+	if req.Enabled == nil && strings.TrimSpace(req.TagsAdd) == "" && strings.TrimSpace(req.TagsRem) == "" && !req.ClearTags {
+		writeError(w, 400, "没有需要修改的内容")
+		return
+	}
+	if len(splitGameTags(req.TagsAdd)) > 20 || len(splitGameTags(req.TagsRem)) > 20 {
+		writeError(w, 400, "一次最多添加或移除 20 个标签")
+		return
+	}
+	updated := 0
+	names := []string{}
+	seen := map[int64]bool{}
+	for _, id := range req.IDs {
+		if seen[id] {
+			continue
+		}
+		seen[id] = true
+		g, err := a.store.GetGame(id)
+		if err != nil {
+			continue
+		}
+		enabled := g.Enabled
+		if req.Enabled != nil {
+			enabled = *req.Enabled
+		}
+		tags := g.Tags
+		if req.ClearTags {
+			tags = ""
+		}
+		tags = mergeGameTags(tags, req.TagsAdd, req.TagsRem)
+		if len(tags) > 200 {
+			writeError(w, 400, "标签太长："+g.Name)
+			return
+		}
+		if err := a.store.UpdateGameFields(g.ID, g.Name, g.Description, tags, enabled); err != nil {
+			writeError(w, 500, "保存失败："+g.Name)
+			return
+		}
+		updated++
+		names = append(names, g.Name)
+	}
+	if updated == 0 {
+		writeError(w, 404, "没有找到要修改的游戏")
+		return
+	}
+	a.audit(r, &admin, "", "game_batch_update", fmt.Sprintf("批量更新 %d 个游戏：%s", updated, strings.Join(names, "、")))
+	writeJSON(w, 200, map[string]any{"updated": updated})
 }

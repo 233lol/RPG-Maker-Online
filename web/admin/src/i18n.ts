@@ -603,6 +603,19 @@ const en: Record<string, string> = {
   "已锁定快照": "Snapshot locked",
   "删除已锁定快照": "Delete locked snapshot",
   "强制删除": "Force delete",
+  "批量操作": "Batch actions",
+  "请先勾选要操作的游戏": "Select the games to act on first",
+  "已更新 {n} 个游戏": "Updated {n} games",
+  "批量更新失败": "Batch update failed",
+  "批量编辑游戏": "Batch edit games",
+  "将对选中的 {n} 个游戏应用以下修改。": "The following changes will be applied to the {n} selected games.",
+  "不修改": "No change",
+  "添加标签": "Add tags",
+  "移除标签": "Remove tags",
+  "用逗号或空格分隔多个标签": "Separate multiple tags with commas or spaces",
+  "清空原有标签后再应用上面的变更": "Clear existing tags before applying the changes above",
+  "应用修改": "Apply changes",
+  "没有需要修改的内容": "Nothing to change",
 };
 
 export function t(zh: string, vars?: Record<string, string | number>): string {
