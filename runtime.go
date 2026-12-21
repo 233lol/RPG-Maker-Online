@@ -225,7 +225,7 @@ func (a *App) serveGameHost(w http.ResponseWriter, r *http.Request, key string) 
 		a.serveInjectedIndex(w, r, g, u)
 		return
 	}
-	a.serveGameAsset(w, r, g)
+	a.serveGameAsset(w, r, g, u)
 }
 
 func (a *App) runtimeUnauthorized(w http.ResponseWriter, r *http.Request) {
@@ -427,7 +427,7 @@ func (a *App) serveEmbeddedCheatFile(w http.ResponseWriter, r *http.Request, nam
 	serveBytesCached(w, r, path.Base(clean), data, ct, "private, max-age=3600", "")
 }
 
-func (a *App) serveGameAsset(w http.ResponseWriter, r *http.Request, g Game) {
+func (a *App) serveGameAsset(w http.ResponseWriter, r *http.Request, g Game, u User) {
 	rawPath := r.URL.Path
 	if unsafePath(rawPath) {
 		http.NotFound(w, r)
@@ -435,7 +435,7 @@ func (a *App) serveGameAsset(w http.ResponseWriter, r *http.Request, g Game) {
 	}
 	relURL := strings.TrimPrefix(path.Clean("/"+rawPath), "/")
 	if relURL == "" || relURL == "." || relURL == "index.html" {
-		a.serveInjectedIndex(w, r, g, User{})
+		a.serveInjectedIndex(w, r, g, u)
 		return
 	}
 	first := strings.ToLower(strings.Split(relURL, "/")[0])
