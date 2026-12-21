@@ -83,7 +83,8 @@ async function loadGames(silent = false) {
 
 async function loadInfo() {
   try {
-    info.value = await api<AdminInfo>("/admin/info");
+    const res = await api<AdminInfo>("/admin/info");
+    info.value = { ...res, library_roots: res.library_roots || [] };
     if (!scanPath.value && info.value.library_roots.length) scanPath.value = info.value.library_roots[0];
   } catch (e: any) {
     ElMessage.error(e?.message || "读取配置失败");
@@ -289,7 +290,7 @@ async function onRestoreFileSelected(ev: Event) {
         </div>
       </div>
 
-      <div v-if="info?.library_roots.length" class="root-chips">
+      <div v-if="info?.library_roots?.length" class="root-chips">
         <span class="chips-label">{{ t("已配置根目录") }}</span>
         <button v-for="r in info.library_roots" :key="r" class="root-chip" :class="{ active: scanPath === r }" @click="useRoot(r)">
           {{ r }}

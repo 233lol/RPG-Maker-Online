@@ -745,8 +745,12 @@ func (a *App) apiAdmin(w http.ResponseWriter, r *http.Request) {
 	rest := strings.Trim(strings.TrimPrefix(r.URL.Path, "/api/v1/admin/"), "/")
 	switch {
 	case rest == "info" && r.Method == http.MethodGet:
+		roots := a.cfg.LibraryRoots
+		if roots == nil {
+			roots = []string{}
+		}
 		writeJSON(w, 200, map[string]any{
-			"library_roots": a.cfg.LibraryRoots, "max_save_mb": a.cfg.MaxSaveBytes >> 20,
+			"library_roots": roots, "max_save_mb": a.cfg.MaxSaveBytes >> 20,
 			"history_keep": a.cfg.HistoryKeep, "game_domain": a.cfg.GameBaseDomain,
 			"game_routing": a.cfg.gameRoutingMode(), "game_path_prefix": a.cfg.gamePathPrefix(),
 			"allow_registration": a.cfg.AllowOpenRegistr, "snapshot_limit": a.cfg.SnapshotLimit,
