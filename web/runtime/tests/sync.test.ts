@@ -114,6 +114,7 @@ test("syncNow triggers an immediate sync pass", async () => {
   const syncer = new Syncer({ apiBase: "/_rmo/api" }, vfs, [], []);
   vfs.writeFileBytes("/rpg/www/save/file1.rpgsave", new Uint8Array([1, 2, 3]));
   assert.equal(syncer.snapshot().pendingBytes, 3);
+  assert.deepEqual(syncer.snapshot().pendingNames, ["file1.rpgsave"]);
   syncer.syncNow();
   assert.equal(await syncer.waitIdle(1000), true);
   assert.equal(calls, 1);

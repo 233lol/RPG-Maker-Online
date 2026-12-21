@@ -189,6 +189,11 @@ export class RuntimeUI {
     else if (snap.state === "auth") text = tr("会话已过期 · 返回管理器", "Session expired · Return to manager");
     this.label.textContent = text;
     let title = snap.message || tr("云端存档状态", "Cloud save status");
+    if (snap.state === "syncing" && snap.pendingNames.length > 0) {
+      const shown = snap.pendingNames.slice(0, 8).join(", ");
+      const more = snap.pendingNames.length > 8 ? ` … (+${snap.pendingNames.length - 8})` : "";
+      title += `\n${tr("待上传", "Pending")}: ${shown}${more}`;
+    }
     if (snap.state === "synced" && snap.lastSyncedAt > 0) {
       try {
         title += ` · ${tr("上次同步", "Last synced")}: ${new Date(snap.lastSyncedAt).toLocaleTimeString()}`;
