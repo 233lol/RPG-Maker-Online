@@ -1,0 +1,29 @@
+[Unit]
+Description=RPG Maker Online
+Documentation=https://github.com/233lol/RPG-Maker-Online
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=simple
+User=rmo
+Group=rmo
+WorkingDirectory=/opt/rmo
+# Adjust paths/domain/arguments for your deployment. Path mode also works
+# without wildcard DNS if you only expose games.example.com.
+ExecStart=/opt/rmo/rmo -addr 127.0.0.1:8080 -data /var/lib/rmo -public-url https://games.example.com -cookie-secure -game-routing both
+Environment=RMO_LIBRARY_ROOTS=/srv/games
+# If the games are not under the configured library roots, point this at the
+# actual game location and grant read access with ReadOnlyPaths.
+# ReadOnlyPaths=/srv/games
+Restart=on-failure
+RestartSec=3
+NoNewPrivileges=true
+PrivateTmp=true
+ProtectSystem=strict
+ProtectHome=true
+ReadWritePaths=/var/lib/rmo
+LimitNOFILE=65536
+
+[Install]
+WantedBy=multi-user.target

@@ -48,7 +48,7 @@ $env:RMO_LIBRARY_ROOTS = "C:\Games"
 .\rmo.exe -data .\data
 ```
 
-也可以直接运行 `.\build.ps1` 完成子模块初始化、依赖安装、构建、测试、编译。`pnpm run build:cheat` 会在子模块缺少生成文件时自动安装依赖并构建；已存在生成文件时默认跳过，更新子模块后可用 `pnpm run build:cheat:force` 强制重建。生成的作弊 UI 文件被其子模块 `.gitignore` 忽略，但会被打包进 `rmo.exe`，运行时无需额外目录。
+也可以直接运行 `.\build.ps1`（Windows）或 `./build.sh`（Linux / macOS / WSL / Git Bash）完成子模块初始化、依赖安装、构建、测试、编译；`build.sh` 支持通过 `RMO_OUTPUT` 指定输出路径，以及用 `GOOS` / `GOARCH` 交叉编译。`pnpm run build:cheat` 会在子模块缺少生成文件时自动安装依赖并构建；已存在生成文件时默认跳过，更新子模块后可用 `pnpm run build:cheat:force` 强制重建。生成的作弊 UI 文件被其子模块 `.gitignore` 忽略，但会被打包进 `rmo.exe`，运行时无需额外目录。
 
 启动后：
 
@@ -303,6 +303,26 @@ server {
 }
 ```
 
+### 跨平台构建与部署示例
+
+- **本地构建**：Windows 使用 `.\build.ps1`，Linux / macOS / WSL / Git Bash 使用 `./build.sh`；两者都会先构建前端/运行时/作弊 UI，再运行 Go 测试并编译二进制。
+- **Docker**：仓库根目录提供 `Dockerfile` 与 `.dockerignore`（先执行 `git submodule update --init --recursive`，因为 `.git` 不会进入构建上下文）：
+  ```sh
+  docker build -t rpgmaker-online .
+  docker run -d --name rmo -p 8080:8080 \
+    -v /srv/rmo-data:/data \
+    -v /srv/games:/srv/games:ro \
+    -e RMO_ADDR=0.0.0.0:8080 \
+    -e RMO_LIBRARY_ROOTS=/srv/games \
+    -e RMO_GAME_ROUTING=both \
+    -e RMO_PUBLIC_URL=https://rmo.example.com \
+    -e RMO_COOKIE_SECURE=true \
+    rpgmaker-online
+  ```
+  容器内以非 root 用户运行，数据卷挂载到 `/data`；`/api/v1/status` 用作健康检查。
+- **systemd / 反向代理**：`deploy/rmo.service` 提供 systemd 单元示例（含 `ProtectSystem=strict` 与数据目录可写权限），`deploy/Caddyfile.example` 与 `deploy/nginx.conf.example` 提供路径模式/子域模式的 Caddy / Nginx 反向代理示例；按实际域名、证书与游戏目录修改即可。
+- **反向代理提示**：当前登录失败限流仍按 `RemoteAddr` 计数（未启用代理头信任），在反向代理后所有客户端会共享代理 IP 的限流额度；公网部署请保证 HTTPS，并限制管理端访问。
+
 部署提示：
 
 - 游戏目录以只读方式挂载/授权给服务进程即可；程序从不写入游戏目录。
@@ -397,7 +417,10 @@ E2E 脚本默认使用 `http://localhost:8080`、管理员 `admin / admin12345`�
 │  ├─ gen-icons.ps1                    重新生成 PWA 图标的脚本
 │  └─ build-cheat.mjs                  构建子模块作弊 UI 资源的脚本
 ├─ tests/e2e/                          Playwright-core 回归脚本
-├─ build.ps1                           Windows 一键构建脚本
+├─ build.ps1                           Windows 一键构建脚本（子模块、依赖、构建、测试、exe）
+├─ build.sh                            POSIX 构建脚本（Linux / macOS / WSL / Git Bash，可交叉编译）
+├─ Dockerfile / .dockerignore          多阶段构建镜像（前端/运行时/作弊 UI + Go 二进制，非 root 运行）
+├─ deploy/                             systemd 单元与 Caddy / Nginx 反向代理示例
 └─ package.json                        根构建脚本（pnpm）
 ```
 

@@ -1,0 +1,13 @@
+# Single-domain path mode (no wildcard DNS/TLS required):
+#   https://rmo.example.com/play/<key>/
+rmo.example.com {
+    encode zstd gzip
+    reverse_proxy 127.0.0.1:8080
+}
+
+# Subdomain mode (host or both routing): add a wildcard DNS record
+# (*.games.example.com -> server) and configure Caddy DNS challenge for TLS.
+# rmo.example.com, *.games.example.com {
+#     encode zstd gzip
+#     reverse_proxy 127.0.0.1:8080
+# }
