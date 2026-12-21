@@ -3,6 +3,7 @@ import assert from "node:assert/strict";
 import nodeCrypto from "node:crypto";
 import { cryptoShim } from "../src/crypto.ts";
 import { querystringShim, urlShim } from "../src/url_shim.ts";
+import { PassThrough, Readable, Transform, Writable, pipeline } from "../src/stream.ts";
 
 test("crypto createHash/createHmac match Node crypto", () => {
   for (const alg of ["md5", "sha1", "sha256"]) {
@@ -22,6 +23,60 @@ test("crypto createHash/createHmac match Node crypto", () => {
   const fill = Buffer.alloc(4);
   assert.equal(cryptoShim.randomFillSync(fill), fill);
   assert.match(cryptoShim.randomUUID(), /^[0-9a-f-]{36}$/);
+});
+
+test("stream shim supports PassThrough, Transform, Readable.from and pipeline", async () => {
+  const chunks: string[] = [];
+  await new Promise<void>((resolve, reject) => {
+    const pt = new PassThrough();
+    pt.on("data", (c: any) => chunks.push(String(c)));
+    pt.on("error", reject);
+    pt.on("end", () => resolve());
+    pt.write("a");
+    pt.end("b");
+  });
+  assert.deepEqual(chunks, ["a", "b"]);
+
+  const upper = await new Promise<string>((resolve, reject) => {
+    const tr = new Transform({
+      transform(chunk: any, _enc: string, cb: (err?: Error | null, data?: any) => void) {
+        cb(null, String(chunk).toUpperCase());
+      },
+    });
+    let out = "";
+    tr.on("data", (c: any) => (out += String(c)));
+    tr.on("end", () => resolve(out));
+    tr.on("error", reject);
+    tr.write("hi");
+    tr.end("!");
+  });
+  assert.equal(upper, "HI!");
+
+  const fromChunks: any[] = [];
+  for await (const item of Readable.from(["x", "y"]) as any) fromChunks.push(item);
+  assert.deepEqual(fromChunks, ["x", "y"]);
+
+  const collected: string[] = [];
+  const sink = new Writable({
+    write(chunk: any, _enc: string, cb: (err?: Error | null) => void) {
+      collected.push(String(chunk));
+      cb();
+    },
+  });
+  const psrc = new PassThrough();
+  const pipedPromise = pipeline(psrc, sink) as Promise<void>;
+  psrc.end("piped");
+  await pipedPromise;
+  assert.deepEqual(collected, ["piped"]);
+
+  const src = new Readable();
+  const dest = new PassThrough();
+  const piped: string[] = [];
+  dest.on("data", (c: any) => piped.push(String(c)));
+  src.pipe(dest);
+  src.push("z");
+  src.push(null);
+  assert.deepEqual(piped, ["z"]);
 });
 
 test("url and querystring shims parse/format common inputs", () => {

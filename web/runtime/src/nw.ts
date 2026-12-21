@@ -2,6 +2,7 @@ import { Buffer } from "buffer";
 import pathModule from "./path";
 import { cryptoShim } from "./crypto";
 import { querystringShim, urlShim } from "./url_shim";
+import * as streamShim from "./stream";
 
 export interface ShimHooks {
   quit: () => void;
@@ -351,6 +352,8 @@ export function installShims(
     crypto: cryptoShim,
     url: urlShim,
     querystring: querystringShim,
+    stream: streamShim,
+    "stream/promises": streamShim.promises,
     process: processObj,
     assert: Object.assign((v: any, msg?: string) => { if (!v) throw new Error(msg || "Assertion failed"); }, { ok(v: any, msg?: string) { if (!v) throw new Error(msg || "Assertion failed"); }, equal(a: any, b: any) { if (a != b) throw new Error("Assertion failed"); }, strictEqual(a: any, b: any) { if (a !== b) throw new Error("Assertion failed"); } }),
   };
