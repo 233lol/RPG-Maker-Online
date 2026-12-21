@@ -6,7 +6,7 @@ import { querystringShim, urlShim } from "../src/url_shim.ts";
 import { PassThrough, Readable, Transform, Writable, pipeline } from "../src/stream.ts";
 
 test("crypto createHash/createHmac match Node crypto", () => {
-  for (const alg of ["md5", "sha1", "sha256"]) {
+  for (const alg of ["md5", "sha1", "sha256", "sha512"]) {
     for (const input of ["", "abc", "你好 RPG Maker", "x".repeat(200)]) {
       const expected = nodeCrypto.createHash(alg).update(input).digest("hex");
       assert.equal(cryptoShim.createHash(alg).update(input).digest("hex"), expected);

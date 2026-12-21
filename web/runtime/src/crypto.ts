@@ -281,16 +281,162 @@ function sha256(data: Uint8Array): Uint8Array {
   return out;
 }
 
+const MASK64 = (1n << 64n) - 1n;
+
+function firstPrimes(count: number): number[] {
+  const out: number[] = [];
+  for (let x = 2; out.length < count; x++) {
+    let prime = true;
+    for (const p of out) {
+      if (p * p > x) break;
+      if (x % p === 0) {
+        prime = false;
+        break;
+      }
+    }
+    if (prime) out.push(x);
+  }
+  return out;
+}
+
+function isqrt(n: bigint): bigint {
+  if (n < 2n) return n;
+  let x = 1n << BigInt((n.toString(2).length + 1) >> 1);
+  while (true) {
+    const y = (x + n / x) >> 1n;
+    if (y >= x) return x;
+    x = y;
+  }
+}
+
+function icbrt(n: bigint): bigint {
+  if (n < 2n) return n;
+  let x = 1n << BigInt(Math.ceil(n.toString(2).length / 3));
+  while (true) {
+    const y = (2n * x + n / (x * x)) / 3n;
+    if (y >= x) {
+      while ((x + 1n) ** 3n <= n) x++;
+      while (x ** 3n > n) x--;
+      return x;
+    }
+    x = y;
+  }
+}
+
+let sha512Tables: { k: bigint[]; h: bigint[] } | null = null;
+function getSha512Tables() {
+  if (sha512Tables) return sha512Tables;
+  const primes = firstPrimes(80);
+  const k = primes.map((p) => icbrt(BigInt(p) << 192n) & MASK64);
+  const h = primes.slice(0, 8).map((p) => isqrt(BigInt(p) << 128n) & MASK64);
+  sha512Tables = { k, h };
+  return sha512Tables;
+}
+
+function rotr64(x: bigint, n: number): bigint {
+  const s = BigInt(n);
+  return ((x >> s) | (x << (64n - s))) & MASK64;
+}
+
+function sha512(data: Uint8Array): Uint8Array {
+  const { k, h } = getSha512Tables();
+  const len = data.length;
+  const blocks = Math.floor((len + 16) / 128) + 1;
+  const total = blocks * 128;
+  const msg = new Uint8Array(total);
+  msg.set(data);
+  msg[len] = 0x80;
+  let bits = BigInt(len) * 8n;
+  for (let i = 15; i >= 0 && bits > 0n; i--) {
+    msg[total - 16 + i] = Number(bits & 0xffn);
+    bits >>= 8n;
+  }
+  let h0 = h[0];
+  let h1 = h[1];
+  let h2 = h[2];
+  let h3 = h[3];
+  let h4 = h[4];
+  let h5 = h[5];
+  let h6 = h[6];
+  let h7 = h[7];
+  const w = new Array<bigint>(80).fill(0n);
+  for (let blk = 0; blk < blocks; blk++) {
+    const off = blk * 128;
+    for (let i = 0; i < 16; i++) {
+      let v = 0n;
+      for (let j = 0; j < 8; j++) v = (v << 8n) | BigInt(msg[off + i * 8 + j]);
+      w[i] = v;
+    }
+    for (let i = 16; i < 80; i++) {
+      const s0 = rotr64(w[i - 15], 1) ^ rotr64(w[i - 15], 8) ^ (w[i - 15] >> 7n);
+      const s1 = rotr64(w[i - 2], 19) ^ rotr64(w[i - 2], 61) ^ (w[i - 2] >> 6n);
+      w[i] = (w[i - 16] + s0 + w[i - 7] + s1) & MASK64;
+    }
+    let a = h0;
+    let b = h1;
+    let c = h2;
+    let d = h3;
+    let e = h4;
+    let f = h5;
+    let g = h6;
+    let hh = h7;
+    for (let i = 0; i < 80; i++) {
+      const S1 = rotr64(e, 14) ^ rotr64(e, 18) ^ rotr64(e, 41);
+      const ch = (e & f) ^ (~e & g);
+      const temp1 = (hh + S1 + ch + k[i] + w[i]) & MASK64;
+      const S0 = rotr64(a, 28) ^ rotr64(a, 34) ^ rotr64(a, 39);
+      const maj = (a & b) ^ (a & c) ^ (b & c);
+      const temp2 = (S0 + maj) & MASK64;
+      hh = g;
+      g = f;
+      f = e;
+      e = (d + temp1) & MASK64;
+      d = c;
+      c = b;
+      b = a;
+      a = (temp1 + temp2) & MASK64;
+    }
+    h0 = (h0 + a) & MASK64;
+    h1 = (h1 + b) & MASK64;
+    h2 = (h2 + c) & MASK64;
+    h3 = (h3 + d) & MASK64;
+    h4 = (h4 + e) & MASK64;
+    h5 = (h5 + f) & MASK64;
+    h6 = (h6 + g) & MASK64;
+    h7 = (h7 + hh) & MASK64;
+  }
+  const out = new Uint8Array(64);
+  const vals = [h0, h1, h2, h3, h4, h5, h6, h7];
+  for (let i = 0; i < 8; i++) {
+    let v = vals[i];
+    for (let j = 7; j >= 0; j--) {
+      out[i * 8 + j] = Number(v & 0xffn);
+      v >>= 8n;
+    }
+  }
+  return out;
+}
+
 type HashFn = (data: Uint8Array) => Uint8Array;
 
-function hashFnFor(algorithm: string): HashFn {
-  const name = String(algorithm || "")
+function normalizeAlgorithm(algorithm: string): string {
+  return String(algorithm || "")
     .toLowerCase()
     .replace(/[-_]/g, "");
+}
+
+function hashFnFor(algorithm: string): HashFn {
+  const name = normalizeAlgorithm(algorithm);
   if (name === "md5") return md5;
   if (name === "sha1") return sha1;
   if (name === "sha256") return sha256;
+  if (name === "sha512") return sha512;
   throw new Error(`Digest method not supported: ${algorithm}`);
+}
+
+function blockSizeFor(algorithm: string): number {
+  const name = normalizeAlgorithm(algorithm);
+  return name === "sha512" || name === "sha384" ? 128 : 64;
 }
 
 class Hash {
@@ -322,11 +468,13 @@ class Hmac {
   private finalized = false;
   private key: Uint8Array;
   private fn: HashFn;
+  private blockSize: number;
   constructor(algorithm: string, key: any) {
     this.fn = hashFnFor(algorithm);
+    this.blockSize = blockSizeFor(algorithm);
     let k = toBytes(key);
-    if (k.length > 64) k = this.fn(k);
-    const block = new Uint8Array(64);
+    if (k.length > this.blockSize) k = this.fn(k);
+    const block = new Uint8Array(this.blockSize);
     block.set(k);
     this.key = block;
   }
@@ -338,9 +486,9 @@ class Hmac {
   digest(encoding?: string) {
     if (this.finalized) throw new Error("Digest already called");
     this.finalized = true;
-    const ipad = new Uint8Array(64);
-    const opad = new Uint8Array(64);
-    for (let i = 0; i < 64; i++) {
+    const ipad = new Uint8Array(this.blockSize);
+    const opad = new Uint8Array(this.blockSize);
+    for (let i = 0; i < this.blockSize; i++) {
       ipad[i] = this.key[i] ^ 0x36;
       opad[i] = this.key[i] ^ 0x5c;
     }
@@ -429,7 +577,7 @@ export const cryptoShim = {
     return diff === 0;
   },
   getHashes() {
-    return ["md5", "sha1", "sha256"];
+    return ["md5", "sha1", "sha256", "sha512"];
   },
   webcrypto: (globalThis as any).crypto,
 };
