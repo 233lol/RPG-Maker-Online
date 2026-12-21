@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { StorageSyncer } from "../src/storage_sync.ts";
+import { StorageSyncer, decodeValue, encodeValue } from "../src/storage_sync.ts";
 
 function installLocalStorage(opts: { failKey?: string } = {}) {
   const store = new Map<string, string>();
@@ -46,6 +46,34 @@ function installFetchSpy() {
   };
   return calls;
 }
+
+test("storage value codec handles Map, Set, RegExp, cycles and typed arrays", () => {
+  const cyclic: any = { a: 1 };
+  cyclic.self = cyclic;
+  const original = {
+    map: new Map<any, any>([
+      ["k", { nested: new Set([1, 2]) }],
+      [3, new Date(1234)],
+    ]),
+    re: /ab+c/gi,
+    big: 99n,
+    bytes: new Uint16Array([1, 65000]),
+    cyclic,
+  };
+  const encoded = JSON.parse(JSON.stringify(encodeValue(original)));
+  const decoded = decodeValue(encoded);
+  assert.ok(decoded.map instanceof Map);
+  assert.ok(decoded.map.get("k").nested instanceof Set);
+  assert.deepEqual(Array.from(decoded.map.get("k").nested), [1, 2]);
+  assert.equal(decoded.map.get(3).getTime(), 1234);
+  assert.equal(decoded.re.source, "ab+c");
+  assert.equal(decoded.re.flags, "gi");
+  assert.equal(decoded.big, 99n);
+  assert.ok(decoded.bytes instanceof Uint16Array);
+  assert.deepEqual(Array.from(decoded.bytes), [1, 65000]);
+  assert.equal(decoded.cyclic.a, 1);
+  assert.equal(decoded.cyclic.self, undefined);
+});
 
 test("storage sync does not delete cloud entries whose local restore failed", async () => {
   const { state } = installLocalStorage({ failKey: "settings" });

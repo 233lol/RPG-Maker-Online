@@ -62,33 +62,50 @@ function enc(s: string): string {
   return encodeURIComponent(s);
 }
 
-function encodeValue(v: any): any {
+export function encodeValue(v: any, seen: WeakSet<object> = new WeakSet()): any {
   if (v === null || typeof v === "string" || typeof v === "number" || typeof v === "boolean") return v;
   if (v === undefined) return { $rmo: "undef" };
   if (typeof v === "bigint") return { $rmo: "bigint", v: v.toString() };
   if (typeof v === "function" || typeof v === "symbol") return { $rmo: "undef" };
   if (v instanceof Date) return { $rmo: "date", v: v.getTime() };
+  if (v instanceof RegExp) return { $rmo: "re", v: [v.source, v.flags] };
   if (v instanceof ArrayBuffer) return { $rmo: "ab", v: bytesToBase64(new Uint8Array(v)) };
   if (ArrayBuffer.isView(v)) {
     const view = v as any;
     return { $rmo: "ta", c: view.constructor?.name || "Uint8Array", v: bytesToBase64(new Uint8Array(v.buffer, v.byteOffset, v.byteLength)) };
   }
-  if (Array.isArray(v)) return { $rmo: "arr", v: v.map(encodeValue) };
   if (typeof v === "object") {
-    const out: Record<string, any> = {};
-    for (const k of Object.keys(v)) {
-      try {
-        out[k] = encodeValue((v as any)[k]);
-      } catch {
-        out[k] = { $rmo: "undef" };
+    if (seen.has(v)) return { $rmo: "undef" };
+    seen.add(v);
+    try {
+      if (v instanceof Map) {
+        const entries: any[] = [];
+        for (const [k, val] of v) entries.push([encodeValue(k, seen), encodeValue(val, seen)]);
+        return { $rmo: "map", v: entries };
       }
+      if (v instanceof Set) {
+        const items: any[] = [];
+        for (const val of v) items.push(encodeValue(val, seen));
+        return { $rmo: "set", v: items };
+      }
+      if (Array.isArray(v)) return { $rmo: "arr", v: v.map((item) => encodeValue(item, seen)) };
+      const out: Record<string, any> = {};
+      for (const k of Object.keys(v)) {
+        try {
+          out[k] = encodeValue((v as any)[k], seen);
+        } catch {
+          out[k] = { $rmo: "undef" };
+        }
+      }
+      return { $rmo: "obj", v: out };
+    } finally {
+      seen.delete(v);
     }
-    return { $rmo: "obj", v: out };
   }
   return { $rmo: "undef" };
 }
 
-function decodeValue(v: any): any {
+export function decodeValue(v: any): any {
   if (v && typeof v === "object" && typeof v.$rmo === "string") {
     switch (v.$rmo) {
       case "undef":
@@ -102,6 +119,27 @@ function decodeValue(v: any): any {
       }
       case "date":
         return new Date(v.v);
+      case "re": {
+        try {
+          return new RegExp(v.v?.[0] ?? "", v.v?.[1] ?? "");
+        } catch {
+          return /(?:)/;
+        }
+      }
+      case "map": {
+        const out = new Map<any, any>();
+        if (Array.isArray(v.v)) {
+          for (const pair of v.v) {
+            if (Array.isArray(pair)) out.set(decodeValue(pair[0]), decodeValue(pair[1]));
+          }
+        }
+        return out;
+      }
+      case "set": {
+        const out = new Set<any>();
+        if (Array.isArray(v.v)) for (const item of v.v) out.add(decodeValue(item));
+        return out;
+      }
       case "ab": {
         const bytes = base64ToBytes(v.v || "");
         return bytes.buffer.slice(bytes.byteOffset, bytes.byteOffset + bytes.byteLength);
