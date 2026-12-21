@@ -49,6 +49,10 @@ export class PrefsStore {
   private apiBase: string;
   private saving = false;
   private pending = false;
+  private dirty = false;
+  private retry = () => {
+    if (this.dirty && !this.saving) void this.push();
+  };
 
   constructor(apiBase: string, bootPrefs: any, bootVersion: number) {
     this.apiBase = apiBase;
@@ -67,6 +71,16 @@ export class PrefsStore {
       // Adopt legacy local prefs into the cloud on first boot when present.
       if (local) void this.push();
     }
+    try {
+      if (typeof window !== "undefined") window.addEventListener("online", this.retry);
+      if (typeof document !== "undefined") {
+        document.addEventListener("visibilitychange", () => {
+          if (document.visibilityState === "visible") this.retry();
+        });
+      }
+    } catch {
+      /* non-browser environment */
+    }
   }
 
   update(patch: Partial<RuntimePrefs>) {
@@ -76,6 +90,7 @@ export class PrefsStore {
     } catch {
       /* ignore */
     }
+    this.dirty = true;
     void this.push();
   }
 
@@ -85,6 +100,7 @@ export class PrefsStore {
       return;
     }
     this.saving = true;
+    this.dirty = true;
     try {
       const res = await fetch(this.apiBase + "/prefs", {
         method: "POST",
@@ -93,6 +109,7 @@ export class PrefsStore {
         body: JSON.stringify({ prefs: this.prefs }),
       });
       if (res.ok) {
+        if (!this.pending) this.dirty = false;
         try {
           const data = await res.json();
           if (typeof data.version === "number") this.version = data.version;
@@ -101,7 +118,7 @@ export class PrefsStore {
         }
       }
     } catch {
-      /* offline: local copy remains, next change retries */
+      /* offline: local copy remains; retried on online/visibility or next change */
     } finally {
       this.saving = false;
       if (this.pending) {

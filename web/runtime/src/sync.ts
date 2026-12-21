@@ -249,12 +249,18 @@ export class Syncer {
   }
 
   retryNow() {
+    if (this.state === "error") this.syncNow();
+  }
+
+  /** Triggers an immediate sync pass (also clears a previous permanent error). */
+  syncNow() {
+    if (this.state === "auth") return;
+    this.retryDelay = 1000;
     if (this.state === "error") {
-      this.retryDelay = 1000;
       if (this.conflicts.length) this.syncConflictState();
       else this.setState("syncing");
-      this.schedule(0);
     }
+    this.schedule(0);
   }
 
   /** Resolve a conflict by overwriting the server with the local version. */

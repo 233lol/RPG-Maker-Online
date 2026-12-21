@@ -45,6 +45,8 @@ input[type=checkbox] { width: 18px; height: 18px; accent-color: #8f9bff; }
 .keys .row { border: 0; padding: 2px 0; }
 .keys select { min-width: 96px; }
 .tip { color: #8e95ad; font-size: 12px; margin-top: 12px; line-height: 1.55; }
+.quick { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 14px; padding-top: 12px; border-top: 1px solid rgba(255,255,255,.08); }
+.quick button.btn { padding: 8px 12px; font-size: 12px; }
 .actions { display: flex; justify-content: flex-end; gap: 9px; margin-top: 16px; }
 button.btn {
   font: 600 13px/1 inherit; color: #0e1020; padding: 10px 16px; border-radius: 9px; border: 0; cursor: pointer;
@@ -64,16 +66,23 @@ const BUTTON_LABELS: { id: TouchButtonId; zh: string; en: string }[] = [
   { id: "fast", zh: "加速", en: "Fast" },
 ];
 
+export interface PrefsPanelActions {
+  onSyncNow?: () => void;
+  onReturnToManager?: () => void;
+}
+
 export class PrefsPanel {
   private host: HTMLElement;
   private root: ShadowRoot;
   private store: PrefsStore;
   private onChange: (prefs: RuntimePrefs) => void;
+  private actions: PrefsPanelActions;
   private backdrop: HTMLElement;
 
-  constructor(store: PrefsStore, onChange: (prefs: RuntimePrefs) => void) {
+  constructor(store: PrefsStore, onChange: (prefs: RuntimePrefs) => void, actions: PrefsPanelActions = {}) {
     this.store = store;
     this.onChange = onChange;
+    this.actions = actions;
     this.host = document.createElement("div");
     this.host.id = "rmo-prefs-host";
     this.host.setAttribute("style", "position:fixed;inset:0;width:0;height:0;z-index:2147483647;pointer-events:none;");
@@ -149,6 +158,11 @@ export class PrefsPanel {
         "设置会按账号与游戏保存到云端，换设备后自动恢复。按键映射仅影响运行时虚拟手柄与原生手柄，不修改游戏文件。",
         "Settings are saved per account and game in the cloud and restored on other devices. Key mappings only affect the runtime pads and never modify game files.",
       )}</div>
+      <div class="quick">
+        <button type="button" class="btn ghost" data-action="sync">${tr("立即同步", "Sync now")}</button>
+        <button type="button" class="btn ghost" data-action="fullscreen">${document.fullscreenElement ? tr("退出全屏", "Exit fullscreen") : tr("进入全屏", "Enter fullscreen")}</button>
+        <button type="button" class="btn ghost" data-action="manager">${tr("返回管理器", "Return to manager")}</button>
+      </div>
       <div class="actions">
         <button type="button" class="btn ghost" data-action="cancel">${tr("取消", "Cancel")}</button>
         <button type="button" class="btn" data-action="save">${tr("保存", "Save")}</button>
@@ -162,6 +176,28 @@ export class PrefsPanel {
       this.backdrop.innerHTML = "";
     };
     modal.querySelector<HTMLButtonElement>('[data-action="cancel"]')?.addEventListener("click", close);
+    modal.querySelector<HTMLButtonElement>('[data-action="sync"]')?.addEventListener("click", (e) => {
+      this.actions.onSyncNow?.();
+      const btn = e.currentTarget as HTMLButtonElement;
+      btn.textContent = tr("已触发同步", "Sync requested");
+      setTimeout(() => {
+        if (btn.isConnected) btn.textContent = tr("立即同步", "Sync now");
+      }, 1200);
+    });
+    modal.querySelector<HTMLButtonElement>('[data-action="fullscreen"]')?.addEventListener("click", async (e) => {
+      const btn = e.currentTarget as HTMLButtonElement;
+      try {
+        if (document.fullscreenElement) await document.exitFullscreen?.();
+        else await document.documentElement.requestFullscreen?.();
+      } catch {
+        /* fullscreen may be blocked by browser policy */
+      }
+      btn.textContent = document.fullscreenElement ? tr("退出全屏", "Exit fullscreen") : tr("进入全屏", "Enter fullscreen");
+    });
+    modal.querySelector<HTMLButtonElement>('[data-action="manager"]')?.addEventListener("click", () => {
+      close();
+      this.actions.onReturnToManager?.();
+    });
     modal.querySelector<HTMLButtonElement>('[data-action="save"]')?.addEventListener("click", () => {
       const sel = (f: string) => modal.querySelector<HTMLSelectElement>(`select[data-field="${f}"]`)?.value;
       const touch = (sel("touch") || "auto") as TouchVisibility;

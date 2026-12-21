@@ -99,6 +99,21 @@ test("sync requests time out instead of hanging forever", async () => {
   if ((syncer as any).timer !== null) clearTimeout((syncer as any).timer);
 });
 
+test("syncNow triggers an immediate sync pass", async () => {
+  let calls = 0;
+  (globalThis as any).fetch = async () => {
+    calls++;
+    return fakeResponse(200, { version: 1 });
+  };
+  const vfs = new VirtualFS("/rpg", "/rpg/www", [], () => null);
+  const syncer = new Syncer({ apiBase: "/_rmo/api" }, vfs, [], []);
+  vfs.writeFileBytes("/rpg/www/save/file1.rpgsave", new Uint8Array([1]));
+  syncer.syncNow();
+  assert.equal(await syncer.waitIdle(1000), true);
+  assert.equal(calls, 1);
+  assert.equal(syncer.snapshot().state, "synced");
+});
+
 test("discardPending removes journaled save changes", async () => {
   const store = installLocalStorage();
   const vfs = new VirtualFS("/rpg", "/rpg/www", [], () => null);
