@@ -180,7 +180,7 @@ export class RuntimeUI {
     const p2 = document.createElement("p");
     p2.textContent = c.serverDeleted
       ? "云端当前已删除该存档。你可以用本地版本重新创建它，或放弃本地更改并重新加载。"
-      : "可以直接用当前页面的本地版本覆盖云端（旧版本仍会保留在历史记录里），也可以先下载本地副本再重新加载。";
+      : `云端当前为 v${c.serverVersion}。可以直接用当前页面的本地版本覆盖云端（旧版本仍会保留在历史记录里），也可以先下载云端版本或本地副本再重新加载。`;
     const actions = document.createElement("div");
     actions.className = "actions";
 
@@ -193,18 +193,45 @@ export class RuntimeUI {
       this.syncer.resolveOverwrite();
     });
 
+    const downloadBytes = (bytes: Uint8Array, suffix: string) => {
+      const blob = new Blob([bytes as unknown as BlobPart], { type: "application/octet-stream" });
+      const a = document.createElement("a");
+      a.href = URL.createObjectURL(blob);
+      a.download = c.name + suffix;
+      a.click();
+      setTimeout(() => URL.revokeObjectURL(a.href), 5000);
+    };
+
     const btnDownload = document.createElement("button");
     btnDownload.className = "ghost";
     btnDownload.textContent = "下载本地副本";
     btnDownload.disabled = !c.local;
     btnDownload.addEventListener("click", () => {
       if (!c.local) return;
-      const blob = new Blob([c.local as unknown as BlobPart], { type: "application/octet-stream" });
-      const a = document.createElement("a");
-      a.href = URL.createObjectURL(blob);
-      a.download = c.name + ".local";
-      a.click();
-      setTimeout(() => URL.revokeObjectURL(a.href), 5000);
+      downloadBytes(c.local, ".local");
+    });
+
+    const btnServer = document.createElement("button");
+    btnServer.className = "ghost";
+    btnServer.textContent = "下载云端版本";
+    btnServer.disabled = c.serverDeleted;
+    btnServer.addEventListener("click", async () => {
+      if (btnServer.disabled) return;
+      btnServer.disabled = true;
+      btnServer.textContent = "正在获取云端版本…";
+      try {
+        const data = await this.syncer.fetchServerCopy(c.name);
+        if (!data) {
+          btnServer.textContent = "云端版本不存在";
+          return;
+        }
+        downloadBytes(data, ".server");
+        btnServer.textContent = "下载云端版本";
+        btnServer.disabled = false;
+      } catch {
+        btnServer.textContent = "获取失败，点击重试";
+        btnServer.disabled = false;
+      }
     });
 
     const btnDiscard = document.createElement("button");
@@ -216,10 +243,10 @@ export class RuntimeUI {
       window.location.reload();
     });
 
-    actions.append(btnOverwrite, btnDownload, btnDiscard);
+    actions.append(btnOverwrite, btnServer, btnDownload, btnDiscard);
     const hint = document.createElement("div");
     hint.className = "hint";
-    hint.textContent = "提示：多个标签页同时游玩同一游戏时，通常只有最后保存的页面能直接同步成功。";
+    hint.textContent = "提示：多个标签页同时游玩同一游戏时，通常只有最后保存的页面能直接同步成功。覆盖前可先下载云端版本备份。";
     body.append(h, p1, code, p2, actions, hint);
   }
 }

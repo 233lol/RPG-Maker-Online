@@ -257,6 +257,22 @@ export class Syncer {
     this.schedule(0);
   }
 
+  /** Fetches the current cloud copy of a save file (used to inspect/rescue conflicts). */
+  async fetchServerCopy(name: string): Promise<Uint8Array | null> {
+    const res = await fetch(`${this.apiBase}/files/${encodeURIComponent(name)}`, {
+      method: "GET",
+      credentials: "same-origin",
+      cache: "no-store",
+    });
+    if (res.status === 404) return null;
+    if (res.status === 401) {
+      this.setState("auth", "运行会话已过期，请回到管理器重新启动游戏");
+      return null;
+    }
+    if (!res.ok) throw new Error(`HTTP ${res.status}`);
+    return new Uint8Array(await res.arrayBuffer());
+  }
+
   async waitIdle(timeoutMs: number): Promise<boolean> {
     const deadline = Date.now() + timeoutMs;
     while (Date.now() < deadline) {
