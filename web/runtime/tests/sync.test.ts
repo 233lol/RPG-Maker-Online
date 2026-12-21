@@ -249,6 +249,26 @@ test("lazy boot save files stay clean until loaded and then sync edits", async (
   assert.equal(loadedVersion, 2);
 });
 
+test("pausing sync postpones uploads until resumed", async () => {
+  let calls = 0;
+  (globalThis as any).fetch = async () => {
+    calls++;
+    return fakeResponse(200, { version: 1 });
+  };
+  const vfs = new VirtualFS("/rpg", "/rpg/www", [], () => null);
+  const syncer = new Syncer({ apiBase: "/_rmo/api" }, vfs, [], []);
+  vfs.writeFileBytes("/rpg/www/save/file1.rpgsave", new Uint8Array([1]));
+  syncer.setPaused(true);
+  assert.equal(syncer.snapshot().state, "paused");
+  assert.equal(await syncer.waitIdle(50), false);
+  await (syncer as any).run();
+  assert.equal(calls, 0);
+  syncer.setPaused(false);
+  assert.equal(await syncer.waitIdle(1000), true);
+  assert.equal(calls, 1);
+  assert.equal(syncer.snapshot().state, "synced");
+});
+
 test("discardPending removes journaled save changes", async () => {
   const store = installLocalStorage();
   const vfs = new VirtualFS("/rpg", "/rpg/www", [], () => null);

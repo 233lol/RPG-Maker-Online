@@ -34,6 +34,8 @@ const CSS = `
 .pill[data-state="conflict"] .dot { background: #ffbe5a; box-shadow: 0 0 8px rgba(255,190,90,.7); }
 .pill[data-state="auth"] { opacity: 1; border-color: rgba(255,120,120,.55); background: rgba(64,22,26,.92); }
 .pill[data-state="auth"] .dot { background: #ff7b7b; }
+.pill[data-state="paused"] { opacity: 1; border-color: rgba(180,190,230,.45); background: rgba(34,38,58,.94); }
+.pill[data-state="paused"] .dot { background: #b4bef0; box-shadow: none; }
 @keyframes pulse { 0%,100% { opacity: 1; } 50% { opacity: .35; } }
 .backdrop {
   position: fixed; inset: 0; z-index: 2147483646; display: none; pointer-events: auto;
@@ -221,6 +223,7 @@ export class RuntimeUI {
           ? tr("存档冲突", "Save conflict") + ` (${snap.conflictCount}) · ` + tr("点击处理", "Click to resolve")
           : tr("存档冲突 · 点击处理", "Save conflict · Click to resolve");
     else if (snap.state === "auth") text = tr("会话已过期 · 返回管理器", "Session expired · Return to manager");
+    else if (snap.state === "paused") text = tr("同步已暂停 · 点击继续", "Sync paused · Click to resume");
     this.label.textContent = text;
     let title = snap.message || tr("云端存档状态", "Cloud save status");
     if (snap.state === "syncing" && snap.pendingNames.length > 0) {
@@ -259,6 +262,8 @@ export class RuntimeUI {
       window.location.href = this.managerUrl;
     } else if (snap.state === "conflict") {
       this.backdrop.classList.add("show");
+    } else if (snap.state === "paused") {
+      this.syncer.setPaused(false);
     }
   }
 

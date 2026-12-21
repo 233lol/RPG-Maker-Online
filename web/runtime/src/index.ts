@@ -323,6 +323,7 @@ declare global {
     if (state === "error") return tr("同步失败", "Sync error");
     if (state === "conflict") return tr("存档冲突", "Conflict");
     if (state === "auth") return tr("会话已过期", "Session expired");
+    if (state === "paused") return tr("已暂停", "Paused");
     return state;
   };
   prefsPanel = new PrefsPanel(
@@ -343,6 +344,10 @@ declare global {
           () => ui?.notify(tr("清除插件存储失败", "Failed to clear plugin storage"))
         );
       },
+      onToggleSyncPause: () => {
+        syncer.setPaused(!syncer.isPaused());
+      },
+      isSyncPaused: () => syncer.isPaused(),
       getStatus: () => {
         const snap = syncer.snapshot();
         let syncText = formatStateText(snap.state);

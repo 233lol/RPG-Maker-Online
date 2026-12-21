@@ -2,7 +2,7 @@ import { VirtualFS } from "./vfs";
 import { base64ToBytes, bytesEqual, bytesToBase64, runtimeAcceptLanguage, tr } from "./util";
 import { gzipSync } from "./zlib";
 
-export type SyncState = "synced" | "syncing" | "error" | "conflict" | "auth";
+export type SyncState = "synced" | "syncing" | "error" | "conflict" | "auth" | "paused";
 
 export interface ConflictInfo {
   name: string;
@@ -178,6 +178,7 @@ export class Syncer {
   private channel: BroadcastChannel | null = null;
   private tabId = Math.random().toString(36).slice(2);
   private peerChanged = false;
+  private paused = false;
   private lockName = "";
   onRemoteFilesChanged?: (names: string[]) => void;
 
@@ -323,12 +324,37 @@ export class Syncer {
     this.invalidateOps();
   }
 
+  isPaused(): boolean {
+    return this.paused;
+  }
+
+  setPaused(paused: boolean) {
+    if (this.state === "auth") return;
+    this.paused = !!paused;
+    if (this.paused) {
+      if (this.timer !== null) {
+        clearTimeout(this.timer);
+        this.timer = null;
+      }
+      this.setState("paused", tr("同步已暂停", "Sync paused"));
+    } else {
+      this.retryDelay = 1000;
+      if (this.conflicts.length) this.syncConflictState();
+      else this.setState("syncing");
+      this.schedule(0);
+    }
+  }
+
   /** Called by VirtualFS for each save-directory mutation. */
   markDirty(name: string) {
     if (!this.vfs.isLazySave(name)) this.lazyNames.delete(name);
     this.invalidateOps();
     this.writeJournal(name);
     if (this.state === "auth") {
+      this.emit();
+      return;
+    }
+    if (this.paused) {
       this.emit();
       return;
     }
@@ -343,8 +369,9 @@ export class Syncer {
   /** Triggers an immediate sync pass (also clears a previous permanent error). */
   syncNow() {
     if (this.state === "auth") return;
+    this.paused = false;
     this.retryDelay = 1000;
-    if (this.state === "error") {
+    if (this.state === "error" || this.state === "paused") {
       if (this.conflicts.length) this.syncConflictState();
       else this.setState("syncing");
     }
@@ -457,7 +484,7 @@ export class Syncer {
    * still go through the normal upload/conflict path.
    */
   async pullRemote(): Promise<void> {
-    if (this.pulling || this.running || this.state === "auth") return;
+    if (this.pulling || this.running || this.paused || this.state === "auth") return;
     if (this.state === "conflict" || this.state === "error" || this.state === "syncing") return;
     this.pulling = true;
     const releaseLock = await this.acquireSyncLock();
@@ -557,6 +584,7 @@ export class Syncer {
   async waitIdle(timeoutMs: number): Promise<boolean> {
     const deadline = Date.now() + timeoutMs;
     while (Date.now() < deadline) {
+      if (this.paused) return false;
       if (!this.running && this.state === "synced" && this.pendingOps().length === 0) return true;
       if (this.state === "conflict" || this.state === "auth" || this.state === "error") return false;
       await new Promise((r) => setTimeout(r, 40));
@@ -694,7 +722,7 @@ export class Syncer {
   // ---------- sync loop ----------
 
   private schedule(delay: number) {
-    if (this.state === "auth") return;
+    if (this.state === "auth" || this.paused) return;
     if (this.timer !== null) clearTimeout(this.timer);
     this.timer = setTimeout(() => {
       this.timer = null;
@@ -732,7 +760,7 @@ export class Syncer {
   }
 
   private async run() {
-    if (this.running || this.state === "auth") return;
+    if (this.running || this.paused || this.state === "auth") return;
     this.running = true;
     const releaseLock = await this.acquireSyncLock();
     let failed = false;

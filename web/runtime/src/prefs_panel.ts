@@ -110,6 +110,8 @@ export interface PrefsPanelActions {
   onReturnToManager?: () => void;
   onEditTouchLayout?: () => void;
   onClearPluginStorage?: () => void;
+  onToggleSyncPause?: () => void;
+  isSyncPaused?: () => boolean;
   getStatus?: () => RuntimeStatusSnapshot;
 }
 
@@ -300,6 +302,7 @@ export class PrefsPanel {
       )}</div>
       <div class="quick">
         <button type="button" class="btn ghost" data-action="sync">${tr("立即同步", "Sync now")}</button>
+        <button type="button" class="btn ghost" data-action="pause">${this.actions.isSyncPaused?.() ? tr("继续同步", "Resume sync") : tr("暂停同步", "Pause sync")}</button>
         <button type="button" class="btn ghost" data-action="edit-layout">${tr("调整触屏布局", "Move touch controls")}</button>
         <button type="button" class="btn ghost" data-action="orientation">${tr("锁定横屏", "Lock landscape")}</button>
         <button type="button" class="btn ghost" data-action="fullscreen">${document.fullscreenElement ? tr("退出全屏", "Exit fullscreen") : tr("进入全屏", "Enter fullscreen")}</button>
@@ -344,6 +347,13 @@ export class PrefsPanel {
       setTimeout(() => {
         if (btn.isConnected) btn.textContent = tr("立即同步", "Sync now");
       }, 1200);
+    });
+    modal.querySelector<HTMLButtonElement>('[data-action="pause"]')?.addEventListener("click", (e) => {
+      this.actions.onToggleSyncPause?.();
+      const btn = e.currentTarget as HTMLButtonElement;
+      const paused = !!this.actions.isSyncPaused?.();
+      btn.textContent = paused ? tr("继续同步", "Resume sync") : tr("暂停同步", "Pause sync");
+      renderStatus();
     });
     modal.querySelector<HTMLButtonElement>('[data-action="fullscreen"]')?.addEventListener("click", async (e) => {
       const btn = e.currentTarget as HTMLButtonElement;
