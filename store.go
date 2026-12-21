@@ -1180,6 +1180,52 @@ func (s *Store) GetSaveFileByName(userID, gameID int64, name string) (SaveFile, 
 	return f, nil
 }
 
+// SaveFileDataByIDs loads the active blob data for the requested save rows in
+// one query per chunk, avoiding an N+1 lookup when enriching save metadata.
+func (s *Store) SaveFileDataByIDs(userID, gameID int64, ids []int64) (map[int64][]byte, error) {
+	out := map[int64][]byte{}
+	const chunkSize = 500
+	for start := 0; start < len(ids); start += chunkSize {
+		end := start + chunkSize
+		if end > len(ids) {
+			end = len(ids)
+		}
+		chunk := ids[start:end]
+		if len(chunk) == 0 {
+			continue
+		}
+		placeholders := make([]string, len(chunk))
+		args := make([]any, 0, len(chunk)+2)
+		args = append(args, userID, gameID)
+		for i, id := range chunk {
+			placeholders[i] = "?"
+			args = append(args, id)
+		}
+		rows, err := s.db.Query(`SELECT f.id,COALESCE(b.data,f.data) FROM save_files f
+			LEFT JOIN save_blobs b ON b.sha256=f.sha256
+			WHERE f.user_id=? AND f.game_id=? AND f.id IN (`+strings.Join(placeholders, ",")+`)`, args...)
+		if err != nil {
+			return nil, err
+		}
+		for rows.Next() {
+			var id int64
+			var data []byte
+			if err := rows.Scan(&id, &data); err != nil {
+				rows.Close()
+				return nil, err
+			}
+			out[id] = data
+		}
+		if err := rows.Close(); err != nil {
+			return nil, err
+		}
+		if err := rows.Err(); err != nil {
+			return nil, err
+		}
+	}
+	return out, nil
+}
+
 func (s *Store) GetSaveFileByID(id, userID, gameID int64) (SaveFile, error) {
 	var f SaveFile
 	var deleted sql.NullInt64

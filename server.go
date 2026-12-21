@@ -23,6 +23,8 @@ type App struct {
 	index         []byte
 	summaryMu     sync.Mutex
 	summaryCache  map[string]SaveSummary
+	gameDataMu    sync.RWMutex
+	gameDataCache map[gameDataCacheKey]*gameData
 	cheatFS       fs.FS
 	cheatEmbedded bool
 	loginMu       sync.Mutex
@@ -47,7 +49,7 @@ func (a *App) putCachedSummary(key string, s SaveSummary) {
 
 func NewApp(cfg Config, store *Store) (*App, error) {
 	cheatFS, cheatEmbedded := embeddedCheatFS()
-	a := &App{cfg: cfg, store: store, web: adminDistFS(), summaryCache: map[string]SaveSummary{}, cheatFS: cheatFS, cheatEmbedded: cheatEmbedded, loginAttempts: map[string]*loginAttempt{}}
+	a := &App{cfg: cfg, store: store, web: adminDistFS(), summaryCache: map[string]SaveSummary{}, gameDataCache: map[gameDataCacheKey]*gameData{}, cheatFS: cheatFS, cheatEmbedded: cheatEmbedded, loginAttempts: map[string]*loginAttempt{}}
 	idx, err := fs.ReadFile(a.web, "index.html")
 	if err != nil {
 		return nil, err

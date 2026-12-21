@@ -90,6 +90,33 @@ func newGameData(g Game) *gameData {
 	return gd
 }
 
+type gameDataCacheKey struct {
+	id        int64
+	updatedAt int64
+	engine    string
+	webRoot   string
+}
+
+// gameDataFor returns cached static game metadata (Actors/MapInfos) keyed by
+// the game's updated_at timestamp so detail/lists do not re-read disk each time.
+// The returned struct is a shallow copy; callers may replace gd.global safely.
+func (a *App) gameDataFor(g Game) *gameData {
+	key := gameDataCacheKey{id: g.ID, updatedAt: g.UpdatedAt, engine: g.Engine, webRoot: g.WebRoot}
+	a.gameDataMu.RLock()
+	base, ok := a.gameDataCache[key]
+	a.gameDataMu.RUnlock()
+	if !ok {
+		base = newGameData(g)
+		a.gameDataMu.Lock()
+		if len(a.gameDataCache) >= 256 {
+			a.gameDataCache = map[gameDataCacheKey]*gameData{}
+		}
+		a.gameDataCache[key] = base
+		a.gameDataMu.Unlock()
+	}
+	return &gameData{engine: base.engine, actors: base.actors, maps: base.maps}
+}
+
 var fileSaveRe = regexp.MustCompile(`^file(\d+)$`)
 
 func classifySaveName(name string) (kind string, slot *int, backup bool) {
@@ -438,24 +465,58 @@ func summarizeSaveJSON(raw []byte, gd *gameData) (SaveSummary, bool) {
 
 // enrichSaveMetas decorates save metadata with slot/summary information.
 func (a *App) enrichSaveMetas(userID int64, g Game, metas []SaveMeta) []SaveMetaView {
-	gd := newGameData(g)
-	// Locate the active global file for slot summaries.
+	gd := a.gameDataFor(g)
+
+	type summaryPlan struct {
+		cacheKey string
+		cached   SaveSummary
+		hit      bool
+		data     []byte
+	}
+	plans := make(map[int64]*summaryPlan, len(metas))
+	needData := make([]int64, 0, len(metas))
+	seenNeed := map[int64]bool{}
+	addNeed := func(id int64) {
+		if !seenNeed[id] {
+			seenNeed[id] = true
+			needData = append(needData, id)
+		}
+	}
+	var globalID int64
 	for _, m := range metas {
 		if m.Deleted {
 			continue
 		}
+		cacheKey := fmt.Sprintf("%d:%d:%s:%s", g.ID, g.UpdatedAt, g.Engine, m.SHA256)
+		plan := &summaryPlan{cacheKey: cacheKey}
+		plans[m.ID] = plan
+		if cached, ok := a.getCachedSummary(cacheKey); ok {
+			plan.cached, plan.hit = cached, true
+		} else {
+			addNeed(m.ID)
+		}
 		kind, _, _ := classifySaveName(m.Name)
-		if kind != "global" {
-			continue
+		if kind == "global" && globalID == 0 {
+			globalID = m.ID
+			addNeed(m.ID)
 		}
-		f, err := a.store.GetSaveFileByID(m.ID, userID, g.ID)
-		if err != nil {
-			break
+	}
+
+	if len(needData) > 0 {
+		if dataByID, err := a.store.SaveFileDataByIDs(userID, g.ID, needData); err == nil {
+			for id, data := range dataByID {
+				if plan := plans[id]; plan != nil {
+					plan.data = data
+				}
+			}
 		}
-		if raw, err := decodeSaveJSON(g.Engine, f.Data); err == nil {
-			_ = json.Unmarshal(raw, &gd.global)
+	}
+	if globalID != 0 {
+		if plan := plans[globalID]; plan != nil && len(plan.data) > 0 {
+			if raw, err := decodeSaveJSON(g.Engine, plan.data); err == nil {
+				_ = json.Unmarshal(raw, &gd.global)
+			}
 		}
-		break
 	}
 
 	out := make([]SaveMetaView, 0, len(metas))
@@ -464,23 +525,23 @@ func (a *App) enrichSaveMetas(userID int64, g Game, metas []SaveMeta) []SaveMeta
 		kind, slot, backup := classifySaveName(m.Name)
 		view.Kind, view.Slot, view.Backup = kind, slot, backup
 
-		// Cached extraction for active files.
-		var parsed SaveSummary
-		haveParsed := false
 		if m.Deleted {
 			view.Timestamp = m.UpdatedAt
 			out = append(out, view)
 			continue
 		}
-		f, err := a.store.GetSaveFileByID(m.ID, userID, g.ID)
-		if err == nil {
-			cacheKey := fmt.Sprintf("%d:%d:%s:%s", g.ID, g.UpdatedAt, g.Engine, m.SHA256)
-			if cached, ok := a.getCachedSummary(cacheKey); ok {
-				parsed, haveParsed = cached, true
-			} else if raw, err := decodeSaveJSON(g.Engine, f.Data); err == nil {
-				if sum, ok := summarizeSaveJSON(raw, gd); ok {
-					parsed, haveParsed = sum, true
-					a.putCachedSummary(cacheKey, sum)
+		var parsed SaveSummary
+		haveParsed := false
+		if plan := plans[m.ID]; plan != nil {
+			if plan.hit {
+				parsed, haveParsed = plan.cached, true
+			} else if len(plan.data) > 0 {
+				if raw, err := decodeSaveJSON(g.Engine, plan.data); err == nil {
+					if sum, ok := summarizeSaveJSON(raw, gd); ok {
+						parsed, haveParsed = sum, true
+						plan.cached, plan.hit = sum, true
+						a.putCachedSummary(plan.cacheKey, sum)
+					}
 				}
 			}
 		}
