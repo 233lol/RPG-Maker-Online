@@ -125,6 +125,40 @@ test("storage value codec round-trips Blob values asynchronously", async () => {
   assert.deepEqual(Array.from(new Uint8Array(await decoded.list[0].arrayBuffer())), [1, 2, 3]);
 });
 
+test("storage sync broadcasts change notifications to other tabs", async () => {
+  const prevBC = (globalThis as any).BroadcastChannel;
+  const prevWindow = (globalThis as any).window;
+  const posted: any[] = [];
+  class FakeBC {
+    onmessage: ((ev: any) => void) | null = null;
+    constructor(public name: string) {}
+    postMessage(data: any) {
+      posted.push(data);
+    }
+  }
+  (globalThis as any).BroadcastChannel = FakeBC;
+  (globalThis as any).window = { setTimeout, clearTimeout };
+  try {
+    installLocalStorage();
+    const syncer = new StorageSyncer({
+      apiBase: "/_rmo/api",
+      storage: [],
+      game: { key: "g1" },
+      user: { id: 7 },
+    });
+    (syncer as any).notifyPeers();
+    await new Promise((r) => setTimeout(r, 300));
+    assert.equal(posted.length, 1);
+    assert.equal(posted[0].type, "changed");
+    assert.notEqual(posted[0].tab, "");
+  } finally {
+    if (prevBC === undefined) delete (globalThis as any).BroadcastChannel;
+    else (globalThis as any).BroadcastChannel = prevBC;
+    if (prevWindow === undefined) delete (globalThis as any).window;
+    else (globalThis as any).window = prevWindow;
+  }
+});
+
 test("storage sync does not delete cloud entries whose local restore failed", async () => {
   const { state } = installLocalStorage({ failKey: "settings" });
   const calls = installFetchSpy();

@@ -17,6 +17,8 @@ export interface StorageBootEntry {
 interface BootStorage {
   apiBase: string;
   storage?: StorageBootEntry[];
+  game?: { key?: string };
+  user?: { id?: number };
 }
 
 interface ServerEntry {
@@ -521,6 +523,9 @@ export class StorageSyncer {
   private sawClear = false;
   private sawIDBClear = false;
   private started = false;
+  private channel: BroadcastChannel | null = null;
+  private tabId = Math.random().toString(36).slice(2);
+  private notifyTimer: number | null = null;
   onWarn?: (message: string) => void;
   private lsTimer: number | null = null;
   private idbTimer: number | null = null;
@@ -538,6 +543,26 @@ export class StorageSyncer {
     this.lsDelay = LS_POLL_MIN;
     this.scheduleLocalStorage(120);
   };
+  private onLocalChanged = () => {
+    this.onLocalStorageEvent();
+    this.notifyPeers();
+  };
+  private onIDBChanged = () => {
+    this.onIDBEvent();
+    this.notifyPeers();
+  };
+  private notifyPeers() {
+    if (!this.channel) return;
+    if (this.notifyTimer !== null) window.clearTimeout(this.notifyTimer);
+    this.notifyTimer = window.setTimeout(() => {
+      this.notifyTimer = null;
+      try {
+        this.channel?.postMessage({ type: "changed", tab: this.tabId });
+      } catch {
+        /* ignore */
+      }
+    }, 250);
+  }
   private onOnline = () => {
     if (!this.started) return;
     this.lsDelay = LS_POLL_MIN;
@@ -558,6 +583,25 @@ export class StorageSyncer {
     }
     this.meta = this.readMeta();
     this.priorMeta = { ...this.meta };
+    try {
+      const gameKey = boot.game && boot.game.key;
+      if (gameKey && typeof BroadcastChannel !== "undefined") {
+        this.channel = new BroadcastChannel(`rmo-storage:${boot.user?.id ?? 0}:${gameKey}`);
+        this.channel.onmessage = (ev) => {
+          const data = ev && ev.data;
+          if (!data || data.type !== "changed" || data.tab === this.tabId) return;
+          if (!this.started || this.isHidden()) return;
+          this.lsDelay = LS_POLL_MIN;
+          this.scheduleLocalStorage(120);
+          if (this.idbReady) {
+            this.idbDelay = IDB_POLL_MIN;
+            this.scheduleIDBPoll(200);
+          }
+        };
+      }
+    } catch {
+      this.channel = null;
+    }
   }
 
   private readMeta(): Record<string, number> {
@@ -621,8 +665,8 @@ export class StorageSyncer {
     if (typeof window !== "undefined") {
       window.addEventListener("storage", this.onLocalStorageEvent);
       window.addEventListener("online", this.onOnline);
-      window.addEventListener("__rmo-storage-changed", this.onLocalStorageEvent);
-      window.addEventListener("__rmo-idb-changed", this.onIDBEvent);
+      window.addEventListener("__rmo-storage-changed", this.onLocalChanged);
+      window.addEventListener("__rmo-idb-changed", this.onIDBChanged);
       window.addEventListener("__rmo-localstorage-cleared", () => {
         this.sawClear = true;
       });
