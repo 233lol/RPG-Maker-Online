@@ -1,0 +1,60 @@
+import test from "node:test";
+import assert from "node:assert/strict";
+import { DEFAULT_KEYS, normalizePrefs } from "../src/prefs.ts";
+import { VirtualFS } from "../src/vfs.ts";
+import { KEY_INFO, dispatchKey } from "../src/input.ts";
+
+test("normalizePrefs keeps valid fields and drops invalid key codes", () => {
+  const p = normalizePrefs({
+    touch: "on",
+    layout: "left",
+    gamepad: false,
+    keys: { a: 67, b: "bad", menu: -1, extra: 90 },
+    unknown: true,
+  });
+  assert.deepEqual(p, { touch: "on", layout: "left", gamepad: false, keys: { a: 67 } });
+});
+
+test("normalizePrefs rejects malformed input and restores defaults", () => {
+  assert.deepEqual(normalizePrefs(null), {});
+  assert.deepEqual(normalizePrefs("nope"), {});
+  assert.deepEqual(normalizePrefs({ touch: "maybe", layout: "right", keys: [] }), {});
+  assert.equal(DEFAULT_KEYS.up, 38);
+  assert.equal(DEFAULT_KEYS.a, 90);
+});
+
+test("VirtualFS persists save writes and triggers local change hooks", () => {
+  const vfs = new VirtualFS("/rpg", "/rpg/www", [], () => null);
+  const changed: string[] = [];
+  vfs.onLocalChange = (name) => changed.push(name);
+  vfs.writeFileBytes("/rpg/www/save/file1.rpgsave", new Uint8Array([1, 2, 3]));
+  assert.deepEqual(changed, ["file1.rpgsave"]);
+  assert.deepEqual(Array.from(vfs.readFileBytes("/rpg/www/save/file1.rpgsave") || []), [1, 2, 3]);
+  assert.equal(vfs.saveNameOf("/rpg/www/save/file1.rpgsave"), "file1.rpgsave");
+  // Game assets are read-only and come from the loader cache.
+  vfs.writeFileBytes("/rpg/www/js/plugins.js", new Uint8Array([9]));
+  assert.equal(vfs.saveNameOf("/rpg/www/js/plugins.js"), null);
+  assert.equal(changed.length, 1);
+  vfs.unlink("/rpg/www/save/file1.rpgsave");
+  assert.deepEqual(changed, ["file1.rpgsave", "file1.rpgsave"]);
+  assert.equal(vfs.readFileBytes("/rpg/www/save/file1.rpgsave"), null);
+});
+
+test("dispatchKey sends synthetic key events with engine-compatible fields", () => {
+  const events: any[] = [];
+  (globalThis as any).document = {
+    dispatchEvent(ev: any) {
+      events.push(ev);
+      return true;
+    },
+  };
+  dispatchKey("keydown", 90);
+  dispatchKey("keyup", 37);
+  assert.equal(events.length, 2);
+  assert.equal(events[0].type, "keydown");
+  assert.equal(events[0].keyCode, 90);
+  assert.equal(events[0].key, KEY_INFO[90].key);
+  assert.equal(events[0].which, 90);
+  assert.equal(events[1].type, "keyup");
+  assert.equal(events[1].code, "ArrowLeft");
+});
