@@ -1375,6 +1375,54 @@ func TestRuntimeEventsFilterPaginationAndClear(t *testing.T) {
 	}
 }
 
+func TestRuntimeEventsBatch(t *testing.T) {
+	env := newTestEnv(t)
+	env.setupAndRegister()
+	_, rt := env.launchRuntime()
+	host := env.game.Key + ".localhost"
+	gameOrigin := "http://" + host
+	hdr := map[string]string{"Content-Type": "application/json", "Origin": gameOrigin}
+	res := env.request(http.MethodPost, host, "/_rmo/api/events",
+		[]byte(`{"events":[{"level":"warn","message":"w1"},{"level":"bogus","message":"e1"},{"level":"info","message":""}]}`),
+		[]*http.Cookie{rt}, hdr)
+	if res.StatusCode != 200 {
+		t.Fatalf("batch events status=%d body=%s", res.StatusCode, readBody(t, res))
+	}
+	var body struct {
+		Added int `json:"added"`
+	}
+	if err := json.NewDecoder(res.Body).Decode(&body); err != nil {
+		t.Fatal(err)
+	}
+	res.Body.Close()
+	if body.Added != 2 {
+		t.Fatalf("batch events added=%d, want 2", body.Added)
+	}
+	gid := jsonNumber(env.game.ID)
+	res = env.request(http.MethodGet, "localhost", "/api/v1/admin/games/"+gid+"/events", nil, []*http.Cookie{env.cookie}, nil)
+	if res.StatusCode != 200 {
+		t.Fatalf("events status=%d", res.StatusCode)
+	}
+	defer res.Body.Close()
+	var out struct {
+		Events []struct {
+			Level   string `json:"level"`
+			Message string `json:"message"`
+		} `json:"events"`
+	}
+	if err := json.NewDecoder(res.Body).Decode(&out); err != nil {
+		t.Fatal(err)
+	}
+	if len(out.Events) != 2 || out.Events[0].Message != "e1" || out.Events[0].Level != "error" || out.Events[1].Message != "w1" {
+		t.Fatalf("batch events unexpected: %+v", out.Events)
+	}
+	res2 := env.request(http.MethodPost, host, "/_rmo/api/events", []byte(`{"events":[]}`), []*http.Cookie{rt}, hdr)
+	res2.Body.Close()
+	if res2.StatusCode != 400 {
+		t.Fatalf("empty batch status=%d, want 400", res2.StatusCode)
+	}
+}
+
 func TestPlaytimeHeartbeatAndReports(t *testing.T) {
 	env := newTestEnv(t)
 	env.setupAndRegister()

@@ -8,6 +8,7 @@ import { GamepadController } from "./gamepad";
 import { PrefsStore, type RuntimePrefs } from "./prefs";
 import { PrefsPanel } from "./prefs_panel";
 import { base64ToBytes, tr, utf8Decode, utf8Encode } from "./util";
+import { DiagnosticsReporter, FpsMeter, installConsoleCapture } from "./diagnostics";
 import { VirtualFS } from "./vfs";
 
 interface Boot {
@@ -192,29 +193,45 @@ declare global {
   vfs.onSaveLoaded = (name, bytes, version) => syncer.setLoadedFromServer(name, bytes, version);
 
   // ---------- diagnostics ----------
-  const reported = new Set<string>();
+  const diagnostics = new DiagnosticsReporter(boot.apiBase);
   const reportEvent = (level: "error" | "warn" | "info", message: string) => {
-    message = String(message || "").slice(0, 1500);
-    const key = level + ":" + message;
-    if (!message || reported.has(key) || reported.size >= 80) return;
-    reported.add(key);
-    try {
-      void fetch(boot.apiBase + "/events", {
-        method: "POST",
-        credentials: "same-origin",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ level, message }),
-        keepalive: true,
-      }).catch(() => {});
-    } catch {
-      /* ignore */
-    }
+    diagnostics.report(level, message);
   };
   const warn = (message: string) => {
     console.warn("[RMO] " + message);
     reportEvent("warn", message);
   };
   vfs.onWarn = (message) => warn(message);
+  const fpsMeter = new FpsMeter();
+  let pageLoadMs: number | null = null;
+  try {
+    const raf = (window as any).requestAnimationFrame;
+    if (typeof raf === "function") {
+      const loop = () => {
+        fpsMeter.tick();
+        raf(loop);
+      };
+      raf(loop);
+    }
+    window.addEventListener("load", () => {
+      try {
+        pageLoadMs =
+          typeof performance !== "undefined"
+            ? Math.round(performance.now() * 10) / 10
+            : Math.round((Date.now() - startedAt) * 10) / 10;
+      } catch {
+        /* ignore */
+      }
+    });
+    window.addEventListener("pagehide", () => diagnostics.flushBeacon());
+  } catch {
+    /* ignore */
+  }
+  try {
+    installConsoleCapture(diagnostics, console);
+  } catch {
+    /* ignore */
+  }
 
   const fsModule = createFS(vfs, warn);
 
@@ -611,33 +628,6 @@ declare global {
     const r: any = (ev as PromiseRejectionEvent).reason;
     reportEvent("error", "Unhandled rejection: " + (r && (r.stack || r.message) ? r.stack || r.message : String(r)));
   });
-  try {
-    const originalConsoleError = console.error.bind(console);
-    const describeArg = (a: any): string => {
-      if (typeof a === "string") return a;
-      if (a instanceof Error) return a.stack || a.message || String(a);
-      try {
-        const json = JSON.stringify(a);
-        return json === undefined ? String(a) : json;
-      } catch {
-        return String(a);
-      }
-    };
-    console.error = (...args: any[]) => {
-      try {
-        originalConsoleError(...args);
-      } catch {
-        /* ignore */
-      }
-      try {
-        reportEvent("error", "console.error: " + args.map(describeArg).join(" "));
-      } catch {
-        /* ignore */
-      }
-    };
-  } catch {
-    /* ignore */
-  }
 
   // ---------- unload protection ----------
   window.addEventListener("beforeunload", (e) => {
@@ -674,11 +664,16 @@ declare global {
       return {
         version: runtimeVersion,
         bootMs: Math.round(bootMs * 10) / 10,
+        pageLoadMs,
+        fps: fpsMeter.value,
         saveFiles: vfs.files.size,
         syncState: snap.state,
         pendingFiles: snap.pending,
         pendingBytes: snap.pendingBytes,
+        pendingNames: snap.pendingNames,
+        conflictCount: snap.conflictCount,
         lastSyncedAt: snap.lastSyncedAt,
+        diagnosticsPending: diagnostics.pendingCount(),
         heapUsed: mem && typeof mem.usedJSHeapSize === "number" ? mem.usedJSHeapSize : null,
       };
     },

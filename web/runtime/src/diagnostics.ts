@@ -1,0 +1,202 @@
+// Batched runtime diagnostics reporting, console capture and lightweight FPS meter.
+
+export type DiagLevel = "error" | "warn" | "info";
+
+export interface DiagEvent {
+  level: DiagLevel;
+  message: string;
+}
+
+export interface DiagnosticsOptions {
+  maxUnique?: number;
+  batchSize?: number;
+  flushMs?: number;
+  maxQueue?: number;
+  fetchImpl?: typeof fetch;
+  beacon?: (url: string, data: any) => boolean;
+}
+
+export class DiagnosticsReporter {
+  private seen = new Set<string>();
+  private queue: DiagEvent[] = [];
+  private timer: any = null;
+  private retryDelay = 0;
+
+  constructor(private apiBase: string, private options: DiagnosticsOptions = {}) {}
+
+  report(level: DiagLevel, message: string) {
+    const msg = String(message || "").slice(0, 1500);
+    if (!msg) return;
+    const key = level + ":" + msg;
+    const maxUnique = this.options.maxUnique ?? 120;
+    if (this.seen.has(key) || this.seen.size >= maxUnique) return;
+    this.seen.add(key);
+    this.queue.push({ level, message: msg });
+    const maxQueue = this.options.maxQueue ?? 200;
+    if (this.queue.length > maxQueue) this.queue.shift();
+    if (this.queue.length >= (this.options.batchSize ?? 12)) {
+      void this.flush();
+    } else {
+      this.schedule(this.options.flushMs ?? 2000);
+    }
+  }
+
+  pendingCount() {
+    return this.queue.length;
+  }
+
+  private schedule(delay: number) {
+    if (this.timer !== null) return;
+    this.timer = setTimeout(() => {
+      this.timer = null;
+      void this.flush();
+    }, delay);
+  }
+
+  async flush(): Promise<void> {
+    if (this.timer !== null) {
+      clearTimeout(this.timer);
+      this.timer = null;
+    }
+    if (!this.queue.length) return;
+    const batch = this.queue.splice(0, this.queue.length);
+    const fetchImpl =
+      this.options.fetchImpl || (typeof fetch !== "undefined" ? (fetch as any).bind(globalThis) : null);
+    if (!fetchImpl) return;
+    try {
+      const res = await fetchImpl(this.apiBase + "/events", {
+        method: "POST",
+        credentials: "same-origin",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ events: batch }),
+        keepalive: true,
+      });
+      if (res && res.ok === false) throw new Error(`HTTP ${res.status}`);
+      this.retryDelay = 0;
+    } catch {
+      // Best-effort: requeue without duplicating beyond the queue cap.
+      const maxQueue = this.options.maxQueue ?? 200;
+      for (const ev of batch) {
+        if (this.queue.length >= maxQueue) break;
+        this.queue.push(ev);
+      }
+      this.retryDelay = Math.min(Math.max(1000, this.retryDelay * 2), 15000);
+      this.schedule(this.retryDelay);
+    }
+  }
+
+  flushBeacon(): boolean {
+    if (this.timer !== null) {
+      clearTimeout(this.timer);
+      this.timer = null;
+    }
+    if (!this.queue.length) return false;
+    const events = this.queue.splice(0, this.queue.length);
+    const payload = JSON.stringify({ events });
+    try {
+      if (this.options.beacon) return !!this.options.beacon(this.apiBase + "/events", payload);
+      const nav: any = typeof navigator !== "undefined" ? navigator : null;
+      if (!nav || typeof nav.sendBeacon !== "function") return false;
+      const blob =
+        typeof Blob !== "undefined" ? new Blob([payload], { type: "application/json" }) : payload;
+      return !!nav.sendBeacon(this.apiBase + "/events", blob);
+    } catch {
+      return false;
+    }
+  }
+
+  reset() {
+    if (this.timer !== null) {
+      clearTimeout(this.timer);
+      this.timer = null;
+    }
+    this.queue = [];
+  }
+}
+
+export function formatConsoleArgs(args: any[]): string {
+  return args
+    .map((a) => {
+      if (typeof a === "string") return a;
+      if (a instanceof Error) return a.stack || a.message || String(a);
+      try {
+        const json = JSON.stringify(a);
+        return json === undefined ? String(a) : json;
+      } catch {
+        return String(a);
+      }
+    })
+    .join(" ");
+}
+
+export function installConsoleCapture(
+  reporter: DiagnosticsReporter,
+  target: any = typeof console !== "undefined" ? console : null
+): () => void {
+  if (!target) return () => {};
+  const originalError = typeof target.error === "function" ? target.error.bind(target) : null;
+  const originalWarn = typeof target.warn === "function" ? target.warn.bind(target) : null;
+  if (originalError) {
+    target.error = (...args: any[]) => {
+      try {
+        originalError(...args);
+      } catch {
+        /* ignore */
+      }
+      try {
+        reporter.report("error", "console.error: " + formatConsoleArgs(args));
+      } catch {
+        /* ignore */
+      }
+    };
+  }
+  if (originalWarn) {
+    target.warn = (...args: any[]) => {
+      try {
+        originalWarn(...args);
+      } catch {
+        /* ignore */
+      }
+      try {
+        const msg = formatConsoleArgs(args);
+        if (!msg.startsWith("[RMO]")) reporter.report("warn", "console.warn: " + msg);
+      } catch {
+        /* ignore */
+      }
+    };
+  }
+  return () => {
+    if (originalError) target.error = originalError;
+    if (originalWarn) target.warn = originalWarn;
+  };
+}
+
+export class FpsMeter {
+  private frames = 0;
+  private windowStart: number | null = null;
+  private fps = 0;
+
+  tick(now: number = typeof performance !== "undefined" ? performance.now() : Date.now()) {
+    if (this.windowStart === null) {
+      this.windowStart = now;
+      return;
+    }
+    this.frames++;
+    const elapsed = now - this.windowStart;
+    if (elapsed >= 1000) {
+      this.fps = Math.round((this.frames * 1000) / elapsed);
+      this.frames = 0;
+      this.windowStart = now;
+    }
+  }
+
+  get value(): number {
+    return this.fps;
+  }
+
+  reset() {
+    this.frames = 0;
+    this.windowStart = null;
+    this.fps = 0;
+  }
+}

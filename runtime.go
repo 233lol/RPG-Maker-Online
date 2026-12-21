@@ -664,19 +664,46 @@ func (a *App) handleRuntimeAPI(w http.ResponseWriter, r *http.Request, g Game) {
 		if !ok {
 			return
 		}
-		var req struct {
+		type eventPayload struct {
 			Level   string `json:"level"`
 			Message string `json:"message"`
+		}
+		var req struct {
+			Level   string         `json:"level"`
+			Message string         `json:"message"`
+			Events  []eventPayload `json:"events"`
 		}
 		if err := readJSON(r, &req); err != nil {
 			writeError(w, 400, "bad json")
 			return
 		}
-		if req.Level != "error" && req.Level != "warn" && req.Level != "info" {
-			req.Level = "error"
+		events := req.Events
+		if req.Message != "" || req.Level != "" {
+			events = append(events, eventPayload{Level: req.Level, Message: req.Message})
 		}
-		a.store.AddEvent(g.ID, &u.ID, req.Level, req.Message)
-		writeJSON(w, 200, map[string]any{"ok": true})
+		if len(events) == 0 {
+			writeError(w, 400, "bad json")
+			return
+		}
+		if len(events) > 50 {
+			events = events[:50]
+		}
+		added := 0
+		for _, ev := range events {
+			if ev.Level != "error" && ev.Level != "warn" && ev.Level != "info" {
+				ev.Level = "error"
+			}
+			msg := strings.TrimSpace(ev.Message)
+			if msg == "" {
+				continue
+			}
+			if len(msg) > 3000 {
+				msg = string([]rune(msg)[:1500])
+			}
+			a.store.AddEvent(g.ID, &u.ID, ev.Level, msg)
+			added++
+		}
+		writeJSON(w, 200, map[string]any{"ok": true, "added": added})
 		return
 	}
 
