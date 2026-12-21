@@ -20,11 +20,11 @@ test("rewritePathModeAssetUrl leaves relative, external and manager URLs alone",
     "/api/v1/status",
     "/launch/1",
     "/_rmo/api/prefs",
-    "/cheat/init/import.js",
     "/assets/index.js",
   ]) {
     assert.equal(rewritePathModeAssetUrl(url, base), url, url);
   }
+  assert.equal(rewritePathModeAssetUrl("/cheat/init/import.js", base), base + "/cheat/init/import.js");
   assert.equal(rewritePathModeAssetUrl("/img/a.png", ""), "/img/a.png");
 });
 

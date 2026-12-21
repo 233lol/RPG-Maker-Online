@@ -152,6 +152,17 @@ func TestPathRoutingServesGameUnderPlayPrefix(t *testing.T) {
 	if body := readBody(t, res); res.StatusCode != 200 || !strings.Contains(body, "RPGMAKER_NAME") {
 		t.Fatalf("static asset = %d %q", res.StatusCode, body)
 	}
+	cssRel := filepath.Join("www", "css")
+	if err := os.MkdirAll(filepath.Join(env.gameDir, cssRel), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(env.gameDir, cssRel, "game.css"), []byte(`.bg { background-image: url(/img/bg.png); }`), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	res = env.request(http.MethodGet, "localhost", base+"/css/game.css", nil, []*http.Cookie{rt}, nil)
+	if body := readBody(t, res); res.StatusCode != 200 || !strings.Contains(body, "url("+base+"/img/bg.png)") {
+		t.Fatalf("path-mode css rewrite = %d %q", res.StatusCode, body)
+	}
 	res = env.request(http.MethodGet, "localhost", base+"/save/file9.rpgsave", nil, []*http.Cookie{rt}, nil)
 	res.Body.Close()
 	if res.StatusCode != 404 {
@@ -260,5 +271,41 @@ func TestBothRoutingKeepsHostAndPathBootSeparate(t *testing.T) {
 	pathHTML := readBody(t, res)
 	if !strings.Contains(pathHTML, `src="`+base+`/_rmo/runtime.js"`) {
 		t.Fatalf("path index missing prefixed runtime script")
+	}
+}
+
+func TestPathModeRewritesStaticRootAbsoluteAssets(t *testing.T) {
+	base := "/play/key1"
+	css := `.bg { background: url(/img/pictures/a.png); }
+.foo { background: url("/img/bg.png"); }
+.two { background: url("/play/key1/img/c.png"); }`
+	gotCSS := rewritePathModeCSS(css, base)
+	if strings.Contains(gotCSS, "url(/img/") || strings.Contains(gotCSS, "url(\"/img/") {
+		t.Fatalf("css root paths not rewritten: %s", gotCSS)
+	}
+	if !strings.Contains(gotCSS, "url("+base+"/img/pictures/a.png)") || !strings.Contains(gotCSS, "url(\""+base+"/img/bg.png\")") {
+		t.Fatalf("unexpected css rewrite: %s", gotCSS)
+	}
+	if !strings.Contains(gotCSS, `url("/play/key1/img/c.png")`) {
+		t.Fatalf("already-prefixed css path changed: %s", gotCSS)
+	}
+	html := `<link rel="stylesheet" href="/css/game.css"><script src="/js/plugins.js"></script>` +
+		`<img srcset="/img/a.png 1x, /img/b.png 2x"><a href="/manager">home</a>` +
+		`<style>.x{background:url('/img/x.png')}</style><script src="/play/key1/js/main.js"></script>`
+	gotHTML := rewritePathModeHTML(html, base)
+	for _, want := range []string{
+		`href="` + base + `/css/game.css"`,
+		`src="` + base + `/js/plugins.js"`,
+		`srcset="` + base + `/img/a.png 1x, ` + base + `/img/b.png 2x"`,
+		`url('` + base + `/img/x.png')`,
+		`src="/play/key1/js/main.js"`,
+		`href="/manager"`,
+	} {
+		if !strings.Contains(gotHTML, want) {
+			t.Errorf("rewritten html missing %q: %s", want, gotHTML)
+		}
+	}
+	if rewritten := rewritePathModeResource("/api/v1/status", base); rewritten != "/api/v1/status" {
+		t.Errorf("api path rewritten: %q", rewritten)
 	}
 }

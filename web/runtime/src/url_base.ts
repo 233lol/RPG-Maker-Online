@@ -4,7 +4,7 @@
 // These helpers rewrite such paths into the game's base while leaving manager
 // APIs, runtime endpoints and already-prefixed URLs untouched.
 
-const RESERVED_PREFIXES = ["/api/", "/launch/", "/_rmo/", "/play/", "/cheat/", "/assets/"];
+const RESERVED_PREFIXES = ["/api/", "/launch/", "/_rmo/", "/play/", "/assets/"];
 
 function isReservedPath(path: string): boolean {
   for (const prefix of RESERVED_PREFIXES) {

@@ -138,6 +138,103 @@ func injectGameHTML(raw []byte, inject string) string {
 	return inject + out
 }
 
+func splitURLPathSuffix(u string) (string, string) {
+	if i := strings.IndexAny(u, "?#"); i >= 0 {
+		return u[:i], u[i:]
+	}
+	return u, ""
+}
+
+func pathModeReservedPath(p string) bool {
+	for _, r := range []string{"/api", "/launch", "/_rmo", "/play", "/assets"} {
+		if p == r || strings.HasPrefix(p, r+"/") {
+			return true
+		}
+	}
+	return false
+}
+
+// rewritePathModeResource prefixes a root-absolute resource path with the game
+// base ("/play/<key>") while leaving URLs that already carry the base or point
+// at manager/runtime endpoints untouched.
+func rewritePathModeResource(raw, base string) string {
+	if base == "" || raw == "" || raw[0] != '/' || strings.HasPrefix(raw, "//") {
+		return raw
+	}
+	pathPart, suffix := splitURLPathSuffix(raw)
+	if pathPart == base || strings.HasPrefix(pathPart, base+"/") {
+		return raw
+	}
+	if pathModeReservedPath(pathPart) {
+		return raw
+	}
+	return base + pathPart + suffix
+}
+
+var (
+	htmlSrcAttrRe     = regexp.MustCompile(`(?i)(\b(?:src|poster)\s*=\s*)(["'])(/[^"']*)`)
+	htmlLinkHrefRe    = regexp.MustCompile(`(?i)(<link\b[^>]*?\bhref\s*=\s*)(["'])(/[^"']*)`)
+	htmlSrcsetRe      = regexp.MustCompile(`(?i)(\bsrcset\s*=\s*)(["'])([^"']*)`)
+	cssURLQuotedRe    = regexp.MustCompile(`(?i)(url\(\s*)(["'])(/[^"']*)`)
+	cssURLUnquotedRe  = regexp.MustCompile(`(?i)(url\(\s*)(/[^)'"\s]*)`)
+	cssImportQuotedRe = regexp.MustCompile(`(?i)(@import\s+)(["'])(/[^"']*)`)
+)
+
+func rewritePathModeCSS(s, base string) string {
+	if base == "" || s == "" {
+		return s
+	}
+	s = cssURLQuotedRe.ReplaceAllStringFunc(s, func(m string) string {
+		sub := cssURLQuotedRe.FindStringSubmatch(m)
+		return sub[1] + sub[2] + rewritePathModeResource(sub[3], base)
+	})
+	s = cssURLUnquotedRe.ReplaceAllStringFunc(s, func(m string) string {
+		sub := cssURLUnquotedRe.FindStringSubmatch(m)
+		return sub[1] + rewritePathModeResource(sub[2], base)
+	})
+	s = cssImportQuotedRe.ReplaceAllStringFunc(s, func(m string) string {
+		sub := cssImportQuotedRe.FindStringSubmatch(m)
+		return sub[1] + sub[2] + rewritePathModeResource(sub[3], base)
+	})
+	return s
+}
+
+func rewriteSrcset(value, base string) string {
+	parts := strings.Split(value, ",")
+	for i, part := range parts {
+		trimmed := strings.TrimSpace(part)
+		if trimmed == "" {
+			continue
+		}
+		fields := strings.Fields(trimmed)
+		if len(fields) == 0 {
+			continue
+		}
+		fields[0] = rewritePathModeResource(fields[0], base)
+		parts[i] = strings.Join(fields, " ")
+	}
+	return strings.Join(parts, ", ")
+}
+
+func rewritePathModeHTML(s, base string) string {
+	if base == "" || s == "" {
+		return s
+	}
+	s = htmlSrcAttrRe.ReplaceAllStringFunc(s, func(m string) string {
+		sub := htmlSrcAttrRe.FindStringSubmatch(m)
+		return sub[1] + sub[2] + rewritePathModeResource(sub[3], base)
+	})
+	s = htmlLinkHrefRe.ReplaceAllStringFunc(s, func(m string) string {
+		sub := htmlLinkHrefRe.FindStringSubmatch(m)
+		return sub[1] + sub[2] + rewritePathModeResource(sub[3], base)
+	})
+	s = htmlSrcsetRe.ReplaceAllStringFunc(s, func(m string) string {
+		sub := htmlSrcsetRe.FindStringSubmatch(m)
+		return sub[1] + sub[2] + rewriteSrcset(sub[3], base)
+	})
+	return rewritePathModeCSS(s, base)
+}
+
 var mimeByExt = map[string]string{
 	".html": "text/html; charset=utf-8", ".htm": "text/html; charset=utf-8",
 	".js": "text/javascript; charset=utf-8", ".mjs": "text/javascript; charset=utf-8",
@@ -324,6 +421,7 @@ func (a *App) serveInjectedIndex(w http.ResponseWriter, r *http.Request, g Game,
 		inject += cheatLoaderTag
 	}
 	out := injectGameHTML(raw, inject)
+	out = rewritePathModeHTML(out, base)
 	w.Header().Set("X-RMO-Game", g.Key)
 	serveBytesCached(w, r, "index.html", []byte(out), "text/html; charset=utf-8", "no-store, max-age=0", "")
 }
@@ -571,8 +669,20 @@ func (a *App) serveStaticGameFile(w http.ResponseWriter, r *http.Request, root *
 			return
 		}
 		out := injectHeadScript(raw, runtimeScriptTagFor(base))
+		if base != "" {
+			out = []byte(rewritePathModeHTML(string(out), base))
+		}
 		serveBytesCached(w, r, path.Base(displayName), out, ct, "private, no-cache", "")
 		return
+	}
+	if base != "" && strings.EqualFold(strings.TrimSpace(strings.Split(ct, ";")[0]), "text/css") && st.Size() <= 4<<20 {
+		raw, readErr := io.ReadAll(io.LimitReader(f, 4<<20))
+		if readErr == nil {
+			out := []byte(rewritePathModeCSS(string(raw), base))
+			serveBytesCached(w, r, path.Base(displayName), out, ct, "private, max-age=300", "")
+			return
+		}
+		_, _ = f.Seek(0, io.SeekStart)
 	}
 	h := w.Header()
 	h.Set("Content-Type", ct)
@@ -625,8 +735,14 @@ func (a *App) serveEmbeddedCheatFile(w http.ResponseWriter, r *http.Request, nam
 	ct := contentTypeFor(clean)
 	if strings.HasPrefix(strings.ToLower(ct), "text/html") {
 		out := injectHeadScript(data, runtimeScriptTagFor(base))
+		if base != "" {
+			out = []byte(rewritePathModeHTML(string(out), base))
+		}
 		serveBytesCached(w, r, path.Base(clean), out, ct, "private, no-cache", "")
 		return
+	}
+	if base != "" && strings.EqualFold(strings.TrimSpace(strings.Split(ct, ";")[0]), "text/css") {
+		data = []byte(rewritePathModeCSS(string(data), base))
 	}
 	serveBytesCached(w, r, path.Base(clean), data, ct, "private, max-age=3600", "")
 }
