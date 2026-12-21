@@ -26,10 +26,44 @@ interface Boot {
   runtimeVersion?: string;
 }
 
+export interface RmoRuntimeMetrics {
+  version: string;
+  bootMs: number;
+  pageLoadMs: number | null;
+  fps: number;
+  saveFiles: number;
+  syncState: SyncSnapshot["state"];
+  pendingFiles: number;
+  pendingBytes: number;
+  pendingNames: string[];
+  conflictCount: number;
+  lastSyncedAt: number;
+  diagnosticsPending: number;
+  heapUsed: number | null;
+}
+
+export interface RmoRuntimeApi {
+  version: string;
+  boot: Boot;
+  vfs: VirtualFS;
+  fs: any;
+  syncer: Syncer;
+  storageSyncer: StorageSyncer;
+  prefs: PrefsStore;
+  diagnostics: DiagnosticsReporter;
+  Buffer: typeof Buffer;
+  quit: () => void;
+  flush: (ms?: number) => Promise<boolean>;
+  status: () => SyncSnapshot;
+  metrics: () => RmoRuntimeMetrics;
+  utf8Decode: (b: Uint8Array) => string;
+  utf8Encode: (s: string) => Uint8Array;
+}
+
 declare global {
   interface Window {
     __RMO_BOOT__: Boot;
-    __RMO__: any;
+    __RMO__?: RmoRuntimeApi;
     __rmoDiscarding?: boolean;
     require: any;
     process: any;
@@ -654,6 +688,7 @@ declare global {
     syncer,
     storageSyncer,
     prefs: prefsStore,
+    diagnostics,
     Buffer,
     quit,
     flush: (ms = 5000) => syncer.waitIdle(ms),
