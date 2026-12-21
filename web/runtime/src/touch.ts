@@ -1,6 +1,6 @@
 import { browserIsEnglish } from "./util";
 import { dispatchKey } from "./input";
-import { DEFAULT_KEYS, type TouchButtonId, type TouchLayout, type TouchVisibility } from "./prefs";
+import { DEFAULT_KEYS, type TouchButtonId, type TouchLayout, type TouchScale, type TouchVisibility } from "./prefs";
 
 // On-screen gamepad for tablets and other touch devices. Buttons synthesize the
 // keyboard events that RPG Maker's Input module already listens for.
@@ -13,19 +13,24 @@ const CSS = `
   position: fixed; inset: 0; z-index: 2147483640; pointer-events: none; user-select: none; -webkit-user-select: none;
   font: 600 12px/1 "Microsoft YaHei UI", "Microsoft YaHei", system-ui, -apple-system, sans-serif;
   -webkit-user-select: none; -webkit-touch-callout: none;
+  --rmo-touch-base: 1;
 }
+.rmo-touch.scale-small { --rmo-touch-base: .82; }
+.rmo-touch.scale-large { --rmo-touch-base: 1.18; }
 .rmo-touch.hidden { display: none; }
-.rmo-touch.layout-left .pad { left: auto; right: calc(16px + env(safe-area-inset-right)); }
-.rmo-touch.layout-left .actions { right: auto; left: calc(16px + env(safe-area-inset-left)); }
+.rmo-touch.layout-left .pad { left: auto; right: calc(16px + env(safe-area-inset-right)); transform-origin: right bottom; }
+.rmo-touch.layout-left .actions { right: auto; left: calc(16px + env(safe-area-inset-left)); transform-origin: left bottom; }
 .rmo-touch .pad {
   position: fixed; left: calc(16px + env(safe-area-inset-left));
   bottom: calc(16px + env(safe-area-inset-bottom));
   width: 162px; height: 162px; pointer-events: none;
+  transform: scale(var(--rmo-touch-base)); transform-origin: left bottom;
 }
 .rmo-touch .actions {
   position: fixed; right: calc(16px + env(safe-area-inset-right));
   bottom: calc(16px + env(safe-area-inset-bottom));
   width: 196px; height: 156px; pointer-events: none;
+  transform: scale(var(--rmo-touch-base)); transform-origin: right bottom;
 }
 .rmo-touch .tbtn {
   position: absolute; display: flex; flex-direction: column; align-items: center; justify-content: center;
@@ -70,8 +75,7 @@ const CSS = `
   .rmo-touch .rotate-hint { display: block; }
 }
 @media (max-width: 640px), (max-height: 440px) {
-  .rmo-touch .pad { transform: scale(.86); transform-origin: left bottom; }
-  .rmo-touch .actions { transform: scale(.86); transform-origin: right bottom; }
+  .rmo-touch .pad, .rmo-touch .actions { transform: scale(calc(var(--rmo-touch-base) * .86)); }
 }
 .rmo-touch-toggle {
   position: fixed; left: 50%; transform: translateX(-50%);
@@ -220,6 +224,11 @@ export class TouchControls {
 
   applyLayout(layout: TouchLayout) {
     this.layer.classList.toggle("layout-left", layout === "left");
+  }
+
+  applyScale(scale: TouchScale) {
+    this.layer.classList.toggle("scale-small", scale === "small");
+    this.layer.classList.toggle("scale-large", scale === "large");
   }
 
   applyKeyMap(keys?: Partial<Record<TouchButtonId, number>>) {

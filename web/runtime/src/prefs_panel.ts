@@ -1,4 +1,4 @@
-import { DEFAULT_KEYS, PrefsStore, type RuntimePrefs, type TouchButtonId, type TouchLayout, type TouchVisibility } from "./prefs";
+import { DEFAULT_KEYS, PrefsStore, type RuntimePrefs, type TouchButtonId, type TouchLayout, type TouchScale, type TouchVisibility } from "./prefs";
 import { KEY_OPTIONS } from "./input";
 import { tr } from "./util";
 
@@ -127,6 +127,7 @@ export class PrefsPanel {
     modal.className = "modal";
     const touchVal = p.touch || "auto";
     const layoutVal = p.layout || "default";
+    const scaleVal = p.touchScale || "medium";
     const gamepadVal = p.gamepad !== false;
     const keys = { ...DEFAULT_KEYS, ...(p.keys || {}) };
     const keyOptions = (selected: number) =>
@@ -144,6 +145,13 @@ export class PrefsPanel {
         <select data-field="layout">
           <option value="default"${layoutVal === "default" ? " selected" : ""}>${tr("方向键在左", "D-pad left")}</option>
           <option value="left"${layoutVal === "left" ? " selected" : ""}>${tr("方向键在右（左手布局）", "D-pad right (left-handed)")}</option>
+        </select>
+      </div>
+      <div class="row"><label>${tr("触屏按键大小", "Touch control size")}</label>
+        <select data-field="touchScale">
+          <option value="small"${scaleVal === "small" ? " selected" : ""}>${tr("小", "Small")}</option>
+          <option value="medium"${scaleVal === "medium" ? " selected" : ""}>${tr("中", "Medium")}</option>
+          <option value="large"${scaleVal === "large" ? " selected" : ""}>${tr("大", "Large")}</option>
         </select>
       </div>
       <div class="row"><label>${tr("原生手柄（Gamepad API）", "Native gamepad (Gamepad API)")}</label>
@@ -202,6 +210,7 @@ export class PrefsPanel {
       const sel = (f: string) => modal.querySelector<HTMLSelectElement>(`select[data-field="${f}"]`)?.value;
       const touch = (sel("touch") || "auto") as TouchVisibility;
       const layout = (sel("layout") || "default") as TouchLayout;
+      const touchScale = (sel("touchScale") || "medium") as TouchScale;
       const gamepad = !!modal.querySelector<HTMLInputElement>('input[data-field="gamepad"]')?.checked;
       const nextKeys: Partial<Record<TouchButtonId, number>> = {};
       modal.querySelectorAll<HTMLSelectElement>("select[data-key]").forEach((s) => {
@@ -209,7 +218,7 @@ export class PrefsPanel {
         const v = Number(s.value);
         if (id && v > 0) nextKeys[id] = v;
       });
-      const next: Partial<RuntimePrefs> = { touch, layout, gamepad, keys: nextKeys };
+      const next: Partial<RuntimePrefs> = { touch, layout, touchScale, gamepad, keys: nextKeys };
       this.store.update(next);
       this.onChange(this.store.prefs);
       close();

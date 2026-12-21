@@ -175,6 +175,7 @@ declare global {
   const applyPrefs = (prefs: RuntimePrefs) => {
     try {
       ui?.touch.applyLayout(prefs.layout === "left" ? "left" : "default");
+      ui?.touch.applyScale(prefs.touchScale || "medium");
       ui?.touch.applyKeyMap(prefs.keys);
       ui?.touch.applyPreference(prefs.touch || "auto");
     } catch {

@@ -9,11 +9,13 @@ test("normalizePrefs keeps valid fields and drops invalid key codes", () => {
   const p = normalizePrefs({
     touch: "on",
     layout: "left",
+    touchScale: "large",
     gamepad: false,
     keys: { a: 67, b: "bad", menu: -1, extra: 90 },
     unknown: true,
   });
-  assert.deepEqual(p, { touch: "on", layout: "left", gamepad: false, keys: { a: 67 } });
+  assert.deepEqual(p, { touch: "on", layout: "left", touchScale: "large", gamepad: false, keys: { a: 67 } });
+  assert.deepEqual(normalizePrefs({ touchScale: "huge" }), {});
 });
 
 test("normalizePrefs rejects malformed input and restores defaults", () => {
