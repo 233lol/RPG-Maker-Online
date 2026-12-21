@@ -982,12 +982,23 @@ export class Syncer {
   }
 
   private async uploadChunked(op: Op): Promise<{ status: number; ok: boolean; json: () => Promise<any> }> {
-    const data = op.data!;
+    const raw = op.data!;
+    let data = raw;
+    let encoding = "";
+    try {
+      const gz = gzipSync(raw);
+      if (gz.length + 32 < raw.length) {
+        data = gz;
+        encoding = "gzip";
+      }
+    } catch {
+      /* upload raw */
+    }
     const chunkSize = 512 * 1024;
     this.progress = { name: op.name, sent: 0, total: data.length };
     this.emit();
     try {
-      return await this.uploadChunkedInner(op, data, chunkSize);
+      return await this.uploadChunkedInner(op, data, chunkSize, encoding);
     } finally {
       this.progress = null;
       this.emit();
@@ -997,7 +1008,8 @@ export class Syncer {
   private async uploadChunkedInner(
     op: Op,
     data: Uint8Array,
-    chunkSize: number
+    chunkSize: number,
+    encoding = ""
   ): Promise<{ status: number; ok: boolean; json: () => Promise<any> }> {
     const startRes = await this.timedFetch(`${this.apiBase}/uploads`, {
       method: "POST",
@@ -1008,6 +1020,7 @@ export class Syncer {
         base_version: op.base,
         total_size: data.length,
         reason: "game",
+        encoding,
       }),
     });
     if (!startRes.ok) return startRes as any;

@@ -374,6 +374,7 @@ func (s *Store) migrate() error {
 			total_size INTEGER NOT NULL,
 			received INTEGER NOT NULL DEFAULT 0,
 			reason TEXT NOT NULL DEFAULT 'game',
+			encoding TEXT NOT NULL DEFAULT '',
 			created_at INTEGER NOT NULL
 		)`,
 		`CREATE INDEX IF NOT EXISTS idx_reviews_game ON game_reviews(game_id, updated_at DESC)`,
@@ -434,6 +435,9 @@ func (s *Store) migrate() error {
 	}
 	if err := s.ensureColumn("save_snapshots", "locked", "INTEGER NOT NULL DEFAULT 0"); err != nil {
 		return fmt.Errorf("migrate save_snapshots.locked: %w", err)
+	}
+	if err := s.ensureColumn("upload_sessions", "encoding", "TEXT NOT NULL DEFAULT ''"); err != nil {
+		return err
 	}
 	if err := s.ensureColumn("games", "runtime_config", "TEXT NOT NULL DEFAULT ''"); err != nil {
 		return fmt.Errorf("migrate games.runtime_config: %w", err)

@@ -1,8 +1,11 @@
 package main
 
 import (
+	"bytes"
+	"compress/gzip"
 	"encoding/json"
 	"net/http"
+	"strings"
 	"testing"
 )
 
@@ -71,5 +74,31 @@ func TestRuntimeChunkedUploadResumeAndFinalize(t *testing.T) {
 	res = env.request(http.MethodGet, host, "/_rmo/api/files/chunk.rpgsave", nil, cookies, nil)
 	if res.StatusCode != 200 || readBody(t, res) != "1234567890" {
 		t.Fatalf("saved chunked file mismatch status=%d", res.StatusCode)
+	}
+
+	// Gzip-encoded chunked upload decompresses on finalize.
+	plain := []byte(strings.Repeat("chunked-gzip-save-", 100))
+	var gzBuf bytes.Buffer
+	gw := gzip.NewWriter(&gzBuf)
+	_, _ = gw.Write(plain)
+	_ = gw.Close()
+	res = env.request(http.MethodPost, host, "/_rmo/api/uploads",
+		jsonBody(t, map[string]any{"name": "chunkgz.rpgsave", "base_version": 0, "total_size": gzBuf.Len(), "encoding": "gzip"}),
+		cookies, map[string]string{"Content-Type": "application/json", "Origin": "http://" + host})
+	var gzStart struct {
+		ID string `json:"id"`
+	}
+	if res.StatusCode != 200 || json.NewDecoder(res.Body).Decode(&gzStart) != nil || gzStart.ID == "" {
+		t.Fatalf("gzip start status=%d", res.StatusCode)
+	}
+	res.Body.Close()
+	res = putChunk(gzStart.ID, 0, gzBuf.String())
+	if res.StatusCode != 200 || json.NewDecoder(res.Body).Decode(&progress) != nil || !progress.Completed {
+		t.Fatalf("gzip chunk finalize status=%d progress=%+v", res.StatusCode, progress)
+	}
+	res.Body.Close()
+	res = env.request(http.MethodGet, host, "/_rmo/api/files/chunkgz.rpgsave", nil, cookies, nil)
+	if res.StatusCode != 200 || readBody(t, res) != string(plain) {
+		t.Fatalf("gzip chunked save mismatch status=%d", res.StatusCode)
 	}
 }

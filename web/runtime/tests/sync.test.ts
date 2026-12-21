@@ -256,6 +256,7 @@ test("large save files upload in resumable chunks", async () => {
     calls.push({ url, method: init?.method, headers: init?.headers, size: init?.body?.length ?? 0 });
     if (url.endsWith("/uploads") && init?.method === "POST") {
       startCount++;
+      calls[calls.length - 1].bodyText = typeof init?.body === "string" ? init.body : "";
       const received = startCount === 1 ? 512 * 1024 : 0;
       return fakeResponse(200, { id: "upload_1234567890abcdef", received });
     }
@@ -270,7 +271,13 @@ test("large save files upload in resumable chunks", async () => {
   };
   const vfs = new VirtualFS("/rpg", "/rpg/www", [], () => null);
   const syncer = new Syncer({ apiBase: "/_rmo/api" }, vfs, [], []);
-  const payload = new Uint8Array(1200 * 1024).fill(7);
+  // Pseudo-random (incompressible) payload so the raw chunk path is exercised.
+  const payload = new Uint8Array(1200 * 1024);
+  let seed = 123456789;
+  for (let i = 0; i < payload.length; i++) {
+    seed = (seed * 1664525 + 1013904223) >>> 0;
+    payload[i] = seed >>> 24;
+  }
   vfs.writeFileBytes("/rpg/www/save/big.rpgsave", payload);
   await (syncer as any).run();
   const snap = syncer.snapshot();
@@ -279,6 +286,34 @@ test("large save files upload in resumable chunks", async () => {
   assert.equal(calls[0].url, "/_rmo/api/uploads");
   assert.equal(calls.length, 3); // start + 2 remaining chunks after resume
   assert.equal(calls[1].headers["X-RMO-Chunk-Offset"], String(512 * 1024));
+  assert.equal(JSON.parse(calls[0].bodyText).encoding, "");
+});
+
+test("large compressible saves are gzipped before chunked upload", async () => {
+  const calls: any[] = [];
+  let totalSize = 0;
+  (globalThis as any).fetch = async (url: string, init: any) => {
+    const bodyText = typeof init?.body === "string" ? init.body : "";
+    calls.push({ url, method: init?.method, bodyText, size: init?.body?.length ?? 0 });
+    if (url.endsWith("/uploads") && init?.method === "POST") {
+      totalSize = JSON.parse(bodyText).total_size;
+      return fakeResponse(200, { id: "upload_abcdef1234567890", received: 0 });
+    }
+    if (url.includes("/uploads/upload_abcdef1234567890")) {
+      const offset = Number(init.headers["X-RMO-Chunk-Offset"]);
+      const next = offset + Number(init.body?.length || 0);
+      if (next >= totalSize) return fakeResponse(200, { received: next, completed: true, version: 4 });
+      return fakeResponse(200, { received: next, completed: false });
+    }
+    return fakeResponse(404, {});
+  };
+  const vfs = new VirtualFS("/rpg", "/rpg/www", [], () => null);
+  const syncer = new Syncer({ apiBase: "/_rmo/api" }, vfs, [], []);
+  vfs.writeFileBytes("/rpg/www/save/repeat.rpgsave", new Uint8Array(600 * 1024).fill(7));
+  await (syncer as any).run();
+  assert.equal(syncer.snapshot().state, "synced");
+  assert.equal(JSON.parse(calls[0].bodyText).encoding, "gzip");
+  assert.ok(totalSize < 10000, `expected gzip compressed size, got ${totalSize}`);
 });
 
 test("cancelPending reverts a queued local change", async () => {

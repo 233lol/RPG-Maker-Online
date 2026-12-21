@@ -1,6 +1,8 @@
 package main
 
 import (
+	"bytes"
+	"compress/gzip"
 	"database/sql"
 	"errors"
 	"io"
@@ -26,22 +28,23 @@ type UploadSession struct {
 	TotalSize   int64  `json:"total_size"`
 	Received    int64  `json:"received"`
 	Reason      string `json:"-"`
+	Encoding    string `json:"-"`
 	CreatedAt   int64  `json:"-"`
 }
 
 func scanUploadSession(sc interface{ Scan(...any) error }) (*UploadSession, error) {
 	var u UploadSession
-	err := sc.Scan(&u.ID, &u.UserID, &u.GameID, &u.Name, &u.BaseVersion, &u.TotalSize, &u.Received, &u.Reason, &u.CreatedAt)
+	err := sc.Scan(&u.ID, &u.UserID, &u.GameID, &u.Name, &u.BaseVersion, &u.TotalSize, &u.Received, &u.Reason, &u.Encoding, &u.CreatedAt)
 	if err != nil {
 		return nil, err
 	}
 	return &u, nil
 }
 
-func (s *Store) FindResumableUpload(userID, gameID int64, name string, baseVersion, totalSize int64) (*UploadSession, error) {
-	row := s.db.QueryRow(`SELECT id,user_id,game_id,name,base_version,total_size,received,reason,created_at
-		FROM upload_sessions WHERE user_id=? AND game_id=? AND name=? AND base_version=? AND total_size=? AND created_at>=?
-		ORDER BY created_at DESC LIMIT 1`, userID, gameID, name, baseVersion, totalSize, now()-uploadSessionTTL)
+func (s *Store) FindResumableUpload(userID, gameID int64, name string, baseVersion, totalSize int64, encoding string) (*UploadSession, error) {
+	row := s.db.QueryRow(`SELECT id,user_id,game_id,name,base_version,total_size,received,reason,encoding,created_at
+		FROM upload_sessions WHERE user_id=? AND game_id=? AND name=? AND base_version=? AND total_size=? AND encoding=? AND created_at>=?
+		ORDER BY created_at DESC LIMIT 1`, userID, gameID, name, baseVersion, totalSize, encoding, now()-uploadSessionTTL)
 	u, err := scanUploadSession(row)
 	if errors.Is(err, sql.ErrNoRows) {
 		return nil, errNotFound
@@ -49,25 +52,25 @@ func (s *Store) FindResumableUpload(userID, gameID int64, name string, baseVersi
 	return u, err
 }
 
-func (s *Store) CreateUploadSession(userID, gameID int64, name string, baseVersion, totalSize int64, reason string) (*UploadSession, error) {
+func (s *Store) CreateUploadSession(userID, gameID int64, name string, baseVersion, totalSize int64, reason, encoding string) (*UploadSession, error) {
 	id := randomToken(24)
 	ts := now()
 	if reason == "" {
 		reason = "game"
 	}
-	_, err := s.db.Exec(`INSERT INTO upload_sessions(id,user_id,game_id,name,base_version,total_size,received,reason,created_at)
-		VALUES(?,?,?,?,?,?,0,?,?)`, id, userID, gameID, name, baseVersion, totalSize, reason, ts)
+	_, err := s.db.Exec(`INSERT INTO upload_sessions(id,user_id,game_id,name,base_version,total_size,received,reason,encoding,created_at)
+		VALUES(?,?,?,?,?,?,0,?,?,?)`, id, userID, gameID, name, baseVersion, totalSize, reason, encoding, ts)
 	if err != nil {
 		return nil, err
 	}
 	return &UploadSession{
 		ID: id, UserID: userID, GameID: gameID, Name: name,
-		BaseVersion: baseVersion, TotalSize: totalSize, Received: 0, Reason: reason, CreatedAt: ts,
+		BaseVersion: baseVersion, TotalSize: totalSize, Received: 0, Reason: reason, Encoding: encoding, CreatedAt: ts,
 	}, nil
 }
 
 func (s *Store) GetUploadSession(id string) (*UploadSession, error) {
-	row := s.db.QueryRow(`SELECT id,user_id,game_id,name,base_version,total_size,received,reason,created_at
+	row := s.db.QueryRow(`SELECT id,user_id,game_id,name,base_version,total_size,received,reason,encoding,created_at
 		FROM upload_sessions WHERE id=?`, id)
 	u, err := scanUploadSession(row)
 	if errors.Is(err, sql.ErrNoRows) {
@@ -87,7 +90,7 @@ func (s *Store) DeleteUploadSession(id string) error {
 }
 
 func (s *Store) ListExpiredUploadSessions(cutoff int64) ([]UploadSession, error) {
-	rows, err := s.db.Query(`SELECT id,user_id,game_id,name,base_version,total_size,received,reason,created_at
+	rows, err := s.db.Query(`SELECT id,user_id,game_id,name,base_version,total_size,received,reason,encoding,created_at
 		FROM upload_sessions WHERE created_at<?`, cutoff)
 	if err != nil {
 		return nil, err
@@ -131,6 +134,7 @@ func (a *App) handleRuntimeUploads(w http.ResponseWriter, r *http.Request, g Gam
 			BaseVersion int64  `json:"base_version"`
 			TotalSize   int64  `json:"total_size"`
 			Reason      string `json:"reason"`
+			Encoding    string `json:"encoding"`
 		}
 		if err := readJSON(r, &req); err != nil {
 			writeError(w, 400, "请求格式错误")
@@ -144,6 +148,11 @@ func (a *App) handleRuntimeUploads(w http.ResponseWriter, r *http.Request, g Gam
 			writeError(w, 400, "无效的上传参数")
 			return
 		}
+		encoding := strings.ToLower(strings.TrimSpace(req.Encoding))
+		if encoding != "" && encoding != "gzip" {
+			writeError(w, 400, "不支持的上传编码")
+			return
+		}
 		reason := strings.TrimSpace(req.Reason)
 		if len(reason) > 32 {
 			reason = reason[:32]
@@ -151,7 +160,7 @@ func (a *App) handleRuntimeUploads(w http.ResponseWriter, r *http.Request, g Gam
 		if reason == "" {
 			reason = "game"
 		}
-		if existing, err := a.store.FindResumableUpload(u.ID, g.ID, req.Name, req.BaseVersion, req.TotalSize); err == nil {
+		if existing, err := a.store.FindResumableUpload(u.ID, g.ID, req.Name, req.BaseVersion, req.TotalSize, encoding); err == nil {
 			if st, statErr := os.Stat(a.uploadPartPath(existing.ID)); statErr == nil && st.Size() == existing.Received && existing.Received <= existing.TotalSize {
 				writeJSON(w, 200, map[string]any{"id": existing.ID, "received": existing.Received})
 				return
@@ -163,7 +172,7 @@ func (a *App) handleRuntimeUploads(w http.ResponseWriter, r *http.Request, g Gam
 			writeError(w, 500, "创建上传会话失败")
 			return
 		}
-		session, err := a.store.CreateUploadSession(u.ID, g.ID, req.Name, req.BaseVersion, req.TotalSize, reason)
+		session, err := a.store.CreateUploadSession(u.ID, g.ID, req.Name, req.BaseVersion, req.TotalSize, reason, encoding)
 		if err != nil {
 			writeError(w, 500, "创建上传会话失败")
 			return
@@ -261,6 +270,24 @@ func (a *App) handleRuntimeUploads(w http.ResponseWriter, r *http.Request, g Gam
 	}
 	_ = a.store.DeleteUploadSession(id)
 	_ = os.Remove(partPath)
+	if session.Encoding == "gzip" {
+		zr, err := gzip.NewReader(bytes.NewReader(data))
+		if err != nil {
+			writeError(w, 400, "无效的压缩存档数据")
+			return
+		}
+		decoded, readErr := io.ReadAll(io.LimitReader(zr, a.cfg.MaxSaveBytes+1))
+		_ = zr.Close()
+		if readErr != nil {
+			writeError(w, 400, "无效的压缩存档数据")
+			return
+		}
+		if int64(len(decoded)) > a.cfg.MaxSaveBytes {
+			writeError(w, 413, "存档文件超过大小限制")
+			return
+		}
+		data = decoded
+	}
 	meta, putErr := a.store.PutSaveFile(u.ID, g.ID, session.Name, data, sha256bytes(data), session.BaseVersion, session.Reason, a.cfg.HistoryKeep)
 	if errors.Is(putErr, errConflict) {
 		cur, del, _ := a.store.CurrentSaveVersion(u.ID, g.ID, session.Name)
