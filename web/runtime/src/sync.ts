@@ -1,5 +1,6 @@
 import { VirtualFS } from "./vfs";
 import { base64ToBytes, bytesEqual, bytesToBase64, runtimeAcceptLanguage, tr } from "./util";
+import { gzipSync } from "./zlib";
 
 export type SyncState = "synced" | "syncing" | "error" | "conflict" | "auth";
 
@@ -797,11 +798,23 @@ export class Syncer {
     try {
       if (op.kind === "put") {
         headers["Content-Type"] = "application/octet-stream";
+        let requestBody: any = op.data;
+        if (op.data && op.data.length > 8192) {
+          try {
+            const gz = gzipSync(op.data);
+            if (gz.length + 32 < op.data.length) {
+              requestBody = gz;
+              headers["X-RMO-Encoding"] = "gzip";
+            }
+          } catch {
+            /* fall back to plain upload */
+          }
+        }
         res = await fetch(url, {
           method: "PUT",
           credentials: "same-origin",
           headers,
-          body: op.data as unknown as BodyInit,
+          body: requestBody as BodyInit,
           signal: controller?.signal,
         });
       } else {

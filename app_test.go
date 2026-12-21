@@ -263,6 +263,41 @@ func TestRuntimeAssetDirectoryListing(t *testing.T) {
 	}
 }
 
+func TestRuntimeSaveGzipUpload(t *testing.T) {
+	env := newTestEnv(t)
+	env.setupAndRegister()
+	_, rt := env.launchRuntime()
+	host := env.game.Key + ".localhost"
+	var buf bytes.Buffer
+	gz := gzip.NewWriter(&buf)
+	_, _ = gz.Write([]byte(strings.Repeat("compressed-save-data-", 200)))
+	_ = gz.Close()
+	res := env.request(http.MethodPut, host, "/_rmo/api/files/gz.rpgsave", buf.Bytes(), []*http.Cookie{rt}, map[string]string{
+		"X-RMO-Base-Version": "0",
+		"X-RMO-Encoding":     "gzip",
+	})
+	if res.StatusCode != 200 {
+		t.Fatalf("gzip put status=%d body=%s", res.StatusCode, readBody(t, res))
+	}
+	res.Body.Close()
+	res = env.request(http.MethodGet, host, "/_rmo/api/files/gz.rpgsave", nil, []*http.Cookie{rt}, nil)
+	if res.StatusCode != 200 {
+		t.Fatalf("gzip get status=%d", res.StatusCode)
+	}
+	got := readBody(t, res)
+	if got != strings.Repeat("compressed-save-data-", 200) {
+		t.Fatalf("decompressed save mismatch len=%d", len(got))
+	}
+	res = env.request(http.MethodPut, host, "/_rmo/api/files/bad.rpgsave", []byte("not-gzip"), []*http.Cookie{rt}, map[string]string{
+		"X-RMO-Base-Version": "0",
+		"X-RMO-Encoding":     "gzip",
+	})
+	if res.StatusCode != 400 {
+		t.Fatalf("bad gzip status=%d, want 400", res.StatusCode)
+	}
+	res.Body.Close()
+}
+
 func TestLaunchInjectAndRuntimeSaveFlow(t *testing.T) {
 	env := newTestEnv(t)
 	env.setupAndRegister()

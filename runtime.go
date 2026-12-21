@@ -2,6 +2,7 @@ package main
 
 import (
 	"bytes"
+	"compress/gzip"
 	"encoding/base64"
 	"encoding/json"
 	"errors"
@@ -878,10 +879,30 @@ func (a *App) handleRuntimeAPI(w http.ResponseWriter, r *http.Request, g Game) {
 			writeError(w, 400, "缺少或无效的 X-RMO-Base-Version")
 			return
 		}
-		body, err := io.ReadAll(http.MaxBytesReader(w, r.Body, a.cfg.MaxSaveBytes+1))
-		if err != nil {
-			writeError(w, 413, "存档文件超过大小限制")
-			return
+		var body []byte
+		var readErr error
+		encoding := strings.ToLower(strings.TrimSpace(r.Header.Get("X-RMO-Encoding")))
+		if encoding == "" {
+			encoding = strings.ToLower(strings.TrimSpace(r.Header.Get("Content-Encoding")))
+		}
+		if encoding == "gzip" {
+			gz, err := gzip.NewReader(http.MaxBytesReader(w, r.Body, a.cfg.MaxSaveBytes+1))
+			if err != nil {
+				writeError(w, 400, "无效的压缩存档数据")
+				return
+			}
+			body, readErr = io.ReadAll(io.LimitReader(gz, a.cfg.MaxSaveBytes+1))
+			_ = gz.Close()
+			if readErr != nil {
+				writeError(w, 400, "无效的压缩存档数据")
+				return
+			}
+		} else {
+			body, readErr = io.ReadAll(http.MaxBytesReader(w, r.Body, a.cfg.MaxSaveBytes+1))
+			if readErr != nil {
+				writeError(w, 413, "存档文件超过大小限制")
+				return
+			}
 		}
 		if int64(len(body)) > a.cfg.MaxSaveBytes {
 			writeError(w, 413, "存档文件超过大小限制")
