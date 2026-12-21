@@ -3,6 +3,7 @@ import assert from "node:assert/strict";
 import { DEFAULT_KEYS, normalizePrefs } from "../src/prefs.ts";
 import { VirtualFS } from "../src/vfs.ts";
 import { KEY_INFO, dispatchKey } from "../src/input.ts";
+import { GAMEPAD_BUTTONS, gamepadKeyMap } from "../src/gamepad.ts";
 
 test("normalizePrefs keeps valid fields and drops invalid key codes", () => {
   const p = normalizePrefs({
@@ -21,6 +22,15 @@ test("normalizePrefs rejects malformed input and restores defaults", () => {
   assert.deepEqual(normalizePrefs({ touch: "maybe", layout: "right", keys: [] }), {});
   assert.equal(DEFAULT_KEYS.up, 38);
   assert.equal(DEFAULT_KEYS.a, 90);
+});
+
+test("gamepad key map honors custom prefs and falls back to defaults", () => {
+  assert.equal(GAMEPAD_BUTTONS[0], "a");
+  const custom = gamepadKeyMap({ a: 67, menu: 13, up: "bad" as any });
+  assert.equal(custom.a, 67);
+  assert.equal(custom.menu, 13);
+  assert.equal(custom.up, DEFAULT_KEYS.up);
+  assert.equal(custom.b, DEFAULT_KEYS.b);
 });
 
 test("VirtualFS persists save writes and triggers local change hooks", () => {

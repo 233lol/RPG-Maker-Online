@@ -1,18 +1,30 @@
 import { dispatchKey } from "./input";
+import { DEFAULT_KEYS, type TouchButtonId } from "./prefs";
 
 // Native Gamepad API bridge: polls connected controllers and translates the
 // standard mapping into the same synthetic key events used by RPG Maker Input.
 
-const BUTTON_KEYS: Record<number, number> = {
-  0: 90, // A -> confirm (Z)
-  1: 88, // B -> cancel (X)
-  2: 16, // X -> fast (Shift)
-  9: 27, // Start -> menu (Esc)
-  12: 38, // D-pad up
-  13: 40, // D-pad down
-  14: 37, // D-pad left
-  15: 39, // D-pad right
+export const GAMEPAD_BUTTONS: Record<number, TouchButtonId> = {
+  0: "a", // A -> confirm
+  1: "b", // B -> cancel
+  2: "fast", // X -> fast
+  9: "menu", // Start -> menu
+  12: "up", // D-pad up
+  13: "down", // D-pad down
+  14: "left", // D-pad left
+  15: "right", // D-pad right
 };
+
+export function gamepadKeyMap(keys?: Partial<Record<TouchButtonId, number>>): Record<TouchButtonId, number> {
+  const out = { ...DEFAULT_KEYS };
+  if (keys) {
+    for (const id of Object.keys(DEFAULT_KEYS) as TouchButtonId[]) {
+      const v = Number(keys[id]);
+      if (Number.isInteger(v) && v > 0 && v < 256) out[id] = v;
+    }
+  }
+  return out;
+}
 
 interface StickState {
   left: boolean;
@@ -26,6 +38,18 @@ export class GamepadController {
   private timer: number | null = null;
   private pressed = new Set<number>();
   private sticks: Record<string, StickState> = {};
+  private keys: Record<TouchButtonId, number> = gamepadKeyMap();
+
+  setKeyMap(keys?: Partial<Record<TouchButtonId, number>>) {
+    const next = gamepadKeyMap(keys);
+    const changed = (Object.keys(next) as TouchButtonId[]).some((id) => next[id] !== this.keys[id]);
+    this.keys = next;
+    if (changed && this.enabled) {
+      // Release keys that were pressed under the previous mapping before
+      // applying the new key codes on the next poll.
+      this.releaseAll();
+    }
+  }
 
   setEnabled(enabled: boolean) {
     if (this.enabled === enabled) return;
@@ -63,8 +87,8 @@ export class GamepadController {
       seen.add(id);
       // Buttons (standard mapping; fallback to direct indices).
       const btn = (i: number) => !!(pad.buttons[i] && pad.buttons[i].pressed);
-      for (const [idxStr, code] of Object.entries(BUTTON_KEYS)) {
-        if (btn(Number(idxStr))) nowDown.add(code);
+      for (const [idxStr, action] of Object.entries(GAMEPAD_BUTTONS)) {
+        if (btn(Number(idxStr))) nowDown.add(this.keys[action]);
       }
       // Analog sticks: left stick and (optionally) right stick for navigation.
       const states: StickState = { left: false, right: false, up: false, down: false };
@@ -76,10 +100,10 @@ export class GamepadController {
         if (y >= dead) states.down = true;
       };
       applyAxis(pad.axes[0] || 0, pad.axes[1] || 0);
-      if (states.left) nowDown.add(37);
-      if (states.right) nowDown.add(39);
-      if (states.up) nowDown.add(38);
-      if (states.down) nowDown.add(40);
+      if (states.left) nowDown.add(this.keys.left);
+      if (states.right) nowDown.add(this.keys.right);
+      if (states.up) nowDown.add(this.keys.up);
+      if (states.down) nowDown.add(this.keys.down);
       this.sticks[id] = states;
     });
     for (const id of Object.keys(this.sticks)) {

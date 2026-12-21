@@ -180,6 +180,7 @@ declare global {
     } catch {
       /* touch pad unavailable */
     }
+    gamepad.setKeyMap(prefs.keys);
     gamepad.setEnabled(prefs.gamepad !== false);
     prefsPanel?.setTouchVisible(!!ui?.touch.isShown);
   };
