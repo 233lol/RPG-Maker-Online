@@ -29,11 +29,16 @@ function installLocalStorage() {
   return store;
 }
 
-function fakeResponse(status: number, body: any = {}) {
+function fakeResponse(status: number, body: any = {}, headers: Record<string, string> = {}) {
   return {
     status,
     ok: status >= 200 && status < 300,
+    headers: { get: (name: string) => headers[name] ?? headers[name.toLowerCase()] ?? null },
     json: async () => body,
+    arrayBuffer: async () => {
+      if (body instanceof Uint8Array) return body.slice().buffer;
+      return new ArrayBuffer(0);
+    },
   };
 }
 
@@ -112,6 +117,58 @@ test("syncNow triggers an immediate sync pass", async () => {
   assert.equal(await syncer.waitIdle(1000), true);
   assert.equal(calls, 1);
   assert.equal(syncer.snapshot().state, "synced");
+});
+
+test("pullRemote updates unchanged files from the cloud and skips local edits", async () => {
+  const calls: string[] = [];
+  (globalThis as any).fetch = async (url: string, init: any) => {
+    calls.push(`${init?.method || "GET"} ${url}`);
+    if (url.endsWith("/files")) {
+      return fakeResponse(200, {
+        files: [
+          { name: "a.rpgsave", version: 2, deleted: false },
+          { name: "b.rpgsave", version: 2, deleted: false },
+          { name: "c.rpgsave", version: 2, deleted: false },
+          { name: "new.rpgsave", version: 1, deleted: false },
+        ],
+      });
+    }
+    if (url.endsWith("/a.rpgsave")) return fakeResponse(200, new Uint8Array([2]), { "X-RMO-Version": "2" });
+    if (url.endsWith("/c.rpgsave")) return fakeResponse(200, new Uint8Array([5]), { "X-RMO-Version": "2" });
+    if (url.endsWith("/new.rpgsave")) return fakeResponse(200, new Uint8Array([3]), { "X-RMO-Version": "1" });
+    return fakeResponse(404, {});
+  };
+  const initial = [
+    { name: "a.rpgsave", version: 1, bytes: new Uint8Array([1]) },
+    { name: "b.rpgsave", version: 1, bytes: new Uint8Array([1]) },
+    { name: "c.rpgsave", version: 1, bytes: new Uint8Array([1]) },
+  ];
+  const vfs = new VirtualFS("/rpg", "/rpg/www", initial, () => null);
+  const syncer = new Syncer({ apiBase: "/_rmo/api" }, vfs, initial, []);
+  // b has a pending local edit and must not be overwritten by the pull.
+  vfs.writeFileBytes("/rpg/www/save/b.rpgsave", new Uint8Array([9]));
+  await syncer.pullRemote();
+  assert.deepEqual(Array.from(vfs.readFileBytes("/rpg/www/save/a.rpgsave") || []), [2]);
+  assert.deepEqual(Array.from(vfs.readFileBytes("/rpg/www/save/b.rpgsave") || []), [9]);
+  assert.deepEqual(Array.from(vfs.readFileBytes("/rpg/www/save/c.rpgsave") || []), [5]);
+  assert.deepEqual(Array.from(vfs.readFileBytes("/rpg/www/save/new.rpgsave") || []), [3]);
+  assert.equal(syncer.snapshot().pending, 1);
+  assert.equal(calls.filter((c) => /^(PUT|DELETE)/.test(c)).length, 0);
+});
+
+test("pullRemote removes files deleted remotely", async () => {
+  (globalThis as any).fetch = async (url: string) => {
+    if (url.endsWith("/files")) {
+      return fakeResponse(200, { files: [{ name: "a.rpgsave", version: 2, deleted: true }] });
+    }
+    return fakeResponse(404, {});
+  };
+  const initial = [{ name: "a.rpgsave", version: 1, bytes: new Uint8Array([1]) }];
+  const vfs = new VirtualFS("/rpg", "/rpg/www", initial, () => null);
+  const syncer = new Syncer({ apiBase: "/_rmo/api" }, vfs, initial, []);
+  await syncer.pullRemote();
+  assert.equal(vfs.readFileBytes("/rpg/www/save/a.rpgsave"), null);
+  assert.equal(syncer.snapshot().pending, 0);
 });
 
 test("discardPending removes journaled save changes", async () => {

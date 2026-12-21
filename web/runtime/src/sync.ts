@@ -158,6 +158,7 @@ export class Syncer {
   private message = "";
   private timer: any = null;
   private running = false;
+  private pulling = false;
   private retryDelay = 1000;
   private conflicts: ConflictInfo[] = [];
   private conflicted = new Set<string>();
@@ -312,21 +313,143 @@ export class Syncer {
     }
   }
 
+  private hasLocalChange(name: string): boolean {
+    const l = this.vfs.files.get(name);
+    const s = this.synced.get(name);
+    if (l) {
+      if (!s || s.deleted) return true;
+      return !s.bytes || !bytesEqual(l, s.bytes);
+    }
+    return !!s && !s.deleted;
+  }
+
+  private async fetchRemoteFileWithTimeout(name: string): Promise<{ bytes: Uint8Array; version: number | null } | null> {
+    const controller = typeof AbortController !== "undefined" ? new AbortController() : null;
+    const timeout =
+      controller && this.requestTimeoutMs > 0
+        ? setTimeout(() => {
+            try {
+              controller.abort();
+            } catch {
+              /* ignore */
+            }
+          }, this.requestTimeoutMs)
+        : null;
+    try {
+      const res = await fetch(`${this.apiBase}/files/${encodeURIComponent(name)}`, {
+        method: "GET",
+        credentials: "same-origin",
+        cache: "no-store",
+        headers: { "Accept-Language": runtimeAcceptLanguage() },
+        signal: controller?.signal,
+      });
+      if (res.status === 404) return null;
+      if (res.status === 401) {
+        this.setState("auth", tr("运行会话已过期，请回到管理器重新启动游戏", "Runtime session expired; restart the game from the manager"));
+        return null;
+      }
+      if (!res.ok) throw new Error(`HTTP ${res.status}`);
+      const bytes = new Uint8Array(await res.arrayBuffer());
+      const v = Number(res.headers?.get?.("X-RMO-Version"));
+      return { bytes, version: Number.isFinite(v) && v > 0 ? v : null };
+    } finally {
+      if (timeout !== null) clearTimeout(timeout);
+    }
+  }
+
   /** Fetches the current cloud copy of a save file (used to inspect/rescue conflicts). */
   async fetchServerCopy(name: string): Promise<Uint8Array | null> {
-    const res = await fetch(`${this.apiBase}/files/${encodeURIComponent(name)}`, {
-      method: "GET",
-      credentials: "same-origin",
-      cache: "no-store",
-      headers: { "Accept-Language": runtimeAcceptLanguage() },
-    });
-    if (res.status === 404) return null;
-    if (res.status === 401) {
-      this.setState("auth", tr("运行会话已过期，请回到管理器重新启动游戏", "Runtime session expired; restart the game from the manager"));
-      return null;
+    const file = await this.fetchRemoteFileWithTimeout(name);
+    return file ? file.bytes : null;
+  }
+
+  /**
+   * Pulls save files changed in the cloud since this page opened (best-effort).
+   * Only files without pending local modifications are updated; local edits
+   * still go through the normal upload/conflict path.
+   */
+  async pullRemote(): Promise<void> {
+    if (this.pulling || this.running || this.state === "auth") return;
+    if (this.state === "conflict" || this.state === "error" || this.state === "syncing") return;
+    this.pulling = true;
+    const controller = typeof AbortController !== "undefined" ? new AbortController() : null;
+    const timeout =
+      controller && this.requestTimeoutMs > 0
+        ? setTimeout(() => {
+            try {
+              controller.abort();
+            } catch {
+              /* ignore */
+            }
+          }, this.requestTimeoutMs)
+        : null;
+    try {
+      const res = await fetch(`${this.apiBase}/files`, {
+        method: "GET",
+        credentials: "same-origin",
+        cache: "no-store",
+        headers: { "Accept-Language": runtimeAcceptLanguage() },
+        signal: controller?.signal,
+      });
+      if (timeout !== null) clearTimeout(timeout);
+      if (res.status === 401) {
+        this.setState("auth", tr("运行会话已过期，请回到管理器重新启动游戏", "Runtime session expired; restart the game from the manager"));
+        return;
+      }
+      if (!res.ok) return;
+      const data = (await res.json().catch(() => ({}))) as { files?: { name?: string; version?: number; deleted?: boolean }[] };
+      const remote = new Map<string, { version: number; deleted: boolean }>();
+      for (const m of data.files || []) {
+        if (!m || typeof m.name !== "string") continue;
+        remote.set(m.name, { version: Number(m.version) || 0, deleted: !!m.deleted });
+      }
+      let changed = false;
+      const names = new Set<string>([...this.synced.keys(), ...remote.keys()]);
+      for (const name of names) {
+        if ((this.state as SyncState) === "auth" || (this.state as SyncState) === "conflict") break;
+        if (this.hasLocalChange(name)) continue;
+        const meta = remote.get(name);
+        if (!meta) continue;
+        const s = this.synced.get(name);
+        if (meta.deleted) {
+          if (!s || s.deleted) {
+            if (s && s.deleted && s.version !== meta.version) {
+              this.synced.set(name, { version: meta.version, deleted: true });
+              changed = true;
+            }
+          } else if (s.version !== meta.version) {
+            this.vfs.deleteLocalFile(name);
+            this.synced.set(name, { version: meta.version, deleted: true });
+            changed = true;
+          }
+          continue;
+        }
+        if (s && !s.deleted && s.version === meta.version) continue;
+        const fetched = await this.fetchRemoteFileWithTimeout(name);
+        if (!fetched) {
+          if ((this.state as SyncState) === "auth") break;
+          continue;
+        }
+        if (this.hasLocalChange(name)) continue;
+        const version = fetched.version ?? meta.version;
+        if (s && !s.deleted && s.bytes && bytesEqual(fetched.bytes, s.bytes)) {
+          this.synced.set(name, { version, bytes: s.bytes, deleted: false });
+        } else {
+          this.vfs.setLocalFile(name, fetched.bytes);
+          this.synced.set(name, { version, bytes: fetched.bytes, deleted: false });
+        }
+        changed = true;
+      }
+      if (changed) {
+        this.invalidateOps();
+        this.emit();
+      }
+    } catch {
+      /* best-effort; focus/online events will retry */
+    } finally {
+      if (timeout !== null) clearTimeout(timeout);
+      this.pulling = false;
     }
-    if (!res.ok) throw new Error(`HTTP ${res.status}`);
-    return new Uint8Array(await res.arrayBuffer());
   }
 
   async waitIdle(timeoutMs: number): Promise<boolean> {

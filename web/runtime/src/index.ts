@@ -198,6 +198,19 @@ declare global {
   // ---------- start recovery + sync ----------
   syncer.start();
 
+  // Pull save changes made on other devices/pages when the game regains focus.
+  let lastRemotePull = 0;
+  const pullRemote = () => {
+    const now = Date.now();
+    if (now - lastRemotePull < 10000) return;
+    lastRemotePull = now;
+    void syncer.pullRemote();
+  };
+  window.addEventListener("focus", pullRemote);
+  document.addEventListener("visibilitychange", () => {
+    if (document.visibilityState === "visible") pullRemote();
+  });
+
   // ---------- plugin localStorage / IndexedDB cloud sync ----------
   const storageSyncer = new StorageSyncer(boot);
   try {
@@ -359,7 +372,10 @@ declare global {
       e.returnValue = "";
     }
   });
-  window.addEventListener("online", () => syncer.retryNow());
+  window.addEventListener("online", () => {
+    syncer.retryNow();
+    pullRemote();
+  });
 
   // ---------- expose API for debugging and tests ----------
   window.__RMO__ = {
