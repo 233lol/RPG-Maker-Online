@@ -103,7 +103,7 @@ func TestSummarizeSaveDynamicActorNames(t *testing.T) {
 		"system":{"_framesOnSave":120},
 		"party":{"_actors":[1,2,3]},
 		"actors":{"@":"Game_Actors","_data":[null,{"@":"Game_Actor","_name":"Renamed Hero"},{"@":"Game_Actor","_name":"  "},null]},
-		"map":{"_mapId":3}
+		"map":{"_mapId":3,"_displayName":"  Castle Interior  "}
 	}`)
 	sum, ok := summarizeSaveJSON(raw, gd)
 	if !ok {
@@ -118,8 +118,13 @@ func TestSummarizeSaveDynamicActorNames(t *testing.T) {
 			t.Errorf("characters[%d] = %q, want %q", i, sum.Characters[i], want[i])
 		}
 	}
-	if sum.Location != "Castle" || sum.Playtime != "00:00:02" {
+	if sum.Location != "Castle Interior" || sum.Playtime != "00:00:02" {
 		t.Errorf("unexpected summary: %+v", sum)
+	}
+	// Fall back to MapInfos when the save has no dynamic display name.
+	fallback, ok := summarizeSaveJSON([]byte(`{"system":{"_framesOnSave":0},"party":{"_actors":[]},"map":{"_mapId":3}}`), gd)
+	if !ok || fallback.Location != "Castle" {
+		t.Errorf("map fallback location = %q ok=%v", fallback.Location, ok)
 	}
 
 	// Older JsonEx wrappers and a missing Actors.json entry still resolve names.
@@ -254,13 +259,23 @@ func TestEnrichSaveMetasMVAndMZ(t *testing.T) {
 	if ma.Kind != "autosave" || ma.Playtime != "00:01:00" || ma.Timestamp != ma.UpdatedAt {
 		t.Errorf("unexpected MZ autosave summary: %+v", ma)
 	}
+	// Unparseable slot saves are flagged while still showing raw file info.
+	if _, err := env.store.ManagerPutSave(userID, gameID, "file9.rmmzsave", []byte("not-a-save"), sha256bytes([]byte("not-a-save")), "game", 3); err != nil {
+		t.Fatal(err)
+	}
+	metas, _ = env.store.ListSaveMetas(userID, gameID)
+	for _, v := range env.app.enrichSaveMetas(userID, mzGame, metas) {
+		if v.Name == "file9.rmmzsave" && (v.Kind != "slot" || !v.Unparsed || v.Playtime != "") {
+			t.Errorf("unparseable slot save should be flagged unparsed: %+v", v)
+		}
+	}
 	// Custom/unparseable save data must degrade gracefully.
 	if _, err := env.store.ManagerPutSave(userID, gameID, "custom.rpgsave", []byte("not-a-save"), sha256bytes([]byte("not-a-save")), "game", 3); err != nil {
 		t.Fatal(err)
 	}
 	metas, _ = env.store.ListSaveMetas(userID, gameID)
 	for _, v := range env.app.enrichSaveMetas(userID, env.game, metas) {
-		if v.Name == "custom.rpgsave" && (v.Kind != "other" || v.Playtime != "") {
+		if v.Name == "custom.rpgsave" && (v.Kind != "other" || v.Playtime != "" || v.Unparsed) {
 			t.Errorf("unparseable custom save should stay plain: %+v", v)
 		}
 	}

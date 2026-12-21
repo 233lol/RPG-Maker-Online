@@ -580,6 +580,7 @@ const en: Record<string, string> = {
   "新增": "Added",
   "已修改": "Changed",
   "未变化": "Unchanged",
+  "未识别存档格式": "Unrecognized save format",
   "对比失败": "Comparison failed",
   "请选择两个快照": "Please choose two snapshots",
   "请选择两个不同的快照": "Please choose two different snapshots",

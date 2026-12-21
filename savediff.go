@@ -47,14 +47,20 @@ func (a *App) summarizeVersion(g Game, side saveVersionSide) *SaveSummary {
 		return &cached
 	}
 	raw, err := decodeSaveJSON(g.Engine, side.Data)
+	kind, slot, backup := classifySaveName(side.Name)
 	if err != nil {
+		if unparsedSaveKind(kind) {
+			return &SaveSummary{Kind: kind, Slot: slot, Backup: backup, Unparsed: true}
+		}
 		return nil
 	}
 	sum, ok := summarizeSaveJSON(raw, gd)
 	if !ok {
+		if unparsedSaveKind(kind) {
+			return &SaveSummary{Kind: kind, Slot: slot, Backup: backup, Unparsed: true}
+		}
 		return nil
 	}
-	kind, slot, backup := classifySaveName(side.Name)
 	sum.Kind, sum.Slot, sum.Backup = kind, slot, backup
 	a.putCachedSummary(cacheKey, sum)
 	return &sum

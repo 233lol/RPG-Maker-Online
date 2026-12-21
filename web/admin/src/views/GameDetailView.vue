@@ -368,6 +368,7 @@ function saveSummary(s: SaveMeta): string[] {
   if (s.playtime) parts.push(`${t("游玩")} ${s.playtime}`);
   if (s.location) parts.push(s.location);
   if (s.characters && s.characters.length) parts.push(s.characters.join(" / "));
+  if (s.unparsed) parts.push(t("未识别存档格式"));
   return parts;
 }
 
@@ -807,6 +808,7 @@ function summaryLine(s: SaveSummary | undefined, size: number): string {
   if (s.playtime) parts.push(s.playtime);
   if (s.location) parts.push(s.location);
   if (s.characters?.length) parts.push(s.characters.join("、"));
+  if (s.unparsed) parts.push(t("未识别存档格式"));
   if (!parts.length) return formatBytes(size);
   return parts.join(" · ");
 }

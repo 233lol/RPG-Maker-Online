@@ -31,6 +31,7 @@ type SaveSummary struct {
 	Location   string   `json:"location,omitempty"`
 	Timestamp  int64    `json:"timestamp,omitempty"`
 	Backup     bool     `json:"backup,omitempty"`
+	Unparsed   bool     `json:"unparsed,omitempty"`
 }
 
 type globalSaveEntry struct {
@@ -459,6 +460,10 @@ func extractDynamicActorNames(saveJSON []byte) map[int]string {
 	return names
 }
 
+func unparsedSaveKind(kind string) bool {
+	return kind == "slot" || kind == "autosave"
+}
+
 // summarizeSaveJSON extracts playtime, party actor names and map display name
 // from a decoded MV/MZ save document. It tolerates missing/plugin fields.
 func summarizeSaveJSON(raw []byte, gd *gameData) (SaveSummary, bool) {
@@ -470,7 +475,8 @@ func summarizeSaveJSON(raw []byte, gd *gameData) (SaveSummary, bool) {
 			Actors json.RawMessage `json:"_actors"`
 		} `json:"party"`
 		Map struct {
-			MapID int `json:"_mapId"`
+			MapID       int    `json:"_mapId"`
+			DisplayName string `json:"_displayName"`
 		} `json:"map"`
 	}
 	if err := json.Unmarshal(raw, &doc); err != nil {
@@ -517,7 +523,9 @@ func summarizeSaveJSON(raw []byte, gd *gameData) (SaveSummary, bool) {
 			}
 		}
 	}
-	if doc.Map.MapID > 0 {
+	if name := strings.TrimSpace(doc.Map.DisplayName); name != "" {
+		sum.Location = name
+	} else if doc.Map.MapID > 0 {
 		sum.Location = gd.maps[doc.Map.MapID]
 	}
 	return sum, true
@@ -601,7 +609,15 @@ func (a *App) enrichSaveMetas(userID int64, g Game, metas []SaveMeta) []SaveMeta
 						parsed, haveParsed = sum, true
 						plan.cached, plan.hit = sum, true
 						a.putCachedSummary(plan.cacheKey, sum)
+					} else if unparsedSaveKind(kind) {
+						parsed, haveParsed = SaveSummary{Unparsed: true}, true
+						plan.cached, plan.hit = parsed, true
+						a.putCachedSummary(plan.cacheKey, parsed)
 					}
+				} else if unparsedSaveKind(kind) {
+					parsed, haveParsed = SaveSummary{Unparsed: true}, true
+					plan.cached, plan.hit = parsed, true
+					a.putCachedSummary(plan.cacheKey, parsed)
 				}
 			}
 		}
@@ -609,6 +625,7 @@ func (a *App) enrichSaveMetas(userID int64, g Game, metas []SaveMeta) []SaveMeta
 			view.Playtime = parsed.Playtime
 			view.Characters = parsed.Characters
 			view.Location = parsed.Location
+			view.Unparsed = parsed.Unparsed
 		}
 		if kind == "slot" && slot != nil && *slot >= 0 && *slot < len(gd.global) && gd.global[*slot] != nil {
 			ge := gd.global[*slot]

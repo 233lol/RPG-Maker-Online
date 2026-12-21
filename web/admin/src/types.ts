@@ -129,6 +129,7 @@ export interface SaveMeta {
   location?: string;
   timestamp?: number;
   backup?: boolean;
+  unparsed?: boolean;
 }
 
 export interface SaveSummary {
@@ -139,6 +140,7 @@ export interface SaveSummary {
   location?: string;
   timestamp?: number;
   backup?: boolean;
+  unparsed?: boolean;
 }
 
 export interface SaveDiffEntry {
