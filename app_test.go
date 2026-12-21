@@ -214,13 +214,14 @@ func TestLaunchInjectAndRuntimeSaveFlow(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	// Index injection: boot config first, no raw </script> from metadata.
+	// Index injection references the boot script and runtime, with no raw
+	// </script> from metadata.
 	res := env.request(http.MethodGet, host, "/", nil, []*http.Cookie{rt}, nil)
 	if res.StatusCode != 200 {
 		t.Fatalf("index status = %d", res.StatusCode)
 	}
 	html := readBody(t, res)
-	for _, want := range []string{"window.__RMO_BOOT__=", `src="/_rmo/runtime.js"`, `\u003c/script`, `"managerUrl":"http://localhost"`, `"engine":"mv"`, `"webroot":"/rpg/www"`, `width=device-width`, `viewport-fit=cover`} {
+	for _, want := range []string{`src="/_rmo/boot.js"`, `src="/_rmo/runtime.js"`, `width=device-width`, `viewport-fit=cover`} {
 		if !strings.Contains(html, want) {
 			t.Errorf("injected html missing %q", want)
 		}
@@ -228,8 +229,26 @@ func TestLaunchInjectAndRuntimeSaveFlow(t *testing.T) {
 	if strings.Contains(html, "<script>alert(1)</script>") {
 		t.Error("metadata was not escaped in injected HTML")
 	}
-	if strings.Contains(html, "ORIGINAL DESKTOP SAVE") {
-		t.Error("original desktop save leaked into index")
+	if strings.Contains(html, "ORIGINAL DESKTOP SAVE") || strings.Contains(html, "window.__RMO_BOOT__=") {
+		t.Error("index should not inline save snapshot data")
+	}
+
+	// Boot payload is fetched separately with ETag-friendly caching.
+	res = env.request(http.MethodGet, host, "/_rmo/boot.js", nil, []*http.Cookie{rt}, nil)
+	if res.StatusCode != 200 {
+		t.Fatalf("boot.js status = %d", res.StatusCode)
+	}
+	bootJS := readBody(t, res)
+	for _, want := range []string{"window.__RMO_BOOT__=", `\u003c/script`, `"managerUrl":"http://localhost"`, `"engine":"mv"`, `"webroot":"/rpg/www"`} {
+		if !strings.Contains(bootJS, want) {
+			t.Errorf("boot.js missing %q", want)
+		}
+	}
+	if strings.Contains(bootJS, "<script>alert(1)</script>") {
+		t.Error("metadata was not escaped in boot.js")
+	}
+	if strings.Contains(bootJS, "ORIGINAL DESKTOP SAVE") {
+		t.Error("original desktop save leaked into boot.js")
 	}
 
 	// Without cookie the index must not render.
@@ -286,14 +305,14 @@ func TestLaunchInjectAndRuntimeSaveFlow(t *testing.T) {
 		t.Fatalf("second PUT status = %d", res.StatusCode)
 	}
 
-	// Source-of-truth snapshot in the injected boot.
-	res = env.request(http.MethodGet, host, "/", nil, []*http.Cookie{rt}, nil)
-	html = readBody(t, res)
-	if !strings.Contains(html, `"name":"file1.rpgsave"`) || !strings.Contains(html, `"version":2`) {
+	// Source-of-truth snapshot in the injected boot script.
+	res = env.request(http.MethodGet, host, "/_rmo/boot.js", nil, []*http.Cookie{rt}, nil)
+	bootJS = readBody(t, res)
+	if !strings.Contains(bootJS, `"name":"file1.rpgsave"`) || !strings.Contains(bootJS, `"version":2`) {
 		t.Error("boot snapshot missing saved file/version")
 	}
 	// base64("hello-v2")
-	if !strings.Contains(html, "aGVsbG8tdjI=") {
+	if !strings.Contains(bootJS, "aGVsbG8tdjI=") {
 		t.Error("boot snapshot missing save bytes")
 	}
 
@@ -305,9 +324,9 @@ func TestLaunchInjectAndRuntimeSaveFlow(t *testing.T) {
 	res.Body.Close()
 
 	// Snapshot now carries a tombstone so fresh tabs can recreate the file.
-	res = env.request(http.MethodGet, host, "/", nil, []*http.Cookie{rt}, nil)
-	html = readBody(t, res)
-	if !strings.Contains(html, `"tombstones":[{"name":"file1.rpgsave","version":3}]`) {
+	res = env.request(http.MethodGet, host, "/_rmo/boot.js", nil, []*http.Cookie{rt}, nil)
+	bootJS = readBody(t, res)
+	if !strings.Contains(bootJS, `"tombstones":[{"name":"file1.rpgsave","version":3}]`) {
 		t.Errorf("boot snapshot missing tombstone after delete")
 	}
 	res = put(0, "should-conflict-with-tombstone")
@@ -739,8 +758,8 @@ func TestStaticAssetCachingAndGzip(t *testing.T) {
 	htmlBody, _ := io.ReadAll(zr)
 	zr.Close()
 	res.Body.Close()
-	if !strings.Contains(string(htmlBody), "__RMO_BOOT__") {
-		t.Fatal("gzipped boot HTML missing __RMO_BOOT__")
+	if !strings.Contains(string(htmlBody), `src="/_rmo/boot.js"`) {
+		t.Fatal("gzipped index HTML missing boot script tag")
 	}
 }
 
@@ -1530,11 +1549,11 @@ func TestPluginStorageSyncApi(t *testing.T) {
 		t.Fatalf("unexpected storage list: %+v", listed.Entries)
 	}
 
-	// Boot HTML includes synced storage entries so localStorage can restore synchronously.
-	res = env.request(http.MethodGet, host, "/", nil, cookies, nil)
-	bootHTML := readBody(t, res)
-	if !strings.Contains(bootHTML, `"storage":[`) || !strings.Contains(bootHTML, "idb:localforage") {
-		t.Fatal("boot HTML missing synced storage snapshot")
+	// Boot script includes synced storage entries so localStorage can restore synchronously.
+	res = env.request(http.MethodGet, host, "/_rmo/boot.js", nil, cookies, nil)
+	bootJS := readBody(t, res)
+	if !strings.Contains(bootJS, `"storage":[`) || !strings.Contains(bootJS, "idb:localforage") {
+		t.Fatal("boot script missing synced storage snapshot")
 	}
 
 	// Oversized value and invalid key are rejected.

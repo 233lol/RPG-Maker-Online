@@ -31,33 +31,39 @@ func TestIndexAliasesUseRuntimeUser(t *testing.T) {
 			t.Fatalf("GET %s status = %d", target, res.StatusCode)
 		}
 		html := readBody(t, res)
-		const marker = "window.__RMO_BOOT__="
-		i := strings.Index(html, marker)
-		if i < 0 {
-			t.Fatalf("GET %s missing boot payload", target)
+		if !strings.Contains(html, `src="/_rmo/boot.js"`) || !strings.Contains(html, `src="/_rmo/runtime.js"`) {
+			t.Fatalf("GET %s missing runtime script tags", target)
 		}
-		rest := html[i+len(marker):]
-		if j := strings.Index(rest, ";</script>"); j >= 0 {
-			rest = rest[:j]
-		}
-		var boot struct {
-			User struct {
-				ID       int64  `json:"id"`
-				Username string `json:"username"`
-			} `json:"user"`
-			Files []struct {
-				Name string `json:"name"`
-				Data string `json:"data"`
-			} `json:"files"`
-		}
-		if err := json.Unmarshal([]byte(rest), &boot); err != nil {
-			t.Fatalf("GET %s boot JSON: %v", target, err)
-		}
-		if boot.User.ID == 0 || boot.User.Username == "" {
-			t.Fatalf("GET %s used anonymous boot user: %+v", target, boot.User)
-		}
-		if len(boot.Files) != 1 || boot.Files[0].Name != "file1.rpgsave" || boot.Files[0].Data != wantData {
-			t.Fatalf("GET %s boot files = %+v, want file1.rpgsave", target, boot.Files)
-		}
+	}
+
+	res = env.request(http.MethodGet, host, "/_rmo/boot.js", nil, []*http.Cookie{rt}, nil)
+	if res.StatusCode != 200 {
+		t.Fatalf("boot.js status = %d", res.StatusCode)
+	}
+	body := readBody(t, res)
+	const marker = "window.__RMO_BOOT__="
+	i := strings.Index(body, marker)
+	if i < 0 {
+		t.Fatal("boot.js missing payload")
+	}
+	rest := strings.TrimSuffix(strings.TrimSpace(body[i+len(marker):]), ";")
+	var boot struct {
+		User struct {
+			ID       int64  `json:"id"`
+			Username string `json:"username"`
+		} `json:"user"`
+		Files []struct {
+			Name string `json:"name"`
+			Data string `json:"data"`
+		} `json:"files"`
+	}
+	if err := json.Unmarshal([]byte(rest), &boot); err != nil {
+		t.Fatalf("boot payload JSON: %v", err)
+	}
+	if boot.User.ID == 0 || boot.User.Username == "" {
+		t.Fatalf("boot.js used anonymous boot user: %+v", boot.User)
+	}
+	if len(boot.Files) != 1 || boot.Files[0].Name != "file1.rpgsave" || boot.Files[0].Data != wantData {
+		t.Fatalf("boot files = %+v, want file1.rpgsave", boot.Files)
 	}
 }

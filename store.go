@@ -1171,6 +1171,85 @@ func (s *Store) SnapshotFiles(userID, gameID int64) ([]SnapshotFile, error) {
 	return out, rows.Err()
 }
 
+// LoadBootData reads the runtime boot snapshot (all save metadata/tombstones,
+// active save data and plugin storage) inside one read transaction so the
+// resulting payload is internally consistent.
+func (s *Store) LoadBootData(userID, gameID int64) ([]SaveMeta, []SnapshotFile, []StorageEntry, error) {
+	tx, err := s.db.Begin()
+	if err != nil {
+		return nil, nil, nil, err
+	}
+	defer tx.Rollback()
+
+	metas := []SaveMeta{}
+	rows, err := tx.Query(`SELECT id,name,size,sha256,version,deleted_at,created_at,updated_at FROM save_files
+		WHERE user_id=? AND game_id=? ORDER BY name`, userID, gameID)
+	if err != nil {
+		return nil, nil, nil, err
+	}
+	for rows.Next() {
+		m, err := scanSaveMeta(rows)
+		if err != nil {
+			rows.Close()
+			return nil, nil, nil, err
+		}
+		metas = append(metas, m)
+	}
+	if err := rows.Close(); err != nil {
+		return nil, nil, nil, err
+	}
+	if err := rows.Err(); err != nil {
+		return nil, nil, nil, err
+	}
+
+	files := []SnapshotFile{}
+	rows, err = tx.Query(`SELECT f.name,f.version,COALESCE(b.data,f.data) FROM save_files f
+		LEFT JOIN save_blobs b ON b.sha256=f.sha256
+		WHERE f.user_id=? AND f.game_id=? AND f.deleted_at IS NULL ORDER BY f.name`, userID, gameID)
+	if err != nil {
+		return nil, nil, nil, err
+	}
+	for rows.Next() {
+		var f SnapshotFile
+		if err := rows.Scan(&f.Name, &f.Version, &f.Data); err != nil {
+			rows.Close()
+			return nil, nil, nil, err
+		}
+		files = append(files, f)
+	}
+	if err := rows.Close(); err != nil {
+		return nil, nil, nil, err
+	}
+	if err := rows.Err(); err != nil {
+		return nil, nil, nil, err
+	}
+
+	storage := []StorageEntry{}
+	rows, err = tx.Query(`SELECT storage_key,value,version FROM game_storage
+		WHERE user_id=? AND game_id=? ORDER BY storage_key`, userID, gameID)
+	if err != nil {
+		return nil, nil, nil, err
+	}
+	for rows.Next() {
+		var e StorageEntry
+		if err := rows.Scan(&e.Key, &e.Value, &e.Version); err != nil {
+			rows.Close()
+			return nil, nil, nil, err
+		}
+		storage = append(storage, e)
+	}
+	if err := rows.Close(); err != nil {
+		return nil, nil, nil, err
+	}
+	if err := rows.Err(); err != nil {
+		return nil, nil, nil, err
+	}
+	if err := tx.Commit(); err != nil {
+		return nil, nil, nil, err
+	}
+	return metas, files, storage, nil
+}
+
 func (s *Store) GetSaveFileByName(userID, gameID int64, name string) (SaveFile, error) {
 	var f SaveFile
 	var deleted sql.NullInt64

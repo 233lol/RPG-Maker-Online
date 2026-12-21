@@ -25,6 +25,7 @@ var viewportMetaRe = regexp.MustCompile(`(?i)<meta\b[^>]*\bname\s*=\s*["']viewpo
 const gameViewportMeta = `<meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no, viewport-fit=cover">`
 
 const runtimeScriptTag = `<script src="/_rmo/runtime.js"></script>`
+const bootScriptTag = `<script src="/_rmo/boot.js"></script>`
 
 // Injected into a game's index.html when a cheat plugin directory is
 // available (either inside <webroot>/cheat or via -cheat-dir) and main.js /
@@ -201,7 +202,7 @@ func (a *App) serveGameHost(w http.ResponseWriter, r *http.Request, key string) 
 		a.handleRuntimeAPI(w, r, g)
 		return
 	}
-	if strings.HasPrefix(p, "/_rmo/") {
+	if strings.HasPrefix(p, "/_rmo/") && p != "/_rmo/boot.js" {
 		http.NotFound(w, r)
 		return
 	}
@@ -223,6 +224,10 @@ func (a *App) serveGameHost(w http.ResponseWriter, r *http.Request, key string) 
 
 	if p == "/" || p == "/index.html" {
 		a.serveInjectedIndex(w, r, g, u)
+		return
+	}
+	if p == "/_rmo/boot.js" {
+		a.serveBootJS(w, r, g, u)
 		return
 	}
 	a.serveGameAsset(w, r, g, u)
@@ -286,20 +291,75 @@ func (a *App) serveInjectedIndex(w http.ResponseWriter, r *http.Request, g Game,
 		return
 	}
 
-	files, err := a.store.SnapshotFiles(u.ID, g.ID)
-	if err != nil {
-		http.Error(w, "读取存档失败", http.StatusInternalServerError)
-		return
+	// Boot data is fetched by a separate, ETag-validated script so the index
+	// response stays small and reloads can reuse the cached save snapshot.
+	inject := bootScriptTag + runtimeScriptTag
+	if a.gameHasCheat(root, webRel) && !cheatAlreadyReferenced(raw, root, webRel) {
+		inject += cheatLoaderTag
 	}
+	out := injectGameHTML(raw, inject)
+	w.Header().Set("X-RMO-Game", g.Key)
+	serveBytesCached(w, r, "index.html", []byte(out), "text/html; charset=utf-8", "no-store, max-age=0", "")
+}
+
+const (
+	bootCacheMaxEntry = 8 << 20
+	bootCacheMaxTotal = 64 << 20
+)
+
+type bootCacheKey struct {
+	userID int64
+	gameID int64
+}
+
+type bootCacheEntry struct {
+	etag    string
+	payload []byte
+}
+
+func bootStateETag(g Game, u User, managerURL string, maxSave int64, revision string, metas []SaveMeta, versions []StorageVersion) string {
+	var b strings.Builder
+	fmt.Fprintf(&b, "g:%d:%s:%s:%s:%d;", g.ID, g.Key, g.Name, g.Engine, g.UpdatedAt)
+	fmt.Fprintf(&b, "u:%d:%s;m:%s;max:%d;rev:%s;", u.ID, u.Username, managerURL, maxSave, revision)
+	for _, m := range metas {
+		fmt.Fprintf(&b, "f:%d:%s:%d:%s:%d:%t;", m.ID, m.Name, m.Version, m.SHA256, m.Size, m.Deleted)
+	}
+	for _, v := range versions {
+		fmt.Fprintf(&b, "s:%s:%d;", v.Key, v.Version)
+	}
+	return `"` + sha256bytes([]byte(b.String()))[:32] + `"`
+}
+
+func etagMatches(header, etag string) bool {
+	if header == "" {
+		return false
+	}
+	norm := func(v string) string {
+		v = strings.TrimSpace(v)
+		v = strings.TrimPrefix(v, "W/")
+		return v
+	}
+	want := norm(etag)
+	for _, part := range strings.Split(header, ",") {
+		part = strings.TrimSpace(part)
+		if part == "*" || norm(part) == want {
+			return true
+		}
+	}
+	return false
+}
+
+func (a *App) buildBootPayload(g Game, u User, managerURL, revision string, metas []SaveMeta, files []SnapshotFile, storage []StorageEntry) ([]byte, error) {
 	bootFiles := make([]bootFile, 0, len(files))
 	for _, f := range files {
 		bootFiles = append(bootFiles, bootFile{Name: f.Name, Version: f.Version, Data: base64.StdEncoding.EncodeToString(f.Data)})
 	}
-	tombstones, _ := a.store.SnapshotTombstones(u.ID, g.ID)
-	if tombstones == nil {
-		tombstones = []SnapshotTombstone{}
+	tombstones := make([]SnapshotTombstone, 0)
+	for _, m := range metas {
+		if m.Deleted {
+			tombstones = append(tombstones, SnapshotTombstone{Name: m.Name, Version: m.Version})
+		}
 	}
-	storage, _ := a.store.ListStorage(u.ID, g.ID)
 	virtualWeb := "/rpg"
 	if g.Engine == "mv" {
 		virtualWeb = "/rpg/www"
@@ -312,26 +372,92 @@ func (a *App) serveInjectedIndex(w http.ResponseWriter, r *http.Request, g Game,
 		Files:      bootFiles,
 		Tombstones: tombstones,
 		Storage:    storage,
-		Manager:    a.managerURLFromGameHost(r),
+		Manager:    managerURL,
 		MaxSave:    a.cfg.MaxSaveBytes,
-		Revision:   func() string { _, h := runtimeAsset(); return h }(),
+		Revision:   revision,
 	}
 	jb, err := json.Marshal(boot)
 	if err != nil {
-		http.Error(w, "生成启动数据失败", http.StatusInternalServerError)
-		return
+		return nil, err
 	}
 	safeJSON := strings.ReplaceAll(string(jb), "<", `\u003c`)
 	safeJSON = strings.ReplaceAll(safeJSON, "\u2028", `\u2028`)
 	safeJSON = strings.ReplaceAll(safeJSON, "\u2029", `\u2029`)
-	inject := `<script>window.__RMO_BOOT__=` + safeJSON + `;</script>` + runtimeScriptTag
-	if a.gameHasCheat(root, webRel) && !cheatAlreadyReferenced(raw, root, webRel) {
-		inject += cheatLoaderTag
+	return []byte("window.__RMO_BOOT__=" + safeJSON + ";"), nil
+}
+
+func (a *App) serveBootJS(w http.ResponseWriter, r *http.Request, g Game, u User) {
+	managerURL := a.managerURLFromGameHost(r)
+	_, revision := runtimeAsset()
+	metas, err := a.store.ListSaveMetas(u.ID, g.ID)
+	if err != nil {
+		http.Error(w, "读取存档失败", http.StatusInternalServerError)
+		return
+	}
+	versions, err := a.store.ListStorageVersions(u.ID, g.ID)
+	if err != nil {
+		http.Error(w, "读取插件存储失败", http.StatusInternalServerError)
+		return
+	}
+	etag := bootStateETag(g, u, managerURL, a.cfg.MaxSaveBytes, revision, metas, versions)
+	if etagMatches(r.Header.Get("If-None-Match"), etag) {
+		w.Header().Set("ETag", etag)
+		w.Header().Set("Cache-Control", "private, no-cache")
+		w.Header().Add("Vary", "Accept-Encoding")
+		w.WriteHeader(http.StatusNotModified)
+		return
 	}
 
-	out := injectGameHTML(raw, inject)
-	w.Header().Set("X-RMO-Game", g.Key)
-	serveBytesCached(w, r, "index.html", []byte(out), "text/html; charset=utf-8", "no-store, max-age=0", "")
+	key := bootCacheKey{userID: u.ID, gameID: g.ID}
+	a.bootMu.Lock()
+	entry, ok := a.bootCache[key]
+	a.bootMu.Unlock()
+	if ok && entry.etag == etag {
+		serveBytesCached(w, r, "boot.js", entry.payload, "text/javascript; charset=utf-8", "private, no-cache", etag)
+		return
+	}
+
+	dataMetas, files, storage, err := a.store.LoadBootData(u.ID, g.ID)
+	if err != nil {
+		http.Error(w, "读取存档失败", http.StatusInternalServerError)
+		return
+	}
+	dataVersions := make([]StorageVersion, len(storage))
+	for i, e := range storage {
+		dataVersions[i] = StorageVersion{Key: e.Key, Version: e.Version}
+	}
+	responseEtag := bootStateETag(g, u, managerURL, a.cfg.MaxSaveBytes, revision, dataMetas, dataVersions)
+	if etagMatches(r.Header.Get("If-None-Match"), responseEtag) {
+		w.Header().Set("ETag", responseEtag)
+		w.Header().Set("Cache-Control", "private, no-cache")
+		w.Header().Add("Vary", "Accept-Encoding")
+		w.WriteHeader(http.StatusNotModified)
+		return
+	}
+	payload, err := a.buildBootPayload(g, u, managerURL, revision, dataMetas, files, storage)
+	if err != nil {
+		http.Error(w, "生成启动数据失败", http.StatusInternalServerError)
+		return
+	}
+	if len(payload) <= bootCacheMaxEntry {
+		a.bootMu.Lock()
+		if a.bootCache == nil {
+			a.bootCache = map[bootCacheKey]bootCacheEntry{}
+		}
+		if a.bootCacheSize+int64(len(payload)) > bootCacheMaxTotal {
+			for k := range a.bootCache {
+				delete(a.bootCache, k)
+			}
+			a.bootCacheSize = 0
+		}
+		if old, exists := a.bootCache[key]; exists {
+			a.bootCacheSize -= int64(len(old.payload))
+		}
+		a.bootCache[key] = bootCacheEntry{etag: responseEtag, payload: payload}
+		a.bootCacheSize += int64(len(payload))
+		a.bootMu.Unlock()
+	}
+	serveBytesCached(w, r, "boot.js", payload, "text/javascript; charset=utf-8", "private, no-cache", responseEtag)
 }
 
 func unsafePath(p string) bool {

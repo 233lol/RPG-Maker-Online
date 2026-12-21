@@ -67,6 +67,31 @@ func (s *Store) ListStorage(userID, gameID int64) ([]StorageEntry, error) {
 	return out, rows.Err()
 }
 
+// StorageVersion is a lightweight storage key/version pair used to compute
+// boot snapshot fingerprints without reading stored values.
+type StorageVersion struct {
+	Key     string
+	Version int64
+}
+
+func (s *Store) ListStorageVersions(userID, gameID int64) ([]StorageVersion, error) {
+	rows, err := s.db.Query(`SELECT storage_key,version FROM game_storage
+		WHERE user_id=? AND game_id=? ORDER BY storage_key`, userID, gameID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	out := []StorageVersion{}
+	for rows.Next() {
+		var v StorageVersion
+		if err := rows.Scan(&v.Key, &v.Version); err != nil {
+			return nil, err
+		}
+		out = append(out, v)
+	}
+	return out, rows.Err()
+}
+
 // ApplyStorageChanges applies optimistic-concurrency per-key changes for a
 // user's plugin storage. Conflicting keys are returned with their current state.
 func (s *Store) ApplyStorageChanges(userID, gameID int64, changes []StorageChange) (StorageUpdateResult, error) {
