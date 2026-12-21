@@ -646,11 +646,22 @@ func walkSaveZip(r io.ReaderAt, size, maxFile, maxTotal int64, fn func(zipSaveEn
 			continue
 		}
 		raw := strings.ReplaceAll(f.Name, "\\", "/")
-		base := path.Base(raw)
-		if strings.Contains(raw, "__MACOSX/") || strings.HasPrefix(base, ".") || !validSaveName(base) {
+		clean := path.Clean(strings.TrimPrefix(raw, "./"))
+		valid := clean != "" && clean != "." && clean != ".." && !strings.HasPrefix(clean, "/") && !strings.HasPrefix(clean, "../")
+		if valid {
+			for _, seg := range strings.Split(clean, "/") {
+				if seg == "" || strings.HasPrefix(seg, ".") {
+					valid = false
+					break
+				}
+			}
+		}
+		if strings.Contains(raw, "__MACOSX/") || !valid || !validSaveName(clean) {
 			skipped = append(skipped, raw)
 			continue
 		}
+		name := clean
+		base := name
 		if f.UncompressedSize64 > uint64(maxFile) {
 			return nil, errors.New("压缩包中的文件过大：" + base)
 		}
@@ -658,15 +669,15 @@ func walkSaveZip(r io.ReaderAt, size, maxFile, maxTotal int64, fn func(zipSaveEn
 			return nil, errors.New("压缩包解压后超过大小限制")
 		}
 		declaredTotal += int64(f.UncompressedSize64)
-		if seen[base] {
+		if seen[name] {
 			skipped = append(skipped, raw)
 			continue
 		}
 		if len(accepted) >= 200 {
 			return nil, errors.New("压缩包中的存档文件过多（最多 200 个）")
 		}
-		seen[base] = true
-		accepted = append(accepted, pendingEntry{file: f, base: base})
+		seen[name] = true
+		accepted = append(accepted, pendingEntry{file: f, base: name})
 	}
 	var total int64
 	for _, p := range accepted {

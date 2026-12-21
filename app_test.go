@@ -746,14 +746,14 @@ func TestImportSavesFromZip(t *testing.T) {
 		t.Fatal(err)
 	}
 	res.Body.Close()
-	if len(out.Imported) != 2 || len(out.Skipped) != 3 {
+	if len(out.Imported) != 3 || len(out.Skipped) != 2 {
 		t.Fatalf("unexpected zip import result: %+v", out)
 	}
 	names := map[string]bool{}
 	for _, it := range out.Imported {
 		names[it.Name] = true
 	}
-	if !names["file8.rpgsave"] || !names["config.rpgsave"] {
+	if !names["save/file8.rpgsave"] || !names["backup/nested/config.rpgsave"] || !names["other/config.rpgsave"] {
 		t.Fatalf("missing imported files: %+v", out.Imported)
 	}
 
@@ -767,10 +767,10 @@ func TestImportSavesFromZip(t *testing.T) {
 	for _, s := range list.Saves {
 		byName[s.Name] = s
 	}
-	if byName["file8.rpgsave"].ID == 0 || byName["config.rpgsave"].ID == 0 {
+	if byName["save/file8.rpgsave"].ID == 0 || byName["backup/nested/config.rpgsave"].ID == 0 {
 		t.Fatalf("imported saves missing from list: %+v", list.Saves)
 	}
-	res = env.request(http.MethodGet, "localhost", "/api/v1/games/"+gid+"/saves/"+jsonNumber(byName["file8.rpgsave"].ID)+"/download", nil, []*http.Cookie{env.cookie}, nil)
+	res = env.request(http.MethodGet, "localhost", "/api/v1/games/"+gid+"/saves/"+jsonNumber(byName["save/file8.rpgsave"].ID)+"/download", nil, []*http.Cookie{env.cookie}, nil)
 	if got := readBody(t, res); got != "zip-eight" {
 		t.Fatalf("downloaded zip save = %q", got)
 	}

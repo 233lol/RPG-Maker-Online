@@ -99,11 +99,11 @@ func TestWalkSaveZipValidatesBeforeImport(t *testing.T) {
 		t.Fatalf("oversized single file: err=%v called=%d", err, called)
 	}
 
-	// Duplicate basenames are skipped, not imported twice.
+	// Duplicate cleaned paths are skipped, not imported twice; nested paths are preserved.
 	data = zipWithFiles(t, map[string]string{
-		"a/file1.rpgsave": "first",
-		"b/file1.rpgsave": "second",
-		"c/file2.rpgsave": "other",
+		"a/file1.rpgsave":     "first",
+		"a/./file1.rpgsave":   "second",
+		"c/file2.rpgsave":     "other",
 	})
 	entries := []zipSaveEntry{}
 	skipped, err := walkSaveZip(bytes.NewReader(data), int64(len(data)), 100, 100, func(e zipSaveEntry) error {
@@ -113,8 +113,14 @@ func TestWalkSaveZipValidatesBeforeImport(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if len(entries) != 2 || len(skipped) != 1 || skipped[0] != "b/file1.rpgsave" {
+	if len(entries) != 2 || len(skipped) != 1 {
 		t.Fatalf("entries=%+v skipped=%v", entries, skipped)
+	}
+	if skipped[0] != "a/./file1.rpgsave" && skipped[0] != "a/file1.rpgsave" {
+		t.Fatalf("unexpected skipped entry: %v", skipped)
+	}
+	if entries[0].Name != "a/file1.rpgsave" && entries[1].Name != "a/file1.rpgsave" {
+		t.Fatalf("nested path not preserved: %+v", entries)
 	}
 }
 
