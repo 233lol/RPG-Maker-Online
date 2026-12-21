@@ -98,11 +98,11 @@ $env:RMO_LIBRARY_ROOTS = "C:\Games"
 
 RPG Maker MV/MZ 的桌面版依赖 NW.js。实测本地样本中，不少插件在加载阶段就调用 `require('nw.gui')`、`require('fs')`。运行时（`web/runtime`）在游戏脚本之前注入，提供：
 
-- `nw` / `nw.gui`、`process`（含 `stdout`/`stderr`）、`Buffer`、`require` 白名单（`fs`、`fs/promises`、`path`、`buffer`、`os`、`util`、`events`、`crypto`、`url`、`querystring` 等），以及游戏目录内本地 JS/JSON 模块的同步 `require` 加载。
-- **虚拟文件系统**：`<webroot>/save/**` 的读写进入内存并同步到服务端；游戏目录其他位置只读（按需同步读取原始资源并缓存命中/缺失结果）；`<webroot>/cheat-settings/**` 会镜像到该游戏子域的 `localStorage`，刷新页面后仍保留（作弊插件等工具自己的设置）；其余写入只存在于当前会话的临时内存，绝不写回磁盘。`save/` 子目录不受云端同步支持，写入时会记录兼容诊断警告。
+- `nw` / `nw.gui`、`process`（含 `stdout`/`stderr`）、`Buffer`、`require` 白名单（`fs`、`fs/promises`、`path`、`buffer`、`os`、`util`、`events`、`crypto`、`url`、`querystring`、`stream` 等），以及游戏目录内本地 JS/JSON 模块的同步 `require` 加载（支持相对路径、`package.json` 的 `main` 与 `node_modules` 向上查找）。
+- **虚拟文件系统**：`<webroot>/save/**` 的读写进入内存并同步到服务端；游戏目录其他位置只读（按需同步读取原始资源并缓存命中/缺失结果，`readdir`/`stat` 可通过运行时目录接口列出真实资源目录）；`<webroot>/cheat-settings/**` 会镜像到该游戏子域的 `localStorage`，刷新页面后仍保留（作弊插件等工具自己的设置）；其余写入只存在于当前会话的临时内存，绝不写回磁盘。`save/` 子目录不受云端同步支持，写入时会记录兼容诊断警告。
 - 引擎因此继续使用自身的存档格式与读写逻辑（MV 的 `.rpgsave`、MZ 的 `.rmmzsave` 及 `_` 备份等），服务端只保存原始字节，不解析、不改写存档内容。
 - 原始游戏目录中的 `save/` 不会被静态服务或虚拟文件系统读取，避免与桌面版本地存档混淆。
-- 兼容层实现了 `fs` 的 fd 读写（`readSync`/`writeSync`/`fstatSync`/`ftruncateSync`）、`fs.promises.open` FileHandle、读写流（`createReadStream`/`createWriteStream`）、稳定的虚拟 `mtime`/`utimesSync`，以及 `crypto` 的 `createHash`（md5/sha1/sha256）、`createHmac`、`randomBytes` 等常用接口。
+- 兼容层实现了 `fs` 的 fd 读写（`readSync`/`writeSync`/`fstatSync`/`ftruncateSync`）、`fs.promises.open` FileHandle、读写流（`createReadStream`/`createWriteStream`）、`watch`/`watchFile`、`cpSync`、`opendirSync`、`mkdtempSync`、稳定的虚拟 `mtime`/`utimesSync`，以及 `crypto` 的 `createHash`（md5/sha1/sha256）、`createHmac`、`randomBytes` 等常用接口。
 
 ### 内置作弊 UI（Cheat UI，已打包进 rmo.exe）
 
@@ -153,8 +153,8 @@ RPG Maker MV/MZ 的桌面版依赖 NW.js。实测本地样本中，不少插件�
 3. 后台顺序同步到服务端，状态条实时显示“正在同步 / 云端已同步 / 同步失败 / 冲突”；
 4. 同步成功后清除日志；失败时自动退避重试，并可点击状态条手动重试；
 5. 页面关闭前若有未同步内容会触发浏览器离开确认；网络中断后刷新页面，日志会在启动时同步恢复并重新上传，不会丢失。
-6. 窗口重新获得焦点、切回前台或网络恢复时，运行时会轻量拉取云端存档列表：其他设备修改或删除且本地没有未同步改动的文件会自动更新/移除；本地有改动的文件仍走正常上传与冲突处理。
-7. 同步请求带超时；配额不足、文件名非法等 4xx 错误会停止自动重试并在状态提示中显示服务端原因；单个存档冲突不会阻塞其他存档继续同步。
+6. 窗口重新获得焦点、切回前台或网络恢复时，运行时会轻量拉取云端存档列表：其他设备修改或删除且本地没有未同步改动的文件会自动更新/移除；本地有改动的文件仍走正常上传与冲突处理。同一游戏的其他标签页通过 `BroadcastChannel` 互相通知并拉取变化。
+7. 同步请求带超时；配额不足、文件名非法等 4xx 错误会停止自动重试并在状态提示中显示服务端原因；单个存档冲突不会阻塞其他存档继续同步。状态条会显示待上传文件数/字节数以及最近同步时间。
 
 MZ 的保存链路本身是 Promise，但运行时仍按同一套机制处理以保持一致。数据库始终是已确认存档的事实来源，本地日志只是待上传队列。
 
@@ -229,7 +229,8 @@ Service Worker（`/sw.js`）只在生产构建中注册：
 - 触屏设备默认显示；触控笔记本（鼠标为主）默认隐藏，可点击底部“手柄”按钮随时开启；显示/隐藏的选择按游戏保存在 localStorage。
 - 多指同时按住（例如方向 + 加速）通过 Pointer Events 独立跟踪，每个手指单独释放；窗口失焦或切到后台时自动松开所有按键，避免“卡键”。
 - 同步状态条在虚拟手柄显示时自动移到右上角，不与按键重叠；竖屏时顶部提示“横屏游玩体验更佳”。
-- 运行设置（齿轮）支持调整触屏手柄大小（小/中/大）、布局、按键映射、原生手柄自定义键位、立即同步、全屏切换和返回管理器；设置按账号与游戏云端同步，离线修改会在联网/切回前台时重试上传。
+- 运行设置（齿轮）支持调整触屏手柄大小（小/中/大）、透明度（低/中/高）、布局、按键映射、原生手柄自定义键位/摇杆死区/震动、隐藏同步状态条、立即同步、全屏切换、返回管理器和恢复默认设置；设置按账号与游戏云端同步，离线修改会在联网/切回前台时重试上传。
+- 插件写入 `localStorage` 或 IndexedDB 时会被运行时监听并立即触发同步，不再只依赖定时全量扫描。
 - 按键通过合成 DOM 键盘事件驱动引擎原生 `Input`，因此与键盘、手柄映射插件使用的输入链路一致。
 
 > 平板通过局域网访问时，`*.localhost` 只在平板本机解析，必须使用真实域名 + 泛域名解析（见“生产部署”），或在平板配置 hosts 指向服务器。管理器 `RMO_PUBLIC_URL` 也应为平板可访问的地址。
