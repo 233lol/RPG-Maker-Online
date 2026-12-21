@@ -100,7 +100,7 @@ $env:RMO_LIBRARY_ROOTS = "C:\Games"
 RPG Maker MV/MZ 的桌面版依赖 NW.js。实测本地样本中，不少插件在加载阶段就调用 `require('nw.gui')`、`require('fs')`。运行时（`web/runtime`）在游戏脚本之前注入，提供：
 
 - `nw` / `nw.gui`、`process`（含 `stdout`/`stderr`）、`Buffer`、`require` 白名单（`fs`、`fs/promises`、`path`、`buffer`、`os`、`util`、`events`、`crypto`、`zlib`、`stream`、`url`、`querystring`、`http`、`https`、`net`、`tls`、`dns` 等），以及游戏目录内本地 JS/JSON/ESM 模块的同步 `require` 加载（支持相对路径、`package.json` 的 `main`/`exports`、`node_modules` 向上查找与 Windows 盘符路径）。
-- **虚拟文件系统**：`<webroot>/save/**` 的读写进入内存并同步到服务端（存档总大小较大时启动包只下发元数据，首次读取时按需拉取）；游戏目录其他位置只读（按需同步读取原始资源并缓存命中/缺失结果，`readdir`/`stat` 可通过运行时目录接口列出真实资源目录，常用目录列表会在启动后异步预取）；`<webroot>/cheat-settings/**` 会镜像到该游戏子域的 `localStorage`，刷新页面后仍保留（作弊插件等工具自己的设置）；其余写入只存在于当前会话的临时内存，绝不写回磁盘。`save/` 子目录不受云端同步支持，写入时会记录兼容诊断警告。
+- **虚拟文件系统**：`<webroot>/save/**` 的读写进入内存并同步到服务端（支持嵌套子目录与 Unicode 文件名；存档总大小较大时启动包只下发元数据，首次读取时按需拉取）；游戏目录其他位置只读（按需同步读取原始资源并缓存命中/缺失结果，`readdir`/`stat` 可通过运行时目录接口列出真实资源目录，常用目录列表会在启动后异步预取）；`<webroot>/cheat-settings/**` 会镜像到该游戏子域的 `localStorage`，刷新页面后仍保留（作弊插件等工具自己的设置）；其余写入只存在于当前会话的临时内存，绝不写回磁盘。
 - 引擎因此继续使用自身的存档格式与读写逻辑（MV 的 `.rpgsave`、MZ 的 `.rmmzsave` 及 `_` 备份等），服务端只保存原始字节，不解析、不改写存档内容。
 - 原始游戏目录中的 `save/` 不会被静态服务或虚拟文件系统读取，避免与桌面版本地存档混淆。
 - 兼容层实现了 `fs` 的 fd 读写（`readSync`/`writeSync`/`fstatSync`/`ftruncateSync`）、`fs.promises.open` FileHandle 与流、读写流、`watch`/`watchFile`/`fs.promises.watch`、`cpSync`、`opendirSync`、`mkdtempSync`、递归 `readdir`、`symlink`/`readlink`/`chmod`、`stat` 的 `bigint` 选项、稳定的虚拟 `mtime`/`utimesSync`；`crypto` 的 `createHash`（md5/sha1/sha256/sha384/sha512/sha3-224/256/384/512）、`createHmac`、`createCipheriv`/`createDecipheriv`（AES CBC/ECB/CTR/CFB/CFB8/OFB/GCM）、`pbkdf2`、`scrypt`、`randomBytes`；`zlib` 的 deflate/inflate/gzip/gunzip/unzip（同步、回调与流，deflate 使用 LZ77 + fixed Huffman 压缩）；`nw.Menu` 弹出菜单、`nw.Tray`、`nw.Shortcut` 全局快捷键与子窗口基础行为。`window.__RMO__.version` 与 `window.__RMO__.metrics()` 可用于调试运行版本、启动/页面加载耗时、FPS、同步状态、待上传文件、诊断队列和堆内存。
@@ -152,13 +152,13 @@ RPG Maker MV/MZ 的桌面版依赖 NW.js。实测本地样本中，不少插件�
 
 1. 内存立即可见；
 2. 写入 `localStorage` 待同步日志（超过约 1 MB 的文件使用 IndexedDB 日志）；
-3. 后台顺序同步到服务端，状态条实时显示“正在同步 / 云端已同步 / 同步失败 / 冲突”；
+3. 后台顺序同步到服务端，状态条实时显示“正在同步 / 云端已同步 / 同步失败 / 冲突 / 已暂停”以及分块上传进度百分比；
 4. 同步成功后清除日志；失败时自动退避重试，并可点击状态条手动重试；
 5. 页面关闭前若有未同步内容会触发浏览器离开确认；网络中断后刷新页面，日志会在启动时同步恢复并重新上传，不会丢失。
 6. 窗口重新获得焦点、切回前台或网络恢复时，运行时会轻量拉取云端存档列表：其他设备修改或删除且本地没有未同步改动的文件会自动更新/移除；本地有改动的文件仍走正常上传与冲突处理。同一游戏的其他标签页通过 `BroadcastChannel` 互相通知并拉取变化。
 7. 同步请求带超时；配额不足、文件名非法等 4xx 错误会停止自动重试并在状态提示中显示服务端原因；单个存档冲突不会阻塞其他存档继续同步。状态条会显示待上传文件数/字节数、待上传文件名及最近同步时间，多个冲突排队时也会显示剩余数量；冲突弹窗可在线对比本地与云端文本差异。设置面板支持暂停/继续同步。
-8. 同一游戏的多个标签页通过 Web Locks 串行化同步操作，并通过 `BroadcastChannel` 互相拉取更新；较大的存档上传会自动 gzip 压缩（> 8 KB 且确实变小时）。页面隐藏或长时间无操作（约 2 分钟）期间不计入游玩时长。
-9. 插件存储冲突会在游戏内提示并采用云端版本；设置面板显示云端条目数，并提供需确认的“清除插件存储”操作；IndexedDB 写入会按变更的 store 增量扫描同步。
+8. 同一游戏的多个标签页通过 Web Locks 串行化同步操作，并通过 `BroadcastChannel` 互相拉取更新；普通大小的存档上传会自动 gzip 压缩（> 8 KB 且确实变小时），超过 512 KB 的存档使用 512 KB 分块上传（服务端持久化临时会话，网络中断后按已接收偏移断点续传并自动提交）。页面隐藏或长时间无操作（约 2 分钟）期间不计入游玩时长。
+9. 插件存储冲突会在游戏内逐个询问：用本地版本覆盖云端或采用云端版本；设置面板显示云端条目数、待上传存档列表（可取消单个排队改动），并提供需确认的“清除插件存储”操作；IndexedDB 写入会按变更的 store 增量扫描同步。存档文件名支持 Unicode 与最多 8 层 `save/` 子目录。
 
 MZ 的保存链路本身是 Promise，但运行时仍按同一套机制处理以保持一致。数据库始终是已确认存档的事实来源，本地日志只是待上传队列。
 
@@ -190,7 +190,7 @@ MZ 的保存链路本身是 Promise，但运行时仍按同一套机制处理以
 - **游玩时长统计**：游戏页面可见时运行时每 30 秒发送一次心跳，服务端按上次心跳间隔（单次最多 180 秒）累计到 `user_games.playtime_seconds` 与 `playtime_daily`；“游玩统计”页提供最近 7/14/30/90 天的每日柱状图、各游戏时长与启动次数，管理员可切换查看全站游戏排行与玩家排行。
 - **自定义游戏封面**：管理员在游戏详情“编辑游戏信息”中可上传（最大 2 MB、自动嗅探 PNG/JPEG/GIF/WebP）或移除自定义封面；封面保存在 `game_covers` 表，存在时优先于游戏原目录图标并通过 `/api/v1/games/{id}/icon` 带 ETag 输出，移除后自动回退原目录图标。
 - **管理端国际化与主题**：`web/admin/src/i18n.ts` 提供以中文文案为 key 的轻量 i18n（缺失英文时自动回退中文），`theme.ts` 管理深色/浅色主题；顶部栏可一键切换语言与主题，偏好保存在 `localStorage`（`rmo_locale` / `rmo_theme`），`index.html` 内联脚本避免主题闪烁。API 错误响应统一为 `{error, code}`，并按 `Accept-Language` 返回中文或英文文案；运行时状态条、冲突弹窗与触屏虚拟手柄也跟随浏览器语言显示中文/英文。
-- **插件存储同步**：运行时 `storage_sync.ts` 把所有非 `__rmo_*` 的 `localStorage` 键以 `ls:<key>`、把非 RMO 的 IndexedDB 数据库（如 localforage）记录以 `idb:<db>/<store>/<key>` 与 `idbmeta:` 模式定义同步到服务端 `game_storage` 表；启动快照 `window.__RMO_BOOT__.storage` 会先同步恢复 localStorage，再异步恢复 IndexedDB。每键独立版本，冲突时以云端为准；限制为最多 500 条 / 总计 4 MB / 单条 256 KB，`Blob` 等不可 JSON 序列化的特殊值会被忽略。
+- **插件存储同步**：运行时 `storage_sync.ts` 把所有非 `__rmo_*` 的 `localStorage` 键以 `ls:<key>`、把非 RMO 的 IndexedDB 数据库（如 localforage）记录以 `idb:<db>/<store>/<key>` 与 `idbmeta:` 模式定义同步到服务端 `game_storage` 表；启动快照 `window.__RMO_BOOT__.storage` 会先同步恢复 localStorage，再异步恢复 IndexedDB。每键独立版本，冲突时逐个询问用户选择本地覆盖或云端版本；限制为最多 500 条 / 总计 4 MB / 单条 256 KB，支持 Map/Set/RegExp/Date/TypedArray/BigInt/Blob/File 等值（通过异步编码）。
 - **管理员用户存档管理**：`/api/v1/admin/users/{id}/games` 返回目标用户各游戏存档统计，`/api/v1/admin/users/{id}/games/{gid}/saves/...` 与 `/snapshots/...` 支持列表、下载、删除、历史版本与恢复、快照下载/回滚/删除；前端“用户管理 → 存档”进入目标用户存档页，所有写操作记入审计日志。
 - **登录失败限流**：同一来源 IP 在锁定窗口内连续输错密码达到阈值（默认 10 次）会被临时锁定（默认 5 分钟），返回 HTTP 429。成功登录会清除计数；可通过 `-login-max-fails 0` 关闭。
 - **游戏评分与评价**：`game_reviews` 表按 `(game_id, user_id)` 保存每位玩家对每个游戏的一条评价（1-5 星，可选最多 500 字评论）。`POST /api/v1/games/{id}/review` 提交或更新、`DELETE` 删除自己的评价，`GET /api/v1/games/{id}/reviews` 列出评价与平均分；`GET /api/v1/games/{id}` 与游戏列表也会返回 `rating_avg` / `rating_count` / `my_review`。管理员可用 `DELETE /api/v1/games/{id}/reviews/{userId}` 删除任意玩家评价并记入审计日志。详情页可评分、改评、删评；游戏库卡片展示评分并支持按评分排序。
@@ -306,7 +306,7 @@ server {
 ## 已知限制
 
 - 不模拟完整 NW.js / Node.js：Steamworks/Greenworks、`child_process`、原生模块、系统级文件访问、写任意目录等功能不可用；依赖这些功能的插件功能会退化，但核心游戏与存档通常可运行。
-- 目前只镜像引擎经虚拟文件系统写入的存档与配置；插件写入 `localStorage` 与 IndexedDB（含 localforage）的数据会通过插件存储同步进入云端（受 500 条 / 4 MB 限制，支持 Map/Set/RegExp/Date/TypedArray/BigInt/Blob/File 等常见值，单条编码后仍受 256 KB 限制），但通过网络服务或仅在内存中保存的数据不会同步。`save/` 子目录不会被同步。
+- 目前只镜像引擎经虚拟文件系统写入的存档与配置；插件写入 `localStorage` 与 IndexedDB（含 localforage）的数据会通过插件存储同步进入云端（受 500 条 / 4 MB 限制，支持 Map/Set/RegExp/Date/TypedArray/BigInt/Blob/File 等常见值，单条编码后仍受 256 KB 限制），但通过网络服务或仅在内存中保存的数据不会同步。
 - 运行时没有拦截 `localforage` 等浏览器存储；MZ 在 NW 兼容模式下核心存档走的是虚拟文件系统。
 - 同步 XHR 仍用于首次读取未缓存的游戏资源（同步 `fs` API 的固有约束）；常用目录列表与已读取/丢失的资源会缓存，存档较大时启动数据会延迟到首次读取再拉取。
 - 游戏内音频自动播放受浏览器策略限制，通常需要一次点击/按键后才能播放（RPG Maker 标题画面一般会等待输入）。
