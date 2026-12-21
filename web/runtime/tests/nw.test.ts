@@ -13,13 +13,15 @@ test("nw require loads local CommonJS modules from game assets", () => {
         "exports.add = (a, b) => a + b;\nexports.dir = __dirname;\n"
       ),
       "js/main.js": new TextEncoder().encode(
-        "const util = require('./util');\nconst data = require('../config.json');\nmodule.exports = { sum: util.add(2, 3), value: data.value, dir: util.dir };\n"
+        "const util = require('./util');\nconst data = require('../config.json');\nconst pkg = require('./pkg');\nconst dep = require('helper');\nmodule.exports = { sum: util.add(2, 3), value: data.value, dir: util.dir, pkg: pkg.name, dep: dep.name };\n"
       ),
+      "js/pkg/package.json": new TextEncoder().encode(JSON.stringify({ main: "lib/entry.js" })),
+      "js/pkg/lib/entry.js": new TextEncoder().encode("module.exports = { name: 'pkg-main' };\n"),
+      "node_modules/helper/package.json": new TextEncoder().encode(JSON.stringify({ main: "index.js" })),
+      "node_modules/helper/index.js": new TextEncoder().encode("module.exports = { name: 'node-modules-helper' };\n"),
       "config.json": new TextEncoder().encode(JSON.stringify({ value: 42 })),
     };
-    const vfs = new VirtualFS("/rpg", "/rpg/www", [], (rel) =>
-      rel in files ? files[rel] : rel === "js/util.js" || rel === "js/main.js" || rel === "config.json" ? files[rel] : null
-    );
+    const vfs = new VirtualFS("/rpg", "/rpg/www", [], (rel) => files[rel] ?? null);
     const fs = createFS(vfs, () => {});
     const warnings: string[] = [];
     const { require } = installShims(
@@ -31,6 +33,8 @@ test("nw require loads local CommonJS modules from game assets", () => {
     assert.equal(mod.sum, 5);
     assert.equal(mod.value, 42);
     assert.equal(mod.dir, "/rpg/www/js");
+    assert.equal(mod.pkg, "pkg-main");
+    assert.equal(mod.dep, "node-modules-helper");
     assert.equal(require("./js/main.js").sum, 5);
     assert.deepEqual(warnings, []);
   } finally {

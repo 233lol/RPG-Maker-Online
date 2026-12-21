@@ -363,7 +363,43 @@ export function installShims(
   const resolveModuleFile = (request: string, baseDir?: string): string | null => {
     const req = String(request || "");
     if (!req) return null;
-    const names = [req, req + ".js", req + ".json", req.replace(/[\\/]+$/, "") + "/index.js"];
+    const tryFile = (candidate: string): string | null => {
+      const norm = pathModule.normalize(candidate);
+      try {
+        if (fsModule.existsSync(norm) && !fsModule.statSync(norm).isDirectory()) return norm;
+      } catch {
+        /* ignore */
+      }
+      return null;
+    };
+    const tryDir = (dir: string): string | null => {
+      const pkgFile = tryFile(pathModule.join(dir, "package.json"));
+      if (pkgFile) {
+        try {
+          const pkg = JSON.parse(String(fsModule.readFileSync(pkgFile, "utf8")));
+          const main = pkg && typeof pkg.main === "string" ? pkg.main.trim() : "";
+          if (main && main !== "." && main !== "./") {
+            const resolvedMain = tryFileOrDir(pathModule.join(dir, main));
+            if (resolvedMain) return resolvedMain;
+          }
+        } catch {
+          /* invalid package.json */
+        }
+      }
+      return tryFile(pathModule.join(dir, "index.js")) ?? tryFile(pathModule.join(dir, "index.json"));
+    };
+    const tryFileOrDir = (candidate: string): string | null => {
+      const norm = pathModule.normalize(candidate);
+      const exact = tryFile(norm);
+      if (exact) return exact;
+      for (const ext of [".js", ".json"]) {
+        const f = tryFile(norm + ext);
+        if (f) return f;
+      }
+      // Game asset directories are not materialized in the virtual FS, so
+      // probe package.json / index files directly instead of stat()ing dirs.
+      return tryDir(norm);
+    };
     const absolute = pathModule.isAbsolute(req);
     const bases = absolute
       ? [""]
@@ -371,15 +407,20 @@ export function installShims(
         ? [baseDir, boot.virtual.webroot, boot.virtual.root]
         : [boot.virtual.webroot, boot.virtual.root];
     for (const base of bases) {
-      for (const n of names) {
-        let candidate: string;
-        if (base) candidate = pathModule.join(base, n);
-        else candidate = pathModule.normalize(n);
-        try {
-          if (fsModule.existsSync(candidate) && !fsModule.statSync(candidate).isDirectory()) return candidate;
-        } catch {
-          /* ignore */
-        }
+      const candidate = base ? pathModule.join(base, req) : pathModule.normalize(req);
+      const resolved = tryFileOrDir(candidate);
+      if (resolved) return resolved;
+    }
+    if (!absolute && !req.startsWith(".")) {
+      // Walk up node_modules directories for bare package requests.
+      let dir = baseDir || boot.virtual.webroot;
+      for (let guard = 0; guard < 16; guard++) {
+        if (!dir || dir === ".") break;
+        const resolved = tryFileOrDir(pathModule.join(dir, "node_modules", req));
+        if (resolved) return resolved;
+        const parent = pathModule.dirname(dir);
+        if (parent === dir) break;
+        dir = parent;
       }
     }
     return null;
