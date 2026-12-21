@@ -479,6 +479,11 @@ export class StorageSyncer {
     this.scheduleLocalStorage(100);
     if (this.idbReady) this.scheduleIDBPoll(150);
   };
+  private onIDBEvent = () => {
+    if (!this.started || !this.idbReady || this.isHidden()) return;
+    this.idbDelay = IDB_POLL_MIN;
+    this.scheduleIDBPoll(250);
+  };
 
   constructor(boot: BootStorage) {
     this.boot = boot;
@@ -551,10 +556,39 @@ export class StorageSyncer {
       window.addEventListener("storage", this.onLocalStorageEvent);
       window.addEventListener("online", this.onOnline);
       window.addEventListener("__rmo-storage-changed", this.onLocalStorageEvent);
+      window.addEventListener("__rmo-idb-changed", this.onIDBEvent);
       this.installLocalStorageHook();
+      this.installIDBHook();
     }
     this.scheduleLocalStorage(400);
     void this.initIDB();
+  }
+
+  private installIDBHook() {
+    try {
+      if (typeof IDBObjectStore === "undefined") return;
+      const proto = (IDBObjectStore as any).prototype;
+      if (!proto || proto.__rmoHooked) return;
+      const notify = () => {
+        try {
+          if (typeof window !== "undefined") window.dispatchEvent(new Event("__rmo-idb-changed"));
+        } catch {
+          /* ignore */
+        }
+      };
+      for (const method of ["put", "add", "delete", "clear"]) {
+        const original = proto[method];
+        if (typeof original !== "function") continue;
+        proto[method] = function (this: any, ...args: any[]) {
+          const result = original.apply(this, args);
+          notify();
+          return result;
+        };
+      }
+      proto.__rmoHooked = true;
+    } catch {
+      /* patching IndexedDB is best-effort; polling still works */
+    }
   }
 
   private installLocalStorageHook() {

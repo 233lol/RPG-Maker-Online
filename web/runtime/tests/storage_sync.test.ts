@@ -75,6 +75,46 @@ test("storage value codec handles Map, Set, RegExp, cycles and typed arrays", ()
   assert.equal(decoded.cyclic.self, undefined);
 });
 
+test("IndexedDB hook notifies the storage syncer on writes", () => {
+  const prevWindow = (globalThis as any).window;
+  const prevStore = (globalThis as any).IDBObjectStore;
+  const events: string[] = [];
+  class FakeStore {
+    put() {
+      return 1;
+    }
+    add() {
+      return 1;
+    }
+    delete() {
+      return 1;
+    }
+    clear() {
+      return 1;
+    }
+  }
+  (globalThis as any).window = {
+    dispatchEvent(ev: any) {
+      events.push(ev.type);
+      return true;
+    },
+  };
+  (globalThis as any).IDBObjectStore = FakeStore;
+  try {
+    const syncer = new StorageSyncer({ apiBase: "/_rmo/api", storage: [] });
+    (syncer as any).installIDBHook();
+    const store = new FakeStore();
+    store.put();
+    store.delete();
+    assert.deepEqual(events, ["__rmo-idb-changed", "__rmo-idb-changed"]);
+  } finally {
+    if (prevWindow === undefined) delete (globalThis as any).window;
+    else (globalThis as any).window = prevWindow;
+    if (prevStore === undefined) delete (globalThis as any).IDBObjectStore;
+    else (globalThis as any).IDBObjectStore = prevStore;
+  }
+});
+
 test("storage sync does not delete cloud entries whose local restore failed", async () => {
   const { state } = installLocalStorage({ failKey: "settings" });
   const calls = installFetchSpy();
