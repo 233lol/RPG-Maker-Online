@@ -467,6 +467,18 @@ export class StorageSyncer {
     this.scheduleLocalStorage(100);
     if (this.idbReady) this.scheduleIDBPoll(150);
   };
+  private onLocalStorageEvent = () => {
+    if (!this.started || this.isHidden()) return;
+    this.lsDelay = LS_POLL_MIN;
+    this.scheduleLocalStorage(120);
+  };
+  private onOnline = () => {
+    if (!this.started) return;
+    this.lsDelay = LS_POLL_MIN;
+    this.idbDelay = IDB_POLL_MIN;
+    this.scheduleLocalStorage(100);
+    if (this.idbReady) this.scheduleIDBPoll(150);
+  };
 
   constructor(boot: BootStorage) {
     this.boot = boot;
@@ -535,8 +547,45 @@ export class StorageSyncer {
     if (typeof document !== "undefined") {
       document.addEventListener("visibilitychange", this.onVisibilityChange);
     }
+    if (typeof window !== "undefined") {
+      window.addEventListener("storage", this.onLocalStorageEvent);
+      window.addEventListener("online", this.onOnline);
+      window.addEventListener("__rmo-storage-changed", this.onLocalStorageEvent);
+      this.installLocalStorageHook();
+    }
     this.scheduleLocalStorage(400);
     void this.initIDB();
+  }
+
+  private installLocalStorageHook() {
+    try {
+      if (typeof Storage === "undefined" || typeof localStorage === "undefined") return;
+      const proto = (Storage as any).prototype;
+      if (!proto || proto.__rmoHooked) return;
+      const notify = () => {
+        try {
+          window.dispatchEvent(new Event("__rmo-storage-changed"));
+        } catch {
+          /* ignore */
+        }
+      };
+      for (const method of ["setItem", "removeItem", "clear"]) {
+        const original = proto[method];
+        if (typeof original !== "function") continue;
+        proto[method] = function (this: Storage, ...args: any[]) {
+          const result = original.apply(this, args);
+          try {
+            if (this === localStorage) notify();
+          } catch {
+            /* ignore */
+          }
+          return result;
+        };
+      }
+      proto.__rmoHooked = true;
+    } catch {
+      /* patching Storage is best-effort; polling still works */
+    }
   }
 
   private isHidden(): boolean {
