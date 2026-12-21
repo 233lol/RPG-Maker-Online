@@ -59,6 +59,13 @@ func (s *Store) RecordPlayHeartbeat(tokenHash string, gameID int64, ttl time.Dur
 	if err := tx.Commit(); err != nil {
 		return 0, err
 	}
+	s.runtimeMu.Lock()
+	key := runtimeSessionCacheKey{tokenHash: tokenHash, gameID: gameID}
+	if entry, ok := s.runtimeCache[key]; ok {
+		entry.expires = ts + int64(ttl.Seconds())
+		s.runtimeCache[key] = entry
+	}
+	s.runtimeMu.Unlock()
 	return added, nil
 }
 

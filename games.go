@@ -311,6 +311,8 @@ func (a *App) RefreshGame(id int64) (Game, error) {
 		return g, err
 	}
 	// web root may have changed; store it explicitly (absolute path).
-	_, _ = a.store.db.Exec(`UPDATE games SET web_root=?, meta_json=? WHERE id=?`, absWeb, metaJSON(map[string]any{"has_icon": c.HasIcon}), id)
+	if err := a.store.UpdateGameWebRootMeta(id, absWeb, metaJSON(map[string]any{"has_icon": c.HasIcon})); err != nil {
+		return g, err
+	}
 	return a.store.GetGame(id)
 }

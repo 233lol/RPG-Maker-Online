@@ -8,6 +8,7 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"sync"
 	"time"
 
 	_ "modernc.org/sqlite"
@@ -27,6 +28,25 @@ var (
 
 type Store struct {
 	db *sql.DB
+
+	// Read-through caches for hot game-host lookups. All writes in this file
+	// invalidate the corresponding cache after committing their DB changes.
+	gameMu       sync.RWMutex
+	gamesByID    map[int64]Game
+	gamesByKey   map[string]Game
+	gamesByRoot  map[string]Game
+	runtimeMu    sync.RWMutex
+	runtimeCache map[runtimeSessionCacheKey]runtimeSessionCacheEntry
+}
+
+type runtimeSessionCacheKey struct {
+	tokenHash string
+	gameID    int64
+}
+
+type runtimeSessionCacheEntry struct {
+	user    User
+	expires int64
 }
 
 type User struct {
@@ -93,7 +113,13 @@ func OpenStore(dataDir string) (*Store, error) {
 		return nil, err
 	}
 	db.SetMaxOpenConns(1)
-	s := &Store{db: db}
+	s := &Store{
+		db:           db,
+		gamesByID:    map[int64]Game{},
+		gamesByKey:   map[string]Game{},
+		gamesByRoot:  map[string]Game{},
+		runtimeCache: map[runtimeSessionCacheKey]runtimeSessionCacheEntry{},
+	}
 	if err := s.migrate(); err != nil {
 		db.Close()
 		return nil, err
@@ -107,6 +133,7 @@ func OpenStore(dataDir string) (*Store, error) {
 // sessions. It is called on startup and periodically by the server.
 func (s *Store) CleanupExpired() error {
 	ts := now()
+	s.clearRuntimeSessionCache()
 	if _, err := s.db.Exec(`DELETE FROM sessions WHERE expires_at < ?`, ts); err != nil {
 		return err
 	}
@@ -476,21 +503,31 @@ func (s *Store) ListUsers() ([]User, error) {
 }
 
 func (s *Store) UpdateUser(id int64, role string, disabled bool, hash string) error {
+	var err error
 	if hash != "" {
-		_, err := s.db.Exec(`UPDATE users SET role=?, disabled=?, password_hash=? WHERE id=?`, role, boolInt(disabled), hash, id)
-		return err
+		_, err = s.db.Exec(`UPDATE users SET role=?, disabled=?, password_hash=? WHERE id=?`, role, boolInt(disabled), hash, id)
+	} else {
+		_, err = s.db.Exec(`UPDATE users SET role=?, disabled=? WHERE id=?`, role, boolInt(disabled), id)
 	}
-	_, err := s.db.Exec(`UPDATE users SET role=?, disabled=? WHERE id=?`, role, boolInt(disabled), id)
+	if err == nil {
+		s.clearRuntimeSessionCache()
+	}
 	return err
 }
 
 func (s *Store) UpdateUserPassword(id int64, hash string) error {
 	_, err := s.db.Exec(`UPDATE users SET password_hash=? WHERE id=?`, hash, id)
+	if err == nil {
+		s.clearRuntimeSessionCache()
+	}
 	return err
 }
 
 func (s *Store) UpdateUserQuota(id, quotaBytes int64) error {
 	_, err := s.db.Exec(`UPDATE users SET quota_bytes=? WHERE id=?`, quotaBytes, id)
+	if err == nil {
+		s.clearRuntimeSessionCache()
+	}
 	return err
 }
 
@@ -514,6 +551,9 @@ func (s *Store) UserUsage() (map[int64][2]int64, error) {
 
 func (s *Store) DeleteUser(id int64) error {
 	_, err := s.db.Exec(`DELETE FROM users WHERE id=?`, id)
+	if err == nil {
+		s.clearRuntimeSessionCache()
+	}
 	return err
 }
 
@@ -684,13 +724,51 @@ func (s *Store) CreateRuntimeSession(tokenHash string, userID, gameID int64, ttl
 	_, err := s.db.Exec(`INSERT INTO runtime_sessions(token_hash,user_id,game_id,expires_at,created_at,last_seen_at) VALUES(?,?,?,?,?,?)`,
 		tokenHash, userID, gameID, ts+int64(ttl.Seconds()), ts, ts)
 	if err == nil {
+		s.removeCachedRuntimeSession(tokenHash, gameID)
 		_, _ = s.db.Exec(`INSERT INTO user_games(user_id,game_id,last_played_at,play_count) VALUES(?,?,?,1)
 			ON CONFLICT(user_id,game_id) DO UPDATE SET last_played_at=excluded.last_played_at, play_count=play_count+1`, userID, gameID, ts)
 	}
 	return err
 }
 
+func (s *Store) clearRuntimeSessionCache() {
+	s.runtimeMu.Lock()
+	if s.runtimeCache == nil {
+		s.runtimeCache = map[runtimeSessionCacheKey]runtimeSessionCacheEntry{}
+	} else {
+		for k := range s.runtimeCache {
+			delete(s.runtimeCache, k)
+		}
+	}
+	s.runtimeMu.Unlock()
+}
+
+func (s *Store) removeCachedRuntimeSession(tokenHash string, gameID int64) {
+	s.runtimeMu.Lock()
+	delete(s.runtimeCache, runtimeSessionCacheKey{tokenHash: tokenHash, gameID: gameID})
+	s.runtimeMu.Unlock()
+}
+
 func (s *Store) GetRuntimeSession(tokenHash string, gameID int64, ttl time.Duration, touch bool) (User, error) {
+	key := runtimeSessionCacheKey{tokenHash: tokenHash, gameID: gameID}
+	if !touch {
+		s.runtimeMu.RLock()
+		entry, ok := s.runtimeCache[key]
+		s.runtimeMu.RUnlock()
+		if ok && entry.expires >= now() && !entry.user.Disabled {
+			return entry.user, nil
+		}
+	}
+
+	// Serialize cache misses so a burst of static asset requests for the same
+	// runtime session only performs one database lookup.
+	s.runtimeMu.Lock()
+	if !touch {
+		if entry, ok := s.runtimeCache[key]; ok && entry.expires >= now() && !entry.user.Disabled {
+			s.runtimeMu.Unlock()
+			return entry.user, nil
+		}
+	}
 	var u User
 	var disabled, totpEnabled int
 	var expires int64
@@ -698,28 +776,43 @@ func (s *Store) GetRuntimeSession(tokenHash string, gameID int64, ttl time.Durat
 		FROM runtime_sessions rs JOIN users u ON u.id=rs.user_id
 		WHERE rs.token_hash=? AND rs.game_id=?`, tokenHash, gameID).Scan(&u.ID, &u.Username, &u.PasswordHash, &u.Role, &disabled, &u.QuotaBytes, &totpEnabled, &u.CreatedAt, &expires)
 	if errors.Is(err, sql.ErrNoRows) {
+		delete(s.runtimeCache, key)
+		s.runtimeMu.Unlock()
 		return u, errNotFound
 	}
 	if err != nil {
+		s.runtimeMu.Unlock()
 		return u, err
 	}
 	if expires < now() {
+		delete(s.runtimeCache, key)
+		s.runtimeMu.Unlock()
 		_, _ = s.db.Exec(`DELETE FROM runtime_sessions WHERE token_hash=?`, tokenHash)
 		return u, errNotFound
 	}
 	u.Disabled = disabled != 0
 	u.TOTPEnabled = totpEnabled != 0
 	if u.Disabled {
+		delete(s.runtimeCache, key)
+		s.runtimeMu.Unlock()
 		return u, errNotFound
 	}
 	if touch {
-		_, _ = s.db.Exec(`UPDATE runtime_sessions SET expires_at=?, last_seen_at=? WHERE token_hash=?`, now()+int64(ttl.Seconds()), now(), tokenHash)
+		ts := now()
+		expires = ts + int64(ttl.Seconds())
+		_, _ = s.db.Exec(`UPDATE runtime_sessions SET expires_at=?, last_seen_at=? WHERE token_hash=?`, expires, ts, tokenHash)
 	}
+	if s.runtimeCache == nil {
+		s.runtimeCache = map[runtimeSessionCacheKey]runtimeSessionCacheEntry{}
+	}
+	s.runtimeCache[key] = runtimeSessionCacheEntry{user: u, expires: expires}
+	s.runtimeMu.Unlock()
 	return u, nil
 }
 
 func (s *Store) DeleteRuntimeSessionsByUser(userID int64) {
 	_, _ = s.db.Exec(`DELETE FROM runtime_sessions WHERE user_id=?`, userID)
+	s.clearRuntimeSessionCache()
 }
 
 // ---------- games ----------
@@ -759,16 +852,90 @@ func (s *Store) ListGames(includeDisabled bool) ([]Game, error) {
 	return games, rows.Err()
 }
 
+func (s *Store) invalidateGameCache() {
+	s.gameMu.Lock()
+	for k := range s.gamesByID {
+		delete(s.gamesByID, k)
+	}
+	for k := range s.gamesByKey {
+		delete(s.gamesByKey, k)
+	}
+	for k := range s.gamesByRoot {
+		delete(s.gamesByRoot, k)
+	}
+	s.gameMu.Unlock()
+}
+
 func (s *Store) GetGame(id int64) (Game, error) {
-	return scanGame(s.db.QueryRow(`SELECT `+gameCols+` FROM games WHERE id=?`, id))
+	s.gameMu.RLock()
+	g, ok := s.gamesByID[id]
+	s.gameMu.RUnlock()
+	if ok {
+		return g, nil
+	}
+	s.gameMu.Lock()
+	defer s.gameMu.Unlock()
+	if g, ok = s.gamesByID[id]; ok {
+		return g, nil
+	}
+	g, err := scanGame(s.db.QueryRow(`SELECT `+gameCols+` FROM games WHERE id=?`, id))
+	if err == nil {
+		s.cacheGameLocked(g)
+	}
+	return g, err
 }
 
 func (s *Store) GetGameByKey(key string) (Game, error) {
-	return scanGame(s.db.QueryRow(`SELECT `+gameCols+` FROM games WHERE key=?`, key))
+	s.gameMu.RLock()
+	g, ok := s.gamesByKey[key]
+	s.gameMu.RUnlock()
+	if ok {
+		return g, nil
+	}
+	s.gameMu.Lock()
+	defer s.gameMu.Unlock()
+	if g, ok = s.gamesByKey[key]; ok {
+		return g, nil
+	}
+	g, err := scanGame(s.db.QueryRow(`SELECT `+gameCols+` FROM games WHERE key=?`, key))
+	if err == nil {
+		s.cacheGameLocked(g)
+	}
+	return g, err
 }
 
 func (s *Store) GetGameByRoot(root string) (Game, error) {
-	return scanGame(s.db.QueryRow(`SELECT `+gameCols+` FROM games WHERE root_path=?`, root))
+	s.gameMu.RLock()
+	g, ok := s.gamesByRoot[root]
+	s.gameMu.RUnlock()
+	if ok {
+		return g, nil
+	}
+	s.gameMu.Lock()
+	defer s.gameMu.Unlock()
+	if g, ok = s.gamesByRoot[root]; ok {
+		return g, nil
+	}
+	g, err := scanGame(s.db.QueryRow(`SELECT `+gameCols+` FROM games WHERE root_path=?`, root))
+	if err == nil {
+		s.cacheGameLocked(g)
+	}
+	return g, err
+}
+
+func (s *Store) cacheGameLocked(g Game) {
+	if s.gamesByID == nil {
+		s.gamesByID = map[int64]Game{}
+	}
+	if s.gamesByKey == nil {
+		s.gamesByKey = map[string]Game{}
+	}
+	if s.gamesByRoot == nil {
+		s.gamesByRoot = map[string]Game{}
+	}
+	s.gamesByID[g.ID] = g
+	s.gamesByKey[g.Key] = g
+	s.gamesByRoot[g.RootPath] = g
 }
 
 func (s *Store) CreateGame(g Game) (Game, error) {
@@ -780,22 +947,42 @@ func (s *Store) CreateGame(g Game) (Game, error) {
 	}
 	g.ID, _ = res.LastInsertId()
 	g.CreatedAt, g.UpdatedAt = ts, ts
+	s.invalidateGameCache()
 	return g, nil
 }
 
 func (s *Store) UpdateGameMeta(id int64, name, title, version, iconPath, description, tags string, enabled bool) error {
 	_, err := s.db.Exec(`UPDATE games SET name=?, title=?, version=?, icon_path=?, description=?, tags=?, enabled=?, updated_at=? WHERE id=?`,
 		name, title, version, iconPath, description, tags, boolInt(enabled), now(), id)
+	if err == nil {
+		s.invalidateGameCache()
+	}
 	return err
 }
 
 func (s *Store) UpdateGameFields(id int64, name, description, tags string, enabled bool) error {
 	_, err := s.db.Exec(`UPDATE games SET name=?, description=?, tags=?, enabled=?, updated_at=? WHERE id=?`, name, description, tags, boolInt(enabled), now(), id)
+	if err == nil {
+		s.invalidateGameCache()
+	}
+	return err
+}
+
+// UpdateGameWebRootMeta updates fields not covered by UpdateGameMeta (web root
+// and icon-derived metadata) and invalidates cached game rows.
+func (s *Store) UpdateGameWebRootMeta(id int64, webRoot, metaJSON string) error {
+	_, err := s.db.Exec(`UPDATE games SET web_root=?, meta_json=?, updated_at=? WHERE id=?`, webRoot, metaJSON, now(), id)
+	if err == nil {
+		s.invalidateGameCache()
+	}
 	return err
 }
 
 func (s *Store) DeleteGame(id int64) error {
 	_, err := s.db.Exec(`DELETE FROM games WHERE id=?`, id)
+	if err == nil {
+		s.invalidateGameCache()
+	}
 	return err
 }
 
