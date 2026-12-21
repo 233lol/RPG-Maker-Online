@@ -473,6 +473,16 @@ func safeASCIIFilename(name string) string {
 
 func (a *App) importSaves(w http.ResponseWriter, r *http.Request, u User, gameID int64) {
 	maxTotal := a.cfg.MaxSaveBytes * 20
+	// Cap uploads at 128 MiB by default (while always allowing at least one
+	// max-size save). Zip uploads are spooled to a temp file and imported one
+	// entry at a time so peak memory stays bounded by a single save file.
+	const maxImportTotalBytes int64 = 128 << 20
+	if maxTotal > maxImportTotalBytes {
+		maxTotal = maxImportTotalBytes
+	}
+	if maxTotal < a.cfg.MaxSaveBytes {
+		maxTotal = a.cfg.MaxSaveBytes
+	}
 	r.Body = http.MaxBytesReader(w, r.Body, maxTotal)
 	mr, err := r.MultipartReader()
 	if err != nil {
@@ -509,43 +519,31 @@ func (a *App) importSaves(w http.ResponseWriter, r *http.Request, u User, gameID
 		rawName = strings.ReplaceAll(rawName, "\\", "/")
 		base := filepath.Base(rawName)
 		isZip := strings.HasSuffix(strings.ToLower(base), ".zip")
-		limit := a.cfg.MaxSaveBytes
 		if isZip {
-			limit = maxTotal
+			zipSkipped, status, msg := importZipFromReader(part, a.cfg.MaxSaveBytes, maxTotal, func(name string, data []byte) error {
+				if _, err := a.store.ManagerPutSave(u.ID, gameID, name, data, sha256bytes(data), "import", a.cfg.HistoryKeep); err != nil {
+					return err
+				}
+				done = append(done, imported{Name: name})
+				return nil
+			})
+			part.Close()
+			if status != 0 {
+				writeError(w, status, msg)
+				return
+			}
+			skipped = append(skipped, zipSkipped...)
+			continue
 		}
-		data, err := io.ReadAll(io.LimitReader(part, limit+1))
+		data, err := io.ReadAll(io.LimitReader(part, a.cfg.MaxSaveBytes+1))
 		part.Close()
 		if err != nil {
 			writeError(w, 400, "读取上传内容失败")
 			return
 		}
-		if int64(len(data)) > limit {
-			if isZip {
-				writeError(w, 413, "上传内容超过大小限制："+base)
-			} else {
-				writeError(w, 413, "存档文件过大："+base)
-			}
+		if int64(len(data)) > a.cfg.MaxSaveBytes {
+			writeError(w, 413, "存档文件过大："+base)
 			return
-		}
-		if isZip {
-			entries, zipSkipped, err := readSaveZip(data, a.cfg.MaxSaveBytes, maxTotal)
-			if err != nil {
-				writeError(w, 400, err.Error())
-				return
-			}
-			skipped = append(skipped, zipSkipped...)
-			if len(entries) == 0 {
-				writeError(w, 400, "压缩包中没有可导入的存档文件："+base)
-				return
-			}
-			for _, e := range entries {
-				if _, err := a.store.ManagerPutSave(u.ID, gameID, e.Name, e.Data, sha256bytes(e.Data), "import", a.cfg.HistoryKeep); err != nil {
-					writeImportErr(e.Name, err)
-					return
-				}
-				done = append(done, imported{Name: e.Name})
-			}
-			continue
 		}
 		if !validSaveName(base) {
 			writeError(w, 400, "非法存档文件名："+base)
@@ -570,19 +568,73 @@ type zipSaveEntry struct {
 	Data []byte
 }
 
-// readSaveZip extracts engine save files from a zip archive. Only entries with
-// valid save file names are imported; directory entries, macOS metadata and
-// other unrelated files are reported as skipped. It enforces per-file and
-// total uncompressed size limits to guard against zip bombs.
-func readSaveZip(data []byte, maxFile, maxTotal int64) ([]zipSaveEntry, []string, error) {
-	zr, err := zip.NewReader(bytes.NewReader(data), int64(len(data)))
+// importZipFromReader spools a zip upload to a temporary file, validates its
+// entry list, then decompresses and imports one entry at a time.
+func importZipFromReader(reader io.Reader, maxFile, maxTotal int64, put func(name string, data []byte) error) (skipped []string, status int, msg string) {
+	tmp, err := os.CreateTemp("", "rmo-import-*.zip")
 	if err != nil {
-		return nil, nil, errors.New("无法读取 zip 压缩包")
+		return nil, 500, "创建临时文件失败"
 	}
-	out := []zipSaveEntry{}
+	tmpPath := tmp.Name()
+	defer os.Remove(tmpPath)
+	written, copyErr := io.Copy(tmp, io.LimitReader(reader, maxTotal+1))
+	closeErr := tmp.Close()
+	if copyErr != nil {
+		return nil, 400, "读取上传内容失败"
+	}
+	if written > maxTotal {
+		return nil, 413, "上传内容超过大小限制"
+	}
+	if closeErr != nil {
+		return nil, 500, "写入临时文件失败"
+	}
+	zf, err := os.Open(tmpPath)
+	if err != nil {
+		return nil, 500, "读取上传内容失败"
+	}
+	defer zf.Close()
+	st, err := zf.Stat()
+	if err != nil {
+		return nil, 500, "读取上传内容失败"
+	}
+	var putErr error
+	var putErrName string
+	skipped, err = walkSaveZip(zf, st.Size(), maxFile, maxTotal, func(e zipSaveEntry) error {
+		if err := put(e.Name, e.Data); err != nil {
+			putErr = err
+			putErrName = e.Name
+			return err
+		}
+		return nil
+	})
+	if putErr != nil {
+		if errors.Is(putErr, errQuotaExceeded) {
+			return nil, 413, "超出账号存储配额，无法导入：" + putErrName
+		}
+		return nil, 500, "保存失败：" + putErrName
+	}
+	if err != nil {
+		return nil, 400, err.Error()
+	}
+	return skipped, 0, ""
+}
+
+// walkSaveZip validates every entry before importing the accepted files one at
+// a time via fn. It enforces per-file/total uncompressed limits to guard
+// against zip bombs while keeping only one decompressed file in memory.
+func walkSaveZip(r io.ReaderAt, size, maxFile, maxTotal int64, fn func(zipSaveEntry) error) ([]string, error) {
+	zr, err := zip.NewReader(r, size)
+	if err != nil {
+		return nil, errors.New("无法读取 zip 压缩包")
+	}
+	type pendingEntry struct {
+		file *zip.File
+		base string
+	}
+	accepted := []pendingEntry{}
 	skipped := []string{}
 	seen := map[string]bool{}
-	var total int64
+	var declaredTotal int64
 	for _, f := range zr.File {
 		if f.FileInfo().IsDir() {
 			continue
@@ -594,36 +646,57 @@ func readSaveZip(data []byte, maxFile, maxTotal int64) ([]zipSaveEntry, []string
 			continue
 		}
 		if f.UncompressedSize64 > uint64(maxFile) {
-			return nil, nil, errors.New("压缩包中的文件过大：" + base)
+			return nil, errors.New("压缩包中的文件过大：" + base)
 		}
-		if int64(f.UncompressedSize64)+total > maxTotal {
-			return nil, nil, errors.New("压缩包解压后超过大小限制")
+		if int64(f.UncompressedSize64) > maxTotal-declaredTotal {
+			return nil, errors.New("压缩包解压后超过大小限制")
 		}
-		if len(out) >= 200 {
-			return nil, nil, errors.New("压缩包中的存档文件过多（最多 200 个）")
-		}
-		rc, err := f.Open()
-		if err != nil {
-			return nil, nil, errors.New("解压失败：" + base)
-		}
-		b, err := io.ReadAll(io.LimitReader(rc, maxFile+1))
-		rc.Close()
-		if err != nil {
-			return nil, nil, errors.New("解压失败：" + base)
-		}
-		if int64(len(b)) > maxFile {
-			return nil, nil, errors.New("压缩包中的文件过大：" + base)
-		}
-		total += int64(len(b))
-		if total > maxTotal {
-			return nil, nil, errors.New("压缩包解压后超过大小限制")
-		}
+		declaredTotal += int64(f.UncompressedSize64)
 		if seen[base] {
 			skipped = append(skipped, raw)
 			continue
 		}
+		if len(accepted) >= 200 {
+			return nil, errors.New("压缩包中的存档文件过多（最多 200 个）")
+		}
 		seen[base] = true
-		out = append(out, zipSaveEntry{Name: base, Data: b})
+		accepted = append(accepted, pendingEntry{file: f, base: base})
+	}
+	var total int64
+	for _, p := range accepted {
+		rc, err := p.file.Open()
+		if err != nil {
+			return nil, errors.New("解压失败：" + p.base)
+		}
+		b, err := io.ReadAll(io.LimitReader(rc, maxFile+1))
+		rc.Close()
+		if err != nil {
+			return nil, errors.New("解压失败：" + p.base)
+		}
+		if int64(len(b)) > maxFile {
+			return nil, errors.New("压缩包中的文件过大：" + p.base)
+		}
+		total += int64(len(b))
+		if total > maxTotal {
+			return nil, errors.New("压缩包解压后超过大小限制")
+		}
+		if err := fn(zipSaveEntry{Name: p.base, Data: b}); err != nil {
+			return nil, err
+		}
+	}
+	return skipped, nil
+}
+
+// readSaveZip extracts engine save files from a zip archive. It is kept as a
+// small helper around walkSaveZip for callers/tests that want all entries.
+func readSaveZip(data []byte, maxFile, maxTotal int64) ([]zipSaveEntry, []string, error) {
+	out := []zipSaveEntry{}
+	skipped, err := walkSaveZip(bytes.NewReader(data), int64(len(data)), maxFile, maxTotal, func(e zipSaveEntry) error {
+		out = append(out, e)
+		return nil
+	})
+	if err != nil {
+		return nil, nil, err
 	}
 	return out, skipped, nil
 }

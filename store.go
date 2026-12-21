@@ -27,7 +27,8 @@ var (
 )
 
 type Store struct {
-	db *sql.DB
+	db     *sql.DB
+	dbPath string
 
 	// Read-through caches for hot game-host lookups. All writes in this file
 	// invalidate the corresponding cache after committing their DB changes.
@@ -102,19 +103,23 @@ type Revision struct {
 	Data      []byte `json:"-"`
 }
 
+func sqliteDSN(dbPath string) string {
+	return "file:" + filepath.ToSlash(dbPath) + "?_pragma=busy_timeout(8000)&_pragma=journal_mode(WAL)&_pragma=foreign_keys(ON)&_pragma=synchronous(NORMAL)"
+}
+
 func OpenStore(dataDir string) (*Store, error) {
 	if err := os.MkdirAll(dataDir, 0o755); err != nil {
 		return nil, err
 	}
 	dbPath := filepath.Join(dataDir, "rmo.db")
-	dsn := "file:" + filepath.ToSlash(dbPath) + "?_pragma=busy_timeout(8000)&_pragma=journal_mode(WAL)&_pragma=foreign_keys(ON)&_pragma=synchronous(NORMAL)"
-	db, err := sql.Open("sqlite", dsn)
+	db, err := sql.Open("sqlite", sqliteDSN(dbPath))
 	if err != nil {
 		return nil, err
 	}
 	db.SetMaxOpenConns(1)
 	s := &Store{
 		db:           db,
+		dbPath:       dbPath,
 		gamesByID:    map[int64]Game{},
 		gamesByKey:   map[string]Game{},
 		gamesByRoot:  map[string]Game{},
@@ -152,9 +157,21 @@ func (s *Store) CleanupExpired() error {
 func (s *Store) Close() error { return s.db.Close() }
 
 // BackupTo writes a consistent online backup of the SQLite database to path
-// using VACUUM INTO (the destination file must not exist).
+// using VACUUM INTO (the destination file must not exist). It runs on a
+// short-lived dedicated connection so a large backup does not block the main
+// request connection; WAL still provides a consistent snapshot.
 func (s *Store) BackupTo(path string) error {
-	_, err := s.db.Exec(`VACUUM INTO ?`, path)
+	if s.dbPath == "" {
+		_, err := s.db.Exec(`VACUUM INTO ?`, path)
+		return err
+	}
+	backupDB, err := sql.Open("sqlite", sqliteDSN(s.dbPath))
+	if err != nil {
+		return err
+	}
+	backupDB.SetMaxOpenConns(1)
+	defer backupDB.Close()
+	_, err = backupDB.Exec(`VACUUM INTO ?`, path)
 	return err
 }
 
