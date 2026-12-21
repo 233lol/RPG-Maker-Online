@@ -93,6 +93,24 @@ button:disabled { opacity: .4; cursor: not-allowed; }
   z-index: 2147483647; max-width: calc(100vw - 32px); text-align: center;
 }
 .audio-hint.show { opacity: 1; }
+.choice-backdrop {
+  position: fixed; inset: 0; z-index: 2147483646; display: flex; align-items: center; justify-content: center; padding: 20px;
+  background: rgba(6, 7, 12, .72); backdrop-filter: blur(4px); color: #e9ecf5;
+  font: 14px/1.6 "Microsoft YaHei", system-ui, -apple-system, "Segoe UI", sans-serif;
+}
+.choice-modal {
+  width: min(460px, 100%); padding: 22px 24px 18px; border-radius: 16px;
+  background: linear-gradient(180deg, #23263a, #1a1c2b); border: 1px solid rgba(255,255,255,.12);
+  box-shadow: 0 24px 70px rgba(0,0,0,.5);
+}
+.choice-modal h3 { margin: 0 0 10px; font-size: 17px; font-weight: 700; color: #fff; }
+.choice-modal p { margin: 0 0 12px; color: #c3c8dc; white-space: pre-wrap; word-break: break-word; font: 12px/1.6 ui-monospace, Consolas, monospace; max-height: 240px; overflow: auto; }
+.choice-actions { display: flex; justify-content: flex-end; gap: 9px; margin-top: 14px; }
+.choice-actions button {
+  font: 600 13px/1 "Microsoft YaHei", system-ui, sans-serif; color: #0e1020; padding: 10px 14px; border-radius: 9px; border: 0; cursor: pointer;
+  background: #aab4ff;
+}
+.choice-actions button.ghost { background: rgba(255,255,255,.1); color: #e9ecf5; }
 `;
 
 function formatBytes(n: number): string {
@@ -197,6 +215,67 @@ export class RuntimeUI {
     } catch {
       /* ignore */
     }
+  }
+
+  confirmChoice(
+    title: string,
+    message: string,
+    confirmLabel: string,
+    cancelLabel: string,
+    danger = false
+  ): Promise<boolean> {
+    return new Promise((resolve) => {
+      try {
+        const wrap = document.createElement("div");
+        wrap.className = "choice-backdrop";
+        const modal = document.createElement("div");
+        modal.className = "choice-modal";
+        const h = document.createElement("h3");
+        h.textContent = title;
+        const p = document.createElement("p");
+        p.textContent = message;
+        const actions = document.createElement("div");
+        actions.className = "choice-actions";
+        const cancel = document.createElement("button");
+        cancel.type = "button";
+        cancel.className = "ghost";
+        cancel.textContent = cancelLabel;
+        const confirm = document.createElement("button");
+        confirm.type = "button";
+        confirm.textContent = confirmLabel;
+        if (danger) confirm.className = "danger";
+        actions.append(cancel, confirm);
+        modal.append(h, p, actions);
+        wrap.appendChild(modal);
+        this.root.appendChild(wrap);
+        const finish = (value: boolean) => {
+          try {
+            document.removeEventListener("keydown", onKey, true);
+          } catch {
+            /* ignore */
+          }
+          try {
+            wrap.remove();
+          } catch {
+            /* ignore */
+          }
+          resolve(value);
+        };
+        const onKey = (e: KeyboardEvent) => {
+          if (e.key === "Escape") finish(false);
+        };
+        cancel.addEventListener("click", () => finish(false));
+        confirm.addEventListener("click", () => finish(true));
+        wrap.addEventListener("keydown", (e) => e.stopPropagation());
+        try {
+          document.addEventListener("keydown", onKey, true);
+        } catch {
+          /* ignore */
+        }
+      } catch {
+        resolve(false);
+      }
+    });
   }
 
   showAudioHint() {

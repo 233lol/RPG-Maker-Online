@@ -372,12 +372,18 @@ declare global {
   };
   storageSyncer.onConflict = ({ key, local, server }) => {
     const label = key.startsWith("ls:") ? key.slice(3) : key;
-    const short = (v: string | null) => (v === null ? "<删除>" : v.length > 80 ? v.slice(0, 80) + "…" : v);
-    return window.confirm(
+    const short = (v: string | null) =>
+      v === null ? tr("<删除>", "<deleted>") : v.length > 120 ? v.slice(0, 120) + "…" : v;
+    if (!ui) return Promise.resolve(false);
+    return ui.confirmChoice(
+      tr("插件存储冲突", "Plugin storage conflict"),
       tr(
-        `插件存储键 "${label}" 在云端已被修改。\n\n本地：${short(local)}\n云端：${short(server.deleted ? null : server.value)}\n\n点击“确定”用本地版本覆盖云端，点击“取消”采用云端版本。`,
-        `Plugin storage key "${label}" changed in the cloud.\n\nLocal: ${short(local)}\nCloud: ${short(server.deleted ? null : server.value)}\n\nOK = overwrite cloud with local, Cancel = use cloud version.`
-      )
+        `插件存储键 "${label}" 在云端已被修改。\n\n本地：${short(local)}\n云端：${short(server.deleted ? null : server.value)}`,
+        `Plugin storage key "${label}" changed in the cloud.\n\nLocal: ${short(local)}\nCloud: ${short(server.deleted ? null : server.value)}`
+      ),
+      tr("用本地版本覆盖云端", "Overwrite cloud with local"),
+      tr("采用云端版本", "Use cloud version"),
+      true
     );
   };
 

@@ -551,7 +551,11 @@ export class StorageSyncer {
   private lastSyncedAt = 0;
   private lastError = "";
   onWarn?: (message: string) => void;
-  onConflict?: (conflict: { key: string; local: string | null; server: StorageEntry }) => boolean;
+  onConflict?: (conflict: {
+    key: string;
+    local: string | null;
+    server: StorageEntry;
+  }) => boolean | Promise<boolean>;
 
   status() {
     return {
@@ -1055,11 +1059,12 @@ export class StorageSyncer {
         let override = false;
         if (this.onConflict && localChange) {
           try {
-            override = !!this.onConflict({
+            const answer = this.onConflict({
               key: e.key,
               local: localChange.value === null ? null : localChange.value,
               server: e,
             });
+            override = answer && typeof (answer as any).then === "function" ? !!(await answer) : !!answer;
           } catch {
             override = false;
           }
