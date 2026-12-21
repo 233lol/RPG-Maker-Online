@@ -341,6 +341,17 @@ func (s *Store) migrate() error {
 		`CREATE INDEX IF NOT EXISTS idx_save_files_sha ON save_files(sha256)`,
 		`CREATE INDEX IF NOT EXISTS idx_revisions_sha ON save_revisions(sha256)`,
 		`CREATE INDEX IF NOT EXISTS idx_snapshot_files_sha ON save_snapshot_files(sha256)`,
+		`CREATE INDEX IF NOT EXISTS idx_sessions_user ON sessions(user_id, expires_at)`,
+		`CREATE INDEX IF NOT EXISTS idx_sessions_expires ON sessions(expires_at)`,
+		`CREATE INDEX IF NOT EXISTS idx_runtime_sessions_user ON runtime_sessions(user_id)`,
+		`CREATE INDEX IF NOT EXISTS idx_runtime_sessions_expires ON runtime_sessions(expires_at)`,
+		`CREATE INDEX IF NOT EXISTS idx_launch_tickets_expires ON launch_tickets(expires_at)`,
+		`CREATE INDEX IF NOT EXISTS idx_login_challenges_user ON login_challenges(user_id)`,
+		`CREATE INDEX IF NOT EXISTS idx_login_challenges_expires ON login_challenges(expires_at)`,
+		`CREATE INDEX IF NOT EXISTS idx_saves_user_game_active ON save_files(user_id, game_id, deleted_at, size)`,
+		`CREATE INDEX IF NOT EXISTS idx_events_game_level ON game_events(game_id, level, id DESC)`,
+		`CREATE INDEX IF NOT EXISTS idx_playtime_user_day ON playtime_daily(user_id, day)`,
+		`CREATE INDEX IF NOT EXISTS idx_playtime_day ON playtime_daily(day)`,
 	}
 	for _, stmt := range stmts {
 		if _, err := s.db.Exec(stmt); err != nil {
