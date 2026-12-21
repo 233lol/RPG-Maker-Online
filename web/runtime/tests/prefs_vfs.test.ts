@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { DEFAULT_KEYS, normalizePrefs } from "../src/prefs.ts";
+import { DEFAULT_KEYS, PrefsStore, normalizePrefs } from "../src/prefs.ts";
 import { VirtualFS } from "../src/vfs.ts";
 import { KEY_INFO, dispatchKey } from "../src/input.ts";
 import { GAMEPAD_BUTTONS, deadzoneFor, gamepadKeyMap } from "../src/gamepad.ts";
@@ -38,6 +38,32 @@ test("normalizePrefs rejects malformed input and restores defaults", () => {
   assert.deepEqual(normalizePrefs({ touch: "maybe", layout: "right", keys: [] }), {});
   assert.equal(DEFAULT_KEYS.up, 38);
   assert.equal(DEFAULT_KEYS.a, 90);
+});
+
+test("PrefsStore applies prefs changes from other tabs via storage events", () => {
+  const prevWindow = (globalThis as any).window;
+  const handlers = new Map<string, Function[]>();
+  (globalThis as any).window = {
+    addEventListener(type: string, fn: Function) {
+      handlers.set(type, [...(handlers.get(type) || []), fn]);
+    },
+  };
+  try {
+    const store = new PrefsStore("/_rmo/api", {}, 3);
+    const seen: any[] = [];
+    store.subscribe((p) => seen.push(p));
+    for (const fn of handlers.get("storage") || []) {
+      fn({ key: "__rmo_runtime_prefs__", newValue: JSON.stringify({ touch: "off", touchScale: "large" }) });
+    }
+    assert.equal(store.prefs.touch, "off");
+    assert.equal(store.prefs.touchScale, "large");
+    assert.equal(seen.length, 1);
+    for (const fn of handlers.get("storage") || []) fn({ key: "other", newValue: "x" });
+    assert.equal(seen.length, 1);
+  } finally {
+    if (prevWindow === undefined) delete (globalThis as any).window;
+    else (globalThis as any).window = prevWindow;
+  }
 });
 
 test("gamepad key map honors custom prefs and falls back to defaults", () => {

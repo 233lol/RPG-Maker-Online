@@ -65,9 +65,33 @@ export class PrefsStore {
   private saving = false;
   private pending = false;
   private dirty = false;
+  private listeners = new Set<(prefs: RuntimePrefs) => void>();
   private retry = () => {
     if (this.dirty && !this.saving) void this.push();
   };
+  private onStorage = (ev: StorageEvent) => {
+    try {
+      if (ev.key !== LOCAL_KEY && ev.key !== null) return;
+      let next: RuntimePrefs;
+      if (ev.newValue === null) next = {};
+      else next = normalizePrefs(JSON.parse(ev.newValue));
+      this.prefs = next;
+      for (const fn of Array.from(this.listeners)) {
+        try {
+          fn(this.prefs);
+        } catch {
+          /* ignore listener errors */
+        }
+      }
+    } catch {
+      /* ignore malformed storage event */
+    }
+  };
+
+  subscribe(fn: (prefs: RuntimePrefs) => void): () => void {
+    this.listeners.add(fn);
+    return () => this.listeners.delete(fn);
+  }
 
   constructor(apiBase: string, bootPrefs: any, bootVersion: number) {
     this.apiBase = apiBase;
@@ -87,7 +111,10 @@ export class PrefsStore {
       if (local) void this.push();
     }
     try {
-      if (typeof window !== "undefined") window.addEventListener("online", this.retry);
+      if (typeof window !== "undefined") {
+        window.addEventListener("online", this.retry);
+        window.addEventListener("storage", this.onStorage);
+      }
       if (typeof document !== "undefined") {
         document.addEventListener("visibilitychange", () => {
           if (document.visibilityState === "visible") this.retry();

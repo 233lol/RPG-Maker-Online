@@ -224,6 +224,7 @@ declare global {
     prefsPanel?.setTouchVisible(visible);
   };
   applyPrefs(prefsStore.prefs);
+  prefsStore.subscribe((prefs) => applyPrefs(prefs));
 
   // ---------- start recovery + sync ----------
   syncer.start();
