@@ -835,3 +835,205 @@ func (a *App) managerURL(r *http.Request) string {
 }
 
 var _ = time.Now
+
+func (a *App) handleAdminBatchUsers(w http.ResponseWriter, r *http.Request) {
+	me, _ := a.currentManagerUser(r)
+	var req struct {
+		IDs        []int64 `json:"ids"`
+		Disabled   *bool   `json:"disabled"`
+		QuotaBytes *int64  `json:"quota_bytes"`
+		Role       *string `json:"role"`
+	}
+	if err := readJSON(r, &req); err != nil {
+		writeError(w, 400, "请求格式错误")
+		return
+	}
+	if len(req.IDs) == 0 || len(req.IDs) > 500 {
+		writeError(w, 400, "请选择 1-500 个用户")
+		return
+	}
+	if req.Disabled == nil && req.QuotaBytes == nil && req.Role == nil {
+		writeError(w, 400, "没有需要修改的内容")
+		return
+	}
+	if req.QuotaBytes != nil && *req.QuotaBytes < 0 {
+		writeError(w, 400, "存储配额不能为负数")
+		return
+	}
+	if req.Role != nil && *req.Role != "admin" && *req.Role != "user" {
+		writeError(w, 400, "无效的角色")
+		return
+	}
+	seen := map[int64]bool{}
+	updated := 0
+	names := []string{}
+	for _, id := range req.IDs {
+		if seen[id] {
+			continue
+		}
+		seen[id] = true
+		target, err := a.store.GetUser(id)
+		if err != nil {
+			continue
+		}
+		if target.ID == me.ID {
+			if req.Disabled != nil && *req.Disabled {
+				writeError(w, 400, "不能禁用自己")
+				return
+			}
+			if req.Role != nil && *req.Role != "admin" {
+				writeError(w, 400, "不能移除自己的管理员权限")
+				return
+			}
+		}
+		role := target.Role
+		if req.Role != nil {
+			role = *req.Role
+		}
+		disabled := target.Disabled
+		if req.Disabled != nil {
+			disabled = *req.Disabled
+		}
+		if err := a.store.UpdateUser(target.ID, role, disabled, ""); err != nil {
+			writeError(w, 500, "更新失败："+target.Username)
+			return
+		}
+		if req.QuotaBytes != nil {
+			if err := a.store.UpdateUserQuota(target.ID, *req.QuotaBytes); err != nil {
+				writeError(w, 500, "更新配额失败："+target.Username)
+				return
+			}
+		}
+		if disabled {
+			a.store.DeleteLoginChallengesByUser(target.ID)
+			a.store.DeleteRuntimeSessionsByUser(target.ID)
+		}
+		updated++
+		names = append(names, target.Username)
+	}
+	if updated == 0 {
+		writeError(w, 404, "没有找到要修改的用户")
+		return
+	}
+	a.audit(r, &me, "", "user_batch_update", fmt.Sprintf("批量更新 %d 个用户：%s", updated, strings.Join(names, "、")))
+	writeJSON(w, 200, map[string]any{"updated": updated})
+}
+
+func (a *App) handleAdminImportUsers(w http.ResponseWriter, r *http.Request) {
+	me, _ := a.currentManagerUser(r)
+	var req struct {
+		Text string `json:"text"`
+	}
+	if err := readJSON(r, &req); err != nil {
+		writeError(w, 400, "请求格式错误")
+		return
+	}
+	lines := strings.Split(strings.ReplaceAll(req.Text, "\r\n", "\n"), "\n")
+	type row struct {
+		line     int
+		username string
+		password string
+		role     string
+		quota    int64
+	}
+	existing, err := a.store.ListUsers()
+	if err != nil {
+		writeError(w, 500, "读取用户失败")
+		return
+	}
+	seen := map[string]bool{}
+	for _, u := range existing {
+		seen[strings.ToLower(u.Username)] = true
+	}
+	rows := []row{}
+	errs := []string{}
+	for i, raw := range lines {
+		lineNo := i + 1
+		line := strings.TrimSpace(strings.TrimPrefix(raw, "\ufeff"))
+		if line == "" || strings.HasPrefix(line, "#") {
+			continue
+		}
+		fields := strings.Split(line, ",")
+		for j := range fields {
+			fields[j] = strings.TrimSpace(fields[j])
+		}
+		if lineNo == 1 && strings.EqualFold(fields[0], "username") {
+			continue
+		}
+		if len(fields) < 2 {
+			errs = append(errs, fmt.Sprintf("第 %d 行：格式应为 username,password[,role[,quota_mb]]", lineNo))
+			continue
+		}
+		username, password := fields[0], fields[1]
+		if !validUsername(username) {
+			errs = append(errs, fmt.Sprintf("第 %d 行：用户名 %q 需为 3-32 位字母、数字、下划线、横线或点", lineNo, username))
+			continue
+		}
+		if password == "" {
+			errs = append(errs, fmt.Sprintf("第 %d 行：密码不能为空", lineNo))
+			continue
+		}
+		key := strings.ToLower(username)
+		if seen[key] {
+			errs = append(errs, fmt.Sprintf("第 %d 行：用户名 %q 已存在或重复", lineNo, username))
+			continue
+		}
+		role := "user"
+		if len(fields) >= 3 && fields[2] != "" {
+			if fields[2] != "admin" && fields[2] != "user" {
+				errs = append(errs, fmt.Sprintf("第 %d 行：无效角色 %q", lineNo, fields[2]))
+				continue
+			}
+			role = fields[2]
+		}
+		var quota int64
+		if len(fields) >= 4 && fields[3] != "" {
+			mb, err := strconv.ParseFloat(fields[3], 64)
+			if err != nil || mb < 0 {
+				errs = append(errs, fmt.Sprintf("第 %d 行：无效配额 %q", lineNo, fields[3]))
+				continue
+			}
+			quota = int64(mb * 1024 * 1024)
+		}
+		seen[key] = true
+		rows = append(rows, row{line: lineNo, username: username, password: password, role: role, quota: quota})
+	}
+	if len(errs) > 0 {
+		msgErrs := errs
+		if len(msgErrs) > 5 {
+			msgErrs = append(append([]string{}, msgErrs[:5]...), fmt.Sprintf("…其余 %d 项错误", len(errs)-5))
+		}
+		writeJSON(w, 400, map[string]any{"error": "导入数据校验失败：" + strings.Join(msgErrs, "；"), "code": "invalid_import", "errors": errs})
+		return
+	}
+	if len(rows) == 0 {
+		writeError(w, 400, "没有可导入的用户")
+		return
+	}
+	if len(rows) > 200 {
+		writeError(w, 400, "一次最多导入 200 个用户")
+		return
+	}
+	created := []string{}
+	for _, row := range rows {
+		hash, err := hashPassword(row.password)
+		if err != nil {
+			writeError(w, 500, "密码处理失败")
+			return
+		}
+		u, err := a.store.CreateUser(row.username, hash, row.role)
+		if err != nil {
+			writeError(w, 409, "创建用户失败："+row.username)
+			return
+		}
+		if row.quota > 0 {
+			if err := a.store.UpdateUserQuota(u.ID, row.quota); err != nil {
+				writeError(w, 500, "设置配额失败："+row.username)
+				return
+			}
+		}
+		created = append(created, row.username)
+	}
+	a.audit(r, &me, "", "user_import", fmt.Sprintf("批量导入 %d 个用户：%s", len(created), strings.Join(created, "、")))
+	writeJSON(w, 201, map[string]any{"created": created, "count": len(created)})
+}

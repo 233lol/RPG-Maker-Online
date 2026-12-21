@@ -26,6 +26,98 @@ const quotaSaving = ref(false);
 const quotaTarget = ref<User | null>(null);
 const quotaMb = ref(0);
 
+const selectedUserIds = ref<number[]>([]);
+const batchVisible = ref(false);
+const batchSaving = ref(false);
+const batchForm = reactive({
+  disabledMode: "keep" as "keep" | "enable" | "disable",
+  roleMode: "keep" as "keep" | "user" | "admin",
+  quotaMode: "keep" as "keep" | "set" | "clear",
+  quotaMb: 0,
+});
+
+function onUserSelectionChange(rows: User[]) {
+  selectedUserIds.value = rows.map((r) => r.id);
+}
+
+function openBatchDialog() {
+  if (!selectedUserIds.value.length) {
+    ElMessage.warning(t("请先勾选要操作的用户"));
+    return;
+  }
+  batchForm.disabledMode = "keep";
+  batchForm.roleMode = "keep";
+  batchForm.quotaMode = "keep";
+  batchForm.quotaMb = 0;
+  batchVisible.value = true;
+}
+
+async function submitBatch() {
+  if (batchForm.disabledMode === "keep" && batchForm.roleMode === "keep" && batchForm.quotaMode === "keep") {
+    ElMessage.warning(t("没有需要修改的内容"));
+    return;
+  }
+  if (batchForm.quotaMode === "set" && (batchForm.quotaMb < 0 || Number.isNaN(batchForm.quotaMb))) {
+    ElMessage.warning(t("配额不能为负数"));
+    return;
+  }
+  if ((batchForm.disabledMode === "disable" || batchForm.roleMode === "user") && selectedUserIds.value.includes(auth.user?.id || -1)) {
+    try {
+      await ElMessageBox.confirm(t("选中项包含当前登录账号，禁用或降级时会被拒绝，是否继续？"), t("批量操作"), {
+        type: "warning",
+        confirmButtonText: t("继续"),
+        cancelButtonText: t("取消"),
+      });
+    } catch {
+      return;
+    }
+  }
+  batchSaving.value = true;
+  try {
+    const body: Record<string, unknown> = { ids: selectedUserIds.value };
+    if (batchForm.disabledMode !== "keep") body.disabled = batchForm.disabledMode === "disable";
+    if (batchForm.roleMode !== "keep") body.role = batchForm.roleMode;
+    if (batchForm.quotaMode === "clear") body.quota_bytes = 0;
+    else if (batchForm.quotaMode === "set") body.quota_bytes = Math.round(batchForm.quotaMb * 1024 * 1024);
+    const res = await api<{ updated: number }>("/admin/users/batch", { method: "POST", body });
+    ElMessage.success(t("已更新 {n} 个用户", { n: res.updated }));
+    batchVisible.value = false;
+    selectedUserIds.value = [];
+    await load(true);
+  } catch (e: any) {
+    ElMessage.error(e?.message || t("批量更新失败"));
+  } finally {
+    batchSaving.value = false;
+  }
+}
+
+const importVisible = ref(false);
+const importSaving = ref(false);
+const importText = ref("");
+
+function openImport() {
+  importText.value = "username,password,role,quota_mb\nalice,password123,user,512\nbob,anotherpass,admin,0";
+  importVisible.value = true;
+}
+
+async function submitImport() {
+  if (!importText.value.trim()) {
+    ElMessage.warning(t("请粘贴要导入的用户数据"));
+    return;
+  }
+  importSaving.value = true;
+  try {
+    const res = await api<{ count: number }>("/admin/users/import", { method: "POST", body: { text: importText.value } });
+    ElMessage.success(t("已导入 {n} 个用户", { n: res.count }));
+    importVisible.value = false;
+    await load(true);
+  } catch (e: any) {
+    ElMessage.error(e?.message || t("批量导入失败"));
+  } finally {
+    importSaving.value = false;
+  }
+}
+
 function formatBytes(n: number): string {
   if (!n) return "0 B";
   if (n < 1024) return `${n} B`;
@@ -228,13 +320,18 @@ function formatDate(ts: number): string {
         <p class="sub">{{ t("每个玩家的存档按账号隔离保存在数据库。禁用或删除用户会立即终止其正在进行的游戏会话。") }}</p>
       </div>
       <div class="head-actions">
+        <el-button v-if="selectedUserIds.length" type="primary" plain @click="openBatchDialog">
+          {{ t("批量操作") }} ({{ selectedUserIds.length }})
+        </el-button>
         <el-button :loading="loading" circle :title="t('刷新')" @click="load()"><el-icon><Refresh /></el-icon></el-button>
+        <el-button @click="openImport">{{ t("批量导入") }}</el-button>
         <el-button type="primary" @click="openAdd"><el-icon><Plus /></el-icon><span>{{ t("新建用户") }}</span></el-button>
       </div>
     </div>
 
     <section class="panel users-panel">
-      <el-table v-if="users.length" :data="users" style="width: 100%">
+      <el-table v-if="users.length" :data="users" row-key="id" style="width: 100%" @selection-change="onUserSelectionChange">
+        <el-table-column type="selection" width="46" />
         <el-table-column :label="t('用户')" min-width="200">
           <template #default="{ row }">
             <div class="user-cell">
@@ -304,6 +401,48 @@ function formatDate(ts: number): string {
       </div>
     </section>
 
+    <el-dialog v-model="batchVisible" :title="t('批量编辑用户')" width="min(520px, 96vw)">
+      <p class="batch-tip">{{ t("将对选中的 {n} 个用户应用以下修改。", { n: selectedUserIds.length }) }}</p>
+      <el-form label-position="top">
+        <el-form-item :label="t('账号状态')">
+          <el-radio-group v-model="batchForm.disabledMode">
+            <el-radio-button value="keep">{{ t("不修改") }}</el-radio-button>
+            <el-radio-button value="enable">{{ t("启用") }}</el-radio-button>
+            <el-radio-button value="disable">{{ t("禁用") }}</el-radio-button>
+          </el-radio-group>
+        </el-form-item>
+        <el-form-item :label="t('角色')">
+          <el-radio-group v-model="batchForm.roleMode">
+            <el-radio-button value="keep">{{ t("不修改") }}</el-radio-button>
+            <el-radio-button value="user">{{ t("玩家") }}</el-radio-button>
+            <el-radio-button value="admin">{{ t("管理员") }}</el-radio-button>
+          </el-radio-group>
+        </el-form-item>
+        <el-form-item :label="t('存储配额')">
+          <el-radio-group v-model="batchForm.quotaMode">
+            <el-radio-button value="keep">{{ t("不修改") }}</el-radio-button>
+            <el-radio-button value="set">{{ t("设为") }}</el-radio-button>
+            <el-radio-button value="clear">{{ t("不限") }}</el-radio-button>
+          </el-radio-group>
+          <el-input-number v-if="batchForm.quotaMode === 'set'" v-model="batchForm.quotaMb" :min="0" :precision="2" style="margin-left: 10px" />
+          <span v-if="batchForm.quotaMode === 'set'" style="margin-left: 6px; color: var(--muted)">MB</span>
+        </el-form-item>
+      </el-form>
+      <template #footer>
+        <el-button @click="batchVisible = false">{{ t("取消") }}</el-button>
+        <el-button type="primary" :loading="batchSaving" @click="submitBatch">{{ t("应用修改") }}</el-button>
+      </template>
+    </el-dialog>
+
+    <el-dialog v-model="importVisible" :title="t('批量导入用户')" width="min(560px, 96vw)">
+      <p class="batch-tip">{{ t("每行一个用户：username,password,role,quota_mb。role 可省略（默认 user），quota_mb 为 0 或省略表示不限。首行表头可保留。") }}</p>
+      <el-input v-model="importText" type="textarea" :rows="10" spellcheck="false" />
+      <template #footer>
+        <el-button @click="importVisible = false">{{ t("取消") }}</el-button>
+        <el-button type="primary" :loading="importSaving" @click="submitImport">{{ t("开始导入") }}</el-button>
+      </template>
+    </el-dialog>
+
     <el-dialog v-model="addVisible" :title="t('新建用户')" width="min(440px, 94vw)">
       <el-form label-position="top" @submit.prevent>
         <el-form-item :label="t('用户名')">
@@ -363,6 +502,11 @@ function formatDate(ts: number): string {
 </template>
 
 <style scoped>
+.batch-tip {
+  margin: 0 0 12px;
+  color: var(--muted);
+  line-height: 1.6;
+}
 .head-actions {
   display: flex;
   align-items: center;

@@ -863,6 +863,14 @@ func (a *App) apiAdminUsers(w http.ResponseWriter, r *http.Request) {
 		a.handleAdminUsers(w, r)
 		return
 	}
+	if rest == "batch" && r.Method == http.MethodPost {
+		a.handleAdminBatchUsers(w, r)
+		return
+	}
+	if rest == "import" && r.Method == http.MethodPost {
+		a.handleAdminImportUsers(w, r)
+		return
+	}
 	parts := strings.Split(rest, "/")
 	if len(parts) >= 2 && parts[1] == "games" {
 		uid, ok := parseID(parts[0])

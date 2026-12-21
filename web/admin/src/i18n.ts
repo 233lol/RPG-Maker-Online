@@ -616,6 +616,23 @@ const en: Record<string, string> = {
   "清空原有标签后再应用上面的变更": "Clear existing tags before applying the changes above",
   "应用修改": "Apply changes",
   "没有需要修改的内容": "Nothing to change",
+  "请先勾选要操作的用户": "Select the users to act on first",
+  "已更新 {n} 个用户": "Updated {n} users",
+  "请粘贴要导入的用户数据": "Paste the user data to import",
+  "已导入 {n} 个用户": "Imported {n} users",
+  "批量导入失败": "Batch import failed",
+  "批量导入": "Batch import",
+  "批量编辑用户": "Batch edit users",
+  "将对选中的 {n} 个用户应用以下修改。": "The following changes will be applied to the {n} selected users.",
+  "账号状态": "Account status",
+  "存储配额": "Storage quota",
+  "设为": "Set to",
+  "选中项包含当前登录账号，禁用或降级时会被拒绝，是否继续？": "The selection includes your own account; disabling or demoting it will be rejected. Continue?",
+  "继续": "Continue",
+  "批量导入用户": "Batch import users",
+  "每行一个用户：username,password,role,quota_mb。role 可省略（默认 user），quota_mb 为 0 或省略表示不限。首行表头可保留。":
+    "One user per line: username,password,role,quota_mb. role is optional (default user); quota_mb 0 or omitted means unlimited. A header row is allowed.",
+  "开始导入": "Import",
 };
 
 export function t(zh: string, vars?: Record<string, string | number>): string {
