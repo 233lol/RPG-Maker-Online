@@ -78,6 +78,7 @@ $env:RMO_LIBRARY_ROOTS = "C:\Games"
 | `-no-cheat` | `RMO_NO_CHEAT` | `false` | 禁用内置作弊 UI；游戏目录内自带的 `cheat/init/import.js` 仍会生效 |
 | `-cookie-secure` | `RMO_COOKIE_SECURE` | `false` | 为 Cookie 加 `Secure`（HTTPS 部署设为 `true`） |
 | `-max-save-mb` | `RMO_MAX_SAVE_MB` | `32` | 单个存档文件上限（MiB） |
+| `-boot-lazy-mb` | `RMO_BOOT_LAZY_MB` | `2` | 存档总大小超过该阈值（MiB）时启动包只下发元数据，存档内容首次读取时按需拉取 |
 | `-history-keep` | `RMO_HISTORY_KEEP` | `10` | 每个存档文件保留的历史版本数 |
 | `-session-days` | `RMO_SESSION_DAYS` | `30` | 管理器登录会话有效天数 |
 | `-runtime-hours` | `RMO_RUNTIME_HOURS` | `24` | 游戏运行会话有效小时数（同步时自动续期） |
@@ -102,7 +103,7 @@ RPG Maker MV/MZ 的桌面版依赖 NW.js。实测本地样本中，不少插件�
 - **虚拟文件系统**：`<webroot>/save/**` 的读写进入内存并同步到服务端（存档总大小较大时启动包只下发元数据，首次读取时按需拉取）；游戏目录其他位置只读（按需同步读取原始资源并缓存命中/缺失结果，`readdir`/`stat` 可通过运行时目录接口列出真实资源目录，常用目录列表会在启动后异步预取）；`<webroot>/cheat-settings/**` 会镜像到该游戏子域的 `localStorage`，刷新页面后仍保留（作弊插件等工具自己的设置）；其余写入只存在于当前会话的临时内存，绝不写回磁盘。`save/` 子目录不受云端同步支持，写入时会记录兼容诊断警告。
 - 引擎因此继续使用自身的存档格式与读写逻辑（MV 的 `.rpgsave`、MZ 的 `.rmmzsave` 及 `_` 备份等），服务端只保存原始字节，不解析、不改写存档内容。
 - 原始游戏目录中的 `save/` 不会被静态服务或虚拟文件系统读取，避免与桌面版本地存档混淆。
-- 兼容层实现了 `fs` 的 fd 读写（`readSync`/`writeSync`/`fstatSync`/`ftruncateSync`）、`fs.promises.open` FileHandle 与流、读写流、`watch`/`watchFile`/`fs.promises.watch`、`cpSync`、`opendirSync`、`mkdtempSync`、递归 `readdir`、`symlink`/`readlink`/`chmod`、`stat` 的 `bigint` 选项、稳定的虚拟 `mtime`/`utimesSync`；`crypto` 的 `createHash`（md5/sha1/sha256/sha384/sha512）、`createHmac`、`createCipheriv`/`createDecipheriv`（AES CBC/ECB/CTR）、`pbkdf2`、`randomBytes`；`zlib` 的 deflate/inflate/gzip/gunzip/unzip（同步、回调与流）；`nw.Menu` 弹出菜单、`nw.Tray`、`nw.Shortcut` 全局快捷键与子窗口基础行为。`window.__RMO__.version` 与 `window.__RMO__.metrics()` 可用于调试运行版本、启动/页面加载耗时、FPS、同步状态、待上传文件、诊断队列和堆内存。
+- 兼容层实现了 `fs` 的 fd 读写（`readSync`/`writeSync`/`fstatSync`/`ftruncateSync`）、`fs.promises.open` FileHandle 与流、读写流、`watch`/`watchFile`/`fs.promises.watch`、`cpSync`、`opendirSync`、`mkdtempSync`、递归 `readdir`、`symlink`/`readlink`/`chmod`、`stat` 的 `bigint` 选项、稳定的虚拟 `mtime`/`utimesSync`；`crypto` 的 `createHash`（md5/sha1/sha256/sha384/sha512/sha3-224/256/384/512）、`createHmac`、`createCipheriv`/`createDecipheriv`（AES CBC/ECB/CTR/CFB/CFB8/OFB/GCM）、`pbkdf2`、`scrypt`、`randomBytes`；`zlib` 的 deflate/inflate/gzip/gunzip/unzip（同步、回调与流，deflate 使用 LZ77 + fixed Huffman 压缩）；`nw.Menu` 弹出菜单、`nw.Tray`、`nw.Shortcut` 全局快捷键与子窗口基础行为。`window.__RMO__.version` 与 `window.__RMO__.metrics()` 可用于调试运行版本、启动/页面加载耗时、FPS、同步状态、待上传文件、诊断队列和堆内存。
 - 运行诊断按批上报（`POST /_rmo/api/events` 同时兼容单条与 `{events:[...]}` 批量格式），自动捕获 `console.error` / `console.warn`（跳过 `[RMO]` 内部日志）、未捕获异常和 Promise rejection，并在页面离开时用 `sendBeacon` 补发。
 
 ### 内置作弊 UI（Cheat UI，已打包进 rmo.exe）
@@ -232,8 +233,8 @@ Service Worker（`/sw.js`）只在生产构建中注册：
 - 触屏设备默认显示；触控笔记本（鼠标为主）默认隐藏，可点击底部“手柄”按钮随时开启；显示/隐藏的选择按游戏保存在 localStorage。
 - 多指同时按住（例如方向 + 加速）通过 Pointer Events 独立跟踪，每个手指单独释放；窗口失焦或切到后台时自动松开所有按键，避免“卡键”。
 - 同步状态条在虚拟手柄显示时自动移到右上角，不与按键重叠；竖屏时顶部提示“横屏游玩体验更佳”。
-- 运行设置（齿轮）支持调整触屏手柄大小（小/中/大）、透明度（低/中/高）、布局、按键映射、原生手柄独立键位（A/B/X/Start/方向/肩键/扳机/返回键/摇杆按下）、摇杆死区/震动、显示 F5/F8 调试键、隐藏同步状态条、隐藏设置按钮（沉浸模式；右上角连点三次可重新打开设置）、立即同步、拖动触屏方向键/动作键区域调整位置、锁定横屏、全屏切换、返回管理器和恢复默认设置；面板内会实时显示存档同步、插件存储和已连接手柄/电量状态；设置按账号与游戏云端同步，离线修改会在联网/切回前台时重试上传。
-- 检测到其他设备或标签页更新存档时会刷新引擎的 `DataManager.loadGlobalInfo()`（若存在）、派发 `rmo:remote-files-changed` 事件并显示提示；音频被浏览器自动播放策略挂起时会提示点击画面启用声音。
+- 运行设置（齿轮）支持调整触屏手柄大小（小/中/大）、透明度（低/中/高）、布局、按键映射、单键大小覆盖、自定义额外按键（键码:标签，最多 8 个）、原生手柄独立键位（A/B/X/Start/方向/肩键/扳机/返回键/摇杆按下，左右摇杆均可移动）、摇杆死区/震动、显示 F5/F8 调试键、隐藏同步状态条、隐藏设置按钮（沉浸模式；右上角连点三次可重新打开设置）、立即同步、拖动触屏方向键/动作键区域调整位置、锁定横屏、全屏切换、返回管理器和恢复默认设置；面板内会实时显示存档同步、插件存储和已连接手柄/电量状态；设置按账号与游戏云端同步，离线修改会在联网/切回前台时重试上传。
+- 检测到其他设备或标签页更新存档时会刷新引擎的 `DataManager.loadGlobalInfo()`（若存在）、派发 `rmo:remote-files-changed` 事件并显示提示；音频被浏览器自动播放策略挂起时会提示点击画面启用声音，首次交互会恢复挂起的 AudioContext 并重试被阻止的 HTMLAudio/HTMLMediaElement 播放。
 - 插件写入 `localStorage` 或 IndexedDB 时会被运行时监听并立即触发同步，不再只依赖定时全量扫描；同一游戏的其他标签页会通过 `BroadcastChannel` 收到插件存储变更通知并立即同步。运行时重置会按账号与游戏同步到其他标签页。若游戏运行期间浏览器存储被整体清空，运行时会恢复云端插件数据而不是把清空误判为删除；插件存储超限、同步失败等情况会在游戏内显示提示并写入运行诊断。
 - 按键通过合成 DOM 键盘事件驱动引擎原生 `Input`，因此与键盘、手柄映射插件使用的输入链路一致。
 
