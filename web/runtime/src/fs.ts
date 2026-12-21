@@ -30,6 +30,20 @@ function toBytes(data: any, options?: Options): Uint8Array {
   return new Uint8Array(b.buffer, b.byteOffset, b.byteLength).slice();
 }
 
+function asBytesView(data: any): Uint8Array {
+  if (data instanceof ArrayBuffer) return new Uint8Array(data);
+  if (ArrayBuffer.isView(data)) return new Uint8Array(data.buffer, data.byteOffset, data.byteLength);
+  throw fsError("ERR_INVALID_ARG_TYPE", "The \"buffer\" argument must be of type Buffer or Uint8Array");
+}
+
+function toTimeMs(value: any): number {
+  if (value instanceof Date) return value.getTime();
+  const n = Number(value);
+  if (!Number.isFinite(n)) return NaN;
+  // Node.js accepts seconds since epoch for utimes.
+  return Math.abs(n) < 1e12 ? n * 1000 : n;
+}
+
 function makeStats(vfs: VirtualFS, p: string) {
   const s = vfs.stat(p);
   const now = new Date();
@@ -46,15 +60,313 @@ function makeStats(vfs: VirtualFS, p: string) {
 
 export function createFS(vfs: VirtualFS, warn: (msg: string) => void) {
   let nextFd = 100;
-  const openFiles = new Map<number, { path: string; append: boolean }>();
+  interface OpenFile {
+    path: string;
+    append: boolean;
+    pos: number;
+  }
+  const openFiles = new Map<number, OpenFile>();
+
+  function entryOf(p: any): OpenFile {
+    const fd = Number(p);
+    const entry = openFiles.get(fd);
+    if (!entry) throw fsError("EBADF", `EBADF: bad file descriptor, '${p}'`);
+    return entry;
+  }
 
   function pathOf(p: any): string {
-    if (typeof p === "number") {
-      const entry = openFiles.get(p);
-      if (!entry) throw fsError("EBADF", `EBADF: bad file descriptor, '${p}'`);
-      return entry.path;
-    }
+    if (typeof p === "number") return entryOf(p).path;
     return String(p);
+  }
+
+  class StreamEmitter {
+    private listeners = new Map<string, Function[]>();
+    on(event: string, fn: Function) {
+      const arr = this.listeners.get(event) || [];
+      arr.push(fn);
+      this.listeners.set(event, arr);
+      return this;
+    }
+    once(event: string, fn: Function) {
+      const wrap = (...args: any[]) => {
+        this.off(event, wrap);
+        fn(...args);
+      };
+      return this.on(event, wrap);
+    }
+    addListener(event: string, fn: Function) {
+      return this.on(event, fn);
+    }
+    off(event: string, fn: Function) {
+      const arr = this.listeners.get(event) || [];
+      this.listeners.set(event, arr.filter((f) => f !== fn));
+      return this;
+    }
+    removeListener(event: string, fn: Function) {
+      return this.off(event, fn);
+    }
+    removeAllListeners(event?: string) {
+      if (event) this.listeners.delete(event);
+      else this.listeners.clear();
+      return this;
+    }
+    listenerCount(event: string) {
+      return (this.listeners.get(event) || []).length;
+    }
+    emit(event: string, ...args: any[]) {
+      for (const fn of [...(this.listeners.get(event) || [])]) {
+        try {
+          fn(...args);
+        } catch (e) {
+          console.error(e);
+        }
+      }
+      return this;
+    }
+  }
+
+  class MemoryReadStream extends StreamEmitter {
+    path: string;
+    bytesRead = 0;
+    readable = true;
+    readableEnded = false;
+    destroyed = false;
+    closed = false;
+    autoClose = true;
+    private encoding: Encoding | null = null;
+    private start = 0;
+    private end: number | null = null;
+    private chunkSize = 65536;
+    private data: Uint8Array | null = null;
+    private offset = 0;
+    private paused = false;
+    private flowing = false;
+    private timer: any = null;
+
+    constructor(p: string, options?: any) {
+      super();
+      this.path = String(p);
+      const opts = typeof options === "string" ? { encoding: options } : options || {};
+      if (opts.encoding) this.encoding = opts.encoding;
+      if (typeof opts.start === "number" && opts.start > 0) this.start = opts.start;
+      if (typeof opts.end === "number") this.end = opts.end;
+      if (typeof opts.highWaterMark === "number" && opts.highWaterMark > 0) this.chunkSize = opts.highWaterMark;
+      if (opts.autoClose === false) this.autoClose = false;
+      setTimeout(() => this.open(), 0);
+    }
+
+    on(event: string, fn: Function) {
+      super.on(event, fn);
+      if (event === "data") {
+        this.flowing = true;
+        queueMicrotask(() => this.pump());
+      }
+      return this;
+    }
+
+    pause() {
+      this.paused = true;
+      return this;
+    }
+
+    resume() {
+      this.paused = false;
+      this.flowing = true;
+      this.pump();
+      return this;
+    }
+
+    setEncoding(enc: Encoding) {
+      this.encoding = enc;
+      return this;
+    }
+
+    pipe<T extends any>(dest: T): T {
+      this.on("data", (chunk: any) => {
+        try {
+          (dest as any).write?.(chunk);
+        } catch {
+          /* ignore downstream write errors */
+        }
+      });
+      this.on("end", () => {
+        try {
+          (dest as any).end?.();
+        } catch {
+          /* ignore */
+        }
+      });
+      return dest;
+    }
+
+    destroy(err?: Error) {
+      if (this.destroyed) return this;
+      this.destroyed = true;
+      this.readable = false;
+      if (this.timer !== null) {
+        clearTimeout(this.timer);
+        this.timer = null;
+      }
+      if (err) this.emit("error", err);
+      if (!this.closed) {
+        this.closed = true;
+        queueMicrotask(() => this.emit("close"));
+      }
+      return this;
+    }
+
+    private open() {
+      if (this.destroyed) return;
+      const data = vfs.readFileBytes(this.path);
+      if (data === null) {
+        this.destroy(fsError("ENOENT", `ENOENT: no such file or directory, open '${this.path}'`));
+        return;
+      }
+      let start = Math.min(this.start, data.length);
+      let end = this.end !== null ? Math.min(this.end + 1, data.length) : data.length;
+      if (end < start) end = start;
+      this.data = data.subarray(start, end);
+      this.offset = 0;
+      this.emit("open", 1);
+      this.emit("ready");
+      this.pump();
+    }
+
+    private pump() {
+      if (this.destroyed || !this.flowing || this.paused || !this.data) return;
+      if (this.offset >= this.data.length) {
+        if (!this.readableEnded) {
+          this.readableEnded = true;
+          this.readable = false;
+          this.emit("end");
+          if (this.autoClose) this.destroy();
+        }
+        return;
+      }
+      const next = this.data.subarray(this.offset, Math.min(this.offset + this.chunkSize, this.data.length));
+      this.offset += next.length;
+      this.bytesRead += next.length;
+      const chunk = this.encoding ? Buffer.from(next).toString(this.encoding as any) : Buffer.from(next);
+      this.emit("data", chunk);
+      if (this.offset >= this.data.length) {
+        this.pump();
+      } else if (!this.paused && !this.destroyed) {
+        this.timer = setTimeout(() => {
+          this.timer = null;
+          this.pump();
+        }, 0);
+      }
+    }
+  }
+
+  class MemoryWriteStream extends StreamEmitter {
+    path: string;
+    bytesWritten = 0;
+    writable = true;
+    writableEnded = false;
+    writableFinished = false;
+    destroyed = false;
+    closed = false;
+    private encoding: Encoding;
+    private failed: Error | null = null;
+
+    constructor(p: string, options?: any) {
+      super();
+      this.path = String(p);
+      const opts = typeof options === "string" ? { encoding: options } : options || {};
+      this.encoding = (opts.encoding as Encoding) || "utf8";
+      const flags = typeof opts.flags === "string" ? opts.flags : "w";
+      try {
+        if (flags.includes("x") && vfs.exists(this.path)) {
+          throw fsError("EEXIST", `EEXIST: file already exists, open '${this.path}'`);
+        }
+        if (flags.includes("w")) vfs.writeFileBytes(this.path, new Uint8Array(0));
+        else if (flags.includes("a") && !vfs.exists(this.path)) vfs.writeFileBytes(this.path, new Uint8Array(0));
+      } catch (e: any) {
+        this.failed = e instanceof Error ? e : new Error(String(e));
+        this.destroyed = true;
+        this.writable = false;
+      }
+      setTimeout(() => {
+        if (this.failed) this.emit("error", this.failed);
+        else if (!this.destroyed) this.emit("open", 1);
+      }, 0);
+    }
+
+    write(chunk: any, encodingOrCb?: any, cb?: any): boolean {
+      const callback = typeof encodingOrCb === "function" ? encodingOrCb : cb;
+      const encoding = typeof encodingOrCb === "string" ? (encodingOrCb as Encoding) : this.encoding;
+      if (this.failed) {
+        if (callback) queueMicrotask(() => callback(this.failed));
+        return false;
+      }
+      if (this.destroyed || this.writableEnded) {
+        const err = fsError("ERR_STREAM_WRITE_AFTER_END", "write after end");
+        if (callback) queueMicrotask(() => callback(err));
+        else this.emit("error", err);
+        return false;
+      }
+      try {
+        const bytes = toBytes(chunk, encoding);
+        vfs.appendFileBytes(this.path, bytes);
+        this.bytesWritten += bytes.length;
+        if (callback) queueMicrotask(() => callback(null));
+        return true;
+      } catch (e: any) {
+        const err = e instanceof Error ? e : new Error(String(e));
+        if (callback) queueMicrotask(() => callback(err));
+        else this.emit("error", err);
+        return false;
+      }
+    }
+
+    end(chunk?: any, encodingOrCb?: any, cb?: any) {
+      let encoding = this.encoding;
+      let callback = cb;
+      if (typeof chunk === "function") {
+        callback = chunk;
+        chunk = undefined;
+      } else if (typeof encodingOrCb === "function") {
+        callback = encodingOrCb;
+      } else if (typeof encodingOrCb === "string") {
+        encoding = encodingOrCb as Encoding;
+      }
+      if (chunk !== undefined && chunk !== null) this.write(chunk, encoding);
+      if (this.writableEnded) return this;
+      this.writableEnded = true;
+      this.writableFinished = true;
+      this.writable = false;
+      queueMicrotask(() => {
+        if (this.failed) return;
+        if (callback) callback(null);
+        this.emit("finish");
+        if (!this.closed) {
+          this.closed = true;
+          this.destroyed = true;
+          this.emit("close");
+        }
+      });
+      return this;
+    }
+
+    destroy(err?: Error) {
+      if (this.destroyed) return this;
+      this.destroyed = true;
+      this.writable = false;
+      if (err) this.emit("error", err);
+      if (!this.closed) {
+        this.closed = true;
+        queueMicrotask(() => this.emit("close"));
+      }
+      return this;
+    }
+
+    cork() {}
+    uncork() {}
+    setTimeout(_ms: number, cb?: Function) {
+      if (cb) queueMicrotask(() => cb());
+      return this;
+    }
   }
 
   const sync = {
@@ -85,7 +397,7 @@ export function createFS(vfs: VirtualFS, warn: (msg: string) => void) {
         vfs.writeFileBytes(filePath, new Uint8Array(0));
       }
       const fd = nextFd++;
-      openFiles.set(fd, { path: filePath, append: flag.startsWith("a") });
+      openFiles.set(fd, { path: filePath, append: flag.startsWith("a"), pos: 0 });
       return fd;
     },
     closeSync(fd: any): void {
@@ -94,12 +406,66 @@ export function createFS(vfs: VirtualFS, warn: (msg: string) => void) {
       openFiles.delete(key);
     },
     fsyncSync(fd: any): void {
-      const key = Number(fd);
-      if (!openFiles.has(key)) throw fsError("EBADF", `EBADF: bad file descriptor, fsync '${fd}'`);
+      entryOf(fd);
     },
     fdatasyncSync(fd: any): void {
-      const key = Number(fd);
-      if (!openFiles.has(key)) throw fsError("EBADF", `EBADF: bad file descriptor, fdatasync '${fd}'`);
+      entryOf(fd);
+    },
+    readSync(fd: any, buffer: any, offset = 0, length?: number, position: number | null = null): number {
+      const entry = entryOf(fd);
+      const view = asBytesView(buffer);
+      const off = Number(offset) || 0;
+      const len = length === undefined ? view.byteLength - off : Number(length);
+      if (off < 0 || len < 0 || off + len > view.byteLength) {
+        throw fsError("ERR_OUT_OF_RANGE", "The value of \"offset\"/\"length\" is out of range");
+      }
+      const data = vfs.readFileBytes(entry.path) ?? new Uint8Array(0);
+      const start = typeof position === "number" ? position : entry.pos;
+      if (start < 0) throw fsError("ERR_OUT_OF_RANGE", "The value of \"position\" is out of range");
+      const readLen = Math.max(0, Math.min(len, data.length - start));
+      if (readLen > 0) view.set(data.subarray(start, start + readLen), off);
+      if (typeof position !== "number") entry.pos = start + readLen;
+      return readLen;
+    },
+    writeSync(fd: any, data: any, ...args: any[]): number {
+      const entry = entryOf(fd);
+      let bytes: Uint8Array;
+      let position: number | null = null;
+      if (typeof data === "string") {
+        if (typeof args[0] === "number") position = args[0];
+        const enc = typeof args[0] === "string" ? args[0] : typeof args[1] === "string" ? args[1] : undefined;
+        bytes = toBytes(data, enc as any);
+      } else {
+        const view = asBytesView(data);
+        const offset = typeof args[0] === "number" ? args[0] : 0;
+        const length = typeof args[1] === "number" ? args[1] : view.byteLength - offset;
+        if (offset < 0 || length < 0 || offset + length > view.byteLength) {
+          throw fsError("ERR_OUT_OF_RANGE", "The value of \"offset\"/\"length\" is out of range");
+        }
+        position = typeof args[2] === "number" ? args[2] : null;
+        bytes = view.subarray(offset, offset + length);
+      }
+      const current = vfs.readFileBytes(entry.path) ?? new Uint8Array(0);
+      const start = entry.append ? current.length : position !== null ? position : entry.pos;
+      if (start < 0) throw fsError("ERR_OUT_OF_RANGE", "The value of \"position\" is out of range");
+      const out = new Uint8Array(Math.max(current.length, start + bytes.length));
+      out.set(current, 0);
+      out.set(bytes, start);
+      vfs.writeFileBytes(entry.path, out);
+      entry.pos = start + bytes.length;
+      return bytes.length;
+    },
+    fstatSync(fd: any): any {
+      return makeStats(vfs, pathOf(fd));
+    },
+    ftruncateSync(fd: any, len = 0): void {
+      const entry = entryOf(fd);
+      const data = vfs.readFileBytes(entry.path);
+      if (!data) throw fsError("ENOENT", `ENOENT: no such file or directory, ftruncate '${entry.path}'`);
+      const out = new Uint8Array(Math.max(0, Number(len) || 0));
+      out.set(data.subarray(0, Math.min(out.length, data.length)));
+      vfs.writeFileBytes(entry.path, out);
+      entry.pos = Math.min(entry.pos, out.length);
     },
     readFileSync(p: any, options?: Options): any {
       const filePath = pathOf(p);
@@ -112,10 +478,11 @@ export function createFS(vfs: VirtualFS, warn: (msg: string) => void) {
     },
     writeFileSync(p: any, data: any, options?: Options): void {
       if (typeof p === "number") {
-        const entry = openFiles.get(p);
-        if (!entry) throw fsError("EBADF", `EBADF: bad file descriptor, write '${p}'`);
-        if (entry.append) vfs.appendFileBytes(entry.path, toBytes(data, options));
-        else vfs.writeFileBytes(entry.path, toBytes(data, options));
+        const entry = entryOf(p);
+        const bytes = toBytes(data, options);
+        if (entry.append) vfs.appendFileBytes(entry.path, bytes);
+        else vfs.writeFileBytes(entry.path, bytes);
+        entry.pos = (vfs.readFileBytes(entry.path)?.length ?? 0);
         return;
       }
       vfs.writeFileBytes(String(p), toBytes(data, options));
@@ -173,8 +540,10 @@ export function createFS(vfs: VirtualFS, warn: (msg: string) => void) {
     chmodSync(): void {
       /* no-op */
     },
-    utimesSync(): void {
-      /* no-op */
+    utimesSync(p: any, _atime: any, mtime: any): void {
+      const ms = toTimeMs(mtime);
+      if (!Number.isFinite(ms)) throw fsError("ERR_INVALID_ARG_VALUE", "Invalid mtime for utimes");
+      vfs.setMtime(pathOf(p), ms);
     },
     truncateSync(p: any, len = 0): void {
       const data = vfs.readFileBytes(String(p));
@@ -183,13 +552,11 @@ export function createFS(vfs: VirtualFS, warn: (msg: string) => void) {
       out.set(data.subarray(0, Math.min(out.length, data.length)));
       vfs.writeFileBytes(String(p), out);
     },
-    createReadStream(p: any): any {
-      warn(`fs.createReadStream is not supported in browser runtime: ${p}`);
-      throw fsError("ENOSYS", "createReadStream is not supported");
+    createReadStream(p: any, options?: any): any {
+      return new MemoryReadStream(String(p), options);
     },
-    createWriteStream(p: any): any {
-      warn(`fs.createWriteStream is not supported in browser runtime: ${p}`);
-      throw fsError("ENOSYS", "createWriteStream is not supported");
+    createWriteStream(p: any, options?: any): any {
+      return new MemoryWriteStream(String(p), options);
     },
   };
 
@@ -206,8 +573,71 @@ export function createFS(vfs: VirtualFS, warn: (msg: string) => void) {
     };
   }
 
+  class FileHandle {
+    closed = false;
+    constructor(public fd: number, public filePath: string) {}
+    private check() {
+      if (this.closed) throw fsError("EBADF", `EBADF: bad file descriptor, '${this.fd}'`);
+    }
+    async read(buffer: any, offsetOrOptions?: any, length?: number, position: number | null = null) {
+      this.check();
+      let offset = 0;
+      let len: number | undefined;
+      let pos: number | null = position;
+      if (offsetOrOptions && typeof offsetOrOptions === "object") {
+        offset = Number((offsetOrOptions as any).offset) || 0;
+        len = (offsetOrOptions as any).length;
+        pos = typeof (offsetOrOptions as any).position === "number" ? (offsetOrOptions as any).position : null;
+      } else {
+        offset = Number(offsetOrOptions) || 0;
+        len = length;
+      }
+      const bytesRead = sync.readSync(this.fd, buffer, offset, len, pos);
+      return { bytesRead, buffer };
+    }
+    async readFile(options?: Options) {
+      this.check();
+      return sync.readFileSync(this.fd, options);
+    }
+    async write(data: any, ...args: any[]) {
+      this.check();
+      const bytesWritten = (sync.writeSync as any)(this.fd, data, ...args);
+      return { bytesWritten, buffer: data };
+    }
+    async writeFile(data: any, options?: Options) {
+      this.check();
+      sync.writeFileSync(this.fd, data, options);
+    }
+    async appendFile(data: any, options?: Options) {
+      this.check();
+      sync.appendFileSync(this.fd, data, options);
+    }
+    async stat() {
+      this.check();
+      return sync.fstatSync(this.fd);
+    }
+    async truncate(len = 0) {
+      this.check();
+      sync.ftruncateSync(this.fd, len);
+    }
+    async sync() {
+      this.check();
+      sync.fsyncSync(this.fd);
+    }
+    async datasync() {
+      this.check();
+      sync.fdatasyncSync(this.fd);
+    }
+    async close() {
+      if (this.closed) return;
+      this.closed = true;
+      sync.closeSync(this.fd);
+    }
+  }
+
   const promises: Record<string, any> = {};
   for (const key of Object.keys(sync)) {
+    if (!key.endsWith("Sync")) continue;
     const fn = (sync as any)[key];
     promises[key.replace(/Sync$/, "")] = (...args: any[]) =>
       new Promise((resolve, reject) => {
@@ -219,6 +649,40 @@ export function createFS(vfs: VirtualFS, warn: (msg: string) => void) {
           }
         });
       });
+  }
+  promises.open = async (p: any, flags: any = "r", mode?: any) =>
+    new FileHandle(sync.openSync(p, flags, mode), String(p));
+
+  function readCallback(p: any, buffer: any, ...rest: any[]) {
+    const cb = typeof rest[rest.length - 1] === "function" ? rest.pop() : null;
+    try {
+      let bytesRead: number;
+      if (rest.length === 1 && rest[0] && typeof rest[0] === "object") {
+        const o = rest[0];
+        const offset = Number(o.offset) || 0;
+        const length = o.length === undefined ? asBytesView(buffer).byteLength - offset : o.length;
+        bytesRead = sync.readSync(p, buffer, offset, length, typeof o.position === "number" ? o.position : null);
+      } else {
+        bytesRead = sync.readSync(p, buffer, rest[0], rest[1], typeof rest[2] === "number" ? rest[2] : null);
+      }
+      if (cb) queueMicrotask(() => cb(null, bytesRead, buffer));
+      return bytesRead;
+    } catch (e) {
+      if (cb) queueMicrotask(() => cb(e));
+      else throw e;
+    }
+  }
+
+  function writeCallback(p: any, data: any, ...rest: any[]) {
+    const cb = typeof rest[rest.length - 1] === "function" ? rest.pop() : null;
+    try {
+      const bytesWritten = (sync.writeSync as any)(p, data, ...rest.filter((a) => a !== undefined));
+      if (cb) queueMicrotask(() => cb(null, bytesWritten, data));
+      return bytesWritten;
+    } catch (e) {
+      if (cb) queueMicrotask(() => cb(e));
+      else throw e;
+    }
   }
 
   const fs: Record<string, any> = {
@@ -237,11 +701,17 @@ export function createFS(vfs: VirtualFS, warn: (msg: string) => void) {
     readdir: callbackify(sync.readdirSync),
     stat: callbackify(sync.statSync),
     lstat: callbackify(sync.lstatSync),
+    fstat: callbackify(sync.fstatSync),
     realpath: callbackify(sync.realpathSync),
     open: callbackify(sync.openSync),
     close: callbackify(sync.closeSync),
     fsync: callbackify(sync.fsyncSync),
     fdatasync: callbackify(sync.fdatasyncSync),
+    read: readCallback,
+    write: writeCallback,
+    truncate: callbackify(sync.truncateSync),
+    ftruncate: callbackify(sync.ftruncateSync),
+    utimes: callbackify(sync.utimesSync),
     access(p: any, mode?: any, cb?: any) {
       const callback = typeof mode === "function" ? mode : cb;
       try {

@@ -24,25 +24,24 @@ function fsError(code: string, message: string): Error {
   return e;
 }
 
-function statFile(size: number): StatInfo {
-  const t = Date.now();
+function statFile(size: number, mtimeMs: number): StatInfo {
   return {
     isDirectory: () => false,
     isFile: () => true,
     isSymbolicLink: () => false,
     size,
-    mtimeMs: t,
+    mtimeMs,
     mode: 0o100644,
   };
 }
 
-function statDir(): StatInfo {
+function statDir(mtimeMs: number): StatInfo {
   return {
     isDirectory: () => true,
     isFile: () => false,
     isSymbolicLink: () => false,
     size: 0,
-    mtimeMs: Date.now(),
+    mtimeMs,
     mode: 0o040755,
   };
 }
@@ -67,6 +66,7 @@ export class VirtualFS {
   private scratch = new Map<string, Uint8Array>();
   private scratchDirs = new Set<string>();
   private assetCache = new Map<string, Uint8Array>();
+  private mtimes = new Map<string, number>();
   private loader: AssetLoader;
   private storageWarned = false;
   private warnedNestedSave = new Set<string>();
@@ -81,14 +81,31 @@ export class VirtualFS {
     this.saveDir = path.join(this.webroot, "save");
     this.settingsDir = path.join(this.webroot, "cheat-settings");
     this.loader = loader;
+    const now = Date.now();
     for (const f of initial) {
       this.files.set(f.name, f.bytes);
+      this.mtimes.set(this.saveDir + "/" + f.name, now);
     }
     this.scratchDirs.add("/");
     this.scratchDirs.add(this.root);
     this.scratchDirs.add(this.webroot);
     this.scratchDirs.add(this.saveDir);
     this.loadPersistedSettings();
+  }
+
+  private mtimeOf(n: string): number {
+    const known = this.mtimes.get(n);
+    if (known !== undefined) return known;
+    const t = Date.now();
+    this.mtimes.set(n, t);
+    return t;
+  }
+
+  /** Updates the virtual mtime (milliseconds since epoch). */
+  setMtime(p: string, mtimeMs: number): void {
+    const n = path.normalize(p);
+    if (!this.exists(n)) throw fsError("ENOENT", `ENOENT: no such file or directory, utime '${p}'`);
+    if (Number.isFinite(mtimeMs)) this.mtimes.set(n, mtimeMs);
   }
 
   // Returns the path relative to settingsDir when p lies inside it, else null.
@@ -246,6 +263,7 @@ export class VirtualFS {
     const name = this.saveNameOf(n);
     if (name) {
       this.files.set(name, bytes);
+      this.mtimes.set(n, Date.now());
       this.onLocalChange(name);
       return;
     }
@@ -255,6 +273,7 @@ export class VirtualFS {
     }
     // Writing into game/webroot outside save is never written to disk.
     this.scratch.set(n, bytes);
+    this.mtimes.set(n, Date.now());
     this.ensureScratchParent(n);
     this.persistSetting(n, bytes);
   }
@@ -270,10 +289,12 @@ export class VirtualFS {
   /** Used by journal recovery; does not fire change notifications. */
   setLocalFile(name: string, bytes: Uint8Array): void {
     this.files.set(name, bytes);
+    this.mtimes.set(this.saveDir + "/" + name, Date.now());
   }
 
   deleteLocalFile(name: string): void {
     this.files.delete(name);
+    this.mtimes.delete(this.saveDir + "/" + name);
   }
 
   unlink(p: string): void {
@@ -282,11 +303,13 @@ export class VirtualFS {
     if (name) {
       if (!this.files.has(name)) throw fsError("ENOENT", `ENOENT: no such file, unlink '${p}'`);
       this.files.delete(name);
+      this.mtimes.delete(n);
       this.onLocalChange(name);
       return;
     }
     if (this.scratch.has(n)) {
       this.scratch.delete(n);
+      this.mtimes.delete(n);
       this.removeSetting(n);
       return;
     }
@@ -310,8 +333,11 @@ export class VirtualFS {
     if (nameA && nameB) {
       const data = this.files.get(nameA);
       if (!data) throw fsError("ENOENT", `ENOENT: no such file, rename '${oldP}'`);
+      const mtime = this.mtimeOf(a);
       this.files.set(nameB, data);
       this.files.delete(nameA);
+      this.mtimes.delete(a);
+      this.mtimes.set(b, mtime);
       this.onLocalChange(nameA);
       this.onLocalChange(nameB);
       return;
@@ -365,9 +391,9 @@ export class VirtualFS {
 
   stat(p: string): StatInfo {
     const n = path.normalize(p);
-    if (this.isDirectory(n)) return statDir();
+    if (this.isDirectory(n)) return statDir(this.mtimeOf(n));
     const data = this.readFileBytes(n);
-    if (data !== null) return statFile(data.length);
+    if (data !== null) return statFile(data.length, this.mtimeOf(n));
     throw fsError("ENOENT", `ENOENT: no such file or directory, stat '${p}'`);
   }
 
