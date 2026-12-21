@@ -257,6 +257,42 @@ export class Syncer {
     this.schedule(0);
   }
 
+  /**
+   * Drops all locally journaled changes without uploading them. Used by the
+   * "discard local changes and reload" conflict action so the startup journal
+   * recovery cannot re-apply the discarded writes after the reload.
+   */
+  async discardPending(): Promise<void> {
+    try {
+      const keys: string[] = [];
+      for (let i = 0; i < localStorage.length; i++) {
+        const k = localStorage.key(i);
+        if (k && k.startsWith(LS_PREFIX)) keys.push(k);
+      }
+      for (const k of keys) localStorage.removeItem(k);
+    } catch {
+      /* localStorage unavailable */
+    }
+    try {
+      const db = await journalDB();
+      if (db) {
+        await new Promise<void>((resolve) => {
+          try {
+            const tx = db.transaction(IDB_STORE, "readwrite");
+            tx.objectStore(IDB_STORE).clear();
+            tx.oncomplete = () => resolve();
+            tx.onerror = () => resolve();
+            tx.onabort = () => resolve();
+          } catch {
+            resolve();
+          }
+        });
+      }
+    } catch {
+      /* IndexedDB unavailable */
+    }
+  }
+
   /** Fetches the current cloud copy of a save file (used to inspect/rescue conflicts). */
   async fetchServerCopy(name: string): Promise<Uint8Array | null> {
     const res = await fetch(`${this.apiBase}/files/${encodeURIComponent(name)}`, {

@@ -261,7 +261,7 @@ export class RuntimeUI {
     const btnDiscard = document.createElement("button");
     btnDiscard.className = "ghost";
     btnDiscard.textContent = tr("放弃本地并重新加载", "Discard local changes and reload");
-    btnDiscard.addEventListener("click", () => {
+    btnDiscard.addEventListener("click", async () => {
       if (
         !window.confirm(
           tr(
@@ -271,7 +271,13 @@ export class RuntimeUI {
         )
       )
         return;
+      btnDiscard.disabled = true;
       (window as any).__rmoDiscarding = true;
+      try {
+        await this.syncer.discardPending();
+      } catch {
+        /* best-effort; reload still restores the cloud snapshot */
+      }
       window.location.reload();
     });
 
