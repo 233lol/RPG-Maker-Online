@@ -7,6 +7,7 @@ export type TouchVisibility = "auto" | "on" | "off";
 export type TouchLayout = "default" | "left";
 export type TouchScale = "small" | "medium" | "large";
 export type TouchOpacity = "low" | "normal" | "high";
+export type GamepadDeadzone = "low" | "medium" | "high";
 
 export interface RuntimePrefs {
   touch?: TouchVisibility;
@@ -16,6 +17,8 @@ export interface RuntimePrefs {
   hideStatus?: boolean;
   keys?: Partial<Record<TouchButtonId, number>>;
   gamepad?: boolean;
+  gamepadDeadzone?: GamepadDeadzone;
+  gamepadVibration?: boolean;
 }
 
 export const DEFAULT_KEYS: Record<TouchButtonId, number> = {
@@ -40,6 +43,10 @@ export function normalizePrefs(input: any): RuntimePrefs {
   if (raw.touchOpacity === "low" || raw.touchOpacity === "normal" || raw.touchOpacity === "high") out.touchOpacity = raw.touchOpacity;
   if (typeof raw.hideStatus === "boolean") out.hideStatus = raw.hideStatus;
   if (typeof raw.gamepad === "boolean") out.gamepad = raw.gamepad;
+  if (raw.gamepadDeadzone === "low" || raw.gamepadDeadzone === "medium" || raw.gamepadDeadzone === "high") {
+    out.gamepadDeadzone = raw.gamepadDeadzone;
+  }
+  if (typeof raw.gamepadVibration === "boolean") out.gamepadVibration = raw.gamepadVibration;
   if (raw.keys && typeof raw.keys === "object") {
     const keys: Partial<Record<TouchButtonId, number>> = {};
     for (const id of Object.keys(DEFAULT_KEYS) as TouchButtonId[]) {

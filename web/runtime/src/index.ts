@@ -184,6 +184,8 @@ declare global {
       /* touch pad unavailable */
     }
     gamepad.setKeyMap(prefs.keys);
+    gamepad.setDeadzone(prefs.gamepadDeadzone || "medium");
+    gamepad.setVibration(prefs.gamepadVibration !== false);
     gamepad.setEnabled(prefs.gamepad !== false);
     prefsPanel?.setTouchVisible(!!ui?.touch.isShown);
   };

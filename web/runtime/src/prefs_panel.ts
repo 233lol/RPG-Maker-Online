@@ -1,4 +1,4 @@
-import { DEFAULT_KEYS, PrefsStore, type RuntimePrefs, type TouchButtonId, type TouchLayout, type TouchOpacity, type TouchScale, type TouchVisibility } from "./prefs";
+import { DEFAULT_KEYS, PrefsStore, type GamepadDeadzone, type RuntimePrefs, type TouchButtonId, type TouchLayout, type TouchOpacity, type TouchScale, type TouchVisibility } from "./prefs";
 import { KEY_OPTIONS } from "./input";
 import { tr } from "./util";
 
@@ -138,6 +138,8 @@ export class PrefsPanel {
     const opacityVal = p.touchOpacity || "normal";
     const hideStatusVal = !!p.hideStatus;
     const gamepadVal = p.gamepad !== false;
+    const deadzoneVal = p.gamepadDeadzone || "medium";
+    const vibrationVal = p.gamepadVibration !== false;
     const keys = { ...DEFAULT_KEYS, ...(p.keys || {}) };
     const keyOptions = (selected: number) =>
       KEY_OPTIONS.map((o) => `<option value="${o.code}"${o.code === selected ? " selected" : ""}>${o.label}</option>`).join("");
@@ -175,6 +177,16 @@ export class PrefsPanel {
       </div>
       <div class="row"><label>${tr("原生手柄（Gamepad API）", "Native gamepad (Gamepad API)")}</label>
         <input type="checkbox" data-field="gamepad"${gamepadVal ? " checked" : ""} />
+      </div>
+      <div class="row"><label>${tr("手柄摇杆死区", "Gamepad stick deadzone")}</label>
+        <select data-field="gamepadDeadzone">
+          <option value="low"${deadzoneVal === "low" ? " selected" : ""}>${tr("小（更灵敏）", "Small (more sensitive)")}</option>
+          <option value="medium"${deadzoneVal === "medium" ? " selected" : ""}>${tr("中", "Medium")}</option>
+          <option value="high"${deadzoneVal === "high" ? " selected" : ""}>${tr("大（防漂移）", "Large (less drift)")}</option>
+        </select>
+      </div>
+      <div class="row"><label>${tr("手柄震动反馈", "Gamepad vibration")}</label>
+        <input type="checkbox" data-field="gamepadVibration"${vibrationVal ? " checked" : ""} />
       </div>
       <div class="keys">
         ${BUTTON_LABELS.map(
@@ -234,6 +246,8 @@ export class PrefsPanel {
         touchOpacity: "normal",
         hideStatus: false,
         gamepad: true,
+        gamepadDeadzone: "medium",
+        gamepadVibration: true,
         keys: {},
       });
       this.onChange(this.store.prefs);
@@ -247,13 +261,25 @@ export class PrefsPanel {
       const touchOpacity = (sel("touchOpacity") || "normal") as TouchOpacity;
       const hideStatus = !!modal.querySelector<HTMLInputElement>('input[data-field="hideStatus"]')?.checked;
       const gamepad = !!modal.querySelector<HTMLInputElement>('input[data-field="gamepad"]')?.checked;
+      const gamepadDeadzone = (sel("gamepadDeadzone") || "medium") as GamepadDeadzone;
+      const gamepadVibration = !!modal.querySelector<HTMLInputElement>('input[data-field="gamepadVibration"]')?.checked;
       const nextKeys: Partial<Record<TouchButtonId, number>> = {};
       modal.querySelectorAll<HTMLSelectElement>("select[data-key]").forEach((s) => {
         const id = s.dataset.key as TouchButtonId;
         const v = Number(s.value);
         if (id && v > 0) nextKeys[id] = v;
       });
-      const next: Partial<RuntimePrefs> = { touch, layout, touchScale, touchOpacity, hideStatus, gamepad, keys: nextKeys };
+      const next: Partial<RuntimePrefs> = {
+        touch,
+        layout,
+        touchScale,
+        touchOpacity,
+        hideStatus,
+        gamepad,
+        gamepadDeadzone,
+        gamepadVibration,
+        keys: nextKeys,
+      };
       this.store.update(next);
       this.onChange(this.store.prefs);
       close();

@@ -3,7 +3,7 @@ import assert from "node:assert/strict";
 import { DEFAULT_KEYS, normalizePrefs } from "../src/prefs.ts";
 import { VirtualFS } from "../src/vfs.ts";
 import { KEY_INFO, dispatchKey } from "../src/input.ts";
-import { GAMEPAD_BUTTONS, gamepadKeyMap } from "../src/gamepad.ts";
+import { GAMEPAD_BUTTONS, deadzoneFor, gamepadKeyMap } from "../src/gamepad.ts";
 
 test("normalizePrefs keeps valid fields and drops invalid key codes", () => {
   const p = normalizePrefs({
@@ -13,6 +13,8 @@ test("normalizePrefs keeps valid fields and drops invalid key codes", () => {
     touchOpacity: "low",
     hideStatus: true,
     gamepad: false,
+    gamepadDeadzone: "high",
+    gamepadVibration: false,
     keys: { a: 67, b: "bad", menu: -1, extra: 90 },
     unknown: true,
   });
@@ -23,9 +25,11 @@ test("normalizePrefs keeps valid fields and drops invalid key codes", () => {
     touchOpacity: "low",
     hideStatus: true,
     gamepad: false,
+    gamepadDeadzone: "high",
+    gamepadVibration: false,
     keys: { a: 67 },
   });
-  assert.deepEqual(normalizePrefs({ touchScale: "huge", touchOpacity: "max" }), {});
+  assert.deepEqual(normalizePrefs({ touchScale: "huge", touchOpacity: "max", gamepadDeadzone: "off" }), {});
 });
 
 test("normalizePrefs rejects malformed input and restores defaults", () => {
@@ -43,6 +47,9 @@ test("gamepad key map honors custom prefs and falls back to defaults", () => {
   assert.equal(custom.menu, 13);
   assert.equal(custom.up, DEFAULT_KEYS.up);
   assert.equal(custom.b, DEFAULT_KEYS.b);
+  assert.equal(deadzoneFor("low"), 0.25);
+  assert.equal(deadzoneFor("high"), 0.65);
+  assert.equal(deadzoneFor(undefined), 0.45);
 });
 
 test("VirtualFS persists save writes and triggers local change hooks", () => {
