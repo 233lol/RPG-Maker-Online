@@ -135,6 +135,9 @@ func (a *App) routeAPI(w http.ResponseWriter, r *http.Request) {
 	case "/api/v1/me/password":
 		a.handleChangePassword(w, r)
 		return
+	case "/api/v1/me/storage":
+		a.handleMeStorage(w, r)
+		return
 	case "/api/v1/register":
 		a.handleRegister(w, r)
 		return

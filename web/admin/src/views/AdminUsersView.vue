@@ -270,6 +270,7 @@ function formatDate(ts: number): string {
               {{ formatBytes(row.save_bytes || 0) }} / {{ row.quota_bytes > 0 ? formatBytes(row.quota_bytes) : t("不限") }}
             </div>
             <div class="quota-sub">{{ t("{n} 个云端存档", { n: row.save_count || 0 }) }}</div>
+            <div class="quota-sub">{{ t("全生命周期 {n}", { n: formatBytes(row.total_bytes || 0) }) }}</div>
           </template>
         </el-table-column>
         <el-table-column :label="t('状态')" width="100">
@@ -334,6 +335,12 @@ function formatDate(ts: number): string {
       <p class="dialog-hint">
         {{ t("当前已用 {n}（{c} 个云端存档）。超出配额后，游戏内新存档、导入与历史恢复会被拒绝；已有存档与快照不受影响。", { n: formatBytes(quotaTarget?.save_bytes || 0), c: quotaTarget?.save_count || 0 }) }}
       </p>
+      <div v-if="quotaTarget" class="usage-breakdown">
+        <div><span>{{ t("历史版本") }}</span><strong>{{ quotaTarget.revision_count || 0 }} · {{ formatBytes(quotaTarget.revision_bytes || 0) }}</strong></div>
+        <div><span>{{ t("存档快照") }}</span><strong>{{ quotaTarget.snapshot_count || 0 }} · {{ formatBytes(quotaTarget.snapshot_bytes || 0) }}</strong></div>
+        <div><span>{{ t("插件存储") }}</span><strong>{{ quotaTarget.plugin_count || 0 }} · {{ formatBytes(quotaTarget.plugin_bytes || 0) }}</strong></div>
+        <div class="total"><span>{{ t("逻辑占用合计") }}</span><strong>{{ formatBytes(quotaTarget.total_bytes || 0) }}</strong></div>
+      </div>
       <template #footer>
         <el-button @click="quotaVisible = false">{{ t("取消") }}</el-button>
         <el-button type="primary" :loading="quotaSaving" @click="saveQuota">{{ t("保存配额") }}</el-button>
@@ -455,6 +462,32 @@ function formatDate(ts: number): string {
   margin-top: 2px;
   color: var(--faint);
   font-size: 11.5px;
+}
+.usage-breakdown {
+  display: flex;
+  flex-direction: column;
+  gap: 7px;
+  margin-top: 12px;
+  padding: 11px 12px;
+  border: 1px solid var(--line);
+  border-radius: 10px;
+  background: rgba(8, 10, 18, 0.25);
+}
+.usage-breakdown > div {
+  display: flex;
+  justify-content: space-between;
+  gap: 10px;
+  color: var(--muted);
+  font-size: 12px;
+}
+.usage-breakdown strong {
+  color: var(--text);
+  font-weight: 600;
+}
+.usage-breakdown .total {
+  padding-top: 7px;
+  border-top: 1px solid var(--line);
+  color: var(--text);
 }
 .empty-box.small {
   padding: 36px 18px;

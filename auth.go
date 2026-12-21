@@ -560,8 +560,7 @@ func (a *App) handleMeSessions(w http.ResponseWriter, r *http.Request) {
 
 type AdminUserView struct {
 	User
-	SaveCount int64 `json:"save_count"`
-	SaveBytes int64 `json:"save_bytes"`
+	StorageUsage
 }
 
 func (a *App) handleAdminUsers(w http.ResponseWriter, r *http.Request) {
@@ -572,11 +571,10 @@ func (a *App) handleAdminUsers(w http.ResponseWriter, r *http.Request) {
 			writeError(w, 500, "读取用户失败")
 			return
 		}
-		usage, _ := a.store.UserUsage()
+		usage, _ := a.store.MapUserStorageUsage()
 		views := make([]AdminUserView, 0, len(users))
 		for _, u := range users {
-			c := usage[u.ID]
-			views = append(views, AdminUserView{User: u, SaveCount: c[0], SaveBytes: c[1]})
+			views = append(views, AdminUserView{User: u, StorageUsage: usage[u.ID]})
 		}
 		writeJSON(w, 200, map[string]any{"users": views})
 	case http.MethodPost:

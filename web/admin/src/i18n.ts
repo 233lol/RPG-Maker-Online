@@ -546,6 +546,15 @@ const en: Record<string, string> = {
   "删除公告失败": "Failed to delete announcement",
   "读取公告失败": "Failed to load announcements",
   "更新公告": "Update Announcement",
+  "存储占用": "Storage Usage",
+  "我的存储占用": "My Storage Usage",
+  "读取存储占用失败": "Failed to load storage usage",
+  "配额按当前有效云端存档计算：{n} / {q}": "Quota is based on active cloud saves: {n} / {q}",
+  "插件存储": "Plugin storage",
+  "逻辑占用合计": "Total logical usage",
+  "历史版本、快照与插件存储按逻辑大小统计；相同内容块在数据库中只保存一份。":
+    "Revisions, snapshots and plugin storage are counted as logical bytes; identical content blocks are stored only once in the database.",
+  "全生命周期 {n}": "Full lifecycle {n}",
 };
 
 export function t(zh: string, vars?: Record<string, string | number>): string {

@@ -1,12 +1,22 @@
-export interface User {
+export interface StorageUsage {
+  save_count: number;
+  save_bytes: number;
+  revision_count: number;
+  revision_bytes: number;
+  snapshot_count: number;
+  snapshot_bytes: number;
+  plugin_count: number;
+  plugin_bytes: number;
+  total_bytes: number;
+}
+
+export interface User extends Partial<StorageUsage> {
   id: number;
   username: string;
   role: "admin" | "user";
   disabled: boolean;
   quota_bytes: number;
   totp_enabled?: boolean;
-  save_count?: number;
-  save_bytes?: number;
   created_at: number;
 }
 

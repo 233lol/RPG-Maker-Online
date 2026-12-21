@@ -2,11 +2,11 @@
 import { computed, reactive, ref, watch } from "vue";
 import { useRoute, useRouter } from "vue-router";
 import { ElMessage, ElMessageBox } from "element-plus";
-import { Key, Lock, Monitor, VideoPlay, Setting, User, SwitchButton, Document, TrendCharts, Sunny, Moon, DataAnalysis, Bell, Close } from "@element-plus/icons-vue";
+import { Key, Lock, Monitor, VideoPlay, Setting, User, SwitchButton, Document, TrendCharts, Sunny, Moon, DataAnalysis, Bell, Close, Coin } from "@element-plus/icons-vue";
 import zhCn from "element-plus/es/locale/lang/zh-cn";
 import enLocale from "element-plus/es/locale/lang/en";
 import { auth, api } from "./api";
-import type { Announcement, ManagerSession } from "./types";
+import type { Announcement, ManagerSession, StorageUsage } from "./types";
 import { t, locale, toggleLocale } from "./i18n";
 import { theme, toggleTheme } from "./theme";
 
@@ -175,6 +175,33 @@ function formatSessionTime(ts: number): string {
   });
 }
 
+const storageVisible = ref(false);
+const storageLoading = ref(false);
+const storageUsage = ref<StorageUsage | null>(null);
+const storageQuota = ref(0);
+
+function formatBytes(n: number): string {
+  if (!n) return "0 B";
+  if (n < 1024) return `${n} B`;
+  if (n < 1024 * 1024) return `${(n / 1024).toFixed(1)} KB`;
+  if (n < 1024 * 1024 * 1024) return `${(n / 1024 / 1024).toFixed(2)} MB`;
+  return `${(n / 1024 / 1024 / 1024).toFixed(2)} GB`;
+}
+
+async function openStorage() {
+  storageVisible.value = true;
+  storageLoading.value = true;
+  try {
+    const res = await api<{ storage: StorageUsage; quota_bytes: number }>("/me/storage");
+    storageUsage.value = res.storage;
+    storageQuota.value = res.quota_bytes;
+  } catch (e: any) {
+    ElMessage.error(e?.message || t("读取存储占用失败"));
+  } finally {
+    storageLoading.value = false;
+  }
+}
+
 const DISMISSED_KEY = "rmo_dismissed_announcements";
 const announcements = ref<Announcement[]>([]);
 const dismissedAnnouncements = ref<Record<string, number>>({});
@@ -321,6 +348,10 @@ async function revokeSession(s: ManagerSession) {
             <el-icon><Sunny v-if="theme === 'dark'" /><Moon v-else /></el-icon>
             <span>{{ theme === "dark" ? t("浅色") : t("深色") }}</span>
           </el-button>
+          <el-button text class="pw-btn" :title="t('存储占用')" @click="openStorage">
+            <el-icon><Coin /></el-icon>
+            <span>{{ t("存储占用") }}</span>
+          </el-button>
           <el-button text class="pw-btn device-btn" :title="t('登录设备')" @click="openSessions">
             <el-icon><Monitor /></el-icon>
             <span>{{ t("登录设备") }}</span>
@@ -436,6 +467,26 @@ async function revokeSession(s: ManagerSession) {
             <el-button @click="totpVisible = false">{{ t("取消") }}</el-button>
             <el-button type="primary" :loading="totpLoading" @click="startTOTPSetup">{{ t("开始设置") }}</el-button>
           </template>
+        </template>
+      </el-dialog>
+
+      <el-dialog v-model="storageVisible" :title="t('我的存储占用')" width="min(460px, 94vw)">
+        <div v-if="storageLoading && !storageUsage" class="dialog-hint">{{ t("正在读取…") }}</div>
+        <template v-else-if="storageUsage">
+          <p class="dialog-hint">
+            {{ t("配额按当前有效云端存档计算：{n} / {q}", { n: formatBytes(storageUsage.save_bytes), q: storageQuota > 0 ? formatBytes(storageQuota) : t("不限") }) }}
+          </p>
+          <div class="storage-rows">
+            <div><span>{{ t("有效云端存档") }}</span><strong>{{ storageUsage.save_count }} · {{ formatBytes(storageUsage.save_bytes) }}</strong></div>
+            <div><span>{{ t("历史版本") }}</span><strong>{{ storageUsage.revision_count }} · {{ formatBytes(storageUsage.revision_bytes) }}</strong></div>
+            <div><span>{{ t("存档快照") }}</span><strong>{{ storageUsage.snapshot_count }} · {{ formatBytes(storageUsage.snapshot_bytes) }}</strong></div>
+            <div><span>{{ t("插件存储") }}</span><strong>{{ storageUsage.plugin_count }} · {{ formatBytes(storageUsage.plugin_bytes) }}</strong></div>
+            <div class="total"><span>{{ t("逻辑占用合计") }}</span><strong>{{ formatBytes(storageUsage.total_bytes) }}</strong></div>
+          </div>
+          <p class="dialog-hint">{{ t("历史版本、快照与插件存储按逻辑大小统计；相同内容块在数据库中只保存一份。") }}</p>
+        </template>
+        <template #footer>
+          <el-button @click="storageVisible = false">{{ t("关闭") }}</el-button>
         </template>
       </el-dialog>
 
@@ -681,5 +732,32 @@ async function revokeSession(s: ManagerSession) {
   flex-wrap: wrap;
   gap: 8px;
   margin-bottom: 12px;
+}
+.storage-rows {
+  display: flex;
+  flex-direction: column;
+  gap: 9px;
+  margin: 12px 0;
+  padding: 13px 14px;
+  border: 1px solid var(--line);
+  border-radius: 12px;
+  background: rgba(8, 10, 18, 0.28);
+}
+.storage-rows > div {
+  display: flex;
+  justify-content: space-between;
+  gap: 12px;
+  color: var(--muted);
+  font-size: 12.5px;
+}
+.storage-rows strong {
+  color: var(--text);
+  font-weight: 600;
+  text-align: right;
+}
+.storage-rows .total {
+  padding-top: 9px;
+  border-top: 1px solid var(--line);
+  color: var(--text);
 }
 </style>
