@@ -558,6 +558,9 @@ const en: Record<string, string> = {
   "从备份恢复": "Restore from Backup",
   "上传 SQLite 备份文件并恢复数据库": "Upload a SQLite backup file and restore the database",
   "恢复备份失败": "Failed to restore backup",
+  "无法连接服务器": "Unable to connect to the server",
+  "无法连接服务器，请检查网络或服务是否运行": "Unable to connect to the server. Check your network or whether the service is running.",
+  "请求失败 ({status})": "Request failed ({status})",
 };
 
 export function t(zh: string, vars?: Record<string, string | number>): string {

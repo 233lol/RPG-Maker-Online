@@ -1,4 +1,4 @@
-import { base64ToBytes, bytesToBase64 } from "./util";
+import { base64ToBytes, bytesToBase64, runtimeAcceptLanguage } from "./util";
 
 // Cloud sync for plugin persistence data:
 // - localStorage keys not owned by RMO itself are synced as "ls:<key>".
@@ -618,7 +618,7 @@ export class StorageSyncer {
       const res = await fetch(this.boot.apiBase + "/storage", {
         method: "POST",
         credentials: "same-origin",
-        headers: { "Content-Type": "application/json" },
+        headers: { "Content-Type": "application/json", "Accept-Language": runtimeAcceptLanguage() },
         body: JSON.stringify({ changes: batch }),
       });
       if (!res.ok) return;

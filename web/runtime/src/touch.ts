@@ -1,3 +1,5 @@
+import { browserIsEnglish } from "./util";
+
 // On-screen gamepad for tablets and other touch devices. Buttons synthesize the
 // keyboard events that RPG Maker's Input module already listens for.
 
@@ -161,39 +163,41 @@ export class TouchControls {
     style.textContent = CSS;
     root.appendChild(style);
 
+    const en = browserIsEnglish();
+    const label = (zh: string, text: string) => (en ? text : zh);
     this.layer = document.createElement("div");
     this.layer.className = "rmo-touch hidden";
-    this.layer.setAttribute("aria-label", "触屏游戏控制");
+    this.layer.setAttribute("aria-label", label("触屏游戏控制", "Touch game controls"));
     this.layer.innerHTML = `
-      <div class="pad" role="group" aria-label="方向键">
-        <button type="button" tabindex="-1" class="tbtn up" data-key="38" aria-label="上">
+      <div class="pad" role="group" aria-label="${label("方向键", "D-pad")}">
+        <button type="button" tabindex="-1" class="tbtn up" data-key="38" aria-label="${label("上", "Up")}">
           <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 6l7 8h-4v4H9v-4H5l7-8Z" fill="currentColor"/></svg>
         </button>
-        <button type="button" tabindex="-1" class="tbtn left" data-key="37" aria-label="左">
+        <button type="button" tabindex="-1" class="tbtn left" data-key="37" aria-label="${label("左", "Left")}">
           <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 12l8-7v4h4v6h-4v4l-8-7Z" fill="currentColor"/></svg>
         </button>
-        <button type="button" tabindex="-1" class="tbtn right" data-key="39" aria-label="右">
+        <button type="button" tabindex="-1" class="tbtn right" data-key="39" aria-label="${label("右", "Right")}">
           <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M18 12l-8 7v-4H6V9h4V5l8 7Z" fill="currentColor"/></svg>
         </button>
-        <button type="button" tabindex="-1" class="tbtn down" data-key="40" aria-label="下">
+        <button type="button" tabindex="-1" class="tbtn down" data-key="40" aria-label="${label("下", "Down")}">
           <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 18l-7-8h4V6h6v4h4l-7 8Z" fill="currentColor"/></svg>
         </button>
       </div>
-      <div class="actions" role="group" aria-label="动作键">
-        <button type="button" tabindex="-1" class="tbtn menu" data-key="27" aria-label="菜单">≡<small>菜单</small></button>
-        <button type="button" tabindex="-1" class="tbtn shift" data-key="16" aria-label="加速">加速<small>按住</small></button>
-        <button type="button" tabindex="-1" class="tbtn b" data-key="88" aria-label="取消">B<small>取消</small></button>
-        <button type="button" tabindex="-1" class="tbtn a" data-key="90" aria-label="确认">A<small>确认</small></button>
+      <div class="actions" role="group" aria-label="${label("动作键", "Action buttons")}">
+        <button type="button" tabindex="-1" class="tbtn menu" data-key="27" aria-label="${label("菜单", "Menu")}">≡<small>${label("菜单", "Menu")}</small></button>
+        <button type="button" tabindex="-1" class="tbtn shift" data-key="16" aria-label="${label("加速", "Fast")}">${label("加速", "Fast")}<small>${label("按住", "Hold")}</small></button>
+        <button type="button" tabindex="-1" class="tbtn b" data-key="88" aria-label="${label("取消", "Cancel")}">B<small>${label("取消", "Cancel")}</small></button>
+        <button type="button" tabindex="-1" class="tbtn a" data-key="90" aria-label="${label("确认", "Confirm")}">A<small>${label("确认", "Confirm")}</small></button>
       </div>
-      <div class="rotate-hint">横屏游玩体验更佳</div>
+      <div class="rotate-hint">${label("横屏游玩体验更佳", "Landscape mode works best")}</div>
     `;
     root.appendChild(this.layer);
 
     this.toggleBtn = document.createElement("button");
     this.toggleBtn.type = "button";
     this.toggleBtn.className = "rmo-touch-toggle";
-    this.toggleBtn.setAttribute("aria-label", "显示或隐藏触屏按键");
-    this.toggleBtn.innerHTML = `<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M7.2 7.5h9.6a4.2 4.2 0 0 1 4.1 3.4l.7 4.1a2.8 2.8 0 0 1-4.9 2.2l-1.1-1.2H8.4l-1.1 1.2a2.8 2.8 0 0 1-4.9-2.2l.7-4.1a4.2 4.2 0 0 1 4.1-3.4Zm.3 3v1.6H5.9v1.7h1.6v1.6h1.7v-1.6h1.6v-1.7H9.2V10.5H7.5Zm8.5.2a1 1 0 1 0 0 2 1 1 0 0 0 0-2Zm-2.2 2.4a1 1 0 1 0 0 2 1 1 0 0 0 0-2Z" fill="currentColor"/></svg><span>手柄</span>`;
+    this.toggleBtn.setAttribute("aria-label", label("显示或隐藏触屏按键", "Show or hide touch controls"));
+    this.toggleBtn.innerHTML = `<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M7.2 7.5h9.6a4.2 4.2 0 0 1 4.1 3.4l.7 4.1a2.8 2.8 0 0 1-4.9 2.2l-1.1-1.2H8.4l-1.1 1.2a2.8 2.8 0 0 1-4.9-2.2l.7-4.1a4.2 4.2 0 0 1 4.1-3.4Zm.3 3v1.6H5.9v1.7h1.6v1.6h1.7v-1.6h1.6v-1.7H9.2V10.5H7.5Zm8.5.2a1 1 0 1 0 0 2 1 1 0 0 0 0-2Zm-2.2 2.4a1 1 0 1 0 0 2 1 1 0 0 0 0-2Z" fill="currentColor"/></svg><span>${label("手柄", "Pad")}</span>`;
     root.appendChild(this.toggleBtn);
 
     if (!this.supported) {

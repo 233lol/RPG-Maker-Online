@@ -179,7 +179,7 @@ MZ 的保存链路本身是 Promise，但运行时仍按同一套机制处理以
 - **运行诊断增强**：游戏详情页“最近运行诊断”支持按错误/警告/信息筛选、分页加载更多以及管理员一键清空（`GET/DELETE /api/v1/admin/games/{id}/events`）。
 - **游玩时长统计**：游戏页面可见时运行时每 30 秒发送一次心跳，服务端按上次心跳间隔（单次最多 180 秒）累计到 `user_games.playtime_seconds` 与 `playtime_daily`；“游玩统计”页提供最近 7/14/30/90 天的每日柱状图、各游戏时长与启动次数，管理员可切换查看全站游戏排行与玩家排行。
 - **自定义游戏封面**：管理员在游戏详情“编辑游戏信息”中可上传（最大 2 MB、自动嗅探 PNG/JPEG/GIF/WebP）或移除自定义封面；封面保存在 `game_covers` 表，存在时优先于游戏原目录图标并通过 `/api/v1/games/{id}/icon` 带 ETag 输出，移除后自动回退原目录图标。
-- **管理端国际化与主题**：`web/admin/src/i18n.ts` 提供以中文文案为 key 的轻量 i18n（缺失英文时自动回退中文），`theme.ts` 管理深色/浅色主题；顶部栏可一键切换语言与主题，偏好保存在 `localStorage`（`rmo_locale` / `rmo_theme`），`index.html` 内联脚本避免主题闪烁。
+- **管理端国际化与主题**：`web/admin/src/i18n.ts` 提供以中文文案为 key 的轻量 i18n（缺失英文时自动回退中文），`theme.ts` 管理深色/浅色主题；顶部栏可一键切换语言与主题，偏好保存在 `localStorage`（`rmo_locale` / `rmo_theme`），`index.html` 内联脚本避免主题闪烁。API 错误响应统一为 `{error, code}`，并按 `Accept-Language` 返回中文或英文文案；运行时状态条、冲突弹窗与触屏虚拟手柄也跟随浏览器语言显示中文/英文。
 - **插件存储同步**：运行时 `storage_sync.ts` 把所有非 `__rmo_*` 的 `localStorage` 键以 `ls:<key>`、把非 RMO 的 IndexedDB 数据库（如 localforage）记录以 `idb:<db>/<store>/<key>` 与 `idbmeta:` 模式定义同步到服务端 `game_storage` 表；启动快照 `window.__RMO_BOOT__.storage` 会先同步恢复 localStorage，再异步恢复 IndexedDB。每键独立版本，冲突时以云端为准；限制为最多 500 条 / 总计 4 MB / 单条 256 KB，`Blob` 等不可 JSON 序列化的特殊值会被忽略。
 - **管理员用户存档管理**：`/api/v1/admin/users/{id}/games` 返回目标用户各游戏存档统计，`/api/v1/admin/users/{id}/games/{gid}/saves/...` 与 `/snapshots/...` 支持列表、下载、删除、历史版本与恢复、快照下载/回滚/删除；前端“用户管理 → 存档”进入目标用户存档页，所有写操作记入审计日志。
 - **登录失败限流**：同一来源 IP 在锁定窗口内连续输错密码达到阈值（默认 10 次）会被临时锁定（默认 5 分钟），返回 HTTP 429。成功登录会清除计数；可通过 `-login-max-fails 0` 关闭。

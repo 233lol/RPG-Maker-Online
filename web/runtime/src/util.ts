@@ -35,3 +35,19 @@ export function bytesEqual(a: Uint8Array | null | undefined, b: Uint8Array | nul
 export function bytesToArrayBuffer(b: Uint8Array): ArrayBuffer {
   return b.buffer.slice(b.byteOffset, b.byteOffset + b.byteLength) as ArrayBuffer;
 }
+
+export function browserIsEnglish(): boolean {
+  try {
+    return (navigator.language || "").toLowerCase().startsWith("en");
+  } catch {
+    return false;
+  }
+}
+
+export function tr(zh: string, en: string): string {
+  return browserIsEnglish() ? en : zh;
+}
+
+export function runtimeAcceptLanguage(): string {
+  return browserIsEnglish() ? "en" : "zh-CN";
+}

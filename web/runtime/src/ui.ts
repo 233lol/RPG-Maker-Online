@@ -1,5 +1,6 @@
 import { Syncer, SyncSnapshot } from "./sync";
 import { TouchControls } from "./touch";
+import { tr } from "./util";
 
 const CSS = `
 :host {
@@ -96,7 +97,7 @@ export class RuntimeUI {
     this.pill = document.createElement("div");
     this.pill.className = "pill";
     this.pill.setAttribute("role", "status");
-    this.pill.title = "云端存档状态";
+    this.pill.title = tr("云端存档状态", "Cloud save status");
     this.dot = document.createElement("span");
     this.dot.className = "dot";
     this.label = document.createElement("span");
@@ -134,13 +135,16 @@ export class RuntimeUI {
 
   update(snap: SyncSnapshot) {
     this.pill.dataset.state = snap.state;
-    let text = "云端已同步";
-    if (snap.state === "syncing") text = snap.pending > 0 ? `正在同步存档 (${snap.pending})` : "正在同步存档…";
-    else if (snap.state === "error") text = "同步失败 · 点击重试";
-    else if (snap.state === "conflict") text = "存档冲突 · 点击处理";
-    else if (snap.state === "auth") text = "会话已过期 · 返回管理器";
+    let text = tr("云端已同步", "Cloud synced");
+    if (snap.state === "syncing")
+      text = snap.pending > 0
+        ? tr("正在同步存档", "Syncing saves") + ` (${snap.pending})`
+        : tr("正在同步存档…", "Syncing saves…");
+    else if (snap.state === "error") text = tr("同步失败 · 点击重试", "Sync failed · Click to retry");
+    else if (snap.state === "conflict") text = tr("存档冲突 · 点击处理", "Save conflict · Click to resolve");
+    else if (snap.state === "auth") text = tr("会话已过期 · 返回管理器", "Session expired · Return to manager");
     this.label.textContent = text;
-    this.pill.title = snap.message || "云端存档状态";
+    this.pill.title = snap.message || tr("云端存档状态", "Cloud save status");
 
     if (snap.state === "conflict" && snap.conflict) {
       const key = `${snap.conflict.name}:${snap.conflict.serverVersion}:${snap.conflict.local?.length ?? -1}`;
@@ -172,23 +176,42 @@ export class RuntimeUI {
     const body = this.modalBody;
     body.innerHTML = "";
     const h = document.createElement("h3");
-    h.textContent = "存档同步冲突";
+    h.textContent = tr("存档同步冲突", "Save sync conflict");
     const p1 = document.createElement("p");
-    p1.textContent = "这个存档文件已在其他页面、设备或管理端被修改，为避免覆盖较新的进度，云端同步已暂停：";
+    p1.textContent = tr(
+      "这个存档文件已在其他页面、设备或管理端被修改，为避免覆盖较新的进度，云端同步已暂停：",
+      "This save file was changed on another page, device or in the manager. Cloud sync is paused to avoid overwriting newer progress:"
+    );
     const code = document.createElement("code");
     code.textContent = c.name;
     const p2 = document.createElement("p");
     p2.textContent = c.serverDeleted
-      ? "云端当前已删除该存档。你可以用本地版本重新创建它，或放弃本地更改并重新加载。"
-      : `云端当前为 v${c.serverVersion}。可以直接用当前页面的本地版本覆盖云端（旧版本仍会保留在历史记录里），也可以先下载云端版本或本地副本再重新加载。`;
+      ? tr(
+          "云端当前已删除该存档。你可以用本地版本重新创建它，或放弃本地更改并重新加载。",
+          "This save has been deleted in the cloud. You can recreate it with the local version, or discard local changes and reload."
+        )
+      : tr("云端当前为 v", "Cloud currently has v") +
+        c.serverVersion +
+        tr(
+          "。可以直接用当前页面的本地版本覆盖云端（旧版本仍会保留在历史记录里），也可以先下载云端版本或本地副本再重新加载。",
+          ". You can overwrite the cloud with this page's local version (older revisions stay in history), or download the cloud version/local copy before reloading."
+        );
     const actions = document.createElement("div");
     actions.className = "actions";
 
     const btnOverwrite = document.createElement("button");
     btnOverwrite.className = "danger";
-    btnOverwrite.textContent = "用本地版本覆盖云端";
+    btnOverwrite.textContent = tr("用本地版本覆盖云端", "Overwrite cloud with local version");
     btnOverwrite.addEventListener("click", () => {
-      if (!window.confirm("确定用当前页面的本地版本覆盖云端存档吗？")) return;
+      if (
+        !window.confirm(
+          tr(
+            "确定用当前页面的本地版本覆盖云端存档吗？",
+            "Overwrite the cloud save with the local version from this page?"
+          )
+        )
+      )
+        return;
       this.backdrop.classList.remove("show");
       this.syncer.resolveOverwrite();
     });
@@ -204,7 +227,7 @@ export class RuntimeUI {
 
     const btnDownload = document.createElement("button");
     btnDownload.className = "ghost";
-    btnDownload.textContent = "下载本地副本";
+    btnDownload.textContent = tr("下载本地副本", "Download local copy");
     btnDownload.disabled = !c.local;
     btnDownload.addEventListener("click", () => {
       if (!c.local) return;
@@ -213,32 +236,40 @@ export class RuntimeUI {
 
     const btnServer = document.createElement("button");
     btnServer.className = "ghost";
-    btnServer.textContent = "下载云端版本";
+    btnServer.textContent = tr("下载云端版本", "Download cloud version");
     btnServer.disabled = c.serverDeleted;
     btnServer.addEventListener("click", async () => {
       if (btnServer.disabled) return;
       btnServer.disabled = true;
-      btnServer.textContent = "正在获取云端版本…";
+      btnServer.textContent = tr("正在获取云端版本…", "Fetching cloud version…");
       try {
         const data = await this.syncer.fetchServerCopy(c.name);
         if (!data) {
-          btnServer.textContent = "云端版本不存在";
+          btnServer.textContent = tr("云端版本不存在", "Cloud version not found");
           return;
         }
         downloadBytes(data, ".server");
-        btnServer.textContent = "下载云端版本";
+        btnServer.textContent = tr("下载云端版本", "Download cloud version");
         btnServer.disabled = false;
       } catch {
-        btnServer.textContent = "获取失败，点击重试";
+        btnServer.textContent = tr("获取失败，点击重试", "Fetch failed, click to retry");
         btnServer.disabled = false;
       }
     });
 
     const btnDiscard = document.createElement("button");
     btnDiscard.className = "ghost";
-    btnDiscard.textContent = "放弃本地并重新加载";
+    btnDiscard.textContent = tr("放弃本地并重新加载", "Discard local changes and reload");
     btnDiscard.addEventListener("click", () => {
-      if (!window.confirm("确定放弃当前页面尚未同步的更改并重新加载吗？")) return;
+      if (
+        !window.confirm(
+          tr(
+            "确定放弃当前页面尚未同步的更改并重新加载吗？",
+            "Discard unsynced changes from this page and reload?"
+          )
+        )
+      )
+        return;
       (window as any).__rmoDiscarding = true;
       window.location.reload();
     });
@@ -246,7 +277,10 @@ export class RuntimeUI {
     actions.append(btnOverwrite, btnServer, btnDownload, btnDiscard);
     const hint = document.createElement("div");
     hint.className = "hint";
-    hint.textContent = "提示：多个标签页同时游玩同一游戏时，通常只有最后保存的页面能直接同步成功。覆盖前可先下载云端版本备份。";
+    hint.textContent = tr(
+      "提示：多个标签页同时游玩同一游戏时，通常只有最后保存的页面能直接同步成功。覆盖前可先下载云端版本备份。",
+      "Tip: when multiple tabs play the same game, usually only the last page that saved can sync directly. Download the cloud version before overwriting if you want a backup."
+    );
     body.append(h, p1, code, p2, actions, hint);
   }
 }

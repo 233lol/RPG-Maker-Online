@@ -1,5 +1,5 @@
 import { VirtualFS } from "./vfs";
-import { base64ToBytes, bytesEqual, bytesToBase64 } from "./util";
+import { base64ToBytes, bytesEqual, bytesToBase64, runtimeAcceptLanguage, tr } from "./util";
 
 export type SyncState = "synced" | "syncing" | "error" | "conflict" | "auth";
 
@@ -263,10 +263,11 @@ export class Syncer {
       method: "GET",
       credentials: "same-origin",
       cache: "no-store",
+      headers: { "Accept-Language": runtimeAcceptLanguage() },
     });
     if (res.status === 404) return null;
     if (res.status === 401) {
-      this.setState("auth", "运行会话已过期，请回到管理器重新启动游戏");
+      this.setState("auth", tr("运行会话已过期，请回到管理器重新启动游戏", "Runtime session expired; restart the game from the manager"));
       return null;
     }
     if (!res.ok) throw new Error(`HTTP ${res.status}`);
@@ -485,7 +486,10 @@ export class Syncer {
 
   private async execute(op: Op): Promise<boolean> {
     const url = `${this.apiBase}/files/${encodeURIComponent(op.name)}`;
-    const headers: Record<string, string> = { "X-RMO-Base-Version": String(op.base) };
+    const headers: Record<string, string> = {
+      "X-RMO-Base-Version": String(op.base),
+      "Accept-Language": runtimeAcceptLanguage(),
+    };
     let res: Response;
     if (op.kind === "put") {
       headers["Content-Type"] = "application/octet-stream";
@@ -508,13 +512,13 @@ export class Syncer {
         serverVersion: info.version ?? 0,
         serverDeleted: info.deleted !== false,
       };
-      this.setState("conflict", `存档 ${op.name} 在云端已被其他页面或设备修改`);
+      this.setState("conflict", tr("存档 ", "Save ") + op.name + tr(" 在云端已被其他页面或设备修改", " was modified in the cloud by another page or device"));
       return false;
     }
     if (res.status === 401) {
       this.forceOps.delete(op.name);
       this.invalidateOps();
-      this.setState("auth", "运行会话已过期，请回到管理器重新启动游戏");
+      this.setState("auth", tr("运行会话已过期，请回到管理器重新启动游戏", "Runtime session expired; restart the game from the manager"));
       return false;
     }
     if (!res.ok) {
@@ -557,6 +561,6 @@ export class Syncer {
 }
 
 function networkMessage(err: any): string {
-  const m = err && err.message ? String(err.message) : "网络错误";
-  return "同步失败：" + m;
+  const m = err && err.message ? String(err.message) : tr("网络错误", "Network error");
+  return tr("同步失败：", "Sync failed: ") + m;
 }

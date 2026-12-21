@@ -84,7 +84,11 @@ func writeJSON(w http.ResponseWriter, status int, v any) {
 }
 
 func writeError(w http.ResponseWriter, status int, msg string) {
-	writeJSON(w, status, map[string]any{"error": msg})
+	code, en := localizeError(msg)
+	if lw, ok := w.(interface{ Locale() string }); ok && lw.Locale() == "en" && en != "" {
+		msg = en
+	}
+	writeJSON(w, status, map[string]any{"error": msg, "code": code})
 }
 
 func readJSON(r *http.Request, v any) error {

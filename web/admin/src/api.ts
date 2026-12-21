@@ -1,4 +1,5 @@
 import { reactive } from "vue";
+import { locale, t } from "./i18n";
 import type { User } from "./types";
 
 export const auth = reactive({
@@ -22,7 +23,7 @@ interface StatusResponse {
 export async function refreshStatus(force = false): Promise<void> {
   if (auth.ready && !force) return;
   const res = await fetch("/api/v1/status", { credentials: "same-origin" });
-  if (!res.ok) throw new Error("无法连接服务器");
+  if (!res.ok) throw new Error(t("无法连接服务器"));
   const data = (await res.json()) as StatusResponse;
   auth.needsSetup = data.needs_setup;
   auth.user = data.user;
@@ -34,6 +35,7 @@ type ApiOptions = Omit<RequestInit, "body"> & { body?: any };
 
 export async function api<T>(path: string, opts: ApiOptions = {}): Promise<T> {
   const headers = new Headers(opts.headers || {});
+  headers.set("Accept-Language", locale.value === "en" ? "en" : "zh-CN");
   let body: BodyInit | undefined = opts.body;
   if (body && !(body instanceof FormData) && !(body instanceof Blob) && !(body instanceof ArrayBuffer) && !ArrayBuffer.isView(body) && typeof body !== "string") {
     headers.set("Content-Type", "application/json");
@@ -48,7 +50,7 @@ export async function api<T>(path: string, opts: ApiOptions = {}): Promise<T> {
       body,
     });
   } catch {
-    throw new Error("无法连接服务器，请检查网络或服务是否运行");
+    throw new Error(t("无法连接服务器，请检查网络或服务是否运行"));
   }
   const text = await res.text();
   let data: any = null;
@@ -64,7 +66,13 @@ export async function api<T>(path: string, opts: ApiOptions = {}): Promise<T> {
       auth.user = null;
       unauthorizedHandler?.();
     }
-    throw new Error((data && data.error) || `请求失败 (${res.status})`);
+    const err = new Error((data && data.error) || t("请求失败 ({status})", { status: res.status })) as Error & {
+      code?: string;
+      status?: number;
+    };
+    err.code = data && data.code;
+    err.status = res.status;
+    throw err;
   }
   return data as T;
 }

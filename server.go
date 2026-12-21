@@ -101,7 +101,23 @@ func (a *App) gameKeyFromHost(hostport string) (string, bool) {
 	return key, true
 }
 
+type localizedResponseWriter struct {
+	http.ResponseWriter
+	locale string
+}
+
+func (w *localizedResponseWriter) Locale() string { return w.locale }
+
+func requestLocale(r *http.Request) string {
+	lang := strings.ToLower(strings.TrimSpace(strings.Split(r.Header.Get("Accept-Language"), ",")[0]))
+	if strings.HasPrefix(lang, "en") {
+		return "en"
+	}
+	return "zh"
+}
+
 func (a *App) ServeHTTP(w http.ResponseWriter, r *http.Request) {
+	w = &localizedResponseWriter{ResponseWriter: w, locale: requestLocale(r)}
 	if key, ok := a.gameKeyFromHost(r.Host); ok {
 		a.serveGameHost(w, r, key)
 		return

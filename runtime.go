@@ -771,7 +771,7 @@ func (a *App) handleRuntimeAPI(w http.ResponseWriter, r *http.Request, g Game) {
 		meta, err := a.store.PutSaveFile(u.ID, g.ID, name, body, sha256bytes(body), base, reason, a.cfg.HistoryKeep)
 		if errors.Is(err, errConflict) {
 			cur, del, _ := a.store.CurrentSaveVersion(u.ID, g.ID, name)
-			writeJSON(w, 409, map[string]any{"error": "conflict", "version": cur, "deleted": del})
+			writeJSON(w, 409, map[string]any{"error": "conflict", "code": "SAVE_CONFLICT", "version": cur, "deleted": del})
 			return
 		}
 		if errors.Is(err, errQuotaExceeded) {
@@ -792,7 +792,7 @@ func (a *App) handleRuntimeAPI(w http.ResponseWriter, r *http.Request, g Game) {
 		meta, err := a.store.DeleteSaveFile(u.ID, g.ID, name, base)
 		if errors.Is(err, errConflict) {
 			cur, del, _ := a.store.CurrentSaveVersion(u.ID, g.ID, name)
-			writeJSON(w, 409, map[string]any{"error": "conflict", "version": cur, "deleted": del})
+			writeJSON(w, 409, map[string]any{"error": "conflict", "code": "SAVE_CONFLICT", "version": cur, "deleted": del})
 			return
 		}
 		if err != nil {
