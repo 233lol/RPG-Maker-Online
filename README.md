@@ -317,6 +317,7 @@ node tests/e2e/cheat.mjs            # 内置作弊 UI：自动注入、Ctrl+C �
 node tests/e2e/snapshots.mjs        # 存档快照、用户配额、自助修改密码 UI 回归（默认 8090，建议独立测试库）
 node tests/e2e/reviews-announcements.mjs  # 评价提交/修改/管理员删除、游戏库标签筛选与评分、公告发布/关闭/编辑重显/停用/删除、管理概览（默认 8090）
 node tests/e2e/ui-shots.mjs         # 可选：截取管理器各页面用于目视检查
+node tests/e2e/api-fixtures.mjs     # 自包含 API 回归：用 tests/fixtures/games.mjs 生成合成 MV/MZ 夹具并自启服务，无需真实游戏或浏览器
 ```
 
 `fresh-ui.mjs`、`tablet.mjs`、`features.mjs`、`cheat.mjs`、`snapshots.mjs`、`reviews-announcements.mjs` 默认连接 `http://localhost:8090`，请使用独立测试数据目录启动服务（例如 `.\rmo.exe -addr 127.0.0.1:8090 -data .\test-data`）。其中 `features.mjs` 会先删除管理员在测试实例中 MV/MZ 游戏下的现有云端存档再重新导入，`snapshots.mjs` 会执行整包回滚（移除快照之后新增的存档），`reviews-announcements.mjs` 会临时为测试游戏追加唯一标签并在结束后恢复、创建并删除测试玩家与公告，**均切勿指向存放真实进度的数据库**。

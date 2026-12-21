@@ -1,0 +1,44 @@
+name: CI
+
+on:
+  push:
+  pull_request:
+
+jobs:
+  go:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          submodules: recursive
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
+          cache: true
+      - name: Go tests
+        run: go test ./... -count=1
+      - name: Build server
+        run: go build -o rmo .
+      - name: Synthetic fixture API regression
+        env:
+          RMO_BIN: ./rmo
+        run: node tests/e2e/api-fixtures.mjs
+
+  web:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          submodules: recursive
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - uses: pnpm/action-setup@v4
+        with:
+          version: 10
+      - name: Install web dependencies
+        run: |
+          pnpm --dir web/runtime install --frozen-lockfile
+          pnpm --dir web/admin install --frozen-lockfile
+      - name: Typecheck and build web assets
+        run: pnpm run check
