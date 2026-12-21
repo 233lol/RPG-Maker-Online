@@ -79,6 +79,7 @@ export class RuntimeUI {
   private syncer: Syncer;
   private managerUrl: string;
   private lastConflictKey = "";
+  readonly touch: TouchControls;
 
   constructor(syncer: Syncer, managerUrl: string) {
     this.syncer = syncer;
@@ -113,7 +114,7 @@ export class RuntimeUI {
     this.backdrop.appendChild(this.modalBody);
     this.root.appendChild(this.backdrop);
 
-    new TouchControls(this.root, (visible) => {
+    this.touch = new TouchControls(this.root, (visible) => {
       this.host.dataset.touch = visible ? "1" : "0";
     });
 

@@ -1,45 +1,11 @@
 import { browserIsEnglish } from "./util";
+import { dispatchKey } from "./input";
+import { DEFAULT_KEYS, type TouchButtonId, type TouchLayout, type TouchVisibility } from "./prefs";
 
 // On-screen gamepad for tablets and other touch devices. Buttons synthesize the
 // keyboard events that RPG Maker's Input module already listens for.
 
-interface KeyInfo {
-  key: string;
-  code: string;
-}
-
-const KEY_INFO: Record<number, KeyInfo> = {
-  37: { key: "ArrowLeft", code: "ArrowLeft" },
-  38: { key: "ArrowUp", code: "ArrowUp" },
-  39: { key: "ArrowRight", code: "ArrowRight" },
-  40: { key: "ArrowDown", code: "ArrowDown" },
-  90: { key: "z", code: "KeyZ" },
-  88: { key: "x", code: "KeyX" },
-  27: { key: "Escape", code: "Escape" },
-  16: { key: "Shift", code: "ShiftLeft" },
-};
-
 const STORAGE_KEY = "__rmo_touch_controls__";
-
-function dispatchKey(type: "keydown" | "keyup", keyCode: number) {
-  const info = KEY_INFO[keyCode] || { key: "", code: "" };
-  // A plain Event with defined key fields works on Safari/iPadOS where the
-  // KeyboardEvent constructor ignores keyCode/which.
-  const ev = new Event(type, { bubbles: true, cancelable: true });
-  Object.defineProperties(ev, {
-    keyCode: { get: () => keyCode },
-    which: { get: () => keyCode },
-    charCode: { get: () => 0 },
-    key: { get: () => info.key },
-    code: { get: () => info.code },
-    repeat: { get: () => false },
-    altKey: { get: () => false },
-    ctrlKey: { get: () => false },
-    metaKey: { get: () => false },
-    shiftKey: { get: () => keyCode === 16 },
-  });
-  document.dispatchEvent(ev);
-}
 
 const CSS = `
 .rmo-touch, .rmo-touch * { box-sizing: border-box; -webkit-tap-highlight-color: transparent; }
@@ -49,6 +15,8 @@ const CSS = `
   -webkit-user-select: none; -webkit-touch-callout: none;
 }
 .rmo-touch.hidden { display: none; }
+.rmo-touch.layout-left .pad { left: auto; right: calc(16px + env(safe-area-inset-right)); }
+.rmo-touch.layout-left .actions { right: auto; left: calc(16px + env(safe-area-inset-left)); }
 .rmo-touch .pad {
   position: fixed; left: calc(16px + env(safe-area-inset-left));
   bottom: calc(16px + env(safe-area-inset-bottom));
@@ -148,6 +116,9 @@ export class TouchControls {
   private pointers = new Map<number, { btn: HTMLButtonElement; kc: number }>();
   private keyCounts = new Map<number, number>();
   private onVisibility: (visible: boolean) => void;
+  private preference: TouchVisibility = "auto";
+  private defaultVisible = false;
+  onToggle?: (visible: boolean) => void;
 
   constructor(root: ShadowRoot, onVisibility: (visible: boolean) => void) {
     this.root = root;
@@ -170,24 +141,24 @@ export class TouchControls {
     this.layer.setAttribute("aria-label", label("触屏游戏控制", "Touch game controls"));
     this.layer.innerHTML = `
       <div class="pad" role="group" aria-label="${label("方向键", "D-pad")}">
-        <button type="button" tabindex="-1" class="tbtn up" data-key="38" aria-label="${label("上", "Up")}">
+        <button type="button" tabindex="-1" class="tbtn up" data-btn="up" data-key="38" aria-label="${label("上", "Up")}">
           <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 6l7 8h-4v4H9v-4H5l7-8Z" fill="currentColor"/></svg>
         </button>
-        <button type="button" tabindex="-1" class="tbtn left" data-key="37" aria-label="${label("左", "Left")}">
+        <button type="button" tabindex="-1" class="tbtn left" data-btn="left" data-key="37" aria-label="${label("左", "Left")}">
           <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 12l8-7v4h4v6h-4v4l-8-7Z" fill="currentColor"/></svg>
         </button>
-        <button type="button" tabindex="-1" class="tbtn right" data-key="39" aria-label="${label("右", "Right")}">
+        <button type="button" tabindex="-1" class="tbtn right" data-btn="right" data-key="39" aria-label="${label("右", "Right")}">
           <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M18 12l-8 7v-4H6V9h4V5l8 7Z" fill="currentColor"/></svg>
         </button>
-        <button type="button" tabindex="-1" class="tbtn down" data-key="40" aria-label="${label("下", "Down")}">
+        <button type="button" tabindex="-1" class="tbtn down" data-btn="down" data-key="40" aria-label="${label("下", "Down")}">
           <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 18l-7-8h4V6h6v4h4l-7 8Z" fill="currentColor"/></svg>
         </button>
       </div>
       <div class="actions" role="group" aria-label="${label("动作键", "Action buttons")}">
-        <button type="button" tabindex="-1" class="tbtn menu" data-key="27" aria-label="${label("菜单", "Menu")}">≡<small>${label("菜单", "Menu")}</small></button>
-        <button type="button" tabindex="-1" class="tbtn shift" data-key="16" aria-label="${label("加速", "Fast")}">${label("加速", "Fast")}<small>${label("按住", "Hold")}</small></button>
-        <button type="button" tabindex="-1" class="tbtn b" data-key="88" aria-label="${label("取消", "Cancel")}">B<small>${label("取消", "Cancel")}</small></button>
-        <button type="button" tabindex="-1" class="tbtn a" data-key="90" aria-label="${label("确认", "Confirm")}">A<small>${label("确认", "Confirm")}</small></button>
+        <button type="button" tabindex="-1" class="tbtn menu" data-btn="menu" data-key="27" aria-label="${label("菜单", "Menu")}">≡<small>${label("菜单", "Menu")}</small></button>
+        <button type="button" tabindex="-1" class="tbtn shift" data-btn="fast" data-key="16" aria-label="${label("加速", "Fast")}">${label("加速", "Fast")}<small>${label("按住", "Hold")}</small></button>
+        <button type="button" tabindex="-1" class="tbtn b" data-btn="b" data-key="88" aria-label="${label("取消", "Cancel")}">B<small>${label("取消", "Cancel")}</small></button>
+        <button type="button" tabindex="-1" class="tbtn a" data-btn="a" data-key="90" aria-label="${label("确认", "Confirm")}">A<small>${label("确认", "Confirm")}</small></button>
       </div>
       <div class="rotate-hint">${label("横屏游玩体验更佳", "Landscape mode works best")}</div>
     `;
@@ -210,12 +181,15 @@ export class TouchControls {
     const saved = readStored();
     // Default: show on devices whose primary pointer is touch. Touchscreen
     // laptops keep the controls hidden but can enable them with the toggle.
-    this.visible = saved === "1" ? true : saved === "0" ? false : coarse || (anyCoarse && !hasHover);
+    this.defaultVisible = saved === "1" ? true : saved === "0" ? false : coarse || (anyCoarse && !hasHover);
+    this.visible = this.defaultVisible;
     this.apply();
     this.toggleBtn.addEventListener("click", (e) => {
       e.preventDefault();
       e.stopPropagation();
-      this.setVisible(!this.visible, true);
+      const next = !this.visible;
+      this.setVisible(next, true);
+      this.onToggle?.(next);
     });
 
     this.layer.querySelectorAll<HTMLButtonElement>("[data-key]").forEach((btn) => {
@@ -232,11 +206,35 @@ export class TouchControls {
     });
   }
 
-  private setVisible(visible: boolean, persist: boolean) {
+  get isShown(): boolean {
+    return this.visible;
+  }
+
+  applyPreference(mode: TouchVisibility) {
+    this.preference = mode;
+    if (!this.supported) return;
+    if (mode === "on") this.setVisible(true, false, true);
+    else if (mode === "off") this.setVisible(false, false, true);
+    else this.setVisible(this.defaultVisible, false, true);
+  }
+
+  applyLayout(layout: TouchLayout) {
+    this.layer.classList.toggle("layout-left", layout === "left");
+  }
+
+  applyKeyMap(keys?: Partial<Record<TouchButtonId, number>>) {
+    const merged: Record<TouchButtonId, number> = { ...DEFAULT_KEYS, ...(keys || {}) };
+    this.layer.querySelectorAll<HTMLButtonElement>("[data-btn]").forEach((btn) => {
+      const id = btn.dataset.btn as TouchButtonId;
+      if (id && merged[id]) btn.dataset.key = String(merged[id]);
+    });
+  }
+
+  private setVisible(visible: boolean, persist: boolean, fromPrefs = false) {
     if (this.visible === visible) return;
     this.visible = visible;
     if (!visible) this.releaseAll();
-    if (persist) writeStored(visible);
+    if (persist && !fromPrefs) writeStored(visible);
     this.apply();
   }
 

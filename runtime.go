@@ -167,6 +167,8 @@ type runtimeBoot struct {
 	Files      []bootFile          `json:"files"`
 	Tombstones []SnapshotTombstone `json:"tombstones"`
 	Storage    []StorageEntry      `json:"storage,omitempty"`
+	Prefs      json.RawMessage     `json:"prefs,omitempty"`
+	PrefsVer   int64               `json:"prefsVersion,omitempty"`
 	Manager    string              `json:"managerUrl"`
 	MaxSave    int64               `json:"maxSaveBytes"`
 	Revision   string              `json:"runtimeVersion"`
@@ -317,7 +319,7 @@ type bootCacheEntry struct {
 	payload []byte
 }
 
-func bootStateETag(g Game, u User, managerURL string, maxSave int64, revision string, metas []SaveMeta, versions []StorageVersion) string {
+func bootStateETag(g Game, u User, managerURL string, maxSave int64, revision string, metas []SaveMeta, versions []StorageVersion, prefsVersion int64) string {
 	var b strings.Builder
 	fmt.Fprintf(&b, "g:%d:%s:%s:%s:%d;", g.ID, g.Key, g.Name, g.Engine, g.UpdatedAt)
 	fmt.Fprintf(&b, "u:%d:%s;m:%s;max:%d;rev:%s;", u.ID, u.Username, managerURL, maxSave, revision)
@@ -327,6 +329,7 @@ func bootStateETag(g Game, u User, managerURL string, maxSave int64, revision st
 	for _, v := range versions {
 		fmt.Fprintf(&b, "s:%s:%d;", v.Key, v.Version)
 	}
+	fmt.Fprintf(&b, "p:%d;", prefsVersion)
 	return `"` + sha256bytes([]byte(b.String()))[:32] + `"`
 }
 
@@ -349,7 +352,7 @@ func etagMatches(header, etag string) bool {
 	return false
 }
 
-func (a *App) buildBootPayload(g Game, u User, managerURL, revision string, metas []SaveMeta, files []SnapshotFile, storage []StorageEntry) ([]byte, error) {
+func (a *App) buildBootPayload(g Game, u User, managerURL, revision string, metas []SaveMeta, files []SnapshotFile, storage []StorageEntry, prefs json.RawMessage, prefsVersion int64) ([]byte, error) {
 	bootFiles := make([]bootFile, 0, len(files))
 	for _, f := range files {
 		bootFiles = append(bootFiles, bootFile{Name: f.Name, Version: f.Version, Data: base64.StdEncoding.EncodeToString(f.Data)})
@@ -372,6 +375,8 @@ func (a *App) buildBootPayload(g Game, u User, managerURL, revision string, meta
 		Files:      bootFiles,
 		Tombstones: tombstones,
 		Storage:    storage,
+		Prefs:      prefs,
+		PrefsVer:   prefsVersion,
 		Manager:    managerURL,
 		MaxSave:    a.cfg.MaxSaveBytes,
 		Revision:   revision,
@@ -399,7 +404,12 @@ func (a *App) serveBootJS(w http.ResponseWriter, r *http.Request, g Game, u User
 		http.Error(w, "读取插件存储失败", http.StatusInternalServerError)
 		return
 	}
-	etag := bootStateETag(g, u, managerURL, a.cfg.MaxSaveBytes, revision, metas, versions)
+	_, prefsVersion, err := a.store.GetRuntimePrefs(u.ID, g.ID)
+	if err != nil {
+		http.Error(w, "读取运行偏好失败", http.StatusInternalServerError)
+		return
+	}
+	etag := bootStateETag(g, u, managerURL, a.cfg.MaxSaveBytes, revision, metas, versions, prefsVersion)
 	if etagMatches(r.Header.Get("If-None-Match"), etag) {
 		w.Header().Set("ETag", etag)
 		w.Header().Set("Cache-Control", "private, no-cache")
@@ -426,7 +436,7 @@ func (a *App) serveBootJS(w http.ResponseWriter, r *http.Request, g Game, u User
 	for i, e := range storage {
 		dataVersions[i] = StorageVersion{Key: e.Key, Version: e.Version}
 	}
-	responseEtag := bootStateETag(g, u, managerURL, a.cfg.MaxSaveBytes, revision, dataMetas, dataVersions)
+	responseEtag := bootStateETag(g, u, managerURL, a.cfg.MaxSaveBytes, revision, dataMetas, dataVersions, prefsVersion)
 	if etagMatches(r.Header.Get("If-None-Match"), responseEtag) {
 		w.Header().Set("ETag", responseEtag)
 		w.Header().Set("Cache-Control", "private, no-cache")
@@ -434,7 +444,12 @@ func (a *App) serveBootJS(w http.ResponseWriter, r *http.Request, g Game, u User
 		w.WriteHeader(http.StatusNotModified)
 		return
 	}
-	payload, err := a.buildBootPayload(g, u, managerURL, revision, dataMetas, files, storage)
+	prefs, prefsVersion, err := a.store.GetRuntimePrefs(u.ID, g.ID)
+	if err != nil {
+		http.Error(w, "读取运行偏好失败", http.StatusInternalServerError)
+		return
+	}
+	payload, err := a.buildBootPayload(g, u, managerURL, revision, dataMetas, files, storage, prefs, prefsVersion)
 	if err != nil {
 		http.Error(w, "生成启动数据失败", http.StatusInternalServerError)
 		return
@@ -717,6 +732,10 @@ func (a *App) handleRuntimeAPI(w http.ResponseWriter, r *http.Request, g Game) {
 		default:
 			writeError(w, 405, "method not allowed")
 		}
+		return
+	}
+	if rest == "prefs" {
+		a.handleRuntimePrefs(w, r, u, g)
 		return
 	}
 	if rest == "files" && r.Method == http.MethodGet {

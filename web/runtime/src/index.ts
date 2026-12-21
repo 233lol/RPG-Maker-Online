@@ -4,6 +4,9 @@ import { installShims } from "./nw";
 import { Syncer, SyncSnapshot } from "./sync";
 import { StorageSyncer, StorageBootEntry } from "./storage_sync";
 import { RuntimeUI } from "./ui";
+import { GamepadController } from "./gamepad";
+import { PrefsStore, type RuntimePrefs } from "./prefs";
+import { PrefsPanel } from "./prefs_panel";
 import { base64ToBytes, utf8Decode, utf8Encode } from "./util";
 import { VirtualFS } from "./vfs";
 
@@ -15,6 +18,8 @@ interface Boot {
   files: { name: string; version: number; data: string }[];
   tombstones?: { name: string; version: number }[];
   storage?: StorageBootEntry[];
+  prefs?: Record<string, any>;
+  prefsVersion?: number;
   managerUrl: string;
   maxSaveBytes: number;
 }
@@ -163,6 +168,28 @@ declare global {
   ui = new RuntimeUI(syncer, boot.managerUrl || "/");
   syncer.subscribe((snap: SyncSnapshot) => ui?.update(snap));
 
+  // ---------- per-game cloud runtime preferences ----------
+  const prefsStore = new PrefsStore(boot.apiBase, boot.prefs, boot.prefsVersion || 0);
+  const gamepad = new GamepadController();
+  let prefsPanel: PrefsPanel | null = null;
+  const applyPrefs = (prefs: RuntimePrefs) => {
+    try {
+      ui?.touch.applyLayout(prefs.layout === "left" ? "left" : "default");
+      ui?.touch.applyKeyMap(prefs.keys);
+      ui?.touch.applyPreference(prefs.touch || "auto");
+    } catch {
+      /* touch pad unavailable */
+    }
+    gamepad.setEnabled(prefs.gamepad !== false);
+    prefsPanel?.setTouchVisible(!!ui?.touch.isShown);
+  };
+  prefsPanel = new PrefsPanel(prefsStore, applyPrefs);
+  ui.touch.onToggle = (visible) => {
+    prefsStore.update({ touch: visible ? "on" : "off" });
+    prefsPanel?.setTouchVisible(visible);
+  };
+  applyPrefs(prefsStore.prefs);
+
   // ---------- start recovery + sync ----------
   syncer.start();
 
@@ -297,6 +324,7 @@ declare global {
     fs: fsModule,
     syncer,
     storageSyncer,
+    prefs: prefsStore,
     Buffer,
     quit,
     flush: (ms = 5000) => syncer.waitIdle(ms),

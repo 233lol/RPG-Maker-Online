@@ -1,0 +1,113 @@
+// Per-user/game runtime preferences synced to the server. The boot payload
+// carries the cloud copy; changes are posted to /_rmo/api/prefs (last write
+// wins) and mirrored into localStorage as an offline fallback.
+
+export type TouchButtonId = "up" | "down" | "left" | "right" | "a" | "b" | "menu" | "fast";
+export type TouchVisibility = "auto" | "on" | "off";
+export type TouchLayout = "default" | "left";
+
+export interface RuntimePrefs {
+  touch?: TouchVisibility;
+  layout?: TouchLayout;
+  keys?: Partial<Record<TouchButtonId, number>>;
+  gamepad?: boolean;
+}
+
+export const DEFAULT_KEYS: Record<TouchButtonId, number> = {
+  up: 38,
+  down: 40,
+  left: 37,
+  right: 39,
+  a: 90,
+  b: 88,
+  menu: 27,
+  fast: 16,
+};
+
+const LOCAL_KEY = "__rmo_runtime_prefs__";
+
+export function normalizePrefs(input: any): RuntimePrefs {
+  const raw = input && typeof input === "object" ? input : {};
+  const out: RuntimePrefs = {};
+  if (raw.touch === "auto" || raw.touch === "on" || raw.touch === "off") out.touch = raw.touch;
+  if (raw.layout === "default" || raw.layout === "left") out.layout = raw.layout;
+  if (typeof raw.gamepad === "boolean") out.gamepad = raw.gamepad;
+  if (raw.keys && typeof raw.keys === "object") {
+    const keys: Partial<Record<TouchButtonId, number>> = {};
+    for (const id of Object.keys(DEFAULT_KEYS) as TouchButtonId[]) {
+      const v = Number(raw.keys[id]);
+      if (Number.isInteger(v) && v > 0 && v < 256) keys[id] = v;
+    }
+    if (Object.keys(keys).length) out.keys = keys;
+  }
+  return out;
+}
+
+export class PrefsStore {
+  prefs: RuntimePrefs;
+  version: number;
+  private apiBase: string;
+  private saving = false;
+  private pending = false;
+
+  constructor(apiBase: string, bootPrefs: any, bootVersion: number) {
+    this.apiBase = apiBase;
+    this.version = bootVersion || 0;
+    if (this.version > 0) {
+      this.prefs = normalizePrefs(bootPrefs);
+    } else {
+      let local: any = null;
+      try {
+        const raw = localStorage.getItem(LOCAL_KEY);
+        if (raw) local = JSON.parse(raw);
+      } catch {
+        /* ignore */
+      }
+      this.prefs = normalizePrefs(local || bootPrefs);
+      // Adopt legacy local prefs into the cloud on first boot when present.
+      if (local) void this.push();
+    }
+  }
+
+  update(patch: Partial<RuntimePrefs>) {
+    this.prefs = normalizePrefs({ ...this.prefs, ...patch });
+    try {
+      localStorage.setItem(LOCAL_KEY, JSON.stringify(this.prefs));
+    } catch {
+      /* ignore */
+    }
+    void this.push();
+  }
+
+  private async push() {
+    if (this.saving) {
+      this.pending = true;
+      return;
+    }
+    this.saving = true;
+    try {
+      const res = await fetch(this.apiBase + "/prefs", {
+        method: "POST",
+        credentials: "same-origin",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ prefs: this.prefs }),
+      });
+      if (res.ok) {
+        try {
+          const data = await res.json();
+          if (typeof data.version === "number") this.version = data.version;
+        } catch {
+          /* ignore */
+        }
+      }
+    } catch {
+      /* offline: local copy remains, next change retries */
+    } finally {
+      this.saving = false;
+      if (this.pending) {
+        this.pending = false;
+        void this.push();
+      }
+    }
+  }
+}
