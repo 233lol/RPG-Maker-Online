@@ -27,17 +27,13 @@ var viewportMetaRe = regexp.MustCompile(`(?i)<meta\b[^>]*\bname\s*=\s*["']viewpo
 const gameViewportMeta = `<meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no, viewport-fit=cover">`
 
 func runtimeScriptTagFor(base string) string {
-	return `<script src="` + html.EscapeString(base) + `/_rmo/runtime.js"></script>`
+	_, hash := runtimeAsset()
+	return `<script src="` + html.EscapeString(base) + `/_rmo/runtime.js?v=` + hash + `"></script>`
 }
 func bootScriptTagFor(base string) string {
-	return `<script src="` + html.EscapeString(base) + `/_rmo/boot.js"></script>`
+	_, hash := runtimeAsset()
+	return `<script src="` + html.EscapeString(base) + `/_rmo/boot.js?v=` + hash + `"></script>`
 }
-
-// Injected into a game's index.html when a cheat plugin directory is
-// available (either inside <webroot>/cheat or via -cheat-dir) and main.js /
-// index.html does not already load it. Waiting for the load event keeps the
-// engine's own script order intact without modifying any game file.
-const cheatLoaderTag = `<script>(function(){function load(){if(window.__CHEAT_APPLIED__||window.__RPG_CHEAT_UI_PATCH_LOADING__)return;var s=document.createElement("script");s.type="text/javascript";s.src="cheat/init/import.js";s.async=false;(document.body||document.head||document.documentElement).appendChild(s);}if(document.readyState==="complete")load();else window.addEventListener("load",load,{once:true});})();</script>`
 
 func injectHeadScript(raw []byte, tag string) []byte {
 	out := string(raw)
@@ -278,6 +274,7 @@ type runtimeBoot struct {
 	User           map[string]any        `json:"user"`
 	Virtual        map[string]any        `json:"virtual"`
 	Base           string                `json:"base,omitempty"`
+	Cheat          bool                  `json:"cheat,omitempty"`
 	APIBase        string                `json:"apiBase"`
 	Files          []bootFile            `json:"files"`
 	Tombstones     []SnapshotTombstone   `json:"tombstones"`
@@ -391,6 +388,37 @@ func (a *App) handleGameEnter(w http.ResponseWriter, r *http.Request, g Game, ba
 	http.Redirect(w, r, base+"/", http.StatusSeeOther)
 }
 
+func (a *App) gameCheatInjectionEnabled(g Game) bool {
+	if a.gameCheatDisabled(g) {
+		return false
+	}
+	root, err := os.OpenRoot(g.RootPath)
+	if err != nil {
+		return false
+	}
+	defer root.Close()
+	webRel, err := filepath.Rel(g.RootPath, g.WebRoot)
+	if err != nil {
+		return false
+	}
+	if !a.gameHasCheat(root, webRel) {
+		return false
+	}
+	idxRel := filepath.ToSlash(filepath.Join(webRel, "index.html"))
+	f, err := root.Open(filepath.FromSlash(idxRel))
+	if err != nil {
+		return false
+	}
+	raw, readErr := io.ReadAll(io.LimitReader(f, 8<<20))
+	f.Close()
+	if readErr != nil {
+		return false
+	}
+	return !cheatAlreadyReferenced(raw, root, webRel)
+}
+
+// serveInjectedIndex injects runtime scripts into index.html; the runtime
+// itself loads the cheat UI entry when the boot payload enables it.
 func (a *App) serveInjectedIndex(w http.ResponseWriter, r *http.Request, g Game, u User, base string) {
 	root, err := os.OpenRoot(g.RootPath)
 	if err != nil {
@@ -418,10 +446,9 @@ func (a *App) serveInjectedIndex(w http.ResponseWriter, r *http.Request, g Game,
 
 	// Boot data is fetched by a separate, ETag-validated script so the index
 	// response stays small and reloads can reuse the cached save snapshot.
+	// The runtime itself loads the cheat entry on window load when the boot
+	// payload enables it, avoiding inline scripts in the game HTML.
 	inject := bootScriptTagFor(base) + runtimeScriptTagFor(base)
-	if !a.gameCheatDisabled(g) && a.gameHasCheat(root, webRel) && !cheatAlreadyReferenced(raw, root, webRel) {
-		inject += cheatLoaderTag
-	}
 	out := injectGameHTML(raw, inject)
 	out = rewritePathModeHTML(out, base)
 	w.Header().Set("X-RMO-Game", g.Key)
@@ -456,11 +483,11 @@ func storageLimitError(l StorageLimits) string {
 	return fmt.Sprintf("插件存储超出容量限制（最多 %d 条 / %s，单条 %s）", l.MaxEntries, total, value)
 }
 
-func bootStateETag(g Game, u User, managerURL, base string, maxSave int64, revision string, metas []SaveMeta, versions []StorageVersion, prefsVersion, globalPrefsVersion int64, limits StorageLimits) string {
+func bootStateETag(g Game, u User, managerURL, base string, maxSave int64, revision string, metas []SaveMeta, versions []StorageVersion, prefsVersion, globalPrefsVersion int64, limits StorageLimits, cheat bool) string {
 	var b strings.Builder
 	fmt.Fprintf(&b, "g:%d:%s:%s:%s:%d;", g.ID, g.Key, g.Name, g.Engine, g.UpdatedAt)
 	fmt.Fprintf(&b, "u:%d:%s;m:%s;base:%s;max:%d;rev:%s;", u.ID, u.Username, managerURL, base, maxSave, revision)
-	fmt.Fprintf(&b, "lim:%d:%d:%d;", limits.MaxEntries, limits.MaxTotalBytes, limits.MaxValueBytes)
+	fmt.Fprintf(&b, "lim:%d:%d:%d;cheat:%t;", limits.MaxEntries, limits.MaxTotalBytes, limits.MaxValueBytes, cheat)
 	fmt.Fprintf(&b, "gp:%d;", globalPrefsVersion)
 	for _, m := range metas {
 		fmt.Fprintf(&b, "f:%d:%s:%d:%s:%d:%t;", m.ID, m.Name, m.Version, m.SHA256, m.Size, m.Deleted)
@@ -539,6 +566,7 @@ func (a *App) buildBootPayload(g Game, u User, managerURL, base, revision string
 		PrefsVer:       prefsVersion,
 		GlobalPrefs:    globalPrefs,
 		GlobalPrefsVer: globalPrefsVersion,
+		Cheat:          a.gameCheatInjectionEnabled(g),
 		Manager:        managerURL,
 		MaxSave:        a.cfg.MaxSaveBytes,
 		Revision:       revision,
@@ -577,7 +605,8 @@ func (a *App) serveBootJS(w http.ResponseWriter, r *http.Request, g Game, u User
 		return
 	}
 	limits := a.store.StorageLimits()
-	etag := bootStateETag(g, u, managerURL, base, a.cfg.MaxSaveBytes, revision, metas, versions, prefsVersion, globalPrefsVersion, limits)
+	cheat := a.gameCheatInjectionEnabled(g)
+	etag := bootStateETag(g, u, managerURL, base, a.cfg.MaxSaveBytes, revision, metas, versions, prefsVersion, globalPrefsVersion, limits, cheat)
 	if etagMatches(r.Header.Get("If-None-Match"), etag) {
 		w.Header().Set("ETag", etag)
 		w.Header().Set("Cache-Control", "private, no-cache")
@@ -604,7 +633,7 @@ func (a *App) serveBootJS(w http.ResponseWriter, r *http.Request, g Game, u User
 	for i, e := range storage {
 		dataVersions[i] = StorageVersion{Key: e.Key, Version: e.Version}
 	}
-	responseEtag := bootStateETag(g, u, managerURL, base, a.cfg.MaxSaveBytes, revision, dataMetas, dataVersions, prefsVersion, globalPrefsVersion, limits)
+	responseEtag := bootStateETag(g, u, managerURL, base, a.cfg.MaxSaveBytes, revision, dataMetas, dataVersions, prefsVersion, globalPrefsVersion, limits, cheat)
 	if etagMatches(r.Header.Get("If-None-Match"), responseEtag) {
 		w.Header().Set("ETag", responseEtag)
 		w.Header().Set("Cache-Control", "private, no-cache")

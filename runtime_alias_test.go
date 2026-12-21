@@ -31,7 +31,7 @@ func TestIndexAliasesUseRuntimeUser(t *testing.T) {
 			t.Fatalf("GET %s status = %d", target, res.StatusCode)
 		}
 		html := readBody(t, res)
-		if !strings.Contains(html, `src="/_rmo/boot.js"`) || !strings.Contains(html, `src="/_rmo/runtime.js"`) {
+		if !strings.Contains(html, `src="/_rmo/boot.js?v=`) || !strings.Contains(html, `src="/_rmo/runtime.js?v=`) {
 			t.Fatalf("GET %s missing runtime script tags", target)
 		}
 	}

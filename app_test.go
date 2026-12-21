@@ -338,7 +338,7 @@ func TestLaunchInjectAndRuntimeSaveFlow(t *testing.T) {
 		t.Fatalf("index status = %d", res.StatusCode)
 	}
 	html := readBody(t, res)
-	for _, want := range []string{`src="/_rmo/boot.js"`, `src="/_rmo/runtime.js"`, `width=device-width`, `viewport-fit=cover`} {
+	for _, want := range []string{`/_rmo/boot.js?v=`, `/_rmo/runtime.js?v=`, `width=device-width`, `viewport-fit=cover`} {
 		if !strings.Contains(html, want) {
 			t.Errorf("injected html missing %q", want)
 		}
@@ -511,10 +511,12 @@ func TestCheatPluginInjectionAndStaticServing(t *testing.T) {
 	if env.app.cheatEmbedded {
 		res := env.request(http.MethodGet, host, "/", nil, cookies, nil)
 		html := readBody(t, res)
-		for _, want := range []string{`src="cheat/init/import.js"`, "window.__CHEAT_APPLIED__"} {
-			if !strings.Contains(html, want) {
-				t.Errorf("bundled cheat loader injection missing %q", want)
-			}
+		if !strings.Contains(html, `/_rmo/boot.js`) || !strings.Contains(html, `/_rmo/runtime.js`) {
+			t.Errorf("runtime script injection missing: %s", html)
+		}
+		res = env.request(http.MethodGet, host, "/_rmo/boot.js", nil, cookies, nil)
+		if bootJS := readBody(t, res); !strings.Contains(bootJS, `"cheat":true`) {
+			t.Errorf("boot payload missing cheat flag: %s", bootJS)
 		}
 		res = env.request(http.MethodGet, host, "/cheat/init/import.js", nil, cookies, nil)
 		if body := readBody(t, res); res.StatusCode != 200 || len(body) < 100 {
@@ -524,7 +526,7 @@ func TestCheatPluginInjectionAndStaticServing(t *testing.T) {
 		if res.StatusCode != 200 {
 			t.Fatalf("bundled standalone.html status = %d", res.StatusCode)
 		}
-		if childHTML := readBody(t, res); !strings.Contains(childHTML, `src="/_rmo/runtime.js"`) {
+		if childHTML := readBody(t, res); !strings.Contains(childHTML, `src="/_rmo/runtime.js?v=`) {
 			t.Error("bundled cheat child HTML missing runtime.js injection")
 		}
 	} else {
@@ -537,6 +539,10 @@ func TestCheatPluginInjectionAndStaticServing(t *testing.T) {
 	html := readBody(t, res)
 	if strings.Contains(html, "cheat/init/import.js") {
 		t.Fatal("cheat loader injected while -no-cheat is set")
+	}
+	res = env.request(http.MethodGet, host, "/_rmo/boot.js", nil, cookies, nil)
+	if bootJS := readBody(t, res); strings.Contains(bootJS, `"cheat":true`) {
+		t.Fatal("boot payload enabled cheat while -no-cheat is set")
 	}
 	res = env.request(http.MethodGet, host, "/cheat/init/import.js", nil, cookies, nil)
 	if res.StatusCode != 404 {
@@ -551,10 +557,12 @@ func TestCheatPluginInjectionAndStaticServing(t *testing.T) {
 	mustWrite("www/cheat/standalone.html", "<!doctype html><html><head><title>Cheat</title></head><body><script type=module src='init/standalone.js'></script></body></html>")
 	res = env.request(http.MethodGet, host, "/", nil, cookies, nil)
 	html = readBody(t, res)
-	for _, want := range []string{`src="cheat/init/import.js"`, "window.__CHEAT_APPLIED__"} {
-		if !strings.Contains(html, want) {
-			t.Errorf("cheat loader injection missing %q", want)
-		}
+	if strings.Contains(html, "window.__RPG_CHEAT_UI_PATCH_LOADING__") {
+		t.Error("inline cheat loader should not be injected")
+	}
+	res = env.request(http.MethodGet, host, "/_rmo/boot.js", nil, cookies, nil)
+	if bootJS := readBody(t, res); !strings.Contains(bootJS, `"cheat":true`) {
+		t.Error("local game cheat folder should enable cheat flag in boot payload")
 	}
 
 	// Cheat static asset is served from the game webroot.
@@ -570,7 +578,7 @@ func TestCheatPluginInjectionAndStaticServing(t *testing.T) {
 		t.Fatalf("standalone status = %d", res.StatusCode)
 	}
 	childHTML := readBody(t, res)
-	if !strings.Contains(childHTML, `src="/_rmo/runtime.js"`) {
+	if !strings.Contains(childHTML, `src="/_rmo/runtime.js?v=`) {
 		t.Error("child HTML missing runtime.js injection")
 	}
 
@@ -579,7 +587,11 @@ func TestCheatPluginInjectionAndStaticServing(t *testing.T) {
 	res = env.request(http.MethodGet, host, "/", nil, cookies, nil)
 	html = readBody(t, res)
 	if strings.Contains(html, "window.__RPG_CHEAT_UI_PATCH_LOADING__") {
-		t.Error("cheat loader injected even though main.js already references import.js")
+		t.Error("inline cheat loader should never be injected")
+	}
+	res = env.request(http.MethodGet, host, "/_rmo/boot.js", nil, cookies, nil)
+	if bootJS := readBody(t, res); strings.Contains(bootJS, `"cheat":true`) {
+		t.Error("cheat flag should be off when main.js already references import.js")
 	}
 
 	// -cheat-dir serves /cheat/* for games that do not contain the plugin.
@@ -604,8 +616,12 @@ func TestCheatPluginInjectionAndStaticServing(t *testing.T) {
 	}
 	res = env.request(http.MethodGet, host, "/", nil, cookies, nil)
 	html = readBody(t, res)
-	if !strings.Contains(html, `src="cheat/init/import.js"`) {
-		t.Error("-cheat-dir did not trigger cheat loader injection")
+	if strings.Contains(html, "cheat/init/import.js") {
+		t.Error("inline cheat loader should not be injected")
+	}
+	res = env.request(http.MethodGet, host, "/_rmo/boot.js", nil, cookies, nil)
+	if bootJS := readBody(t, res); !strings.Contains(bootJS, `"cheat":true`) {
+		t.Error("-cheat-dir did not enable cheat in boot payload")
 	}
 }
 
@@ -875,7 +891,7 @@ func TestStaticAssetCachingAndGzip(t *testing.T) {
 	htmlBody, _ := io.ReadAll(zr)
 	zr.Close()
 	res.Body.Close()
-	if !strings.Contains(string(htmlBody), `src="/_rmo/boot.js"`) {
+	if !strings.Contains(string(htmlBody), `/_rmo/boot.js?v=`) {
 		t.Fatal("gzipped index HTML missing boot script tag")
 	}
 }

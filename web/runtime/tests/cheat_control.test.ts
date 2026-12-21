@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { isCheatMenuAvailable, openCheatMenu } from "../src/cheat_control.ts";
+import { isCheatMenuAvailable, isCheatMenuOpen, isCheatMenuReady, openCheatMenu, toggleCheatMenu } from "../src/cheat_control.ts";
 
 test("cheat menu shortcut is only dispatched when the plugin applied", () => {
   const events: any[] = [];
@@ -42,6 +42,70 @@ test("openCheatMenu dispatches a Ctrl+C keydown/keyup pair", () => {
       ["keyup", "c", "KeyC", true, 67],
     ]
   );
+});
+
+test("openCheatMenu calls the mounted Vue cheat controller directly", () => {
+  const opened: string[] = [];
+  const controller = { openCheatModal: () => opened.push("open") };
+  const mainVNode = { component: { proxy: controller, subTree: null } };
+  const vmainVNode = { component: { proxy: {}, subTree: mainVNode } };
+  const rootVNode = { component: { proxy: {}, subTree: vmainVNode } };
+  const win = {
+    __CHEAT_APPLIED__: true,
+    document: {
+      getElementById(id: string) {
+        return id === "app" ? { __vue_app__: { _container: { _vnode: rootVNode } } } : null;
+      },
+      body: {
+        dispatchEvent() {
+          throw new Error("keyboard fallback should not run");
+        },
+      },
+    },
+    dispatchEvent() {
+      throw new Error("keyboard fallback should not run");
+    },
+  };
+  assert.equal(isCheatMenuReady(win), true);
+  assert.equal(openCheatMenu(win), true);
+  assert.deepEqual(opened, ["open"]);
+});
+
+test("toggleCheatMenu opens and closes through the controller", () => {
+  let open = false;
+  const calls: string[] = [];
+  const controller = {
+    openCheatModal: () => {
+      open = true;
+      calls.push("open");
+    },
+    closeCheatModal: () => {
+      open = false;
+      calls.push("close");
+    },
+    toggleCheatModal: () => {
+      open = !open;
+      calls.push("toggle");
+    },
+  };
+  const vnode = { component: { proxy: controller, subTree: null } };
+  const win = {
+    __CHEAT_APPLIED__: true,
+    document: {
+      getElementById(id: string) {
+        return id === "app" ? { __vue_app__: { _container: { _vnode: vnode } } } : null;
+      },
+      querySelector(selector: string) {
+        return selector.includes(".cheat-window") && open ? {} : null;
+      },
+    },
+  };
+  assert.equal(isCheatMenuOpen(win), false);
+  assert.equal(toggleCheatMenu(win), true);
+  assert.equal(isCheatMenuOpen(win), true);
+  assert.equal(toggleCheatMenu(win), true);
+  assert.equal(isCheatMenuOpen(win), false);
+  assert.deepEqual(calls, ["open", "close"]);
 });
 
 test("openCheatMenu fixes keyCode on browser KeyboardEvent objects", () => {

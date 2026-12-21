@@ -120,7 +120,7 @@ func TestPathRoutingServesGameUnderPlayPrefix(t *testing.T) {
 	if res.StatusCode != 200 || res.Header.Get("X-RMO-Game") != env.game.Key {
 		t.Fatalf("game index status=%d header=%q", res.StatusCode, res.Header.Get("X-RMO-Game"))
 	}
-	if !strings.Contains(html, `src="`+base+`/_rmo/boot.js"`) || !strings.Contains(html, `src="`+base+`/_rmo/runtime.js"`) {
+	if !strings.Contains(html, `src="`+base+`/_rmo/boot.js?v=`) || !strings.Contains(html, `src="`+base+`/_rmo/runtime.js?v=`) {
 		t.Fatalf("index missing prefixed runtime scripts: %s", html)
 	}
 
@@ -181,7 +181,7 @@ func TestPathRoutingServesGameUnderPlayPrefix(t *testing.T) {
 	}
 	res = env.request(http.MethodGet, "localhost", base+"/child.html", nil, []*http.Cookie{rt}, nil)
 	childHTML := readBody(t, res)
-	if res.StatusCode != 200 || !strings.Contains(childHTML, `src="`+base+`/_rmo/runtime.js"`) {
+	if res.StatusCode != 200 || !strings.Contains(childHTML, `src="`+base+`/_rmo/runtime.js?v=`) {
 		t.Fatalf("child page %d missing prefixed runtime script: %s", res.StatusCode, childHTML)
 	}
 
@@ -264,12 +264,12 @@ func TestBothRoutingKeepsHostAndPathBootSeparate(t *testing.T) {
 	// Both request styles serve the game root with the matching injected tags.
 	res = env.request(http.MethodGet, host, "/", nil, []*http.Cookie{hostCookie}, nil)
 	hostHTML := readBody(t, res)
-	if !strings.Contains(hostHTML, `src="/_rmo/runtime.js"`) || !strings.Contains(hostHTML, `src="/_rmo/boot.js"`) {
+	if !strings.Contains(hostHTML, `src="/_rmo/runtime.js?v=`) || !strings.Contains(hostHTML, `src="/_rmo/boot.js?v=`) {
 		t.Fatalf("host index missing root-relative scripts")
 	}
 	res = env.request(http.MethodGet, "localhost", base+"/", nil, []*http.Cookie{pathCookie}, nil)
 	pathHTML := readBody(t, res)
-	if !strings.Contains(pathHTML, `src="`+base+`/_rmo/runtime.js"`) {
+	if !strings.Contains(pathHTML, `src="`+base+`/_rmo/runtime.js?v=`) {
 		t.Fatalf("path index missing prefixed runtime script")
 	}
 }

@@ -1,8 +1,73 @@
-// The bundled cheat plugin only listens for its global shortcut; the runtime
-// settings panel uses the same Ctrl+C shortcut path so users without a
-// physical keyboard (or unaware of the shortcut) can still open it.
+// The bundled cheat plugin exposes its controller through the mounted Vue
+// component, so the runtime settings panel can open it directly without
+// depending on keyboard shortcut configuration or focus handling.
 export function isCheatMenuAvailable(win: any = typeof window !== "undefined" ? window : null): boolean {
   return !!win && win.__CHEAT_APPLIED__ === true;
+}
+
+function findCheatController(win: any): any {
+  try {
+    const root = win.document && typeof win.document.getElementById === "function" ? win.document.getElementById("app") : null;
+    const app = root && root.__vue_app__;
+    const vnode = app && app._container ? app._container._vnode : null;
+    if (!vnode) return null;
+    const seen = new Set<any>();
+    const walk = (v: any, depth: number): any => {
+      if (!v || typeof v !== "object" || seen.has(v) || depth > 24) return null;
+      seen.add(v);
+      const inst = v.component;
+      if (inst) {
+        const proxy = inst.proxy;
+        if (proxy && typeof proxy.openCheatModal === "function") return proxy;
+        if (proxy && typeof proxy.toggleCheatModal === "function") return proxy;
+        const sub = walk(inst.subTree, depth + 1);
+        if (sub) return sub;
+      }
+      if (Array.isArray(v.children)) {
+        for (const child of v.children) {
+          const found = walk(child, depth + 1);
+          if (found) return found;
+        }
+      }
+      return null;
+    };
+    return walk(vnode, 0);
+  } catch {
+    return null;
+  }
+}
+
+export function cheatDiagnostics(win: any = typeof window !== "undefined" ? window : null): string {
+  try {
+    const doc = win && win.document;
+    const app = doc && typeof doc.getElementById === "function" ? doc.getElementById("app") : null;
+    const scripts = doc
+      ? Array.from(doc.scripts || [])
+          .map((s: any) => String((s && s.src) || ""))
+          .filter((src) => src.includes("/cheat/"))
+          .slice(0, 6)
+      : [];
+    return JSON.stringify({
+      applied: !!(win && win.__CHEAT_APPLIED__),
+      loading: !!(win && win.__RPG_CHEAT_UI_PATCH_LOADING__),
+      bootCheat: !!(win && win.__RMO_BOOT__ && win.__RMO_BOOT__.cheat),
+      controller: !!findCheatController(win),
+      open: isCheatMenuOpen(win),
+      app: !!app,
+      appStyle: app ? String(app.getAttribute("style") || "").slice(0, 120) : "",
+      vapp: !!(doc && typeof doc.querySelector === "function" && doc.querySelector("#app .v-application")),
+      ready: doc ? doc.readyState : "",
+      scripts,
+    });
+  } catch (e: any) {
+    return JSON.stringify({ error: String((e && e.message) || e) });
+  }
+}
+
+export function isCheatMenuReady(win: any = typeof window !== "undefined" ? window : null): boolean {
+  if (!isCheatMenuAvailable(win)) return false;
+  if (!win.document) return true;
+  return !!findCheatController(win);
 }
 
 function makeShortcutEvent(win: any, type: "keydown" | "keyup"): any {
@@ -45,8 +110,54 @@ function makeShortcutEvent(win: any, type: "keydown" | "keyup"): any {
   return ev;
 }
 
+export function isCheatMenuOpen(win: any = typeof window !== "undefined" ? window : null): boolean {
+  try {
+    return !!win && !!win.document && typeof win.document.querySelector === "function" && !!win.document.querySelector("#app .cheat-window, .cheat-window");
+  } catch {
+    return false;
+  }
+}
+
+export function toggleCheatMenu(win: any = typeof window !== "undefined" ? window : null): boolean {
+  if (!isCheatMenuAvailable(win)) return false;
+  const controller = findCheatController(win);
+  if (controller) {
+    try {
+      if (isCheatMenuOpen(win)) {
+        if (typeof controller.closeCheatModal === "function") {
+          controller.closeCheatModal();
+          return true;
+        }
+      } else if (typeof controller.openCheatModal === "function") {
+        controller.openCheatModal();
+        return true;
+      }
+      if (typeof controller.toggleCheatModal === "function") {
+        controller.toggleCheatModal();
+        return true;
+      }
+    } catch {
+      /* fall through to keyboard shortcut */
+    }
+  }
+  return openCheatMenu(win);
+}
+
 export function openCheatMenu(win: any = typeof window !== "undefined" ? window : null): boolean {
   if (!isCheatMenuAvailable(win)) return false;
+  const controller = findCheatController(win);
+  if (controller) {
+    try {
+      if (typeof controller.openCheatModal === "function") {
+        controller.openCheatModal();
+      } else {
+        controller.toggleCheatModal();
+      }
+      return true;
+    } catch {
+      /* fall back to the keyboard shortcut */
+    }
+  }
   try {
     const target = win.document && win.document.body ? win.document.body : win;
     target.dispatchEvent(makeShortcutEvent(win, "keydown"));

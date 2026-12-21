@@ -12,13 +12,14 @@ import { DiagnosticsReporter, FpsMeter, installConsoleCapture } from "./diagnost
 import { VirtualFS } from "./vfs";
 import { installStorageScope } from "./scope_storage";
 import { installPathModeAssetRewrite } from "./url_base";
-import { isCheatMenuAvailable, openCheatMenu } from "./cheat_control";
+import { cheatDiagnostics, isCheatMenuOpen, isCheatMenuReady, openCheatMenu, toggleCheatMenu } from "./cheat_control";
 
 interface Boot {
   game: { id: number; key: string; name: string; engine: string };
   user: { id: number; username: string };
   virtual: { root: string; webroot: string };
   base?: string;
+  cheat?: boolean;
   apiBase: string;
   files: { name: string; version: number; data?: string }[];
   tombstones?: { name: string; version: number }[];
@@ -505,11 +506,18 @@ declare global {
     {
       onSyncNow: () => syncer.syncNow(),
       onOpenCheat: () => {
-        if (!openCheatMenu(window as any)) {
+        const ok = openCheatMenu(window as any);
+        if (!ok) {
+          reportEvent("warn", "cheat open failed: " + cheatDiagnostics(window));
           ui?.notify(tr("未检测到内置作弊菜单，可能已被管理员禁用。", "Built-in cheat menu is unavailable; it may be disabled for this game."));
+        } else {
+          window.setTimeout(() => {
+            if (!isCheatMenuOpen(window as any)) {
+              reportEvent("warn", "cheat open requested but modal not visible: " + cheatDiagnostics(window));
+            }
+          }, 500);
         }
       },
-      isCheatMenuAvailable: () => isCheatMenuAvailable(window as any),
       onReturnToManager: () => quit(),
       onEditTouchLayout: () => {
         ui?.touch.beginEdit();
@@ -714,7 +722,68 @@ declare global {
     }
   });
 
+  // ---------- Load bundled cheat UI after the game has finished loading ----------
+  let cheatLoadRequested = false;
+  const loadCheat = () => {
+    if (!boot.cheat || cheatLoadRequested) return;
+    if ((window as any).__CHEAT_APPLIED__ || (window as any).__RPG_CHEAT_UI_PATCH_LOADING__) return;
+    cheatLoadRequested = true;
+    try {
+      const s = document.createElement("script");
+      s.type = "text/javascript";
+      s.src = assetBase + "/cheat/init/import.js";
+      s.async = false;
+      s.onerror = () => {
+        reportEvent("error", "Failed to load cheat UI entry: " + cheatDiagnostics(window));
+        cheatLoadRequested = false;
+      };
+      (document.body || document.head || document.documentElement).appendChild(s);
+      window.setTimeout(() => {
+        if (!(window as any).__CHEAT_APPLIED__) {
+          reportEvent("warn", "cheat loader did not apply: " + cheatDiagnostics(window));
+          cheatLoadRequested = false;
+        }
+      }, 2000);
+    } catch (e: any) {
+      cheatLoadRequested = false;
+      reportEvent("error", "Failed to start cheat UI: " + (e && e.message ? e.message : String(e)));
+    }
+  };
+  if (boot.cheat) {
+    if (document.readyState === "complete") loadCheat();
+    else {
+      window.addEventListener("load", loadCheat, { once: true });
+      window.setTimeout(loadCheat, 2500);
+    }
+  }
+
   // ---------- Cheat UI shortcuts while an off-screen input keeps focus ----------
+  // Handle Ctrl+C directly through the mounted cheat controller so it works
+  // even when the game keeps focus elsewhere or the plugin shortcut config was
+  // customized; skip editable fields so normal copy still works.
+  window.addEventListener(
+    "keydown",
+    (ev) => {
+      if (ev.repeat || !ev.ctrlKey || ev.altKey || ev.metaKey || ev.shiftKey) return;
+      if (String(ev.key || "").toLowerCase() !== "c" && ev.keyCode !== 67) return;
+      const t = ev.target as HTMLElement | null;
+      if (t && (t.tagName === "INPUT" || t.tagName === "TEXTAREA" || t.tagName === "SELECT" || t.isContentEditable)) return;
+      if (!isCheatMenuReady(window as any)) return;
+      ev.preventDefault();
+      ev.stopImmediatePropagation();
+      const ok = toggleCheatMenu(window as any);
+      if (!ok) {
+        reportEvent("warn", "cheat shortcut failed: " + cheatDiagnostics(window));
+      } else {
+        window.setTimeout(() => {
+          if (!isCheatMenuOpen(window as any)) {
+            reportEvent("warn", "cheat shortcut requested but modal not visible: " + cheatDiagnostics(window));
+          }
+        }, 500);
+      }
+    },
+    true
+  );
   // Some games / name-entry plugins keep focus on a visually hidden <input>.
   // The Cheat UI intentionally ignores shortcuts inside editable elements, so
   // modifier shortcuts would never reach it. Retarget those events to window
@@ -770,6 +839,7 @@ declare global {
   cheatIdleStyle.textContent = `#app[data-rmo-cheat-idle="1"]{pointer-events:none !important;}`;
   (document.head || document.documentElement).appendChild(cheatIdleStyle);
   const syncCheatIdle = () => {
+    prefsPanel?.setCheatVisible(isCheatMenuReady(window as any));
     if (!(window as any).__CHEAT_APPLIED__) return;
     const app = document.getElementById("app");
     if (!app) return;
