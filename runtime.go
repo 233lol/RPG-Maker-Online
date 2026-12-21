@@ -274,21 +274,23 @@ type runtimeStorageUsage struct {
 }
 
 type runtimeBoot struct {
-	Game          map[string]any        `json:"game"`
-	User          map[string]any        `json:"user"`
-	Virtual       map[string]any        `json:"virtual"`
-	Base          string                `json:"base,omitempty"`
-	APIBase       string                `json:"apiBase"`
-	Files         []bootFile            `json:"files"`
-	Tombstones    []SnapshotTombstone   `json:"tombstones"`
-	Storage       []StorageEntry        `json:"storage,omitempty"`
-	StorageLimits *runtimeStorageLimits `json:"storageLimits,omitempty"`
-	StorageUsage  *runtimeStorageUsage  `json:"storageUsage,omitempty"`
-	Prefs         json.RawMessage       `json:"prefs,omitempty"`
-	PrefsVer      int64                 `json:"prefsVersion,omitempty"`
-	Manager       string                `json:"managerUrl"`
-	MaxSave       int64                 `json:"maxSaveBytes"`
-	Revision      string                `json:"runtimeVersion"`
+	Game           map[string]any        `json:"game"`
+	User           map[string]any        `json:"user"`
+	Virtual        map[string]any        `json:"virtual"`
+	Base           string                `json:"base,omitempty"`
+	APIBase        string                `json:"apiBase"`
+	Files          []bootFile            `json:"files"`
+	Tombstones     []SnapshotTombstone   `json:"tombstones"`
+	Storage        []StorageEntry        `json:"storage,omitempty"`
+	StorageLimits  *runtimeStorageLimits `json:"storageLimits,omitempty"`
+	StorageUsage   *runtimeStorageUsage  `json:"storageUsage,omitempty"`
+	Prefs          json.RawMessage       `json:"prefs,omitempty"`
+	PrefsVer       int64                 `json:"prefsVersion,omitempty"`
+	GlobalPrefs    json.RawMessage       `json:"globalPrefs,omitempty"`
+	GlobalPrefsVer int64                 `json:"globalPrefsVersion,omitempty"`
+	Manager        string                `json:"managerUrl"`
+	MaxSave        int64                 `json:"maxSaveBytes"`
+	Revision       string                `json:"runtimeVersion"`
 }
 
 type bootFile struct {
@@ -454,11 +456,12 @@ func storageLimitError(l StorageLimits) string {
 	return fmt.Sprintf("插件存储超出容量限制（最多 %d 条 / %s，单条 %s）", l.MaxEntries, total, value)
 }
 
-func bootStateETag(g Game, u User, managerURL, base string, maxSave int64, revision string, metas []SaveMeta, versions []StorageVersion, prefsVersion int64, limits StorageLimits) string {
+func bootStateETag(g Game, u User, managerURL, base string, maxSave int64, revision string, metas []SaveMeta, versions []StorageVersion, prefsVersion, globalPrefsVersion int64, limits StorageLimits) string {
 	var b strings.Builder
 	fmt.Fprintf(&b, "g:%d:%s:%s:%s:%d;", g.ID, g.Key, g.Name, g.Engine, g.UpdatedAt)
 	fmt.Fprintf(&b, "u:%d:%s;m:%s;base:%s;max:%d;rev:%s;", u.ID, u.Username, managerURL, base, maxSave, revision)
 	fmt.Fprintf(&b, "lim:%d:%d:%d;", limits.MaxEntries, limits.MaxTotalBytes, limits.MaxValueBytes)
+	fmt.Fprintf(&b, "gp:%d;", globalPrefsVersion)
 	for _, m := range metas {
 		fmt.Fprintf(&b, "f:%d:%s:%d:%s:%d:%t;", m.ID, m.Name, m.Version, m.SHA256, m.Size, m.Deleted)
 	}
@@ -513,26 +516,32 @@ func (a *App) buildBootPayload(g Game, u User, managerURL, base, revision string
 		virtualWeb = "/rpg/www"
 	}
 	limits := a.store.StorageLimits()
+	globalPrefs, globalPrefsVersion, err := a.store.GetGlobalRuntimePrefs(u.ID)
+	if err != nil {
+		return nil, err
+	}
 	var storageBytes int64
 	for _, e := range storage {
 		storageBytes += int64(len(e.Value))
 	}
 	boot := runtimeBoot{
-		Game:          map[string]any{"id": g.ID, "key": g.Key, "name": g.Name, "engine": g.Engine},
-		User:          map[string]any{"id": u.ID, "username": u.Username},
-		Virtual:       map[string]any{"root": "/rpg", "webroot": virtualWeb},
-		Base:          base,
-		APIBase:       base + "/_rmo/api",
-		Files:         bootFiles,
-		Tombstones:    tombstones,
-		Storage:       storage,
-		StorageLimits: &runtimeStorageLimits{MaxEntries: limits.MaxEntries, MaxTotalBytes: limits.MaxTotalBytes, MaxValueBytes: limits.MaxValueBytes},
-		StorageUsage:  &runtimeStorageUsage{Count: len(storage), Bytes: storageBytes},
-		Prefs:         prefs,
-		PrefsVer:      prefsVersion,
-		Manager:       managerURL,
-		MaxSave:       a.cfg.MaxSaveBytes,
-		Revision:      revision,
+		Game:           map[string]any{"id": g.ID, "key": g.Key, "name": g.Name, "engine": g.Engine},
+		User:           map[string]any{"id": u.ID, "username": u.Username},
+		Virtual:        map[string]any{"root": "/rpg", "webroot": virtualWeb},
+		Base:           base,
+		APIBase:        base + "/_rmo/api",
+		Files:          bootFiles,
+		Tombstones:     tombstones,
+		Storage:        storage,
+		StorageLimits:  &runtimeStorageLimits{MaxEntries: limits.MaxEntries, MaxTotalBytes: limits.MaxTotalBytes, MaxValueBytes: limits.MaxValueBytes},
+		StorageUsage:   &runtimeStorageUsage{Count: len(storage), Bytes: storageBytes},
+		Prefs:          prefs,
+		PrefsVer:       prefsVersion,
+		GlobalPrefs:    globalPrefs,
+		GlobalPrefsVer: globalPrefsVersion,
+		Manager:        managerURL,
+		MaxSave:        a.cfg.MaxSaveBytes,
+		Revision:       revision,
 	}
 	jb, err := json.Marshal(boot)
 	if err != nil {
@@ -562,8 +571,13 @@ func (a *App) serveBootJS(w http.ResponseWriter, r *http.Request, g Game, u User
 		http.Error(w, "读取运行偏好失败", http.StatusInternalServerError)
 		return
 	}
+	_, globalPrefsVersion, err := a.store.GetGlobalRuntimePrefs(u.ID)
+	if err != nil {
+		http.Error(w, "读取运行偏好失败", http.StatusInternalServerError)
+		return
+	}
 	limits := a.store.StorageLimits()
-	etag := bootStateETag(g, u, managerURL, base, a.cfg.MaxSaveBytes, revision, metas, versions, prefsVersion, limits)
+	etag := bootStateETag(g, u, managerURL, base, a.cfg.MaxSaveBytes, revision, metas, versions, prefsVersion, globalPrefsVersion, limits)
 	if etagMatches(r.Header.Get("If-None-Match"), etag) {
 		w.Header().Set("ETag", etag)
 		w.Header().Set("Cache-Control", "private, no-cache")
@@ -590,7 +604,7 @@ func (a *App) serveBootJS(w http.ResponseWriter, r *http.Request, g Game, u User
 	for i, e := range storage {
 		dataVersions[i] = StorageVersion{Key: e.Key, Version: e.Version}
 	}
-	responseEtag := bootStateETag(g, u, managerURL, base, a.cfg.MaxSaveBytes, revision, dataMetas, dataVersions, prefsVersion, limits)
+	responseEtag := bootStateETag(g, u, managerURL, base, a.cfg.MaxSaveBytes, revision, dataMetas, dataVersions, prefsVersion, globalPrefsVersion, limits)
 	if etagMatches(r.Header.Get("If-None-Match"), responseEtag) {
 		w.Header().Set("ETag", responseEtag)
 		w.Header().Set("Cache-Control", "private, no-cache")
@@ -1031,6 +1045,10 @@ func (a *App) handleRuntimeAPI(w http.ResponseWriter, r *http.Request, g Game) {
 	}
 	if rest == "prefs" {
 		a.handleRuntimePrefs(w, r, u, g)
+		return
+	}
+	if rest == "prefs/global" {
+		a.handleGlobalRuntimePrefs(w, r, u)
 		return
 	}
 	if rest == "files" && r.Method == http.MethodGet {

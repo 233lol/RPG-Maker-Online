@@ -290,6 +290,9 @@ export class PrefsPanel {
       <div class="row"><label>${tr("显示 F5/F8 调试键", "Show F5/F8 debug keys")}</label>
         <input type="checkbox" data-field="showDebugKeys"${debugKeysVal ? " checked" : ""} />
       </div>
+      <div class="row"><label>${tr("保存时同时设为所有游戏默认", "Also save as default for all games")}</label>
+        <input type="checkbox" data-field="saveGlobal" />
+      </div>
       <div class="row"><label>${tr("自定义额外按键（键码:标签，逗号分隔）", "Custom extra keys (code:label, comma separated)")}</label>
         <input type="text" data-field="extraKeys" value="${extraKeysText.replace(/"/g, "&quot;")}" placeholder="117:F6, 118:F7" />
       </div>
@@ -354,6 +357,7 @@ export class PrefsPanel {
         <button type="button" class="btn ghost" data-action="orientation">${tr("锁定横屏", "Lock landscape")}</button>
         <button type="button" class="btn ghost" data-action="fullscreen">${document.fullscreenElement ? tr("退出全屏", "Exit fullscreen") : tr("进入全屏", "Enter fullscreen")}</button>
         <button type="button" class="btn ghost" data-action="manager">${tr("返回管理器", "Return to manager")}</button>
+        <button type="button" class="btn ghost" data-action="global-defaults">${tr("载入全局默认", "Load global defaults")}</button>
         <button type="button" class="btn ghost" data-action="clear-storage">${tr("清除插件存储", "Clear plugin storage")}</button>
         <button type="button" class="btn ghost" data-action="reset">${tr("恢复默认设置", "Reset defaults")}</button>
       </div>
@@ -511,6 +515,18 @@ export class PrefsPanel {
       this.onChange(this.store.prefs);
       close();
     });
+    modal.querySelector<HTMLButtonElement>('[data-action="global-defaults"]')?.addEventListener("click", (e) => {
+      const btn = e.currentTarget as HTMLButtonElement;
+      if (this.store.resetToGlobalDefaults()) {
+        this.onChange(this.store.prefs);
+        close();
+      } else {
+        btn.textContent = tr("尚未设置全局默认", "No global defaults saved");
+        setTimeout(() => {
+          if (btn.isConnected) btn.textContent = tr("载入全局默认", "Load global defaults");
+        }, 1600);
+      }
+    });
     const presetEl = modal.querySelector<HTMLTextAreaElement>('textarea[data-field="preset"]');
     modal.querySelector<HTMLButtonElement>('[data-action="export-preset"]')?.addEventListener("click", (e) => {
       const btn = e.currentTarget as HTMLButtonElement;
@@ -622,6 +638,8 @@ export class PrefsPanel {
       };
       this.store.update(next);
       this.onChange(this.store.prefs);
+      const saveGlobal = !!modal.querySelector<HTMLInputElement>('input[data-field="saveGlobal"]')?.checked;
+      if (saveGlobal) void this.store.saveGlobal();
       close();
     });
   }

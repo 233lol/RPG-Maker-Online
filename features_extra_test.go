@@ -86,6 +86,72 @@ func TestRuntimePrefsRoundtripAndBoot(t *testing.T) {
 	}
 }
 
+func TestGlobalRuntimePrefsAndBoot(t *testing.T) {
+	env := newTestEnv(t)
+	env.setupAndRegister()
+	_, rt := env.launchRuntime()
+	host := env.game.Key + ".localhost"
+	headers := map[string]string{"Content-Type": "application/json", "Origin": "http://" + host}
+
+	res := env.request(http.MethodGet, host, "/_rmo/api/prefs/global", nil, []*http.Cookie{rt}, nil)
+	if res.StatusCode != 200 {
+		t.Fatalf("GET global prefs status=%d body=%s", res.StatusCode, readBody(t, res))
+	}
+	var got struct {
+		Prefs   map[string]any `json:"prefs"`
+		Version int64          `json:"version"`
+	}
+	if err := json.NewDecoder(res.Body).Decode(&got); err != nil {
+		t.Fatal(err)
+	}
+	res.Body.Close()
+	if got.Version != 0 || len(got.Prefs) != 0 {
+		t.Fatalf("initial global prefs = %+v", got)
+	}
+
+	res = env.request(http.MethodPost, host, "/_rmo/api/prefs/global", []byte(`{"prefs":[1]}`), []*http.Cookie{rt}, headers)
+	if res.StatusCode != 400 {
+		t.Fatalf("invalid global prefs status=%d", res.StatusCode)
+	}
+	res.Body.Close()
+
+	globalBody := jsonBody(t, map[string]any{"prefs": map[string]any{"layout": "left", "keys": map[string]any{"a": 67}}})
+	res = env.request(http.MethodPost, host, "/_rmo/api/prefs/global", globalBody, []*http.Cookie{rt}, headers)
+	if res.StatusCode != 200 {
+		t.Fatalf("POST global prefs status=%d body=%s", res.StatusCode, readBody(t, res))
+	}
+	res.Body.Close()
+
+	// Per-game prefs stay empty while the user's global defaults are delivered in boot.
+	res = env.request(http.MethodGet, host, "/_rmo/boot.js", nil, []*http.Cookie{rt}, nil)
+	if res.StatusCode != 200 {
+		t.Fatalf("boot status=%d", res.StatusCode)
+	}
+	boot := readBody(t, res)
+	if !strings.Contains(boot, `"globalPrefsVersion":1`) || !strings.Contains(boot, `"layout":"left"`) {
+		t.Fatalf("boot missing global prefs: %s", boot)
+	}
+	gamePrefs, ver, err := env.store.GetRuntimePrefs(1, env.game.ID)
+	if err != nil || ver != 0 || string(gamePrefs) != "{}" {
+		t.Fatalf("per-game prefs changed by global save: %s v=%d err=%v", gamePrefs, ver, err)
+	}
+
+	// Updating global prefs changes the boot ETag so cached boot.js is refreshed.
+	res = env.request(http.MethodGet, host, "/_rmo/boot.js", nil, []*http.Cookie{rt}, nil)
+	etag := res.Header.Get("ETag")
+	res.Body.Close()
+	res = env.request(http.MethodPost, host, "/_rmo/api/prefs/global", jsonBody(t, map[string]any{"prefs": map[string]any{"layout": "default"}}), []*http.Cookie{rt}, headers)
+	if res.StatusCode != 200 {
+		t.Fatalf("second global prefs POST status=%d", res.StatusCode)
+	}
+	res.Body.Close()
+	res = env.request(http.MethodGet, host, "/_rmo/boot.js", nil, []*http.Cookie{rt}, map[string]string{"If-None-Match": etag})
+	boot2 := readBody(t, res)
+	if res.StatusCode != 200 || !strings.Contains(boot2, `"globalPrefsVersion":2`) {
+		t.Fatalf("boot after global change status=%d body=%s", res.StatusCode, boot2)
+	}
+}
+
 func TestAdminBatchUsersImportAndSaveBatchDelete(t *testing.T) {
 	env := newTestEnv(t)
 	env.setupAndRegister()

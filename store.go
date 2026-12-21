@@ -382,6 +382,12 @@ func (s *Store) migrate() error {
 			updated_at INTEGER NOT NULL,
 			PRIMARY KEY (user_id, game_id)
 		)`,
+		`CREATE TABLE IF NOT EXISTS global_runtime_prefs (
+			user_id INTEGER PRIMARY KEY REFERENCES users(id) ON DELETE CASCADE,
+			prefs TEXT NOT NULL DEFAULT '{}',
+			version INTEGER NOT NULL DEFAULT 1,
+			updated_at INTEGER NOT NULL
+		)`,
 		`CREATE TABLE IF NOT EXISTS game_storage (
 			user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
 			game_id INTEGER NOT NULL REFERENCES games(id) ON DELETE CASCADE,

@@ -78,6 +78,67 @@ test("runtime control presets serialize and parse safely", () => {
   assert.equal(parsePreset(JSON.stringify({ prefs: { layout: "nope" } })), null);
 });
 
+test("PrefsStore merges global defaults and can save or reset them", async () => {
+  const prevWindow = (globalThis as any).window;
+  const prevFetch = (globalThis as any).fetch;
+  const prevLS = (globalThis as any).localStorage;
+  const mem = new Map<string, string>();
+  const mockLS = {
+    getItem: (k: string) => (mem.has(k) ? mem.get(k)! : null),
+    setItem: (k: string, v: string) => void mem.set(k, String(v)),
+    removeItem: (k: string) => void mem.delete(k),
+    clear: () => mem.clear(),
+    key: (i: number) => Array.from(mem.keys())[i] ?? null,
+    get length() {
+      return mem.size;
+    },
+  };
+  (globalThis as any).window = { addEventListener() {} };
+  (globalThis as any).localStorage = mockLS;
+  const calls: any[] = [];
+  (globalThis as any).fetch = async (url: string, init?: any) => {
+    calls.push({ url, body: init?.body ? JSON.parse(init.body) : null });
+    return { ok: true, status: 200, json: async () => ({ version: calls.length }) };
+  };
+  try {
+    const store = new PrefsStore(
+      "/_rmo/api",
+      { touch: "off" },
+      2,
+      { layout: "left", keys: { a: 67 }, touch: "on", hideStatus: true },
+      5
+    );
+    assert.equal(store.prefs.touch, "off");
+    assert.equal(store.prefs.layout, "left");
+    assert.equal(store.prefs.keys?.a, 67);
+    assert.equal(store.prefs.hideStatus, true);
+    store.update({ touch: "on", showDebugKeys: true });
+    assert.equal(await store.saveGlobal(), true);
+    const globalCall = calls.find((c) => c.url === "/_rmo/api/prefs/global");
+    assert.ok(globalCall);
+    assert.equal(globalCall.body.prefs.touch, "on");
+    assert.equal(globalCall.body.prefs.showDebugKeys, true);
+    assert.ok(store.globalVersion > 0);
+
+    store.update({ layout: "default", hideStatus: false });
+    assert.equal(store.resetToGlobalDefaults(), true);
+    assert.equal(store.prefs.layout, "left");
+    assert.equal(store.prefs.hideStatus, true);
+    assert.equal(store.prefs.touch, "on");
+
+    // Without saved global defaults the reset action reports false.
+    const empty = new PrefsStore("/_rmo/api", {}, 0, {}, 0);
+    assert.equal(empty.resetToGlobalDefaults(), false);
+  } finally {
+    if (prevWindow === undefined) delete (globalThis as any).window;
+    else (globalThis as any).window = prevWindow;
+    if (prevFetch === undefined) delete (globalThis as any).fetch;
+    else (globalThis as any).fetch = prevFetch;
+    if (prevLS === undefined) delete (globalThis as any).localStorage;
+    else (globalThis as any).localStorage = prevLS;
+  }
+});
+
 test("PrefsStore applies prefs changes from other tabs via storage events", () => {
   const prevWindow = (globalThis as any).window;
   const handlers = new Map<string, Function[]>();

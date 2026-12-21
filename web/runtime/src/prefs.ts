@@ -183,7 +183,9 @@ export function parsePreset(text: string): RuntimePrefs | null {
 
 export class PrefsStore {
   prefs: RuntimePrefs;
+  globalPrefs: RuntimePrefs = {};
   version: number;
+  globalVersion: number;
   private apiBase: string;
   private saving = false;
   private pending = false;
@@ -216,11 +218,14 @@ export class PrefsStore {
     return () => this.listeners.delete(fn);
   }
 
-  constructor(apiBase: string, bootPrefs: any, bootVersion: number) {
+  constructor(apiBase: string, bootPrefs: any, bootVersion: number, bootGlobalPrefs?: any, bootGlobalVersion = 0) {
     this.apiBase = apiBase;
     this.version = bootVersion || 0;
+    this.globalVersion = bootGlobalVersion || 0;
+    this.globalPrefs = normalizePrefs(bootGlobalPrefs);
+    const gameRaw = bootPrefs && typeof bootPrefs === "object" ? bootPrefs : {};
     if (this.version > 0) {
-      this.prefs = normalizePrefs(bootPrefs);
+      this.prefs = normalizePrefs({ ...this.globalPrefs, ...gameRaw });
     } else {
       let local: any = null;
       try {
@@ -229,7 +234,7 @@ export class PrefsStore {
       } catch {
         /* ignore */
       }
-      this.prefs = normalizePrefs(local || bootPrefs);
+      this.prefs = normalizePrefs(local ? { ...this.globalPrefs, ...local } : { ...this.globalPrefs, ...gameRaw });
       // Adopt legacy local prefs into the cloud on first boot when present.
       if (local) void this.push();
     }
@@ -257,6 +262,45 @@ export class PrefsStore {
     }
     this.dirty = true;
     void this.push();
+  }
+
+  // Saves the current prefs as the per-user defaults inherited by games
+  // without their own saved prefs.
+  async saveGlobal(): Promise<boolean> {
+    const snapshot = normalizePrefs(this.prefs);
+    try {
+      const res = await fetch(this.apiBase + "/prefs/global", {
+        method: "POST",
+        credentials: "same-origin",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ prefs: snapshot }),
+      });
+      if (!res.ok) return false;
+      this.globalPrefs = snapshot;
+      try {
+        const data = await res.json();
+        if (typeof data.version === "number") this.globalVersion = data.version;
+      } catch {
+        /* ignore */
+      }
+      return true;
+    } catch {
+      return false;
+    }
+  }
+
+  // Replaces the current game's prefs with the last loaded global defaults.
+  resetToGlobalDefaults(): boolean {
+    if (!Object.keys(this.globalPrefs).length) return false;
+    this.prefs = normalizePrefs(this.globalPrefs);
+    try {
+      localStorage.setItem(LOCAL_KEY, JSON.stringify(this.prefs));
+    } catch {
+      /* ignore */
+    }
+    this.dirty = true;
+    void this.push();
+    return true;
   }
 
   private async push() {

@@ -26,6 +26,8 @@ interface Boot {
   storageUsage?: { count?: number; bytes?: number };
   prefs?: Record<string, any>;
   prefsVersion?: number;
+  globalPrefs?: Record<string, any>;
+  globalPrefsVersion?: number;
   managerUrl: string;
   maxSaveBytes: number;
   runtimeVersion?: string;
@@ -441,7 +443,13 @@ declare global {
   };
 
   // ---------- per-game cloud runtime preferences ----------
-  const prefsStore = new PrefsStore(boot.apiBase, boot.prefs, boot.prefsVersion || 0);
+  const prefsStore = new PrefsStore(
+    boot.apiBase,
+    boot.prefs,
+    boot.prefsVersion || 0,
+    boot.globalPrefs,
+    boot.globalPrefsVersion || 0
+  );
   const gamepad = new GamepadController();
   let prefsPanel: PrefsPanel | null = null;
   let lastGamepadCount = 0;
