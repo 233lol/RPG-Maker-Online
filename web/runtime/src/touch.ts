@@ -1,6 +1,6 @@
 import { browserIsEnglish } from "./util";
 import { dispatchKey } from "./input";
-import { DEFAULT_KEYS, type TouchButtonId, type TouchLayout, type TouchScale, type TouchVisibility } from "./prefs";
+import { DEFAULT_KEYS, type TouchButtonId, type TouchLayout, type TouchOpacity, type TouchScale, type TouchVisibility } from "./prefs";
 
 // On-screen gamepad for tablets and other touch devices. Buttons synthesize the
 // keyboard events that RPG Maker's Input module already listens for.
@@ -14,9 +14,12 @@ const CSS = `
   font: 600 12px/1 "Microsoft YaHei UI", "Microsoft YaHei", system-ui, -apple-system, sans-serif;
   -webkit-user-select: none; -webkit-touch-callout: none;
   --rmo-touch-base: 1;
+  --rmo-touch-opacity: .82;
 }
 .rmo-touch.scale-small { --rmo-touch-base: .82; }
 .rmo-touch.scale-large { --rmo-touch-base: 1.18; }
+.rmo-touch.opacity-low { --rmo-touch-opacity: .55; }
+.rmo-touch.opacity-high { --rmo-touch-opacity: 1; }
 .rmo-touch.hidden { display: none; }
 .rmo-touch.layout-left .pad { left: auto; right: calc(16px + env(safe-area-inset-right)); transform-origin: right bottom; }
 .rmo-touch.layout-left .actions { right: auto; left: calc(16px + env(safe-area-inset-left)); transform-origin: left bottom; }
@@ -39,7 +42,8 @@ const CSS = `
   border: 1px solid rgba(255, 255, 255, .24); box-shadow: 0 5px 18px rgba(0, 0, 0, .22);
   backdrop-filter: blur(6px); -webkit-backdrop-filter: blur(6px);
   font: 700 17px/1 "Microsoft YaHei UI", system-ui, sans-serif;
-  transition: background .08s ease, border-color .08s ease, transform .08s ease;
+  opacity: var(--rmo-touch-opacity);
+  transition: background .08s ease, border-color .08s ease, transform .08s ease, opacity .12s ease;
   outline: none; -webkit-appearance: none; appearance: none;
 }
 .rmo-touch .tbtn svg { width: 22px; height: 22px; display: block; opacity: .92; }
@@ -229,6 +233,11 @@ export class TouchControls {
   applyScale(scale: TouchScale) {
     this.layer.classList.toggle("scale-small", scale === "small");
     this.layer.classList.toggle("scale-large", scale === "large");
+  }
+
+  applyOpacity(opacity: TouchOpacity) {
+    this.layer.classList.toggle("opacity-low", opacity === "low");
+    this.layer.classList.toggle("opacity-high", opacity === "high");
   }
 
   applyKeyMap(keys?: Partial<Record<TouchButtonId, number>>) {

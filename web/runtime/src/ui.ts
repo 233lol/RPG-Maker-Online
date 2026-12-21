@@ -134,6 +134,10 @@ export class RuntimeUI {
     }
   }
 
+  setStatusVisible(visible: boolean) {
+    this.pill.style.display = visible ? "" : "none";
+  }
+
   update(snap: SyncSnapshot) {
     this.pill.dataset.state = snap.state;
     let text = tr("云端已同步", "Cloud synced");

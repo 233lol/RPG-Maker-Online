@@ -1,4 +1,4 @@
-import { DEFAULT_KEYS, PrefsStore, type RuntimePrefs, type TouchButtonId, type TouchLayout, type TouchScale, type TouchVisibility } from "./prefs";
+import { DEFAULT_KEYS, PrefsStore, type RuntimePrefs, type TouchButtonId, type TouchLayout, type TouchOpacity, type TouchScale, type TouchVisibility } from "./prefs";
 import { KEY_OPTIONS } from "./input";
 import { tr } from "./util";
 
@@ -128,6 +128,8 @@ export class PrefsPanel {
     const touchVal = p.touch || "auto";
     const layoutVal = p.layout || "default";
     const scaleVal = p.touchScale || "medium";
+    const opacityVal = p.touchOpacity || "normal";
+    const hideStatusVal = !!p.hideStatus;
     const gamepadVal = p.gamepad !== false;
     const keys = { ...DEFAULT_KEYS, ...(p.keys || {}) };
     const keyOptions = (selected: number) =>
@@ -154,6 +156,16 @@ export class PrefsPanel {
           <option value="large"${scaleVal === "large" ? " selected" : ""}>${tr("大", "Large")}</option>
         </select>
       </div>
+      <div class="row"><label>${tr("触屏按键透明度", "Touch control opacity")}</label>
+        <select data-field="touchOpacity">
+          <option value="low"${opacityVal === "low" ? " selected" : ""}>${tr("低", "Low")}</option>
+          <option value="normal"${opacityVal === "normal" ? " selected" : ""}>${tr("中", "Normal")}</option>
+          <option value="high"${opacityVal === "high" ? " selected" : ""}>${tr("高", "High")}</option>
+        </select>
+      </div>
+      <div class="row"><label>${tr("隐藏同步状态条", "Hide sync status pill")}</label>
+        <input type="checkbox" data-field="hideStatus"${hideStatusVal ? " checked" : ""} />
+      </div>
       <div class="row"><label>${tr("原生手柄（Gamepad API）", "Native gamepad (Gamepad API)")}</label>
         <input type="checkbox" data-field="gamepad"${gamepadVal ? " checked" : ""} />
       </div>
@@ -170,6 +182,7 @@ export class PrefsPanel {
         <button type="button" class="btn ghost" data-action="sync">${tr("立即同步", "Sync now")}</button>
         <button type="button" class="btn ghost" data-action="fullscreen">${document.fullscreenElement ? tr("退出全屏", "Exit fullscreen") : tr("进入全屏", "Enter fullscreen")}</button>
         <button type="button" class="btn ghost" data-action="manager">${tr("返回管理器", "Return to manager")}</button>
+        <button type="button" class="btn ghost" data-action="reset">${tr("恢复默认设置", "Reset defaults")}</button>
       </div>
       <div class="actions">
         <button type="button" class="btn ghost" data-action="cancel">${tr("取消", "Cancel")}</button>
@@ -206,11 +219,26 @@ export class PrefsPanel {
       close();
       this.actions.onReturnToManager?.();
     });
+    modal.querySelector<HTMLButtonElement>('[data-action="reset"]')?.addEventListener("click", () => {
+      this.store.update({
+        touch: "auto",
+        layout: "default",
+        touchScale: "medium",
+        touchOpacity: "normal",
+        hideStatus: false,
+        gamepad: true,
+        keys: {},
+      });
+      this.onChange(this.store.prefs);
+      close();
+    });
     modal.querySelector<HTMLButtonElement>('[data-action="save"]')?.addEventListener("click", () => {
       const sel = (f: string) => modal.querySelector<HTMLSelectElement>(`select[data-field="${f}"]`)?.value;
       const touch = (sel("touch") || "auto") as TouchVisibility;
       const layout = (sel("layout") || "default") as TouchLayout;
       const touchScale = (sel("touchScale") || "medium") as TouchScale;
+      const touchOpacity = (sel("touchOpacity") || "normal") as TouchOpacity;
+      const hideStatus = !!modal.querySelector<HTMLInputElement>('input[data-field="hideStatus"]')?.checked;
       const gamepad = !!modal.querySelector<HTMLInputElement>('input[data-field="gamepad"]')?.checked;
       const nextKeys: Partial<Record<TouchButtonId, number>> = {};
       modal.querySelectorAll<HTMLSelectElement>("select[data-key]").forEach((s) => {
@@ -218,7 +246,7 @@ export class PrefsPanel {
         const v = Number(s.value);
         if (id && v > 0) nextKeys[id] = v;
       });
-      const next: Partial<RuntimePrefs> = { touch, layout, touchScale, gamepad, keys: nextKeys };
+      const next: Partial<RuntimePrefs> = { touch, layout, touchScale, touchOpacity, hideStatus, gamepad, keys: nextKeys };
       this.store.update(next);
       this.onChange(this.store.prefs);
       close();

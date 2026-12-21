@@ -6,11 +6,14 @@ export type TouchButtonId = "up" | "down" | "left" | "right" | "a" | "b" | "menu
 export type TouchVisibility = "auto" | "on" | "off";
 export type TouchLayout = "default" | "left";
 export type TouchScale = "small" | "medium" | "large";
+export type TouchOpacity = "low" | "normal" | "high";
 
 export interface RuntimePrefs {
   touch?: TouchVisibility;
   layout?: TouchLayout;
   touchScale?: TouchScale;
+  touchOpacity?: TouchOpacity;
+  hideStatus?: boolean;
   keys?: Partial<Record<TouchButtonId, number>>;
   gamepad?: boolean;
 }
@@ -34,6 +37,8 @@ export function normalizePrefs(input: any): RuntimePrefs {
   if (raw.touch === "auto" || raw.touch === "on" || raw.touch === "off") out.touch = raw.touch;
   if (raw.layout === "default" || raw.layout === "left") out.layout = raw.layout;
   if (raw.touchScale === "small" || raw.touchScale === "medium" || raw.touchScale === "large") out.touchScale = raw.touchScale;
+  if (raw.touchOpacity === "low" || raw.touchOpacity === "normal" || raw.touchOpacity === "high") out.touchOpacity = raw.touchOpacity;
+  if (typeof raw.hideStatus === "boolean") out.hideStatus = raw.hideStatus;
   if (typeof raw.gamepad === "boolean") out.gamepad = raw.gamepad;
   if (raw.keys && typeof raw.keys === "object") {
     const keys: Partial<Record<TouchButtonId, number>> = {};
