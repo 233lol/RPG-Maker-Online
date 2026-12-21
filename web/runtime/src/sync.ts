@@ -65,8 +65,41 @@ function openJournalDB(): Promise<IDBDatabase | null> {
   });
 }
 
+// Reuse one IndexedDB connection for journal reads/writes instead of opening
+// and closing the database on every save mutation / acknowledgement.
+let journalDBPromise: Promise<IDBDatabase | null> | null = null;
+
+function journalDB(): Promise<IDBDatabase | null> {
+  if (!journalDBPromise) {
+    journalDBPromise = openJournalDB().then((db) => {
+      if (!db) {
+        journalDBPromise = null;
+        return null;
+      }
+      const reset = () => {
+        journalDBPromise = null;
+      };
+      try {
+        db.addEventListener("versionchange", () => {
+          try {
+            db.close();
+          } catch {
+            /* ignore */
+          }
+          reset();
+        });
+        db.addEventListener("close", reset);
+      } catch {
+        /* ignore */
+      }
+      return db;
+    });
+  }
+  return journalDBPromise;
+}
+
 async function idbPut(rec: JournalRecord): Promise<void> {
-  const db = await openJournalDB();
+  const db = await journalDB();
   if (!db) return;
   await new Promise<void>((resolve) => {
     try {
@@ -76,14 +109,14 @@ async function idbPut(rec: JournalRecord): Promise<void> {
       tx.onerror = () => resolve();
       tx.onabort = () => resolve();
     } catch {
+      journalDBPromise = null;
       resolve();
     }
   });
-  db.close();
 }
 
 async function idbDelete(name: string): Promise<void> {
-  const db = await openJournalDB();
+  const db = await journalDB();
   if (!db) return;
   await new Promise<void>((resolve) => {
     try {
@@ -93,27 +126,26 @@ async function idbDelete(name: string): Promise<void> {
       tx.onerror = () => resolve();
       tx.onabort = () => resolve();
     } catch {
+      journalDBPromise = null;
       resolve();
     }
   });
-  db.close();
 }
 
 async function idbAll(): Promise<JournalRecord[]> {
-  const db = await openJournalDB();
+  const db = await journalDB();
   if (!db) return [];
-  const out = await new Promise<JournalRecord[]>((resolve) => {
+  return await new Promise<JournalRecord[]>((resolve) => {
     try {
       const tx = db.transaction(IDB_STORE, "readonly");
       const req = tx.objectStore(IDB_STORE).getAll();
       req.onsuccess = () => resolve((req.result as JournalRecord[]) || []);
       req.onerror = () => resolve([]);
     } catch {
+      journalDBPromise = null;
       resolve([]);
     }
   });
-  db.close();
-  return out;
 }
 
 export class Syncer {
@@ -130,6 +162,7 @@ export class Syncer {
   private conflict: ConflictInfo | null = null;
   private listeners = new Set<(s: SyncSnapshot) => void>();
   private started = false;
+  private cachedOps: Op[] | null = null;
 
   constructor(
     boot: BootLike,
@@ -159,6 +192,11 @@ export class Syncer {
     return { state: this.state, pending: this.pendingOps().length, message: this.message, conflict: this.conflict };
   }
 
+  /** Must be called whenever local files, synced state or forceOps change. */
+  private invalidateOps() {
+    this.cachedOps = null;
+  }
+
   private emit() {
     const snap = this.snapshot();
     for (const fn of this.listeners) fn(snap);
@@ -176,8 +214,10 @@ export class Syncer {
     if (this.started) return;
     this.started = true;
     this.recoverLocalJournal();
+    this.invalidateOps();
     // Recover large IndexedDB journal entries before the first network sync pass.
     void this.recoverIDBJournal().finally(() => {
+      this.invalidateOps();
       if (this.pendingOps().length > 0) {
         this.setState("syncing");
         this.schedule(0);
@@ -187,6 +227,7 @@ export class Syncer {
 
   /** Called by VirtualFS for each save-directory mutation. */
   markDirty(name: string) {
+    this.invalidateOps();
     this.writeJournal(name);
     if (this.conflict || this.state === "auth") {
       this.emit();
@@ -210,6 +251,7 @@ export class Syncer {
     if (!c) return;
     this.conflict = null;
     this.forceOps.set(c.name, c.serverVersion);
+    this.invalidateOps();
     this.retryDelay = 1000;
     this.setState("syncing");
     this.schedule(0);
@@ -360,6 +402,7 @@ export class Syncer {
   }
 
   private pendingOps(): Op[] {
+    if (this.cachedOps) return this.cachedOps;
     const names = new Set<string>();
     for (const n of this.vfs.files.keys()) names.add(n);
     for (const n of this.synced.keys()) names.add(n);
@@ -381,6 +424,7 @@ export class Syncer {
         ops.push({ name, kind: "delete", base: s.version });
       }
     }
+    this.cachedOps = ops;
     return ops;
   }
 
@@ -441,6 +485,7 @@ export class Syncer {
     if (res.status === 409) {
       const info = (await res.json().catch(() => ({}))) as { version?: number; deleted?: boolean };
       this.forceOps.delete(op.name);
+      this.invalidateOps();
       this.conflict = {
         name: op.name,
         local: this.vfs.files.get(op.name) ?? null,
@@ -452,6 +497,7 @@ export class Syncer {
     }
     if (res.status === 401) {
       this.forceOps.delete(op.name);
+      this.invalidateOps();
       this.setState("auth", "运行会话已过期，请回到管理器重新启动游戏");
       return false;
     }
@@ -480,6 +526,7 @@ export class Syncer {
       this.synced.set(op.name, { version: versions, deleted: true });
       this.forceOps.delete(op.name);
     }
+    this.invalidateOps();
     this.refreshJournalAfterAck(op);
     return true;
   }

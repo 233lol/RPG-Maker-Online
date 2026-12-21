@@ -49,6 +49,10 @@ const IDB_META_PREFIX = "idbmeta:";
 const MAX_KEY_LEN = 500;
 const MAX_VALUE_CHARS = 250_000;
 const MAX_CHANGES_PER_PUSH = 100;
+const LS_POLL_MIN = 2000;
+const LS_POLL_MAX = 10000;
+const IDB_POLL_MIN = 8000;
+const IDB_POLL_MAX = 30000;
 
 function isInternalKey(key: string): boolean {
   return key.startsWith("__rmo_");
@@ -396,6 +400,18 @@ export class StorageSyncer {
   private idbScanning = false;
   private idbReady = false;
   private warned = false;
+  private started = false;
+  private lsTimer: number | null = null;
+  private idbTimer: number | null = null;
+  private lsDelay = LS_POLL_MIN;
+  private idbDelay = IDB_POLL_MIN;
+  private onVisibilityChange = () => {
+    if (!this.started || this.isHidden()) return;
+    this.lsDelay = LS_POLL_MIN;
+    this.idbDelay = IDB_POLL_MIN;
+    this.scheduleLocalStorage(100);
+    if (this.idbReady) this.scheduleIDBPoll(150);
+  };
 
   constructor(boot: BootStorage) {
     this.boot = boot;
@@ -454,17 +470,60 @@ export class StorageSyncer {
   }
 
   start() {
+    if (this.started) return;
+    this.started = true;
     this.applyBootLocalStorage();
-    window.setInterval(() => void this.pollLocalStorage(), 2000);
-    window.setTimeout(() => void this.pollLocalStorage(), 400);
+    if (typeof document !== "undefined") {
+      document.addEventListener("visibilitychange", this.onVisibilityChange);
+    }
+    this.scheduleLocalStorage(400);
     void this.initIDB();
+  }
+
+  private isHidden(): boolean {
+    return typeof document !== "undefined" && document.visibilityState === "hidden";
+  }
+
+  private scheduleLocalStorage(delay: number) {
+    if (!this.started) return;
+    if (this.lsTimer !== null) window.clearTimeout(this.lsTimer);
+    this.lsTimer = window.setTimeout(() => {
+      this.lsTimer = null;
+      if (this.isHidden()) return;
+      void this.pollLocalStorage()
+        .then((active) => {
+          this.lsDelay = active ? LS_POLL_MIN : Math.min(this.lsDelay * 2, LS_POLL_MAX);
+          if (!this.isHidden()) this.scheduleLocalStorage(this.lsDelay);
+        })
+        .catch(() => {
+          this.lsDelay = LS_POLL_MIN;
+          if (!this.isHidden()) this.scheduleLocalStorage(this.lsDelay);
+        });
+    }, delay);
+  }
+
+  private scheduleIDBPoll(delay: number) {
+    if (!this.started || !this.idbReady) return;
+    if (this.idbTimer !== null) window.clearTimeout(this.idbTimer);
+    this.idbTimer = window.setTimeout(() => {
+      this.idbTimer = null;
+      if (this.isHidden()) return;
+      void this.pollIDB()
+        .then((active) => {
+          this.idbDelay = active ? IDB_POLL_MIN : Math.min(this.idbDelay * 2, IDB_POLL_MAX);
+          if (!this.isHidden()) this.scheduleIDBPoll(this.idbDelay);
+        })
+        .catch(() => {
+          this.idbDelay = IDB_POLL_MIN;
+          if (!this.isHidden()) this.scheduleIDBPoll(this.idbDelay);
+        });
+    }, delay);
   }
 
   private async initIDB() {
     await this.restoreIDB();
     this.idbReady = true;
-    window.setInterval(() => void this.pollIDB(), 8000);
-    window.setTimeout(() => void this.pollIDB(), 800);
+    this.scheduleIDBPoll(800);
   }
 
   private async restoreIDB() {
@@ -484,8 +543,8 @@ export class StorageSyncer {
     }
   }
 
-  private async pollLocalStorage() {
-    if (this.pushing) return;
+  private async pollLocalStorage(): Promise<boolean> {
+    if (this.pushing) return true;
     const local = readLocalUserStorage();
     const present = new Set<string>();
     const changes: Change[] = [];
@@ -510,11 +569,13 @@ export class StorageSyncer {
         changes.push({ key, value: null, base_version: sv.version });
       }
     }
+    const hadChanges = changes.length > 0;
     await this.push(changes);
+    return hadChanges;
   }
 
-  private async pollIDB() {
-    if (!this.idbReady || this.idbScanning || this.pushing) return;
+  private async pollIDB(): Promise<boolean> {
+    if (!this.idbReady || this.idbScanning || this.pushing) return true;
     this.idbScanning = true;
     try {
       const { values, present } = await scanLocalIDB();
@@ -530,7 +591,9 @@ export class StorageSyncer {
           changes.push({ key, value: null, base_version: sv.version });
         }
       }
+      const hadChanges = changes.length > 0;
       await this.push(changes);
+      return hadChanges;
     } finally {
       this.idbScanning = false;
     }
