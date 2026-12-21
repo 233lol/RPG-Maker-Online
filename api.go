@@ -911,6 +911,10 @@ func (a *App) apiAdminGame(w http.ResponseWriter, r *http.Request, admin User, r
 		a.handleAdminGameCover(w, r, admin, id)
 		return
 	}
+	if len(parts) == 2 && parts[1] == "compat" {
+		a.handleAdminGameCompat(w, r, admin, id)
+		return
+	}
 	if len(parts) == 2 && parts[1] == "import-local-saves" && r.Method == http.MethodPost {
 		g, err := a.store.GetGame(id)
 		if err != nil {

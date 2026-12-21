@@ -112,6 +112,7 @@ async function load(silent = false) {
     events.value = d.events || [];
     eventsHasMore.value = (d.events?.length || 0) >= 20;
     eventLevel.value = "all";
+    if (d.is_admin) void loadCompat();
   } catch (e: any) {
     error.value = e?.message || "读取游戏详情失败";
   } finally {
@@ -191,6 +192,43 @@ async function deleteReview(rev: GameReview) {
     ElMessage.error(e?.message || t("删除评价失败"));
   } finally {
     deletingReviewId.value = null;
+  }
+}
+
+const compatModules = ref<{ module: string; count: number; last_at: number }[]>([]);
+const compatLoading = ref(false);
+const compatSaving = ref(false);
+const compatDisableCheat = ref(false);
+const compatHasEmbeddedCheat = ref(false);
+
+async function loadCompat() {
+  compatLoading.value = true;
+  try {
+    const res = await api<{
+      missing_modules: { module: string; count: number; last_at: number }[];
+      runtime_config: { disable_cheat?: boolean };
+      has_embedded_cheat?: boolean;
+    }>(`/admin/games/${id}/compat`);
+    compatModules.value = res.missing_modules || [];
+    compatDisableCheat.value = !!res.runtime_config?.disable_cheat;
+    compatHasEmbeddedCheat.value = !!res.has_embedded_cheat;
+  } catch (e: any) {
+    ElMessage.error(e?.message || t("读取兼容性诊断失败"));
+  } finally {
+    compatLoading.value = false;
+  }
+}
+
+async function saveCompatConfig() {
+  compatSaving.value = true;
+  try {
+    await api(`/admin/games/${id}/compat`, { method: "PATCH", body: { disable_cheat: compatDisableCheat.value } });
+    ElMessage.success(t("运行配置已保存"));
+    await loadCompat();
+  } catch (e: any) {
+    ElMessage.error(e?.message || t("保存运行配置失败"));
+  } finally {
+    compatSaving.value = false;
   }
 }
 
@@ -1248,6 +1286,25 @@ function levelLabel(level: string): string {
           <div><dt>{{ t("游戏 Key") }}</dt><dd class="mono">{{ detail.game.key }}</dd></div>
           <div><dt>{{ t("单文件上限") }}</dt><dd>{{ Math.round(detail.max_save_bytes / 1024 / 1024) }} MB</dd></div>
         </dl>
+        <div class="compat-card">
+          <div class="compat-head">
+            <div>
+              <h3 class="events-title">{{ t("兼容性诊断") }}</h3>
+              <p class="compat-sub">{{ t("汇总游戏内插件请求但运行时尚未实现的 Node 模块；出现较多时说明该游戏插件可能需要额外兼容。") }}</p>
+            </div>
+            <el-button size="small" :loading="compatLoading" @click="loadCompat">{{ t("刷新") }}</el-button>
+          </div>
+          <div v-if="compatModules.length" class="compat-mods">
+            <el-tag v-for="m in compatModules" :key="m.module" type="warning" effect="plain">
+              {{ m.module }} × {{ m.count }}
+            </el-tag>
+          </div>
+          <div v-else class="compat-ok">{{ t("暂未发现缺失模块") }}</div>
+          <div v-if="compatHasEmbeddedCheat" class="compat-toggle">
+            <el-checkbox v-model="compatDisableCheat">{{ t("为此游戏禁用内置作弊 UI") }}</el-checkbox>
+            <el-button size="small" type="primary" plain :loading="compatSaving" @click="saveCompatConfig">{{ t("保存运行配置") }}</el-button>
+          </div>
+        </div>
         <div class="events-head">
           <h3 class="events-title">{{ t("最近运行诊断") }}</h3>
           <div class="events-tools">
@@ -1807,6 +1864,43 @@ function levelLabel(level: string): string {
   font-size: 14px;
   color: var(--muted);
   font-weight: 600;
+}
+.compat-card {
+  margin-top: 16px;
+  padding: 14px 16px;
+  border-radius: 12px;
+  border: 1px solid var(--line);
+  background: rgba(255, 255, 255, 0.025);
+}
+.compat-head {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 10px;
+}
+.compat-sub {
+  margin: 4px 0 8px;
+  color: var(--faint);
+  font-size: 12px;
+  line-height: 1.55;
+}
+.compat-mods {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  margin: 8px 0;
+}
+.compat-ok {
+  color: var(--faint);
+  font-size: 12.5px;
+  margin: 6px 0;
+}
+.compat-toggle {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 10px;
+  margin-top: 8px;
 }
 .events-head {
   display: flex;

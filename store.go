@@ -63,20 +63,21 @@ type User struct {
 }
 
 type Game struct {
-	ID          int64  `json:"id"`
-	Key         string `json:"key"`
-	Name        string `json:"name"`
-	Engine      string `json:"engine"`
-	RootPath    string `json:"root_path,omitempty"`
-	WebRoot     string `json:"web_root,omitempty"`
-	Title       string `json:"title"`
-	Version     string `json:"version"`
-	IconPath    string `json:"-"`
-	Description string `json:"description"`
-	Tags        string `json:"tags"`
-	Enabled     bool   `json:"enabled"`
-	CreatedAt   int64  `json:"created_at"`
-	UpdatedAt   int64  `json:"updated_at"`
+	ID            int64  `json:"id"`
+	Key           string `json:"key"`
+	Name          string `json:"name"`
+	Engine        string `json:"engine"`
+	RootPath      string `json:"root_path,omitempty"`
+	WebRoot       string `json:"web_root,omitempty"`
+	Title         string `json:"title"`
+	Version       string `json:"version"`
+	IconPath      string `json:"-"`
+	Description   string `json:"description"`
+	Tags          string `json:"tags"`
+	Enabled       bool   `json:"enabled"`
+	RuntimeConfig string `json:"runtime_config,omitempty"`
+	CreatedAt     int64  `json:"created_at"`
+	UpdatedAt     int64  `json:"updated_at"`
 }
 
 type SaveFile struct {
@@ -220,6 +221,7 @@ func (s *Store) migrate() error {
 			tags TEXT NOT NULL DEFAULT '',
 			enabled INTEGER NOT NULL DEFAULT 1,
 			meta_json TEXT NOT NULL DEFAULT '{}',
+			runtime_config TEXT NOT NULL DEFAULT '',
 			created_at INTEGER NOT NULL,
 			updated_at INTEGER NOT NULL
 		)`,
@@ -421,6 +423,9 @@ func (s *Store) migrate() error {
 	}
 	if err := s.ensureColumn("save_snapshots", "locked", "INTEGER NOT NULL DEFAULT 0"); err != nil {
 		return fmt.Errorf("migrate save_snapshots.locked: %w", err)
+	}
+	if err := s.ensureColumn("games", "runtime_config", "TEXT NOT NULL DEFAULT ''"); err != nil {
+		return fmt.Errorf("migrate games.runtime_config: %w", err)
 	}
 	// Move legacy inline save blobs into save_blobs so identical content is
 	// stored only once and all read paths can fall back transparently.
@@ -862,12 +867,12 @@ func (s *Store) DeleteRuntimeSessionsByUser(userID int64) {
 
 // ---------- games ----------
 
-const gameCols = `id,key,name,engine,root_path,web_root,title,version,icon_path,description,tags,enabled,created_at,updated_at`
+const gameCols = `id,key,name,engine,root_path,web_root,title,version,icon_path,description,tags,enabled,runtime_config,created_at,updated_at`
 
 func scanGame(sc interface{ Scan(...any) error }) (Game, error) {
 	var g Game
 	var enabled int
-	err := sc.Scan(&g.ID, &g.Key, &g.Name, &g.Engine, &g.RootPath, &g.WebRoot, &g.Title, &g.Version, &g.IconPath, &g.Description, &g.Tags, &enabled, &g.CreatedAt, &g.UpdatedAt)
+	err := sc.Scan(&g.ID, &g.Key, &g.Name, &g.Engine, &g.RootPath, &g.WebRoot, &g.Title, &g.Version, &g.IconPath, &g.Description, &g.Tags, &enabled, &g.RuntimeConfig, &g.CreatedAt, &g.UpdatedAt)
 	if errors.Is(err, sql.ErrNoRows) {
 		return g, errNotFound
 	}
@@ -1007,6 +1012,15 @@ func (s *Store) UpdateGameMeta(id int64, name, title, version, iconPath, descrip
 
 func (s *Store) UpdateGameFields(id int64, name, description, tags string, enabled bool) error {
 	_, err := s.db.Exec(`UPDATE games SET name=?, description=?, tags=?, enabled=?, updated_at=? WHERE id=?`, name, description, tags, boolInt(enabled), now(), id)
+	if err == nil {
+		s.invalidateGameCache()
+	}
+	return err
+}
+
+// UpdateGameRuntimeConfig stores the per-game runtime compatibility switches.
+func (s *Store) UpdateGameRuntimeConfig(id int64, cfg string) error {
+	_, err := s.db.Exec(`UPDATE games SET runtime_config=?, updated_at=? WHERE id=?`, cfg, now(), id)
 	if err == nil {
 		s.invalidateGameCache()
 	}

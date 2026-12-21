@@ -649,6 +649,15 @@ const en: Record<string, string> = {
   "确定批量删除选中的 {n} 个快照吗？该操作无法撤销。": "Delete the {n} selected snapshots? This cannot be undone.",
   "已删除 {d} 个快照，跳过 {l} 个已锁定快照": "Deleted {d} snapshots, skipped {l} locked snapshots",
   "已删除 {n} 个快照": "Deleted {n} snapshots",
+  "读取兼容性诊断失败": "Failed to load compatibility diagnostics",
+  "运行配置已保存": "Runtime config saved",
+  "保存运行配置失败": "Failed to save runtime config",
+  "兼容性诊断": "Compatibility diagnostics",
+  "汇总游戏内插件请求但运行时尚未实现的 Node 模块；出现较多时说明该游戏插件可能需要额外兼容。":
+    "Aggregates Node modules requested by in-game plugins but not yet implemented by the runtime; frequent entries may need extra compatibility work.",
+  "暂未发现缺失模块": "No missing modules detected",
+  "为此游戏禁用内置作弊 UI": "Disable built-in cheat UI for this game",
+  "保存运行配置": "Save runtime config",
 };
 
 export function t(zh: string, vars?: Record<string, string | number>): string {

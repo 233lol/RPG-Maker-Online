@@ -296,7 +296,7 @@ func (a *App) serveInjectedIndex(w http.ResponseWriter, r *http.Request, g Game,
 	// Boot data is fetched by a separate, ETag-validated script so the index
 	// response stays small and reloads can reuse the cached save snapshot.
 	inject := bootScriptTag + runtimeScriptTag
-	if a.gameHasCheat(root, webRel) && !cheatAlreadyReferenced(raw, root, webRel) {
+	if !a.gameCheatDisabled(g) && a.gameHasCheat(root, webRel) && !cheatAlreadyReferenced(raw, root, webRel) {
 		inject += cheatLoaderTag
 	}
 	out := injectGameHTML(raw, inject)
@@ -615,7 +615,7 @@ func (a *App) serveGameAsset(w http.ResponseWriter, r *http.Request, g Game, u U
 			a.serveStaticGameFile(w, r, cheatRoot, strings.TrimPrefix(relURL, "cheat/"), relURL, "cheatdir|"+a.cfg.CheatDir)
 			return
 		}
-		if !a.localCheatExists(root, webRel) && a.embeddedCheatEnabled() {
+		if !a.localCheatExists(root, webRel) && a.embeddedCheatEnabled() && !a.gameCheatDisabled(g) {
 			a.serveEmbeddedCheatFile(w, r, strings.TrimPrefix(relURL, "cheat/"))
 			return
 		}
