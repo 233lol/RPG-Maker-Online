@@ -29,25 +29,36 @@ function fsError(code: string, message: string): Error {
   return e;
 }
 
-function statFile(size: number, mtimeMs: number): StatInfo {
+function statFile(size: number, mtimeMs: number, mode = 0o100644): StatInfo {
   return {
     isDirectory: () => false,
     isFile: () => true,
     isSymbolicLink: () => false,
     size,
     mtimeMs,
-    mode: 0o100644,
+    mode,
   };
 }
 
-function statDir(mtimeMs: number): StatInfo {
+function statDir(mtimeMs: number, mode = 0o040755): StatInfo {
   return {
     isDirectory: () => true,
     isFile: () => false,
     isSymbolicLink: () => false,
     size: 0,
     mtimeMs,
-    mode: 0o040755,
+    mode,
+  };
+}
+
+function statLink(size: number, mtimeMs: number): StatInfo {
+  return {
+    isDirectory: () => false,
+    isFile: () => false,
+    isSymbolicLink: () => true,
+    size,
+    mtimeMs,
+    mode: 0o120777,
   };
 }
 
@@ -74,6 +85,8 @@ export class VirtualFS {
   private missingAssets = new Set<string>();
   private assetDirs = new Map<string, AssetDirEntry[]>();
   private missingDirs = new Set<string>();
+  private symlinks = new Map<string, string>();
+  private modes = new Map<string, number>();
   private mtimes = new Map<string, number>();
   private loader: AssetLoader;
   private dirLoader?: AssetDirLoader;
@@ -105,6 +118,109 @@ export class VirtualFS {
     this.loadPersistedSettings();
   }
 
+  private resolvePath(p: string, followFinal = true): string {
+    const start = path.normalize(p);
+    let guard = 0;
+    const resolve = (abs: string, follow: boolean): string => {
+      const segs = abs.split("/").filter(Boolean);
+      let cur = abs.startsWith("/") ? "/" : "";
+      for (let i = 0; i < segs.length; i++) {
+        const next = cur === "/" ? "/" + segs[i] : cur ? cur + "/" + segs[i] : segs[i];
+        const isLast = i === segs.length - 1;
+        const target = this.symlinks.get(next);
+        if (target !== undefined && (!isLast || follow)) {
+          if (++guard > 16) throw fsError("ELOOP", `ELOOP: too many symbolic links encountered, '${p}'`);
+          const dir = path.dirname(next);
+          const targetAbs = target.startsWith("/") ? path.normalize(target) : path.join(dir === "." ? "" : dir, target);
+          const rest = segs.slice(i + 1).join("/");
+          const combined = rest ? path.join(targetAbs, rest) : targetAbs;
+          return resolve(path.normalize(combined), follow);
+        }
+        cur = next;
+      }
+      return cur || (abs.startsWith("/") ? "/" : ".");
+    };
+    return resolve(start, followFinal);
+  }
+
+  private modeOf(n: string, base: number): number {
+    const custom = this.modes.get(n);
+    return custom !== undefined ? (base & ~0o7777) | (custom & 0o7777) : base;
+  }
+
+  symlink(target: string, linkPath: string): void {
+    const n = this.resolvePath(linkPath, false);
+    if (this.existsRaw(n) || this.symlinks.has(n)) {
+      throw fsError("EEXIST", `EEXIST: file already exists, symlink '${linkPath}'`);
+    }
+    const t = String(target).replace(/\\/g, "/");
+    this.symlinks.set(n, t);
+    const now = Date.now();
+    this.mtimes.set(n, now);
+    this.ensureScratchParent(n);
+    this.onPathChange(n, "rename");
+  }
+
+  readlink(p: string): string {
+    const n = this.resolvePath(p, false);
+    const target = this.symlinks.get(n);
+    if (target === undefined) throw fsError("EINVAL", `EINVAL: invalid argument, readlink '${p}'`);
+    return target;
+  }
+
+  isSymbolicLink(p: string): boolean {
+    const n = this.resolvePath(p, false);
+    return this.symlinks.has(n);
+  }
+
+  lstat(p: string): StatInfo {
+    const n = this.resolvePath(p, false);
+    const target = this.symlinks.get(n);
+    if (target !== undefined) return statLink(target.length, this.mtimeOf(n));
+    return this.stat(n);
+  }
+
+  chmod(p: string, mode: number): void {
+    const n = this.resolvePath(p, true);
+    if (!this.existsRaw(n)) throw fsError("ENOENT", `ENOENT: no such file or directory, chmod '${p}'`);
+    this.modes.set(n, Number(mode) & 0o7777);
+    this.onPathChange(n, "change");
+  }
+
+  private existsRaw(n: string): boolean {
+    if (this.scratch.has(n)) return true;
+    if (this.scratchDirs.has(n)) return true;
+    if (this.isDirectoryRaw(n)) return true;
+    const name = this.saveNameOf(n);
+    if (name) return this.files.has(name);
+    if (this.readFileBytesRaw(n) !== null) return true;
+    return false;
+  }
+
+  private readFileBytesRaw(n: string): Uint8Array | null {
+    const name = this.saveNameOf(n);
+    if (name) return this.files.get(name) ?? null;
+    const data = this.scratch.get(n);
+    if (data) return data;
+    if (this.scratchDirs.has(n)) return null;
+    // Settings live only in scratch / localStorage; never probe the game host.
+    if (this.settingsRelOf(n) !== null) return null;
+    return this.loadAsset(n);
+  }
+
+  private isDirectoryRaw(n: string): boolean {
+    if (this.scratch.has(n)) return false;
+    if (this.scratchDirs.has(n)) return true;
+    if (this.saveNameOf(n)) return false;
+    if (this.files.has(n)) return false;
+    // Ancestors of the virtual hierarchy are directories.
+    for (const known of [this.root, this.webroot, this.saveDir]) {
+      if (known === n || known.startsWith(n.endsWith("/") ? n : n + "/")) return true;
+    }
+    if (n === "/") return true;
+    return this.assetIsDirectory(n);
+  }
+
   private mtimeOf(n: string): number {
     const known = this.mtimes.get(n);
     if (known !== undefined) return known;
@@ -115,8 +231,8 @@ export class VirtualFS {
 
   /** Updates the virtual mtime (milliseconds since epoch). */
   setMtime(p: string, mtimeMs: number): void {
-    const n = path.normalize(p);
-    if (!this.exists(n)) throw fsError("ENOENT", `ENOENT: no such file or directory, utime '${p}'`);
+    const n = this.resolvePath(p, true);
+    if (!this.existsRaw(n)) throw fsError("ENOENT", `ENOENT: no such file or directory, utime '${p}'`);
     if (Number.isFinite(mtimeMs)) this.mtimes.set(n, mtimeMs);
   }
 
@@ -279,30 +395,17 @@ export class VirtualFS {
   }
 
   readFileBytes(p: string): Uint8Array | null {
-    const n = path.normalize(p);
-    const name = this.saveNameOf(n);
-    if (name) return this.files.get(name) ?? null;
-    const data = this.scratch.get(n);
-    if (data) return data;
-    if (this.scratchDirs.has(n)) return null;
-    // Settings live only in scratch / localStorage; never probe the game host.
-    if (this.settingsRelOf(n) !== null) return null;
-    return this.loadAsset(n);
+    return this.readFileBytesRaw(this.resolvePath(p, true));
   }
 
   readFileString(p: string): string | null {
-    const n = path.normalize(p);
-    const name = this.saveNameOf(n);
-    let data: Uint8Array | undefined;
-    if (name) data = this.files.get(name);
-    else if (this.scratch.has(n)) data = this.scratch.get(n);
-    else data = this.loadAsset(n) ?? undefined;
+    const data = this.readFileBytes(p);
     if (!data) return null;
     return new TextDecoder("utf-8").decode(data);
   }
 
   writeFileBytes(p: string, bytes: Uint8Array): void {
-    const n = path.normalize(p);
+    const n = this.resolvePath(p, true);
     const name = this.saveNameOf(n);
     if (name) {
       this.files.set(name, bytes);
@@ -347,7 +450,14 @@ export class VirtualFS {
   }
 
   unlink(p: string): void {
-    const n = path.normalize(p);
+    const n = this.resolvePath(p, false);
+    const linkTarget = this.symlinks.get(n);
+    if (linkTarget !== undefined) {
+      this.symlinks.delete(n);
+      this.mtimes.delete(n);
+      this.onPathChange(n, "rename");
+      return;
+    }
     const name = this.saveNameOf(n);
     if (name) {
       if (!this.files.has(name)) throw fsError("ENOENT", `ENOENT: no such file, unlink '${p}'`);
@@ -364,7 +474,7 @@ export class VirtualFS {
       this.onPathChange(n, "rename");
       return;
     }
-    if (this.exists(n)) {
+    if (this.existsRaw(n)) {
       // Read-only asset: unlinking should never touch the real game directory.
       this.onWarn(`Blocked unlink of read-only game file: ${n}`);
       return;
@@ -373,10 +483,24 @@ export class VirtualFS {
   }
 
   rename(oldP: string, newP: string): void {
-    const a = path.normalize(oldP);
-    const b = path.normalize(newP);
+    const a = this.resolvePath(oldP, false);
+    const b = this.resolvePath(newP, false);
     if (a === b) {
-      if (!this.exists(a)) throw fsError("ENOENT", `ENOENT: no such file, rename '${oldP}'`);
+      if (!this.existsRaw(a) && this.symlinks.get(a) === undefined) throw fsError("ENOENT", `ENOENT: no such file, rename '${oldP}'`);
+      return;
+    }
+    const linkA = this.symlinks.get(a);
+    if (linkA !== undefined) {
+      if (this.symlinks.has(b) || this.scratch.has(b) || this.saveNameOf(b)) {
+        this.unlink(b);
+      }
+      this.symlinks.delete(a);
+      this.symlinks.set(b, linkA);
+      const mtime = this.mtimeOf(a);
+      this.mtimes.delete(a);
+      this.mtimes.set(b, mtime);
+      this.onPathChange(a, "rename");
+      this.onPathChange(b, "rename");
       return;
     }
     const nameA = this.saveNameOf(a);
@@ -427,35 +551,26 @@ export class VirtualFS {
   }
 
   isDirectory(p: string): boolean {
-    const n = path.normalize(p);
-    if (this.scratch.has(n)) return false;
-    if (this.scratchDirs.has(n)) return true;
-    if (this.saveNameOf(n)) return false;
-    if (this.files.has(n)) return false;
-    // Ancestors of the virtual hierarchy are directories.
-    for (const known of [this.root, this.webroot, this.saveDir]) {
-      if (known === n || known.startsWith(n.endsWith("/") ? n : n + "/")) return true;
-    }
-    if (n === "/") return true;
-    return this.assetIsDirectory(n);
+    return this.isDirectoryRaw(this.resolvePath(p, true));
   }
 
   exists(p: string): boolean {
-    return this.isDirectory(p) || this.readFileBytes(p) !== null;
+    const n = this.resolvePath(p, true);
+    return this.existsRaw(n);
   }
 
   stat(p: string): StatInfo {
-    const n = path.normalize(p);
-    if (this.isDirectory(n)) return statDir(this.mtimeOf(n));
-    const data = this.readFileBytes(n);
-    if (data !== null) return statFile(data.length, this.mtimeOf(n));
+    const n = this.resolvePath(p, true);
+    if (this.isDirectoryRaw(n)) return statDir(this.mtimeOf(n), this.modeOf(n, 0o040755));
+    const data = this.readFileBytesRaw(n);
+    if (data !== null) return statFile(data.length, this.mtimeOf(n), this.modeOf(n, 0o100644));
     throw fsError("ENOENT", `ENOENT: no such file or directory, stat '${p}'`);
   }
 
   readdir(p: string): string[] {
-    const n = path.normalize(p);
-    if (!this.exists(n)) throw fsError("ENOENT", `ENOENT: no such file or directory, scandir '${p}'`);
-    if (!this.isDirectory(n)) throw fsError("ENOTDIR", `ENOTDIR: not a directory, scandir '${p}'`);
+    const n = this.resolvePath(p, true);
+    if (!this.existsRaw(n)) throw fsError("ENOENT", `ENOENT: no such file or directory, scandir '${p}'`);
+    if (!this.isDirectoryRaw(n)) throw fsError("ENOTDIR", `ENOTDIR: not a directory, scandir '${p}'`);
     const names = new Set<string>();
     const add = (full: string) => {
       if (!full.startsWith(n === "/" ? "/" : n + "/")) return;
@@ -477,9 +592,9 @@ export class VirtualFS {
   }
 
   mkdir(p: string): void {
-    const n = path.normalize(p);
-    if (this.exists(n)) {
-      if (this.isDirectory(n)) return;
+    const n = this.resolvePath(p, false);
+    if (this.existsRaw(n)) {
+      if (this.isDirectoryRaw(n)) return;
       throw fsError("EEXIST", `EEXIST: file already exists, mkdir '${p}'`);
     }
     this.scratchDirs.add(n);
@@ -488,12 +603,13 @@ export class VirtualFS {
   }
 
   rmdir(p: string): void {
-    const n = path.normalize(p);
+    const n = this.resolvePath(p, false);
     if (n === this.saveDir || n === this.webroot || n === this.root) {
       throw fsError("EPERM", `EPERM: cannot remove virtual root '${p}'`);
     }
     if (!this.scratchDirs.has(n)) throw fsError("ENOENT", `ENOENT: no such directory, rmdir '${p}'`);
     this.scratchDirs.delete(n);
+    this.mtimes.delete(n);
     const rel = this.settingsRelOf(n);
     if (rel !== null) this.removeSettingTree(rel);
     this.onPathChange(n, "rename");
@@ -501,15 +617,19 @@ export class VirtualFS {
 
   /** rmSync(p, { recursive, force }) */
   rm(p: string, recursive = false, force = false): void {
-    const n = path.normalize(p);
+    const n = this.resolvePath(p, false);
     if (n === this.saveDir) {
       throw fsError("EPERM", `EPERM: cannot remove virtual save root '${p}'`);
     }
-    if (this.readFileBytes(n) !== null) {
+    if (this.symlinks.has(n)) {
       this.unlink(n);
       return;
     }
-    if (this.isDirectory(n)) {
+    if (this.readFileBytesRaw(n) !== null) {
+      this.unlink(n);
+      return;
+    }
+    if (this.isDirectoryRaw(n)) {
       const prefix = n.endsWith("/") ? n : n + "/";
       const files = [...this.scratch.keys()].filter((key) => key.startsWith(prefix));
       const dirs = [...this.scratchDirs].filter((key) => key === n || key.startsWith(prefix));
@@ -534,6 +654,8 @@ export class VirtualFS {
   /** Removes all scratch files (called on unload, never touches real disk). */
   clearScratch(): void {
     this.scratch.clear();
+    this.symlinks.clear();
+    this.modes.clear();
     this.scratchDirs.clear();
     this.scratchDirs.add("/");
     this.scratchDirs.add(this.root);

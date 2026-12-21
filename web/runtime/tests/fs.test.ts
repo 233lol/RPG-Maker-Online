@@ -99,6 +99,41 @@ test("fs cpSync, opendirSync, mkdtempSync and watch shims work", async () => {
   assert.deepEqual(wfEvents, [[6, 3]]);
 });
 
+test("fs symlink, chmod, bigint stat and FileHandle streams work", async () => {
+  const { fs } = makeFS();
+  const target = "/rpg/www/save/target.txt";
+  const link = "/rpg/www/save/link.txt";
+  fs.writeFileSync(target, "hello");
+  fs.symlinkSync("target.txt", link);
+  assert.equal(fs.readlinkSync(link), "target.txt");
+  assert.equal(fs.lstatSync(link).isSymbolicLink(), true);
+  assert.equal(fs.statSync(link).isFile(), true);
+  assert.equal(fs.readFileSync(link, "utf8"), "hello");
+  fs.writeFileSync(link, "updated");
+  assert.equal(fs.readFileSync(target, "utf8"), "updated");
+  fs.chmodSync(target, 0o600);
+  const st = fs.statSync(target);
+  assert.equal(st.mode & 0o777, 0o600);
+  const bst = fs.statSync(target, { bigint: true });
+  assert.equal(typeof bst.size, "bigint");
+  assert.equal(bst.size, 7n);
+  assert.equal(fs.lstatSync(link, { bigint: true }).isSymbolicLink(), true);
+  fs.unlinkSync(link);
+  assert.equal(fs.existsSync(link), false);
+  assert.equal(fs.existsSync(target), true);
+
+  const fh = await fs.promises.open(target, "r");
+  const data = await new Promise<string>((resolve, reject) => {
+    let out = "";
+    const rs = fh.createReadStream({ encoding: "utf8" });
+    rs.on("data", (c: any) => (out += c));
+    rs.on("end", () => resolve(out));
+    rs.on("error", reject);
+  });
+  assert.equal(data, "updated");
+  await fh.close();
+});
+
 test("fs utimesSync updates stable virtual mtimes", () => {
   const { fs } = makeFS();
   const p = "/rpg/www/save/time.rpgsave";

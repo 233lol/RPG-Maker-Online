@@ -45,18 +45,29 @@ function toTimeMs(value: any): number {
   return Math.abs(n) < 1e12 ? n * 1000 : n;
 }
 
-function makeStats(vfs: VirtualFS, p: string) {
-  const s = vfs.stat(p);
-  const now = new Date();
+function makeStats(vfs: VirtualFS, p: string, opts?: { lstat?: boolean; bigint?: boolean }) {
+  const s = opts?.lstat ? vfs.lstat(p) : vfs.stat(p);
   const d = new Date(s.mtimeMs);
-  return {
-    dev: 0, ino: 0, mode: s.mode, nlink: 1, uid: 0, gid: 0, rdev: 0, blksize: 4096, blocks: 0,
-    size: s.size, atimeMs: s.mtimeMs, mtimeMs: s.mtimeMs, ctimeMs: s.mtimeMs, birthtimeMs: s.mtimeMs,
+  const big = !!opts?.bigint;
+  const num = (v: number) => (big ? BigInt(Math.trunc(v)) : v);
+  const ns = (v: number) => (big ? BigInt(Math.trunc(v * 1e6)) : undefined);
+  const stats: any = {
+    dev: num(0), ino: num(0), mode: num(s.mode), nlink: num(1), uid: num(0), gid: num(0), rdev: num(0),
+    blksize: num(4096), blocks: num(0),
+    size: num(s.size), atimeMs: num(s.mtimeMs), mtimeMs: num(s.mtimeMs), ctimeMs: num(s.mtimeMs), birthtimeMs: num(s.mtimeMs),
     atime: d, mtime: d, ctime: d, birthtime: d,
-    isFile: () => s.isFile(), isDirectory: () => s.isDirectory(), isSymbolicLink: () => false,
+    isFile: () => s.isFile(), isDirectory: () => s.isDirectory(), isSymbolicLink: () => s.isSymbolicLink(),
     isBlockDevice: () => false, isCharacterDevice: () => false, isFIFO: () => false, isSocket: () => false,
     toJSON() { return this; },
   };
+  if (big) {
+    const nsVal = ns(s.mtimeMs);
+    stats.atimeNs = nsVal;
+    stats.mtimeNs = nsVal;
+    stats.ctimeNs = nsVal;
+    stats.birthtimeNs = nsVal;
+  }
+  return stats;
 }
 
 export function createFS(vfs: VirtualFS, warn: (msg: string) => void) {
@@ -547,8 +558,8 @@ export function createFS(vfs: VirtualFS, warn: (msg: string) => void) {
       entry.pos = start + bytes.length;
       return bytes.length;
     },
-    fstatSync(fd: any): any {
-      return makeStats(vfs, pathOf(fd));
+    fstatSync(fd: any, options?: any): any {
+      return makeStats(vfs, pathOf(fd), { bigint: !!(options && typeof options === "object" && options.bigint) });
     },
     ftruncateSync(fd: any, len = 0): void {
       const entry = entryOf(fd);
@@ -587,6 +598,15 @@ export function createFS(vfs: VirtualFS, warn: (msg: string) => void) {
         throw fsError("EEXIST", `EEXIST: file already exists, copyfile '${src}' -> '${dest}'`);
       }
       vfs.copyFile(String(src), String(dest));
+    },
+    symlinkSync(target: any, path: any, _type?: any): void {
+      vfs.symlink(String(target), String(path));
+    },
+    readlinkSync(p: any, _options?: any): string {
+      return vfs.readlink(pathOf(p));
+    },
+    linkSync(existingPath: any, newPath: any): void {
+      vfs.copyFile(String(existingPath), String(newPath));
     },
     cpSync(src: any, dest: any, options?: any): void {
       const a = pathModule.normalize(String(src));
@@ -812,19 +832,22 @@ export function createFS(vfs: VirtualFS, warn: (msg: string) => void) {
       const force = !!(options && typeof options === "object" && options.force);
       vfs.rm(String(p), recursive, force);
     },
-    statSync(p: any): any {
-      return makeStats(vfs, pathOf(p));
+    statSync(p: any, options?: any): any {
+      return makeStats(vfs, pathOf(p), { bigint: !!(options && typeof options === "object" && options.bigint) });
     },
-    lstatSync(p: any): any {
-      return makeStats(vfs, pathOf(p));
+    lstatSync(p: any, options?: any): any {
+      return makeStats(vfs, pathOf(p), {
+        lstat: true,
+        bigint: !!(options && typeof options === "object" && options.bigint),
+      });
     },
     realpathSync(p: any): string {
       const s = pathOf(p);
       if (s.startsWith("/")) return s;
       return vfs.root + "/" + s;
     },
-    chmodSync(): void {
-      /* no-op */
+    chmodSync(p: any, mode: any): void {
+      vfs.chmod(pathOf(p), Number(mode) || 0);
     },
     utimesSync(p: any, _atime: any, mtime: any): void {
       const ms = toTimeMs(mtime);
@@ -839,10 +862,12 @@ export function createFS(vfs: VirtualFS, warn: (msg: string) => void) {
       vfs.writeFileBytes(String(p), out);
     },
     createReadStream(p: any, options?: any): any {
-      return new MemoryReadStream(String(p), options);
+      const target = typeof p === "number" ? pathOf(p) : String(p);
+      return new MemoryReadStream(target, options);
     },
     createWriteStream(p: any, options?: any): any {
-      return new MemoryWriteStream(String(p), options);
+      const target = typeof p === "number" ? pathOf(p) : String(p);
+      return new MemoryWriteStream(target, options);
     },
   };
 
@@ -918,6 +943,19 @@ export function createFS(vfs: VirtualFS, warn: (msg: string) => void) {
       if (this.closed) return;
       this.closed = true;
       sync.closeSync(this.fd);
+    }
+    createReadStream(options?: any) {
+      const target = this.filePath || pathOf(this.fd);
+      return new MemoryReadStream(target, options);
+    }
+    createWriteStream(options?: any) {
+      const target = this.filePath || pathOf(this.fd);
+      const entry = openFiles.get(this.fd);
+      const opts = typeof options === "string" ? { encoding: options } : { ...(options || {}) };
+      return new MemoryWriteStream(target, {
+        ...opts,
+        flags: opts.flags || (entry && entry.append ? "a" : "r+"),
+      });
     }
   }
 
@@ -1033,6 +1071,10 @@ export function createFS(vfs: VirtualFS, warn: (msg: string) => void) {
     cp: callbackify(sync.cpSync),
     opendir: callbackify(sync.opendirSync),
     mkdtemp: callbackify(sync.mkdtempSync),
+    symlink: callbackify(sync.symlinkSync),
+    readlink: callbackify(sync.readlinkSync),
+    link: callbackify(sync.linkSync),
+    chmod: callbackify(sync.chmodSync),
     rename: callbackify(sync.renameSync),
     unlink: callbackify(sync.unlinkSync),
     rmdir: callbackify(sync.rmdirSync),
