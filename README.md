@@ -59,7 +59,7 @@ $env:RMO_LIBRARY_ROOTS = "C:\Games"
 
 本地模式下游戏地址形如 `http://g8k2m4q.localhost:8080/`。`*.localhost` 会被现代浏览器解析到本机回环地址，无需配置 hosts。若不想配置泛域名，可使用 `-game-routing=path`（或 `both`），游戏地址变为 `http://localhost:8080/play/g8k2m4q/`；详见“路径模式”。
 
-> 修改前端或运行时源码后需要重新执行 `pnpm run build` 再 `go build`，因为构建产物通过 `go:embed` 编进二进制。
+> 修改前端或运行时源码后需要重新执行 `pnpm run build` 再 `go build`，因为构建产物通过 `go:embed` 编进二进制。`web/admin/dist` 与 `web/runtime/dist` 不纳入版本控制（仅跟踪 `placeholder.txt` 供 `go:embed` 匹配）；全新克隆后也必须先执行 `pnpm run build`，否则 Go 测试或编译出的程序会因缺少前端/运行时产物而无法启动。
 
 ## 配置
 

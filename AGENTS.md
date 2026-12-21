@@ -9,6 +9,7 @@ RPG Maker Online (RMO): a Go single binary that serves a browser game manager an
 - Standard order: `pnpm run check` → `go test ./... -count=1` → `go build -o rmo.exe .`. `.\build.ps1` automates submodule init, installs, build, tests, and exe build.
 - Always build/test from the repo root (Go package `main` is root-level, no `cmd/`).
 - Runtime rebuild only: `pnpm run build:runtime` (esbuild → `web/runtime/dist/runtime.js`). Admin only: `pnpm run build:admin` (Vite → `web/admin/dist`, served from embedded FS with SPA fallback).
+- `web/admin/dist` and `web/runtime/dist` are generated and gitignored (only `placeholder.txt` is tracked so `go:embed` always matches); a fresh checkout must run `pnpm run build` before `go test`/`go build`. `build:admin` clears `dist` while preserving `placeholder.txt`.
 - Never hand-edit `web/*/dist` or generated cheat UI files; regenerate them.
 
 ## Cheat UI submodule (easy to break)

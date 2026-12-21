@@ -15,6 +15,16 @@ jobs:
         with:
           go-version-file: go.mod
           cache: true
+      - name: Setup pnpm
+        uses: pnpm/action-setup@v4
+        with:
+          version: 10
+      - name: Build embedded web assets
+        run: |
+          pnpm --dir web/runtime install --frozen-lockfile
+          pnpm --dir web/admin install --frozen-lockfile
+          pnpm run build:runtime
+          pnpm run build:admin
       - name: Go tests
         run: go test ./... -count=1
       - name: Build server

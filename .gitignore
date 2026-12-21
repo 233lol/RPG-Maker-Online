@@ -24,3 +24,9 @@ Thumbs.db
 
 # runtime tests build output
 .test-dist/
+
+# generated web assets embedded at build time (keep placeholder files so go:embed matches)
+/web/admin/dist/*
+!/web/admin/dist/placeholder.txt
+/web/runtime/dist/*
+!/web/runtime/dist/placeholder.txt
