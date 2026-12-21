@@ -52,6 +52,88 @@ test("nw require loads local CommonJS modules from game assets", () => {
   }
 });
 
+test("node shims cover string_decoder, util, assert, os, process and helper modules", async () => {
+  const prevWindow = (globalThis as any).window;
+  (globalThis as any).window = { innerWidth: 640, innerHeight: 480 };
+  try {
+    const vfs = new VirtualFS("/rpg", "/rpg/www", [], () => null);
+    const fs = createFS(vfs, () => {});
+    const warnings: string[] = [];
+    const { process, require } = installShims(
+      { game: { name: "G" }, virtual: { root: "/rpg", webroot: "/rpg/www" } },
+      fs,
+      { quit() {}, warn: (m) => warnings.push(m) }
+    );
+
+    const { StringDecoder } = require("string_decoder");
+    const dec = new StringDecoder("utf8");
+    const bytes = new TextEncoder().encode("你好a");
+    const decoded = dec.write(bytes.slice(0, 2)) + dec.write(bytes.slice(2)) + dec.end();
+    assert.equal(decoded, "你好a");
+
+    const util = require("util");
+    assert.equal(util.format("%s=%d %j", "x", 42, { a: 1 }), 'x=42 {"a":1}');
+    assert.equal(util.format("100%"), "100%");
+    assert.equal(util.isDeepStrictEqual({ a: [1, { b: new Set([2]) }] }, { a: [1, { b: new Set([2]) }] }), true);
+    assert.equal(util.isDeepStrictEqual(new Uint8Array([1]), new Uint8Array([2])), false);
+    assert.equal(util.types.isUint8Array(new Uint8Array(1)), true);
+    assert.equal(util.types.isPromise(Promise.resolve()), true);
+    assert.equal(require("util/types").isMap(new Map()), true);
+    assert.equal(util.stripVTControlCharacters("\u001b[31mred\u001b[0m"), "red");
+    const promisified = util.promisify((a: number, b: number, cb: any) => cb(null, a + b));
+    assert.equal(await promisified(2, 3), 5);
+
+    const assertMod = require("assert");
+    assertMod.strictEqual(1, 1);
+    assert.equal(assertMod.deepStrictEqual(new Uint8Array([1, 2]), new Uint8Array([1, 2])), undefined);
+    assert.throws(() => assertMod.strictEqual(1, 2), /Expected|===/);
+    await assertMod.rejects(Promise.reject(new Error("bad")), /bad/);
+
+    assert.equal(require("fs").constants.O_RDONLY, 0);
+    assert.equal(require("constants").S_IFDIR, 0o040000);
+    assert.equal(require("tty").isatty(1), false);
+    const os = require("os");
+    assert.ok(os.availableParallelism() >= 1);
+    assert.equal(typeof os.userInfo().username, "string");
+    assert.equal(typeof os.networkInterfaces(), "object");
+
+    assert.equal(process.version, "v18.18.0");
+    process.chdir("js");
+    assert.equal(process.cwd(), "/rpg/js");
+    process.chdir("/etc");
+    assert.equal(process.cwd(), "/rpg/js");
+    assert.ok(warnings.some((w) => /chdir/.test(w)));
+
+    const lines: string[] = [];
+    const rl = require("readline").createInterface({ input: process.stdin, output: { write() {} } });
+    rl.on("line", (line: string) => lines.push(line));
+    rl.write("hello\nworld\n");
+    assert.deepEqual(lines, ["hello", "world"]);
+    rl.close();
+
+    const dc = require("diagnostics_channel");
+    let seen: any = null;
+    const channel = dc.channel("test-channel");
+    const sub = (msg: any) => {
+      seen = msg;
+    };
+    channel.subscribe(sub);
+    assert.equal(dc.hasSubscribers("test-channel"), true);
+    channel.publish({ ok: 1 });
+    assert.deepEqual(seen, { ok: 1 });
+    channel.unsubscribe(sub);
+    assert.equal(dc.hasSubscribers("test-channel"), false);
+
+    const mod = require("module");
+    assert.equal(typeof mod.createRequire("x"), "function");
+    assert.ok(mod.builtinModules.includes("string_decoder"));
+    assert.equal(typeof require("perf_hooks").performance.now(), "number");
+  } finally {
+    if (prevWindow === undefined) delete (globalThis as any).window;
+    else (globalThis as any).window = prevWindow;
+  }
+});
+
 test("nw.Shortcut registers global hotkeys against window keydown", () => {
   const prevWindow = (globalThis as any).window;
   const listeners: Function[] = [];

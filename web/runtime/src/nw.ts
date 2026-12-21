@@ -34,11 +34,11 @@ function lazyStub(moduleName: string): any {
 }
 
 class SimpleEmitter {
-  private listeners = new Map<string, Function[]>();
+  private _listeners = new Map<string, Function[]>();
   on(event: string, fn: Function) {
-    const arr = this.listeners.get(event) || [];
+    const arr = this._listeners.get(event) || [];
     arr.push(fn);
-    this.listeners.set(event, arr);
+    this._listeners.set(event, arr);
     return this;
   }
   once(event: string, fn: Function) {
@@ -52,9 +52,9 @@ class SimpleEmitter {
     return this.on(event, fn);
   }
   prependListener(event: string, fn: Function) {
-    const arr = this.listeners.get(event) || [];
+    const arr = this._listeners.get(event) || [];
     arr.unshift(fn);
-    this.listeners.set(event, arr);
+    this._listeners.set(event, arr);
     return this;
   }
   prependOnceListener(event: string, fn: Function) {
@@ -65,18 +65,24 @@ class SimpleEmitter {
     return this.prependListener(event, wrap);
   }
   removeListener(event: string, fn: Function) {
-    const arr = this.listeners.get(event) || [];
-    this.listeners.set(event, arr.filter((f) => f !== fn));
+    const arr = this._listeners.get(event) || [];
+    this._listeners.set(event, arr.filter((f) => f !== fn));
     return this;
   }
   off(event: string, fn: Function) {
     return this.removeListener(event, fn);
   }
   listenerCount(event: string) {
-    return (this.listeners.get(event) || []).length;
+    return (this._listeners.get(event) || []).length;
+  }
+  listeners(event: string) {
+    return (this._listeners.get(event) || []).slice();
+  }
+  rawListeners(event: string) {
+    return this.listeners(event);
   }
   eventNames() {
-    return Array.from(this.listeners.keys());
+    return Array.from(this._listeners.keys());
   }
   setMaxListeners() {
     return this;
@@ -85,7 +91,7 @@ class SimpleEmitter {
     return 0;
   }
   emit(event: string, ...args: any[]) {
-    for (const fn of [...(this.listeners.get(event) || [])]) {
+    for (const fn of [...(this._listeners.get(event) || [])]) {
       try {
         fn(...args);
       } catch (e) {
@@ -95,10 +101,350 @@ class SimpleEmitter {
     return true;
   }
   removeAllListeners(event?: string) {
-    if (event) this.listeners.delete(event);
-    else this.listeners.clear();
+    if (event) this._listeners.delete(event);
+    else this._listeners.clear();
     return this;
   }
+}
+
+const hasOwn = (obj: any, key: string) => Object.prototype.hasOwnProperty.call(obj, key);
+
+function deepEqualValues(a: any, b: any, seen: WeakMap<object, object> = new WeakMap()): boolean {
+  if (Object.is(a, b)) return true;
+  if (typeof a !== "object" || typeof b !== "object" || a === null || b === null) return false;
+  if (seen.get(a) === b) return true;
+  seen.set(a, b);
+  if (a instanceof Date || b instanceof Date) {
+    return a instanceof Date && b instanceof Date && a.getTime() === b.getTime();
+  }
+  if (a instanceof RegExp || b instanceof RegExp) {
+    return a instanceof RegExp && b instanceof RegExp && String(a) === String(b);
+  }
+  if (ArrayBuffer.isView(a) || ArrayBuffer.isView(b)) {
+    if (!ArrayBuffer.isView(a) || !ArrayBuffer.isView(b)) return false;
+    const av = new Uint8Array(a.buffer, a.byteOffset, a.byteLength);
+    const bv = new Uint8Array(b.buffer, b.byteOffset, b.byteLength);
+    if (av.length !== bv.length) return false;
+    for (let i = 0; i < av.length; i++) if (av[i] !== bv[i]) return false;
+    return true;
+  }
+  if (Array.isArray(a) || Array.isArray(b)) {
+    if (!Array.isArray(a) || !Array.isArray(b) || a.length !== b.length) return false;
+    for (let i = 0; i < a.length; i++) if (!deepEqualValues(a[i], b[i], seen)) return false;
+    return true;
+  }
+  if (a instanceof Map || b instanceof Map) {
+    if (!(a instanceof Map) || !(b instanceof Map) || a.size !== b.size) return false;
+    const bKeys = Array.from(b.keys());
+    for (const [k, v] of a) {
+      let matchedKey: any = k;
+      if (!b.has(matchedKey)) {
+        matchedKey = bKeys.find((bk) => deepEqualValues(k, bk, seen));
+        if (matchedKey === undefined && !b.has(undefined as any)) return false;
+      }
+      if (!deepEqualValues(v, b.get(matchedKey), seen)) return false;
+    }
+    return true;
+  }
+  if (a instanceof Set || b instanceof Set) {
+    if (!(a instanceof Set) || !(b instanceof Set) || a.size !== b.size) return false;
+    for (const v of a) {
+      if (b.has(v)) continue;
+      if (!Array.from(b).some((bv) => deepEqualValues(v, bv, seen))) return false;
+    }
+    return true;
+  }
+  if (a instanceof Error || b instanceof Error) {
+    return a instanceof Error && b instanceof Error && a.name === b.name && a.message === b.message;
+  }
+  const ka = Object.keys(a);
+  const kb = Object.keys(b);
+  if (ka.length !== kb.length) return false;
+  for (const k of ka) {
+    if (!hasOwn(b, k)) return false;
+    if (!deepEqualValues(a[k], b[k], seen)) return false;
+  }
+  return true;
+}
+
+function inspectValue(v: any, depth = 0, seen: WeakSet<object> = new WeakSet()): string {
+  if (v === null) return "null";
+  const t = typeof v;
+  if (t === "string") return depth === 0 ? v : JSON.stringify(v);
+  if (t === "number" || t === "boolean" || t === "undefined" || t === "bigint") return String(v);
+  if (t === "symbol") return String(v);
+  if (t === "function") return `[Function${v.name ? ": " + v.name : ""}]`;
+  if (v instanceof Date) return v.toISOString();
+  if (v instanceof RegExp) return String(v);
+  if (v instanceof Error) return v.stack || `${v.name}: ${v.message}`;
+  if (v instanceof Buffer || v instanceof Uint8Array) {
+    return `<Buffer ${Buffer.from(v as any).toString("hex").slice(0, 64)}>`;
+  }
+  if (seen.has(v)) return "[Circular]";
+  seen.add(v);
+  if (depth > 4) return Array.isArray(v) ? "[Array]" : "[Object]";
+  if (Array.isArray(v)) return "[" + v.map((x) => inspectValue(x, depth + 1, seen)).join(", ") + "]";
+  if (v instanceof Map) {
+    return `Map(${v.size}) { ${Array.from(v.entries())
+      .map(([k, val]) => `${inspectValue(k, depth + 1, seen)} => ${inspectValue(val, depth + 1, seen)}`)
+      .join(", ")} }`;
+  }
+  if (v instanceof Set) {
+    return `Set(${v.size}) { ${Array.from(v).map((x) => inspectValue(x, depth + 1, seen)).join(", ")} }`;
+  }
+  const keys = Object.keys(v).slice(0, 50);
+  return `{ ${keys.map((k) => `${k}: ${inspectValue(v[k], depth + 1, seen)}`).join(", ")} }`;
+}
+
+function utilFormat(template: any, ...args: any[]): string {
+  if (typeof template !== "string") {
+    const all = [template, ...args];
+    return all.map((v) => (typeof v === "string" ? v : inspectValue(v))).join(" ");
+  }
+  let index = 0;
+  let out = template.replace(/%([sdifjoO%])/g, (match, spec: string) => {
+    if (spec === "%") return "%";
+    if (index >= args.length) return match;
+    const arg = args[index++];
+    switch (spec) {
+      case "s":
+        return typeof arg === "string" ? arg : inspectValue(arg);
+      case "d":
+      case "i":
+        return typeof arg === "bigint" ? arg.toString() : String(Math.trunc(Number(arg)));
+      case "f":
+        return String(Number(arg));
+      case "j":
+        try {
+          return JSON.stringify(arg);
+        } catch {
+          return "[Circular]";
+        }
+      default:
+        return inspectValue(arg);
+    }
+  });
+  while (index < args.length) {
+    const arg = args[index++];
+    out += " " + (typeof arg === "string" ? arg : inspectValue(arg));
+  }
+  return out;
+}
+
+class NodeAssertionError extends Error {
+  code = "ERR_ASSERTION";
+  actual: any;
+  expected: any;
+  operator: string;
+  generatedMessage: boolean;
+  constructor(opts: any = {}) {
+    super(opts.message || "Assertion failed");
+    this.name = "AssertionError";
+    this.actual = opts.actual;
+    this.expected = opts.expected;
+    this.operator = opts.operator || "==";
+    this.generatedMessage = !!opts.generatedMessage;
+  }
+}
+
+function makeAssertModule() {
+  const fail = (message?: any, actual?: any, expected?: any, operator = "==") => {
+    throw new NodeAssertionError({ message: typeof message === "string" ? message : "Assertion failed", actual, expected, operator });
+  };
+  const ok: any = (value: any, message?: any) => {
+    if (!value) fail(message || `The expression evaluated to a falsy value: ${inspectValue(value)}`, value, true, "==");
+  };
+  ok.ok = ok;
+  ok.equal = (actual: any, expected: any, message?: any) => {
+    if (actual != expected) fail(message || `${inspectValue(actual)} == ${inspectValue(expected)}`, actual, expected, "==");
+  };
+  ok.notEqual = (actual: any, expected: any, message?: any) => {
+    if (actual == expected) fail(message || `${inspectValue(actual)} != ${inspectValue(expected)}`, actual, expected, "!=");
+  };
+  ok.strictEqual = (actual: any, expected: any, message?: any) => {
+    if (!Object.is(actual, expected)) fail(message || `${inspectValue(actual)} === ${inspectValue(expected)}`, actual, expected, "strictEqual");
+  };
+  ok.notStrictEqual = (actual: any, expected: any, message?: any) => {
+    if (Object.is(actual, expected)) fail(message || `${inspectValue(actual)} !== ${inspectValue(expected)}`, actual, expected, "notStrictEqual");
+  };
+  ok.deepEqual = (actual: any, expected: any, message?: any) => {
+    if (!deepEqualValues(actual, expected)) fail(message || `Expected values to be deeply equal`, actual, expected, "deepEqual");
+  };
+  ok.deepStrictEqual = ok.deepEqual;
+  ok.notDeepEqual = (actual: any, expected: any, message?: any) => {
+    if (deepEqualValues(actual, expected)) fail(message || "Expected values not to be deeply equal", actual, expected, "notDeepEqual");
+  };
+  ok.notDeepStrictEqual = ok.notDeepEqual;
+  ok.fail = fail;
+  ok.ifError = (err: any) => {
+    if (err) throw err instanceof Error ? err : new NodeAssertionError({ message: String(err), actual: err, expected: null, operator: "ifError" });
+  };
+  ok.throws = (fn: Function, expected?: any, message?: any) => {
+    let thrown: any;
+    let didThrow = false;
+    try {
+      fn();
+    } catch (e) {
+      didThrow = true;
+      thrown = e;
+    }
+    if (!didThrow) fail(message || "Missing expected exception", undefined, expected, "throws");
+    if (expected instanceof RegExp) {
+      if (!expected.test(String(thrown?.message ?? thrown))) fail(message || `Missing expected exception matching ${expected}`, thrown, expected, "throws");
+    } else if (typeof expected === "function" && !(thrown instanceof expected)) {
+      fail(message || `Missing expected exception of type ${expected.name || "Error"}`, thrown, expected, "throws");
+    }
+    return thrown;
+  };
+  ok.doesNotThrow = (fn: Function, message?: any) => {
+    try {
+      fn();
+    } catch (e: any) {
+      fail(message || `Got unwanted exception: ${e?.message ?? e}`, e, undefined, "doesNotThrow");
+    }
+  };
+  ok.match = (str: any, re: RegExp, message?: any) => {
+    if (!(re instanceof RegExp) || !re.test(String(str))) fail(message || `The input did not match ${re}`, str, re, "match");
+  };
+  ok.doesNotMatch = (str: any, re: RegExp, message?: any) => {
+    if (re instanceof RegExp && re.test(String(str))) fail(message || `The input was expected not to match ${re}`, str, re, "doesNotMatch");
+  };
+  ok.rejects = async (fnOrPromise: any, expected?: any, message?: any) => {
+    let thrown: any;
+    let didReject = false;
+    try {
+      const value = typeof fnOrPromise === "function" ? await fnOrPromise() : await fnOrPromise;
+      if (value && typeof value.then === "function") await value;
+    } catch (e) {
+      didReject = true;
+      thrown = e;
+    }
+    if (!didReject) fail(typeof message === "string" ? message : "Missing expected rejection", undefined, expected, "rejects");
+    if (expected instanceof RegExp && !expected.test(String(thrown?.message ?? thrown))) {
+      fail(typeof message === "string" ? message : `Missing expected rejection matching ${expected}`, thrown, expected, "rejects");
+    }
+    return undefined;
+  };
+  ok.AssertionError = NodeAssertionError;
+  return ok;
+}
+
+class NodeStringDecoder {
+  private decoder: TextDecoder;
+  constructor(encoding = "utf8") {
+    let label = String(encoding || "utf8").toLowerCase();
+    if (label === "ucs2" || label === "ucs-2" || label === "utf16le" || label === "utf-16le") label = "utf-16le";
+    else if (label === "binary") label = "latin1";
+    else if (label === "utf8" || label === "utf-8") label = "utf-8";
+    try {
+      this.decoder = new TextDecoder(label);
+    } catch {
+      this.decoder = new TextDecoder("utf-8");
+    }
+  }
+  private bytesOf(input: any): Uint8Array {
+    if (typeof input === "string") return new Uint8Array(Buffer.from(input));
+    if (input instanceof ArrayBuffer) return new Uint8Array(input);
+    if (ArrayBuffer.isView(input)) return new Uint8Array(input.buffer, input.byteOffset, input.byteLength);
+    return new Uint8Array(0);
+  }
+  write(input: any): string {
+    return this.decoder.decode(this.bytesOf(input), { stream: true });
+  }
+  end(input?: any): string {
+    const tail = input === undefined ? "" : this.write(input);
+    return tail + this.decoder.decode();
+  }
+}
+
+function makeReadlineInterface(input: any, output?: any) {
+  const rl: any = new SimpleEmitter();
+  const opts = input && typeof input === "object" && !(typeof input.on === "function") ? input : { input, output };
+  rl.input = opts.input;
+  rl.output = opts.output;
+  rl._prompt = "";
+  rl.setPrompt = (text: string) => {
+    rl._prompt = String(text ?? "");
+  };
+  rl.prompt = () => {
+    try {
+      rl.output?.write?.(rl._prompt);
+    } catch {
+      /* ignore */
+    }
+  };
+  rl.question = (query: string, callback: Function) => {
+    try {
+      rl.output?.write?.(query);
+    } catch {
+      /* ignore */
+    }
+    callback("");
+  };
+  rl.write = (data: any) => {
+    const text = String(data ?? "");
+    try {
+      rl.output?.write?.(text);
+    } catch {
+      /* ignore */
+    }
+    for (const line of text.split(/\r?\n/)) {
+      if (line) rl.emit("line", line);
+    }
+    return true;
+  };
+  rl.pause = () => rl;
+  rl.resume = () => rl;
+  rl.close = () => {
+    if (!rl._closed) {
+      rl._closed = true;
+      rl.emit("close");
+    }
+  };
+  return rl;
+}
+
+function makeDiagnosticsChannel() {
+  const channels = new Map<string, any>();
+  const channel = (name: string) => {
+    let c = channels.get(name);
+    if (!c) {
+      c = new SimpleEmitter();
+      c.name = name;
+      c.hasSubscribers = false;
+      c.subscribe = (fn: Function) => {
+        c.hasSubscribers = true;
+        c.on("message", fn);
+      };
+      c.unsubscribe = (fn: Function) => {
+        c.removeListener("message", fn);
+        c.hasSubscribers = c.listenerCount("message") > 0;
+      };
+      c.publish = (message: any) => {
+        if (c.hasSubscribers) c.emit("message", message);
+      };
+      channels.set(name, c);
+    }
+    return c;
+  };
+  return {
+    channel,
+    hasSubscribers: (name: string) => !!channel(name).hasSubscribers,
+    subscribe: (name: string, fn: Function) => channel(name).subscribe(fn),
+    unsubscribe: (name: string, fn: Function) => channel(name).unsubscribe(fn),
+    tracingChannel: (name: string) => ({
+      name,
+      start: channel(name + ":start"),
+      end: channel(name + ":end"),
+      asyncStart: channel(name + ":asyncStart"),
+      asyncEnd: channel(name + ":asyncEnd"),
+      error: channel(name + ":error"),
+      subscribe: () => {},
+      unsubscribe: () => {},
+      traceSync: (_ctx: any, fn: Function, ...args: any[]) => fn(...args),
+      tracePromise: (_ctx: any, fn: Function, ...args: any[]) => Promise.resolve(fn(...args)),
+    }),
+  };
 }
 
 export function installShims(
@@ -796,6 +1142,7 @@ export function installShims(
       return this;
     },
   });
+  let cwdPath = "/rpg";
   const processObj: any = {
     title: "browser",
     browser: false,
@@ -803,9 +1150,14 @@ export function installShims(
     platform: "win32",
     arch: "x64",
     argv: [],
+    argv0: "nw",
     execArgv: [],
+    execPath: "rmo-browser",
     env: {},
     pid: 1,
+    ppid: 0,
+    version: "v18.18.0",
+    exitCode: undefined,
     stdout: makeProcessStream((text) => console.log(text.replace(/\n$/, ""))),
     stderr: makeProcessStream((text) => console.error(text.replace(/\n$/, "")), true),
     stdin: {
@@ -832,48 +1184,178 @@ export function installShims(
       paths: [],
       require: (name: string) => requireFn(name),
     },
-    cwd: () => "/rpg",
-    chdir: () => {},
+    cwd: () => cwdPath,
+    chdir: (dir: any) => {
+      const raw = String(dir ?? "").trim();
+      if (!raw) return;
+      const next = pathModule.normalize(pathModule.isAbsolute(raw) ? raw : pathModule.join(cwdPath, raw));
+      const root = String(boot.virtual.root || "/rpg");
+      if (!(next === root || next.startsWith(root + "/"))) {
+        warn(`process.chdir blocked outside virtual root: ${raw}`);
+        return;
+      }
+      cwdPath = next;
+    },
     nextTick: (fn: Function, ...args: any[]) => queueMicrotask(() => fn(...args)),
     exit: () => hooks.quit(),
     abort: () => hooks.quit(),
     on: () => processObj,
     once: () => processObj,
     off: () => processObj,
+    addListener: () => processObj,
     removeListener: () => processObj,
+    removeAllListeners: () => processObj,
     emit: () => false,
+    emitWarning: (msg: any) => {
+      const text = typeof msg === "string" ? msg : msg?.message || String(msg);
+      warn(`Warning: ${text}`);
+    },
+    setUncaughtExceptionCaptureCallback: () => {},
+    hasUncaughtExceptionCaptureCallback: () => false,
+    umask: () => 0,
+    cpuUsage: () => ({ user: 0, system: 0 }),
+    resourceUsage: () => ({ maxRSS: 0, userCPUTime: 0, systemCPUTime: 0 }),
     hrtime: Object.assign((prev?: [number, number]) => {
       const t = performance.now() / 1000;
       return [Math.floor(t), Math.floor((t % 1) * 1e9)];
     }, { bigint: () => BigInt(Math.floor(performance.now() * 1e6)) }),
-    memoryUsage: () => ({ rss: 0, heapTotal: 0, heapUsed: 0, external: 0 }),
+    memoryUsage: () => ({ rss: 0, heapTotal: 0, heapUsed: 0, external: 0, arrayBuffers: 0 }),
     uptime: () => performance.now() / 1000,
   };
 
   // ---------- built-in modules ----------
   const os = {
     EOL: "\n", platform: () => "win32", arch: () => "x64", type: () => "Windows_NT", release: () => "10.0.0",
-    tmpdir: () => "/tmp", homedir: () => "/home/player", cpus: () => [], totalmem: () => 8 * 1024 ** 3,
-    freemem: () => 4 * 1024 ** 3, hostname: () => "browser", endianness: () => "LE",
+    version: () => "10.0.19045", machine: () => "x86_64", tmpdir: () => "/tmp", homedir: () => "/home/player",
+    cpus: () => [], totalmem: () => 8 * 1024 ** 3, freemem: () => 4 * 1024 ** 3, hostname: () => "browser",
+    endianness: () => "LE", loadavg: () => [0, 0, 0], uptime: () => performance.now() / 1000,
+    availableParallelism: () => 4,
+    networkInterfaces: () => ({}),
+    userInfo: () => ({ username: "player", uid: 1000, gid: 1000, shell: null, homedir: "/home/player" }),
+    constants: { signals: { SIGHUP: 1, SIGINT: 2, SIGQUIT: 3, SIGKILL: 9, SIGTERM: 15 } },
   };
+  const utilTypes = {
+    isAnyArrayBuffer: (v: any) => v instanceof ArrayBuffer || (typeof SharedArrayBuffer !== "undefined" && v instanceof SharedArrayBuffer),
+    isArrayBuffer: (v: any) => v instanceof ArrayBuffer,
+    isArrayBufferView: (v: any) => ArrayBuffer.isView(v),
+    isTypedArray: (v: any) => ArrayBuffer.isView(v) && !(v instanceof DataView),
+    isUint8Array: (v: any) => v instanceof Uint8Array,
+    isInt8Array: (v: any) => v instanceof Int8Array,
+    isUint16Array: (v: any) => v instanceof Uint16Array,
+    isInt16Array: (v: any) => v instanceof Int16Array,
+    isUint32Array: (v: any) => v instanceof Uint32Array,
+    isInt32Array: (v: any) => v instanceof Int32Array,
+    isFloat32Array: (v: any) => v instanceof Float32Array,
+    isFloat64Array: (v: any) => v instanceof Float64Array,
+    isBigInt64Array: (v: any) => typeof BigInt64Array !== "undefined" && v instanceof BigInt64Array,
+    isBigUint64Array: (v: any) => typeof BigUint64Array !== "undefined" && v instanceof BigUint64Array,
+    isDataView: (v: any) => v instanceof DataView,
+    isDate: (v: any) => v instanceof Date,
+    isRegExp: (v: any) => v instanceof RegExp,
+    isMap: (v: any) => v instanceof Map,
+    isSet: (v: any) => v instanceof Set,
+    isWeakMap: (v: any) => v instanceof WeakMap,
+    isWeakSet: (v: any) => v instanceof WeakSet,
+    isPromise: (v: any) => v instanceof Promise || (!!v && typeof v.then === "function"),
+    isNativeError: (v: any) => v instanceof Error,
+    isBoxedPrimitive: (v: any) => v instanceof Number || v instanceof String || v instanceof Boolean,
+    isString: (v: any) => typeof v === "string",
+    isNumber: (v: any) => typeof v === "number",
+    isBigInt: (v: any) => typeof v === "bigint",
+    isBoolean: (v: any) => typeof v === "boolean",
+    isSymbol: (v: any) => typeof v === "symbol",
+    isFunction: (v: any) => typeof v === "function",
+    isObject: (v: any) => v !== null && typeof v === "object",
+    isNull: (v: any) => v === null,
+    isUndefined: (v: any) => v === undefined,
+    isBuffer: (v: any) => Buffer.isBuffer(v),
+    isUint8ClampedArray: (v: any) => v instanceof Uint8ClampedArray,
+  };
+  const customPromisifySymbol = Symbol.for("nodejs.util.promisify.custom");
+  const promisifyFn: any = (fn: any) => {
+    if (typeof fn !== "function") throw new TypeError("The original argument must be of type function");
+    if (typeof (fn as any)[customPromisifySymbol] === "function") return (fn as any)[customPromisifySymbol];
+    const wrapped: any = (...args: any[]) =>
+      new Promise((resolve, reject) => {
+        try {
+          fn(...args, (e: any, r: any) => (e ? reject(e) : resolve(r)));
+        } catch (e) {
+          reject(e);
+        }
+      });
+    return wrapped;
+  };
+  promisifyFn.custom = customPromisifySymbol;
   const util = {
     inherits(ctor: any, superCtor: any) {
       ctor.super_ = superCtor;
       Object.setPrototypeOf(ctor.prototype, superCtor.prototype);
     },
-    format(...args: any[]) {
-      return args.map((a) => (typeof a === "string" ? a : (() => { try { return JSON.stringify(a); } catch { return String(a); } })())).join(" ");
-    },
+    format: utilFormat,
     inspect(v: any) {
-      try { return JSON.stringify(v); } catch { return String(v); }
+      return inspectValue(v);
     },
-    deprecate(fn: any) { return fn; },
-    promisify(fn: any) {
-      return (...args: any[]) => new Promise((resolve, reject) => fn(...args, (e: any, r: any) => (e ? reject(e) : resolve(r))));
+    isDeepStrictEqual(a: any, b: any) {
+      return deepEqualValues(a, b);
     },
-    types: {},
+    deprecate(fn: any) {
+      return fn;
+    },
+    promisify: promisifyFn,
+    callbackify(fn: any) {
+      return (...args: any[]) => {
+        const cb = typeof args[args.length - 1] === "function" ? args.pop() : null;
+        const result = Promise.resolve().then(() => fn(...args));
+        if (typeof cb === "function") {
+          result.then(
+            (value: any) => queueMicrotask(() => cb(null, value)),
+            (err: any) => queueMicrotask(() => cb(err))
+          );
+          return undefined;
+        }
+        return result;
+      };
+    },
+    types: utilTypes,
+    stripVTControlCharacters: (s: any) => String(s ?? "").replace(/\u001b\[[0-?]*[ -/]*[@-~]/g, ""),
+    debuglog: () => () => {},
+    TextEncoder: (globalThis as any).TextEncoder,
+    TextDecoder: (globalThis as any).TextDecoder,
   };
+  const assertModule = makeAssertModule();
+  const stringDecoderModule = { StringDecoder: NodeStringDecoder };
+  const readlineModule = { createInterface: makeReadlineInterface, Interface: function () {} };
+  const ttyModule = { isatty: () => false, ReadStream: function () {}, WriteStream: function () {} };
+  const diagnosticsChannelModule = makeDiagnosticsChannel();
+  const perfHooksModule = {
+    performance: (globalThis as any).performance,
+    PerformanceObserver: (globalThis as any).PerformanceObserver || class { observe() {} disconnect() {} takeRecords() { return []; } },
+    monitorEventLoopDelay: () => ({ enable() {}, disable() {}, reset() {}, percentile: () => 0, min: 0, max: 0, mean: 0, stddev: 0 }),
+    constants: { NODE_PERFORMANCE_GC_MAJOR: 4, NODE_PERFORMANCE_GC_MINOR: 1, NODE_PERFORMANCE_GC_INCREMENTAL: 8, NODE_PERFORMANCE_GC_WEAKCB: 16 },
+  };
+  const constantsModule = {
+    F_OK: 0, R_OK: 4, W_OK: 2, X_OK: 1,
+    S_IFMT: 0o170000, S_IFREG: 0o100000, S_IFDIR: 0o040000, S_IFLNK: 0o120000, S_IFIFO: 0o010000, S_IFSOCK: 0o140000,
+    O_RDONLY: 0, O_WRONLY: 1, O_RDWR: 2, O_CREAT: 64, O_EXCL: 128, O_TRUNC: 512, O_APPEND: 1024,
+    COPYFILE_EXCL: 1, COPYFILE_FICLONE: 2, COPYFILE_FICLONE_FORCE: 4,
+    SIGINT: 2, SIGKILL: 9, SIGTERM: 15,
+  };
+  try {
+    if (fsModule.constants) Object.assign(fsModule.constants, constantsModule);
+    else fsModule.constants = constantsModule;
+  } catch {
+    /* ignore */
+  }
   const bufferModule = { Buffer, SlowBuffer: Buffer, INSPECT_MAX_BYTES: 50, kMaxLength: 0x7fffffff };
+  const moduleShim: any = {
+    builtinModules: [
+      "assert", "buffer", "constants", "crypto", "diagnostics_channel", "dns", "events", "fs", "http", "https",
+      "module", "net", "os", "path", "perf_hooks", "process", "querystring", "readline", "stream", "string_decoder",
+      "tls", "tty", "url", "util", "zlib",
+    ],
+    createRequire: () => requireFn,
+    wrapper: ["", "exports", "require", "module", "__filename", "__dirname"],
+  };
 
   const directModules: Record<string, any> = {
     fs: fsModule,
@@ -887,7 +1369,13 @@ export function installShims(
     nw: nw,
     os,
     util,
-    events: { EventEmitter: SimpleEmitter },
+    "util/types": utilTypes,
+    events: {
+      EventEmitter: SimpleEmitter,
+      once(emitter: any, name: string) {
+        return new Promise((resolve) => emitter.once(name, (...args: any[]) => resolve(args)));
+      },
+    },
     crypto: cryptoShim,
     url: urlShim,
     querystring: querystringShim,
@@ -900,7 +1388,15 @@ export function installShims(
     tls: tlsShim,
     dns: dnsShim,
     process: processObj,
-    assert: Object.assign((v: any, msg?: string) => { if (!v) throw new Error(msg || "Assertion failed"); }, { ok(v: any, msg?: string) { if (!v) throw new Error(msg || "Assertion failed"); }, equal(a: any, b: any) { if (a != b) throw new Error("Assertion failed"); }, strictEqual(a: any, b: any) { if (a !== b) throw new Error("Assertion failed"); } }),
+    assert: assertModule,
+    "assert/strict": assertModule,
+    constants: constantsModule,
+    string_decoder: stringDecoderModule,
+    readline: readlineModule,
+    tty: ttyModule,
+    diagnostics_channel: diagnosticsChannelModule,
+    perf_hooks: perfHooksModule,
+    module: moduleShim,
   };
 
   // ---------- local CommonJS module loader ----------

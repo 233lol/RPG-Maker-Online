@@ -104,11 +104,11 @@ $env:RMO_LIBRARY_ROOTS = "C:\Games"
 
 RPG Maker MV/MZ 的桌面版依赖 NW.js。实测本地样本中，不少插件在加载阶段就调用 `require('nw.gui')`、`require('fs')`。运行时（`web/runtime`）在游戏脚本之前注入，提供：
 
-- `nw` / `nw.gui`、`process`（含 `stdout`/`stderr`）、`Buffer`、`require` 白名单（`fs`、`fs/promises`、`path`、`buffer`、`os`、`util`、`events`、`crypto`、`zlib`、`stream`、`url`、`querystring`、`http`、`https`、`net`、`tls`、`dns` 等），以及游戏目录内本地 JS/JSON/ESM 模块的同步 `require` 加载（支持相对路径、`package.json` 的 `main`/`exports`、`node_modules` 向上查找与 Windows 盘符路径）。
+- `nw` / `nw.gui`、`process`（含 `stdout`/`stderr`、`version`/`cwd`/`chdir`/`hrtime`/`memoryUsage`/`emitWarning`）、`Buffer`、`require` 白名单（`fs`、`fs/promises`、`path`、`buffer`、`os`、`util`、`util/types`、`events`、`crypto`、`zlib`、`stream`、`url`、`querystring`、`http`、`https`、`net`、`tls`、`dns`、`assert`/`assert/strict`、`constants`、`string_decoder`、`readline`、`tty`、`diagnostics_channel`、`perf_hooks`、`module` 等），以及游戏目录内本地 JS/JSON/ESM 模块的同步 `require` 加载（支持相对路径、`package.json` 的 `main`/`exports`、`node_modules` 向上查找与 Windows 盘符路径）。
 - **虚拟文件系统**：`<webroot>/save/**` 的读写进入内存并同步到服务端（支持嵌套子目录与 Unicode 文件名；存档总大小较大时启动包只下发元数据，首次读取时按需拉取）；游戏目录其他位置只读（按需同步读取原始资源并缓存命中/缺失结果，`readdir`/`stat` 可通过运行时目录接口列出真实资源目录，常用目录列表会在启动后异步预取）；`<webroot>/cheat-settings/**` 会镜像到该游戏子域的 `localStorage`，刷新页面后仍保留（作弊插件等工具自己的设置）；其余写入只存在于当前会话的临时内存，绝不写回磁盘。
 - 引擎因此继续使用自身的存档格式与读写逻辑（MV 的 `.rpgsave`、MZ 的 `.rmmzsave` 及 `_` 备份等），服务端只保存原始字节，不解析、不改写存档内容。
 - 原始游戏目录中的 `save/` 不会被静态服务或虚拟文件系统读取，避免与桌面版本地存档混淆。
-- 兼容层实现了 `fs` 的 fd 读写（`readSync`/`writeSync`/`fstatSync`/`ftruncateSync`）、`fs.promises.open` FileHandle 与流、读写流、`watch`/`watchFile`/`fs.promises.watch`、`cpSync`、`opendirSync`、`mkdtempSync`、递归 `readdir`、`symlink`/`readlink`/`chmod`、`stat` 的 `bigint` 选项、稳定的虚拟 `mtime`/`utimesSync`；`crypto` 的 `createHash`（md5/sha1/sha256/sha384/sha512/sha3-224/256/384/512）、`createHmac`、`createCipheriv`/`createDecipheriv`（AES CBC/ECB/CTR/CFB/CFB8/OFB/GCM）、`pbkdf2`、`scrypt`、`randomBytes`；`zlib` 的 deflate/inflate/gzip/gunzip/unzip（同步、回调与流，deflate 使用 LZ77 + fixed Huffman 压缩）；`nw.Menu` 弹出菜单、`nw.Tray`（浏览器内悬浮托盘按钮 + 菜单）、`nw.Shortcut` 全局快捷键与子窗口基础行为。启动后还会异步预取 `data/*.json` 等常用资源以预热 HTTP 缓存，缓解首次同步读取的延迟。`window.__RMO__.version` 与 `window.__RMO__.metrics()` 可用于调试运行版本、启动/页面加载耗时、FPS、同步状态、待上传文件、诊断队列和堆内存。
+- 兼容层实现了 `fs` 的 fd 读写（`readSync`/`writeSync`/`fstatSync`/`ftruncateSync`）与常用 `constants`（`O_*`/`S_IF*`/`F_OK` 等）、`fs.promises.open` FileHandle 与流、读写流、`watch`/`watchFile`/`fs.promises.watch`、`cpSync`、`opendirSync`、`mkdtempSync`、递归 `readdir`、`symlink`/`readlink`/`chmod`、`stat` 的 `bigint` 选项、稳定的虚拟 `mtime`/`utimesSync`；`crypto` 的 `createHash`（md5/sha1/sha256/sha384/sha512/sha3-224/256/384/512）、`createHmac`、`createCipheriv`/`createDecipheriv`（AES CBC/ECB/CTR/CFB/CFB8/OFB/GCM）、`pbkdf2`、`scrypt`、`randomBytes`；`zlib` 的 deflate/inflate/gzip/gunzip/unzip（同步、回调与流，deflate 使用 LZ77 + fixed Huffman 压缩）；`util` 的 `format`/`inspect`/`isDeepStrictEqual`/`promisify`/`callbackify`/`types`、`assert` 常用断言与 `AssertionError`、`string_decoder`、`readline`、`tty`、`diagnostics_channel`、`perf_hooks`、`module.createRequire`；`nw.Menu` 弹出菜单、`nw.Tray`（浏览器内悬浮托盘按钮 + 菜单）、`nw.Shortcut` 全局快捷键与子窗口基础行为。启动后还会异步预取 `data/*.json` 等常用资源以预热 HTTP 缓存，缓解首次同步读取的延迟。`window.__RMO__.version` 与 `window.__RMO__.metrics()` 可用于调试运行版本、启动/页面加载耗时、FPS、同步状态、待上传文件、诊断队列和堆内存。
 - 运行诊断按批上报（`POST /_rmo/api/events` 同时兼容单条与 `{events:[...]}` 批量格式），自动捕获 `console.error` / `console.warn`（跳过 `[RMO]` 内部日志）、未捕获异常和 Promise rejection，并在页面离开时用 `sendBeacon` 补发。
 
 ### 内置作弊 UI（Cheat UI，已打包进 rmo.exe）
@@ -324,7 +324,7 @@ server {
 
 ## 已知限制
 
-- 不模拟完整 NW.js / Node.js：Steamworks/Greenworks、`child_process`、原生模块、系统级文件访问、写任意目录等功能不可用；依赖这些功能的插件功能会退化，但核心游戏与存档通常可运行。
+- 不模拟完整 NW.js / Node.js：Steamworks/Greenworks、`child_process`、原生模块、系统级文件访问、写任意目录等功能不可用；未实现的内置模块仍以空实现兜底并记录到运行诊断，依赖这些功能的插件功能会退化，但核心游戏与存档通常可运行。
 - 目前只镜像引擎经虚拟文件系统写入的存档与配置；插件写入 `localStorage` 与 IndexedDB（含 localforage）的数据会通过插件存储同步进入云端（默认上限 500 条 / 4 MB / 单条 256 KB，可通过 `-storage-max-entries`、`-storage-max-total-kb`、`-storage-max-value-kb` 调整；支持 Map/Set/RegExp/Date/TypedArray/BigInt/Blob/File 等常见值；超限条目会在游戏内解析出键名并跳过，不再阻塞其余条目同步；运行设置面板会显示当前条数与字节占用上限），但通过网络服务或仅在内存中保存的数据不会同步。
 - 运行时没有拦截 `localforage` 等浏览器存储；MZ 在 NW 兼容模式下核心存档走的是虚拟文件系统。
 - 同步 XHR 仍用于首次读取未缓存的游戏资源（同步 `fs` API 的固有约束）；常用目录列表与已读取/丢失的资源会缓存，存档较大时启动数据会延迟到首次读取再拉取。
