@@ -1,4 +1,5 @@
 import { Buffer } from "buffer";
+import { createAesCipheriv, createAesDecipheriv } from "./aes";
 
 // Small synchronous hash/HMAC/random shim for plugins that require("crypto").
 // Supports md5, sha1 and sha256 for createHash/createHmac.
@@ -323,13 +324,14 @@ function icbrt(n: bigint): bigint {
   }
 }
 
-let sha512Tables: { k: bigint[]; h: bigint[] } | null = null;
+let sha512Tables: { k: bigint[]; h: bigint[]; h384: bigint[] } | null = null;
 function getSha512Tables() {
   if (sha512Tables) return sha512Tables;
   const primes = firstPrimes(80);
   const k = primes.map((p) => icbrt(BigInt(p) << 192n) & MASK64);
   const h = primes.slice(0, 8).map((p) => isqrt(BigInt(p) << 128n) & MASK64);
-  sha512Tables = { k, h };
+  const h384 = primes.slice(8, 16).map((p) => isqrt(BigInt(p) << 128n) & MASK64);
+  sha512Tables = { k, h, h384 };
   return sha512Tables;
 }
 
@@ -338,8 +340,8 @@ function rotr64(x: bigint, n: number): bigint {
   return ((x >> s) | (x << (64n - s))) & MASK64;
 }
 
-function sha512(data: Uint8Array): Uint8Array {
-  const { k, h } = getSha512Tables();
+function sha512Core(data: Uint8Array, h: bigint[], outLen: number): Uint8Array {
+  const { k } = getSha512Tables();
   const len = data.length;
   const blocks = Math.floor((len + 16) / 128) + 1;
   const total = blocks * 128;
@@ -405,16 +407,25 @@ function sha512(data: Uint8Array): Uint8Array {
     h6 = (h6 + g) & MASK64;
     h7 = (h7 + hh) & MASK64;
   }
-  const out = new Uint8Array(64);
+  const out = new Uint8Array(outLen);
   const vals = [h0, h1, h2, h3, h4, h5, h6, h7];
-  for (let i = 0; i < 8; i++) {
+  for (let i = 0; i < Math.min(8, Math.ceil(outLen / 8)); i++) {
     let v = vals[i];
+    const base = i * 8;
     for (let j = 7; j >= 0; j--) {
-      out[i * 8 + j] = Number(v & 0xffn);
+      if (base + j < outLen) out[base + j] = Number(v & 0xffn);
       v >>= 8n;
     }
   }
   return out;
+}
+
+function sha512(data: Uint8Array): Uint8Array {
+  return sha512Core(data, getSha512Tables().h, 64);
+}
+
+function sha384(data: Uint8Array): Uint8Array {
+  return sha512Core(data, getSha512Tables().h384, 48);
 }
 
 type HashFn = (data: Uint8Array) => Uint8Array;
@@ -430,6 +441,7 @@ function hashFnFor(algorithm: string): HashFn {
   if (name === "md5") return md5;
   if (name === "sha1") return sha1;
   if (name === "sha256") return sha256;
+  if (name === "sha384") return sha384;
   if (name === "sha512") return sha512;
   throw new Error(`Digest method not supported: ${algorithm}`);
 }
@@ -526,12 +538,92 @@ function randomBytes(size: number, cb?: (err: Error | null, buf: Buffer) => void
   return buf;
 }
 
+function hmacBytes(algorithm: string, key: Uint8Array, data: Uint8Array): Uint8Array {
+  const out = new Hmac(algorithm, key).update(data).digest() as Buffer;
+  return new Uint8Array(out.buffer.slice(out.byteOffset, out.byteOffset + out.byteLength));
+}
+
+export function pbkdf2Sync(password: any, salt: any, iterations: number, keylen: number, digest = "sha1"): Buffer {
+  const iter = Math.trunc(Number(iterations));
+  if (!Number.isFinite(iter) || iter <= 0) throw new RangeError("iterations must be a positive integer");
+  const length = Math.trunc(Number(keylen));
+  if (!Number.isFinite(length) || length < 0) throw new RangeError("keylen must be a non-negative integer");
+  const algo = String(digest || "sha1");
+  const pw = toBytes(password);
+  const saltBytes = toBytes(salt);
+  const hashLen = (new Hmac(algo, pw).digest() as Buffer).length;
+  const blocks = Math.ceil(length / hashLen);
+  const parts: Uint8Array[] = [];
+  for (let block = 1; block <= blocks; block++) {
+    const input = new Uint8Array(saltBytes.length + 4);
+    input.set(saltBytes, 0);
+    input[saltBytes.length] = (block >>> 24) & 0xff;
+    input[saltBytes.length + 1] = (block >>> 16) & 0xff;
+    input[saltBytes.length + 2] = (block >>> 8) & 0xff;
+    input[saltBytes.length + 3] = block & 0xff;
+    let u = hmacBytes(algo, pw, input);
+    const t = new Uint8Array(u);
+    for (let i = 1; i < iter; i++) {
+      u = hmacBytes(algo, pw, u);
+      for (let j = 0; j < t.length; j++) t[j] ^= u[j];
+    }
+    parts.push(t);
+  }
+  const total = new Uint8Array(parts.length * hashLen);
+  let offset = 0;
+  for (const p of parts) {
+    total.set(p, offset);
+    offset += p.length;
+  }
+  return Buffer.from(total.subarray(0, length));
+}
+
 export const cryptoShim = {
   createHash(algorithm: string) {
     return new Hash(algorithm);
   },
+  // (platform note: createCipheriv/pbkdf2 are appended further below)
   createHmac(algorithm: string, key: any) {
     return new Hmac(algorithm, key);
+  },
+  createCipheriv(algorithm: string, key: any, iv: any, options?: any) {
+    return createAesCipheriv(algorithm, key, iv, options);
+  },
+  createDecipheriv(algorithm: string, key: any, iv: any, options?: any) {
+    return createAesDecipheriv(algorithm, key, iv, options);
+  },
+  pbkdf2Sync,
+  pbkdf2(password: any, salt: any, iterations: number, keylen: number, digest: any, callback?: any) {
+    let algo = digest;
+    let cb = callback;
+    if (typeof algo === "function") {
+      cb = algo;
+      algo = "sha1";
+    }
+    try {
+      const out = pbkdf2Sync(password, salt, iterations, keylen, algo);
+      if (typeof cb === "function") queueMicrotask(() => cb(null, out));
+      return out;
+    } catch (e) {
+      if (typeof cb === "function") {
+        queueMicrotask(() => cb(e));
+        return;
+      }
+      throw e;
+    }
+  },
+  getCiphers() {
+    return [
+      "aes-128-cbc",
+      "aes-192-cbc",
+      "aes-256-cbc",
+      "aes-128-ecb",
+      "aes-192-ecb",
+      "aes-256-ecb",
+      "aes-128-ctr",
+      "aes-192-ctr",
+      "aes-256-ctr",
+    ];
   },
   randomBytes,
   randomUUID() {
@@ -577,7 +669,7 @@ export const cryptoShim = {
     return diff === 0;
   },
   getHashes() {
-    return ["md5", "sha1", "sha256", "sha512"];
+    return ["md5", "sha1", "sha256", "sha384", "sha512"];
   },
   webcrypto: (globalThis as any).crypto,
 };

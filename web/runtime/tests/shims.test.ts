@@ -8,7 +8,7 @@ import { PassThrough, Readable, Transform, Writable, pipeline } from "../src/str
 import { zlibShim } from "../src/zlib.ts";
 
 test("crypto createHash/createHmac match Node crypto", () => {
-  for (const alg of ["md5", "sha1", "sha256", "sha512"]) {
+  for (const alg of ["md5", "sha1", "sha256", "sha384", "sha512"]) {
     for (const input of ["", "abc", "你好 RPG Maker", "x".repeat(200)]) {
       const expected = nodeCrypto.createHash(alg).update(input).digest("hex");
       assert.equal(cryptoShim.createHash(alg).update(input).digest("hex"), expected);
@@ -79,6 +79,29 @@ test("stream shim supports PassThrough, Transform, Readable.from and pipeline", 
   src.push("z");
   src.push(null);
   assert.deepEqual(piped, ["z"]);
+});
+
+test("crypto AES cipher and pbkdf2 match Node crypto", () => {
+  for (const alg of ["aes-128-cbc", "aes-192-cbc", "aes-256-cbc", "aes-128-ecb", "aes-256-ctr"]) {
+    const bits = Number(/aes-(\d+)/.exec(alg)![1]);
+    const key = nodeCrypto.randomBytes(bits / 8);
+    const iv = alg.endsWith("ecb") ? null : nodeCrypto.randomBytes(16);
+    const plain = Buffer.from("hello AES 你好 ".repeat(5));
+    const nc = nodeCrypto.createCipheriv(alg, key, iv);
+    const nodeOut = Buffer.concat([nc.update(plain), nc.final()]);
+    const oc = cryptoShim.createCipheriv(alg, key, iv);
+    const ourOut = Buffer.concat([oc.update(plain), oc.final()]);
+    assert.equal(ourOut.toString("hex"), nodeOut.toString("hex"), alg);
+    const od = cryptoShim.createDecipheriv(alg, key, iv);
+    const dec = Buffer.concat([od.update(nodeOut), od.final()]);
+    assert.equal(dec.toString("utf8"), plain.toString("utf8"), alg);
+  }
+  for (const digest of ["sha1", "sha256", "sha512"]) {
+    assert.equal(
+      cryptoShim.pbkdf2Sync("password", "salt", 25, 40, digest).toString("hex"),
+      nodeCrypto.pbkdf2Sync("password", "salt", 25, 40, digest).toString("hex")
+    );
+  }
 });
 
 test("zlib shim interoperates with Node zlib for deflate/gzip inflate", () => {
