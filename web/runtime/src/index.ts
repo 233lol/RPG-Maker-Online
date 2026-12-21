@@ -321,6 +321,33 @@ declare global {
     const r: any = (ev as PromiseRejectionEvent).reason;
     reportEvent("error", "Unhandled rejection: " + (r && (r.stack || r.message) ? r.stack || r.message : String(r)));
   });
+  try {
+    const originalConsoleError = console.error.bind(console);
+    const describeArg = (a: any): string => {
+      if (typeof a === "string") return a;
+      if (a instanceof Error) return a.stack || a.message || String(a);
+      try {
+        const json = JSON.stringify(a);
+        return json === undefined ? String(a) : json;
+      } catch {
+        return String(a);
+      }
+    };
+    console.error = (...args: any[]) => {
+      try {
+        originalConsoleError(...args);
+      } catch {
+        /* ignore */
+      }
+      try {
+        reportEvent("error", "console.error: " + args.map(describeArg).join(" "));
+      } catch {
+        /* ignore */
+      }
+    };
+  } catch {
+    /* ignore */
+  }
 
   // ---------- unload protection ----------
   window.addEventListener("beforeunload", (e) => {
