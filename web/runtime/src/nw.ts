@@ -4,6 +4,7 @@ import { cryptoShim } from "./crypto";
 import { querystringShim, urlShim } from "./url_shim";
 import * as streamShim from "./stream";
 import { zlibShim } from "./zlib";
+import { httpShim, httpsShim, netShim, tlsShim, dnsShim } from "./net_shim";
 
 export interface ShimHooks {
   quit: () => void;
@@ -465,6 +466,11 @@ export function installShims(
     stream: streamShim,
     "stream/promises": streamShim.promises,
     zlib: zlibShim,
+    http: httpShim,
+    https: httpsShim,
+    net: netShim,
+    tls: tlsShim,
+    dns: dnsShim,
     process: processObj,
     assert: Object.assign((v: any, msg?: string) => { if (!v) throw new Error(msg || "Assertion failed"); }, { ok(v: any, msg?: string) { if (!v) throw new Error(msg || "Assertion failed"); }, equal(a: any, b: any) { if (a != b) throw new Error("Assertion failed"); }, strictEqual(a: any, b: any) { if (a !== b) throw new Error("Assertion failed"); } }),
   };

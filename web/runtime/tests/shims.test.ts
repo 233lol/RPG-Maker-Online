@@ -6,6 +6,7 @@ import { cryptoShim } from "../src/crypto.ts";
 import { querystringShim, urlShim } from "../src/url_shim.ts";
 import { PassThrough, Readable, Transform, Writable, pipeline } from "../src/stream.ts";
 import { zlibShim } from "../src/zlib.ts";
+import { httpShim, httpsShim, netShim, dnsShim } from "../src/net_shim.ts";
 
 test("crypto createHash/createHmac match Node crypto", () => {
   for (const alg of ["md5", "sha1", "sha256", "sha384", "sha512"]) {
@@ -132,6 +133,62 @@ test("zlib shim interoperates with Node zlib for deflate/gzip inflate", () => {
     called = true;
   });
   assert.equal(called, false);
+});
+
+test("http/https/net/dns shims use fetch and validate addresses", async () => {
+  const prevFetch = (globalThis as any).fetch;
+  const seen: any[] = [];
+  (globalThis as any).fetch = async (url: string, init: any) => {
+    const body = init?.body ? Buffer.from(init.body).toString() : "";
+    seen.push({ url, method: init?.method, body });
+    const bytes = new TextEncoder().encode(`ok:${init?.method}:${body}`).buffer;
+    return {
+      status: 200,
+      statusText: "OK",
+      headers: { forEach: (fn: any) => fn("text/plain", "content-type") },
+      arrayBuffer: async () => bytes,
+    };
+  };
+  try {
+    const getData = await new Promise<string>((resolve, reject) => {
+      httpShim.get("http://example.com/a?x=1", (res: any) => {
+        let out = "";
+        res.setEncoding("utf8");
+        res.on("error", reject);
+        res.on("data", (c: any) => (out += c));
+        res.on("end", () => resolve(out));
+      }).on("error", reject);
+    });
+    assert.equal(getData, "ok:GET:");
+    assert.equal(seen[0].url, "http://example.com/a?x=1");
+    const postData = await new Promise<string>((resolve, reject) => {
+      const req = httpsShim.request("https://example.com/p", { method: "POST", headers: { "X-Test": "1" } }, (res: any) => {
+        let out = "";
+        res.setEncoding("utf8");
+        res.on("data", (c: any) => (out += c));
+        res.on("end", () => resolve(out));
+      });
+      req.on("error", reject);
+      req.write("hello");
+      req.end();
+    });
+    assert.equal(postData, "ok:POST:hello");
+    assert.equal(seen[1].method, "POST");
+  } finally {
+    if (prevFetch === undefined) delete (globalThis as any).fetch;
+    else (globalThis as any).fetch = prevFetch;
+  }
+  assert.equal(netShim.isIP("127.0.0.1"), 4);
+  assert.equal(netShim.isIP("::1"), 6);
+  assert.equal(netShim.isIP("example.com"), 0);
+  await new Promise<void>((resolve) => {
+    dnsShim.lookup("example.com", (err: any, addr: string, family: number) => {
+      assert.equal(err, null);
+      assert.equal(addr, "127.0.0.1");
+      assert.equal(family, 4);
+      resolve();
+    });
+  });
 });
 
 test("url and querystring shims parse/format common inputs", () => {
