@@ -69,9 +69,19 @@ test("fs cpSync, opendirSync, mkdtempSync and watch shims work", async () => {
   assert.equal(fs.readFileSync(dir + "_copy/a.txt", "utf8"), "one");
   assert.equal(fs.readFileSync(dir + "_copy/b.txt", "utf8"), "two");
 
+  fs.mkdirSync(dir + "/sub", { recursive: true });
+  fs.writeFileSync(dir + "/sub/c.txt", "three");
+  fs.cpSync(dir, dir + "_copy", { recursive: true });
+  assert.equal(fs.readFileSync(dir + "_copy/sub/c.txt", "utf8"), "three");
+  assert.deepEqual((fs.readdirSync(dir + "_copy", { recursive: true }) as string[]).sort(), [
+    "a.txt",
+    "b.txt",
+    "sub",
+    "sub/c.txt",
+  ]);
   const entries: string[] = [];
   for await (const ent of fs.opendirSync(dir + "_copy")) entries.push(ent.name);
-  assert.deepEqual(entries.sort(), ["a.txt", "b.txt"]);
+  assert.deepEqual(entries.sort(), ["a.txt", "b.txt", "sub"]);
 
   const tmp = fs.mkdtempSync("/tmp/rmo-");
   assert.ok(fs.statSync(tmp).isDirectory());

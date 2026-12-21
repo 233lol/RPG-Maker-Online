@@ -783,19 +783,29 @@ export function createFS(vfs: VirtualFS, warn: (msg: string) => void) {
       return options && options.recursive ? String(p) : undefined;
     },
     readdirSync(p: any, options?: Options): any {
-      const names = vfs.readdir(String(p));
-      if (options && typeof options === "object" && (options as any).withFileTypes) {
-        return names.map((name) => {
-          const full = String(p).replace(/[\\/]+$/, "") + "/" + name;
-          return {
-            name,
-            isFile: () => vfs.exists(full) && !vfs.isDirectory(full),
-            isDirectory: () => vfs.isDirectory(full),
-            isSymbolicLink: () => false,
-          };
-        });
-      }
-      return names;
+      const base = pathModule.normalize(String(p));
+      const recursive = !!(options && typeof options === "object" && (options as any).recursive);
+      const withFileTypes = !!(options && typeof options === "object" && (options as any).withFileTypes);
+      const out: any[] = [];
+      const makeDirent = (name: string, full: string, parentPath: string) => ({
+        name,
+        parentPath,
+        path: parentPath,
+        isFile: () => vfs.exists(full) && !vfs.isDirectory(full),
+        isDirectory: () => vfs.isDirectory(full),
+        isSymbolicLink: () => false,
+      });
+      const walk = (dir: string, prefix: string) => {
+        for (const name of vfs.readdir(dir)) {
+          const full = pathModule.join(dir, name);
+          const rel = prefix ? prefix + "/" + name : name;
+          if (withFileTypes) out.push(makeDirent(rel, full, base));
+          else out.push(rel);
+          if (recursive && vfs.isDirectory(full)) walk(full, rel);
+        }
+      };
+      walk(base, "");
+      return out;
     },
     rmSync(p: any, options?: any): void {
       const recursive = !!(options && typeof options === "object" && options.recursive);
@@ -928,6 +938,57 @@ export function createFS(vfs: VirtualFS, warn: (msg: string) => void) {
   }
   promises.open = async (p: any, flags: any = "r", mode?: any) =>
     new FileHandle(sync.openSync(p, flags, mode), String(p));
+  promises.watch = async function* (p: any, options?: any) {
+    const watcher = sync.watch(p, options, undefined) as any;
+    const signal = options && options.signal;
+    const queue: { eventType: string; filename: string | null }[] = [];
+    let notify: (() => void) | null = null;
+    let closed = false;
+    const finish = () => {
+      if (closed) return;
+      closed = true;
+      try {
+        watcher.close();
+      } catch {
+        /* ignore */
+      }
+      try {
+        signal?.removeEventListener?.("abort", finish);
+      } catch {
+        /* ignore */
+      }
+      notify?.();
+    };
+    watcher.on("change", (eventType: string, filename: string | null) => {
+      queue.push({ eventType, filename });
+      notify?.();
+    });
+    if (signal) {
+      if (signal.aborted) finish();
+      else signal.addEventListener?.("abort", finish);
+    }
+    try {
+      while (!closed) {
+        if (queue.length) {
+          const next = queue.shift()!;
+          yield { eventType: next.eventType, filename: next.filename ?? "" };
+          continue;
+        }
+        await new Promise<void>((resolve) => {
+          notify = () => {
+            notify = null;
+            resolve();
+          };
+          if (closed) {
+            notify = null;
+            resolve();
+          }
+        });
+      }
+    } finally {
+      finish();
+    }
+  };
 
   function readCallback(p: any, buffer: any, ...rest: any[]) {
     const cb = typeof rest[rest.length - 1] === "function" ? rest.pop() : null;
