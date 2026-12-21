@@ -383,6 +383,13 @@ export class VirtualFS {
     return data;
   }
 
+  /** Warms the directory cache from an async prefetch (no synchronous XHR). */
+  seedAssetDir(rel: string, entries: AssetDirEntry[]): void {
+    const key = String(rel || "").replace(/^\/+|\/+$/g, "");
+    if (!this.assetDirs.has(key)) this.assetDirs.set(key, entries);
+    this.missingDirs.delete(key);
+  }
+
   private assetIsDirectory(n: string): boolean {
     if (!this.dirLoader) return false;
     const rel = this.webRelOf(n);

@@ -122,6 +122,29 @@ declare global {
   };
 
   const vfs = new VirtualFS(boot.virtual.root, boot.virtual.webroot, initial, assetLoader, assetDirLoader);
+  // Warm common asset directory listings asynchronously so later fs.readdir /
+  // stat calls do not need a blocking synchronous XHR.
+  try {
+    setTimeout(() => {
+      for (const dir of ["", "data", "js", "img", "audio"]) {
+        void fetch(boot.apiBase + "/assets?dir=" + encodeURIComponent(dir), {
+          credentials: "same-origin",
+        })
+          .then((res) => (res.ok ? res.json() : null))
+          .then((data) => {
+            if (data && Array.isArray(data.entries)) {
+              const entries = data.entries
+                .filter((e: any) => e && typeof e.name === "string")
+                .map((e: any) => ({ name: e.name, dir: !!e.dir }));
+              vfs.seedAssetDir(dir, entries);
+            }
+          })
+          .catch(() => {});
+      }
+    }, 600);
+  } catch {
+    /* ignore */
+  }
   const syncer = new Syncer(boot, vfs, initial, boot.tombstones || []);
   vfs.onLocalChange = (name) => syncer.markDirty(name);
 

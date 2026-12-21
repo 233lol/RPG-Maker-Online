@@ -130,6 +130,20 @@ test("VirtualFS lists and detects real asset directories through dirLoader", () 
   assert.deepEqual(vfs.readdir("/rpg/www/data").sort(), ["System.json", "maps"]);
   assert.equal(vfs.readFileBytes("/rpg/www/data/System.json")?.length, 1);
   assert.ok(dirCalls.filter((d) => d === "").length <= 1);
+
+  const prefetched = new VirtualFS(
+    "/rpg",
+    "/rpg/www",
+    [],
+    () => null,
+    () => {
+      throw new Error("sync dirLoader should not be called after seed");
+    }
+  );
+  prefetched.seedAssetDir("", [{ name: "data", dir: true }]);
+  prefetched.seedAssetDir("/data/", [{ name: "System.json", dir: false }]);
+  assert.equal(prefetched.isDirectory("/rpg/www/data"), true);
+  assert.deepEqual(prefetched.readdir("/rpg/www/data"), ["System.json"]);
 });
 
 test("VirtualFS caches asset loads and remembers missing assets", () => {
