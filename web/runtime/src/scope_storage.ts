@@ -1,0 +1,334 @@
+// Path-mode games share their origin with the manager UI and with other
+// games. localStorage/sessionStorage/IndexedDB are origin-scoped (not path
+// scoped), so path mode installs scoped facades in the game window before any
+// game script runs:
+// - storage keys are prefixed with "rmo:g:<game-key>:"
+// - IndexedDB database names are prefixed the same way
+// Host-mode games keep using native, unprefixed storage for compatibility.
+
+let activePrefix: string | null = null;
+
+export function logicalIDBName(name: string): string {
+  if (activePrefix && name.startsWith(activePrefix)) return name.slice(activePrefix.length);
+  return name;
+}
+
+function notifyLocalStorage(cleared: boolean): void {
+  try {
+    if (typeof window === "undefined") return;
+    if (cleared) {
+      window.dispatchEvent(new CustomEvent("__rmo-localstorage-cleared"));
+    }
+    window.dispatchEvent(new Event("__rmo-storage-changed"));
+  } catch {
+    /* ignore */
+  }
+}
+
+function createScopedStorage(native: Storage, prefix: string, isLocal: boolean): Storage {
+  const prefixedKeys = (): string[] => {
+    const out: string[] = [];
+    try {
+      for (let i = 0; i < native.length; i++) {
+        const k = native.key(i);
+        if (k !== null && k.startsWith(prefix)) out.push(k.slice(prefix.length));
+      }
+    } catch {
+      /* ignore */
+    }
+    return out;
+  };
+
+  const api = {
+    get length(): number {
+      return prefixedKeys().length;
+    },
+    key(index: number): string | null {
+      const keys = prefixedKeys();
+      const i = Number(index);
+      if (!Number.isFinite(i) || i < 0 || i >= keys.length) return null;
+      return keys[Math.trunc(i)];
+    },
+    getItem(key: string): string | null {
+      return native.getItem(prefix + String(key));
+    },
+    setItem(key: string, value: string): void {
+      native.setItem(prefix + String(key), String(value));
+      if (isLocal) notifyLocalStorage(false);
+    },
+    removeItem(key: string): void {
+      native.removeItem(prefix + String(key));
+      if (isLocal) notifyLocalStorage(false);
+    },
+    clear(): void {
+      for (const k of prefixedKeys()) {
+        try {
+          native.removeItem(prefix + k);
+        } catch {
+          /* ignore */
+        }
+      }
+      if (isLocal) notifyLocalStorage(true);
+    },
+  };
+
+  const target = api as unknown as Record<PropertyKey, any>;
+  try {
+    if (typeof Storage !== "undefined") Object.setPrototypeOf(target, Storage.prototype);
+  } catch {
+    /* ignore */
+  }
+  const proxy = new Proxy(target, {
+    get(t, prop) {
+      if (typeof prop === "string" && !(prop in t)) {
+        return api.getItem(prop);
+      }
+      const val = Reflect.get(t, prop, t);
+      return typeof val === "function" ? val.bind(api) : val;
+    },
+    set(t, prop, value) {
+      if (typeof prop === "string" && !(prop in t)) {
+        api.setItem(prop, String(value));
+        return true;
+      }
+      return Reflect.set(t, prop, value, t);
+    },
+    deleteProperty(t, prop) {
+      if (typeof prop === "string" && !(prop in t)) {
+        api.removeItem(prop);
+        return true;
+      }
+      return Reflect.deleteProperty(t, prop);
+    },
+    has(t, prop) {
+      if (typeof prop === "string" && !(prop in t)) return api.getItem(prop) !== null;
+      return Reflect.has(t, prop);
+    },
+    ownKeys(t) {
+      // Proxy invariants require every non-configurable own key to be listed;
+      // all helper methods on api are configurable.
+      return prefixedKeys() as unknown as ArrayLike<string | symbol>;
+    },
+    getOwnPropertyDescriptor(t, prop) {
+      if (typeof prop === "string" && !(prop in t)) {
+        const value = api.getItem(prop);
+        if (value === null) return undefined;
+        return { value, writable: true, enumerable: true, configurable: true };
+      }
+      return Reflect.getOwnPropertyDescriptor(t, prop);
+    },
+  });
+  return proxy as unknown as Storage;
+}
+
+function wrapOpenRequest<T extends IDBRequest>(req: T, logicalName: string): T {
+  const dbProxies = new WeakMap<object, IDBDatabase>();
+  const wrapResult = (result: any): any => {
+    if (result && typeof IDBDatabase !== "undefined" && result instanceof IDBDatabase) {
+      let proxy = dbProxies.get(result);
+      if (!proxy) {
+        proxy = wrapDB(result, logicalName, wrapTX);
+        dbProxies.set(result, proxy);
+      }
+      return proxy;
+    }
+    return result;
+  };
+  const bound = new Map<PropertyKey, any>();
+  return new Proxy(req, {
+    get(target, prop) {
+      if (prop === "result") return wrapResult(Reflect.get(target, "result", target));
+      const val = Reflect.get(target, prop, target);
+      if (typeof val === "function") {
+        let f = bound.get(prop);
+        if (!f) {
+          f = val.bind(target);
+          bound.set(prop, f);
+        }
+        return f;
+      }
+      return val;
+    },
+    set(target, prop, value) {
+      return Reflect.set(target, prop, value, target);
+    },
+  }) as T;
+}
+
+function wrapTX(tx: IDBTransaction, dbProxy: IDBDatabase): IDBTransaction {
+  const bound = new Map<PropertyKey, any>();
+  return new Proxy(tx, {
+    get(target, prop) {
+      if (prop === "db") return dbProxy;
+      const val = Reflect.get(target, prop, target);
+      if (typeof val === "function") {
+        let f = bound.get(prop);
+        if (!f) {
+          f = val.bind(target);
+          bound.set(prop, f);
+        }
+        return f;
+      }
+      return val;
+    },
+    set(target, prop, value) {
+      return Reflect.set(target, prop, value, target);
+    },
+  }) as IDBTransaction;
+}
+
+function wrapDB(db: IDBDatabase, logicalName: string, wrapTransaction: (tx: IDBTransaction, dbProxy: IDBDatabase) => IDBTransaction): IDBDatabase {
+  const bound = new Map<PropertyKey, any>();
+  let self: IDBDatabase;
+  const proxy = new Proxy(db, {
+    get(target, prop) {
+      if (prop === "name") return logicalName;
+      if (prop === "transaction") {
+        let f = bound.get(prop);
+        if (!f) {
+          f = (storeNames: string | string[], mode?: IDBTransactionMode, options?: IDBTransactionOptions) => {
+            const tx = mode === undefined ? target.transaction(storeNames as any) : target.transaction(storeNames as any, mode, options);
+            return wrapTransaction(tx, self);
+          };
+          bound.set(prop, f);
+        }
+        return f;
+      }
+      const val = Reflect.get(target, prop, target);
+      if (typeof val === "function") {
+        let f = bound.get(prop);
+        if (!f) {
+          f = val.bind(target);
+          bound.set(prop, f);
+        }
+        return f;
+      }
+      return val;
+    },
+    set(target, prop, value) {
+      return Reflect.set(target, prop, value, target);
+    },
+  }) as IDBDatabase;
+  self = proxy;
+  return proxy;
+}
+
+function createScopedIDB(native: IDBFactory, prefix: string): IDBFactory {
+  const scopedDBName = (name: string) => prefix + String(name);
+  const open = (name: string, version?: number): IDBOpenDBRequest => {
+    const logical = String(name);
+    const physical = scopedDBName(logical);
+    const req = version === undefined ? native.open(physical) : native.open(physical, version);
+    return wrapOpenRequest(req, logical);
+  };
+  const del = (name: string): IDBOpenDBRequest => {
+    const logical = String(name);
+    return wrapOpenRequest(native.deleteDatabase(scopedDBName(logical)), logical);
+  };
+  const databases = (): Promise<IDBDatabaseInfo[]> => {
+    const anyNative = native as any;
+    if (typeof anyNative.databases !== "function") return Promise.resolve([]);
+    return Promise.resolve(anyNative.databases()).then((list: any[]) =>
+      (list || [])
+        .filter((d) => d && typeof d.name === "string" && d.name.startsWith(prefix))
+        .map((d) => ({ name: d.name.slice(prefix.length), version: d.version }))
+    );
+  };
+  const api = {
+    open,
+    deleteDatabase: del,
+    databases,
+    cmp(first: any, second: any): number {
+      return native.cmp(first, second);
+    },
+  };
+  return new Proxy(api as unknown as IDBFactory, {
+    get(target, prop) {
+      if (prop in target) {
+        const val = (target as any)[prop];
+        return typeof val === "function" ? val.bind(target) : val;
+      }
+      const val = Reflect.get(native as any, prop, native);
+      return typeof val === "function" ? val.bind(native) : val;
+    },
+  });
+}
+
+function installWindowProperty(name: string, value: unknown): boolean {
+  try {
+    Object.defineProperty(window, name, { value, configurable: true });
+    return true;
+  } catch {
+    try {
+      Object.defineProperty(window, name, { get: () => value, configurable: true });
+      return true;
+    } catch {
+      return false;
+    }
+  }
+}
+
+export function installStorageScope(gameKey: string, base?: string): void {
+  // Host-mode games have their own origin, so native storage is already
+  // isolated per game and no prefix is needed.
+  if (!base || !gameKey) return;
+  const prefix = "rmo:g:" + gameKey + ":";
+  activePrefix = prefix;
+
+  try {
+    const nativeLocal = window.localStorage;
+    if (nativeLocal) {
+      const scoped = createScopedStorage(nativeLocal, prefix, true);
+      if (!installWindowProperty("localStorage", scoped)) console.warn("[RMO] failed to scope localStorage");
+    }
+  } catch {
+    /* storage unavailable */
+  }
+  try {
+    const nativeSession = window.sessionStorage;
+    if (nativeSession) {
+      const scoped = createScopedStorage(nativeSession, prefix, false);
+      if (!installWindowProperty("sessionStorage", scoped)) console.warn("[RMO] failed to scope sessionStorage");
+    }
+  } catch {
+    /* storage unavailable */
+  }
+  try {
+    const nativeIDB = window.indexedDB;
+    if (nativeIDB) {
+      const scoped = createScopedIDB(nativeIDB, prefix);
+      if (!installWindowProperty("indexedDB", scoped)) {
+        // Fallback: patch IDBFactory.prototype for this window realm.
+        const proto: any = typeof IDBFactory !== "undefined" ? IDBFactory.prototype : null;
+        if (proto) {
+          const origOpen = proto.open;
+          const origDelete = proto.deleteDatabase;
+          const origDatabases = proto.databases;
+          proto.open = function (this: IDBFactory, name: string, version?: number) {
+            const logical = String(name);
+            const physical = prefix + logical;
+            const req = version === undefined ? origOpen.call(this, physical) : origOpen.call(this, physical, version);
+            return wrapOpenRequest(req, logical);
+          };
+          proto.deleteDatabase = function (this: IDBFactory, name: string) {
+            const logical = String(name);
+            return wrapOpenRequest(origDelete.call(this, prefix + logical), logical);
+          };
+          if (typeof origDatabases === "function") {
+            proto.databases = function (this: IDBFactory) {
+              return Promise.resolve(origDatabases.call(this)).then((list: any[]) =>
+                (list || [])
+                  .filter((d) => d && typeof d.name === "string" && d.name.startsWith(prefix))
+                  .map((d) => ({ name: d.name.slice(prefix.length), version: d.version }))
+              );
+            };
+          }
+        } else {
+          console.warn("[RMO] failed to scope indexedDB");
+        }
+      }
+    }
+  } catch {
+    /* indexedDB unavailable */
+  }
+}

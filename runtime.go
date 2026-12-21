@@ -26,8 +26,12 @@ var viewportMetaRe = regexp.MustCompile(`(?i)<meta\b[^>]*\bname\s*=\s*["']viewpo
 
 const gameViewportMeta = `<meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no, viewport-fit=cover">`
 
-const runtimeScriptTag = `<script src="/_rmo/runtime.js"></script>`
-const bootScriptTag = `<script src="/_rmo/boot.js"></script>`
+func runtimeScriptTagFor(base string) string {
+	return `<script src="` + html.EscapeString(base) + `/_rmo/runtime.js"></script>`
+}
+func bootScriptTagFor(base string) string {
+	return `<script src="` + html.EscapeString(base) + `/_rmo/boot.js"></script>`
+}
 
 // Injected into a game's index.html when a cheat plugin directory is
 // available (either inside <webroot>/cheat or via -cheat-dir) and main.js /
@@ -165,6 +169,7 @@ type runtimeBoot struct {
 	Game       map[string]any      `json:"game"`
 	User       map[string]any      `json:"user"`
 	Virtual    map[string]any      `json:"virtual"`
+	Base       string              `json:"base,omitempty"`
 	APIBase    string              `json:"apiBase"`
 	Files      []bootFile          `json:"files"`
 	Tombstones []SnapshotTombstone `json:"tombstones"`
@@ -184,8 +189,10 @@ type bootFile struct {
 
 const bootLazyBytesThreshold = 2 << 20
 
-// serveGameHost handles all requests on a per-game subdomain.
-func (a *App) serveGameHost(w http.ResponseWriter, r *http.Request, key string) {
+// serveGameHost handles all requests for a game, either on its per-game
+// subdomain (base == "", pathMode == false) or below its path prefix
+// (base == "/play/<key>", pathMode == true) after the prefix was stripped.
+func (a *App) serveGameHost(w http.ResponseWriter, r *http.Request, key, base string, pathMode bool) {
 	g, err := a.store.GetGameByKey(key)
 	if err != nil || !g.Enabled {
 		http.Error(w, "游戏不存在或已停用", http.StatusNotFound)
@@ -201,7 +208,7 @@ func (a *App) serveGameHost(w http.ResponseWriter, r *http.Request, key string) 
 		return
 	}
 	if p == "/_rmo/enter" {
-		a.handleGameEnter(w, r, g)
+		a.handleGameEnter(w, r, g, base, pathMode)
 		return
 	}
 	if strings.HasPrefix(p, "/_rmo/api/") {
@@ -219,46 +226,46 @@ func (a *App) serveGameHost(w http.ResponseWriter, r *http.Request, key string) 
 
 	tok, err := r.Cookie(runtimeCookie)
 	if err != nil || tok.Value == "" {
-		a.runtimeUnauthorized(w, r)
+		a.runtimeUnauthorized(w, r, base, pathMode)
 		return
 	}
 	u, err := a.store.GetRuntimeSession(sha256hex(tok.Value), g.ID, a.cfg.runtimeTTL(), false)
 	if err != nil {
-		a.runtimeUnauthorized(w, r)
+		a.runtimeUnauthorized(w, r, base, pathMode)
 		return
 	}
 
 	if p == "/" || p == "/index.html" {
-		a.serveInjectedIndex(w, r, g, u)
+		a.serveInjectedIndex(w, r, g, u, base)
 		return
 	}
 	if p == "/_rmo/boot.js" {
-		a.serveBootJS(w, r, g, u)
+		a.serveBootJS(w, r, g, u, base, pathMode)
 		return
 	}
-	a.serveGameAsset(w, r, g, u)
+	a.serveGameAsset(w, r, g, u, base, pathMode)
 }
 
-func (a *App) runtimeUnauthorized(w http.ResponseWriter, r *http.Request) {
+func (a *App) runtimeUnauthorized(w http.ResponseWriter, r *http.Request, base string, pathMode bool) {
 	w.Header().Set("Content-Type", "text/html; charset=utf-8")
 	w.WriteHeader(http.StatusUnauthorized)
-	manager := html.EscapeString(a.managerURLFromGameHost(r))
+	manager := html.EscapeString(a.managerURLForGame(r, pathMode))
 	fmt.Fprintf(w, `<!doctype html><html lang="zh-CN"><head><meta charset="utf-8"><title>需要重新启动游戏</title>
 <style>body{background:#15161c;color:#e8e8ef;font-family:system-ui,sans-serif;display:flex;align-items:center;justify-content:center;height:100vh;margin:0}main{text-align:center;max-width:420px;padding:32px}a{color:#8fa2ff}</style></head>
 <body><main><h1>会话已失效</h1><p>请回到游戏管理器重新点击“开始游戏”。</p><p><a href="%s">返回管理器</a></p></main></body></html>`, manager)
 }
 
-func (a *App) handleGameEnter(w http.ResponseWriter, r *http.Request, g Game) {
+func (a *App) handleGameEnter(w http.ResponseWriter, r *http.Request, g Game, base string, pathMode bool) {
 	ticket := r.URL.Query().Get("ticket")
 	if ticket == "" {
-		a.runtimeUnauthorized(w, r)
+		a.runtimeUnauthorized(w, r, base, pathMode)
 		return
 	}
 	userID, gameID, err := a.store.ConsumeLaunchTicket(sha256hex(ticket), g.ID)
 	if err != nil {
 		w.Header().Set("Content-Type", "text/html; charset=utf-8")
 		w.WriteHeader(http.StatusForbidden)
-		fmt.Fprintf(w, `<!doctype html><html lang="zh-CN"><head><meta charset="utf-8"><title>启动票据无效</title></head><body style="background:#15161c;color:#e8e8ef;font-family:system-ui;text-align:center;padding:80px"><h2>启动票据无效或已过期</h2><p><a style="color:#8fa2ff" href="%s">返回管理器重新启动</a></p></body></html>`, html.EscapeString(a.managerURLFromGameHost(r)))
+		fmt.Fprintf(w, `<!doctype html><html lang="zh-CN"><head><meta charset="utf-8"><title>启动票据无效</title></head><body style="background:#15161c;color:#e8e8ef;font-family:system-ui;text-align:center;padding:80px"><h2>启动票据无效或已过期</h2><p><a style="color:#8fa2ff" href="%s">返回管理器重新启动</a></p></body></html>`, html.EscapeString(a.managerURLForGame(r, pathMode)))
 		return
 	}
 	_ = gameID
@@ -267,12 +274,12 @@ func (a *App) handleGameEnter(w http.ResponseWriter, r *http.Request, g Game) {
 		http.Error(w, "创建运行会话失败", http.StatusInternalServerError)
 		return
 	}
-	a.gameRuntimeCookie(w, token, int(a.cfg.runtimeTTL().Seconds()))
+	a.gameRuntimeCookie(w, token, int(a.cfg.runtimeTTL().Seconds()), gameCookiePath(base))
 	w.Header().Set("Cache-Control", "no-store")
-	http.Redirect(w, r, "/", http.StatusSeeOther)
+	http.Redirect(w, r, base+"/", http.StatusSeeOther)
 }
 
-func (a *App) serveInjectedIndex(w http.ResponseWriter, r *http.Request, g Game, u User) {
+func (a *App) serveInjectedIndex(w http.ResponseWriter, r *http.Request, g Game, u User, base string) {
 	root, err := os.OpenRoot(g.RootPath)
 	if err != nil {
 		http.Error(w, "游戏目录不可用", http.StatusNotFound)
@@ -299,7 +306,7 @@ func (a *App) serveInjectedIndex(w http.ResponseWriter, r *http.Request, g Game,
 
 	// Boot data is fetched by a separate, ETag-validated script so the index
 	// response stays small and reloads can reuse the cached save snapshot.
-	inject := bootScriptTag + runtimeScriptTag
+	inject := bootScriptTagFor(base) + runtimeScriptTagFor(base)
 	if !a.gameCheatDisabled(g) && a.gameHasCheat(root, webRel) && !cheatAlreadyReferenced(raw, root, webRel) {
 		inject += cheatLoaderTag
 	}
@@ -316,6 +323,7 @@ const (
 type bootCacheKey struct {
 	userID int64
 	gameID int64
+	base   string
 }
 
 type bootCacheEntry struct {
@@ -323,10 +331,10 @@ type bootCacheEntry struct {
 	payload []byte
 }
 
-func bootStateETag(g Game, u User, managerURL string, maxSave int64, revision string, metas []SaveMeta, versions []StorageVersion, prefsVersion int64) string {
+func bootStateETag(g Game, u User, managerURL, base string, maxSave int64, revision string, metas []SaveMeta, versions []StorageVersion, prefsVersion int64) string {
 	var b strings.Builder
 	fmt.Fprintf(&b, "g:%d:%s:%s:%s:%d;", g.ID, g.Key, g.Name, g.Engine, g.UpdatedAt)
-	fmt.Fprintf(&b, "u:%d:%s;m:%s;max:%d;rev:%s;", u.ID, u.Username, managerURL, maxSave, revision)
+	fmt.Fprintf(&b, "u:%d:%s;m:%s;base:%s;max:%d;rev:%s;", u.ID, u.Username, managerURL, base, maxSave, revision)
 	for _, m := range metas {
 		fmt.Fprintf(&b, "f:%d:%s:%d:%s:%d:%t;", m.ID, m.Name, m.Version, m.SHA256, m.Size, m.Deleted)
 	}
@@ -356,7 +364,7 @@ func etagMatches(header, etag string) bool {
 	return false
 }
 
-func (a *App) buildBootPayload(g Game, u User, managerURL, revision string, metas []SaveMeta, files []SnapshotFile, storage []StorageEntry, prefs json.RawMessage, prefsVersion int64) ([]byte, error) {
+func (a *App) buildBootPayload(g Game, u User, managerURL, base, revision string, metas []SaveMeta, files []SnapshotFile, storage []StorageEntry, prefs json.RawMessage, prefsVersion int64) ([]byte, error) {
 	var totalSaveBytes int64
 	for _, f := range files {
 		totalSaveBytes += int64(len(f.Data))
@@ -384,7 +392,8 @@ func (a *App) buildBootPayload(g Game, u User, managerURL, revision string, meta
 		Game:       map[string]any{"id": g.ID, "key": g.Key, "name": g.Name, "engine": g.Engine},
 		User:       map[string]any{"id": u.ID, "username": u.Username},
 		Virtual:    map[string]any{"root": "/rpg", "webroot": virtualWeb},
-		APIBase:    "/_rmo/api",
+		Base:       base,
+		APIBase:    base + "/_rmo/api",
 		Files:      bootFiles,
 		Tombstones: tombstones,
 		Storage:    storage,
@@ -404,8 +413,8 @@ func (a *App) buildBootPayload(g Game, u User, managerURL, revision string, meta
 	return []byte("window.__RMO_BOOT__=" + safeJSON + ";"), nil
 }
 
-func (a *App) serveBootJS(w http.ResponseWriter, r *http.Request, g Game, u User) {
-	managerURL := a.managerURLFromGameHost(r)
+func (a *App) serveBootJS(w http.ResponseWriter, r *http.Request, g Game, u User, base string, pathMode bool) {
+	managerURL := a.managerURLForGame(r, pathMode)
 	_, revision := runtimeAsset()
 	metas, err := a.store.ListSaveMetas(u.ID, g.ID)
 	if err != nil {
@@ -422,7 +431,7 @@ func (a *App) serveBootJS(w http.ResponseWriter, r *http.Request, g Game, u User
 		http.Error(w, "读取运行偏好失败", http.StatusInternalServerError)
 		return
 	}
-	etag := bootStateETag(g, u, managerURL, a.cfg.MaxSaveBytes, revision, metas, versions, prefsVersion)
+	etag := bootStateETag(g, u, managerURL, base, a.cfg.MaxSaveBytes, revision, metas, versions, prefsVersion)
 	if etagMatches(r.Header.Get("If-None-Match"), etag) {
 		w.Header().Set("ETag", etag)
 		w.Header().Set("Cache-Control", "private, no-cache")
@@ -431,7 +440,7 @@ func (a *App) serveBootJS(w http.ResponseWriter, r *http.Request, g Game, u User
 		return
 	}
 
-	key := bootCacheKey{userID: u.ID, gameID: g.ID}
+	key := bootCacheKey{userID: u.ID, gameID: g.ID, base: base}
 	a.bootMu.Lock()
 	entry, ok := a.bootCache[key]
 	a.bootMu.Unlock()
@@ -449,7 +458,7 @@ func (a *App) serveBootJS(w http.ResponseWriter, r *http.Request, g Game, u User
 	for i, e := range storage {
 		dataVersions[i] = StorageVersion{Key: e.Key, Version: e.Version}
 	}
-	responseEtag := bootStateETag(g, u, managerURL, a.cfg.MaxSaveBytes, revision, dataMetas, dataVersions, prefsVersion)
+	responseEtag := bootStateETag(g, u, managerURL, base, a.cfg.MaxSaveBytes, revision, dataMetas, dataVersions, prefsVersion)
 	if etagMatches(r.Header.Get("If-None-Match"), responseEtag) {
 		w.Header().Set("ETag", responseEtag)
 		w.Header().Set("Cache-Control", "private, no-cache")
@@ -462,7 +471,7 @@ func (a *App) serveBootJS(w http.ResponseWriter, r *http.Request, g Game, u User
 		http.Error(w, "读取运行偏好失败", http.StatusInternalServerError)
 		return
 	}
-	payload, err := a.buildBootPayload(g, u, managerURL, revision, dataMetas, files, storage, prefs, prefsVersion)
+	payload, err := a.buildBootPayload(g, u, managerURL, base, revision, dataMetas, files, storage, prefs, prefsVersion)
 	if err != nil {
 		http.Error(w, "生成启动数据失败", http.StatusInternalServerError)
 		return
@@ -503,7 +512,7 @@ func unsafePath(p string) bool {
 	return false
 }
 
-func (a *App) serveStaticGameFile(w http.ResponseWriter, r *http.Request, root *os.Root, rootRel, displayName, cacheNS string) {
+func (a *App) serveStaticGameFile(w http.ResponseWriter, r *http.Request, root *os.Root, rootRel, displayName, cacheNS, base string) {
 	f, err := root.Open(filepath.FromSlash(strings.TrimPrefix(rootRel, "/")))
 	if err != nil {
 		http.NotFound(w, r)
@@ -527,7 +536,7 @@ func (a *App) serveStaticGameFile(w http.ResponseWriter, r *http.Request, root *
 			http.Error(w, "读取页面失败", http.StatusInternalServerError)
 			return
 		}
-		out := injectHeadScript(raw, runtimeScriptTag)
+		out := injectHeadScript(raw, runtimeScriptTagFor(base))
 		serveBytesCached(w, r, path.Base(displayName), out, ct, "private, no-cache", "")
 		return
 	}
@@ -564,7 +573,7 @@ func (a *App) serveStaticGameFile(w http.ResponseWriter, r *http.Request, root *
 // serveEmbeddedCheatFile serves a file from the cheat UI bundled into the
 // binary. HTML entry points (standalone.html, map.html) receive runtime.js so
 // popout windows inherit the nw/process/fs shims, matching the disk override.
-func (a *App) serveEmbeddedCheatFile(w http.ResponseWriter, r *http.Request, name string) {
+func (a *App) serveEmbeddedCheatFile(w http.ResponseWriter, r *http.Request, name, base string) {
 	if unsafePath(name) || name == "" {
 		http.NotFound(w, r)
 		return
@@ -581,14 +590,14 @@ func (a *App) serveEmbeddedCheatFile(w http.ResponseWriter, r *http.Request, nam
 	}
 	ct := contentTypeFor(clean)
 	if strings.HasPrefix(strings.ToLower(ct), "text/html") {
-		out := injectHeadScript(data, runtimeScriptTag)
+		out := injectHeadScript(data, runtimeScriptTagFor(base))
 		serveBytesCached(w, r, path.Base(clean), out, ct, "private, no-cache", "")
 		return
 	}
 	serveBytesCached(w, r, path.Base(clean), data, ct, "private, max-age=3600", "")
 }
 
-func (a *App) serveGameAsset(w http.ResponseWriter, r *http.Request, g Game, u User) {
+func (a *App) serveGameAsset(w http.ResponseWriter, r *http.Request, g Game, u User, base string, pathMode bool) {
 	rawPath := r.URL.Path
 	if unsafePath(rawPath) {
 		http.NotFound(w, r)
@@ -596,7 +605,7 @@ func (a *App) serveGameAsset(w http.ResponseWriter, r *http.Request, g Game, u U
 	}
 	relURL := strings.TrimPrefix(path.Clean("/"+rawPath), "/")
 	if relURL == "" || relURL == "." || relURL == "index.html" {
-		a.serveInjectedIndex(w, r, g, u)
+		a.serveInjectedIndex(w, r, g, u, base)
 		return
 	}
 	first := strings.ToLower(strings.Split(relURL, "/")[0])
@@ -625,16 +634,16 @@ func (a *App) serveGameAsset(w http.ResponseWriter, r *http.Request, g Game, u U
 				return
 			}
 			defer cheatRoot.Close()
-			a.serveStaticGameFile(w, r, cheatRoot, strings.TrimPrefix(relURL, "cheat/"), relURL, "cheatdir|"+a.cfg.CheatDir)
+			a.serveStaticGameFile(w, r, cheatRoot, strings.TrimPrefix(relURL, "cheat/"), relURL, "cheatdir|"+a.cfg.CheatDir, base)
 			return
 		}
 		if !a.localCheatExists(root, webRel) && a.embeddedCheatEnabled() && !a.gameCheatDisabled(g) {
-			a.serveEmbeddedCheatFile(w, r, strings.TrimPrefix(relURL, "cheat/"))
+			a.serveEmbeddedCheatFile(w, r, strings.TrimPrefix(relURL, "cheat/"), base)
 			return
 		}
 	}
 	full := filepath.ToSlash(filepath.Join(webRel, filepath.FromSlash(relURL)))
-	a.serveStaticGameFile(w, r, root, full, relURL, "game|"+g.Key+"|"+g.RootPath)
+	a.serveStaticGameFile(w, r, root, full, relURL, "game|"+g.Key+"|"+g.RootPath, base)
 }
 
 // ---------- runtime API (on game host) ----------
@@ -777,7 +786,7 @@ func (a *App) handleRuntimeAPI(w http.ResponseWriter, r *http.Request, g Game) {
 		if clean == "." {
 			clean = ""
 		}
-		if unsafePath("/"+clean) {
+		if unsafePath("/" + clean) {
 			writeError(w, 400, "非法目录路径")
 			return
 		}

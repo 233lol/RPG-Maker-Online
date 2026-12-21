@@ -3,7 +3,7 @@
  * - Hashed /assets, icons and manifest: cache-first with background fill.
  * - Never touches /api, /launch or game runtime paths.
  */
-const VERSION = "rmo-shell-v13";
+const VERSION = "rmo-shell-v14";
 const STATIC_CACHE = VERSION + "-static";
 const PAGE_CACHE = VERSION + "-pages";
 const CORE = [
@@ -40,7 +40,7 @@ self.addEventListener("fetch", (event) => {
   if (request.method !== "GET") return;
   const url = new URL(request.url);
   if (url.origin !== self.location.origin) return;
-  if (url.pathname.startsWith("/api/") || url.pathname.startsWith("/launch/") || url.pathname.startsWith("/_rmo/")) return;
+  if (url.pathname.startsWith("/api/") || url.pathname.startsWith("/launch/") || url.pathname.startsWith("/_rmo/") || url.pathname === "/play" || url.pathname.startsWith("/play/")) return;
 
   if (request.mode === "navigate") {
     event.respondWith(

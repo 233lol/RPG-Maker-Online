@@ -1,4 +1,5 @@
 import { base64ToBytes, bytesToBase64, runtimeAcceptLanguage } from "./util";
+import { logicalIDBName } from "./scope_storage";
 
 // Cloud sync for plugin persistence data:
 // - localStorage keys not owned by RMO itself are synced as "ls:<key>".
@@ -753,7 +754,7 @@ export class StorageSyncer {
             let dbName = "";
             let storeName = "";
             try {
-              dbName = String(this.transaction?.db?.name || "");
+              dbName = logicalIDBName(String(this.transaction?.db?.name || ""));
               storeName = String(this.name || "");
             } catch {
               /* ignore */

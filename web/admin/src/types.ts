@@ -280,6 +280,8 @@ export interface AdminInfo {
   max_save_mb: number;
   history_keep: number;
   game_domain: string;
+  game_routing?: string;
+  game_path_prefix?: string;
   allow_registration: boolean;
   snapshot_limit: number;
 }

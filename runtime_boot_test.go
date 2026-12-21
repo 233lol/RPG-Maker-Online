@@ -12,7 +12,7 @@ func TestBootPayloadOmitsLargeSaveData(t *testing.T) {
 	env := newTestEnv(t)
 	game := Game{ID: 1, Key: "g", Name: "G", Engine: "mv"}
 	big := SnapshotFile{Name: "big.rpgsave", Version: 3, Data: make([]byte, bootLazyBytesThreshold+1)}
-	payload, err := env.app.buildBootPayload(game, User{ID: 1, Username: "u"}, "", "rev", nil, []SnapshotFile{big}, nil, nil, 0)
+	payload, err := env.app.buildBootPayload(game, User{ID: 1, Username: "u"}, "", "", "rev", nil, []SnapshotFile{big}, nil, nil, 0)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -23,7 +23,7 @@ func TestBootPayloadOmitsLargeSaveData(t *testing.T) {
 	if strings.Contains(text, `"data":`) {
 		t.Fatal("large boot payload should omit inline save data")
 	}
-	small, err := env.app.buildBootPayload(game, User{ID: 1, Username: "u"}, "", "rev", nil, []SnapshotFile{{Name: "s.rpgsave", Version: 1, Data: []byte("hi")}}, nil, nil, 0)
+	small, err := env.app.buildBootPayload(game, User{ID: 1, Username: "u"}, "", "", "rev", nil, []SnapshotFile{{Name: "s.rpgsave", Version: 1, Data: []byte("hi")}}, nil, nil, 0)
 	if err != nil {
 		t.Fatal(err)
 	}

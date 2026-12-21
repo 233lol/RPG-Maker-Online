@@ -748,6 +748,7 @@ func (a *App) apiAdmin(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, 200, map[string]any{
 			"library_roots": a.cfg.LibraryRoots, "max_save_mb": a.cfg.MaxSaveBytes >> 20,
 			"history_keep": a.cfg.HistoryKeep, "game_domain": a.cfg.GameBaseDomain,
+			"game_routing": a.cfg.gameRoutingMode(), "game_path_prefix": a.cfg.gamePathPrefix(),
 			"allow_registration": a.cfg.AllowOpenRegistr, "snapshot_limit": a.cfg.SnapshotLimit,
 		})
 	case rest == "audit" && r.Method == http.MethodGet:
@@ -1032,6 +1033,9 @@ func (a *App) handleLaunch(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	target := a.gameOrigin(r, g.Key) + "/_rmo/enter?ticket=" + ticket
+	if a.cfg.pathRoutingEnabled() {
+		target = a.gamePathBase(g.Key) + "/_rmo/enter?ticket=" + ticket
+	}
 	w.Header().Set("Cache-Control", "no-store")
 	http.Redirect(w, r, target, http.StatusSeeOther)
 }

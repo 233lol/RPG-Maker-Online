@@ -116,11 +116,14 @@ func (a *App) setSessionCookie(w http.ResponseWriter, token string, maxAge int) 
 	})
 }
 
-func (a *App) gameRuntimeCookie(w http.ResponseWriter, token string, maxAge int) {
+func (a *App) gameRuntimeCookie(w http.ResponseWriter, token string, maxAge int, cookiePath string) {
+	if cookiePath == "" {
+		cookiePath = "/"
+	}
 	http.SetCookie(w, &http.Cookie{
 		Name:     runtimeCookie,
 		Value:    token,
-		Path:     "/",
+		Path:     cookiePath,
 		MaxAge:   maxAge,
 		HttpOnly: true,
 		Secure:   a.cfg.CookieSecure,
@@ -795,6 +798,30 @@ func (a *App) managerURLFromGameHost(r *http.Request) string {
 		}
 	}
 	return a.cfg.managerFallback(port)
+}
+
+// managerURLForGame returns the manager URL for a runtime request. Path-mode
+// games share the manager's origin, while host-mode games must derive it from
+// the configured base domain.
+func (a *App) managerURLForGame(r *http.Request, pathMode bool) string {
+	if pathMode {
+		return a.managerURL(r)
+	}
+	return a.managerURLFromGameHost(r)
+}
+
+// gamePathBase returns the URL prefix of a game in path mode (without a
+// trailing slash), e.g. "/play/gabcdefg".
+func (a *App) gamePathBase(key string) string {
+	return a.cfg.gamePathPrefix() + "/" + key
+}
+
+// gameCookiePath is the cookie Path scope for a game's runtime session.
+func gameCookiePath(base string) string {
+	if base == "" {
+		return "/"
+	}
+	return base + "/"
 }
 
 // gameURLFor builds the per-game origin URL for the current request.

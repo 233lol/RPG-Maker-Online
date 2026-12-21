@@ -101,6 +101,38 @@ func (a *App) gameKeyFromHost(hostport string) (string, bool) {
 	return key, true
 }
 
+func validGameRouteKey(key string) bool {
+	if key == "" || len(key) > 64 || key == "." || key == ".." {
+		return false
+	}
+	for _, r := range key {
+		if !((r >= 'a' && r <= 'z') || (r >= 'A' && r <= 'Z') || (r >= '0' && r <= '9') || r == '-' || r == '_') {
+			return false
+		}
+	}
+	return true
+}
+
+// gameRouteFromPath matches <prefix>/<game-key>/<rest>. rest is empty when
+// the request omitted the trailing slash (the caller redirects so relative
+// asset URLs resolve inside the game prefix).
+func (a *App) gameRouteFromPath(p string) (key, base, rest string, ok bool) {
+	prefix := a.cfg.gamePathPrefix()
+	if !strings.HasPrefix(p, prefix+"/") {
+		return "", "", "", false
+	}
+	tail := strings.TrimPrefix(p, prefix+"/")
+	if i := strings.IndexByte(tail, '/'); i >= 0 {
+		key, rest = tail[:i], tail[i:]
+	} else {
+		key = tail
+	}
+	if !validGameRouteKey(key) {
+		return "", "", "", false
+	}
+	return key, prefix + "/" + key, rest, true
+}
+
 type localizedResponseWriter struct {
 	http.ResponseWriter
 	locale string
@@ -118,9 +150,28 @@ func requestLocale(r *http.Request) string {
 
 func (a *App) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	w = &localizedResponseWriter{ResponseWriter: w, locale: requestLocale(r)}
-	if key, ok := a.gameKeyFromHost(r.Host); ok {
-		a.serveGameHost(w, r, key)
-		return
+	if a.cfg.hostRoutingEnabled() {
+		if key, ok := a.gameKeyFromHost(r.Host); ok {
+			a.serveGameHost(w, r, key, "", false)
+			return
+		}
+	}
+	if a.cfg.pathRoutingEnabled() {
+		if key, base, rest, ok := a.gameRouteFromPath(r.URL.Path); ok {
+			if rest == "" {
+				target := base + "/"
+				if r.URL.RawQuery != "" {
+					target += "?" + r.URL.RawQuery
+				}
+				http.Redirect(w, r, target, http.StatusPermanentRedirect)
+				return
+			}
+			r2 := r.Clone(r.Context())
+			r2.URL.Path = rest
+			r2.URL.RawPath = ""
+			a.serveGameHost(w, r2, key, base, true)
+			return
+		}
 	}
 	a.serveManager(w, r)
 }

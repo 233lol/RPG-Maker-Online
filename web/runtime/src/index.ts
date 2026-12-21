@@ -10,11 +10,13 @@ import { PrefsPanel } from "./prefs_panel";
 import { base64ToBytes, tr, utf8Decode, utf8Encode } from "./util";
 import { DiagnosticsReporter, FpsMeter, installConsoleCapture } from "./diagnostics";
 import { VirtualFS } from "./vfs";
+import { installStorageScope } from "./scope_storage";
 
 interface Boot {
   game: { id: number; key: string; name: string; engine: string };
   user: { id: number; username: string };
   virtual: { root: string; webroot: string };
+  base?: string;
   apiBase: string;
   files: { name: string; version: number; data?: string }[];
   tombstones?: { name: string; version: number }[];
@@ -74,6 +76,23 @@ declare global {
 (function bootstrap() {
   if (window.__RMO__) return;
   const startedAt = typeof performance !== "undefined" ? performance.now() : Date.now();
+  const inferRouteFromScript = (): { key: string; base: string } | null => {
+    try {
+      const current = document.currentScript as HTMLScriptElement | null;
+      const raw = current && current.src;
+      if (!raw) return null;
+      const pathname = new URL(raw, location.href).pathname;
+      const suffix = "/_rmo/runtime.js";
+      if (!pathname.endsWith(suffix)) return null;
+      const base = pathname.slice(0, -suffix.length);
+      if (!base || base === "/") return null;
+      const key = base.slice(base.lastIndexOf("/") + 1);
+      if (!key || !base.endsWith("/" + key)) return null;
+      return { key, base };
+    } catch {
+      return null;
+    }
+  };
   const boot = window.__RMO_BOOT__;
   if (!boot || !boot.game || !boot.virtual) {
     // Child windows (cheat popout / map windows, FOSSIL frames, ...) only get
@@ -83,6 +102,7 @@ declare global {
       const opener = window.opener as any;
       const parent = opener && opener.__RMO__;
       if (parent) {
+        installStorageScope(parent.boot?.game?.key, parent.boot?.base);
         const w = window as any;
         for (const key of ["require", "process", "nw", "Buffer"]) {
           try {
@@ -107,8 +127,15 @@ declare global {
     } catch {
       /* cross-origin opener or standalone page without runtime parent */
     }
+    if (typeof (window as any).__RMO__ === "undefined") {
+      const inferred = inferRouteFromScript();
+      if (inferred) installStorageScope(inferred.key, inferred.base);
+    }
     return;
   }
+
+  installStorageScope(boot.game.key, boot.base);
+  const assetBase = (boot.base || "").replace(/\/+$/, "");
 
   // ---------- audio autoplay unlock tracking ----------
   const audioContexts: any[] = [];
@@ -172,7 +199,7 @@ declare global {
   // ---------- read-only access to original game assets for fake fs ----------
   const assetLoader = (rel: string): Uint8Array | null => {
     try {
-      const url = "/" + rel.split("/").map(encodeURIComponent).join("/");
+      const url = assetBase + "/" + rel.split("/").map(encodeURIComponent).join("/");
       const xhr = new XMLHttpRequest();
       xhr.open("GET", url, false);
       xhr.responseType = "arraybuffer";

@@ -307,7 +307,13 @@ async function onRestoreFileSelected(ev: Event) {
       </div>
       <p class="hint">
         配置项 <code>RMO_LIBRARY_ROOTS</code> 或 <code>-library-roots</code> 可以预设常用根目录（用分号分隔）。扫描只读取少量元数据，不会哈希或遍历全部资源文件。
-        <template v-if="info">当前子域后缀：<code>.{{ info.game_domain }}</code>，单存档上限：<code>{{ info.max_save_mb }} MB</code>。</template>
+        <template v-if="info">
+          当前游戏路由：
+          <template v-if="info.game_routing !== 'path'">子域 <code>.{{ info.game_domain }}</code></template>
+          <template v-if="info.game_routing === 'both'"> / </template>
+          <template v-if="info.game_routing !== 'host'">路径 <code>{{ info.game_path_prefix || "/play" }}/&lt;key&gt;/</code></template>
+          ，单存档上限：<code>{{ info.max_save_mb }} MB</code>。
+        </template>
       </p>
     </section>
 

@@ -2,7 +2,7 @@
 
 在浏览器里运行、管理多个 RPG Maker MV / MZ 游戏的自托管游戏管理器。
 
-- **Go 单二进制服务**：管理器站点 + 各游戏独立子域 + 静态资源 + 存档同步 API + SQLite。
+- **Go 单二进制服务**：管理器站点 + 各游戏独立子域或 `/play/<key>/` 路径前缀 + 静态资源 + 存档同步 API + SQLite。
 - **Vue 3 管理端**：中文界面，游戏库、存档历史/导入导出、管理员扫描登记、用户管理。
 - **游戏原文件零修改**：原地只读挂载，不复制、不覆盖；`index.html` 只在 HTTP 响应中注入运行时。
 - **数据库云端存档**：MV/MZ 的存档、`config`、`global`、自动存档与备份文件以原始格式保存在 SQLite；换浏览器登录同一账号即可继续游玩。
@@ -55,9 +55,9 @@ $env:RMO_LIBRARY_ROOTS = "C:\Games"
 1. 打开 <http://localhost:8080>，首次进入按提示创建管理员账号。
 2. 进入 **游戏管理**，输入服务器上的游戏目录并点击 **扫描目录**（会自动查找两层目录内的 MV/MZ 游戏）。
 3. 勾选检测到的游戏并 **登记所选**。
-4. 回到 **游戏库**，点击 **开始游戏**，游戏会在新标签页以独立子域运行。
+4. 回到 **游戏库**，点击 **开始游戏**，游戏会在新标签页以独立子域（默认）或路径前缀运行。
 
-本地模式下游戏地址形如 `http://g8k2m4q.localhost:8080/`。`*.localhost` 会被现代浏览器解析到本机回环地址，无需配置 hosts。
+本地模式下游戏地址形如 `http://g8k2m4q.localhost:8080/`。`*.localhost` 会被现代浏览器解析到本机回环地址，无需配置 hosts。若不想配置泛域名，可使用 `-game-routing=path`（或 `both`），游戏地址变为 `http://localhost:8080/play/g8k2m4q/`；详见“路径模式”。
 
 > 修改前端或运行时源码后需要重新执行 `pnpm run build` 再 `go build`，因为构建产物通过 `go:embed` 编进二进制。
 
@@ -69,9 +69,11 @@ $env:RMO_LIBRARY_ROOTS = "C:\Games"
 |---|---|---|---|
 | `-addr` | `RMO_ADDR` | `127.0.0.1:8080` | 监听地址；局域网访问需改为 `0.0.0.0:8080`（并配置域名，见下文） |
 | `-data` | `RMO_DATA_DIR` | `./data` | 数据目录，包含 `rmo.db` |
-| `-game-domain` | `RMO_GAME_BASE_DOMAIN` | `localhost` | 游戏子域后缀，游戏地址为 `<key>.<domain>` |
-| `-game-scheme` | `RMO_GAME_SCHEME` | `http` | 游戏子域使用的协议（HTTPS 部署改为 `https`） |
-| `-game-port` | `RMO_GAME_PORT` | 空 | 游戏子域端口；为空时沿用管理器请求的端口 |
+| `-game-domain` | `RMO_GAME_BASE_DOMAIN` | `localhost` | 子域模式下游戏地址的域名后缀：`<key>.<domain>` |
+| `-game-routing` | `RMO_GAME_ROUTING` | `host` | 游戏 URL 路由方式：`host`（独立子域）、`path`（路径前缀）、`both`（同时接受子域与路径；启动时优先生成路径地址） |
+| `-game-path-prefix` | `RMO_GAME_PATH_PREFIX` | `/play` | 路径模式前缀，游戏地址为 `<prefix>/<key>/`；非法值回退为 `/play` |
+| `-game-scheme` | `RMO_GAME_SCHEME` | `http` | 子域模式下游戏地址使用的协议（HTTPS 部署改为 `https`） |
+| `-game-port` | `RMO_GAME_PORT` | 空 | 子域模式下游戏地址的端口；为空时沿用管理器请求的端口 |
 | `-public-url` | `RMO_PUBLIC_URL` | 空 | 管理器对外地址，如 `https://rmo.example.com`；公网部署必填 |
 | `-library-roots` | `RMO_LIBRARY_ROOTS` | 空 | 预设的游戏库根目录，多个用分号 `;` 分隔 |
 | `-cheat-dir` | `RMO_CHEAT_DIR` | 空 | 可选：用磁盘目录覆盖内置作弊 UI（目录需含 `init/import.js`）；默认直接使用打包进二进制内的作弊 UI |
@@ -116,19 +118,31 @@ RPG Maker MV/MZ 的桌面版依赖 NW.js。实测本地样本中，不少插件�
   2. 游戏 web 根目录里已有的 `cheat/init/import.js`（游戏目录内安装的版本优先）；
   3. 内置嵌入的作弊 UI。
   当 `main.js` / `index.html` / `FOSSILindex.html` 已包含 `cheat/init/import.js` 引用时不会重复注入。
-- **直接访问 Web 资源**：游戏子域下的 `/cheat/init/import.js`、`/cheat/init/setup.js`、`/cheat/version.js`、`/cheat/standalone.html`、`/cheat/map.html` 及 CSS/字体/chunk 均由 `rmo.exe` 内置提供。
+- **直接访问 Web 资源**：游戏地址（独立子域或 `/play/<key>/` 路径前缀）下的 `/cheat/init/import.js`、`/cheat/init/setup.js`、`/cheat/version.js`、`/cheat/standalone.html`、`/cheat/map.html` 及 CSS/字体/chunk 均由 `rmo.exe` 内置提供。
 - **独立窗口 / 地图窗口**：作弊 UI 的 `standalone.html`、`map.html` 等 HTML 响应同样会注入 `/_rmo/runtime.js`，弹窗复用游戏窗口的 `nw` / `process` / `require` / 虚拟文件系统。
 - **隐藏输入框兼容**：部分游戏/插件（如姓名输入辅助）会把焦点留在屏幕外的隐藏 `<input>` 上；运行时会把 Ctrl/Alt 等快捷键事件重定向到 `window`，确保此类游戏里 <kbd>Ctrl</kbd>+<kbd>C</kbd> 仍能正常呼出作弊窗口。
-- **设置持久化**：插件数据（快捷键、外观、存档时间机器、快照等，位于 `<webroot>/cheat-settings/`）按游戏子域保存在浏览器 `localStorage`，不进入云端存档数据库；清除站点数据会重置这些设置。游戏存档本身仍走云端同步。
+- **设置持久化**：插件数据（快捷键、外观、存档时间机器、快照等，位于 `<webroot>/cheat-settings/`）按游戏保存在浏览器 `localStorage`（路径模式下通过 `rmo:g:<key>:` 命名空间隔离），不进入云端存档数据库；清除站点数据会重置这些设置。游戏存档本身仍走云端同步。
 - **禁用 / 更换版本**：`-no-cheat`（或 `RMO_NO_CHEAT=true`）可禁用内置作弊 UI；更新子模块后运行 `git submodule update --remote third_party/cheat-ui`、`pnpm run build:cheat:force` 并重新 `go build` 即可升级内置版本。
 - **说明**：生成的作弊 UI JS 被其子模块自身 `.gitignore` 忽略，因此新克隆的子模块必须经过一次构建（`pnpm run build` / `pnpm run build:cheat` / `.\build.ps1` 已自动处理）才会被嵌入二进制；若未构建，RMO 会自动回退为不加载内置作弊 UI，不影响游戏运行。
 
-每个游戏运行在独立子域，拥有独立的运行 Cookie 和同源策略边界；管理器的登录 Cookie 不会被游戏页面访问。
+默认（`-game-routing=host`）下每个游戏运行在独立子域，拥有独立的运行 Cookie 和同源策略边界；管理器的登录 Cookie 不会被游戏页面访问。
+
+### 路径模式
+
+设置 `-game-routing=path` 或 `-game-routing=both` 后，每个游戏也可以通过管理器同域的路径访问，例如 `https://rmo.example.com/play/<key>/`。适合无法配置泛域名解析/通配证书、只能通过 IP 或单个域名访问的环境。要点：
+
+- 启动票据重定向到 `/play/<key>/_rmo/enter?ticket=...`；运行 Cookie `_rmo_rt` 使用 `Path=/play/<key>/`，不同游戏互不共享，管理器 API 也不会收到。
+- 页面注入的 `/_rmo/boot.js`、`/_rmo/runtime.js`、启动数据的 `apiBase` 与静态资源请求全部自动带上前缀；`/play/<key>` 会以 308 跳转到 `/play/<key>/`，保证相对资源路径解析正确。
+- 浏览器 `localStorage`、`sessionStorage` 与 IndexedDB 按 origin 隔离而非按路径隔离。运行时在路径模式下会在游戏脚本执行前安装作用域封装：localStorage/sessionStorage 键添加 `rmo:g:<key>:` 前缀，IndexedDB 数据库名同样加前缀，`indexedDB.databases()` 只暴露当前游戏的库；弹窗/独立页面也会通过 `opener` 或脚本地址推断前缀并安装相同封装。管理端自身的存储键、不同游戏的插件存储不会互相串扰，`storage_sync.ts` 上报云端的逻辑键名保持不变。
+- 管理器 PWA 的 Service Worker 会跳过 `/play/`；若自定义 `-game-path-prefix`，其页面导航仍由网络优先处理，但不会被排除在页面缓存之外。
+- 路径模式与管理器同源：游戏内脚本可以读取与管理器共享的 origin 存储，并可携带管理器的 `rmo_session` Cookie 调用 `/api/v1/*`。这只适合受信任的游戏/内部部署；需要隔离不可信游戏时请使用子域模式。
+- 路径模式要求游戏使用相对路径加载资源（RPG Maker MV/MZ 默认如此）。若游戏或插件把资源写成根绝对路径（如 `/img/...`、`/data/...`），请求会落到管理器站点而不是游戏前缀，需要在游戏内改为相对路径；虚拟文件系统、引擎存档与存档同步 API 不受影响。
+- 从子域模式切换到路径模式时，浏览器本地存储属于不同 origin，本地未同步日志和作弊插件设置不会自动迁移；已同步到云端的存档与插件存储会在路径模式下重新恢复。
 
 ### 启动流程
 
 1. 管理器中点击“开始游戏”，向管理器提交一次性、2 分钟有效的启动票据。
-2. 重定向到 `http://<key>.<domain>/_rmo/enter?ticket=...`，校验票据后设置该游戏子域的 `HttpOnly` 运行 Cookie，再跳回干净地址 `/`。
+2. 重定向到 `http://<key>.<domain>/_rmo/enter?ticket=...`（路径模式下为 `/play/<key>/_rmo/enter?ticket=...`），校验票据后设置该游戏作用域的 `HttpOnly` 运行 Cookie，再跳回游戏根地址 `/`（路径模式为 `/play/<key>/`）。
 3. 服务端读取原始 `index.html`，仅在响应中注入：
    - `/_rmo/boot.js`：设置 `window.__RMO_BOOT__`，包含当前用户、游戏信息、运行会话以及该游戏全部存档文件快照（base64）；响应带 `ETag`（`private, no-cache`），存档/插件存储未变化时通过 `304` 复用，服务端也会缓存已生成的启动包；
    - `/_rmo/runtime.js`：运行时桥接脚本。
@@ -215,7 +229,7 @@ Service Worker（`/sw.js`）只在生产构建中注册：
 
 - 页面导航采用网络优先，离线时回退到已缓存的管理器外壳；
 - 带哈希的 `/assets/*`、图标和 manifest 采用缓存优先；
-- 不拦截 `/api/`、`/launch/` 和游戏运行路径，因此登录、存档同步和游戏运行始终访问实时服务端；
+- 不拦截 `/api/`、`/launch/`、`/play/` 和游戏运行路径 `/_rmo/`，因此登录、存档同步和游戏运行始终访问实时服务端；
 - 离线能力仅覆盖管理器界面外壳，离线时游戏无法运行，联网后重新登录即可。
 
 ### 游戏内虚拟手柄
@@ -238,15 +252,17 @@ Service Worker（`/sw.js`）只在生产构建中注册：
 - 插件写入 `localStorage` 或 IndexedDB 时会被运行时监听并立即触发同步，不再只依赖定时全量扫描；同一游戏的其他标签页会通过 `BroadcastChannel` 收到插件存储变更通知并立即同步。运行时重置会按账号与游戏同步到其他标签页。若游戏运行期间浏览器存储被整体清空，运行时会恢复云端插件数据而不是把清空误判为删除；插件存储超限、同步失败等情况会在游戏内显示提示并写入运行诊断。
 - 按键通过合成 DOM 键盘事件驱动引擎原生 `Input`，因此与键盘、手柄映射插件使用的输入链路一致。
 
-> 平板通过局域网访问时，`*.localhost` 只在平板本机解析，必须使用真实域名 + 泛域名解析（见“生产部署”），或在平板配置 hosts 指向服务器。管理器 `RMO_PUBLIC_URL` 也应为平板可访问的地址。
+> 平板通过局域网访问时，`*.localhost` 只在平板本机解析，必须使用真实域名 + 泛域名解析（见“生产部署”），或在平板配置 hosts 指向服务器。管理器 `RMO_PUBLIC_URL` 也应为平板可访问的地址。若使用 `-game-routing=path`，直接通过该地址下的 `/play/<key>/` 访问即可，无需泛域名。
 
 ## 生产部署
 
-公网使用需要：
+公网使用需要（子域模式，`-game-routing=host` 或 `both`）：
 
 - 一个管理器域名，如 `rmo.example.com`；
 - 一个泛域名指向同一服务，如 `*.games.example.com`（通配 DNS 记录 + 通配 TLS 证书）；
 - 反向代理保留原始 `Host` 头并转发到 Go 服务（Go 根据 Host 区分管理器与游戏子域）。
+
+若使用纯路径模式（`-game-routing=path`），只需要一个域名（或直接 IP/内网地址），反向代理无需泛域名解析或通配证书；启动后访问 `/<prefix>/<key>/` 即可。此时 `-public-url` 仍建议设置为实际访问地址。
 
 示例配置：
 
@@ -288,19 +304,19 @@ server {
 
 - 游戏目录以只读方式挂载/授权给服务进程即可；程序从不写入游戏目录。
 - 数据目录（`rmo.db`、WAL 文件）需要可写并纳入备份。备份前可先停止服务，或使用 SQLite 在线备份。
-- 若通过局域网 IP 直接访问，`*.localhost` 无法从其他设备解析；请使用真实域名 + 泛域名解析，或在各客户端配置 hosts。`RMO_PUBLIC_URL` 必须设置为玩家实际访问管理器的地址。
+- 若通过局域网 IP 直接访问，`*.localhost` 无法从其他设备解析；请使用真实域名 + 泛域名解析，或在各客户端配置 hosts，或改用路径模式（`-game-routing=path`）。`RMO_PUBLIC_URL` 必须设置为玩家实际访问管理器的地址。
 
 ## 安全说明
 
 - 密码使用 Argon2id；密码长度不做限制（仅要求非空，不限制位数），建议管理员仍使用足够强的密码；管理器会话与运行会话只保存随机令牌的 SHA-256 哈希；Cookie 均为 `HttpOnly`、`SameSite=Lax`，HTTPS 下应开启 `-cookie-secure`。
-- 管理器与游戏使用不同子域；运行 Cookie 仅在其游戏子域生效，存档 API 按运行会话绑定的用户 + 游戏隔离。
+- 默认子域模式下管理器与游戏使用不同子域；运行 Cookie 仅在其游戏子域生效，存档 API 按运行会话绑定的用户 + 游戏隔离。路径模式下运行 Cookie 通过 `Path=/play/<key>/` 限定到对应游戏，游戏存储通过运行时作用域命名空间隔离，但游戏与管理器同源，无法提供子域模式的跨源安全边界。
 - 所有写接口校验 `Origin` 与 Host 一致，配合 `SameSite=Lax` 降低 CSRF 风险（无 Origin 的非浏览器客户端请求不受影响）。
 - 登录失败按来源 IP 计数并在内存中临时锁定；修改密码会吊销该账号的其他管理器会话和全部游戏运行会话。可选 TOTP 两步验证使用标准 HMAC-SHA1 动态验证码与一次性恢复码（恢复码仅保存 SHA-256 哈希）；TOTP 密钥需要参与验证码计算，因此以明文保存在本地 SQLite 数据库中，请保护数据目录与备份文件。
 - 游戏静态资源、启动脚本与内置运行时响应带 `ETag` 并支持 `gzip` 压缩（含启动页 HTML），重复访问可通过 `304` 复用缓存；`/_rmo/runtime.js` 与启动数据中的运行时版本号来自内容哈希，重启后保持稳定。
 - 静态游戏文件通过 `os.OpenRoot` 限定在登记目录内，拒绝路径穿越；`/save/**`、`/_rmo/**` 与隐藏路径不对外提供。
 - HTML 注入前对 JSON 做转义（`<` 等），避免游戏标题或存档名破坏脚本标签。
 - 普通玩家访问游戏详情时不会返回服务器文件系统路径。
-- 游戏本身是受信任的本地内容：它与运行时同源，因此游戏脚本理论上可以调用当前游戏子域的存档 API；但无法读取管理器 Cookie 或其他游戏域的数据。
+- 游戏本身是受信任的本地内容：默认子域模式下它与运行时同源，因此游戏脚本理论上可以调用当前游戏子域的存档 API；但无法读取管理器 Cookie 或其他游戏域的数据。路径模式下游戏与管理器同源，游戏脚本可访问管理器同源存储并携带管理器会话 Cookie 调用 API，因此仅适用于受信任的游戏/内部部署。
 - 运行时不执行来自网络的 Node.js 代码，仅允许加载游戏目录内的本地 JS/JSON 模块；未支持的内置模块会返回空实现并记录到管理端“最近运行诊断”。
 
 ## 已知限制

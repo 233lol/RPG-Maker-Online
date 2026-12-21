@@ -4,6 +4,7 @@ import (
 	"flag"
 	"fmt"
 	"os"
+	"path"
 	"path/filepath"
 	"strconv"
 	"strings"
@@ -15,6 +16,8 @@ type Config struct {
 	Addr              string
 	DataDir           string
 	GameBaseDomain    string
+	GameRouting       string
+	GamePathPrefix    string
 	GameScheme        string
 	GamePort          string
 	PublicURL         string
@@ -94,6 +97,8 @@ func loadConfig() Config {
 	flag.StringVar(&cfg.Addr, "addr", env("RMO_ADDR", "127.0.0.1:8080"), "listen address")
 	flag.StringVar(&cfg.DataDir, "data", env("RMO_DATA_DIR", "./data"), "data directory")
 	flag.StringVar(&cfg.GameBaseDomain, "game-domain", env("RMO_GAME_BASE_DOMAIN", "localhost"), "base domain for per-game subdomains")
+	flag.StringVar(&cfg.GameRouting, "game-routing", env("RMO_GAME_ROUTING", "host"), "game URL routing: host (per-game subdomains), path (prefix paths), or both")
+	flag.StringVar(&cfg.GamePathPrefix, "game-path-prefix", env("RMO_GAME_PATH_PREFIX", "/play"), "URL prefix for path-based game routing")
 	flag.StringVar(&cfg.GameScheme, "game-scheme", env("RMO_GAME_SCHEME", "http"), "scheme used for game origins")
 	flag.StringVar(&cfg.GamePort, "game-port", env("RMO_GAME_PORT", ""), "port used for game origins (defaults to manager port)")
 	flag.StringVar(&cfg.PublicURL, "public-url", env("RMO_PUBLIC_URL", ""), "public manager URL, e.g. https://rmo.example.com")
@@ -164,9 +169,66 @@ func loadConfig() Config {
 		}
 	}
 	cfg.GameBaseDomain = strings.ToLower(strings.TrimSuffix(strings.TrimSpace(cfg.GameBaseDomain), "."))
+	cfg.GameRouting = normalizeGameRouting(cfg.GameRouting)
+	cfg.GamePathPrefix = normalizeGamePathPrefix(cfg.GamePathPrefix)
 	cfg.GameScheme = strings.ToLower(cfg.GameScheme)
 	return cfg
 }
+
+func normalizeGameRouting(s string) string {
+	switch strings.ToLower(strings.TrimSpace(s)) {
+	case "path":
+		return "path"
+	case "both":
+		return "both"
+	default:
+		return "host"
+	}
+}
+
+// normalizeGamePathPrefix cleans the URL prefix used by path-based game
+// routing. Invalid prefixes fall back to the default "/play".
+func normalizeGamePathPrefix(p string) string {
+	p = strings.TrimSpace(p)
+	if p == "" {
+		return "/play"
+	}
+	if !strings.HasPrefix(p, "/") {
+		p = "/" + p
+	}
+	p = strings.TrimRight(path.Clean(p), "/")
+	if p == "" || p == "/" {
+		return "/play"
+	}
+	for _, seg := range strings.Split(strings.TrimPrefix(p, "/"), "/") {
+		if seg == "" || seg == "." || seg == ".." || strings.HasPrefix(seg, "_") {
+			return "/play"
+		}
+		for _, r := range seg {
+			if !((r >= 'a' && r <= 'z') || (r >= 'A' && r <= 'Z') || (r >= '0' && r <= '9') || r == '-' || r == '_' || r == '.') {
+				return "/play"
+			}
+		}
+	}
+	lower := strings.ToLower(p)
+	for _, reserved := range []string{"/api", "/launch", "/assets", "/icons", "/runtime"} {
+		if lower == reserved || strings.HasPrefix(lower, reserved+"/") {
+			return "/play"
+		}
+	}
+	return p
+}
+
+func (c Config) gameRoutingMode() string { return normalizeGameRouting(c.GameRouting) }
+func (c Config) hostRoutingEnabled() bool {
+	m := c.gameRoutingMode()
+	return m == "host" || m == "both"
+}
+func (c Config) pathRoutingEnabled() bool {
+	m := c.gameRoutingMode()
+	return m == "path" || m == "both"
+}
+func (c Config) gamePathPrefix() string { return normalizeGamePathPrefix(c.GamePathPrefix) }
 
 func (c Config) sessionTTL() time.Duration { return time.Duration(c.SessionTTLDays) * 24 * time.Hour }
 func (c Config) runtimeTTL() time.Duration { return time.Duration(c.RuntimeTTLHours) * time.Hour }
