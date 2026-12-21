@@ -350,19 +350,93 @@ export function installShims(
     assert: Object.assign((v: any, msg?: string) => { if (!v) throw new Error(msg || "Assertion failed"); }, { ok(v: any, msg?: string) { if (!v) throw new Error(msg || "Assertion failed"); }, equal(a: any, b: any) { if (a != b) throw new Error("Assertion failed"); }, strictEqual(a: any, b: any) { if (a !== b) throw new Error("Assertion failed"); } }),
   };
 
+  // ---------- local CommonJS module loader ----------
+  const moduleCache: Record<string, any> = {};
+  const resolveModuleFile = (request: string, baseDir?: string): string | null => {
+    const req = String(request || "");
+    if (!req) return null;
+    const names = [req, req + ".js", req + ".json", req.replace(/[\\/]+$/, "") + "/index.js"];
+    const absolute = pathModule.isAbsolute(req);
+    const bases = absolute
+      ? [""]
+      : baseDir
+        ? [baseDir, boot.virtual.webroot, boot.virtual.root]
+        : [boot.virtual.webroot, boot.virtual.root];
+    for (const base of bases) {
+      for (const n of names) {
+        let candidate: string;
+        if (base) candidate = pathModule.join(base, n);
+        else candidate = pathModule.normalize(n);
+        try {
+          if (fsModule.existsSync(candidate) && !fsModule.statSync(candidate).isDirectory()) return candidate;
+        } catch {
+          /* ignore */
+        }
+      }
+    }
+    return null;
+  };
+  const loadLocalModule = (filename: string): any => {
+    if (Object.prototype.hasOwnProperty.call(moduleCache, filename)) return moduleCache[filename].exports;
+    const mod: any = { id: filename, filename, exports: {}, loaded: false, paths: [] };
+    moduleCache[filename] = mod;
+    try {
+      if (/\.json$/i.test(filename)) {
+        mod.exports = JSON.parse(String(fsModule.readFileSync(filename, "utf8")));
+      } else {
+        const code = String(fsModule.readFileSync(filename, "utf8"));
+        const dir = pathModule.dirname(filename);
+        const localRequire: any = (name: string) => requireFrom(name, dir);
+        localRequire.resolve = (name: string) => resolveModuleFile(String(name), dir) ?? String(name);
+        localRequire.cache = moduleCache;
+        const fn = new Function(
+          "exports",
+          "require",
+          "module",
+          "__filename",
+          "__dirname",
+          "global",
+          "process",
+          "Buffer",
+          code + "\n//# sourceURL=" + filename
+        );
+        fn.call(mod.exports, mod.exports, localRequire, mod, filename, dir, w, processObj, Buffer);
+      }
+      mod.loaded = true;
+      return mod.exports;
+    } catch (e) {
+      delete moduleCache[filename];
+      throw e;
+    }
+  };
+
   const warnedModules = new Set<string>();
-  const requireFn = (name: string): any => {
-    const key = String(name).replace(/^node:/, "");
+  const requireFrom = (name: string, baseDir?: string): any => {
+    const original = String(name);
+    const key = original.replace(/^node:/, "");
     if (key in directModules) return directModules[key];
-    // Resolve relative files to just their basename; most plugins only require built-ins.
+    const resolved = resolveModuleFile(key, baseDir);
+    if (resolved) {
+      try {
+        return loadLocalModule(resolved);
+      } catch (e: any) {
+        const message = e && e.message ? String(e.message) : String(e);
+        if (!warnedModules.has("local:" + original)) {
+          warnedModules.add("local:" + original);
+          warn(`无法加载本地模块：${original}（${message}）`);
+        }
+        return lazyStub(original);
+      }
+    }
     if (!warnedModules.has(key)) {
       warnedModules.add(key);
-      warn(`不支持的 Node 模块：${name}（已使用空实现兜底）`);
+      warn(`不支持的 Node 模块：${original}（已使用空实现兜底）`);
     }
     return lazyStub(key);
   };
-  (requireFn as any).resolve = (name: string) => String(name);
-  (requireFn as any).cache = {};
+  const requireFn: any = (name: string) => requireFrom(name);
+  requireFn.resolve = (name: string) => resolveModuleFile(String(name)) ?? String(name);
+  requireFn.cache = moduleCache;
 
   w.require = requireFn;
   w.process = processObj;

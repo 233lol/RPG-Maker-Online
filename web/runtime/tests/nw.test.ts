@@ -4,6 +4,41 @@ import { installShims } from "../src/nw.ts";
 import { createFS } from "../src/fs.ts";
 import { VirtualFS } from "../src/vfs.ts";
 
+test("nw require loads local CommonJS modules from game assets", () => {
+  const prevWindow = (globalThis as any).window;
+  (globalThis as any).window = { innerWidth: 640, innerHeight: 480 };
+  try {
+    const files: Record<string, Uint8Array> = {
+      "js/util.js": new TextEncoder().encode(
+        "exports.add = (a, b) => a + b;\nexports.dir = __dirname;\n"
+      ),
+      "js/main.js": new TextEncoder().encode(
+        "const util = require('./util');\nconst data = require('../config.json');\nmodule.exports = { sum: util.add(2, 3), value: data.value, dir: util.dir };\n"
+      ),
+      "config.json": new TextEncoder().encode(JSON.stringify({ value: 42 })),
+    };
+    const vfs = new VirtualFS("/rpg", "/rpg/www", [], (rel) =>
+      rel in files ? files[rel] : rel === "js/util.js" || rel === "js/main.js" || rel === "config.json" ? files[rel] : null
+    );
+    const fs = createFS(vfs, () => {});
+    const warnings: string[] = [];
+    const { require } = installShims(
+      { game: { name: "G" }, virtual: { root: "/rpg", webroot: "/rpg/www" } },
+      fs,
+      { quit() {}, warn: (m) => warnings.push(m) }
+    );
+    const mod = require("/rpg/www/js/main.js");
+    assert.equal(mod.sum, 5);
+    assert.equal(mod.value, 42);
+    assert.equal(mod.dir, "/rpg/www/js");
+    assert.equal(require("./js/main.js").sum, 5);
+    assert.deepEqual(warnings, []);
+  } finally {
+    if (prevWindow === undefined) delete (globalThis as any).window;
+    else (globalThis as any).window = prevWindow;
+  }
+});
+
 test("nw shims provide clipboard text, process stdio and EventEmitter helpers", () => {
   const prevWindow = (globalThis as any).window;
   (globalThis as any).window = { innerWidth: 640, innerHeight: 480 };
