@@ -90,6 +90,12 @@ function resetFilters() {
 
 const favoriteCount = computed(() => games.value.filter((g) => g.favorite).length);
 const playedCount = computed(() => games.value.filter((g) => g.last_played_at).length);
+const continueGames = computed(() =>
+  games.value
+    .filter((g) => g.enabled && g.last_played_at)
+    .sort((a, b) => (b.last_played_at || 0) - (a.last_played_at || 0))
+    .slice(0, 3),
+);
 
 function formatBytes(n: number): string {
   if (!n) return "0 B";
@@ -217,6 +223,45 @@ function initialOf(g: GameSummary): string {
       </div>
     </div>
 
+    <section v-if="!loading && !error && continueGames.length" class="continue-panel panel">
+      <div class="continue-head">
+        <span class="continue-title">{{ t("继续游玩") }}</span>
+        <span class="continue-sub">{{ t("从上次的进度接着玩") }}</span>
+      </div>
+      <div class="continue-row">
+        <article v-for="g in continueGames" :key="g.id" class="continue-card">
+          <div class="continue-thumb" :class="`v${g.id % 5}`">
+            <img
+              v-if="g.has_icon && !failedIcons[g.id]"
+              :src="`/api/v1/games/${g.id}/icon`"
+              :alt="g.name"
+              @error="failedIcons[g.id] = true"
+            />
+            <span v-else>{{ initialOf(g) }}</span>
+          </div>
+          <div class="continue-info">
+            <div class="continue-name" :title="g.name">{{ g.name }}</div>
+            <div class="continue-meta">
+              <span>{{ formatTime(g.last_played_at) }}</span>
+              <template v-if="g.playtime_seconds">
+                <span class="dot">·</span>
+                <span>{{ t("累计") }} {{ formatDuration(g.playtime_seconds) }}</span>
+              </template>
+            </div>
+          </div>
+          <div class="continue-actions">
+            <form :action="`/launch/${g.id}`" method="post" target="_blank" class="launch-form" @submit="onLaunch(g)">
+              <button type="submit" class="play-btn" :disabled="launchingId === g.id">
+                <svg viewBox="0 0 24 24" width="15" height="15" aria-hidden="true"><path d="M8 5.5v13l11-6.5-11-6.5Z" fill="currentColor" /></svg>
+                <span>{{ launchingId === g.id ? t("正在启动…") : t("继续游戏") }}</span>
+              </button>
+            </form>
+            <router-link :to="`/games/${g.id}`" class="manage-btn">{{ t("存档管理") }}</router-link>
+          </div>
+        </article>
+      </div>
+    </section>
+
     <div v-if="error" class="error-panel panel">
       <div>{{ error }}</div>
       <el-button size="small" @click="load()">{{ t("重试") }}</el-button>
@@ -318,6 +363,104 @@ function initialOf(g: GameSummary): string {
 </template>
 
 <style scoped>
+.continue-panel {
+  padding: 14px 16px;
+  margin-bottom: 18px;
+  border-radius: 16px;
+}
+.continue-head {
+  display: flex;
+  align-items: baseline;
+  gap: 8px;
+  margin-bottom: 10px;
+}
+.continue-title {
+  font-weight: 700;
+  font-size: 14px;
+}
+.continue-sub {
+  color: var(--faint);
+  font-size: 12px;
+}
+.continue-row {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(260px, 1fr));
+  gap: 10px;
+}
+.continue-card {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 9px 10px;
+  border-radius: 12px;
+  border: 1px solid var(--line);
+  background: rgba(255, 255, 255, 0.025);
+  min-width: 0;
+}
+.continue-thumb {
+  position: relative;
+  flex: 0 0 auto;
+  width: 44px;
+  height: 44px;
+  border-radius: 10px;
+  overflow: hidden;
+  display: grid;
+  place-items: center;
+  background: linear-gradient(135deg, #3f4c9a, #232b57);
+  color: #fff;
+  font-weight: 800;
+  font-size: 20px;
+}
+.continue-thumb.v0 { background: linear-gradient(135deg, #4b3f8f, #22274d); }
+.continue-thumb.v1 { background: linear-gradient(135deg, #215c5c, #182b3c); }
+.continue-thumb.v2 { background: linear-gradient(135deg, #7a4532, #2e2230); }
+.continue-thumb.v3 { background: linear-gradient(135deg, #3c4f86, #1c2546); }
+.continue-thumb.v4 { background: linear-gradient(135deg, #6b3466, #251d40); }
+.continue-thumb img {
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  display: block;
+}
+.continue-info {
+  flex: 1;
+  min-width: 0;
+}
+.continue-name {
+  font-weight: 600;
+  font-size: 13.5px;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.continue-meta {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  flex-wrap: wrap;
+  color: var(--faint);
+  font-size: 11.5px;
+  margin-top: 2px;
+}
+.continue-actions {
+  flex: 0 0 auto;
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+.continue-actions .manage-btn {
+  display: none;
+}
+@media (min-width: 640px) {
+  .continue-actions {
+    flex-direction: column;
+    align-items: stretch;
+  }
+  .continue-actions .manage-btn {
+    display: block;
+    text-align: center;
+  }
+}
 .head-actions {
   display: flex;
   align-items: center;
