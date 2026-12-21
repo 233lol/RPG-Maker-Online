@@ -7,7 +7,7 @@ export type TouchVisibility = "auto" | "on" | "off";
 export type TouchLayout = "default" | "left";
 export type TouchScale = "small" | "medium" | "large";
 export type TouchOpacity = "low" | "normal" | "high";
-export type TouchButtonSize = "small" | "normal" | "large";
+export type TouchButtonSize = "xsmall" | "small" | "normal" | "large" | "xlarge";
 export type GamepadDeadzone = "low" | "medium" | "high";
 export interface ExtraTouchKey {
   code: number;
@@ -116,13 +116,13 @@ export function normalizePrefs(input: any): RuntimePrefs {
     const sizes: Partial<Record<TouchButtonId, TouchButtonSize>> = {};
     for (const id of Object.keys(DEFAULT_KEYS) as TouchButtonId[]) {
       const v = raw.buttonSizes[id];
-      if (v === "small" || v === "normal" || v === "large") sizes[id] = v;
+      if (v === "xsmall" || v === "small" || v === "normal" || v === "large" || v === "xlarge") sizes[id] = v;
     }
     if (Object.keys(sizes).length) out.buttonSizes = sizes;
   }
   if (Array.isArray(raw.extraKeys)) {
     const extras: ExtraTouchKey[] = [];
-    for (const item of raw.extraKeys.slice(0, 8)) {
+    for (const item of raw.extraKeys.slice(0, 16)) {
       let code = NaN;
       let label = "";
       if (typeof item === "number") code = Number(item);

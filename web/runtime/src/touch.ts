@@ -327,7 +327,7 @@ export class TouchControls {
   }
 
   applyExtraKeys(keys: ExtraTouchKey[]) {
-    this.extraKeys = Array.isArray(keys) ? keys.slice(0, 8) : [];
+    this.extraKeys = Array.isArray(keys) ? keys.slice(0, 16) : [];
     if (!this.debugEl) return;
     this.debugEl.querySelectorAll(".extra-key").forEach((el) => el.remove());
     for (const key of this.extraKeys) {
@@ -348,7 +348,13 @@ export class TouchControls {
 
   applyButtonSizes(sizes?: Partial<Record<TouchButtonId, TouchButtonSize>>) {
     this.buttonSizes = { ...(sizes || {}) };
-    const scaleMap: Record<TouchButtonSize, number> = { small: 0.78, normal: 1, large: 1.22 };
+    const scaleMap: Record<TouchButtonSize, number> = {
+      xsmall: 0.65,
+      small: 0.78,
+      normal: 1,
+      large: 1.22,
+      xlarge: 1.4,
+    };
     this.layer.querySelectorAll<HTMLButtonElement>("[data-btn]").forEach((btn) => {
       const id = btn.dataset.btn as TouchButtonId;
       if (id && id in DEFAULT_KEYS) {

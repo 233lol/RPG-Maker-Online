@@ -442,12 +442,49 @@ export class RuntimeUI {
       const lText = decodeText(local);
       const sText = decodeText(server);
       if (lText === null || sText === null) {
-        container.textContent =
+        const pushLine = (text: string, cls: string) => {
+          if (container.childElementCount >= 60) return;
+          const line = document.createElement("div");
+          line.className = cls;
+          line.textContent = text;
+          container.appendChild(line);
+        };
+        const minLen = Math.min(local.length, server.length);
+        let firstDiff = -1;
+        for (let i = 0; i < minLen; i++) {
+          if (local[i] !== server[i]) {
+            firstDiff = i;
+            break;
+          }
+        }
+        if (firstDiff < 0 && local.length !== server.length) firstDiff = minLen;
+        pushLine(
           tr("本地 ", "Local ") +
-          local.length +
-          tr(" 字节 / 云端 ", " bytes / cloud ") +
-          server.length +
-          tr(" 字节（二进制内容，仅显示大小差异）", " bytes (binary content; size comparison only)");
+            local.length +
+            tr(" 字节 / 云端 ", " bytes / cloud ") +
+            server.length +
+            tr(" 字节（二进制内容）", " bytes (binary content)"),
+          "ctx"
+        );
+        if (firstDiff >= 0) {
+          pushLine(
+            tr("首个差异字节偏移：", "First differing byte offset: ") +
+              firstDiff +
+              (firstDiff < minLen ? ` (local 0x${local[firstDiff].toString(16).padStart(2, "0")}, cloud 0x${server[firstDiff].toString(16).padStart(2, "0")})` : ""),
+            "ctx"
+          );
+          const hexLine = (bytes: Uint8Array, prefix: string, cls: string) => {
+            const start = Math.max(0, firstDiff - 16);
+            const end = Math.min(bytes.length, firstDiff + 32);
+            let hex = "";
+            for (let i = start; i < end; i++) {
+              hex += bytes[i].toString(16).padStart(2, "0") + (i === firstDiff ? "│" : " ");
+            }
+            pushLine(`${prefix} @${start}: ${hex}`, cls);
+          };
+          hexLine(local, tr("本地", "Local"), "del");
+          hexLine(server, tr("云端", "Cloud"), "add");
+        }
         return;
       }
       const a = lText.split(/\r?\n/);

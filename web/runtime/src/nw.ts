@@ -646,23 +646,116 @@ export function installShims(
     tooltip = "";
     menu: any = null;
     icon: any = null;
+    private el: HTMLElement | null = null;
+
     constructor(public options: any = {}) {
       if (options && typeof options === "object") Object.assign(this, options);
+      this.ensureElement();
+      this.syncElement();
     }
-    show() {}
-    hide() {}
+
+    private ensureElement() {
+      if (this.el) return;
+      try {
+        if (typeof document === "undefined" || !document.body) return;
+        const el = document.createElement("button");
+        el.type = "button";
+        el.id = "rmo-nw-tray";
+        el.setAttribute(
+          "style",
+          [
+            "position:fixed",
+            "left:calc(10px + env(safe-area-inset-left))",
+            "bottom:calc(10px + env(safe-area-inset-bottom))",
+            "z-index:2147483640",
+            "width:34px",
+            "height:34px",
+            "padding:0",
+            "border-radius:50%",
+            "border:1px solid rgba(255,255,255,.2)",
+            "background:rgba(20,22,34,.7)",
+            "color:#eef1ff",
+            "font:700 12px/1 system-ui,sans-serif",
+            "cursor:pointer",
+            "pointer-events:auto",
+            "display:grid",
+            "place-items:center",
+            "box-shadow:0 4px 14px rgba(0,0,0,.25)",
+          ].join(";")
+        );
+        el.addEventListener("click", (ev) => {
+          ev.preventDefault();
+          ev.stopPropagation();
+          try {
+            const r = el.getBoundingClientRect();
+            this.menu?.popup?.(Math.round(r.left), Math.max(8, Math.round(r.top - 180)));
+          } catch {
+            /* ignore */
+          }
+        });
+        document.body.appendChild(el);
+        this.el = el;
+      } catch {
+        /* DOM unavailable */
+      }
+    }
+
+    private syncElement() {
+      if (!this.el) return;
+      try {
+        this.el.title = String(this.tooltip || this.title || "Tray");
+        this.el.textContent = "";
+        const icon = this.icon;
+        if (typeof icon === "string" && icon) {
+          const img = document.createElement("img");
+          img.src = icon;
+          img.alt = "";
+          img.style.width = "22px";
+          img.style.height = "22px";
+          img.style.objectFit = "contain";
+          this.el.appendChild(img);
+        } else {
+          this.el.textContent = "≡";
+        }
+        this.el.style.display = this.options && this.options.hidden ? "none" : "grid";
+      } catch {
+        /* ignore */
+      }
+    }
+
+    show() {
+      this.ensureElement();
+      if (this.el) this.el.style.display = "grid";
+    }
+
+    hide() {
+      if (this.el) this.el.style.display = "none";
+    }
+
     removeAll() {
       this.menu = null;
       this.icon = null;
+      try {
+        this.el?.remove();
+      } catch {
+        /* ignore */
+      }
+      this.el = null;
     }
+
     setImage(icon: any) {
       this.icon = icon;
+      this.syncElement();
     }
+
     setTitle(title: any) {
       this.title = title;
+      this.syncElement();
     }
+
     setToolTip(tip: string) {
       this.tooltip = String(tip || "");
+      this.syncElement();
     }
   }
   const nw: any = {

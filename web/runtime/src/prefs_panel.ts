@@ -309,9 +309,11 @@ export class PrefsPanel {
         ${BUTTON_LABELS.map((b) => {
           const val = buttonSizes[b.id] || "normal";
           return `<div class="row"><label>${tr(b.zh, b.en)}</label><select data-btnsize="${b.id}">
+            <option value="xsmall"${val === "xsmall" ? " selected" : ""}>${tr("特小", "XS")}</option>
             <option value="small"${val === "small" ? " selected" : ""}>${tr("小", "Small")}</option>
             <option value="normal"${val === "normal" ? " selected" : ""}>${tr("中", "Normal")}</option>
             <option value="large"${val === "large" ? " selected" : ""}>${tr("大", "Large")}</option>
+            <option value="xlarge"${val === "xlarge" ? " selected" : ""}>${tr("特大", "XL")}</option>
           </select></div>`;
         }).join("")}
       </div>
@@ -409,13 +411,24 @@ export class PrefsPanel {
     });
     modal.querySelector<HTMLButtonElement>('[data-action="fullscreen"]')?.addEventListener("click", async (e) => {
       const btn = e.currentTarget as HTMLButtonElement;
+      const docEl: any = document.documentElement;
+      const docAny: any = document;
       try {
-        if (document.fullscreenElement) await document.exitFullscreen?.();
-        else await document.documentElement.requestFullscreen?.();
+        if (document.fullscreenElement || docAny.webkitFullscreenElement) {
+          await (document.exitFullscreen?.() || docAny.webkitExitFullscreen?.());
+        } else if (docEl.requestFullscreen) {
+          await docEl.requestFullscreen();
+        } else if (docEl.webkitRequestFullscreen) {
+          docEl.webkitRequestFullscreen();
+        } else {
+          btn.textContent = tr("当前浏览器不支持全屏", "Fullscreen unsupported");
+          return;
+        }
       } catch {
         /* fullscreen may be blocked by browser policy */
       }
-      btn.textContent = document.fullscreenElement ? tr("退出全屏", "Exit fullscreen") : tr("进入全屏", "Enter fullscreen");
+      const full = !!(document.fullscreenElement || docAny.webkitFullscreenElement);
+      btn.textContent = full ? tr("退出全屏", "Exit fullscreen") : tr("进入全屏", "Enter fullscreen");
     });
     modal.querySelector<HTMLButtonElement>('[data-action="manager"]')?.addEventListener("click", () => {
       close();
@@ -509,7 +522,9 @@ export class PrefsPanel {
       modal.querySelectorAll<HTMLSelectElement>("select[data-btnsize]").forEach((s) => {
         const id = s.dataset.btnsize as TouchButtonId;
         const v = s.value as TouchButtonSize;
-        if (id && (v === "small" || v === "normal" || v === "large")) nextButtonSizes[id] = v;
+        if (id && (v === "xsmall" || v === "small" || v === "normal" || v === "large" || v === "xlarge")) {
+          nextButtonSizes[id] = v;
+        }
       });
       const extraText = modal.querySelector<HTMLInputElement>('input[data-field="extraKeys"]')?.value || "";
       const nextExtraKeys: ExtraTouchKey[] = [];
@@ -522,7 +537,7 @@ export class PrefsPanel {
         if (!Number.isInteger(code) || code <= 0 || code > 255) continue;
         const label = (m[2] || `K${code}`).trim().slice(0, 8);
         nextExtraKeys.push({ code, label });
-        if (nextExtraKeys.length >= 8) break;
+        if (nextExtraKeys.length >= 16) break;
       }
       const next: Partial<RuntimePrefs> = {
         touch,

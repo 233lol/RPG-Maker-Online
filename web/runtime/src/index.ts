@@ -243,6 +243,28 @@ declare global {
           })
           .catch(() => {});
       }
+      // Warm the HTTP cache for common JSON data files that plugins often read
+      // through the synchronous fs shim.
+      for (const file of [
+        "data/System.json",
+        "data/MapInfos.json",
+        "data/Actors.json",
+        "data/Classes.json",
+        "data/Skills.json",
+        "data/Items.json",
+        "data/Weapons.json",
+        "data/Armors.json",
+        "data/Enemies.json",
+        "data/States.json",
+        "data/Tilesets.json",
+        "data/CommonEvents.json",
+        "data/Animations.json",
+        "data/Troops.json",
+        "js/plugins.js",
+        "package.json",
+      ]) {
+        void fetch("/" + file, { credentials: "same-origin" }).catch(() => {});
+      }
     }, 600);
   } catch {
     /* ignore */
