@@ -165,6 +165,41 @@ test("storage sync reports conflicts and clears all plugin storage", async () =>
   assert.ok(lastBody.changes.some((c: any) => c.key === "ls:other"));
 });
 
+test("storage conflict callback can choose to override cloud with local", async () => {
+  installLocalStorage();
+  const bodies: any[] = [];
+  let first = true;
+  (globalThis as any).fetch = async (_url: string, init: any) => {
+    bodies.push(JSON.parse(init.body));
+    if (first) {
+      first = false;
+      return {
+        ok: true,
+        status: 200,
+        json: async () => ({
+          applied: [],
+          conflicts: [{ key: "ls:remote", value: "cloud", version: 2 }],
+        }),
+      };
+    }
+    return { ok: true, status: 200, json: async () => ({ applied: [{ key: "ls:remote", value: "local", version: 3 }], conflicts: [] }) };
+  };
+  const syncer = new StorageSyncer({ apiBase: "/_rmo/api", storage: [{ key: "ls:remote", value: "cloud", version: 2 }] });
+  const seen: any[] = [];
+  syncer.onConflict = (c) => {
+    seen.push(c);
+    return true;
+  };
+  await (syncer as any).push([{ key: "ls:remote", value: "local", base_version: 1 }]);
+  await new Promise((r) => setTimeout(r, 20));
+  assert.equal(seen.length, 1);
+  assert.equal(seen[0].local, "local");
+  assert.equal(seen[0].server.value, "cloud");
+  assert.equal(bodies.length, 2);
+  assert.deepEqual(bodies[1].changes, [{ key: "ls:remote", value: "local", base_version: 2 }]);
+  assert.equal(syncer.status().entries, 1);
+});
+
 test("storage sync broadcasts change notifications to other tabs", async () => {
   const prevBC = (globalThis as any).BroadcastChannel;
   const prevWindow = (globalThis as any).window;

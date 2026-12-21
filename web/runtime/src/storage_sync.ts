@@ -551,6 +551,7 @@ export class StorageSyncer {
   private lastSyncedAt = 0;
   private lastError = "";
   onWarn?: (message: string) => void;
+  onConflict?: (conflict: { key: string; local: string | null; server: StorageEntry }) => boolean;
 
   status() {
     return {
@@ -1045,8 +1046,30 @@ export class StorageSyncer {
       const data = (await res.json()) as { applied?: StorageEntry[]; conflicts?: StorageEntry[] };
       for (const e of data.applied || []) this.applyServerState(e);
       let conflictCount = 0;
+      let overrideCount = 0;
+      let retryChanges: Change[] | null = null;
+      const batchByKey = new Map(batch.map((c) => [c.key, c]));
       for (const e of data.conflicts || []) {
         conflictCount++;
+        const localChange = batchByKey.get(e.key);
+        let override = false;
+        if (this.onConflict && localChange) {
+          try {
+            override = !!this.onConflict({
+              key: e.key,
+              local: localChange.value === null ? null : localChange.value,
+              server: e,
+            });
+          } catch {
+            override = false;
+          }
+        }
+        if (override && localChange) {
+          overrideCount++;
+          if (!retryChanges) retryChanges = [];
+          retryChanges.push({ key: e.key, value: localChange.value, base_version: e.version });
+          continue;
+        }
         this.applyServerState(e);
         if (e.key.startsWith(LS_PREFIX)) {
           const lk = e.key.slice(LS_PREFIX.length);
@@ -1061,7 +1084,16 @@ export class StorageSyncer {
         }
       }
       if (conflictCount > 0) {
-        this.warn(`插件存储有 ${conflictCount} 个键与云端冲突，已采用云端版本`);
+        if (overrideCount > 0) {
+          this.warn(`插件存储有 ${conflictCount} 个键与云端冲突，其中 ${overrideCount} 个将用本地版本覆盖`);
+        }
+        if (overrideCount < conflictCount) {
+          this.warn(`插件存储有 ${conflictCount - overrideCount} 个键与云端冲突，已采用云端版本`);
+        }
+      }
+      if (retryChanges && retryChanges.length) {
+        const retry = retryChanges;
+        setTimeout(() => void this.push(retry), 0);
       }
     } catch {
       this.lastError = "network";
