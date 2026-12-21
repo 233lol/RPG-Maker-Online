@@ -1,0 +1,435 @@
+import { Buffer } from "buffer";
+
+// Small synchronous hash/HMAC/random shim for plugins that require("crypto").
+// Supports md5, sha1 and sha256 for createHash/createHmac.
+
+function rotl(x: number, n: number): number {
+  return ((x << n) | (x >>> (32 - n))) >>> 0;
+}
+
+function rotr(x: number, n: number): number {
+  return ((x >>> n) | (x << (32 - n))) >>> 0;
+}
+
+function concatBytes(chunks: Uint8Array[]): Uint8Array {
+  let total = 0;
+  for (const c of chunks) total += c.length;
+  const out = new Uint8Array(total);
+  let offset = 0;
+  for (const c of chunks) {
+    out.set(c, offset);
+    offset += c.length;
+  }
+  return out;
+}
+
+function toBytes(data: any, encoding?: string): Uint8Array {
+  if (typeof data === "string") {
+    const b = Buffer.from(data, (encoding || "utf8") as any);
+    return new Uint8Array(b.buffer, b.byteOffset, b.byteLength).slice();
+  }
+  if (data instanceof ArrayBuffer) return new Uint8Array(data.slice(0));
+  if (ArrayBuffer.isView(data)) {
+    return new Uint8Array(data.buffer.slice(data.byteOffset, data.byteOffset + data.byteLength));
+  }
+  const b = Buffer.from(String(data), (encoding || "utf8") as any);
+  return new Uint8Array(b.buffer, b.byteOffset, b.byteLength).slice();
+}
+
+function paddedBlock(data: Uint8Array, littleEndian: boolean): { msg: Uint8Array; blocks: number } {
+  const len = data.length;
+  const blocks = Math.floor((len + 8) / 64) + 1;
+  const total = blocks * 64;
+  const msg = new Uint8Array(total);
+  msg.set(data);
+  msg[len] = 0x80;
+  const hi = Math.floor(len / 0x20000000) >>> 0;
+  const lo = (len << 3) >>> 0;
+  if (littleEndian) {
+    msg[total - 8] = lo & 0xff;
+    msg[total - 7] = (lo >>> 8) & 0xff;
+    msg[total - 6] = (lo >>> 16) & 0xff;
+    msg[total - 5] = (lo >>> 24) & 0xff;
+    msg[total - 4] = hi & 0xff;
+    msg[total - 3] = (hi >>> 8) & 0xff;
+    msg[total - 2] = (hi >>> 16) & 0xff;
+    msg[total - 1] = (hi >>> 24) & 0xff;
+  } else {
+    msg[total - 8] = (hi >>> 24) & 0xff;
+    msg[total - 7] = (hi >>> 16) & 0xff;
+    msg[total - 6] = (hi >>> 8) & 0xff;
+    msg[total - 5] = hi & 0xff;
+    msg[total - 4] = (lo >>> 24) & 0xff;
+    msg[total - 3] = (lo >>> 16) & 0xff;
+    msg[total - 2] = (lo >>> 8) & 0xff;
+    msg[total - 1] = lo & 0xff;
+  }
+  return { msg, blocks };
+}
+
+const MD5_S = [
+  7, 12, 17, 22, 7, 12, 17, 22, 7, 12, 17, 22, 7, 12, 17, 22,
+  5, 9, 14, 20, 5, 9, 14, 20, 5, 9, 14, 20, 5, 9, 14, 20,
+  4, 11, 16, 23, 4, 11, 16, 23, 4, 11, 16, 23, 4, 11, 16, 23,
+  6, 10, 15, 21, 6, 10, 15, 21, 6, 10, 15, 21, 6, 10, 15, 21,
+];
+const MD5_K = new Uint32Array(64);
+for (let i = 0; i < 64; i++) MD5_K[i] = Math.floor(Math.abs(Math.sin(i + 1)) * 4294967296) >>> 0;
+
+function md5(data: Uint8Array): Uint8Array {
+  const { msg, blocks } = paddedBlock(data, true);
+  let a0 = 0x67452301;
+  let b0 = 0xefcdab89;
+  let c0 = 0x98badcfe;
+  let d0 = 0x10325476;
+  const m = new Uint32Array(16);
+  for (let blk = 0; blk < blocks; blk++) {
+    const off = blk * 64;
+    for (let j = 0; j < 16; j++) {
+      m[j] =
+        (msg[off + j * 4] |
+          (msg[off + j * 4 + 1] << 8) |
+          (msg[off + j * 4 + 2] << 16) |
+          (msg[off + j * 4 + 3] << 24)) >>>
+        0;
+    }
+    let a = a0;
+    let b = b0;
+    let c = c0;
+    let d = d0;
+    for (let i = 0; i < 64; i++) {
+      let f = 0;
+      let g = 0;
+      if (i < 16) {
+        f = (b & c) | (~b & d);
+        g = i;
+      } else if (i < 32) {
+        f = (d & b) | (~d & c);
+        g = (5 * i + 1) % 16;
+      } else if (i < 48) {
+        f = b ^ c ^ d;
+        g = (3 * i + 5) % 16;
+      } else {
+        f = c ^ (b | ~d);
+        g = (7 * i) % 16;
+      }
+      const tmp = d;
+      d = c;
+      c = b;
+      const sum = (a + f + MD5_K[i] + m[g]) >>> 0;
+      b = (b + rotl(sum, MD5_S[i])) >>> 0;
+      a = tmp;
+    }
+    a0 = (a0 + a) >>> 0;
+    b0 = (b0 + b) >>> 0;
+    c0 = (c0 + c) >>> 0;
+    d0 = (d0 + d) >>> 0;
+  }
+  const out = new Uint8Array(16);
+  const vals = [a0, b0, c0, d0];
+  for (let i = 0; i < 4; i++) {
+    out[i * 4] = vals[i] & 0xff;
+    out[i * 4 + 1] = (vals[i] >>> 8) & 0xff;
+    out[i * 4 + 2] = (vals[i] >>> 16) & 0xff;
+    out[i * 4 + 3] = (vals[i] >>> 24) & 0xff;
+  }
+  return out;
+}
+
+function sha1(data: Uint8Array): Uint8Array {
+  const { msg, blocks } = paddedBlock(data, false);
+  let h0 = 0x67452301;
+  let h1 = 0xefcdab89;
+  let h2 = 0x98badcfe;
+  let h3 = 0x10325476;
+  let h4 = 0xc3d2e1f0;
+  const w = new Uint32Array(80);
+  for (let blk = 0; blk < blocks; blk++) {
+    const off = blk * 64;
+    for (let i = 0; i < 16; i++) {
+      w[i] =
+        ((msg[off + i * 4] << 24) |
+          (msg[off + i * 4 + 1] << 16) |
+          (msg[off + i * 4 + 2] << 8) |
+          msg[off + i * 4 + 3]) >>>
+        0;
+    }
+    for (let i = 16; i < 80; i++) w[i] = rotl(w[i - 3] ^ w[i - 8] ^ w[i - 14] ^ w[i - 16], 1);
+    let a = h0;
+    let b = h1;
+    let c = h2;
+    let d = h3;
+    let e = h4;
+    for (let i = 0; i < 80; i++) {
+      let f = 0;
+      let k = 0;
+      if (i < 20) {
+        f = (b & c) | (~b & d);
+        k = 0x5a827999;
+      } else if (i < 40) {
+        f = b ^ c ^ d;
+        k = 0x6ed9eba1;
+      } else if (i < 60) {
+        f = (b & c) | (b & d) | (c & d);
+        k = 0x8f1bbcdc;
+      } else {
+        f = b ^ c ^ d;
+        k = 0xca62c1d6;
+      }
+      const tmp = (rotl(a, 5) + f + e + k + w[i]) >>> 0;
+      e = d;
+      d = c;
+      c = rotl(b, 30);
+      b = a;
+      a = tmp;
+    }
+    h0 = (h0 + a) >>> 0;
+    h1 = (h1 + b) >>> 0;
+    h2 = (h2 + c) >>> 0;
+    h3 = (h3 + d) >>> 0;
+    h4 = (h4 + e) >>> 0;
+  }
+  const out = new Uint8Array(20);
+  const vals = [h0, h1, h2, h3, h4];
+  for (let i = 0; i < 5; i++) {
+    out[i * 4] = (vals[i] >>> 24) & 0xff;
+    out[i * 4 + 1] = (vals[i] >>> 16) & 0xff;
+    out[i * 4 + 2] = (vals[i] >>> 8) & 0xff;
+    out[i * 4 + 3] = vals[i] & 0xff;
+  }
+  return out;
+}
+
+const SHA256_K = new Uint32Array([
+  0x428a2f98, 0x71374491, 0xb5c0fbcf, 0xe9b5dba5, 0x3956c25b, 0x59f111f1, 0x923f82a4, 0xab1c5ed5,
+  0xd807aa98, 0x12835b01, 0x243185be, 0x550c7dc3, 0x72be5d74, 0x80deb1fe, 0x9bdc06a7, 0xc19bf174,
+  0xe49b69c1, 0xefbe4786, 0x0fc19dc6, 0x240ca1cc, 0x2de92c6f, 0x4a7484aa, 0x5cb0a9dc, 0x76f988da,
+  0x983e5152, 0xa831c66d, 0xb00327c8, 0xbf597fc7, 0xc6e00bf3, 0xd5a79147, 0x06ca6351, 0x14292967,
+  0x27b70a85, 0x2e1b2138, 0x4d2c6dfc, 0x53380d13, 0x650a7354, 0x766a0abb, 0x81c2c92e, 0x92722c85,
+  0xa2bfe8a1, 0xa81a664b, 0xc24b8b70, 0xc76c51a3, 0xd192e819, 0xd6990624, 0xf40e3585, 0x106aa070,
+  0x19a4c116, 0x1e376c08, 0x2748774c, 0x34b0bcb5, 0x391c0cb3, 0x4ed8aa4a, 0x5b9cca4f, 0x682e6ff3,
+  0x748f82ee, 0x78a5636f, 0x84c87814, 0x8cc70208, 0x90befffa, 0xa4506ceb, 0xbef9a3f7, 0xc67178f2,
+]);
+
+function sha256(data: Uint8Array): Uint8Array {
+  const { msg, blocks } = paddedBlock(data, false);
+  let h0 = 0x6a09e667;
+  let h1 = 0xbb67ae85;
+  let h2 = 0x3c6ef372;
+  let h3 = 0xa54ff53a;
+  let h4 = 0x510e527f;
+  let h5 = 0x9b05688c;
+  let h6 = 0x1f83d9ab;
+  let h7 = 0x5be0cd19;
+  const w = new Uint32Array(64);
+  for (let blk = 0; blk < blocks; blk++) {
+    const off = blk * 64;
+    for (let i = 0; i < 16; i++) {
+      w[i] =
+        ((msg[off + i * 4] << 24) |
+          (msg[off + i * 4 + 1] << 16) |
+          (msg[off + i * 4 + 2] << 8) |
+          msg[off + i * 4 + 3]) >>>
+        0;
+    }
+    for (let i = 16; i < 64; i++) {
+      const s0 = rotr(w[i - 15], 7) ^ rotr(w[i - 15], 18) ^ (w[i - 15] >>> 3);
+      const s1 = rotr(w[i - 2], 17) ^ rotr(w[i - 2], 19) ^ (w[i - 2] >>> 10);
+      w[i] = (w[i - 16] + s0 + w[i - 7] + s1) >>> 0;
+    }
+    let a = h0;
+    let b = h1;
+    let c = h2;
+    let d = h3;
+    let e = h4;
+    let f = h5;
+    let g = h6;
+    let h = h7;
+    for (let i = 0; i < 64; i++) {
+      const S1 = rotr(e, 6) ^ rotr(e, 11) ^ rotr(e, 25);
+      const ch = (e & f) ^ (~e & g);
+      const temp1 = (h + S1 + ch + SHA256_K[i] + w[i]) >>> 0;
+      const S0 = rotr(a, 2) ^ rotr(a, 13) ^ rotr(a, 22);
+      const maj = (a & b) ^ (a & c) ^ (b & c);
+      const temp2 = (S0 + maj) >>> 0;
+      h = g;
+      g = f;
+      f = e;
+      e = (d + temp1) >>> 0;
+      d = c;
+      c = b;
+      b = a;
+      a = (temp1 + temp2) >>> 0;
+    }
+    h0 = (h0 + a) >>> 0;
+    h1 = (h1 + b) >>> 0;
+    h2 = (h2 + c) >>> 0;
+    h3 = (h3 + d) >>> 0;
+    h4 = (h4 + e) >>> 0;
+    h5 = (h5 + f) >>> 0;
+    h6 = (h6 + g) >>> 0;
+    h7 = (h7 + h) >>> 0;
+  }
+  const out = new Uint8Array(32);
+  const vals = [h0, h1, h2, h3, h4, h5, h6, h7];
+  for (let i = 0; i < 8; i++) {
+    out[i * 4] = (vals[i] >>> 24) & 0xff;
+    out[i * 4 + 1] = (vals[i] >>> 16) & 0xff;
+    out[i * 4 + 2] = (vals[i] >>> 8) & 0xff;
+    out[i * 4 + 3] = vals[i] & 0xff;
+  }
+  return out;
+}
+
+type HashFn = (data: Uint8Array) => Uint8Array;
+
+function hashFnFor(algorithm: string): HashFn {
+  const name = String(algorithm || "")
+    .toLowerCase()
+    .replace(/[-_]/g, "");
+  if (name === "md5") return md5;
+  if (name === "sha1") return sha1;
+  if (name === "sha256") return sha256;
+  throw new Error(`Digest method not supported: ${algorithm}`);
+}
+
+class Hash {
+  private chunks: Uint8Array[] = [];
+  private finalized = false;
+  constructor(private algorithm: string) {}
+  update(data: any, encoding?: string) {
+    if (this.finalized) throw new Error("Digest already called");
+    this.chunks.push(toBytes(data, encoding));
+    return this;
+  }
+  digest(encoding?: string) {
+    if (this.finalized) throw new Error("Digest already called");
+    this.finalized = true;
+    const fn = hashFnFor(this.algorithm);
+    const out = fn(concatBytes(this.chunks));
+    const buf = Buffer.from(out);
+    return encoding ? buf.toString(encoding as any) : buf;
+  }
+  copy() {
+    const c = new Hash(this.algorithm);
+    c.chunks = this.chunks.slice();
+    return c;
+  }
+}
+
+class Hmac {
+  private chunks: Uint8Array[] = [];
+  private finalized = false;
+  private key: Uint8Array;
+  private fn: HashFn;
+  constructor(algorithm: string, key: any) {
+    this.fn = hashFnFor(algorithm);
+    let k = toBytes(key);
+    if (k.length > 64) k = this.fn(k);
+    const block = new Uint8Array(64);
+    block.set(k);
+    this.key = block;
+  }
+  update(data: any, encoding?: string) {
+    if (this.finalized) throw new Error("Digest already called");
+    this.chunks.push(toBytes(data, encoding));
+    return this;
+  }
+  digest(encoding?: string) {
+    if (this.finalized) throw new Error("Digest already called");
+    this.finalized = true;
+    const ipad = new Uint8Array(64);
+    const opad = new Uint8Array(64);
+    for (let i = 0; i < 64; i++) {
+      ipad[i] = this.key[i] ^ 0x36;
+      opad[i] = this.key[i] ^ 0x5c;
+    }
+    const inner = this.fn(concatBytes([ipad, concatBytes(this.chunks)]));
+    const out = this.fn(concatBytes([opad, inner]));
+    const buf = Buffer.from(out);
+    return encoding ? buf.toString(encoding as any) : buf;
+  }
+}
+
+function fillRandom(bytes: Uint8Array) {
+  let filled = 0;
+  const g: any = globalThis as any;
+  try {
+    if (g.crypto && typeof g.crypto.getRandomValues === "function") {
+      while (filled < bytes.length) {
+        const chunk = bytes.subarray(filled, Math.min(filled + 65536, bytes.length));
+        g.crypto.getRandomValues(chunk);
+        filled += chunk.length;
+      }
+      return;
+    }
+  } catch {
+    /* fall back to Math.random */
+  }
+  for (let i = filled; i < bytes.length; i++) bytes[i] = Math.floor(Math.random() * 256);
+}
+
+function randomBytes(size: number, cb?: (err: Error | null, buf: Buffer) => void): Buffer {
+  const n = Math.max(0, Math.trunc(Number(size)) || 0);
+  const bytes = new Uint8Array(n);
+  fillRandom(bytes);
+  const buf = Buffer.from(bytes);
+  if (typeof cb === "function") queueMicrotask(() => cb(null, buf));
+  return buf;
+}
+
+export const cryptoShim = {
+  createHash(algorithm: string) {
+    return new Hash(algorithm);
+  },
+  createHmac(algorithm: string, key: any) {
+    return new Hmac(algorithm, key);
+  },
+  randomBytes,
+  randomUUID() {
+    const g: any = globalThis as any;
+    if (g.crypto && typeof g.crypto.randomUUID === "function") return g.crypto.randomUUID();
+    const b = randomBytes(16);
+    b[6] = (b[6] & 0x0f) | 0x40;
+    b[8] = (b[8] & 0x3f) | 0x80;
+    const hex = b.toString("hex");
+    return `${hex.slice(0, 8)}-${hex.slice(8, 12)}-${hex.slice(12, 16)}-${hex.slice(16, 20)}-${hex.slice(20)}`;
+  },
+  randomFillSync(buffer: any, offset = 0, size?: number) {
+    const view = buffer instanceof ArrayBuffer ? new Uint8Array(buffer) : new Uint8Array(buffer.buffer, buffer.byteOffset, buffer.byteLength);
+    const start = Number(offset) || 0;
+    const len = size === undefined ? view.length - start : Number(size);
+    fillRandom(view.subarray(start, start + len));
+    return buffer;
+  },
+  randomInt(min: number, max?: number, cb?: (err: Error | null, n: number) => void) {
+    let lo = Number(min);
+    let hi = max === undefined ? undefined : Number(max);
+    if (hi === undefined) {
+      hi = lo;
+      lo = 0;
+    }
+    const range = Math.max(0, Math.trunc(hi) - Math.trunc(lo));
+    const bytes = randomBytes(4);
+    const val = bytes.readUInt32BE(0) % Math.max(1, range);
+    const out = Math.trunc(lo) + val;
+    if (typeof max === "function") {
+      (max as any)(null, out);
+      return undefined;
+    }
+    if (typeof cb === "function") queueMicrotask(() => cb(null, out));
+    return out;
+  },
+  timingSafeEqual(a: any, b: any) {
+    const x = toBytes(a);
+    const y = toBytes(b);
+    if (x.length !== y.length) throw new Error("Input buffers must have the same byte length");
+    let diff = 0;
+    for (let i = 0; i < x.length; i++) diff |= x[i] ^ y[i];
+    return diff === 0;
+  },
+  getHashes() {
+    return ["md5", "sha1", "sha256"];
+  },
+  webcrypto: (globalThis as any).crypto,
+};
