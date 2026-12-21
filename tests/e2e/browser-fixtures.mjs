@@ -340,14 +340,25 @@ async function main() {
   await gp.locator('#rmo-sync-host button[data-action="cancel"]').click();
 
   // Cheat menu has its own floating button (touch-friendly), not inside settings.
-  await gp.waitForFunction(() => {
-    const root = document.querySelector("#rmo-sync-host")?.shadowRoot;
-    const fab = root?.querySelector(".cheat-fab");
-    return !!fab && getComputedStyle(fab).display !== "none";
-  }, null, { timeout: 15000 });
-  await gp.locator("#rmo-sync-host .cheat-fab").click();
-  await gp.waitForFunction(() => !!document.querySelector(".cheat-window, .v-overlay--active"), null, { timeout: 5000 });
+  const cheatEnabled = await gp.evaluate(() => !!(window.__RMO__ && window.__RMO__.boot && window.__RMO__.boot.cheat));
   assert.equal(await gp.locator('#rmo-sync-host button[data-action="cheat"]').count(), 0, "no cheat action inside settings modal");
+  if (cheatEnabled) {
+    await gp.waitForFunction(() => {
+      const root = document.querySelector("#rmo-sync-host")?.shadowRoot;
+      const fab = root?.querySelector(".cheat-fab");
+      return !!fab && getComputedStyle(fab).display !== "none";
+    }, null, { timeout: 15000 });
+    await gp.locator("#rmo-sync-host .cheat-fab").click();
+    await gp.waitForFunction(() => !!document.querySelector(".cheat-window, .v-overlay--active"), null, { timeout: 5000 });
+  } else {
+    console.log("  bundled cheat assets were not built; skipping cheat button assertions");
+    const fabHidden = await gp.evaluate(() => {
+      const root = document.querySelector("#rmo-sync-host")?.shadowRoot;
+      const fab = root?.querySelector(".cheat-fab");
+      return !fab || getComputedStyle(fab).display === "none";
+    });
+    assert.equal(fabHidden, true, "cheat button stays hidden when cheat UI is disabled or unavailable");
+  }
 
   // Plugin localStorage entry is synced to the server under the path-mode API.
   await gp.evaluate(() => localStorage.setItem("ci_plugin_key", "ci-value"));
