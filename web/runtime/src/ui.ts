@@ -68,6 +68,13 @@ button:disabled { opacity: .4; cursor: not-allowed; }
 .hint { font-size: 12px; color: #8e95ad; margin-top: 12px; }
 `;
 
+function formatBytes(n: number): string {
+  if (!Number.isFinite(n) || n <= 0) return "0 B";
+  if (n < 1024) return `${n} B`;
+  if (n < 1024 * 1024) return `${(n / 1024).toFixed(1)} KB`;
+  return `${(n / 1024 / 1024).toFixed(1)} MB`;
+}
+
 export class RuntimeUI {
   readonly host: HTMLElement;
   readonly root: ShadowRoot;
@@ -142,14 +149,24 @@ export class RuntimeUI {
     this.pill.dataset.state = snap.state;
     let text = tr("云端已同步", "Cloud synced");
     if (snap.state === "syncing")
-      text = snap.pending > 0
-        ? tr("正在同步存档", "Syncing saves") + ` (${snap.pending})`
-        : tr("正在同步存档…", "Syncing saves…");
+      text =
+        snap.pending > 0
+          ? tr("正在同步存档", "Syncing saves") +
+            ` (${snap.pending}${snap.pendingBytes > 0 ? " · " + formatBytes(snap.pendingBytes) : ""})`
+          : tr("正在同步存档…", "Syncing saves…");
     else if (snap.state === "error") text = tr("同步失败 · 点击重试", "Sync failed · Click to retry");
     else if (snap.state === "conflict") text = tr("存档冲突 · 点击处理", "Save conflict · Click to resolve");
     else if (snap.state === "auth") text = tr("会话已过期 · 返回管理器", "Session expired · Return to manager");
     this.label.textContent = text;
-    this.pill.title = snap.message || tr("云端存档状态", "Cloud save status");
+    let title = snap.message || tr("云端存档状态", "Cloud save status");
+    if (snap.state === "synced" && snap.lastSyncedAt > 0) {
+      try {
+        title += ` · ${tr("上次同步", "Last synced")}: ${new Date(snap.lastSyncedAt).toLocaleTimeString()}`;
+      } catch {
+        /* ignore locale issues */
+      }
+    }
+    this.pill.title = title;
 
     if (snap.state === "conflict" && snap.conflict) {
       const key = `${snap.conflict.name}:${snap.conflict.serverVersion}:${snap.conflict.local?.length ?? -1}`;

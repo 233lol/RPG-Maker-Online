@@ -13,6 +13,8 @@ export interface ConflictInfo {
 export interface SyncSnapshot {
   state: SyncState;
   pending: number;
+  pendingBytes: number;
+  lastSyncedAt: number;
   message: string;
   conflict: ConflictInfo | null;
 }
@@ -168,6 +170,7 @@ export class Syncer {
   private listeners = new Set<(s: SyncSnapshot) => void>();
   private started = false;
   private cachedOps: Op[] | null = null;
+  private lastSyncedAt = Date.now();
   private channel: BroadcastChannel | null = null;
   private tabId = Math.random().toString(36).slice(2);
   private peerChanged = false;
@@ -225,7 +228,17 @@ export class Syncer {
   }
 
   snapshot(): SyncSnapshot {
-    return { state: this.state, pending: this.pendingOps().length, message: this.message, conflict: this.conflicts[0] ?? null };
+    const ops = this.pendingOps();
+    let pendingBytes = 0;
+    for (const op of ops) if (op.kind === "put" && op.data) pendingBytes += op.data.length;
+    return {
+      state: this.state,
+      pending: ops.length,
+      pendingBytes,
+      lastSyncedAt: this.lastSyncedAt,
+      message: this.message,
+      conflict: this.conflicts[0] ?? null,
+    };
   }
 
   private conflictMessage(c: ConflictInfo): string {
@@ -251,6 +264,7 @@ export class Syncer {
     if (this.state === state && this.message === message) return;
     this.state = state;
     this.message = message;
+    if (state === "synced") this.lastSyncedAt = Date.now();
     this.emit();
   }
 

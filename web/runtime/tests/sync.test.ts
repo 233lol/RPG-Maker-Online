@@ -112,11 +112,14 @@ test("syncNow triggers an immediate sync pass", async () => {
   };
   const vfs = new VirtualFS("/rpg", "/rpg/www", [], () => null);
   const syncer = new Syncer({ apiBase: "/_rmo/api" }, vfs, [], []);
-  vfs.writeFileBytes("/rpg/www/save/file1.rpgsave", new Uint8Array([1]));
+  vfs.writeFileBytes("/rpg/www/save/file1.rpgsave", new Uint8Array([1, 2, 3]));
+  assert.equal(syncer.snapshot().pendingBytes, 3);
   syncer.syncNow();
   assert.equal(await syncer.waitIdle(1000), true);
   assert.equal(calls, 1);
   assert.equal(syncer.snapshot().state, "synced");
+  assert.equal(syncer.snapshot().pendingBytes, 0);
+  assert.ok(syncer.snapshot().lastSyncedAt > 0);
 });
 
 test("pullRemote updates unchanged files from the cloud and skips local edits", async () => {
