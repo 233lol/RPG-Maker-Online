@@ -2,7 +2,7 @@
 import { computed, reactive, ref, watch } from "vue";
 import { useRoute, useRouter } from "vue-router";
 import { ElMessage, ElMessageBox } from "element-plus";
-import { Key, Lock, Monitor, VideoPlay, Setting, User, SwitchButton, Document, TrendCharts, Sunny, Moon, DataAnalysis, Bell, Close, Coin } from "@element-plus/icons-vue";
+import { ArrowDown, Key, Lock, Monitor, VideoPlay, Setting, User, SwitchButton, Document, TrendCharts, Sunny, Moon, DataAnalysis, Bell, Close, Coin } from "@element-plus/icons-vue";
 import zhCn from "element-plus/es/locale/lang/zh-cn";
 import enLocale from "element-plus/es/locale/lang/en";
 import { auth, api } from "./api";
@@ -58,6 +58,26 @@ async function logout() {
   }
   auth.user = null;
   router.replace("/login");
+}
+
+function onAccountCommand(command: string) {
+  switch (command) {
+    case "storage":
+      void openStorage();
+      break;
+    case "sessions":
+      void openSessions();
+      break;
+    case "password":
+      openPassword();
+      break;
+    case "totp":
+      openTOTP();
+      break;
+    case "logout":
+      void logout();
+      break;
+  }
 }
 
 const totpVisible = ref(false);
@@ -336,38 +356,68 @@ async function revokeSession(s: ManagerSession) {
         </nav>
 
         <div class="topbar-right">
-          <div class="user-chip" :title="auth.user?.role === 'admin' ? t('管理员') : t('玩家')">
-            <span class="avatar">{{ auth.user?.username?.slice(0, 1).toUpperCase() }}</span>
-            <span class="user-name">{{ auth.user?.username }}</span>
-            <span v-if="auth.user?.role === 'admin'" class="role-tag">{{ t("管理员") }}</span>
-          </div>
-          <el-button text class="pw-btn" :title="t('切换界面语言')" @click="toggleLocale()">
-            <span>{{ locale === "zh" ? "EN" : "中文" }}</span>
+          <el-button
+            text
+            circle
+            class="topbar-icon-btn lang-btn"
+            :title="t('切换界面语言')"
+            :aria-label="t('切换界面语言')"
+            @click="toggleLocale()"
+          >
+            <span class="lang-glyph">{{ locale === "zh" ? "EN" : "中" }}</span>
           </el-button>
-          <el-button text class="pw-btn" :title="t('切换主题')" @click="toggleTheme()">
-            <el-icon><Sunny v-if="theme === 'dark'" /><Moon v-else /></el-icon>
-            <span>{{ theme === "dark" ? t("浅色") : t("深色") }}</span>
+          <el-button
+            text
+            circle
+            class="topbar-icon-btn"
+            :title="t('切换主题')"
+            :aria-label="t('切换主题')"
+            @click="toggleTheme()"
+          >
+            <el-icon :size="18"><Sunny v-if="theme === 'dark'" /><Moon v-else /></el-icon>
           </el-button>
-          <el-button text class="pw-btn" :title="t('存储占用')" @click="openStorage">
-            <el-icon><Coin /></el-icon>
-            <span>{{ t("存储占用") }}</span>
-          </el-button>
-          <el-button text class="pw-btn device-btn" :title="t('登录设备')" @click="openSessions">
-            <el-icon><Monitor /></el-icon>
-            <span>{{ t("登录设备") }}</span>
-          </el-button>
-          <el-button text class="pw-btn" :title="t('修改密码')" @click="openPassword">
-            <el-icon><Key /></el-icon>
-            <span>{{ t("修改密码") }}</span>
-          </el-button>
-          <el-button text class="pw-btn" :title="t('两步验证')" @click="openTOTP">
-            <el-icon><Lock /></el-icon>
-            <span>{{ t("两步验证") }}</span>
-          </el-button>
-          <el-button text class="logout-btn" @click="logout">
-            <el-icon><SwitchButton /></el-icon>
-            <span>{{ t("退出") }}</span>
-          </el-button>
+
+          <el-dropdown trigger="click" popper-class="account-menu-popper" @command="onAccountCommand">
+            <button type="button" class="account-trigger" :aria-label="t('账号菜单')">
+              <span class="avatar">{{ auth.user?.username?.slice(0, 1).toUpperCase() }}</span>
+              <span class="user-name">{{ auth.user?.username }}</span>
+              <span v-if="auth.user?.role === 'admin'" class="role-tag">{{ t("管理员") }}</span>
+              <el-icon class="account-caret"><ArrowDown /></el-icon>
+            </button>
+            <template #dropdown>
+              <el-dropdown-menu>
+                <div class="account-menu-head">
+                  <span class="avatar">{{ auth.user?.username?.slice(0, 1).toUpperCase() }}</span>
+                  <div class="account-menu-identity">
+                    <strong>{{ auth.user?.username }}</strong>
+                    <small>{{ auth.user?.role === "admin" ? t("管理员") : t("玩家") }}</small>
+                  </div>
+                </div>
+                <el-dropdown-item command="storage">
+                  <el-icon><Coin /></el-icon>
+                  <span>{{ t("存储占用") }}</span>
+                </el-dropdown-item>
+                <el-dropdown-item command="sessions">
+                  <el-icon><Monitor /></el-icon>
+                  <span>{{ t("登录设备") }}</span>
+                </el-dropdown-item>
+                <el-dropdown-item command="password">
+                  <el-icon><Key /></el-icon>
+                  <span>{{ t("修改密码") }}</span>
+                </el-dropdown-item>
+                <el-dropdown-item command="totp">
+                  <el-icon><Lock /></el-icon>
+                  <span>{{ t("两步验证") }}</span>
+                  <span v-if="auth.user?.totp_enabled" class="menu-state on">{{ t("已启用") }}</span>
+                  <span v-else class="menu-state">{{ t("未启用") }}</span>
+                </el-dropdown-item>
+                <el-dropdown-item command="logout" divided>
+                  <el-icon><SwitchButton /></el-icon>
+                  <span>{{ t("退出") }}</span>
+                </el-dropdown-item>
+              </el-dropdown-menu>
+            </template>
+          </el-dropdown>
         </div>
       </header>
 

@@ -129,7 +129,8 @@ async function main() {
   assert.equal(loginRes.status(), 200);
   const userPage = await userCtx.newPage();
   await userPage.goto(`${BASE}/library`, { waitUntil: "networkidle" });
-  await userPage.getByRole("button", { name: "修改密码" }).click();
+  await userPage.getByRole("button", { name: "账号菜单" }).click();
+  await userPage.getByRole("menuitem", { name: "修改密码" }).click();
   const pwDlg = userPage.locator(".el-dialog").filter({ hasText: "修改密码" });
   await pwDlg.waitFor({ state: "visible" });
   const pwInputs = pwDlg.locator("input[type='password']");

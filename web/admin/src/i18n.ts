@@ -71,6 +71,7 @@ const en: Record<string, string> = {
   "浅色": "Light",
   "深色": "Dark",
   "切换主题": "Toggle theme",
+  "账号菜单": "Account menu",
   "切换界面语言": "Switch language",
   "云端游戏管理器": "Cloud Game Manager",
   "原始游戏目录只读挂载 · 存档保存于服务端数据库": "Original game folders are mounted read-only · saves are stored in the server database",
