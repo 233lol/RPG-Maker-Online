@@ -56,6 +56,28 @@ func BenchmarkStoreSaveList(b *testing.B) {
 	})
 }
 
+func BenchmarkStoreGameListCards(b *testing.B) {
+	st, u, g := benchmarkStoreSetup(b)
+	if _, err := st.ToggleFavorite(u.ID, g.ID); err != nil {
+		b.Fatal(err)
+	}
+	payload := bytes.Repeat([]byte("list-card-save-"), 64)
+	if _, err := st.ManagerPutSave(u.ID, g.ID, "slot1.rpgsave", payload, sha256bytes(payload), "game", 3); err != nil {
+		b.Fatal(err)
+	}
+	if err := st.UpsertGameReview(u.ID, g.ID, 4, "bench"); err != nil {
+		b.Fatal(err)
+	}
+	b.ReportAllocs()
+	b.ResetTimer()
+	for i := 0; i < b.N; i++ {
+		cards, err := st.ListGameCards(u.ID, false)
+		if err != nil || len(cards) != 1 || !cards[0].Favorite || cards[0].SaveCount != 1 || cards[0].RatingCount != 1 {
+			b.Fatalf("ListGameCards = %+v err=%v", cards, err)
+		}
+	}
+}
+
 func BenchmarkStoreSaveWrite(b *testing.B) {
 	st, u, g := benchmarkStoreSetup(b)
 	payloads := [][]byte{bytes.Repeat([]byte("save-a-"), 1024), bytes.Repeat([]byte("save-b-"), 1024)}

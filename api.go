@@ -86,64 +86,22 @@ func (a *App) apiGames(w http.ResponseWriter, r *http.Request) {
 }
 
 func (a *App) listGames(w http.ResponseWriter, u User) {
-	games, err := a.store.ListGames(u.Role == "admin")
-	if err != nil {
-		writeError(w, 500, "读取游戏列表失败")
-		return
-	}
-	var allowedRestricted map[int64]bool
-	if u.Role != "admin" {
-		hasRestricted := false
-		for _, g := range games {
-			if g.AccessMode == gameAccessRestricted {
-				hasRestricted = true
-				break
-			}
-		}
-		if hasRestricted {
-			allowedRestricted, err = a.store.AllowedGameIDs(u.ID)
-			if err != nil {
-				writeError(w, 500, "读取游戏列表失败")
-				return
-			}
-		}
-	}
-	states, err := a.store.MapUserGameStates(u.ID)
-	if err != nil {
-		writeError(w, 500, "读取游戏列表失败")
-		return
-	}
-	counts, err := a.store.SaveCounts(u.ID)
-	if err != nil {
-		writeError(w, 500, "读取游戏列表失败")
-		return
-	}
-	covers, err := a.store.GameCoverIDs()
-	if err != nil {
-		writeError(w, 500, "读取游戏列表失败")
-		return
-	}
-	ratings, err := a.store.MapGameRatings()
+	games, err := a.store.ListGameCards(u.ID, u.Role == "admin")
 	if err != nil {
 		writeError(w, 500, "读取游戏列表失败")
 		return
 	}
 	out := make([]map[string]any, 0, len(games))
-	for _, g := range games {
-		if u.Role != "admin" && g.AccessMode == gameAccessRestricted && !allowedRestricted[g.ID] {
-			continue
-		}
-		st := states[g.ID]
-		cnt := counts[g.ID]
-		rating := ratings[g.ID]
+	for _, card := range games {
+		g := card.Game
 		out = append(out, map[string]any{
 			"id": g.ID, "key": g.Key, "name": g.Name, "engine": g.Engine,
 			"title": g.Title, "version": g.Version, "description": g.Description,
-			"tags": g.Tags, "enabled": g.Enabled, "has_icon": g.IconPath != "" || covers[g.ID],
-			"favorite": st.Favorite, "last_played_at": st.LastPlayedAt, "play_count": st.PlayCount,
-			"playtime_seconds": st.PlaytimeSeconds,
-			"save_count":       cnt[0], "save_bytes": cnt[1],
-			"rating_avg": rating.Average, "rating_count": rating.Count,
+			"tags": g.Tags, "enabled": g.Enabled, "has_icon": g.IconPath != "" || card.HasCover,
+			"favorite": card.Favorite, "last_played_at": card.LastPlayedAt, "play_count": card.PlayCount,
+			"playtime_seconds": card.PlaytimeSeconds,
+			"save_count":       card.SaveCount, "save_bytes": card.SaveBytes,
+			"rating_avg": card.RatingAvg, "rating_count": card.RatingCount,
 		})
 	}
 	writeJSON(w, 200, map[string]any{"games": out})

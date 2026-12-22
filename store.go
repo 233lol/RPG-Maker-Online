@@ -966,6 +966,91 @@ func scanGame(sc interface{ Scan(...any) error }) (Game, error) {
 	return g, err
 }
 
+// GameListEntry is the aggregated row returned by ListGameCards for the
+// manager library/admin lists. It replaces several per-feature queries with a
+// single SQL statement (user state, save totals, cover and rating stats).
+type GameListEntry struct {
+	Game
+	Favorite        bool
+	LastPlayedAt    *int64
+	PlayCount       int
+	PlaytimeSeconds int64
+	SaveCount       int64
+	SaveBytes       int64
+	HasCover        bool
+	RatingAvg       float64
+	RatingCount     int
+}
+
+// ListGameCards returns games ordered by name with all per-user list fields in
+// one round-trip. Admin callers receive disabled games and every restricted
+// game; regular users only see enabled games they can access, matching
+// gameAccess and the historical listGames visibility rules.
+func (s *Store) ListGameCards(userID int64, admin bool) ([]GameListEntry, error) {
+	includeAdmin := 0
+	if admin {
+		includeAdmin = 1
+	}
+	rows, err := s.db.Query(`
+		WITH save_counts AS (
+			SELECT game_id, COUNT(*) AS cnt, COALESCE(SUM(size),0) AS bytes
+			FROM save_files
+			WHERE user_id=? AND deleted_at IS NULL
+			GROUP BY game_id
+		), ratings AS (
+			SELECT game_id, AVG(rating) AS avg, COUNT(*) AS cnt
+			FROM game_reviews
+			GROUP BY game_id
+		)
+		SELECT g.id,g.key,g.name,g.engine,g.root_path,g.web_root,g.title,g.version,g.icon_path,
+		       g.description,g.tags,g.enabled,g.runtime_config,g.access_mode,g.created_at,g.updated_at,
+		       COALESCE(ug.favorite,0), ug.last_played_at, COALESCE(ug.play_count,0), COALESCE(ug.playtime_seconds,0),
+		       COALESCE(sc.cnt,0), COALESCE(sc.bytes,0),
+		       CASE WHEN c.game_id IS NULL THEN 0 ELSE 1 END,
+		       COALESCE(r.avg,0), COALESCE(r.cnt,0)
+		FROM games g
+		LEFT JOIN user_games ug ON ug.user_id=? AND ug.game_id=g.id
+		LEFT JOIN save_counts sc ON sc.game_id=g.id
+		LEFT JOIN ratings r ON r.game_id=g.id
+		LEFT JOIN game_covers c ON c.game_id=g.id
+		WHERE (?=1 OR g.enabled=1)
+		  AND (?=1 OR g.access_mode<>'restricted'
+		       OR EXISTS(SELECT 1 FROM game_access ga WHERE ga.game_id=g.id AND ga.user_id=?))
+		ORDER BY g.name COLLATE NOCASE`,
+		userID, userID, includeAdmin, includeAdmin, userID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	out := []GameListEntry{}
+	for rows.Next() {
+		var e GameListEntry
+		var enabled, favorite, hasCover int
+		var lastPlayed sql.NullInt64
+		if err := rows.Scan(
+			&e.ID, &e.Key, &e.Name, &e.Engine, &e.RootPath, &e.WebRoot, &e.Title, &e.Version, &e.IconPath,
+			&e.Description, &e.Tags, &enabled, &e.RuntimeConfig, &e.AccessMode, &e.CreatedAt, &e.UpdatedAt,
+			&favorite, &lastPlayed, &e.PlayCount, &e.PlaytimeSeconds,
+			&e.SaveCount, &e.SaveBytes, &hasCover, &e.RatingAvg, &e.RatingCount,
+		); err != nil {
+			return nil, err
+		}
+		e.Enabled = enabled != 0
+		if e.AccessMode == "" {
+			e.AccessMode = gameAccessPublic
+		}
+		e.Favorite = favorite != 0
+		if lastPlayed.Valid {
+			v := lastPlayed.Int64
+			e.LastPlayedAt = &v
+		}
+		e.HasCover = hasCover != 0
+		e.RatingAvg = roundRating(e.RatingAvg)
+		out = append(out, e)
+	}
+	return out, rows.Err()
+}
+
 func (s *Store) ListGames(includeDisabled bool) ([]Game, error) {
 	q := `SELECT ` + gameCols + ` FROM games`
 	if !includeDisabled {
