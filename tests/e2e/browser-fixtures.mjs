@@ -1,9 +1,10 @@
 // Self-contained browser E2E regression using synthetic MV/MZ fixture games,
 // a freshly built server binary and a Chromium-based browser.
 //   RMO_BIN=./rmo node tests/e2e/browser-fixtures.mjs
-// Covers: first-run setup UI, scan/register UI, manager detail page, path-mode
-// game runtime, root-absolute CSS/fetch rewrite, runtime settings/global
-// defaults/preset export and plugin storage sync.
+// Covers: first-run setup UI, scan/register UI, manager detail page, account
+// menu/password policy, library URL filters, command palette, game access UI,
+// path-mode game runtime, root-absolute CSS/fetch rewrite, runtime settings/
+// global defaults/preset export and plugin storage sync.
 import { spawn } from "node:child_process";
 import fs from "node:fs";
 import os from "node:os";
@@ -218,6 +219,75 @@ async function main() {
     usersLayout.statusRight !== null && usersLayout.actionsLeft !== null && usersLayout.statusRight <= usersLayout.actionsLeft + 1,
     `users table columns overlap: ${JSON.stringify(usersLayout)}`
   );
+
+  // ---------- 3b. New manager interactions regression ----------
+  console.log("[3b] account menu, library URL filters, command palette, access & password UI");
+
+  // Account menu opens the extracted password dialog and enforces the minimum length client-side.
+  await page.goto(`${BASE}/library`, { waitUntil: "networkidle" });
+  await page.getByRole("button", { name: "账号菜单" }).click();
+  await page.getByRole("menuitem", { name: "修改密码" }).click();
+  const pwDlg = page.locator(".el-dialog").filter({ hasText: "修改密码" });
+  await pwDlg.waitFor({ state: "visible" });
+  assert.equal(await pwDlg.getByPlaceholder("至少 8 位").count(), 1, "password dialog shows minimum length placeholder");
+  const pwInputs = pwDlg.locator("input[type='password']");
+  await pwInputs.nth(0).fill(ADMIN_PASS);
+  await pwInputs.nth(1).fill("short");
+  await pwInputs.nth(2).fill("short");
+  await pwDlg.getByRole("button", { name: "保存新密码" }).click();
+  await page.locator(".el-message").filter({ hasText: "密码至少需要 8 位" }).waitFor({ timeout: 5000 });
+  assert.equal(await pwDlg.isVisible(), true, "short password keeps dialog open");
+  await pwDlg.getByRole("button", { name: "取消" }).click();
+  await page.waitForTimeout(250);
+
+  // Library search state survives a reload via URL query params.
+  const searchInput = page.locator(".toolbar-search input");
+  await searchInput.fill("Fixture MV");
+  await page.waitForFunction(() => new URL(location.href).searchParams.get("q") === "Fixture MV");
+  await page.reload({ waitUntil: "networkidle" });
+  await page.waitForSelector(".game-card");
+  assert.equal(await page.locator(".toolbar-search input").inputValue(), "Fixture MV", "library search restored from URL");
+  assert.equal(await page.locator(".game-card").count(), 1, "filtered library restored from URL");
+  await page.locator(".toolbar-search input").fill("");
+  await page.waitForFunction(() => !new URL(location.href).searchParams.has("q"));
+
+  // Command palette jumps to a game even if it opens before the game list request finishes.
+  await page.keyboard.press("Control+k");
+  await page.waitForSelector(".palette-panel");
+  await page.locator(".palette-search input").fill("Fixture MZ");
+  await page.locator(".palette-panel .palette-item").filter({ hasText: "Fixture MZ" }).waitFor({ timeout: 5000 });
+  await page.keyboard.press("Enter");
+  await page.waitForFunction((id) => location.pathname === `/games/${id}`, mz.id, { timeout: 10000 });
+  await page.waitForSelector(".hero");
+
+  // Per-game access UI persists and restores the selected player.
+  const aliceRes = await req.post(BASE + "/api/v1/admin/users", {
+    data: { username: "alice", password: "password123", role: "user" },
+  });
+  assert.equal(aliceRes.status(), 201, await aliceRes.text());
+  const alice = (await aliceRes.json()).user;
+  await page.goto(`${BASE}/games/${mz.id}`, { waitUntil: "networkidle" });
+  await page.waitForSelector(".access-card");
+  await page.locator(".access-card .el-radio-button").filter({ hasText: "指定玩家" }).click();
+  await page.locator(".access-card .el-select__wrapper").click();
+  await page.locator(".el-select-dropdown__item").filter({ hasText: "alice" }).first().click();
+  await page.keyboard.press("Escape");
+  await page.getByRole("button", { name: "保存访问权限" }).click();
+  await page.locator(".el-message").filter({ hasText: "访问权限已更新" }).waitFor({ timeout: 10000 });
+  let access = await (await req.get(`${BASE}/api/v1/admin/games/${mz.id}/access`)).json();
+  assert.equal(access.access_mode, "restricted");
+  assert.deepEqual(access.user_ids, [alice.id]);
+  await page.reload({ waitUntil: "networkidle" });
+  await page.waitForFunction(() => (document.querySelector(".access-card .el-select__wrapper")?.textContent || "").includes("alice"), null, {
+    timeout: 5000,
+  });
+  await page.locator(".access-card .el-radio-button").filter({ hasText: "所有玩家" }).click();
+  await page.getByRole("button", { name: "保存访问权限" }).click();
+  await page.locator(".el-message").filter({ hasText: "访问权限已更新" }).waitFor({ timeout: 10000 });
+  access = await (await req.get(`${BASE}/api/v1/admin/games/${mz.id}/access`)).json();
+  assert.equal(access.access_mode, "public");
+  assert.deepEqual(access.user_ids, []);
+  console.log("  new interactions OK");
 
   // ---------- 4. Path-mode game runtime + settings/storage ----------
   console.log("[4] path-mode game runtime UI");

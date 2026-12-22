@@ -1,92 +1,54 @@
 <script setup lang="ts">
 import { computed, onMounted, ref, watch } from "vue";
-import { useRoute, useRouter, type LocationQuery } from "vue-router";
+import { useRoute, useRouter } from "vue-router";
 import { ElMessage } from "element-plus";
 import { Refresh, Search, Star, StarFilled, Setting, VideoPlay, Warning } from "@element-plus/icons-vue";
 import { api, auth } from "../api";
 import type { GameListResponse, GameSummary } from "../types";
 import { t } from "../i18n";
 import { formatBytes, formatDuration, formatTimeAgo } from "../format";
-
-type LibraryFilter = "all" | "favorite" | "played";
-type LibrarySort = "recent" | "name" | "favorite" | "saves" | "rating" | "playtime";
-
-const FILTERS: LibraryFilter[] = ["all", "favorite", "played"];
-const SORTS: LibrarySort[] = ["recent", "name", "favorite", "saves", "rating", "playtime"];
+import {
+  libraryStateFromQuery,
+  queryFromLibraryState,
+  sameLibraryQuery,
+  type LibraryFilter,
+  type LibrarySort,
+} from "../library_query";
 
 const route = useRoute();
 const router = useRouter();
-
-function queryText(key: string): string {
-  const value = route.query[key];
-  if (typeof value === "string") return value;
-  if (Array.isArray(value) && typeof value[0] === "string") return value[0];
-  return "";
-}
-
-function parseFilter(value: string): LibraryFilter {
-  return (FILTERS as string[]).includes(value) ? (value as LibraryFilter) : "all";
-}
-
-function parseSort(value: string): LibrarySort {
-  return (SORTS as string[]).includes(value) ? (value as LibrarySort) : "recent";
-}
+const initialQueryState = libraryStateFromQuery(route.query);
 
 const games = ref<GameSummary[]>([]);
 const loading = ref(true);
 const error = ref("");
-const search = ref(queryText("q"));
-const filter = ref<LibraryFilter>(parseFilter(queryText("filter")));
-const sort = ref<LibrarySort>(parseSort(queryText("sort")));
-const selectedTag = ref(queryText("tag"));
+const search = ref(initialQueryState.search);
+const filter = ref<LibraryFilter>(initialQueryState.filter);
+const sort = ref<LibrarySort>(initialQueryState.sort);
+const selectedTag = ref(initialQueryState.tag);
 const launchingId = ref<number | null>(null);
 const failedIcons = ref<Record<number, boolean>>({});
 
-function normalizedQuery(query: LocationQuery): Record<string, string> {
-  const out: Record<string, string> = {};
-  for (const [key, value] of Object.entries(query)) {
-    if (typeof value === "string" && value !== "") out[key] = value;
-    else if (Array.isArray(value) && typeof value[0] === "string" && value[0] !== "") out[key] = value[0];
-  }
-  return out;
-}
-
-function sameQuery(a: LocationQuery, b: LocationQuery): boolean {
-  const left = normalizedQuery(a);
-  const right = normalizedQuery(b);
-  const leftKeys = Object.keys(left).sort();
-  const rightKeys = Object.keys(right).sort();
-  if (leftKeys.length !== rightKeys.length) return false;
-  return leftKeys.every((key, index) => key === rightKeys[index] && left[key] === right[key]);
-}
-
-function queryFromState(): LocationQuery {
-  const query: LocationQuery = { ...route.query };
-  const setOrDelete = (key: string, value: string, fallback: string) => {
-    if (value && value !== fallback) query[key] = value;
-    else delete query[key];
+function currentQueryState() {
+  return {
+    search: search.value,
+    filter: filter.value,
+    sort: sort.value,
+    tag: selectedTag.value,
   };
-  setOrDelete("q", search.value, "");
-  setOrDelete("filter", filter.value, "all");
-  setOrDelete("sort", sort.value, "recent");
-  setOrDelete("tag", selectedTag.value, "");
-  return query;
 }
 
 function applyQueryState() {
-  const q = queryText("q");
-  if (q !== search.value) search.value = q;
-  const nextFilter = parseFilter(queryText("filter"));
-  if (nextFilter !== filter.value) filter.value = nextFilter;
-  const nextSort = parseSort(queryText("sort"));
-  if (nextSort !== sort.value) sort.value = nextSort;
-  const nextTag = queryText("tag");
-  if (nextTag !== selectedTag.value) selectedTag.value = nextTag;
+  const next = libraryStateFromQuery(route.query);
+  if (next.search !== search.value) search.value = next.search;
+  if (next.filter !== filter.value) filter.value = next.filter;
+  if (next.sort !== sort.value) sort.value = next.sort;
+  if (next.tag !== selectedTag.value) selectedTag.value = next.tag;
 }
 
 watch([search, filter, sort, selectedTag], () => {
-  const next = queryFromState();
-  if (!sameQuery(next, route.query)) void router.replace({ path: route.path, query: next });
+  const next = queryFromLibraryState(route.query, currentQueryState());
+  if (!sameLibraryQuery(next, route.query)) void router.replace({ path: route.path, query: next });
 });
 
 watch(
