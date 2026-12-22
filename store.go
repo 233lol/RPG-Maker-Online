@@ -286,6 +286,25 @@ func (s *Store) migrate() error {
 			created_at INTEGER NOT NULL,
 			PRIMARY KEY (game_id, user_id)
 		)`,
+		`CREATE TABLE IF NOT EXISTS user_groups (
+			id INTEGER PRIMARY KEY AUTOINCREMENT,
+			name TEXT NOT NULL UNIQUE COLLATE NOCASE,
+			note TEXT NOT NULL DEFAULT '',
+			created_at INTEGER NOT NULL,
+			updated_at INTEGER NOT NULL
+		)`,
+		`CREATE TABLE IF NOT EXISTS user_group_members (
+			group_id INTEGER NOT NULL REFERENCES user_groups(id) ON DELETE CASCADE,
+			user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+			created_at INTEGER NOT NULL,
+			PRIMARY KEY (group_id, user_id)
+		)`,
+		`CREATE TABLE IF NOT EXISTS game_group_access (
+			game_id INTEGER NOT NULL REFERENCES games(id) ON DELETE CASCADE,
+			group_id INTEGER NOT NULL REFERENCES user_groups(id) ON DELETE CASCADE,
+			created_at INTEGER NOT NULL,
+			PRIMARY KEY (game_id, group_id)
+		)`,
 		`CREATE TABLE IF NOT EXISTS launch_tickets (
 			ticket_hash TEXT PRIMARY KEY,
 			user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
@@ -457,6 +476,8 @@ func (s *Store) migrate() error {
 		`CREATE INDEX IF NOT EXISTS idx_playtime_user_day ON playtime_daily(user_id, day)`,
 		`CREATE INDEX IF NOT EXISTS idx_playtime_day ON playtime_daily(day)`,
 		`CREATE INDEX IF NOT EXISTS idx_game_access_user ON game_access(user_id, game_id)`,
+		`CREATE INDEX IF NOT EXISTS idx_user_group_members_user ON user_group_members(user_id, group_id)`,
+		`CREATE INDEX IF NOT EXISTS idx_game_group_access_group ON game_group_access(group_id, game_id)`,
 	}
 	for _, stmt := range stmts {
 		if _, err := s.db.Exec(stmt); err != nil {
@@ -906,7 +927,10 @@ func (s *Store) GetRuntimeSession(tokenHash string, gameID int64, ttl time.Durat
 		JOIN games g ON g.id=rs.game_id
 		WHERE rs.token_hash=? AND rs.game_id=?
 		  AND (g.access_mode<>'restricted' OR u.role='admin'
-		       OR EXISTS(SELECT 1 FROM game_access ga WHERE ga.game_id=g.id AND ga.user_id=u.id))`, tokenHash, gameID).
+		       OR EXISTS(SELECT 1 FROM game_access ga WHERE ga.game_id=g.id AND ga.user_id=u.id)
+		       OR EXISTS(SELECT 1 FROM game_group_access gga
+		                 JOIN user_group_members ugm ON ugm.group_id=gga.group_id
+		                 WHERE gga.game_id=g.id AND ugm.user_id=u.id))`, tokenHash, gameID).
 		Scan(&u.ID, &u.Username, &u.PasswordHash, &u.Role, &disabled, &u.QuotaBytes, &totpEnabled, &u.CreatedAt, &expires)
 	if errors.Is(err, sql.ErrNoRows) {
 		delete(s.runtimeCache, key)
@@ -1015,9 +1039,12 @@ func (s *Store) ListGameCards(userID int64, admin bool) ([]GameListEntry, error)
 		LEFT JOIN game_covers c ON c.game_id=g.id
 		WHERE (?=1 OR g.enabled=1)
 		  AND (?=1 OR g.access_mode<>'restricted'
-		       OR EXISTS(SELECT 1 FROM game_access ga WHERE ga.game_id=g.id AND ga.user_id=?))
+		       OR EXISTS(SELECT 1 FROM game_access ga WHERE ga.game_id=g.id AND ga.user_id=?)
+		       OR EXISTS(SELECT 1 FROM game_group_access gga
+		                 JOIN user_group_members ugm ON ugm.group_id=gga.group_id
+		                 WHERE gga.game_id=g.id AND ugm.user_id=?))
 		ORDER BY g.name COLLATE NOCASE`,
-		userID, userID, includeAdmin, includeAdmin, userID)
+		userID, userID, includeAdmin, includeAdmin, userID, userID)
 	if err != nil {
 		return nil, err
 	}
@@ -1239,6 +1266,9 @@ func (s *Store) CanUserAccessGame(userID, gameID int64) (bool, error) {
 		WHEN g.access_mode<>'restricted' THEN 1
 		WHEN u.role='admin' THEN 1
 		WHEN EXISTS(SELECT 1 FROM game_access ga WHERE ga.game_id=g.id AND ga.user_id=u.id) THEN 1
+		WHEN EXISTS(SELECT 1 FROM game_group_access gga
+		            JOIN user_group_members ugm ON ugm.group_id=gga.group_id
+		            WHERE gga.game_id=g.id AND ugm.user_id=u.id) THEN 1
 		ELSE 0 END
 		FROM users u JOIN games g ON g.id=? WHERE u.id=?`, gameID, userID).Scan(&allowed)
 	if errors.Is(err, sql.ErrNoRows) {
@@ -1253,7 +1283,11 @@ func (s *Store) CanUserAccessGame(userID, gameID int64) (bool, error) {
 // AllowedGameIDs returns the set of restricted games explicitly granted to a
 // user. Public games are not included; callers combine both checks.
 func (s *Store) AllowedGameIDs(userID int64) (map[int64]bool, error) {
-	rows, err := s.db.Query(`SELECT game_id FROM game_access WHERE user_id=?`, userID)
+	rows, err := s.db.Query(`SELECT game_id FROM game_access WHERE user_id=?
+		UNION
+		SELECT gga.game_id FROM game_group_access gga
+		JOIN user_group_members ugm ON ugm.group_id=gga.group_id
+		WHERE ugm.user_id=?`, userID, userID)
 	if err != nil {
 		return nil, err
 	}
@@ -1269,36 +1303,55 @@ func (s *Store) AllowedGameIDs(userID int64) (map[int64]bool, error) {
 	return out, rows.Err()
 }
 
-func (s *Store) GetGameAccess(gameID int64) (string, []int64, error) {
+func (s *Store) GetGameAccess(gameID int64) (string, []int64, []int64, error) {
 	var mode string
 	err := s.db.QueryRow(`SELECT access_mode FROM games WHERE id=?`, gameID).Scan(&mode)
 	if errors.Is(err, sql.ErrNoRows) {
-		return "", nil, errNotFound
+		return "", nil, nil, errNotFound
 	}
 	if err != nil {
-		return "", nil, err
+		return "", nil, nil, err
 	}
 	mode = normalizeGameAccessMode(mode)
 	rows, err := s.db.Query(`SELECT user_id FROM game_access WHERE game_id=? ORDER BY user_id`, gameID)
 	if err != nil {
-		return "", nil, err
+		return "", nil, nil, err
 	}
-	defer rows.Close()
 	ids := []int64{}
 	for rows.Next() {
 		var id int64
 		if err := rows.Scan(&id); err != nil {
-			return "", nil, err
+			rows.Close()
+			return "", nil, nil, err
 		}
 		ids = append(ids, id)
 	}
-	return mode, ids, rows.Err()
+	if err := rows.Close(); err != nil {
+		return "", nil, nil, err
+	}
+	if err := rows.Err(); err != nil {
+		return "", nil, nil, err
+	}
+	groupRows, err := s.db.Query(`SELECT group_id FROM game_group_access WHERE game_id=? ORDER BY group_id`, gameID)
+	if err != nil {
+		return "", nil, nil, err
+	}
+	defer groupRows.Close()
+	groupIDs := []int64{}
+	for groupRows.Next() {
+		var id int64
+		if err := groupRows.Scan(&id); err != nil {
+			return "", nil, nil, err
+		}
+		groupIDs = append(groupIDs, id)
+	}
+	return mode, ids, groupIDs, groupRows.Err()
 }
 
 // SetGameAccess replaces a game's access policy. Changing the policy invalidates
 // active runtime sessions and pending launch tickets for that game so a revoked
 // player cannot keep playing through an old cookie or ticket.
-func (s *Store) SetGameAccess(gameID int64, mode string, userIDs []int64) error {
+func (s *Store) SetGameAccess(gameID int64, mode string, userIDs, groupIDs []int64) error {
 	mode = normalizeGameAccessMode(mode)
 	tx, err := s.db.Begin()
 	if err != nil {
@@ -1315,14 +1368,27 @@ func (s *Store) SetGameAccess(gameID int64, mode string, userIDs []int64) error 
 	if _, err := tx.Exec(`DELETE FROM game_access WHERE game_id=?`, gameID); err != nil {
 		return err
 	}
+	if _, err := tx.Exec(`DELETE FROM game_group_access WHERE game_id=?`, gameID); err != nil {
+		return err
+	}
 	if mode == gameAccessRestricted {
-		seen := map[int64]bool{}
+		seenUsers := map[int64]bool{}
 		for _, uid := range userIDs {
-			if uid <= 0 || seen[uid] {
+			if uid <= 0 || seenUsers[uid] {
 				continue
 			}
-			seen[uid] = true
+			seenUsers[uid] = true
 			if _, err := tx.Exec(`INSERT INTO game_access(game_id,user_id,created_at) VALUES(?,?,?)`, gameID, uid, now()); err != nil {
+				return err
+			}
+		}
+		seenGroups := map[int64]bool{}
+		for _, gid := range groupIDs {
+			if gid <= 0 || seenGroups[gid] {
+				continue
+			}
+			seenGroups[gid] = true
+			if _, err := tx.Exec(`INSERT INTO game_group_access(game_id,group_id,created_at) VALUES(?,?,?)`, gameID, gid, now()); err != nil {
 				return err
 			}
 		}

@@ -16,6 +16,10 @@ const actionLabels: Record<string, string> = {
   user_force_logout: "强制下线",
   game_register: "登记游戏",
   game_access_update: "修改游戏访问权限",
+  user_group_create: "创建用户分组",
+  user_group_update: "更新用户分组",
+  user_group_members: "更新分组成员",
+  user_group_delete: "删除用户分组",
   game_delete: "移除游戏",
   game_refresh: "刷新游戏信息",
   game_cover_update: "更新游戏封面",
@@ -46,8 +50,8 @@ export function auditActionLabel(action: string): string {
 }
 
 export function auditActionType(action: string): "success" | "warning" | "danger" | "info" {
-  if (["login_failed", "user_delete", "user_force_logout", "game_delete", "save_delete", "snapshot_delete", "review_delete", "announcement_delete", "backup_restore"].includes(action)) return "danger";
-  if (["password_change", "user_update", "session_revoke", "snapshot_restore", "save_restore", "import_local_saves", "game_access_update", "announcement_update", "totp_disable"].includes(action)) return "warning";
-  if (["setup", "login", "register", "user_create", "game_register", "announcement_create", "totp_enable"].includes(action)) return "success";
+  if (["login_failed", "user_delete", "user_force_logout", "game_delete", "save_delete", "snapshot_delete", "review_delete", "announcement_delete", "user_group_delete", "backup_restore"].includes(action)) return "danger";
+  if (["password_change", "user_update", "session_revoke", "snapshot_restore", "save_restore", "import_local_saves", "game_access_update", "user_group_update", "user_group_members", "announcement_update", "totp_disable"].includes(action)) return "warning";
+  if (["setup", "login", "register", "user_create", "game_register", "user_group_create", "announcement_create", "totp_enable"].includes(action)) return "success";
   return "info";
 }

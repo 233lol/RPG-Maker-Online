@@ -3,7 +3,7 @@ import { computed, ref, watch } from "vue";
 import { ElMessage, ElMessageBox } from "element-plus";
 import { FolderOpened } from "@element-plus/icons-vue";
 import { api } from "../../api";
-import type { EventItem, GameDetail, User } from "../../types";
+import type { EventItem, GameDetail, User, UserGroup } from "../../types";
 import { t } from "../../i18n";
 import { formatDateTime } from "../../format";
 import { levelLabel } from "../../save_labels";
@@ -25,16 +25,23 @@ const compatHasEmbeddedCheat = ref(false);
 
 const accessMode = ref<"public" | "restricted">("public");
 const accessUserIds = ref<number[]>([]);
+const accessGroupIds = ref<number[]>([]);
 const accessLoadedMode = ref<"public" | "restricted">("public");
 const accessLoadedIds = ref<number[]>([]);
+const accessLoadedGroupIds = ref<number[]>([]);
 const accessUsers = ref<User[]>([]);
+const accessGroups = ref<UserGroup[]>([]);
 const accessLoading = ref(false);
 const accessSaving = ref(false);
 const assignableUsers = computed(() => accessUsers.value.filter((u) => u.role !== "admin"));
+const assignableGroups = computed(() =>
+  [...accessGroups.value].sort((a, b) => a.name.localeCompare(b.name, "zh-Hans-CN")),
+);
 const accessDirty = computed(
   () =>
     accessMode.value !== accessLoadedMode.value ||
-    (accessMode.value === "restricted" && !sameIds(accessUserIds.value, accessLoadedIds.value)),
+    (accessMode.value === "restricted" &&
+      (!sameIds(accessUserIds.value, accessLoadedIds.value) || !sameIds(accessGroupIds.value, accessLoadedGroupIds.value))),
 );
 
 function normalizeIds(ids: number[]): number[] {
@@ -50,18 +57,24 @@ function sameIds(a: number[], b: number[]): boolean {
 async function loadAccess() {
   accessLoading.value = true;
   try {
-    const [access, userRes] = await Promise.all([
-      api<{ access_mode: string; user_ids: number[] }>(`/admin/games/${props.id}/access`),
+    const [access, userRes, groupRes] = await Promise.all([
+      api<{ access_mode: string; user_ids: number[]; group_ids: number[] }>(`/admin/games/${props.id}/access`),
       api<{ users: User[] }>("/admin/users"),
+      api<{ groups: UserGroup[] }>("/admin/groups"),
     ]);
     accessUsers.value = userRes.users || [];
+    accessGroups.value = groupRes.groups || [];
     const mode = access.access_mode === "restricted" ? "restricted" : "public";
-    const eligible = new Set(assignableUsers.value.map((u) => u.id));
-    const ids = normalizeIds((access.user_ids || []).filter((id) => eligible.has(id)));
+    const eligibleUsers = new Set(assignableUsers.value.map((u) => u.id));
+    const eligibleGroups = new Set(accessGroups.value.map((g) => g.id));
+    const ids = normalizeIds((access.user_ids || []).filter((id) => eligibleUsers.has(id)));
+    const groupIds = normalizeIds((access.group_ids || []).filter((id) => eligibleGroups.has(id)));
     accessMode.value = mode;
     accessUserIds.value = [...ids];
+    accessGroupIds.value = [...groupIds];
     accessLoadedMode.value = mode;
     accessLoadedIds.value = [...ids];
+    accessLoadedGroupIds.value = [...groupIds];
   } catch (e: any) {
     ElMessage.error(e?.message || t("读取访问权限失败"));
   } finally {
@@ -73,16 +86,22 @@ async function saveAccess() {
   accessSaving.value = true;
   try {
     const userIds = accessMode.value === "restricted" ? normalizeIds(accessUserIds.value) : [];
-    const res = await api<{ access_mode: string; user_ids: number[] }>(`/admin/games/${props.id}/access`, {
+    const groupIds = accessMode.value === "restricted" ? normalizeIds(accessGroupIds.value) : [];
+    const res = await api<{ access_mode: string; user_ids: number[]; group_ids: number[] }>(`/admin/games/${props.id}/access`, {
       method: "PUT",
-      body: { access_mode: accessMode.value, user_ids: userIds },
+      body: { access_mode: accessMode.value, user_ids: userIds, group_ids: groupIds },
     });
     const mode = res.access_mode === "restricted" ? "restricted" : "public";
-    const ids = normalizeIds((res.user_ids || []).filter((id) => assignableUsers.value.some((u) => u.id === id)));
+    const eligibleUsers = new Set(assignableUsers.value.map((u) => u.id));
+    const eligibleGroups = new Set(accessGroups.value.map((g) => g.id));
+    const ids = normalizeIds((res.user_ids || []).filter((id) => eligibleUsers.has(id)));
+    const nextGroupIds = normalizeIds((res.group_ids || []).filter((id) => eligibleGroups.has(id)));
     accessMode.value = mode;
     accessUserIds.value = [...ids];
+    accessGroupIds.value = [...nextGroupIds];
     accessLoadedMode.value = mode;
     accessLoadedIds.value = [...ids];
+    accessLoadedGroupIds.value = [...nextGroupIds];
     ElMessage.success(t("访问权限已更新"));
     emit("changed");
   } catch (e: any) {
@@ -229,7 +248,7 @@ watch(
       <div class="access-head">
         <div>
           <h3 class="access-title">{{ t("访问权限") }}</h3>
-          <p class="access-sub">{{ t("控制哪些玩家可以在游戏库看到并启动这个游戏；管理员始终可见。") }}</p>
+          <p class="access-sub">{{ t("控制哪些玩家或用户分组可以在游戏库看到并启动这个游戏；玩家直接授权或属于任一授权分组即可访问，管理员始终可见。") }}</p>
         </div>
         <el-radio-group v-model="accessMode" size="small" :disabled="accessLoading || accessSaving">
           <el-radio-button value="public">{{ t("所有玩家") }}</el-radio-button>
@@ -254,6 +273,24 @@ watch(
             :value="u.id"
           />
         </el-select>
+        <el-select
+          v-model="accessGroupIds"
+          multiple
+          filterable
+          collapse-tags
+          collapse-tags-tooltip
+          :loading="accessLoading"
+          :placeholder="t('选择可访问的分组')"
+          style="flex: 1; min-width: 220px"
+        >
+          <el-option
+            v-for="g in assignableGroups"
+            :key="g.id"
+            :label="`${g.name}（${t('{n} 人', { n: g.member_ids.length })}）`"
+            :value="g.id"
+          />
+        </el-select>
+        <router-link to="/admin/groups" target="_blank" class="access-manage-link">{{ t("管理分组") }}</router-link>
       </div>
       <p v-else class="access-sub access-public-note">{{ t("当前所有玩家都可以看到并游玩该游戏。") }}</p>
       <div class="access-foot">
@@ -414,6 +451,15 @@ watch(
   color: var(--faint);
   font-size: 11.5px;
   line-height: 1.5;
+}
+.access-manage-link {
+  color: var(--accent);
+  font-size: 12px;
+  font-weight: 600;
+  white-space: nowrap;
+}
+.access-manage-link:hover {
+  text-decoration: underline;
 }
 .compat-card {
   margin-top: 16px;

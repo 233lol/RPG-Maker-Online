@@ -3,7 +3,6 @@ package main
 import (
 	"fmt"
 	"net/http"
-	"sort"
 	"strings"
 )
 
@@ -15,16 +14,17 @@ func (a *App) handleAdminGameAccess(w http.ResponseWriter, r *http.Request, admi
 	}
 	switch r.Method {
 	case http.MethodGet:
-		mode, ids, err := a.store.GetGameAccess(gameID)
+		mode, ids, groupIDs, err := a.store.GetGameAccess(gameID)
 		if err != nil {
 			writeError(w, 500, "读取访问权限失败")
 			return
 		}
-		writeJSON(w, 200, map[string]any{"access_mode": mode, "user_ids": ids})
+		writeJSON(w, 200, map[string]any{"access_mode": mode, "user_ids": ids, "group_ids": groupIDs})
 	case http.MethodPut:
 		var req struct {
 			AccessMode string  `json:"access_mode"`
 			UserIDs    []int64 `json:"user_ids"`
+			GroupIDs   []int64 `json:"group_ids"`
 		}
 		if err := readJSON(r, &req); err != nil {
 			writeError(w, 400, "请求格式错误")
@@ -35,54 +35,53 @@ func (a *App) handleAdminGameAccess(w http.ResponseWriter, r *http.Request, admi
 			writeError(w, 400, "无效的访问权限模式")
 			return
 		}
-		ids := []int64{}
+		ids, groupIDs := []int64{}, []int64{}
 		if mode == gameAccessRestricted {
-			if len(req.UserIDs) > 5000 {
-				writeError(w, 400, "指定的用户数量过多")
+			var msg string
+			ids, msg = a.validateUserIDs(req.UserIDs)
+			if msg != "" {
+				writeError(w, 400, msg)
 				return
 			}
-			users, err := a.store.ListUsers()
-			if err != nil {
-				writeError(w, 500, "读取用户列表失败")
+			groupIDs, msg = a.validateGroupIDs(req.GroupIDs)
+			if msg != "" {
+				writeError(w, 400, msg)
 				return
 			}
-			valid := make(map[int64]bool, len(users))
-			for _, u := range users {
-				valid[u.ID] = true
-			}
-			seen := map[int64]bool{}
-			for _, id := range req.UserIDs {
-				if !valid[id] {
-					writeError(w, 400, "包含不存在的用户")
-					return
-				}
-				if seen[id] {
-					continue
-				}
-				seen[id] = true
-				ids = append(ids, id)
-			}
-			sort.Slice(ids, func(i, j int) bool { return ids[i] < ids[j] })
 		}
-		if err := a.store.SetGameAccess(gameID, mode, ids); err != nil {
+		if err := a.store.SetGameAccess(gameID, mode, ids, groupIDs); err != nil {
 			writeError(w, 500, "保存访问权限失败")
 			return
 		}
 		detail := "所有玩家"
 		if mode == gameAccessRestricted {
-			names := make([]string, 0, len(ids))
-			for _, id := range ids {
-				if u, err := a.store.GetUser(id); err == nil {
-					names = append(names, u.Username)
+			parts := []string{}
+			if len(ids) > 0 {
+				names := make([]string, 0, len(ids))
+				for _, id := range ids {
+					if u, err := a.store.GetUser(id); err == nil {
+						names = append(names, u.Username)
+					}
 				}
+				parts = append(parts, fmt.Sprintf("%d 名玩家（%s）", len(ids), strings.Join(names, "、")))
 			}
-			detail = fmt.Sprintf("指定玩家（%d 人）", len(ids))
-			if len(names) > 0 {
-				detail += "：" + strings.Join(names, "、")
+			if len(groupIDs) > 0 {
+				names := make([]string, 0, len(groupIDs))
+				for _, id := range groupIDs {
+					if g, err := a.store.GetUserGroup(id); err == nil {
+						names = append(names, g.Name)
+					}
+				}
+				parts = append(parts, fmt.Sprintf("%d 个分组（%s）", len(groupIDs), strings.Join(names, "、")))
+			}
+			if len(parts) == 0 {
+				detail = "指定访问（未选择玩家或分组）"
+			} else {
+				detail = "指定访问：" + strings.Join(parts, "；")
 			}
 		}
 		a.audit(r, &admin, "", "game_access_update", fmt.Sprintf("%s：访问权限设为 %s", g.Name, detail))
-		writeJSON(w, 200, map[string]any{"ok": true, "access_mode": mode, "user_ids": ids})
+		writeJSON(w, 200, map[string]any{"ok": true, "access_mode": mode, "user_ids": ids, "group_ids": groupIDs})
 	default:
 		writeError(w, 405, "method not allowed")
 	}

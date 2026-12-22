@@ -20,6 +20,15 @@ export interface User extends Partial<StorageUsage> {
   created_at: number;
 }
 
+export interface UserGroup {
+  id: number;
+  name: string;
+  note: string;
+  member_ids: number[];
+  created_at: number;
+  updated_at: number;
+}
+
 export interface GameSummary {
   id: number;
   key: string;
@@ -257,6 +266,7 @@ export interface GameDetail {
   events?: EventItem[];
   access_mode?: string;
   access_user_ids?: number[];
+  access_group_ids?: number[];
   root_exists?: boolean;
   web_root?: string;
   rating_avg?: number;

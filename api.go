@@ -244,9 +244,10 @@ func (a *App) handleGameRoot(w http.ResponseWriter, r *http.Request, id int64) {
 		resp["root_exists"] = dirExists(g.RootPath)
 		events, _ := a.store.ListEvents(id, 20)
 		resp["events"] = events
-		if mode, ids, err := a.store.GetGameAccess(id); err == nil {
+		if mode, ids, groupIDs, err := a.store.GetGameAccess(id); err == nil {
 			resp["access_mode"] = mode
 			resp["access_user_ids"] = ids
+			resp["access_group_ids"] = groupIDs
 		}
 	}
 	writeJSON(w, 200, resp)
@@ -788,6 +789,8 @@ func (a *App) apiAdmin(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		writeJSON(w, 200, map[string]any{"candidates": cands})
+	case rest == "groups" || strings.HasPrefix(rest, "groups/"):
+		a.handleAdminGroups(w, r, u, strings.Trim(strings.TrimPrefix(rest, "groups"), "/"))
 	case rest == "games" && r.Method == http.MethodPost:
 		var req struct {
 			Paths []string `json:"paths"`

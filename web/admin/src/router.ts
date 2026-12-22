@@ -9,6 +9,7 @@ const LibraryView = () => import("./views/LibraryView.vue");
 const GameDetailView = () => import("./views/GameDetailView.vue");
 const AdminGamesView = () => import("./views/AdminGamesView.vue");
 const AdminUsersView = () => import("./views/AdminUsersView.vue");
+const AdminGroupsView = () => import("./views/AdminGroupsView.vue");
 const AdminAuditView = () => import("./views/AdminAuditView.vue");
 const StatsView = () => import("./views/StatsView.vue");
 const AdminUserSavesView = () => import("./views/AdminUserSavesView.vue");
@@ -28,6 +29,7 @@ const router = createRouter({
     { path: "/admin/games", name: "admin-games", component: AdminGamesView, meta: { auth: true, admin: true, title: "游戏管理" } },
     { path: "/admin/announcements", name: "admin-announcements", component: AdminAnnouncementsView, meta: { auth: true, admin: true, title: "公告管理" } },
     { path: "/admin/users", name: "admin-users", component: AdminUsersView, meta: { auth: true, admin: true, title: "用户管理" } },
+    { path: "/admin/groups", name: "admin-groups", component: AdminGroupsView, meta: { auth: true, admin: true, title: "用户分组" } },
     { path: "/admin/users/:id(\\d+)/saves", name: "admin-user-saves", component: AdminUserSavesView, meta: { auth: true, admin: true, title: "用户存档" } },
     { path: "/admin/audit", name: "admin-audit", component: AdminAuditView, meta: { auth: true, admin: true, title: "审计日志" } },
     { path: "/:pathMatch(.*)*", redirect: "/library" },

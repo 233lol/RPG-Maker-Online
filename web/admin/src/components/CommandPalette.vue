@@ -9,6 +9,7 @@ import {
   Setting,
   TrendCharts,
   User,
+  UserFilled,
   VideoPlay,
 } from "@element-plus/icons-vue";
 import { api, auth } from "../api";
@@ -52,6 +53,7 @@ const pageItems = computed<PaletteItem[]>(() => {
       { id: "page-admin-games", label: t("游戏管理"), hint: "/admin/games", icon: Setting, to: "/admin/games" },
       { id: "page-admin-announcements", label: t("公告管理"), hint: "/admin/announcements", icon: Bell, to: "/admin/announcements" },
       { id: "page-admin-users", label: t("用户管理"), hint: "/admin/users", icon: User, to: "/admin/users" },
+      { id: "page-admin-groups", label: t("用户分组"), hint: "/admin/groups", icon: UserFilled, to: "/admin/groups" },
       { id: "page-admin-audit", label: t("审计日志"), hint: "/admin/audit", icon: Document, to: "/admin/audit" },
     );
   }

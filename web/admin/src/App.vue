@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { computed, ref, watch } from "vue";
 import { useRoute, useRouter } from "vue-router";
-import { ArrowDown, Key, Lock, Monitor, Search, VideoPlay, Setting, User, SwitchButton, Document, TrendCharts, Sunny, Moon, DataAnalysis, Bell, Close, Coin } from "@element-plus/icons-vue";
+import { ArrowDown, Key, Lock, Monitor, Search, VideoPlay, Setting, User, UserFilled, SwitchButton, Document, TrendCharts, Sunny, Moon, DataAnalysis, Bell, Close, Coin } from "@element-plus/icons-vue";
 import zhCn from "element-plus/es/locale/lang/zh-cn";
 import enLocale from "element-plus/es/locale/lang/en";
 import { auth, api } from "./api";
@@ -159,6 +159,10 @@ watch(
             <router-link to="/admin/users" class="nav-link">
               <el-icon><User /></el-icon>
               <span>{{ t("用户管理") }}</span>
+            </router-link>
+            <router-link to="/admin/groups" class="nav-link">
+              <el-icon><UserFilled /></el-icon>
+              <span>{{ t("用户分组") }}</span>
             </router-link>
             <router-link to="/admin/audit" class="nav-link">
               <el-icon><Document /></el-icon>

@@ -260,33 +260,73 @@ async function main() {
   await page.waitForFunction((id) => location.pathname === `/games/${id}`, mz.id, { timeout: 10000 });
   await page.waitForSelector(".hero");
 
-  // Per-game access UI persists and restores the selected player.
+  // Create a regular player used by group and access regressions.
   const aliceRes = await req.post(BASE + "/api/v1/admin/users", {
     data: { username: "alice", password: "password123", role: "user" },
   });
   assert.equal(aliceRes.status(), 201, await aliceRes.text());
   const alice = (await aliceRes.json()).user;
+
+  // User groups management UI: create a group, add alice, then grant it on a restricted game.
+  await page.goto(`${BASE}/admin/groups`, { waitUntil: "networkidle" });
+  await page.waitForSelector(".groups-panel");
+  await page.locator(".page-head").getByRole("button", { name: "新建分组" }).click();
+  const groupDlg = page.locator(".el-dialog").filter({ hasText: "新建用户分组" });
+  await groupDlg.waitFor({ state: "visible" });
+  await groupDlg.getByPlaceholder("例如：家人 / 联机小队").fill("CI Team");
+  await groupDlg.getByPlaceholder("记录这个分组的用途或成员说明").fill("fixture group");
+  await groupDlg.getByRole("button", { name: "保存" }).click();
+  await page.locator(".el-message").filter({ hasText: "分组已创建" }).waitFor({ timeout: 10000 });
+  const groupRow = page.locator(".groups-panel .el-table__row").filter({ hasText: "CI Team" });
+  await groupRow.waitFor({ state: "visible" });
+  await groupRow.getByRole("button", { name: "成员" }).click();
+  const membersDlg = page.locator(".el-dialog").filter({ hasText: "管理分组成员" });
+  await membersDlg.waitFor({ state: "visible" });
+  await membersDlg.locator(".el-select__wrapper").click();
+  await page.locator(".el-select-dropdown__item").filter({ hasText: "alice" }).first().click();
+  await page.keyboard.press("Escape");
+  await membersDlg.getByRole("button", { name: "保存成员" }).click();
+  await page.locator(".el-message").filter({ hasText: "分组成员已更新" }).waitFor({ timeout: 10000 });
+  await page.waitForFunction(() => (document.querySelector(".groups-panel")?.textContent || "").includes("1 名成员"));
+  const groupsResp = await (await req.get(`${BASE}/api/v1/admin/groups`)).json();
+  const ciGroup = groupsResp.groups.find((g) => g.name === "CI Team");
+  assert.ok(ciGroup && ciGroup.member_ids.includes(alice.id), "group created with alice as member");
+  console.log("  user groups UI OK");
+
+  // Per-game access UI persists and restores selected players and groups.
   await page.goto(`${BASE}/games/${mz.id}`, { waitUntil: "networkidle" });
   await page.waitForSelector(".access-card");
   await page.locator(".access-card .el-radio-button").filter({ hasText: "指定玩家" }).click();
-  await page.locator(".access-card .el-select__wrapper").click();
+  const accessSelects = page.locator(".access-card .access-body .el-select__wrapper");
+  await accessSelects.nth(0).click();
   await page.locator(".el-select-dropdown__item").filter({ hasText: "alice" }).first().click();
+  await page.keyboard.press("Escape");
+  await accessSelects.nth(1).click();
+  await page.locator(".el-select-dropdown__item").filter({ hasText: "CI Team" }).first().click();
   await page.keyboard.press("Escape");
   await page.getByRole("button", { name: "保存访问权限" }).click();
   await page.locator(".el-message").filter({ hasText: "访问权限已更新" }).waitFor({ timeout: 10000 });
   let access = await (await req.get(`${BASE}/api/v1/admin/games/${mz.id}/access`)).json();
   assert.equal(access.access_mode, "restricted");
   assert.deepEqual(access.user_ids, [alice.id]);
+  assert.deepEqual(access.group_ids, [ciGroup.id]);
   await page.reload({ waitUntil: "networkidle" });
-  await page.waitForFunction(() => (document.querySelector(".access-card .el-select__wrapper")?.textContent || "").includes("alice"), null, {
-    timeout: 5000,
-  });
+  await page.waitForFunction(
+    () => {
+      const selects = [...document.querySelectorAll(".access-card .access-body .el-select__wrapper")];
+      const text = selects.map((el) => el.textContent || "").join(" ");
+      return text.includes("alice") && text.includes("CI Team");
+    },
+    null,
+    { timeout: 5000 }
+  );
   await page.locator(".access-card .el-radio-button").filter({ hasText: "所有玩家" }).click();
   await page.getByRole("button", { name: "保存访问权限" }).click();
   await page.locator(".el-message").filter({ hasText: "访问权限已更新" }).waitFor({ timeout: 10000 });
   access = await (await req.get(`${BASE}/api/v1/admin/games/${mz.id}/access`)).json();
   assert.equal(access.access_mode, "public");
   assert.deepEqual(access.user_ids, []);
+  assert.deepEqual(access.group_ids, []);
   console.log("  new interactions OK");
 
   // ---------- 4. Path-mode game runtime + settings/storage ----------
