@@ -53,12 +53,20 @@ func (a *App) mutationAllowed(w http.ResponseWriter, r *http.Request) bool {
 	return true
 }
 
-// gameAccess returns a game the user is allowed to play/view.
+// gameAccess returns a game the user is allowed to play/view. Restricted games
+// are reported as not found to avoid revealing their existence.
 func (a *App) gameAccess(w http.ResponseWriter, r *http.Request, user User, id int64) (Game, bool) {
 	g, err := a.store.GetGame(id)
 	if err != nil || (!g.Enabled && user.Role != "admin") {
 		writeError(w, 404, "游戏不存在")
 		return g, false
+	}
+	if user.Role != "admin" && g.AccessMode == gameAccessRestricted {
+		allowed, err := a.store.CanUserAccessGame(user.ID, id)
+		if err != nil || !allowed {
+			writeError(w, 404, "游戏不存在")
+			return g, false
+		}
 	}
 	return g, true
 }
@@ -83,6 +91,23 @@ func (a *App) listGames(w http.ResponseWriter, u User) {
 		writeError(w, 500, "读取游戏列表失败")
 		return
 	}
+	var allowedRestricted map[int64]bool
+	if u.Role != "admin" {
+		hasRestricted := false
+		for _, g := range games {
+			if g.AccessMode == gameAccessRestricted {
+				hasRestricted = true
+				break
+			}
+		}
+		if hasRestricted {
+			allowedRestricted, err = a.store.AllowedGameIDs(u.ID)
+			if err != nil {
+				writeError(w, 500, "读取游戏列表失败")
+				return
+			}
+		}
+	}
 	states, err := a.store.MapUserGameStates(u.ID)
 	if err != nil {
 		writeError(w, 500, "读取游戏列表失败")
@@ -105,6 +130,9 @@ func (a *App) listGames(w http.ResponseWriter, u User) {
 	}
 	out := make([]map[string]any, 0, len(games))
 	for _, g := range games {
+		if u.Role != "admin" && g.AccessMode == gameAccessRestricted && !allowedRestricted[g.ID] {
+			continue
+		}
 		st := states[g.ID]
 		cnt := counts[g.ID]
 		rating := ratings[g.ID]
@@ -258,6 +286,10 @@ func (a *App) handleGameRoot(w http.ResponseWriter, r *http.Request, id int64) {
 		resp["root_exists"] = dirExists(g.RootPath)
 		events, _ := a.store.ListEvents(id, 20)
 		resp["events"] = events
+		if mode, ids, err := a.store.GetGameAccess(id); err == nil {
+			resp["access_mode"] = mode
+			resp["access_user_ids"] = ids
+		}
 	}
 	writeJSON(w, 200, resp)
 }
@@ -943,6 +975,10 @@ func (a *App) apiAdminGame(w http.ResponseWriter, r *http.Request, admin User, r
 		a.handleAdminGameCover(w, r, admin, id)
 		return
 	}
+	if len(parts) == 2 && parts[1] == "access" {
+		a.handleAdminGameAccess(w, r, admin, id)
+		return
+	}
 	if len(parts) == 2 && parts[1] == "compat" {
 		a.handleAdminGameCompat(w, r, admin, id)
 		return
@@ -1038,8 +1074,11 @@ func (a *App) handleLaunch(w http.ResponseWriter, r *http.Request) {
 		writeError(w, 400, "无效的游戏 ID")
 		return
 	}
-	g, err := a.store.GetGame(id)
-	if err != nil || !g.Enabled {
+	g, ok := a.gameAccess(w, r, u, id)
+	if !ok {
+		return
+	}
+	if !g.Enabled {
 		writeError(w, 404, "游戏不存在或已停用")
 		return
 	}

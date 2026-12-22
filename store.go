@@ -93,6 +93,7 @@ type Game struct {
 	Tags          string `json:"tags"`
 	Enabled       bool   `json:"enabled"`
 	RuntimeConfig string `json:"runtime_config,omitempty"`
+	AccessMode    string `json:"access_mode"`
 	CreatedAt     int64  `json:"created_at"`
 	UpdatedAt     int64  `json:"updated_at"`
 }
@@ -267,6 +268,7 @@ func (s *Store) migrate() error {
 			enabled INTEGER NOT NULL DEFAULT 1,
 			meta_json TEXT NOT NULL DEFAULT '{}',
 			runtime_config TEXT NOT NULL DEFAULT '',
+			access_mode TEXT NOT NULL DEFAULT 'public',
 			created_at INTEGER NOT NULL,
 			updated_at INTEGER NOT NULL
 		)`,
@@ -277,6 +279,12 @@ func (s *Store) migrate() error {
 			last_played_at INTEGER,
 			play_count INTEGER NOT NULL DEFAULT 0,
 			PRIMARY KEY (user_id, game_id)
+		)`,
+		`CREATE TABLE IF NOT EXISTS game_access (
+			game_id INTEGER NOT NULL REFERENCES games(id) ON DELETE CASCADE,
+			user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+			created_at INTEGER NOT NULL,
+			PRIMARY KEY (game_id, user_id)
 		)`,
 		`CREATE TABLE IF NOT EXISTS launch_tickets (
 			ticket_hash TEXT PRIMARY KEY,
@@ -448,6 +456,7 @@ func (s *Store) migrate() error {
 		`CREATE INDEX IF NOT EXISTS idx_events_game_level ON game_events(game_id, level, id DESC)`,
 		`CREATE INDEX IF NOT EXISTS idx_playtime_user_day ON playtime_daily(user_id, day)`,
 		`CREATE INDEX IF NOT EXISTS idx_playtime_day ON playtime_daily(day)`,
+		`CREATE INDEX IF NOT EXISTS idx_game_access_user ON game_access(user_id, game_id)`,
 	}
 	for _, stmt := range stmts {
 		if _, err := s.db.Exec(stmt); err != nil {
@@ -492,6 +501,9 @@ func (s *Store) migrate() error {
 	}
 	if err := s.ensureColumn("games", "runtime_config", "TEXT NOT NULL DEFAULT ''"); err != nil {
 		return fmt.Errorf("migrate games.runtime_config: %w", err)
+	}
+	if err := s.ensureColumn("games", "access_mode", "TEXT NOT NULL DEFAULT 'public'"); err != nil {
+		return fmt.Errorf("migrate games.access_mode: %w", err)
 	}
 	// Move legacy inline save blobs into save_blobs so identical content is
 	// stored only once and all read paths can fall back transparently.
@@ -889,8 +901,13 @@ func (s *Store) GetRuntimeSession(tokenHash string, gameID int64, ttl time.Durat
 	var disabled, totpEnabled int
 	var expires int64
 	err := s.db.QueryRow(`SELECT u.id,u.username,u.password_hash,u.role,u.disabled,u.quota_bytes,u.totp_enabled,u.created_at,rs.expires_at
-		FROM runtime_sessions rs JOIN users u ON u.id=rs.user_id
-		WHERE rs.token_hash=? AND rs.game_id=?`, tokenHash, gameID).Scan(&u.ID, &u.Username, &u.PasswordHash, &u.Role, &disabled, &u.QuotaBytes, &totpEnabled, &u.CreatedAt, &expires)
+		FROM runtime_sessions rs
+		JOIN users u ON u.id=rs.user_id
+		JOIN games g ON g.id=rs.game_id
+		WHERE rs.token_hash=? AND rs.game_id=?
+		  AND (g.access_mode<>'restricted' OR u.role='admin'
+		       OR EXISTS(SELECT 1 FROM game_access ga WHERE ga.game_id=g.id AND ga.user_id=u.id))`, tokenHash, gameID).
+		Scan(&u.ID, &u.Username, &u.PasswordHash, &u.Role, &disabled, &u.QuotaBytes, &totpEnabled, &u.CreatedAt, &expires)
 	if errors.Is(err, sql.ErrNoRows) {
 		delete(s.runtimeCache, key)
 		s.runtimeMu.Unlock()
@@ -933,16 +950,19 @@ func (s *Store) DeleteRuntimeSessionsByUser(userID int64) {
 
 // ---------- games ----------
 
-const gameCols = `id,key,name,engine,root_path,web_root,title,version,icon_path,description,tags,enabled,runtime_config,created_at,updated_at`
+const gameCols = `id,key,name,engine,root_path,web_root,title,version,icon_path,description,tags,enabled,runtime_config,access_mode,created_at,updated_at`
 
 func scanGame(sc interface{ Scan(...any) error }) (Game, error) {
 	var g Game
 	var enabled int
-	err := sc.Scan(&g.ID, &g.Key, &g.Name, &g.Engine, &g.RootPath, &g.WebRoot, &g.Title, &g.Version, &g.IconPath, &g.Description, &g.Tags, &enabled, &g.RuntimeConfig, &g.CreatedAt, &g.UpdatedAt)
+	err := sc.Scan(&g.ID, &g.Key, &g.Name, &g.Engine, &g.RootPath, &g.WebRoot, &g.Title, &g.Version, &g.IconPath, &g.Description, &g.Tags, &enabled, &g.RuntimeConfig, &g.AccessMode, &g.CreatedAt, &g.UpdatedAt)
 	if errors.Is(err, sql.ErrNoRows) {
 		return g, errNotFound
 	}
 	g.Enabled = enabled != 0
+	if g.AccessMode == "" {
+		g.AccessMode = gameAccessPublic
+	}
 	return g, err
 }
 
@@ -1062,6 +1082,7 @@ func (s *Store) CreateGame(g Game) (Game, error) {
 		return g, err
 	}
 	g.ID, _ = res.LastInsertId()
+	g.AccessMode = gameAccessPublic
 	g.CreatedAt, g.UpdatedAt = ts, ts
 	s.invalidateGameCache()
 	return g, nil
@@ -1109,6 +1130,130 @@ func (s *Store) DeleteGame(id int64) error {
 		s.invalidateGameCache()
 	}
 	return err
+}
+
+const (
+	gameAccessPublic     = "public"
+	gameAccessRestricted = "restricted"
+)
+
+func normalizeGameAccessMode(mode string) string {
+	if mode == gameAccessRestricted {
+		return gameAccessRestricted
+	}
+	return gameAccessPublic
+}
+
+// CanUserAccessGame reports whether the user may see and play the game.
+// Public games are open to all enabled users; restricted games are visible to
+// administrators and to users explicitly listed in game_access.
+func (s *Store) CanUserAccessGame(userID, gameID int64) (bool, error) {
+	var allowed int
+	err := s.db.QueryRow(`SELECT CASE
+		WHEN u.disabled<>0 THEN 0
+		WHEN g.access_mode<>'restricted' THEN 1
+		WHEN u.role='admin' THEN 1
+		WHEN EXISTS(SELECT 1 FROM game_access ga WHERE ga.game_id=g.id AND ga.user_id=u.id) THEN 1
+		ELSE 0 END
+		FROM users u JOIN games g ON g.id=? WHERE u.id=?`, gameID, userID).Scan(&allowed)
+	if errors.Is(err, sql.ErrNoRows) {
+		return false, nil
+	}
+	if err != nil {
+		return false, err
+	}
+	return allowed != 0, nil
+}
+
+// AllowedGameIDs returns the set of restricted games explicitly granted to a
+// user. Public games are not included; callers combine both checks.
+func (s *Store) AllowedGameIDs(userID int64) (map[int64]bool, error) {
+	rows, err := s.db.Query(`SELECT game_id FROM game_access WHERE user_id=?`, userID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	out := map[int64]bool{}
+	for rows.Next() {
+		var gid int64
+		if err := rows.Scan(&gid); err != nil {
+			return nil, err
+		}
+		out[gid] = true
+	}
+	return out, rows.Err()
+}
+
+func (s *Store) GetGameAccess(gameID int64) (string, []int64, error) {
+	var mode string
+	err := s.db.QueryRow(`SELECT access_mode FROM games WHERE id=?`, gameID).Scan(&mode)
+	if errors.Is(err, sql.ErrNoRows) {
+		return "", nil, errNotFound
+	}
+	if err != nil {
+		return "", nil, err
+	}
+	mode = normalizeGameAccessMode(mode)
+	rows, err := s.db.Query(`SELECT user_id FROM game_access WHERE game_id=? ORDER BY user_id`, gameID)
+	if err != nil {
+		return "", nil, err
+	}
+	defer rows.Close()
+	ids := []int64{}
+	for rows.Next() {
+		var id int64
+		if err := rows.Scan(&id); err != nil {
+			return "", nil, err
+		}
+		ids = append(ids, id)
+	}
+	return mode, ids, rows.Err()
+}
+
+// SetGameAccess replaces a game's access policy. Changing the policy invalidates
+// active runtime sessions and pending launch tickets for that game so a revoked
+// player cannot keep playing through an old cookie or ticket.
+func (s *Store) SetGameAccess(gameID int64, mode string, userIDs []int64) error {
+	mode = normalizeGameAccessMode(mode)
+	tx, err := s.db.Begin()
+	if err != nil {
+		return err
+	}
+	defer tx.Rollback()
+	res, err := tx.Exec(`UPDATE games SET access_mode=?, updated_at=? WHERE id=?`, mode, now(), gameID)
+	if err != nil {
+		return err
+	}
+	if n, _ := res.RowsAffected(); n == 0 {
+		return errNotFound
+	}
+	if _, err := tx.Exec(`DELETE FROM game_access WHERE game_id=?`, gameID); err != nil {
+		return err
+	}
+	if mode == gameAccessRestricted {
+		seen := map[int64]bool{}
+		for _, uid := range userIDs {
+			if uid <= 0 || seen[uid] {
+				continue
+			}
+			seen[uid] = true
+			if _, err := tx.Exec(`INSERT INTO game_access(game_id,user_id,created_at) VALUES(?,?,?)`, gameID, uid, now()); err != nil {
+				return err
+			}
+		}
+	}
+	if _, err := tx.Exec(`DELETE FROM runtime_sessions WHERE game_id=?`, gameID); err != nil {
+		return err
+	}
+	if _, err := tx.Exec(`DELETE FROM launch_tickets WHERE game_id=?`, gameID); err != nil {
+		return err
+	}
+	if err := tx.Commit(); err != nil {
+		return err
+	}
+	s.invalidateGameCache()
+	s.clearRuntimeSessionCache()
+	return nil
 }
 
 type UserGameState struct {

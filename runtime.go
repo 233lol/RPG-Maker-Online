@@ -377,7 +377,16 @@ func (a *App) handleGameEnter(w http.ResponseWriter, r *http.Request, g Game, ba
 		fmt.Fprintf(w, `<!doctype html><html lang="zh-CN"><head><meta charset="utf-8"><title>启动票据无效</title></head><body style="background:#15161c;color:#e8e8ef;font-family:system-ui;text-align:center;padding:80px"><h2>启动票据无效或已过期</h2><p><a style="color:#8fa2ff" href="%s">返回管理器重新启动</a></p></body></html>`, html.EscapeString(a.managerURLForGame(r, pathMode)))
 		return
 	}
-	_ = gameID
+	if !g.Enabled {
+		http.Error(w, "游戏已停用", http.StatusForbidden)
+		return
+	}
+	if allowed, err := a.store.CanUserAccessGame(userID, gameID); err != nil || !allowed {
+		w.Header().Set("Content-Type", "text/html; charset=utf-8")
+		w.WriteHeader(http.StatusForbidden)
+		fmt.Fprintf(w, `<!doctype html><html lang="zh-CN"><head><meta charset="utf-8"><title>无权访问游戏</title></head><body style="background:#15161c;color:#e8e8ef;font-family:system-ui;text-align:center;padding:80px"><h2>你无权访问这个游戏</h2><p><a style="color:#8fa2ff" href="%s">返回管理器</a></p></body></html>`, html.EscapeString(a.managerURLForGame(r, pathMode)))
+		return
+	}
 	token := randomToken(32)
 	if err := a.store.CreateRuntimeSession(sha256hex(token), userID, g.ID, a.cfg.runtimeTTL()); err != nil {
 		http.Error(w, "创建运行会话失败", http.StatusInternalServerError)

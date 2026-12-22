@@ -108,6 +108,7 @@ export interface GameFull {
   description: string;
   tags: string;
   enabled: boolean;
+  access_mode?: string;
   created_at: number;
   updated_at: number;
 }
@@ -254,6 +255,8 @@ export interface GameDetail {
   custom_cover?: boolean;
   history_keep: number;
   events?: EventItem[];
+  access_mode?: string;
+  access_user_ids?: number[];
   root_exists?: boolean;
   web_root?: string;
   rating_avg?: number;
