@@ -88,9 +88,14 @@ export class VirtualFS {
   private scratch = new Map<string, Uint8Array>();
   private scratchDirs = new Set<string>();
   private assetCache = new Map<string, Uint8Array>();
+  private assetCacheBytes = 0;
+  private assetCacheMaxBytes = 32 * 1024 * 1024;
+  private assetCacheMaxEntries = 1024;
   private missingAssets = new Set<string>();
   private assetDirs = new Map<string, AssetDirEntry[]>();
+  private assetDirMaxEntries = 512;
   private missingDirs = new Set<string>();
+  private missingMaxEntries = 4096;
   private symlinks = new Map<string, string>();
   private modes = new Map<string, number>();
   private mtimes = new Map<string, number>();
@@ -408,11 +413,58 @@ export class VirtualFS {
     return null;
   }
 
+  private storeAssetCache(rel: string, data: Uint8Array): void {
+    if (data.byteLength > this.assetCacheMaxBytes) return;
+    const prev = this.assetCache.get(rel);
+    if (prev) {
+      this.assetCache.delete(rel);
+      this.assetCacheBytes -= prev.byteLength;
+    }
+    this.assetCache.set(rel, data);
+    this.assetCacheBytes += data.byteLength;
+    while (
+      this.assetCache.size > this.assetCacheMaxEntries ||
+      this.assetCacheBytes > this.assetCacheMaxBytes
+    ) {
+      const oldest = this.assetCache.keys().next().value as string | undefined;
+      if (oldest === undefined) break;
+      const old = this.assetCache.get(oldest);
+      this.assetCache.delete(oldest);
+      if (old) this.assetCacheBytes -= old.byteLength;
+    }
+  }
+
+  private touchAssetCache(rel: string, data: Uint8Array): void {
+    this.assetCache.delete(rel);
+    this.assetCache.set(rel, data);
+  }
+
+  private touchAssetDir(rel: string, entries: AssetDirEntry[]): void {
+    if (this.assetDirs.has(rel)) this.assetDirs.delete(rel);
+    this.assetDirs.set(rel, entries);
+    while (this.assetDirs.size > this.assetDirMaxEntries) {
+      const oldest = this.assetDirs.keys().next().value as string | undefined;
+      if (oldest === undefined) break;
+      this.assetDirs.delete(oldest);
+    }
+  }
+
+  private rememberMissing(set: Set<string>, rel: string): void {
+    set.add(rel);
+    if (set.size > this.missingMaxEntries) {
+      set.clear();
+      set.add(rel);
+    }
+  }
+
   private loadAsset(p: string): Uint8Array | null {
     const rel = this.webRelOf(p);
     if (rel === null || rel === "") return null;
     const cached = this.assetCache.get(rel);
-    if (cached) return cached;
+    if (cached) {
+      this.touchAssetCache(rel, cached);
+      return cached;
+    }
     if (this.missingAssets.has(rel)) return null;
     let data: Uint8Array | null = null;
     try {
@@ -420,15 +472,18 @@ export class VirtualFS {
     } catch {
       data = null;
     }
-    if (data) this.assetCache.set(rel, data);
-    else this.missingAssets.add(rel);
+    if (data) this.storeAssetCache(rel, data);
+    else this.rememberMissing(this.missingAssets, rel);
     return data;
   }
 
   private loadAssetDir(rel: string): AssetDirEntry[] | null {
     if (!this.dirLoader) return null;
     const cached = this.assetDirs.get(rel);
-    if (cached) return cached;
+    if (cached) {
+      this.touchAssetDir(rel, cached);
+      return cached;
+    }
     if (this.missingDirs.has(rel)) return null;
     let data: AssetDirEntry[] | null = null;
     try {
@@ -436,16 +491,43 @@ export class VirtualFS {
     } catch {
       data = null;
     }
-    if (data) this.assetDirs.set(rel, data);
-    else this.missingDirs.add(rel);
+    if (data) this.touchAssetDir(rel, data);
+    else this.rememberMissing(this.missingDirs, rel);
     return data;
   }
 
   /** Warms the directory cache from an async prefetch (no synchronous XHR). */
   seedAssetDir(rel: string, entries: AssetDirEntry[]): void {
     const key = String(rel || "").replace(/^\/+|\/+$/g, "");
-    if (!this.assetDirs.has(key)) this.assetDirs.set(key, entries);
+    if (!this.assetDirs.has(key)) this.touchAssetDir(key, entries);
     this.missingDirs.delete(key);
+  }
+
+  /** Bounded in-memory state snapshot for diagnostics. */
+  memoryStats(): {
+    saves: number;
+    lazySaves: number;
+    scratchEntries: number;
+    scratchBytes: number;
+    assetEntries: number;
+    assetBytes: number;
+    assetDirEntries: number;
+    missingAssets: number;
+    missingDirs: number;
+  } {
+    let scratchBytes = 0;
+    for (const buf of this.scratch.values()) scratchBytes += buf.byteLength;
+    return {
+      saves: this.files.size,
+      lazySaves: this.lazySaves.size,
+      scratchEntries: this.scratch.size,
+      scratchBytes,
+      assetEntries: this.assetCache.size,
+      assetBytes: this.assetCacheBytes,
+      assetDirEntries: this.assetDirs.size,
+      missingAssets: this.missingAssets.size,
+      missingDirs: this.missingDirs.size,
+    };
   }
 
   private assetIsDirectory(n: string): boolean {

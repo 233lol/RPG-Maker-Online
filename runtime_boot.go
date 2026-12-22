@@ -169,9 +169,7 @@ func (a *App) serveBootJS(w http.ResponseWriter, r *http.Request, g Game, u User
 	}
 
 	key := bootCacheKey{userID: u.ID, gameID: g.ID, base: base}
-	a.bootMu.Lock()
-	entry, ok := a.bootCache[key]
-	a.bootMu.Unlock()
+	entry, ok := a.bootCache.Get(key)
 	if ok && entry.etag == etag {
 		serveBytesCached(w, r, "boot.js", entry.payload, "text/javascript; charset=utf-8", "private, no-cache", etag)
 		return
@@ -205,22 +203,7 @@ func (a *App) serveBootJS(w http.ResponseWriter, r *http.Request, g Game, u User
 		return
 	}
 	if len(payload) <= bootCacheMaxEntry {
-		a.bootMu.Lock()
-		if a.bootCache == nil {
-			a.bootCache = map[bootCacheKey]bootCacheEntry{}
-		}
-		if a.bootCacheSize+int64(len(payload)) > bootCacheMaxTotal {
-			for k := range a.bootCache {
-				delete(a.bootCache, k)
-			}
-			a.bootCacheSize = 0
-		}
-		if old, exists := a.bootCache[key]; exists {
-			a.bootCacheSize -= int64(len(old.payload))
-		}
-		a.bootCache[key] = bootCacheEntry{etag: responseEtag, payload: payload}
-		a.bootCacheSize += int64(len(payload))
-		a.bootMu.Unlock()
+		a.bootCache.Put(key, bootCacheEntry{etag: responseEtag, payload: payload}, int64(len(payload)))
 	}
 	serveBytesCached(w, r, "boot.js", payload, "text/javascript; charset=utf-8", "private, no-cache", responseEtag)
 }

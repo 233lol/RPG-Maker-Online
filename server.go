@@ -22,13 +22,10 @@ type App struct {
 	store            *Store
 	web              fs.FS
 	index            []byte
-	summaryMu        sync.Mutex
-	summaryCache     map[string]SaveSummary
+	summaryCache     *lruCache[string, SaveSummary]
 	gameDataMu       sync.RWMutex
 	gameDataCache    map[gameDataCacheKey]*gameData
-	bootMu           sync.Mutex
-	bootCache        map[bootCacheKey]bootCacheEntry
-	bootCacheSize    int64
+	bootCache        *lruCache[bootCacheKey, bootCacheEntry]
 	cheatFS          fs.FS
 	cheatEmbedded    bool
 	loginMu          sync.Mutex
@@ -38,32 +35,28 @@ type App struct {
 }
 
 func (a *App) getCachedSummary(key string) (SaveSummary, bool) {
-	a.summaryMu.Lock()
-	defer a.summaryMu.Unlock()
-	s, ok := a.summaryCache[key]
-	return s, ok
+	if a.summaryCache == nil {
+		return SaveSummary{}, false
+	}
+	return a.summaryCache.Get(key)
 }
 
 func (a *App) putCachedSummary(key string, s SaveSummary) {
-	a.summaryMu.Lock()
-	defer a.summaryMu.Unlock()
-	if len(a.summaryCache) > 1500 {
-		a.summaryCache = map[string]SaveSummary{}
+	if a.summaryCache != nil {
+		a.summaryCache.Put(key, s, 1)
 	}
-	a.summaryCache[key] = s
 }
 
 func (a *App) clearCaches() {
-	a.summaryMu.Lock()
-	a.summaryCache = map[string]SaveSummary{}
-	a.summaryMu.Unlock()
+	if a.summaryCache != nil {
+		a.summaryCache.Clear()
+	}
 	a.gameDataMu.Lock()
 	a.gameDataCache = map[gameDataCacheKey]*gameData{}
 	a.gameDataMu.Unlock()
-	a.bootMu.Lock()
-	a.bootCache = map[bootCacheKey]bootCacheEntry{}
-	a.bootCacheSize = 0
-	a.bootMu.Unlock()
+	if a.bootCache != nil {
+		a.bootCache.Clear()
+	}
 	a.loginMu.Lock()
 	a.loginAttempts = map[string]*loginAttempt{}
 	a.loginMu.Unlock()
@@ -72,7 +65,17 @@ func (a *App) clearCaches() {
 func NewApp(cfg Config, store *Store) (*App, error) {
 	store.SetStorageLimits(cfg.storageLimits())
 	cheatFS, cheatEmbedded := embeddedCheatFS()
-	a := &App{cfg: cfg, store: store, web: adminDistFS(), summaryCache: map[string]SaveSummary{}, gameDataCache: map[gameDataCacheKey]*gameData{}, bootCache: map[bootCacheKey]bootCacheEntry{}, cheatFS: cheatFS, cheatEmbedded: cheatEmbedded, loginAttempts: map[string]*loginAttempt{}, registerAttempts: map[string][]time.Time{}}
+	ttl := time.Duration(cfg.CacheTTLMinutes) * time.Minute
+	a := &App{
+		cfg: cfg, store: store, web: adminDistFS(),
+		summaryCache:     newLRUCache[string, SaveSummary](2000, 0, ttl),
+		gameDataCache:    map[gameDataCacheKey]*gameData{},
+		bootCache:        newLRUCache[bootCacheKey, bootCacheEntry](0, bootCacheMaxTotal, ttl),
+		cheatFS:          cheatFS,
+		cheatEmbedded:    cheatEmbedded,
+		loginAttempts:    map[string]*loginAttempt{},
+		registerAttempts: map[string][]time.Time{},
+	}
 	idx, err := fs.ReadFile(a.web, "index.html")
 	if err != nil {
 		return nil, err

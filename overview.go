@@ -8,29 +8,30 @@ import (
 
 // AdminOverview aggregates site-wide counts shown on the admin dashboard.
 type AdminOverview struct {
-	Users                 int            `json:"users"`
-	Admins                int            `json:"admins"`
-	DisabledUsers         int            `json:"disabled_users"`
-	Games                 int            `json:"games"`
-	EnabledGames          int            `json:"enabled_games"`
-	SaveFiles             int            `json:"save_files"`
-	SaveBytes             int64          `json:"save_bytes"`
-	Revisions             int            `json:"revisions"`
-	Snapshots             int            `json:"snapshots"`
-	Reviews               int            `json:"reviews"`
-	RatingAvg             float64        `json:"rating_avg"`
-	Announcements         int            `json:"announcements"`
-	ActiveAnnouncements   int            `json:"active_announcements"`
-	ActiveSessions        int            `json:"active_sessions"`
-	ActiveRuntimeSessions int            `json:"active_runtime_sessions"`
-	BlobCount             int            `json:"blob_count"`
-	BlobBytes             int64          `json:"blob_bytes"`
-	PlaytimeSeconds       int64          `json:"playtime_seconds"`
-	ErrorEvents           int            `json:"error_events"`
-	AuditLogs             int            `json:"audit_logs"`
-	DBBytes               int64          `json:"db_bytes"`
-	TopGames              []OverviewGame `json:"top_games"`
-	RecentAudit           []AuditLog     `json:"recent_audit"`
+	Users                 int                `json:"users"`
+	Admins                int                `json:"admins"`
+	DisabledUsers         int                `json:"disabled_users"`
+	Games                 int                `json:"games"`
+	EnabledGames          int                `json:"enabled_games"`
+	SaveFiles             int                `json:"save_files"`
+	SaveBytes             int64              `json:"save_bytes"`
+	Revisions             int                `json:"revisions"`
+	Snapshots             int                `json:"snapshots"`
+	Reviews               int                `json:"reviews"`
+	RatingAvg             float64            `json:"rating_avg"`
+	Announcements         int                `json:"announcements"`
+	ActiveAnnouncements   int                `json:"active_announcements"`
+	ActiveSessions        int                `json:"active_sessions"`
+	ActiveRuntimeSessions int                `json:"active_runtime_sessions"`
+	BlobCount             int                `json:"blob_count"`
+	BlobBytes             int64              `json:"blob_bytes"`
+	PlaytimeSeconds       int64              `json:"playtime_seconds"`
+	ErrorEvents           int                `json:"error_events"`
+	AuditLogs             int                `json:"audit_logs"`
+	DBBytes               int64              `json:"db_bytes"`
+	TopGames              []OverviewGame     `json:"top_games"`
+	RecentAudit           []AuditLog         `json:"recent_audit"`
+	Cache                 *RuntimeCacheStats `json:"cache,omitempty"`
 }
 
 // OverviewGame is a compact row in the admin dashboard's game ranking.
@@ -142,5 +143,7 @@ func (a *App) handleAdminOverview(w http.ResponseWriter, r *http.Request) {
 	}
 	overview.DBBytes = a.databaseBytes()
 	overview.RecentAudit, _ = a.store.ListAudit(8, 0)
+	cacheStats := a.cacheStats()
+	overview.Cache = &cacheStats
 	writeJSON(w, 200, overview)
 }

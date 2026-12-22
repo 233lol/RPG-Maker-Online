@@ -8,6 +8,7 @@
 *.db-shm
 *.db-wal
 /rmo.exe
+/rpgmaker-online
 /rmo.exe~
 *.log
 

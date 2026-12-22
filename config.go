@@ -50,6 +50,7 @@ type Config struct {
 	BackupHours           int
 	BackupKeep            int
 	BootLazyMiB           int
+	CacheTTLMinutes       int
 	StorageMaxValueKB     int
 	StorageMaxTotalKB     int
 	StorageMaxEntries     int
@@ -144,6 +145,7 @@ func loadConfig() Config {
 	flag.IntVar(&cfg.BackupHours, "backup-hours", envNonNegInt("RMO_BACKUP_HOURS", 24), "automatic database backup interval in hours (0 disables)")
 	flag.IntVar(&cfg.BackupKeep, "backup-keep", envInt("RMO_BACKUP_KEEP", 7), "number of automatic database backups to keep")
 	flag.IntVar(&cfg.BootLazyMiB, "boot-lazy-mb", envInt("RMO_BOOT_LAZY_MB", 2), "total save size threshold (MiB) for lazy boot save loading")
+	flag.IntVar(&cfg.CacheTTLMinutes, "cache-ttl-minutes", envNonNegInt("RMO_CACHE_TTL_MINUTES", 30), "TTL in minutes for boot payload and save summary caches (0 disables expiry)")
 	flag.IntVar(&cfg.StorageMaxValueKB, "storage-max-value-kb", envInt("RMO_STORAGE_MAX_VALUE_KB", 256), "maximum size per plugin storage entry in KiB")
 	flag.IntVar(&cfg.StorageMaxTotalKB, "storage-max-total-kb", envInt("RMO_STORAGE_MAX_TOTAL_KB", 4096), "maximum total plugin storage size per user and game in KiB")
 	flag.IntVar(&cfg.StorageMaxEntries, "storage-max-entries", envInt("RMO_STORAGE_MAX_ENTRIES", 500), "maximum number of plugin storage entries per user and game")
@@ -190,6 +192,9 @@ func loadConfig() Config {
 	}
 	if cfg.BackupKeep < 1 {
 		cfg.BackupKeep = 1
+	}
+	if cfg.CacheTTLMinutes < 0 {
+		cfg.CacheTTLMinutes = 0
 	}
 	if cfg.StorageMaxValueKB < 1 {
 		cfg.StorageMaxValueKB = 256

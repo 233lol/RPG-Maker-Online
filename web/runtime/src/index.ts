@@ -50,6 +50,7 @@ export interface RmoRuntimeMetrics {
   lastSyncedAt: number;
   diagnosticsPending: number;
   heapUsed: number | null;
+  vfs: ReturnType<VirtualFS["memoryStats"]>;
 }
 
 export interface RmoRuntimeApi {
@@ -837,6 +838,7 @@ declare global {
         lastSyncedAt: snap.lastSyncedAt,
         diagnosticsPending: diagnostics.pendingCount(),
         heapUsed: mem && typeof mem.usedJSHeapSize === "number" ? mem.usedJSHeapSize : null,
+        vfs: vfs.memoryStats(),
       };
     },
     utf8Decode,
