@@ -1,20 +1,15 @@
 // Feature regression: local (desktop) save import, slot/summary extraction and
 // PWA assets/service worker. Defaults to a server on :8090 with admin/admin12345.
-import { chromium } from "playwright-core";
 import fs from "node:fs";
-import os from "node:os";
 import path from "node:path";
 import crypto from "node:crypto";
 import assert from "node:assert/strict";
+import { baseUrl, launchBrowser, apiLogin, SHOTS } from "./common.mjs";
 
-const BASE = process.env.RMO_BASE || "http://localhost:8090";
-const SHOTS = process.env.RMO_SHOTS || os.tmpdir();
+const BASE = baseUrl("http://localhost:8090");
 const MV_DIR = process.env.RMO_MV_DIR || "C:\\Users\\fjf\\Desktop\\game\\CallGate\\www\\save";
 const MZ_DIR =
   process.env.RMO_MZ_DIR || "C:\\Users\\fjf\\Desktop\\game\\Chronicles of Pleasure with Monster Girls in Another World-1.00\\save";
-const executablePath =
-  process.env.RMO_BROWSER ||
-  ["C:/Program Files (x86)/Microsoft/Edge/Application/msedge.exe", "C:/Program Files/Microsoft/Edge/Application/msedge.exe", "C:/Program Files/Google/Chrome/Application/chrome.exe"].find((p) => fs.existsSync(p));
 
 function dirHashes(dir) {
   const out = {};
@@ -27,13 +22,12 @@ function dirHashes(dir) {
 }
 
 async function main() {
-  if (!executablePath) throw new Error("No Chromium-based browser found; set RMO_BROWSER");
   const mvBefore = dirHashes(MV_DIR);
   const mzBefore = dirHashes(MZ_DIR);
-  const browser = await chromium.launch({ executablePath, headless: process.env.RMO_HEADLESS !== "0" });
+  const browser = await launchBrowser();
   const context = await browser.newContext({ viewport: { width: 1360, height: 900 } });
   const req = context.request;
-  assert.equal((await req.post(BASE + "/api/v1/login", { data: { username: "admin", password: "admin12345" } })).status(), 200);
+  await apiLogin(req, { base: BASE });
   const games = (await (await req.get(BASE + "/api/v1/games")).json()).games;
   const mv = games.find((g) => g.engine === "mv");
   const mz = games.find((g) => g.engine === "mz");

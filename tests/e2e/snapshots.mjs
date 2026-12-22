@@ -2,24 +2,17 @@
 // quota controls, and self-service password change UI. Defaults to a server on
 // :8090 with admin/admin12345 and at least one MV game. Use a dedicated test DB:
 // restoring the test snapshot rewrites files created after the snapshot.
-import { chromium } from "playwright-core";
-import fs from "node:fs";
-import os from "node:os";
 import assert from "node:assert/strict";
+import { baseUrl, launchBrowser, apiLogin, SHOTS } from "./common.mjs";
 
-const BASE = process.env.RMO_BASE || "http://localhost:8090";
-const SHOTS = process.env.RMO_SHOTS || os.tmpdir();
-const executablePath =
-  process.env.RMO_BROWSER ||
-  ["C:/Program Files (x86)/Microsoft/Edge/Application/msedge.exe", "C:/Program Files/Microsoft/Edge/Application/msedge.exe", "C:/Program Files/Google/Chrome/Application/chrome.exe"].find((p) => fs.existsSync(p));
+const BASE = baseUrl("http://localhost:8090");
 const RID = Math.floor(100 + Math.random() * 800);
 
 async function main() {
-  if (!executablePath) throw new Error("No Chromium-based browser found; set RMO_BROWSER");
-  const browser = await chromium.launch({ executablePath, headless: process.env.RMO_HEADLESS !== "0" });
+  const browser = await launchBrowser();
   const context = await browser.newContext({ viewport: { width: 1360, height: 900 } });
   const req = context.request;
-  assert.equal((await req.post(BASE + "/api/v1/login", { data: { username: "admin", password: "admin12345" } })).status(), 200);
+  await apiLogin(req, { base: BASE });
   const games = (await (await req.get(BASE + "/api/v1/games")).json()).games;
   const mv = games.find((g) => g.engine === "mv");
   assert.ok(mv, "need an MV game");

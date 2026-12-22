@@ -1,29 +1,23 @@
 // Verifies that the bundled Cheat UI (embedded from third_party/cheat-ui) is
 // automatically injected into real MV/MZ games, served from the binary, opens
 // with Ctrl+C, and does not write anything into the original game folders.
-import { chromium } from "playwright-core";
 import fs from "node:fs";
-import os from "node:os";
 import path from "node:path";
 import assert from "node:assert/strict";
+import { baseUrl, launchBrowser, apiLogin, SHOTS } from "./common.mjs";
 
-const BASE = process.env.RMO_BASE || "http://localhost:8090";
-const SHOTS = process.env.RMO_SHOTS || os.tmpdir();
+const BASE = baseUrl("http://localhost:8090");
 const MV_ROOT = process.env.RMO_MV_ROOT || "C:\\Users\\fjf\\Desktop\\game\\CallGate";
 const MZ_ROOT =
   process.env.RMO_MZ_ROOT || "C:\\Users\\fjf\\Desktop\\game\\Chronicles of Pleasure with Monster Girls in Another World-1.00";
-const executablePath =
-  process.env.RMO_BROWSER ||
-  ["C:/Program Files (x86)/Microsoft/Edge/Application/msedge.exe", "C:/Program Files/Microsoft/Edge/Application/msedge.exe", "C:/Program Files/Google/Chrome/Application/chrome.exe"].find((p) => fs.existsSync(p));
 
 async function main() {
-  if (!executablePath) throw new Error("No Chromium-based browser found; set RMO_BROWSER");
   const mvCheatBefore = fs.existsSync(path.join(MV_ROOT, "www", "cheat"));
   const mzCheatBefore = fs.existsSync(path.join(MZ_ROOT, "cheat"));
-  const browser = await chromium.launch({ executablePath, headless: process.env.RMO_HEADLESS !== "0", args: ["--autoplay-policy=no-user-gesture-required"] });
+  const browser = await launchBrowser({ args: ["--autoplay-policy=no-user-gesture-required"] });
   const context = await browser.newContext({ viewport: { width: 1366, height: 820 } });
   const req = context.request;
-  assert.equal((await req.post(BASE + "/api/v1/login", { data: { username: "admin", password: "admin12345" } })).status(), 200);
+  await apiLogin(req, { base: BASE });
   const games = (await (await req.get(BASE + "/api/v1/games")).json()).games;
   const mv = games.find((g) => g.engine === "mv");
   const mz = games.find((g) => g.engine === "mz");

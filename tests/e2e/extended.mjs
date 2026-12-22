@@ -1,19 +1,11 @@
 // Extended save-sync regression: persistence across relaunch, real engine saves,
 // conflict detection/resolution, history restore and manager import/export.
-import { chromium } from "playwright-core";
-import fs from "node:fs";
 import path from "node:path";
 import os from "node:os";
 import assert from "node:assert/strict";
+import { baseUrl, launchBrowser, apiLogin, sleep, USER, PASS } from "./common.mjs";
 
-const BASE = process.env.RMO_BASE || "http://localhost:8080";
-const USER = process.env.RMO_USER || "admin";
-const PASS = process.env.RMO_PASS || "admin12345";
-const executablePath =
-  process.env.RMO_BROWSER ||
-  ["C:/Program Files (x86)/Microsoft/Edge/Application/msedge.exe", "C:/Program Files/Microsoft/Edge/Application/msedge.exe", "C:/Program Files/Google/Chrome/Application/chrome.exe"].find((p) => fs.existsSync(p));
-
-const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+const BASE = baseUrl("http://localhost:8080");
 // Unique names per run keep the regression idempotent against an existing DB.
 const RID = Math.floor(100 + Math.random() * 800);
 const MV_SLOT = RID;
@@ -25,12 +17,10 @@ const CONF_NAME = `${CONF_FILE}.rmmzsave`;
 const IMP_NAME = `imported${RID}.rmmzsave`;
 
 async function main() {
-  if (!executablePath) throw new Error("No Chromium-based browser found; set RMO_BROWSER");
-  const browser = await chromium.launch({ executablePath, headless: process.env.RMO_HEADLESS !== "0", args: ["--autoplay-policy=no-user-gesture-required"] });
+  const browser = await launchBrowser({ args: ["--autoplay-policy=no-user-gesture-required"] });
   const context = await browser.newContext({ viewport: { width: 1280, height: 820 } });
   const req = context.request;
-  const login = await req.post(BASE + "/api/v1/login", { data: { username: USER, password: PASS } });
-  assert.equal(login.status(), 200, "login");
+  await apiLogin(req, { base: BASE, username: USER, password: PASS });
   const gamesRes = await (await req.get(BASE + "/api/v1/games")).json();
   const mv = gamesRes.games.find((g) => g.engine === "mv");
   const mz = gamesRes.games.find((g) => g.engine === "mz");

@@ -447,7 +447,7 @@ E2E 脚本默认使用 `http://localhost:8080`、管理员 `admin / admin12345`�
 ├─ scripts/
 │  ├─ gen-icons.ps1                    重新生成 PWA 图标的脚本
 │  └─ build-cheat.mjs                  构建子模块作弊 UI 资源的脚本
-├─ tests/e2e/                          Playwright-core 回归脚本
+├─ tests/e2e/                          Playwright-core 回归脚本（common.mjs 公共浏览器/登录/截图辅助，process.mjs 服务等待辅助）
 ├─ build.ps1                           Windows 一键构建脚本（子模块、依赖、构建、测试、exe）
 ├─ build.sh                            POSIX 构建脚本（Linux / macOS / WSL / Git Bash，可交叉编译）
 ├─ Dockerfile / .dockerignore          多阶段构建镜像（前端/运行时/作弊 UI + Go 二进制，非 root 运行）

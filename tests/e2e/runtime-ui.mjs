@@ -1,21 +1,11 @@
 // Runtime UI regression: settings panel status/actions, debug keys, touch layout
 // dragging, sync pause/resume and immersive gear mode.
 // Target a running server on :8090 with admin/admin12345 and at least one game.
-import { chromium } from "playwright-core";
-import fs from "node:fs";
-import os from "node:os";
 import path from "node:path";
 import assert from "node:assert/strict";
+import { baseUrl, launchBrowser, apiLogin, SHOTS } from "./common.mjs";
 
-const BASE = process.env.RMO_BASE || "http://localhost:8090";
-const SHOTS = process.env.RMO_SHOTS || os.tmpdir();
-const executablePath =
-  process.env.RMO_BROWSER ||
-  [
-    "C:/Program Files (x86)/Microsoft/Edge/Application/msedge.exe",
-    "C:/Program Files/Microsoft/Edge/Application/msedge.exe",
-    "C:/Program Files/Google/Chrome/Application/chrome.exe",
-  ].find((p) => fs.existsSync(p));
+const BASE = baseUrl("http://localhost:8090");
 
 const HOST = "#rmo-sync-host";
 const MODAL = `${HOST} .backdrop.show .modal`;
@@ -30,8 +20,7 @@ async function openSettings(gp) {
 }
 
 async function main() {
-  if (!executablePath) throw new Error("No Chromium-based browser found; set RMO_BROWSER");
-  const browser = await chromium.launch({ executablePath, headless: process.env.RMO_HEADLESS !== "0" });
+  const browser = await launchBrowser();
   const context = await browser.newContext({
     viewport: { width: 1024, height: 768 },
     hasTouch: true,
@@ -39,7 +28,7 @@ async function main() {
     deviceScaleFactor: 1,
   });
   const req = context.request;
-  assert.equal((await req.post(BASE + "/api/v1/login", { data: { username: "admin", password: "admin12345" } })).status(), 200, "login");
+  await apiLogin(req, { base: BASE });
   const games = (await (await req.get(BASE + "/api/v1/games")).json()).games;
   const game = games.find((g) => g.engine === "mv") || games[0];
   assert.ok(game, "need at least one registered game");

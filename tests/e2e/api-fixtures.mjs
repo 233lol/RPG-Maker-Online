@@ -8,6 +8,7 @@ import path from "node:path";
 import assert from "node:assert/strict";
 import { fileURLToPath } from "node:url";
 import { createFixtureGames } from "../fixtures/games.mjs";
+import { waitForServer } from "./process.mjs";
 
 const repoRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "../..");
 const bin = process.env.RMO_BIN || path.join(repoRoot, process.platform === "win32" ? "rmo.exe" : "rmo");
@@ -40,23 +41,6 @@ async function api(pathname, opts = {}) {
   absorbCookies(res);
   return res;
 }
-async function waitReady(child) {
-  const deadline = Date.now() + 15000;
-  let exited = null;
-  child.once("exit", (code) => (exited = code));
-  while (Date.now() < deadline) {
-    if (exited !== null) throw new Error(`server exited early with code ${exited}`);
-    try {
-      const res = await fetch(BASE + "/api/v1/status");
-      if (res.ok) return;
-    } catch {
-      /* not listening yet */
-    }
-    await new Promise((r) => setTimeout(r, 100));
-  }
-  throw new Error("server did not become ready");
-}
-
 const child = spawn(bin, ["-addr", `127.0.0.1:${port}`, "-data", dataDir, "-library-roots", fixtures.root, "-backup-hours", "0"], {
   cwd: repoRoot,
   stdio: ["ignore", "pipe", "pipe"],
@@ -66,7 +50,7 @@ child.stdout.on("data", (d) => (logs += d));
 child.stderr.on("data", (d) => (logs += d));
 
 async function main() {
-  await waitReady(child);
+  await waitForServer(BASE, child);
 
   let res = await api("/status");
   let status = await res.json();

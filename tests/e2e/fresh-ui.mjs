@@ -1,14 +1,10 @@
 // Fresh-instance UI flow: first-run setup → scan/register a game → library → create user.
-import { chromium } from "playwright-core";
-import fs from "node:fs";
 import assert from "node:assert/strict";
+import { baseUrl, launchBrowser } from "./common.mjs";
 
-const BASE = process.env.RMO_BASE || "http://localhost:8090";
+const BASE = baseUrl("http://localhost:8090");
 const GAME_PATH = process.env.RMO_GAME_PATH || "C:\\Users\\fjf\\Desktop\\game\\CallGate";
-const executablePath =
-  process.env.RMO_BROWSER ||
-  ["C:/Program Files (x86)/Microsoft/Edge/Application/msedge.exe", "C:/Program Files/Microsoft/Edge/Application/msedge.exe", "C:/Program Files/Google/Chrome/Application/chrome.exe"].find((p) => fs.existsSync(p));
-const browser = await chromium.launch({ executablePath, headless: process.env.RMO_HEADLESS !== "0" });
+const browser = await launchBrowser();
 const page = await (await browser.newContext({ viewport: { width: 1360, height: 900 } })).newPage();
 page.on("pageerror", (e) => console.log("[pageerror]", e.message));
 page.on("dialog", (d) => d.accept().catch(() => {}));

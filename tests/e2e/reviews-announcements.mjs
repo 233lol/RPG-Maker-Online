@@ -4,29 +4,19 @@
 // admin/admin12345 and at least one registered game. Use a dedicated test DB:
 // the script temporarily appends a unique tag to the selected game and restores
 // it afterwards; it creates and removes its own test player and announcements.
-import { chromium } from "playwright-core";
-import fs from "node:fs";
-import os from "node:os";
 import path from "node:path";
 import assert from "node:assert/strict";
+import { baseUrl, launchBrowser, apiLogin, SHOTS, USER as ADMIN_USER, PASS as ADMIN_PASS } from "./common.mjs";
 
-const BASE = process.env.RMO_BASE || "http://localhost:8090";
-const SHOTS = process.env.RMO_SHOTS || os.tmpdir();
-const ADMIN_USER = process.env.RMO_USER || "admin";
-const ADMIN_PASS = process.env.RMO_PASS || "admin12345";
-const executablePath =
-  process.env.RMO_BROWSER ||
-  ["C:/Program Files (x86)/Microsoft/Edge/Application/msedge.exe", "C:/Program Files/Microsoft/Edge/Application/msedge.exe", "C:/Program Files/Google/Chrome/Application/chrome.exe"].find((p) => fs.existsSync(p));
+const BASE = baseUrl("http://localhost:8090");
 const RID = Math.floor(100 + Math.random() * 800);
 
 async function main() {
-  if (!executablePath) throw new Error("No Chromium-based browser found; set RMO_BROWSER");
-  const browser = await chromium.launch({ executablePath, headless: process.env.RMO_HEADLESS !== "0" });
+  const browser = await launchBrowser();
   const adminCtx = await browser.newContext({ viewport: { width: 1360, height: 900 } });
   const adminReq = adminCtx.request;
 
-  let login = await adminReq.post(BASE + "/api/v1/login", { data: { username: ADMIN_USER, password: ADMIN_PASS } });
-  assert.equal(login.status(), 200, await login.text());
+  await apiLogin(adminReq, { base: BASE, username: ADMIN_USER, password: ADMIN_PASS });
 
   const games = (await (await adminReq.get(BASE + "/api/v1/games")).json()).games;
   const game = games.find((g) => g.engine === "mv") || games[0];
@@ -43,8 +33,7 @@ async function main() {
   const playerId = (await res.json()).user.id;
 
   const playerCtx = await browser.newContext({ viewport: { width: 1360, height: 900 } });
-  res = await playerCtx.request.post(BASE + "/api/v1/login", { data: { username: playerName, password: playerPass } });
-  assert.equal(res.status(), 200, await res.text());
+  await apiLogin(playerCtx.request, { base: BASE, username: playerName, password: playerPass });
 
   const adminPage = await adminCtx.newPage();
   const playerPage = await playerCtx.newPage();

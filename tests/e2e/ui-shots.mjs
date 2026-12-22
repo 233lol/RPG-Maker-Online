@@ -1,24 +1,15 @@
 // Captures screenshots of manager pages for visual inspection during development.
-import { chromium } from "playwright-core";
-import fs from "node:fs";
-import os from "node:os";
 import path from "node:path";
+import { baseUrl, launchBrowser, loginManager, SHOTS } from "./common.mjs";
 
-const BASE = process.env.RMO_BASE || "http://localhost:8080";
-const OUT = process.env.RMO_SHOTS || os.tmpdir();
-const executablePath =
-  process.env.RMO_BROWSER ||
-  ["C:/Program Files (x86)/Microsoft/Edge/Application/msedge.exe", "C:/Program Files/Microsoft/Edge/Application/msedge.exe", "C:/Program Files/Google/Chrome/Application/chrome.exe"].find((p) => fs.existsSync(p));
-const browser = await chromium.launch({ executablePath, headless: true });
+const BASE = baseUrl("http://localhost:8080");
+const OUT = SHOTS;
+const browser = await launchBrowser({ headless: true });
 const context = await browser.newContext({ viewport: { width: 1360, height: 900 }, deviceScaleFactor: 1 });
 const page = await context.newPage();
 page.on("pageerror", (e) => console.log("[pageerror]", e.message));
 page.on("console", (m) => { if (m.type() === "error") console.log("[console.error]", m.text()); });
-await page.goto(BASE + "/login", { waitUntil: "networkidle" });
-await page.getByPlaceholder("用户名").fill("admin");
-await page.getByPlaceholder("密码").fill("admin12345");
-await page.getByRole("button", { name: "登录", exact: true }).click();
-await page.waitForURL("**/library");
+await loginManager(page, { base: BASE });
 await page.waitForSelector(".game-card");
 await page.waitForTimeout(1200);
 await page.screenshot({ path: path.join(OUT, "rmo-ui-library.png"), fullPage: true });

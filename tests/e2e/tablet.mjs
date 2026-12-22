@@ -1,20 +1,13 @@
 // Tablet regression: responsive manager layout + touch gamepad overlay on MV/MZ.
 // Target a running server on :8090 with admin/admin12345 and one MV + one MZ game.
-import { chromium } from "playwright-core";
-import fs from "node:fs";
-import os from "node:os";
 import path from "node:path";
 import assert from "node:assert/strict";
+import { baseUrl, launchBrowser, apiLogin, SHOTS } from "./common.mjs";
 
-const BASE = process.env.RMO_BASE || "http://localhost:8090";
-const SHOTS = process.env.RMO_SHOTS || os.tmpdir();
-const executablePath =
-  process.env.RMO_BROWSER ||
-  ["C:/Program Files (x86)/Microsoft/Edge/Application/msedge.exe", "C:/Program Files/Microsoft/Edge/Application/msedge.exe", "C:/Program Files/Google/Chrome/Application/chrome.exe"].find((p) => fs.existsSync(p));
+const BASE = baseUrl("http://localhost:8090");
 
 async function main() {
-  if (!executablePath) throw new Error("No Chromium-based browser found; set RMO_BROWSER");
-  const browser = await chromium.launch({ executablePath, headless: process.env.RMO_HEADLESS !== "0", args: ["--autoplay-policy=no-user-gesture-required"] });
+  const browser = await launchBrowser({ args: ["--autoplay-policy=no-user-gesture-required"] });
   const context = await browser.newContext({
     viewport: { width: 1024, height: 768 },
     hasTouch: true,
@@ -22,7 +15,7 @@ async function main() {
     deviceScaleFactor: 1,
   });
   const req = context.request;
-  assert.equal((await req.post(BASE + "/api/v1/login", { data: { username: "admin", password: "admin12345" } })).status(), 200, "login");
+  await apiLogin(req, { base: BASE });
   const games = (await (await req.get(BASE + "/api/v1/games")).json()).games;
   const mv = games.find((g) => g.engine === "mv");
   const mz = games.find((g) => g.engine === "mz");

@@ -1,20 +1,13 @@
 // Simulates a network outage followed by a page reload: the localStorage journal
 // must replay the pending save and persist it once connectivity returns.
-import { chromium } from "playwright-core";
-import fs from "node:fs";
 import assert from "node:assert/strict";
+import { baseUrl, launchBrowser, apiLogin } from "./common.mjs";
 
-const BASE = process.env.RMO_BASE || "http://localhost:8080";
-const USER = process.env.RMO_USER || "admin";
-const PASS = process.env.RMO_PASS || "admin12345";
-const executablePath =
-  process.env.RMO_BROWSER ||
-  ["C:/Program Files (x86)/Microsoft/Edge/Application/msedge.exe", "C:/Program Files/Microsoft/Edge/Application/msedge.exe", "C:/Program Files/Google/Chrome/Application/chrome.exe"].find((p) => fs.existsSync(p));
-
-const browser = await chromium.launch({ executablePath, headless: process.env.RMO_HEADLESS !== "0" });
+const BASE = baseUrl("http://localhost:8080");
+const browser = await launchBrowser();
 const context = await browser.newContext();
 const req = context.request;
-assert.equal((await req.post(BASE + "/api/v1/login", { data: { username: USER, password: PASS } })).status(), 200);
+await apiLogin(req, { base: BASE });
 const games = (await (await req.get(BASE + "/api/v1/games")).json()).games;
 const mz = games.find((g) => g.engine === "mz");
 assert.ok(mz, "MZ game required");

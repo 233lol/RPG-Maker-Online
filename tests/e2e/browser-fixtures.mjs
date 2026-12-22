@@ -11,32 +11,16 @@ import os from "node:os";
 import path from "node:path";
 import assert from "node:assert/strict";
 import { fileURLToPath } from "node:url";
-import { chromium } from "playwright-core";
 import { createFixtureGames } from "../fixtures/games.mjs";
+import { launchBrowser } from "./common.mjs";
+import { waitForServer } from "./process.mjs";
 
 const repoRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "../..");
 const bin = process.env.RMO_BIN || path.join(repoRoot, process.platform === "win32" ? "rmo.exe" : "rmo");
 const port = Number(process.env.RMO_TEST_PORT || 18091);
 const BASE = `http://127.0.0.1:${port}`;
-const HEADLESS = process.env.RMO_HEADLESS !== "0";
 const ADMIN_USER = "admin";
 const ADMIN_PASS = "admin12345";
-
-function findBrowser() {
-  if (process.env.RMO_BROWSER && fs.existsSync(process.env.RMO_BROWSER)) return process.env.RMO_BROWSER;
-  const candidates = [
-    "/usr/bin/google-chrome",
-    "/usr/bin/google-chrome-stable",
-    "/usr/bin/chromium",
-    "/usr/bin/chromium-browser",
-    "/snap/bin/chromium",
-    "C:/Program Files/Google/Chrome/Application/chrome.exe",
-    "C:/Program Files (x86)/Microsoft/Edge/Application/msedge.exe",
-    "C:/Program Files/Microsoft/Edge/Application/msedge.exe",
-    "/Applications/Google Chrome.app/Contents/MacOS/Google Chrome",
-  ];
-  return candidates.find((p) => fs.existsSync(p));
-}
 
 const tmp = fs.mkdtempSync(path.join(os.tmpdir(), "rmo-browser-fixture-"));
 const fixtures = createFixtureGames(path.join(tmp, "games"));
@@ -61,34 +45,13 @@ function startServer() {
   return child;
 }
 
-async function waitReady(child) {
-  const deadline = Date.now() + 20000;
-  let exited = null;
-  child.once("exit", (code) => (exited = code));
-  while (Date.now() < deadline) {
-    if (exited !== null) throw new Error(`server exited early with code ${exited}`);
-    try {
-      const res = await fetch(BASE + "/api/v1/status");
-      if (res.ok) return;
-    } catch {
-      /* not listening yet */
-    }
-    await new Promise((r) => setTimeout(r, 100));
-  }
-  throw new Error("server did not become ready");
-}
-
-const executablePath = findBrowser();
 const child = startServer();
 let browser = null;
 
 async function main() {
-  if (!executablePath) throw new Error("No Chromium-based browser found; set RMO_BROWSER");
-  await waitReady(child);
+  await waitForServer(BASE, child, { timeoutMs: 20000 });
 
-  browser = await chromium.launch({
-    executablePath,
-    headless: HEADLESS,
+  browser = await launchBrowser({
     args: [
       ...(process.platform === "linux" ? ["--no-sandbox", "--disable-dev-shm-usage"] : []),
       "--autoplay-policy=no-user-gesture-required",
