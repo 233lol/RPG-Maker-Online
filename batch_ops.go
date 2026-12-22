@@ -63,17 +63,21 @@ func (a *App) deleteSavesBatch(userID, gameID int64, ids []int64) ([]string, []i
 }
 
 // writeSelectedSavesZip writes the selected active save files as a zip. When
-// ids is empty it behaves like "export all".
+// ids is empty it behaves like "export all". Each file is written immediately
+// after loading so memory usage stays bounded for large save collections.
 func (a *App) writeSelectedSavesZip(w http.ResponseWriter, r *http.Request, userID, gameID int64, ids []int64) (int, error) {
-	var files []zipSaveEntry
+	w.Header().Set("Content-Type", "application/zip")
+	w.Header().Set("Content-Disposition", fmt.Sprintf(`attachment; filename="game-%d-saves.zip"`, gameID))
+	w.Header().Set("Cache-Control", "no-store")
+	zw := zip.NewWriter(w)
+	written := 0
 	if len(ids) == 0 {
-		snapFiles, err := a.store.SnapshotFiles(userID, gameID)
+		n, err := a.store.WriteActiveSavesZip(zw, userID, gameID)
 		if err != nil {
-			return 0, err
+			_ = zw.Close()
+			return n, err
 		}
-		for _, f := range snapFiles {
-			files = append(files, zipSaveEntry{Name: f.Name, Data: f.Data})
-		}
+		written = n
 	} else {
 		seen := map[string]bool{}
 		for _, id := range ids {
@@ -82,27 +86,21 @@ func (a *App) writeSelectedSavesZip(w http.ResponseWriter, r *http.Request, user
 				continue
 			}
 			if err != nil {
-				return 0, err
+				_ = zw.Close()
+				return written, err
 			}
 			seen[f.Name] = true
-			files = append(files, zipSaveEntry{Name: f.Name, Data: f.Data})
+			if err := writeZipEntry(zw, f.Name, f.Data); err != nil {
+				_ = zw.Close()
+				return written, err
+			}
+			written++
 		}
-	}
-	w.Header().Set("Content-Type", "application/zip")
-	w.Header().Set("Content-Disposition", fmt.Sprintf(`attachment; filename="game-%d-saves.zip"`, gameID))
-	w.Header().Set("Cache-Control", "no-store")
-	zw := zip.NewWriter(w)
-	for _, f := range files {
-		fw, err := zw.Create(f.Name)
-		if err != nil {
-			return len(files), err
-		}
-		_, _ = fw.Write(f.Data)
 	}
 	if err := zw.Close(); err != nil {
-		return len(files), err
+		return written, err
 	}
-	return len(files), nil
+	return written, nil
 }
 
 func (a *App) handleSavesBatchDelete(w http.ResponseWriter, r *http.Request, u User, gameID int64) {

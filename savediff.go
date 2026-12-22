@@ -35,6 +35,7 @@ type saveVersionSide struct {
 	SHA256  string
 	Data    []byte
 	HasData bool
+	Summary *SaveSummary
 }
 
 func (a *App) summarizeVersion(g Game, side saveVersionSide) *SaveSummary {
@@ -105,11 +106,19 @@ func diffSaveSets(g Game, a *App, from, to map[string]saveVersionSide) ([]SaveDi
 		}
 		if hasF {
 			e.SizeFrom, e.SHAFrom = f.Size, f.SHA256
-			e.From = a.summarizeVersion(g, f)
+			if f.Summary != nil {
+				e.From = f.Summary
+			} else {
+				e.From = a.summarizeVersion(g, f)
+			}
 		}
 		if hasT {
 			e.SizeTo, e.SHATo = t.Size, t.SHA256
-			e.To = a.summarizeVersion(g, t)
+			if t.Summary != nil {
+				e.To = t.Summary
+			} else {
+				e.To = a.summarizeVersion(g, t)
+			}
 		}
 		out = append(out, e)
 	}
@@ -126,7 +135,7 @@ func (a *App) snapshotDiff(w http.ResponseWriter, r *http.Request, u User, game 
 		writeError(w, 400, "请指定要对比的两个快照")
 		return
 	}
-	fromSnap, fromFiles, err := a.store.GetSnapshot(u.ID, gameID, fromID)
+	fromSnap, err := a.store.GetSnapshotMeta(u.ID, gameID, fromID)
 	if errors.Is(err, errNotFound) {
 		writeError(w, 404, "快照不存在")
 		return
@@ -135,7 +144,7 @@ func (a *App) snapshotDiff(w http.ResponseWriter, r *http.Request, u User, game 
 		writeError(w, 500, "读取快照失败")
 		return
 	}
-	toSnap, toFiles, err := a.store.GetSnapshot(u.ID, gameID, toID)
+	toSnap, err := a.store.GetSnapshotMeta(u.ID, gameID, toID)
 	if errors.Is(err, errNotFound) {
 		writeError(w, 404, "快照不存在")
 		return
@@ -143,14 +152,41 @@ func (a *App) snapshotDiff(w http.ResponseWriter, r *http.Request, u User, game 
 	if err != nil {
 		writeError(w, 500, "读取快照失败")
 		return
+	}
+	fromFiles, err := a.store.GetSnapshotEntriesMeta(fromID)
+	if err != nil {
+		writeError(w, 500, "读取快照失败")
+		return
+	}
+	toFiles, err := a.store.GetSnapshotEntriesMeta(toID)
+	if err != nil {
+		writeError(w, 500, "读取快照失败")
+		return
+	}
+	// Load and summarize one file at a time so comparing large snapshots does
+	// not hold every save payload in memory at once.
+	summaryCache := map[string]*SaveSummary{}
+	summaryFor := func(snapshotID int64, f SnapshotEntry) *SaveSummary {
+		key := f.Name + "\x00" + f.SHA256
+		if s, ok := summaryCache[key]; ok {
+			return s
+		}
+		data, err := a.store.GetSnapshotFileData(snapshotID, f.Name, f.SHA256)
+		if err != nil {
+			summaryCache[key] = nil
+			return nil
+		}
+		sum := a.summarizeVersion(game, saveVersionSide{Name: f.Name, Size: f.Size, SHA256: f.SHA256, Data: data, HasData: true})
+		summaryCache[key] = sum
+		return sum
 	}
 	from := make(map[string]saveVersionSide, len(fromFiles))
 	for _, f := range fromFiles {
-		from[f.Name] = saveVersionSide{Name: f.Name, Size: f.Size, SHA256: f.SHA256, Data: f.Data, HasData: true}
+		from[f.Name] = saveVersionSide{Name: f.Name, Size: f.Size, SHA256: f.SHA256, Summary: summaryFor(fromID, f)}
 	}
 	to := make(map[string]saveVersionSide, len(toFiles))
 	for _, f := range toFiles {
-		to[f.Name] = saveVersionSide{Name: f.Name, Size: f.Size, SHA256: f.SHA256, Data: f.Data, HasData: true}
+		to[f.Name] = saveVersionSide{Name: f.Name, Size: f.Size, SHA256: f.SHA256, Summary: summaryFor(toID, f)}
 	}
 	entries, stats := diffSaveSets(game, a, from, to)
 	writeJSON(w, 200, map[string]any{

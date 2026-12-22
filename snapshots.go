@@ -55,20 +55,65 @@ func (s *Store) ListSnapshots(userID, gameID int64) ([]Snapshot, error) {
 	return out, rows.Err()
 }
 
-func (s *Store) GetSnapshot(userID, gameID, snapshotID int64) (Snapshot, []SnapshotEntry, error) {
+// GetSnapshotMeta loads a snapshot's metadata without reading any file data.
+func (s *Store) GetSnapshotMeta(userID, gameID, snapshotID int64) (Snapshot, error) {
 	var snap Snapshot
 	var auto, locked int
 	err := s.db.QueryRow(`SELECT id,name,note,file_count,total_size,auto,locked,created_at
 		FROM save_snapshots WHERE id=? AND user_id=? AND game_id=?`, snapshotID, userID, gameID).
 		Scan(&snap.ID, &snap.Name, &snap.Note, &snap.FileCount, &snap.TotalSize, &auto, &locked, &snap.CreatedAt)
 	if errors.Is(err, sql.ErrNoRows) {
-		return snap, nil, errNotFound
+		return snap, errNotFound
 	}
 	if err != nil {
-		return snap, nil, err
+		return snap, err
 	}
 	snap.Auto = auto != 0
 	snap.Locked = locked != 0
+	return snap, nil
+}
+
+// GetSnapshotEntriesMeta lists a snapshot's files without loading data. It is
+// used by diff/download paths that only need names, sizes and hashes.
+func (s *Store) GetSnapshotEntriesMeta(snapshotID int64) ([]SnapshotEntry, error) {
+	rows, err := s.db.Query(`SELECT name,size,sha256,version FROM save_snapshot_files
+		WHERE snapshot_id=? ORDER BY name`, snapshotID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	files := []SnapshotEntry{}
+	for rows.Next() {
+		var f SnapshotEntry
+		if err := rows.Scan(&f.Name, &f.Size, &f.SHA256, &f.Version); err != nil {
+			return nil, err
+		}
+		files = append(files, f)
+	}
+	return files, rows.Err()
+}
+
+// GetSnapshotFileData reads one snapshot file's payload by hash, with an inline
+// row fallback for legacy databases.
+func (s *Store) GetSnapshotFileData(snapshotID int64, name, sha string) ([]byte, error) {
+	data, err := s.blobDataBySHA(sha)
+	if !errors.Is(err, errNotFound) {
+		return data, err
+	}
+	err = s.db.QueryRow(`SELECT COALESCE(b.data,f.data) FROM save_snapshot_files f
+		LEFT JOIN save_blobs b ON b.sha256=f.sha256
+		WHERE f.snapshot_id=? AND f.name=? AND f.sha256=?`, snapshotID, name, sha).Scan(&data)
+	if errors.Is(err, sql.ErrNoRows) {
+		return nil, errNotFound
+	}
+	return data, err
+}
+
+func (s *Store) GetSnapshot(userID, gameID, snapshotID int64) (Snapshot, []SnapshotEntry, error) {
+	snap, err := s.GetSnapshotMeta(userID, gameID, snapshotID)
+	if err != nil {
+		return snap, nil, err
+	}
 	rows, err := s.db.Query(`SELECT f.name,f.size,f.sha256,f.version,COALESCE(b.data,f.data)
 		FROM save_snapshot_files f LEFT JOIN save_blobs b ON b.sha256=f.sha256
 		WHERE f.snapshot_id=? ORDER BY f.name`, snapshotID)
@@ -121,49 +166,38 @@ func (s *Store) createSnapshot(userID, gameID int64, name, note string, limit in
 		}
 	}
 
-	rows, err := tx.Query(`SELECT f.name,COALESCE(b.data,f.data),f.size,f.sha256,f.version
-		FROM save_files f LEFT JOIN save_blobs b ON b.sha256=f.sha256
-		WHERE f.user_id=? AND f.game_id=? AND f.deleted_at IS NULL ORDER BY f.name`, userID, gameID)
-	if err != nil {
+	// Copy legacy inline data (if any) into save_blobs before linking rows.
+	if _, err := tx.Exec(`INSERT OR IGNORE INTO save_blobs(sha256,data,size)
+		SELECT sha256,data,size FROM save_files
+		WHERE user_id=? AND game_id=? AND deleted_at IS NULL AND length(data)>0`, userID, gameID); err != nil {
 		return Snapshot{}, err
 	}
-	files := []SnapshotEntry{}
+	var fileCount int
 	var total int64
-	for rows.Next() {
-		var f SnapshotEntry
-		if err := rows.Scan(&f.Name, &f.Data, &f.Size, &f.SHA256, &f.Version); err != nil {
-			rows.Close()
-			return Snapshot{}, err
-		}
-		total += f.Size
-		files = append(files, f)
-	}
-	if err := rows.Close(); err != nil {
+	if err := tx.QueryRow(`SELECT COUNT(*),COALESCE(SUM(size),0) FROM save_files
+		WHERE user_id=? AND game_id=? AND deleted_at IS NULL`, userID, gameID).Scan(&fileCount, &total); err != nil {
 		return Snapshot{}, err
 	}
-	if len(files) == 0 {
+	if fileCount == 0 {
 		return Snapshot{}, errNoSaves
 	}
 
 	res, err := tx.Exec(`INSERT INTO save_snapshots(user_id,game_id,name,note,file_count,total_size,auto,created_at)
-		VALUES(?,?,?,?,?,?,?,?)`, userID, gameID, name, note, len(files), total, boolInt(auto), ts)
+		VALUES(?,?,?,?,?,?,?,?)`, userID, gameID, name, note, fileCount, total, boolInt(auto), ts)
 	if err != nil {
 		return Snapshot{}, err
 	}
 	id, _ := res.LastInsertId()
-	for _, f := range files {
-		if err := putBlobTx(tx, f.SHA256, f.Data); err != nil {
-			return Snapshot{}, err
-		}
-		if _, err := tx.Exec(`INSERT INTO save_snapshot_files(snapshot_id,name,data,size,sha256,version) VALUES(?,?,?,?,?,?)`,
-			id, f.Name, emptyBlob, f.Size, f.SHA256, f.Version); err != nil {
-			return Snapshot{}, err
-		}
+	if _, err := tx.Exec(`INSERT INTO save_snapshot_files(snapshot_id,name,data,size,sha256,version)
+		SELECT ?,name,?,size,sha256,version FROM save_files
+		WHERE user_id=? AND game_id=? AND deleted_at IS NULL ORDER BY name`,
+		id, emptyBlob, userID, gameID); err != nil {
+		return Snapshot{}, err
 	}
 	if err := tx.Commit(); err != nil {
 		return Snapshot{}, err
 	}
-	return Snapshot{ID: id, Name: name, Note: note, FileCount: len(files), TotalSize: total, Auto: auto, CreatedAt: ts}, nil
+	return Snapshot{ID: id, Name: name, Note: note, FileCount: fileCount, TotalSize: total, Auto: auto, CreatedAt: ts}, nil
 }
 
 // CreateAutoSnapshots creates due automatic snapshots for every user/game pair
@@ -365,7 +399,7 @@ func (s *Store) UpdateSnapshot(userID, gameID, snapshotID int64, name, note stri
 	if n, _ := res.RowsAffected(); n == 0 {
 		return Snapshot{}, errNotFound
 	}
-	snap, _, err := s.GetSnapshot(userID, gameID, snapshotID)
+	snap, err := s.GetSnapshotMeta(userID, gameID, snapshotID)
 	return snap, err
 }
 
@@ -387,9 +421,15 @@ func (s *Store) RestoreSnapshot(userID, gameID, snapshotID int64, keep int) ([]s
 		return nil, nil, err
 	}
 
-	rows, err := tx.Query(`SELECT f.name,COALESCE(b.data,f.data),f.size,f.sha256
-		FROM save_snapshot_files f LEFT JOIN save_blobs b ON b.sha256=f.sha256
-		WHERE f.snapshot_id=? ORDER BY f.name`, snapshotID)
+	// Ensure legacy inline snapshot data is present in save_blobs before rows
+	// are linked; normal saves are already content-addressed.
+	if _, err := tx.Exec(`INSERT OR IGNORE INTO save_blobs(sha256,data,size)
+		SELECT sha256,data,size FROM save_snapshot_files
+		WHERE snapshot_id=? AND length(data)>0`, snapshotID); err != nil {
+		return nil, nil, err
+	}
+	rows, err := tx.Query(`SELECT f.name,f.size,f.sha256
+		FROM save_snapshot_files f WHERE f.snapshot_id=? ORDER BY f.name`, snapshotID)
 	if err != nil {
 		return nil, nil, err
 	}
@@ -398,7 +438,7 @@ func (s *Store) RestoreSnapshot(userID, gameID, snapshotID int64, keep int) ([]s
 	var snapTotal int64
 	for rows.Next() {
 		var f SnapshotEntry
-		if err := rows.Scan(&f.Name, &f.Data, &f.Size, &f.SHA256); err != nil {
+		if err := rows.Scan(&f.Name, &f.Size, &f.SHA256); err != nil {
 			rows.Close()
 			return nil, nil, err
 		}
@@ -455,9 +495,6 @@ func (s *Store) RestoreSnapshot(userID, gameID, snapshotID int64, keep int) ([]s
 	restored := []string{}
 	removed := []string{}
 	for _, f := range snapFiles {
-		if err := putBlobTx(tx, f.SHA256, f.Data); err != nil {
-			return nil, nil, err
-		}
 		c, ok := cur[f.Name]
 		if !ok {
 			res, err := tx.Exec(`INSERT INTO save_files(user_id,game_id,name,data,size,sha256,version,deleted_at,created_at,updated_at)
@@ -595,7 +632,7 @@ func (a *App) handleSnapshots(w http.ResponseWriter, r *http.Request, gameID int
 		a.audit(r, &u, "", "snapshot_restore", fmt.Sprintf("游戏 #%d：回滚快照 #%d（恢复 %d，移除 %d）", gameID, sid, len(restored), len(removed)))
 		writeJSON(w, 200, map[string]any{"restored": restored, "removed": removed})
 	case len(parts) == 2 && parts[1] == "download" && r.Method == http.MethodGet:
-		snap, files, err := a.store.GetSnapshot(u.ID, gameID, sid)
+		snap, err := a.store.GetSnapshotMeta(u.ID, gameID, sid)
 		if errors.Is(err, errNotFound) {
 			writeError(w, 404, "快照不存在")
 			return
@@ -608,12 +645,9 @@ func (a *App) handleSnapshots(w http.ResponseWriter, r *http.Request, gameID int
 		w.Header().Set("Content-Disposition", fmt.Sprintf(`attachment; filename="game-%d-snapshot-%d.zip"`, gameID, snap.ID))
 		w.Header().Set("Cache-Control", "no-store")
 		zw := zip.NewWriter(w)
-		for _, f := range files {
-			fw, err := zw.Create(f.Name)
-			if err != nil {
-				return
-			}
-			_, _ = fw.Write(f.Data)
+		if _, err := a.store.WriteSnapshotZip(zw, snap.ID); err != nil {
+			_ = zw.Close()
+			return
 		}
 		_ = zw.Close()
 	default:
@@ -670,7 +704,7 @@ func (a *App) updateSnapshot(w http.ResponseWriter, r *http.Request, u User, gam
 		writeError(w, 400, "请求格式错误")
 		return
 	}
-	snap, _, err := a.store.GetSnapshot(u.ID, gameID, sid)
+	snap, err := a.store.GetSnapshotMeta(u.ID, gameID, sid)
 	if errors.Is(err, errNotFound) {
 		writeError(w, 404, "快照不存在")
 		return

@@ -309,7 +309,7 @@ func (a *App) handleAdminUserSnapshots(w http.ResponseWriter, r *http.Request, u
 		a.audit(r, &admin, "", "admin_snapshot_restore", fmt.Sprintf("%s / 快照 #%d（恢复 %d，移除 %d）", detailPrefix, sid, len(restored), len(removed)))
 		writeJSON(w, 200, map[string]any{"restored": restored, "removed": removed})
 	case len(parts) == 2 && parts[1] == "download" && r.Method == http.MethodGet:
-		snap, files, err := a.store.GetSnapshot(uid, gid, sid)
+		snap, err := a.store.GetSnapshotMeta(uid, gid, sid)
 		if errors.Is(err, errNotFound) {
 			writeError(w, 404, "快照不存在")
 			return
@@ -322,12 +322,9 @@ func (a *App) handleAdminUserSnapshots(w http.ResponseWriter, r *http.Request, u
 		w.Header().Set("Content-Disposition", fmt.Sprintf(`attachment; filename="user-%d-game-%d-snapshot-%d.zip"`, uid, gid, snap.ID))
 		w.Header().Set("Cache-Control", "no-store")
 		zw := zip.NewWriter(w)
-		for _, f := range files {
-			fw, err := zw.Create(f.Name)
-			if err != nil {
-				return
-			}
-			_, _ = fw.Write(f.Data)
+		if _, err := a.store.WriteSnapshotZip(zw, snap.ID); err != nil {
+			_ = zw.Close()
+			return
 		}
 		_ = zw.Close()
 	default:
