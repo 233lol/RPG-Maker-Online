@@ -18,6 +18,18 @@ import {
 import { KEY_OPTIONS } from "./input";
 import { tr } from "./util";
 
+function isDisplayFullscreen(): boolean {
+  try {
+    return (
+      typeof window !== "undefined" &&
+      typeof window.matchMedia === "function" &&
+      window.matchMedia("(display-mode: fullscreen)").matches
+    );
+  } catch {
+    return false;
+  }
+}
+
 const CSS = `
 :host {
   all: initial;
@@ -312,6 +324,10 @@ export class PrefsPanel {
       if ((id as string) in keys) gkeys[id] = (keys as any)[id];
       if (p.gamepadKeys && typeof p.gamepadKeys[id] === "number") gkeys[id] = p.gamepadKeys[id]!;
     }
+    // Installed PWAs launched in display-mode: fullscreen are already
+    // immersive; requesting DOM fullscreen there would trigger the browser's
+    // native fullscreen toast/UI again, so hide the in-game fullscreen toggle.
+    const displayFullscreen = isDisplayFullscreen();
     const keyOptions = (selected: number) =>
       KEY_OPTIONS.map((o) => `<option value="${o.code}"${o.code === selected ? " selected" : ""}>${o.label}</option>`).join("");
     modal.innerHTML = `
@@ -420,7 +436,7 @@ export class PrefsPanel {
         <button type="button" class="btn ghost" data-action="pause">${this.actions.isSyncPaused?.() ? tr("继续同步", "Resume sync") : tr("暂停同步", "Pause sync")}</button>
         <button type="button" class="btn ghost" data-action="edit-layout">${tr("调整触屏布局", "Move touch controls")}</button>
         <button type="button" class="btn ghost" data-action="orientation">${tr("锁定横屏", "Lock landscape")}</button>
-        <button type="button" class="btn ghost" data-action="fullscreen">${document.fullscreenElement ? tr("退出全屏", "Exit fullscreen") : tr("进入全屏", "Enter fullscreen")}</button>
+        ${displayFullscreen ? "" : `<button type="button" class="btn ghost" data-action="fullscreen">${document.fullscreenElement ? tr("退出全屏", "Exit fullscreen") : tr("进入全屏", "Enter fullscreen")}</button>`}
         <button type="button" class="btn ghost" data-action="manager">${tr("返回管理器", "Return to manager")}</button>
         <button type="button" class="btn ghost" data-action="global-defaults">${tr("载入全局默认", "Load global defaults")}</button>
         <button type="button" class="btn ghost" data-action="clear-storage">${tr("清除插件存储", "Clear plugin storage")}</button>

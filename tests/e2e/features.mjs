@@ -124,7 +124,8 @@ async function main() {
   assert.ok((manifestResp.headers()["content-type"] || "").includes("application/manifest+json"), "manifest MIME type");
   const manifest = await manifestResp.json();
   assert.equal(manifest.name, "RPG Maker Online");
-  assert.equal(manifest.display, "standalone");
+  assert.ok(Array.isArray(manifest.display_override), "manifest display_override");
+  assert.ok(manifest.display_override.includes("fullscreen"), "installed PWA launches fullscreen (avoids Chrome Android fullscreen toast)");
   assert.ok(manifest.icons.length >= 3);
   for (const icon of manifest.icons) {
     const r = await req.get(BASE + icon.src);

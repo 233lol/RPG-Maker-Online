@@ -226,7 +226,7 @@ MZ 的保存链路本身是 Promise，但运行时仍按同一套机制处理以
 
 ### 安装到主屏幕（PWA）
 
-管理器站点提供 `manifest.webmanifest`、192/512 图标、maskable 图标与 `apple-touch-icon`。Chrome / Edge 地址栏会出现“安装应用”，iPadOS / Android 浏览器可通过“添加到主屏幕”以独立窗口打开管理器。
+管理器站点提供 `manifest.webmanifest`、192/512 图标、maskable 图标与 `apple-touch-icon`。Chrome / Edge 地址栏会出现“安装应用”，iPadOS / Android 浏览器可通过“添加到主屏幕”以独立窗口打开管理器；安装后的 PWA 优先以 `fullscreen` 模式启动（`display_override: ["fullscreen", "standalone", "minimal-ui"]`），在 Android 上可避开普通 Chrome 标签页通过 Fullscreen API 进入全屏时浏览器自带的底部“退出全屏”提示。普通浏览器标签页里由 Fullscreen API 触发的该提示属于 Chrome 原生界面，网页无法隐藏。
 
 Service Worker（`/sw.js`）只在生产构建中注册：
 
@@ -352,7 +352,7 @@ server {
 - 存档摘要解析是尽力而为：经过深度魔改、额外加密的存档可能只显示文件名；可识别的槽位/自动存档若无法解析会标记为“未识别存档格式”；成员名优先读取存档中的运行时角色名（支持事件/插件动态改名），缺失时回退到 `Actors.json` 或“角色 N”；地点优先使用存档中保存的动态地图显示名（`map._displayName`），否则取当前地图在 `MapInfos.json` 中的名称。
 - 离线 PWA 外壳只保证管理器界面可打开，不提供离线游戏或离线存档编辑。
 - 虚拟手柄默认使用 MV/MZ 键位（Z / X / Esc / Shift / 方向键），可在游戏内“运行设置”中切换左手布局、自定义虚拟按键映射、启用原生手柄，并按需开启 F5/F8 调试键或配置额外按键；如果游戏插件完全重写了按键映射，可能需要进一步调整设置（也可导入其他游戏导出的配置 JSON）。
-- iOS Safari 对非视频元素不提供标准全屏 API；可通过“添加到主屏幕”获得更沉浸的显示效果。横屏或全屏时请保持设备方向解锁。
+- iOS Safari 对非视频元素不提供标准全屏 API；可通过“添加到主屏幕”获得更沉浸的显示效果。横屏或全屏时请保持设备方向解锁。Android Chrome 在普通标签页中通过 Fullscreen API 进入全屏时会显示浏览器自带的底部“退出全屏”提示，网页无法隐藏；可“添加到主屏幕”后从主屏幕图标启动 PWA 全屏模式避开该提示。
 - 单机与中小规模多用户使用 SQLite（单连接、WAL）足够；更大规模需要替换为 PostgreSQL 等存储层。
 - 未实现 OIDC / 反向代理单点登录、存档加密存储等高级安全功能；TOTP 两步验证为可选功能（未开启时仅需密码）。登录限流为单进程内存计数（重启后清零，部署在反向代理后时按代理看到的连接来源 IP 计数），公网部署请放在 HTTPS 后并限制不必要的访问。
 
