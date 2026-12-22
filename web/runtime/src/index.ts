@@ -13,6 +13,7 @@ import { VirtualFS } from "./vfs";
 import { installStorageScope } from "./scope_storage";
 import { installPathModeAssetRewrite } from "./url_base";
 import { cheatDiagnostics, isCheatMenuOpen, isCheatMenuReady, openCheatMenu, toggleCheatMenu } from "./cheat_control";
+import { installAudioUnlock } from "./audio_unlock";
 
 interface Boot {
   game: { id: number; key: string; name: string; engine: string };
@@ -144,58 +145,6 @@ declare global {
   installStorageScope(boot.game.key, boot.base);
   const assetBase = (boot.base || "").replace(/\/+$/, "");
   installPathModeAssetRewrite(assetBase);
-
-  // ---------- audio autoplay unlock tracking ----------
-  const audioContexts: any[] = [];
-  const pendingMedia: any[] = [];
-  try {
-    const mediaProto: any = typeof HTMLMediaElement !== "undefined" ? HTMLMediaElement.prototype : null;
-    if (mediaProto && typeof mediaProto.play === "function" && !mediaProto.__rmoWrapped) {
-      const originalPlay = mediaProto.play;
-      mediaProto.play = function (this: any, ...args: any[]) {
-        const result = originalPlay.apply(this, args);
-        if (result && typeof result.catch === "function") {
-          result.catch((err: any) => {
-            if (err && (err.name === "NotAllowedError" || /user gesture|interact/i.test(String(err.message || "")))) {
-              try {
-                if (!pendingMedia.includes(this)) pendingMedia.push(this);
-              } catch {
-                /* ignore */
-              }
-            }
-          });
-        }
-        return result;
-      };
-      mediaProto.__rmoWrapped = true;
-    }
-  } catch {
-    /* ignore */
-  }
-  try {
-    const OrigAudioContext: any = (window as any).AudioContext || (window as any).webkitAudioContext;
-    if (typeof OrigAudioContext === "function") {
-      const WrappedAudioContext: any = function (this: any, ...args: any[]) {
-        const ctx = new OrigAudioContext(...args);
-        try {
-          audioContexts.push(ctx);
-        } catch {
-          /* ignore */
-        }
-        return ctx;
-      };
-      WrappedAudioContext.prototype = OrigAudioContext.prototype;
-      try {
-        Object.setPrototypeOf(WrappedAudioContext, OrigAudioContext);
-      } catch {
-        /* ignore */
-      }
-      (window as any).AudioContext = WrappedAudioContext;
-      if ((window as any).webkitAudioContext) (window as any).webkitAudioContext = WrappedAudioContext;
-    }
-  } catch {
-    /* ignore */
-  }
 
   // ---------- initial files from the server snapshot ----------
   const initial = (boot.files || []).map((f) => ({
@@ -389,37 +338,7 @@ declare global {
   // ---------- sync status UI ----------
   ui = new RuntimeUI(syncer, boot.managerUrl || "/");
   syncer.subscribe((snap: SyncSnapshot) => ui?.update(snap));
-
-  let audioUnlocked = false;
-  const unlockAudio = () => {
-    if (audioUnlocked) return;
-    audioUnlocked = true;
-    for (const ctx of audioContexts) {
-      try {
-        if (ctx && ctx.state === "suspended" && typeof ctx.resume === "function") void ctx.resume();
-      } catch {
-        /* ignore */
-      }
-    }
-    for (const el of pendingMedia.splice(0)) {
-      try {
-        const p = el?.play?.();
-        if (p && typeof p.catch === "function") p.catch(() => {});
-      } catch {
-        /* ignore */
-      }
-    }
-    ui?.hideAudioHint();
-  };
-  document.addEventListener("pointerdown", unlockAudio, true);
-  document.addEventListener("touchstart", unlockAudio, { capture: true, passive: true } as any);
-  document.addEventListener("keydown", unlockAudio, true);
-  const checkAudioHint = () => {
-    if (audioUnlocked) return;
-    if (pendingMedia.length > 0 || audioContexts.some((ctx) => ctx && ctx.state === "suspended")) ui?.showAudioHint();
-  };
-  window.setTimeout(checkAudioHint, 600);
-  window.setInterval(checkAudioHint, 1200);
+  installAudioUnlock(window, document, () => ui);
 
   // ---------- plugin localStorage / IndexedDB cloud sync ----------
   const storageSyncer = new StorageSyncer(boot);

@@ -1,0 +1,182 @@
+// Unlock browser audio after a real user activation.
+//
+// Android Chrome follows the HTML user-activation rules strictly: for touch
+// input only `pointerup`/`touchend` (not `pointerdown`/`touchstart`) grants
+// activation. RPG Maker creates/suspends its AudioContext during boot, and the
+// runtime's shadow-host controls stop propagation before the engine's own
+// bubble-phase `touchend` handler on document, so the runtime must listen in
+// the capture phase and keep retrying instead of unlocking only once.
+
+export interface AudioHintTarget {
+  showAudioHint(): void;
+  hideAudioHint(): void;
+}
+
+export interface AudioUnlockHandle {
+  /** Attempts to resume suspended AudioContexts and replay blocked media. */
+  unlock(): void;
+  /** True while autoplay is still blocking some audio. */
+  isLocked(): boolean;
+  contexts: any[];
+  pendingMedia: any[];
+}
+
+function isNotAllowedError(err: any): boolean {
+  return !!err && (err.name === "NotAllowedError" || /user gesture|interact/i.test(String(err.message || "")));
+}
+
+export function installAudioUnlock(
+  win: any,
+  doc: any,
+  getHint: () => AudioHintTarget | null
+): AudioUnlockHandle {
+  const contexts: any[] = [];
+  const pendingMedia: any[] = [];
+  let gestureSeen = false;
+
+  const swallow = (p: any) => {
+    if (p && typeof p.then === "function") {
+      try {
+        p.then(
+          () => {},
+          () => {}
+        );
+      } catch {
+        /* ignore */
+      }
+    }
+  };
+
+  const tryResume = (ctx: any) => {
+    try {
+      if (!ctx || ctx.state !== "suspended" || typeof ctx.resume !== "function") return;
+      swallow(ctx.resume());
+    } catch {
+      /* ignore */
+    }
+  };
+
+  const tryPlay = (el: any) => {
+    try {
+      swallow(el?.play?.());
+    } catch {
+      /* ignore */
+    }
+  };
+
+  try {
+    const mediaProto: any = win.HTMLMediaElement ? win.HTMLMediaElement.prototype : null;
+    if (mediaProto && typeof mediaProto.play === "function" && !mediaProto.__rmoWrapped) {
+      const originalPlay = mediaProto.play;
+      mediaProto.play = function (this: any, ...args: any[]) {
+        const result = originalPlay.apply(this, args);
+        if (result && typeof result.catch === "function") {
+          result.catch((err: any) => {
+            if (isNotAllowedError(err)) {
+              try {
+                if (!pendingMedia.includes(this)) pendingMedia.push(this);
+              } catch {
+                /* ignore */
+              }
+            }
+          });
+        }
+        return result;
+      };
+      mediaProto.__rmoWrapped = true;
+    }
+  } catch {
+    /* ignore */
+  }
+
+  try {
+    const OrigAudioContext: any = win.AudioContext || win.webkitAudioContext;
+    if (typeof OrigAudioContext === "function") {
+      const WrappedAudioContext: any = function (this: any, ...args: any[]) {
+        const ctx = new OrigAudioContext(...args);
+        try {
+          contexts.push(ctx);
+          // If activation already happened, lazily-created contexts should not
+          // stay suspended forever waiting for another gesture.
+          if (gestureSeen) tryResume(ctx);
+        } catch {
+          /* ignore */
+        }
+        return ctx;
+      };
+      WrappedAudioContext.prototype = OrigAudioContext.prototype;
+      try {
+        Object.setPrototypeOf(WrappedAudioContext, OrigAudioContext);
+      } catch {
+        /* ignore */
+      }
+      win.AudioContext = WrappedAudioContext;
+      if (win.webkitAudioContext) win.webkitAudioContext = WrappedAudioContext;
+    }
+  } catch {
+    /* ignore */
+  }
+
+  const isLocked = () =>
+    pendingMedia.length > 0 || contexts.some((ctx) => !!ctx && ctx.state === "suspended");
+
+  const hideIfRunning = () => {
+    if (!isLocked()) {
+      try {
+        getHint()?.hideAudioHint();
+      } catch {
+        /* ignore */
+      }
+    }
+  };
+
+  const unlock = () => {
+    gestureSeen = true;
+    for (const ctx of contexts) tryResume(ctx);
+    for (const el of pendingMedia.splice(0)) tryPlay(el);
+    // resume()/play() settle asynchronously; re-check shortly after.
+    try {
+      if (typeof win.setTimeout === "function") win.setTimeout(hideIfRunning, 400);
+    } catch {
+      /* ignore */
+    }
+  };
+
+  const onGesture = (e?: any) => {
+    // Activation for mouse happens on pointerdown, but touch/pen activation
+    // only happens on pointerup/touchend. Don't consume the gesture early.
+    if (e && e.type === "pointerdown" && e.pointerType && e.pointerType !== "mouse") return;
+    unlock();
+  };
+
+  for (const type of ["pointerdown", "pointerup", "mousedown", "touchend", "click", "keydown"]) {
+    try {
+      doc.addEventListener(type, onGesture, { capture: true, passive: true });
+    } catch {
+      try {
+        doc.addEventListener(type, onGesture, true);
+      } catch {
+        /* ignore */
+      }
+    }
+  }
+
+  const checkAudioHint = () => {
+    try {
+      const hint = getHint();
+      if (!hint) return;
+      if (isLocked()) hint.showAudioHint();
+      else hint.hideAudioHint();
+    } catch {
+      /* ignore */
+    }
+  };
+  try {
+    if (typeof win.setTimeout === "function") win.setTimeout(checkAudioHint, 600);
+    if (typeof win.setInterval === "function") win.setInterval(checkAudioHint, 1200);
+  } catch {
+    /* ignore */
+  }
+
+  return { unlock, isLocked, contexts, pendingMedia };
+}
