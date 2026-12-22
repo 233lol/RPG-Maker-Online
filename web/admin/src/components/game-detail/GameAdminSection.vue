@@ -34,14 +34,12 @@ const accessGroups = ref<UserGroup[]>([]);
 const accessLoading = ref(false);
 const accessSaving = ref(false);
 const assignableUsers = computed(() => accessUsers.value.filter((u) => u.role !== "admin"));
-const assignableGroups = computed(() =>
-  [...accessGroups.value].sort((a, b) => a.name.localeCompare(b.name, "zh-Hans-CN")),
-);
+const assignableGroups = computed(() => [...accessGroups.value].sort((a, b) => a.name.localeCompare(b.name, "zh-Hans-CN")));
 const accessDirty = computed(
   () =>
     accessMode.value !== accessLoadedMode.value ||
     (accessMode.value === "restricted" &&
-      (!sameIds(accessUserIds.value, accessLoadedIds.value) || !sameIds(accessGroupIds.value, accessLoadedGroupIds.value))),
+      (!sameIds(accessUserIds.value, accessLoadedIds.value) || !sameIds(accessGroupIds.value, accessLoadedGroupIds.value)))
 );
 
 function normalizeIds(ids: number[]): number[] {
@@ -114,7 +112,9 @@ async function saveAccess() {
 async function importLocalSaves() {
   try {
     await ElMessageBox.confirm(
-      t("将读取原始游戏目录下 save 文件夹中的存档文件，并导入 / 覆盖到当前管理员账号的云端存档。原目录中的文件只会被读取，不会被修改或删除；被覆盖的云端存档仍保留在历史版本中。"),
+      t(
+        "将读取原始游戏目录下 save 文件夹中的存档文件，并导入 / 覆盖到当前管理员账号的云端存档。原目录中的文件只会被读取，不会被修改或删除；被覆盖的云端存档仍保留在历史版本中。"
+      ),
       t("导入原目录存档"),
       { type: "warning", confirmButtonText: t("开始导入"), cancelButtonText: t("取消") }
     );
@@ -239,16 +239,30 @@ watch(
       </div>
     </div>
     <dl class="kv">
-      <div><dt>{{ t("原始目录") }}</dt><dd class="mono">{{ detail.game.root_path }}</dd></div>
-      <div><dt>{{ t("Web 根目录") }}</dt><dd class="mono">{{ detail.game.web_root }}/</dd></div>
-      <div><dt>{{ t("游戏 Key") }}</dt><dd class="mono">{{ detail.game.key }}</dd></div>
-      <div><dt>{{ t("单文件上限") }}</dt><dd>{{ Math.round(detail.max_save_bytes / 1024 / 1024) }} MB</dd></div>
+      <div>
+        <dt>{{ t("原始目录") }}</dt>
+        <dd class="mono">{{ detail.game.root_path }}</dd>
+      </div>
+      <div>
+        <dt>{{ t("Web 根目录") }}</dt>
+        <dd class="mono">{{ detail.game.web_root }}/</dd>
+      </div>
+      <div>
+        <dt>{{ t("游戏 Key") }}</dt>
+        <dd class="mono">{{ detail.game.key }}</dd>
+      </div>
+      <div>
+        <dt>{{ t("单文件上限") }}</dt>
+        <dd>{{ Math.round(detail.max_save_bytes / 1024 / 1024) }} MB</dd>
+      </div>
     </dl>
     <div class="access-card">
       <div class="access-head">
         <div>
           <h3 class="access-title">{{ t("访问权限") }}</h3>
-          <p class="access-sub">{{ t("控制哪些玩家或用户分组可以在游戏库看到并启动这个游戏；玩家直接授权或属于任一授权分组即可访问，管理员始终可见。") }}</p>
+          <p class="access-sub">
+            {{ t("控制哪些玩家或用户分组可以在游戏库看到并启动这个游戏；玩家直接授权或属于任一授权分组即可访问，管理员始终可见。") }}
+          </p>
         </div>
         <el-radio-group v-model="accessMode" size="small" :disabled="accessLoading || accessSaving">
           <el-radio-button value="public">{{ t("所有玩家") }}</el-radio-button>
@@ -309,9 +323,7 @@ watch(
         <el-button size="small" :loading="compatLoading" @click="loadCompat">{{ t("刷新") }}</el-button>
       </div>
       <div v-if="compatModules.length" class="compat-mods">
-        <el-tag v-for="m in compatModules" :key="m.module" type="warning" effect="plain">
-          {{ m.module }} × {{ m.count }}
-        </el-tag>
+        <el-tag v-for="m in compatModules" :key="m.module" type="warning" effect="plain"> {{ m.module }} × {{ m.count }} </el-tag>
       </div>
       <div v-else class="compat-ok">{{ t("暂未发现缺失模块") }}</div>
       <div v-if="compatHasEmbeddedCheat" class="compat-toggle">
@@ -329,7 +341,9 @@ watch(
           <el-option :label="t('信息')" value="info" />
         </el-select>
         <el-button size="small" :loading="eventsLoading" @click="loadEvents(false)">{{ t("刷新") }}</el-button>
-        <el-button size="small" type="danger" plain :disabled="!events.length || eventsLoading" @click="clearEvents">{{ t("清空") }}</el-button>
+        <el-button size="small" type="danger" plain :disabled="!events.length || eventsLoading" @click="clearEvents">{{
+          t("清空")
+        }}</el-button>
       </div>
     </div>
     <div v-if="events.length" class="event-list">

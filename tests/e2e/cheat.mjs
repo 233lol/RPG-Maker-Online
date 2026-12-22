@@ -8,8 +8,7 @@ import { baseUrl, launchBrowser, apiLogin, SHOTS } from "./common.mjs";
 
 const BASE = baseUrl("http://localhost:8090");
 const MV_ROOT = process.env.RMO_MV_ROOT || "C:\\Users\\fjf\\Desktop\\game\\CallGate";
-const MZ_ROOT =
-  process.env.RMO_MZ_ROOT || "C:\\Users\\fjf\\Desktop\\game\\Chronicles of Pleasure with Monster Girls in Another World-1.00";
+const MZ_ROOT = process.env.RMO_MZ_ROOT || "C:\\Users\\fjf\\Desktop\\game\\Chronicles of Pleasure with Monster Girls in Another World-1.00";
 
 async function main() {
   const mvCheatBefore = fs.existsSync(path.join(MV_ROOT, "www", "cheat"));
@@ -41,10 +40,18 @@ async function main() {
     });
     await page.goto(loc.href, { waitUntil: "domcontentloaded" });
     await page.waitForFunction(() => !!window.__RMO__, null, { timeout: 20000 });
-    await page.waitForFunction(() => {
-      return typeof SceneManager !== "undefined" && SceneManager._scene && typeof Input !== "undefined" && Input._currentState;
-    }, null, { timeout: 30000 });
-    await page.waitForFunction(() => window.__CHEAT_APPLIED__ === true && !!document.querySelector('link[href="cheat/css/main.css"]'), null, { timeout: 20000 });
+    await page.waitForFunction(
+      () => {
+        return typeof SceneManager !== "undefined" && SceneManager._scene && typeof Input !== "undefined" && Input._currentState;
+      },
+      null,
+      { timeout: 30000 }
+    );
+    await page.waitForFunction(
+      () => window.__CHEAT_APPLIED__ === true && !!document.querySelector('link[href="cheat/css/main.css"]'),
+      null,
+      { timeout: 20000 }
+    );
     await page.waitForTimeout(2500);
 
     const state = await page.evaluate(() => {
@@ -54,8 +61,22 @@ async function main() {
       const root = document.querySelector(".v-application");
       return {
         applied: window.__CHEAT_APPLIED__ === true,
-        app: app ? { children: app.children.length, display: getComputedStyle(app).display, visibility: getComputedStyle(app).visibility, opacity: getComputedStyle(app).opacity, rect: [Math.round(app.getBoundingClientRect().width), Math.round(app.getBoundingClientRect().height)] } : null,
-        vApp: root ? { display: getComputedStyle(root).display, visibility: getComputedStyle(root).visibility, text: (root.innerText || "").slice(0, 300) } : null,
+        app: app
+          ? {
+              children: app.children.length,
+              display: getComputedStyle(app).display,
+              visibility: getComputedStyle(app).visibility,
+              opacity: getComputedStyle(app).opacity,
+              rect: [Math.round(app.getBoundingClientRect().width), Math.round(app.getBoundingClientRect().height)],
+            }
+          : null,
+        vApp: root
+          ? {
+              display: getComputedStyle(root).display,
+              visibility: getComputedStyle(root).visibility,
+              text: (root.innerText || "").slice(0, 300),
+            }
+          : null,
         links,
         scripts,
         rmo: !!window.__RMO__,
@@ -64,11 +85,24 @@ async function main() {
         gameTitle: window.__RMO__?.boot?.game?.name,
       };
     });
-    console.log("  loaded:", JSON.stringify({ applied: state.applied, app: state.app, links: state.links.length, scripts: state.scripts, scene: state.scene, sync: state.sync.state }));
+    console.log(
+      "  loaded:",
+      JSON.stringify({
+        applied: state.applied,
+        app: state.app,
+        links: state.links.length,
+        scripts: state.scripts,
+        scene: state.scene,
+        sync: state.sync.state,
+      })
+    );
     assert.equal(state.applied, true, "cheat import.js executed");
     assert.ok(state.app, "#app container created by cheat plugin");
     assert.ok(state.links.length >= 4, "cheat stylesheets injected");
-    assert.ok(state.scripts.some((s) => s.includes("cheat/init/setup.js")), "cheat setup.js module requested");
+    assert.ok(
+      state.scripts.some((s) => s.includes("cheat/init/setup.js")),
+      "cheat setup.js module requested"
+    );
     assert.equal(state.rmo, true, "RMO runtime still active");
 
     // While the cheat window is closed its full-screen #app layer must not
@@ -109,7 +143,15 @@ async function main() {
         hasCheatText: /作弊|修改|Cheat|角色|数据库|全局变量/.test(visibleText),
       };
     });
-    console.log("  after Ctrl+C:", JSON.stringify({ overlayCount: opened.overlayCount, vApp: opened.vApp, hasCheatText: opened.hasCheatText, text: opened.textSample.slice(0, 160) }));
+    console.log(
+      "  after Ctrl+C:",
+      JSON.stringify({
+        overlayCount: opened.overlayCount,
+        vApp: opened.vApp,
+        hasCheatText: opened.hasCheatText,
+        text: opened.textSample.slice(0, 160),
+      })
+    );
     assert.ok(opened.hasCheatText && opened.overlayCount > 0, "cheat UI should be visible after Ctrl+C");
     await page.screenshot({ path: path.join(SHOTS, `rmo-cheat-${game.engine}.png`) });
 
@@ -138,9 +180,20 @@ async function main() {
       assert.equal(r.status(), 200, `${p} status`);
       assert.ok(body.includes(marker), `${p} marker ${marker}`);
     }
-    console.log("  embedded assets served:", [...new Set(cheatResponses)].filter((r) => !r.startsWith("200")).length === 0 ? "all requests 200" : [...new Set(cheatResponses)].join(", "));
-    assert.ok(cheatResponses.some((r) => r === "200 /cheat/init/import.js"), "browser loaded embedded import.js");
-    assert.ok(cheatResponses.some((r) => r === "200 /cheat/init/setup.js"), "browser loaded embedded setup.js");
+    console.log(
+      "  embedded assets served:",
+      [...new Set(cheatResponses)].filter((r) => !r.startsWith("200")).length === 0
+        ? "all requests 200"
+        : [...new Set(cheatResponses)].join(", ")
+    );
+    assert.ok(
+      cheatResponses.some((r) => r === "200 /cheat/init/import.js"),
+      "browser loaded embedded import.js"
+    );
+    assert.ok(
+      cheatResponses.some((r) => r === "200 /cheat/init/setup.js"),
+      "browser loaded embedded setup.js"
+    );
     if (errors.length) console.log("  page errors:", [...new Set(errors)].slice(0, 5));
     await page.close();
   }

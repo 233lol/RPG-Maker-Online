@@ -95,8 +95,8 @@ export function parse(p: string) {
 }
 
 export function format(obj: { root?: string; dir?: string; base?: string; name?: string; ext?: string }): string {
-  let base = obj.base || (obj.name ? obj.name + (obj.ext || "") : "");
-  let dir = obj.dir || "";
+  const base = obj.base || (obj.name ? obj.name + (obj.ext || "") : "");
+  const dir = obj.dir || "";
   if (dir && base) return normalize(dir + "/" + base);
   return normalize(dir || base || obj.root || ".");
 }

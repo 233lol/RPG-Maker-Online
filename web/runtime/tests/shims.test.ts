@@ -196,13 +196,15 @@ test("http/https/net/dns shims use fetch and validate addresses", async () => {
   };
   try {
     const getData = await new Promise<string>((resolve, reject) => {
-      httpShim.get("http://example.com/a?x=1", (res: any) => {
-        let out = "";
-        res.setEncoding("utf8");
-        res.on("error", reject);
-        res.on("data", (c: any) => (out += c));
-        res.on("end", () => resolve(out));
-      }).on("error", reject);
+      httpShim
+        .get("http://example.com/a?x=1", (res: any) => {
+          let out = "";
+          res.setEncoding("utf8");
+          res.on("error", reject);
+          res.on("data", (c: any) => (out += c));
+          res.on("end", () => resolve(out));
+        })
+        .on("error", reject);
     });
     assert.equal(getData, "ok:GET:");
     assert.equal(seen[0].url, "http://example.com/a?x=1");

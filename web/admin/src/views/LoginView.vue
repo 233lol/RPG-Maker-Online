@@ -77,9 +77,10 @@ async function submit() {
   try {
     const res = await api<{ user?: User; totp_required?: boolean; challenge?: string }>(mode.value === "login" ? "/login" : "/register", {
       method: "POST",
-      body: mode.value === "register"
-        ? { username: form.username.trim(), password: form.password, invite_code: inviteCode.value.trim() }
-        : { username: form.username.trim(), password: form.password },
+      body:
+        mode.value === "register"
+          ? { username: form.username.trim(), password: form.password, invite_code: inviteCode.value.trim() }
+          : { username: form.username.trim(), password: form.password },
     });
     if (res.totp_required && res.challenge) {
       challenge.value = res.challenge;
@@ -118,20 +119,19 @@ async function submit() {
 
     <h1>{{ totpRequired ? t("登录验证") : mode === "login" ? t("欢迎回来") : t("注册新账号") }}</h1>
     <p class="lead">
-      {{ totpRequired ? t("请输入验证器中的 6 位验证码，或使用一个恢复码。") : mode === "login" ? t("登录后即可在浏览器中运行 RPG Maker MV / MZ 游戏，并从任意设备继续你的云端存档。") : t("注册后即可游玩游戏库中的游戏，存档按账号隔离保存在服务端。") }}
+      {{
+        totpRequired
+          ? t("请输入验证器中的 6 位验证码，或使用一个恢复码。")
+          : mode === "login"
+            ? t("登录后即可在浏览器中运行 RPG Maker MV / MZ 游戏，并从任意设备继续你的云端存档。")
+            : t("注册后即可游玩游戏库中的游戏，存档按账号隔离保存在服务端。")
+      }}
     </p>
 
     <div v-if="error" class="auth-error">{{ error }}</div>
     <el-form v-if="totpRequired" label-position="top" @submit.prevent="submit">
       <el-form-item :label="t('验证码或恢复码')">
-        <el-input
-          v-model="code"
-          size="large"
-          :placeholder="t('验证码或恢复码')"
-          autocomplete="one-time-code"
-          inputmode="text"
-          autofocus
-        />
+        <el-input v-model="code" size="large" :placeholder="t('验证码或恢复码')" autocomplete="one-time-code" inputmode="text" autofocus />
       </el-form-item>
       <el-button type="primary" native-type="submit" :loading="loading">
         {{ t("验证并登录") }}
@@ -152,12 +152,7 @@ async function submit() {
         />
       </el-form-item>
       <el-form-item v-if="mode === 'register' && auth.registerInviteRequired" :label="t('邀请码')">
-        <el-input
-          v-model="inviteCode"
-          size="large"
-          :placeholder="t('请输入邀请码')"
-          autocomplete="off"
-        />
+        <el-input v-model="inviteCode" size="large" :placeholder="t('请输入邀请码')" autocomplete="off" />
       </el-form-item>
       <el-button type="primary" native-type="submit" :loading="loading">
         {{ mode === "login" ? t("登录") : t("注册并登录") }}
@@ -169,10 +164,24 @@ async function submit() {
     </div>
     <div v-else-if="showRegister" class="auth-switch">
       <template v-if="mode === 'login'">
-        {{ t("还没有账号？") }}<a @click="mode = 'register'; error = ''">{{ t("立即注册") }}</a>
+        {{ t("还没有账号？")
+        }}<a
+          @click="
+            mode = 'register';
+            error = '';
+          "
+          >{{ t("立即注册") }}</a
+        >
       </template>
       <template v-else>
-        {{ t("已有账号？") }}<a @click="mode = 'login'; error = ''">{{ t("返回登录") }}</a>
+        {{ t("已有账号？")
+        }}<a
+          @click="
+            mode = 'login';
+            error = '';
+          "
+          >{{ t("返回登录") }}</a
+        >
       </template>
     </div>
     <div class="auth-foot">{{ t("存档自动保存到服务端数据库，换浏览器也能继续游玩。") }}</div>

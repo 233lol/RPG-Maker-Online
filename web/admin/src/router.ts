@@ -1,6 +1,6 @@
 import { createRouter, createWebHistory } from "vue-router";
 import { auth, refreshStatus } from "./api";
-import { locale, t } from "./i18n";
+import { t } from "./i18n";
 // Route components are code-split so the initial manager shell only loads the
 // view that is actually opened (important on mobile/tablet connections).
 const SetupView = () => import("./views/SetupView.vue");
@@ -27,10 +27,20 @@ const router = createRouter({
     { path: "/games/:id(\\d+)", name: "game", component: GameDetailView, meta: { auth: true, title: "游戏详情" } },
     { path: "/admin/overview", name: "admin-overview", component: AdminOverviewView, meta: { auth: true, admin: true, title: "管理概览" } },
     { path: "/admin/games", name: "admin-games", component: AdminGamesView, meta: { auth: true, admin: true, title: "游戏管理" } },
-    { path: "/admin/announcements", name: "admin-announcements", component: AdminAnnouncementsView, meta: { auth: true, admin: true, title: "公告管理" } },
+    {
+      path: "/admin/announcements",
+      name: "admin-announcements",
+      component: AdminAnnouncementsView,
+      meta: { auth: true, admin: true, title: "公告管理" },
+    },
     { path: "/admin/users", name: "admin-users", component: AdminUsersView, meta: { auth: true, admin: true, title: "用户管理" } },
     { path: "/admin/groups", name: "admin-groups", component: AdminGroupsView, meta: { auth: true, admin: true, title: "用户分组" } },
-    { path: "/admin/users/:id(\\d+)/saves", name: "admin-user-saves", component: AdminUserSavesView, meta: { auth: true, admin: true, title: "用户存档" } },
+    {
+      path: "/admin/users/:id(\\d+)/saves",
+      name: "admin-user-saves",
+      component: AdminUserSavesView,
+      meta: { auth: true, admin: true, title: "用户存档" },
+    },
     { path: "/admin/audit", name: "admin-audit", component: AdminAuditView, meta: { auth: true, admin: true, title: "审计日志" } },
     { path: "/:pathMatch(.*)*", redirect: "/library" },
   ],

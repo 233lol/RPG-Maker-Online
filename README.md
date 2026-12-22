@@ -38,6 +38,7 @@
 git submodule update --init --recursive
 
 # 1. 构建作弊 UI、前端与运行时（产物生成到 third_party/.../cheat 与 web/*/dist）
+pnpm install
 pnpm --dir web/runtime install
 pnpm --dir web/admin install
 pnpm run check
@@ -375,7 +376,7 @@ server {
 
 ## 测试
 
-CI（`.github/workflows/ci.yml`）除运行 Go 测试、前端类型检查/构建与单测、合成夹具 API/浏览器回归外，还会执行 `gofmt` 检查、`go vet ./...` 以及 i18n 完整性单测，提交前可先在本地运行 `gofmt -l *.go`、`go vet ./...` 与 `pnpm --dir web/admin test`。
+CI（`.github/workflows/ci.yml`）除运行 Go 测试、前端类型检查/构建与单测、合成夹具 API/浏览器回归外，还会执行 `gofmt` 检查、`go vet ./...`、ESLint/Prettier 检查以及 i18n 完整性单测；提交前可先在本地运行 `gofmt -l *.go`、`go vet ./...`、`pnpm run lint`、`pnpm run format:check`、`pnpm --dir web/admin test` 与 `pnpm --dir web/runtime test`。
 
 ```powershell
 go test ./...                       # Go 单元/集成测试（无需真实游戏）

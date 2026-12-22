@@ -28,7 +28,10 @@ class MiniEmitter {
   }
   off(event: string, fn: Function) {
     const arr = this.listeners.get(event) || [];
-    this.listeners.set(event, arr.filter((f) => f !== fn));
+    this.listeners.set(
+      event,
+      arr.filter((f) => f !== fn)
+    );
     return this;
   }
   removeListener(event: string, fn: Function) {
@@ -172,7 +175,7 @@ export interface ClientRequestLike extends MiniEmitter {
 }
 
 function parseRequestArgs(defaultProtocol: string, args: any[]) {
-  let urlArg = args[0];
+  const urlArg = args[0];
   let options: any = {};
   let callback: Function | undefined;
   for (let i = 1; i < args.length; i++) {
@@ -330,7 +333,8 @@ class ClientRequest extends MiniEmitter implements ClientRequestLike {
       } catch {
         /* ignore */
       }
-      const buf = method === "HEAD" || res.status === 204 || res.status === 304 ? new Uint8Array(0) : new Uint8Array(await res.arrayBuffer());
+      const buf =
+        method === "HEAD" || res.status === 204 || res.status === 304 ? new Uint8Array(0) : new Uint8Array(await res.arrayBuffer());
       const incoming = new IncomingMessage({ status: res.status, statusText: res.statusText, headers: headerObj, body: buf });
       this.emit("response", incoming);
     } catch (e: any) {
@@ -388,9 +392,7 @@ const STATUS_CODES: Record<number, string> = {
   503: "Service Unavailable",
 };
 
-const METHODS = [
-  "GET", "POST", "PUT", "DELETE", "PATCH", "HEAD", "OPTIONS", "TRACE", "CONNECT",
-];
+const METHODS = ["GET", "POST", "PUT", "DELETE", "PATCH", "HEAD", "OPTIONS", "TRACE", "CONNECT"];
 
 class Agent extends MiniEmitter {
   maxSockets = 1;
@@ -593,4 +595,3 @@ export const dnsShim = {
     return "verbatim";
   },
 };
-

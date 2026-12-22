@@ -36,7 +36,10 @@ test("normalizePrefs keeps valid fields and drops invalid key codes", () => {
     touchPadOffset: { x: 20, y: -10 },
     touchActionsOffset: { x: 3000, y: 5 },
     buttonSizes: { a: "large", b: "normal" },
-    extraKeys: [{ code: 117, label: "F6" }, { code: 118, label: "K118" }],
+    extraKeys: [
+      { code: 117, label: "F6" },
+      { code: 118, label: "K118" },
+    ],
     gamepad: false,
     gamepadDeadzone: "high",
     gamepadVibration: false,
@@ -101,13 +104,7 @@ test("PrefsStore merges global defaults and can save or reset them", async () =>
     return { ok: true, status: 200, json: async () => ({ version: calls.length }) };
   };
   try {
-    const store = new PrefsStore(
-      "/_rmo/api",
-      { touch: "off" },
-      2,
-      { layout: "left", keys: { a: 67 }, touch: "on", hideStatus: true },
-      5
-    );
+    const store = new PrefsStore("/_rmo/api", { touch: "off" }, 2, { layout: "left", keys: { a: 67 }, touch: "on", hideStatus: true }, 5);
     assert.equal(store.prefs.touch, "off");
     assert.equal(store.prefs.layout, "left");
     assert.equal(store.prefs.keys?.a, 67);
@@ -221,8 +218,16 @@ test("VirtualFS lists and detects real asset directories through dirLoader", () 
     (rel) => (rel === "data/System.json" ? new Uint8Array([1]) : null),
     (rel) => {
       dirCalls.push(rel);
-      if (rel === "") return [{ name: "data", dir: true }, { name: "index.html", dir: false }];
-      if (rel === "data") return [{ name: "System.json", dir: false }, { name: "maps", dir: true }];
+      if (rel === "")
+        return [
+          { name: "data", dir: true },
+          { name: "index.html", dir: false },
+        ];
+      if (rel === "data")
+        return [
+          { name: "System.json", dir: false },
+          { name: "maps", dir: true },
+        ];
       return null;
     }
   );

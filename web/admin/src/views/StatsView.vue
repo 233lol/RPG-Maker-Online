@@ -31,9 +31,7 @@ async function load() {
   }
 }
 
-const current = computed<PlaytimeReport | null>(() =>
-  scope.value === "all" && isAdmin.value ? globalReport.value : report.value
-);
+const current = computed<PlaytimeReport | null>(() => (scope.value === "all" && isAdmin.value ? globalReport.value : report.value));
 const maxDaily = computed(() => Math.max(1, ...(current.value?.daily || []).map((d) => d.seconds)));
 const avgDaily = computed(() => {
   const c = current.value;
@@ -71,7 +69,9 @@ onMounted(() => void load());
           <el-option :value="30" :label="t('最近 30 天')" />
           <el-option :value="90" :label="t('最近 90 天')" />
         </el-select>
-        <el-button :loading="loading" circle :title="t('刷新')" @click="load()"><el-icon><Refresh /></el-icon></el-button>
+        <el-button :loading="loading" circle :title="t('刷新')" @click="load()"
+          ><el-icon><Refresh /></el-icon
+        ></el-button>
       </div>
     </div>
 
@@ -81,7 +81,9 @@ onMounted(() => void load());
     </div>
 
     <div v-if="error" class="panel state-box state-error" role="alert">
-      <span class="state-icon"><el-icon><Warning /></el-icon></span>
+      <span class="state-icon"
+        ><el-icon><Warning /></el-icon
+      ></span>
       <div class="state-title">{{ t("读取游玩统计失败") }}</div>
       <p class="state-desc">{{ error }}</p>
       <div class="state-actions">
@@ -95,116 +97,123 @@ onMounted(() => void load());
     </div>
 
     <template v-else>
-    <section class="stat-grid">
-      <div class="panel stat-card">
-        <span class="stat-icon"><el-icon><Clock /></el-icon></span>
-        <div>
-          <div class="stat-value">{{ formatDuration(current?.total_seconds || 0) }}</div>
-          <div class="stat-label">{{ t("累计游玩时长") }}</div>
-        </div>
-      </div>
-      <div class="panel stat-card">
-        <span class="stat-icon green"><el-icon><TrendCharts /></el-icon></span>
-        <div>
-          <div class="stat-value">{{ formatDuration(current?.today_seconds || 0) }}</div>
-          <div class="stat-label">{{ t("今日游玩") }}</div>
-        </div>
-      </div>
-      <div class="panel stat-card">
-        <span class="stat-icon purple"><el-icon><VideoPlay /></el-icon></span>
-        <div>
-          <div class="stat-value">{{ formatDuration(avgDaily) }}</div>
-          <div class="stat-label">{{ t("周期日均") }}</div>
-        </div>
-      </div>
-      <div class="panel stat-card">
-        <span class="stat-icon amber"><el-icon><Trophy /></el-icon></span>
-        <div>
-          <div class="stat-value">{{ current?.games.length || 0 }}</div>
-          <div class="stat-label">{{ t("有记录的游戏数") }}</div>
-        </div>
-      </div>
-    </section>
-
-    <section class="panel chart-panel">
-      <div class="section-head">
-        <div>
-          <h2>{{ t("每日游玩时长") }}</h2>
-          <p>{{ t("最近 {n} 天，按服务器本地日期汇总", { n: current?.days || days }) }}</p>
-        </div>
-      </div>
-      <div class="bar-chart">
-        <div
-          v-for="(d, i) in current?.daily || []"
-          :key="d.day"
-          class="bar-col"
-          :title="`${d.day} · ${formatDuration(d.seconds)}`"
-        >
-          <div class="bar-track">
-            <div class="bar-fill" :style="{ height: barHeight(d.seconds) }"></div>
+      <section class="stat-grid">
+        <div class="panel stat-card">
+          <span class="stat-icon"
+            ><el-icon><Clock /></el-icon
+          ></span>
+          <div>
+            <div class="stat-value">{{ formatDuration(current?.total_seconds || 0) }}</div>
+            <div class="stat-label">{{ t("累计游玩时长") }}</div>
           </div>
-          <span class="bar-label">{{ showLabel(i, (current?.daily || []).length) ? d.day.slice(5) : "" }}</span>
         </div>
-      </div>
-    </section>
+        <div class="panel stat-card">
+          <span class="stat-icon green"
+            ><el-icon><TrendCharts /></el-icon
+          ></span>
+          <div>
+            <div class="stat-value">{{ formatDuration(current?.today_seconds || 0) }}</div>
+            <div class="stat-label">{{ t("今日游玩") }}</div>
+          </div>
+        </div>
+        <div class="panel stat-card">
+          <span class="stat-icon purple"
+            ><el-icon><VideoPlay /></el-icon
+          ></span>
+          <div>
+            <div class="stat-value">{{ formatDuration(avgDaily) }}</div>
+            <div class="stat-label">{{ t("周期日均") }}</div>
+          </div>
+        </div>
+        <div class="panel stat-card">
+          <span class="stat-icon amber"
+            ><el-icon><Trophy /></el-icon
+          ></span>
+          <div>
+            <div class="stat-value">{{ current?.games.length || 0 }}</div>
+            <div class="stat-label">{{ t("有记录的游戏数") }}</div>
+          </div>
+        </div>
+      </section>
 
-    <section class="panel table-panel">
-      <div class="section-head">
-        <div>
-          <h2>{{ scope === "all" && isAdmin ? t("全站游戏排行") : t("各游戏游玩时长") }}</h2>
-          <p>{{ t("按累计时长从高到低排序") }}</p>
+      <section class="panel chart-panel">
+        <div class="section-head">
+          <div>
+            <h2>{{ t("每日游玩时长") }}</h2>
+            <p>{{ t("最近 {n} 天，按服务器本地日期汇总", { n: current?.days || days }) }}</p>
+          </div>
         </div>
-      </div>
-      <el-table v-if="current?.games.length" :data="current.games" style="width: 100%">
-        <el-table-column :label="t('游戏')" min-width="220">
-          <template #default="{ row }">
-            <router-link v-if="scope !== 'all'" :to="`/games/${row.game_id}`" class="game-link">{{ row.name }}</router-link>
-            <span v-else>{{ row.name }}</span>
-          </template>
-        </el-table-column>
-        <el-table-column :label="t('引擎')" width="90">
-          <template #default="{ row }"><span class="engine-pill" :class="row.engine">{{ row.engine.toUpperCase() }}</span></template>
-        </el-table-column>
-        <el-table-column :label="t('累计游玩时长')" width="160">
-          <template #default="{ row }">{{ formatDuration(row.seconds) }}</template>
-        </el-table-column>
-        <el-table-column :label="t('启动次数')" width="110">
-          <template #default="{ row }">{{ row.play_count }}</template>
-        </el-table-column>
-        <el-table-column :label="t('最近游玩')" width="190">
-          <template #default="{ row }">{{ formatDateTime(row.last_played_at) }}</template>
-        </el-table-column>
-      </el-table>
-      <div v-else-if="loading" class="state-box compact">
-        <el-icon class="is-loading" :size="24"><Refresh /></el-icon>
-        <div class="muted">{{ t("正在读取…") }}</div>
-      </div>
-      <div v-else class="state-box compact">
-        <span class="state-icon"><el-icon><TrendCharts /></el-icon></span>
-        <div class="state-title">{{ t("暂无游玩记录") }}</div>
-        <p class="state-desc">{{ t("启动任意游戏后会自动开始统计。") }}</p>
-      </div>
-    </section>
+        <div class="bar-chart">
+          <div v-for="(d, i) in current?.daily || []" :key="d.day" class="bar-col" :title="`${d.day} · ${formatDuration(d.seconds)}`">
+            <div class="bar-track">
+              <div class="bar-fill" :style="{ height: barHeight(d.seconds) }"></div>
+            </div>
+            <span class="bar-label">{{ showLabel(i, (current?.daily || []).length) ? d.day.slice(5) : "" }}</span>
+          </div>
+        </div>
+      </section>
 
-    <section v-if="scope === 'all' && isAdmin && current?.users?.length" class="panel table-panel">
-      <div class="section-head">
-        <div>
-          <h2>{{ t("玩家游玩排行") }}</h2>
-          <p>{{ t("按累计时长从高到低排序") }}</p>
+      <section class="panel table-panel">
+        <div class="section-head">
+          <div>
+            <h2>{{ scope === "all" && isAdmin ? t("全站游戏排行") : t("各游戏游玩时长") }}</h2>
+            <p>{{ t("按累计时长从高到低排序") }}</p>
+          </div>
         </div>
-      </div>
-      <el-table :data="current.users" style="width: 100%">
-        <el-table-column :label="t('用户')" min-width="180">
-          <template #default="{ row }">{{ row.username }}</template>
-        </el-table-column>
-        <el-table-column :label="t('累计游玩时长')" width="180">
-          <template #default="{ row }">{{ formatDuration(row.seconds) }}</template>
-        </el-table-column>
-        <el-table-column :label="t('启动次数')" width="120">
-          <template #default="{ row }">{{ row.play_count }}</template>
-        </el-table-column>
-      </el-table>
-    </section>
+        <el-table v-if="current?.games.length" :data="current.games" style="width: 100%">
+          <el-table-column :label="t('游戏')" min-width="220">
+            <template #default="{ row }">
+              <router-link v-if="scope !== 'all'" :to="`/games/${row.game_id}`" class="game-link">{{ row.name }}</router-link>
+              <span v-else>{{ row.name }}</span>
+            </template>
+          </el-table-column>
+          <el-table-column :label="t('引擎')" width="90">
+            <template #default="{ row }"
+              ><span class="engine-pill" :class="row.engine">{{ row.engine.toUpperCase() }}</span></template
+            >
+          </el-table-column>
+          <el-table-column :label="t('累计游玩时长')" width="160">
+            <template #default="{ row }">{{ formatDuration(row.seconds) }}</template>
+          </el-table-column>
+          <el-table-column :label="t('启动次数')" width="110">
+            <template #default="{ row }">{{ row.play_count }}</template>
+          </el-table-column>
+          <el-table-column :label="t('最近游玩')" width="190">
+            <template #default="{ row }">{{ formatDateTime(row.last_played_at) }}</template>
+          </el-table-column>
+        </el-table>
+        <div v-else-if="loading" class="state-box compact">
+          <el-icon class="is-loading" :size="24"><Refresh /></el-icon>
+          <div class="muted">{{ t("正在读取…") }}</div>
+        </div>
+        <div v-else class="state-box compact">
+          <span class="state-icon"
+            ><el-icon><TrendCharts /></el-icon
+          ></span>
+          <div class="state-title">{{ t("暂无游玩记录") }}</div>
+          <p class="state-desc">{{ t("启动任意游戏后会自动开始统计。") }}</p>
+        </div>
+      </section>
+
+      <section v-if="scope === 'all' && isAdmin && current?.users?.length" class="panel table-panel">
+        <div class="section-head">
+          <div>
+            <h2>{{ t("玩家游玩排行") }}</h2>
+            <p>{{ t("按累计时长从高到低排序") }}</p>
+          </div>
+        </div>
+        <el-table :data="current.users" style="width: 100%">
+          <el-table-column :label="t('用户')" min-width="180">
+            <template #default="{ row }">{{ row.username }}</template>
+          </el-table-column>
+          <el-table-column :label="t('累计游玩时长')" width="180">
+            <template #default="{ row }">{{ formatDuration(row.seconds) }}</template>
+          </el-table-column>
+          <el-table-column :label="t('启动次数')" width="120">
+            <template #default="{ row }">{{ row.play_count }}</template>
+          </el-table-column>
+        </el-table>
+      </section>
     </template>
   </div>
 </template>

@@ -184,9 +184,7 @@ declare global {
       if (xhr.status >= 200 && xhr.status < 300 && xhr.responseText) {
         const data = JSON.parse(xhr.responseText);
         if (data && Array.isArray(data.entries)) {
-          return data.entries
-            .filter((e: any) => e && typeof e.name === "string")
-            .map((e: any) => ({ name: e.name, dir: !!e.dir }));
+          return data.entries.filter((e: any) => e && typeof e.name === "string").map((e: any) => ({ name: e.name, dir: !!e.dir }));
         }
         return [];
       }
@@ -286,9 +284,7 @@ declare global {
     window.addEventListener("load", () => {
       try {
         pageLoadMs =
-          typeof performance !== "undefined"
-            ? Math.round(performance.now() * 10) / 10
-            : Math.round((Date.now() - startedAt) * 10) / 10;
+          typeof performance !== "undefined" ? Math.round(performance.now() * 10) / 10 : Math.round((Date.now() - startedAt) * 10) / 10;
       } catch {
         /* ignore */
       }
@@ -353,8 +349,7 @@ declare global {
   };
   storageSyncer.onConflict = ({ key, local, server }) => {
     const label = key.startsWith("ls:") ? key.slice(3) : key;
-    const short = (v: string | null) =>
-      v === null ? tr("<删除>", "<deleted>") : v.length > 120 ? v.slice(0, 120) + "…" : v;
+    const short = (v: string | null) => (v === null ? tr("<删除>", "<deleted>") : v.length > 120 ? v.slice(0, 120) + "…" : v);
     if (!ui) return Promise.resolve(false);
     return ui.confirmChoice(
       tr("插件存储冲突", "Plugin storage conflict"),
@@ -369,13 +364,7 @@ declare global {
   };
 
   // ---------- per-game cloud runtime preferences ----------
-  const prefsStore = new PrefsStore(
-    boot.apiBase,
-    boot.prefs,
-    boot.prefsVersion || 0,
-    boot.globalPrefs,
-    boot.globalPrefsVersion || 0
-  );
+  const prefsStore = new PrefsStore(boot.apiBase, boot.prefs, boot.prefsVersion || 0, boot.globalPrefs, boot.globalPrefsVersion || 0);
   const gamepad = new GamepadController();
   let prefsPanel: PrefsPanel | null = null;
   let lastGamepadCount = 0;
@@ -433,7 +422,9 @@ declare global {
         const ok = openCheatMenu(window as any);
         if (!ok) {
           reportEvent("warn", "cheat open failed: " + cheatDiagnostics(window));
-          ui?.notify(tr("未检测到内置作弊菜单，可能已被管理员禁用。", "Built-in cheat menu is unavailable; it may be disabled for this game."));
+          ui?.notify(
+            tr("未检测到内置作弊菜单，可能已被管理员禁用。", "Built-in cheat menu is unavailable; it may be disabled for this game.")
+          );
         } else {
           window.setTimeout(() => {
             if (!isCheatMenuOpen(window as any)) {
@@ -445,9 +436,7 @@ declare global {
       onReturnToManager: () => quit(),
       onEditTouchLayout: () => {
         ui?.touch.beginEdit();
-        ui?.notify(
-          tr("拖动方向键/动作键区域调整位置，完成后点击顶部“完成”", "Drag the D-pad/action groups to reposition, then tap Done")
-        );
+        ui?.notify(tr("拖动方向键/动作键区域调整位置，完成后点击顶部“完成”", "Drag the D-pad/action groups to reposition, then tap Done"));
       },
       onClearPluginStorage: () => {
         void storageSyncer.clearAll().then(
@@ -487,13 +476,12 @@ declare global {
         storageText += ` · ${st.entries}/${st.maxEntries} ${tr("项", "entries")} · ${formatStorageSize(st.bytes)} / ${formatStorageSize(st.maxTotalBytes)}`;
         if (st.lastWarning) storageText += ` · ${st.lastWarning}`;
         const gp = gamepad.getStatus();
-        let gpText = !gp.enabled
+        const gpText = !gp.enabled
           ? tr("已禁用", "Disabled")
           : gp.connected.length
             ? gp.connected
                 .map(
-                  (p) =>
-                    `${p.id || "Gamepad"}${p.battery !== null ? ` · ${Math.round(p.battery * 100)}%${p.charging ? "⚡" : ""}` : ""}`
+                  (p) => `${p.id || "Gamepad"}${p.battery !== null ? ` · ${Math.round(p.battery * 100)}%${p.charging ? "⚡" : ""}` : ""}`
                 )
                 .join("; ")
             : tr("未连接", "None");

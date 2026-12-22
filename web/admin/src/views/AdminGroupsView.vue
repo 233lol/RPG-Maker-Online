@@ -121,7 +121,9 @@ async function saveMembers() {
 async function removeGroup(g: UserGroup) {
   try {
     await ElMessageBox.confirm(
-      t("确定删除分组“{name}”吗？分组成员不会受到影响，但所有通过该分组授权的受限游戏会立即撤销这部分访问权限，相关运行会话会失效。", { name: g.name }),
+      t("确定删除分组“{name}”吗？分组成员不会受到影响，但所有通过该分组授权的受限游戏会立即撤销这部分访问权限，相关运行会话会失效。", {
+        name: g.name,
+      }),
       t("删除用户分组"),
       {
         type: "warning",
@@ -166,7 +168,9 @@ async function removeGroup(g: UserGroup) {
     </div>
 
     <div v-if="error" class="panel state-box state-error" role="alert">
-      <span class="state-icon"><el-icon><Warning /></el-icon></span>
+      <span class="state-icon"
+        ><el-icon><Warning /></el-icon
+      ></span>
       <div class="state-title">{{ t("读取分组失败") }}</div>
       <p class="state-desc">{{ error }}</p>
       <div class="state-actions">
@@ -214,7 +218,9 @@ async function removeGroup(g: UserGroup) {
         <div class="muted">{{ t("正在读取…") }}</div>
       </div>
       <div v-else class="state-box compact">
-        <span class="state-icon"><el-icon><UserFilled /></el-icon></span>
+        <span class="state-icon"
+          ><el-icon><UserFilled /></el-icon
+        ></span>
         <div class="state-title">{{ t("还没有用户分组") }}</div>
         <p class="state-desc">{{ t("创建分组把多个玩家归为一组，然后可在游戏访问权限中按分组授权。") }}</p>
         <div class="state-actions">
@@ -229,7 +235,14 @@ async function removeGroup(g: UserGroup) {
           <el-input v-model="form.name" maxlength="64" show-word-limit :placeholder="t('例如：家人 / 联机小队')" />
         </el-form-item>
         <el-form-item :label="t('备注（可选）')">
-          <el-input v-model="form.note" type="textarea" :rows="3" maxlength="500" show-word-limit :placeholder="t('记录这个分组的用途或成员说明')" />
+          <el-input
+            v-model="form.note"
+            type="textarea"
+            :rows="3"
+            maxlength="500"
+            show-word-limit
+            :placeholder="t('记录这个分组的用途或成员说明')"
+          />
         </el-form-item>
       </el-form>
       <template #footer>
@@ -238,12 +251,10 @@ async function removeGroup(g: UserGroup) {
       </template>
     </el-dialog>
 
-    <el-dialog
-      v-model="membersVisible"
-      :title="`${t('管理分组成员')} · ${membersTarget?.name || ''}`"
-      width="min(620px, 94vw)"
-    >
-      <p class="dialog-hint">{{ t("选择属于该分组的玩家。取消成员后，该玩家会立即失去仅通过此分组获得的受限游戏访问权限，相关运行会话会失效。") }}</p>
+    <el-dialog v-model="membersVisible" :title="`${t('管理分组成员')} · ${membersTarget?.name || ''}`" width="min(620px, 94vw)">
+      <p class="dialog-hint">
+        {{ t("选择属于该分组的玩家。取消成员后，该玩家会立即失去仅通过此分组获得的受限游戏访问权限，相关运行会话会失效。") }}
+      </p>
       <el-select
         v-model="memberIds"
         multiple

@@ -60,19 +60,9 @@ const restoringSnapId = ref<number | null>(null);
 const deletingSnapId = ref<number | null>(null);
 
 const saves = computed(() => detail.value?.saves || []);
-const {
-  page: savePage,
-  pageSize: savePageSize,
-  total: saveTotal,
-  paged: pagedSaves,
-} = usePagination(saves, 50);
+const { page: savePage, pageSize: savePageSize, total: saveTotal, paged: pagedSaves } = usePagination(saves, 50);
 const allSnapshots = computed(() => detail.value?.snapshots || []);
-const {
-  page: snapPage,
-  pageSize: snapPageSize,
-  total: snapTotal,
-  paged: pagedSnapshots,
-} = usePagination(allSnapshots, 50);
+const { page: snapPage, pageSize: snapPageSize, total: snapTotal, paged: pagedSnapshots } = usePagination(allSnapshots, 50);
 
 async function loadGames(first = false) {
   loading.value = true;
@@ -132,7 +122,10 @@ function downloadSave(s: SaveMeta) {
 async function deleteSave(s: SaveMeta) {
   try {
     await ElMessageBox.confirm(
-      t("确定删除用户“{user}”的存档 “{name}” 吗？历史版本仍会保留，删除操作会记入审计日志。", { user: user.value?.username || "", name: s.name }),
+      t("确定删除用户“{user}”的存档 “{name}” 吗？历史版本仍会保留，删除操作会记入审计日志。", {
+        user: user.value?.username || "",
+        name: s.name,
+      }),
       t("删除用户存档"),
       { type: "warning", confirmButtonText: t("删除"), cancelButtonText: t("取消"), confirmButtonClass: "el-button--danger" }
     );
@@ -198,7 +191,10 @@ async function restoreRevision(rev: Revision) {
   if (!historyFile.value) return;
   try {
     await ElMessageBox.confirm(
-      t("确定将 “{name}” 恢复为 v{version} 吗？会生成一个新版本，当前内容仍保留在历史中。", { name: historyFile.value.name, version: rev.version }),
+      t("确定将 “{name}” 恢复为 v{version} 吗？会生成一个新版本，当前内容仍保留在历史中。", {
+        name: historyFile.value.name,
+        version: rev.version,
+      }),
       t("恢复历史版本"),
       { type: "warning", confirmButtonText: t("恢复"), cancelButtonText: t("取消") }
     );
@@ -288,18 +284,25 @@ function exportSelectedSaves() {
 async function batchDeleteSaves() {
   if (!selectedSaveIds.value.length) return;
   try {
-    await ElMessageBox.confirm(t("确定批量删除选中的 {n} 个存档吗？历史版本仍会保留。", { n: selectedSaveIds.value.length }), t("批量删除存档"), {
-      type: "warning",
-      confirmButtonText: t("删除"),
-      cancelButtonText: t("取消"),
-      confirmButtonClass: "el-button--danger",
-    });
+    await ElMessageBox.confirm(
+      t("确定批量删除选中的 {n} 个存档吗？历史版本仍会保留。", { n: selectedSaveIds.value.length }),
+      t("批量删除存档"),
+      {
+        type: "warning",
+        confirmButtonText: t("删除"),
+        cancelButtonText: t("取消"),
+        confirmButtonClass: "el-button--danger",
+      }
+    );
   } catch {
     return;
   }
   batchSaving.value = true;
   try {
-    const res = await api<{ deleted: string[] }>(`${basePath()}/saves/batch-delete`, { method: "POST", body: { ids: selectedSaveIds.value } });
+    const res = await api<{ deleted: string[] }>(`${basePath()}/saves/batch-delete`, {
+      method: "POST",
+      body: { ids: selectedSaveIds.value },
+    });
     ElMessage.success(t("已删除 {n} 个存档", { n: res.deleted.length }));
     selectedSaveIds.value = [];
     saveTable.value?.clearSelection();
@@ -320,7 +323,7 @@ async function batchDeleteSnapshots() {
         ? t("选中的快照中有 {n} 个已锁定，将被跳过。继续删除其余快照吗？", { n: locked })
         : t("确定批量删除选中的 {n} 个快照吗？", { n: selectedSnapIds.value.length }),
       t("批量删除快照"),
-      { type: "warning", confirmButtonText: t("删除"), cancelButtonText: t("取消"), confirmButtonClass: "el-button--danger" },
+      { type: "warning", confirmButtonText: t("删除"), cancelButtonText: t("取消"), confirmButtonClass: "el-button--danger" }
     );
   } catch {
     return;
@@ -358,13 +361,19 @@ onMounted(() => void loadGames(true));
         <p class="sub">{{ t("管理员可查看并管理该用户的云端存档、历史版本与快照；所有管理操作都会记入审计日志。") }}</p>
       </div>
       <div class="head-actions">
-        <el-button @click="router.push('/admin/users')"><el-icon><ArrowLeft /></el-icon><span>{{ t("返回用户管理") }}</span></el-button>
-        <el-button :loading="detailLoading" circle :title="t('刷新')" @click="loadGames(false)"><el-icon><Refresh /></el-icon></el-button>
+        <el-button @click="router.push('/admin/users')"
+          ><el-icon><ArrowLeft /></el-icon><span>{{ t("返回用户管理") }}</span></el-button
+        >
+        <el-button :loading="detailLoading" circle :title="t('刷新')" @click="loadGames(false)"
+          ><el-icon><Refresh /></el-icon
+        ></el-button>
       </div>
     </div>
 
     <div v-if="error" class="panel state-box state-error" role="alert">
-      <span class="state-icon"><el-icon><Warning /></el-icon></span>
+      <span class="state-icon"
+        ><el-icon><Warning /></el-icon
+      ></span>
       <div class="state-title">{{ t("读取用户存档失败") }}</div>
       <p class="state-desc">{{ error }}</p>
       <div class="state-actions">
@@ -377,10 +386,16 @@ onMounted(() => void loadGames(true));
         <div class="toolbar-row">
           <label>{{ t("选择游戏") }}</label>
           <el-select v-model="gameId" class="game-select" :disabled="!games.length" @change="loadDetail()">
-            <el-option v-for="g in games" :key="g.id" :value="g.id" :label="`${g.name}（${g.engine.toUpperCase()} · ${t('{n} 个存档', { n: g.save_count })}）`" />
+            <el-option
+              v-for="g in games"
+              :key="g.id"
+              :value="g.id"
+              :label="`${g.name}（${g.engine.toUpperCase()} · ${t('{n} 个存档', { n: g.save_count })}）`"
+            />
           </el-select>
           <span v-if="user" class="quota-text">
-            {{ t("配额：") }}{{ formatBytes(detail?.save_bytes || 0) }} / {{ user.quota_bytes > 0 ? formatBytes(user.quota_bytes) : t("不限") }}
+            {{ t("配额：") }}{{ formatBytes(detail?.save_bytes || 0) }} /
+            {{ user.quota_bytes > 0 ? formatBytes(user.quota_bytes) : t("不限") }}
           </span>
         </div>
       </section>
@@ -412,11 +427,22 @@ onMounted(() => void loadGames(true));
               <p>{{ detail.game.name }} · {{ t("覆盖或恢复会保留历史版本（每文件最近 {n} 个）。", { n: detail.history_keep }) }}</p>
             </div>
             <div v-if="selectedSaveIds.length" class="batch-actions">
-              <el-button size="small" :loading="batchSaving" @click="exportSelectedSaves">{{ t("导出所选") }} ({{ selectedSaveIds.length }})</el-button>
-              <el-button size="small" type="danger" plain :loading="batchSaving" @click="batchDeleteSaves">{{ t("批量删除") }} ({{ selectedSaveIds.length }})</el-button>
+              <el-button size="small" :loading="batchSaving" @click="exportSelectedSaves"
+                >{{ t("导出所选") }} ({{ selectedSaveIds.length }})</el-button
+              >
+              <el-button size="small" type="danger" plain :loading="batchSaving" @click="batchDeleteSaves"
+                >{{ t("批量删除") }} ({{ selectedSaveIds.length }})</el-button
+              >
             </div>
           </div>
-          <el-table ref="saveTable" v-if="detail.saves.length" :data="pagedSaves" row-key="id" style="width: 100%" @selection-change="onSavesSelection">
+          <el-table
+            ref="saveTable"
+            v-if="detail.saves.length"
+            :data="pagedSaves"
+            row-key="id"
+            style="width: 100%"
+            @selection-change="onSavesSelection"
+          >
             <el-table-column type="selection" width="46" :reserve-selection="true" :selectable="(row: SaveMeta) => !row.deleted" />
             <el-table-column :label="t('存档')" min-width="240">
               <template #default="{ row }">
@@ -432,7 +458,9 @@ onMounted(() => void loadGames(true));
               <template #default="{ row }">{{ formatBytes(row.size) }}</template>
             </el-table-column>
             <el-table-column :label="t('版本')" width="80">
-              <template #default="{ row }"><span class="mono">v{{ row.version }}</span></template>
+              <template #default="{ row }"
+                ><span class="mono">v{{ row.version }}</span></template
+              >
             </el-table-column>
             <el-table-column :label="t('更新时间')" width="180">
               <template #default="{ row }">{{ formatDateTime(row.updated_at) }}</template>
@@ -441,7 +469,9 @@ onMounted(() => void loadGames(true));
               <template #default="{ row }">
                 <el-button link type="primary" :disabled="row.deleted" @click="downloadSave(row)">{{ t("下载") }}</el-button>
                 <el-button link type="primary" @click="openHistory(row)">{{ t("历史") }}</el-button>
-                <el-button v-if="!row.deleted" link type="danger" :loading="deletingId === row.id" @click="deleteSave(row)">{{ t("删除") }}</el-button>
+                <el-button v-if="!row.deleted" link type="danger" :loading="deletingId === row.id" @click="deleteSave(row)">{{
+                  t("删除")
+                }}</el-button>
               </template>
             </el-table-column>
           </el-table>
@@ -467,10 +497,19 @@ onMounted(() => void loadGames(true));
               <p>{{ t("可下载整包 zip、回滚到快照时间点或删除快照。") }}</p>
             </div>
             <div v-if="selectedSnapIds.length" class="batch-actions">
-              <el-button size="small" type="danger" plain :loading="batchSaving" @click="batchDeleteSnapshots">{{ t("批量删除") }} ({{ selectedSnapIds.length }})</el-button>
+              <el-button size="small" type="danger" plain :loading="batchSaving" @click="batchDeleteSnapshots"
+                >{{ t("批量删除") }} ({{ selectedSnapIds.length }})</el-button
+              >
             </div>
           </div>
-          <el-table ref="snapTable" v-if="detail.snapshots.length" :data="pagedSnapshots" row-key="id" style="width: 100%" @selection-change="onSnapsSelection">
+          <el-table
+            ref="snapTable"
+            v-if="detail.snapshots.length"
+            :data="pagedSnapshots"
+            row-key="id"
+            style="width: 100%"
+            @selection-change="onSnapsSelection"
+          >
             <el-table-column type="selection" width="46" :reserve-selection="true" />
             <el-table-column :label="t('快照')" min-width="220">
               <template #default="{ row }">
@@ -491,7 +530,9 @@ onMounted(() => void loadGames(true));
             </el-table-column>
             <el-table-column :label="t('操作')" width="220" fixed="right">
               <template #default="{ row }">
-                <el-button link type="warning" :loading="restoringSnapId === row.id" @click="restoreSnapshot(row)">{{ t("回滚") }}</el-button>
+                <el-button link type="warning" :loading="restoringSnapId === row.id" @click="restoreSnapshot(row)">{{
+                  t("回滚")
+                }}</el-button>
                 <el-button link type="primary" @click="downloadSnapshot(row)">{{ t("下载") }}</el-button>
                 <el-button link type="danger" :loading="deletingSnapId === row.id" @click="deleteSnapshot(row)">{{ t("删除") }}</el-button>
               </template>
@@ -516,7 +557,9 @@ onMounted(() => void loadGames(true));
         <div class="muted">{{ t("正在读取…") }}</div>
       </div>
       <div v-else-if="!games.length" class="panel state-box">
-        <span class="state-icon"><el-icon><Files /></el-icon></span>
+        <span class="state-icon"
+          ><el-icon><Files /></el-icon
+        ></span>
         <div class="state-title">{{ t("服务器上还没有登记游戏。") }}</div>
       </div>
     </template>
@@ -526,7 +569,9 @@ onMounted(() => void loadGames(true));
         <p class="history-tip">{{ t("恢复历史版本会把该版本内容写回目标用户的当前存档，并生成一个新的版本号；当前内容不会被丢弃。") }}</p>
         <el-table v-if="revisions.length" :data="revisions" max-height="420">
           <el-table-column :label="t('版本')" width="82">
-            <template #default="{ row }"><span class="mono">v{{ row.version }}</span></template>
+            <template #default="{ row }"
+              ><span class="mono">v{{ row.version }}</span></template
+            >
           </el-table-column>
           <el-table-column :label="t('大小')" width="100">
             <template #default="{ row }">{{ formatBytes(row.size) }}</template>

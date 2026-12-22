@@ -22,7 +22,10 @@ export class DiagnosticsReporter {
   private timer: any = null;
   private retryDelay = 0;
 
-  constructor(private apiBase: string, private options: DiagnosticsOptions = {}) {}
+  constructor(
+    private apiBase: string,
+    private options: DiagnosticsOptions = {}
+  ) {}
 
   report(level: DiagLevel, message: string) {
     const msg = String(message || "").slice(0, 1500);
@@ -60,8 +63,7 @@ export class DiagnosticsReporter {
     }
     if (!this.queue.length) return;
     const batch = this.queue.splice(0, this.queue.length);
-    const fetchImpl =
-      this.options.fetchImpl || (typeof fetch !== "undefined" ? (fetch as any).bind(globalThis) : null);
+    const fetchImpl = this.options.fetchImpl || (typeof fetch !== "undefined" ? (fetch as any).bind(globalThis) : null);
     if (!fetchImpl) return;
     try {
       const res = await fetchImpl(this.apiBase + "/events", {
@@ -97,8 +99,7 @@ export class DiagnosticsReporter {
       if (this.options.beacon) return !!this.options.beacon(this.apiBase + "/events", payload);
       const nav: any = typeof navigator !== "undefined" ? navigator : null;
       if (!nav || typeof nav.sendBeacon !== "function") return false;
-      const blob =
-        typeof Blob !== "undefined" ? new Blob([payload], { type: "application/json" }) : payload;
+      const blob = typeof Blob !== "undefined" ? new Blob([payload], { type: "application/json" }) : payload;
       return !!nav.sendBeacon(this.apiBase + "/events", blob);
     } catch {
       return false;

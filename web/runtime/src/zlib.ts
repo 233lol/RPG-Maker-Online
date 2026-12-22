@@ -189,7 +189,11 @@ class BitReader {
   private pos = 0;
   private bitBuf = 0;
   private bitLen = 0;
-  constructor(private data: Uint8Array, private start = 0, private end = data.length) {
+  constructor(
+    private data: Uint8Array,
+    private start = 0,
+    private end = data.length
+  ) {
     this.pos = start;
   }
   readBit(): number {
@@ -284,8 +288,8 @@ const FIXED_DIST = fixedDistanceHuffman();
 const LENGTH_BASE = [3, 4, 5, 6, 7, 8, 9, 10, 11, 13, 15, 17, 19, 23, 27, 31, 35, 43, 51, 59, 67, 83, 99, 115, 131, 163, 195, 227, 258];
 const LENGTH_EXTRA = [0, 0, 0, 0, 0, 0, 0, 0, 1, 1, 1, 1, 2, 2, 2, 2, 3, 3, 3, 3, 4, 4, 4, 4, 5, 5, 5, 5, 0];
 const DIST_BASE = [
-  1, 2, 3, 4, 5, 7, 9, 13, 17, 25, 33, 49, 65, 97, 129, 193, 257, 385, 513, 769, 1025, 1537, 2049, 3073, 4097, 6145,
-  8193, 12289, 16385, 24577,
+  1, 2, 3, 4, 5, 7, 9, 13, 17, 25, 33, 49, 65, 97, 129, 193, 257, 385, 513, 769, 1025, 1537, 2049, 3073, 4097, 6145, 8193, 12289, 16385,
+  24577,
 ];
 const DIST_EXTRA = [0, 0, 0, 0, 1, 1, 2, 2, 3, 3, 4, 4, 5, 5, 6, 6, 7, 7, 8, 8, 9, 9, 10, 10, 11, 11, 12, 12, 13, 13];
 const CODE_LEN_ORDER = [16, 17, 18, 0, 8, 7, 9, 6, 10, 5, 11, 4, 12, 3, 13, 2, 14, 1, 15];
@@ -489,11 +493,9 @@ export function gunzipSync(data: any): Uint8Array {
   const out = inflateRaw(bytes, off);
   if (bytes.length >= off + 8) {
     const tail = bytes.length - 8;
-    const expectedCrc =
-      (bytes[tail] | (bytes[tail + 1] << 8) | (bytes[tail + 2] << 16) | (bytes[tail + 3] << 24)) >>> 0;
-    const expectedSize =
-      (bytes[tail + 4] | (bytes[tail + 5] << 8) | (bytes[tail + 6] << 16) | (bytes[tail + 7] << 24)) >>> 0;
-    if (expectedCrc !== crc32(out) || expectedSize !== (out.length >>> 0)) {
+    const expectedCrc = (bytes[tail] | (bytes[tail + 1] << 8) | (bytes[tail + 2] << 16) | (bytes[tail + 3] << 24)) >>> 0;
+    const expectedSize = (bytes[tail + 4] | (bytes[tail + 5] << 8) | (bytes[tail + 6] << 16) | (bytes[tail + 7] << 24)) >>> 0;
+    if (expectedCrc !== crc32(out) || expectedSize !== out.length >>> 0) {
       throw new Error("incorrect data check");
     }
   }

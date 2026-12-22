@@ -43,7 +43,14 @@ export async function api<T>(path: string, opts: ApiOptions = {}): Promise<T> {
   const headers = new Headers(opts.headers || {});
   headers.set("Accept-Language", locale.value === "en" ? "en" : "zh-CN");
   let body: BodyInit | undefined = opts.body;
-  if (body && !(body instanceof FormData) && !(body instanceof Blob) && !(body instanceof ArrayBuffer) && !ArrayBuffer.isView(body) && typeof body !== "string") {
+  if (
+    body &&
+    !(body instanceof FormData) &&
+    !(body instanceof Blob) &&
+    !(body instanceof ArrayBuffer) &&
+    !ArrayBuffer.isView(body) &&
+    typeof body !== "string"
+  ) {
     headers.set("Content-Type", "application/json");
     body = JSON.stringify(body);
   }

@@ -70,10 +70,8 @@ function paddedBlock(data: Uint8Array, littleEndian: boolean): { msg: Uint8Array
 }
 
 const MD5_S = [
-  7, 12, 17, 22, 7, 12, 17, 22, 7, 12, 17, 22, 7, 12, 17, 22,
-  5, 9, 14, 20, 5, 9, 14, 20, 5, 9, 14, 20, 5, 9, 14, 20,
-  4, 11, 16, 23, 4, 11, 16, 23, 4, 11, 16, 23, 4, 11, 16, 23,
-  6, 10, 15, 21, 6, 10, 15, 21, 6, 10, 15, 21, 6, 10, 15, 21,
+  7, 12, 17, 22, 7, 12, 17, 22, 7, 12, 17, 22, 7, 12, 17, 22, 5, 9, 14, 20, 5, 9, 14, 20, 5, 9, 14, 20, 5, 9, 14, 20, 4, 11, 16, 23, 4, 11,
+  16, 23, 4, 11, 16, 23, 4, 11, 16, 23, 6, 10, 15, 21, 6, 10, 15, 21, 6, 10, 15, 21, 6, 10, 15, 21,
 ];
 const MD5_K = new Uint32Array(64);
 for (let i = 0; i < 64; i++) MD5_K[i] = Math.floor(Math.abs(Math.sin(i + 1)) * 4294967296) >>> 0;
@@ -88,12 +86,7 @@ function md5(data: Uint8Array): Uint8Array {
   for (let blk = 0; blk < blocks; blk++) {
     const off = blk * 64;
     for (let j = 0; j < 16; j++) {
-      m[j] =
-        (msg[off + j * 4] |
-          (msg[off + j * 4 + 1] << 8) |
-          (msg[off + j * 4 + 2] << 16) |
-          (msg[off + j * 4 + 3] << 24)) >>>
-        0;
+      m[j] = (msg[off + j * 4] | (msg[off + j * 4 + 1] << 8) | (msg[off + j * 4 + 2] << 16) | (msg[off + j * 4 + 3] << 24)) >>> 0;
     }
     let a = a0;
     let b = b0;
@@ -149,12 +142,7 @@ function sha1(data: Uint8Array): Uint8Array {
   for (let blk = 0; blk < blocks; blk++) {
     const off = blk * 64;
     for (let i = 0; i < 16; i++) {
-      w[i] =
-        ((msg[off + i * 4] << 24) |
-          (msg[off + i * 4 + 1] << 16) |
-          (msg[off + i * 4 + 2] << 8) |
-          msg[off + i * 4 + 3]) >>>
-        0;
+      w[i] = ((msg[off + i * 4] << 24) | (msg[off + i * 4 + 1] << 16) | (msg[off + i * 4 + 2] << 8) | msg[off + i * 4 + 3]) >>> 0;
     }
     for (let i = 16; i < 80; i++) w[i] = rotl(w[i - 3] ^ w[i - 8] ^ w[i - 14] ^ w[i - 16], 1);
     let a = h0;
@@ -203,14 +191,12 @@ function sha1(data: Uint8Array): Uint8Array {
 }
 
 const SHA256_K = new Uint32Array([
-  0x428a2f98, 0x71374491, 0xb5c0fbcf, 0xe9b5dba5, 0x3956c25b, 0x59f111f1, 0x923f82a4, 0xab1c5ed5,
-  0xd807aa98, 0x12835b01, 0x243185be, 0x550c7dc3, 0x72be5d74, 0x80deb1fe, 0x9bdc06a7, 0xc19bf174,
-  0xe49b69c1, 0xefbe4786, 0x0fc19dc6, 0x240ca1cc, 0x2de92c6f, 0x4a7484aa, 0x5cb0a9dc, 0x76f988da,
-  0x983e5152, 0xa831c66d, 0xb00327c8, 0xbf597fc7, 0xc6e00bf3, 0xd5a79147, 0x06ca6351, 0x14292967,
-  0x27b70a85, 0x2e1b2138, 0x4d2c6dfc, 0x53380d13, 0x650a7354, 0x766a0abb, 0x81c2c92e, 0x92722c85,
-  0xa2bfe8a1, 0xa81a664b, 0xc24b8b70, 0xc76c51a3, 0xd192e819, 0xd6990624, 0xf40e3585, 0x106aa070,
-  0x19a4c116, 0x1e376c08, 0x2748774c, 0x34b0bcb5, 0x391c0cb3, 0x4ed8aa4a, 0x5b9cca4f, 0x682e6ff3,
-  0x748f82ee, 0x78a5636f, 0x84c87814, 0x8cc70208, 0x90befffa, 0xa4506ceb, 0xbef9a3f7, 0xc67178f2,
+  0x428a2f98, 0x71374491, 0xb5c0fbcf, 0xe9b5dba5, 0x3956c25b, 0x59f111f1, 0x923f82a4, 0xab1c5ed5, 0xd807aa98, 0x12835b01, 0x243185be,
+  0x550c7dc3, 0x72be5d74, 0x80deb1fe, 0x9bdc06a7, 0xc19bf174, 0xe49b69c1, 0xefbe4786, 0x0fc19dc6, 0x240ca1cc, 0x2de92c6f, 0x4a7484aa,
+  0x5cb0a9dc, 0x76f988da, 0x983e5152, 0xa831c66d, 0xb00327c8, 0xbf597fc7, 0xc6e00bf3, 0xd5a79147, 0x06ca6351, 0x14292967, 0x27b70a85,
+  0x2e1b2138, 0x4d2c6dfc, 0x53380d13, 0x650a7354, 0x766a0abb, 0x81c2c92e, 0x92722c85, 0xa2bfe8a1, 0xa81a664b, 0xc24b8b70, 0xc76c51a3,
+  0xd192e819, 0xd6990624, 0xf40e3585, 0x106aa070, 0x19a4c116, 0x1e376c08, 0x2748774c, 0x34b0bcb5, 0x391c0cb3, 0x4ed8aa4a, 0x5b9cca4f,
+  0x682e6ff3, 0x748f82ee, 0x78a5636f, 0x84c87814, 0x8cc70208, 0x90befffa, 0xa4506ceb, 0xbef9a3f7, 0xc67178f2,
 ]);
 
 function sha256(data: Uint8Array): Uint8Array {
@@ -227,12 +213,7 @@ function sha256(data: Uint8Array): Uint8Array {
   for (let blk = 0; blk < blocks; blk++) {
     const off = blk * 64;
     for (let i = 0; i < 16; i++) {
-      w[i] =
-        ((msg[off + i * 4] << 24) |
-          (msg[off + i * 4 + 1] << 16) |
-          (msg[off + i * 4 + 2] << 8) |
-          msg[off + i * 4 + 3]) >>>
-        0;
+      w[i] = ((msg[off + i * 4] << 24) | (msg[off + i * 4 + 1] << 16) | (msg[off + i * 4 + 2] << 8) | msg[off + i * 4 + 3]) >>> 0;
     }
     for (let i = 16; i < 64; i++) {
       const s0 = rotr(w[i - 15], 7) ^ rotr(w[i - 15], 18) ^ (w[i - 15] >>> 3);
@@ -431,20 +412,32 @@ function sha384(data: Uint8Array): Uint8Array {
 
 const U64 = 0xffffffffffffffffn;
 const SHA3_RC = [
-  0x0000000000000001n, 0x0000000000008082n, 0x800000000000808an, 0x8000000080008000n,
-  0x000000000000808bn, 0x0000000080000001n, 0x8000000080008081n, 0x8000000000008009n,
-  0x000000000000008an, 0x0000000000000088n, 0x0000000080008009n, 0x000000008000000an,
-  0x000000008000808bn, 0x800000000000008bn, 0x8000000000008089n, 0x8000000000008003n,
-  0x8000000000008002n, 0x8000000000000080n, 0x000000000000800an, 0x800000008000000an,
-  0x8000000080008081n, 0x8000000000008080n, 0x0000000080000001n, 0x8000000080008008n,
+  0x0000000000000001n,
+  0x0000000000008082n,
+  0x800000000000808an,
+  0x8000000080008000n,
+  0x000000000000808bn,
+  0x0000000080000001n,
+  0x8000000080008081n,
+  0x8000000000008009n,
+  0x000000000000008an,
+  0x0000000000000088n,
+  0x0000000080008009n,
+  0x000000008000000an,
+  0x000000008000808bn,
+  0x800000000000008bn,
+  0x8000000000008089n,
+  0x8000000000008003n,
+  0x8000000000008002n,
+  0x8000000000000080n,
+  0x000000000000800an,
+  0x800000008000000an,
+  0x8000000080008081n,
+  0x8000000000008080n,
+  0x0000000080000001n,
+  0x8000000080008008n,
 ];
-const SHA3_ROT = [
-  0, 1, 62, 28, 27,
-  36, 44, 6, 55, 20,
-  3, 10, 43, 25, 39,
-  41, 45, 15, 21, 8,
-  18, 2, 61, 56, 14,
-];
+const SHA3_ROT = [0, 1, 62, 28, 27, 36, 44, 6, 55, 20, 3, 10, 43, 25, 39, 41, 45, 15, 21, 8, 18, 2, 61, 56, 14];
 
 function rotl64(x: bigint, n: number): bigint {
   if (n === 0) return x & U64;
@@ -467,8 +460,7 @@ function keccakF(state: bigint[]) {
     }
     for (let y = 0; y < 5; y++) {
       for (let x = 0; x < 5; x++) {
-        state[x + 5 * y] =
-          B[x + 5 * y] ^ ((~B[((x + 1) % 5) + 5 * y] & U64) & B[((x + 2) % 5) + 5 * y]);
+        state[x + 5 * y] = B[x + 5 * y] ^ (~B[((x + 1) % 5) + 5 * y] & U64 & B[((x + 2) % 5) + 5 * y]);
       }
     }
     state[0] ^= SHA3_RC[round];
@@ -519,7 +511,7 @@ function sha3_512(data: Uint8Array) {
 
 function salsa20_8(input: Uint32Array): Uint32Array {
   const x = new Uint32Array(input);
-  const R = (a: number, b: number) => (((a << b) | (a >>> (32 - b))) >>> 0);
+  const R = (a: number, b: number) => ((a << b) | (a >>> (32 - b))) >>> 0;
   for (let i = 0; i < 8; i += 2) {
     x[4] ^= R((x[0] + x[12]) >>> 0, 7);
     x[8] ^= R((x[4] + x[0]) >>> 0, 9);
@@ -592,8 +584,7 @@ function romix(input: Uint32Array, N: number, r: number): Uint32Array {
 function bytesToWordsLE(bytes: Uint8Array): Uint32Array {
   const out = new Uint32Array(bytes.length / 4);
   for (let i = 0; i < out.length; i++) {
-    out[i] =
-      (bytes[i * 4] | (bytes[i * 4 + 1] << 8) | (bytes[i * 4 + 2] << 16) | (bytes[i * 4 + 3] << 24)) >>> 0;
+    out[i] = (bytes[i * 4] | (bytes[i * 4 + 1] << 8) | (bytes[i * 4 + 2] << 16) | (bytes[i * 4 + 3] << 24)) >>> 0;
   }
   return out;
 }
@@ -881,7 +872,8 @@ export const cryptoShim = {
     return out;
   },
   randomFillSync(buffer: any, offset = 0, size?: number) {
-    const view = buffer instanceof ArrayBuffer ? new Uint8Array(buffer) : new Uint8Array(buffer.buffer, buffer.byteOffset, buffer.byteLength);
+    const view =
+      buffer instanceof ArrayBuffer ? new Uint8Array(buffer) : new Uint8Array(buffer.buffer, buffer.byteOffset, buffer.byteLength);
     const start = Number(offset) || 0;
     const len = size === undefined ? view.length - start : Number(size);
     fillRandom(view.subarray(start, start + len));

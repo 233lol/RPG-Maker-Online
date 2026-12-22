@@ -228,11 +228,18 @@ test("lazy boot save files stay clean until loaded and then sync edits", async (
     return fakeResponse(200, { version: 3 });
   };
   const initial = [{ name: "lazy.rpgsave", version: 2 }];
-  let loadedVersion = 2;
-  const vfs = new VirtualFS("/rpg", "/rpg/www", initial, () => null, undefined, (name) => {
-    if (name !== "lazy.rpgsave") return null;
-    return { bytes: new Uint8Array([1, 2]), version: loadedVersion };
-  });
+  const loadedVersion = 2;
+  const vfs = new VirtualFS(
+    "/rpg",
+    "/rpg/www",
+    initial,
+    () => null,
+    undefined,
+    (name) => {
+      if (name !== "lazy.rpgsave") return null;
+      return { bytes: new Uint8Array([1, 2]), version: loadedVersion };
+    }
+  );
   const syncer = new Syncer({ apiBase: "/_rmo/api" }, vfs, initial, []);
   vfs.onLocalChange = (name) => syncer.markDirty(name);
   vfs.onSaveLoaded = (name, bytes, version) => syncer.setLoadedFromServer(name, bytes, version);

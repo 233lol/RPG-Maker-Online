@@ -25,7 +25,9 @@ async function main() {
 
   for (const gameId of GAMES) {
     console.log(`\n=== game ${gameId} ===`);
-    const detail = await page.evaluate(async (id) => (await fetch(`/api/v1/games/${id}`, { credentials: "same-origin" })).json(), gameId).catch(() => null);
+    const detail = await page
+      .evaluate(async (id) => (await fetch(`/api/v1/games/${id}`, { credentials: "same-origin" })).json(), gameId)
+      .catch(() => null);
     const gameName = detail?.game?.name || `#${gameId}`;
     const [gamePage] = await Promise.all([
       context.waitForEvent("page", { timeout: 15000 }),
@@ -54,7 +56,12 @@ async function main() {
       return {
         rmo: !!R,
         status: R ? R.status() : null,
-        canvas: Array.from(document.querySelectorAll("canvas")).map((c) => ({ w: c.width, h: c.height, id: c.id, style: c.getAttribute("style") })),
+        canvas: Array.from(document.querySelectorAll("canvas")).map((c) => ({
+          w: c.width,
+          h: c.height,
+          id: c.id,
+          style: c.getAttribute("style"),
+        })),
         errorText: document.querySelector("#errorPrinter")?.textContent || document.querySelector("#errorName")?.textContent || "",
         bodyText: document.body.innerText.slice(0, 500),
         scenes: typeof SceneManager !== "undefined" ? SceneManager._scene?.constructor?.name : null,
@@ -89,7 +96,12 @@ async function main() {
         }
       });
       console.log("engine save probe:", JSON.stringify(saveResult));
-      const flushed = await gamePage.waitForFunction(() => window.__RMO__?.status()?.state === "synced" && window.__RMO__.status().pending === 0, null, { timeout: 15000 }).then(() => true).catch(() => false);
+      const flushed = await gamePage
+        .waitForFunction(() => window.__RMO__?.status()?.state === "synced" && window.__RMO__.status().pending === 0, null, {
+          timeout: 15000,
+        })
+        .then(() => true)
+        .catch(() => false);
       console.log("flushed:", flushed, "status:", JSON.stringify(await gamePage.evaluate(() => window.__RMO__.status())));
     }
   }

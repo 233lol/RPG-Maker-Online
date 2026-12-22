@@ -31,14 +31,26 @@ watch(visible, async (open) => {
     <div v-if="loading && !usage" class="dialog-hint">{{ t("正在读取…") }}</div>
     <template v-else-if="usage">
       <p class="dialog-hint">
-        {{ t("配额按当前有效云端存档计算：{n} / {q}", { n: formatBytes(usage.save_bytes), q: quota > 0 ? formatBytes(quota) : t("不限") }) }}
+        {{
+          t("配额按当前有效云端存档计算：{n} / {q}", { n: formatBytes(usage.save_bytes), q: quota > 0 ? formatBytes(quota) : t("不限") })
+        }}
       </p>
       <div class="storage-rows">
-        <div><span>{{ t("有效云端存档") }}</span><strong>{{ usage.save_count }} · {{ formatBytes(usage.save_bytes) }}</strong></div>
-        <div><span>{{ t("历史版本") }}</span><strong>{{ usage.revision_count }} · {{ formatBytes(usage.revision_bytes) }}</strong></div>
-        <div><span>{{ t("存档快照") }}</span><strong>{{ usage.snapshot_count }} · {{ formatBytes(usage.snapshot_bytes) }}</strong></div>
-        <div><span>{{ t("插件存储") }}</span><strong>{{ usage.plugin_count }} · {{ formatBytes(usage.plugin_bytes) }}</strong></div>
-        <div class="total"><span>{{ t("逻辑占用合计") }}</span><strong>{{ formatBytes(usage.total_bytes) }}</strong></div>
+        <div>
+          <span>{{ t("有效云端存档") }}</span><strong>{{ usage.save_count }} · {{ formatBytes(usage.save_bytes) }}</strong>
+        </div>
+        <div>
+          <span>{{ t("历史版本") }}</span><strong>{{ usage.revision_count }} · {{ formatBytes(usage.revision_bytes) }}</strong>
+        </div>
+        <div>
+          <span>{{ t("存档快照") }}</span><strong>{{ usage.snapshot_count }} · {{ formatBytes(usage.snapshot_bytes) }}</strong>
+        </div>
+        <div>
+          <span>{{ t("插件存储") }}</span><strong>{{ usage.plugin_count }} · {{ formatBytes(usage.plugin_bytes) }}</strong>
+        </div>
+        <div class="total">
+          <span>{{ t("逻辑占用合计") }}</span><strong>{{ formatBytes(usage.total_bytes) }}</strong>
+        </div>
       </div>
       <p class="dialog-hint">{{ t("历史版本、快照与插件存储按逻辑大小统计；相同内容块在数据库中只保存一份。") }}</p>
     </template>

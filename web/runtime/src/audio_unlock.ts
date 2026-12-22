@@ -25,11 +25,7 @@ function isNotAllowedError(err: any): boolean {
   return !!err && (err.name === "NotAllowedError" || /user gesture|interact/i.test(String(err.message || "")));
 }
 
-export function installAudioUnlock(
-  win: any,
-  doc: any,
-  getHint: () => AudioHintTarget | null
-): AudioUnlockHandle {
+export function installAudioUnlock(win: any, doc: any, getHint: () => AudioHintTarget | null): AudioUnlockHandle {
   const contexts: any[] = [];
   const pendingMedia: any[] = [];
   let gestureSeen = false;
@@ -117,8 +113,7 @@ export function installAudioUnlock(
     /* ignore */
   }
 
-  const isLocked = () =>
-    pendingMedia.length > 0 || contexts.some((ctx) => !!ctx && ctx.state === "suspended");
+  const isLocked = () => pendingMedia.length > 0 || contexts.some((ctx) => !!ctx && ctx.state === "suspended");
 
   const hideIfRunning = () => {
     if (!isLocked()) {

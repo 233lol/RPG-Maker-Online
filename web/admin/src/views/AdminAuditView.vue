@@ -59,12 +59,16 @@ onMounted(() => void load());
         <p class="sub">{{ t("记录登录、改密、管理员操作、存档导入导出、历史恢复与快照回滚等安全相关事件，最多保留最近 5000 条。") }}</p>
       </div>
       <div class="head-actions">
-        <el-button :loading="loading" circle :title="t('刷新')" @click="load()"><el-icon><Refresh /></el-icon></el-button>
+        <el-button :loading="loading" circle :title="t('刷新')" @click="load()"
+          ><el-icon><Refresh /></el-icon
+        ></el-button>
       </div>
     </div>
 
     <div v-if="error" class="panel state-box state-error" role="alert">
-      <span class="state-icon"><el-icon><Warning /></el-icon></span>
+      <span class="state-icon"
+        ><el-icon><Warning /></el-icon
+      ></span>
       <div class="state-title">{{ t("读取审计日志失败") }}</div>
       <p class="state-desc">{{ error }}</p>
       <div class="state-actions">
@@ -75,7 +79,9 @@ onMounted(() => void load());
     <section v-else class="panel audit-panel">
       <el-table v-if="logs.length" :data="logs" style="width: 100%">
         <el-table-column :label="t('时间')" width="180">
-          <template #default="{ row }"><span class="audit-time">{{ formatDateTime(row.created_at, { seconds: true, fallback: "-" }) }}</span></template>
+          <template #default="{ row }"
+            ><span class="audit-time">{{ formatDateTime(row.created_at, { seconds: true, fallback: "-" }) }}</span></template
+          >
         </el-table-column>
         <el-table-column :label="t('操作')" width="170">
           <template #default="{ row }">
@@ -89,7 +95,9 @@ onMounted(() => void load());
           <template #default="{ row }">{{ row.detail || "—" }}</template>
         </el-table-column>
         <el-table-column :label="t('来源 IP')" width="150">
-          <template #default="{ row }"><span class="audit-ip">{{ row.ip || "—" }}</span></template>
+          <template #default="{ row }"
+            ><span class="audit-ip">{{ row.ip || "—" }}</span></template
+          >
         </el-table-column>
       </el-table>
       <div v-else-if="loading" class="state-box compact">
@@ -97,7 +105,9 @@ onMounted(() => void load());
         <div class="muted">{{ t("正在读取…") }}</div>
       </div>
       <div v-else class="state-box compact">
-        <span class="state-icon"><el-icon><Document /></el-icon></span>
+        <span class="state-icon"
+          ><el-icon><Document /></el-icon
+        ></span>
         <div class="state-title">{{ t("暂无审计记录") }}</div>
       </div>
       <div v-if="hasMore" class="load-more">

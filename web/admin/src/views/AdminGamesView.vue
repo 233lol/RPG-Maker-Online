@@ -17,7 +17,7 @@ const accessFilter = ref<"all" | "public" | "restricted">("all");
 const publicCount = computed(() => games.value.filter((g) => (g.access_mode || "public") !== "restricted").length);
 const restrictedCount = computed(() => games.value.length - publicCount.value);
 const filteredGames = computed(() =>
-  games.value.filter((g) => accessFilter.value === "all" || (g.access_mode || "public") === accessFilter.value),
+  games.value.filter((g) => accessFilter.value === "all" || (g.access_mode || "public") === accessFilter.value)
 );
 const scanPath = ref("");
 const scanning = ref(false);
@@ -221,9 +221,7 @@ async function toggleAccess(g: GameSummary) {
       body: { access_mode: nextMode, user_ids: [], group_ids: [] },
     });
     g.access_mode = res.access_mode === "restricted" ? "restricted" : "public";
-    ElMessage.success(
-      g.access_mode === "restricted" ? t("已将访问权限设为指定玩家") : t("已将访问权限设为所有玩家"),
-    );
+    ElMessage.success(g.access_mode === "restricted" ? t("已将访问权限设为指定玩家") : t("已将访问权限设为所有玩家"));
   } catch (e: any) {
     ElMessage.error(e?.message || t("操作失败"));
   } finally {
@@ -286,7 +284,10 @@ async function onRestoreFileSelected(ev: Event) {
   const file = files[0];
   try {
     await ElMessageBox.confirm(
-      t("确定从备份文件“{name}”恢复数据库吗？当前全部账号、游戏、存档、快照与设置都会被备份内容替换；恢复完成后所有会话会被注销，需要重新登录。", { name: file.name }),
+      t(
+        "确定从备份文件“{name}”恢复数据库吗？当前全部账号、游戏、存档、快照与设置都会被备份内容替换；恢复完成后所有会话会被注销，需要重新登录。",
+        { name: file.name }
+      ),
       t("从备份恢复数据库"),
       { type: "warning", confirmButtonText: t("恢复数据库"), cancelButtonText: t("取消"), confirmButtonClass: "el-button--danger" }
     );
@@ -331,7 +332,9 @@ async function onRestoreFileSelected(ev: Event) {
 
     <section class="panel scan-panel">
       <div class="panel-title">
-        <span class="title-icon"><el-icon><FolderOpened /></el-icon></span>
+        <span class="title-icon"
+          ><el-icon><FolderOpened /></el-icon
+        ></span>
         <div>
           <h2>{{ t("扫描并登记游戏") }}</h2>
           <p>{{ t("输入服务器上的目录路径（最多向下查找两层）。也可以直接点击已配置的游戏库根目录。") }}</p>
@@ -347,7 +350,9 @@ async function onRestoreFileSelected(ev: Event) {
 
       <div class="scan-row">
         <el-input v-model="scanPath" size="large" clearable :placeholder="t('例如 D:\\Games 或 /srv/games')" @keyup.enter="scan()">
-          <template #prefix><el-icon><Search /></el-icon></template>
+          <template #prefix
+            ><el-icon><Search /></el-icon
+          ></template>
         </el-input>
         <el-button type="primary" size="large" :loading="scanning" @click="scan()">
           <el-icon><Search /></el-icon>
@@ -359,9 +364,13 @@ async function onRestoreFileSelected(ev: Event) {
         {{ t("可以预设常用根目录（用分号分隔）。扫描只读取少量元数据，不会哈希或遍历全部资源文件。") }}
         <template v-if="info">
           {{ t("当前游戏路由：") }}
-          <template v-if="info.game_routing !== 'path'">{{ t("子域") }} <code>.{{ info.game_domain }}</code></template>
+          <template v-if="info.game_routing !== 'path'"
+            >{{ t("子域") }} <code>.{{ info.game_domain }}</code></template
+          >
           <template v-if="info.game_routing === 'both'"> / </template>
-          <template v-if="info.game_routing !== 'host'">{{ t("路径") }} <code>{{ info.game_path_prefix || "/play" }}/&lt;key&gt;/</code></template>
+          <template v-if="info.game_routing !== 'host'"
+            >{{ t("路径") }} <code>{{ info.game_path_prefix || "/play" }}/&lt;key&gt;/</code></template
+          >
           {{ t("，单存档上限：") }}<code>{{ info.max_save_mb }} MB</code>。
         </template>
       </p>
@@ -371,11 +380,15 @@ async function onRestoreFileSelected(ev: Event) {
       <section v-if="scanningDone" class="panel candidates-panel">
         <div class="section-head">
           <div>
-            <h2>{{ t("扫描结果") }} <em>{{ candidates.length }}</em></h2>
+            <h2>
+              {{ t("扫描结果") }} <em>{{ candidates.length }}</em>
+            </h2>
             <p>{{ t("检测到的游戏如下。已登记的游戏会自动跳过；取消勾选即可不添加。") }}</p>
           </div>
           <div class="section-actions" v-if="candidates.length">
-            <el-button size="small" @click="toggleAll" :disabled="!addable.length">{{ allSelected ? t("取消全选") : t("全选可添加") }}</el-button>
+            <el-button size="small" @click="toggleAll" :disabled="!addable.length">{{
+              allSelected ? t("取消全选") : t("全选可添加")
+            }}</el-button>
             <el-button type="primary" :loading="adding" :disabled="!selected.length" @click="addSelected">
               <el-icon><Plus /></el-icon>
               <span>{{ t("登记所选") }}（{{ selected.length }}）</span>
@@ -398,13 +411,17 @@ async function onRestoreFileSelected(ev: Event) {
             </template>
           </el-table-column>
           <el-table-column :label="t('引擎')" width="86">
-            <template #default="{ row }"><span class="engine-badge" :class="row.engine">{{ row.engine.toUpperCase() }}</span></template>
+            <template #default="{ row }"
+              ><span class="engine-badge" :class="row.engine">{{ row.engine.toUpperCase() }}</span></template
+            >
           </el-table-column>
           <el-table-column :label="t('版本')" width="90">
             <template #default="{ row }">v{{ row.version }}</template>
           </el-table-column>
           <el-table-column :label="t('服务器路径')" min-width="260">
-            <template #default="{ row }"><span class="mono path-text">{{ row.path }}</span></template>
+            <template #default="{ row }"
+              ><span class="mono path-text">{{ row.path }}</span></template
+            >
           </el-table-column>
           <el-table-column :label="t('状态')" width="100">
             <template #default="{ row }">
@@ -414,9 +431,19 @@ async function onRestoreFileSelected(ev: Event) {
           </el-table-column>
         </el-table>
         <div v-else class="state-box compact">
-          <span class="state-icon"><el-icon><FolderOpened /></el-icon></span>
+          <span class="state-icon"
+            ><el-icon><FolderOpened /></el-icon
+          ></span>
           <div class="state-title">{{ t("没有检测到 RPG Maker MV / MZ 游戏") }}</div>
-          <p class="state-desc">{{ t("请确认目录中包含 {mv}（MV）或 {mz}（MZ），且存在 {index}。", { mv: "www/js/rpg_core.js", mz: "js/rmmz_core.js", index: "index.html" }) }}</p>
+          <p class="state-desc">
+            {{
+              t("请确认目录中包含 {mv}（MV）或 {mz}（MZ），且存在 {index}。", {
+                mv: "www/js/rpg_core.js",
+                mz: "js/rmmz_core.js",
+                index: "index.html",
+              })
+            }}
+          </p>
         </div>
       </section>
     </transition>
@@ -424,8 +451,16 @@ async function onRestoreFileSelected(ev: Event) {
     <section class="panel games-panel">
       <div class="section-head">
         <div>
-          <h2>{{ t("已登记游戏") }} <em>{{ games.length }}</em></h2>
-          <p>{{ t("停用后普通玩家看不到该游戏，管理员仍可在游戏库中看到；启动次数与存档数据保持不变。可在列表中切换“所有玩家 / 指定玩家”并筛选。") }}</p>
+          <h2>
+            {{ t("已登记游戏") }} <em>{{ games.length }}</em>
+          </h2>
+          <p>
+            {{
+              t(
+                "停用后普通玩家看不到该游戏，管理员仍可在游戏库中看到；启动次数与存档数据保持不变。可在列表中切换“所有玩家 / 指定玩家”并筛选。"
+              )
+            }}
+          </p>
         </div>
         <div class="head-actions games-head-actions">
           <el-radio-group v-model="accessFilter" size="small">
@@ -433,7 +468,12 @@ async function onRestoreFileSelected(ev: Event) {
             <el-radio-button value="public">{{ t("所有玩家") }} ({{ publicCount }})</el-radio-button>
             <el-radio-button value="restricted">{{ t("指定玩家") }} ({{ restrictedCount }})</el-radio-button>
           </el-radio-group>
-          <el-button v-if="selectedGameIds.length" type="primary" plain @click="openBatchDialog(games.filter((g) => selectedGameIds.includes(g.id)))">
+          <el-button
+            v-if="selectedGameIds.length"
+            type="primary"
+            plain
+            @click="openBatchDialog(games.filter((g) => selectedGameIds.includes(g.id)))"
+          >
             {{ t("批量操作") }} ({{ selectedGameIds.length }})
           </el-button>
           <el-button :loading="loadingGames" @click="loadGames()">
@@ -443,13 +483,24 @@ async function onRestoreFileSelected(ev: Event) {
         </div>
       </div>
 
-      <el-table v-if="filteredGames.length" :data="filteredGames" row-key="id" style="width: 100%" @selection-change="onGameSelectionChange">
+      <el-table
+        v-if="filteredGames.length"
+        :data="filteredGames"
+        row-key="id"
+        style="width: 100%"
+        @selection-change="onGameSelectionChange"
+      >
         <el-table-column type="selection" width="46" />
         <el-table-column :label="t('游戏')" min-width="250">
           <template #default="{ row }">
             <div class="game-cell">
               <div class="mini-cover" :class="`v${row.id % 5}`">
-                <img v-if="row.has_icon && !failedIcons[row.id]" :src="`/api/v1/games/${row.id}/icon`" alt="" @error="failedIcons[row.id] = true" />
+                <img
+                  v-if="row.has_icon && !failedIcons[row.id]"
+                  :src="`/api/v1/games/${row.id}/icon`"
+                  alt=""
+                  @error="failedIcons[row.id] = true"
+                />
                 <span v-else>{{ row.name.slice(0, 1).toUpperCase() }}</span>
               </div>
               <div class="game-cell-text">
@@ -460,7 +511,9 @@ async function onRestoreFileSelected(ev: Event) {
           </template>
         </el-table-column>
         <el-table-column :label="t('引擎')" width="80">
-          <template #default="{ row }"><span class="engine-badge" :class="row.engine">{{ row.engine.toUpperCase() }}</span></template>
+          <template #default="{ row }"
+            ><span class="engine-badge" :class="row.engine">{{ row.engine.toUpperCase() }}</span></template
+          >
         </el-table-column>
         <el-table-column :label="t('存档')" width="130">
           <template #default="{ row }">{{ t("{n} 个", { n: row.save_count }) }} · {{ formatBytes(row.save_bytes) }}</template>
@@ -474,7 +527,11 @@ async function onRestoreFileSelected(ev: Event) {
         </el-table-column>
         <el-table-column :label="t('启用')" width="86">
           <template #default="{ row }">
-            <el-switch :model-value="row.enabled" :loading="busyId === row.id" @change="(v: string | number | boolean) => toggleEnabled(row, Boolean(v))" />
+            <el-switch
+              :model-value="row.enabled"
+              :loading="busyId === row.id"
+              @change="(v: string | number | boolean) => toggleEnabled(row, Boolean(v))"
+            />
           </template>
         </el-table-column>
         <el-table-column :label="t('操作')" width="340" fixed="right">
@@ -498,7 +555,9 @@ async function onRestoreFileSelected(ev: Event) {
         </el-table-column>
       </el-table>
       <div v-else-if="gamesError" class="state-box compact state-error" role="alert">
-        <span class="state-icon"><el-icon><Warning /></el-icon></span>
+        <span class="state-icon"
+          ><el-icon><Warning /></el-icon
+        ></span>
         <div class="state-title">{{ t("读取游戏列表失败") }}</div>
         <p class="state-desc">{{ gamesError }}</p>
         <div class="state-actions">
@@ -510,7 +569,9 @@ async function onRestoreFileSelected(ev: Event) {
         <div class="muted">{{ t("正在读取…") }}</div>
       </div>
       <div v-else-if="games.length" class="state-box compact">
-        <span class="state-icon"><el-icon><Monitor /></el-icon></span>
+        <span class="state-icon"
+          ><el-icon><Monitor /></el-icon
+        ></span>
         <div class="state-title">{{ t("没有符合筛选条件的游戏") }}</div>
         <p class="state-desc">{{ t("试试切换访问权限筛选。") }}</p>
         <div class="state-actions">
@@ -518,7 +579,9 @@ async function onRestoreFileSelected(ev: Event) {
         </div>
       </div>
       <div v-else class="state-box compact">
-        <span class="state-icon"><el-icon><Monitor /></el-icon></span>
+        <span class="state-icon"
+          ><el-icon><Monitor /></el-icon
+        ></span>
         <div class="state-title">{{ t("还没有登记任何游戏") }}</div>
         <p class="state-desc">{{ t("在上方输入游戏所在目录并扫描，勾选检测到的游戏后点击“登记所选”。") }}</p>
       </div>

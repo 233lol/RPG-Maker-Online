@@ -54,7 +54,11 @@ async function main() {
   assert.ok(await page.getByRole("button", { name: "导入原目录存档" }).isVisible(), "admin import button visible");
   await page.getByRole("button", { name: "导入原目录存档" }).click();
   await page.getByRole("button", { name: "开始导入" }).click();
-  await page.waitForFunction(() => [...document.querySelectorAll(".el-message")].some((e) => e.textContent.includes("原目录存档处理完成")), null, { timeout: 20000 });
+  await page.waitForFunction(
+    () => [...document.querySelectorAll(".el-message")].some((e) => e.textContent.includes("原目录存档处理完成")),
+    null,
+    { timeout: 20000 }
+  );
   await page.waitForFunction(() => document.querySelectorAll(".saves-panel .el-table__row").length >= 8, null, { timeout: 15000 });
   const mvText = await page.locator(".saves-panel").innerText();
   for (const want of ["槽位 1", "槽位 2", "游玩 00:"]) assert.ok(mvText.includes(want), `MV saves panel should show ${want}`);
@@ -63,11 +67,33 @@ async function main() {
 
   const mvDetail = await (await req.get(`${BASE}/api/v1/games/${mv.id}`)).json();
   const mvSaves = mvDetail.saves;
-  for (const n of ["achievements.rpgsave", "common.rpgsave", "config.rpgsave", "file1.rpgsave", "file2.rpgsave", "filehcg_unlock_data.rpgsave", "filenumClicker.rpgsave", "global.rpgsave"]) {
-    assert.ok(mvSaves.some((s) => s.name === n && !s.deleted), `MV local save ${n} imported`);
+  for (const n of [
+    "achievements.rpgsave",
+    "common.rpgsave",
+    "config.rpgsave",
+    "file1.rpgsave",
+    "file2.rpgsave",
+    "filehcg_unlock_data.rpgsave",
+    "filenumClicker.rpgsave",
+    "global.rpgsave",
+  ]) {
+    assert.ok(
+      mvSaves.some((s) => s.name === n && !s.deleted),
+      `MV local save ${n} imported`
+    );
   }
   const mv1 = mvSaves.find((s) => s.name === "file1.rpgsave");
-  console.log("  MV file1 summary:", JSON.stringify({ kind: mv1.kind, slot: mv1.slot, playtime: mv1.playtime, location: mv1.location, characters: mv1.characters, timestamp: mv1.timestamp }));
+  console.log(
+    "  MV file1 summary:",
+    JSON.stringify({
+      kind: mv1.kind,
+      slot: mv1.slot,
+      playtime: mv1.playtime,
+      location: mv1.location,
+      characters: mv1.characters,
+      timestamp: mv1.timestamp,
+    })
+  );
   assert.equal(mv1.kind, "slot");
   assert.equal(mv1.slot, 1);
   assert.match(mv1.playtime || "", /^\d{2}:\d{2}:\d{2}$/);
@@ -87,12 +113,28 @@ async function main() {
   const mzRes = await req.post(`${BASE}/api/v1/admin/games/${mz.id}/import-local-saves`);
   assert.equal(mzRes.status(), 200);
   const mzImport = await mzRes.json();
-  console.log("  MZ import:", JSON.stringify({ imported: mzImport.imported, unchanged: mzImport.unchanged, skipped: mzImport.skipped.map((s) => s.name) }));
+  console.log(
+    "  MZ import:",
+    JSON.stringify({ imported: mzImport.imported, unchanged: mzImport.unchanged, skipped: mzImport.skipped.map((s) => s.name) })
+  );
   assert.equal(mzImport.imported.length, 3);
-  assert.ok(mzImport.skipped.some((s) => s.name === "Telegram@smzmj"), "invalid filename skipped");
+  assert.ok(
+    mzImport.skipped.some((s) => s.name === "Telegram@smzmj"),
+    "invalid filename skipped"
+  );
   const mzSaves = (await (await req.get(`${BASE}/api/v1/games/${mz.id}`)).json()).saves;
   const mz0 = mzSaves.find((s) => s.name === "file0.rmmzsave");
-  console.log("  MZ file0 summary:", JSON.stringify({ kind: mz0.kind, slot: mz0.slot, playtime: mz0.playtime, location: mz0.location, characters: mz0.characters, timestamp: mz0.timestamp }));
+  console.log(
+    "  MZ file0 summary:",
+    JSON.stringify({
+      kind: mz0.kind,
+      slot: mz0.slot,
+      playtime: mz0.playtime,
+      location: mz0.location,
+      characters: mz0.characters,
+      timestamp: mz0.timestamp,
+    })
+  );
   assert.equal(mz0.kind, "slot");
   assert.equal(mz0.slot, 0);
   assert.equal(mz0.playtime, "00:02:49");
@@ -161,7 +203,10 @@ async function main() {
       return { keys, staticCount: (await cache.keys()).length };
     });
     console.log("  caches:", JSON.stringify(cached));
-    assert.ok(cached.keys.some((k) => k.startsWith("rmo-shell-v1")), "precache created");
+    assert.ok(
+      cached.keys.some((k) => k.startsWith("rmo-shell-v1")),
+      "precache created"
+    );
     await context.setOffline(true);
     try {
       await page.reload({ waitUntil: "domcontentloaded", timeout: 15000 });

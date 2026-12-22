@@ -40,7 +40,9 @@ async function main() {
   gp.on("pageerror", (e) => console.log("[game pageerror]", e.message));
   await gp.goto(res.headers()["location"], { waitUntil: "domcontentloaded" });
   await gp.waitForFunction(() => !!window.__RMO__, null, { timeout: 20000 });
-  await gp.waitForFunction(() => window.__RMO__.status().state === "synced" || window.__RMO__.status().state === "paused", null, { timeout: 15000 });
+  await gp.waitForFunction(() => window.__RMO__.status().state === "synced" || window.__RMO__.status().state === "paused", null, {
+    timeout: 15000,
+  });
   await gp.waitForSelector(HOST, { timeout: 15000 });
 
   // ---------- 1. Debug metrics API ----------
@@ -75,7 +77,11 @@ async function main() {
   // ---------- 4. Touch layout edit / drag offsets ----------
   await openSettings(gp);
   await gp.locator(`${HOST} button[data-action="edit-layout"]`).click();
-  await gp.waitForFunction(() => document.querySelector("#rmo-sync-host").shadowRoot.querySelector(".rmo-touch").classList.contains("editing"), null, { timeout: 5000 });
+  await gp.waitForFunction(
+    () => document.querySelector("#rmo-sync-host").shadowRoot.querySelector(".rmo-touch").classList.contains("editing"),
+    null,
+    { timeout: 5000 }
+  );
   const box = await gp.locator(`${HOST} .rmo-touch .pad`).boundingBox();
   assert.ok(box && box.width > 80, "pad visible for dragging");
   await gp.mouse.move(box.x + box.width / 2, box.y + box.height / 2);
@@ -125,7 +131,9 @@ async function main() {
   // ---------- 7. Reset defaults ----------
   await openSettings(gp);
   await gp.locator(`${HOST} button[data-action="reset"]`).click();
-  await gp.waitForFunction(() => window.__RMO__.prefs.prefs.showDebugKeys !== true && !window.__RMO__.prefs.prefs.touchPadOffset?.x, null, { timeout: 5000 });
+  await gp.waitForFunction(() => window.__RMO__.prefs.prefs.showDebugKeys !== true && !window.__RMO__.prefs.prefs.touchPadOffset?.x, null, {
+    timeout: 5000,
+  });
   const resetState = await gp.evaluate(() => window.__RMO__.prefs.prefs);
   console.log("[reset]", JSON.stringify(resetState));
   assert.ok(!resetState.hideGear && !resetState.showDebugKeys);

@@ -1,11 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import {
-  DiagnosticsReporter,
-  FpsMeter,
-  formatConsoleArgs,
-  installConsoleCapture,
-} from "../src/diagnostics.ts";
+import { DiagnosticsReporter, FpsMeter, formatConsoleArgs, installConsoleCapture } from "../src/diagnostics.ts";
 
 test("DiagnosticsReporter dedupes, batches and retries failed flushes", async () => {
   const calls: any[] = [];

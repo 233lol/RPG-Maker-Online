@@ -1,11 +1,5 @@
 import { dispatchKey } from "./input";
-import {
-  DEFAULT_KEYS,
-  DEFAULT_GAMEPAD_KEYS,
-  type GamepadAction,
-  type GamepadDeadzone,
-  type TouchButtonId,
-} from "./prefs";
+import { DEFAULT_KEYS, DEFAULT_GAMEPAD_KEYS, type GamepadAction, type GamepadDeadzone, type TouchButtonId } from "./prefs";
 
 export function deadzoneFor(level: GamepadDeadzone | undefined): number {
   if (level === "low") return 0.25;
@@ -247,12 +241,14 @@ export class GamepadController {
       const actuator: any = (pad as any).vibrationActuator;
       if (actuator && typeof actuator.playEffect === "function") {
         try {
-          void actuator.playEffect("dual-rumble", {
-            startDelay: 0,
-            duration: 40,
-            weakMagnitude: 0.12,
-            strongMagnitude: 0.25,
-          })?.catch?.(() => {});
+          void actuator
+            .playEffect("dual-rumble", {
+              startDelay: 0,
+              duration: 40,
+              weakMagnitude: 0.12,
+              strongMagnitude: 0.25,
+            })
+            ?.catch?.(() => {});
         } catch {
           /* vibration not supported */
         }

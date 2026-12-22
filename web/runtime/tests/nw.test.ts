@@ -9,31 +9,28 @@ test("nw require loads local CommonJS modules from game assets", () => {
   (globalThis as any).window = { innerWidth: 640, innerHeight: 480 };
   try {
     const files: Record<string, Uint8Array> = {
-      "js/util.js": new TextEncoder().encode(
-        "exports.add = (a, b) => a + b;\nexports.dir = __dirname;\n"
-      ),
+      "js/util.js": new TextEncoder().encode("exports.add = (a, b) => a + b;\nexports.dir = __dirname;\n"),
       "js/main.js": new TextEncoder().encode(
         "const util = require('./util');\nconst data = require('../config.json');\nconst pkg = require('./pkg');\nconst dep = require('helper');\nconst ex = require('expkg');\nconst esmMod = require('./esm.mjs');\nconst drv = require('C:/Games/Fixture/www/js/util.js');\nmodule.exports = { sum: util.add(2, 3), value: data.value, dir: util.dir, pkg: pkg.name, dep: dep.name, ex: ex.name, esm: esmMod.default.value, named: esmMod.double(4), drv: drv.add(1, 1) };\n"
       ),
       "js/pkg/package.json": new TextEncoder().encode(JSON.stringify({ main: "lib/entry.js" })),
       "js/pkg/lib/entry.js": new TextEncoder().encode("module.exports = { name: 'pkg-main' };\n"),
-      "js/esm.mjs": new TextEncoder().encode(
-        "export default ({ value: 7 });\nexport const double = (n) => n * 2;\n"
-      ),
+      "js/esm.mjs": new TextEncoder().encode("export default ({ value: 7 });\nexport const double = (n) => n * 2;\n"),
       "node_modules/helper/package.json": new TextEncoder().encode(JSON.stringify({ main: "index.js" })),
       "node_modules/helper/index.js": new TextEncoder().encode("module.exports = { name: 'node-modules-helper' };\n"),
-      "node_modules/expkg/package.json": new TextEncoder().encode(JSON.stringify({ exports: { ".": { require: "./cjs.js", import: "./esm.js" } } })),
+      "node_modules/expkg/package.json": new TextEncoder().encode(
+        JSON.stringify({ exports: { ".": { require: "./cjs.js", import: "./esm.js" } } })
+      ),
       "node_modules/expkg/cjs.js": new TextEncoder().encode("module.exports = { name: 'exports-require' };\n"),
       "config.json": new TextEncoder().encode(JSON.stringify({ value: 42 })),
     };
     const vfs = new VirtualFS("/rpg", "/rpg/www", [], (rel) => files[rel] ?? null);
     const fs = createFS(vfs, () => {});
     const warnings: string[] = [];
-    const { require } = installShims(
-      { game: { name: "G" }, virtual: { root: "/rpg", webroot: "/rpg/www" } },
-      fs,
-      { quit() {}, warn: (m) => warnings.push(m) }
-    );
+    const { require } = installShims({ game: { name: "G" }, virtual: { root: "/rpg", webroot: "/rpg/www" } }, fs, {
+      quit() {},
+      warn: (m) => warnings.push(m),
+    });
     const mod = require("/rpg/www/js/main.js");
     assert.equal(mod.sum, 5);
     assert.equal(mod.value, 42);
@@ -59,11 +56,10 @@ test("node shims cover string_decoder, util, assert, os, process and helper modu
     const vfs = new VirtualFS("/rpg", "/rpg/www", [], () => null);
     const fs = createFS(vfs, () => {});
     const warnings: string[] = [];
-    const { process, require } = installShims(
-      { game: { name: "G" }, virtual: { root: "/rpg", webroot: "/rpg/www" } },
-      fs,
-      { quit() {}, warn: (m) => warnings.push(m) }
-    );
+    const { process, require } = installShims({ game: { name: "G" }, virtual: { root: "/rpg", webroot: "/rpg/www" } }, fs, {
+      quit() {},
+      warn: (m) => warnings.push(m),
+    });
 
     const { StringDecoder } = require("string_decoder");
     const dec = new StringDecoder("utf8");
@@ -132,8 +128,14 @@ test("node shims cover string_decoder, util, assert, os, process and helper modu
     assert.equal(typeof timerHandle.unref, "function");
     require("timers").clearTimeout(timerHandle);
     const als = new (require("async_hooks").AsyncLocalStorage)();
-    assert.equal(als.run("outer", () => als.getStore()), "outer");
-    assert.equal(als.run("inner", () => als.getStore()), "inner");
+    assert.equal(
+      als.run("outer", () => als.getStore()),
+      "outer"
+    );
+    assert.equal(
+      als.run("inner", () => als.getStore()),
+      "inner"
+    );
     assert.equal(als.getStore(), undefined);
     const bound = als.run("ctx", () => als.bind(() => als.getStore()));
     assert.equal(bound(), "ctx");
@@ -175,9 +177,7 @@ test("nw require supports ESM re-exports, dynamic import and import.meta", async
   (globalThis as any).window = { innerWidth: 640, innerHeight: 480 };
   try {
     const files: Record<string, Uint8Array> = {
-      "js/base.mjs": new TextEncoder().encode(
-        "export const answer = 42;\nexport default { kind: 'base' };\n"
-      ),
+      "js/base.mjs": new TextEncoder().encode("export const answer = 42;\nexport default { kind: 'base' };\n"),
       "js/reexports.mjs": new TextEncoder().encode(
         "export { answer as value, default as def } from './base.mjs';\nexport * as ns from './base.mjs';\n"
       ),
@@ -188,11 +188,10 @@ test("nw require supports ESM re-exports, dynamic import and import.meta", async
     const vfs = new VirtualFS("/rpg", "/rpg/www", [], (rel) => files[rel] ?? null);
     const fs = createFS(vfs, () => {});
     const warnings: string[] = [];
-    const { require } = installShims(
-      { game: { name: "G" }, virtual: { root: "/rpg", webroot: "/rpg/www" } },
-      fs,
-      { quit() {}, warn: (m) => warnings.push(m) }
-    );
+    const { require } = installShims({ game: { name: "G" }, virtual: { root: "/rpg", webroot: "/rpg/www" } }, fs, {
+      quit() {},
+      warn: (m) => warnings.push(m),
+    });
     const reexports = require("/rpg/www/js/reexports.mjs");
     assert.equal(reexports.value, 42);
     assert.deepEqual(reexports.def, { kind: "base" });
@@ -223,11 +222,7 @@ test("nw.Shortcut registers global hotkeys against window keydown", () => {
   try {
     const vfs = new VirtualFS("/rpg", "/rpg/www", [], () => null);
     const fs = createFS(vfs, () => {});
-    const { nw } = installShims(
-      { game: { name: "G" }, virtual: { root: "/rpg", webroot: "/rpg/www" } },
-      fs,
-      { quit() {}, warn() {} }
-    );
+    const { nw } = installShims({ game: { name: "G" }, virtual: { root: "/rpg", webroot: "/rpg/www" } }, fs, { quit() {}, warn() {} });
     let fired = 0;
     const sc = new nw.Shortcut({ key: "Ctrl+Shift+K", active: () => fired++ });
     assert.equal(nw.App.registerGlobalHotKey(sc), true);
@@ -250,11 +245,10 @@ test("nw shims provide clipboard text, process stdio and EventEmitter helpers", 
   try {
     const vfs = new VirtualFS("/rpg", "/rpg/www", [], () => null);
     const fs = createFS(vfs, () => {});
-    const { nw, process, require } = installShims(
-      { game: { name: "G" }, virtual: { root: "/rpg", webroot: "/rpg/www" } },
-      fs,
-      { quit() {}, warn() {} }
-    );
+    const { nw, process, require } = installShims({ game: { name: "G" }, virtual: { root: "/rpg", webroot: "/rpg/www" } }, fs, {
+      quit() {},
+      warn() {},
+    });
     const clip = nw.Clipboard.get();
     clip.setText("hello");
     assert.equal(clip.getText(), "hello");
@@ -290,7 +284,10 @@ test("nw shims provide clipboard text, process stdio and EventEmitter helpers", 
     assert.equal(nw.Screen.screens.length, 1);
     assert.equal(typeof nw.Screen.screens[0].bounds.width, "number");
     nw.Screen.Init();
-    assert.equal(nw.Screen.on("displayAdded", () => {}), nw.Screen);
+    assert.equal(
+      nw.Screen.on("displayAdded", () => {}),
+      nw.Screen
+    );
     const item = new nw.MenuItem({ label: "Open", click: () => {} });
     const menu = new nw.Menu();
     menu.append(item);

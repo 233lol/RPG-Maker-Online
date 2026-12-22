@@ -69,8 +69,13 @@ jobs:
           version: 10
       - name: Install web dependencies
         run: |
+          pnpm install --frozen-lockfile
           pnpm --dir web/runtime install --frozen-lockfile
           pnpm --dir web/admin install --frozen-lockfile
+      - name: Lint and format check
+        run: |
+          pnpm run lint
+          pnpm run format:check
       - name: Typecheck and build web assets
         run: pnpm run check
       - name: Runtime unit tests

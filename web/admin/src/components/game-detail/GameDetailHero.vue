@@ -42,7 +42,9 @@ const totalBytes = computed(() => activeSaves.value.reduce((sum, s) => sum + s.s
         <span v-else-if="detail.root_exists === false" class="state-badge off">{{ t("原目录丢失") }}</span>
         <span v-else class="state-badge on">{{ t("可运行") }}</span>
         <span v-if="detail.favorite" class="state-badge fav">{{ t("已收藏") }}</span>
-        <span v-if="detail.rating_count" class="state-badge fav">{{ (detail.rating_avg || 0).toFixed(1) }} ★ ({{ detail.rating_count }})</span>
+        <span v-if="detail.rating_count" class="state-badge fav"
+          >{{ (detail.rating_avg || 0).toFixed(1) }} ★ ({{ detail.rating_count }})</span
+        >
       </div>
       <h1>{{ detail.game.name }}</h1>
       <p class="hero-desc">{{ detail.game.description || t("这个游戏还没有简介。管理员可以在游戏详情中补充介绍和标签。") }}</p>
@@ -52,7 +54,9 @@ const totalBytes = computed(() => activeSaves.value.reduce((sum, s) => sum + s.s
       <div class="hero-actions">
         <form :action="`/launch/${id}`" method="post" target="_blank">
           <button type="submit" class="play-btn" :disabled="!detail.game.enabled">
-            <svg viewBox="0 0 24 24" width="16" height="16" aria-hidden="true"><path d="M8 5.5v13l11-6.5-11-6.5Z" fill="currentColor" /></svg>
+            <svg viewBox="0 0 24 24" width="16" height="16" aria-hidden="true">
+              <path d="M8 5.5v13l11-6.5-11-6.5Z" fill="currentColor" />
+            </svg>
             <span>{{ t("开始游戏") }}</span>
           </button>
         </form>
@@ -70,35 +74,45 @@ const totalBytes = computed(() => activeSaves.value.reduce((sum, s) => sum + s.s
 
   <section class="stat-grid">
     <div class="stat-card panel">
-      <span class="stat-icon"><el-icon><Files /></el-icon></span>
+      <span class="stat-icon"
+        ><el-icon><Files /></el-icon
+      ></span>
       <div>
         <div class="stat-value">{{ activeSaves.length }}</div>
         <div class="stat-label">{{ t("云端存档文件") }}</div>
       </div>
     </div>
     <div class="stat-card panel">
-      <span class="stat-icon green"><el-icon><Download /></el-icon></span>
+      <span class="stat-icon green"
+        ><el-icon><Download /></el-icon
+      ></span>
       <div>
         <div class="stat-value">{{ formatBytes(totalBytes) }}</div>
         <div class="stat-label">{{ t("云端占用空间") }}</div>
       </div>
     </div>
     <div class="stat-card panel">
-      <span class="stat-icon green"><el-icon><Clock /></el-icon></span>
+      <span class="stat-icon green"
+        ><el-icon><Clock /></el-icon
+      ></span>
       <div>
         <div class="stat-value small">{{ formatDuration(detail.playtime_seconds || 0) }}</div>
         <div class="stat-label">{{ t("累计游玩") }}</div>
       </div>
     </div>
     <div class="stat-card panel">
-      <span class="stat-icon amber"><el-icon><VideoPlay /></el-icon></span>
+      <span class="stat-icon amber"
+        ><el-icon><VideoPlay /></el-icon
+      ></span>
       <div>
         <div class="stat-value">{{ detail.play_count }}</div>
         <div class="stat-label">{{ t("启动次数") }}</div>
       </div>
     </div>
     <div class="stat-card panel">
-      <span class="stat-icon purple"><el-icon><Clock /></el-icon></span>
+      <span class="stat-icon purple"
+        ><el-icon><Clock /></el-icon
+      ></span>
       <div>
         <div class="stat-value small">{{ formatDateTime(detail.last_played_at) }}</div>
         <div class="stat-label">{{ t("最近游玩") }}</div>
@@ -123,7 +137,9 @@ const totalBytes = computed(() => activeSaves.value.reduce((sum, s) => sum + s.s
   display: grid;
   place-items: center;
   background: linear-gradient(135deg, #4b3f8f, #22274d);
-  box-shadow: 0 16px 36px rgba(0, 0, 0, 0.36), inset 0 0 0 1px rgba(255, 255, 255, 0.12);
+  box-shadow:
+    0 16px 36px rgba(0, 0, 0, 0.36),
+    inset 0 0 0 1px rgba(255, 255, 255, 0.12);
 }
 .hero-cover.v0 {
   background: linear-gradient(135deg, #4b3f8f, #22274d);

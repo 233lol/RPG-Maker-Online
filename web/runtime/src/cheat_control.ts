@@ -112,7 +112,12 @@ function makeShortcutEvent(win: any, type: "keydown" | "keyup"): any {
 
 export function isCheatMenuOpen(win: any = typeof window !== "undefined" ? window : null): boolean {
   try {
-    return !!win && !!win.document && typeof win.document.querySelector === "function" && !!win.document.querySelector("#app .cheat-window, .cheat-window");
+    return (
+      !!win &&
+      !!win.document &&
+      typeof win.document.querySelector === "function" &&
+      !!win.document.querySelector("#app .cheat-window, .cheat-window")
+    );
   } catch {
     return false;
   }

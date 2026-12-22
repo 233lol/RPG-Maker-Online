@@ -21,9 +21,7 @@ import { tr } from "./util";
 function isDisplayFullscreen(): boolean {
   try {
     return (
-      typeof window !== "undefined" &&
-      typeof window.matchMedia === "function" &&
-      window.matchMedia("(display-mode: fullscreen)").matches
+      typeof window !== "undefined" && typeof window.matchMedia === "function" && window.matchMedia("(display-mode: fullscreen)").matches
     );
   } catch {
     return false;
@@ -264,7 +262,20 @@ export class PrefsPanel {
     }
 
     if (!sharedRoot) {
-      for (const ev of ["keydown", "keyup", "keypress", "mousedown", "mouseup", "click", "pointerdown", "pointerup", "touchstart", "touchend", "wheel", "contextmenu"]) {
+      for (const ev of [
+        "keydown",
+        "keyup",
+        "keypress",
+        "mousedown",
+        "mouseup",
+        "click",
+        "pointerdown",
+        "pointerup",
+        "touchstart",
+        "touchend",
+        "wheel",
+        "contextmenu",
+      ]) {
         this.host.addEventListener(ev, (e) => e.stopPropagation());
       }
       document.addEventListener("fullscreenchange", () => this.reattach());
@@ -393,7 +404,7 @@ export class PrefsPanel {
       <div class="section-title">${tr("触屏按键映射", "Touch key mapping")}</div>
       <div class="keys">
         ${BUTTON_LABELS.map(
-          (b) => `<div class="row"><label>${tr(b.zh, b.en)}</label><select data-key="${b.id}">${keyOptions(keys[b.id])}</select></div>`,
+          (b) => `<div class="row"><label>${tr(b.zh, b.en)}</label><select data-key="${b.id}">${keyOptions(keys[b.id])}</select></div>`
         ).join("")}
       </div>
       <div class="section-title">${tr("触屏单键大小", "Touch button sizes")}</div>
@@ -412,14 +423,13 @@ export class PrefsPanel {
       <div class="section-title">${tr("原生手柄映射（可覆盖触屏键位）", "Native gamepad mapping (overrides touch keys)")}</div>
       <div class="keys">
         ${GAMEPAD_KEY_LABELS.map(
-          (b) =>
-            `<div class="row"><label>${tr(b.zh, b.en)}</label><select data-gkey="${b.id}">${keyOptions(gkeys[b.id])}</select></div>`,
+          (b) => `<div class="row"><label>${tr(b.zh, b.en)}</label><select data-gkey="${b.id}">${keyOptions(gkeys[b.id])}</select></div>`
         ).join("")}
       </div>
       <div class="section-title">${tr("配置导入/导出", "Import / export settings")}</div>
       <textarea data-field="preset" rows="3" placeholder="${tr(
         "点击“导出已保存配置”生成文本，或粘贴配置后点击“应用粘贴的配置”（仅覆盖配置中出现的字段）",
-        "Click Export saved settings to generate text, or paste a preset and click Apply (only fields present in the preset are overwritten)",
+        "Click Export saved settings to generate text, or paste a preset and click Apply (only fields present in the preset are overwritten)"
       )}"></textarea>
       <div class="preset-actions">
         <button type="button" class="btn ghost" data-action="export-preset">${tr("导出已保存配置", "Export saved settings")}</button>
@@ -429,7 +439,7 @@ export class PrefsPanel {
       <div class="pending" data-field="pending"></div>
       <div class="tip">${tr(
         "设置会按账号与游戏保存到云端，换设备后自动恢复。按键映射仅影响运行时虚拟手柄与原生手柄，不修改游戏文件。",
-        "Settings are saved per account and game in the cloud and restored on other devices. Key mappings only affect the runtime pads and never modify game files.",
+        "Settings are saved per account and game in the cloud and restored on other devices. Key mappings only affect the runtime pads and never modify game files."
       )}</div>
       <div class="quick">
         <button type="button" class="btn ghost" data-action="sync">${tr("立即同步", "Sync now")}</button>

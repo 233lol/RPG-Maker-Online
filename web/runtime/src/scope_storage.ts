@@ -177,8 +177,14 @@ function wrapTX(tx: IDBTransaction, dbProxy: IDBDatabase): IDBTransaction {
   }) as IDBTransaction;
 }
 
-function wrapDB(db: IDBDatabase, logicalName: string, wrapTransaction: (tx: IDBTransaction, dbProxy: IDBDatabase) => IDBTransaction): IDBDatabase {
+function wrapDB(
+  db: IDBDatabase,
+  logicalName: string,
+  wrapTransaction: (tx: IDBTransaction, dbProxy: IDBDatabase) => IDBTransaction
+): IDBDatabase {
   const bound = new Map<PropertyKey, any>();
+  // Assigned below and read lazily by the proxy closure after initialization.
+  // eslint-disable-next-line prefer-const
   let self: IDBDatabase;
   const proxy = new Proxy(db, {
     get(target, prop) {

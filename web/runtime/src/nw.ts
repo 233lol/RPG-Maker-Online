@@ -66,7 +66,10 @@ class SimpleEmitter {
   }
   removeListener(event: string, fn: Function) {
     const arr = this._listeners.get(event) || [];
-    this._listeners.set(event, arr.filter((f) => f !== fn));
+    this._listeners.set(
+      event,
+      arr.filter((f) => f !== fn)
+    );
     return this;
   }
   off(event: string, fn: Function) {
@@ -178,7 +181,9 @@ function inspectValue(v: any, depth = 0, seen: WeakSet<object> = new WeakSet()):
   if (v instanceof RegExp) return String(v);
   if (v instanceof Error) return v.stack || `${v.name}: ${v.message}`;
   if (v instanceof Buffer || v instanceof Uint8Array) {
-    return `<Buffer ${Buffer.from(v as any).toString("hex").slice(0, 64)}>`;
+    return `<Buffer ${Buffer.from(v as any)
+      .toString("hex")
+      .slice(0, 64)}>`;
   }
   if (seen.has(v)) return "[Circular]";
   seen.add(v);
@@ -190,7 +195,9 @@ function inspectValue(v: any, depth = 0, seen: WeakSet<object> = new WeakSet()):
       .join(", ")} }`;
   }
   if (v instanceof Set) {
-    return `Set(${v.size}) { ${Array.from(v).map((x) => inspectValue(x, depth + 1, seen)).join(", ")} }`;
+    return `Set(${v.size}) { ${Array.from(v)
+      .map((x) => inspectValue(x, depth + 1, seen))
+      .join(", ")} }`;
   }
   const keys = Object.keys(v).slice(0, 50);
   return `{ ${keys.map((k) => `${k}: ${inspectValue(v[k], depth + 1, seen)}`).join(", ")} }`;
@@ -262,10 +269,12 @@ function makeAssertModule() {
     if (actual == expected) fail(message || `${inspectValue(actual)} != ${inspectValue(expected)}`, actual, expected, "!=");
   };
   ok.strictEqual = (actual: any, expected: any, message?: any) => {
-    if (!Object.is(actual, expected)) fail(message || `${inspectValue(actual)} === ${inspectValue(expected)}`, actual, expected, "strictEqual");
+    if (!Object.is(actual, expected))
+      fail(message || `${inspectValue(actual)} === ${inspectValue(expected)}`, actual, expected, "strictEqual");
   };
   ok.notStrictEqual = (actual: any, expected: any, message?: any) => {
-    if (Object.is(actual, expected)) fail(message || `${inspectValue(actual)} !== ${inspectValue(expected)}`, actual, expected, "notStrictEqual");
+    if (Object.is(actual, expected))
+      fail(message || `${inspectValue(actual)} !== ${inspectValue(expected)}`, actual, expected, "notStrictEqual");
   };
   ok.deepEqual = (actual: any, expected: any, message?: any) => {
     if (!deepEqualValues(actual, expected)) fail(message || `Expected values to be deeply equal`, actual, expected, "deepEqual");
@@ -277,7 +286,8 @@ function makeAssertModule() {
   ok.notDeepStrictEqual = ok.notDeepEqual;
   ok.fail = fail;
   ok.ifError = (err: any) => {
-    if (err) throw err instanceof Error ? err : new NodeAssertionError({ message: String(err), actual: err, expected: null, operator: "ifError" });
+    if (err)
+      throw err instanceof Error ? err : new NodeAssertionError({ message: String(err), actual: err, expected: null, operator: "ifError" });
   };
   ok.throws = (fn: Function, expected?: any, message?: any) => {
     let thrown: any;
@@ -290,7 +300,8 @@ function makeAssertModule() {
     }
     if (!didThrow) fail(message || "Missing expected exception", undefined, expected, "throws");
     if (expected instanceof RegExp) {
-      if (!expected.test(String(thrown?.message ?? thrown))) fail(message || `Missing expected exception matching ${expected}`, thrown, expected, "throws");
+      if (!expected.test(String(thrown?.message ?? thrown)))
+        fail(message || `Missing expected exception matching ${expected}`, thrown, expected, "throws");
     } else if (typeof expected === "function" && !(thrown instanceof expected)) {
       fail(message || `Missing expected exception of type ${expected.name || "Error"}`, thrown, expected, "throws");
     }
@@ -447,11 +458,7 @@ function makeDiagnosticsChannel() {
   };
 }
 
-export function installShims(
-  boot: any,
-  fsModule: any,
-  hooks: ShimHooks
-): { nw: any; process: any; require: (name: string) => any } {
+export function installShims(boot: any, fsModule: any, hooks: ShimHooks): { nw: any; process: any; require: (name: string) => any } {
   const w = window as any;
   const warn = hooks.warn;
   const virtualFilename = boot.virtual.webroot.replace(/\/+$/, "") + "/index.html";
@@ -460,7 +467,10 @@ export function installShims(
   const closeHandlers: Function[] = [];
   const win: any = {
     title: boot.game?.name || "RPG Maker Game",
-    x: 0, y: 0, width: window.innerWidth, height: window.innerHeight,
+    x: 0,
+    y: 0,
+    width: window.innerWidth,
+    height: window.innerHeight,
     menu: null,
     on(event: string, fn: Function) {
       if (event === "close") closeHandlers.push(fn);
@@ -476,21 +486,60 @@ export function installShims(
       }
       return win;
     },
-    show() {}, hide() {}, focus() { try { window.focus(); } catch { /* ignore */ } }, blur() {},
-    minimize() {}, maximize() {}, unmaximize() {}, restore() {}, resizeTo() {}, moveTo() {},
-    setAlwaysOnTop() {}, setResizable() {}, setVisible() {}, setShowInTaskbar() {},
-    isDevToolsOpen() { return false; },
-    showDevTools() { warn("DevTools are not available inside the browser game runtime"); },
+    show() {},
+    hide() {},
+    focus() {
+      try {
+        window.focus();
+      } catch {
+        /* ignore */
+      }
+    },
+    blur() {},
+    minimize() {},
+    maximize() {},
+    unmaximize() {},
+    restore() {},
+    resizeTo() {},
+    moveTo() {},
+    setAlwaysOnTop() {},
+    setResizable() {},
+    setVisible() {},
+    setShowInTaskbar() {},
+    isDevToolsOpen() {
+      return false;
+    },
+    showDevTools() {
+      warn("DevTools are not available inside the browser game runtime");
+    },
     closeDevTools() {},
-    reload() { location.reload(); },
-    reloadIgnoringCache() { location.reload(); },
-    enterFullscreen() { try { document.documentElement.requestFullscreen?.(); } catch { /* ignore */ } },
-    leaveFullscreen() { try { document.exitFullscreen?.(); } catch { /* ignore */ } },
+    reload() {
+      location.reload();
+    },
+    reloadIgnoringCache() {
+      location.reload();
+    },
+    enterFullscreen() {
+      try {
+        document.documentElement.requestFullscreen?.();
+      } catch {
+        /* ignore */
+      }
+    },
+    leaveFullscreen() {
+      try {
+        document.exitFullscreen?.();
+      } catch {
+        /* ignore */
+      }
+    },
     toggleFullscreen() {
       if (document.fullscreenElement) win.leaveFullscreen();
       else win.enterFullscreen();
     },
-    isFullscreen() { return !!document.fullscreenElement; },
+    isFullscreen() {
+      return !!document.fullscreenElement;
+    },
     close(force?: boolean) {
       if (closeHandlers.length) {
         const ev: any = { type: "close" };
@@ -629,7 +678,7 @@ export function installShims(
     };
     return childWin;
   };
-    const WindowNS = {
+  const WindowNS = {
     get: (id?: any) => {
       if (id && typeof id === "object") return makeChildWindow(id);
       return win;
@@ -758,11 +807,17 @@ export function installShims(
     dataPath: boot.virtual.webroot.replace(/\/+$/, "") + "/cheat-settings",
     startPath: boot.virtual.root,
     Manifest: { name: boot.game?.name || "game", main: "index.html", window: { title: boot.game?.name || "" } },
-    quit() { hooks.quit(); },
-    closeAllWindows() { hooks.quit(); },
+    quit() {
+      hooks.quit();
+    },
+    closeAllWindows() {
+      hooks.quit();
+    },
     crash() {},
     clearCache() {},
-    getProxyForURL() { return ""; },
+    getProxyForURL() {
+      return "";
+    },
     on(event: string, fn: Function) {
       appEmitter.on(event, fn);
       return AppNS;
@@ -845,7 +900,11 @@ export function installShims(
       return {
         setText(text: string) {
           clipboardText = String(text);
-          try { void navigator.clipboard?.writeText(clipboardText); } catch { /* ignore */ }
+          try {
+            void navigator.clipboard?.writeText(clipboardText);
+          } catch {
+            /* ignore */
+          }
         },
         getText() {
           // Browsers do not allow synchronous clipboard reads; return the last
@@ -1147,17 +1206,36 @@ export function installShims(
     screens: [makeScreenInfo()],
     screen: null,
     Init() {},
-    on() { return ScreenNS; },
-    once() { return ScreenNS; },
-    addListener() { return ScreenNS; },
-    removeListener() { return ScreenNS; },
-    removeAllListeners() { return ScreenNS; },
-    emit() { return false; },
+    on() {
+      return ScreenNS;
+    },
+    once() {
+      return ScreenNS;
+    },
+    addListener() {
+      return ScreenNS;
+    },
+    removeListener() {
+      return ScreenNS;
+    },
+    removeAllListeners() {
+      return ScreenNS;
+    },
+    emit() {
+      return false;
+    },
   };
   ScreenNS.screen = ScreenNS.screens[0];
   const nw: any = {
-    App: AppNS, Window: WindowNS, Shell: ShellNS, Clipboard: ClipboardNS,
-    Menu: NwMenu, MenuItem: NwMenuItem, Tray: NwTray, Shortcut: NwShortcut, Screen: ScreenNS,
+    App: AppNS,
+    Window: WindowNS,
+    Shell: ShellNS,
+    Clipboard: ClipboardNS,
+    Menu: NwMenu,
+    MenuItem: NwMenuItem,
+    Tray: NwTray,
+    Shortcut: NwShortcut,
+    Screen: ScreenNS,
   };
   nw.gui = nw;
 
@@ -1274,20 +1352,35 @@ export function installShims(
     kill: () => false,
     cpuUsage: () => ({ user: 0, system: 0 }),
     resourceUsage: () => ({ maxRSS: 0, userCPUTime: 0, systemCPUTime: 0 }),
-    hrtime: Object.assign((prev?: [number, number]) => {
-      const t = performance.now() / 1000;
-      return [Math.floor(t), Math.floor((t % 1) * 1e9)];
-    }, { bigint: () => BigInt(Math.floor(performance.now() * 1e6)) }),
+    hrtime: Object.assign(
+      (prev?: [number, number]) => {
+        const t = performance.now() / 1000;
+        return [Math.floor(t), Math.floor((t % 1) * 1e9)];
+      },
+      { bigint: () => BigInt(Math.floor(performance.now() * 1e6)) }
+    ),
     memoryUsage: () => ({ rss: 0, heapTotal: 0, heapUsed: 0, external: 0, arrayBuffers: 0 }),
     uptime: () => performance.now() / 1000,
   };
 
   // ---------- built-in modules ----------
   const os = {
-    EOL: "\n", platform: () => "win32", arch: () => "x64", type: () => "Windows_NT", release: () => "10.0.0",
-    version: () => "10.0.19045", machine: () => "x86_64", tmpdir: () => "/tmp", homedir: () => "/home/player",
-    cpus: () => [], totalmem: () => 8 * 1024 ** 3, freemem: () => 4 * 1024 ** 3, hostname: () => "browser",
-    endianness: () => "LE", loadavg: () => [0, 0, 0], uptime: () => performance.now() / 1000,
+    EOL: "\n",
+    platform: () => "win32",
+    arch: () => "x64",
+    type: () => "Windows_NT",
+    release: () => "10.0.0",
+    version: () => "10.0.19045",
+    machine: () => "x86_64",
+    tmpdir: () => "/tmp",
+    homedir: () => "/home/player",
+    cpus: () => [],
+    totalmem: () => 8 * 1024 ** 3,
+    freemem: () => 4 * 1024 ** 3,
+    hostname: () => "browser",
+    endianness: () => "LE",
+    loadavg: () => [0, 0, 0],
+    uptime: () => performance.now() / 1000,
     availableParallelism: () => 4,
     networkInterfaces: () => ({}),
     userInfo: () => ({ username: "player", uid: 1000, gid: 1000, shell: null, homedir: "/home/player" }),
@@ -1404,15 +1497,34 @@ export function installShims(
   const diagnosticsChannelModule = makeDiagnosticsChannel();
   const perfHooksModule = {
     performance: (globalThis as any).performance,
-    PerformanceObserver: (globalThis as any).PerformanceObserver || class { observe() {} disconnect() {} takeRecords() { return []; } },
+    PerformanceObserver:
+      (globalThis as any).PerformanceObserver ||
+      class {
+        observe() {}
+        disconnect() {}
+        takeRecords() {
+          return [];
+        }
+      },
     monitorEventLoopDelay: () => ({ enable() {}, disable() {}, reset() {}, percentile: () => 0, min: 0, max: 0, mean: 0, stddev: 0 }),
-    constants: { NODE_PERFORMANCE_GC_MAJOR: 4, NODE_PERFORMANCE_GC_MINOR: 1, NODE_PERFORMANCE_GC_INCREMENTAL: 8, NODE_PERFORMANCE_GC_WEAKCB: 16 },
+    constants: {
+      NODE_PERFORMANCE_GC_MAJOR: 4,
+      NODE_PERFORMANCE_GC_MINOR: 1,
+      NODE_PERFORMANCE_GC_INCREMENTAL: 8,
+      NODE_PERFORMANCE_GC_WEAKCB: 16,
+    },
   };
   const wrapTimer = (id: any, clearFn: (id: any) => void) => {
     const handle: any = {
-      ref() { return handle; },
-      unref() { return handle; },
-      hasRef() { return true; },
+      ref() {
+        return handle;
+      },
+      unref() {
+        return handle;
+      },
+      hasRef() {
+        return true;
+      },
       refresh: () => {
         clearFn(id);
         return handle;
@@ -1462,10 +1574,14 @@ export function installShims(
           return;
         }
         const id = setTimeout(() => resolve(value), delay);
-        options?.signal?.addEventListener("abort", () => {
-          clearTimeout(id);
-          reject(new Error("The operation was aborted"));
-        }, { once: true });
+        options?.signal?.addEventListener(
+          "abort",
+          () => {
+            clearTimeout(id);
+            reject(new Error("The operation was aborted"));
+          },
+          { once: true }
+        );
       });
     },
     setImmediate(value?: any, options?: { signal?: AbortSignal }) {
@@ -1573,8 +1689,12 @@ export function installShims(
     executionAsyncResource: () => new AsyncResource("execution"),
     createHook: () => {
       const hook: any = {
-        enable() { return hook; },
-        disable() { return hook; },
+        enable() {
+          return hook;
+        },
+        disable() {
+          return hook;
+        },
         init() {},
         before() {},
         after() {},
@@ -1597,11 +1717,12 @@ export function installShims(
       return Buffer.from(text, "utf8");
     },
     deserialize(buffer: any) {
-      const bytes = buffer instanceof Uint8Array
-        ? buffer
-        : ArrayBuffer.isView(buffer)
-          ? new Uint8Array(buffer.buffer, buffer.byteOffset, buffer.byteLength)
-          : new Uint8Array(buffer);
+      const bytes =
+        buffer instanceof Uint8Array
+          ? buffer
+          : ArrayBuffer.isView(buffer)
+            ? new Uint8Array(buffer.buffer, buffer.byteOffset, buffer.byteLength)
+            : new Uint8Array(buffer);
       return JSON.parse(Buffer.from(bytes as any).toString("utf8"));
     },
     getHeapStatistics() {
@@ -1644,11 +1765,29 @@ export function installShims(
     receiveMessageOnPort: () => undefined,
   };
   const constantsModule = {
-    F_OK: 0, R_OK: 4, W_OK: 2, X_OK: 1,
-    S_IFMT: 0o170000, S_IFREG: 0o100000, S_IFDIR: 0o040000, S_IFLNK: 0o120000, S_IFIFO: 0o010000, S_IFSOCK: 0o140000,
-    O_RDONLY: 0, O_WRONLY: 1, O_RDWR: 2, O_CREAT: 64, O_EXCL: 128, O_TRUNC: 512, O_APPEND: 1024,
-    COPYFILE_EXCL: 1, COPYFILE_FICLONE: 2, COPYFILE_FICLONE_FORCE: 4,
-    SIGINT: 2, SIGKILL: 9, SIGTERM: 15,
+    F_OK: 0,
+    R_OK: 4,
+    W_OK: 2,
+    X_OK: 1,
+    S_IFMT: 0o170000,
+    S_IFREG: 0o100000,
+    S_IFDIR: 0o040000,
+    S_IFLNK: 0o120000,
+    S_IFIFO: 0o010000,
+    S_IFSOCK: 0o140000,
+    O_RDONLY: 0,
+    O_WRONLY: 1,
+    O_RDWR: 2,
+    O_CREAT: 64,
+    O_EXCL: 128,
+    O_TRUNC: 512,
+    O_APPEND: 1024,
+    COPYFILE_EXCL: 1,
+    COPYFILE_FICLONE: 2,
+    COPYFILE_FICLONE_FORCE: 4,
+    SIGINT: 2,
+    SIGKILL: 9,
+    SIGTERM: 15,
   };
   try {
     if (fsModule.constants) Object.assign(fsModule.constants, constantsModule);
@@ -1669,10 +1808,39 @@ export function installShims(
     btoa: (globalThis as any).btoa,
   };
   const builtinModules = [
-    "assert", "async_hooks", "buffer", "constants", "crypto", "diagnostics_channel", "dns", "dns/promises",
-    "events", "fs", "http", "https", "module", "net", "os", "path", "perf_hooks", "process", "querystring",
-    "readline", "stream", "stream/consumers", "stream/web", "string_decoder", "timers", "timers/promises",
-    "tls", "tty", "url", "util", "v8", "worker_threads", "zlib",
+    "assert",
+    "async_hooks",
+    "buffer",
+    "constants",
+    "crypto",
+    "diagnostics_channel",
+    "dns",
+    "dns/promises",
+    "events",
+    "fs",
+    "http",
+    "https",
+    "module",
+    "net",
+    "os",
+    "path",
+    "perf_hooks",
+    "process",
+    "querystring",
+    "readline",
+    "stream",
+    "stream/consumers",
+    "stream/web",
+    "string_decoder",
+    "timers",
+    "timers/promises",
+    "tls",
+    "tty",
+    "url",
+    "util",
+    "v8",
+    "worker_threads",
+    "zlib",
   ];
   const builtinSet = new Set(builtinModules);
   const moduleShim: any = {
@@ -1906,31 +2074,31 @@ export function installShims(
           let reexportSeq = 0;
           code = code.replace(/\bimport\.meta\b/g, "__rmoMeta");
           code = code.replace(/\bimport\s*\(/g, "__rmoImport(");
-          code = code.replace(
-            /^\s*import\s+([\s\S]*?)\s+from\s+["']([^"']+)["'];?/gm,
-            (_m, clause: string, spec: string) => {
-              const c = clause.trim();
-              if (c.startsWith("* as ")) return `const ${c.slice(5).trim()} = require(${JSON.stringify(spec)});`;
-              if (c.startsWith("{")) {
-                const inner = c.slice(1, -1).replace(/\s+as\s+/g, ": ");
-                return `const { ${inner} } = require(${JSON.stringify(spec)});`;
-              }
-              const parts = c.split(",").map((x) => x.trim()).filter(Boolean);
-              const def = parts[0];
-              const rest = parts.slice(1);
-              const tmp = `__rmo_esm_${Math.random().toString(36).slice(2)}`;
-              let out = `const ${tmp} = require(${JSON.stringify(spec)}); const ${def} = ${tmp} && ${tmp}.default !== undefined ? ${tmp}.default : ${tmp};`;
-              for (const p of rest) {
-                if (p.startsWith("{")) {
-                  const inner = p.slice(1, -1).replace(/\s+as\s+/g, ": ");
-                  out += ` const { ${inner} } = ${tmp};`;
-                } else if (p.startsWith("* as ")) {
-                  out += ` const ${p.slice(5).trim()} = ${tmp};`;
-                }
-              }
-              return out;
+          code = code.replace(/^\s*import\s+([\s\S]*?)\s+from\s+["']([^"']+)["'];?/gm, (_m, clause: string, spec: string) => {
+            const c = clause.trim();
+            if (c.startsWith("* as ")) return `const ${c.slice(5).trim()} = require(${JSON.stringify(spec)});`;
+            if (c.startsWith("{")) {
+              const inner = c.slice(1, -1).replace(/\s+as\s+/g, ": ");
+              return `const { ${inner} } = require(${JSON.stringify(spec)});`;
             }
-          );
+            const parts = c
+              .split(",")
+              .map((x) => x.trim())
+              .filter(Boolean);
+            const def = parts[0];
+            const rest = parts.slice(1);
+            const tmp = `__rmo_esm_${Math.random().toString(36).slice(2)}`;
+            let out = `const ${tmp} = require(${JSON.stringify(spec)}); const ${def} = ${tmp} && ${tmp}.default !== undefined ? ${tmp}.default : ${tmp};`;
+            for (const p of rest) {
+              if (p.startsWith("{")) {
+                const inner = p.slice(1, -1).replace(/\s+as\s+/g, ": ");
+                out += ` const { ${inner} } = ${tmp};`;
+              } else if (p.startsWith("* as ")) {
+                out += ` const ${p.slice(5).trim()} = ${tmp};`;
+              }
+            }
+            return out;
+          });
           code = code.replace(/^\s*import\s+["']([^"']+)["'];?/gm, (_m, spec: string) => `require(${JSON.stringify(spec)});`);
           code = code.replace(
             /^(\s*)export\s+\*\s+as\s+([A-Za-z_$][\w$]*)\s+from\s+["']([^"']+)["'];?/gm,
@@ -1959,14 +2127,21 @@ export function installShims(
               return `${indent}${kind} ${name}`;
             }
           );
-          code = code.replace(/^(\s*)export\s+\*\s+from\s+["']([^"']+)["'];?/gm, (_m, _indent: string, spec: string) => `Object.assign(exports, require(${JSON.stringify(spec)}));`);
+          code = code.replace(
+            /^(\s*)export\s+\*\s+from\s+["']([^"']+)["'];?/gm,
+            (_m, _indent: string, spec: string) => `Object.assign(exports, require(${JSON.stringify(spec)}));`
+          );
           if (exportedNames.length) {
-            code += "\n" + exportedNames.map((e) => {
-              const sep = e.indexOf(":");
-              const remote = sep >= 0 ? e.slice(0, sep) : e;
-              const local = sep >= 0 ? e.slice(sep + 1) : e;
-              return remote === local ? `exports.${local} = ${local};` : `exports[${JSON.stringify(remote)}] = ${local};`;
-            }).join("\n");
+            code +=
+              "\n" +
+              exportedNames
+                .map((e) => {
+                  const sep = e.indexOf(":");
+                  const remote = sep >= 0 ? e.slice(0, sep) : e;
+                  const local = sep >= 0 ? e.slice(sep + 1) : e;
+                  return remote === local ? `exports.${local} = ${local};` : `exports[${JSON.stringify(remote)}] = ${local};`;
+                })
+                .join("\n");
           }
         }
         const localImport = (spec: any) => Promise.resolve().then(() => requireFrom(String(spec), dir));
@@ -1982,10 +2157,7 @@ export function installShims(
           env: {},
         };
         const localRequire: any = (name: string) => requireFrom(name, dir);
-        localRequire.resolve = Object.assign(
-          (name: string) => resolveModuleFile(String(name), dir) ?? String(name),
-          { paths: () => [] }
-        );
+        localRequire.resolve = Object.assign((name: string) => resolveModuleFile(String(name), dir) ?? String(name), { paths: () => [] });
         localRequire.cache = moduleCache;
         const fn = new Function(
           "exports",
@@ -2001,20 +2173,7 @@ export function installShims(
           "__rmoMeta",
           code + "\n//# sourceURL=" + filename
         );
-        fn.call(
-          mod.exports,
-          mod.exports,
-          localRequire,
-          mod,
-          filename,
-          dir,
-          w,
-          processObj,
-          Buffer,
-          localImport,
-          localResolve,
-          localMeta
-        );
+        fn.call(mod.exports, mod.exports, localRequire, mod, filename, dir, w, processObj, Buffer, localImport, localResolve, localMeta);
       }
       mod.loaded = true;
       return mod.exports;
@@ -2049,10 +2208,7 @@ export function installShims(
     return lazyStub(key);
   };
   const requireFn: any = (name: string) => requireFrom(name);
-  requireFn.resolve = Object.assign(
-    (name: string) => resolveModuleFile(String(name)) ?? String(name),
-    { paths: () => [] }
-  );
+  requireFn.resolve = Object.assign((name: string) => resolveModuleFile(String(name)) ?? String(name), { paths: () => [] });
   requireFn.cache = moduleCache;
 
   w.require = requireFn;
@@ -2066,12 +2222,16 @@ export function installShims(
   } catch {
     try {
       Object.defineProperty(w, "chrome", { value: { runtime: { reload: () => location.reload() } }, configurable: true });
-    } catch { /* ignore */ }
+    } catch {
+      /* ignore */
+    }
   }
   try {
     if (typeof w.__dirname === "undefined") w.__dirname = boot.virtual.webroot;
     if (typeof w.__filename === "undefined") w.__filename = virtualFilename;
-  } catch { /* ignore */ }
+  } catch {
+    /* ignore */
+  }
 
   return { nw, process: processObj, require: requireFn };
 }

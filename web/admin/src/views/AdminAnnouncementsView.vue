@@ -150,7 +150,9 @@ async function removeAnnouncement(a: Announcement) {
       <div>
         <p class="eyebrow">ADMIN · ANNOUNCEMENTS</p>
         <h1>{{ t("公告管理") }}</h1>
-        <p class="sub">{{ t("发布维护通知、更新说明或活动公告。启用中的公告会显示在管理器页面顶部，玩家可以逐条关闭；更新公告后会重新提醒。") }}</p>
+        <p class="sub">
+          {{ t("发布维护通知、更新说明或活动公告。启用中的公告会显示在管理器页面顶部，玩家可以逐条关闭；更新公告后会重新提醒。") }}
+        </p>
       </div>
       <div class="head-actions">
         <el-button :loading="loading" circle :title="t('刷新')" @click="load()">
@@ -164,7 +166,9 @@ async function removeAnnouncement(a: Announcement) {
     </div>
 
     <div v-if="error" class="panel state-box state-error" role="alert">
-      <span class="state-icon"><el-icon><Warning /></el-icon></span>
+      <span class="state-icon"
+        ><el-icon><Warning /></el-icon
+      ></span>
       <div class="state-title">{{ t("读取公告失败") }}</div>
       <p class="state-desc">{{ error }}</p>
       <div class="state-actions">
@@ -195,7 +199,9 @@ async function removeAnnouncement(a: Announcement) {
           </template>
         </el-table-column>
         <el-table-column :label="t('更新时间')" width="170">
-          <template #default="{ row }"><span class="ann-time">{{ formatDateTime(row.updated_at) }}</span></template>
+          <template #default="{ row }"
+            ><span class="ann-time">{{ formatDateTime(row.updated_at) }}</span></template
+          >
         </el-table-column>
         <el-table-column :label="t('操作')" width="150" fixed="right">
           <template #default="{ row }">
@@ -213,7 +219,9 @@ async function removeAnnouncement(a: Announcement) {
         <div class="muted">{{ t("正在读取…") }}</div>
       </div>
       <div v-else class="state-box compact">
-        <span class="state-icon"><el-icon><Bell /></el-icon></span>
+        <span class="state-icon"
+          ><el-icon><Bell /></el-icon
+        ></span>
         <div class="state-title">{{ t("还没有公告") }}</div>
         <p class="state-desc">{{ t("点击“发布公告”创建第一条通知，例如服务器维护时间或新游戏上线。") }}</p>
       </div>

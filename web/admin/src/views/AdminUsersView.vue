@@ -30,7 +30,7 @@ const quotaMb = ref(0);
 
 const selectedUserIds = ref<number[]>([]);
 const passwordPlaceholder = computed(() =>
-  auth.passwordMinLength > 0 ? t("至少 {n} 位", { n: auth.passwordMinLength }) : t("请输入密码"),
+  auth.passwordMinLength > 0 ? t("至少 {n} 位", { n: auth.passwordMinLength }) : t("请输入密码")
 );
 const batchVisible = ref(false);
 const batchSaving = ref(false);
@@ -182,7 +182,10 @@ async function createUser() {
   }
   addSaving.value = true;
   try {
-    await api("/admin/users", { method: "POST", body: { username: addForm.username.trim(), password: addForm.password, role: addForm.role } });
+    await api("/admin/users", {
+      method: "POST",
+      body: { username: addForm.username.trim(), password: addForm.password, role: addForm.role },
+    });
     ElMessage.success(t("用户已创建"));
     addVisible.value = false;
     await load(true);
@@ -243,11 +246,15 @@ function changeRole(u: User, role: string) {
 function toggleDisabled(u: User) {
   const next = !u.disabled;
   if (next) {
-    void ElMessageBox.confirm(t("确定禁用用户“{name}”吗？该用户当前的游戏运行会话会被立即终止，存档会保留。", { name: u.username }), t("禁用用户"), {
-      type: "warning",
-      confirmButtonText: t("禁用"),
-      cancelButtonText: t("取消"),
-    })
+    void ElMessageBox.confirm(
+      t("确定禁用用户“{name}”吗？该用户当前的游戏运行会话会被立即终止，存档会保留。", { name: u.username }),
+      t("禁用用户"),
+      {
+        type: "warning",
+        confirmButtonText: t("禁用"),
+        cancelButtonText: t("取消"),
+      }
+    )
       .then(() => patchUser(u, { disabled: true }, t("用户已禁用")))
       .catch(() => {});
   } else {
@@ -257,12 +264,16 @@ function toggleDisabled(u: User) {
 
 async function removeUser(u: User) {
   try {
-    await ElMessageBox.confirm(t("确定删除用户“{name}”吗？该用户的全部云端存档也会一并删除，且无法恢复。", { name: u.username }), t("删除用户"), {
-      type: "warning",
-      confirmButtonText: t("删除用户"),
-      cancelButtonText: t("取消"),
-      confirmButtonClass: "el-button--danger",
-    });
+    await ElMessageBox.confirm(
+      t("确定删除用户“{name}”吗？该用户的全部云端存档也会一并删除，且无法恢复。", { name: u.username }),
+      t("删除用户"),
+      {
+        type: "warning",
+        confirmButtonText: t("删除用户"),
+        cancelButtonText: t("取消"),
+        confirmButtonClass: "el-button--danger",
+      }
+    );
   } catch {
     return;
   }
@@ -311,7 +322,6 @@ async function forceLogout(u: User) {
     busyId.value = null;
   }
 }
-
 </script>
 
 <template>
@@ -326,14 +336,20 @@ async function forceLogout(u: User) {
         <el-button v-if="selectedUserIds.length" type="primary" plain @click="openBatchDialog">
           {{ t("批量操作") }} ({{ selectedUserIds.length }})
         </el-button>
-        <el-button :loading="loading" circle :title="t('刷新')" @click="load()"><el-icon><Refresh /></el-icon></el-button>
+        <el-button :loading="loading" circle :title="t('刷新')" @click="load()"
+          ><el-icon><Refresh /></el-icon
+        ></el-button>
         <el-button @click="openImport">{{ t("批量导入") }}</el-button>
-        <el-button type="primary" @click="openAdd"><el-icon><Plus /></el-icon><span>{{ t("新建用户") }}</span></el-button>
+        <el-button type="primary" @click="openAdd"
+          ><el-icon><Plus /></el-icon><span>{{ t("新建用户") }}</span></el-button
+        >
       </div>
     </div>
 
     <div v-if="error" class="panel state-box state-error" role="alert">
-      <span class="state-icon"><el-icon><Warning /></el-icon></span>
+      <span class="state-icon"
+        ><el-icon><Warning /></el-icon
+      ></span>
       <div class="state-title">{{ t("读取用户列表失败") }}</div>
       <p class="state-desc">{{ error }}</p>
       <div class="state-actions">
@@ -347,7 +363,9 @@ async function forceLogout(u: User) {
         <el-table-column :label="t('用户')" min-width="200">
           <template #default="{ row }">
             <div class="user-cell">
-              <span class="user-avatar" :class="{ admin: row.role === 'admin', disabled: row.disabled }">{{ row.username.slice(0, 1).toUpperCase() }}</span>
+              <span class="user-avatar" :class="{ admin: row.role === 'admin', disabled: row.disabled }">{{
+                row.username.slice(0, 1).toUpperCase()
+              }}</span>
               <div>
                 <div class="user-name">
                   {{ row.username }}
@@ -389,19 +407,43 @@ async function forceLogout(u: User) {
         </el-table-column>
         <el-table-column :label="t('操作')" width="380" fixed="right" class-name="user-actions-col">
           <template #default="{ row }">
-            <el-button link type="primary" @click="router.push(`/admin/users/${row.id}/saves`)"><el-icon><Files /></el-icon>{{ t("存档") }}</el-button>
-            <el-button link type="primary" @click="openQuota(row)"><el-icon><Coin /></el-icon>{{ t("配额") }}</el-button>
-            <el-button link type="primary" @click="openReset(row)"><el-icon><Key /></el-icon>{{ t("重置密码") }}</el-button>
-            <el-button v-if="row.totp_enabled && row.id !== auth.user?.id" link type="warning" :loading="busyId === row.id" @click="resetTOTP(row)">
+            <el-button link type="primary" @click="router.push(`/admin/users/${row.id}/saves`)"
+              ><el-icon><Files /></el-icon>{{ t("存档") }}</el-button
+            >
+            <el-button link type="primary" @click="openQuota(row)"
+              ><el-icon><Coin /></el-icon>{{ t("配额") }}</el-button
+            >
+            <el-button link type="primary" @click="openReset(row)"
+              ><el-icon><Key /></el-icon>{{ t("重置密码") }}</el-button
+            >
+            <el-button
+              v-if="row.totp_enabled && row.id !== auth.user?.id"
+              link
+              type="warning"
+              :loading="busyId === row.id"
+              @click="resetTOTP(row)"
+            >
               {{ t("重置两步验证") }}
             </el-button>
             <el-button v-if="row.id !== auth.user?.id" link type="warning" :loading="busyId === row.id" @click="forceLogout(row)">
               {{ t("强制下线") }}
             </el-button>
-            <el-button v-if="row.id !== auth.user?.id" link :type="row.disabled ? 'success' : 'warning'" :loading="busyId === row.id" @click="toggleDisabled(row)">
+            <el-button
+              v-if="row.id !== auth.user?.id"
+              link
+              :type="row.disabled ? 'success' : 'warning'"
+              :loading="busyId === row.id"
+              @click="toggleDisabled(row)"
+            >
               {{ row.disabled ? t("启用") : t("禁用") }}
             </el-button>
-            <el-button v-if="row.id !== auth.user?.id && row.id !== 1" link type="danger" :loading="busyId === row.id" @click="removeUser(row)">
+            <el-button
+              v-if="row.id !== auth.user?.id && row.id !== 1"
+              link
+              type="danger"
+              :loading="busyId === row.id"
+              @click="removeUser(row)"
+            >
               <el-icon><Delete /></el-icon>{{ t("删除") }}
             </el-button>
           </template>
@@ -412,7 +454,9 @@ async function forceLogout(u: User) {
         <div class="muted">{{ t("正在读取…") }}</div>
       </div>
       <div v-else class="state-box compact">
-        <span class="state-icon"><el-icon><UserIcon /></el-icon></span>
+        <span class="state-icon"
+          ><el-icon><UserIcon /></el-icon
+        ></span>
         <div class="state-title">{{ t("还没有用户") }}</div>
         <p class="state-desc">{{ t("点击“新建用户”创建第一个玩家或管理员账号。") }}</p>
       </div>
@@ -441,7 +485,13 @@ async function forceLogout(u: User) {
             <el-radio-button value="set">{{ t("设为") }}</el-radio-button>
             <el-radio-button value="clear">{{ t("不限") }}</el-radio-button>
           </el-radio-group>
-          <el-input-number v-if="batchForm.quotaMode === 'set'" v-model="batchForm.quotaMb" :min="0" :precision="2" style="margin-left: 10px" />
+          <el-input-number
+            v-if="batchForm.quotaMode === 'set'"
+            v-model="batchForm.quotaMb"
+            :min="0"
+            :precision="2"
+            style="margin-left: 10px"
+          />
           <span v-if="batchForm.quotaMode === 'set'" style="margin-left: 6px; color: var(--muted)">MB</span>
         </el-form-item>
       </el-form>
@@ -452,7 +502,9 @@ async function forceLogout(u: User) {
     </el-dialog>
 
     <el-dialog v-model="importVisible" :title="t('批量导入用户')" width="min(560px, 96vw)">
-      <p class="batch-tip">{{ t("每行一个用户：username,password,role,quota_mb。role 可省略（默认 user），quota_mb 为 0 或省略表示不限。首行表头可保留。") }}</p>
+      <p class="batch-tip">
+        {{ t("每行一个用户：username,password,role,quota_mb。role 可省略（默认 user），quota_mb 为 0 或省略表示不限。首行表头可保留。") }}
+      </p>
       <el-input v-model="importText" type="textarea" :rows="10" spellcheck="false" />
       <template #footer>
         <el-button @click="importVisible = false">{{ t("取消") }}</el-button>
@@ -466,7 +518,13 @@ async function forceLogout(u: User) {
           <el-input v-model="addForm.username" :placeholder="t('3-32 位字母、数字、下划线、横线或点')" maxlength="32" autocomplete="off" />
         </el-form-item>
         <el-form-item :label="t('初始密码')">
-          <el-input v-model="addForm.password" type="password" show-password :placeholder="passwordPlaceholder" autocomplete="new-password" />
+          <el-input
+            v-model="addForm.password"
+            type="password"
+            show-password
+            :placeholder="passwordPlaceholder"
+            autocomplete="new-password"
+          />
         </el-form-item>
         <el-form-item :label="t('角色')">
           <el-radio-group v-model="addForm.role">
@@ -475,7 +533,9 @@ async function forceLogout(u: User) {
           </el-radio-group>
         </el-form-item>
       </el-form>
-      <p class="dialog-hint">{{ t("玩家可以查看游戏库、运行游戏并管理自己的存档；管理员还可以扫描 / 登记游戏、编辑游戏信息和管理用户。") }}</p>
+      <p class="dialog-hint">
+        {{ t("玩家可以查看游戏库、运行游戏并管理自己的存档；管理员还可以扫描 / 登记游戏、编辑游戏信息和管理用户。") }}
+      </p>
       <template #footer>
         <el-button @click="addVisible = false">{{ t("取消") }}</el-button>
         <el-button type="primary" :loading="addSaving" @click="createUser">{{ t("创建用户") }}</el-button>
@@ -485,17 +545,44 @@ async function forceLogout(u: User) {
     <el-dialog v-model="quotaVisible" :title="`${t('存档配额')} · ${quotaTarget?.username || ''}`" width="min(420px, 94vw)">
       <el-form label-position="top" @submit.prevent>
         <el-form-item :label="t('配额上限（MB，0 表示不限制）')">
-          <el-input-number v-model="quotaMb" :min="0" :max="1048576" :step="64" :precision="0" controls-position="right" style="width: 100%" />
+          <el-input-number
+            v-model="quotaMb"
+            :min="0"
+            :max="1048576"
+            :step="64"
+            :precision="0"
+            controls-position="right"
+            style="width: 100%"
+          />
         </el-form-item>
       </el-form>
       <p class="dialog-hint">
-        {{ t("当前已用 {n}（{c} 个云端存档）。超出配额后，游戏内新存档、导入与历史恢复会被拒绝；已有存档与快照不受影响。", { n: formatBytes(quotaTarget?.save_bytes || 0), c: quotaTarget?.save_count || 0 }) }}
+        {{
+          t("当前已用 {n}（{c} 个云端存档）。超出配额后，游戏内新存档、导入与历史恢复会被拒绝；已有存档与快照不受影响。", {
+            n: formatBytes(quotaTarget?.save_bytes || 0),
+            c: quotaTarget?.save_count || 0,
+          })
+        }}
       </p>
       <div v-if="quotaTarget" class="usage-breakdown">
-        <div><span>{{ t("历史版本") }}</span><strong>{{ quotaTarget.revision_count || 0 }} · {{ formatBytes(quotaTarget.revision_bytes || 0) }}</strong></div>
-        <div><span>{{ t("存档快照") }}</span><strong>{{ quotaTarget.snapshot_count || 0 }} · {{ formatBytes(quotaTarget.snapshot_bytes || 0) }}</strong></div>
-        <div><span>{{ t("插件存储") }}</span><strong>{{ quotaTarget.plugin_count || 0 }} · {{ formatBytes(quotaTarget.plugin_bytes || 0) }}</strong></div>
-        <div class="total"><span>{{ t("逻辑占用合计") }}</span><strong>{{ formatBytes(quotaTarget.total_bytes || 0) }}</strong></div>
+        <div>
+          <span>{{ t("历史版本") }}</span><strong
+            >{{ quotaTarget.revision_count || 0 }} · {{ formatBytes(quotaTarget.revision_bytes || 0) }}</strong
+          >
+        </div>
+        <div>
+          <span>{{ t("存档快照") }}</span><strong
+            >{{ quotaTarget.snapshot_count || 0 }} · {{ formatBytes(quotaTarget.snapshot_bytes || 0) }}</strong
+          >
+        </div>
+        <div>
+          <span>{{ t("插件存储") }}</span><strong
+            >{{ quotaTarget.plugin_count || 0 }} · {{ formatBytes(quotaTarget.plugin_bytes || 0) }}</strong
+          >
+        </div>
+        <div class="total">
+          <span>{{ t("逻辑占用合计") }}</span><strong>{{ formatBytes(quotaTarget.total_bytes || 0) }}</strong>
+        </div>
       </div>
       <template #footer>
         <el-button @click="quotaVisible = false">{{ t("取消") }}</el-button>
@@ -509,7 +596,9 @@ async function forceLogout(u: User) {
           <el-input v-model="resetPassword" type="password" show-password :placeholder="passwordPlaceholder" autocomplete="new-password" />
         </el-form-item>
       </el-form>
-      <p class="dialog-hint">{{ t("重置密码后，该用户在所有设备上的管理器登录会话与游戏运行会话都会被立即退出，需要使用新密码重新登录。") }}</p>
+      <p class="dialog-hint">
+        {{ t("重置密码后，该用户在所有设备上的管理器登录会话与游戏运行会话都会被立即退出，需要使用新密码重新登录。") }}
+      </p>
       <template #footer>
         <el-button @click="resetVisible = false">{{ t("取消") }}</el-button>
         <el-button type="primary" :loading="resetSaving" @click="saveReset">{{ t("保存新密码") }}</el-button>

@@ -36,22 +36,39 @@ async function main() {
     page.on("dialog", (d) => d.accept().catch(() => {}));
     await page.goto(loc, { waitUntil: "domcontentloaded" });
     await page.waitForFunction(() => !!window.__RMO__, null, { timeout: 20000 });
-    await page.waitForFunction(() => {
-      const e = window.__RMO__?.boot?.game?.engine;
-      if (typeof StorageManager === "undefined") return false;
-      return e === "mv" ? typeof StorageManager.save === "function" : typeof StorageManager.saveObject === "function";
-    }, null, { timeout: 25000 });
+    await page.waitForFunction(
+      () => {
+        const e = window.__RMO__?.boot?.game?.engine;
+        if (typeof StorageManager === "undefined") return false;
+        return e === "mv" ? typeof StorageManager.save === "function" : typeof StorageManager.saveObject === "function";
+      },
+      null,
+      { timeout: 25000 }
+    );
     // Wait for Scene_Boot/Input initialization so saves happen against a booted game.
-    await page.waitForFunction(() => typeof SceneManager !== "undefined" && SceneManager._scene && typeof Input !== "undefined" && Input._currentState && typeof Input._currentState === "object", null, { timeout: 25000 });
+    await page.waitForFunction(
+      () =>
+        typeof SceneManager !== "undefined" &&
+        SceneManager._scene &&
+        typeof Input !== "undefined" &&
+        Input._currentState &&
+        typeof Input._currentState === "object",
+      null,
+      { timeout: 25000 }
+    );
     return page;
   }
 
   async function waitSynced(page, timeout = 15000) {
     try {
-      await page.waitForFunction(() => {
-        const s = window.__RMO__?.status();
-        return s && s.state === "synced" && s.pending === 0;
-      }, null, { timeout });
+      await page.waitForFunction(
+        () => {
+          const s = window.__RMO__?.status();
+          return s && s.state === "synced" && s.pending === 0;
+        },
+        null,
+        { timeout }
+      );
     } catch (err) {
       const diag = await page.evaluate(() => ({
         status: window.__RMO__?.status(),
@@ -112,7 +129,10 @@ async function main() {
   const meta63 = await saveMeta(mz.id, MZ_NAME);
   assert.equal(meta63.version, 2, "version after second save");
   const revRes = await (await req.get(`${BASE}/api/v1/games/${mz.id}/saves/${meta63.id}/revisions`)).json();
-  assert.ok(revRes.revisions.some((r) => r.version === 1), "revision v1 exists");
+  assert.ok(
+    revRes.revisions.some((r) => r.version === 1),
+    "revision v1 exists"
+  );
   const restore = await req.post(`${BASE}/api/v1/games/${mz.id}/saves/${meta63.id}/restore`, { data: { version: 1 } });
   assert.equal(restore.status(), 200, "restore accepted");
   assert.equal((await restore.json()).save.version, 3, "restore creates version 3");
@@ -145,10 +165,14 @@ async function main() {
   await b.waitForSelector("#rmo-sync-host button.danger", { state: "visible", timeout: 5000 });
   await b.locator("#rmo-sync-host button.danger").click();
   await waitSynced(b);
-  await b.waitForFunction(() => {
-    const s = window.__RMO__.status();
-    return s.state === "synced" && s.pending === 0 && !s.conflict;
-  }, null, { timeout: 15000 });
+  await b.waitForFunction(
+    () => {
+      const s = window.__RMO__.status();
+      return s.state === "synced" && s.pending === 0 && !s.conflict;
+    },
+    null,
+    { timeout: 15000 }
+  );
   await a.close();
   await b.close();
   const meta64 = await saveMeta(mz.id, CONF_NAME);
@@ -164,7 +188,9 @@ async function main() {
   console.log("\n[4] Manager import / export / delete");
   const srcMeta = await saveMeta(mz.id, MZ_NAME);
   const raw = await (await req.get(`${BASE}/api/v1/games/${mz.id}/saves/${srcMeta.id}/download`)).body();
-  const imp = await req.post(`${BASE}/api/v1/games/${mz.id}/saves`, { multipart: { files: { name: IMP_NAME, mimeType: "application/octet-stream", buffer: raw } } });
+  const imp = await req.post(`${BASE}/api/v1/games/${mz.id}/saves`, {
+    multipart: { files: { name: IMP_NAME, mimeType: "application/octet-stream", buffer: raw } },
+  });
   assert.equal(imp.status(), 200, "import accepted");
   const impMeta = await saveMeta(mz.id, IMP_NAME);
   assert.ok(impMeta && !impMeta.deleted, "imported save exists");

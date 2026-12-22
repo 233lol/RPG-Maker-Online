@@ -26,7 +26,10 @@ async function main() {
   page.on("pageerror", (e) => console.log("[manager pageerror]", e.message));
 
   // ---------- 1. Manager layout on tablet sizes ----------
-  for (const [w, h, label] of [[1024, 768, "landscape"], [768, 1024, "portrait"]]) {
+  for (const [w, h, label] of [
+    [1024, 768, "landscape"],
+    [768, 1024, "portrait"],
+  ]) {
     await page.setViewportSize({ width: w, height: h });
     await page.goto(BASE + "/library", { waitUntil: "networkidle" });
     await page.waitForSelector(".game-card");
@@ -69,7 +72,11 @@ async function main() {
     await page.goto(`${BASE}/admin/games`, { waitUntil: "networkidle" });
     await page.waitForSelector(".games-panel");
     await page.waitForTimeout(300);
-    const admin = await page.evaluate(() => ({ innerWidth, scrollWidth: document.documentElement.scrollWidth, tableWidth: Math.round(document.querySelector(".games-panel .el-table")?.getBoundingClientRect().width || 0) }));
+    const admin = await page.evaluate(() => ({
+      innerWidth,
+      scrollWidth: document.documentElement.scrollWidth,
+      tableWidth: Math.round(document.querySelector(".games-panel .el-table")?.getBoundingClientRect().width || 0),
+    }));
     console.log(`[admin-games ${label}]`, JSON.stringify(admin));
     assert.ok(admin.scrollWidth <= w + 1, `admin games overflows horizontally: ${admin.scrollWidth} > ${w}`);
     await page.screenshot({ path: path.join(SHOTS, `rmo-tablet-admin-games-${label}.png`), fullPage: true });
@@ -83,13 +90,26 @@ async function main() {
     gp.on("dialog", (d) => d.accept().catch(() => {}));
     await gp.goto(res.headers()["location"], { waitUntil: "domcontentloaded" });
     await gp.waitForFunction(() => !!window.__RMO__, null, { timeout: 20000 });
-    await gp.waitForFunction(() => {
-      const e = window.__RMO__?.boot?.game?.engine;
-      if (typeof Input === "undefined" || typeof StorageManager === "undefined") return false;
-      return e === "mv" ? typeof StorageManager.save === "function" : typeof StorageManager.saveObject === "function";
-    }, null, { timeout: 25000 });
+    await gp.waitForFunction(
+      () => {
+        const e = window.__RMO__?.boot?.game?.engine;
+        if (typeof Input === "undefined" || typeof StorageManager === "undefined") return false;
+        return e === "mv" ? typeof StorageManager.save === "function" : typeof StorageManager.saveObject === "function";
+      },
+      null,
+      { timeout: 25000 }
+    );
     // Input state only exists after Scene_Boot initialized the Input module.
-    await gp.waitForFunction(() => typeof SceneManager !== "undefined" && SceneManager._scene && typeof Input !== "undefined" && Input._currentState && typeof Input._currentState === "object", null, { timeout: 25000 });
+    await gp.waitForFunction(
+      () =>
+        typeof SceneManager !== "undefined" &&
+        SceneManager._scene &&
+        typeof Input !== "undefined" &&
+        Input._currentState &&
+        typeof Input._currentState === "object",
+      null,
+      { timeout: 25000 }
+    );
     // The bundled cheat plugin is injected on load; wait until its idle layer
     // has been marked click-through so pointer hit-testing is representative.
     await gp.waitForFunction(() => !!document.querySelector('#app[data-rmo-cheat-idle="1"]'), null, { timeout: 15000 });
@@ -130,13 +150,22 @@ async function main() {
         toggleVisible: !!toggle && toggle.getBoundingClientRect().width > 0,
         pill: { top: Math.round(pill.top), bottom: Math.round(innerHeight - pill.bottom), right: Math.round(innerWidth - pill.right) },
         pad: pad ? { left: Math.round(pad.left), bottom: Math.round(innerHeight - pad.bottom), w: Math.round(pad.width) } : null,
-        actions: actions ? { right: Math.round(innerWidth - actions.right), bottom: Math.round(innerHeight - actions.bottom), w: Math.round(actions.width) } : null,
+        actions: actions
+          ? {
+              right: Math.round(innerWidth - actions.right),
+              bottom: Math.round(innerHeight - actions.bottom),
+              w: Math.round(actions.width),
+            }
+          : null,
         onScreen: !!document.querySelector("#rmo-sync-host"),
       };
     });
     console.log("  layout:", JSON.stringify(meta));
     assert.ok(meta.coarse, "game should see coarse pointer");
-    assert.ok(meta.viewportMeta && meta.viewportMeta.includes("width=device-width") && meta.viewportMeta.includes("viewport-fit=cover"), "game viewport meta normalized");
+    assert.ok(
+      meta.viewportMeta && meta.viewportMeta.includes("width=device-width") && meta.viewportMeta.includes("viewport-fit=cover"),
+      "game viewport meta normalized"
+    );
     assert.equal(meta.layerHidden, false, "touch controls should show by default on tablet");
     assert.equal(meta.dataTouch, "1");
     assert.ok(meta.toggleVisible, "touch controls toggle should be visible");
@@ -147,9 +176,29 @@ async function main() {
 
     const btn = (cls) => gp.locator(`#rmo-sync-host .rmo-touch .tbtn.${cls}`);
     const down = (cls, id) =>
-      btn(cls).dispatchEvent("pointerdown", { pointerId: id, pointerType: "touch", isPrimary: true, bubbles: true, cancelable: true, button: 0, buttons: 1, clientX: 20, clientY: 20 });
+      btn(cls).dispatchEvent("pointerdown", {
+        pointerId: id,
+        pointerType: "touch",
+        isPrimary: true,
+        bubbles: true,
+        cancelable: true,
+        button: 0,
+        buttons: 1,
+        clientX: 20,
+        clientY: 20,
+      });
     const up = (cls, id) =>
-      btn(cls).dispatchEvent("pointerup", { pointerId: id, pointerType: "touch", isPrimary: true, bubbles: true, cancelable: true, button: 0, buttons: 0, clientX: 20, clientY: 20 });
+      btn(cls).dispatchEvent("pointerup", {
+        pointerId: id,
+        pointerType: "touch",
+        isPrimary: true,
+        bubbles: true,
+        cancelable: true,
+        button: 0,
+        buttons: 0,
+        clientX: 20,
+        clientY: 20,
+      });
 
     const mapping = [
       ["a", 90],
@@ -200,7 +249,13 @@ async function main() {
         const sr = document.querySelector("#rmo-sync-host").shadowRoot;
         const rect = (sel) => {
           const r = sr.querySelector(sel).getBoundingClientRect();
-          return { left: Math.round(r.left), top: Math.round(r.top), right: Math.round(innerWidth - r.right), bottom: Math.round(innerHeight - r.bottom), w: Math.round(r.width) };
+          return {
+            left: Math.round(r.left),
+            top: Math.round(r.top),
+            right: Math.round(innerWidth - r.right),
+            bottom: Math.round(innerHeight - r.bottom),
+            w: Math.round(r.width),
+          };
         };
         return {
           innerWidth,
@@ -245,10 +300,14 @@ async function main() {
 
     if (game.engine === "mv") {
       await gp.reload({ waitUntil: "domcontentloaded" });
-      await gp.waitForFunction(() => {
-        const R = window.__RMO__;
-        return R && typeof Input !== "undefined" && typeof StorageManager !== "undefined" && typeof StorageManager.save === "function";
-      }, null, { timeout: 25000 });
+      await gp.waitForFunction(
+        () => {
+          const R = window.__RMO__;
+          return R && typeof Input !== "undefined" && typeof StorageManager !== "undefined" && typeof StorageManager.save === "function";
+        },
+        null,
+        { timeout: 25000 }
+      );
       const afterReload = await gp.evaluate(() => {
         const host = document.querySelector("#rmo-sync-host");
         return {

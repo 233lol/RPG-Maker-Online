@@ -57,19 +57,13 @@ function expandKey(key: Uint8Array): Uint32Array {
     if (i % nk === 0) {
       temp = ((temp << 8) | (temp >>> 24)) >>> 0;
       temp =
-        ((SBOX[(temp >>> 24) & 0xff] << 24) |
-          (SBOX[(temp >>> 16) & 0xff] << 16) |
-          (SBOX[(temp >>> 8) & 0xff] << 8) |
-          SBOX[temp & 0xff]) >>>
+        ((SBOX[(temp >>> 24) & 0xff] << 24) | (SBOX[(temp >>> 16) & 0xff] << 16) | (SBOX[(temp >>> 8) & 0xff] << 8) | SBOX[temp & 0xff]) >>>
         0;
       temp ^= rcon << 24;
       rcon = gfMul(rcon, 2);
     } else if (nk > 6 && i % nk === 4) {
       temp =
-        ((SBOX[(temp >>> 24) & 0xff] << 24) |
-          (SBOX[(temp >>> 16) & 0xff] << 16) |
-          (SBOX[(temp >>> 8) & 0xff] << 8) |
-          SBOX[temp & 0xff]) >>>
+        ((SBOX[(temp >>> 24) & 0xff] << 24) | (SBOX[(temp >>> 16) & 0xff] << 16) | (SBOX[(temp >>> 8) & 0xff] << 8) | SBOX[temp & 0xff]) >>>
         0;
     }
     words[i] = (words[i - nk] ^ temp) >>> 0;
@@ -463,7 +457,6 @@ export class AesGcmCipher {
       for (let off = 0; off < padded.length; off += 16) {
         this.ghashX = gf128Mul(this.ghashX ^ bytesToBigIntBE(padded, off, 16), this.h);
       }
-      this.ctTotal = this.ctTotal; // no-op
       return this;
     }
     const merged = new Uint8Array(this.aadBuffer.length + bytes.length);
@@ -519,7 +512,7 @@ export class AesGcmCipher {
     const aBits = BigInt(this.aadBuffer.length) * 8n;
     for (let i = 0; i < 8; i++) {
       lenBlock[7 - i] = Number((aBits >> BigInt(i * 8)) & 0xffn);
-      lenBlock[15 - i] = Number((this.ctTotal * 8n >> BigInt(i * 8)) & 0xffn);
+      lenBlock[15 - i] = Number(((this.ctTotal * 8n) >> BigInt(i * 8)) & 0xffn);
     }
     this.ghashX = gf128Mul(this.ghashX ^ bytesToBigIntBE(lenBlock), this.h);
     return this.ghashX;

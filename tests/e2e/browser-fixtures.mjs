@@ -31,12 +31,18 @@ function startServer() {
   const child = spawn(
     bin,
     [
-      "-addr", `127.0.0.1:${port}`,
-      "-data", dataDir,
-      "-library-roots", fixtures.root,
-      "-backup-hours", "0",
-      "-auto-snapshot-hours", "0",
-      "-game-routing", "path",
+      "-addr",
+      `127.0.0.1:${port}`,
+      "-data",
+      dataDir,
+      "-library-roots",
+      fixtures.root,
+      "-backup-hours",
+      "0",
+      "-auto-snapshot-hours",
+      "0",
+      "-game-routing",
+      "path",
     ],
     { cwd: repoRoot, stdio: ["ignore", "pipe", "pipe"] }
   );
@@ -89,7 +95,11 @@ async function main() {
   assert.match(note, /成功登记\s*2\s*个/, `registration result: ${note}`);
 
   const req = context.request;
-  assert.equal((await req.post(BASE + "/api/v1/login", { data: { username: ADMIN_USER, password: ADMIN_PASS } })).status(), 200, "api login");
+  assert.equal(
+    (await req.post(BASE + "/api/v1/login", { data: { username: ADMIN_USER, password: ADMIN_PASS } })).status(),
+    200,
+    "api login"
+  );
   const games = (await (await req.get(BASE + "/api/v1/games")).json()).games;
   const mv = games.find((g) => g.engine === "mv");
   const mz = games.find((g) => g.engine === "mz");
@@ -154,7 +164,10 @@ async function main() {
   await page.waitForFunction(() => document.querySelectorAll(".saves-panel .el-table__body-wrapper .el-table__row").length === 50, null, {
     timeout: 5000,
   });
-  const firstChecked = await rows.first().locator(".el-checkbox").evaluate((el) => el.classList.contains("is-checked"));
+  const firstChecked = await rows
+    .first()
+    .locator(".el-checkbox")
+    .evaluate((el) => el.classList.contains("is-checked"));
   assert.equal(firstChecked, true, "previous page selection remains checked");
 
   // Admin users table: action column must not cover the status column at the
@@ -177,7 +190,10 @@ async function main() {
     };
   });
   assert.ok(usersLayout, "users table rendered");
-  assert.ok(usersLayout.scrollWidth <= usersLayout.clientWidth + 1, `users table should fit without horizontal scroll: ${JSON.stringify(usersLayout)}`);
+  assert.ok(
+    usersLayout.scrollWidth <= usersLayout.clientWidth + 1,
+    `users table should fit without horizontal scroll: ${JSON.stringify(usersLayout)}`
+  );
   assert.ok(
     usersLayout.statusRight !== null && usersLayout.actionsLeft !== null && usersLayout.statusRight <= usersLayout.actionsLeft + 1,
     `users table columns overlap: ${JSON.stringify(usersLayout)}`
@@ -303,11 +319,15 @@ async function main() {
   await restrictBox.waitFor({ state: "visible" });
   await restrictBox.getByRole("button", { name: "继续" }).click();
   await page.locator(".el-message").filter({ hasText: "已将访问权限设为指定玩家" }).waitFor({ timeout: 10000 });
-  await page.waitForFunction((name) => {
-    const rows = [...document.querySelectorAll(".games-panel .el-table__body-wrapper .el-table__row")];
-    const row = rows.find((el) => (el.textContent || "").includes(name));
-    return !!row && (row.textContent || "").includes("指定玩家");
-  }, mz.name, { timeout: 5000 });
+  await page.waitForFunction(
+    (name) => {
+      const rows = [...document.querySelectorAll(".games-panel .el-table__body-wrapper .el-table__row")];
+      const row = rows.find((el) => (el.textContent || "").includes(name));
+      return !!row && (row.textContent || "").includes("指定玩家");
+    },
+    mz.name,
+    { timeout: 5000 }
+  );
   await page.locator(".games-head-actions .el-radio-button").filter({ hasText: "指定玩家" }).click();
   await page.waitForFunction(() => document.querySelectorAll(".games-panel .el-table__body-wrapper .el-table__row").length === 1, null, {
     timeout: 5000,
@@ -426,7 +446,9 @@ async function main() {
   });
   assert.equal(closeVisibleAfterScroll, true, "settings top close button stays visible after scrolling");
   await closeTop.click();
-  await gp.waitForFunction(() => !document.querySelector("#rmo-sync-host").shadowRoot.querySelector(".backdrop.show"), null, { timeout: 5000 });
+  await gp.waitForFunction(() => !document.querySelector("#rmo-sync-host").shadowRoot.querySelector(".backdrop.show"), null, {
+    timeout: 5000,
+  });
   await gp.locator("#rmo-sync-host .gear").click();
   await gp.waitForSelector("#rmo-sync-host .backdrop.show .modal", { timeout: 5000 });
   const statusText = await gp.locator("#rmo-sync-host .modal .status").innerText();
@@ -460,11 +482,15 @@ async function main() {
   const cheatEnabled = await gp.evaluate(() => !!(window.__RMO__ && window.__RMO__.boot && window.__RMO__.boot.cheat));
   assert.equal(await gp.locator('#rmo-sync-host button[data-action="cheat"]').count(), 0, "no cheat action inside settings modal");
   if (cheatEnabled) {
-    await gp.waitForFunction(() => {
-      const root = document.querySelector("#rmo-sync-host")?.shadowRoot;
-      const fab = root?.querySelector(".cheat-fab");
-      return !!fab && getComputedStyle(fab).display !== "none";
-    }, null, { timeout: 15000 });
+    await gp.waitForFunction(
+      () => {
+        const root = document.querySelector("#rmo-sync-host")?.shadowRoot;
+        const fab = root?.querySelector(".cheat-fab");
+        return !!fab && getComputedStyle(fab).display !== "none";
+      },
+      null,
+      { timeout: 15000 }
+    );
     await gp.locator("#rmo-sync-host .cheat-fab").click();
     await gp.waitForFunction(() => !!document.querySelector(".cheat-window, .v-overlay--active"), null, { timeout: 5000 });
   } else {

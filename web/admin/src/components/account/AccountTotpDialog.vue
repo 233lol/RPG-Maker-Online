@@ -109,8 +109,12 @@ async function copyText(text: string) {
     <template v-else-if="setup">
       <p class="dialog-hint">{{ t("在验证器应用中手动添加账号，或导入下面的密钥：") }}</p>
       <div class="totp-secret">
-        <div><span>{{ t("账号") }}</span><code>{{ setup.account }}</code></div>
-        <div><span>{{ t("密钥") }}</span><code>{{ setup.secret }}</code></div>
+        <div>
+          <span>{{ t("账号") }}</span><code>{{ setup.account }}</code>
+        </div>
+        <div>
+          <span>{{ t("密钥") }}</span><code>{{ setup.secret }}</code>
+        </div>
       </div>
       <div class="totp-copy-actions">
         <el-button size="small" @click="copyText(setup.secret)">{{ t("复制密钥") }}</el-button>

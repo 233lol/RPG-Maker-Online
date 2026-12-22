@@ -8,7 +8,9 @@ const browser = await launchBrowser({ headless: true });
 const context = await browser.newContext({ viewport: { width: 1360, height: 900 }, deviceScaleFactor: 1 });
 const page = await context.newPage();
 page.on("pageerror", (e) => console.log("[pageerror]", e.message));
-page.on("console", (m) => { if (m.type() === "error") console.log("[console.error]", m.text()); });
+page.on("console", (m) => {
+  if (m.type() === "error") console.log("[console.error]", m.text());
+});
 await loginManager(page, { base: BASE });
 await page.waitForSelector(".game-card");
 await page.waitForTimeout(1200);

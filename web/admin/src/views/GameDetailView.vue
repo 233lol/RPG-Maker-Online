@@ -6,7 +6,7 @@ import { ArrowLeft, Refresh, Warning } from "@element-plus/icons-vue";
 import { api } from "../api";
 import type { GameDetail, SaveDiffEntry, SaveDiffResponse, SaveSummary } from "../types";
 import { t } from "../i18n";
-import { formatBytes, formatDateTime } from "../format";
+import { formatBytes } from "../format";
 import { kindLabel } from "../save_labels";
 import GameDetailHero from "../components/game-detail/GameDetailHero.vue";
 import GameSavesSection from "../components/game-detail/GameSavesSection.vue";
@@ -133,7 +133,7 @@ const diffStats = reactive({ added: 0, removed: 0, changed: 0, unchanged: 0 });
 const diffShowUnchanged = ref(false);
 
 const visibleDiffFiles = computed(() =>
-  diffShowUnchanged.value ? diffFiles.value : diffFiles.value.filter((f) => f.status !== "unchanged"),
+  diffShowUnchanged.value ? diffFiles.value : diffFiles.value.filter((f) => f.status !== "unchanged")
 );
 
 function statusLabel(status: string): string {
@@ -164,8 +164,10 @@ function changedSummary(e: SaveDiffEntry): string {
   if (e.status === "added") return e.to ? summaryLine(e.to, e.size_to) : formatBytes(e.size_to);
   if (e.status === "removed") return e.from ? summaryLine(e.from, e.size_from) : formatBytes(e.size_from);
   const parts: string[] = [];
-  if ((e.from?.playtime || "") !== (e.to?.playtime || "")) parts.push(`${t("游玩时间")}: ${e.from?.playtime || "-"} → ${e.to?.playtime || "-"}`);
-  if ((e.from?.location || "") !== (e.to?.location || "")) parts.push(`${t("地点")}: ${e.from?.location || "-"} → ${e.to?.location || "-"}`);
+  if ((e.from?.playtime || "") !== (e.to?.playtime || ""))
+    parts.push(`${t("游玩时间")}: ${e.from?.playtime || "-"} → ${e.to?.playtime || "-"}`);
+  if ((e.from?.location || "") !== (e.to?.location || ""))
+    parts.push(`${t("地点")}: ${e.from?.location || "-"} → ${e.to?.location || "-"}`);
   if ((e.from?.characters || []).join(",") !== (e.to?.characters || []).join(",")) {
     parts.push(`${t("队伍")}: ${(e.from?.characters || []).join("、") || "-"} → ${(e.to?.characters || []).join("、") || "-"}`);
   }
@@ -202,7 +204,9 @@ async function openDiff(payload: { title: string; url: string }) {
     </div>
 
     <div v-if="error" class="panel state-box state-error" role="alert">
-      <span class="state-icon"><el-icon><Warning /></el-icon></span>
+      <span class="state-icon"
+        ><el-icon><Warning /></el-icon
+      ></span>
       <div class="state-title">{{ t("游戏详情加载失败") }}</div>
       <p class="state-desc">{{ error }}</p>
       <div class="state-actions">
@@ -226,19 +230,9 @@ async function openDiff(payload: { title: string; url: string }) {
         @edit="openEdit"
       />
 
-      <GameSavesSection
-        :id="id"
-        :detail="detail"
-        @changed="load(true)"
-        @compare="openDiff"
-      />
+      <GameSavesSection :id="id" :detail="detail" @changed="load(true)" @compare="openDiff" />
 
-      <GameSnapshotsSection
-        :id="id"
-        :detail="detail"
-        @changed="load(true)"
-        @compare="openDiff"
-      />
+      <GameSnapshotsSection :id="id" :detail="detail" @changed="load(true)" @compare="openDiff" />
 
       <GameDetailReviews :detail="detail" :game-id="id" @changed="load(true)" />
 
@@ -265,14 +259,19 @@ async function openDiff(payload: { title: string; url: string }) {
             <template #default="{ row }">
               <el-tag
                 size="small"
-                :type="row.status === 'added' ? 'success' : row.status === 'removed' ? 'danger' : row.status === 'changed' ? 'warning' : 'info'"
+                :type="
+                  row.status === 'added' ? 'success' : row.status === 'removed' ? 'danger' : row.status === 'changed' ? 'warning' : 'info'
+                "
                 effect="plain"
-              >{{ statusLabel(row.status) }}</el-tag>
+                >{{ statusLabel(row.status) }}</el-tag
+              >
             </template>
           </el-table-column>
           <el-table-column :label="t('变化')" min-width="300">
             <template #default="{ row }">
-              <div v-if="row.status === 'unchanged'" class="diff-same">{{ summaryLine(row.to || row.from, row.size_to || row.size_from) }}</div>
+              <div v-if="row.status === 'unchanged'" class="diff-same">
+                {{ summaryLine(row.to || row.from, row.size_to || row.size_from) }}
+              </div>
               <div v-else class="diff-change">{{ changedSummary(row) }}</div>
             </template>
           </el-table-column>
@@ -291,16 +290,31 @@ async function openDiff(payload: { title: string; url: string }) {
         <el-form-item :label="t('游戏封面（PNG / JPEG / GIF / WebP，最大 2 MB）')">
           <div class="cover-edit-row">
             <div class="cover-edit-preview">
-              <img v-if="detail?.has_icon && !iconFailed" :src="`/api/v1/games/${id}/icon?v=${coverStamp}`" alt="" @error="iconFailed = true" />
+              <img
+                v-if="detail?.has_icon && !iconFailed"
+                :src="`/api/v1/games/${id}/icon?v=${coverStamp}`"
+                alt=""
+                @error="iconFailed = true"
+              />
               <span v-else>{{ t("暂无封面") }}</span>
             </div>
             <div class="cover-edit-actions">
-              <input ref="coverInput" type="file" accept="image/png,image/jpeg,image/gif,image/webp" class="hidden-input" @change="onCoverSelected" />
+              <input
+                ref="coverInput"
+                type="file"
+                accept="image/png,image/jpeg,image/gif,image/webp"
+                class="hidden-input"
+                @change="onCoverSelected"
+              />
               <div class="cover-edit-buttons">
                 <el-button size="small" :loading="coverUploading" @click="pickCover">{{ t("上传封面") }}</el-button>
-                <el-button v-if="detail?.custom_cover" size="small" type="danger" plain :loading="coverUploading" @click="removeCover">{{ t("移除自定义封面") }}</el-button>
+                <el-button v-if="detail?.custom_cover" size="small" type="danger" plain :loading="coverUploading" @click="removeCover">{{
+                  t("移除自定义封面")
+                }}</el-button>
               </div>
-              <span class="cover-edit-hint">{{ detail?.custom_cover ? t("当前使用上传的自定义封面") : t("当前使用游戏原目录图标（如有）") }}</span>
+              <span class="cover-edit-hint">{{
+                detail?.custom_cover ? t("当前使用上传的自定义封面") : t("当前使用游戏原目录图标（如有）")
+              }}</span>
             </div>
           </div>
         </el-form-item>
@@ -308,7 +322,14 @@ async function openDiff(payload: { title: string; url: string }) {
           <el-input v-model="editForm.name" maxlength="120" show-word-limit />
         </el-form-item>
         <el-form-item :label="t('简介')">
-          <el-input v-model="editForm.description" type="textarea" :rows="4" maxlength="2000" show-word-limit :placeholder="t('展示在游戏库卡片和详情页上的介绍')" />
+          <el-input
+            v-model="editForm.description"
+            type="textarea"
+            :rows="4"
+            maxlength="2000"
+            show-word-limit
+            :placeholder="t('展示在游戏库卡片和详情页上的介绍')"
+          />
         </el-form-item>
         <el-form-item :label="t('标签（空格或逗号分隔）')">
           <el-input v-model="editForm.tags" maxlength="200" :placeholder="t('例如：RPG 奇幻 剧情')" />

@@ -16,12 +16,7 @@ const emit = defineEmits<{
 
 const snapshots = computed(() => props.detail.snapshots || []);
 const activeSaveCount = computed(() => (props.detail.saves || []).filter((s) => !s.deleted).length);
-const {
-  page: snapshotPage,
-  pageSize: snapshotPageSize,
-  total: snapshotTotal,
-  paged: pagedSnapshots,
-} = usePagination(snapshots, 50);
+const { page: snapshotPage, pageSize: snapshotPageSize, total: snapshotTotal, paged: pagedSnapshots } = usePagination(snapshots, 50);
 
 const dialogVisible = ref(false);
 const saving = ref(false);
@@ -55,7 +50,10 @@ async function createSnapshot() {
 async function restoreSnapshot(s: Snapshot) {
   try {
     await ElMessageBox.confirm(
-      t("确定把云端存档整体回滚到快照“{name}”吗？快照中包含的 {n} 个文件会恢复为当时内容，快照之后新增的存档会被删除（历史版本仍保留）；正在运行的游戏需要重新启动。", { name: s.name, n: s.file_count }),
+      t(
+        "确定把云端存档整体回滚到快照“{name}”吗？快照中包含的 {n} 个文件会恢复为当时内容，快照之后新增的存档会被删除（历史版本仍保留）；正在运行的游戏需要重新启动。",
+        { name: s.name, n: s.file_count }
+      ),
       t("回滚存档快照"),
       { type: "warning", confirmButtonText: t("回滚到此快照"), cancelButtonText: t("取消") }
     );
@@ -262,7 +260,14 @@ function compareWith(s: Snapshot) {
     <div class="section-head">
       <div>
         <h2>{{ t("存档快照") }}</h2>
-        <p>{{ t("把当前全部云端存档冻结为一个时间点，可随时整包下载或回滚。快照独立保存，每个游戏最多 {n} 个；带“自动”标记的是系统定时创建的快照。", { n: detail.snapshot_limit }) }}</p>
+        <p>
+          {{
+            t(
+              "把当前全部云端存档冻结为一个时间点，可随时整包下载或回滚。快照独立保存，每个游戏最多 {n} 个；带“自动”标记的是系统定时创建的快照。",
+              { n: detail.snapshot_limit }
+            )
+          }}
+        </p>
       </div>
       <div class="section-actions">
         <el-button v-if="snapshots.length >= 2" plain @click="openCompare">
@@ -283,7 +288,14 @@ function compareWith(s: Snapshot) {
       </div>
     </div>
 
-    <el-table ref="table" v-if="snapshots.length" :data="pagedSnapshots" row-key="id" style="width: 100%" @selection-change="onSelectionChange">
+    <el-table
+      ref="table"
+      v-if="snapshots.length"
+      :data="pagedSnapshots"
+      row-key="id"
+      style="width: 100%"
+      @selection-change="onSelectionChange"
+    >
       <el-table-column type="selection" width="46" :reserve-selection="true" />
       <el-table-column :label="t('快照')" min-width="220">
         <template #default="{ row }">
@@ -383,10 +395,24 @@ function compareWith(s: Snapshot) {
           <el-input v-model="form.name" maxlength="120" show-word-limit :placeholder="t('例如：第三章通关前（留空则按当前时间命名）')" />
         </el-form-item>
         <el-form-item :label="t('备注（可选）')">
-          <el-input v-model="form.note" type="textarea" :rows="3" maxlength="500" show-word-limit :placeholder="t('记录这个时间点的进度或目的')" />
+          <el-input
+            v-model="form.note"
+            type="textarea"
+            :rows="3"
+            maxlength="500"
+            show-word-limit
+            :placeholder="t('记录这个时间点的进度或目的')"
+          />
         </el-form-item>
       </el-form>
-      <p class="history-tip">{{ t("将冻结当前的 {n} 个云端存档文件（共 {s}）。快照不会随历史版本清理而丢失。", { n: activeSaveCount, s: formatBytes((detail.saves || []).filter((s) => !s.deleted).reduce((sum, s) => sum + s.size, 0)) }) }}</p>
+      <p class="history-tip">
+        {{
+          t("将冻结当前的 {n} 个云端存档文件（共 {s}）。快照不会随历史版本清理而丢失。", {
+            n: activeSaveCount,
+            s: formatBytes((detail.saves || []).filter((s) => !s.deleted).reduce((sum, s) => sum + s.size, 0)),
+          })
+        }}
+      </p>
       <template #footer>
         <el-button @click="dialogVisible = false">{{ t("取消") }}</el-button>
         <el-button type="primary" :loading="saving" @click="createSnapshot">{{ t("创建快照") }}</el-button>

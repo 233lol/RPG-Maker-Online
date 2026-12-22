@@ -47,7 +47,9 @@ await page.getByRole("button", { name: "新建用户" }).click();
 await page.locator(".el-dialog").getByPlaceholder("3-32 位字母、数字、下划线、横线或点").fill("player1");
 await page.locator(".el-dialog").getByPlaceholder("至少 8 位").fill("playerpass1");
 await page.getByRole("button", { name: "创建用户" }).click();
-await page.waitForFunction(() => [...document.querySelectorAll(".user-name")].some((e) => e.textContent.includes("player1")), null, { timeout: 10000 });
+await page.waitForFunction(() => [...document.querySelectorAll(".user-name")].some((e) => e.textContent.includes("player1")), null, {
+  timeout: 10000,
+});
 console.log("user creation OK; users:", await page.locator(".users-panel .el-table__row").count());
 
 await browser.close();

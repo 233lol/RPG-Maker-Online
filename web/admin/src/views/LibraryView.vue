@@ -7,13 +7,7 @@ import { api, auth } from "../api";
 import type { GameListResponse, GameSummary } from "../types";
 import { t } from "../i18n";
 import { formatBytes, formatDuration, formatTimeAgo } from "../format";
-import {
-  libraryStateFromQuery,
-  queryFromLibraryState,
-  sameLibraryQuery,
-  type LibraryFilter,
-  type LibrarySort,
-} from "../library_query";
+import { libraryStateFromQuery, queryFromLibraryState, sameLibraryQuery, type LibraryFilter, type LibrarySort } from "../library_query";
 
 const route = useRoute();
 const router = useRouter();
@@ -96,7 +90,10 @@ const filtered = computed(() => {
       list.sort((a, b) => b.save_count - a.save_count || byName(a, b));
       break;
     case "rating":
-      list.sort((a, b) => (b.rating_avg || 0) - (a.rating_avg || 0) || (b.rating_count || 0) - (a.rating_count || 0) || byRecent(a, b) || byName(a, b));
+      list.sort(
+        (a, b) =>
+          (b.rating_avg || 0) - (a.rating_avg || 0) || (b.rating_count || 0) - (a.rating_count || 0) || byRecent(a, b) || byName(a, b)
+      );
       break;
     case "playtime":
       list.sort((a, b) => (b.playtime_seconds || 0) - (a.playtime_seconds || 0) || byRecent(a, b) || byName(a, b));
@@ -134,7 +131,7 @@ const continueGames = computed(() =>
   games.value
     .filter((g) => g.enabled && g.last_played_at)
     .sort((a, b) => (b.last_played_at || 0) - (a.last_played_at || 0))
-    .slice(0, 3),
+    .slice(0, 3)
 );
 
 function splitTags(tags: string): string[] {
@@ -200,12 +197,20 @@ function initialOf(g: GameSummary): string {
 
     <div class="toolbar panel">
       <el-input v-model="search" class="toolbar-search" size="large" clearable :placeholder="t('搜索游戏名称、标签或简介…')">
-        <template #prefix><el-icon><Search /></el-icon></template>
+        <template #prefix
+          ><el-icon><Search /></el-icon
+        ></template>
       </el-input>
       <div class="seg">
-        <button :class="{ active: filter === 'all' }" @click="filter = 'all'">{{ t("全部") }} <em>{{ games.length }}</em></button>
-        <button :class="{ active: filter === 'favorite' }" @click="filter = 'favorite'">{{ t("收藏") }} <em>{{ favoriteCount }}</em></button>
-        <button :class="{ active: filter === 'played' }" @click="filter = 'played'">{{ t("玩过") }} <em>{{ playedCount }}</em></button>
+        <button :class="{ active: filter === 'all' }" @click="filter = 'all'">
+          {{ t("全部") }} <em>{{ games.length }}</em>
+        </button>
+        <button :class="{ active: filter === 'favorite' }" @click="filter = 'favorite'">
+          {{ t("收藏") }} <em>{{ favoriteCount }}</em>
+        </button>
+        <button :class="{ active: filter === 'played' }" @click="filter = 'played'">
+          {{ t("玩过") }} <em>{{ playedCount }}</em>
+        </button>
       </div>
       <el-select v-model="sort" class="sort-select" size="large" style="width: 150px">
         <el-option :label="t('最近游玩')" value="recent" />
@@ -259,7 +264,9 @@ function initialOf(g: GameSummary): string {
           <div class="continue-actions">
             <form :action="`/launch/${g.id}`" method="post" target="_blank" class="launch-form" @submit="onLaunch(g)">
               <button type="submit" class="play-btn" :disabled="launchingId === g.id">
-                <svg viewBox="0 0 24 24" width="15" height="15" aria-hidden="true"><path d="M8 5.5v13l11-6.5-11-6.5Z" fill="currentColor" /></svg>
+                <svg viewBox="0 0 24 24" width="15" height="15" aria-hidden="true">
+                  <path d="M8 5.5v13l11-6.5-11-6.5Z" fill="currentColor" />
+                </svg>
                 <span>{{ launchingId === g.id ? t("正在启动…") : t("继续游戏") }}</span>
               </button>
             </form>
@@ -270,7 +277,9 @@ function initialOf(g: GameSummary): string {
     </section>
 
     <div v-if="error" class="panel state-box state-error" role="alert">
-      <span class="state-icon"><el-icon><Warning /></el-icon></span>
+      <span class="state-icon"
+        ><el-icon><Warning /></el-icon
+      ></span>
       <div class="state-title">{{ t("游戏库加载失败") }}</div>
       <p class="state-desc">{{ error }}</p>
       <div class="state-actions">
@@ -291,7 +300,9 @@ function initialOf(g: GameSummary): string {
 
     <template v-else-if="!error && games.length === 0">
       <div class="panel state-box">
-        <span class="state-icon"><el-icon><VideoPlay /></el-icon></span>
+        <span class="state-icon"
+          ><el-icon><VideoPlay /></el-icon
+        ></span>
         <div class="state-title">{{ t("游戏库还是空的") }}</div>
         <template v-if="auth.user?.role === 'admin'">
           <p class="state-desc">{{ t("前往“游戏管理”扫描服务器上的 RPG Maker MV / MZ 游戏目录，登记后即可在浏览器中运行。") }}</p>
@@ -305,7 +316,9 @@ function initialOf(g: GameSummary): string {
 
     <template v-else-if="!error && filtered.length === 0">
       <div class="panel state-box">
-        <span class="state-icon muted"><el-icon><Search /></el-icon></span>
+        <span class="state-icon muted"
+          ><el-icon><Search /></el-icon
+        ></span>
         <div class="state-title">{{ t("没有找到匹配的游戏") }}</div>
         <p class="state-desc">{{ t("试试更换关键词，或切换筛选条件。") }}</p>
         <div class="state-actions">
@@ -331,7 +344,12 @@ function initialOf(g: GameSummary): string {
           </div>
           <div class="cover-shade"></div>
           <span class="engine-badge cover-engine" :class="g.engine">{{ g.engine.toUpperCase() }}</span>
-          <button class="fav-btn" :class="{ active: g.favorite }" :title="g.favorite ? t('取消收藏') : t('收藏')" @click="toggleFavorite(g)">
+          <button
+            class="fav-btn"
+            :class="{ active: g.favorite }"
+            :title="g.favorite ? t('取消收藏') : t('收藏')"
+            @click="toggleFavorite(g)"
+          >
             <el-icon><StarFilled v-if="g.favorite" /><Star v-else /></el-icon>
           </button>
           <span v-if="!g.enabled" class="disabled-chip">{{ t("已停用") }}</span>
@@ -342,10 +360,14 @@ function initialOf(g: GameSummary): string {
           <h3 :title="g.name">{{ g.name }}</h3>
           <div class="meta-row">
             <template v-if="g.rating_count">
-              <span class="rating-inline"><el-icon><StarFilled /></el-icon> {{ (g.rating_avg || 0).toFixed(1) }} ({{ g.rating_count }})</span>
+              <span class="rating-inline"
+                ><el-icon><StarFilled /></el-icon> {{ (g.rating_avg || 0).toFixed(1) }} ({{ g.rating_count }})</span
+              >
               <span class="dot">·</span>
             </template>
-            <span><el-icon><VideoPlay /></el-icon> {{ formatTimeAgo(g.last_played_at) }}</span>
+            <span
+              ><el-icon><VideoPlay /></el-icon> {{ formatTimeAgo(g.last_played_at) }}</span
+            >
             <template v-if="g.playtime_seconds">
               <span class="dot">·</span>
               <span>{{ t("累计") }} {{ formatDuration(g.playtime_seconds) }}</span>
@@ -365,7 +387,9 @@ function initialOf(g: GameSummary): string {
           <div class="card-actions">
             <form :action="`/launch/${g.id}`" method="post" target="_blank" class="launch-form" @submit="onLaunch(g)">
               <button type="submit" class="play-btn" :disabled="!g.enabled || launchingId === g.id">
-                <svg viewBox="0 0 24 24" width="15" height="15" aria-hidden="true"><path d="M8 5.5v13l11-6.5-11-6.5Z" fill="currentColor" /></svg>
+                <svg viewBox="0 0 24 24" width="15" height="15" aria-hidden="true">
+                  <path d="M8 5.5v13l11-6.5-11-6.5Z" fill="currentColor" />
+                </svg>
                 <span>{{ launchingId === g.id ? t("正在启动…") : t("开始游戏") }}</span>
               </button>
             </form>
@@ -426,11 +450,21 @@ function initialOf(g: GameSummary): string {
   font-weight: 800;
   font-size: 20px;
 }
-.continue-thumb.v0 { background: linear-gradient(135deg, #4b3f8f, #22274d); }
-.continue-thumb.v1 { background: linear-gradient(135deg, #215c5c, #182b3c); }
-.continue-thumb.v2 { background: linear-gradient(135deg, #7a4532, #2e2230); }
-.continue-thumb.v3 { background: linear-gradient(135deg, #3c4f86, #1c2546); }
-.continue-thumb.v4 { background: linear-gradient(135deg, #6b3466, #251d40); }
+.continue-thumb.v0 {
+  background: linear-gradient(135deg, #4b3f8f, #22274d);
+}
+.continue-thumb.v1 {
+  background: linear-gradient(135deg, #215c5c, #182b3c);
+}
+.continue-thumb.v2 {
+  background: linear-gradient(135deg, #7a4532, #2e2230);
+}
+.continue-thumb.v3 {
+  background: linear-gradient(135deg, #3c4f86, #1c2546);
+}
+.continue-thumb.v4 {
+  background: linear-gradient(135deg, #6b3466, #251d40);
+}
 .continue-thumb img {
   width: 100%;
   height: 100%;
@@ -628,7 +662,10 @@ function initialOf(g: GameSummary): string {
   background: linear-gradient(180deg, rgba(28, 33, 54, 0.92), rgba(18, 22, 36, 0.96));
   border: 1px solid var(--line);
   box-shadow: 0 14px 40px rgba(0, 0, 0, 0.24);
-  transition: transform 0.22s ease, border-color 0.22s ease, box-shadow 0.22s ease;
+  transition:
+    transform 0.22s ease,
+    border-color 0.22s ease,
+    box-shadow 0.22s ease;
 }
 .game-card:hover {
   transform: translateY(-4px);
@@ -678,7 +715,8 @@ function initialOf(g: GameSummary): string {
   align-items: center;
   justify-content: center;
   gap: 4px;
-  background-image: radial-gradient(circle at 22% 18%, rgba(255, 255, 255, 0.2), transparent 45%),
+  background-image:
+    radial-gradient(circle at 22% 18%, rgba(255, 255, 255, 0.2), transparent 45%),
     linear-gradient(135deg, rgba(255, 255, 255, 0.06), transparent 60%);
 }
 .monogram {

@@ -33,7 +33,14 @@ async function api(pathname, opts = {}) {
   if (cookie) headers.set("Cookie", cookie);
   if (opts.method && opts.method !== "GET") headers.set("Origin", BASE);
   let body = opts.body;
-  if (body && typeof body === "object" && !(body instanceof FormData) && !(body instanceof Blob) && !(body instanceof Uint8Array) && !(body instanceof ArrayBuffer)) {
+  if (
+    body &&
+    typeof body === "object" &&
+    !(body instanceof FormData) &&
+    !(body instanceof Blob) &&
+    !(body instanceof Uint8Array) &&
+    !(body instanceof ArrayBuffer)
+  ) {
     headers.set("Content-Type", "application/json");
     body = JSON.stringify(body);
   }

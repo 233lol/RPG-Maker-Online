@@ -64,10 +64,7 @@ test("rewritePathModeAssetUrl handles same-origin absolute URLs", () => {
       rewritePathModeAssetUrl("http://localhost:8080/img/a.png?x=1", "/play/abc123"),
       "http://localhost:8080/play/abc123/img/a.png?x=1"
     );
-    assert.equal(
-      rewritePathModeAssetUrl("http://localhost:9999/img/a.png", "/play/abc123"),
-      "http://localhost:9999/img/a.png"
-    );
+    assert.equal(rewritePathModeAssetUrl("http://localhost:9999/img/a.png", "/play/abc123"), "http://localhost:9999/img/a.png");
   } finally {
     if (prev === undefined) delete (globalThis as any).location;
     else (globalThis as any).location = prev;

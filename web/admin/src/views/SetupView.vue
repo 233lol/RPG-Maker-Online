@@ -10,7 +10,7 @@ const form = reactive({ username: "", password: "", confirm: "" });
 const loading = ref(false);
 const error = ref("");
 const passwordPlaceholder = computed(() =>
-  auth.passwordMinLength > 0 ? t("至少 {n} 位", { n: auth.passwordMinLength }) : t("请输入密码"),
+  auth.passwordMinLength > 0 ? t("至少 {n} 位", { n: auth.passwordMinLength }) : t("请输入密码")
 );
 
 async function submit() {
@@ -72,13 +72,33 @@ async function submit() {
     <div v-if="error" class="auth-error">{{ error }}</div>
     <el-form label-position="top" @submit.prevent="submit">
       <el-form-item :label="t('管理员用户名')">
-        <el-input v-model="form.username" size="large" :placeholder="t('3-32 位字母、数字、下划线、横线或点')" autocomplete="username" autofocus />
+        <el-input
+          v-model="form.username"
+          size="large"
+          :placeholder="t('3-32 位字母、数字、下划线、横线或点')"
+          autocomplete="username"
+          autofocus
+        />
       </el-form-item>
       <el-form-item :label="t('密码')">
-        <el-input v-model="form.password" size="large" type="password" show-password :placeholder="passwordPlaceholder" autocomplete="new-password" />
+        <el-input
+          v-model="form.password"
+          size="large"
+          type="password"
+          show-password
+          :placeholder="passwordPlaceholder"
+          autocomplete="new-password"
+        />
       </el-form-item>
       <el-form-item :label="t('确认密码')">
-        <el-input v-model="form.confirm" size="large" type="password" show-password :placeholder="t('再次输入密码')" autocomplete="new-password" />
+        <el-input
+          v-model="form.confirm"
+          size="large"
+          type="password"
+          show-password
+          :placeholder="t('再次输入密码')"
+          autocomplete="new-password"
+        />
       </el-form-item>
       <el-button type="primary" native-type="submit" :loading="loading">{{ t("创建并进入游戏库") }}</el-button>
     </el-form>

@@ -34,7 +34,7 @@ function toBytes(data: any, options?: Options): Uint8Array {
 function asBytesView(data: any): Uint8Array {
   if (data instanceof ArrayBuffer) return new Uint8Array(data);
   if (ArrayBuffer.isView(data)) return new Uint8Array(data.buffer, data.byteOffset, data.byteLength);
-  throw fsError("ERR_INVALID_ARG_TYPE", "The \"buffer\" argument must be of type Buffer or Uint8Array");
+  throw fsError("ERR_INVALID_ARG_TYPE", 'The "buffer" argument must be of type Buffer or Uint8Array');
 }
 
 function toTimeMs(value: any): number {
@@ -52,13 +52,34 @@ function makeStats(vfs: VirtualFS, p: string, opts?: { lstat?: boolean; bigint?:
   const num = (v: number) => (big ? BigInt(Math.trunc(v)) : v);
   const ns = (v: number) => (big ? BigInt(Math.trunc(v * 1e6)) : undefined);
   const stats: any = {
-    dev: num(0), ino: num(0), mode: num(s.mode), nlink: num(1), uid: num(0), gid: num(0), rdev: num(0),
-    blksize: num(4096), blocks: num(0),
-    size: num(s.size), atimeMs: num(s.mtimeMs), mtimeMs: num(s.mtimeMs), ctimeMs: num(s.mtimeMs), birthtimeMs: num(s.mtimeMs),
-    atime: d, mtime: d, ctime: d, birthtime: d,
-    isFile: () => s.isFile(), isDirectory: () => s.isDirectory(), isSymbolicLink: () => s.isSymbolicLink(),
-    isBlockDevice: () => false, isCharacterDevice: () => false, isFIFO: () => false, isSocket: () => false,
-    toJSON() { return this; },
+    dev: num(0),
+    ino: num(0),
+    mode: num(s.mode),
+    nlink: num(1),
+    uid: num(0),
+    gid: num(0),
+    rdev: num(0),
+    blksize: num(4096),
+    blocks: num(0),
+    size: num(s.size),
+    atimeMs: num(s.mtimeMs),
+    mtimeMs: num(s.mtimeMs),
+    ctimeMs: num(s.mtimeMs),
+    birthtimeMs: num(s.mtimeMs),
+    atime: d,
+    mtime: d,
+    ctime: d,
+    birthtime: d,
+    isFile: () => s.isFile(),
+    isDirectory: () => s.isDirectory(),
+    isSymbolicLink: () => s.isSymbolicLink(),
+    isBlockDevice: () => false,
+    isCharacterDevice: () => false,
+    isFIFO: () => false,
+    isSocket: () => false,
+    toJSON() {
+      return this;
+    },
   };
   if (big) {
     const nsVal = ns(s.mtimeMs);
@@ -202,7 +223,10 @@ export function createFS(vfs: VirtualFS, warn: (msg: string) => void) {
     }
     off(event: string, fn: Function) {
       const arr = this.listeners.get(event) || [];
-      this.listeners.set(event, arr.filter((f) => f !== fn));
+      this.listeners.set(
+        event,
+        arr.filter((f) => f !== fn)
+      );
       return this;
     }
     removeListener(event: string, fn: Function) {
@@ -325,7 +349,7 @@ export function createFS(vfs: VirtualFS, warn: (msg: string) => void) {
         this.destroy(fsError("ENOENT", `ENOENT: no such file or directory, open '${this.path}'`));
         return;
       }
-      let start = Math.min(this.start, data.length);
+      const start = Math.min(this.start, data.length);
       let end = this.end !== null ? Math.min(this.end + 1, data.length) : data.length;
       if (end < start) end = start;
       this.data = data.subarray(start, end);
@@ -481,7 +505,7 @@ export function createFS(vfs: VirtualFS, warn: (msg: string) => void) {
     },
     openSync(p: any, flags: any = "r", _mode?: any): number {
       const filePath = String(p);
-      const flag = typeof flags === "number" ? (flags & 3) === 0 ? "r" : (flags & 3) === 1 ? "w" : "r+" : String(flags || "r");
+      const flag = typeof flags === "number" ? ((flags & 3) === 0 ? "r" : (flags & 3) === 1 ? "w" : "r+") : String(flags || "r");
       const exists = vfs.exists(filePath);
       const isDir = exists && vfs.isDirectory(filePath);
       if (flag.includes("x") && exists) {
@@ -520,11 +544,11 @@ export function createFS(vfs: VirtualFS, warn: (msg: string) => void) {
       const off = Number(offset) || 0;
       const len = length === undefined ? view.byteLength - off : Number(length);
       if (off < 0 || len < 0 || off + len > view.byteLength) {
-        throw fsError("ERR_OUT_OF_RANGE", "The value of \"offset\"/\"length\" is out of range");
+        throw fsError("ERR_OUT_OF_RANGE", 'The value of "offset"/"length" is out of range');
       }
       const data = vfs.readFileBytes(entry.path) ?? new Uint8Array(0);
       const start = typeof position === "number" ? position : entry.pos;
-      if (start < 0) throw fsError("ERR_OUT_OF_RANGE", "The value of \"position\" is out of range");
+      if (start < 0) throw fsError("ERR_OUT_OF_RANGE", 'The value of "position" is out of range');
       const readLen = Math.max(0, Math.min(len, data.length - start));
       if (readLen > 0) view.set(data.subarray(start, start + readLen), off);
       if (typeof position !== "number") entry.pos = start + readLen;
@@ -543,14 +567,14 @@ export function createFS(vfs: VirtualFS, warn: (msg: string) => void) {
         const offset = typeof args[0] === "number" ? args[0] : 0;
         const length = typeof args[1] === "number" ? args[1] : view.byteLength - offset;
         if (offset < 0 || length < 0 || offset + length > view.byteLength) {
-          throw fsError("ERR_OUT_OF_RANGE", "The value of \"offset\"/\"length\" is out of range");
+          throw fsError("ERR_OUT_OF_RANGE", 'The value of "offset"/"length" is out of range');
         }
         position = typeof args[2] === "number" ? args[2] : null;
         bytes = view.subarray(offset, offset + length);
       }
       const current = vfs.readFileBytes(entry.path) ?? new Uint8Array(0);
       const start = entry.append ? current.length : position !== null ? position : entry.pos;
-      if (start < 0) throw fsError("ERR_OUT_OF_RANGE", "The value of \"position\" is out of range");
+      if (start < 0) throw fsError("ERR_OUT_OF_RANGE", 'The value of "position" is out of range');
       const out = new Uint8Array(Math.max(current.length, start + bytes.length));
       out.set(current, 0);
       out.set(bytes, start);
@@ -585,7 +609,7 @@ export function createFS(vfs: VirtualFS, warn: (msg: string) => void) {
         const bytes = toBytes(data, options);
         if (entry.append) vfs.appendFileBytes(entry.path, bytes);
         else vfs.writeFileBytes(entry.path, bytes);
-        entry.pos = (vfs.readFileBytes(entry.path)?.length ?? 0);
+        entry.pos = vfs.readFileBytes(entry.path)?.length ?? 0;
         return;
       }
       vfs.writeFileBytes(String(p), toBytes(data, options));
@@ -886,7 +910,10 @@ export function createFS(vfs: VirtualFS, warn: (msg: string) => void) {
 
   class FileHandle {
     closed = false;
-    constructor(public fd: number, public filePath: string) {}
+    constructor(
+      public fd: number,
+      public filePath: string
+    ) {}
     private check() {
       if (this.closed) throw fsError("EBADF", `EBADF: bad file descriptor, '${this.fd}'`);
     }
@@ -974,8 +1001,7 @@ export function createFS(vfs: VirtualFS, warn: (msg: string) => void) {
         });
       });
   }
-  promises.open = async (p: any, flags: any = "r", mode?: any) =>
-    new FileHandle(sync.openSync(p, flags, mode), String(p));
+  promises.open = async (p: any, flags: any = "r", mode?: any) => new FileHandle(sync.openSync(p, flags, mode), String(p));
   promises.watch = async function* (p: any, options?: any) {
     const watcher = sync.watch(p, options, undefined) as any;
     const signal = options && options.signal;

@@ -82,7 +82,10 @@ describe("GameDetailHero", () => {
     expect(wrapper.text()).toContain("这个游戏还没有简介");
     expect(wrapper.text()).toContain("100 B");
     expect(wrapper.text()).toContain("1 分钟");
-    await wrapper.findAll("button").find((b) => b.text().includes("取消收藏"))!.trigger("click");
+    await wrapper
+      .findAll("button")
+      .find((b) => b.text().includes("取消收藏"))!
+      .trigger("click");
     const editButton = wrapper.findAll("button").find((b) => b.text().includes("编辑信息"));
     expect(editButton).toBeTruthy();
     await editButton!.trigger("click");
@@ -171,8 +174,30 @@ describe("CommandPalette", () => {
     auth.user = { id: 1, username: "admin", role: "admin", disabled: false, created_at: 1 } as any;
     mockedApi.mockResolvedValue({
       games: [
-        { id: 10, name: "Alpha Adventure", engine: "mv", title: "", tags: "fantasy", description: "", version: "1.0", has_icon: false, favorite: false, enabled: true },
-        { id: 11, name: "Beta Story", engine: "mz", title: "", tags: "sci-fi", description: "", version: "1.0", has_icon: false, favorite: false, enabled: true },
+        {
+          id: 10,
+          name: "Alpha Adventure",
+          engine: "mv",
+          title: "",
+          tags: "fantasy",
+          description: "",
+          version: "1.0",
+          has_icon: false,
+          favorite: false,
+          enabled: true,
+        },
+        {
+          id: 11,
+          name: "Beta Story",
+          engine: "mz",
+          title: "",
+          tags: "sci-fi",
+          description: "",
+          version: "1.0",
+          has_icon: false,
+          favorite: false,
+          enabled: true,
+        },
       ],
     } as never);
     const wrapper = mount(CommandPalette, {

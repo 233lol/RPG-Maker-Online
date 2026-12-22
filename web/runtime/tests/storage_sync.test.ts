@@ -250,7 +250,10 @@ test("utf8ByteLength matches UTF-8 byte counts and storage sync skips oversized 
   await (syncer as any).pollLocalStorage();
   assert.equal(calls.length, 1);
   const body = JSON.parse(calls[0].init.body);
-  assert.deepEqual(body.changes.map((c: any) => c.key), ["ls:small"]);
+  assert.deepEqual(
+    body.changes.map((c: any) => c.key),
+    ["ls:small"]
+  );
   assert.ok(warnings.some((w) => /256 KB/.test(w) && /big/.test(w)));
 });
 

@@ -21,10 +21,7 @@ export function formatDuration(sec: number): string {
   return t("{sec} 秒", { sec });
 }
 
-export function formatDateTime(
-  ts: number | null | undefined,
-  options: { fallback?: string; seconds?: boolean } = {},
-): string {
+export function formatDateTime(ts: number | null | undefined, options: { fallback?: string; seconds?: boolean } = {}): string {
   if (!ts) return options.fallback ?? "—";
   const date = new Date(ts * 1000).toLocaleString(localeTag(), {
     year: "numeric",

@@ -24,12 +24,7 @@ const saveTable = ref<{ clearSelection: () => void } | null>(null);
 
 const activeSaves = computed(() => (props.detail.saves || []).filter((s) => !s.deleted));
 const savesSource = computed(() => props.detail.saves || []);
-const {
-  page: savePage,
-  pageSize: savePageSize,
-  total: saveTotal,
-  paged: pagedSaves,
-} = usePagination(savesSource, 50);
+const { page: savePage, pageSize: savePageSize, total: saveTotal, paged: pagedSaves } = usePagination(savesSource, 50);
 
 function pickFiles() {
   fileInput.value?.click();
@@ -103,7 +98,7 @@ async function batchDeleteSaves() {
     await ElMessageBox.confirm(
       t("确定批量删除选中的 {n} 个云端存档吗？删除后历史版本与快照仍会保留。", { n: selectedSaveIds.value.length }),
       t("批量删除存档"),
-      { type: "warning", confirmButtonText: t("删除"), cancelButtonText: t("取消"), confirmButtonClass: "el-button--danger" },
+      { type: "warning", confirmButtonText: t("删除"), cancelButtonText: t("取消"), confirmButtonClass: "el-button--danger" }
     );
   } catch {
     return;
@@ -195,7 +190,10 @@ async function restoreRevision(rev: Revision) {
   if (!historyFile.value) return;
   try {
     await ElMessageBox.confirm(
-      t("确定将 “{name}” 恢复到版本 v{version} 吗？当前内容会作为新版本保留在历史记录中，正在运行的游戏需要重新启动后才能读到恢复后的内容。", { name: historyFile.value.name, version: rev.version }),
+      t(
+        "确定将 “{name}” 恢复到版本 v{version} 吗？当前内容会作为新版本保留在历史记录中，正在运行的游戏需要重新启动后才能读到恢复后的内容。",
+        { name: historyFile.value.name, version: rev.version }
+      ),
       t("恢复历史版本"),
       { type: "warning", confirmButtonText: t("恢复此版本"), cancelButtonText: t("取消") }
     );
@@ -247,11 +245,23 @@ async function restoreRevision(rev: Revision) {
     <div class="caveat">
       <el-icon><Warning /></el-icon>
       <span>
-        {{ t("提示：") }}{{ t("游戏内读档列表由 global 存档维护。单独删除或恢复某个槽位后，若游戏内列表没有立即变化，属于引擎的元数据缓存现象；整批导入 / 导出一致性更好。") }}{{ t("覆盖存档会保留历史版本") }}（{{ detail.history_keep }}）。
+        {{ t("提示：")
+        }}{{
+          t(
+            "游戏内读档列表由 global 存档维护。单独删除或恢复某个槽位后，若游戏内列表没有立即变化，属于引擎的元数据缓存现象；整批导入 / 导出一致性更好。"
+          )
+        }}{{ t("覆盖存档会保留历史版本") }}（{{ detail.history_keep }}）。
       </span>
     </div>
 
-    <el-table ref="saveTable" v-if="detail.saves.length" :data="pagedSaves" row-key="id" style="width: 100%" @selection-change="onSaveSelectionChange">
+    <el-table
+      ref="saveTable"
+      v-if="detail.saves.length"
+      :data="pagedSaves"
+      row-key="id"
+      style="width: 100%"
+      @selection-change="onSaveSelectionChange"
+    >
       <el-table-column type="selection" width="46" :reserve-selection="true" :selectable="(row: SaveMeta) => !row.deleted" />
       <el-table-column :label="t('存档')" min-width="270">
         <template #default="{ row }">
@@ -267,7 +277,9 @@ async function restoreRevision(rev: Revision) {
         <template #default="{ row }">{{ formatBytes(row.size) }}</template>
       </el-table-column>
       <el-table-column :label="t('版本')" width="90">
-        <template #default="{ row }"><span class="mono">v{{ row.version }}</span></template>
+        <template #default="{ row }"
+          ><span class="mono">v{{ row.version }}</span></template
+        >
       </el-table-column>
       <el-table-column :label="t('更新时间')" width="175">
         <template #default="{ row }">{{ formatDateTime(row.updated_at) }}</template>
@@ -308,7 +320,9 @@ async function restoreRevision(rev: Revision) {
         <p class="history-tip">{{ t("恢复历史版本会把该版本内容写回当前存档，并生成一个新的版本号；原当前内容不会被丢弃。") }}</p>
         <el-table v-if="revisions.length" :data="revisions" max-height="420">
           <el-table-column :label="t('版本')" width="82">
-            <template #default="{ row }"><span class="mono">v{{ row.version }}</span></template>
+            <template #default="{ row }"
+              ><span class="mono">v{{ row.version }}</span></template
+            >
           </el-table-column>
           <el-table-column :label="t('大小')" width="100">
             <template #default="{ row }">{{ formatBytes(row.size) }}</template>
@@ -328,12 +342,15 @@ async function restoreRevision(rev: Revision) {
                 type="primary"
                 :disabled="revisions[revisions.length - 1].version === row.version"
                 @click="compareRevision(row)"
-              >{{ t("对比") }}</el-button>
+                >{{ t("对比") }}</el-button
+              >
               <el-button link type="warning" @click="restoreRevision(row)">{{ t("恢复此版本") }}</el-button>
             </template>
           </el-table-column>
         </el-table>
-        <div v-else-if="!historyLoading" class="empty-box small"><p>{{ t("暂无历史版本") }}</p></div>
+        <div v-else-if="!historyLoading" class="empty-box small">
+          <p>{{ t("暂无历史版本") }}</p>
+        </div>
       </div>
     </el-dialog>
   </section>

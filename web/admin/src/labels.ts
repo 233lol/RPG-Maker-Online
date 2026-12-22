@@ -50,8 +50,42 @@ export function auditActionLabel(action: string): string {
 }
 
 export function auditActionType(action: string): "success" | "warning" | "danger" | "info" {
-  if (["login_failed", "user_delete", "user_force_logout", "game_delete", "save_delete", "snapshot_delete", "review_delete", "announcement_delete", "user_group_delete", "backup_restore"].includes(action)) return "danger";
-  if (["password_change", "user_update", "session_revoke", "snapshot_restore", "save_restore", "import_local_saves", "game_access_update", "user_group_update", "user_group_members", "announcement_update", "totp_disable"].includes(action)) return "warning";
-  if (["setup", "login", "register", "user_create", "game_register", "user_group_create", "announcement_create", "totp_enable"].includes(action)) return "success";
+  if (
+    [
+      "login_failed",
+      "user_delete",
+      "user_force_logout",
+      "game_delete",
+      "save_delete",
+      "snapshot_delete",
+      "review_delete",
+      "announcement_delete",
+      "user_group_delete",
+      "backup_restore",
+    ].includes(action)
+  )
+    return "danger";
+  if (
+    [
+      "password_change",
+      "user_update",
+      "session_revoke",
+      "snapshot_restore",
+      "save_restore",
+      "import_local_saves",
+      "game_access_update",
+      "user_group_update",
+      "user_group_members",
+      "announcement_update",
+      "totp_disable",
+    ].includes(action)
+  )
+    return "warning";
+  if (
+    ["setup", "login", "register", "user_create", "game_register", "user_group_create", "announcement_create", "totp_enable"].includes(
+      action
+    )
+  )
+    return "success";
   return "info";
 }

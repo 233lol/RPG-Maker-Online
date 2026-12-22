@@ -37,14 +37,17 @@ async function main() {
 
   const adminPage = await adminCtx.newPage();
   const playerPage = await playerCtx.newPage();
-  for (const [label, page] of [["admin", adminPage], ["player", playerPage]]) {
+  for (const [label, page] of [
+    ["admin", adminPage],
+    ["player", playerPage],
+  ]) {
     page.on("dialog", (d) => d.accept().catch(() => {}));
     page.on("pageerror", (e) => console.log(`[${label} pageerror]`, e.message));
   }
   const waitMessage = async (page, text) => {
     await page.locator(".el-message").filter({ hasText: text }).last().waitFor({ state: "visible", timeout: 10000 });
   };
-  const gameDetail = async () => (await (await adminReq.get(`${BASE}/api/v1/games/${game.id}`)).json());
+  const gameDetail = async () => await (await adminReq.get(`${BASE}/api/v1/games/${game.id}`)).json();
 
   try {
     // ---------- 1. player submits and edits a review via UI ----------
@@ -167,7 +170,11 @@ async function main() {
     await playerPage.locator(".announcement-banner").filter({ hasText: annTitle }).waitFor({ state: "detached" });
     await playerPage.reload({ waitUntil: "networkidle" });
     await playerPage.waitForSelector(".game-card");
-    assert.equal(await playerPage.locator(".announcement-banner").filter({ hasText: annTitle }).count(), 0, "dismissed banner stays hidden");
+    assert.equal(
+      await playerPage.locator(".announcement-banner").filter({ hasText: annTitle }).count(),
+      0,
+      "dismissed banner stays hidden"
+    );
 
     // Admin edits the body; the updated announcement must re-appear even if edited within the same second.
     await annRow.getByRole("button", { name: "编辑" }).click();

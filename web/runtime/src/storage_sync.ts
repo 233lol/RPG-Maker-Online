@@ -104,7 +104,11 @@ export function encodeValue(v: any, seen: WeakSet<object> = new WeakSet()): any 
   if (v instanceof ArrayBuffer) return { $rmo: "ab", v: bytesToBase64(new Uint8Array(v)) };
   if (ArrayBuffer.isView(v)) {
     const view = v as any;
-    return { $rmo: "ta", c: view.constructor?.name || "Uint8Array", v: bytesToBase64(new Uint8Array(v.buffer, v.byteOffset, v.byteLength)) };
+    return {
+      $rmo: "ta",
+      c: view.constructor?.name || "Uint8Array",
+      v: bytesToBase64(new Uint8Array(v.buffer, v.byteOffset, v.byteLength)),
+    };
   }
   if (typeof v === "object") {
     if (seen.has(v)) return { $rmo: "undef" };
@@ -298,7 +302,7 @@ function openExistingDB(name: string): Promise<IDBDatabase | null> {
 }
 
 async function ensureStore(dbName: string, storeName: string, meta: IDBStoreMeta | null): Promise<IDBDatabase | null> {
-  let db = await openExistingDB(dbName);
+  const db = await openExistingDB(dbName);
   if (db && db.objectStoreNames.contains(storeName)) return db;
   const version = db ? db.version + 1 : 1;
   if (db) {
@@ -366,7 +370,7 @@ function parseStorageKey(key: string): { db: string; store: string; pk?: any; me
       if (j < 0) return null;
       const db = decodeURIComponent(rest.slice(0, i));
       const store = decodeURIComponent(rest.slice(i + 1, j));
-      let pk: any = JSON.parse(decodeURIComponent(rest.slice(j + 1)));
+      const pk: any = JSON.parse(decodeURIComponent(rest.slice(j + 1)));
       return { db, store, pk, meta: false };
     }
   } catch {
@@ -594,11 +598,7 @@ export class StorageSyncer {
   private lastSyncedAt = 0;
   private lastError = "";
   onWarn?: (message: string) => void;
-  onConflict?: (conflict: {
-    key: string;
-    local: string | null;
-    server: StorageEntry;
-  }) => boolean | Promise<boolean>;
+  onConflict?: (conflict: { key: string; local: string | null; server: StorageEntry }) => boolean | Promise<boolean>;
 
   status() {
     return {
@@ -812,7 +812,9 @@ export class StorageSyncer {
             }
             if (typeof window !== "undefined") {
               if (dbName && storeName) {
-                window.dispatchEvent(new CustomEvent("__rmo-idb-changed", { detail: { db: dbName, store: storeName, clear: method === "clear" } }));
+                window.dispatchEvent(
+                  new CustomEvent("__rmo-idb-changed", { detail: { db: dbName, store: storeName, clear: method === "clear" } })
+                );
               } else {
                 notify();
               }
@@ -976,7 +978,8 @@ export class StorageSyncer {
 
   private async pollLocalStorage(): Promise<boolean> {
     if (this.pushing) return true;
-    let { available, values: local } = readLocalUserStorage();
+    const { available, values } = readLocalUserStorage();
+    let local = values;
     if (!available) return false;
     if (this.sawClear) {
       this.sawClear = false;

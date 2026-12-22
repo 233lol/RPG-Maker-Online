@@ -8,7 +8,7 @@ const visible = defineModel<boolean>({ required: true });
 const saving = ref(false);
 const form = reactive({ old_password: "", new_password: "", confirm: "" });
 const passwordPlaceholder = computed(() =>
-  auth.passwordMinLength > 0 ? t("至少 {n} 位", { n: auth.passwordMinLength }) : t("请输入密码"),
+  auth.passwordMinLength > 0 ? t("至少 {n} 位", { n: auth.passwordMinLength }) : t("请输入密码")
 );
 
 watch(visible, (open) => {
@@ -54,7 +54,13 @@ async function save() {
         <el-input v-model="form.old_password" type="password" show-password autocomplete="current-password" />
       </el-form-item>
       <el-form-item :label="t('新密码')">
-        <el-input v-model="form.new_password" type="password" show-password autocomplete="new-password" :placeholder="passwordPlaceholder" />
+        <el-input
+          v-model="form.new_password"
+          type="password"
+          show-password
+          autocomplete="new-password"
+          :placeholder="passwordPlaceholder"
+        />
       </el-form-item>
       <el-form-item :label="t('确认新密码')">
         <el-input v-model="form.confirm" type="password" show-password autocomplete="new-password" @keyup.enter="save" />

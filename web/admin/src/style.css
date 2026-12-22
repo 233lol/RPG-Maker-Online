@@ -63,8 +63,7 @@ body {
   color: var(--text);
   background:
     radial-gradient(1100px 540px at 12% -8%, rgba(104, 120, 255, 0.2), transparent 65%),
-    radial-gradient(900px 520px at 96% 4%, rgba(72, 214, 180, 0.12), transparent 60%),
-    var(--bg);
+    radial-gradient(900px 520px at 96% 4%, rgba(72, 214, 180, 0.12), transparent 60%), var(--bg);
   background-attachment: fixed;
   -webkit-font-smoothing: antialiased;
   font-size: 14px;
@@ -223,7 +222,9 @@ a {
   color: var(--text);
   font: inherit;
   cursor: pointer;
-  transition: background 0.18s ease, border-color 0.18s ease;
+  transition:
+    background 0.18s ease,
+    border-color 0.18s ease;
 }
 .account-trigger:hover {
   background: rgba(255, 255, 255, 0.08);
@@ -328,7 +329,6 @@ a {
   background: rgba(255, 182, 92, 0.15);
   border: 1px solid rgba(255, 182, 92, 0.28);
 }
-
 
 .main {
   flex: 1;
@@ -550,7 +550,8 @@ html[data-theme="light"] .state-error .state-icon {
   min-height: 100dvh;
   display: grid;
   place-items: center;
-  padding: max(28px, env(safe-area-inset-top)) max(18px, env(safe-area-inset-right)) max(28px, env(safe-area-inset-bottom)) max(18px, env(safe-area-inset-left));
+  padding: max(28px, env(safe-area-inset-top)) max(18px, env(safe-area-inset-right)) max(28px, env(safe-area-inset-bottom))
+    max(18px, env(safe-area-inset-left));
 }
 
 .auth-card {
@@ -727,7 +728,9 @@ html[data-theme="light"] .state-error .state-icon {
 /* page transition */
 .page-enter-active,
 .page-leave-active {
-  transition: opacity 0.18s ease, transform 0.18s ease;
+  transition:
+    opacity 0.18s ease,
+    transform 0.18s ease;
 }
 .page-enter-from {
   opacity: 0;
@@ -969,8 +972,7 @@ html[data-theme="light"] {
 html[data-theme="light"] body {
   background:
     radial-gradient(1100px 540px at 12% -8%, rgba(82, 102, 232, 0.12), transparent 65%),
-    radial-gradient(900px 520px at 96% 4%, rgba(18, 144, 122, 0.1), transparent 60%),
-    var(--bg);
+    radial-gradient(900px 520px at 96% 4%, rgba(18, 144, 122, 0.1), transparent 60%), var(--bg);
   color: var(--text);
 }
 html[data-theme="light"] ::selection {

@@ -323,7 +323,7 @@ export class Syncer {
   setLoadedFromServer(name: string, bytes: Uint8Array, version: number | null) {
     this.lazyNames.delete(name);
     const prev = this.synced.get(name);
-    const v = version && version > 0 ? version : prev?.version ?? 0;
+    const v = version && version > 0 ? version : (prev?.version ?? 0);
     this.synced.set(name, { version: v, bytes, deleted: false });
     this.invalidateOps();
   }
@@ -1169,7 +1169,7 @@ export class Syncer {
       if (overlap) return null;
     }
     changes.sort((a, b) => b.start - a.start);
-    let merged = baseLines.slice();
+    const merged = baseLines.slice();
     for (const h of changes) merged.splice(h.start, h.end - h.start, ...h.lines);
     const mergedText = merged.join(newline);
     const mergedBytes = new TextEncoder().encode(mergedText);

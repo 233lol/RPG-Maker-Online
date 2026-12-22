@@ -19,8 +19,21 @@ const launch = await req.post(`${BASE}/launch/${mz.id}`, { maxRedirects: 0 });
 const page = await context.newPage();
 page.on("dialog", (d) => d.accept().catch(() => {}));
 await page.goto(launch.headers()["location"], { waitUntil: "domcontentloaded" });
-await page.waitForFunction(() => window.__RMO__ && typeof StorageManager !== "undefined" && typeof StorageManager.saveObject === "function", null, { timeout: 25000 });
-await page.waitForFunction(() => typeof SceneManager !== "undefined" && SceneManager._scene && typeof Input !== "undefined" && Input._currentState && typeof Input._currentState === "object", null, { timeout: 25000 });
+await page.waitForFunction(
+  () => window.__RMO__ && typeof StorageManager !== "undefined" && typeof StorageManager.saveObject === "function",
+  null,
+  { timeout: 25000 }
+);
+await page.waitForFunction(
+  () =>
+    typeof SceneManager !== "undefined" &&
+    SceneManager._scene &&
+    typeof Input !== "undefined" &&
+    Input._currentState &&
+    typeof Input._currentState === "object",
+  null,
+  { timeout: 25000 }
+);
 await page.waitForFunction(() => window.__RMO__.status().state === "synced");
 
 // Simulate offline: reject all runtime API requests inside this page.
@@ -32,7 +45,10 @@ await page.evaluate(() => {
     return realFetch(input, init);
   };
 });
-await page.evaluate(async (n) => StorageManager.saveObject(n, { marker: "journal-recovered", stamp: 777, blob: "j".repeat(6000) }), saveName);
+await page.evaluate(
+  async (n) => StorageManager.saveObject(n, { marker: "journal-recovered", stamp: 777, blob: "j".repeat(6000) }),
+  saveName
+);
 await page.waitForFunction(() => window.__RMO__.status().state === "error", null, { timeout: 10000 });
 const before = await page.evaluate(() => ({
   status: window.__RMO__.status(),
@@ -44,11 +60,19 @@ assert.equal(before.journalKeys[0], "__rmo_journal_v1__:" + saveName + ".rmmzsav
 
 // Reload: page scripts are restored (real fetch), journal is recovered synchronously at boot.
 await page.reload({ waitUntil: "domcontentloaded" });
-await page.waitForFunction(() => window.__RMO__ && typeof StorageManager !== "undefined" && typeof StorageManager.saveObject === "function", null, { timeout: 25000 });
-await page.waitForFunction(() => {
-  const s = window.__RMO__.status();
-  return s.state === "synced" && s.pending === 0;
-}, null, { timeout: 15000 });
+await page.waitForFunction(
+  () => window.__RMO__ && typeof StorageManager !== "undefined" && typeof StorageManager.saveObject === "function",
+  null,
+  { timeout: 25000 }
+);
+await page.waitForFunction(
+  () => {
+    const s = window.__RMO__.status();
+    return s.state === "synced" && s.pending === 0;
+  },
+  null,
+  { timeout: 15000 }
+);
 const loaded = await page.evaluate((n) => StorageManager.loadObject(n), saveName);
 assert.equal(loaded.marker, "journal-recovered");
 assert.equal(loaded.stamp, 777);

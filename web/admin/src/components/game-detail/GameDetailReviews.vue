@@ -72,16 +72,12 @@ async function deleteReview(rev: GameReview) {
     return;
   }
   try {
-    await ElMessageBox.confirm(
-      t("确定删除玩家“{name}”对游戏的评价吗？", { name: rev.username || `#${rev.user_id}` }),
-      t("删除玩家评价"),
-      {
-        type: "warning",
-        confirmButtonText: t("删除评价"),
-        cancelButtonText: t("取消"),
-        confirmButtonClass: "el-button--danger",
-      }
-    );
+    await ElMessageBox.confirm(t("确定删除玩家“{name}”对游戏的评价吗？", { name: rev.username || `#${rev.user_id}` }), t("删除玩家评价"), {
+      type: "warning",
+      confirmButtonText: t("删除评价"),
+      cancelButtonText: t("取消"),
+      confirmButtonClass: "el-button--danger",
+    });
   } catch {
     return;
   }
@@ -115,9 +111,7 @@ async function deleteReview(rev: GameReview) {
     <div class="review-editor">
       <div class="review-editor-head">
         <strong>{{ detail.my_review ? t("我的评价") : t("写下你的评价") }}</strong>
-        <span v-if="detail.my_review" class="review-edited">
-          {{ t("上次更新：") }}{{ formatDateTime(detail.my_review.updated_at) }}
-        </span>
+        <span v-if="detail.my_review" class="review-edited"> {{ t("上次更新：") }}{{ formatDateTime(detail.my_review.updated_at) }} </span>
       </div>
       <div class="review-form-grid">
         <el-rate v-model="draft.rating" size="large" />

@@ -26,11 +26,11 @@ watch(visible, async (open) => {
 
 async function revokeSession(s: ManagerSession) {
   try {
-    await ElMessageBox.confirm(
-      `${t("确定让该设备退出登录吗？撤销后需要重新输入账号密码。")}\nIP：${s.ip || t("未知")}`,
-      t("退出该设备"),
-      { type: "warning", confirmButtonText: t("退出该设备"), cancelButtonText: t("取消") }
-    );
+    await ElMessageBox.confirm(`${t("确定让该设备退出登录吗？撤销后需要重新输入账号密码。")}\nIP：${s.ip || t("未知")}`, t("退出该设备"), {
+      type: "warning",
+      confirmButtonText: t("退出该设备"),
+      cancelButtonText: t("取消"),
+    });
   } catch {
     return;
   }
@@ -67,14 +67,7 @@ async function revokeSession(s: ManagerSession) {
             <span>{{ t("最近活跃：") }}{{ formatDateTime(s.last_seen_at || s.created_at, { fallback: t("未知") }) }}</span>
           </div>
         </div>
-        <el-button
-          v-if="!s.current"
-          size="small"
-          type="danger"
-          plain
-          :loading="revokingId === s.id"
-          @click="revokeSession(s)"
-        >
+        <el-button v-if="!s.current" size="small" type="danger" plain :loading="revokingId === s.id" @click="revokeSession(s)">
           {{ t("退出该设备") }}
         </el-button>
       </div>

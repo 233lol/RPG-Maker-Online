@@ -28,7 +28,10 @@ class Emitter {
   }
   off(event: string, fn: Listener) {
     const arr = this.listeners.get(event) || [];
-    this.listeners.set(event, arr.filter((f) => f !== fn));
+    this.listeners.set(
+      event,
+      arr.filter((f) => f !== fn)
+    );
     return this;
   }
   removeListener(event: string, fn: Listener) {

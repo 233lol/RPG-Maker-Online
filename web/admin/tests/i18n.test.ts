@@ -23,8 +23,9 @@ function enDictionaryKeys(source: string): Set<string> {
   assert.ok(start >= 0 && end > start, "en dictionary block must exist");
   const body = source.slice(start, end);
   const keys = new Set<string>();
-  for (const m of body.matchAll(/^\s*"((?:[^"\\]|\\.)*)"\s*:/gm)) {
-    keys.add(m[1].replace(/\\"/g, '"').replace(/\\\\/g, "\\"));
+  for (const m of body.matchAll(/^\s*(?:"((?:[^"\\]|\\.)*)"|'((?:[^'\\]|\\.)*)'|([^\s"'/:][^:]*?))\s*:/gm)) {
+    const raw = m[1] ?? m[2] ?? m[3] ?? "";
+    keys.add(raw.replace(/\\"/g, '"').replace(/\\\\/g, "\\"));
   }
   return keys;
 }

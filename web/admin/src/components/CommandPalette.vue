@@ -1,17 +1,7 @@
 <script setup lang="ts">
 import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch, type Component } from "vue";
 import { useRouter } from "vue-router";
-import {
-  Bell,
-  DataAnalysis,
-  Document,
-  Search,
-  Setting,
-  TrendCharts,
-  User,
-  UserFilled,
-  VideoPlay,
-} from "@element-plus/icons-vue";
+import { Bell, DataAnalysis, Document, Search, Setting, TrendCharts, User, UserFilled, VideoPlay } from "@element-plus/icons-vue";
 import { api, auth } from "../api";
 import type { GameListResponse, GameSummary } from "../types";
 import { t } from "../i18n";
@@ -54,7 +44,7 @@ const pageItems = computed<PaletteItem[]>(() => {
       { id: "page-admin-announcements", label: t("公告管理"), hint: "/admin/announcements", icon: Bell, to: "/admin/announcements" },
       { id: "page-admin-users", label: t("用户管理"), hint: "/admin/users", icon: User, to: "/admin/users" },
       { id: "page-admin-groups", label: t("用户分组"), hint: "/admin/groups", icon: UserFilled, to: "/admin/groups" },
-      { id: "page-admin-audit", label: t("审计日志"), hint: "/admin/audit", icon: Document, to: "/admin/audit" },
+      { id: "page-admin-audit", label: t("审计日志"), hint: "/admin/audit", icon: Document, to: "/admin/audit" }
     );
   }
   return items;
@@ -221,7 +211,9 @@ function onInputKeydown(event: KeyboardEvent) {
                   @mouseenter="active = index"
                   @click="go(item)"
                 >
-                  <span class="palette-item-icon"><el-icon><component :is="item.icon" /></el-icon></span>
+                  <span class="palette-item-icon"
+                    ><el-icon><component :is="item.icon" /></el-icon
+                  ></span>
                   <span class="palette-item-main">
                     <span class="palette-item-label">{{ item.label }}</span>
                     <span class="palette-item-hint">{{ item.hint }}</span>
@@ -242,7 +234,9 @@ function onInputKeydown(event: KeyboardEvent) {
                   @mouseenter="active = filteredPages.length + index"
                   @click="go(item)"
                 >
-                  <span class="palette-item-icon game"><el-icon><component :is="item.icon" /></el-icon></span>
+                  <span class="palette-item-icon game"
+                    ><el-icon><component :is="item.icon" /></el-icon
+                  ></span>
                   <span class="palette-item-main">
                     <span class="palette-item-label">{{ item.label }}</span>
                     <span class="palette-item-hint">{{ item.hint }}</span>
@@ -314,7 +308,12 @@ kbd {
   border: 1px solid var(--line);
   background: rgba(255, 255, 255, 0.04);
   color: var(--faint);
-  font: 600 11px ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+  font:
+    600 11px ui-monospace,
+    SFMono-Regular,
+    Menlo,
+    Consolas,
+    monospace;
 }
 .palette-results {
   max-height: min(56vh, 460px);
@@ -411,7 +410,9 @@ kbd {
 }
 .palette-enter-active .palette-panel,
 .palette-leave-active .palette-panel {
-  transition: transform 0.16s ease, opacity 0.16s ease;
+  transition:
+    transform 0.16s ease,
+    opacity 0.16s ease;
 }
 .palette-enter-from,
 .palette-leave-to {

@@ -141,10 +141,7 @@ export class RuntimeUI {
     this.managerUrl = managerUrl;
     this.host = document.createElement("div");
     this.host.id = "rmo-sync-host";
-    this.host.setAttribute(
-      "style",
-      "position:fixed;inset:0;width:0;height:0;z-index:2147483647;pointer-events:none;"
-    );
+    this.host.setAttribute("style", "position:fixed;inset:0;width:0;height:0;z-index:2147483647;pointer-events:none;");
     this.root = this.host.attachShadow({ mode: "open" });
     const style = document.createElement("style");
     style.textContent = CSS;
@@ -183,7 +180,20 @@ export class RuntimeUI {
       this.host.dataset.touch = visible ? "1" : "0";
     });
 
-    for (const ev of ["keydown", "keyup", "keypress", "mousedown", "mouseup", "click", "pointerdown", "pointerup", "touchstart", "touchend", "wheel", "contextmenu"]) {
+    for (const ev of [
+      "keydown",
+      "keyup",
+      "keypress",
+      "mousedown",
+      "mouseup",
+      "click",
+      "pointerdown",
+      "pointerup",
+      "touchstart",
+      "touchend",
+      "wheel",
+      "contextmenu",
+    ]) {
       this.host.addEventListener(ev, (e) => e.stopPropagation());
     }
     this.pill.addEventListener("click", () => this.onPillClick());
@@ -217,13 +227,7 @@ export class RuntimeUI {
     }
   }
 
-  confirmChoice(
-    title: string,
-    message: string,
-    confirmLabel: string,
-    cancelLabel: string,
-    danger = false
-  ): Promise<boolean> {
+  confirmChoice(title: string, message: string, confirmLabel: string, cancelLabel: string, danger = false): Promise<boolean> {
     return new Promise((resolve) => {
       try {
         const wrap = document.createElement("div");
@@ -363,9 +367,7 @@ export class RuntimeUI {
     const body = this.modalBody;
     body.innerHTML = "";
     const h = document.createElement("h3");
-    h.textContent =
-      tr("存档同步冲突", "Save sync conflict") +
-      (snap.conflictCount > 1 ? ` (${snap.conflictCount})` : "");
+    h.textContent = tr("存档同步冲突", "Save sync conflict") + (snap.conflictCount > 1 ? ` (${snap.conflictCount})` : "");
     const p1 = document.createElement("p");
     p1.textContent = tr(
       "这个存档文件已在其他页面、设备或管理端被修改，为避免覆盖较新的进度，云端同步已暂停：",
@@ -393,12 +395,7 @@ export class RuntimeUI {
     btnOverwrite.textContent = tr("用本地版本覆盖云端", "Overwrite cloud with local version");
     btnOverwrite.addEventListener("click", () => {
       if (
-        !window.confirm(
-          tr(
-            "确定用当前页面的本地版本覆盖云端存档吗？",
-            "Overwrite the cloud save with the local version from this page?"
-          )
-        )
+        !window.confirm(tr("确定用当前页面的本地版本覆盖云端存档吗？", "Overwrite the cloud save with the local version from this page?"))
       )
         return;
       this.backdrop.classList.remove("show");
@@ -470,7 +467,9 @@ export class RuntimeUI {
           pushLine(
             tr("首个差异字节偏移：", "First differing byte offset: ") +
               firstDiff +
-              (firstDiff < minLen ? ` (local 0x${local[firstDiff].toString(16).padStart(2, "0")}, cloud 0x${server[firstDiff].toString(16).padStart(2, "0")})` : ""),
+              (firstDiff < minLen
+                ? ` (local 0x${local[firstDiff].toString(16).padStart(2, "0")}, cloud 0x${server[firstDiff].toString(16).padStart(2, "0")})`
+                : ""),
             "ctx"
           );
           const hexLine = (bytes: Uint8Array, prefix: string, cls: string) => {
@@ -492,11 +491,7 @@ export class RuntimeUI {
       let prefix = 0;
       while (prefix < a.length && prefix < b.length && a[prefix] === b[prefix]) prefix++;
       let suffix = 0;
-      while (
-        suffix < a.length - prefix &&
-        suffix < b.length - prefix &&
-        a[a.length - 1 - suffix] === b[b.length - 1 - suffix]
-      ) {
+      while (suffix < a.length - prefix && suffix < b.length - prefix && a[a.length - 1 - suffix] === b[b.length - 1 - suffix]) {
         suffix++;
       }
       const removed = a.slice(prefix, a.length - suffix);
@@ -575,14 +570,7 @@ export class RuntimeUI {
     btnDiscard.className = "ghost";
     btnDiscard.textContent = tr("放弃本地并重新加载", "Discard local changes and reload");
     btnDiscard.addEventListener("click", async () => {
-      if (
-        !window.confirm(
-          tr(
-            "确定放弃当前页面尚未同步的更改并重新加载吗？",
-            "Discard unsynced changes from this page and reload?"
-          )
-        )
-      )
+      if (!window.confirm(tr("确定放弃当前页面尚未同步的更改并重新加载吗？", "Discard unsynced changes from this page and reload?")))
         return;
       btnDiscard.disabled = true;
       (window as any).__rmoDiscarding = true;

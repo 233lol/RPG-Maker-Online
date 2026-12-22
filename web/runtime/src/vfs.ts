@@ -422,10 +422,7 @@ export class VirtualFS {
     }
     this.assetCache.set(rel, data);
     this.assetCacheBytes += data.byteLength;
-    while (
-      this.assetCache.size > this.assetCacheMaxEntries ||
-      this.assetCacheBytes > this.assetCacheMaxBytes
-    ) {
+    while (this.assetCache.size > this.assetCacheMaxEntries || this.assetCacheBytes > this.assetCacheMaxBytes) {
       const oldest = this.assetCache.keys().next().value as string | undefined;
       if (oldest === undefined) break;
       const old = this.assetCache.get(oldest);
@@ -819,9 +816,7 @@ export class VirtualFS {
       const files = [...this.scratch.keys()].filter((key) => key.startsWith(prefix));
       const dirs = [...this.scratchDirs].filter((key) => key === n || key.startsWith(prefix));
       const saveRel = this.saveNameOf(n);
-      const saveFiles = saveRel
-        ? [...this.files.keys()].filter((key) => key === saveRel || key.startsWith(saveRel + "/"))
-        : [];
+      const saveFiles = saveRel ? [...this.files.keys()].filter((key) => key === saveRel || key.startsWith(saveRel + "/")) : [];
       if (!recursive && (files.length > 0 || saveFiles.length > 0 || dirs.some((key) => key !== n))) {
         throw fsError("ENOTEMPTY", `ENOTEMPTY: directory not empty, rm '${p}'`);
       }

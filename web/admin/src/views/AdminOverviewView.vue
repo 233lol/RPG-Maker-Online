@@ -74,7 +74,9 @@ function downloadBackup() {
     </div>
 
     <div v-if="error" class="panel state-box state-error" role="alert">
-      <span class="state-icon"><el-icon><Warning /></el-icon></span>
+      <span class="state-icon"
+        ><el-icon><Warning /></el-icon
+      ></span>
       <div class="state-title">{{ t("读取管理概览失败") }}</div>
       <p class="state-desc">{{ error }}</p>
       <div class="state-actions">
@@ -90,7 +92,9 @@ function downloadBackup() {
     <template v-else-if="overview">
       <section class="stat-grid">
         <div class="panel stat-card">
-          <span class="stat-icon"><el-icon><User /></el-icon></span>
+          <span class="stat-icon"
+            ><el-icon><User /></el-icon
+          ></span>
           <div class="stat-body">
             <div class="stat-value">{{ overview.users }}</div>
             <div class="stat-label">{{ t("用户总数") }}</div>
@@ -98,7 +102,9 @@ function downloadBackup() {
           </div>
         </div>
         <div class="panel stat-card">
-          <span class="stat-icon green"><el-icon><Setting /></el-icon></span>
+          <span class="stat-icon green"
+            ><el-icon><Setting /></el-icon
+          ></span>
           <div class="stat-body">
             <div class="stat-value">{{ overview.games }}</div>
             <div class="stat-label">{{ t("已登记游戏") }}</div>
@@ -106,7 +112,9 @@ function downloadBackup() {
           </div>
         </div>
         <div class="panel stat-card">
-          <span class="stat-icon purple"><el-icon><Files /></el-icon></span>
+          <span class="stat-icon purple"
+            ><el-icon><Files /></el-icon
+          ></span>
           <div class="stat-body">
             <div class="stat-value">{{ overview.save_files }}</div>
             <div class="stat-label">{{ t("云端存档文件") }}</div>
@@ -114,15 +122,21 @@ function downloadBackup() {
           </div>
         </div>
         <div class="panel stat-card">
-          <span class="stat-icon amber"><el-icon><Star /></el-icon></span>
+          <span class="stat-icon amber"
+            ><el-icon><Star /></el-icon
+          ></span>
           <div class="stat-body">
             <div class="stat-value">{{ overview.reviews }}</div>
             <div class="stat-label">{{ t("玩家评价") }}</div>
-            <div class="stat-meta">{{ overview.rating_avg > 0 ? t("平均 {n} 星", { n: overview.rating_avg.toFixed(1) }) : t("暂无评分") }}</div>
+            <div class="stat-meta">
+              {{ overview.rating_avg > 0 ? t("平均 {n} 星", { n: overview.rating_avg.toFixed(1) }) : t("暂无评分") }}
+            </div>
           </div>
         </div>
         <div class="panel stat-card">
-          <span class="stat-icon"><el-icon><Camera /></el-icon></span>
+          <span class="stat-icon"
+            ><el-icon><Camera /></el-icon
+          ></span>
           <div class="stat-body">
             <div class="stat-value">{{ overview.snapshots }}</div>
             <div class="stat-label">{{ t("存档快照") }}</div>
@@ -130,7 +144,9 @@ function downloadBackup() {
           </div>
         </div>
         <div class="panel stat-card">
-          <span class="stat-icon green"><el-icon><Monitor /></el-icon></span>
+          <span class="stat-icon green"
+            ><el-icon><Monitor /></el-icon
+          ></span>
           <div class="stat-body">
             <div class="stat-value">{{ overview.active_sessions }}</div>
             <div class="stat-label">{{ t("活跃管理会话") }}</div>
@@ -138,7 +154,9 @@ function downloadBackup() {
           </div>
         </div>
         <div class="panel stat-card">
-          <span class="stat-icon purple"><el-icon><Coin /></el-icon></span>
+          <span class="stat-icon purple"
+            ><el-icon><Coin /></el-icon
+          ></span>
           <div class="stat-body">
             <div class="stat-value small">{{ formatDuration(overview.playtime_seconds) }}</div>
             <div class="stat-label">{{ t("全站累计游玩时长") }}</div>
@@ -146,7 +164,9 @@ function downloadBackup() {
           </div>
         </div>
         <div class="panel stat-card">
-          <span class="stat-icon amber"><el-icon><Document /></el-icon></span>
+          <span class="stat-icon amber"
+            ><el-icon><Document /></el-icon
+          ></span>
           <div class="stat-body">
             <div class="stat-value small">{{ formatBytes(overview.db_bytes) }}</div>
             <div class="stat-label">{{ t("数据库占用") }}</div>
@@ -188,7 +208,9 @@ function downloadBackup() {
               </template>
             </el-table-column>
             <el-table-column :label="t('引擎')" width="78">
-              <template #default="{ row }"><span class="engine-pill" :class="row.engine">{{ row.engine.toUpperCase() }}</span></template>
+              <template #default="{ row }"
+                ><span class="engine-pill" :class="row.engine">{{ row.engine.toUpperCase() }}</span></template
+              >
             </el-table-column>
             <el-table-column :label="t('累计游玩时长')" width="126">
               <template #default="{ row }">{{ formatDuration(row.playtime_seconds) }}</template>

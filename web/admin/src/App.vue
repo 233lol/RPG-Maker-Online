@@ -1,7 +1,26 @@
 <script setup lang="ts">
 import { computed, ref, watch } from "vue";
 import { useRoute, useRouter } from "vue-router";
-import { ArrowDown, Key, Lock, Monitor, Search, VideoPlay, Setting, User, UserFilled, SwitchButton, Document, TrendCharts, Sunny, Moon, DataAnalysis, Bell, Close, Coin } from "@element-plus/icons-vue";
+import {
+  ArrowDown,
+  Key,
+  Lock,
+  Monitor,
+  Search,
+  VideoPlay,
+  Setting,
+  User,
+  UserFilled,
+  SwitchButton,
+  Document,
+  TrendCharts,
+  Sunny,
+  Moon,
+  DataAnalysis,
+  Bell,
+  Close,
+  Coin,
+} from "@element-plus/icons-vue";
 import zhCn from "element-plus/es/locale/lang/zh-cn";
 import enLocale from "element-plus/es/locale/lang/en";
 import { auth, api } from "./api";
@@ -80,9 +99,7 @@ function dismissAnnouncement(a: Announcement) {
   }
 }
 
-const visibleAnnouncements = computed(() =>
-  announcements.value.filter((a) => dismissedAnnouncements.value[String(a.id)] !== a.updated_at)
-);
+const visibleAnnouncements = computed(() => announcements.value.filter((a) => dismissedAnnouncements.value[String(a.id)] !== a.updated_at));
 
 async function loadAnnouncements() {
   if (!auth.user) {
@@ -109,7 +126,6 @@ watch(
   },
   { immediate: true }
 );
-
 </script>
 
 <template>
@@ -192,14 +208,7 @@ watch(
           >
             <span class="lang-glyph">{{ locale === "zh" ? "EN" : "中" }}</span>
           </el-button>
-          <el-button
-            text
-            circle
-            class="topbar-icon-btn"
-            :title="t('切换主题')"
-            :aria-label="t('切换主题')"
-            @click="toggleTheme()"
-          >
+          <el-button text circle class="topbar-icon-btn" :title="t('切换主题')" :aria-label="t('切换主题')" @click="toggleTheme()">
             <el-icon :size="18"><Sunny v-if="theme === 'dark'" /><Moon v-else /></el-icon>
           </el-button>
 
@@ -267,9 +276,7 @@ watch(
         </router-view>
       </main>
 
-      <footer class="footer">
-        RPG Maker Online · {{ t("原始游戏目录只读挂载 · 存档保存于服务端数据库") }}
-      </footer>
+      <footer class="footer">RPG Maker Online · {{ t("原始游戏目录只读挂载 · 存档保存于服务端数据库") }}</footer>
 
       <AccountPasswordDialog v-model="passwordVisible" />
       <AccountTotpDialog v-model="totpVisible" />

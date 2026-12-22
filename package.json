@@ -25,6 +25,19 @@
     "e2e:fixtures": "node tests/e2e/api-fixtures.mjs",
     "e2e:browser-fixtures": "node tests/e2e/browser-fixtures.mjs",
     "test:runtime": "pnpm --dir web/runtime test",
-    "test:admin": "pnpm --dir web/admin test"
+    "test:admin": "pnpm --dir web/admin test",
+    "bench": "go test -run \"^$\" -bench . -benchmem ./...",
+    "lint": "eslint web/admin/src web/admin/tests web/runtime/src web/runtime/tests tests/e2e",
+    "format": "prettier --write \"web/admin/src/**/*.{ts,vue,css}\" \"web/admin/tests/**/*.ts\" \"web/admin/*.ts\" \"web/runtime/src/**/*.ts\" \"web/runtime/tests/**/*.ts\" \"tests/e2e/*.mjs\" \"eslint.config.mjs\"",
+    "format:check": "prettier --check \"web/admin/src/**/*.{ts,vue,css}\" \"web/admin/tests/**/*.ts\" \"web/admin/*.ts\" \"web/runtime/src/**/*.ts\" \"web/runtime/tests/**/*.ts\" \"tests/e2e/*.mjs\" \"eslint.config.mjs\""
+  },
+  "devDependencies": {
+    "@eslint/js": "^10.0.1",
+    "eslint": "^10.17.0",
+    "eslint-config-prettier": "^10.2.0",
+    "eslint-plugin-vue": "^10.13.0",
+    "globals": "^17.15.0",
+    "prettier": "^3.10.3",
+    "typescript-eslint": "^8.76.0"
   }
 }
