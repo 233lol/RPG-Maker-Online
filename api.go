@@ -83,10 +83,26 @@ func (a *App) listGames(w http.ResponseWriter, u User) {
 		writeError(w, 500, "读取游戏列表失败")
 		return
 	}
-	states, _ := a.store.MapUserGameStates(u.ID)
-	counts, _ := a.store.SaveCounts(u.ID)
-	covers, _ := a.store.GameCoverIDs()
-	ratings, _ := a.store.MapGameRatings()
+	states, err := a.store.MapUserGameStates(u.ID)
+	if err != nil {
+		writeError(w, 500, "读取游戏列表失败")
+		return
+	}
+	counts, err := a.store.SaveCounts(u.ID)
+	if err != nil {
+		writeError(w, 500, "读取游戏列表失败")
+		return
+	}
+	covers, err := a.store.GameCoverIDs()
+	if err != nil {
+		writeError(w, 500, "读取游戏列表失败")
+		return
+	}
+	ratings, err := a.store.MapGameRatings()
+	if err != nil {
+		writeError(w, 500, "读取游戏列表失败")
+		return
+	}
 	out := make([]map[string]any, 0, len(games))
 	for _, g := range games {
 		st := states[g.ID]

@@ -45,38 +45,53 @@ type OverviewGame struct {
 func (s *Store) AdminOverview() (AdminOverview, error) {
 	ts := now()
 	o := AdminOverview{TopGames: []OverviewGame{}, RecentAudit: []AuditLog{}}
-	queries := []struct {
-		dest any
-		q    string
-		args []any
-	}{
-		{&o.Users, `SELECT COUNT(*) FROM users`, nil},
-		{&o.Admins, `SELECT COUNT(*) FROM users WHERE role='admin'`, nil},
-		{&o.DisabledUsers, `SELECT COUNT(*) FROM users WHERE disabled<>0`, nil},
-		{&o.Games, `SELECT COUNT(*) FROM games`, nil},
-		{&o.EnabledGames, `SELECT COUNT(*) FROM games WHERE enabled<>0`, nil},
-		{&o.SaveFiles, `SELECT COUNT(*) FROM save_files WHERE deleted_at IS NULL`, nil},
-		{&o.SaveBytes, `SELECT COALESCE(SUM(size),0) FROM save_files WHERE deleted_at IS NULL`, nil},
-		{&o.Revisions, `SELECT COUNT(*) FROM save_revisions`, nil},
-		{&o.Snapshots, `SELECT COUNT(*) FROM save_snapshots`, nil},
-		{&o.Reviews, `SELECT COUNT(*) FROM game_reviews`, nil},
-		{&o.Announcements, `SELECT COUNT(*) FROM announcements`, nil},
-		{&o.ActiveAnnouncements, `SELECT COUNT(*) FROM announcements WHERE active=1`, nil},
-		{&o.ActiveSessions, `SELECT COUNT(*) FROM sessions WHERE expires_at>?`, []any{ts}},
-		{&o.ActiveRuntimeSessions, `SELECT COUNT(*) FROM runtime_sessions WHERE expires_at>?`, []any{ts}},
-		{&o.BlobCount, `SELECT COUNT(*) FROM save_blobs`, nil},
-		{&o.BlobBytes, `SELECT COALESCE(SUM(size),0) FROM save_blobs`, nil},
-		{&o.PlaytimeSeconds, `SELECT COALESCE(SUM(playtime_seconds),0) FROM user_games`, nil},
-		{&o.ErrorEvents, `SELECT COUNT(*) FROM game_events WHERE level='error'`, nil},
-		{&o.AuditLogs, `SELECT COUNT(*) FROM audit_logs`, nil},
-	}
-	for _, q := range queries {
-		if err := s.db.QueryRow(q.q, q.args...).Scan(q.dest); err != nil {
-			return o, err
-		}
-	}
+	// All scalar counters are folded into one round-trip because the store uses
+	// a single SQLite connection and every extra QueryRow adds latency.
+	const scalarQuery = `
+		SELECT
+			(SELECT COUNT(*) FROM users),
+			(SELECT COUNT(*) FROM users WHERE role='admin'),
+			(SELECT COUNT(*) FROM users WHERE disabled<>0),
+			(SELECT COUNT(*) FROM games),
+			(SELECT COUNT(*) FROM games WHERE enabled<>0),
+			(SELECT COUNT(*) FROM save_files WHERE deleted_at IS NULL),
+			(SELECT COALESCE(SUM(size),0) FROM save_files WHERE deleted_at IS NULL),
+			(SELECT COUNT(*) FROM save_revisions),
+			(SELECT COUNT(*) FROM save_snapshots),
+			(SELECT COUNT(*) FROM game_reviews),
+			(SELECT COUNT(*) FROM announcements),
+			(SELECT COUNT(*) FROM announcements WHERE active=1),
+			(SELECT COUNT(*) FROM sessions WHERE expires_at>?),
+			(SELECT COUNT(*) FROM runtime_sessions WHERE expires_at>?),
+			(SELECT COUNT(*) FROM save_blobs),
+			(SELECT COALESCE(SUM(size),0) FROM save_blobs),
+			(SELECT COALESCE(SUM(playtime_seconds),0) FROM user_games),
+			(SELECT COUNT(*) FROM game_events WHERE level='error'),
+			(SELECT COUNT(*) FROM audit_logs),
+			(SELECT COALESCE(AVG(rating),0) FROM game_reviews)`
 	var avg float64
-	if err := s.db.QueryRow(`SELECT COALESCE(AVG(rating),0) FROM game_reviews`).Scan(&avg); err != nil {
+	if err := s.db.QueryRow(scalarQuery, ts, ts).Scan(
+		&o.Users,
+		&o.Admins,
+		&o.DisabledUsers,
+		&o.Games,
+		&o.EnabledGames,
+		&o.SaveFiles,
+		&o.SaveBytes,
+		&o.Revisions,
+		&o.Snapshots,
+		&o.Reviews,
+		&o.Announcements,
+		&o.ActiveAnnouncements,
+		&o.ActiveSessions,
+		&o.ActiveRuntimeSessions,
+		&o.BlobCount,
+		&o.BlobBytes,
+		&o.PlaytimeSeconds,
+		&o.ErrorEvents,
+		&o.AuditLogs,
+		&avg,
+	); err != nil {
 		return o, err
 	}
 	o.RatingAvg = roundRating(avg)
