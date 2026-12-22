@@ -11,7 +11,7 @@ Group=rmo
 WorkingDirectory=/opt/rmo
 # Adjust paths/domain/arguments for your deployment. Path mode also works
 # without wildcard DNS if you only expose games.example.com.
-ExecStart=/opt/rmo/rmo -addr 127.0.0.1:8080 -data /var/lib/rmo -public-url https://games.example.com -cookie-secure -game-routing both
+ExecStart=/opt/rmo/rmo -addr 127.0.0.1:8080 -data /var/lib/rmo -public-url https://games.example.com -cookie-secure -game-routing both -trusted-proxies 127.0.0.1,::1
 Environment=RMO_LIBRARY_ROOTS=/srv/games
 # If the games are not under the configured library roots, point this at the
 # actual game location and grant read access with ReadOnlyPaths.

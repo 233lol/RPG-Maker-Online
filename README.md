@@ -97,6 +97,7 @@ $env:RMO_LIBRARY_ROOTS = "C:\Games"
 | `-backup-keep` | `RMO_BACKUP_KEEP` | `7` | 保留的自动备份份数（超出时删除最旧的自动备份） |
 | `-login-max-fails` | `RMO_LOGIN_MAX_FAILS` | `10` | 同一来源 IP 连续登录失败多少次后临时锁定（`0` 关闭限流） |
 | `-login-lock-minutes` | `RMO_LOGIN_LOCK_MINUTES` | `5` | 登录失败锁定时长（分钟） |
+| `-trusted-proxies` | `RMO_TRUSTED_PROXIES` | 空 | 可信反向代理 IP / CIDR（逗号或分号分隔）。仅当直连来源属于列表时才解析 `X-Forwarded-For` 取真实客户端 IP，用于登录限流、审计日志和登录设备记录 |
 
 ## 工作原理
 
@@ -209,7 +210,7 @@ MZ 的保存链路本身是 Promise，但运行时仍按同一套机制处理以
 - **管理端国际化与主题**：`web/admin/src/i18n.ts` 提供以中文文案为 key 的轻量 i18n（缺失英文时自动回退中文），`theme.ts` 管理深色/浅色主题；顶部栏可一键切换语言与主题，偏好保存在 `localStorage`（`rmo_locale` / `rmo_theme`），`index.html` 内联脚本避免主题闪烁。API 错误响应统一为 `{error, code}`，并按 `Accept-Language` 返回中文或英文文案；运行时状态条、冲突弹窗与触屏虚拟手柄也跟随浏览器语言显示中文/英文。
 - **插件存储同步**：运行时 `storage_sync.ts` 把所有非 `__rmo_*` 的 `localStorage` 键以 `ls:<key>`、把非 RMO 的 IndexedDB 数据库（如 localforage）记录以 `idb:<db>/<store>/<key>` 与 `idbmeta:` 模式定义同步到服务端 `game_storage` 表；启动快照 `window.__RMO_BOOT__.storage` 会先同步恢复 localStorage，再异步恢复 IndexedDB。每键独立版本，冲突时逐个询问用户选择本地覆盖或云端版本；默认限制为最多 500 条 / 总计 4 MB / 单条 256 KB（可用 `-storage-max-entries` / `-storage-max-total-kb` / `-storage-max-value-kb` 调整），运行设置面板显示当前占用与上限，支持 Map/Set/RegExp/Date/TypedArray/BigInt/Blob/File 等值（通过异步编码）。
 - **管理员用户存档管理**：`/api/v1/admin/users/{id}/games` 返回目标用户各游戏存档统计，`/api/v1/admin/users/{id}/games/{gid}/saves/...` 与 `/snapshots/...` 支持列表、下载、删除、历史版本与恢复、快照下载/回滚/删除；前端“用户管理 → 存档”进入目标用户存档页，所有写操作记入审计日志。
-- **登录失败限流**：同一来源 IP 在锁定窗口内连续输错密码达到阈值（默认 10 次）会被临时锁定（默认 5 分钟），返回 HTTP 429。成功登录会清除计数；可通过 `-login-max-fails 0` 关闭。
+- **登录失败限流**：同一来源 IP 在锁定窗口内连续输错密码达到阈值（默认 10 次）会被临时锁定（默认 5 分钟），返回 HTTP 429。成功登录会清除计数；可通过 `-login-max-fails 0` 关闭。服务位于反向代理后时请用 `-trusted-proxies` 配置代理地址或网段，限流与审计会使用 `X-Forwarded-For` 中最右侧的可信链路外客户端 IP；未配置可信代理时始终使用直连地址，客户端无法伪造请求头绕过限流。
 - **游戏评分与评价**：`game_reviews` 表按 `(game_id, user_id)` 保存每位玩家对每个游戏的一条评价（1-5 星，可选最多 500 字评论）。`POST /api/v1/games/{id}/review` 提交或更新、`DELETE` 删除自己的评价，`GET /api/v1/games/{id}/reviews` 列出评价与平均分；`GET /api/v1/games/{id}` 与游戏列表也会返回 `rating_avg` / `rating_count` / `my_review`。管理员可用 `DELETE /api/v1/games/{id}/reviews/{userId}` 删除任意玩家评价并记入审计日志。详情页可评分、改评、删评；游戏库卡片展示评分并支持按评分排序。
 - **站点公告**：`announcements` 表保存标题、内容、级别（`info` / `success` / `warning` / `error`）与启用状态。登录用户通过 `GET /api/v1/announcements` 获取最多 5 条启用公告，管理器顶部横幅可逐条关闭（`localStorage` 记录 `rmo_dismissed_announcements` 的 `id -> updated_at`，公告更新后会重新展示）；管理员在“公告管理”页通过 `GET/POST /api/v1/admin/announcements` 与 `PATCH/DELETE /api/v1/admin/announcements/{id}` 维护，写操作记入审计日志。
 - **管理概览仪表盘**：`GET /api/v1/admin/overview` 汇总用户/管理员/禁用数、游戏数与启用数、有效云端存档数与字节数、历史版本、快照、评价与平均分、生效公告、活跃管理会话/运行会话、去重内容块数量与体积、全站游玩时长、错误诊断数、数据库文件占用、游戏游玩排行（前 5）和最近 8 条审计记录；“管理概览”页提供快捷入口与下载数据库备份。
@@ -275,6 +276,7 @@ $env:RMO_PUBLIC_URL = "https://rmo.example.com"
 $env:RMO_GAME_BASE_DOMAIN = "games.example.com"
 $env:RMO_GAME_SCHEME = "https"
 $env:RMO_COOKIE_SECURE = "true"
+$env:RMO_TRUSTED_PROXIES = "127.0.0.1,::1"   # 本机 Nginx / Caddy 反代地址或网段
 $env:RMO_LIBRARY_ROOTS = "D:\RPGMakerGames"
 .\rmo.exe -data D:\rmo-data
 ```
@@ -297,11 +299,14 @@ server {
     location / {
         proxy_pass http://127.0.0.1:8080;
         proxy_set_header Host $host;
+        proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;
         proxy_set_header X-Forwarded-Proto $scheme;
         client_max_body_size 64m;
     }
 }
 ```
+
+以上示例中反向代理与 RMO 同机，因此启动 RMO 时加 `-trusted-proxies 127.0.0.1,::1`；若使用 Docker 端口映射或独立反代主机，请填写实际连接来源的 IP/网段（例如 Docker 网桥 `172.16.0.0/12`）。
 
 ### 跨平台构建与部署示例
 
@@ -321,7 +326,7 @@ server {
   ```
   容器内以非 root 用户运行，数据卷挂载到 `/data`；`/api/v1/status` 用作健康检查。
 - **systemd / 反向代理**：`deploy/rmo.service` 提供 systemd 单元示例（含 `ProtectSystem=strict` 与数据目录可写权限），`deploy/Caddyfile.example` 与 `deploy/nginx.conf.example` 提供路径模式/子域模式的 Caddy / Nginx 反向代理示例；按实际域名、证书与游戏目录修改即可。
-- **反向代理提示**：当前登录失败限流仍按 `RemoteAddr` 计数（未启用代理头信任），在反向代理后所有客户端会共享代理 IP 的限流额度；公网部署请保证 HTTPS，并限制管理端访问。
+- **反向代理提示**：位于 Nginx / Caddy 等反向代理后时，请通过 `-trusted-proxies`（或 `RMO_TRUSTED_PROXIES`）填写代理的 IP 或 CIDR（例如 `127.0.0.1,::1` 或 Docker 网段 `172.16.0.0/12`），并确保代理会设置/保留 `X-Forwarded-For`。程序只信任直连来源命中列表的代理头，并从右向左取第一个不可信地址用于登录限流、TOTP 校验、审计日志和登录设备 IP；未配置时所有请求仍按代理地址计数并共享限流额度。公网部署请保证 HTTPS，并限制管理端访问。
 
 部署提示：
 
@@ -354,7 +359,7 @@ server {
 - 虚拟手柄默认使用 MV/MZ 键位（Z / X / Esc / Shift / 方向键），可在游戏内“运行设置”中切换左手布局、自定义虚拟按键映射、启用原生手柄，并按需开启 F5/F8 调试键或配置额外按键；如果游戏插件完全重写了按键映射，可能需要进一步调整设置（也可导入其他游戏导出的配置 JSON）。
 - iOS Safari 对非视频元素不提供标准全屏 API；可通过“添加到主屏幕”获得更沉浸的显示效果。横屏或全屏时请保持设备方向解锁。Android Chrome 在普通标签页中通过 Fullscreen API 进入全屏时会显示浏览器自带的底部“退出全屏”提示，网页无法隐藏；可“添加到主屏幕”后从主屏幕图标启动 PWA 全屏模式避开该提示。
 - 单机与中小规模多用户使用 SQLite（单连接、WAL）足够；更大规模需要替换为 PostgreSQL 等存储层。
-- 未实现 OIDC / 反向代理单点登录、存档加密存储等高级安全功能；TOTP 两步验证为可选功能（未开启时仅需密码）。登录限流为单进程内存计数（重启后清零，部署在反向代理后时按代理看到的连接来源 IP 计数），公网部署请放在 HTTPS 后并限制不必要的访问。
+- 未实现 OIDC / 反向代理单点登录、存档加密存储等高级安全功能；TOTP 两步验证为可选功能（未开启时仅需密码）。登录限流为单进程内存计数（重启后清零）；反向代理后需配置 `-trusted-proxies` 才能按真实客户端 IP 计数，公网部署请放在 HTTPS 后并限制不必要的访问。
 
 ## 测试
 

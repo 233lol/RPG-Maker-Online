@@ -93,7 +93,7 @@ func (a *App) audit(r *http.Request, u *User, username, action, detail string) {
 	}
 	ip := ""
 	if r != nil {
-		ip = clientIP(r)
+		ip = a.clientIP(r)
 	}
 	a.store.AddAudit(uid, username, action, detail, ip)
 }

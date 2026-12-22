@@ -1,3 +1,5 @@
+# Start RMO with -trusted-proxies 127.0.0.1,::1 when Caddy runs on the same
+# host so X-Forwarded-For is trusted for login throttling and audit logs.
 # Single-domain path mode (no wildcard DNS/TLS required):
 #   https://rmo.example.com/play/<key>/
 rmo.example.com {

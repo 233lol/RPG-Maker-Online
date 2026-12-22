@@ -256,7 +256,7 @@ func requestUserAgent(r *http.Request) string {
 
 func (a *App) startManagerSession(w http.ResponseWriter, r *http.Request, userID int64) {
 	tok := randomToken(32)
-	_ = a.store.CreateSession(sha256hex(tok), userID, now()+int64(a.cfg.sessionTTL().Seconds()), clientIP(r), requestUserAgent(r))
+	_ = a.store.CreateSession(sha256hex(tok), userID, now()+int64(a.cfg.sessionTTL().Seconds()), a.clientIP(r), requestUserAgent(r))
 	a.setSessionCookie(w, tok, int(a.cfg.sessionTTL().Seconds()))
 }
 
@@ -264,14 +264,6 @@ type loginAttempt struct {
 	fails       int
 	last        time.Time
 	lockedUntil time.Time
-}
-
-func clientIP(r *http.Request) string {
-	host, _, err := net.SplitHostPort(r.RemoteAddr)
-	if err == nil && host != "" {
-		return host
-	}
-	return r.RemoteAddr
 }
 
 // loginBlocked reports whether the IP currently has a temporary login lockout.
@@ -355,7 +347,7 @@ func (a *App) handleLogin(w http.ResponseWriter, r *http.Request) {
 		writeError(w, 400, "请求格式错误")
 		return
 	}
-	limitKey := "ip:" + clientIP(r)
+	limitKey := "ip:" + a.clientIP(r)
 	if locked, retry := a.loginBlocked(limitKey); locked {
 		w.Header().Set("Retry-After", strconv.Itoa(retry))
 		writeError(w, 429, "登录尝试过于频繁，请稍后再试")

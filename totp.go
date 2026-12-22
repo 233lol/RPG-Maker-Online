@@ -260,7 +260,7 @@ func (a *App) handleLoginTOTP(w http.ResponseWriter, r *http.Request) {
 		writeError(w, 400, "请输入两步验证码")
 		return
 	}
-	limitKey := "ip:" + clientIP(r)
+	limitKey := "ip:" + a.clientIP(r)
 	if locked, retry := a.loginBlocked(limitKey); locked {
 		w.Header().Set("Retry-After", strconv.Itoa(retry))
 		writeError(w, 429, "登录尝试过于频繁，请稍后再试")

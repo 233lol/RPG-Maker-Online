@@ -3,6 +3,8 @@ package main
 import (
 	"flag"
 	"fmt"
+	"log"
+	"net/netip"
 	"os"
 	"path"
 	"path/filepath"
@@ -33,6 +35,7 @@ type Config struct {
 	SnapshotLimit     int
 	LoginMaxFails     int
 	LoginLockMinutes  int
+	TrustedProxies    []netip.Prefix
 	AutoSnapshotHours int
 	AutoSnapshotKeep  int
 	HistoryMaxAgeDays int
@@ -118,6 +121,8 @@ func loadConfig() Config {
 	flag.IntVar(&cfg.SnapshotLimit, "snapshot-limit", envInt("RMO_SNAPSHOT_LIMIT", 20), "maximum save snapshots kept per user and game")
 	flag.IntVar(&cfg.LoginMaxFails, "login-max-fails", envNonNegInt("RMO_LOGIN_MAX_FAILS", 10), "failed login attempts per IP before temporary lock (0 disables)")
 	flag.IntVar(&cfg.LoginLockMinutes, "login-lock-minutes", envInt("RMO_LOGIN_LOCK_MINUTES", 5), "login lock duration in minutes")
+	trustedProxiesRaw := env("RMO_TRUSTED_PROXIES", "")
+	flag.StringVar(&trustedProxiesRaw, "trusted-proxies", trustedProxiesRaw, "comma-separated trusted reverse proxy IPs/CIDRs for X-Forwarded-For")
 	flag.IntVar(&cfg.AutoSnapshotHours, "auto-snapshot-hours", envNonNegInt("RMO_AUTO_SNAPSHOT_HOURS", 24), "automatic snapshot interval in hours (0 disables)")
 	flag.IntVar(&cfg.AutoSnapshotKeep, "auto-snapshot-keep", envInt("RMO_AUTO_SNAPSHOT_KEEP", 5), "automatic snapshots kept per user and game")
 	flag.IntVar(&cfg.HistoryMaxAgeDays, "history-max-age-days", envNonNegInt("RMO_HISTORY_MAX_AGE_DAYS", 0), "delete save revisions older than this many days (0 keeps all)")
@@ -187,6 +192,11 @@ func loadConfig() Config {
 		}
 	}
 	cfg.GameBaseDomain = strings.ToLower(strings.TrimSuffix(strings.TrimSpace(cfg.GameBaseDomain), "."))
+	var invalidProxies []string
+	cfg.TrustedProxies, invalidProxies = parseTrustedProxies(trustedProxiesRaw)
+	if len(invalidProxies) > 0 {
+		log.Printf("ignoring invalid -trusted-proxies entries: %s", strings.Join(invalidProxies, ", "))
+	}
 	cfg.GameRouting = normalizeGameRouting(cfg.GameRouting)
 	cfg.GamePathPrefix = normalizeGamePathPrefix(cfg.GamePathPrefix)
 	cfg.GameScheme = strings.ToLower(cfg.GameScheme)
