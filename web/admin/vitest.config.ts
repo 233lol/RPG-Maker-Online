@@ -7,5 +7,18 @@ export default defineConfig({
     environment: "happy-dom",
     include: ["tests/components/**/*.test.ts"],
     restoreMocks: true,
+    coverage: {
+      provider: "v8",
+      include: ["src/**/*.{ts,vue}"],
+      exclude: ["src/main.ts"],
+      reporter: ["text-summary"],
+      reportsDirectory: "coverage",
+      thresholds: {
+        lines: 5,
+        functions: 5,
+        branches: 5,
+        statements: 5,
+      },
+    },
   },
 });

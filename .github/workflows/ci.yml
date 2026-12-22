@@ -35,8 +35,10 @@ jobs:
           fi
       - name: Go vet
         run: go vet ./...
-      - name: Go tests
-        run: go test ./... -count=1
+      - name: Go tests (race + coverage)
+        run: go test -race ./... -count=1 -covermode=atomic -coverprofile=coverage.out
+      - name: Go coverage summary
+        run: go tool cover -func=coverage.out | tail -n 1
       - name: Build server
         run: go build -o rmo .
       - name: Synthetic fixture API regression
@@ -78,7 +80,7 @@ jobs:
           pnpm run format:check
       - name: Typecheck and build web assets
         run: pnpm run check
-      - name: Runtime unit tests
-        run: pnpm --dir web/runtime test
-      - name: Admin unit tests
-        run: pnpm --dir web/admin test
+      - name: Runtime unit tests + coverage
+        run: pnpm --dir web/runtime test:coverage
+      - name: Admin unit tests + coverage
+        run: pnpm --dir web/admin test:coverage

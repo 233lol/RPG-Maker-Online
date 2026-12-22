@@ -31,3 +31,8 @@ Thumbs.db
 !/web/admin/dist/placeholder.txt
 /web/runtime/dist/*
 !/web/runtime/dist/placeholder.txt
+
+# coverage output
+coverage.out
+/web/admin/coverage/
+/web/runtime/coverage/

@@ -376,10 +376,15 @@ server {
 
 ## 测试
 
-CI（`.github/workflows/ci.yml`）除运行 Go 测试、前端类型检查/构建与单测、合成夹具 API/浏览器回归外，还会执行 `gofmt` 检查、`go vet ./...`、ESLint/Prettier 检查以及 i18n 完整性单测；提交前可先在本地运行 `gofmt -l *.go`、`go vet ./...`、`pnpm run lint`、`pnpm run format:check`、`pnpm --dir web/admin test` 与 `pnpm --dir web/runtime test`。
+CI（`.github/workflows/ci.yml`）除运行 Go 测试（带 `-race` 与覆盖率输出）、前端类型检查/构建与单测（输出覆盖率）、合成夹具 API/浏览器回归外，还会执行 `gofmt` 检查、`go vet ./...`、ESLint/Prettier 检查以及 i18n 完整性单测；提交前可先在本地运行 `gofmt -l *.go`、`go vet ./...`、`pnpm run lint`、`pnpm run format:check`、`pnpm --dir web/admin test` 与 `pnpm --dir web/runtime test`。
 
 ```powershell
 go test ./...                       # Go 单元/集成测试（无需真实游戏）
+go test -race ./...                 # Go 竞态检测（CI 同款，耗时较长）
+go test ./... -count=1 -covermode=atomic -coverprofile=coverage.out
+go tool cover -func=coverage.out | tail -1   # Go 覆盖率摘要（当前约 67%）
+pnpm run test:runtime:coverage      # 运行时单测 + Node 覆盖率与阈值（当前基线 50%/40%/35%）
+pnpm run test:admin:coverage        # 管理端单测 + Vitest V8 覆盖率（当前基线阈值 5%）
 node tests/e2e/smoke.mjs            # 真实 MV/MZ 冒烟 + 截图（需先启动服务并登记游戏）
 node tests/e2e/extended.mjs         # 持久化、版本恢复、双标签冲突、导入导出、删除/恢复
 node tests/e2e/journal.mjs          # 断网写入 → 刷新后日志恢复上传
@@ -393,7 +398,7 @@ node tests/e2e/reviews-announcements.mjs  # 评价提交/修改/管理员删除�
 node tests/e2e/ui-shots.mjs         # 可选：截取管理器各页面用于目视检查
 node tests/e2e/api-fixtures.mjs     # 自包含 API 回归：用 tests/fixtures/games.mjs 生成合成 MV/MZ 夹具并自启服务，无需真实游戏或浏览器
 node tests/e2e/browser-fixtures.mjs # 自包含浏览器 E2E：用合成夹具验证初始化、扫描登记、详情页分页/跨页勾选、路径模式游戏运行、设置/全局默认/预设导出与插件存储同步（CI 使用）
-pnpm --dir web/runtime test        # 运行时纯逻辑单测（偏好规范化、虚拟文件系统、合成按键事件、路径模式 URL 重写）
+pnpm --dir web/runtime test        # 运行时纯逻辑单测（偏好规范化、虚拟文件系统、合成按键事件、路径模式 URL/CSS 重写）
 pnpm --dir web/admin test          # 管理端单测（i18n 完整性、存档/快照表格分页与页码收敛、Vue 组件交互）
 ```
 
