@@ -908,5 +908,9 @@ export const cryptoShim = {
   getHashes() {
     return ["md5", "sha1", "sha256", "sha384", "sha512", "sha3-224", "sha3-256", "sha3-384", "sha3-512"];
   },
+  hash(algorithm: string, data: any, outputEncoding?: any) {
+    const h = cryptoShim.createHash(algorithm).update(data);
+    return outputEncoding ? h.digest(outputEncoding) : h.digest();
+  },
   webcrypto: (globalThis as any).crypto,
 };

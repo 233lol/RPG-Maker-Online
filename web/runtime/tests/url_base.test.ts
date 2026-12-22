@@ -165,6 +165,50 @@ test("installPathModeAssetRewrite wraps CSSStyleSheet CSSOM methods", () => {
   }
 });
 
+test("installPathModeAssetRewrite observes open shadow roots", () => {
+  const prevWindow = (globalThis as any).window;
+  const prevDocument = (globalThis as any).document;
+  const observed: any[] = [];
+  class FakeMutationObserver {
+    callback: any;
+    constructor(cb: any) {
+      this.callback = cb;
+    }
+    observe(target: any) {
+      observed.push(target);
+    }
+  }
+  const styleEl = {
+    nodeType: 1,
+    tagName: "STYLE",
+    textContent: ".x{background:url(/img/a.png)}",
+  };
+  const shadowRoot = {
+    nodeType: 11,
+    querySelectorAll: (sel: string) => (sel === "style" ? [styleEl] : []),
+  };
+  class FakeElement {
+    attachShadow() {
+      return shadowRoot;
+    }
+  }
+  const fakeDocument = { documentElement: {}, querySelectorAll: () => [] };
+  (globalThis as any).window = { fetch: async () => ({ ok: true }), MutationObserver: FakeMutationObserver, Element: FakeElement };
+  (globalThis as any).document = fakeDocument;
+  try {
+    installPathModeAssetRewrite("/play/key1");
+    const el = new FakeElement();
+    assert.equal(el.attachShadow(), shadowRoot);
+    assert.ok(observed.includes(shadowRoot), "shadow root should be observed");
+    assert.equal(styleEl.textContent, ".x{background:url(/play/key1/img/a.png)}");
+  } finally {
+    if (prevWindow === undefined) delete (globalThis as any).window;
+    else (globalThis as any).window = prevWindow;
+    if (prevDocument === undefined) delete (globalThis as any).document;
+    else (globalThis as any).document = prevDocument;
+  }
+});
+
 test("installPathModeAssetRewrite wraps DOM src properties", () => {
   const prevWindow = (globalThis as any).window;
   class FakeImage {

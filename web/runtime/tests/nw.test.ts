@@ -157,6 +157,22 @@ test("node shims cover string_decoder, util, assert, os, process and helper modu
     const collected = await require("stream/consumers").text(Readable.from([Buffer.from("hi "), Buffer.from("there")]));
     assert.equal(collected, "hi there");
     assert.deepEqual(await require("stream/consumers").json(Readable.from([Buffer.from('{"a":7}')])), { a: 7 });
+    assert.equal(require("crypto").hash("sha256", "abc", "hex"), "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad");
+    assert.ok(require("crypto").hash("sha1", Buffer.from("abc")) instanceof Uint8Array);
+    const vm = require("vm");
+    const sandbox: any = { x: 2 };
+    assert.equal(vm.isContext(sandbox), false);
+    vm.createContext(sandbox);
+    assert.equal(vm.isContext(sandbox), true);
+    assert.equal(vm.runInContext("x + 3", sandbox), 5);
+    assert.equal(vm.runInContext("x = 7; x * 2", sandbox), 14);
+    assert.equal(sandbox.x, 7);
+    assert.equal(vm.runInNewContext("a + b", { a: 2, b: 4 }), 6);
+    assert.equal(new vm.Script("x + 1").runInContext(sandbox), 8);
+    assert.equal(vm.compileFunction("return x * 3", ["x"])(4), 12);
+    const cluster = require("cluster");
+    assert.equal(cluster.isPrimary, true);
+    assert.throws(() => cluster.fork(), /not supported/);
     assert.equal((await require("dns/promises").lookup("127.0.0.1")).address, "127.0.0.1");
     assert.equal(typeof require("util").inspect.custom, "symbol");
     assert.equal(typeof require("util").formatWithOptions, "function");
@@ -184,6 +200,9 @@ test("nw require supports ESM re-exports, dynamic import and import.meta", async
       "js/meta.mjs": new TextEncoder().encode(
         "export const info = { url: import.meta.url, dirname: import.meta.dirname, filename: import.meta.filename, resolved: import.meta.resolve('./base.mjs') };\nexport async function load() { const mod = await import('./base.mjs'); return mod.answer + (mod.default ? 1 : 0); }\n"
       ),
+      "js/strings.mjs": new TextEncoder().encode(
+        "export const literal = \"import.meta.url import('./base.mjs')\";\nexport const comment = 1; // import.meta.url\nexport async function getValue() { const dynamic = await import('./base.mjs'); return dynamic.answer; }\n"
+      ),
     };
     const vfs = new VirtualFS("/rpg", "/rpg/www", [], (rel) => files[rel] ?? null);
     const fs = createFS(vfs, () => {});
@@ -202,6 +221,9 @@ test("nw require supports ESM re-exports, dynamic import and import.meta", async
     assert.equal(meta.info.filename, "/rpg/www/js/meta.mjs");
     assert.equal(meta.info.resolved, "file:///rpg/www/js/base.mjs");
     assert.equal(await meta.load(), 43);
+    const strings = require("/rpg/www/js/strings.mjs");
+    assert.equal(strings.literal, "import.meta.url import('./base.mjs')");
+    assert.equal(await strings.getValue(), 42);
     assert.deepEqual(warnings, []);
   } finally {
     if (prevWindow === undefined) delete (globalThis as any).window;

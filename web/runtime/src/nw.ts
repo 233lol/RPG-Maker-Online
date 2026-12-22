@@ -11,6 +11,69 @@ export interface ShimHooks {
   warn: (message: string) => void;
 }
 
+const isIdentChar = (ch: string | undefined) => !!ch && /[A-Za-z0-9_$]/.test(ch);
+
+// String/comment-aware rewrite of `import.meta` and dynamic `import(` so
+// game code and strings that merely mention these tokens stay untouched.
+function rewriteModuleTokens(code: string): string {
+  let out = "";
+  let i = 0;
+  while (i < code.length) {
+    const ch = code[i];
+    if (ch === "/" && code[i + 1] === "/") {
+      const end = code.indexOf("\n", i);
+      if (end < 0) {
+        out += code.slice(i);
+        break;
+      }
+      out += code.slice(i, end + 1);
+      i = end + 1;
+      continue;
+    }
+    if (ch === "/" && code[i + 1] === "*") {
+      const end = code.indexOf("*/", i + 2);
+      if (end < 0) {
+        out += code.slice(i);
+        break;
+      }
+      out += code.slice(i, end + 2);
+      i = end + 2;
+      continue;
+    }
+    if (ch === '"' || ch === "'" || ch === "`") {
+      let j = i + 1;
+      while (j < code.length) {
+        if (code[j] === "\\") {
+          j += 2;
+          continue;
+        }
+        if (code[j] === ch) break;
+        j++;
+      }
+      out += code.slice(i, Math.min(j + 1, code.length));
+      i = j + 1;
+      continue;
+    }
+    if (code.startsWith("import", i) && !isIdentChar(code[i - 1]) && !isIdentChar(code[i + 6])) {
+      if (code.startsWith(".meta", i + 6) && !isIdentChar(code[i + 11])) {
+        out += "__rmoMeta";
+        i += 11;
+        continue;
+      }
+      let j = i + 6;
+      while (j < code.length && /\s/.test(code[j])) j++;
+      if (code[j] === "(") {
+        out += "__rmoImport";
+        i += 6;
+        continue;
+      }
+    }
+    out += ch;
+    i++;
+  }
+  return out;
+}
+
 function lazyStub(moduleName: string): any {
   const fn: any = function () {
     return lazyStub(moduleName);
@@ -473,7 +536,31 @@ export function installShims(boot: any, fsModule: any, hooks: ShimHooks): { nw: 
     height: window.innerHeight,
     menu: null,
     on(event: string, fn: Function) {
-      if (event === "close") closeHandlers.push(fn);
+      if (event === "close") {
+        closeHandlers.push(fn);
+      } else if (event === "loaded" || event === "document-start" || event === "document-end") {
+        const run = () => {
+          try {
+            fn.call(win);
+          } catch (e) {
+            console.error(e);
+          }
+        };
+        try {
+          if (event === "document-start") {
+            queueMicrotask(run);
+          } else if (event === "loaded") {
+            if (document.readyState === "complete") queueMicrotask(run);
+            else window.addEventListener("load", run, { once: true });
+          } else if (document.readyState === "loading") {
+            document.addEventListener("DOMContentLoaded", run, { once: true });
+          } else {
+            queueMicrotask(run);
+          }
+        } catch {
+          /* ignore */
+        }
+      }
       return win;
     },
     once(event: string, fn: Function) {
@@ -1764,6 +1851,128 @@ export function installShims(boot: any, fsModule: any, hooks: ShimHooks): { nw: 
     MessagePort: (globalThis as any).MessagePort,
     receiveMessageOnPort: () => undefined,
   };
+  const vmContexts = new WeakSet<object>();
+  const contextify = (obj: any) => {
+    if (!obj || (typeof obj !== "object" && typeof obj !== "function")) {
+      throw new TypeError("The contextifiedObject argument must be an object");
+    }
+    vmContexts.add(obj);
+    return obj;
+  };
+  const makeVmProxy = (sandbox: any) =>
+    new Proxy(sandbox, {
+      has(_target, prop) {
+        if (prop === Symbol.unscopables) return false;
+        // Keep the helper parameters (and direct eval lookup) outside `with`.
+        return prop !== "__code" && prop !== "__sandbox";
+      },
+      get(target, prop) {
+        if (prop === Symbol.unscopables) return undefined;
+        if (prop in target) return (target as any)[prop];
+        const g: any = globalThis;
+        if (prop === "eval") return g.eval;
+        if (prop in g) {
+          const value = g[prop];
+          return typeof value === "function" && !value.prototype ? value.bind(g) : value;
+        }
+        return undefined;
+      },
+      set(target, prop, value) {
+        (target as any)[prop] = value;
+        return true;
+      },
+      deleteProperty(target, prop) {
+        try {
+          delete (target as any)[prop];
+        } catch {
+          /* ignore */
+        }
+        return true;
+      },
+    });
+  const runVmInContext = (code: any, contextifiedObject: any) => {
+    const sandbox =
+      contextifiedObject && (typeof contextifiedObject === "object" || typeof contextifiedObject === "function") ? contextifiedObject : {};
+    const fn = new Function("__sandbox", "__code", "with (__sandbox) { return eval(__code); }");
+    return fn(makeVmProxy(sandbox), String(code));
+  };
+  class VmScript {
+    code: string;
+    filename?: string;
+    constructor(code: any, options: any = {}) {
+      if (options && options.importModuleDynamically) {
+        throw new Error("vm.Script importModuleDynamically is not supported in RMO");
+      }
+      this.code = String(code);
+      this.filename = options && options.filename ? String(options.filename) : undefined;
+    }
+    runInContext(contextifiedObject: any) {
+      return runVmInContext(this.code, contextifiedObject);
+    }
+    runInNewContext(contextObject?: any) {
+      const sandbox = contextObject && typeof contextObject === "object" ? contextObject : {};
+      vmContexts.add(sandbox);
+      return runVmInContext(this.code, sandbox);
+    }
+    runInThisContext() {
+      return (0, eval)(this.code);
+    }
+    createCachedData() {
+      return Buffer.alloc(0);
+    }
+  }
+  const vmModule: any = {
+    Script: VmScript,
+    createContext: (contextObject?: any) => contextify(contextObject && typeof contextObject === "object" ? contextObject : {}),
+    isContext: (obj: any) => !!obj && (typeof obj === "object" || typeof obj === "function") && vmContexts.has(obj),
+    runInContext: (code: any, contextifiedObject: any) => runVmInContext(code, contextifiedObject),
+    runInNewContext: (code: any, contextObject?: any) => {
+      const sandbox = contextObject && typeof contextObject === "object" ? contextObject : {};
+      vmContexts.add(sandbox);
+      return runVmInContext(code, sandbox);
+    },
+    runInThisContext: (code: any) => (0, eval)(String(code)),
+    compileFunction: (code: any, params: any = [], options: any = {}) => {
+      let actualParams = params;
+      if (!Array.isArray(params)) actualParams = [];
+      const fn = new Function(...actualParams.map(String), String(code));
+      void options;
+      return fn;
+    },
+    constants: {},
+  };
+  const clusterEmitter = new SimpleEmitter();
+  const clusterModule: any = {
+    isPrimary: true,
+    isMaster: true,
+    isWorker: false,
+    workers: {},
+    worker: null,
+    settings: {},
+    setupPrimary() {},
+    setupMaster() {},
+    fork() {
+      throw new Error("cluster.fork is not supported in RMO");
+    },
+    disconnect(callback?: Function) {
+      if (typeof callback === "function") queueMicrotask(() => callback());
+    },
+  };
+  clusterModule.on = (event: string, fn: Function) => {
+    clusterEmitter.on(event, fn);
+    return clusterModule;
+  };
+  clusterModule.once = (event: string, fn: Function) => {
+    clusterEmitter.once(event, fn);
+    return clusterModule;
+  };
+  clusterModule.addListener = clusterModule.on;
+  clusterModule.off = (event: string, fn: Function) => {
+    clusterEmitter.off(event, fn);
+    return clusterModule;
+  };
+  clusterModule.removeListener = clusterModule.off;
+  clusterModule.emit = (event: string, ...args: any[]) => clusterEmitter.emit(event, ...args);
   const constantsModule = {
     F_OK: 0,
     R_OK: 4,
@@ -1811,6 +2020,7 @@ export function installShims(boot: any, fsModule: any, hooks: ShimHooks): { nw: 
     "assert",
     "async_hooks",
     "buffer",
+    "cluster",
     "constants",
     "crypto",
     "diagnostics_channel",
@@ -1839,6 +2049,7 @@ export function installShims(boot: any, fsModule: any, hooks: ShimHooks): { nw: 
     "url",
     "util",
     "v8",
+    "vm",
     "worker_threads",
     "zlib",
   ];
@@ -1934,6 +2145,8 @@ export function installShims(boot: any, fsModule: any, hooks: ShimHooks): { nw: 
     "timers/promises": timersPromises,
     async_hooks: asyncHooksModule,
     v8: v8Module,
+    vm: vmModule,
+    cluster: clusterModule,
     worker_threads: workerThreadsModule,
     module: moduleShim,
   };
@@ -2072,8 +2285,7 @@ export function installShims(boot: any, fsModule: any, hooks: ShimHooks): { nw: 
         if (/^\s*(?:import|export)\s/m.test(code) || /\bimport\s*\(/.test(code) || /\bimport\.meta\b/.test(code)) {
           const exportedNames: string[] = [];
           let reexportSeq = 0;
-          code = code.replace(/\bimport\.meta\b/g, "__rmoMeta");
-          code = code.replace(/\bimport\s*\(/g, "__rmoImport(");
+          code = rewriteModuleTokens(code);
           code = code.replace(/^\s*import\s+([\s\S]*?)\s+from\s+["']([^"']+)["'];?/gm, (_m, clause: string, spec: string) => {
             const c = clause.trim();
             if (c.startsWith("* as ")) return `const ${c.slice(5).trim()} = require(${JSON.stringify(spec)});`;

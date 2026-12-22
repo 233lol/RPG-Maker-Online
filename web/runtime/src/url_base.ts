@@ -181,6 +181,7 @@ export function installPathModeAssetRewrite(base: string): void {
     const doc: any = typeof document !== "undefined" ? document : null;
     const MO: any = (window as any).MutationObserver || (typeof MutationObserver !== "undefined" ? MutationObserver : null);
     if (doc && MO && !(window as any).__rmoPathBaseStyleObserver) {
+      const observeOptions = { childList: true, subtree: true, characterData: true, attributes: true };
       const rewriteStyleEl = (el: any) => {
         if (!el || el.nodeType !== 1 || String(el.tagName || "").toUpperCase() !== "STYLE") return;
         if (el.__rmoPathBaseRewriting) return;
@@ -215,11 +216,49 @@ export function installPathModeAssetRewrite(base: string): void {
           }
         }
       });
+      const observeRoot = (shadowOrDoc: any) => {
+        try {
+          if (shadowOrDoc && typeof observer.observe === "function") {
+            observer.observe(shadowOrDoc, observeOptions);
+            if (typeof shadowOrDoc.querySelectorAll === "function") shadowOrDoc.querySelectorAll("style").forEach(rewriteStyleEl);
+          }
+        } catch {
+          /* ignore cross-origin or unsupported roots */
+        }
+      };
       const target = doc.documentElement || doc;
       if (target && typeof observer.observe === "function") {
-        observer.observe(target, { childList: true, subtree: true, characterData: true, attributes: true });
+        observer.observe(target, observeOptions);
         (window as any).__rmoPathBaseStyleObserver = observer;
         if (typeof doc.querySelectorAll === "function") doc.querySelectorAll("style").forEach(rewriteStyleEl);
+        // Also watch open shadow roots that already exist (e.g. component/plugin UI).
+        try {
+          doc.querySelectorAll("*").forEach((el: any) => {
+            if (el && el.shadowRoot) {
+              observeRoot(el.shadowRoot);
+            }
+          });
+        } catch {
+          /* ignore */
+        }
+        // Newly attached shadow roots are invisible to the document observer;
+        // hook Element.attachShadow to observe their style elements as well.
+        try {
+          const ElementCtor: any = (window as any).Element || (typeof Element !== "undefined" ? Element : null);
+          const proto = ElementCtor && ElementCtor.prototype;
+          if (proto && typeof proto.attachShadow === "function" && !proto.attachShadow.__rmoPathBaseWrapped) {
+            const origAttachShadow = proto.attachShadow;
+            const wrappedAttachShadow = function (this: any, init: any) {
+              const shadowRoot = origAttachShadow.call(this, init);
+              observeRoot(shadowRoot);
+              return shadowRoot;
+            };
+            (wrappedAttachShadow as any).__rmoPathBaseWrapped = true;
+            proto.attachShadow = wrappedAttachShadow;
+          }
+        } catch {
+          /* ignore */
+        }
       }
     }
   } catch {
