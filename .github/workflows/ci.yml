@@ -25,6 +25,16 @@ jobs:
           pnpm --dir web/admin install --frozen-lockfile
           pnpm run build:runtime
           pnpm run build:admin
+      - name: Go formatting
+        run: |
+          unformatted="$(gofmt -l *.go)"
+          if [ -n "$unformatted" ]; then
+            echo "The following Go files need gofmt:"
+            echo "$unformatted"
+            exit 1
+          fi
+      - name: Go vet
+        run: go vet ./...
       - name: Go tests
         run: go test ./... -count=1
       - name: Build server

@@ -101,9 +101,9 @@ func TestWalkSaveZipValidatesBeforeImport(t *testing.T) {
 
 	// Duplicate cleaned paths are skipped, not imported twice; nested paths are preserved.
 	data = zipWithFiles(t, map[string]string{
-		"a/file1.rpgsave":     "first",
-		"a/./file1.rpgsave":   "second",
-		"c/file2.rpgsave":     "other",
+		"a/file1.rpgsave":   "first",
+		"a/./file1.rpgsave": "second",
+		"c/file2.rpgsave":   "other",
 	})
 	entries := []zipSaveEntry{}
 	skipped, err := walkSaveZip(bytes.NewReader(data), int64(len(data)), 100, 100, func(e zipSaveEntry) error {

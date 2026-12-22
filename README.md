@@ -373,6 +373,8 @@ server {
 
 ## 测试
 
+CI（`.github/workflows/ci.yml`）除运行 Go 测试、前端类型检查/构建与单测、合成夹具 API/浏览器回归外，还会执行 `gofmt` 检查、`go vet ./...` 以及 i18n 完整性单测，提交前可先在本地运行 `gofmt -l *.go`、`go vet ./...` 与 `pnpm --dir web/admin test`。
+
 ```powershell
 go test ./...                       # Go 单元/集成测试（无需真实游戏）
 node tests/e2e/smoke.mjs            # 真实 MV/MZ 冒烟 + 截图（需先启动服务并登记游戏）
