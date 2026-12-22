@@ -18,7 +18,8 @@ import {
 } from "@element-plus/icons-vue";
 import { api } from "../api";
 import type { AdminOverview } from "../types";
-import { t, locale } from "../i18n";
+import { t } from "../i18n";
+import { formatBytes, formatDateTime, formatDuration } from "../format";
 import { auditActionLabel, auditActionType } from "../labels";
 
 const router = useRouter();
@@ -39,40 +40,6 @@ async function load(silent = false) {
 }
 
 onMounted(() => void load());
-
-function formatBytes(n: number): string {
-  if (!n) return "0 B";
-  if (n < 1024) return `${n} B`;
-  if (n < 1024 * 1024) return `${(n / 1024).toFixed(1)} KB`;
-  if (n < 1024 * 1024 * 1024) return `${(n / 1024 / 1024).toFixed(1)} MB`;
-  return `${(n / 1024 / 1024 / 1024).toFixed(2)} GB`;
-}
-
-function formatDuration(sec: number): string {
-  if (!sec) return t("0 分钟");
-  const h = Math.floor(sec / 3600);
-  const m = Math.floor((sec % 3600) / 60);
-  if (locale.value === "en") {
-    if (h > 0) return m > 0 ? `${h}h ${m}m` : `${h}h`;
-    if (m > 0) return `${m}m`;
-    return `${sec}s`;
-  }
-  if (h > 0) return m > 0 ? `${h} 小时 ${m} 分` : `${h} 小时`;
-  if (m > 0) return `${m} 分钟`;
-  return `${sec} 秒`;
-}
-
-function formatTime(ts: number): string {
-  if (!ts) return "—";
-  return new Date(ts * 1000).toLocaleString(locale.value === "en" ? "en-US" : "zh-CN", {
-    year: "numeric",
-    month: "2-digit",
-    day: "2-digit",
-    hour: "2-digit",
-    minute: "2-digit",
-    hour12: false,
-  });
-}
 
 function downloadBackup() {
   window.location.href = "/api/v1/admin/backup";
@@ -242,7 +209,7 @@ function downloadBackup() {
               <div class="audit-row-head">
                 <el-tag :type="auditActionType(log.action)" size="small" effect="plain">{{ t(auditActionLabel(log.action)) }}</el-tag>
                 <span class="audit-user">{{ log.username || "—" }}</span>
-                <span class="audit-time">{{ formatTime(log.created_at) }}</span>
+                <span class="audit-time">{{ formatDateTime(log.created_at) }}</span>
               </div>
               <div v-if="log.detail" class="audit-detail">{{ log.detail }}</div>
             </div>

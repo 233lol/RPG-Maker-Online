@@ -4,7 +4,8 @@ import { ElMessage } from "element-plus";
 import { Refresh, Document } from "@element-plus/icons-vue";
 import { api } from "../api";
 import type { AuditLog } from "../types";
-import { t, locale } from "../i18n";
+import { t } from "../i18n";
+import { formatDateTime } from "../format";
 import { auditActionLabel, auditActionType } from "../labels";
 
 const PAGE = 100;
@@ -46,19 +47,6 @@ async function loadMore() {
   }
 }
 
-function formatTime(ts: number): string {
-  if (!ts) return "-";
-  return new Date(ts * 1000).toLocaleString(locale.value === "en" ? "en-US" : "zh-CN", {
-    year: "numeric",
-    month: "2-digit",
-    day: "2-digit",
-    hour: "2-digit",
-    minute: "2-digit",
-    second: "2-digit",
-    hour12: false,
-  });
-}
-
 onMounted(() => void load());
 </script>
 
@@ -83,7 +71,7 @@ onMounted(() => void load());
     <section v-else class="panel audit-panel">
       <el-table v-if="logs.length" :data="logs" style="width: 100%">
         <el-table-column :label="t('时间')" width="180">
-          <template #default="{ row }"><span class="audit-time">{{ formatTime(row.created_at) }}</span></template>
+          <template #default="{ row }"><span class="audit-time">{{ formatDateTime(row.created_at, { seconds: true, fallback: "-" }) }}</span></template>
         </el-table-column>
         <el-table-column :label="t('操作')" width="170">
           <template #default="{ row }">

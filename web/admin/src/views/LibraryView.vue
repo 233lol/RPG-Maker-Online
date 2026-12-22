@@ -5,7 +5,8 @@ import { ElMessage } from "element-plus";
 import { Refresh, Search, Star, StarFilled, Setting, VideoPlay, Warning } from "@element-plus/icons-vue";
 import { api, auth } from "../api";
 import type { GameListResponse, GameSummary } from "../types";
-import { t, locale } from "../i18n";
+import { t } from "../i18n";
+import { formatBytes, formatDuration, formatTimeAgo } from "../format";
 
 type LibraryFilter = "all" | "favorite" | "played";
 type LibrarySort = "recent" | "name" | "favorite" | "saves" | "rating" | "playtime";
@@ -174,39 +175,6 @@ const continueGames = computed(() =>
     .slice(0, 3),
 );
 
-function formatBytes(n: number): string {
-  if (!n) return "0 B";
-  if (n < 1024) return `${n} B`;
-  if (n < 1024 * 1024) return `${(n / 1024).toFixed(1)} KB`;
-  if (n < 1024 * 1024 * 1024) return `${(n / 1024 / 1024).toFixed(1)} MB`;
-  return `${(n / 1024 / 1024 / 1024).toFixed(2)} GB`;
-}
-
-function formatTime(ts: number | null): string {
-  if (!ts) return t("尚未游玩");
-  const d = new Date(ts * 1000);
-  const diff = Date.now() - d.getTime();
-  if (diff < 60_000) return t("刚刚");
-  if (diff < 3_600_000) return locale.value === "en" ? `${Math.floor(diff / 60_000)}m ago` : `${Math.floor(diff / 60_000)} 分钟前`;
-  if (diff < 86_400_000) return locale.value === "en" ? `${Math.floor(diff / 3_600_000)}h ago` : `${Math.floor(diff / 3_600_000)} 小时前`;
-  if (diff < 7 * 86_400_000) return locale.value === "en" ? `${Math.floor(diff / 86_400_000)}d ago` : `${Math.floor(diff / 86_400_000)} 天前`;
-  return d.toLocaleDateString(locale.value === "en" ? "en-US" : "zh-CN", { year: "numeric", month: "2-digit", day: "2-digit" });
-}
-
-function formatDuration(sec: number): string {
-  if (!sec) return t("0 分钟");
-  const h = Math.floor(sec / 3600);
-  const m = Math.floor((sec % 3600) / 60);
-  if (locale.value === "en") {
-    if (h > 0) return m > 0 ? `${h}h ${m}m` : `${h}h`;
-    if (m > 0) return `${m}m`;
-    return `${sec}s`;
-  }
-  if (h > 0) return m > 0 ? `${h} 小时 ${m} 分` : `${h} 小时`;
-  if (m > 0) return `${m} 分钟`;
-  return `${sec} 秒`;
-}
-
 function splitTags(tags: string): string[] {
   return tags
     .split(/[,，\s]+/)
@@ -319,7 +287,7 @@ function initialOf(g: GameSummary): string {
           <div class="continue-info">
             <div class="continue-name" :title="g.name">{{ g.name }}</div>
             <div class="continue-meta">
-              <span>{{ formatTime(g.last_played_at) }}</span>
+              <span>{{ formatTimeAgo(g.last_played_at) }}</span>
               <template v-if="g.playtime_seconds">
                 <span class="dot">·</span>
                 <span>{{ t("累计") }} {{ formatDuration(g.playtime_seconds) }}</span>
@@ -405,7 +373,7 @@ function initialOf(g: GameSummary): string {
             <el-icon><StarFilled v-if="g.favorite" /><Star v-else /></el-icon>
           </button>
           <span v-if="!g.enabled" class="disabled-chip">{{ t("已停用") }}</span>
-          <span v-if="g.last_played_at" class="played-chip">{{ formatTime(g.last_played_at) }}</span>
+          <span v-if="g.last_played_at" class="played-chip">{{ formatTimeAgo(g.last_played_at) }}</span>
         </div>
 
         <div class="card-body">
@@ -415,7 +383,7 @@ function initialOf(g: GameSummary): string {
               <span class="rating-inline"><el-icon><StarFilled /></el-icon> {{ (g.rating_avg || 0).toFixed(1) }} ({{ g.rating_count }})</span>
               <span class="dot">·</span>
             </template>
-            <span><el-icon><VideoPlay /></el-icon> {{ formatTime(g.last_played_at) }}</span>
+            <span><el-icon><VideoPlay /></el-icon> {{ formatTimeAgo(g.last_played_at) }}</span>
             <template v-if="g.playtime_seconds">
               <span class="dot">·</span>
               <span>{{ t("累计") }} {{ formatDuration(g.playtime_seconds) }}</span>

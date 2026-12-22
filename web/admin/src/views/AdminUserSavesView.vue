@@ -6,7 +6,8 @@ import { ArrowLeft, Refresh } from "@element-plus/icons-vue";
 import { api } from "../api";
 import { usePagination } from "../pagination";
 import type { SaveMeta, Snapshot, Revision } from "../types";
-import { t, locale } from "../i18n";
+import { t } from "../i18n";
+import { formatBytes, formatDateTime, formatDuration } from "../format";
 
 interface AdminUserInfo {
   id: number;
@@ -106,35 +107,6 @@ async function loadDetail() {
 
 function basePath(): string {
   return `/admin/users/${uid}/games/${gameId.value}`;
-}
-
-function formatBytes(n: number): string {
-  if (!n) return "0 B";
-  if (n < 1024) return `${n} B`;
-  if (n < 1024 * 1024) return `${(n / 1024).toFixed(1)} KB`;
-  if (n < 1024 * 1024 * 1024) return `${(n / 1024 / 1024).toFixed(2)} MB`;
-  return `${(n / 1024 / 1024 / 1024).toFixed(2)} GB`;
-}
-
-function formatDuration(sec: number): string {
-  if (!sec) return "0 分钟";
-  const h = Math.floor(sec / 3600);
-  const m = Math.floor((sec % 3600) / 60);
-  if (h > 0) return m > 0 ? `${h} 小时 ${m} 分` : `${h} 小时`;
-  if (m > 0) return `${m} 分钟`;
-  return `${sec} 秒`;
-}
-
-function formatDateTime(ts: number | null | undefined): string {
-  if (!ts) return "—";
-  return new Date(ts * 1000).toLocaleString("zh-CN", {
-    year: "numeric",
-    month: "2-digit",
-    day: "2-digit",
-    hour: "2-digit",
-    minute: "2-digit",
-    hour12: false,
-  });
 }
 
 function saveSummary(s: SaveMeta): string {

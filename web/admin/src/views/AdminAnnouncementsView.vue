@@ -4,7 +4,8 @@ import { ElMessage, ElMessageBox } from "element-plus";
 import { Bell, Delete, Edit, Plus, Refresh } from "@element-plus/icons-vue";
 import { api } from "../api";
 import type { Announcement } from "../types";
-import { t, locale } from "../i18n";
+import { t } from "../i18n";
+import { formatDateTime } from "../format";
 
 const items = ref<Announcement[]>([]);
 const loading = ref(true);
@@ -39,18 +40,6 @@ function levelTagType(level: string): "success" | "warning" | "danger" | "info" 
   if (level === "warning") return "warning";
   if (level === "error") return "danger";
   return "info";
-}
-
-function formatDateTime(ts: number): string {
-  if (!ts) return "—";
-  return new Date(ts * 1000).toLocaleString(locale.value === "en" ? "en-US" : "zh-CN", {
-    year: "numeric",
-    month: "2-digit",
-    day: "2-digit",
-    hour: "2-digit",
-    minute: "2-digit",
-    hour12: false,
-  });
 }
 
 async function load(silent = false) {

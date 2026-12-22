@@ -4,7 +4,8 @@ import { ElMessage } from "element-plus";
 import { Refresh, Clock, VideoPlay, TrendCharts, Trophy } from "@element-plus/icons-vue";
 import { api, auth } from "../api";
 import type { PlaytimeReport } from "../types";
-import { t, locale } from "../i18n";
+import { t } from "../i18n";
+import { formatDateTime, formatDuration } from "../format";
 
 const days = ref(30);
 const loading = ref(true);
@@ -48,32 +49,6 @@ function barHeight(sec: number): string {
 function showLabel(i: number, len: number): boolean {
   const step = len <= 7 ? 1 : len <= 14 ? 2 : len <= 31 ? 5 : 14;
   return i % step === 0 || i === len - 1;
-}
-
-function formatDuration(sec: number): string {
-  if (!sec) return t("0 分钟");
-  const h = Math.floor(sec / 3600);
-  const m = Math.floor((sec % 3600) / 60);
-  if (locale.value === "en") {
-    if (h > 0) return m > 0 ? `${h}h ${m}m` : `${h}h`;
-    if (m > 0) return `${m}m`;
-    return `${sec}s`;
-  }
-  if (h > 0) return m > 0 ? `${h} 小时 ${m} 分` : `${h} 小时`;
-  if (m > 0) return `${m} 分钟`;
-  return `${sec} 秒`;
-}
-
-function formatDateTime(ts: number | null): string {
-  if (!ts) return "—";
-  return new Date(ts * 1000).toLocaleString(locale.value === "en" ? "en-US" : "zh-CN", {
-    year: "numeric",
-    month: "2-digit",
-    day: "2-digit",
-    hour: "2-digit",
-    minute: "2-digit",
-    hour12: false,
-  });
 }
 
 watch([days, scope], () => void load());

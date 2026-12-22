@@ -6,6 +6,7 @@ import { Refresh, Search, Plus, Delete, Monitor, FolderOpened, VideoPlay, Downlo
 import { api } from "../api";
 import type { AdminInfo, Candidate, GameListResponse, GameSummary } from "../types";
 import { t } from "../i18n";
+import { formatBytes } from "../format";
 
 const router = useRouter();
 const info = ref<AdminInfo | null>(null);
@@ -211,12 +212,6 @@ async function removeGame(g: GameSummary) {
   } finally {
     busyId.value = null;
   }
-}
-
-function formatBytes(n: number): string {
-  if (!n) return "0 B";
-  if (n < 1024 * 1024) return `${(n / 1024).toFixed(1)} KB`;
-  return `${(n / 1024 / 1024).toFixed(2)} MB`;
 }
 
 function downloadBackup() {

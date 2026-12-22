@@ -1,0 +1,452 @@
+<script setup lang="ts">
+import { computed, ref } from "vue";
+import { ElMessage, ElMessageBox } from "element-plus";
+import { Clock, Delete, Download, Files, Refresh, Upload, Warning } from "@element-plus/icons-vue";
+import { api } from "../../api";
+import { usePagination } from "../../pagination";
+import type { GameDetail, Revision, SaveMeta } from "../../types";
+import { t } from "../../i18n";
+import { formatBytes, formatDateTime } from "../../format";
+import { reasonLabel, saveSummary, slotLabel } from "../../save_labels";
+
+const props = defineProps<{ id: number; detail: GameDetail }>();
+const emit = defineEmits<{
+  (e: "changed"): void;
+  (e: "compare", payload: { title: string; url: string }): void;
+}>();
+
+const fileInput = ref<HTMLInputElement | null>(null);
+const importing = ref(false);
+const deletingId = ref<number | null>(null);
+const batchSaving = ref(false);
+const selectedSaveIds = ref<number[]>([]);
+const saveTable = ref<{ clearSelection: () => void } | null>(null);
+
+const activeSaves = computed(() => (props.detail.saves || []).filter((s) => !s.deleted));
+const savesSource = computed(() => props.detail.saves || []);
+const {
+  page: savePage,
+  pageSize: savePageSize,
+  total: saveTotal,
+  paged: pagedSaves,
+} = usePagination(savesSource, 50);
+
+function pickFiles() {
+  fileInput.value?.click();
+}
+
+async function onFilesSelected(ev: Event) {
+  const input = ev.target as HTMLInputElement;
+  const files = Array.from(input.files || []);
+  input.value = "";
+  if (!files.length) return;
+  const fd = new FormData();
+  for (const file of files) fd.append("files", file, file.name);
+  importing.value = true;
+  try {
+    const res = await api<{ imported: { name: string }[]; skipped?: string[] }>(`/games/${props.id}/saves`, { method: "POST", body: fd });
+    const skipped = res.skipped?.length || 0;
+    ElMessage.success(skipped ? `已导入 ${res.imported.length} 个存档文件，跳过 ${skipped} 个非存档文件` : `已导入 ${res.imported.length} 个存档文件`);
+    emit("changed");
+  } catch (e: any) {
+    ElMessage.error(e?.message || "导入失败");
+  } finally {
+    importing.value = false;
+  }
+}
+
+function downloadSave(s: SaveMeta) {
+  const a = document.createElement("a");
+  a.href = `/api/v1/games/${props.id}/saves/${s.id}/download`;
+  a.download = s.name;
+  document.body.appendChild(a);
+  a.click();
+  a.remove();
+}
+
+function exportAll() {
+  const a = document.createElement("a");
+  a.href = `/api/v1/games/${props.id}/saves/export`;
+  a.download = "";
+  document.body.appendChild(a);
+  a.click();
+  a.remove();
+}
+
+function onSaveSelectionChange(rows: SaveMeta[]) {
+  selectedSaveIds.value = rows.filter((r) => !r.deleted).map((r) => r.id);
+}
+
+function exportSelectedSaves() {
+  if (!selectedSaveIds.value.length) {
+    ElMessage.warning(t("请先勾选要导出的存档"));
+    return;
+  }
+  const a = document.createElement("a");
+  a.href = `/api/v1/games/${props.id}/saves/export?ids=${selectedSaveIds.value.join(",")}`;
+  a.download = "";
+  document.body.appendChild(a);
+  a.click();
+  a.remove();
+}
+
+async function batchDeleteSaves() {
+  if (!selectedSaveIds.value.length) {
+    ElMessage.warning(t("请先勾选要删除的存档"));
+    return;
+  }
+  try {
+    await ElMessageBox.confirm(
+      t("确定批量删除选中的 {n} 个云端存档吗？删除后历史版本与快照仍会保留。", { n: selectedSaveIds.value.length }),
+      t("批量删除存档"),
+      { type: "warning", confirmButtonText: t("删除"), cancelButtonText: t("取消"), confirmButtonClass: "el-button--danger" },
+    );
+  } catch {
+    return;
+  }
+  batchSaving.value = true;
+  try {
+    const res = await api<{ deleted: string[]; skipped: number[] }>(`/games/${props.id}/saves/batch-delete`, {
+      method: "POST",
+      body: { ids: selectedSaveIds.value },
+    });
+    ElMessage.success(t("已删除 {n} 个存档", { n: res.deleted.length }));
+    selectedSaveIds.value = [];
+    saveTable.value?.clearSelection();
+    emit("changed");
+  } catch (e: any) {
+    ElMessage.error(e?.message || t("批量删除失败"));
+  } finally {
+    batchSaving.value = false;
+  }
+}
+
+async function deleteSave(s: SaveMeta) {
+  try {
+    await ElMessageBox.confirm(
+      `确定删除云端存档 “${s.name}” 吗？删除后游戏内的读档列表可能需要等 global 存档刷新，历史版本仍可在恢复窗口中找到。`,
+      "删除存档",
+      { type: "warning", confirmButtonText: "删除", cancelButtonText: "取消", confirmButtonClass: "el-button--danger" }
+    );
+  } catch {
+    return;
+  }
+  deletingId.value = s.id;
+  try {
+    await api(`/games/${props.id}/saves/${s.id}`, { method: "DELETE" });
+    ElMessage.success("已删除存档，历史记录仍保留");
+    emit("changed");
+  } catch (e: any) {
+    ElMessage.error(e?.message || "删除失败");
+  } finally {
+    deletingId.value = null;
+  }
+}
+
+const historyVisible = ref(false);
+const historyLoading = ref(false);
+const historyFile = ref<SaveMeta | null>(null);
+const revisions = ref<Revision[]>([]);
+
+async function openHistory(s: SaveMeta) {
+  historyFile.value = s;
+  revisions.value = [];
+  historyVisible.value = true;
+  historyLoading.value = true;
+  try {
+    const res = await api<{ revisions: Revision[] }>(`/games/${props.id}/saves/${s.id}/revisions`);
+    revisions.value = res.revisions;
+  } catch (e: any) {
+    ElMessage.error(e?.message || "读取历史版本失败");
+  } finally {
+    historyLoading.value = false;
+  }
+}
+
+function downloadRevision(rev: Revision) {
+  if (!historyFile.value) return;
+  const a = document.createElement("a");
+  a.href = `/api/v1/games/${props.id}/saves/${historyFile.value.id}/revisions/${rev.version}/download`;
+  a.download = historyFile.value.name;
+  document.body.appendChild(a);
+  a.click();
+  a.remove();
+}
+
+function compareRevision(rev: Revision) {
+  if (!historyFile.value) return;
+  const idx = revisions.value.findIndex((r) => r.version === rev.version);
+  const older = revisions.value[idx + 1];
+  if (!older) {
+    ElMessage.warning(t("没有更早的版本可以对比"));
+    return;
+  }
+  emit("compare", {
+    title: `${historyFile.value.name} · v${older.version} → v${rev.version}`,
+    url: `/games/${props.id}/saves/${historyFile.value.id}/diff?from=${older.version}&to=${rev.version}`,
+  });
+}
+
+async function restoreRevision(rev: Revision) {
+  if (!historyFile.value) return;
+  try {
+    await ElMessageBox.confirm(
+      `确定将 “${historyFile.value.name}” 恢复到版本 v${rev.version} 吗？当前内容会作为新版本保留在历史记录中，正在运行的游戏需要重新启动后才能读到恢复后的内容。`,
+      "恢复历史版本",
+      { type: "warning", confirmButtonText: "恢复此版本", cancelButtonText: "取消" }
+    );
+  } catch {
+    return;
+  }
+  try {
+    await api(`/games/${props.id}/saves/${historyFile.value.id}/restore`, { method: "POST", body: { version: rev.version } });
+    ElMessage.success(`已恢复到 v${rev.version}`);
+    historyVisible.value = false;
+    emit("changed");
+  } catch (e: any) {
+    ElMessage.error(e?.message || "恢复失败");
+  }
+}
+</script>
+
+<template>
+  <section class="panel saves-panel">
+    <div class="section-head">
+      <div>
+        <h2>{{ t("云端存档") }}</h2>
+        <p>{{ t("存档保存在服务端数据库，按账号隔离。导入 / 导出内容为引擎原始存档文件。") }}</p>
+      </div>
+      <div class="section-actions">
+        <input ref="fileInput" type="file" multiple class="hidden-input" @change="onFilesSelected" />
+        <el-button :loading="importing" :title="t('可导入为 zip 压缩包或选择多个存档文件')" @click="pickFiles">
+          <el-icon><Upload /></el-icon>
+          <span>{{ t("导入存档 / zip") }}</span>
+        </el-button>
+        <el-button :disabled="!activeSaves.length" @click="exportAll">
+          <el-icon><Download /></el-icon>
+          <span>{{ t("导出全部") }}</span>
+        </el-button>
+        <el-button v-if="selectedSaveIds.length" :loading="batchSaving" @click="exportSelectedSaves">
+          <el-icon><Download /></el-icon>
+          <span>{{ t("导出所选") }} ({{ selectedSaveIds.length }})</span>
+        </el-button>
+        <el-button v-if="selectedSaveIds.length" type="danger" plain :loading="batchSaving" @click="batchDeleteSaves">
+          <el-icon><Delete /></el-icon>
+          <span>{{ t("删除所选") }} ({{ selectedSaveIds.length }})</span>
+        </el-button>
+        <el-button circle :title="t('刷新')" @click="emit('changed')">
+          <el-icon><Refresh /></el-icon>
+        </el-button>
+      </div>
+    </div>
+
+    <div class="caveat">
+      <el-icon><Warning /></el-icon>
+      <span>
+        {{ t("提示：") }}{{ t("游戏内读档列表由 global 存档维护。单独删除或恢复某个槽位后，若游戏内列表没有立即变化，属于引擎的元数据缓存现象；整批导入 / 导出一致性更好。") }}{{ t("覆盖存档会保留历史版本") }}（{{ detail.history_keep }}）。
+      </span>
+    </div>
+
+    <el-table ref="saveTable" v-if="detail.saves.length" :data="pagedSaves" row-key="id" style="width: 100%" @selection-change="onSaveSelectionChange">
+      <el-table-column type="selection" width="46" :reserve-selection="true" :selectable="(row: SaveMeta) => !row.deleted" />
+      <el-table-column :label="t('存档')" min-width="270">
+        <template #default="{ row }">
+          <div class="save-title-row">
+            <span class="save-slot">{{ slotLabel(row) }}</span>
+            <span v-if="row.deleted" class="deleted-tag">{{ t("已删除") }}</span>
+          </div>
+          <div v-if="saveSummary(row).length" class="save-summary">{{ saveSummary(row).join(" · ") }}</div>
+          <span class="file-name mono">{{ row.name }}</span>
+        </template>
+      </el-table-column>
+      <el-table-column :label="t('大小')" width="110">
+        <template #default="{ row }">{{ formatBytes(row.size) }}</template>
+      </el-table-column>
+      <el-table-column :label="t('版本')" width="90">
+        <template #default="{ row }"><span class="mono">v{{ row.version }}</span></template>
+      </el-table-column>
+      <el-table-column :label="t('更新时间')" width="175">
+        <template #default="{ row }">{{ formatDateTime(row.updated_at) }}</template>
+      </el-table-column>
+      <el-table-column :label="t('操作')" width="230" fixed="right">
+        <template #default="{ row }">
+          <el-button link type="primary" :disabled="row.deleted" @click="downloadSave(row)">
+            <el-icon><Download /></el-icon>{{ t("下载") }}
+          </el-button>
+          <el-button link type="primary" @click="openHistory(row)">
+            <el-icon><Clock /></el-icon>{{ t("历史") }}
+          </el-button>
+          <el-button v-if="!row.deleted" link type="danger" :loading="deletingId === row.id" @click="deleteSave(row)">
+            <el-icon><Delete /></el-icon>{{ t("删除") }}
+          </el-button>
+        </template>
+      </el-table-column>
+    </el-table>
+    <div v-if="saveTotal > 20" class="table-pager">
+      <el-pagination
+        v-model:current-page="savePage"
+        v-model:page-size="savePageSize"
+        :total="saveTotal"
+        :page-sizes="[20, 50, 100, 200]"
+        layout="total, sizes, prev, pager, next"
+        background
+        small
+      />
+    </div>
+    <div v-if="!detail.saves.length" class="empty-box small">
+      <el-icon :size="34" style="color: var(--faint)"><Files /></el-icon>
+      <div class="big">{{ t("还没有云端存档") }}</div>
+      <p>{{ t("点击“开始游戏”进入游戏并保存一次，存档就会自动同步到这里。也可以导入桌面版的原始存档文件。") }}</p>
+    </div>
+
+    <el-dialog v-model="historyVisible" :title="`${t('历史版本')} · ${historyFile?.name || ''}`" width="min(760px, 94vw)">
+      <div v-loading="historyLoading" class="history-body">
+        <p class="history-tip">{{ t("恢复历史版本会把该版本内容写回当前存档，并生成一个新的版本号；原当前内容不会被丢弃。") }}</p>
+        <el-table v-if="revisions.length" :data="revisions" max-height="420">
+          <el-table-column :label="t('版本')" width="82">
+            <template #default="{ row }"><span class="mono">v{{ row.version }}</span></template>
+          </el-table-column>
+          <el-table-column :label="t('大小')" width="100">
+            <template #default="{ row }">{{ formatBytes(row.size) }}</template>
+          </el-table-column>
+          <el-table-column :label="t('时间')" width="170">
+            <template #default="{ row }">{{ formatDateTime(row.created_at) }}</template>
+          </el-table-column>
+          <el-table-column :label="t('来源')" width="110">
+            <template #default="{ row }">{{ t(reasonLabel(row.reason)) }}</template>
+          </el-table-column>
+          <el-table-column :label="t('操作')" min-width="150">
+            <template #default="{ row }">
+              <el-button link type="primary" @click="downloadRevision(row)">{{ t("下载") }}</el-button>
+              <el-button
+                v-if="revisions.length > 1"
+                link
+                type="primary"
+                :disabled="revisions[revisions.length - 1].version === row.version"
+                @click="compareRevision(row)"
+              >{{ t("对比") }}</el-button>
+              <el-button link type="warning" @click="restoreRevision(row)">{{ t("恢复此版本") }}</el-button>
+            </template>
+          </el-table-column>
+        </el-table>
+        <div v-else-if="!historyLoading" class="empty-box small"><p>{{ t("暂无历史版本") }}</p></div>
+      </div>
+    </el-dialog>
+  </section>
+</template>
+
+<style scoped>
+.saves-panel {
+  padding: 22px 24px 24px;
+  margin-bottom: 18px;
+}
+.section-head {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 16px;
+  flex-wrap: wrap;
+  margin-bottom: 14px;
+}
+.section-head h2 {
+  margin: 0;
+  font-size: 18px;
+  letter-spacing: 0.2px;
+}
+.section-head p {
+  margin: 6px 0 0;
+  color: var(--muted);
+  font-size: 12.5px;
+  line-height: 1.6;
+}
+.section-actions {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+.hidden-input {
+  display: none;
+}
+.caveat {
+  display: flex;
+  gap: 8px;
+  align-items: flex-start;
+  padding: 10px 13px;
+  margin-bottom: 14px;
+  border-radius: 11px;
+  background: rgba(255, 182, 92, 0.075);
+  border: 1px solid rgba(255, 182, 92, 0.2);
+  color: #e7c695;
+  font-size: 12.5px;
+  line-height: 1.65;
+}
+.caveat .el-icon {
+  margin-top: 3px;
+  flex: none;
+}
+.file-name {
+  display: block;
+  margin-top: 3px;
+  font-size: 11.5px;
+  color: var(--faint);
+}
+.save-title-row {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+.save-slot {
+  font-size: 13.5px;
+  font-weight: 700;
+  color: #f1f3fb;
+}
+.save-summary {
+  margin-top: 3px;
+  color: #b8c0da;
+  font-size: 12px;
+  line-height: 1.5;
+  word-break: break-word;
+}
+.deleted-tag {
+  display: inline-block;
+  margin-left: 7px;
+  padding: 1px 7px;
+  border-radius: 99px;
+  font-size: 10.5px;
+  color: #ffb3ba;
+  background: rgba(255, 110, 122, 0.14);
+  border: 1px solid rgba(255, 110, 122, 0.25);
+}
+.table-pager {
+  display: flex;
+  justify-content: flex-end;
+  margin-top: 12px;
+  max-width: 100%;
+  overflow-x: auto;
+}
+.empty-box.small {
+  padding: 38px 18px;
+}
+.empty-box p {
+  margin: 0;
+  max-width: 520px;
+  line-height: 1.7;
+  font-size: 13px;
+}
+.history-body {
+  min-height: 120px;
+}
+.history-tip {
+  margin: 0 0 13px;
+  color: var(--muted);
+  font-size: 12.5px;
+  line-height: 1.65;
+}
+@media (max-width: 700px) {
+  .saves-panel {
+    padding: 18px 16px;
+  }
+}
+</style>

@@ -5,7 +5,8 @@ import { ElMessage, ElMessageBox } from "element-plus";
 import { Coin, Plus, Refresh, User as UserIcon, Key, Delete, Files } from "@element-plus/icons-vue";
 import { api, auth } from "../api";
 import type { User } from "../types";
-import { t, locale } from "../i18n";
+import { t } from "../i18n";
+import { formatBytes, formatDate } from "../format";
 
 const users = ref<User[]>([]);
 const router = useRouter();
@@ -116,14 +117,6 @@ async function submitImport() {
   } finally {
     importSaving.value = false;
   }
-}
-
-function formatBytes(n: number): string {
-  if (!n) return "0 B";
-  if (n < 1024) return `${n} B`;
-  if (n < 1024 * 1024) return `${(n / 1024).toFixed(1)} KB`;
-  if (n < 1024 * 1024 * 1024) return `${(n / 1024 / 1024).toFixed(1)} MB`;
-  return `${(n / 1024 / 1024 / 1024).toFixed(2)} GB`;
 }
 
 function openQuota(u: User) {
@@ -306,9 +299,6 @@ async function forceLogout(u: User) {
   }
 }
 
-function formatDate(ts: number): string {
-  return new Date(ts * 1000).toLocaleDateString("zh-CN", { year: "numeric", month: "2-digit", day: "2-digit" });
-}
 </script>
 
 <template>

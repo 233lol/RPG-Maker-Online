@@ -1,0 +1,323 @@
+<script setup lang="ts">
+import { computed } from "vue";
+import { Clock, Download, Edit, Files, Star, StarFilled, VideoPlay } from "@element-plus/icons-vue";
+import type { GameDetail } from "../../types";
+import { t } from "../../i18n";
+import { formatBytes, formatDateTime, formatDuration } from "../../format";
+import { tagList } from "../../save_labels";
+
+const props = defineProps<{
+  id: number;
+  detail: GameDetail;
+  iconFailed: boolean;
+  coverStamp: number;
+}>();
+
+const emit = defineEmits<{
+  (e: "icon-error"): void;
+  (e: "toggle-favorite"): void;
+  (e: "edit"): void;
+}>();
+
+const activeSaves = computed(() => (props.detail.saves || []).filter((s) => !s.deleted));
+const totalBytes = computed(() => activeSaves.value.reduce((sum, s) => sum + s.size, 0));
+</script>
+
+<template>
+  <section class="hero panel">
+    <div class="hero-cover" :class="`v${detail.game.id % 5}`">
+      <img
+        v-if="detail.has_icon && !iconFailed"
+        :src="`/api/v1/games/${id}/icon?v=${coverStamp}`"
+        :alt="detail.game.name"
+        @error="emit('icon-error')"
+      />
+      <span v-else class="hero-mono">{{ detail.game.name.slice(0, 1).toUpperCase() }}</span>
+    </div>
+    <div class="hero-main">
+      <div class="hero-badges">
+        <span class="engine-badge" :class="detail.game.engine">{{ detail.game.engine.toUpperCase() }}</span>
+        <span v-if="detail.game.version" class="tag-pill">v{{ detail.game.version }}</span>
+        <span v-if="!detail.game.enabled" class="state-badge off">{{ t("已停用") }}</span>
+        <span v-else-if="detail.root_exists === false" class="state-badge off">{{ t("原目录丢失") }}</span>
+        <span v-else class="state-badge on">{{ t("可运行") }}</span>
+        <span v-if="detail.favorite" class="state-badge fav">{{ t("已收藏") }}</span>
+        <span v-if="detail.rating_count" class="state-badge fav">{{ (detail.rating_avg || 0).toFixed(1) }} ★ ({{ detail.rating_count }})</span>
+      </div>
+      <h1>{{ detail.game.name }}</h1>
+      <p class="hero-desc">{{ detail.game.description || t("这个游戏还没有简介。管理员可以在游戏详情中补充介绍和标签。") }}</p>
+      <div v-if="tagList(detail.game.tags).length" class="tag-row">
+        <span v-for="tag in tagList(detail.game.tags)" :key="tag" class="tag-pill">{{ tag }}</span>
+      </div>
+      <div class="hero-actions">
+        <form :action="`/launch/${id}`" method="post" target="_blank">
+          <button type="submit" class="play-btn" :disabled="!detail.game.enabled">
+            <svg viewBox="0 0 24 24" width="16" height="16" aria-hidden="true"><path d="M8 5.5v13l11-6.5-11-6.5Z" fill="currentColor" /></svg>
+            <span>{{ t("开始游戏") }}</span>
+          </button>
+        </form>
+        <el-button size="large" @click="emit('toggle-favorite')">
+          <el-icon><StarFilled v-if="detail.favorite" /><Star v-else /></el-icon>
+          <span>{{ detail.favorite ? t("取消收藏") : t("收藏") }}</span>
+        </el-button>
+        <el-button v-if="detail.is_admin" size="large" @click="emit('edit')">
+          <el-icon><Edit /></el-icon>
+          <span>{{ t("编辑信息") }}</span>
+        </el-button>
+      </div>
+    </div>
+  </section>
+
+  <section class="stat-grid">
+    <div class="stat-card panel">
+      <span class="stat-icon"><el-icon><Files /></el-icon></span>
+      <div>
+        <div class="stat-value">{{ activeSaves.length }}</div>
+        <div class="stat-label">{{ t("云端存档文件") }}</div>
+      </div>
+    </div>
+    <div class="stat-card panel">
+      <span class="stat-icon green"><el-icon><Download /></el-icon></span>
+      <div>
+        <div class="stat-value">{{ formatBytes(totalBytes) }}</div>
+        <div class="stat-label">{{ t("云端占用空间") }}</div>
+      </div>
+    </div>
+    <div class="stat-card panel">
+      <span class="stat-icon green"><el-icon><Clock /></el-icon></span>
+      <div>
+        <div class="stat-value small">{{ formatDuration(detail.playtime_seconds || 0) }}</div>
+        <div class="stat-label">{{ t("累计游玩") }}</div>
+      </div>
+    </div>
+    <div class="stat-card panel">
+      <span class="stat-icon amber"><el-icon><VideoPlay /></el-icon></span>
+      <div>
+        <div class="stat-value">{{ detail.play_count }}</div>
+        <div class="stat-label">{{ t("启动次数") }}</div>
+      </div>
+    </div>
+    <div class="stat-card panel">
+      <span class="stat-icon purple"><el-icon><Clock /></el-icon></span>
+      <div>
+        <div class="stat-value small">{{ formatDateTime(detail.last_played_at) }}</div>
+        <div class="stat-label">{{ t("最近游玩") }}</div>
+      </div>
+    </div>
+  </section>
+</template>
+
+<style scoped>
+.hero {
+  display: flex;
+  gap: 26px;
+  padding: 26px;
+  margin-bottom: 18px;
+}
+.hero-cover {
+  flex: none;
+  width: 156px;
+  height: 156px;
+  border-radius: 18px;
+  overflow: hidden;
+  display: grid;
+  place-items: center;
+  background: linear-gradient(135deg, #4b3f8f, #22274d);
+  box-shadow: 0 16px 36px rgba(0, 0, 0, 0.36), inset 0 0 0 1px rgba(255, 255, 255, 0.12);
+}
+.hero-cover.v0 {
+  background: linear-gradient(135deg, #4b3f8f, #22274d);
+}
+.hero-cover.v1 {
+  background: linear-gradient(135deg, #215c5c, #182b3c);
+}
+.hero-cover.v2 {
+  background: linear-gradient(135deg, #7a4532, #2e2230);
+}
+.hero-cover.v3 {
+  background: linear-gradient(135deg, #3c4f86, #1c2546);
+}
+.hero-cover.v4 {
+  background: linear-gradient(135deg, #6b3466, #251d40);
+}
+.hero-cover img {
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  display: block;
+}
+.hero-mono {
+  font-size: 68px;
+  font-weight: 800;
+  color: rgba(255, 255, 255, 0.92);
+  text-shadow: 0 10px 28px rgba(0, 0, 0, 0.3);
+}
+.hero-main {
+  flex: 1;
+  min-width: 0;
+}
+.hero-badges {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 7px;
+  margin-bottom: 9px;
+}
+.state-badge {
+  display: inline-flex;
+  align-items: center;
+  padding: 3px 9px;
+  border-radius: 99px;
+  font-size: 11.5px;
+  font-weight: 600;
+}
+.state-badge.on {
+  color: #8ff0d8;
+  background: rgba(80, 218, 186, 0.13);
+  border: 1px solid rgba(80, 218, 186, 0.28);
+}
+.state-badge.off {
+  color: #ffc1c6;
+  background: rgba(255, 110, 122, 0.13);
+  border: 1px solid rgba(255, 110, 122, 0.28);
+}
+.state-badge.fav {
+  color: #ffdd9b;
+  background: rgba(255, 200, 100, 0.12);
+  border: 1px solid rgba(255, 200, 100, 0.28);
+}
+.hero h1 {
+  margin: 0;
+  font-size: 26px;
+  line-height: 1.3;
+  letter-spacing: 0.3px;
+  word-break: break-word;
+}
+.hero-desc {
+  margin: 10px 0 0;
+  color: var(--muted);
+  line-height: 1.75;
+  max-width: 780px;
+  white-space: pre-line;
+}
+.tag-row {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  margin-top: 12px;
+}
+.hero-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 10px;
+  margin-top: 20px;
+}
+.hero-actions form {
+  display: flex;
+}
+.play-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  height: 40px;
+  padding: 0 22px;
+  border: 0;
+  border-radius: 10px;
+  background: linear-gradient(135deg, #8b9aff, #6f80f5);
+  color: #0d1020;
+  font: 700 14px var(--font);
+  cursor: pointer;
+  box-shadow: 0 10px 24px rgba(111, 128, 245, 0.32);
+  transition: all 0.18s ease;
+}
+.play-btn:hover:not(:disabled) {
+  filter: brightness(1.08);
+  transform: translateY(-1px);
+}
+.play-btn:disabled {
+  opacity: 0.5;
+  cursor: not-allowed;
+  box-shadow: none;
+}
+.stat-grid {
+  display: grid;
+  grid-template-columns: repeat(5, minmax(0, 1fr));
+  gap: 14px;
+  margin-bottom: 18px;
+}
+.stat-card {
+  display: flex;
+  align-items: center;
+  gap: 13px;
+  padding: 16px 17px;
+  border-radius: 15px;
+}
+.stat-icon {
+  display: grid;
+  place-items: center;
+  width: 40px;
+  height: 40px;
+  flex: none;
+  border-radius: 12px;
+  font-size: 18px;
+  color: #b8c1ff;
+  background: rgba(127, 143, 255, 0.14);
+  border: 1px solid rgba(127, 143, 255, 0.2);
+}
+.stat-icon.green {
+  color: #8ff0d8;
+  background: rgba(80, 218, 186, 0.12);
+  border-color: rgba(80, 218, 186, 0.2);
+}
+.stat-icon.amber {
+  color: #ffd18a;
+  background: rgba(255, 180, 80, 0.12);
+  border-color: rgba(255, 180, 80, 0.2);
+}
+.stat-icon.purple {
+  color: #e1b8ff;
+  background: rgba(200, 130, 255, 0.12);
+  border-color: rgba(200, 130, 255, 0.2);
+}
+.stat-value {
+  font-size: 21px;
+  font-weight: 800;
+  line-height: 1.25;
+  letter-spacing: 0.2px;
+  white-space: nowrap;
+}
+.stat-value.small {
+  font-size: 13.5px;
+  font-weight: 700;
+  line-height: 1.4;
+}
+.stat-label {
+  margin-top: 3px;
+  color: var(--faint);
+  font-size: 12px;
+}
+@media (max-width: 960px) {
+  .stat-grid {
+    grid-template-columns: repeat(2, 1fr);
+  }
+}
+@media (max-width: 700px) {
+  .hero {
+    flex-direction: column;
+    gap: 16px;
+    padding: 20px;
+  }
+  .hero-cover {
+    width: 112px;
+    height: 112px;
+    border-radius: 16px;
+  }
+  .hero-mono {
+    font-size: 50px;
+  }
+  .stat-grid {
+    grid-template-columns: 1fr 1fr;
+  }
+}
+</style>
