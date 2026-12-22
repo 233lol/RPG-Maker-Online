@@ -376,7 +376,7 @@ onMounted(() => void loadGames(true));
       <section class="panel toolbar-panel">
         <div class="toolbar-row">
           <label>{{ t("选择游戏") }}</label>
-          <el-select v-model="gameId" style="width: 300px" :disabled="!games.length" @change="loadDetail()">
+          <el-select v-model="gameId" class="game-select" :disabled="!games.length" @change="loadDetail()">
             <el-option v-for="g in games" :key="g.id" :value="g.id" :label="`${g.name}（${g.engine.toUpperCase()} · ${t('{n} 个存档', { n: g.save_count })}）`" />
           </el-select>
           <span v-if="user" class="quota-text">
@@ -580,6 +580,9 @@ onMounted(() => void loadGames(true));
   flex-wrap: wrap;
   gap: 12px;
 }
+.game-select {
+  width: min(300px, 100%);
+}
 .toolbar-row label {
   color: var(--muted);
   font-size: 12.5px;
@@ -587,6 +590,26 @@ onMounted(() => void loadGames(true));
 .quota-text {
   color: var(--muted);
   font-size: 12.5px;
+}
+@media (max-width: 700px) {
+  .stat-grid {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+  .toolbar-row label {
+    flex-basis: 100%;
+  }
+  .quota-text {
+    flex-basis: 100%;
+  }
+  .error-panel {
+    flex-direction: column;
+    align-items: flex-start;
+  }
+}
+@media (max-width: 460px) {
+  .stat-grid {
+    grid-template-columns: 1fr;
+  }
 }
 .stat-grid {
   display: grid;
