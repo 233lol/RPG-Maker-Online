@@ -14,6 +14,7 @@ import { installStorageScope } from "./scope_storage";
 import { installPathModeAssetRewrite } from "./url_base";
 import { cheatDiagnostics, isCheatMenuOpen, isCheatMenuReady, openCheatMenu, toggleCheatMenu } from "./cheat_control";
 import { installAudioUnlock } from "./audio_unlock";
+import { installAndroidAudioExtensionFix } from "./audio_compat";
 
 interface Boot {
   game: { id: number; key: string; name: string; engine: string };
@@ -340,6 +341,7 @@ declare global {
   ui = new RuntimeUI(syncer, boot.managerUrl || "/");
   syncer.subscribe((snap: SyncSnapshot) => ui?.update(snap));
   installAudioUnlock(window, document, () => ui);
+  installAndroidAudioExtensionFix(window, document);
 
   // ---------- plugin localStorage / IndexedDB cloud sync ----------
   const storageSyncer = new StorageSyncer(boot);

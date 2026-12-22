@@ -45,8 +45,25 @@ export function installAudioUnlock(win: any, doc: any, getHint: () => AudioHintT
 
   const tryResume = (ctx: any) => {
     try {
-      if (!ctx || ctx.state !== "suspended" || typeof ctx.resume !== "function") return;
+      if (!ctx || ctx.state === "running" || ctx.state === "closed" || typeof ctx.resume !== "function") return;
       swallow(ctx.resume());
+    } catch {
+      /* ignore */
+    }
+  };
+
+  const kicked = typeof win.WeakSet === "function" ? new win.WeakSet() : null;
+  const kick = (ctx: any) => {
+    try {
+      if (!ctx || ctx.state === "closed") return;
+      if (kicked && kicked.has(ctx)) return;
+      if (typeof ctx.createBuffer !== "function" || typeof ctx.createBufferSource !== "function") return;
+      if (kicked) kicked.add(ctx);
+      const buffer = ctx.createBuffer(1, 1, 22050);
+      const source = ctx.createBufferSource();
+      source.buffer = buffer;
+      if (typeof source.connect === "function" && ctx.destination) source.connect(ctx.destination);
+      if (typeof source.start === "function") source.start(0);
     } catch {
       /* ignore */
     }
@@ -113,7 +130,7 @@ export function installAudioUnlock(win: any, doc: any, getHint: () => AudioHintT
     /* ignore */
   }
 
-  const isLocked = () => pendingMedia.length > 0 || contexts.some((ctx) => !!ctx && ctx.state === "suspended");
+  const isLocked = () => pendingMedia.length > 0 || contexts.some((ctx) => !!ctx && ctx.state !== "running" && ctx.state !== "closed");
 
   const hideIfRunning = () => {
     if (!isLocked()) {
@@ -127,7 +144,10 @@ export function installAudioUnlock(win: any, doc: any, getHint: () => AudioHintT
 
   const unlock = () => {
     gestureSeen = true;
-    for (const ctx of contexts) tryResume(ctx);
+    for (const ctx of contexts) {
+      tryResume(ctx);
+      kick(ctx);
+    }
     for (const el of pendingMedia.splice(0)) tryPlay(el);
     // resume()/play() settle asynchronously; re-check shortly after.
     try {
