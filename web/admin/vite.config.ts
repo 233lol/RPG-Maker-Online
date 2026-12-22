@@ -1,8 +1,16 @@
 import { defineConfig } from "vite";
 import vue from "@vitejs/plugin-vue";
+import Components from "unplugin-vue-components/vite";
+import { ElementPlusResolver } from "unplugin-vue-components/resolvers";
 
 export default defineConfig({
-  plugins: [vue()],
+  plugins: [
+    vue(),
+    Components({
+      dts: false,
+      resolvers: [ElementPlusResolver({ importStyle: "css", directives: true })],
+    }),
+  ],
   server: {
     port: 5173,
     proxy: {
@@ -13,6 +21,15 @@ export default defineConfig({
   build: {
     outDir: "dist",
     emptyOutDir: false,
-    chunkSizeWarningLimit: 1600,
+    chunkSizeWarningLimit: 800,
+    rollupOptions: {
+      output: {
+        manualChunks(id) {
+          if (!id.includes("node_modules")) return undefined;
+          if (id.includes("/vue/") || id.includes("/@vue/") || id.includes("/vue-router/")) return "vue-vendor";
+          return undefined;
+        },
+      },
+    },
   },
 });
