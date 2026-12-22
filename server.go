@@ -348,6 +348,30 @@ func main() {
 					log.Printf("pruned %d old save revision(s)", n)
 				}
 			}
+			if app.cfg.EventRetentionDays > 0 {
+				cutoff := time.Now().AddDate(0, 0, -app.cfg.EventRetentionDays).Unix()
+				if n, err := store.PruneOldEvents(cutoff); err != nil {
+					log.Printf("prune old runtime events: %v", err)
+				} else if n > 0 {
+					log.Printf("pruned %d old runtime event(s)", n)
+				}
+			}
+			if app.cfg.PlaytimeRetentionDays > 0 {
+				cutoffDay := time.Now().AddDate(0, 0, -app.cfg.PlaytimeRetentionDays).Format("2006-01-02")
+				if n, err := store.PruneOldPlaytime(cutoffDay); err != nil {
+					log.Printf("prune old playtime rows: %v", err)
+				} else if n > 0 {
+					log.Printf("pruned %d old playtime row(s)", n)
+				}
+			}
+			if app.cfg.AuditRetentionDays > 0 {
+				cutoff := time.Now().AddDate(0, 0, -app.cfg.AuditRetentionDays).Unix()
+				if n, err := store.PruneOldAuditLogs(cutoff); err != nil {
+					log.Printf("prune old audit logs: %v", err)
+				} else if n > 0 {
+					log.Printf("pruned %d old audit log(s)", n)
+				}
+			}
 			if app.cfg.BackupHours > 0 {
 				if path, err := app.RunScheduledBackup(time.Now()); err != nil {
 					log.Printf("scheduled database backup: %v", err)

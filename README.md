@@ -95,6 +95,9 @@ $env:RMO_LIBRARY_ROOTS = "C:\Games"
 | `-auto-snapshot-hours` | `RMO_AUTO_SNAPSHOT_HOURS` | `24` | 自动快照间隔小时数；仅在存档内容较上次自动快照有变化时创建，`0` 关闭 |
 | `-auto-snapshot-keep` | `RMO_AUTO_SNAPSHOT_KEEP` | `5` | 每个用户在每个游戏下保留的自动快照数量（超出时清理最旧的自动快照） |
 | `-history-max-age-days` | `RMO_HISTORY_MAX_AGE_DAYS` | `0` | 清理超过该天数的历史版本（每个文件仍保留最新版本），`0` 不清理 |
+| `-event-retention-days` | `RMO_EVENT_RETENTION_DAYS` | `30` | 清理超过该天数的运行诊断事件，`0` 不按时间清理（仍保留最近 2000 条） |
+| `-playtime-retention-days` | `RMO_PLAYETIME_RETENTION_DAYS` | `400` | 清理超过该天数的每日游玩时长明细，`0` 不清理 |
+| `-audit-retention-days` | `RMO_AUDIT_RETENTION_DAYS` | `0` | 清理超过该天数的审计日志，`0` 不按时间清理（始终保留最近 5000 条） |
 | `-backup-dir` | `RMO_BACKUP_DIR` | `<data>/backups` | 自动备份目录 |
 | `-backup-hours` | `RMO_BACKUP_HOURS` | `24` | 自动数据库备份间隔小时数，`0` 关闭 |
 | `-backup-keep` | `RMO_BACKUP_KEEP` | `7` | 保留的自动备份份数（超出时删除最旧的自动备份） |

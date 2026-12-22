@@ -2050,6 +2050,33 @@ func (s *Store) ListEventsFiltered(gameID, beforeID int64, level string, limit i
 	return out, rows.Err()
 }
 
+// PruneOldEvents deletes runtime diagnostics created before cutoff (Unix seconds).
+func (s *Store) PruneOldEvents(cutoff int64) (int64, error) {
+	res, err := s.db.Exec(`DELETE FROM game_events WHERE created_at < ?`, cutoff)
+	if err != nil {
+		return 0, err
+	}
+	return res.RowsAffected()
+}
+
+// PruneOldPlaytime deletes daily playtime rows whose day (YYYY-MM-DD) is before cutoffDay.
+func (s *Store) PruneOldPlaytime(cutoffDay string) (int64, error) {
+	res, err := s.db.Exec(`DELETE FROM playtime_daily WHERE day < ?`, cutoffDay)
+	if err != nil {
+		return 0, err
+	}
+	return res.RowsAffected()
+}
+
+// PruneOldAuditLogs deletes audit entries created before cutoff (Unix seconds).
+func (s *Store) PruneOldAuditLogs(cutoff int64) (int64, error) {
+	res, err := s.db.Exec(`DELETE FROM audit_logs WHERE created_at < ?`, cutoff)
+	if err != nil {
+		return 0, err
+	}
+	return res.RowsAffected()
+}
+
 // ClearEvents removes all runtime diagnostics recorded for a game.
 func (s *Store) ClearEvents(gameID int64) error {
 	_, err := s.db.Exec(`DELETE FROM game_events WHERE game_id=?`, gameID)

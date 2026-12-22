@@ -15,40 +15,43 @@ import (
 
 // Config holds all runtime configuration. Values come from flags or env vars.
 type Config struct {
-	Addr               string
-	DataDir            string
-	GameBaseDomain     string
-	GameRouting        string
-	GamePathPrefix     string
-	GameScheme         string
-	GamePort           string
-	PublicURL          string
-	LibraryRoots       []string
-	CheatDir           string
-	DisableCheat       bool
-	CookieSecure       bool
-	MaxSaveBytes       int64
-	HistoryKeep        int
-	SessionTTLDays     int
-	RuntimeTTLHours    int
-	AllowOpenRegistr   bool
-	SnapshotLimit      int
-	LoginMaxFails      int
-	LoginLockMinutes   int
-	TrustedProxies     []netip.Prefix
-	PasswordMinLength  int
-	RegisterMaxPerHour int
-	RegisterInviteCode string
-	AutoSnapshotHours  int
-	AutoSnapshotKeep   int
-	HistoryMaxAgeDays  int
-	BackupDir          string
-	BackupHours        int
-	BackupKeep         int
-	BootLazyMiB        int
-	StorageMaxValueKB  int
-	StorageMaxTotalKB  int
-	StorageMaxEntries  int
+	Addr                  string
+	DataDir               string
+	GameBaseDomain        string
+	GameRouting           string
+	GamePathPrefix        string
+	GameScheme            string
+	GamePort              string
+	PublicURL             string
+	LibraryRoots          []string
+	CheatDir              string
+	DisableCheat          bool
+	CookieSecure          bool
+	MaxSaveBytes          int64
+	HistoryKeep           int
+	SessionTTLDays        int
+	RuntimeTTLHours       int
+	AllowOpenRegistr      bool
+	SnapshotLimit         int
+	LoginMaxFails         int
+	LoginLockMinutes      int
+	TrustedProxies        []netip.Prefix
+	PasswordMinLength     int
+	RegisterMaxPerHour    int
+	RegisterInviteCode    string
+	AutoSnapshotHours     int
+	AutoSnapshotKeep      int
+	HistoryMaxAgeDays     int
+	EventRetentionDays    int
+	PlaytimeRetentionDays int
+	AuditRetentionDays    int
+	BackupDir             string
+	BackupHours           int
+	BackupKeep            int
+	BootLazyMiB           int
+	StorageMaxValueKB     int
+	StorageMaxTotalKB     int
+	StorageMaxEntries     int
 }
 
 func (c Config) bootLazyBytes() int64 {
@@ -132,6 +135,9 @@ func loadConfig() Config {
 	flag.IntVar(&cfg.AutoSnapshotHours, "auto-snapshot-hours", envNonNegInt("RMO_AUTO_SNAPSHOT_HOURS", 24), "automatic snapshot interval in hours (0 disables)")
 	flag.IntVar(&cfg.AutoSnapshotKeep, "auto-snapshot-keep", envInt("RMO_AUTO_SNAPSHOT_KEEP", 5), "automatic snapshots kept per user and game")
 	flag.IntVar(&cfg.HistoryMaxAgeDays, "history-max-age-days", envNonNegInt("RMO_HISTORY_MAX_AGE_DAYS", 0), "delete save revisions older than this many days (0 keeps all)")
+	flag.IntVar(&cfg.EventRetentionDays, "event-retention-days", envNonNegInt("RMO_EVENT_RETENTION_DAYS", 30), "delete runtime diagnostics older than this many days (0 keeps all)")
+	flag.IntVar(&cfg.PlaytimeRetentionDays, "playtime-retention-days", envNonNegInt("RMO_PLAYETIME_RETENTION_DAYS", 400), "delete daily playtime rows older than this many days (0 keeps all)")
+	flag.IntVar(&cfg.AuditRetentionDays, "audit-retention-days", envNonNegInt("RMO_AUDIT_RETENTION_DAYS", 0), "delete audit log entries older than this many days (0 keeps only the latest 5000 rows)")
 	flag.StringVar(&cfg.BackupDir, "backup-dir", env("RMO_BACKUP_DIR", ""), "directory for automatic backups (default <data>/backups)")
 	flag.IntVar(&cfg.BackupHours, "backup-hours", envNonNegInt("RMO_BACKUP_HOURS", 24), "automatic database backup interval in hours (0 disables)")
 	flag.IntVar(&cfg.BackupKeep, "backup-keep", envInt("RMO_BACKUP_KEEP", 7), "number of automatic database backups to keep")
@@ -152,6 +158,15 @@ func loadConfig() Config {
 	}
 	if cfg.HistoryMaxAgeDays < 0 {
 		cfg.HistoryMaxAgeDays = 0
+	}
+	if cfg.EventRetentionDays < 0 {
+		cfg.EventRetentionDays = 0
+	}
+	if cfg.PlaytimeRetentionDays < 0 {
+		cfg.PlaytimeRetentionDays = 0
+	}
+	if cfg.AuditRetentionDays < 0 {
+		cfg.AuditRetentionDays = 0
 	}
 	if cfg.LoginMaxFails < 0 {
 		cfg.LoginMaxFails = 0
