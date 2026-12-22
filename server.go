@@ -7,6 +7,7 @@ import (
 	"log"
 	"net"
 	"net/http"
+	"net/http/pprof"
 	"os"
 	"os/signal"
 	"path"
@@ -304,6 +305,20 @@ func main() {
 	app, err := NewApp(cfg, store)
 	if err != nil {
 		log.Fatalf("init app (did you run frontend/runtime builds?): %v", err)
+	}
+	if cfg.PprofAddr != "" {
+		pprofMux := http.NewServeMux()
+		pprofMux.HandleFunc("/debug/pprof/", pprof.Index)
+		pprofMux.HandleFunc("/debug/pprof/cmdline", pprof.Cmdline)
+		pprofMux.HandleFunc("/debug/pprof/profile", pprof.Profile)
+		pprofMux.HandleFunc("/debug/pprof/symbol", pprof.Symbol)
+		pprofMux.HandleFunc("/debug/pprof/trace", pprof.Trace)
+		go func() {
+			log.Printf("pprof listening on http://%s/debug/pprof/", cfg.PprofAddr)
+			if err := http.ListenAndServe(cfg.PprofAddr, pprofMux); err != nil {
+				log.Printf("pprof server: %v", err)
+			}
+		}()
 	}
 	srv := &http.Server{
 		Addr:              cfg.Addr,

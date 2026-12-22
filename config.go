@@ -23,6 +23,7 @@ type Config struct {
 	GameScheme            string
 	GamePort              string
 	PublicURL             string
+	PprofAddr             string
 	LibraryRoots          []string
 	CheatDir              string
 	DisableCheat          bool
@@ -114,6 +115,7 @@ func loadConfig() Config {
 	flag.StringVar(&cfg.GameScheme, "game-scheme", env("RMO_GAME_SCHEME", "http"), "scheme used for game origins")
 	flag.StringVar(&cfg.GamePort, "game-port", env("RMO_GAME_PORT", ""), "port used for game origins (defaults to manager port)")
 	flag.StringVar(&cfg.PublicURL, "public-url", env("RMO_PUBLIC_URL", ""), "public manager URL, e.g. https://rmo.example.com")
+	flag.StringVar(&cfg.PprofAddr, "pprof-addr", env("RMO_PPROF_ADDR", ""), "optional separate listen address for net/http/pprof, e.g. 127.0.0.1:6060 (empty disables)")
 	roots := env("RMO_LIBRARY_ROOTS", "")
 	flag.StringVar(&roots, "library-roots", roots, "semicolon separated directories that can be scanned")
 	flag.StringVar(&cfg.CheatDir, "cheat-dir", env("RMO_CHEAT_DIR", ""), "override the bundled cheat UI with a directory containing init/import.js (served at /cheat/)")

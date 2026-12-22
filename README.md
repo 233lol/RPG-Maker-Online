@@ -78,6 +78,7 @@ $env:RMO_LIBRARY_ROOTS = "C:\Games"
 | `-game-scheme` | `RMO_GAME_SCHEME` | `http` | 子域模式下游戏地址使用的协议（HTTPS 部署改为 `https`） |
 | `-game-port` | `RMO_GAME_PORT` | 空 | 子域模式下游戏地址的端口；为空时沿用管理器请求的端口 |
 | `-public-url` | `RMO_PUBLIC_URL` | 空 | 管理器对外地址，如 `https://rmo.example.com`；公网部署必填 |
+| `-pprof-addr` | `RMO_PPROF_ADDR` | 空 | 可选：在独立端口启动 `net/http/pprof`（如 `127.0.0.1:6060`）；为空关闭，建议仅监听本机或加访问控制 |
 | `-library-roots` | `RMO_LIBRARY_ROOTS` | 空 | 预设的游戏库根目录，多个用分号 `;` 分隔 |
 | `-cheat-dir` | `RMO_CHEAT_DIR` | 空 | 可选：用磁盘目录覆盖内置作弊 UI（目录需含 `init/import.js`）；默认直接使用打包进二进制内的作弊 UI |
 | `-no-cheat` | `RMO_NO_CHEAT` | `false` | 禁用内置作弊 UI；游戏目录内自带的 `cheat/init/import.js` 仍会生效 |
@@ -402,6 +403,33 @@ E2E 脚本默认使用 `http://localhost:8080`、管理员 `admin / admin12345`�
 
 - MV：`CallGate`（`www/` 结构，含多个要求 NW.js 的插件）——到标题画面并正常渲染、真实插件启动写入的存档成功入库。
 - MZ：`異世界モン娘悦楽記`（根目录结构，含 `fs`/`nw.gui` 插件）——到启动画面并正常渲染、存档往返成功。
+
+## 性能基准与剖析
+
+内置 Go 基准覆盖管理器 API、启动包构建/缓存、存档导出、快照下载/对比和 zip 导入：
+
+```bash
+go test -run '^$' -bench . -benchmem ./...   # 或 pnpm run bench
+go test -run '^$' -bench 'BenchmarkExportSavesZip|BenchmarkServeBoot' -benchmem -benchtime=2s ./...
+go test -race ./... -count=1                 # 竞态检测
+```
+
+示例基线（Linux / i5-12500 / `-benchtime=5x`，用于回归对比，不代表所有机器）：
+
+```text
+BenchmarkAPIStatus-6                 60589 ns/op       9964 B/op   107 allocs/op
+BenchmarkAPIGameList-6              309259 ns/op      14187 B/op   206 allocs/op
+BenchmarkAPIGameDetailWithSaves-6  2524759 ns/op    2812089 B/op  1416 allocs/op
+BenchmarkServeBootJSCacheHit-6       90952 ns/op      35112 B/op   345 allocs/op
+BenchmarkServeBootJSCold-6         1474882 ns/op    5327275 B/op   881 allocs/op
+BenchmarkBuildBootPayload-6         5769277 ns/op   21198137 B/op   179 allocs/op
+BenchmarkExportSavesZip-6          1198775 ns/op 1093.38 MB/s    3095107 B/op   855 allocs/op
+BenchmarkSnapshotDownloadZip-6     1357394 ns/op  965.61 MB/s    2880320 B/op   858 allocs/op
+BenchmarkSnapshotDiff-6            6078756 ns/op    6381668 B/op  2900 allocs/op
+BenchmarkImportSavesZip-6          1781464 ns/op     289297 B/op  1366 allocs/op
+```
+
+需要实时剖析时启动服务时加 `-pprof-addr 127.0.0.1:6060`（或 `RMO_PPROF_ADDR=127.0.0.1:6060`），然后访问 `http://127.0.0.1:6060/debug/pprof/` 获取 goroutine、heap、CPU profile。该端口独立于管理器站点，不要直接暴露到公网。
 
 ## 目录结构
 
