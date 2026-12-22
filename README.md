@@ -102,6 +102,8 @@ $env:RMO_LIBRARY_ROOTS = "C:\Games"
 | `-login-lock-minutes` | `RMO_LOGIN_LOCK_MINUTES` | `5` | 登录失败锁定时长（分钟） |
 | `-trusted-proxies` | `RMO_TRUSTED_PROXIES` | 空 | 可信反向代理 IP / CIDR（逗号或分号分隔）。仅当直连来源属于列表时才解析 `X-Forwarded-For` 取真实客户端 IP，用于登录限流、审计日志和登录设备记录 |
 | `-password-min-length` | `RMO_PASSWORD_MIN_LENGTH` | `8` | 设置新密码时的最小字符数（按 Unicode 字符计，最大限制 256）；`0` 关闭最小长度限制，仅要求非空。已有账号的旧密码仍可正常登录 |
+| `-register-max-per-hour` | `RMO_REGISTER_MAX_PER_HOUR` | `5` | 开放注册时同一客户端 IP 每小时最多成功发起的注册请求数，超出返回 429；`0` 关闭限流 |
+| `-register-invite-code` | `RMO_REGISTER_INVITE_CODE` | 空 | 开放注册时的可选邀请码；设置后注册请求必须携带匹配的 `invite_code` |
 
 ## 工作原理
 
@@ -214,7 +216,7 @@ MZ 的保存链路本身是 Promise，但运行时仍按同一套机制处理以
 - **管理端国际化与主题**：`web/admin/src/i18n.ts` 提供以中文文案为 key 的轻量 i18n（缺失英文时自动回退中文），`theme.ts` 管理深色/浅色主题；顶部栏可一键切换语言与主题，偏好保存在 `localStorage`（`rmo_locale` / `rmo_theme`），`index.html` 内联脚本避免主题闪烁。API 错误响应统一为 `{error, code}`，并按 `Accept-Language` 返回中文或英文文案；运行时状态条、冲突弹窗与触屏虚拟手柄也跟随浏览器语言显示中文/英文。
 - **插件存储同步**：运行时 `storage_sync.ts` 把所有非 `__rmo_*` 的 `localStorage` 键以 `ls:<key>`、把非 RMO 的 IndexedDB 数据库（如 localforage）记录以 `idb:<db>/<store>/<key>` 与 `idbmeta:` 模式定义同步到服务端 `game_storage` 表；启动快照 `window.__RMO_BOOT__.storage` 会先同步恢复 localStorage，再异步恢复 IndexedDB。每键独立版本，冲突时逐个询问用户选择本地覆盖或云端版本；默认限制为最多 500 条 / 总计 4 MB / 单条 256 KB（可用 `-storage-max-entries` / `-storage-max-total-kb` / `-storage-max-value-kb` 调整），运行设置面板显示当前占用与上限，支持 Map/Set/RegExp/Date/TypedArray/BigInt/Blob/File 等值（通过异步编码）。
 - **管理员用户存档管理**：`/api/v1/admin/users/{id}/games` 返回目标用户各游戏存档统计，`/api/v1/admin/users/{id}/games/{gid}/saves/...` 与 `/snapshots/...` 支持列表、下载、删除、历史版本与恢复、快照下载/回滚/删除；前端“用户管理 → 存档”进入目标用户存档页，所有写操作记入审计日志。
-- **登录失败限流**：同一来源 IP 或同一账号（不区分 IP）在锁定窗口内连续输错密码或两步验证码达到阈值（默认 10 次）都会被临时锁定（默认 5 分钟），返回 HTTP 429。账号维度可阻止攻击者更换 IP 对单个账号持续爆破；成功登录会清除对应 IP 与账号的计数。可通过 `-login-max-fails 0` 关闭限流。服务位于反向代理后时请用 `-trusted-proxies` 配置代理地址或网段，限流与审计会使用 `X-Forwarded-For` 中最右侧的可信链路外客户端 IP；未配置可信代理时始终使用直连地址，客户端无法伪造请求头绕过限流。
+- **登录失败限流**：同一来源 IP 或同一账号（不区分 IP）在锁定窗口内连续输错密码或两步验证码达到阈值（默认 10 次）都会被临时锁定（默认 5 分钟），返回 HTTP 429。账号维度可阻止攻击者更换 IP 对单个账号持续爆破；成功登录会清除对应 IP 与账号的计数。可通过 `-login-max-fails 0` 关闭限流。服务位于反向代理后时请用 `-trusted-proxies` 配置代理地址或网段，限流与审计会使用 `X-Forwarded-For` 中最右侧的可信链路外客户端 IP；未配置可信代理时始终使用直连地址，客户端无法伪造请求头绕过限流。开放注册时可设置 `-register-max-per-hour` 按客户端 IP 限制注册频率，并可用 `-register-invite-code` 要求注册时填写邀请码。
 - **游戏评分与评价**：`game_reviews` 表按 `(game_id, user_id)` 保存每位玩家对每个游戏的一条评价（1-5 星，可选最多 500 字评论）。`POST /api/v1/games/{id}/review` 提交或更新、`DELETE` 删除自己的评价，`GET /api/v1/games/{id}/reviews` 列出评价与平均分；`GET /api/v1/games/{id}` 与游戏列表也会返回 `rating_avg` / `rating_count` / `my_review`。管理员可用 `DELETE /api/v1/games/{id}/reviews/{userId}` 删除任意玩家评价并记入审计日志。详情页可评分、改评、删评；游戏库卡片展示评分并支持按评分排序。
 - **站点公告**：`announcements` 表保存标题、内容、级别（`info` / `success` / `warning` / `error`）与启用状态。登录用户通过 `GET /api/v1/announcements` 获取最多 5 条启用公告，管理器顶部横幅可逐条关闭（`localStorage` 记录 `rmo_dismissed_announcements` 的 `id -> updated_at`，公告更新后会重新展示）；管理员在“公告管理”页通过 `GET/POST /api/v1/admin/announcements` 与 `PATCH/DELETE /api/v1/admin/announcements/{id}` 维护，写操作记入审计日志。
 - **管理概览仪表盘**：`GET /api/v1/admin/overview` 汇总用户/管理员/禁用数、游戏数与启用数、有效云端存档数与字节数、历史版本、快照、评价与平均分、生效公告、活跃管理会话/运行会话、去重内容块数量与体积、全站游玩时长、错误诊断数、数据库文件占用、游戏游玩排行（前 5）和最近 8 条审计记录；“管理概览”页提供快捷入口与下载数据库备份。

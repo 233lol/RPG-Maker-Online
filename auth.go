@@ -199,7 +199,7 @@ func (a *App) handleStatus(w http.ResponseWriter, r *http.Request) {
 		writeError(w, 500, "数据库错误")
 		return
 	}
-	resp := map[string]any{"needs_setup": n == 0, "user": nil, "allow_registration": a.cfg.AllowOpenRegistr, "password_min_length": a.cfg.PasswordMinLength}
+	resp := map[string]any{"needs_setup": n == 0, "user": nil, "allow_registration": a.cfg.AllowOpenRegistr, "register_invite_required": a.cfg.RegisterInviteCode != "", "password_min_length": a.cfg.PasswordMinLength}
 	if u, ok := a.currentManagerUser(r); ok {
 		resp["user"] = u
 	}
@@ -207,8 +207,9 @@ func (a *App) handleStatus(w http.ResponseWriter, r *http.Request) {
 }
 
 type credentials struct {
-	Username string `json:"username"`
-	Password string `json:"password"`
+	Username   string `json:"username"`
+	Password   string `json:"password"`
+	InviteCode string `json:"invite_code,omitempty"`
 }
 
 func validUsername(s string) bool {
@@ -534,6 +535,54 @@ func (a *App) handleMe(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, 200, map[string]any{"user": u})
 }
 
+const registerRateWindow = time.Hour
+const maxRegisterRateEntries = 5000
+
+// reserveRegistration records a registration attempt for ip and reports whether
+// the per-IP hourly limit has been exceeded. The returned retry value is in
+// seconds when limited.
+func (a *App) reserveRegistration(ip string) (bool, int) {
+	if a.cfg.RegisterMaxPerHour <= 0 {
+		return false, 0
+	}
+	if ip == "" {
+		ip = "unknown"
+	}
+	now := time.Now()
+	cutoff := now.Add(-registerRateWindow)
+	a.registerMu.Lock()
+	defer a.registerMu.Unlock()
+	if a.registerAttempts == nil {
+		a.registerAttempts = map[string][]time.Time{}
+	}
+	if len(a.registerAttempts) > 2000 {
+		for key, times := range a.registerAttempts {
+			if len(times) == 0 || !times[len(times)-1].After(cutoff) {
+				delete(a.registerAttempts, key)
+			}
+		}
+	}
+	kept := a.registerAttempts[ip][:0]
+	for _, at := range a.registerAttempts[ip] {
+		if at.After(cutoff) {
+			kept = append(kept, at)
+		}
+	}
+	if len(kept) >= a.cfg.RegisterMaxPerHour {
+		a.registerAttempts[ip] = kept
+		retry := int(kept[0].Add(registerRateWindow).Sub(now)/time.Second) + 1
+		if retry < 1 {
+			retry = 1
+		}
+		return true, retry
+	}
+	if len(a.registerAttempts[ip]) == 0 && len(a.registerAttempts) >= maxRegisterRateEntries {
+		return false, 0
+	}
+	a.registerAttempts[ip] = append(kept, now)
+	return false, 0
+}
+
 func (a *App) handleRegister(w http.ResponseWriter, r *http.Request) {
 	if !a.cfg.AllowOpenRegistr {
 		writeError(w, 403, "未开放注册")
@@ -552,6 +601,13 @@ func (a *App) handleRegister(w http.ResponseWriter, r *http.Request) {
 		writeError(w, 400, "请求格式错误")
 		return
 	}
+	if a.cfg.RegisterInviteCode != "" {
+		got := strings.TrimSpace(req.InviteCode)
+		if subtle.ConstantTimeCompare([]byte(got), []byte(a.cfg.RegisterInviteCode)) != 1 {
+			writeError(w, 403, "邀请码无效")
+			return
+		}
+	}
 	req.Username = strings.TrimSpace(req.Username)
 	if !validUsername(req.Username) {
 		writeError(w, 400, "用户名不符合要求")
@@ -559,6 +615,11 @@ func (a *App) handleRegister(w http.ResponseWriter, r *http.Request) {
 	}
 	if msg := a.passwordPolicyError(req.Password); msg != "" {
 		writeError(w, 400, msg)
+		return
+	}
+	if limited, retry := a.reserveRegistration(a.clientIP(r)); limited {
+		w.Header().Set("Retry-After", strconv.Itoa(retry))
+		writeError(w, 429, "注册过于频繁，请稍后再试")
 		return
 	}
 	hash, err := hashPassword(req.Password)

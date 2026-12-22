@@ -195,6 +195,8 @@ const en: Record<string, string> = {
     "Saves are automatically stored in the server database, so you can continue in another browser.",
   "请填写用户名和密码": "Please enter username and password",
   "请输入密码": "Please enter a password",
+  "邀请码": "Invite code",
+  "请输入邀请码": "Please enter the invite code",
   "初始化管理员账号": "Set up administrator",
   "这是首次启动。创建一个管理员账号，用于管理游戏库、扫描游戏和创建其他玩家账号。":
     "This is the first launch. Create an administrator account to manage the library, scan games and create player accounts.",

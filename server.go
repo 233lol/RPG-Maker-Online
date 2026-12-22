@@ -17,21 +17,23 @@ import (
 )
 
 type App struct {
-	cfg           Config
-	store         *Store
-	web           fs.FS
-	index         []byte
-	summaryMu     sync.Mutex
-	summaryCache  map[string]SaveSummary
-	gameDataMu    sync.RWMutex
-	gameDataCache map[gameDataCacheKey]*gameData
-	bootMu        sync.Mutex
-	bootCache     map[bootCacheKey]bootCacheEntry
-	bootCacheSize int64
-	cheatFS       fs.FS
-	cheatEmbedded bool
-	loginMu       sync.Mutex
-	loginAttempts map[string]*loginAttempt
+	cfg              Config
+	store            *Store
+	web              fs.FS
+	index            []byte
+	summaryMu        sync.Mutex
+	summaryCache     map[string]SaveSummary
+	gameDataMu       sync.RWMutex
+	gameDataCache    map[gameDataCacheKey]*gameData
+	bootMu           sync.Mutex
+	bootCache        map[bootCacheKey]bootCacheEntry
+	bootCacheSize    int64
+	cheatFS          fs.FS
+	cheatEmbedded    bool
+	loginMu          sync.Mutex
+	loginAttempts    map[string]*loginAttempt
+	registerMu       sync.Mutex
+	registerAttempts map[string][]time.Time
 }
 
 func (a *App) getCachedSummary(key string) (SaveSummary, bool) {
@@ -69,7 +71,7 @@ func (a *App) clearCaches() {
 func NewApp(cfg Config, store *Store) (*App, error) {
 	store.SetStorageLimits(cfg.storageLimits())
 	cheatFS, cheatEmbedded := embeddedCheatFS()
-	a := &App{cfg: cfg, store: store, web: adminDistFS(), summaryCache: map[string]SaveSummary{}, gameDataCache: map[gameDataCacheKey]*gameData{}, bootCache: map[bootCacheKey]bootCacheEntry{}, cheatFS: cheatFS, cheatEmbedded: cheatEmbedded, loginAttempts: map[string]*loginAttempt{}}
+	a := &App{cfg: cfg, store: store, web: adminDistFS(), summaryCache: map[string]SaveSummary{}, gameDataCache: map[gameDataCacheKey]*gameData{}, bootCache: map[bootCacheKey]bootCacheEntry{}, cheatFS: cheatFS, cheatEmbedded: cheatEmbedded, loginAttempts: map[string]*loginAttempt{}, registerAttempts: map[string][]time.Time{}}
 	idx, err := fs.ReadFile(a.web, "index.html")
 	if err != nil {
 		return nil, err

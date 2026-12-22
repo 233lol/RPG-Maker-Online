@@ -153,6 +153,8 @@ var errorTranslations = map[string]string{
 	`未登录`:                                   `Not signed in`,
 	`未登录或登录已过期`:                             `Not signed in or session expired`,
 	`未开放注册`:                                 `Registration is disabled`,
+	`邀请码无效`:                                 `Invalid invite code`,
+	`注册过于频繁，请稍后再试`:                          `Too many registration attempts; please try again later`,
 	`无法读取备份文件`:                              `Failed to read backup file`,
 	`无效版本号`:                                 `Invalid version number`,
 	`无效的存档 ID`:                              `Invalid save ID`,

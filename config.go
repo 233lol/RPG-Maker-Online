@@ -15,38 +15,40 @@ import (
 
 // Config holds all runtime configuration. Values come from flags or env vars.
 type Config struct {
-	Addr              string
-	DataDir           string
-	GameBaseDomain    string
-	GameRouting       string
-	GamePathPrefix    string
-	GameScheme        string
-	GamePort          string
-	PublicURL         string
-	LibraryRoots      []string
-	CheatDir          string
-	DisableCheat      bool
-	CookieSecure      bool
-	MaxSaveBytes      int64
-	HistoryKeep       int
-	SessionTTLDays    int
-	RuntimeTTLHours   int
-	AllowOpenRegistr  bool
-	SnapshotLimit     int
-	LoginMaxFails     int
-	LoginLockMinutes  int
-	TrustedProxies    []netip.Prefix
-	PasswordMinLength int
-	AutoSnapshotHours int
-	AutoSnapshotKeep  int
-	HistoryMaxAgeDays int
-	BackupDir         string
-	BackupHours       int
-	BackupKeep        int
-	BootLazyMiB       int
-	StorageMaxValueKB int
-	StorageMaxTotalKB int
-	StorageMaxEntries int
+	Addr               string
+	DataDir            string
+	GameBaseDomain     string
+	GameRouting        string
+	GamePathPrefix     string
+	GameScheme         string
+	GamePort           string
+	PublicURL          string
+	LibraryRoots       []string
+	CheatDir           string
+	DisableCheat       bool
+	CookieSecure       bool
+	MaxSaveBytes       int64
+	HistoryKeep        int
+	SessionTTLDays     int
+	RuntimeTTLHours    int
+	AllowOpenRegistr   bool
+	SnapshotLimit      int
+	LoginMaxFails      int
+	LoginLockMinutes   int
+	TrustedProxies     []netip.Prefix
+	PasswordMinLength  int
+	RegisterMaxPerHour int
+	RegisterInviteCode string
+	AutoSnapshotHours  int
+	AutoSnapshotKeep   int
+	HistoryMaxAgeDays  int
+	BackupDir          string
+	BackupHours        int
+	BackupKeep         int
+	BootLazyMiB        int
+	StorageMaxValueKB  int
+	StorageMaxTotalKB  int
+	StorageMaxEntries  int
 }
 
 func (c Config) bootLazyBytes() int64 {
@@ -125,6 +127,8 @@ func loadConfig() Config {
 	trustedProxiesRaw := env("RMO_TRUSTED_PROXIES", "")
 	flag.StringVar(&trustedProxiesRaw, "trusted-proxies", trustedProxiesRaw, "comma-separated trusted reverse proxy IPs/CIDRs for X-Forwarded-For")
 	flag.IntVar(&cfg.PasswordMinLength, "password-min-length", envNonNegInt("RMO_PASSWORD_MIN_LENGTH", 8), "minimum password length in characters (0 disables the minimum)")
+	flag.IntVar(&cfg.RegisterMaxPerHour, "register-max-per-hour", envNonNegInt("RMO_REGISTER_MAX_PER_HOUR", 5), "maximum self-registrations per client IP per hour (0 disables the limit)")
+	flag.StringVar(&cfg.RegisterInviteCode, "register-invite-code", env("RMO_REGISTER_INVITE_CODE", ""), "optional invite code required for self-registration")
 	flag.IntVar(&cfg.AutoSnapshotHours, "auto-snapshot-hours", envNonNegInt("RMO_AUTO_SNAPSHOT_HOURS", 24), "automatic snapshot interval in hours (0 disables)")
 	flag.IntVar(&cfg.AutoSnapshotKeep, "auto-snapshot-keep", envInt("RMO_AUTO_SNAPSHOT_KEEP", 5), "automatic snapshots kept per user and game")
 	flag.IntVar(&cfg.HistoryMaxAgeDays, "history-max-age-days", envNonNegInt("RMO_HISTORY_MAX_AGE_DAYS", 0), "delete save revisions older than this many days (0 keeps all)")
@@ -160,6 +164,9 @@ func loadConfig() Config {
 	}
 	if cfg.PasswordMinLength > 256 {
 		cfg.PasswordMinLength = 256
+	}
+	if cfg.RegisterMaxPerHour < 0 {
+		cfg.RegisterMaxPerHour = 0
 	}
 	if cfg.BackupHours < 0 {
 		cfg.BackupHours = 0

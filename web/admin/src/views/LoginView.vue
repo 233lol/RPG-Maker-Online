@@ -9,6 +9,7 @@ const route = useRoute();
 const router = useRouter();
 const mode = ref<"login" | "register">("login");
 const form = reactive({ username: "", password: "" });
+const inviteCode = ref("");
 const loading = ref(false);
 const error = ref("");
 const showRegister = computed(() => auth.allowRegistration);
@@ -68,11 +69,17 @@ async function submit() {
     error.value = t("密码至少需要 {n} 位", { n: auth.passwordMinLength });
     return;
   }
+  if (mode.value === "register" && auth.registerInviteRequired && !inviteCode.value.trim()) {
+    error.value = t("请输入邀请码");
+    return;
+  }
   loading.value = true;
   try {
     const res = await api<{ user?: User; totp_required?: boolean; challenge?: string }>(mode.value === "login" ? "/login" : "/register", {
       method: "POST",
-      body: { username: form.username.trim(), password: form.password },
+      body: mode.value === "register"
+        ? { username: form.username.trim(), password: form.password, invite_code: inviteCode.value.trim() }
+        : { username: form.username.trim(), password: form.password },
     });
     if (res.totp_required && res.challenge) {
       challenge.value = res.challenge;
@@ -142,6 +149,14 @@ async function submit() {
           show-password
           :placeholder="passwordPlaceholder"
           :autocomplete="mode === 'login' ? 'current-password' : 'new-password'"
+        />
+      </el-form-item>
+      <el-form-item v-if="mode === 'register' && auth.registerInviteRequired" :label="t('邀请码')">
+        <el-input
+          v-model="inviteCode"
+          size="large"
+          :placeholder="t('请输入邀请码')"
+          autocomplete="off"
         />
       </el-form-item>
       <el-button type="primary" native-type="submit" :loading="loading">
