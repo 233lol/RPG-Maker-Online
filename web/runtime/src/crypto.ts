@@ -864,6 +864,22 @@ export const cryptoShim = {
     const hex = b.toString("hex");
     return `${hex.slice(0, 8)}-${hex.slice(8, 12)}-${hex.slice(12, 16)}-${hex.slice(16, 20)}-${hex.slice(20)}`;
   },
+  randomFill(buffer: any, offset: any = 0, size?: any, callback?: any) {
+    let off = offset;
+    let len = size;
+    let cb = callback;
+    if (typeof off === "function") {
+      cb = off;
+      off = 0;
+      len = undefined;
+    } else if (typeof len === "function") {
+      cb = len;
+      len = undefined;
+    }
+    const out = cryptoShim.randomFillSync(buffer, Number(off) || 0, len);
+    if (typeof cb === "function") queueMicrotask(() => cb(null, out));
+    return out;
+  },
   randomFillSync(buffer: any, offset = 0, size?: number) {
     const view = buffer instanceof ArrayBuffer ? new Uint8Array(buffer) : new Uint8Array(buffer.buffer, buffer.byteOffset, buffer.byteLength);
     const start = Number(offset) || 0;

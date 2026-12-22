@@ -629,11 +629,12 @@ export function installShims(
     };
     return childWin;
   };
-  const WindowNS = {
+    const WindowNS = {
     get: (id?: any) => {
       if (id && typeof id === "object") return makeChildWindow(id);
       return win;
     },
+    getAll: () => [win],
     open: (url: string, options?: any, callback?: any) => {
       let opts: any = options || {};
       let cb = callback;
@@ -750,6 +751,7 @@ export function installShims(
     /* ignore */
   }
 
+  const appEmitter = new SimpleEmitter();
   const AppNS: any = {
     argv: [],
     fullArgv: [],
@@ -761,6 +763,29 @@ export function installShims(
     crash() {},
     clearCache() {},
     getProxyForURL() { return ""; },
+    on(event: string, fn: Function) {
+      appEmitter.on(event, fn);
+      return AppNS;
+    },
+    once(event: string, fn: Function) {
+      appEmitter.once(event, fn);
+      return AppNS;
+    },
+    addListener(event: string, fn: Function) {
+      appEmitter.on(event, fn);
+      return AppNS;
+    },
+    removeListener(event: string, fn: Function) {
+      appEmitter.removeListener(event, fn);
+      return AppNS;
+    },
+    off(event: string, fn: Function) {
+      appEmitter.removeListener(event, fn);
+      return AppNS;
+    },
+    emit(event: string, ...args: any[]) {
+      return appEmitter.emit(event, ...args);
+    },
     registerGlobalHotKey(shortcut: any, callback?: Function) {
       const binding: ShortcutBinding =
         shortcut instanceof NwShortcut
@@ -1104,9 +1129,35 @@ export function installShims(
       this.syncElement();
     }
   }
+  const makeScreenInfo = () => {
+    const width = typeof window !== "undefined" && window.innerWidth ? window.innerWidth : 1280;
+    const height = typeof window !== "undefined" && window.innerHeight ? window.innerHeight : 720;
+    const bounds = { x: 0, y: 0, width, height };
+    return {
+      id: 0,
+      bounds: { ...bounds },
+      work_area: { ...bounds },
+      scaleFactor: (typeof window !== "undefined" && window.devicePixelRatio) || 1,
+      isBuiltIn: false,
+      rotation: 0,
+      touchSupport: 0,
+    };
+  };
+  const ScreenNS: any = {
+    screens: [makeScreenInfo()],
+    screen: null,
+    Init() {},
+    on() { return ScreenNS; },
+    once() { return ScreenNS; },
+    addListener() { return ScreenNS; },
+    removeListener() { return ScreenNS; },
+    removeAllListeners() { return ScreenNS; },
+    emit() { return false; },
+  };
+  ScreenNS.screen = ScreenNS.screens[0];
   const nw: any = {
     App: AppNS, Window: WindowNS, Shell: ShellNS, Clipboard: ClipboardNS,
-    Menu: NwMenu, MenuItem: NwMenuItem, Tray: NwTray, Shortcut: NwShortcut,
+    Menu: NwMenu, MenuItem: NwMenuItem, Tray: NwTray, Shortcut: NwShortcut, Screen: ScreenNS,
   };
   nw.gui = nw;
 
@@ -1153,7 +1204,7 @@ export function installShims(
     argv0: "nw",
     execArgv: [],
     execPath: "rmo-browser",
-    env: {},
+    env: { NODE_ENV: "production" },
     pid: 1,
     ppid: 0,
     version: "v18.18.0",
@@ -1213,6 +1264,14 @@ export function installShims(
     setUncaughtExceptionCaptureCallback: () => {},
     hasUncaughtExceptionCaptureCallback: () => false,
     umask: () => 0,
+    getuid: () => 1000,
+    getgid: () => 1000,
+    geteuid: () => 1000,
+    getegid: () => 1000,
+    getgroups: () => [1000],
+    setuid: () => {},
+    setgid: () => {},
+    kill: () => false,
     cpuUsage: () => ({ user: 0, system: 0 }),
     resourceUsage: () => ({ maxRSS: 0, userCPUTime: 0, systemCPUTime: 0 }),
     hrtime: Object.assign((prev?: [number, number]) => {
@@ -1292,12 +1351,28 @@ export function installShims(
       Object.setPrototypeOf(ctor.prototype, superCtor.prototype);
     },
     format: utilFormat,
-    inspect(v: any) {
-      return inspectValue(v);
+    formatWithOptions(_options: any, ...args: any[]) {
+      return (utilFormat as any)(...args);
     },
+    inspect: Object.assign((v: any) => inspectValue(v), { custom: Symbol.for("nodejs.util.inspect.custom") }),
     isDeepStrictEqual(a: any, b: any) {
       return deepEqualValues(a, b);
     },
+    isArray: Array.isArray,
+    isBoolean: (v: any) => typeof v === "boolean",
+    isNull: (v: any) => v === null,
+    isNullOrUndefined: (v: any) => v === null || v === undefined,
+    isNumber: (v: any) => typeof v === "number",
+    isString: (v: any) => typeof v === "string",
+    isSymbol: (v: any) => typeof v === "symbol",
+    isUndefined: (v: any) => v === undefined,
+    isRegExp: (v: any) => v instanceof RegExp,
+    isObject: (v: any) => v !== null && typeof v === "object",
+    isDate: (v: any) => v instanceof Date,
+    isError: (v: any) => v instanceof Error,
+    isFunction: (v: any) => typeof v === "function",
+    isBuffer: (v: any) => Buffer.isBuffer(v),
+    isPrimitive: (v: any) => v === null || (typeof v !== "object" && typeof v !== "function"),
     deprecate(fn: any) {
       return fn;
     },
@@ -1581,15 +1656,68 @@ export function installShims(
   } catch {
     /* ignore */
   }
-  const bufferModule = { Buffer, SlowBuffer: Buffer, INSPECT_MAX_BYTES: 50, kMaxLength: 0x7fffffff };
+  const bufferModule = {
+    Buffer,
+    SlowBuffer: Buffer,
+    INSPECT_MAX_BYTES: 50,
+    kMaxLength: 0x7fffffff,
+    kStringMaxLength: 0x1fffffff,
+    constants: { MAX_LENGTH: 0x7fffffff, MAX_STRING_LENGTH: 0x1fffffff },
+    Blob: (globalThis as any).Blob,
+    File: (globalThis as any).File,
+    atob: (globalThis as any).atob,
+    btoa: (globalThis as any).btoa,
+  };
+  const builtinModules = [
+    "assert", "async_hooks", "buffer", "constants", "crypto", "diagnostics_channel", "dns", "dns/promises",
+    "events", "fs", "http", "https", "module", "net", "os", "path", "perf_hooks", "process", "querystring",
+    "readline", "stream", "stream/consumers", "stream/web", "string_decoder", "timers", "timers/promises",
+    "tls", "tty", "url", "util", "v8", "worker_threads", "zlib",
+  ];
+  const builtinSet = new Set(builtinModules);
   const moduleShim: any = {
-    builtinModules: [
-      "assert", "async_hooks", "buffer", "constants", "crypto", "diagnostics_channel", "dns", "events", "fs", "http", "https",
-      "module", "net", "os", "path", "perf_hooks", "process", "querystring", "readline", "stream", "string_decoder",
-      "timers", "timers/promises", "tls", "tty", "url", "util", "v8", "worker_threads", "zlib",
-    ],
+    builtinModules: [...builtinModules],
     createRequire: () => requireFn,
+    isBuiltin(name: string) {
+      const key = String(name || "").replace(/^node:/, "");
+      return builtinSet.has(key);
+    },
+    syncBuiltinESMExports() {},
     wrapper: ["", "exports", "require", "module", "__filename", "__dirname"],
+  };
+  const streamWebModule = {
+    ReadableStream: (globalThis as any).ReadableStream,
+    WritableStream: (globalThis as any).WritableStream,
+    TransformStream: (globalThis as any).TransformStream,
+    ByteLengthQueuingStrategy: (globalThis as any).ByteLengthQueuingStrategy,
+    CountQueuingStrategy: (globalThis as any).CountQueuingStrategy,
+    TextEncoderStream: (globalThis as any).TextEncoderStream,
+    TextDecoderStream: (globalThis as any).TextDecoderStream,
+    CompressionStream: (globalThis as any).CompressionStream,
+    DecompressionStream: (globalThis as any).DecompressionStream,
+  };
+  const streamConsumersModule = {
+    async buffer(stream: any) {
+      const chunks: Buffer[] = [];
+      for await (const chunk of stream as any) {
+        chunks.push(typeof chunk === "string" ? Buffer.from(chunk) : Buffer.from(chunk));
+      }
+      return Buffer.concat(chunks);
+    },
+    async text(stream: any) {
+      return (await streamConsumersModule.buffer(stream)).toString("utf8");
+    },
+    async json(stream: any) {
+      return JSON.parse(await streamConsumersModule.text(stream));
+    },
+    async arrayBuffer(stream: any) {
+      const buf = await streamConsumersModule.buffer(stream);
+      return buf.buffer.slice(buf.byteOffset, buf.byteOffset + buf.byteLength);
+    },
+    async bytes(stream: any) {
+      const buf = await streamConsumersModule.buffer(stream);
+      return new Uint8Array(buf.buffer, buf.byteOffset, buf.byteLength).slice();
+    },
   };
 
   const directModules: Record<string, any> = {
@@ -1622,6 +1750,9 @@ export function installShims(
     net: netShim,
     tls: tlsShim,
     dns: dnsShim,
+    "dns/promises": dnsShim.promises,
+    "stream/web": streamWebModule,
+    "stream/consumers": streamConsumersModule,
     process: processObj,
     assert: assertModule,
     "assert/strict": assertModule,
@@ -1756,10 +1887,25 @@ export function installShims(
         mod.exports = JSON.parse(String(fsModule.readFileSync(filename, "utf8")));
       } else {
         let code = String(fsModule.readFileSync(filename, "utf8"));
+        const dir = pathModule.dirname(filename);
+        const parseExportList = (names: string) => {
+          const out: { local: string; remote: string }[] = [];
+          const cleaned = names.replace(/\/\*[\s\S]*?\*\//g, " ").replace(/\/\/[^\n]*/g, " ");
+          for (const part of cleaned.split(",")) {
+            const p = part.trim();
+            if (!p) continue;
+            const m = /^([A-Za-z_$][\w$]*)\s+as\s+([A-Za-z_$][\w$]*)$/.exec(p);
+            if (m) out.push({ local: m[1], remote: m[2] });
+            else if (/^[A-Za-z_$][\w$]*$/.test(p)) out.push({ local: p, remote: p });
+          }
+          return out;
+        };
         // Minimal ESM-to-CommonJS rewrite for simple local modules.
-        if (/^\s*(?:import|export)\s/m.test(code)) {
+        if (/^\s*(?:import|export)\s/m.test(code) || /\bimport\s*\(/.test(code) || /\bimport\.meta\b/.test(code)) {
           const exportedNames: string[] = [];
-          code = code.replace(/import\.meta\.url/g, JSON.stringify("file://" + filename));
+          let reexportSeq = 0;
+          code = code.replace(/\bimport\.meta\b/g, "__rmoMeta");
+          code = code.replace(/\bimport\s*\(/g, "__rmoImport(");
           code = code.replace(
             /^\s*import\s+([\s\S]*?)\s+from\s+["']([^"']+)["'];?/gm,
             (_m, clause: string, spec: string) => {
@@ -1786,16 +1932,24 @@ export function installShims(
             }
           );
           code = code.replace(/^\s*import\s+["']([^"']+)["'];?/gm, (_m, spec: string) => `require(${JSON.stringify(spec)});`);
-          code = code.replace(/^\s*export\s+default\s+/gm, "module.exports.default = ");
-          code = code.replace(/^\s*export\s+\{([^}]*)\};?/gm, (_m, names: string) => {
-            for (const part of names.split(",")) {
-              const p = part.trim();
-              if (!p) continue;
-              const m2 = /^(\S+)\s+as\s+(\S+)$/.exec(p);
-              const local = m2 ? m2[1] : p;
-              const remote = m2 ? m2[2] : p;
-              exportedNames.push(`${remote}:${local}`);
+          code = code.replace(
+            /^(\s*)export\s+\*\s+as\s+([A-Za-z_$][\w$]*)\s+from\s+["']([^"']+)["'];?/gm,
+            (_m, _indent: string, ns: string, spec: string) => `exports[${JSON.stringify(ns)}] = require(${JSON.stringify(spec)});`
+          );
+          code = code.replace(
+            /^(\s*)export\s*\{([^}]*)\}\s*from\s*["']([^"']+)["'];?/gm,
+            (_m, _indent: string, names: string, spec: string) => {
+              const tmp = `__rmo_reexport_${++reexportSeq}`;
+              const lines = [`const ${tmp} = require(${JSON.stringify(spec)});`];
+              for (const p of parseExportList(names)) {
+                lines.push(`exports[${JSON.stringify(p.remote)}] = ${tmp}[${JSON.stringify(p.local)}];`);
+              }
+              return lines.join(" ");
             }
+          );
+          code = code.replace(/^\s*export\s+default\s+/gm, "module.exports.default = ");
+          code = code.replace(/^\s*export\s*\{([^}]*)\};?/gm, (_m, names: string) => {
+            for (const p of parseExportList(names)) exportedNames.push(`${p.remote}:${p.local}`);
             return "";
           });
           code = code.replace(
@@ -1808,14 +1962,30 @@ export function installShims(
           code = code.replace(/^(\s*)export\s+\*\s+from\s+["']([^"']+)["'];?/gm, (_m, _indent: string, spec: string) => `Object.assign(exports, require(${JSON.stringify(spec)}));`);
           if (exportedNames.length) {
             code += "\n" + exportedNames.map((e) => {
-              const [remote, local] = e.split(":");
+              const sep = e.indexOf(":");
+              const remote = sep >= 0 ? e.slice(0, sep) : e;
+              const local = sep >= 0 ? e.slice(sep + 1) : e;
               return remote === local ? `exports.${local} = ${local};` : `exports[${JSON.stringify(remote)}] = ${local};`;
             }).join("\n");
           }
         }
-        const dir = pathModule.dirname(filename);
+        const localImport = (spec: any) => Promise.resolve().then(() => requireFrom(String(spec), dir));
+        const localResolve = (spec: any) => {
+          const resolved = resolveModuleFile(String(spec), dir);
+          return resolved ? "file://" + resolved : String(spec);
+        };
+        const localMeta = {
+          url: "file://" + filename,
+          dirname: dir,
+          filename,
+          resolve: localResolve,
+          env: {},
+        };
         const localRequire: any = (name: string) => requireFrom(name, dir);
-        localRequire.resolve = (name: string) => resolveModuleFile(String(name), dir) ?? String(name);
+        localRequire.resolve = Object.assign(
+          (name: string) => resolveModuleFile(String(name), dir) ?? String(name),
+          { paths: () => [] }
+        );
         localRequire.cache = moduleCache;
         const fn = new Function(
           "exports",
@@ -1826,9 +1996,25 @@ export function installShims(
           "global",
           "process",
           "Buffer",
+          "__rmoImport",
+          "__rmoResolve",
+          "__rmoMeta",
           code + "\n//# sourceURL=" + filename
         );
-        fn.call(mod.exports, mod.exports, localRequire, mod, filename, dir, w, processObj, Buffer);
+        fn.call(
+          mod.exports,
+          mod.exports,
+          localRequire,
+          mod,
+          filename,
+          dir,
+          w,
+          processObj,
+          Buffer,
+          localImport,
+          localResolve,
+          localMeta
+        );
       }
       mod.loaded = true;
       return mod.exports;
@@ -1863,7 +2049,10 @@ export function installShims(
     return lazyStub(key);
   };
   const requireFn: any = (name: string) => requireFrom(name);
-  requireFn.resolve = (name: string) => resolveModuleFile(String(name)) ?? String(name);
+  requireFn.resolve = Object.assign(
+    (name: string) => resolveModuleFile(String(name)) ?? String(name),
+    { paths: () => [] }
+  );
   requireFn.cache = moduleCache;
 
   w.require = requireFn;

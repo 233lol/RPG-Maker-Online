@@ -111,6 +111,7 @@ declare global {
       const parent = opener && opener.__RMO__;
       if (parent) {
         installStorageScope(parent.boot?.game?.key, parent.boot?.base);
+        installPathModeAssetRewrite((parent.boot?.base || "").replace(/\/+$/, ""));
         const w = window as any;
         for (const key of ["require", "process", "nw", "Buffer"]) {
           try {
@@ -137,7 +138,10 @@ declare global {
     }
     if (typeof (window as any).__RMO__ === "undefined") {
       const inferred = inferRouteFromScript();
-      if (inferred) installStorageScope(inferred.key, inferred.base);
+      if (inferred) {
+        installStorageScope(inferred.key, inferred.base);
+        installPathModeAssetRewrite(inferred.base);
+      }
     }
     return;
   }

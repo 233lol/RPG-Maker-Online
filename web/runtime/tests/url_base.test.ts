@@ -140,6 +140,34 @@ test("installPathModeAssetRewrite wraps fetch once and rewrites strings and URL 
   }
 });
 
+test("installPathModeAssetRewrite wraps CSSStyleSheet CSSOM methods", () => {
+  const prevWindow = (globalThis as any).window;
+  class FakeSheet {
+    rules: string[] = [];
+    css = "";
+    insertRule(css: string) {
+      this.rules.push(css);
+      return 0;
+    }
+    replaceSync(css: string) {
+      this.css = css;
+    }
+  }
+  (globalThis as any).window = { fetch: async () => ({ ok: true }), CSSStyleSheet: FakeSheet };
+  try {
+    installPathModeAssetRewrite("/play/key1");
+    installPathModeAssetRewrite("/play/key1");
+    const sheet = new FakeSheet();
+    sheet.insertRule(".a{background:url(/img/a.png)}");
+    sheet.replaceSync(".b{background:url('/data/b.json')}");
+    assert.deepEqual(sheet.rules, [".a{background:url(/play/key1/img/a.png)}"]);
+    assert.equal(sheet.css, ".b{background:url('/play/key1/data/b.json')}");
+  } finally {
+    if (prevWindow === undefined) delete (globalThis as any).window;
+    else (globalThis as any).window = prevWindow;
+  }
+});
+
 test("installPathModeAssetRewrite wraps DOM src properties", () => {
   const prevWindow = (globalThis as any).window;
   class FakeImage {

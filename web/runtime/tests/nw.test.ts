@@ -143,7 +143,67 @@ test("node shims cover string_decoder, util, assert, os, process and helper modu
     assert.ok(mod.builtinModules.includes("string_decoder"));
     assert.ok(mod.builtinModules.includes("timers"));
     assert.ok(mod.builtinModules.includes("async_hooks"));
+    assert.ok(mod.builtinModules.includes("stream/web"));
+    assert.equal(mod.isBuiltin("node:fs"), true);
+    assert.equal(mod.isBuiltin("not-a-real-module"), false);
+    assert.deepEqual(require.resolve.paths("x"), []);
     assert.equal(typeof require("perf_hooks").performance.now(), "number");
+
+    assert.equal(require("buffer").Blob, (globalThis as any).Blob);
+    assert.equal(typeof require("stream/web").ReadableStream, "function");
+    const { Readable } = require("stream");
+    const collected = await require("stream/consumers").text(Readable.from([Buffer.from("hi "), Buffer.from("there")]));
+    assert.equal(collected, "hi there");
+    assert.deepEqual(await require("stream/consumers").json(Readable.from([Buffer.from('{"a":7}')])), { a: 7 });
+    assert.equal((await require("dns/promises").lookup("127.0.0.1")).address, "127.0.0.1");
+    assert.equal(typeof require("util").inspect.custom, "symbol");
+    assert.equal(typeof require("util").formatWithOptions, "function");
+    assert.equal(require("util").isNullOrUndefined(null), true);
+    assert.equal(process.env.NODE_ENV, "production");
+    assert.equal(typeof process.getuid(), "number");
+    const rb = Buffer.alloc(4);
+    const filled = await new Promise((resolve) => require("crypto").randomFill(rb, (err: any, out: any) => resolve(err ? null : out)));
+    assert.equal(filled, rb);
+  } finally {
+    if (prevWindow === undefined) delete (globalThis as any).window;
+    else (globalThis as any).window = prevWindow;
+  }
+});
+
+test("nw require supports ESM re-exports, dynamic import and import.meta", async () => {
+  const prevWindow = (globalThis as any).window;
+  (globalThis as any).window = { innerWidth: 640, innerHeight: 480 };
+  try {
+    const files: Record<string, Uint8Array> = {
+      "js/base.mjs": new TextEncoder().encode(
+        "export const answer = 42;\nexport default { kind: 'base' };\n"
+      ),
+      "js/reexports.mjs": new TextEncoder().encode(
+        "export { answer as value, default as def } from './base.mjs';\nexport * as ns from './base.mjs';\n"
+      ),
+      "js/meta.mjs": new TextEncoder().encode(
+        "export const info = { url: import.meta.url, dirname: import.meta.dirname, filename: import.meta.filename, resolved: import.meta.resolve('./base.mjs') };\nexport async function load() { const mod = await import('./base.mjs'); return mod.answer + (mod.default ? 1 : 0); }\n"
+      ),
+    };
+    const vfs = new VirtualFS("/rpg", "/rpg/www", [], (rel) => files[rel] ?? null);
+    const fs = createFS(vfs, () => {});
+    const warnings: string[] = [];
+    const { require } = installShims(
+      { game: { name: "G" }, virtual: { root: "/rpg", webroot: "/rpg/www" } },
+      fs,
+      { quit() {}, warn: (m) => warnings.push(m) }
+    );
+    const reexports = require("/rpg/www/js/reexports.mjs");
+    assert.equal(reexports.value, 42);
+    assert.deepEqual(reexports.def, { kind: "base" });
+    assert.equal(reexports.ns.answer, 42);
+    const meta = require("/rpg/www/js/meta.mjs");
+    assert.equal(meta.info.url, "file:///rpg/www/js/meta.mjs");
+    assert.equal(meta.info.dirname, "/rpg/www/js");
+    assert.equal(meta.info.filename, "/rpg/www/js/meta.mjs");
+    assert.equal(meta.info.resolved, "file:///rpg/www/js/base.mjs");
+    assert.equal(await meta.load(), 43);
+    assert.deepEqual(warnings, []);
   } finally {
     if (prevWindow === undefined) delete (globalThis as any).window;
     else (globalThis as any).window = prevWindow;
@@ -222,6 +282,15 @@ test("nw shims provide clipboard text, process stdio and EventEmitter helpers", 
 
     assert.equal(nw.App.dataPath, "/rpg/www/cheat-settings");
     assert.equal(fs.statSync(nw.App.dataPath).isDirectory(), true);
+    let appEvent = 0;
+    nw.App.on("open", () => appEvent++);
+    nw.App.emit("open", "file.txt");
+    assert.equal(appEvent, 1);
+    assert.equal(nw.Window.getAll().length, 1);
+    assert.equal(nw.Screen.screens.length, 1);
+    assert.equal(typeof nw.Screen.screens[0].bounds.width, "number");
+    nw.Screen.Init();
+    assert.equal(nw.Screen.on("displayAdded", () => {}), nw.Screen);
     const item = new nw.MenuItem({ label: "Open", click: () => {} });
     const menu = new nw.Menu();
     menu.append(item);
