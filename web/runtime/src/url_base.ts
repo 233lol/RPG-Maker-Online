@@ -44,9 +44,32 @@ export function rewritePathModeRequestUrl(raw: string, base: string): string {
   return rewritePathModeAssetUrl(raw, base);
 }
 
+// Rewrites root-absolute url(...) and @import references inside CSS text.
+// Relative, data:, fragment, reserved manager/runtime, external and already
+// prefixed URLs are left untouched (rewritePathModeAssetUrl returns them as-is).
+export function rewritePathModeCss(css: string, base: string): string {
+  const root = String(base || "").replace(/\/+$/, "");
+  if (!root || !css) return css;
+  let out = css.replace(/url\(\s*("(?:[^"\\]|\\.)*"|'(?:[^'\\]|\\.)*'|[^)]*?)\s*\)/gi, (m, token: string) => {
+    const inner = token.trim();
+    if (!inner) return m;
+    const quote = inner[0] === '"' || inner[0] === "'" ? inner[0] : "";
+    const value = quote ? inner.slice(1, -1) : inner;
+    if (!value || value.startsWith("#") || value.startsWith("data:")) return m;
+    const rewritten = rewritePathModeAssetUrl(value, root);
+    if (rewritten === value) return m;
+    return `url(${quote ? quote + rewritten + quote : rewritten})`;
+  });
+  out = out.replace(/(@import\s+)(["'])([^"']+)\2/gi, (m, prefix: string, quote: string, value: string) => {
+    const rewritten = rewritePathModeAssetUrl(value, root);
+    return rewritten === value ? m : `${prefix}${quote}${rewritten}${quote}`;
+  });
+  return out;
+}
+
 // Installs runtime-side URL rewriting for path mode. Covers XMLHttpRequest
-// (used by RPG Maker's ResourceHandler and most plugins), fetch, and DOM
-// src properties. CSS url(/...) references are not intercepted.
+// (used by RPG Maker's ResourceHandler and most plugins), fetch, DOM src
+// properties and dynamically inserted CSS (<style>, CSSOM insertRule/replace).
 export function installPathModeAssetRewrite(base: string): void {
   const root = String(base || "").replace(/\/+$/, "");
   if (!root || typeof window === "undefined") return;
@@ -132,4 +155,74 @@ export function installPathModeAssetRewrite(base: string): void {
   wrapSrcProperty("HTMLMediaElement", "HTMLMediaElement", "src");
   wrapSrcProperty("HTMLScriptElement", "HTMLScriptElement", "src");
   wrapSrcProperty("HTMLSourceElement", "HTMLSourceElement", "src");
+
+  // Dynamic stylesheets/CSSOM may add root-absolute asset URLs after load.
+  try {
+    const proto: any = (window as any).CSSStyleSheet && (window as any).CSSStyleSheet.prototype;
+    if (proto) {
+      const wrapCssMethod = (name: string) => {
+        const orig = proto[name];
+        if (typeof orig !== "function" || orig.__rmoPathBaseCssWrapped) return;
+        const wrapped = function (this: any, cssText: any, ...rest: any[]) {
+          const next = typeof cssText === "string" ? rewritePathModeCss(cssText, root) : cssText;
+          return orig.call(this, next, ...rest);
+        };
+        (wrapped as any).__rmoPathBaseCssWrapped = true;
+        proto[name] = wrapped;
+      };
+      wrapCssMethod("insertRule");
+      wrapCssMethod("replaceSync");
+      wrapCssMethod("replace");
+    }
+  } catch {
+    /* ignore */
+  }
+  try {
+    const doc: any = typeof document !== "undefined" ? document : null;
+    const MO: any = (window as any).MutationObserver || (typeof MutationObserver !== "undefined" ? MutationObserver : null);
+    if (doc && MO && !(window as any).__rmoPathBaseStyleObserver) {
+      const rewriteStyleEl = (el: any) => {
+        if (!el || el.nodeType !== 1 || String(el.tagName || "").toUpperCase() !== "STYLE") return;
+        if (el.__rmoPathBaseRewriting) return;
+        const text = el.textContent || "";
+        const next = rewritePathModeCss(text, root);
+        if (next !== text) {
+          el.__rmoPathBaseRewriting = true;
+          try {
+            el.textContent = next;
+          } finally {
+            el.__rmoPathBaseRewriting = false;
+          }
+        }
+      };
+      const scanNode = (node: any) => {
+        if (!node) return;
+        if (node.nodeType === 1) {
+          rewriteStyleEl(node);
+          if (typeof node.querySelectorAll === "function") node.querySelectorAll("style").forEach(rewriteStyleEl);
+        } else if (node.nodeType === 3 && node.parentElement) {
+          rewriteStyleEl(node.parentElement);
+        }
+      };
+      const observer = new MO((records: any[]) => {
+        for (const record of records) {
+          if (record.type === "childList") {
+            if (record.addedNodes) record.addedNodes.forEach(scanNode);
+          } else if (record.type === "characterData") {
+            scanNode(record.target);
+          } else if (record.type === "attributes") {
+            rewriteStyleEl(record.target);
+          }
+        }
+      });
+      const target = doc.documentElement || doc;
+      if (target && typeof observer.observe === "function") {
+        observer.observe(target, { childList: true, subtree: true, characterData: true, attributes: true });
+        (window as any).__rmoPathBaseStyleObserver = observer;
+        if (typeof doc.querySelectorAll === "function") doc.querySelectorAll("style").forEach(rewriteStyleEl);
+      }
+    }
+  } catch {
+    /* ignore */
+  }
 }

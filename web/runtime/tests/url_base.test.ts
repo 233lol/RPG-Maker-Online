@@ -1,6 +1,34 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { rewritePathModeAssetUrl, installPathModeAssetRewrite } from "../src/url_base.ts";
+import { rewritePathModeAssetUrl, rewritePathModeCss, installPathModeAssetRewrite } from "../src/url_base.ts";
+
+test("rewritePathModeCss prefixes root-absolute url() and @import references", () => {
+  const base = "/play/key1";
+  const css = [
+    `.a { background: url(/img/a.png); }`,
+    `.b { background: url("/audio/b.ogg?v=1"); }`,
+    `.c { background: url('/data/c.json'); }`,
+    `.d { background: url(data:image/png;base64,AAA); }`,
+    `.e { background: url(https://cdn.example.com/x.png); }`,
+    `.f { background: url(/play/key1/img/already.png); }`,
+    `.g { background: url(/api/v1/status); }`,
+    `.h { background: url(relative.png); }`,
+    `@import "/ui/theme.css";`,
+    `@import url(/data/x.css);`,
+  ].join("\n");
+  const out = rewritePathModeCss(css, base);
+  assert.ok(out.includes(`url(/play/key1/img/a.png)`));
+  assert.ok(out.includes(`url("/play/key1/audio/b.ogg?v=1")`));
+  assert.ok(out.includes(`url('/play/key1/data/c.json')`));
+  assert.ok(out.includes(`url(data:image/png;base64,AAA)`));
+  assert.ok(out.includes(`url(https://cdn.example.com/x.png)`));
+  assert.ok(out.includes(`url(/play/key1/img/already.png)`));
+  assert.ok(out.includes(`url(/api/v1/status)`));
+  assert.ok(out.includes(`url(relative.png)`));
+  assert.ok(out.includes(`@import "/play/key1/ui/theme.css"`));
+  assert.ok(out.includes(`@import url(/play/key1/data/x.css)`));
+  assert.equal(rewritePathModeCss(css, ""), css);
+});
 
 test("rewritePathModeAssetUrl prefixes root-absolute asset paths", () => {
   assert.equal(rewritePathModeAssetUrl("/img/pictures/a.png", "/play/abc123"), "/play/abc123/img/pictures/a.png");

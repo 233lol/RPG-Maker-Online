@@ -1333,6 +1333,241 @@ export function installShims(
     monitorEventLoopDelay: () => ({ enable() {}, disable() {}, reset() {}, percentile: () => 0, min: 0, max: 0, mean: 0, stddev: 0 }),
     constants: { NODE_PERFORMANCE_GC_MAJOR: 4, NODE_PERFORMANCE_GC_MINOR: 1, NODE_PERFORMANCE_GC_INCREMENTAL: 8, NODE_PERFORMANCE_GC_WEAKCB: 16 },
   };
+  const wrapTimer = (id: any, clearFn: (id: any) => void) => {
+    const handle: any = {
+      ref() { return handle; },
+      unref() { return handle; },
+      hasRef() { return true; },
+      refresh: () => {
+        clearFn(id);
+        return handle;
+      },
+      [Symbol.toPrimitive]: () => id,
+    };
+    return handle;
+  };
+  const clearWrappedTimer = (handle: any, clearFn: (id: any) => void) => {
+    if (!handle) return;
+    const id = typeof handle === "object" && "_rmoId" in handle ? handle._rmoId : handle;
+    clearFn(id);
+  };
+  const makeTimerHandle = (id: any, clearFn: (id: any) => void) => {
+    const h = wrapTimer(id, clearFn);
+    h._rmoId = id;
+    return h;
+  };
+  const timersModule: any = {
+    setTimeout(fn: any, ms?: number, ...args: any[]) {
+      const id = setTimeout(fn, ms, ...args);
+      return makeTimerHandle(id, (x) => clearTimeout(x));
+    },
+    clearTimeout(handle: any) {
+      clearWrappedTimer(handle, (x) => clearTimeout(x));
+    },
+    setInterval(fn: any, ms?: number, ...args: any[]) {
+      const id = setInterval(fn, ms, ...args);
+      return makeTimerHandle(id, (x) => clearInterval(x));
+    },
+    clearInterval(handle: any) {
+      clearWrappedTimer(handle, (x) => clearInterval(x));
+    },
+    setImmediate(fn: any, ...args: any[]) {
+      const id = setTimeout(fn, 0, ...args);
+      return makeTimerHandle(id, (x) => clearTimeout(x));
+    },
+    clearImmediate(handle: any) {
+      clearWrappedTimer(handle, (x) => clearTimeout(x));
+    },
+  };
+  const timersPromises = {
+    setTimeout(delay = 0, value?: any, options?: { signal?: AbortSignal }) {
+      return new Promise((resolve, reject) => {
+        if (options?.signal?.aborted) {
+          reject(new Error("The operation was aborted"));
+          return;
+        }
+        const id = setTimeout(() => resolve(value), delay);
+        options?.signal?.addEventListener("abort", () => {
+          clearTimeout(id);
+          reject(new Error("The operation was aborted"));
+        }, { once: true });
+      });
+    },
+    setImmediate(value?: any, options?: { signal?: AbortSignal }) {
+      return timersPromises.setTimeout(0, value, options);
+    },
+    async *setInterval(delay = 0, value?: any, options?: { signal?: AbortSignal }) {
+      while (!options?.signal?.aborted) {
+        await timersPromises.setTimeout(delay, undefined, options).catch(() => undefined);
+        if (options?.signal?.aborted) break;
+        yield value;
+      }
+    },
+  };
+  timersModule.promises = timersPromises;
+
+  class AsyncLocalStorage {
+    private store: any = undefined;
+    getStore() {
+      return this.store;
+    }
+    run(store: any, fn: Function, ...args: any[]) {
+      const prev = this.store;
+      this.store = store;
+      try {
+        const result = fn(...args);
+        if (result && typeof result.then === "function") {
+          return result.finally(() => {
+            this.store = prev;
+          });
+        }
+        this.store = prev;
+        return result;
+      } catch (e) {
+        this.store = prev;
+        throw e;
+      }
+    }
+    enterWith(store: any) {
+      this.store = store;
+    }
+    exit(fn: Function, ...args: any[]) {
+      const prev = this.store;
+      this.store = undefined;
+      try {
+        return fn(...args);
+      } finally {
+        this.store = prev;
+      }
+    }
+    bind(fn: Function) {
+      const captured = this.store;
+      return (...args: any[]) => {
+        const prev = this.store;
+        this.store = captured;
+        try {
+          return fn(...args);
+        } finally {
+          this.store = prev;
+        }
+      };
+    }
+    snapshot() {
+      const captured = this.store;
+      return () => {
+        this.store = captured;
+      };
+    }
+    disable() {
+      this.store = undefined;
+    }
+    static bind<T extends Function>(fn: T) {
+      return fn;
+    }
+    static snapshot() {
+      return () => {};
+    }
+  }
+  class AsyncResource extends SimpleEmitter {
+    type: string;
+    constructor(type?: string) {
+      super();
+      this.type = type || "generic";
+    }
+    runInAsyncScope(fn: Function, thisArg?: any, ...args: any[]) {
+      return fn.apply(thisArg, args);
+    }
+    asyncId() {
+      return 1;
+    }
+    triggerAsyncId() {
+      return 0;
+    }
+    emitDestroy() {
+      return this;
+    }
+    bind(fn: Function) {
+      return this.runInAsyncScope.bind(this, fn);
+    }
+  }
+  const asyncHooksModule = {
+    AsyncLocalStorage,
+    AsyncResource,
+    executionAsyncId: () => 1,
+    triggerAsyncId: () => 0,
+    executionAsyncResource: () => new AsyncResource("execution"),
+    createHook: () => {
+      const hook: any = {
+        enable() { return hook; },
+        disable() { return hook; },
+        init() {},
+        before() {},
+        after() {},
+        destroy() {},
+        promiseResolve() {},
+      };
+      return hook;
+    },
+    constants: { NODE_ASYNC_ID_INDEX: 0, NODE_ASYNC_TRIGGER_ID_SYMBOL: Symbol("triggerAsyncId") },
+  };
+  const v8Module = {
+    serialize(value: any) {
+      let text: string;
+      try {
+        text = JSON.stringify(value);
+      } catch (e) {
+        throw new Error(`Failed to serialize value: ${e}`);
+      }
+      if (text === undefined) text = "null";
+      return Buffer.from(text, "utf8");
+    },
+    deserialize(buffer: any) {
+      const bytes = buffer instanceof Uint8Array
+        ? buffer
+        : ArrayBuffer.isView(buffer)
+          ? new Uint8Array(buffer.buffer, buffer.byteOffset, buffer.byteLength)
+          : new Uint8Array(buffer);
+      return JSON.parse(Buffer.from(bytes as any).toString("utf8"));
+    },
+    getHeapStatistics() {
+      const mem = (globalThis as any).performance && (globalThis as any).performance.memory;
+      const used = mem && typeof mem.usedJSHeapSize === "number" ? mem.usedJSHeapSize : 0;
+      const total = mem && typeof mem.totalJSHeapSize === "number" ? mem.totalJSHeapSize : used;
+      const limit = mem && typeof mem.jsHeapSizeLimit === "number" ? mem.jsHeapSizeLimit : 0;
+      return {
+        total_heap_size: total,
+        total_heap_size_executable: 0,
+        total_physical_size: total,
+        total_available_size: Math.max(0, limit - used),
+        used_heap_size: used,
+        heap_size_limit: limit,
+        malloced_memory: 0,
+        peak_malloced_memory: 0,
+        does_zap_garbage: 0,
+        number_of_native_contexts: 1,
+        number_of_detached_contexts: 0,
+      };
+    },
+    getHeapSpaceStatistics: () => [],
+    cachedDataVersionTag: () => 0,
+    setFlagsFromString() {},
+  };
+  const workerThreadsModule = {
+    isMainThread: true,
+    threadId: 0,
+    workerData: null,
+    parentPort: null,
+    resourceLimits: {},
+    Worker: class Worker extends SimpleEmitter {
+      constructor() {
+        super();
+        throw new Error("worker_threads.Worker is not supported in RMO");
+      }
+    },
+    MessageChannel: (globalThis as any).MessageChannel,
+    MessagePort: (globalThis as any).MessagePort,
+    receiveMessageOnPort: () => undefined,
+  };
   const constantsModule = {
     F_OK: 0, R_OK: 4, W_OK: 2, X_OK: 1,
     S_IFMT: 0o170000, S_IFREG: 0o100000, S_IFDIR: 0o040000, S_IFLNK: 0o120000, S_IFIFO: 0o010000, S_IFSOCK: 0o140000,
@@ -1349,9 +1584,9 @@ export function installShims(
   const bufferModule = { Buffer, SlowBuffer: Buffer, INSPECT_MAX_BYTES: 50, kMaxLength: 0x7fffffff };
   const moduleShim: any = {
     builtinModules: [
-      "assert", "buffer", "constants", "crypto", "diagnostics_channel", "dns", "events", "fs", "http", "https",
+      "assert", "async_hooks", "buffer", "constants", "crypto", "diagnostics_channel", "dns", "events", "fs", "http", "https",
       "module", "net", "os", "path", "perf_hooks", "process", "querystring", "readline", "stream", "string_decoder",
-      "tls", "tty", "url", "util", "zlib",
+      "timers", "timers/promises", "tls", "tty", "url", "util", "v8", "worker_threads", "zlib",
     ],
     createRequire: () => requireFn,
     wrapper: ["", "exports", "require", "module", "__filename", "__dirname"],
@@ -1396,6 +1631,11 @@ export function installShims(
     tty: ttyModule,
     diagnostics_channel: diagnosticsChannelModule,
     perf_hooks: perfHooksModule,
+    timers: timersModule,
+    "timers/promises": timersPromises,
+    async_hooks: asyncHooksModule,
+    v8: v8Module,
+    worker_threads: workerThreadsModule,
     module: moduleShim,
   };
 

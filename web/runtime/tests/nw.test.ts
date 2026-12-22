@@ -124,9 +124,25 @@ test("node shims cover string_decoder, util, assert, os, process and helper modu
     channel.unsubscribe(sub);
     assert.equal(dc.hasSubscribers("test-channel"), false);
 
+    assert.equal(require("v8").deserialize(require("v8").serialize({ a: [1, "二"] })).a[1], "二");
+    assert.equal(require("worker_threads").isMainThread, true);
+    assert.equal(typeof require("timers").setTimeout, "function");
+    assert.equal(await require("timers/promises").setTimeout(1, "tick"), "tick");
+    const timerHandle = require("timers").setTimeout(() => {}, 1000);
+    assert.equal(typeof timerHandle.unref, "function");
+    require("timers").clearTimeout(timerHandle);
+    const als = new (require("async_hooks").AsyncLocalStorage)();
+    assert.equal(als.run("outer", () => als.getStore()), "outer");
+    assert.equal(als.run("inner", () => als.getStore()), "inner");
+    assert.equal(als.getStore(), undefined);
+    const bound = als.run("ctx", () => als.bind(() => als.getStore()));
+    assert.equal(bound(), "ctx");
+
     const mod = require("module");
     assert.equal(typeof mod.createRequire("x"), "function");
     assert.ok(mod.builtinModules.includes("string_decoder"));
+    assert.ok(mod.builtinModules.includes("timers"));
+    assert.ok(mod.builtinModules.includes("async_hooks"));
     assert.equal(typeof require("perf_hooks").performance.now(), "number");
   } finally {
     if (prevWindow === undefined) delete (globalThis as any).window;
