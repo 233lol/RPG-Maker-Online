@@ -39,6 +39,7 @@ export interface GameSummary {
   description: string;
   tags: string;
   enabled: boolean;
+  access_mode?: "public" | "restricted" | string;
   has_icon: boolean;
   favorite: boolean;
   last_played_at: number | null;

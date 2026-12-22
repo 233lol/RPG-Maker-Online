@@ -329,6 +329,50 @@ async function main() {
   assert.deepEqual(access.group_ids, []);
   console.log("  new interactions OK");
 
+  // Admin game list: access badges, filter, and quick public/restricted switch.
+  await page.goto(`${BASE}/admin/games`, { waitUntil: "networkidle" });
+  await page.waitForSelector(".games-panel .el-table__row");
+  let mzRow = page.locator(".games-panel .el-table__body-wrapper .el-table__row").filter({ hasText: mz.name });
+  await mzRow.waitFor({ state: "visible" });
+  assert.ok((await mzRow.innerText()).includes("所有玩家"), "game row shows public access badge");
+  await mzRow.getByRole("button", { name: "设为受限" }).click();
+  const restrictBox = page.locator(".el-message-box").filter({ hasText: "设为指定玩家" });
+  await restrictBox.waitFor({ state: "visible" });
+  await restrictBox.getByRole("button", { name: "继续" }).click();
+  await page.locator(".el-message").filter({ hasText: "已将访问权限设为指定玩家" }).waitFor({ timeout: 10000 });
+  await page.waitForFunction((name) => {
+    const rows = [...document.querySelectorAll(".games-panel .el-table__body-wrapper .el-table__row")];
+    const row = rows.find((el) => (el.textContent || "").includes(name));
+    return !!row && (row.textContent || "").includes("指定玩家");
+  }, mz.name, { timeout: 5000 });
+  await page.locator(".games-head-actions .el-radio-button").filter({ hasText: "指定玩家" }).click();
+  await page.waitForFunction(() => document.querySelectorAll(".games-panel .el-table__body-wrapper .el-table__row").length === 1, null, {
+    timeout: 5000,
+  });
+  await page.locator(".games-panel .el-radio-button").filter({ hasText: "所有玩家" }).click();
+  await page.waitForFunction(() => document.querySelectorAll(".games-panel .el-table__body-wrapper .el-table__row").length === 1, null, {
+    timeout: 5000,
+  });
+  await page.locator(".games-panel .el-radio-button").filter({ hasText: "全部" }).click();
+  await page.waitForFunction(() => document.querySelectorAll(".games-panel .el-table__body-wrapper .el-table__row").length === 2, null, {
+    timeout: 5000,
+  });
+  mzRow = page.locator(".games-panel .el-table__body-wrapper .el-table__row").filter({ hasText: mz.name });
+  await mzRow.getByRole("button", { name: "设为公开" }).click();
+  const publicBox = page.locator(".el-message-box").filter({ hasText: "设为所有玩家" });
+  await publicBox.waitFor({ state: "visible" });
+  await publicBox.getByRole("button", { name: "继续" }).click();
+  await page.locator(".el-message").filter({ hasText: "已将访问权限设为所有玩家" }).waitFor({ timeout: 10000 });
+  access = await (await req.get(`${BASE}/api/v1/admin/games/${mz.id}/access`)).json();
+  assert.equal(access.access_mode, "public");
+  await page.locator(".games-head-actions .el-radio-button").filter({ hasText: "指定玩家" }).click();
+  await page.locator(".games-panel").getByText("没有符合筛选条件的游戏").waitFor({ timeout: 5000 });
+  await page.getByRole("button", { name: "显示全部" }).click();
+  await page.waitForFunction(() => document.querySelectorAll(".games-panel .el-table__body-wrapper .el-table__row").length === 2, null, {
+    timeout: 5000,
+  });
+  console.log("  admin game access actions OK");
+
   // ---------- 4. Path-mode game runtime + settings/storage ----------
   console.log("[4] path-mode game runtime UI");
   const gameContext = await browser.newContext({

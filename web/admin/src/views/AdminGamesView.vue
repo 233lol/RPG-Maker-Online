@@ -13,6 +13,12 @@ const info = ref<AdminInfo | null>(null);
 const games = ref<GameSummary[]>([]);
 const loadingGames = ref(true);
 const gamesError = ref("");
+const accessFilter = ref<"all" | "public" | "restricted">("all");
+const publicCount = computed(() => games.value.filter((g) => (g.access_mode || "public") !== "restricted").length);
+const restrictedCount = computed(() => games.value.length - publicCount.value);
+const filteredGames = computed(() =>
+  games.value.filter((g) => accessFilter.value === "all" || (g.access_mode || "public") === accessFilter.value),
+);
 const scanPath = ref("");
 const scanning = ref(false);
 const scanningDone = ref(false);
@@ -175,6 +181,41 @@ async function toggleEnabled(g: GameSummary, enabled: boolean) {
     ElMessage.success(enabled ? "已启用" : "已停用");
   } catch (e: any) {
     ElMessage.error(e?.message || "操作失败");
+  } finally {
+    busyId.value = null;
+  }
+}
+
+async function toggleAccess(g: GameSummary) {
+  const currentlyRestricted = g.access_mode === "restricted";
+  const nextMode = currentlyRestricted ? "public" : "restricted";
+  try {
+    await ElMessageBox.confirm(
+      currentlyRestricted
+        ? t("设为所有玩家后，该游戏当前单独配置的玩家与分组访问授权会被清空，所有玩家均可访问。")
+        : t("设为指定玩家后，普通玩家将无法在游戏库看到或启动该游戏，直到在游戏详情中为指定玩家或用户分组授权；管理员始终可以访问。"),
+      currentlyRestricted ? t("设为所有玩家") : t("设为指定玩家"),
+      {
+        type: "warning",
+        confirmButtonText: t("继续"),
+        cancelButtonText: t("取消"),
+      }
+    );
+  } catch {
+    return;
+  }
+  busyId.value = g.id;
+  try {
+    const res = await api<{ access_mode: string }>(`/admin/games/${g.id}/access`, {
+      method: "PUT",
+      body: { access_mode: nextMode, user_ids: [], group_ids: [] },
+    });
+    g.access_mode = res.access_mode === "restricted" ? "restricted" : "public";
+    ElMessage.success(
+      g.access_mode === "restricted" ? t("已将访问权限设为指定玩家") : t("已将访问权限设为所有玩家"),
+    );
+  } catch (e: any) {
+    ElMessage.error(e?.message || t("操作失败"));
   } finally {
     busyId.value = null;
   }
@@ -373,9 +414,14 @@ async function onRestoreFileSelected(ev: Event) {
       <div class="section-head">
         <div>
           <h2>{{ t("已登记游戏") }} <em>{{ games.length }}</em></h2>
-          <p>停用后普通玩家看不到该游戏，管理员仍可在游戏库中看到；启动次数与存档数据保持不变。</p>
+          <p>停用后普通玩家看不到该游戏，管理员仍可在游戏库中看到；启动次数与存档数据保持不变。可在列表中切换“所有玩家 / 指定玩家”并筛选。</p>
         </div>
-        <div class="head-actions">
+        <div class="head-actions games-head-actions">
+          <el-radio-group v-model="accessFilter" size="small">
+            <el-radio-button value="all">{{ t("全部") }} ({{ games.length }})</el-radio-button>
+            <el-radio-button value="public">{{ t("所有玩家") }} ({{ publicCount }})</el-radio-button>
+            <el-radio-button value="restricted">{{ t("指定玩家") }} ({{ restrictedCount }})</el-radio-button>
+          </el-radio-group>
           <el-button v-if="selectedGameIds.length" type="primary" plain @click="openBatchDialog(games.filter((g) => selectedGameIds.includes(g.id)))">
             {{ t("批量操作") }} ({{ selectedGameIds.length }})
           </el-button>
@@ -386,7 +432,7 @@ async function onRestoreFileSelected(ev: Event) {
         </div>
       </div>
 
-      <el-table v-if="games.length" :data="games" row-key="id" style="width: 100%" @selection-change="onGameSelectionChange">
+      <el-table v-if="filteredGames.length" :data="filteredGames" row-key="id" style="width: 100%" @selection-change="onGameSelectionChange">
         <el-table-column type="selection" width="46" />
         <el-table-column label="游戏" min-width="250">
           <template #default="{ row }">
@@ -408,15 +454,30 @@ async function onRestoreFileSelected(ev: Event) {
         <el-table-column label="存档" width="130">
           <template #default="{ row }">{{ row.save_count }} 个 · {{ formatBytes(row.save_bytes) }}</template>
         </el-table-column>
+        <el-table-column :label="t('访问权限')" width="112">
+          <template #default="{ row }">
+            <el-tag size="small" :type="row.access_mode === 'restricted' ? 'warning' : 'info'" effect="plain">
+              {{ row.access_mode === "restricted" ? t("指定玩家") : t("所有玩家") }}
+            </el-tag>
+          </template>
+        </el-table-column>
         <el-table-column label="启用" width="86">
           <template #default="{ row }">
             <el-switch :model-value="row.enabled" :loading="busyId === row.id" @change="(v: string | number | boolean) => toggleEnabled(row, Boolean(v))" />
           </template>
         </el-table-column>
-        <el-table-column label="操作" width="250" fixed="right">
+        <el-table-column label="操作" width="340" fixed="right">
           <template #default="{ row }">
             <el-button link type="primary" @click="router.push(`/games/${row.id}`)">
               <el-icon><VideoPlay /></el-icon>详情
+            </el-button>
+            <el-button
+              link
+              :type="row.access_mode === 'restricted' ? 'success' : 'warning'"
+              :loading="busyId === row.id"
+              @click="toggleAccess(row)"
+            >
+              {{ row.access_mode === "restricted" ? t("设为公开") : t("设为受限") }}
             </el-button>
             <el-button link type="primary" :loading="busyId === row.id" @click="refreshGame(row)">刷新信息</el-button>
             <el-button link type="danger" :loading="busyId === row.id" @click="removeGame(row)">
@@ -436,6 +497,14 @@ async function onRestoreFileSelected(ev: Event) {
       <div v-else-if="loadingGames" class="state-box compact">
         <el-icon class="is-loading" :size="24"><Refresh /></el-icon>
         <div class="muted">{{ t("正在读取…") }}</div>
+      </div>
+      <div v-else-if="games.length" class="state-box compact">
+        <span class="state-icon"><el-icon><Monitor /></el-icon></span>
+        <div class="state-title">{{ t("没有符合筛选条件的游戏") }}</div>
+        <p class="state-desc">{{ t("试试切换访问权限筛选。") }}</p>
+        <div class="state-actions">
+          <el-button @click="accessFilter = 'all'">{{ t("显示全部") }}</el-button>
+        </div>
       </div>
       <div v-else class="state-box compact">
         <span class="state-icon"><el-icon><Monitor /></el-icon></span>
@@ -477,6 +546,10 @@ async function onRestoreFileSelected(ev: Event) {
   display: flex;
   align-items: center;
   gap: 8px;
+  flex-wrap: wrap;
+}
+.games-head-actions {
+  justify-content: flex-end;
 }
 .batch-tip {
   margin: 0 0 12px;

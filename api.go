@@ -97,7 +97,8 @@ func (a *App) listGames(w http.ResponseWriter, u User) {
 		out = append(out, map[string]any{
 			"id": g.ID, "key": g.Key, "name": g.Name, "engine": g.Engine,
 			"title": g.Title, "version": g.Version, "description": g.Description,
-			"tags": g.Tags, "enabled": g.Enabled, "has_icon": g.IconPath != "" || card.HasCover,
+			"tags": g.Tags, "enabled": g.Enabled, "access_mode": g.AccessMode,
+			"has_icon": g.IconPath != "" || card.HasCover,
 			"favorite": card.Favorite, "last_played_at": card.LastPlayedAt, "play_count": card.PlayCount,
 			"playtime_seconds": card.PlaytimeSeconds,
 			"save_count":       card.SaveCount, "save_bytes": card.SaveBytes,
