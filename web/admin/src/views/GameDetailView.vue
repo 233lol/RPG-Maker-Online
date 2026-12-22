@@ -32,7 +32,7 @@ async function load(silent = false) {
   try {
     detail.value = await api<GameDetail>(`/games/${id}`);
   } catch (e: any) {
-    error.value = e?.message || "读取游戏详情失败";
+    error.value = e?.message || t("读取游戏详情失败");
   } finally {
     loading.value = false;
   }
@@ -46,7 +46,7 @@ async function toggleFavorite() {
     const res = await api<{ favorite: boolean }>(`/games/${id}/favorite`, { method: "POST" });
     detail.value.favorite = res.favorite;
   } catch (e: any) {
-    ElMessage.error(e?.message || "操作失败");
+    ElMessage.error(e?.message || t("操作失败"));
   }
 }
 
@@ -65,12 +65,12 @@ async function onCoverSelected(ev: Event) {
   coverUploading.value = true;
   try {
     await api(`/admin/games/${id}/cover`, { method: "POST", body: fd });
-    ElMessage.success("封面已更新");
+    ElMessage.success(t("封面已更新"));
     iconFailed.value = false;
     coverStamp.value = Date.now();
     await load(true);
   } catch (e: any) {
-    ElMessage.error(e?.message || "上传封面失败");
+    ElMessage.error(e?.message || t("上传封面失败"));
   } finally {
     coverUploading.value = false;
   }
@@ -80,12 +80,12 @@ async function removeCover() {
   coverUploading.value = true;
   try {
     await api(`/admin/games/${id}/cover`, { method: "DELETE" });
-    ElMessage.success("已移除自定义封面");
+    ElMessage.success(t("已移除自定义封面"));
     iconFailed.value = false;
     coverStamp.value = Date.now();
     await load(true);
   } catch (e: any) {
-    ElMessage.error(e?.message || "移除失败");
+    ElMessage.error(e?.message || t("移除失败"));
   } finally {
     coverUploading.value = false;
   }
@@ -108,17 +108,17 @@ function openEdit() {
 
 async function saveEdit() {
   if (!editForm.name.trim()) {
-    ElMessage.warning("游戏名称不能为空");
+    ElMessage.warning(t("游戏名称不能为空"));
     return;
   }
   editSaving.value = true;
   try {
     await api(`/games/${id}`, { method: "PATCH", body: { ...editForm, name: editForm.name.trim() } });
-    ElMessage.success("已保存");
+    ElMessage.success(t("已保存"));
     editVisible.value = false;
     await load(true);
   } catch (e: any) {
-    ElMessage.error(e?.message || "保存失败");
+    ElMessage.error(e?.message || t("保存失败"));
   } finally {
     editSaving.value = false;
   }

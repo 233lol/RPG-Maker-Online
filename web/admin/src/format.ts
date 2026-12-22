@@ -13,17 +13,12 @@ export function formatBytes(n: number): string {
 }
 
 export function formatDuration(sec: number): string {
-  if (!sec) return t("0 分钟");
+  if (!sec) return t("{sec} 秒", { sec: 0 });
   const h = Math.floor(sec / 3600);
   const m = Math.floor((sec % 3600) / 60);
-  if (locale.value === "en") {
-    if (h > 0) return m > 0 ? `${h}h ${m}m` : `${h}h`;
-    if (m > 0) return `${m}m`;
-    return `${sec}s`;
-  }
-  if (h > 0) return m > 0 ? `${h} 小时 ${m} 分` : `${h} 小时`;
-  if (m > 0) return `${m} 分钟`;
-  return `${sec} 秒`;
+  if (h > 0) return m > 0 ? t("{h} 小时 {m} 分", { h, m }) : t("{h} 小时", { h });
+  if (m > 0) return t("{m} 分钟", { m });
+  return t("{sec} 秒", { sec });
 }
 
 export function formatDateTime(
@@ -58,16 +53,13 @@ export function formatTimeAgo(ts: number | null | undefined): string {
   const diff = Date.now() - date.getTime();
   if (diff < 60_000) return t("刚刚");
   if (diff < 3_600_000) {
-    const minutes = Math.floor(diff / 60_000);
-    return locale.value === "en" ? `${minutes}m ago` : `${minutes} 分钟前`;
+    return t("{n} 分钟前", { n: Math.floor(diff / 60_000) });
   }
   if (diff < 86_400_000) {
-    const hours = Math.floor(diff / 3_600_000);
-    return locale.value === "en" ? `${hours}h ago` : `${hours} 小时前`;
+    return t("{n} 小时前", { n: Math.floor(diff / 3_600_000) });
   }
   if (diff < 7 * 86_400_000) {
-    const days = Math.floor(diff / 86_400_000);
-    return locale.value === "en" ? `${days}d ago` : `${days} 天前`;
+    return t("{n} 天前", { n: Math.floor(diff / 86_400_000) });
   }
   return formatDate(ts);
 }

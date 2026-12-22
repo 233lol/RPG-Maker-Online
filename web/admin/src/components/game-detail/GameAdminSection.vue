@@ -114,9 +114,9 @@ async function saveAccess() {
 async function importLocalSaves() {
   try {
     await ElMessageBox.confirm(
-      "将读取原始游戏目录下 save 文件夹中的存档文件，并导入 / 覆盖到当前管理员账号的云端存档。原目录中的文件只会被读取，不会被修改或删除；被覆盖的云端存档仍保留在历史版本中。",
-      "导入原目录存档",
-      { type: "warning", confirmButtonText: "开始导入", cancelButtonText: "取消" }
+      t("将读取原始游戏目录下 save 文件夹中的存档文件，并导入 / 覆盖到当前管理员账号的云端存档。原目录中的文件只会被读取，不会被修改或删除；被覆盖的云端存档仍保留在历史版本中。"),
+      t("导入原目录存档"),
+      { type: "warning", confirmButtonText: t("开始导入"), cancelButtonText: t("取消") }
     );
   } catch {
     return;
@@ -127,12 +127,12 @@ async function importLocalSaves() {
       `/admin/games/${props.id}/import-local-saves`,
       { method: "POST" }
     );
-    const parts = [`新导入 ${res.imported.length} 个`, `未变化 ${res.unchanged.length} 个`];
-    if (res.skipped.length) parts.push(`跳过 ${res.skipped.length} 个`);
-    ElMessage.success(`原目录存档处理完成：${parts.join("，")}`);
+    const parts = [t("新导入 {n} 个", { n: res.imported.length }), t("未变化 {n} 个", { n: res.unchanged.length })];
+    if (res.skipped.length) parts.push(t("跳过 {n} 个", { n: res.skipped.length }));
+    ElMessage.success(t("原目录存档处理完成：{summary}", { summary: parts.join(t("，")) }));
     emit("changed");
   } catch (e: any) {
-    ElMessage.error(e?.message || "导入原目录存档失败");
+    ElMessage.error(e?.message || t("导入原目录存档失败"));
   } finally {
     importingLocal.value = false;
   }

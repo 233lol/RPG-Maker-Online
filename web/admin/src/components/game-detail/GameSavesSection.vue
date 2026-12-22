@@ -46,10 +46,14 @@ async function onFilesSelected(ev: Event) {
   try {
     const res = await api<{ imported: { name: string }[]; skipped?: string[] }>(`/games/${props.id}/saves`, { method: "POST", body: fd });
     const skipped = res.skipped?.length || 0;
-    ElMessage.success(skipped ? `已导入 ${res.imported.length} 个存档文件，跳过 ${skipped} 个非存档文件` : `已导入 ${res.imported.length} 个存档文件`);
+    ElMessage.success(
+      skipped
+        ? t("已导入 {n} 个存档文件，跳过 {s} 个非存档文件", { n: res.imported.length, s: skipped })
+        : t("已导入 {n} 个存档文件", { n: res.imported.length })
+    );
     emit("changed");
   } catch (e: any) {
-    ElMessage.error(e?.message || "导入失败");
+    ElMessage.error(e?.message || t("导入失败"));
   } finally {
     importing.value = false;
   }
@@ -124,9 +128,9 @@ async function batchDeleteSaves() {
 async function deleteSave(s: SaveMeta) {
   try {
     await ElMessageBox.confirm(
-      `确定删除云端存档 “${s.name}” 吗？删除后游戏内的读档列表可能需要等 global 存档刷新，历史版本仍可在恢复窗口中找到。`,
-      "删除存档",
-      { type: "warning", confirmButtonText: "删除", cancelButtonText: "取消", confirmButtonClass: "el-button--danger" }
+      t("确定删除云端存档 “{name}” 吗？删除后游戏内的读档列表可能需要等 global 存档刷新，历史版本仍可在恢复窗口中找到。", { name: s.name }),
+      t("删除存档"),
+      { type: "warning", confirmButtonText: t("删除"), cancelButtonText: t("取消"), confirmButtonClass: "el-button--danger" }
     );
   } catch {
     return;
@@ -134,10 +138,10 @@ async function deleteSave(s: SaveMeta) {
   deletingId.value = s.id;
   try {
     await api(`/games/${props.id}/saves/${s.id}`, { method: "DELETE" });
-    ElMessage.success("已删除存档，历史记录仍保留");
+    ElMessage.success(t("已删除存档，历史记录仍保留"));
     emit("changed");
   } catch (e: any) {
-    ElMessage.error(e?.message || "删除失败");
+    ElMessage.error(e?.message || t("删除失败"));
   } finally {
     deletingId.value = null;
   }
@@ -157,7 +161,7 @@ async function openHistory(s: SaveMeta) {
     const res = await api<{ revisions: Revision[] }>(`/games/${props.id}/saves/${s.id}/revisions`);
     revisions.value = res.revisions;
   } catch (e: any) {
-    ElMessage.error(e?.message || "读取历史版本失败");
+    ElMessage.error(e?.message || t("读取历史版本失败"));
   } finally {
     historyLoading.value = false;
   }
@@ -191,20 +195,20 @@ async function restoreRevision(rev: Revision) {
   if (!historyFile.value) return;
   try {
     await ElMessageBox.confirm(
-      `确定将 “${historyFile.value.name}” 恢复到版本 v${rev.version} 吗？当前内容会作为新版本保留在历史记录中，正在运行的游戏需要重新启动后才能读到恢复后的内容。`,
-      "恢复历史版本",
-      { type: "warning", confirmButtonText: "恢复此版本", cancelButtonText: "取消" }
+      t("确定将 “{name}” 恢复到版本 v{version} 吗？当前内容会作为新版本保留在历史记录中，正在运行的游戏需要重新启动后才能读到恢复后的内容。", { name: historyFile.value.name, version: rev.version }),
+      t("恢复历史版本"),
+      { type: "warning", confirmButtonText: t("恢复此版本"), cancelButtonText: t("取消") }
     );
   } catch {
     return;
   }
   try {
     await api(`/games/${props.id}/saves/${historyFile.value.id}/restore`, { method: "POST", body: { version: rev.version } });
-    ElMessage.success(`已恢复到 v${rev.version}`);
+    ElMessage.success(t("已恢复到 v{version}", { version: rev.version }));
     historyVisible.value = false;
     emit("changed");
   } catch (e: any) {
-    ElMessage.error(e?.message || "恢复失败");
+    ElMessage.error(e?.message || t("恢复失败"));
   }
 }
 </script>

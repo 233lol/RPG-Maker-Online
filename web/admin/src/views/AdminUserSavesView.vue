@@ -87,7 +87,7 @@ async function loadGames(first = false) {
     }
     if (gameId.value !== null) await loadDetail();
   } catch (e: any) {
-    error.value = e?.message || "读取用户存档失败";
+    error.value = e?.message || t("读取用户存档失败");
   } finally {
     loading.value = false;
   }
@@ -99,7 +99,7 @@ async function loadDetail() {
   try {
     detail.value = await api<SaveListView>(`/admin/users/${uid}/games/${gameId.value}/saves`);
   } catch (e: any) {
-    ElMessage.error(e?.message || "读取存档列表失败");
+    ElMessage.error(e?.message || t("读取存档列表失败"));
   } finally {
     detailLoading.value = false;
   }
@@ -118,11 +118,11 @@ function saveSummary(s: SaveMeta): string {
 }
 
 function kindLabel(s: SaveMeta): string {
-  if (s.kind === "slot") return s.slot ? `存档槽 ${s.slot}` : "存档槽";
-  if (s.kind === "autosave") return "自动存档";
-  if (s.kind === "config") return "配置";
-  if (s.kind === "global") return "读档索引";
-  return "存档 / 插件";
+  if (s.kind === "slot") return s.slot ? t("存档槽 {n}", { n: s.slot }) : t("存档槽");
+  if (s.kind === "autosave") return t("自动存档");
+  if (s.kind === "config") return t("配置");
+  if (s.kind === "global") return t("读档索引");
+  return t("存档 / 插件");
 }
 
 function downloadSave(s: SaveMeta) {
@@ -132,9 +132,9 @@ function downloadSave(s: SaveMeta) {
 async function deleteSave(s: SaveMeta) {
   try {
     await ElMessageBox.confirm(
-      `确定删除用户“${user.value?.username}”的存档 “${s.name}” 吗？历史版本仍会保留，删除操作会记入审计日志。`,
-      "删除用户存档",
-      { type: "warning", confirmButtonText: "删除", cancelButtonText: "取消", confirmButtonClass: "el-button--danger" }
+      t("确定删除用户“{user}”的存档 “{name}” 吗？历史版本仍会保留，删除操作会记入审计日志。", { user: user.value?.username || "", name: s.name }),
+      t("删除用户存档"),
+      { type: "warning", confirmButtonText: t("删除"), cancelButtonText: t("取消"), confirmButtonClass: "el-button--danger" }
     );
   } catch {
     return;
@@ -142,10 +142,10 @@ async function deleteSave(s: SaveMeta) {
   deletingId.value = s.id;
   try {
     await api(`${basePath()}/saves/${s.id}`, { method: "DELETE" });
-    ElMessage.success("已删除该用户的存档");
+    ElMessage.success(t("已删除该用户的存档"));
     await loadDetail();
   } catch (e: any) {
-    ElMessage.error(e?.message || "删除失败");
+    ElMessage.error(e?.message || t("删除失败"));
   } finally {
     deletingId.value = null;
   }
@@ -166,7 +166,7 @@ async function openHistory(s: SaveMeta) {
     const res = await api<{ revisions: Revision[] }>(`${basePath()}/saves/${s.id}/revisions`);
     revisions.value = res.revisions;
   } catch (e: any) {
-    ElMessage.error(e?.message || "读取历史版本失败");
+    ElMessage.error(e?.message || t("读取历史版本失败"));
   } finally {
     historyLoading.value = false;
   }
@@ -198,20 +198,20 @@ async function restoreRevision(rev: Revision) {
   if (!historyFile.value) return;
   try {
     await ElMessageBox.confirm(
-      `确定将 “${historyFile.value.name}” 恢复为 v${rev.version} 吗？会生成一个新版本，当前内容仍保留在历史中。`,
-      "恢复历史版本",
-      { type: "warning", confirmButtonText: "恢复", cancelButtonText: "取消" }
+      t("确定将 “{name}” 恢复为 v{version} 吗？会生成一个新版本，当前内容仍保留在历史中。", { name: historyFile.value.name, version: rev.version }),
+      t("恢复历史版本"),
+      { type: "warning", confirmButtonText: t("恢复"), cancelButtonText: t("取消") }
     );
   } catch {
     return;
   }
   try {
     await api(`${basePath()}/saves/${historyFile.value.id}/restore`, { method: "POST", body: { version: rev.version } });
-    ElMessage.success("已恢复历史版本");
+    ElMessage.success(t("已恢复历史版本"));
     await openHistory(historyFile.value);
     await loadDetail();
   } catch (e: any) {
-    ElMessage.error(e?.message || "恢复失败");
+    ElMessage.error(e?.message || t("恢复失败"));
   }
 }
 
@@ -223,9 +223,9 @@ function downloadSnapshot(snap: Snapshot) {
 async function restoreSnapshot(snap: Snapshot) {
   try {
     await ElMessageBox.confirm(
-      `确定将该用户的快照“${snap.name}”回滚到当前存档吗？快照之后新增的存档会被移除（历史版本仍保留）。`,
-      "回滚快照",
-      { type: "warning", confirmButtonText: "回滚", cancelButtonText: "取消" }
+      t("确定将该用户的快照“{name}”回滚到当前存档吗？快照之后新增的存档会被移除（历史版本仍保留）。", { name: snap.name }),
+      t("回滚快照"),
+      { type: "warning", confirmButtonText: t("回滚"), cancelButtonText: t("取消") }
     );
   } catch {
     return;
@@ -233,10 +233,10 @@ async function restoreSnapshot(snap: Snapshot) {
   restoringSnapId.value = snap.id;
   try {
     await api(`${basePath()}/snapshots/${snap.id}/restore`, { method: "POST" });
-    ElMessage.success("已回滚快照");
+    ElMessage.success(t("已回滚快照"));
     await loadDetail();
   } catch (e: any) {
-    ElMessage.error(e?.message || "回滚失败");
+    ElMessage.error(e?.message || t("回滚失败"));
   } finally {
     restoringSnapId.value = null;
   }
@@ -244,10 +244,10 @@ async function restoreSnapshot(snap: Snapshot) {
 
 async function deleteSnapshot(snap: Snapshot) {
   try {
-    await ElMessageBox.confirm(`确定删除快照“${snap.name}”吗？`, "删除快照", {
+    await ElMessageBox.confirm(t("确定删除快照“{name}”吗？", { name: snap.name }), t("删除快照"), {
       type: "warning",
-      confirmButtonText: "删除",
-      cancelButtonText: "取消",
+      confirmButtonText: t("删除"),
+      cancelButtonText: t("取消"),
       confirmButtonClass: "el-button--danger",
     });
   } catch {
@@ -256,10 +256,10 @@ async function deleteSnapshot(snap: Snapshot) {
   deletingSnapId.value = snap.id;
   try {
     await api(`${basePath()}/snapshots/${snap.id}`, { method: "DELETE" });
-    ElMessage.success("快照已删除");
+    ElMessage.success(t("快照已删除"));
     await loadDetail();
   } catch (e: any) {
-    ElMessage.error(e?.message || "删除失败");
+    ElMessage.error(e?.message || t("删除失败"));
   } finally {
     deletingSnapId.value = null;
   }
@@ -288,10 +288,10 @@ function exportSelectedSaves() {
 async function batchDeleteSaves() {
   if (!selectedSaveIds.value.length) return;
   try {
-    await ElMessageBox.confirm(`确定批量删除选中的 ${selectedSaveIds.value.length} 个存档吗？历史版本仍会保留。`, "批量删除存档", {
+    await ElMessageBox.confirm(t("确定批量删除选中的 {n} 个存档吗？历史版本仍会保留。", { n: selectedSaveIds.value.length }), t("批量删除存档"), {
       type: "warning",
-      confirmButtonText: "删除",
-      cancelButtonText: "取消",
+      confirmButtonText: t("删除"),
+      cancelButtonText: t("取消"),
       confirmButtonClass: "el-button--danger",
     });
   } catch {
@@ -300,12 +300,12 @@ async function batchDeleteSaves() {
   batchSaving.value = true;
   try {
     const res = await api<{ deleted: string[] }>(`${basePath()}/saves/batch-delete`, { method: "POST", body: { ids: selectedSaveIds.value } });
-    ElMessage.success(`已删除 ${res.deleted.length} 个存档`);
+    ElMessage.success(t("已删除 {n} 个存档", { n: res.deleted.length }));
     selectedSaveIds.value = [];
     saveTable.value?.clearSelection();
     await loadDetail();
   } catch (e: any) {
-    ElMessage.error(e?.message || "批量删除失败");
+    ElMessage.error(e?.message || t("批量删除失败"));
   } finally {
     batchSaving.value = false;
   }
@@ -316,9 +316,11 @@ async function batchDeleteSnapshots() {
   const locked = selectedLockedSnaps.value;
   try {
     await ElMessageBox.confirm(
-      locked ? `选中的快照中有 ${locked} 个已锁定，将被跳过。继续删除其余快照吗？` : `确定批量删除选中的 ${selectedSnapIds.value.length} 个快照吗？`,
-      "批量删除快照",
-      { type: "warning", confirmButtonText: "删除", cancelButtonText: "取消", confirmButtonClass: "el-button--danger" },
+      locked
+        ? t("选中的快照中有 {n} 个已锁定，将被跳过。继续删除其余快照吗？", { n: locked })
+        : t("确定批量删除选中的 {n} 个快照吗？", { n: selectedSnapIds.value.length }),
+      t("批量删除快照"),
+      { type: "warning", confirmButtonText: t("删除"), cancelButtonText: t("取消"), confirmButtonClass: "el-button--danger" },
     );
   } catch {
     return;
@@ -329,12 +331,16 @@ async function batchDeleteSnapshots() {
       method: "POST",
       body: { ids: selectedSnapIds.value, force: false },
     });
-    ElMessage.success(res.locked.length ? `已删除 ${res.deleted.length} 个快照，跳过 ${res.locked.length} 个已锁定快照` : `已删除 ${res.deleted.length} 个快照`);
+    ElMessage.success(
+      res.locked.length
+        ? t("已删除 {deleted} 个快照，跳过 {locked} 个已锁定快照", { deleted: res.deleted.length, locked: res.locked.length })
+        : t("已删除 {n} 个快照", { n: res.deleted.length })
+    );
     selectedSnapIds.value = [];
     snapTable.value?.clearSelection();
     await loadDetail();
   } catch (e: any) {
-    ElMessage.error(e?.message || "批量删除失败");
+    ElMessage.error(e?.message || t("批量删除失败"));
   } finally {
     batchSaving.value = false;
   }
@@ -406,8 +412,8 @@ onMounted(() => void loadGames(true));
               <p>{{ detail.game.name }} · {{ t("覆盖或恢复会保留历史版本（每文件最近 {n} 个）。", { n: detail.history_keep }) }}</p>
             </div>
             <div v-if="selectedSaveIds.length" class="batch-actions">
-              <el-button size="small" :loading="batchSaving" @click="exportSelectedSaves">导出所选 ({{ selectedSaveIds.length }})</el-button>
-              <el-button size="small" type="danger" plain :loading="batchSaving" @click="batchDeleteSaves">批量删除 ({{ selectedSaveIds.length }})</el-button>
+              <el-button size="small" :loading="batchSaving" @click="exportSelectedSaves">{{ t("导出所选") }} ({{ selectedSaveIds.length }})</el-button>
+              <el-button size="small" type="danger" plain :loading="batchSaving" @click="batchDeleteSaves">{{ t("批量删除") }} ({{ selectedSaveIds.length }})</el-button>
             </div>
           </div>
           <el-table ref="saveTable" v-if="detail.saves.length" :data="pagedSaves" row-key="id" style="width: 100%" @selection-change="onSavesSelection">
@@ -416,26 +422,26 @@ onMounted(() => void loadGames(true));
               <template #default="{ row }">
                 <div class="save-title-row">
                   <span class="save-kind">{{ kindLabel(row) }}</span>
-                  <span v-if="row.deleted" class="deleted-tag">已删除</span>
+                  <span v-if="row.deleted" class="deleted-tag">{{ t("已删除") }}</span>
                 </div>
                 <span class="file-name">{{ row.name }}</span>
                 <div v-if="saveSummary(row)" class="save-summary">{{ saveSummary(row) }}</div>
               </template>
             </el-table-column>
-            <el-table-column label="大小" width="100">
+            <el-table-column :label="t('大小')" width="100">
               <template #default="{ row }">{{ formatBytes(row.size) }}</template>
             </el-table-column>
-            <el-table-column label="版本" width="80">
+            <el-table-column :label="t('版本')" width="80">
               <template #default="{ row }"><span class="mono">v{{ row.version }}</span></template>
             </el-table-column>
-            <el-table-column label="更新时间" width="180">
+            <el-table-column :label="t('更新时间')" width="180">
               <template #default="{ row }">{{ formatDateTime(row.updated_at) }}</template>
             </el-table-column>
-            <el-table-column label="操作" width="220" fixed="right">
+            <el-table-column :label="t('操作')" width="220" fixed="right">
               <template #default="{ row }">
-                <el-button link type="primary" :disabled="row.deleted" @click="downloadSave(row)">下载</el-button>
-                <el-button link type="primary" @click="openHistory(row)">历史</el-button>
-                <el-button v-if="!row.deleted" link type="danger" :loading="deletingId === row.id" @click="deleteSave(row)">删除</el-button>
+                <el-button link type="primary" :disabled="row.deleted" @click="downloadSave(row)">{{ t("下载") }}</el-button>
+                <el-button link type="primary" @click="openHistory(row)">{{ t("历史") }}</el-button>
+                <el-button v-if="!row.deleted" link type="danger" :loading="deletingId === row.id" @click="deleteSave(row)">{{ t("删除") }}</el-button>
               </template>
             </el-table-column>
           </el-table>
@@ -450,23 +456,23 @@ onMounted(() => void loadGames(true));
               small
             />
           </div>
-          <div v-if="!detail.saves.length && detailLoading" class="empty-inline">正在读取…</div>
-          <div v-else-if="!detail.saves.length" class="empty-inline">该用户在这个游戏下还没有云端存档。</div>
+          <div v-if="!detail.saves.length && detailLoading" class="empty-inline">{{ t("正在读取…") }}</div>
+          <div v-else-if="!detail.saves.length" class="empty-inline">{{ t("该用户在这个游戏下还没有云端存档。") }}</div>
         </section>
 
         <section class="panel panel-pad">
           <div class="section-head">
             <div>
-              <h2>存档快照（{{ detail.snapshots.length }} / {{ detail.snapshot_limit }}）</h2>
-              <p>可下载整包 zip、回滚到快照时间点或删除快照。</p>
+              <h2>{{ t("存档快照（{n} / {limit}）", { n: detail.snapshots.length, limit: detail.snapshot_limit }) }}</h2>
+              <p>{{ t("可下载整包 zip、回滚到快照时间点或删除快照。") }}</p>
             </div>
             <div v-if="selectedSnapIds.length" class="batch-actions">
-              <el-button size="small" type="danger" plain :loading="batchSaving" @click="batchDeleteSnapshots">批量删除 ({{ selectedSnapIds.length }})</el-button>
+              <el-button size="small" type="danger" plain :loading="batchSaving" @click="batchDeleteSnapshots">{{ t("批量删除") }} ({{ selectedSnapIds.length }})</el-button>
             </div>
           </div>
           <el-table ref="snapTable" v-if="detail.snapshots.length" :data="pagedSnapshots" row-key="id" style="width: 100%" @selection-change="onSnapsSelection">
             <el-table-column type="selection" width="46" :reserve-selection="true" />
-            <el-table-column label="快照" min-width="220">
+            <el-table-column :label="t('快照')" min-width="220">
               <template #default="{ row }">
                 <strong>{{ row.name }}</strong>
                 <el-tag v-if="row.auto" size="small" type="info" effect="plain" style="margin-left: 6px">{{ t("自动") }}</el-tag>
@@ -474,20 +480,20 @@ onMounted(() => void loadGames(true));
                 <div v-if="row.note" class="snap-note">{{ row.note }}</div>
               </template>
             </el-table-column>
-            <el-table-column label="文件数" width="90">
+            <el-table-column :label="t('文件数')" width="90">
               <template #default="{ row }">{{ row.file_count }}</template>
             </el-table-column>
-            <el-table-column label="大小" width="110">
+            <el-table-column :label="t('大小')" width="110">
               <template #default="{ row }">{{ formatBytes(row.total_size) }}</template>
             </el-table-column>
-            <el-table-column label="创建时间" width="180">
+            <el-table-column :label="t('创建时间')" width="180">
               <template #default="{ row }">{{ formatDateTime(row.created_at) }}</template>
             </el-table-column>
-            <el-table-column label="操作" width="220" fixed="right">
+            <el-table-column :label="t('操作')" width="220" fixed="right">
               <template #default="{ row }">
-                <el-button link type="warning" :loading="restoringSnapId === row.id" @click="restoreSnapshot(row)">回滚</el-button>
-                <el-button link type="primary" @click="downloadSnapshot(row)">下载</el-button>
-                <el-button link type="danger" :loading="deletingSnapId === row.id" @click="deleteSnapshot(row)">删除</el-button>
+                <el-button link type="warning" :loading="restoringSnapId === row.id" @click="restoreSnapshot(row)">{{ t("回滚") }}</el-button>
+                <el-button link type="primary" @click="downloadSnapshot(row)">{{ t("下载") }}</el-button>
+                <el-button link type="danger" :loading="deletingSnapId === row.id" @click="deleteSnapshot(row)">{{ t("删除") }}</el-button>
               </template>
             </el-table-column>
           </el-table>
@@ -502,7 +508,7 @@ onMounted(() => void loadGames(true));
               small
             />
           </div>
-          <div v-if="!detail.snapshots.length" class="empty-inline">该用户在这个游戏下还没有快照。</div>
+          <div v-if="!detail.snapshots.length" class="empty-inline">{{ t("该用户在这个游戏下还没有快照。") }}</div>
         </section>
       </template>
       <div v-else-if="loading" class="panel state-box">
@@ -515,30 +521,30 @@ onMounted(() => void loadGames(true));
       </div>
     </template>
 
-    <el-dialog v-model="historyVisible" :title="`历史版本 · ${historyFile?.name || ''}`" width="min(760px, 94vw)">
+    <el-dialog v-model="historyVisible" :title="`${t('历史版本')} · ${historyFile?.name || ''}`" width="min(760px, 94vw)">
       <div v-loading="historyLoading" class="history-body">
-        <p class="history-tip">恢复历史版本会把该版本内容写回目标用户的当前存档，并生成一个新的版本号；当前内容不会被丢弃。</p>
+        <p class="history-tip">{{ t("恢复历史版本会把该版本内容写回目标用户的当前存档，并生成一个新的版本号；当前内容不会被丢弃。") }}</p>
         <el-table v-if="revisions.length" :data="revisions" max-height="420">
-          <el-table-column label="版本" width="82">
+          <el-table-column :label="t('版本')" width="82">
             <template #default="{ row }"><span class="mono">v{{ row.version }}</span></template>
           </el-table-column>
-          <el-table-column label="大小" width="100">
+          <el-table-column :label="t('大小')" width="100">
             <template #default="{ row }">{{ formatBytes(row.size) }}</template>
           </el-table-column>
-          <el-table-column label="时间" width="170">
+          <el-table-column :label="t('时间')" width="170">
             <template #default="{ row }">{{ formatDateTime(row.created_at) }}</template>
           </el-table-column>
-          <el-table-column label="来源" width="110">
+          <el-table-column :label="t('来源')" width="110">
             <template #default="{ row }">{{ reasonLabel(row.reason) }}</template>
           </el-table-column>
-          <el-table-column label="操作" min-width="150">
+          <el-table-column :label="t('操作')" min-width="150">
             <template #default="{ row }">
-              <el-button link type="primary" @click="downloadRevision(row)">下载</el-button>
-              <el-button link type="warning" @click="restoreRevision(row)">恢复此版本</el-button>
+              <el-button link type="primary" @click="downloadRevision(row)">{{ t("下载") }}</el-button>
+              <el-button link type="warning" @click="restoreRevision(row)">{{ t("恢复此版本") }}</el-button>
             </template>
           </el-table-column>
         </el-table>
-        <div v-else-if="!historyLoading" class="empty-inline">暂无历史版本</div>
+        <div v-else-if="!historyLoading" class="empty-inline">{{ t("暂无历史版本") }}</div>
       </div>
     </el-dialog>
   </div>

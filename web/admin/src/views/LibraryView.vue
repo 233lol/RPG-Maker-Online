@@ -65,7 +65,7 @@ async function load(silent = false) {
     const res = await api<GameListResponse>("/games");
     games.value = res.games;
   } catch (e: any) {
-    error.value = e?.message || "读取游戏库失败";
+    error.value = e?.message || t("读取游戏库失败");
   } finally {
     loading.value = false;
   }
@@ -156,7 +156,7 @@ async function toggleFavorite(g: GameSummary) {
     g.favorite = res.favorite;
   } catch (e: any) {
     g.favorite = prev;
-    ElMessage.error(e?.message || "操作失败");
+    ElMessage.error(e?.message || t("操作失败"));
   }
 }
 

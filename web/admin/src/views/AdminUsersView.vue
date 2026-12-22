@@ -132,18 +132,18 @@ function openQuota(u: User) {
 async function saveQuota() {
   if (!quotaTarget.value) return;
   if (quotaMb.value < 0 || Number.isNaN(quotaMb.value)) {
-    ElMessage.warning("配额不能为负数");
+    ElMessage.warning(t("配额不能为负数"));
     return;
   }
   quotaSaving.value = true;
   try {
     const quotaBytes = Math.round(quotaMb.value * 1024 * 1024);
     await api(`/admin/users/${quotaTarget.value.id}`, { method: "PATCH", body: { quota_bytes: quotaBytes } });
-    ElMessage.success(quotaBytes > 0 ? `配额已设为 ${formatBytes(quotaBytes)}` : "已取消该用户的存储配额限制");
+    ElMessage.success(quotaBytes > 0 ? t("配额已设为 {size}", { size: formatBytes(quotaBytes) }) : t("已取消该用户的存储配额限制"));
     quotaVisible.value = false;
     await load(true);
   } catch (e: any) {
-    ElMessage.error(e?.message || "设置配额失败");
+    ElMessage.error(e?.message || t("设置配额失败"));
   } finally {
     quotaSaving.value = false;
   }
@@ -156,7 +156,7 @@ async function load(silent = false) {
     const res = await api<{ users: User[] }>("/admin/users");
     users.value = res.users;
   } catch (e: any) {
-    error.value = e?.message || "读取用户列表失败";
+    error.value = e?.message || t("读取用户列表失败");
   } finally {
     loading.value = false;
   }
@@ -173,7 +173,7 @@ function openAdd() {
 
 async function createUser() {
   if (!addForm.username.trim() || !addForm.password) {
-    ElMessage.warning("请填写用户名和密码");
+    ElMessage.warning(t("请填写用户名和密码"));
     return;
   }
   if (auth.passwordMinLength > 0 && addForm.password.length < auth.passwordMinLength) {
@@ -183,11 +183,11 @@ async function createUser() {
   addSaving.value = true;
   try {
     await api("/admin/users", { method: "POST", body: { username: addForm.username.trim(), password: addForm.password, role: addForm.role } });
-    ElMessage.success("用户已创建");
+    ElMessage.success(t("用户已创建"));
     addVisible.value = false;
     await load(true);
   } catch (e: any) {
-    ElMessage.error(e?.message || "创建失败");
+    ElMessage.error(e?.message || t("创建失败"));
   } finally {
     addSaving.value = false;
   }
@@ -202,7 +202,7 @@ function openReset(u: User) {
 async function saveReset() {
   if (!resetTarget.value) return;
   if (!resetPassword.value) {
-    ElMessage.warning("请输入新密码");
+    ElMessage.warning(t("请输入新密码"));
     return;
   }
   if (auth.passwordMinLength > 0 && resetPassword.value.length < auth.passwordMinLength) {
@@ -212,10 +212,10 @@ async function saveReset() {
   resetSaving.value = true;
   try {
     await api(`/admin/users/${resetTarget.value.id}`, { method: "PATCH", body: { password: resetPassword.value } });
-    ElMessage.success("密码已重置");
+    ElMessage.success(t("密码已重置"));
     resetVisible.value = false;
   } catch (e: any) {
-    ElMessage.error(e?.message || "重置失败");
+    ElMessage.error(e?.message || t("重置失败"));
   } finally {
     resetSaving.value = false;
   }
@@ -228,7 +228,7 @@ async function patchUser(u: User, body: Record<string, unknown>, okMessage: stri
     Object.assign(u, res.user);
     ElMessage.success(okMessage);
   } catch (e: any) {
-    ElMessage.error(e?.message || "操作失败");
+    ElMessage.error(e?.message || t("操作失败"));
     await load(true);
   } finally {
     busyId.value = null;
@@ -237,30 +237,30 @@ async function patchUser(u: User, body: Record<string, unknown>, okMessage: stri
 
 function changeRole(u: User, role: string) {
   if (role !== "admin" && role !== "user") return;
-  void patchUser(u, { role }, "角色已更新");
+  void patchUser(u, { role }, t("角色已更新"));
 }
 
 function toggleDisabled(u: User) {
   const next = !u.disabled;
   if (next) {
-    void ElMessageBox.confirm(`确定禁用用户“${u.username}”吗？该用户当前的游戏运行会话会被立即终止，存档会保留。`, "禁用用户", {
+    void ElMessageBox.confirm(t("确定禁用用户“{name}”吗？该用户当前的游戏运行会话会被立即终止，存档会保留。", { name: u.username }), t("禁用用户"), {
       type: "warning",
-      confirmButtonText: "禁用",
-      cancelButtonText: "取消",
+      confirmButtonText: t("禁用"),
+      cancelButtonText: t("取消"),
     })
-      .then(() => patchUser(u, { disabled: true }, "用户已禁用"))
+      .then(() => patchUser(u, { disabled: true }, t("用户已禁用")))
       .catch(() => {});
   } else {
-    void patchUser(u, { disabled: false }, "用户已启用");
+    void patchUser(u, { disabled: false }, t("用户已启用"));
   }
 }
 
 async function removeUser(u: User) {
   try {
-    await ElMessageBox.confirm(`确定删除用户“${u.username}”吗？该用户的全部云端存档也会一并删除，且无法恢复。`, "删除用户", {
+    await ElMessageBox.confirm(t("确定删除用户“{name}”吗？该用户的全部云端存档也会一并删除，且无法恢复。", { name: u.username }), t("删除用户"), {
       type: "warning",
-      confirmButtonText: "删除用户",
-      cancelButtonText: "取消",
+      confirmButtonText: t("删除用户"),
+      cancelButtonText: t("取消"),
       confirmButtonClass: "el-button--danger",
     });
   } catch {
@@ -269,10 +269,10 @@ async function removeUser(u: User) {
   busyId.value = u.id;
   try {
     await api(`/admin/users/${u.id}`, { method: "DELETE" });
-    ElMessage.success("用户已删除");
+    ElMessage.success(t("用户已删除"));
     await load(true);
   } catch (e: any) {
-    ElMessage.error(e?.message || "删除失败");
+    ElMessage.error(e?.message || t("删除失败"));
   } finally {
     busyId.value = null;
   }
@@ -281,22 +281,22 @@ async function removeUser(u: User) {
 async function resetTOTP(u: User) {
   try {
     await ElMessageBox.confirm(
-      `确定重置用户“${u.username}”的两步验证吗？重置后该用户登录时不再需要验证码，可以重新设置。`,
+      t("确定重置用户“{name}”的两步验证吗？重置后该用户登录时不再需要验证码，可以重新设置。", { name: u.username }),
       t("重置两步验证"),
       { type: "warning", confirmButtonText: t("重置两步验证"), cancelButtonText: t("取消") }
     );
   } catch {
     return;
   }
-  await patchUser(u, { reset_totp: true }, "已重置该用户的两步验证");
+  await patchUser(u, { reset_totp: true }, t("已重置该用户的两步验证"));
 }
 
 async function forceLogout(u: User) {
   try {
     await ElMessageBox.confirm(
-      `确定让用户“${u.username}”的所有设备退出登录吗？其正在运行的游戏会话也会被终止，需要重新启动游戏。`,
-      "强制下线",
-      { type: "warning", confirmButtonText: "强制下线", cancelButtonText: "取消" }
+      t("确定让用户“{name}”的所有设备退出登录吗？其正在运行的游戏会话也会被终止，需要重新启动游戏。", { name: u.username }),
+      t("强制下线"),
+      { type: "warning", confirmButtonText: t("强制下线"), cancelButtonText: t("取消") }
     );
   } catch {
     return;
@@ -304,9 +304,9 @@ async function forceLogout(u: User) {
   busyId.value = u.id;
   try {
     await api(`/admin/users/${u.id}/logout`, { method: "POST" });
-    ElMessage.success("已强制该用户所有设备下线");
+    ElMessage.success(t("已强制该用户所有设备下线"));
   } catch (e: any) {
-    ElMessage.error(e?.message || "操作失败");
+    ElMessage.error(e?.message || t("操作失败"));
   } finally {
     busyId.value = null;
   }

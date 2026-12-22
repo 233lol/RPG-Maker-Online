@@ -1,4 +1,4 @@
-import { locale, t } from "./i18n";
+import { t } from "./i18n";
 import type { SaveMeta } from "./types";
 
 export function splitTags(tags: string): string[] {
@@ -48,10 +48,10 @@ export function kindLabel(kind?: string): string {
 
 export function slotLabel(s: SaveMeta): string {
   switch (s.kind) {
-    case "slot":
-      return locale.value === "en"
-        ? `Slot ${s.slot ?? "?"}${s.backup ? " · Backup" : ""}`
-        : `槽位 ${s.slot ?? "?"}${s.backup ? " · 备份" : ""}`;
+    case "slot": {
+      const base = t("槽位 {n}", { n: s.slot ?? "?" });
+      return s.backup ? `${base} · ${t("备份")}` : base;
+    }
     case "autosave":
       return t("自动存档");
     case "config":

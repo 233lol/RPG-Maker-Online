@@ -42,11 +42,11 @@ async function createSnapshot() {
       method: "POST",
       body: { name: form.name.trim(), note: form.note.trim() },
     });
-    ElMessage.success("快照已创建");
+    ElMessage.success(t("快照已创建"));
     dialogVisible.value = false;
     emit("changed");
   } catch (e: any) {
-    ElMessage.error(e?.message || "创建快照失败");
+    ElMessage.error(e?.message || t("创建快照失败"));
   } finally {
     saving.value = false;
   }
@@ -55,9 +55,9 @@ async function createSnapshot() {
 async function restoreSnapshot(s: Snapshot) {
   try {
     await ElMessageBox.confirm(
-      `确定把云端存档整体回滚到快照“${s.name}”吗？快照中包含的 ${s.file_count} 个文件会恢复为当时内容，快照之后新增的存档会被删除（历史版本仍保留）；正在运行的游戏需要重新启动。`,
-      "回滚存档快照",
-      { type: "warning", confirmButtonText: "回滚到此快照", cancelButtonText: "取消" }
+      t("确定把云端存档整体回滚到快照“{name}”吗？快照中包含的 {n} 个文件会恢复为当时内容，快照之后新增的存档会被删除（历史版本仍保留）；正在运行的游戏需要重新启动。", { name: s.name, n: s.file_count }),
+      t("回滚存档快照"),
+      { type: "warning", confirmButtonText: t("回滚到此快照"), cancelButtonText: t("取消") }
     );
   } catch {
     return;
@@ -65,12 +65,12 @@ async function restoreSnapshot(s: Snapshot) {
   restoringId.value = s.id;
   try {
     const res = await api<{ restored: string[]; removed: string[] }>(`/games/${props.id}/snapshots/${s.id}/restore`, { method: "POST" });
-    const parts = [`恢复 ${res.restored.length} 个文件`];
-    if (res.removed.length) parts.push(`移除 ${res.removed.length} 个快照之后新增的文件`);
-    ElMessage.success(`已回滚快照：${parts.join("，")}`);
+    const parts = [t("恢复 {n} 个文件", { n: res.restored.length })];
+    if (res.removed.length) parts.push(t("移除 {n} 个快照之后新增的文件", { n: res.removed.length }));
+    ElMessage.success(t("已回滚快照：{summary}", { summary: parts.join(t("，")) }));
     emit("changed");
   } catch (e: any) {
-    ElMessage.error(e?.message || "回滚快照失败");
+    ElMessage.error(e?.message || t("回滚快照失败"));
   } finally {
     restoringId.value = null;
   }
@@ -87,13 +87,13 @@ function downloadSnapshot(s: Snapshot) {
 
 async function deleteSnapshot(s: Snapshot) {
   const msg = s.locked
-    ? `快照“${s.name}”已锁定，确定强制删除吗？已回滚到该快照的存档内容不会受影响，但该快照将无法再次恢复。`
-    : `确定删除快照“${s.name}”吗？已回滚到该快照的存档内容不会受影响，但该快照将无法再次恢复。`;
+    ? t("快照“{name}”已锁定，确定强制删除吗？已回滚到该快照的存档内容不会受影响，但该快照将无法再次恢复。", { name: s.name })
+    : t("确定删除快照“{name}”吗？已回滚到该快照的存档内容不会受影响，但该快照将无法再次恢复。", { name: s.name });
   try {
-    await ElMessageBox.confirm(msg, s.locked ? "删除已锁定快照" : "删除快照", {
+    await ElMessageBox.confirm(msg, s.locked ? t("删除已锁定快照") : t("删除快照"), {
       type: "warning",
-      confirmButtonText: s.locked ? "强制删除" : "删除",
-      cancelButtonText: "取消",
+      confirmButtonText: s.locked ? t("强制删除") : t("删除"),
+      cancelButtonText: t("取消"),
       confirmButtonClass: "el-button--danger",
     });
   } catch {
@@ -102,10 +102,10 @@ async function deleteSnapshot(s: Snapshot) {
   busyId.value = s.id;
   try {
     await api(`/games/${props.id}/snapshots/${s.id}${s.locked ? "?force=1" : ""}`, { method: "DELETE" });
-    ElMessage.success("快照已删除");
+    ElMessage.success(t("快照已删除"));
     emit("changed");
   } catch (e: any) {
-    ElMessage.error(e?.message || "删除快照失败");
+    ElMessage.error(e?.message || t("删除快照失败"));
   } finally {
     busyId.value = null;
   }

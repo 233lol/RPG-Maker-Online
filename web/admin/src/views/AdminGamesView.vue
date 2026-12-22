@@ -84,7 +84,7 @@ async function loadGames(silent = false) {
     const res = await api<GameListResponse>("/games");
     games.value = res.games;
   } catch (e: any) {
-    gamesError.value = e?.message || "读取游戏列表失败";
+    gamesError.value = e?.message || t("读取游戏列表失败");
   } finally {
     loadingGames.value = false;
   }
@@ -96,7 +96,7 @@ async function loadInfo() {
     info.value = { ...res, library_roots: res.library_roots || [] };
     if (!scanPath.value && info.value.library_roots.length) scanPath.value = info.value.library_roots[0];
   } catch (e: any) {
-    ElMessage.error(e?.message || "读取配置失败");
+    ElMessage.error(e?.message || t("读取配置失败"));
   }
 }
 
@@ -111,7 +111,7 @@ const allSelected = computed(() => addable.value.length > 0 && addable.value.eve
 async function scan(showMessage = true, keepNote = false) {
   const p = scanPath.value.trim();
   if (!p) {
-    ElMessage.warning("请输入服务器上的游戏目录路径");
+    ElMessage.warning(t("请输入服务器上的游戏目录路径"));
     return;
   }
   scanning.value = true;
@@ -122,11 +122,17 @@ async function scan(showMessage = true, keepNote = false) {
     selected.value = res.candidates.filter((c) => !c.already).map((c) => c.path);
     scanningDone.value = true;
     if (showMessage) {
-      if (res.candidates.length === 0) ElMessage.warning("该目录下没有检测到 RPG Maker MV / MZ 游戏");
-      else ElMessage.success(`找到 ${res.candidates.length} 个游戏，其中 ${res.candidates.filter((c) => !c.already).length} 个可以登记`);
+      if (res.candidates.length === 0) ElMessage.warning(t("该目录下没有检测到 RPG Maker MV / MZ 游戏"));
+      else
+        ElMessage.success(
+          t("找到 {total} 个游戏，其中 {addable} 个可以登记", {
+            total: res.candidates.length,
+            addable: res.candidates.filter((c) => !c.already).length,
+          })
+        );
     }
   } catch (e: any) {
-    ElMessage.error(e?.message || "扫描失败");
+    ElMessage.error(e?.message || t("扫描失败"));
   } finally {
     scanning.value = false;
   }
@@ -150,7 +156,7 @@ function toggleAll() {
 
 async function addSelected() {
   if (!selected.value.length) {
-    ElMessage.warning("请先勾选要登记的游戏");
+    ElMessage.warning(t("请先勾选要登记的游戏"));
     return;
   }
   adding.value = true;
@@ -159,15 +165,19 @@ async function addSelected() {
       method: "POST",
       body: { paths: selected.value },
     });
-    const parts = [`成功登记 ${res.added.length} 个`];
-    if (res.skipped.length) parts.push(`跳过已登记 ${res.skipped.length} 个`);
-    if (res.failed.length) parts.push(`失败 ${res.failed.length} 个`);
-    resultNote.value = parts.join("，") + (res.failed.length ? `。失败示例：${res.failed[0].path}（${res.failed[0].error}）` : "。现在可以去游戏库启动了。");
-    ElMessage.success(`已登记 ${res.added.length} 个游戏`);
+    const parts = [t("成功登记 {n} 个", { n: res.added.length })];
+    if (res.skipped.length) parts.push(t("跳过已登记 {n} 个", { n: res.skipped.length }));
+    if (res.failed.length) parts.push(t("失败 {n} 个", { n: res.failed.length }));
+    resultNote.value =
+      parts.join(t("，")) +
+      (res.failed.length
+        ? t("。失败示例：{path}（{error}）", { path: res.failed[0].path, error: res.failed[0].error })
+        : t("。现在可以去游戏库启动了。"));
+    ElMessage.success(t("已登记 {n} 个游戏", { n: res.added.length }));
     await loadGames(true);
     if (scanPath.value.trim()) await scan(false, true);
   } catch (e: any) {
-    ElMessage.error(e?.message || "登记失败");
+    ElMessage.error(e?.message || t("登记失败"));
   } finally {
     adding.value = false;
   }
@@ -178,9 +188,9 @@ async function toggleEnabled(g: GameSummary, enabled: boolean) {
   try {
     await api(`/games/${g.id}`, { method: "PATCH", body: { enabled } });
     g.enabled = enabled;
-    ElMessage.success(enabled ? "已启用" : "已停用");
+    ElMessage.success(enabled ? t("已启用") : t("已停用"));
   } catch (e: any) {
-    ElMessage.error(e?.message || "操作失败");
+    ElMessage.error(e?.message || t("操作失败"));
   } finally {
     busyId.value = null;
   }
@@ -225,10 +235,10 @@ async function refreshGame(g: GameSummary) {
   busyId.value = g.id;
   try {
     await api(`/admin/games/${g.id}/refresh`, { method: "POST" });
-    ElMessage.success("已重新读取游戏元数据");
+    ElMessage.success(t("已重新读取游戏元数据"));
     await loadGames(true);
   } catch (e: any) {
-    ElMessage.error(e?.message || "刷新失败");
+    ElMessage.error(e?.message || t("刷新失败"));
   } finally {
     busyId.value = null;
   }
@@ -237,9 +247,9 @@ async function refreshGame(g: GameSummary) {
 async function removeGame(g: GameSummary) {
   try {
     await ElMessageBox.confirm(
-      `确定移除“${g.name}”的登记吗？这会同时删除所有玩家在该游戏下的云端存档，但不会删除或修改磁盘上的原始游戏目录。`,
-      "移除游戏登记",
-      { type: "warning", confirmButtonText: "移除登记", cancelButtonText: "取消", confirmButtonClass: "el-button--danger" }
+      t("确定移除“{name}”的登记吗？这会同时删除所有玩家在该游戏下的云端存档，但不会删除或修改磁盘上的原始游戏目录。", { name: g.name }),
+      t("移除游戏登记"),
+      { type: "warning", confirmButtonText: t("移除登记"), cancelButtonText: t("取消"), confirmButtonClass: "el-button--danger" }
     );
   } catch {
     return;
@@ -247,11 +257,11 @@ async function removeGame(g: GameSummary) {
   busyId.value = g.id;
   try {
     await api(`/admin/games/${g.id}`, { method: "DELETE" });
-    ElMessage.success("已移除游戏登记");
+    ElMessage.success(t("已移除游戏登记"));
     await loadGames(true);
     if (scanningDone.value && scanPath.value.trim()) await scan(false);
   } catch (e: any) {
-    ElMessage.error(e?.message || "移除失败");
+    ElMessage.error(e?.message || t("移除失败"));
   } finally {
     busyId.value = null;
   }
@@ -276,9 +286,9 @@ async function onRestoreFileSelected(ev: Event) {
   const file = files[0];
   try {
     await ElMessageBox.confirm(
-      `确定从备份文件“${file.name}”恢复数据库吗？当前全部账号、游戏、存档、快照与设置都会被备份内容替换；恢复完成后所有会话会被注销，需要重新登录。`,
-      "从备份恢复数据库",
-      { type: "warning", confirmButtonText: "恢复数据库", cancelButtonText: "取消", confirmButtonClass: "el-button--danger" }
+      t("确定从备份文件“{name}”恢复数据库吗？当前全部账号、游戏、存档、快照与设置都会被备份内容替换；恢复完成后所有会话会被注销，需要重新登录。", { name: file.name }),
+      t("从备份恢复数据库"),
+      { type: "warning", confirmButtonText: t("恢复数据库"), cancelButtonText: t("取消"), confirmButtonClass: "el-button--danger" }
     );
   } catch {
     return;
@@ -286,12 +296,12 @@ async function onRestoreFileSelected(ev: Event) {
   restoring.value = true;
   try {
     await api("/admin/restore", { method: "POST", body: file, headers: { "Content-Type": "application/octet-stream" } });
-    ElMessage.success("数据库已恢复，请重新登录");
+    ElMessage.success(t("数据库已恢复，请重新登录"));
     window.setTimeout(() => {
       window.location.href = "/login";
     }, 700);
   } catch (e: any) {
-    ElMessage.error(e?.message || "恢复备份失败");
+    ElMessage.error(e?.message || t("恢复备份失败"));
   } finally {
     restoring.value = false;
   }
@@ -336,7 +346,7 @@ async function onRestoreFileSelected(ev: Event) {
       </div>
 
       <div class="scan-row">
-        <el-input v-model="scanPath" size="large" clearable placeholder="例如 D:\Games 或 /srv/games" @keyup.enter="scan()">
+        <el-input v-model="scanPath" size="large" clearable :placeholder="t('例如 D:\\Games 或 /srv/games')" @keyup.enter="scan()">
           <template #prefix><el-icon><Search /></el-icon></template>
         </el-input>
         <el-button type="primary" size="large" :loading="scanning" @click="scan()">
@@ -345,13 +355,14 @@ async function onRestoreFileSelected(ev: Event) {
         </el-button>
       </div>
       <p class="hint">
-        配置项 <code>RMO_LIBRARY_ROOTS</code> 或 <code>-library-roots</code> 可以预设常用根目录（用分号分隔）。扫描只读取少量元数据，不会哈希或遍历全部资源文件。
+        {{ t("配置项") }} <code>RMO_LIBRARY_ROOTS</code> {{ t("或") }} <code>-library-roots</code>
+        {{ t("可以预设常用根目录（用分号分隔）。扫描只读取少量元数据，不会哈希或遍历全部资源文件。") }}
         <template v-if="info">
-          当前游戏路由：
-          <template v-if="info.game_routing !== 'path'">子域 <code>.{{ info.game_domain }}</code></template>
+          {{ t("当前游戏路由：") }}
+          <template v-if="info.game_routing !== 'path'">{{ t("子域") }} <code>.{{ info.game_domain }}</code></template>
           <template v-if="info.game_routing === 'both'"> / </template>
-          <template v-if="info.game_routing !== 'host'">路径 <code>{{ info.game_path_prefix || "/play" }}/&lt;key&gt;/</code></template>
-          ，单存档上限：<code>{{ info.max_save_mb }} MB</code>。
+          <template v-if="info.game_routing !== 'host'">{{ t("路径") }} <code>{{ info.game_path_prefix || "/play" }}/&lt;key&gt;/</code></template>
+          {{ t("，单存档上限：") }}<code>{{ info.max_save_mb }} MB</code>。
         </template>
       </p>
     </section>
@@ -380,32 +391,32 @@ async function onRestoreFileSelected(ev: Event) {
               <el-checkbox :model-value="selected.includes(row.path)" :disabled="row.already" @change="toggleSelect(row.path)" />
             </template>
           </el-table-column>
-          <el-table-column label="游戏" min-width="230">
+          <el-table-column :label="t('游戏')" min-width="230">
             <template #default="{ row }">
               <div class="cand-name">{{ row.name }}</div>
               <div class="cand-dir">{{ row.directory }}</div>
             </template>
           </el-table-column>
-          <el-table-column label="引擎" width="86">
+          <el-table-column :label="t('引擎')" width="86">
             <template #default="{ row }"><span class="engine-badge" :class="row.engine">{{ row.engine.toUpperCase() }}</span></template>
           </el-table-column>
-          <el-table-column label="版本" width="90">
+          <el-table-column :label="t('版本')" width="90">
             <template #default="{ row }">v{{ row.version }}</template>
           </el-table-column>
-          <el-table-column label="服务器路径" min-width="260">
+          <el-table-column :label="t('服务器路径')" min-width="260">
             <template #default="{ row }"><span class="mono path-text">{{ row.path }}</span></template>
           </el-table-column>
-          <el-table-column label="状态" width="100">
+          <el-table-column :label="t('状态')" width="100">
             <template #default="{ row }">
-              <span v-if="row.already" class="state-tag added">已登记</span>
-              <span v-else class="state-tag ready">可添加</span>
+              <span v-if="row.already" class="state-tag added">{{ t("已登记") }}</span>
+              <span v-else class="state-tag ready">{{ t("可添加") }}</span>
             </template>
           </el-table-column>
         </el-table>
         <div v-else class="state-box compact">
           <span class="state-icon"><el-icon><FolderOpened /></el-icon></span>
-          <div class="state-title">没有检测到 RPG Maker MV / MZ 游戏</div>
-          <p class="state-desc">请确认目录中包含 <code>www/js/rpg_core.js</code>（MV）或 <code>js/rmmz_core.js</code>（MZ），且存在 <code>index.html</code>。</p>
+          <div class="state-title">{{ t("没有检测到 RPG Maker MV / MZ 游戏") }}</div>
+          <p class="state-desc">{{ t("请确认目录中包含 {mv}（MV）或 {mz}（MZ），且存在 {index}。", { mv: "www/js/rpg_core.js", mz: "js/rmmz_core.js", index: "index.html" }) }}</p>
         </div>
       </section>
     </transition>
@@ -414,7 +425,7 @@ async function onRestoreFileSelected(ev: Event) {
       <div class="section-head">
         <div>
           <h2>{{ t("已登记游戏") }} <em>{{ games.length }}</em></h2>
-          <p>停用后普通玩家看不到该游戏，管理员仍可在游戏库中看到；启动次数与存档数据保持不变。可在列表中切换“所有玩家 / 指定玩家”并筛选。</p>
+          <p>{{ t("停用后普通玩家看不到该游戏，管理员仍可在游戏库中看到；启动次数与存档数据保持不变。可在列表中切换“所有玩家 / 指定玩家”并筛选。") }}</p>
         </div>
         <div class="head-actions games-head-actions">
           <el-radio-group v-model="accessFilter" size="small">
@@ -427,14 +438,14 @@ async function onRestoreFileSelected(ev: Event) {
           </el-button>
           <el-button :loading="loadingGames" @click="loadGames()">
             <el-icon><Refresh /></el-icon>
-            <span>刷新</span>
+            <span>{{ t("刷新") }}</span>
           </el-button>
         </div>
       </div>
 
       <el-table v-if="filteredGames.length" :data="filteredGames" row-key="id" style="width: 100%" @selection-change="onGameSelectionChange">
         <el-table-column type="selection" width="46" />
-        <el-table-column label="游戏" min-width="250">
+        <el-table-column :label="t('游戏')" min-width="250">
           <template #default="{ row }">
             <div class="game-cell">
               <div class="mini-cover" :class="`v${row.id % 5}`">
@@ -448,11 +459,11 @@ async function onRestoreFileSelected(ev: Event) {
             </div>
           </template>
         </el-table-column>
-        <el-table-column label="引擎" width="80">
+        <el-table-column :label="t('引擎')" width="80">
           <template #default="{ row }"><span class="engine-badge" :class="row.engine">{{ row.engine.toUpperCase() }}</span></template>
         </el-table-column>
-        <el-table-column label="存档" width="130">
-          <template #default="{ row }">{{ row.save_count }} 个 · {{ formatBytes(row.save_bytes) }}</template>
+        <el-table-column :label="t('存档')" width="130">
+          <template #default="{ row }">{{ t("{n} 个", { n: row.save_count }) }} · {{ formatBytes(row.save_bytes) }}</template>
         </el-table-column>
         <el-table-column :label="t('访问权限')" width="112">
           <template #default="{ row }">
@@ -461,15 +472,15 @@ async function onRestoreFileSelected(ev: Event) {
             </el-tag>
           </template>
         </el-table-column>
-        <el-table-column label="启用" width="86">
+        <el-table-column :label="t('启用')" width="86">
           <template #default="{ row }">
             <el-switch :model-value="row.enabled" :loading="busyId === row.id" @change="(v: string | number | boolean) => toggleEnabled(row, Boolean(v))" />
           </template>
         </el-table-column>
-        <el-table-column label="操作" width="340" fixed="right">
+        <el-table-column :label="t('操作')" width="340" fixed="right">
           <template #default="{ row }">
             <el-button link type="primary" @click="router.push(`/games/${row.id}`)">
-              <el-icon><VideoPlay /></el-icon>详情
+              <el-icon><VideoPlay /></el-icon>{{ t("详情") }}
             </el-button>
             <el-button
               link
@@ -479,16 +490,16 @@ async function onRestoreFileSelected(ev: Event) {
             >
               {{ row.access_mode === "restricted" ? t("设为公开") : t("设为受限") }}
             </el-button>
-            <el-button link type="primary" :loading="busyId === row.id" @click="refreshGame(row)">刷新信息</el-button>
+            <el-button link type="primary" :loading="busyId === row.id" @click="refreshGame(row)">{{ t("刷新信息") }}</el-button>
             <el-button link type="danger" :loading="busyId === row.id" @click="removeGame(row)">
-              <el-icon><Delete /></el-icon>移除
+              <el-icon><Delete /></el-icon>{{ t("移除") }}
             </el-button>
           </template>
         </el-table-column>
       </el-table>
       <div v-else-if="gamesError" class="state-box compact state-error" role="alert">
         <span class="state-icon"><el-icon><Warning /></el-icon></span>
-        <div class="state-title">读取游戏列表失败</div>
+        <div class="state-title">{{ t("读取游戏列表失败") }}</div>
         <p class="state-desc">{{ gamesError }}</p>
         <div class="state-actions">
           <el-button type="primary" @click="loadGames()">{{ t("重试") }}</el-button>
@@ -508,8 +519,8 @@ async function onRestoreFileSelected(ev: Event) {
       </div>
       <div v-else class="state-box compact">
         <span class="state-icon"><el-icon><Monitor /></el-icon></span>
-        <div class="state-title">还没有登记任何游戏</div>
-        <p class="state-desc">在上方输入游戏所在目录并扫描，勾选检测到的游戏后点击“登记所选”。</p>
+        <div class="state-title">{{ t("还没有登记任何游戏") }}</div>
+        <p class="state-desc">{{ t("在上方输入游戏所在目录并扫描，勾选检测到的游戏后点击“登记所选”。") }}</p>
       </div>
     </section>
 
