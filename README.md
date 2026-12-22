@@ -407,14 +407,27 @@ E2E 脚本默认使用 `http://localhost:8080`、管理员 `admin / admin12345`�
 
 ```text
 .
-├─ main.go / server.go / config.go     入口、配置、Host 路由、SPA 服务
-├─ store.go                            SQLite 架构、事务化存档版本/历史
-├─ auth.go                             密码、会话、启动票据、运行 Cookie
-├─ totp.go                             可选 TOTP 两步验证、恢复码与登录挑战
-├─ games.go                            MV/MZ 扫描、元数据、登记、刷新
-├─ api.go                              管理器 API、存档管理、导入导出、启动
-├─ runtime.go                          子域入口、HTML 注入、静态服务、运行时 API
-├─ saves_meta.go                       MV/MZ 存档解码（LZString/zlib）与槽位摘要
+├─ server.go / config.go / client_ip.go     入口、配置、Host 路由、SPA 服务与客户端 IP 解析
+├─ store.go                                 核心存储、SQLite 架构/迁移、用户与内容块
+├─ store_auth.go                            管理器会话、启动票据与运行会话
+├─ store_games.go                           游戏登记、访问权限与用户游戏状态
+├─ store_saves.go                           存档版本、历史、快照文件与配额
+├─ store_events.go                          运行诊断、保留期清理辅助
+├─ auth.go                                  密码、登录/注册/登出、Cookie 与注册限流
+├─ admin_users.go                           管理员用户管理、批量导入与配额
+├─ game_urls.go                             管理器/游戏访问地址与 Cookie 路径推导
+├─ totp.go                                  可选 TOTP 两步验证、恢复码与登录挑战
+├─ games.go                                 MV/MZ 扫描、元数据、登记、刷新
+├─ api.go                                   管理器核心 API、游戏详情/图标/启动
+├─ api_saves.go                             存档列表、导入导出、zip 解析与下载
+├─ api_admin.go                             管理员 API、备份恢复与游戏批量管理
+├─ runtime.go                               运行时 API（存档同步、事件、存储等）
+├─ runtime_html.go                          HTML 注入、路径模式 CSS/URL 重写与 MIME
+├─ runtime_host.go                          游戏宿主入口、HTML 响应与作弊注入
+├─ runtime_boot.go                          启动包 ETag/缓存构建与 boot.js 输出
+├─ runtime_static.go                        游戏静态资源、作弊文件与运行时鉴权
+├─ save_zip.go                              流式 zip 导出与内容块读取
+├─ saves_meta.go                            MV/MZ 存档解码（LZString/zlib）与槽位摘要
 ├─ reviews.go                          游戏评分/评价模型、统计与 API
 ├─ announcements.go                    站点公告模型与管理员/玩家 API
 ├─ overview.go                         管理概览统计与仪表盘 API

@@ -1,0 +1,383 @@
+package main
+
+import (
+	"fmt"
+	"io"
+	"net/http"
+	"os"
+	"path/filepath"
+	"strconv"
+	"strings"
+	"time"
+)
+
+func (a *App) apiAdmin(w http.ResponseWriter, r *http.Request) {
+	u, ok := a.requireAdmin(w, r)
+	if !ok {
+		return
+	}
+	if !a.mutationAllowed(w, r) {
+		return
+	}
+	rest := strings.Trim(strings.TrimPrefix(r.URL.Path, "/api/v1/admin/"), "/")
+	switch {
+	case rest == "info" && r.Method == http.MethodGet:
+		roots := a.cfg.LibraryRoots
+		if roots == nil {
+			roots = []string{}
+		}
+		writeJSON(w, 200, map[string]any{
+			"library_roots": roots, "max_save_mb": a.cfg.MaxSaveBytes >> 20,
+			"history_keep": a.cfg.HistoryKeep, "game_domain": a.cfg.GameBaseDomain,
+			"game_routing": a.cfg.gameRoutingMode(), "game_path_prefix": a.cfg.gamePathPrefix(),
+			"allow_registration": a.cfg.AllowOpenRegistr, "snapshot_limit": a.cfg.SnapshotLimit,
+			"password_min_length": a.cfg.PasswordMinLength,
+		})
+	case rest == "audit" && r.Method == http.MethodGet:
+		a.handleAdminAudit(w, r)
+	case rest == "overview":
+		a.handleAdminOverview(w, r)
+	case rest == "announcements" || strings.HasPrefix(rest, "announcements/"):
+		a.handleAdminAnnouncements(w, r, u, strings.Trim(strings.TrimPrefix(rest, "announcements"), "/"))
+	case rest == "stats/playtime" && r.Method == http.MethodGet:
+		a.handleAdminPlaytimeStats(w, r)
+	case rest == "backup" && r.Method == http.MethodGet:
+		a.handleAdminBackup(w, r)
+	case rest == "restore" && r.Method == http.MethodPost:
+		a.handleAdminRestore(w, r, u)
+	case rest == "scan" && r.Method == http.MethodPost:
+		var req struct {
+			Path string `json:"path"`
+		}
+		if err := readJSON(r, &req); err != nil || strings.TrimSpace(req.Path) == "" {
+			writeError(w, 400, "请输入服务器上的目录路径")
+			return
+		}
+		cands, err := a.ScanGames(strings.TrimSpace(req.Path))
+		if err != nil {
+			writeError(w, 400, err.Error())
+			return
+		}
+		writeJSON(w, 200, map[string]any{"candidates": cands})
+	case rest == "groups" || strings.HasPrefix(rest, "groups/"):
+		a.handleAdminGroups(w, r, u, strings.Trim(strings.TrimPrefix(rest, "groups"), "/"))
+	case rest == "games" && r.Method == http.MethodPost:
+		var req struct {
+			Paths []string `json:"paths"`
+			Path  string   `json:"path"`
+		}
+		if err := readJSON(r, &req); err != nil {
+			writeError(w, 400, "请求格式错误")
+			return
+		}
+		if req.Path != "" {
+			req.Paths = append(req.Paths, req.Path)
+		}
+		if len(req.Paths) == 0 || len(req.Paths) > 500 {
+			writeError(w, 400, "请选择 1-500 个游戏")
+			return
+		}
+		added := []Game{}
+		skipped := []string{}
+		failed := []map[string]string{}
+		names := []string{}
+		for _, p := range req.Paths {
+			g, cand, err := a.RegisterGame(p)
+			if err != nil {
+				failed = append(failed, map[string]string{"path": p, "error": err.Error()})
+				continue
+			}
+			if cand.Already {
+				skipped = append(skipped, g.Name)
+				continue
+			}
+			added = append(added, g)
+			names = append(names, g.Name)
+		}
+		if len(names) > 0 {
+			a.audit(r, &u, "", "game_register", "登记游戏："+strings.Join(names, "、"))
+		}
+		writeJSON(w, 200, map[string]any{"added": added, "skipped": skipped, "failed": failed})
+	case rest == "games/batch" && r.Method == http.MethodPost:
+		a.handleAdminBatchGames(w, r, u)
+	case rest == "users" || strings.HasPrefix(rest, "users/"):
+		a.apiAdminUsers(w, r)
+	case strings.HasPrefix(rest, "games/"):
+		a.apiAdminGame(w, r, u, strings.TrimPrefix(rest, "games/"))
+	default:
+		writeError(w, 404, "not found")
+	}
+}
+
+// handleAdminBackup streams a consistent online backup of the SQLite database
+// (accounts, games, saves, revisions, snapshots). The backup is generated into
+// an isolated temp directory and removed after the response completes.
+func (a *App) handleAdminBackup(w http.ResponseWriter, r *http.Request) {
+	dir, err := os.MkdirTemp("", "rmo-backup-*")
+	if err != nil {
+		writeError(w, 500, "创建备份临时目录失败")
+		return
+	}
+	defer os.RemoveAll(dir)
+	path := filepath.Join(dir, "rmo.db")
+	if err := a.store.BackupTo(path); err != nil {
+		writeError(w, 500, "生成数据库备份失败")
+		return
+	}
+	f, err := os.Open(path)
+	if err != nil {
+		writeError(w, 500, "读取数据库备份失败")
+		return
+	}
+	defer f.Close()
+	st, err := f.Stat()
+	if err != nil {
+		writeError(w, 500, "读取数据库备份失败")
+		return
+	}
+	name := "rmo-backup-" + time.Now().Format("20060102-150405") + ".db"
+	if me, ok := a.currentManagerUser(r); ok {
+		a.audit(r, &me, "", "backup_download", "下载数据库在线备份")
+	}
+	w.Header().Set("Content-Type", "application/octet-stream")
+	w.Header().Set("Content-Disposition", fmt.Sprintf(`attachment; filename="%s"`, name))
+	w.Header().Set("Cache-Control", "no-store")
+	w.Header().Set("X-Content-Type-Options", "nosniff")
+	w.Header().Set("Content-Length", strconv.FormatInt(st.Size(), 10))
+	w.WriteHeader(200)
+	if r.Method != http.MethodHead {
+		_, _ = io.Copy(w, f)
+	}
+}
+
+func (a *App) apiAdminUsers(w http.ResponseWriter, r *http.Request) {
+	rest := strings.Trim(strings.TrimPrefix(r.URL.Path, "/api/v1/admin/users"), "/")
+	if rest == "" {
+		a.handleAdminUsers(w, r)
+		return
+	}
+	if rest == "batch" && r.Method == http.MethodPost {
+		a.handleAdminBatchUsers(w, r)
+		return
+	}
+	if rest == "import" && r.Method == http.MethodPost {
+		a.handleAdminImportUsers(w, r)
+		return
+	}
+	parts := strings.Split(rest, "/")
+	if len(parts) >= 2 && parts[1] == "games" {
+		uid, ok := parseID(parts[0])
+		if !ok {
+			writeError(w, 400, "无效的用户 ID")
+			return
+		}
+		if len(parts) == 2 {
+			a.handleAdminUserGames(w, r, uid)
+			return
+		}
+		if len(parts) >= 4 {
+			gid, ok := parseID(parts[2])
+			if !ok {
+				writeError(w, 400, "无效的游戏 ID")
+				return
+			}
+			switch parts[3] {
+			case "saves":
+				a.handleAdminUserSaves(w, r, uid, gid, parts[4:])
+				return
+			case "snapshots":
+				a.handleAdminUserSnapshots(w, r, uid, gid, parts[4:])
+				return
+			}
+		}
+		writeError(w, 404, "not found")
+		return
+	}
+	a.handleAdminUserByID(w, r)
+}
+
+func (a *App) apiAdminGame(w http.ResponseWriter, r *http.Request, admin User, rest string) {
+	parts := strings.Split(strings.Trim(rest, "/"), "/")
+	id, ok := parseID(parts[0])
+	if !ok {
+		writeError(w, 400, "无效的游戏 ID")
+		return
+	}
+	if len(parts) == 2 && parts[1] == "cover" {
+		a.handleAdminGameCover(w, r, admin, id)
+		return
+	}
+	if len(parts) == 2 && parts[1] == "access" {
+		a.handleAdminGameAccess(w, r, admin, id)
+		return
+	}
+	if len(parts) == 2 && parts[1] == "compat" {
+		a.handleAdminGameCompat(w, r, admin, id)
+		return
+	}
+	if len(parts) == 2 && parts[1] == "import-local-saves" && r.Method == http.MethodPost {
+		g, err := a.store.GetGame(id)
+		if err != nil {
+			writeError(w, 404, "游戏不存在")
+			return
+		}
+		res, err := a.ImportLocalSaves(admin, g)
+		if err != nil {
+			writeError(w, 400, err.Error())
+			return
+		}
+		a.audit(r, &admin, "", "import_local_saves", fmt.Sprintf("%s：导入 %d 个（未变化 %d，跳过 %d）", g.Name, len(res.Imported), len(res.Unchanged), len(res.Skipped)))
+		writeJSON(w, 200, res)
+		return
+	}
+	if len(parts) == 1 && r.Method == http.MethodDelete {
+		g, err := a.store.GetGame(id)
+		if err != nil {
+			writeError(w, 404, "游戏不存在")
+			return
+		}
+		if err := a.store.DeleteGame(id); err != nil {
+			writeError(w, 500, "删除失败")
+			return
+		}
+		a.audit(r, &admin, "", "game_delete", "移除游戏登记："+g.Name)
+		writeJSON(w, 200, map[string]any{"ok": true})
+		return
+	}
+	if len(parts) == 2 && parts[1] == "refresh" && r.Method == http.MethodPost {
+		g, err := a.RefreshGame(id)
+		if err != nil {
+			writeError(w, 400, err.Error())
+			return
+		}
+		a.audit(r, &admin, "", "game_refresh", "刷新游戏信息："+g.Name)
+		writeJSON(w, 200, map[string]any{"game": g})
+		return
+	}
+	if len(parts) == 2 && parts[1] == "events" {
+		switch r.Method {
+		case http.MethodGet:
+			limit, _ := strconv.Atoi(r.URL.Query().Get("limit"))
+			before, _ := strconv.ParseInt(r.URL.Query().Get("before_id"), 10, 64)
+			level := r.URL.Query().Get("level")
+			if level != "error" && level != "warn" && level != "info" {
+				level = ""
+			}
+			events, err := a.store.ListEventsFiltered(id, before, level, limit)
+			if err != nil {
+				writeError(w, 500, "读取日志失败")
+				return
+			}
+			writeJSON(w, 200, map[string]any{"events": events})
+		case http.MethodDelete:
+			if err := a.store.ClearEvents(id); err != nil {
+				writeError(w, 500, "清空日志失败")
+				return
+			}
+			a.audit(r, &admin, "", "events_clear", fmt.Sprintf("游戏 #%d：清空运行诊断日志", id))
+			writeJSON(w, 200, map[string]any{"ok": true})
+		default:
+			writeError(w, 405, "method not allowed")
+		}
+		return
+	}
+	writeError(w, 404, "not found")
+}
+
+func splitGameTags(s string) []string {
+	parts := strings.FieldsFunc(s, func(r rune) bool {
+		return r == ',' || r == '，' || r == ';' || r == '；' || r == ' ' || r == '\t' || r == '\n'
+	})
+	out := make([]string, 0, len(parts))
+	seen := map[string]bool{}
+	for _, p := range parts {
+		p = strings.TrimSpace(p)
+		if p == "" || seen[p] {
+			continue
+		}
+		seen[p] = true
+		out = append(out, p)
+	}
+	return out
+}
+
+func mergeGameTags(existing string, add, remove string) string {
+	removeSet := map[string]bool{}
+	for _, t := range splitGameTags(remove) {
+		removeSet[t] = true
+	}
+	out := []string{}
+	seen := map[string]bool{}
+	for _, t := range append(splitGameTags(existing), splitGameTags(add)...) {
+		if removeSet[t] || seen[t] {
+			continue
+		}
+		seen[t] = true
+		out = append(out, t)
+	}
+	return strings.Join(out, ", ")
+}
+
+func (a *App) handleAdminBatchGames(w http.ResponseWriter, r *http.Request, admin User) {
+	var req struct {
+		IDs       []int64 `json:"ids"`
+		Enabled   *bool   `json:"enabled"`
+		TagsAdd   string  `json:"tags_add"`
+		TagsRem   string  `json:"tags_remove"`
+		ClearTags bool    `json:"clear_tags"`
+	}
+	if err := readJSON(r, &req); err != nil {
+		writeError(w, 400, "请求格式错误")
+		return
+	}
+	if len(req.IDs) == 0 || len(req.IDs) > 500 {
+		writeError(w, 400, "请选择 1-500 个游戏")
+		return
+	}
+	if req.Enabled == nil && strings.TrimSpace(req.TagsAdd) == "" && strings.TrimSpace(req.TagsRem) == "" && !req.ClearTags {
+		writeError(w, 400, "没有需要修改的内容")
+		return
+	}
+	if len(splitGameTags(req.TagsAdd)) > 20 || len(splitGameTags(req.TagsRem)) > 20 {
+		writeError(w, 400, "一次最多添加或移除 20 个标签")
+		return
+	}
+	updated := 0
+	names := []string{}
+	seen := map[int64]bool{}
+	for _, id := range req.IDs {
+		if seen[id] {
+			continue
+		}
+		seen[id] = true
+		g, err := a.store.GetGame(id)
+		if err != nil {
+			continue
+		}
+		enabled := g.Enabled
+		if req.Enabled != nil {
+			enabled = *req.Enabled
+		}
+		tags := g.Tags
+		if req.ClearTags {
+			tags = ""
+		}
+		tags = mergeGameTags(tags, req.TagsAdd, req.TagsRem)
+		if len(tags) > 200 {
+			writeError(w, 400, "标签太长："+g.Name)
+			return
+		}
+		if err := a.store.UpdateGameFields(g.ID, g.Name, g.Description, tags, enabled); err != nil {
+			writeError(w, 500, "保存失败："+g.Name)
+			return
+		}
+		updated++
+		names = append(names, g.Name)
+	}
+	if updated == 0 {
+		writeError(w, 404, "没有找到要修改的游戏")
+		return
+	}
+	a.audit(r, &admin, "", "game_batch_update", fmt.Sprintf("批量更新 %d 个游戏：%s", updated, strings.Join(names, "、")))
+	writeJSON(w, 200, map[string]any{"updated": updated})
+}
