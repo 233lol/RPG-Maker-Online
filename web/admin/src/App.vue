@@ -2,18 +2,20 @@
 import { computed, reactive, ref, watch } from "vue";
 import { useRoute, useRouter } from "vue-router";
 import { ElMessage, ElMessageBox } from "element-plus";
-import { ArrowDown, Key, Lock, Monitor, VideoPlay, Setting, User, SwitchButton, Document, TrendCharts, Sunny, Moon, DataAnalysis, Bell, Close, Coin } from "@element-plus/icons-vue";
+import { ArrowDown, Key, Lock, Monitor, Search, VideoPlay, Setting, User, SwitchButton, Document, TrendCharts, Sunny, Moon, DataAnalysis, Bell, Close, Coin } from "@element-plus/icons-vue";
 import zhCn from "element-plus/es/locale/lang/zh-cn";
 import enLocale from "element-plus/es/locale/lang/en";
 import { auth, api } from "./api";
 import type { Announcement, ManagerSession, StorageUsage } from "./types";
 import { t, locale, toggleLocale } from "./i18n";
 import { theme, toggleTheme } from "./theme";
+import CommandPalette from "./components/CommandPalette.vue";
 
 const route = useRoute();
 const router = useRouter();
 const bare = computed(() => !!route.meta.bare);
 const elLocale = computed(() => (locale.value === "en" ? enLocale : zhCn));
+const commandPaletteOpen = ref(false);
 
 const passwordVisible = ref(false);
 const passwordSaving = ref(false);
@@ -359,6 +361,16 @@ async function revokeSession(s: ManagerSession) {
           <el-button
             text
             circle
+            class="topbar-icon-btn"
+            :title="t('快速跳转（Ctrl/⌘ + K）')"
+            :aria-label="t('快速跳转')"
+            @click="commandPaletteOpen = true"
+          >
+            <el-icon :size="17"><Search /></el-icon>
+          </el-button>
+          <el-button
+            text
+            circle
             class="topbar-icon-btn lang-btn"
             :title="t('切换界面语言')"
             :aria-label="t('切换界面语言')"
@@ -436,7 +448,7 @@ async function revokeSession(s: ManagerSession) {
         </div>
         <router-view v-slot="{ Component }">
           <transition name="page" mode="out-in">
-            <component :is="Component" :key="route.fullPath" />
+            <component :is="Component" :key="route.path" />
           </transition>
         </router-view>
       </main>
@@ -575,6 +587,7 @@ async function revokeSession(s: ManagerSession) {
           <el-button @click="sessionsVisible = false">{{ t("关闭") }}</el-button>
         </template>
       </el-dialog>
+      <CommandPalette v-model="commandPaletteOpen" />
     </div>
   </el-config-provider>
 </template>

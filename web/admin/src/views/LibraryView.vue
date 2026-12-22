@@ -1,22 +1,99 @@
 <script setup lang="ts">
-import { computed, onMounted, ref } from "vue";
-import { useRouter } from "vue-router";
+import { computed, onMounted, ref, watch } from "vue";
+import { useRoute, useRouter, type LocationQuery } from "vue-router";
 import { ElMessage } from "element-plus";
-import { Search, Star, StarFilled, Refresh, Setting, VideoPlay } from "@element-plus/icons-vue";
+import { Refresh, Search, Star, StarFilled, Setting, VideoPlay, Warning } from "@element-plus/icons-vue";
 import { api, auth } from "../api";
 import type { GameListResponse, GameSummary } from "../types";
 import { t, locale } from "../i18n";
 
+type LibraryFilter = "all" | "favorite" | "played";
+type LibrarySort = "recent" | "name" | "favorite" | "saves" | "rating" | "playtime";
+
+const FILTERS: LibraryFilter[] = ["all", "favorite", "played"];
+const SORTS: LibrarySort[] = ["recent", "name", "favorite", "saves", "rating", "playtime"];
+
+const route = useRoute();
 const router = useRouter();
+
+function queryText(key: string): string {
+  const value = route.query[key];
+  if (typeof value === "string") return value;
+  if (Array.isArray(value) && typeof value[0] === "string") return value[0];
+  return "";
+}
+
+function parseFilter(value: string): LibraryFilter {
+  return (FILTERS as string[]).includes(value) ? (value as LibraryFilter) : "all";
+}
+
+function parseSort(value: string): LibrarySort {
+  return (SORTS as string[]).includes(value) ? (value as LibrarySort) : "recent";
+}
+
 const games = ref<GameSummary[]>([]);
 const loading = ref(true);
 const error = ref("");
-const search = ref("");
-const filter = ref<"all" | "favorite" | "played">("all");
-const sort = ref<"recent" | "name" | "favorite" | "saves" | "rating" | "playtime">("recent");
-const selectedTag = ref("");
+const search = ref(queryText("q"));
+const filter = ref<LibraryFilter>(parseFilter(queryText("filter")));
+const sort = ref<LibrarySort>(parseSort(queryText("sort")));
+const selectedTag = ref(queryText("tag"));
 const launchingId = ref<number | null>(null);
 const failedIcons = ref<Record<number, boolean>>({});
+
+function normalizedQuery(query: LocationQuery): Record<string, string> {
+  const out: Record<string, string> = {};
+  for (const [key, value] of Object.entries(query)) {
+    if (typeof value === "string" && value !== "") out[key] = value;
+    else if (Array.isArray(value) && typeof value[0] === "string" && value[0] !== "") out[key] = value[0];
+  }
+  return out;
+}
+
+function sameQuery(a: LocationQuery, b: LocationQuery): boolean {
+  const left = normalizedQuery(a);
+  const right = normalizedQuery(b);
+  const leftKeys = Object.keys(left).sort();
+  const rightKeys = Object.keys(right).sort();
+  if (leftKeys.length !== rightKeys.length) return false;
+  return leftKeys.every((key, index) => key === rightKeys[index] && left[key] === right[key]);
+}
+
+function queryFromState(): LocationQuery {
+  const query: LocationQuery = { ...route.query };
+  const setOrDelete = (key: string, value: string, fallback: string) => {
+    if (value && value !== fallback) query[key] = value;
+    else delete query[key];
+  };
+  setOrDelete("q", search.value, "");
+  setOrDelete("filter", filter.value, "all");
+  setOrDelete("sort", sort.value, "recent");
+  setOrDelete("tag", selectedTag.value, "");
+  return query;
+}
+
+function applyQueryState() {
+  const q = queryText("q");
+  if (q !== search.value) search.value = q;
+  const nextFilter = parseFilter(queryText("filter"));
+  if (nextFilter !== filter.value) filter.value = nextFilter;
+  const nextSort = parseSort(queryText("sort"));
+  if (nextSort !== sort.value) sort.value = nextSort;
+  const nextTag = queryText("tag");
+  if (nextTag !== selectedTag.value) selectedTag.value = nextTag;
+}
+
+watch([search, filter, sort, selectedTag], () => {
+  const next = queryFromState();
+  if (!sameQuery(next, route.query)) void router.replace({ path: route.path, query: next });
+});
+
+watch(
+  () => route.query,
+  () => {
+    if (route.name === "library") applyQueryState();
+  }
+);
 
 async function load(silent = false) {
   if (!silent) loading.value = true;
@@ -262,12 +339,16 @@ function initialOf(g: GameSummary): string {
       </div>
     </section>
 
-    <div v-if="error" class="error-panel panel">
-      <div>{{ error }}</div>
-      <el-button size="small" @click="load()">{{ t("重试") }}</el-button>
+    <div v-if="error" class="panel state-box state-error" role="alert">
+      <span class="state-icon"><el-icon><Warning /></el-icon></span>
+      <div class="state-title">{{ t("游戏库加载失败") }}</div>
+      <p class="state-desc">{{ error }}</p>
+      <div class="state-actions">
+        <el-button type="primary" @click="load()">{{ t("重试") }}</el-button>
+      </div>
     </div>
 
-    <div v-if="loading" class="game-grid">
+    <div v-if="loading" class="game-grid" aria-hidden="true">
       <div v-for="i in 8" :key="i" class="game-card skeleton">
         <div class="cover shimmer"></div>
         <div class="card-body">
@@ -278,24 +359,28 @@ function initialOf(g: GameSummary): string {
       </div>
     </div>
 
-    <template v-else-if="games.length === 0">
-      <div class="panel empty-box">
-        <el-icon :size="42" style="color: var(--accent)"><VideoPlay /></el-icon>
-        <div class="big">{{ t("游戏库还是空的") }}</div>
+    <template v-else-if="!error && games.length === 0">
+      <div class="panel state-box">
+        <span class="state-icon"><el-icon><VideoPlay /></el-icon></span>
+        <div class="state-title">{{ t("游戏库还是空的") }}</div>
         <template v-if="auth.user?.role === 'admin'">
-          <p>{{ t("前往“游戏管理”扫描服务器上的 RPG Maker MV / MZ 游戏目录，登记后即可在浏览器中运行。") }}</p>
-          <el-button type="primary" @click="router.push('/admin/games')">{{ t("去添加游戏") }}</el-button>
+          <p class="state-desc">{{ t("前往“游戏管理”扫描服务器上的 RPG Maker MV / MZ 游戏目录，登记后即可在浏览器中运行。") }}</p>
+          <div class="state-actions">
+            <el-button type="primary" @click="router.push('/admin/games')">{{ t("去添加游戏") }}</el-button>
+          </div>
         </template>
-        <p v-else>{{ t("管理员还没有登记游戏，请稍后再来看看。") }}</p>
+        <p v-else class="state-desc">{{ t("管理员还没有登记游戏，请稍后再来看看。") }}</p>
       </div>
     </template>
 
-    <template v-else-if="filtered.length === 0">
-      <div class="panel empty-box">
-        <el-icon :size="38" style="color: var(--faint)"><Search /></el-icon>
-        <div class="big">{{ t("没有找到匹配的游戏") }}</div>
-        <p>{{ t("试试更换关键词，或切换筛选条件。") }}</p>
-        <el-button @click="resetFilters">{{ t("清除筛选") }}</el-button>
+    <template v-else-if="!error && filtered.length === 0">
+      <div class="panel state-box">
+        <span class="state-icon muted"><el-icon><Search /></el-icon></span>
+        <div class="state-title">{{ t("没有找到匹配的游戏") }}</div>
+        <p class="state-desc">{{ t("试试更换关键词，或切换筛选条件。") }}</p>
+        <div class="state-actions">
+          <el-button @click="resetFilters">{{ t("清除筛选") }}</el-button>
+        </div>
       </div>
     </template>
 
