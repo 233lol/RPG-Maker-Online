@@ -2,7 +2,7 @@
 import { computed, onMounted, reactive, ref } from "vue";
 import { useRouter } from "vue-router";
 import { ElMessage, ElMessageBox } from "element-plus";
-import { Coin, Plus, Refresh, User as UserIcon, Key, Delete, Files } from "@element-plus/icons-vue";
+import { Coin, Plus, Refresh, User as UserIcon, Key, Delete, Files, Warning } from "@element-plus/icons-vue";
 import { api, auth } from "../api";
 import type { User } from "../types";
 import { t } from "../i18n";
@@ -11,6 +11,7 @@ import { formatBytes, formatDate } from "../format";
 const users = ref<User[]>([]);
 const router = useRouter();
 const loading = ref(false);
+const error = ref("");
 const busyId = ref<number | null>(null);
 
 const addVisible = ref(false);
@@ -150,11 +151,12 @@ async function saveQuota() {
 
 async function load(silent = false) {
   if (!silent) loading.value = true;
+  error.value = "";
   try {
     const res = await api<{ users: User[] }>("/admin/users");
     users.value = res.users;
   } catch (e: any) {
-    ElMessage.error(e?.message || "读取用户列表失败");
+    error.value = e?.message || "读取用户列表失败";
   } finally {
     loading.value = false;
   }
@@ -330,7 +332,16 @@ async function forceLogout(u: User) {
       </div>
     </div>
 
-    <section class="panel users-panel">
+    <div v-if="error" class="panel state-box state-error" role="alert">
+      <span class="state-icon"><el-icon><Warning /></el-icon></span>
+      <div class="state-title">{{ t("读取用户列表失败") }}</div>
+      <p class="state-desc">{{ error }}</p>
+      <div class="state-actions">
+        <el-button type="primary" @click="load()">{{ t("重试") }}</el-button>
+      </div>
+    </div>
+
+    <section v-if="!error || users.length" class="panel users-panel">
       <el-table v-if="users.length" :data="users" row-key="id" style="width: 100%" @selection-change="onUserSelectionChange">
         <el-table-column type="selection" width="46" />
         <el-table-column :label="t('用户')" min-width="200">
@@ -396,9 +407,14 @@ async function forceLogout(u: User) {
           </template>
         </el-table-column>
       </el-table>
-      <div v-else-if="!loading" class="empty-box small">
-        <el-icon :size="34" style="color: var(--faint)"><UserIcon /></el-icon>
-        <div class="big">{{ t("还没有用户") }}</div>
+      <div v-else-if="loading" class="state-box compact">
+        <el-icon class="is-loading" :size="24"><Refresh /></el-icon>
+        <div class="muted">{{ t("正在读取…") }}</div>
+      </div>
+      <div v-else class="state-box compact">
+        <span class="state-icon"><el-icon><UserIcon /></el-icon></span>
+        <div class="state-title">{{ t("还没有用户") }}</div>
+        <p class="state-desc">{{ t("点击“新建用户”创建第一个玩家或管理员账号。") }}</p>
       </div>
     </section>
 

@@ -2,7 +2,7 @@
 import { computed, onMounted, ref } from "vue";
 import { useRoute, useRouter } from "vue-router";
 import { ElMessage, ElMessageBox } from "element-plus";
-import { ArrowLeft, Refresh } from "@element-plus/icons-vue";
+import { ArrowLeft, Refresh, Warning } from "@element-plus/icons-vue";
 import { api } from "../api";
 import { usePagination } from "../pagination";
 import type { SaveMeta, Snapshot, Revision } from "../types";
@@ -357,9 +357,13 @@ onMounted(() => void loadGames(true));
       </div>
     </div>
 
-    <div v-if="error" class="panel error-panel">
-      <span>{{ error }}</span>
-      <el-button size="small" @click="loadGames(true)">重试</el-button>
+    <div v-if="error" class="panel state-box state-error" role="alert">
+      <span class="state-icon"><el-icon><Warning /></el-icon></span>
+      <div class="state-title">{{ t("读取用户存档失败") }}</div>
+      <p class="state-desc">{{ error }}</p>
+      <div class="state-actions">
+        <el-button type="primary" @click="loadGames(true)">{{ t("重试") }}</el-button>
+      </div>
     </div>
 
     <template v-else>
@@ -501,8 +505,14 @@ onMounted(() => void loadGames(true));
           <div v-if="!detail.snapshots.length" class="empty-inline">该用户在这个游戏下还没有快照。</div>
         </section>
       </template>
-      <div v-else-if="loading" class="panel empty-box">正在读取…</div>
-      <div v-else-if="!games.length" class="panel empty-box">服务器上还没有登记游戏。</div>
+      <div v-else-if="loading" class="panel state-box">
+        <el-icon class="is-loading" :size="26"><Refresh /></el-icon>
+        <div class="muted">{{ t("正在读取…") }}</div>
+      </div>
+      <div v-else-if="!games.length" class="panel state-box">
+        <span class="state-icon"><el-icon><Files /></el-icon></span>
+        <div class="state-title">{{ t("服务器上还没有登记游戏。") }}</div>
+      </div>
     </template>
 
     <el-dialog v-model="historyVisible" :title="`历史版本 · ${historyFile?.name || ''}`" width="min(760px, 94vw)">

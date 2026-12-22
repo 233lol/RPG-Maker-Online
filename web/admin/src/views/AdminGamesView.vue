@@ -2,7 +2,7 @@
 import { computed, onMounted, reactive, ref } from "vue";
 import { useRouter } from "vue-router";
 import { ElMessage, ElMessageBox } from "element-plus";
-import { Refresh, Search, Plus, Delete, Monitor, FolderOpened, VideoPlay, Download, Upload } from "@element-plus/icons-vue";
+import { Refresh, Search, Plus, Delete, Monitor, FolderOpened, VideoPlay, Download, Upload, Warning } from "@element-plus/icons-vue";
 import { api } from "../api";
 import type { AdminInfo, Candidate, GameListResponse, GameSummary } from "../types";
 import { t } from "../i18n";
@@ -12,6 +12,7 @@ const router = useRouter();
 const info = ref<AdminInfo | null>(null);
 const games = ref<GameSummary[]>([]);
 const loadingGames = ref(true);
+const gamesError = ref("");
 const scanPath = ref("");
 const scanning = ref(false);
 const scanningDone = ref(false);
@@ -72,11 +73,12 @@ async function submitBatch() {
 
 async function loadGames(silent = false) {
   if (!silent) loadingGames.value = true;
+  gamesError.value = "";
   try {
     const res = await api<GameListResponse>("/games");
     games.value = res.games;
   } catch (e: any) {
-    ElMessage.error(e?.message || "读取游戏列表失败");
+    gamesError.value = e?.message || "读取游戏列表失败";
   } finally {
     loadingGames.value = false;
   }
@@ -359,10 +361,10 @@ async function onRestoreFileSelected(ev: Event) {
             </template>
           </el-table-column>
         </el-table>
-        <div v-else class="empty-box small">
-          <el-icon :size="34" style="color: var(--faint)"><FolderOpened /></el-icon>
-          <div class="big">没有检测到 RPG Maker MV / MZ 游戏</div>
-          <p>请确认目录中包含 <code>www/js/rpg_core.js</code>（MV）或 <code>js/rmmz_core.js</code>（MZ），且存在 <code>index.html</code>。</p>
+        <div v-else class="state-box compact">
+          <span class="state-icon"><el-icon><FolderOpened /></el-icon></span>
+          <div class="state-title">没有检测到 RPG Maker MV / MZ 游戏</div>
+          <p class="state-desc">请确认目录中包含 <code>www/js/rpg_core.js</code>（MV）或 <code>js/rmmz_core.js</code>（MZ），且存在 <code>index.html</code>。</p>
         </div>
       </section>
     </transition>
@@ -423,10 +425,22 @@ async function onRestoreFileSelected(ev: Event) {
           </template>
         </el-table-column>
       </el-table>
-      <div v-else-if="!loadingGames" class="empty-box small">
-        <el-icon :size="34" style="color: var(--faint)"><Monitor /></el-icon>
-        <div class="big">还没有登记任何游戏</div>
-        <p>在上方输入游戏所在目录并扫描，勾选检测到的游戏后点击“登记所选”。</p>
+      <div v-else-if="gamesError" class="state-box compact state-error" role="alert">
+        <span class="state-icon"><el-icon><Warning /></el-icon></span>
+        <div class="state-title">读取游戏列表失败</div>
+        <p class="state-desc">{{ gamesError }}</p>
+        <div class="state-actions">
+          <el-button type="primary" @click="loadGames()">{{ t("重试") }}</el-button>
+        </div>
+      </div>
+      <div v-else-if="loadingGames" class="state-box compact">
+        <el-icon class="is-loading" :size="24"><Refresh /></el-icon>
+        <div class="muted">{{ t("正在读取…") }}</div>
+      </div>
+      <div v-else class="state-box compact">
+        <span class="state-icon"><el-icon><Monitor /></el-icon></span>
+        <div class="state-title">还没有登记任何游戏</div>
+        <p class="state-desc">在上方输入游戏所在目录并扫描，勾选检测到的游戏后点击“登记所选”。</p>
       </div>
     </section>
 

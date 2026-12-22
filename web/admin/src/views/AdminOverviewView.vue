@@ -11,8 +11,8 @@ import {
   Monitor,
   Download,
   Coin,
-  Warning,
   VideoPlay,
+  Warning,
   Bell,
   Document,
 } from "@element-plus/icons-vue";
@@ -73,12 +73,16 @@ function downloadBackup() {
       </div>
     </div>
 
-    <div v-if="error" class="panel error-panel">
-      <span>{{ error }}</span>
-      <el-button size="small" @click="load()">{{ t("重试") }}</el-button>
+    <div v-if="error" class="panel state-box state-error" role="alert">
+      <span class="state-icon"><el-icon><Warning /></el-icon></span>
+      <div class="state-title">{{ t("读取管理概览失败") }}</div>
+      <p class="state-desc">{{ error }}</p>
+      <div class="state-actions">
+        <el-button type="primary" @click="load()">{{ t("重试") }}</el-button>
+      </div>
     </div>
 
-    <div v-else-if="loading && !overview" class="panel empty-box">
+    <div v-else-if="loading && !overview" class="panel state-box">
       <el-icon class="is-loading" :size="26"><Refresh /></el-icon>
       <div class="muted">{{ t("正在读取…") }}</div>
     </div>

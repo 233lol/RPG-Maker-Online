@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { onMounted, reactive, ref } from "vue";
 import { ElMessage, ElMessageBox } from "element-plus";
-import { Bell, Delete, Edit, Plus, Refresh } from "@element-plus/icons-vue";
+import { Bell, Delete, Edit, Plus, Refresh, Warning } from "@element-plus/icons-vue";
 import { api } from "../api";
 import type { Announcement } from "../types";
 import { t } from "../i18n";
@@ -163,9 +163,13 @@ async function removeAnnouncement(a: Announcement) {
       </div>
     </div>
 
-    <div v-if="error" class="panel error-panel">
-      <span>{{ error }}</span>
-      <el-button size="small" @click="load()">{{ t("重试") }}</el-button>
+    <div v-if="error" class="panel state-box state-error" role="alert">
+      <span class="state-icon"><el-icon><Warning /></el-icon></span>
+      <div class="state-title">{{ t("读取公告失败") }}</div>
+      <p class="state-desc">{{ error }}</p>
+      <div class="state-actions">
+        <el-button type="primary" @click="load()">{{ t("重试") }}</el-button>
+      </div>
     </div>
 
     <section v-else class="panel list-panel">
@@ -204,11 +208,14 @@ async function removeAnnouncement(a: Announcement) {
           </template>
         </el-table-column>
       </el-table>
-      <div v-else-if="loading" class="empty-inline">{{ t("正在读取…") }}</div>
-      <div v-else class="empty-box small">
-        <el-icon :size="34" style="color: var(--faint)"><Bell /></el-icon>
-        <div class="big">{{ t("还没有公告") }}</div>
-        <p>{{ t("点击“发布公告”创建第一条通知，例如服务器维护时间或新游戏上线。") }}</p>
+      <div v-else-if="loading" class="state-box compact">
+        <el-icon class="is-loading" :size="24"><Refresh /></el-icon>
+        <div class="muted">{{ t("正在读取…") }}</div>
+      </div>
+      <div v-else class="state-box compact">
+        <span class="state-icon"><el-icon><Bell /></el-icon></span>
+        <div class="state-title">{{ t("还没有公告") }}</div>
+        <p class="state-desc">{{ t("点击“发布公告”创建第一条通知，例如服务器维护时间或新游戏上线。") }}</p>
       </div>
     </section>
 

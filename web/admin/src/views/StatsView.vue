@@ -1,7 +1,6 @@
 <script setup lang="ts">
 import { computed, onMounted, ref, watch } from "vue";
-import { ElMessage } from "element-plus";
-import { Refresh, Clock, VideoPlay, TrendCharts, Trophy } from "@element-plus/icons-vue";
+import { Refresh, Clock, VideoPlay, TrendCharts, Trophy, Warning } from "@element-plus/icons-vue";
 import { api, auth } from "../api";
 import type { PlaytimeReport } from "../types";
 import { t } from "../i18n";
@@ -9,6 +8,7 @@ import { formatDateTime, formatDuration } from "../format";
 
 const days = ref(30);
 const loading = ref(true);
+const error = ref("");
 const report = ref<PlaytimeReport | null>(null);
 const globalReport = ref<PlaytimeReport | null>(null);
 const scope = ref<"me" | "all">("me");
@@ -16,6 +16,7 @@ const isAdmin = computed(() => auth.user?.role === "admin");
 
 async function load() {
   loading.value = true;
+  error.value = "";
   try {
     if (scope.value === "all" && isAdmin.value) {
       globalReport.value = await api<PlaytimeReport>(`/admin/stats/playtime?days=${days.value}`);
@@ -24,7 +25,7 @@ async function load() {
       report.value = await api<PlaytimeReport>(`/stats/playtime?days=${days.value}`);
     }
   } catch (e: any) {
-    ElMessage.error(e?.message || t("读取游玩统计失败"));
+    error.value = e?.message || t("读取游玩统计失败");
   } finally {
     loading.value = false;
   }
@@ -79,6 +80,21 @@ onMounted(() => void load());
       <button :class="{ active: scope === 'all' }" @click="scope = 'all'">{{ t("全站统计") }}</button>
     </div>
 
+    <div v-if="error" class="panel state-box state-error" role="alert">
+      <span class="state-icon"><el-icon><Warning /></el-icon></span>
+      <div class="state-title">{{ t("读取游玩统计失败") }}</div>
+      <p class="state-desc">{{ error }}</p>
+      <div class="state-actions">
+        <el-button type="primary" @click="load()">{{ t("重试") }}</el-button>
+      </div>
+    </div>
+
+    <div v-else-if="loading && !current" class="panel state-box">
+      <el-icon class="is-loading" :size="26"><Refresh /></el-icon>
+      <div class="muted">{{ t("正在读取…") }}</div>
+    </div>
+
+    <template v-else>
     <section class="stat-grid">
       <div class="panel stat-card">
         <span class="stat-icon"><el-icon><Clock /></el-icon></span>
@@ -159,8 +175,15 @@ onMounted(() => void load());
           <template #default="{ row }">{{ formatDateTime(row.last_played_at) }}</template>
         </el-table-column>
       </el-table>
-      <div v-else-if="loading" class="empty-inline">{{ t("正在读取…") }}</div>
-      <div v-else class="empty-inline">{{ t("暂无游玩记录，启动任意游戏后会自动开始统计。") }}</div>
+      <div v-else-if="loading" class="state-box compact">
+        <el-icon class="is-loading" :size="24"><Refresh /></el-icon>
+        <div class="muted">{{ t("正在读取…") }}</div>
+      </div>
+      <div v-else class="state-box compact">
+        <span class="state-icon"><el-icon><TrendCharts /></el-icon></span>
+        <div class="state-title">{{ t("暂无游玩记录") }}</div>
+        <p class="state-desc">{{ t("启动任意游戏后会自动开始统计。") }}</p>
+      </div>
     </section>
 
     <section v-if="scope === 'all' && isAdmin && current?.users?.length" class="panel table-panel">
@@ -182,6 +205,7 @@ onMounted(() => void load());
         </el-table-column>
       </el-table>
     </section>
+    </template>
   </div>
 </template>
 

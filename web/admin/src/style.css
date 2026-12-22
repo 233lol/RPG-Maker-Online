@@ -504,6 +504,22 @@ a {
   gap: 8px;
   margin-top: 8px;
 }
+.state-box.compact {
+  gap: 6px;
+  padding: 34px 18px;
+}
+.state-box.compact .state-icon {
+  width: 42px;
+  height: 42px;
+  border-radius: 13px;
+  font-size: 20px;
+}
+.state-box.compact .state-title {
+  font-size: 15px;
+}
+.state-box.compact .state-desc {
+  font-size: 12.5px;
+}
 html[data-theme="light"] .state-icon {
   background: rgba(82, 102, 232, 0.1);
   border-color: rgba(82, 102, 232, 0.2);
