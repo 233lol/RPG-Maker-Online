@@ -260,8 +260,8 @@ func (a *App) handleLoginTOTP(w http.ResponseWriter, r *http.Request) {
 		writeError(w, 400, "请输入两步验证码")
 		return
 	}
-	limitKey := "ip:" + a.clientIP(r)
-	if locked, retry := a.loginBlocked(limitKey); locked {
+	ipKey, _ := loginLimitKeys(a.clientIP(r), "")
+	if locked, retry := a.loginBlocked(ipKey); locked {
 		w.Header().Set("Retry-After", strconv.Itoa(retry))
 		writeError(w, 429, "登录尝试过于频繁，请稍后再试")
 		return
@@ -288,6 +288,12 @@ func (a *App) handleLoginTOTP(w http.ResponseWriter, r *http.Request) {
 		writeError(w, 403, "账号已被禁用")
 		return
 	}
+	_, accountKey := loginLimitKeys(a.clientIP(r), u.Username)
+	if locked, retry := a.loginBlocked(accountKey); locked {
+		w.Header().Set("Retry-After", strconv.Itoa(retry))
+		writeError(w, 429, "登录尝试过于频繁，请稍后再试")
+		return
+	}
 	totp, err := a.store.GetUserTOTP(u.ID)
 	if err != nil || !totp.Enabled || totp.Secret == "" {
 		_ = a.store.DeleteLoginChallenge(challengeHash)
@@ -307,13 +313,13 @@ func (a *App) handleLoginTOTP(w http.ResponseWriter, r *http.Request) {
 		usedRecovery = true
 	}
 	if !valid {
-		a.recordLoginFailure(limitKey)
+		a.recordLoginFailures(ipKey, accountKey)
 		a.audit(r, &u, u.Username, "login_failed", "两步验证码错误")
 		writeError(w, 401, "两步验证码不正确")
 		return
 	}
 	_ = a.store.DeleteLoginChallenge(challengeHash)
-	a.clearLoginAttempts(limitKey)
+	a.clearLoginKeys(ipKey, accountKey)
 	a.startManagerSession(w, r, u.ID)
 	detail := requestUserAgent(r) + "（两步验证）"
 	if usedRecovery {

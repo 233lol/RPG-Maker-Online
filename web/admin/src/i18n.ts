@@ -100,6 +100,8 @@ const en: Record<string, string> = {
   "当前密码": "Current password",
   "新密码": "New password",
   "确认新密码": "Confirm new password",
+  "至少 {n} 位": "At least {n} characters",
+  "密码至少需要 {n} 位": "Password must be at least {n} characters",
   "取消": "Cancel",
   "保存新密码": "Save password",
   "关闭": "Close",

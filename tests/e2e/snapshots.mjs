@@ -99,7 +99,7 @@ async function main() {
   // ---------- 2. admin users quota UI ----------
   console.log("[2] per-user quota UI");
   const userName = `snapuser${RID}`;
-  const created = await req.post(BASE + "/api/v1/admin/users", { data: { username: userName, password: "oldpass", role: "user" } });
+  const created = await req.post(BASE + "/api/v1/admin/users", { data: { username: userName, password: "oldpass123", role: "user" } });
   assert.equal(created.status(), 201, await created.text());
   const createdUser = (await created.json()).user;
   await page.goto(`${BASE}/admin/users`, { waitUntil: "networkidle" });
@@ -125,7 +125,7 @@ async function main() {
   // ---------- 3. self-service password change UI (for the test user) ----------
   console.log("[3] change password UI");
   const userCtx = await browser.newContext({ viewport: { width: 1280, height: 860 } });
-  const loginRes = await userCtx.request.post(BASE + "/api/v1/login", { data: { username: userName, password: "oldpass" } });
+  const loginRes = await userCtx.request.post(BASE + "/api/v1/login", { data: { username: userName, password: "oldpass123" } });
   assert.equal(loginRes.status(), 200);
   const userPage = await userCtx.newPage();
   await userPage.goto(`${BASE}/library`, { waitUntil: "networkidle" });
@@ -134,16 +134,16 @@ async function main() {
   const pwDlg = userPage.locator(".el-dialog").filter({ hasText: "修改密码" });
   await pwDlg.waitFor({ state: "visible" });
   const pwInputs = pwDlg.locator("input[type='password']");
-  await pwInputs.nth(0).fill("oldpass");
-  await pwInputs.nth(1).fill("newpass");
-  await pwInputs.nth(2).fill("newpass");
+  await pwInputs.nth(0).fill("oldpass123");
+  await pwInputs.nth(1).fill("newpass123");
+  await pwInputs.nth(2).fill("newpass123");
   await pwDlg.getByRole("button", { name: "保存新密码" }).click();
   await userPage.locator(".el-message").filter({ hasText: "密码已修改" }).waitFor({ timeout: 10000 });
   // Current session stays valid; old password rejected; new password works.
   assert.equal((await userCtx.request.get(BASE + "/api/v1/me")).status(), 200);
-  const oldLogin = await req.post(BASE + "/api/v1/login", { data: { username: userName, password: "oldpass" } });
+  const oldLogin = await req.post(BASE + "/api/v1/login", { data: { username: userName, password: "oldpass123" } });
   assert.equal(oldLogin.status(), 401, "old password rejected");
-  const newLogin = await req.post(BASE + "/api/v1/login", { data: { username: userName, password: "newpass" } });
+  const newLogin = await req.post(BASE + "/api/v1/login", { data: { username: userName, password: "newpass123" } });
   assert.equal(newLogin.status(), 200, "new password accepted");
 
   // Cleanup test user.

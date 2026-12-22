@@ -13,6 +13,7 @@ import (
 	"net/url"
 	"os"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -54,7 +55,7 @@ func newTestEnv(t *testing.T) *testEnv {
 	cfg := Config{
 		DataDir: dataDir, GameBaseDomain: "localhost", GameScheme: "http",
 		MaxSaveBytes: 1 << 20, HistoryKeep: 3, SessionTTLDays: 1, RuntimeTTLHours: 1,
-		SnapshotLimit: 5, LoginMaxFails: 10, LoginLockMinutes: 5,
+		SnapshotLimit: 5, LoginMaxFails: 10, LoginLockMinutes: 5, PasswordMinLength: 8,
 	}
 	st, err := OpenStore(dataDir)
 	if err != nil {
@@ -1958,13 +1959,36 @@ func TestScanAndRegisterValidation(t *testing.T) {
 	}
 }
 
-func TestPasswordHasNoLengthRestriction(t *testing.T) {
+func TestPasswordPolicyAndDisable(t *testing.T) {
 	env := newTestEnv(t)
-	// Setup with a 1-character password must succeed.
-	res := env.request(http.MethodPost, "localhost", "/api/v1/setup", jsonBody(t, map[string]string{"username": "admin", "password": "1"}), nil,
-		map[string]string{"Content-Type": "application/json", "Origin": "http://localhost"})
+	jsonHdr := map[string]string{"Content-Type": "application/json", "Origin": "http://localhost"}
+
+	// Status exposes the configured minimum length to the UI.
+	res := env.request(http.MethodGet, "localhost", "/api/v1/status", nil, nil, nil)
+	var status struct {
+		PasswordMinLength int `json:"password_min_length"`
+	}
+	_ = json.NewDecoder(res.Body).Decode(&status)
+	res.Body.Close()
+	if res.StatusCode != 200 || status.PasswordMinLength != 8 {
+		t.Fatalf("status password_min_length=%d code=%d, want 8", status.PasswordMinLength, res.StatusCode)
+	}
+
+	// Setup rejects a password shorter than the default policy.
+	res = env.request(http.MethodPost, "localhost", "/api/v1/setup", jsonBody(t, map[string]string{"username": "admin", "password": "1"}), nil,
+		map[string]string{"Content-Type": "application/json", "Origin": "http://localhost", "Accept-Language": "en"})
+	var shortResp struct {
+		Error string `json:"error"`
+	}
+	_ = json.NewDecoder(res.Body).Decode(&shortResp)
+	res.Body.Close()
+	if res.StatusCode != 400 || shortResp.Error != "Password must be at least 8 characters" {
+		t.Fatalf("short setup password status=%d error=%q", res.StatusCode, shortResp.Error)
+	}
+
+	res = env.request(http.MethodPost, "localhost", "/api/v1/setup", jsonBody(t, map[string]string{"username": "admin", "password": "password123"}), nil, jsonHdr)
 	if res.StatusCode != 201 {
-		t.Fatalf("setup with 1-char password status = %d body=%s", res.StatusCode, readBody(t, res))
+		t.Fatalf("setup status = %d body=%s", res.StatusCode, readBody(t, res))
 	}
 	adminCookie := findCookie(res.Cookies(), sessionCookie)
 	res.Body.Close()
@@ -1972,11 +1996,17 @@ func TestPasswordHasNoLengthRestriction(t *testing.T) {
 		t.Fatal("no session cookie from setup")
 	}
 
-	// Admin creates a user with a 1-character password and resets it to another 1-character password.
+	// Admin create/reset also enforce the policy.
 	res = env.request(http.MethodPost, "localhost", "/api/v1/admin/users", jsonBody(t, map[string]string{"username": "user1", "password": "a", "role": "user"}),
-		[]*http.Cookie{adminCookie}, map[string]string{"Content-Type": "application/json", "Origin": "http://localhost"})
+		[]*http.Cookie{adminCookie}, jsonHdr)
+	if res.StatusCode != 400 {
+		t.Fatalf("create user with short password status = %d, want 400", res.StatusCode)
+	}
+	res.Body.Close()
+	res = env.request(http.MethodPost, "localhost", "/api/v1/admin/users", jsonBody(t, map[string]string{"username": "user1", "password": "pass12345", "role": "user"}),
+		[]*http.Cookie{adminCookie}, jsonHdr)
 	if res.StatusCode != 201 {
-		t.Fatalf("create user with 1-char password status = %d body=%s", res.StatusCode, readBody(t, res))
+		t.Fatalf("create user status = %d body=%s", res.StatusCode, readBody(t, res))
 	}
 	var created struct {
 		User User `json:"user"`
@@ -1984,37 +2014,61 @@ func TestPasswordHasNoLengthRestriction(t *testing.T) {
 	_ = json.NewDecoder(res.Body).Decode(&created)
 	res.Body.Close()
 	res = env.request(http.MethodPatch, "localhost", "/api/v1/admin/users/"+jsonNumber(created.User.ID), jsonBody(t, map[string]string{"password": "b"}),
-		[]*http.Cookie{adminCookie}, map[string]string{"Origin": "http://localhost"})
+		[]*http.Cookie{adminCookie}, jsonHdr)
+	if res.StatusCode != 400 {
+		t.Fatalf("reset to short password status = %d, want 400", res.StatusCode)
+	}
+	res.Body.Close()
+	res = env.request(http.MethodPatch, "localhost", "/api/v1/admin/users/"+jsonNumber(created.User.ID), jsonBody(t, map[string]string{"password": "newpass456"}),
+		[]*http.Cookie{adminCookie}, jsonHdr)
 	if res.StatusCode != 200 {
-		t.Fatalf("reset to 1-char password status = %d body=%s", res.StatusCode, readBody(t, res))
+		t.Fatalf("reset password status = %d body=%s", res.StatusCode, readBody(t, res))
+	}
+	res.Body.Close()
+
+	// CSV import validates every row before writing any user.
+	res = env.request(http.MethodPost, "localhost", "/api/v1/admin/users/import",
+		jsonBody(t, map[string]string{"text": "username,password,role\nshorty,abc,user"}),
+		[]*http.Cookie{adminCookie}, jsonHdr)
+	if res.StatusCode != 400 {
+		t.Fatalf("import with short password status = %d, want 400", res.StatusCode)
 	}
 	res.Body.Close()
 
 	// New password works, old one does not.
-	res = env.request(http.MethodPost, "localhost", "/api/v1/login", jsonBody(t, map[string]string{"username": "user1", "password": "b"}), nil,
-		map[string]string{"Content-Type": "application/json", "Origin": "http://localhost"})
+	res = env.request(http.MethodPost, "localhost", "/api/v1/login", jsonBody(t, map[string]string{"username": "user1", "password": "newpass456"}), nil, jsonHdr)
 	if res.StatusCode != 200 {
-		t.Fatalf("login with 1-char password status = %d", res.StatusCode)
+		t.Fatalf("login with new password status = %d", res.StatusCode)
 	}
 	res.Body.Close()
-	res = env.request(http.MethodPost, "localhost", "/api/v1/login", jsonBody(t, map[string]string{"username": "user1", "password": "a"}), nil,
-		map[string]string{"Content-Type": "application/json", "Origin": "http://localhost"})
+	res = env.request(http.MethodPost, "localhost", "/api/v1/login", jsonBody(t, map[string]string{"username": "user1", "password": "pass12345"}), nil, jsonHdr)
 	if res.StatusCode != 401 {
 		t.Fatalf("login with old password status = %d, want 401", res.StatusCode)
 	}
 	res.Body.Close()
 
+	// Self-service password change enforces the minimum too.
+	res = env.request(http.MethodPost, "localhost", "/api/v1/me/password", jsonBody(t, map[string]string{"old_password": "password123", "new_password": "short"}),
+		[]*http.Cookie{adminCookie}, jsonHdr)
+	if res.StatusCode != 400 {
+		t.Fatalf("short self-service password status = %d, want 400", res.StatusCode)
+	}
+	res.Body.Close()
+
 	// Empty passwords are still rejected.
 	res = env.request(http.MethodPost, "localhost", "/api/v1/admin/users", jsonBody(t, map[string]string{"username": "u2", "password": "", "role": "user"}),
-		[]*http.Cookie{adminCookie}, map[string]string{"Content-Type": "application/json", "Origin": "http://localhost"})
+		[]*http.Cookie{adminCookie}, jsonHdr)
 	if res.StatusCode != 400 {
 		t.Fatalf("create user with empty password status = %d, want 400", res.StatusCode)
 	}
 	res.Body.Close()
-	res = env.request(http.MethodPatch, "localhost", "/api/v1/admin/users/"+jsonNumber(created.User.ID), jsonBody(t, map[string]string{"password": ""}),
-		[]*http.Cookie{adminCookie}, map[string]string{"Origin": "http://localhost"})
-	if res.StatusCode != 400 {
-		t.Fatalf("reset to empty password status = %d, want 400", res.StatusCode)
+
+	// Setting the minimum to 0 restores the legacy non-empty-only behaviour.
+	env.app.cfg.PasswordMinLength = 0
+	res = env.request(http.MethodPost, "localhost", "/api/v1/admin/users", jsonBody(t, map[string]string{"username": "shortuser", "password": "pw", "role": "user"}),
+		[]*http.Cookie{adminCookie}, jsonHdr)
+	if res.StatusCode != 201 {
+		t.Fatalf("disabled password minimum status = %d body=%s", res.StatusCode, readBody(t, res))
 	}
 	res.Body.Close()
 }
@@ -2311,14 +2365,14 @@ func TestChangePasswordRevokesOtherSessions(t *testing.T) {
 	}
 
 	// Wrong current password must fail.
-	res = env.request(http.MethodPost, "localhost", "/api/v1/me/password", jsonBody(t, map[string]string{"old_password": "wrong", "new_password": "newpass"}),
+	res = env.request(http.MethodPost, "localhost", "/api/v1/me/password", jsonBody(t, map[string]string{"old_password": "wrong", "new_password": "newpass123"}),
 		[]*http.Cookie{env.cookie}, map[string]string{"Content-Type": "application/json", "Origin": "http://localhost"})
 	if res.StatusCode != 400 {
 		t.Fatalf("wrong old password status=%d, want 400", res.StatusCode)
 	}
 	res.Body.Close()
 
-	res = env.request(http.MethodPost, "localhost", "/api/v1/me/password", jsonBody(t, map[string]string{"old_password": "password123", "new_password": "newpass"}),
+	res = env.request(http.MethodPost, "localhost", "/api/v1/me/password", jsonBody(t, map[string]string{"old_password": "password123", "new_password": "newpass123"}),
 		[]*http.Cookie{env.cookie}, map[string]string{"Content-Type": "application/json", "Origin": "http://localhost"})
 	if res.StatusCode != 200 {
 		t.Fatalf("change password status=%d body=%s", res.StatusCode, readBody(t, res))
@@ -2349,7 +2403,7 @@ func TestChangePasswordRevokesOtherSessions(t *testing.T) {
 		t.Fatalf("old password login status=%d, want 401", res.StatusCode)
 	}
 	res.Body.Close()
-	res = env.request(http.MethodPost, "localhost", "/api/v1/login", jsonBody(t, map[string]string{"username": "admin", "password": "newpass"}),
+	res = env.request(http.MethodPost, "localhost", "/api/v1/login", jsonBody(t, map[string]string{"username": "admin", "password": "newpass123"}),
 		nil, map[string]string{"Content-Type": "application/json", "Origin": "http://localhost"})
 	if res.StatusCode != 200 {
 		t.Fatalf("new password login status=%d", res.StatusCode)
@@ -2360,38 +2414,53 @@ func TestChangePasswordRevokesOtherSessions(t *testing.T) {
 func TestLoginRateLimit(t *testing.T) {
 	env := newTestEnv(t)
 	env.setupAndRegister()
+	createUserViaAdmin(t, env, "limituser", "pass12345", "user")
 	env.app.cfg.LoginMaxFails = 3
 	env.app.cfg.LoginLockMinutes = 5
-	login := func(password string) *http.Response {
-		return env.request(http.MethodPost, "localhost", "/api/v1/login", jsonBody(t, map[string]string{"username": "admin", "password": password}),
-			nil, map[string]string{"Content-Type": "application/json", "Origin": "http://localhost"})
+
+	loginFrom := func(remote, username, password string) *httptest.ResponseRecorder {
+		req := httptest.NewRequest(http.MethodPost, "http://localhost/api/v1/login", bytes.NewReader(jsonBody(t, map[string]string{"username": username, "password": password})))
+		req.Host = "localhost"
+		req.RemoteAddr = remote
+		req.Header.Set("Content-Type", "application/json")
+		req.Header.Set("Origin", "http://localhost")
+		rec := httptest.NewRecorder()
+		env.app.ServeHTTP(rec, req)
+		return rec
 	}
+
+	// Three failures from one IP lock both that IP and the targeted account.
 	for i := 0; i < 3; i++ {
-		res := login("wrong")
-		if res.StatusCode != 401 {
-			t.Fatalf("failed login %d status=%d, want 401", i, res.StatusCode)
+		if rec := loginFrom("192.0.2.10:4444", "admin", "wrong"); rec.Code != 401 {
+			t.Fatalf("failed login %d status=%d, want 401", i, rec.Code)
 		}
-		res.Body.Close()
 	}
-	res := login("password123")
-	if res.StatusCode != 429 {
-		t.Fatalf("locked login status=%d, want 429", res.StatusCode)
+	rec := loginFrom("192.0.2.10:4444", "admin", "password123")
+	if rec.Code != 429 {
+		t.Fatalf("locked login status=%d, want 429", rec.Code)
 	}
-	if res.Header.Get("Retry-After") == "" {
+	if rec.Header().Get("Retry-After") == "" {
 		t.Error("429 response missing Retry-After header")
 	}
-	res.Body.Close()
 
-	// Another IP is unaffected by the lock.
-	req := httptest.NewRequest(http.MethodPost, "http://localhost/api/v1/login", bytes.NewReader(jsonBody(t, map[string]string{"username": "admin", "password": "password123"})))
-	req.Host = "localhost"
-	req.RemoteAddr = "198.51.100.7:4444"
-	req.Header.Set("Content-Type", "application/json")
-	req.Header.Set("Origin", "http://localhost")
-	rec := httptest.NewRecorder()
-	env.app.ServeHTTP(rec, req)
-	if rec.Code != 200 {
-		t.Fatalf("other IP login status=%d body=%s", rec.Code, rec.Body.String())
+	// The account is also locked from another IP (distributed brute-force guard).
+	if rec := loginFrom("198.51.100.7:4444", "admin", "password123"); rec.Code != 429 {
+		t.Fatalf("account lock from another IP status=%d, want 429", rec.Code)
+	}
+	// A different account from a different IP is unaffected.
+	if rec := loginFrom("198.51.100.7:4444", "limituser", "pass12345"); rec.Code != 200 {
+		t.Fatalf("other account login status=%d body=%s", rec.Code, rec.Body.String())
+	}
+
+	// Rotating usernames from one IP still triggers the IP bucket.
+	for i := 0; i < 3; i++ {
+		name := "ghost" + strconv.Itoa(i)
+		if rec := loginFrom("203.0.113.50:5555", name, "wrong"); rec.Code != 401 {
+			t.Fatalf("ghost login %d status=%d, want 401", i, rec.Code)
+		}
+	}
+	if rec := loginFrom("203.0.113.50:5555", "limituser", "pass12345"); rec.Code != 429 {
+		t.Fatalf("IP lock after rotating usernames status=%d, want 429", rec.Code)
 	}
 }
 

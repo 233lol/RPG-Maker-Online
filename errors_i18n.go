@@ -1,6 +1,10 @@
 package main
 
-import "strings"
+import (
+	"fmt"
+	"regexp"
+	"strings"
+)
 
 // errorTranslations maps server-side error messages to English. The
 // machine-readable code is derived from a stable hash of the Chinese source
@@ -102,6 +106,7 @@ var errorTranslations = map[string]string{
 	`没有收到存档文件`:                              `No save files were uploaded`,
 	`密码不能为空`:                                `Password cannot be empty`,
 	`密码处理失败`:                                `Failed to process password`,
+	`密码过长（最多 1024 位）`:                       `Password is too long (maximum 1024 characters)`,
 	`目标用户超出账号存储配额，无法恢复该版本`:                  `Target user storage quota exceeded; cannot restore this revision`,
 	`目标用户超出账号存储配额，无法回滚该快照`:                  `Target user storage quota exceeded; cannot restore this snapshot`,
 	`评价不存在`:                                 `Review not found`,
@@ -196,6 +201,15 @@ var errorPrefixes = []errorPrefix{
 	{`游戏原目录不存在：`, `Game source directory does not exist: `},
 }
 
+type errorPattern struct {
+	re     *regexp.Regexp
+	zh, en string
+}
+
+var errorPatterns = []errorPattern{
+	{regexp.MustCompile(`^密码至少需要 (\d+) 位$`), `密码至少需要 {n} 位`, `Password must be at least $1 characters`},
+}
+
 func errorCodeFor(key string) string {
 	return "E_" + strings.ToUpper(sha256bytes([]byte(key))[:8])
 }
@@ -203,6 +217,15 @@ func errorCodeFor(key string) string {
 func localizeError(msg string) (code, english string) {
 	if en, ok := errorTranslations[msg]; ok {
 		return errorCodeFor(msg), en
+	}
+	for _, p := range errorPatterns {
+		if m := p.re.FindStringSubmatch(msg); m != nil {
+			en := p.en
+			for i := 1; i < len(m); i++ {
+				en = strings.ReplaceAll(en, fmt.Sprintf("$%d", i), m[i])
+			}
+			return errorCodeFor(p.zh), en
+		}
 	}
 	for _, p := range errorPrefixes {
 		if strings.HasPrefix(msg, p.zh) {

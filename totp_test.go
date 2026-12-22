@@ -1,8 +1,10 @@
 package main
 
 import (
+	"bytes"
 	"encoding/json"
 	"net/http"
+	"net/http/httptest"
 	"strings"
 	"testing"
 	"time"
@@ -242,6 +244,62 @@ func TestTOTPEnrollmentAndLoginFlow(t *testing.T) {
 	decode(res, &direct)
 	if direct.TOTPRequired || direct.User["username"] != "admin" {
 		t.Fatalf("unexpected login after disable: %+v", direct)
+	}
+}
+
+func TestTOTPLockoutAcrossIPs(t *testing.T) {
+	env := newTestEnv(t)
+	env.setupAndRegister()
+	env.app.cfg.LoginMaxFails = 2
+	env.app.cfg.LoginLockMinutes = 5
+	admin, err := env.store.GetUserByUsername("admin")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := env.store.SetUserTOTPSecret(admin.ID, "GEZDGNBVGY3TQOJQGEZDGNBVGY3TQOJQ"); err != nil {
+		t.Fatal(err)
+	}
+	if err := env.store.EnableUserTOTP(admin.ID, ""); err != nil {
+		t.Fatal(err)
+	}
+	if err := env.store.CreateLoginChallenge(sha256hex("lockout-challenge"), admin.ID, 5*time.Minute); err != nil {
+		t.Fatal(err)
+	}
+	totpPost := func(remote, code string) int {
+		req := httptest.NewRequest(http.MethodPost, "http://localhost/api/v1/login/totp",
+			bytes.NewReader(jsonBody(t, map[string]string{"challenge": "lockout-challenge", "code": code})))
+		req.Host = "localhost"
+		req.RemoteAddr = remote
+		req.Header.Set("Content-Type", "application/json")
+		req.Header.Set("Origin", "http://localhost")
+		rec := httptest.NewRecorder()
+		env.app.ServeHTTP(rec, req)
+		return rec.Code
+	}
+	for i := 0; i < 2; i++ {
+		if code := totpPost("192.0.2.10:4444", "000000"); code != 401 {
+			t.Fatalf("wrong TOTP %d status=%d, want 401", i, code)
+		}
+	}
+	// The account bucket is shared across IPs, so another IP cannot continue guessing.
+	valid, err := totpCodeAt("GEZDGNBVGY3TQOJQGEZDGNBVGY3TQOJQ", time.Now())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if code := totpPost("198.51.100.20:5555", valid); code != 429 {
+		t.Fatalf("TOTP from another IP after lock status=%d, want 429", code)
+	}
+	// Password login for the locked account is also blocked from a fresh IP.
+	req := httptest.NewRequest(http.MethodPost, "http://localhost/api/v1/login",
+		bytes.NewReader(jsonBody(t, map[string]string{"username": "admin", "password": "password123"})))
+	req.Host = "localhost"
+	req.RemoteAddr = "203.0.113.30:6666"
+	req.Header.Set("Content-Type", "application/json")
+	req.Header.Set("Origin", "http://localhost")
+	rec := httptest.NewRecorder()
+	env.app.ServeHTTP(rec, req)
+	if rec.Code != 429 {
+		t.Fatalf("password login on locked account status=%d, want 429", rec.Code)
 	}
 }
 

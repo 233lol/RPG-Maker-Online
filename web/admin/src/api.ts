@@ -6,6 +6,7 @@ export const auth = reactive({
   user: null as User | null,
   needsSetup: false,
   allowRegistration: false,
+  passwordMinLength: 8,
   ready: false,
 });
 
@@ -18,6 +19,7 @@ interface StatusResponse {
   needs_setup: boolean;
   user: User | null;
   allow_registration: boolean;
+  password_min_length?: number;
 }
 
 export async function refreshStatus(force = false): Promise<void> {
@@ -28,6 +30,7 @@ export async function refreshStatus(force = false): Promise<void> {
   auth.needsSetup = data.needs_setup;
   auth.user = data.user;
   auth.allowRegistration = data.allow_registration;
+  if (typeof data.password_min_length === "number") auth.passwordMinLength = data.password_min_length;
   auth.ready = true;
 }
 

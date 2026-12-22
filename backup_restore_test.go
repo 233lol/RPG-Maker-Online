@@ -74,7 +74,7 @@ func TestAdminRestoreBackupUpload(t *testing.T) {
 	if _, err := env.store.ManagerPutSave(admin.ID, env.game.ID, "file1.rpgsave", []byte("after-backup"), sha256bytes([]byte("after-backup")), "game", 3); err != nil {
 		t.Fatal(err)
 	}
-	res = env.request(http.MethodPost, "localhost", "/api/v1/admin/users", jsonBody(t, map[string]string{"username": "extra", "password": "pw", "role": "user"}),
+	res = env.request(http.MethodPost, "localhost", "/api/v1/admin/users", jsonBody(t, map[string]string{"username": "extra", "password": "password123", "role": "user"}),
 		[]*http.Cookie{env.cookie}, map[string]string{"Content-Type": "application/json", "Origin": "http://localhost"})
 	if res.StatusCode != 201 {
 		t.Fatalf("create extra user status=%d body=%s", res.StatusCode, readBody(t, res))

@@ -157,7 +157,7 @@ func TestAdminBatchUsersImportAndSaveBatchDelete(t *testing.T) {
 	env.setupAndRegister()
 
 	// CSV import validates all rows before creating any user.
-	res := adminJSON(env, http.MethodPost, "/admin/users/import", map[string]any{"text": "username,password,role,quota_mb\nalice,pass123,user,1\nadmin,dup,user,0\n"})
+	res := adminJSON(env, http.MethodPost, "/admin/users/import", map[string]any{"text": "username,password,role,quota_mb\nalice,pass12345,user,1\nadmin,password123,user,0\n"})
 	if res.StatusCode != 400 {
 		t.Fatalf("import duplicate status=%d", res.StatusCode)
 	}
@@ -167,7 +167,7 @@ func TestAdminBatchUsersImportAndSaveBatchDelete(t *testing.T) {
 		t.Fatalf("users after failed import=%d, want 1", len(users))
 	}
 
-	res = adminJSON(env, http.MethodPost, "/admin/users/import", map[string]any{"text": "username,password,role,quota_mb\nalice,pass123,user,1\nbob,pass456,admin,0\n"})
+	res = adminJSON(env, http.MethodPost, "/admin/users/import", map[string]any{"text": "username,password,role,quota_mb\nalice,pass12345,user,1\nbob,pass45678,admin,0\n"})
 	if res.StatusCode != 201 {
 		t.Fatalf("import status=%d body=%s", res.StatusCode, readBody(t, res))
 	}

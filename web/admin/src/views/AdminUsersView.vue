@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { onMounted, reactive, ref } from "vue";
+import { computed, onMounted, reactive, ref } from "vue";
 import { useRouter } from "vue-router";
 import { ElMessage, ElMessageBox } from "element-plus";
 import { Coin, Plus, Refresh, User as UserIcon, Key, Delete, Files } from "@element-plus/icons-vue";
@@ -28,6 +28,9 @@ const quotaTarget = ref<User | null>(null);
 const quotaMb = ref(0);
 
 const selectedUserIds = ref<number[]>([]);
+const passwordPlaceholder = computed(() =>
+  auth.passwordMinLength > 0 ? t("至少 {n} 位", { n: auth.passwordMinLength }) : t("请输入密码"),
+);
 const batchVisible = ref(false);
 const batchSaving = ref(false);
 const batchForm = reactive({
@@ -171,6 +174,10 @@ async function createUser() {
     ElMessage.warning("请填写用户名和密码");
     return;
   }
+  if (auth.passwordMinLength > 0 && addForm.password.length < auth.passwordMinLength) {
+    ElMessage.warning(t("密码至少需要 {n} 位", { n: auth.passwordMinLength }));
+    return;
+  }
   addSaving.value = true;
   try {
     await api("/admin/users", { method: "POST", body: { username: addForm.username.trim(), password: addForm.password, role: addForm.role } });
@@ -194,6 +201,10 @@ async function saveReset() {
   if (!resetTarget.value) return;
   if (!resetPassword.value) {
     ElMessage.warning("请输入新密码");
+    return;
+  }
+  if (auth.passwordMinLength > 0 && resetPassword.value.length < auth.passwordMinLength) {
+    ElMessage.warning(t("密码至少需要 {n} 位", { n: auth.passwordMinLength }));
     return;
   }
   resetSaving.value = true;
@@ -439,7 +450,7 @@ async function forceLogout(u: User) {
           <el-input v-model="addForm.username" :placeholder="t('3-32 位字母、数字、下划线、横线或点')" maxlength="32" autocomplete="off" />
         </el-form-item>
         <el-form-item :label="t('初始密码')">
-          <el-input v-model="addForm.password" type="password" show-password :placeholder="t('请输入密码')" autocomplete="new-password" />
+          <el-input v-model="addForm.password" type="password" show-password :placeholder="passwordPlaceholder" autocomplete="new-password" />
         </el-form-item>
         <el-form-item :label="t('角色')">
           <el-radio-group v-model="addForm.role">
@@ -479,7 +490,7 @@ async function forceLogout(u: User) {
     <el-dialog v-model="resetVisible" :title="`${t('重置密码')} · ${resetTarget?.username || ''}`" width="min(420px, 94vw)">
       <el-form label-position="top" @submit.prevent>
         <el-form-item :label="t('新密码')">
-          <el-input v-model="resetPassword" type="password" show-password :placeholder="t('请输入密码')" autocomplete="new-password" />
+          <el-input v-model="resetPassword" type="password" show-password :placeholder="passwordPlaceholder" autocomplete="new-password" />
         </el-form-item>
       </el-form>
       <p class="dialog-hint">{{ t("重置密码后，该用户在所有设备上的管理器登录会话与游戏运行会话都会被立即退出，需要使用新密码重新登录。") }}</p>

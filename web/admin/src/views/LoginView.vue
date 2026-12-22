@@ -12,6 +12,10 @@ const form = reactive({ username: "", password: "" });
 const loading = ref(false);
 const error = ref("");
 const showRegister = computed(() => auth.allowRegistration);
+const passwordPlaceholder = computed(() => {
+  if (mode.value !== "register") return t("密码");
+  return auth.passwordMinLength > 0 ? t("至少 {n} 位", { n: auth.passwordMinLength }) : t("请输入密码");
+});
 const totpRequired = ref(false);
 const challenge = ref("");
 const code = ref("");
@@ -58,6 +62,10 @@ async function submit() {
   }
   if (mode.value === "register" && !form.password) {
     error.value = t("请输入密码");
+    return;
+  }
+  if (mode.value === "register" && auth.passwordMinLength > 0 && form.password.length < auth.passwordMinLength) {
+    error.value = t("密码至少需要 {n} 位", { n: auth.passwordMinLength });
     return;
   }
   loading.value = true;
@@ -132,7 +140,7 @@ async function submit() {
           size="large"
           type="password"
           show-password
-          :placeholder="mode === 'register' ? t('请输入密码') : t('密码')"
+          :placeholder="passwordPlaceholder"
           :autocomplete="mode === 'login' ? 'current-password' : 'new-password'"
         />
       </el-form-item>

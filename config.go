@@ -36,6 +36,7 @@ type Config struct {
 	LoginMaxFails     int
 	LoginLockMinutes  int
 	TrustedProxies    []netip.Prefix
+	PasswordMinLength int
 	AutoSnapshotHours int
 	AutoSnapshotKeep  int
 	HistoryMaxAgeDays int
@@ -123,6 +124,7 @@ func loadConfig() Config {
 	flag.IntVar(&cfg.LoginLockMinutes, "login-lock-minutes", envInt("RMO_LOGIN_LOCK_MINUTES", 5), "login lock duration in minutes")
 	trustedProxiesRaw := env("RMO_TRUSTED_PROXIES", "")
 	flag.StringVar(&trustedProxiesRaw, "trusted-proxies", trustedProxiesRaw, "comma-separated trusted reverse proxy IPs/CIDRs for X-Forwarded-For")
+	flag.IntVar(&cfg.PasswordMinLength, "password-min-length", envNonNegInt("RMO_PASSWORD_MIN_LENGTH", 8), "minimum password length in characters (0 disables the minimum)")
 	flag.IntVar(&cfg.AutoSnapshotHours, "auto-snapshot-hours", envNonNegInt("RMO_AUTO_SNAPSHOT_HOURS", 24), "automatic snapshot interval in hours (0 disables)")
 	flag.IntVar(&cfg.AutoSnapshotKeep, "auto-snapshot-keep", envInt("RMO_AUTO_SNAPSHOT_KEEP", 5), "automatic snapshots kept per user and game")
 	flag.IntVar(&cfg.HistoryMaxAgeDays, "history-max-age-days", envNonNegInt("RMO_HISTORY_MAX_AGE_DAYS", 0), "delete save revisions older than this many days (0 keeps all)")
@@ -152,6 +154,12 @@ func loadConfig() Config {
 	}
 	if cfg.LoginLockMinutes < 1 {
 		cfg.LoginLockMinutes = 1
+	}
+	if cfg.PasswordMinLength < 0 {
+		cfg.PasswordMinLength = 0
+	}
+	if cfg.PasswordMinLength > 256 {
+		cfg.PasswordMinLength = 256
 	}
 	if cfg.BackupHours < 0 {
 		cfg.BackupHours = 0

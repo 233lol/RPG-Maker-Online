@@ -15,6 +15,7 @@ import (
 	"strconv"
 	"strings"
 	"time"
+	"unicode/utf8"
 
 	"golang.org/x/crypto/argon2"
 )
@@ -40,6 +41,25 @@ func sha256hex(s string) string {
 func sha256bytes(b []byte) string {
 	h := sha256.Sum256(b)
 	return hex.EncodeToString(h[:])
+}
+
+const maxPasswordRunes = 1024
+
+// passwordPolicyError validates a new password against the configured minimum
+// length and a defensive upper bound. Existing passwords are never rejected at
+// login; the policy applies when passwords are set.
+func (a *App) passwordPolicyError(password string) string {
+	n := utf8.RuneCountInString(password)
+	if n == 0 {
+		return "密码不能为空"
+	}
+	if a.cfg.PasswordMinLength > 0 && n < a.cfg.PasswordMinLength {
+		return fmt.Sprintf("密码至少需要 %d 位", a.cfg.PasswordMinLength)
+	}
+	if n > maxPasswordRunes {
+		return fmt.Sprintf("密码过长（最多 %d 位）", maxPasswordRunes)
+	}
+	return ""
 }
 
 func hashPassword(password string) (string, error) {
@@ -179,7 +199,7 @@ func (a *App) handleStatus(w http.ResponseWriter, r *http.Request) {
 		writeError(w, 500, "数据库错误")
 		return
 	}
-	resp := map[string]any{"needs_setup": n == 0, "user": nil, "allow_registration": a.cfg.AllowOpenRegistr}
+	resp := map[string]any{"needs_setup": n == 0, "user": nil, "allow_registration": a.cfg.AllowOpenRegistr, "password_min_length": a.cfg.PasswordMinLength}
 	if u, ok := a.currentManagerUser(r); ok {
 		resp["user"] = u
 	}
@@ -227,8 +247,8 @@ func (a *App) handleSetup(w http.ResponseWriter, r *http.Request) {
 		writeError(w, 400, "用户名需为 3-32 位字母、数字、下划线、横线或点")
 		return
 	}
-	if req.Password == "" {
-		writeError(w, 400, "密码不能为空")
+	if msg := a.passwordPolicyError(req.Password); msg != "" {
+		writeError(w, 400, msg)
 		return
 	}
 	hash, err := hashPassword(req.Password)
@@ -259,6 +279,8 @@ func (a *App) startManagerSession(w http.ResponseWriter, r *http.Request, userID
 	_ = a.store.CreateSession(sha256hex(tok), userID, now()+int64(a.cfg.sessionTTL().Seconds()), a.clientIP(r), requestUserAgent(r))
 	a.setSessionCookie(w, tok, int(a.cfg.sessionTTL().Seconds()))
 }
+
+const maxLoginAttemptEntries = 10000
 
 type loginAttempt struct {
 	fails       int
@@ -313,6 +335,11 @@ func (a *App) recordLoginFailure(key string) {
 	}
 	at := a.loginAttempts[key]
 	if at == nil {
+		// Keep the in-memory throttle map bounded even under a flood of
+		// randomly generated usernames/IPs. Existing buckets keep counting.
+		if len(a.loginAttempts) >= maxLoginAttemptEntries {
+			return
+		}
 		at = &loginAttempt{}
 		a.loginAttempts[key] = at
 	} else if !at.lockedUntil.IsZero() || now.Sub(at.last) > lockFor {
@@ -333,6 +360,41 @@ func (a *App) clearLoginAttempts(key string) {
 	a.loginMu.Unlock()
 }
 
+func loginLimitKeys(ip, username string) (string, string) {
+	return "ip:" + ip, "acct:" + strings.ToLower(strings.TrimSpace(username))
+}
+
+func (a *App) loginBlockedAny(keys ...string) (bool, int) {
+	best := 0
+	for _, key := range keys {
+		if key == "" {
+			continue
+		}
+		if locked, retry := a.loginBlocked(key); locked {
+			if retry > best {
+				best = retry
+			}
+		}
+	}
+	return best > 0, best
+}
+
+func (a *App) recordLoginFailures(keys ...string) {
+	for _, key := range keys {
+		if key != "" {
+			a.recordLoginFailure(key)
+		}
+	}
+}
+
+func (a *App) clearLoginKeys(keys ...string) {
+	for _, key := range keys {
+		if key != "" {
+			a.clearLoginAttempts(key)
+		}
+	}
+}
+
 func (a *App) handleLogin(w http.ResponseWriter, r *http.Request) {
 	if r.Method != http.MethodPost {
 		writeError(w, 405, "method not allowed")
@@ -347,16 +409,17 @@ func (a *App) handleLogin(w http.ResponseWriter, r *http.Request) {
 		writeError(w, 400, "请求格式错误")
 		return
 	}
-	limitKey := "ip:" + a.clientIP(r)
-	if locked, retry := a.loginBlocked(limitKey); locked {
+	username := strings.TrimSpace(req.Username)
+	ipKey, accountKey := loginLimitKeys(a.clientIP(r), username)
+	if locked, retry := a.loginBlockedAny(ipKey, accountKey); locked {
 		w.Header().Set("Retry-After", strconv.Itoa(retry))
 		writeError(w, 429, "登录尝试过于频繁，请稍后再试")
 		return
 	}
-	u, err := a.store.GetUserByUsername(strings.TrimSpace(req.Username))
+	u, err := a.store.GetUserByUsername(username)
 	if err != nil || !verifyPassword(req.Password, u.PasswordHash) {
-		a.recordLoginFailure(limitKey)
-		a.audit(r, nil, strings.TrimSpace(req.Username), "login_failed", "用户名或密码错误")
+		a.recordLoginFailures(ipKey, accountKey)
+		a.audit(r, nil, username, "login_failed", "用户名或密码错误")
 		writeError(w, 401, "用户名或密码错误")
 		return
 	}
@@ -371,7 +434,7 @@ func (a *App) handleLogin(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if totp.Enabled && totp.Secret != "" {
-		a.clearLoginAttempts(limitKey)
+		a.clearLoginKeys(ipKey, accountKey)
 		challenge := randomToken(32)
 		if err := a.store.CreateLoginChallenge(sha256hex(challenge), u.ID, loginChallengeTTL); err != nil {
 			writeError(w, 500, "创建登录验证失败")
@@ -380,7 +443,7 @@ func (a *App) handleLogin(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, 200, map[string]any{"totp_required": true, "challenge": challenge})
 		return
 	}
-	a.clearLoginAttempts(limitKey)
+	a.clearLoginKeys(ipKey, accountKey)
 	a.startManagerSession(w, r, u.ID)
 	a.audit(r, &u, u.Username, "login", requestUserAgent(r))
 	writeJSON(w, 200, map[string]any{"user": u})
@@ -412,6 +475,10 @@ func (a *App) handleChangePassword(w http.ResponseWriter, r *http.Request) {
 	}
 	if req.OldPassword == "" || req.NewPassword == "" {
 		writeError(w, 400, "请填写当前密码和新密码")
+		return
+	}
+	if msg := a.passwordPolicyError(req.NewPassword); msg != "" {
+		writeError(w, 400, msg)
 		return
 	}
 	if !verifyPassword(req.OldPassword, u.PasswordHash) {
@@ -490,8 +557,8 @@ func (a *App) handleRegister(w http.ResponseWriter, r *http.Request) {
 		writeError(w, 400, "用户名不符合要求")
 		return
 	}
-	if req.Password == "" {
-		writeError(w, 400, "密码不能为空")
+	if msg := a.passwordPolicyError(req.Password); msg != "" {
+		writeError(w, 400, msg)
 		return
 	}
 	hash, err := hashPassword(req.Password)
@@ -591,8 +658,8 @@ func (a *App) handleAdminUsers(w http.ResponseWriter, r *http.Request) {
 			writeError(w, 400, "用户名需为 3-32 位字母、数字、下划线、横线或点")
 			return
 		}
-		if req.Password == "" {
-			writeError(w, 400, "密码不能为空")
+		if msg := a.passwordPolicyError(req.Password); msg != "" {
+			writeError(w, 400, msg)
 			return
 		}
 		if req.Role != "admin" {
@@ -684,8 +751,8 @@ func (a *App) handleAdminUserByID(w http.ResponseWriter, r *http.Request) {
 		}
 		hash := ""
 		if req.Password != nil {
-			if *req.Password == "" {
-				writeError(w, 400, "密码不能为空")
+			if msg := a.passwordPolicyError(*req.Password); msg != "" {
+				writeError(w, 400, msg)
 				return
 			}
 			hash, err = hashPassword(*req.Password)
@@ -988,8 +1055,8 @@ func (a *App) handleAdminImportUsers(w http.ResponseWriter, r *http.Request) {
 			errs = append(errs, fmt.Sprintf("第 %d 行：用户名 %q 需为 3-32 位字母、数字、下划线、横线或点", lineNo, username))
 			continue
 		}
-		if password == "" {
-			errs = append(errs, fmt.Sprintf("第 %d 行：密码不能为空", lineNo))
+		if msg := a.passwordPolicyError(password); msg != "" {
+			errs = append(errs, fmt.Sprintf("第 %d 行：%s", lineNo, msg))
 			continue
 		}
 		key := strings.ToLower(username)

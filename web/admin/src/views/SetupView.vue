@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { reactive, ref } from "vue";
+import { computed, reactive, ref } from "vue";
 import { useRouter } from "vue-router";
 import { api, auth } from "../api";
 import type { User } from "../types";
@@ -9,6 +9,9 @@ const router = useRouter();
 const form = reactive({ username: "", password: "", confirm: "" });
 const loading = ref(false);
 const error = ref("");
+const passwordPlaceholder = computed(() =>
+  auth.passwordMinLength > 0 ? t("至少 {n} 位", { n: auth.passwordMinLength }) : t("请输入密码"),
+);
 
 async function submit() {
   error.value = "";
@@ -18,6 +21,10 @@ async function submit() {
   }
   if (!form.password) {
     error.value = t("请输入密码");
+    return;
+  }
+  if (auth.passwordMinLength > 0 && form.password.length < auth.passwordMinLength) {
+    error.value = t("密码至少需要 {n} 位", { n: auth.passwordMinLength });
     return;
   }
   if (form.password !== form.confirm) {
@@ -68,7 +75,7 @@ async function submit() {
         <el-input v-model="form.username" size="large" :placeholder="t('3-32 位字母、数字、下划线、横线或点')" autocomplete="username" autofocus />
       </el-form-item>
       <el-form-item :label="t('密码')">
-        <el-input v-model="form.password" size="large" type="password" show-password :placeholder="t('请输入密码')" autocomplete="new-password" />
+        <el-input v-model="form.password" size="large" type="password" show-password :placeholder="passwordPlaceholder" autocomplete="new-password" />
       </el-form-item>
       <el-form-item :label="t('确认密码')">
         <el-input v-model="form.confirm" size="large" type="password" show-password :placeholder="t('再次输入密码')" autocomplete="new-password" />

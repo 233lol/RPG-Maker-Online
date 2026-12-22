@@ -1,12 +1,15 @@
 <script setup lang="ts">
-import { reactive, ref, watch } from "vue";
+import { computed, reactive, ref, watch } from "vue";
 import { ElMessage } from "element-plus";
-import { api } from "../../api";
+import { api, auth } from "../../api";
 import { t } from "../../i18n";
 
 const visible = defineModel<boolean>({ required: true });
 const saving = ref(false);
 const form = reactive({ old_password: "", new_password: "", confirm: "" });
+const passwordPlaceholder = computed(() =>
+  auth.passwordMinLength > 0 ? t("至少 {n} 位", { n: auth.passwordMinLength }) : t("请输入密码"),
+);
 
 watch(visible, (open) => {
   if (!open) return;
@@ -18,6 +21,10 @@ watch(visible, (open) => {
 async function save() {
   if (!form.old_password || !form.new_password) {
     ElMessage.warning(t("请填写当前密码和新密码"));
+    return;
+  }
+  if (auth.passwordMinLength > 0 && form.new_password.length < auth.passwordMinLength) {
+    ElMessage.warning(t("密码至少需要 {n} 位", { n: auth.passwordMinLength }));
     return;
   }
   if (form.new_password !== form.confirm) {
@@ -47,7 +54,7 @@ async function save() {
         <el-input v-model="form.old_password" type="password" show-password autocomplete="current-password" />
       </el-form-item>
       <el-form-item :label="t('新密码')">
-        <el-input v-model="form.new_password" type="password" show-password autocomplete="new-password" />
+        <el-input v-model="form.new_password" type="password" show-password autocomplete="new-password" :placeholder="passwordPlaceholder" />
       </el-form-item>
       <el-form-item :label="t('确认新密码')">
         <el-input v-model="form.confirm" type="password" show-password autocomplete="new-password" @keyup.enter="save" />
