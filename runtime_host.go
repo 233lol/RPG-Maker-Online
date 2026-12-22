@@ -1,13 +1,12 @@
 package main
 
 import (
+	"context"
 	"encoding/json"
 	"fmt"
 	"html"
-	"io"
+	"log"
 	"net/http"
-	"os"
-	"path/filepath"
 	"strings"
 )
 
@@ -154,54 +153,48 @@ func (a *App) gameCheatInjectionEnabled(g Game) bool {
 	if a.gameCheatDisabled(g) {
 		return false
 	}
-	root, err := os.OpenRoot(g.RootPath)
+	gfs, err := a.gameStorageFor(g)
 	if err != nil {
 		return false
 	}
-	defer root.Close()
-	webRel, err := filepath.Rel(g.RootPath, g.WebRoot)
+	ctx := context.Background()
+	webRel := gameWebPrefix(g)
+	if !a.gameHasCheat(ctx, gfs, webRel) {
+		return false
+	}
+	raw, err := gfs.ReadFile(ctx, joinGameRel(webRel, "index.html"), 8<<20)
 	if err != nil {
 		return false
 	}
-	if !a.gameHasCheat(root, webRel) {
-		return false
-	}
-	idxRel := filepath.ToSlash(filepath.Join(webRel, "index.html"))
-	f, err := root.Open(filepath.FromSlash(idxRel))
-	if err != nil {
-		return false
-	}
-	raw, readErr := io.ReadAll(io.LimitReader(f, 8<<20))
-	f.Close()
-	if readErr != nil {
-		return false
-	}
-	return !cheatAlreadyReferenced(raw, root, webRel)
+	return !cheatAlreadyReferenced(raw, gfs, webRel)
 }
 
 // serveInjectedIndex injects runtime scripts into index.html; the runtime
 // itself loads the cheat UI entry when the boot payload enables it.
 func (a *App) serveInjectedIndex(w http.ResponseWriter, r *http.Request, g Game, u User, base string) {
-	root, err := os.OpenRoot(g.RootPath)
+	gfs, err := a.gameStorageFor(g)
 	if err != nil {
+		if isStorageUnavailable(err) {
+			log.Printf("game storage unavailable for %s: %v", g.Key, err)
+			http.Error(w, "对象存储暂时不可用", http.StatusServiceUnavailable)
+			return
+		}
 		http.Error(w, "游戏目录不可用", http.StatusNotFound)
 		return
 	}
-	defer root.Close()
-	webRel, err := filepath.Rel(g.RootPath, g.WebRoot)
+	webRel := gameWebPrefix(g)
+	idxRel := joinGameRel(webRel, "index.html")
+	raw, err := gfs.ReadFile(r.Context(), idxRel, 8<<20)
 	if err != nil {
-		http.Error(w, "游戏目录配置错误", http.StatusInternalServerError)
-		return
-	}
-	idxRel := filepath.ToSlash(filepath.Join(webRel, "index.html"))
-	f, err := root.Open(filepath.FromSlash(idxRel))
-	if err != nil {
-		http.Error(w, "找不到 index.html", http.StatusNotFound)
-		return
-	}
-	defer f.Close()
-	raw, err := io.ReadAll(io.LimitReader(f, 8<<20))
-	if err != nil {
+		if storageErrorIsNotFound(err) {
+			http.Error(w, "找不到 index.html", http.StatusNotFound)
+			return
+		}
+		if isStorageUnavailable(err) {
+			log.Printf("read index.html failed for %s: %v", g.Key, err)
+			http.Error(w, "对象存储暂时不可用", http.StatusServiceUnavailable)
+			return
+		}
 		http.Error(w, "读取 index.html 失败", http.StatusInternalServerError)
 		return
 	}

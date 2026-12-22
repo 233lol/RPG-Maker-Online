@@ -1,6 +1,7 @@
 package main
 
 import (
+	"context"
 	"html"
 	"io"
 	"mime"
@@ -63,6 +64,14 @@ func rootFileContains(root *os.Root, rel, needle string) bool {
 	return strings.Contains(string(b), needle)
 }
 
+func gameFileContains(ctx context.Context, gfs gameFS, rel, needle string) bool {
+	b, err := gfs.ReadFile(ctx, rel, 4<<20)
+	if err != nil {
+		return false
+	}
+	return strings.Contains(string(b), needle)
+}
+
 func (a *App) cheatDirValid() bool {
 	if a.cfg.CheatDir == "" {
 		return false
@@ -71,31 +80,32 @@ func (a *App) cheatDirValid() bool {
 	return err == nil && !st.IsDir()
 }
 
-func (a *App) localCheatExists(root *os.Root, webRel string) bool {
-	return rootFileExists(root, filepath.ToSlash(filepath.Join(webRel, "cheat", "init", "import.js")))
+func (a *App) localCheatExists(ctx context.Context, gfs gameFS, webRel string) bool {
+	return gameFileExists(ctx, gfs, joinGameRel(webRel, "cheat", "init", "import.js"))
 }
 
 func (a *App) embeddedCheatEnabled() bool {
 	return a.cheatEmbedded && a.cheatFS != nil && !a.cfg.DisableCheat
 }
 
-func (a *App) gameHasCheat(root *os.Root, webRel string) bool {
+func (a *App) gameHasCheat(ctx context.Context, gfs gameFS, webRel string) bool {
 	if a.cheatDirValid() {
 		return true
 	}
-	if a.localCheatExists(root, webRel) {
+	if a.localCheatExists(ctx, gfs, webRel) {
 		return true
 	}
 	return a.embeddedCheatEnabled()
 }
 
-func cheatAlreadyReferenced(raw []byte, root *os.Root, webRel string) bool {
+func cheatAlreadyReferenced(raw []byte, gfs gameFS, webRel string) bool {
 	const needle = "cheat/init/import.js"
 	if strings.Contains(string(raw), needle) {
 		return true
 	}
+	ctx := context.Background()
 	for _, rel := range []string{"js/main.js", "FOSSILindex.html"} {
-		if rootFileContains(root, filepath.ToSlash(filepath.Join(webRel, filepath.FromSlash(rel))), needle) {
+		if gameFileContains(ctx, gfs, joinGameRel(webRel, rel), needle) {
 			return true
 		}
 	}

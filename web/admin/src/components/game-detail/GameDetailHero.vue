@@ -37,9 +37,12 @@ const totalBytes = computed(() => activeSaves.value.reduce((sum, s) => sum + s.s
     <div class="hero-main">
       <div class="hero-badges">
         <span class="engine-badge" :class="detail.game.engine">{{ detail.game.engine.toUpperCase() }}</span>
+        <span v-if="detail.is_admin" class="tag-pill">{{ detail.game.storage_kind === "s3" ? t("对象存储") : t("本地目录") }}</span>
         <span v-if="detail.game.version" class="tag-pill">v{{ detail.game.version }}</span>
         <span v-if="!detail.game.enabled" class="state-badge off">{{ t("已停用") }}</span>
-        <span v-else-if="detail.root_exists === false" class="state-badge off">{{ t("原目录丢失") }}</span>
+        <span v-else-if="detail.root_exists === false" class="state-badge off">{{
+          detail.game.storage_kind === "s3" ? t("对象存储资源不可用") : t("原目录丢失")
+        }}</span>
         <span v-else class="state-badge on">{{ t("可运行") }}</span>
         <span v-if="detail.favorite" class="state-badge fav">{{ t("已收藏") }}</span>
         <span v-if="detail.rating_count" class="state-badge fav"

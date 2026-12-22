@@ -93,6 +93,10 @@ type Game struct {
 	Enabled       bool   `json:"enabled"`
 	RuntimeConfig string `json:"runtime_config,omitempty"`
 	AccessMode    string `json:"access_mode"`
+	StorageKind   string `json:"storage_kind,omitempty"`
+	S3Bucket      string `json:"s3_bucket,omitempty"`
+	S3Prefix      string `json:"s3_prefix,omitempty"`
+	WebPrefix     string `json:"web_prefix,omitempty"`
 	CreatedAt     int64  `json:"created_at"`
 	UpdatedAt     int64  `json:"updated_at"`
 }
@@ -268,6 +272,10 @@ func (s *Store) migrate() error {
 			meta_json TEXT NOT NULL DEFAULT '{}',
 			runtime_config TEXT NOT NULL DEFAULT '',
 			access_mode TEXT NOT NULL DEFAULT 'public',
+			storage_kind TEXT NOT NULL DEFAULT 'local',
+			s3_bucket TEXT NOT NULL DEFAULT '',
+			s3_prefix TEXT NOT NULL DEFAULT '',
+			web_prefix TEXT NOT NULL DEFAULT '',
 			created_at INTEGER NOT NULL,
 			updated_at INTEGER NOT NULL
 		)`,
@@ -524,6 +532,16 @@ func (s *Store) migrate() error {
 	}
 	if err := s.ensureColumn("games", "access_mode", "TEXT NOT NULL DEFAULT 'public'"); err != nil {
 		return fmt.Errorf("migrate games.access_mode: %w", err)
+	}
+	for _, col := range []struct{ name, ddl string }{
+		{"storage_kind", "TEXT NOT NULL DEFAULT 'local'"},
+		{"s3_bucket", "TEXT NOT NULL DEFAULT ''"},
+		{"s3_prefix", "TEXT NOT NULL DEFAULT ''"},
+		{"web_prefix", "TEXT NOT NULL DEFAULT ''"},
+	} {
+		if err := s.ensureColumn("games", col.name, col.ddl); err != nil {
+			return fmt.Errorf("migrate games.%s: %w", col.name, err)
+		}
 	}
 	// Move legacy inline save blobs into save_blobs so identical content is
 	// stored only once and all read paths can fall back transparently.

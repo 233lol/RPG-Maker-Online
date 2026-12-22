@@ -40,6 +40,7 @@ export interface GameSummary {
   tags: string;
   enabled: boolean;
   access_mode?: "public" | "restricted" | string;
+  storage_kind?: "local" | "s3" | string;
   has_icon: boolean;
   favorite: boolean;
   last_played_at: number | null;
@@ -119,6 +120,10 @@ export interface GameFull {
   tags: string;
   enabled: boolean;
   access_mode?: string;
+  storage_kind?: "local" | "s3" | string;
+  s3_bucket?: string;
+  s3_prefix?: string;
+  web_prefix?: string;
   created_at: number;
   updated_at: number;
 }
@@ -269,6 +274,7 @@ export interface GameDetail {
   access_user_ids?: number[];
   access_group_ids?: number[];
   root_exists?: boolean;
+  storage_error?: string;
   web_root?: string;
   rating_avg?: number;
   rating_count?: number;
@@ -289,6 +295,9 @@ export interface Candidate {
   game_id?: number;
   game_key?: string;
   directory: string;
+  storage_kind?: "local" | "s3" | string;
+  s3_bucket?: string;
+  s3_prefix?: string;
 }
 
 export interface AdminInfo {
@@ -300,6 +309,41 @@ export interface AdminInfo {
   game_path_prefix?: string;
   allow_registration: boolean;
   snapshot_limit: number;
+  s3_configured?: boolean;
+  s3_endpoint?: string;
+  s3_region?: string;
+  s3_bucket?: string;
+  s3_prefix?: string;
+  s3_path_style?: boolean;
+}
+
+export interface StorageCheck {
+  ok: boolean;
+  storage_kind: string;
+  root_path?: string;
+  index_exists?: boolean;
+  core_exists?: boolean;
+  error?: string;
+}
+
+export interface S3UploadJob {
+  game_id: number;
+  game_name: string;
+  status: "running" | "verifying" | "done" | "failed" | string;
+  bucket: string;
+  prefix: string;
+  target_url: string;
+  total_files: number;
+  total_bytes: number;
+  processed_files: number;
+  processed_bytes: number;
+  uploaded_files: number;
+  uploaded_bytes: number;
+  skipped_files: number;
+  skipped_bytes: number;
+  error?: string;
+  started_at: number;
+  finished_at?: number;
 }
 
 export interface GameListResponse {

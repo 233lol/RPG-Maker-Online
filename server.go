@@ -32,6 +32,9 @@ type App struct {
 	loginAttempts    map[string]*loginAttempt
 	registerMu       sync.Mutex
 	registerAttempts map[string][]time.Time
+	s3               *s3Service
+	uploadMu         sync.Mutex
+	uploadJobs       map[int64]*s3UploadJob
 }
 
 func (a *App) getCachedSummary(key string) (SaveSummary, bool) {
@@ -47,7 +50,7 @@ func (a *App) putCachedSummary(key string, s SaveSummary) {
 	}
 }
 
-func (a *App) clearCaches() {
+func (a *App) clearGameCaches() {
 	if a.summaryCache != nil {
 		a.summaryCache.Clear()
 	}
@@ -57,6 +60,13 @@ func (a *App) clearCaches() {
 	if a.bootCache != nil {
 		a.bootCache.Clear()
 	}
+	if a.s3 != nil {
+		a.s3.clearCaches()
+	}
+}
+
+func (a *App) clearCaches() {
+	a.clearGameCaches()
 	a.loginMu.Lock()
 	a.loginAttempts = map[string]*loginAttempt{}
 	a.loginMu.Unlock()
@@ -75,6 +85,15 @@ func NewApp(cfg Config, store *Store) (*App, error) {
 		cheatEmbedded:    cheatEmbedded,
 		loginAttempts:    map[string]*loginAttempt{},
 		registerAttempts: map[string][]time.Time{},
+		uploadJobs:       map[int64]*s3UploadJob{},
+	}
+	if cfg.s3Configured() {
+		svc, err := newS3Service(cfg)
+		if err != nil {
+			log.Printf("S3 storage unavailable: %v", err)
+		} else {
+			a.s3 = svc
+		}
 	}
 	idx, err := fs.ReadFile(a.web, "index.html")
 	if err != nil {
@@ -308,6 +327,9 @@ func main() {
 	app, err := NewApp(cfg, store)
 	if err != nil {
 		log.Fatalf("init app (did you run frontend/runtime builds?): %v", err)
+	}
+	if app.s3 != nil {
+		go app.runStartupS3Check()
 	}
 	if cfg.PprofAddr != "" {
 		pprofMux := http.NewServeMux()

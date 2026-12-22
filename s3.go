@@ -1,0 +1,526 @@
+package main
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"io"
+	"net"
+	"net/http"
+	"path"
+	"sort"
+	"strings"
+	"time"
+
+	"github.com/aws/aws-sdk-go-v2/aws"
+	awscfg "github.com/aws/aws-sdk-go-v2/config"
+	awscredentials "github.com/aws/aws-sdk-go-v2/credentials"
+	"github.com/aws/aws-sdk-go-v2/feature/s3/manager"
+	"github.com/aws/aws-sdk-go-v2/service/s3"
+	"github.com/aws/aws-sdk-go-v2/service/s3/types"
+	"github.com/aws/smithy-go"
+)
+
+const (
+	s3FileCacheMaxBytes   = 64 << 20
+	s3FileCacheMaxEntry   = 2 << 20
+	s3FileCacheTTL        = 5 * time.Minute
+	s3DirCacheMaxEntries  = 2048
+	s3DirCacheTTL         = 60 * time.Second
+	s3UploadPartSize      = 8 << 20
+	s3UploadConcurrency   = 2
+	s3UploadWorkerCount   = 4
+	s3HeadJSONReadLimit   = 4 << 20
+	s3ManifestListMaxKeys = 1000
+)
+
+type s3CachedFile struct {
+	data []byte
+	info gameFileInfo
+}
+
+type s3Service struct {
+	cfg      Config
+	client   *s3.Client
+	uploader *manager.Uploader
+	files    *lruCache[string, s3CachedFile]
+	dirs     *lruCache[string, []gameDirEntry]
+}
+
+func newS3Service(cfg Config) (*s3Service, error) {
+	httpClient := &http.Client{
+		Transport: &http.Transport{
+			Proxy: http.ProxyFromEnvironment,
+			DialContext: (&net.Dialer{
+				Timeout:   10 * time.Second,
+				KeepAlive: 30 * time.Second,
+			}).DialContext,
+			MaxIdleConns:          64,
+			MaxIdleConnsPerHost:   16,
+			IdleConnTimeout:       90 * time.Second,
+			TLSHandshakeTimeout:   10 * time.Second,
+			ResponseHeaderTimeout: 30 * time.Second,
+		},
+	}
+	awsCfg, err := awscfg.LoadDefaultConfig(context.Background(),
+		awscfg.WithRegion(cfg.S3Region),
+		awscfg.WithCredentialsProvider(awscredentials.NewStaticCredentialsProvider(cfg.S3AccessKey, cfg.S3SecretKey, "")),
+		awscfg.WithHTTPClient(httpClient),
+	)
+	if err != nil {
+		return nil, err
+	}
+	client := s3.NewFromConfig(awsCfg, func(o *s3.Options) {
+		if cfg.S3Endpoint != "" {
+			o.BaseEndpoint = aws.String(cfg.S3Endpoint)
+		}
+		o.UsePathStyle = cfg.S3PathStyle
+		o.RequestChecksumCalculation = aws.RequestChecksumCalculationWhenRequired
+		o.ResponseChecksumValidation = aws.ResponseChecksumValidationWhenRequired
+	})
+	uploader := manager.NewUploader(client, func(u *manager.Uploader) {
+		u.PartSize = s3UploadPartSize
+		u.Concurrency = s3UploadConcurrency
+		u.LeavePartsOnError = false
+		u.RequestChecksumCalculation = aws.RequestChecksumCalculationWhenRequired
+	})
+	return &s3Service{
+		cfg:      cfg,
+		client:   client,
+		uploader: uploader,
+		files:    newLRUCache[string, s3CachedFile](8192, s3FileCacheMaxBytes, s3FileCacheTTL),
+		dirs:     newLRUCache[string, []gameDirEntry](s3DirCacheMaxEntries, 0, s3DirCacheTTL),
+	}, nil
+}
+
+func (s *s3Service) clearCaches() {
+	if s == nil {
+		return
+	}
+	s.files.Clear()
+	s.dirs.Clear()
+}
+
+// Check verifies connectivity and bucket/prefix permission with a tiny list.
+func (s *s3Service) Check(ctx context.Context) error {
+	input := &s3.ListObjectsV2Input{
+		Bucket:  aws.String(s.cfg.S3Bucket),
+		MaxKeys: aws.Int32(1),
+	}
+	if p := normalizeObjectPrefix(s.cfg.S3Prefix); p != "" {
+		input.Prefix = aws.String(p + "/")
+	}
+	_, err := s.client.ListObjectsV2(ctx, input)
+	return err
+}
+
+func classifyS3Error(err error) error {
+	if err == nil {
+		return nil
+	}
+	if errors.Is(err, context.Canceled) || errors.Is(err, context.DeadlineExceeded) {
+		return err
+	}
+	var apiErr smithy.APIError
+	if errors.As(err, &apiErr) {
+		switch apiErr.ErrorCode() {
+		case "NoSuchKey", "NotFound":
+			return fmt.Errorf("%w: %v", errGameFileNotFound, err)
+		}
+	}
+	var respErr interface{ HTTPStatusCode() int }
+	if errors.As(err, &respErr) && respErr.HTTPStatusCode() == 404 {
+		return fmt.Errorf("%w: %v", errGameFileNotFound, err)
+	}
+	return fmt.Errorf("%w: %v", errStorageUnavailable, err)
+}
+
+type s3ObjectMeta struct {
+	Size    int64
+	ETag    string
+	ModTime time.Time
+}
+
+func normalizeETag(etag string) string {
+	etag = strings.TrimSpace(etag)
+	if etag == "" {
+		return ""
+	}
+	if !strings.HasPrefix(etag, `"`) && !strings.HasPrefix(etag, `W/"`) {
+		return `"` + etag + `"`
+	}
+	return etag
+}
+
+func (s *s3Service) HeadObject(ctx context.Context, bucket, key string) (s3ObjectMeta, error) {
+	out, err := s.client.HeadObject(ctx, &s3.HeadObjectInput{
+		Bucket: aws.String(bucket),
+		Key:    aws.String(key),
+	})
+	if err != nil {
+		return s3ObjectMeta{}, classifyS3Error(err)
+	}
+	return s3ObjectMeta{
+		Size:    aws.ToInt64(out.ContentLength),
+		ETag:    normalizeETag(aws.ToString(out.ETag)),
+		ModTime: aws.ToTime(out.LastModified),
+	}, nil
+}
+
+// GetObject streams an object. offset >= 0 requests a byte range starting at
+// offset with an optional length limit.
+func (s *s3Service) GetObject(ctx context.Context, bucket, key string, offset, length int64) (io.ReadCloser, error) {
+	input := &s3.GetObjectInput{
+		Bucket: aws.String(bucket),
+		Key:    aws.String(key),
+	}
+	if offset >= 0 {
+		if length >= 0 {
+			if length == 0 {
+				return io.NopCloser(strings.NewReader("")), nil
+			}
+			input.Range = aws.String(fmt.Sprintf("bytes=%d-%d", offset, offset+length-1))
+		} else {
+			input.Range = aws.String(fmt.Sprintf("bytes=%d-", offset))
+		}
+	}
+	out, err := s.client.GetObject(ctx, input)
+	if err != nil {
+		return nil, classifyS3Error(err)
+	}
+	return out.Body, nil
+}
+
+func (s *s3Service) Upload(ctx context.Context, bucket, key string, body io.Reader, size int64) error {
+	input := &s3.PutObjectInput{
+		Bucket:      aws.String(bucket),
+		Key:         aws.String(key),
+		Body:        body,
+		ContentType: aws.String(contentTypeFor(key)),
+	}
+	if size >= 0 {
+		input.ContentLength = aws.Int64(size)
+	}
+	if _, err := s.uploader.Upload(ctx, input); err != nil {
+		return classifyS3Error(err)
+	}
+	return nil
+}
+
+// ListDelimited lists immediate children of prefix using "/" as the delimiter,
+// returning files and simulated subdirectories.
+func (s *s3Service) ListDelimited(ctx context.Context, bucket, prefix string) ([]gameDirEntry, error) {
+	seen := map[string]bool{}
+	var out []gameDirEntry
+	var token *string
+	for {
+		input := &s3.ListObjectsV2Input{
+			Bucket:    aws.String(bucket),
+			Prefix:    aws.String(prefix),
+			Delimiter: aws.String("/"),
+		}
+		if token != nil {
+			input.ContinuationToken = token
+		}
+		res, err := s.client.ListObjectsV2(ctx, input)
+		if err != nil {
+			return nil, classifyS3Error(err)
+		}
+		for _, cp := range res.CommonPrefixes {
+			p := strings.TrimSuffix(aws.ToString(cp.Prefix), "/")
+			name := path.Base(p)
+			if name == "" || name == "." || name == "/" || seen[name] {
+				continue
+			}
+			seen[name] = true
+			out = append(out, gameDirEntry{Name: name, IsDir: true})
+		}
+		for _, obj := range res.Contents {
+			key := aws.ToString(obj.Key)
+			if key == "" || strings.HasSuffix(key, "/") || key == prefix {
+				continue
+			}
+			rest := strings.TrimPrefix(key, prefix)
+			if rest == "" || strings.Contains(rest, "/") || seen[rest] {
+				continue
+			}
+			seen[rest] = true
+			out = append(out, gameDirEntry{Name: rest, IsDir: false})
+		}
+		if !aws.ToBool(res.IsTruncated) || res.NextContinuationToken == nil {
+			break
+		}
+		token = res.NextContinuationToken
+	}
+	sort.Slice(out, func(i, j int) bool { return out[i].Name < out[j].Name })
+	return out, nil
+}
+
+type s3ListedObject struct {
+	Key  string
+	Size int64
+}
+
+// ListAllObjects lists every object below prefix (no delimiter).
+func (s *s3Service) ListAllObjects(ctx context.Context, bucket, prefix string) ([]s3ListedObject, error) {
+	var out []s3ListedObject
+	var token *string
+	for {
+		input := &s3.ListObjectsV2Input{
+			Bucket:  aws.String(bucket),
+			Prefix:  aws.String(prefix),
+			MaxKeys: aws.Int32(s3ManifestListMaxKeys),
+		}
+		if token != nil {
+			input.ContinuationToken = token
+		}
+		res, err := s.client.ListObjectsV2(ctx, input)
+		if err != nil {
+			return nil, classifyS3Error(err)
+		}
+		for _, obj := range res.Contents {
+			key := aws.ToString(obj.Key)
+			if key == "" {
+				continue
+			}
+			out = append(out, s3ListedObject{Key: key, Size: aws.ToInt64(obj.Size)})
+		}
+		if !aws.ToBool(res.IsTruncated) || res.NextContinuationToken == nil {
+			break
+		}
+		token = res.NextContinuationToken
+	}
+	return out, nil
+}
+
+// DeleteObjects deletes the given keys in batches of 1000.
+func (s *s3Service) DeleteObjects(ctx context.Context, bucket string, keys []string) error {
+	for len(keys) > 0 {
+		n := len(keys)
+		if n > 1000 {
+			n = 1000
+		}
+		batch := keys[:n]
+		keys = keys[n:]
+		ids := make([]types.ObjectIdentifier, 0, len(batch))
+		for _, k := range batch {
+			ids = append(ids, types.ObjectIdentifier{Key: aws.String(k)})
+		}
+		_, err := s.client.DeleteObjects(ctx, &s3.DeleteObjectsInput{
+			Bucket: aws.String(bucket),
+			Delete: &types.Delete{Objects: ids, Quiet: aws.Bool(true)},
+		})
+		if err != nil {
+			return classifyS3Error(err)
+		}
+	}
+	return nil
+}
+
+// s3GameFS maps slash-separated game-relative paths to object keys under the
+// game's bucket prefix.
+type s3GameFS struct {
+	svc       *s3Service
+	bucket    string
+	prefix    string
+	webPrefix string
+	identity  string
+}
+
+func newS3GameFS(svc *s3Service, bucket, prefix, webPrefix string) *s3GameFS {
+	prefix = normalizeObjectPrefix(prefix)
+	webPrefix = normalizeObjectPrefix(webPrefix)
+	return &s3GameFS{
+		svc:       svc,
+		bucket:    bucket,
+		prefix:    prefix,
+		webPrefix: webPrefix,
+		identity:  "s3|" + bucket + "|" + prefix + "|" + webPrefix,
+	}
+}
+
+func (s *s3GameFS) Identity() string { return s.identity }
+
+func (s *s3GameFS) objectKey(rel string) string {
+	if rel == "" {
+		return s.prefix
+	}
+	if s.prefix == "" {
+		return rel
+	}
+	return s.prefix + "/" + rel
+}
+
+func (s *s3GameFS) fileCacheKey(rel string) string {
+	return s.identity + "|" + rel
+}
+
+func (s *s3GameFS) dirCacheKey(rel string) string {
+	return s.identity + "|dir|" + rel
+}
+
+func s3FileInfo(meta s3ObjectMeta) gameFileInfo {
+	etag := meta.ETag
+	if etag == "" {
+		etag = fileETag(meta.ModTime, meta.Size)
+	}
+	return gameFileInfo{Size: meta.Size, ModTime: meta.ModTime, ETag: etag}
+}
+
+func (s *s3GameFS) Stat(ctx context.Context, rel string) (gameFileInfo, error) {
+	clean, ok := cleanGameRel(rel)
+	if !ok {
+		return gameFileInfo{}, errGameFileNotFound
+	}
+	if entry, hit := s.svc.files.Get(s.fileCacheKey(clean)); hit {
+		return entry.info, nil
+	}
+	meta, err := s.svc.HeadObject(ctx, s.bucket, s.objectKey(clean))
+	if err != nil {
+		return gameFileInfo{}, err
+	}
+	return s3FileInfo(meta), nil
+}
+
+func (s *s3GameFS) Open(ctx context.Context, rel string, offset, length int64) (io.ReadCloser, gameFileInfo, error) {
+	clean, ok := cleanGameRel(rel)
+	if !ok {
+		return nil, gameFileInfo{}, errGameFileNotFound
+	}
+	meta, err := s.svc.HeadObject(ctx, s.bucket, s.objectKey(clean))
+	if err != nil {
+		return nil, gameFileInfo{}, err
+	}
+	info := s3FileInfo(meta)
+	body, err := s.svc.GetObject(ctx, s.bucket, s.objectKey(clean), offset, length)
+	if err != nil {
+		return nil, gameFileInfo{}, err
+	}
+	return body, info, nil
+}
+
+func (s *s3GameFS) ReadFile(ctx context.Context, rel string, limit int64) ([]byte, error) {
+	clean, ok := cleanGameRel(rel)
+	if !ok {
+		return nil, errGameFileNotFound
+	}
+	if limit <= 0 {
+		limit = defaultGameReadLimit
+	}
+	cacheKey := s.fileCacheKey(clean)
+	if entry, hit := s.svc.files.Get(cacheKey); hit {
+		data := entry.data
+		if int64(len(data)) > limit {
+			data = data[:limit]
+		}
+		return data, nil
+	}
+	key := s.objectKey(clean)
+	meta, err := s.svc.HeadObject(ctx, s.bucket, key)
+	if err != nil {
+		return nil, err
+	}
+	info := s3FileInfo(meta)
+	if meta.Size <= limit && meta.Size <= s3FileCacheMaxEntry {
+		body, err := s.svc.GetObject(ctx, s.bucket, key, -1, -1)
+		if err != nil {
+			return nil, err
+		}
+		data, readErr := io.ReadAll(io.LimitReader(body, limit+1))
+		body.Close()
+		if readErr != nil {
+			return nil, fmt.Errorf("%w: %v", errStorageUnavailable, readErr)
+		}
+		if int64(len(data)) != meta.Size {
+			// Object changed between HEAD and GET; return what we read without caching.
+			if int64(len(data)) > limit {
+				data = data[:limit]
+			}
+			return data, nil
+		}
+		s.svc.files.Put(cacheKey, s3CachedFile{data: data, info: info}, int64(len(data)))
+		return data, nil
+	}
+	readLen := limit
+	if meta.Size < readLen {
+		readLen = meta.Size
+	}
+	if readLen <= 0 {
+		return []byte{}, nil
+	}
+	body, err := s.svc.GetObject(ctx, s.bucket, key, 0, readLen)
+	if err != nil {
+		return nil, err
+	}
+	defer body.Close()
+	data, err := io.ReadAll(io.LimitReader(body, readLen))
+	if err != nil {
+		return nil, fmt.Errorf("%w: %v", errStorageUnavailable, err)
+	}
+	return data, nil
+}
+
+func (s *s3GameFS) List(ctx context.Context, rel string) ([]gameDirEntry, error) {
+	clean, ok := cleanGameRel(rel)
+	if !ok {
+		return nil, errGameFileNotFound
+	}
+	cacheKey := s.dirCacheKey(clean)
+	if cached, hit := s.svc.dirs.Get(cacheKey); hit {
+		if len(cached) == 0 {
+			return nil, errGameFileNotFound
+		}
+		out := make([]gameDirEntry, len(cached))
+		copy(out, cached)
+		return out, nil
+	}
+	prefix := s.objectKey(clean)
+	if prefix != "" {
+		prefix += "/"
+	}
+	entries, err := s.svc.ListDelimited(ctx, s.bucket, prefix)
+	if err != nil {
+		return nil, err
+	}
+	if len(entries) == 0 {
+		s.svc.dirs.Put(cacheKey, nil, 0)
+		return nil, errGameFileNotFound
+	}
+	s.svc.dirs.Put(cacheKey, entries, int64(len(entries)*64))
+	out := make([]gameDirEntry, len(entries))
+	copy(out, entries)
+	return out, nil
+}
+
+// listPrefixes returns immediate child "directories" (CommonPrefixes) under
+// prefix. It is used by the S3 game scanner before deciding to descend.
+func (s *s3Service) listChildPrefixes(ctx context.Context, bucket, prefix string) ([]string, error) {
+	var out []string
+	var token *string
+	for {
+		input := &s3.ListObjectsV2Input{
+			Bucket:    aws.String(bucket),
+			Prefix:    aws.String(prefix),
+			Delimiter: aws.String("/"),
+		}
+		if token != nil {
+			input.ContinuationToken = token
+		}
+		res, err := s.client.ListObjectsV2(ctx, input)
+		if err != nil {
+			return nil, classifyS3Error(err)
+		}
+		for _, cp := range res.CommonPrefixes {
+			p := strings.TrimSuffix(aws.ToString(cp.Prefix), "/")
+			if p != "" {
+				out = append(out, p)
+			}
+		}
+		if !aws.ToBool(res.IsTruncated) || res.NextContinuationToken == nil {
+			break
+		}
+		token = res.NextContinuationToken
+	}
+	sort.Strings(out)
+	return out, nil
+}

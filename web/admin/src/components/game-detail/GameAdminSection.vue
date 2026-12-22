@@ -1,17 +1,161 @@
 <script setup lang="ts">
-import { computed, ref, watch } from "vue";
+import { computed, onMounted, onUnmounted, ref, watch } from "vue";
 import { ElMessage, ElMessageBox } from "element-plus";
-import { FolderOpened } from "@element-plus/icons-vue";
+import { FolderOpened, Upload } from "@element-plus/icons-vue";
 import { api } from "../../api";
-import type { EventItem, GameDetail, User, UserGroup } from "../../types";
+import type { AdminInfo, EventItem, GameDetail, S3UploadJob, StorageCheck, User, UserGroup } from "../../types";
 import { t } from "../../i18n";
-import { formatDateTime } from "../../format";
+import { formatBytes, formatDateTime } from "../../format";
 import { levelLabel } from "../../save_labels";
 
 const props = defineProps<{ id: number; detail: GameDetail }>();
 const emit = defineEmits<{ (e: "changed"): void }>();
 
 const importingLocal = ref(false);
+const s3Configured = ref(false);
+const s3Bucket = ref("");
+const s3Prefix = ref("");
+const uploadJob = ref<S3UploadJob | null>(null);
+const uploadStarting = ref(false);
+const storageChecking = ref(false);
+const storageCheck = ref<StorageCheck | null>(null);
+let uploadTimer: number | undefined;
+
+const isS3 = computed(() => (props.detail.game.storage_kind || "local") === "s3");
+const uploadActive = computed(() => uploadJob.value?.status === "running" || uploadJob.value?.status === "verifying");
+const uploadPercent = computed(() => {
+  const j = uploadJob.value;
+  if (!j || !j.total_files) return j?.status === "done" ? 100 : 0;
+  return Math.min(100, Math.round((j.processed_files / j.total_files) * 100));
+});
+const targetUploadURL = computed(() => {
+  const prefix = [s3Prefix.value.replace(/^\/+|\/+$/g, ""), props.detail.game.key].filter(Boolean).join("/");
+  return `s3://${s3Bucket.value}/${prefix}`;
+});
+
+function uploadStatusLabel(status: string): string {
+  switch (status) {
+    case "running":
+      return t("上传中");
+    case "verifying":
+      return t("校验中");
+    case "done":
+      return t("已完成");
+    case "failed":
+      return t("失败");
+    default:
+      return status;
+  }
+}
+
+async function loadStorageInfo() {
+  try {
+    const res = await api<AdminInfo>("/admin/info");
+    s3Configured.value = !!res.s3_configured;
+    s3Bucket.value = res.s3_bucket || "";
+    s3Prefix.value = res.s3_prefix || "";
+  } catch {
+    /* ignore */
+  }
+}
+
+function stopUploadPolling() {
+  if (uploadTimer !== undefined) {
+    window.clearInterval(uploadTimer);
+    uploadTimer = undefined;
+  }
+}
+
+function startUploadPolling() {
+  stopUploadPolling();
+  uploadTimer = window.setInterval(() => void pollUploadJob(), 1000);
+}
+
+async function pollUploadJob() {
+  try {
+    const res = await api<{ job: S3UploadJob | null }>(`/admin/games/${props.id}/upload-s3`);
+    uploadJob.value = res.job;
+  } catch {
+    return;
+  }
+  const j = uploadJob.value;
+  if (!j) {
+    stopUploadPolling();
+    return;
+  }
+  if (j.status === "running" || j.status === "verifying") return;
+  stopUploadPolling();
+  if (j.status === "done") {
+    ElMessage.success(t("已上传并切换到对象存储"));
+    emit("changed");
+  } else if (j.status === "failed") {
+    ElMessage.error(j.error || t("上传到对象存储失败"));
+  }
+}
+
+async function loadUploadJob() {
+  if (!props.detail.is_admin) return;
+  try {
+    const res = await api<{ job: S3UploadJob | null }>(`/admin/games/${props.id}/upload-s3`);
+    uploadJob.value = res.job;
+    if (uploadJob.value && (uploadJob.value.status === "running" || uploadJob.value.status === "verifying")) {
+      startUploadPolling();
+    }
+  } catch {
+    /* ignore */
+  }
+}
+
+async function startUpload() {
+  if (!s3Configured.value) {
+    ElMessage.warning(t("对象存储未配置"));
+    return;
+  }
+  try {
+    await ElMessageBox.confirm(
+      t(
+        "将把本地游戏运行文件上传到 {target} 并切换到对象存储。本地原目录会完整保留；切换后“导入原目录存档”将不可用，如需导入桌面存档请先完成。",
+        { target: targetUploadURL.value }
+      ),
+      t("上传到对象存储"),
+      { type: "warning", confirmButtonText: t("开始上传"), cancelButtonText: t("取消") }
+    );
+  } catch {
+    return;
+  }
+  uploadStarting.value = true;
+  try {
+    const res = await api<{ job: S3UploadJob }>(`/admin/games/${props.id}/upload-s3`, { method: "POST" });
+    uploadJob.value = res.job;
+    if (res.job && (res.job.status === "running" || res.job.status === "verifying")) startUploadPolling();
+  } catch (e: any) {
+    ElMessage.error(e?.message || t("启动上传任务失败"));
+  } finally {
+    uploadStarting.value = false;
+  }
+}
+
+async function checkStorage() {
+  storageChecking.value = true;
+  storageCheck.value = null;
+  try {
+    const res = await api<StorageCheck>(`/admin/games/${props.id}/check-storage`);
+    storageCheck.value = res;
+    if (res.ok) ElMessage.success(t("存储资源可用"));
+    else ElMessage.warning(res.error || t("存储资源不可用"));
+  } catch (e: any) {
+    ElMessage.error(e?.message || t("检查存储失败"));
+  } finally {
+    storageChecking.value = false;
+  }
+}
+
+onMounted(() => {
+  void loadStorageInfo();
+  void loadUploadJob();
+});
+onUnmounted(stopUploadPolling);
+
 const events = ref<EventItem[]>([]);
 const eventLevel = ref("all");
 const eventsHasMore = ref(false);
@@ -232,15 +376,40 @@ watch(
         <p>{{ t("游戏以只读方式原地挂载，下面的目录中的任何文件都不会被修改。") }}</p>
       </div>
       <div class="section-actions">
-        <el-button type="primary" plain :loading="importingLocal" :disabled="detail.root_exists === false" @click="importLocalSaves">
+        <el-button
+          type="primary"
+          plain
+          :loading="importingLocal"
+          :disabled="detail.root_exists === false || isS3"
+          :title="isS3 ? t('已切换到对象存储后不能再从本地原目录导入存档') : ''"
+          @click="importLocalSaves"
+        >
           <el-icon><FolderOpened /></el-icon>
           <span>{{ t("导入原目录存档") }}</span>
         </el-button>
+        <el-button
+          v-if="!isS3"
+          type="primary"
+          plain
+          :loading="uploadStarting"
+          :disabled="uploadActive || !s3Configured"
+          @click="startUpload"
+        >
+          <el-icon><Upload /></el-icon>
+          <span>{{ t("上传到对象存储") }}</span>
+        </el-button>
+        <el-button :loading="storageChecking" @click="checkStorage">{{ t("检查存储可用性") }}</el-button>
       </div>
     </div>
     <dl class="kv">
       <div>
-        <dt>{{ t("原始目录") }}</dt>
+        <dt>{{ t("存储类型") }}</dt>
+        <dd>
+          <span class="storage-pill" :class="{ s3: isS3 }">{{ isS3 ? t("对象存储") : t("本地目录") }}</span>
+        </dd>
+      </div>
+      <div>
+        <dt>{{ isS3 ? t("对象存储地址") : t("原始目录") }}</dt>
         <dd class="mono">{{ detail.game.root_path }}</dd>
       </div>
       <div>
@@ -256,6 +425,40 @@ watch(
         <dd>{{ Math.round(detail.max_save_bytes / 1024 / 1024) }} MB</dd>
       </div>
     </dl>
+    <p v-if="storageCheck" class="storage-check-line" :class="{ ok: storageCheck.ok }">
+      {{
+        storageCheck.ok
+          ? t("存储资源检查通过：首页与核心脚本均存在。")
+          : t("存储资源检查未通过：{error}", { error: storageCheck.error || t("未知错误") })
+      }}
+    </p>
+    <p v-else-if="detail.storage_error" class="storage-check-line">
+      {{ t("存储状态：{error}", { error: detail.storage_error }) }}
+    </p>
+    <p v-if="isS3" class="storage-switch-note">
+      {{ t("该游戏当前从对象存储读取文件资源；本地原目录已保留但不再被读取，云端存档仍保存在服务器数据库中。") }}
+    </p>
+    <p v-else-if="!s3Configured" class="storage-switch-note">
+      {{ t("对象存储未配置，无法上传或登记 S3 游戏；本地游戏不受影响。") }}
+    </p>
+    <div v-if="uploadJob" class="storage-upload-card" :class="uploadJob.status">
+      <div class="upload-head">
+        <span class="upload-title">{{ t("对象存储上传") }} · {{ uploadStatusLabel(uploadJob.status) }}</span>
+        <span class="upload-target mono">{{ uploadJob.target_url }}</span>
+      </div>
+      <el-progress
+        :percentage="uploadPercent"
+        :status="uploadJob.status === 'done' ? 'success' : uploadJob.status === 'failed' ? 'exception' : undefined"
+        :stroke-width="10"
+      />
+      <div class="upload-stats">
+        <span>{{ t("已处理 {done} / {total} 个文件", { done: uploadJob.processed_files, total: uploadJob.total_files }) }}</span>
+        <span>{{ formatBytes(uploadJob.processed_bytes) }} / {{ formatBytes(uploadJob.total_bytes) }}</span>
+        <span>{{ t("新上传 {u}，跳过 {s}", { u: uploadJob.uploaded_files, s: uploadJob.skipped_files }) }}</span>
+      </div>
+      <p v-if="uploadJob.status === 'verifying'" class="upload-note">{{ t("正在核对上传文件数量、大小和核心文件…") }}</p>
+      <p v-if="uploadJob.status === 'failed' && uploadJob.error" class="upload-error">{{ uploadJob.error }}</p>
+    </div>
     <div class="access-card">
       <div class="access-head">
         <div>
@@ -410,6 +613,82 @@ watch(
   font-size: 13px;
   word-break: break-all;
   line-height: 1.55;
+}
+.storage-pill {
+  display: inline-flex;
+  align-items: center;
+  padding: 2px 8px;
+  border-radius: 99px;
+  border: 1px solid rgba(255, 255, 255, 0.14);
+  background: rgba(255, 255, 255, 0.05);
+  color: var(--muted);
+  font-size: 11.5px;
+  font-weight: 600;
+}
+.storage-pill.s3 {
+  color: #9fdcff;
+  border-color: rgba(100, 190, 255, 0.35);
+  background: rgba(80, 160, 255, 0.12);
+}
+.storage-switch-note {
+  margin: 12px 0 0;
+  color: var(--faint);
+  font-size: 12px;
+  line-height: 1.6;
+}
+.storage-check-line {
+  margin: 10px 0 0;
+  color: #ffc1c6;
+  font-size: 12.5px;
+  line-height: 1.6;
+}
+.storage-check-line.ok {
+  color: #8ff0d8;
+}
+.storage-upload-card {
+  margin-top: 14px;
+  padding: 14px 16px;
+  border-radius: 12px;
+  border: 1px solid var(--line);
+  background: rgba(255, 255, 255, 0.025);
+}
+.upload-head {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin-bottom: 10px;
+}
+.upload-title {
+  font-size: 13px;
+  font-weight: 600;
+  color: var(--text);
+}
+.upload-target {
+  color: var(--faint);
+  font-size: 11.5px;
+  word-break: break-all;
+}
+.upload-stats {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px 16px;
+  margin-top: 10px;
+  color: var(--muted);
+  font-size: 12px;
+  line-height: 1.6;
+}
+.upload-note {
+  margin: 8px 0 0;
+  color: var(--muted);
+  font-size: 12px;
+}
+.upload-error {
+  margin: 8px 0 0;
+  color: #ffb3ba;
+  font-size: 12.5px;
+  line-height: 1.6;
 }
 .events-title {
   margin: 20px 0 9px;

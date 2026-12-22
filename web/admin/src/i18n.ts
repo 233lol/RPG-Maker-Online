@@ -895,6 +895,54 @@ const en: Record<string, string> = {
   "配额已设为 {size}": "Quota set to {size}",
   "，": ", ",
   "，单存档上限：": ", per-save limit: ",
+  // object storage (S3)
+  本地目录: "Local folder",
+  对象存储: "Object storage",
+  S3: "S3",
+  桶: "Bucket",
+  前缀范围: "Prefix scope",
+  "对象存储未配置，请设置 RMO_S3_* 环境变量或 -s3-* 参数。":
+    "Object storage is not configured. Set the RMO_S3_* environment variables or -s3-* flags.",
+  对象存储未配置: "Object storage is not configured",
+  "例如 rmo/games（留空使用配置前缀）": "e.g. rmo/games (leave empty to use the configured prefix)",
+  扫描对象存储: "Scan object storage",
+  "该前缀下没有检测到 RPG Maker MV / MZ 游戏": "No RPG Maker MV / MZ game detected under this prefix",
+  "输入桶内前缀（最多向下查找两层）；只登记对象位置，不复制对象。":
+    "Enter an in-bucket prefix (scans up to two levels deep); only the object location is registered, nothing is copied.",
+  对象路径: "Object path",
+  本地: "Local",
+  "用于限定对象存储范围；密钥只通过运行时环境变量或启动参数提供，不会返回给管理端。":
+    "Scopes object storage access; credentials are only provided via runtime environment variables or flags and are never returned to the admin UI.",
+  上传到对象存储: "Upload to object storage",
+  已切换到对象存储后不能再从本地原目录导入存档: "Local saves cannot be imported after switching to object storage",
+  检查存储可用性: "Check storage availability",
+  存储类型: "Storage type",
+  对象存储地址: "Object storage address",
+  "存储资源检查通过：首页与核心脚本均存在。": "Storage check passed: index and core script are present.",
+  "存储资源检查未通过：{error}": "Storage check failed: {error}",
+  "存储状态：{error}": "Storage status: {error}",
+  "该游戏当前从对象存储读取文件资源；本地原目录已保留但不再被读取，云端存档仍保存在服务器数据库中。":
+    "This game reads files from object storage. The local folder is kept but no longer read; cloud saves remain in the server database.",
+  "对象存储未配置，无法上传或登记 S3 游戏；本地游戏不受影响。":
+    "Object storage is not configured; S3 uploads and registration are unavailable, local games are unaffected.",
+  对象存储上传: "Object storage upload",
+  上传中: "Uploading",
+  校验中: "Verifying",
+  已完成: "Completed",
+  失败: "Failed",
+  已上传并切换到对象存储: "Uploaded and switched to object storage",
+  上传到对象存储失败: "Failed to upload to object storage",
+  启动上传任务失败: "Failed to start the upload task",
+  "已处理 {done} / {total} 个文件": "{done} / {total} files processed",
+  "新上传 {u}，跳过 {s}": "{u} uploaded, {s} skipped",
+  "正在核对上传文件数量、大小和核心文件…": "Verifying uploaded file count, total size and core files…",
+  "将把本地游戏运行文件上传到 {target} 并切换到对象存储。本地原目录会完整保留；切换后“导入原目录存档”将不可用，如需导入桌面存档请先完成。":
+    'Runtime files will be uploaded to {target} and the game will switch to object storage. The local folder is kept intact; "Import local saves" becomes unavailable afterwards, so import desktop saves first if needed.',
+  开始上传: "Start upload",
+  存储资源可用: "Storage is available",
+  存储资源不可用: "Storage is unavailable",
+  检查存储失败: "Failed to check storage",
+  对象存储资源不可用: "Object storage unavailable",
 };
 
 export function t(zh: string, vars?: Record<string, string | number>): string {

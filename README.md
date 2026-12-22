@@ -27,6 +27,7 @@
 - **用户分组 / 团队**：管理员在“用户分组”页创建、编辑、删除分组并维护成员；把分组授权给受限游戏后，成员变动立即生效，移除成员或删除分组会立即失效受影响游戏中的运行会话与待使用启动票据。分组名称不区分大小写且唯一，所有操作记录审计日志。
 - **管理员游戏列表快捷操作**：游戏管理页展示每个游戏的访问状态（所有玩家 / 指定玩家），可按访问权限筛选，并可直接切换公开或受限。切换为公开会清空当前单独配置的玩家与分组授权；切换为受限后普通玩家不可见，直到在游戏详情中分配玩家或分组。
 - **批量管理**：管理员可批量编辑游戏（启用状态、标签）、批量编辑/导入用户（CSV 文本），并可批量删除/导出存档与快照（管理员查看用户存档页同样支持）。
+- **对象存储游戏库（S3 / Garage）**：可选配置 S3 兼容对象存储后，可扫描并登记桶内已有 MV/MZ 游戏，或把本地游戏在后台并发上传（大文件分片、失败可安全重跑）并切换为从对象存储读取。游戏资源仍由 RMO 代理并在校验运行 Cookie 后返回，桶无需公开；存档、历史、快照、封面与插件存储继续保存在 SQLite 中，本地原目录完整保留。
 - **可安装的 PWA 管理端**：带图标、manifest 与 Service Worker，可添加到平板主屏幕并在断网时打开管理器外壳。
 
 ## 快速开始
@@ -110,6 +111,24 @@ $env:RMO_LIBRARY_ROOTS = "C:\Games"
 | `-password-min-length` | `RMO_PASSWORD_MIN_LENGTH` | `8` | 设置新密码时的最小字符数（按 Unicode 字符计，最大限制 256）；`0` 关闭最小长度限制，仅要求非空。已有账号的旧密码仍可正常登录 |
 | `-register-max-per-hour` | `RMO_REGISTER_MAX_PER_HOUR` | `5` | 开放注册时同一客户端 IP 每小时最多成功发起的注册请求数，超出返回 429；`0` 关闭限流 |
 | `-register-invite-code` | `RMO_REGISTER_INVITE_CODE` | 空 | 开放注册时的可选邀请码；设置后注册请求必须携带匹配的 `invite_code` |
+| `-s3-endpoint` | `RMO_S3_ENDPOINT` | 空 | S3 兼容服务地址（如 `http://192.168.1.5:3900`）；同时提供密钥与桶时启用对象存储 |
+| `-s3-region` | `RMO_S3_REGION` | `garage` | S3 区域（Garage 通常可填任意值，如 `garage`） |
+| `-s3-bucket` | `RMO_S3_BUCKET` | 空 | 存放游戏文件的对象存储桶（如 `ol-test`） |
+| `-s3-prefix` | `RMO_S3_PREFIX` | 空 | 可选：限定 S3 扫描、登记与上传的目标前缀（如 `rmo/games`） |
+| `-s3-access-key` | `RMO_S3_ACCESS_KEY` | 空 | S3 Access Key；建议只通过运行时环境变量提供，不要写入仓库或前端 |
+| `-s3-secret-key` | `RMO_S3_SECRET_KEY` | 空 | S3 Secret Key；建议只通过运行时环境变量提供，不会出现在日志或管理端响应中 |
+| `-s3-path-style` | `RMO_S3_PATH_STYLE` | `true` | 使用 path-style 寻址（Garage / MinIO 等通常需要 `true`） |
+
+## 对象存储（S3 / Garage）
+
+本地目录仍是默认游戏存储；配置 `RMO_S3_*`（或对应 `-s3-*` 参数）后额外启用对象存储能力。未配置或 S3 暂时不可用时只会影响 S3 游戏，本地游戏仍正常运行，服务启动也不会因 S3 检查失败而中止（启动时会异步检查一次连通性与桶权限并记录日志）。
+
+- **文件布局**：游戏资源键为 `<游戏前缀>/<游戏内相对路径>`；例如 MZ 游戏首页在 `<前缀>/index.html`，MV 游戏在原目录 `www/` 下时 `www_prefix=www`，首页在 `<前缀>/www/index.html`。上传默认目标为 `<RMO_S3_PREFIX>/<游戏 key>/`（未配置前缀时为 `<游戏 key>/`）。
+- **安全与边界**：桶无需公开、也不把 S3 地址暴露给浏览器；所有 `/_rmo/runtime` 资源请求由 RMO 校验运行 Cookie 后代理（支持 HEAD、Range、ETag、gzip 与有界的小文件/目录缓存）。继续阻止访问 `save/`、`/_rmo/` 与隐藏路径，并保证映射后的对象键不越出游戏前缀。S3 故障返回明确的 5xx 并记录日志，缺失对象仍是 404。
+- **只读数据模型**：`games` 表通过 `ensureColumn` 增加 `storage_kind`（`local` / `s3`）、`s3_bucket`、`s3_prefix`、`web_prefix`；S3 游戏的 `root_path` 保存规范的 `s3://<bucket>/<prefix>` 地址用于唯一约束和管理端展示。游戏 key、存档、历史版本、快照、封面、评价、访问权限与插件存储全部保留在 SQLite 中，游玩过程不会写入 S3。
+- **扫描与登记**：游戏管理页可在“本地目录 / 对象存储”之间切换来源，输入桶内前缀后最多向下扫描两层（受 `RMO_S3_PREFIX` 范围限制），读取 `package.json`、`System.json` 并识别图标；登记只写数据库不复制对象，重复前缀会被识别为已登记，刷新游戏信息也会重新读取 S3 元数据。游戏详情会显示存储类型、`s3://...` 地址，并可“检查存储可用性”。
+- **上传并切换**：本地游戏管理页提供“上传到对象存储”。服务端在后台遍历本地游戏目录，跳过桌面版 `save/`、`cheat-settings/`、`.git`、隐藏文件与 `node_modules` 等非运行内容，其余文件原样并发上传（大文件分片）；已完成且大小一致的远端对象会在重跑时跳过。上传后核对文件数量、总大小以及 `index.html`/核心 JS 存在，全部通过后在单个数据库事务中切换存储并清空相关缓存、记录审计日志（`game_upload_s3`）。失败不会切换；本地目录不会被删除或修改，但切换后游戏不再读取它，“导入原目录存档”按钮会禁用（需要在切换前完成本地存档导入）。从管理器移除游戏同样不会删除桶里的对象。
+- **集成测试**：`go test ./...` 默认跳过需要真实 S3 的用例；设置 `RMO_TEST_S3_ENDPOINT`、`RMO_TEST_S3_BUCKET`、`RMO_TEST_S3_ACCESS_KEY`、`RMO_TEST_S3_SECRET_KEY`（可选 `RMO_TEST_S3_REGION`、`RMO_TEST_S3_PATH_STYLE`、`RMO_TEST_S3_PREFIX`）后运行 `go test -run TestS3IntegrationGarage ./... -v`。测试只使用 `<RMO_TEST_S3_PREFIX>/it-*` 形式的独立前缀并在结束时清理，仓库不包含任何真实密钥。
 
 ## 工作原理
 
@@ -461,6 +480,9 @@ BenchmarkImportSavesZip-6          1781464 ns/op     289297 B/op  1366 allocs/op
 ├─ runtime_host.go                          游戏宿主入口、HTML 响应与作弊注入
 ├─ runtime_boot.go                          启动包 ETag/缓存构建与 boot.js 输出
 ├─ runtime_static.go                        游戏静态资源、作弊文件与运行时鉴权
+├─ game_storage.go                         游戏文件存储抽象、本地 os.Root 实现与存储身份
+├─ s3.go                                    S3 客户端、缓存、范围读取与对象存储实现
+├─ s3_upload.go                             本地游戏上传到 S3、校验切换与存储检查
 ├─ save_zip.go                              流式 zip 导出与内容块读取
 ├─ saves_meta.go                            MV/MZ 存档解码（LZString/zlib）与槽位摘要
 ├─ reviews.go                          游戏评分/评价模型、统计与 API
@@ -494,4 +516,4 @@ BenchmarkImportSavesZip-6          1781464 ns/op     289297 B/op  1366 allocs/op
 
 - OIDC / 反向代理单点登录。
 - 更细粒度的按总占用空间淘汰策略（自动快照目前按数量保留，历史版本按数量与可选天数保留）。
-- PostgreSQL 存储后端与对象存储（把 `save_blobs` 内容外置，降低 SQLite 大文件压力）。
+- PostgreSQL 存储后端与对象存储（把 `save_blobs` 内容外置，降低 SQLite 大文件压力；游戏文件已支持放到 S3 兼容对象存储）。

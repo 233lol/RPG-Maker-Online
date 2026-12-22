@@ -54,6 +54,17 @@ type Config struct {
 	StorageMaxValueKB     int
 	StorageMaxTotalKB     int
 	StorageMaxEntries     int
+	S3Endpoint            string
+	S3Region              string
+	S3Bucket              string
+	S3Prefix              string
+	S3AccessKey           string
+	S3SecretKey           string
+	S3PathStyle           bool
+}
+
+func (c Config) s3Configured() bool {
+	return c.S3Bucket != "" && c.S3AccessKey != "" && c.S3SecretKey != ""
 }
 
 func (c Config) bootLazyBytes() int64 {
@@ -149,6 +160,13 @@ func loadConfig() Config {
 	flag.IntVar(&cfg.StorageMaxValueKB, "storage-max-value-kb", envInt("RMO_STORAGE_MAX_VALUE_KB", 256), "maximum size per plugin storage entry in KiB")
 	flag.IntVar(&cfg.StorageMaxTotalKB, "storage-max-total-kb", envInt("RMO_STORAGE_MAX_TOTAL_KB", 4096), "maximum total plugin storage size per user and game in KiB")
 	flag.IntVar(&cfg.StorageMaxEntries, "storage-max-entries", envInt("RMO_STORAGE_MAX_ENTRIES", 500), "maximum number of plugin storage entries per user and game")
+	flag.StringVar(&cfg.S3Endpoint, "s3-endpoint", env("RMO_S3_ENDPOINT", ""), "S3-compatible endpoint, e.g. http://192.168.1.5:3900 (empty disables S3)")
+	flag.StringVar(&cfg.S3Region, "s3-region", env("RMO_S3_REGION", "garage"), "S3 region")
+	flag.StringVar(&cfg.S3Bucket, "s3-bucket", env("RMO_S3_BUCKET", ""), "S3 bucket for game files")
+	flag.StringVar(&cfg.S3Prefix, "s3-prefix", env("RMO_S3_PREFIX", ""), "optional key prefix that scopes S3 scanning and uploads")
+	flag.StringVar(&cfg.S3AccessKey, "s3-access-key", env("RMO_S3_ACCESS_KEY", ""), "S3 access key id")
+	flag.StringVar(&cfg.S3SecretKey, "s3-secret-key", env("RMO_S3_SECRET_KEY", ""), "S3 secret access key")
+	flag.BoolVar(&cfg.S3PathStyle, "s3-path-style", envBool("RMO_S3_PATH_STYLE", true), "use path-style S3 addressing (required by Garage)")
 	flag.Parse()
 
 	if cfg.SnapshotLimit < 1 {
@@ -237,6 +255,15 @@ func loadConfig() Config {
 	cfg.GameRouting = normalizeGameRouting(cfg.GameRouting)
 	cfg.GamePathPrefix = normalizeGamePathPrefix(cfg.GamePathPrefix)
 	cfg.GameScheme = strings.ToLower(cfg.GameScheme)
+	cfg.S3Endpoint = strings.TrimRight(strings.TrimSpace(cfg.S3Endpoint), "/")
+	cfg.S3Region = strings.TrimSpace(cfg.S3Region)
+	cfg.S3Bucket = strings.TrimSpace(cfg.S3Bucket)
+	cfg.S3Prefix = normalizeObjectPrefix(cfg.S3Prefix)
+	cfg.S3AccessKey = strings.TrimSpace(cfg.S3AccessKey)
+	cfg.S3SecretKey = strings.TrimSpace(cfg.S3SecretKey)
+	if cfg.S3Region == "" {
+		cfg.S3Region = "garage"
+	}
 	return cfg
 }
 

@@ -38,7 +38,7 @@ func storageLimitError(l StorageLimits) string {
 
 func bootStateETag(g Game, u User, managerURL, base string, maxSave int64, revision string, metas []SaveMeta, versions []StorageVersion, prefsVersion, globalPrefsVersion int64, limits StorageLimits, cheat bool) string {
 	var b strings.Builder
-	fmt.Fprintf(&b, "g:%d:%s:%s:%s:%d;", g.ID, g.Key, g.Name, g.Engine, g.UpdatedAt)
+	fmt.Fprintf(&b, "g:%d:%s:%s:%s:%d:%s;", g.ID, g.Key, g.Name, g.Engine, g.UpdatedAt, gameStorageIdentity(g))
 	fmt.Fprintf(&b, "u:%d:%s;m:%s;base:%s;max:%d;rev:%s;", u.ID, u.Username, managerURL, base, maxSave, revision)
 	fmt.Fprintf(&b, "lim:%d:%d:%d;cheat:%t;", limits.MaxEntries, limits.MaxTotalBytes, limits.MaxValueBytes, cheat)
 	fmt.Fprintf(&b, "gp:%d;", globalPrefsVersion)

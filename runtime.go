@@ -4,10 +4,9 @@ import (
 	"compress/gzip"
 	"errors"
 	"io"
+	"log"
 	"net/http"
-	"os"
 	"path"
-	"path/filepath"
 	"sort"
 	"strconv"
 	"strings"
@@ -151,29 +150,28 @@ func (a *App) handleRuntimeAPI(w http.ResponseWriter, r *http.Request, g Game) {
 				return
 			}
 		}
-		root, err := os.OpenRoot(g.WebRoot)
+		gfs, err := a.gameStorageFor(g)
 		if err != nil {
+			if isStorageUnavailable(err) {
+				log.Printf("game storage unavailable listing assets for %s: %v", g.Key, err)
+				writeError(w, 503, "对象存储暂时不可用")
+				return
+			}
 			writeError(w, 404, "游戏目录不可用")
 			return
 		}
-		defer root.Close()
-		name := filepath.FromSlash(clean)
-		if name == "" {
-			name = "."
-		}
-		f, err := root.Open(name)
+		dirRel := joinGameRel(gameWebPrefix(g), clean)
+		entries, err := gfs.List(r.Context(), dirRel)
 		if err != nil {
-			w.WriteHeader(http.StatusNoContent)
-			return
-		}
-		defer f.Close()
-		st, err := f.Stat()
-		if err != nil || !st.IsDir() {
-			w.WriteHeader(http.StatusNoContent)
-			return
-		}
-		entries, err := f.ReadDir(-1)
-		if err != nil {
+			if storageErrorIsNotFound(err) {
+				w.WriteHeader(http.StatusNoContent)
+				return
+			}
+			if isStorageUnavailable(err) {
+				log.Printf("game storage list error for %s: %v", g.Key, err)
+				writeError(w, 503, "对象存储暂时不可用")
+				return
+			}
 			writeError(w, 500, "读取目录失败")
 			return
 		}
@@ -183,14 +181,18 @@ func (a *App) handleRuntimeAPI(w http.ResponseWriter, r *http.Request, g Game) {
 		}
 		out := make([]assetEntry, 0, len(entries))
 		for _, e := range entries {
-			n := e.Name()
+			n := e.Name
 			low := strings.ToLower(n)
 			if strings.HasPrefix(n, ".") || low == "save" || low == "_rmo" {
 				continue
 			}
-			out = append(out, assetEntry{Name: n, Dir: e.IsDir()})
+			out = append(out, assetEntry{Name: n, Dir: e.IsDir})
 		}
 		sort.Slice(out, func(i, j int) bool { return out[i].Name < out[j].Name })
+		if len(entries) == 0 {
+			w.WriteHeader(http.StatusNoContent)
+			return
+		}
 		writeJSON(w, 200, map[string]any{"entries": out})
 		return
 	}

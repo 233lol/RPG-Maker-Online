@@ -3,15 +3,15 @@ package main
 import (
 	"bytes"
 	"compress/zlib"
+	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
-	"os"
-	"path/filepath"
 	"regexp"
 	"strconv"
 	"strings"
+	"time"
 	"unicode/utf16"
 )
 
@@ -53,10 +53,24 @@ type gameData struct {
 	global []*globalSaveEntry
 }
 
-func newGameData(g Game) *gameData {
+func (a *App) newGameData(g Game) *gameData {
 	gd := &gameData{engine: g.Engine, maps: map[int]string{}}
+	var gfs gameFS
+	var webRel string
+	if normalizeStorageKind(g.StorageKind) == storageKindS3() {
+		var err error
+		gfs, err = a.gameStorageFor(g)
+		if err != nil {
+			return gd
+		}
+		webRel = gameWebPrefix(g)
+	} else {
+		gfs = newLocalGameFS(g.WebRoot, "")
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+	defer cancel()
 	readGameJSON := func(name string, v any) {
-		b, err := os.ReadFile(filepath.Join(g.WebRoot, "data", name))
+		b, err := gfs.ReadFile(ctx, joinGameRel(webRel, "data", name), 8<<20)
 		if err != nil {
 			return
 		}
@@ -67,7 +81,7 @@ func newGameData(g Game) *gameData {
 	var mapsArr []*struct {
 		Name string `json:"name"`
 	}
-	if b, err := os.ReadFile(filepath.Join(g.WebRoot, "data", "MapInfos.json")); err == nil {
+	if b, err := gfs.ReadFile(ctx, joinGameRel(webRel, "data", "MapInfos.json"), 8<<20); err == nil {
 		b = trimBOM(b)
 		if json.Unmarshal(b, &mapsArr) == nil {
 			for i, m := range mapsArr {
@@ -96,18 +110,19 @@ type gameDataCacheKey struct {
 	updatedAt int64
 	engine    string
 	webRoot   string
+	storageID string
 }
 
 // gameDataFor returns cached static game metadata (Actors/MapInfos) keyed by
 // the game's updated_at timestamp so detail/lists do not re-read disk each time.
 // The returned struct is a shallow copy; callers may replace gd.global safely.
 func (a *App) gameDataFor(g Game) *gameData {
-	key := gameDataCacheKey{id: g.ID, updatedAt: g.UpdatedAt, engine: g.Engine, webRoot: g.WebRoot}
+	key := gameDataCacheKey{id: g.ID, updatedAt: g.UpdatedAt, engine: g.Engine, webRoot: g.WebRoot, storageID: gameStorageIdentity(g)}
 	a.gameDataMu.RLock()
 	base, ok := a.gameDataCache[key]
 	a.gameDataMu.RUnlock()
 	if !ok {
-		base = newGameData(g)
+		base = a.newGameData(g)
 		a.gameDataMu.Lock()
 		if len(a.gameDataCache) >= 256 {
 			a.gameDataCache = map[gameDataCacheKey]*gameData{}
@@ -555,7 +570,7 @@ func (a *App) enrichSaveMetas(userID int64, g Game, metas []SaveMeta) []SaveMeta
 		if m.Deleted {
 			continue
 		}
-		cacheKey := fmt.Sprintf("%d:%d:%s:%s", g.ID, g.UpdatedAt, g.Engine, m.SHA256)
+		cacheKey := fmt.Sprintf("%d:%d:%s:%s:%s", g.ID, g.UpdatedAt, g.Engine, gameStorageIdentity(g), m.SHA256)
 		plan := &summaryPlan{cacheKey: cacheKey}
 		plans[m.ID] = plan
 		if cached, ok := a.getCachedSummary(cacheKey); ok {

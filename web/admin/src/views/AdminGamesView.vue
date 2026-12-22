@@ -20,6 +20,9 @@ const filteredGames = computed(() =>
   games.value.filter((g) => accessFilter.value === "all" || (g.access_mode || "public") === accessFilter.value)
 );
 const scanPath = ref("");
+const scanSource = ref<"local" | "s3">("local");
+const s3ScanPrefix = ref("");
+const lastScanSource = ref<"local" | "s3">("local");
 const scanning = ref(false);
 const scanningDone = ref(false);
 const candidates = ref<Candidate[]>([]);
@@ -95,6 +98,7 @@ async function loadInfo() {
     const res = await api<AdminInfo>("/admin/info");
     info.value = { ...res, library_roots: res.library_roots || [] };
     if (!scanPath.value && info.value.library_roots.length) scanPath.value = info.value.library_roots[0];
+    if (!s3ScanPrefix.value && info.value.s3_prefix) s3ScanPrefix.value = info.value.s3_prefix;
   } catch (e: any) {
     ElMessage.error(e?.message || t("读取配置失败"));
   }
@@ -109,20 +113,31 @@ const addable = computed(() => candidates.value.filter((c) => !c.already));
 const allSelected = computed(() => addable.value.length > 0 && addable.value.every((c) => selected.value.includes(c.path)));
 
 async function scan(showMessage = true, keepNote = false) {
-  const p = scanPath.value.trim();
-  if (!p) {
+  const source = scanSource.value;
+  const p = source === "s3" ? s3ScanPrefix.value.trim() : scanPath.value.trim();
+  if (source === "s3") {
+    if (!info.value?.s3_configured) {
+      ElMessage.warning(t("对象存储未配置"));
+      return;
+    }
+  } else if (!p) {
     ElMessage.warning(t("请输入服务器上的游戏目录路径"));
     return;
   }
   scanning.value = true;
   if (!keepNote) resultNote.value = "";
+  lastScanSource.value = source;
   try {
-    const res = await api<{ candidates: Candidate[] }>("/admin/scan", { method: "POST", body: { path: p } });
+    const body = source === "s3" ? { source: "s3", prefix: p } : { source: "local", path: p };
+    const res = await api<{ candidates: Candidate[] }>("/admin/scan", { method: "POST", body });
     candidates.value = res.candidates;
     selected.value = res.candidates.filter((c) => !c.already).map((c) => c.path);
     scanningDone.value = true;
     if (showMessage) {
-      if (res.candidates.length === 0) ElMessage.warning(t("该目录下没有检测到 RPG Maker MV / MZ 游戏"));
+      if (res.candidates.length === 0)
+        ElMessage.warning(
+          source === "s3" ? t("该前缀下没有检测到 RPG Maker MV / MZ 游戏") : t("该目录下没有检测到 RPG Maker MV / MZ 游戏")
+        );
       else
         ElMessage.success(
           t("找到 {total} 个游戏，其中 {addable} 个可以登记", {
@@ -175,7 +190,7 @@ async function addSelected() {
         : t("。现在可以去游戏库启动了。"));
     ElMessage.success(t("已登记 {n} 个游戏", { n: res.added.length }));
     await loadGames(true);
-    if (scanPath.value.trim()) await scan(false, true);
+    if (lastScanSource.value === "s3" ? info.value?.s3_configured : scanPath.value.trim()) await scan(false, true);
   } catch (e: any) {
     ElMessage.error(e?.message || t("登记失败"));
   } finally {
@@ -257,7 +272,7 @@ async function removeGame(g: GameSummary) {
     await api(`/admin/games/${g.id}`, { method: "DELETE" });
     ElMessage.success(t("已移除游戏登记"));
     await loadGames(true);
-    if (scanningDone.value && scanPath.value.trim()) await scan(false);
+    if (scanningDone.value && (lastScanSource.value === "s3" ? info.value?.s3_configured : scanPath.value.trim())) await scan(false);
   } catch (e: any) {
     ElMessage.error(e?.message || t("移除失败"));
   } finally {
@@ -337,11 +352,33 @@ async function onRestoreFileSelected(ev: Event) {
         ></span>
         <div>
           <h2>{{ t("扫描并登记游戏") }}</h2>
-          <p>{{ t("输入服务器上的目录路径（最多向下查找两层）。也可以直接点击已配置的游戏库根目录。") }}</p>
+          <p>
+            {{
+              scanSource === "s3"
+                ? t("输入桶内前缀（最多向下查找两层）；只登记对象位置，不复制对象。")
+                : t("输入服务器上的目录路径（最多向下查找两层）。也可以直接点击已配置的游戏库根目录。")
+            }}
+          </p>
         </div>
       </div>
 
-      <div v-if="info?.library_roots?.length" class="root-chips">
+      <div class="scan-source-row">
+        <el-radio-group v-model="scanSource" size="default">
+          <el-radio-button value="local">{{ t("本地目录") }}</el-radio-button>
+          <el-radio-button value="s3">{{ t("对象存储") }}</el-radio-button>
+        </el-radio-group>
+        <span v-if="scanSource === 's3'" class="scan-source-note">
+          <template v-if="info?.s3_configured">
+            {{ t("桶") }} <code>{{ info.s3_bucket }}</code>
+            <template v-if="info.s3_prefix">
+              · {{ t("前缀范围") }} <code>{{ info.s3_prefix }}</code></template
+            >
+          </template>
+          <template v-else>{{ t("对象存储未配置，请设置 RMO_S3_* 环境变量或 -s3-* 参数。") }}</template>
+        </span>
+      </div>
+
+      <div v-if="scanSource === 'local' && info?.library_roots?.length" class="root-chips">
         <span class="chips-label">{{ t("已配置根目录") }}</span>
         <button v-for="r in info.library_roots" :key="r" class="root-chip" :class="{ active: scanPath === r }" @click="useRoot(r)">
           {{ r }}
@@ -349,17 +386,33 @@ async function onRestoreFileSelected(ev: Event) {
       </div>
 
       <div class="scan-row">
-        <el-input v-model="scanPath" size="large" clearable :placeholder="t('例如 D:\\Games 或 /srv/games')" @keyup.enter="scan()">
+        <el-input
+          v-if="scanSource === 's3'"
+          v-model="s3ScanPrefix"
+          size="large"
+          clearable
+          :placeholder="t('例如 rmo/games（留空使用配置前缀）')"
+          @keyup.enter="scan()"
+        >
           <template #prefix
             ><el-icon><Search /></el-icon
           ></template>
         </el-input>
-        <el-button type="primary" size="large" :loading="scanning" @click="scan()">
+        <el-input v-else v-model="scanPath" size="large" clearable :placeholder="t('例如 D:\\Games 或 /srv/games')" @keyup.enter="scan()">
+          <template #prefix
+            ><el-icon><Search /></el-icon
+          ></template>
+        </el-input>
+        <el-button type="primary" size="large" :loading="scanning" :disabled="scanSource === 's3' && !info?.s3_configured" @click="scan()">
           <el-icon><Search /></el-icon>
-          <span>{{ t("扫描目录") }}</span>
+          <span>{{ scanSource === "s3" ? t("扫描对象存储") : t("扫描目录") }}</span>
         </el-button>
       </div>
-      <p class="hint">
+      <p v-if="scanSource === 's3'" class="hint">
+        {{ t("配置项") }} <code>RMO_S3_ENDPOINT</code> / <code>RMO_S3_BUCKET</code> / <code>RMO_S3_PREFIX</code>
+        {{ t("用于限定对象存储范围；密钥只通过运行时环境变量或启动参数提供，不会返回给管理端。") }}
+      </p>
+      <p v-else class="hint">
         {{ t("配置项") }} <code>RMO_LIBRARY_ROOTS</code> {{ t("或") }} <code>-library-roots</code>
         {{ t("可以预设常用根目录（用分号分隔）。扫描只读取少量元数据，不会哈希或遍历全部资源文件。") }}
         <template v-if="info">
@@ -415,10 +468,17 @@ async function onRestoreFileSelected(ev: Event) {
               ><span class="engine-badge" :class="row.engine">{{ row.engine.toUpperCase() }}</span></template
             >
           </el-table-column>
+          <el-table-column :label="t('来源')" width="92">
+            <template #default="{ row }">
+              <span class="storage-pill" :class="{ s3: row.storage_kind === 's3' }">{{
+                row.storage_kind === "s3" ? "S3" : t("本地")
+              }}</span>
+            </template>
+          </el-table-column>
           <el-table-column :label="t('版本')" width="90">
             <template #default="{ row }">v{{ row.version }}</template>
           </el-table-column>
-          <el-table-column :label="t('服务器路径')" min-width="260">
+          <el-table-column :label="lastScanSource === 's3' ? t('对象路径') : t('服务器路径')" min-width="260">
             <template #default="{ row }"
               ><span class="mono path-text">{{ row.path }}</span></template
             >
@@ -505,7 +565,12 @@ async function onRestoreFileSelected(ev: Event) {
               </div>
               <div class="game-cell-text">
                 <router-link :to="`/games/${row.id}`" class="game-link">{{ row.name }}</router-link>
-                <span class="game-key mono">{{ row.key }}</span>
+                <span class="game-key mono"
+                  >{{ row.key }}
+                  <span class="storage-pill inline" :class="{ s3: row.storage_kind === 's3' }">{{
+                    row.storage_kind === "s3" ? "S3" : t("本地")
+                  }}</span></span
+                >
               </div>
             </div>
           </template>
@@ -664,6 +729,47 @@ section {
   color: var(--muted);
   font-size: 12.5px;
   line-height: 1.6;
+}
+.scan-source-row {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 10px;
+  margin-bottom: 12px;
+}
+.scan-source-note {
+  color: var(--faint);
+  font-size: 12px;
+  line-height: 1.6;
+}
+.scan-source-note code {
+  padding: 1px 5px;
+  border-radius: 4px;
+  background: rgba(255, 255, 255, 0.07);
+  font-family: ui-monospace, Consolas, monospace;
+  font-size: 11.5px;
+  color: #c3cae5;
+}
+.storage-pill {
+  display: inline-flex;
+  align-items: center;
+  padding: 1px 6px;
+  border-radius: 99px;
+  border: 1px solid rgba(255, 255, 255, 0.14);
+  background: rgba(255, 255, 255, 0.05);
+  color: var(--muted);
+  font-size: 10.5px;
+  font-weight: 600;
+  line-height: 1.55;
+  vertical-align: middle;
+}
+.storage-pill.s3 {
+  color: #9fdcff;
+  border-color: rgba(100, 190, 255, 0.35);
+  background: rgba(80, 160, 255, 0.12);
+}
+.storage-pill.inline {
+  margin-left: 5px;
 }
 .root-chips {
   display: flex;

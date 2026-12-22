@@ -2,12 +2,13 @@ package main
 
 import (
 	"bytes"
+	"errors"
 	"io"
 	"io/fs"
+	"log"
 	"net/http"
-	"os"
 	"path"
-	"path/filepath"
+	"strconv"
 	"strings"
 )
 
@@ -26,28 +27,99 @@ func unsafePath(p string) bool {
 	return false
 }
 
-func (a *App) serveStaticGameFile(w http.ResponseWriter, r *http.Request, root *os.Root, rootRel, displayName, cacheNS, base string) {
-	f, err := root.Open(filepath.FromSlash(strings.TrimPrefix(rootRel, "/")))
-	if err != nil {
+func isStorageUnavailable(err error) bool {
+	return errors.Is(err, errStorageUnavailable) || errors.Is(err, errObjectStorageNotConfigured)
+}
+
+func writeStorageError(w http.ResponseWriter, r *http.Request, rel string, err error) {
+	if storageErrorIsNotFound(err) {
 		http.NotFound(w, r)
 		return
 	}
-	defer f.Close()
-	st, err := f.Stat()
-	if err != nil || st.IsDir() {
-		http.NotFound(w, r)
+	if isStorageUnavailable(err) {
+		log.Printf("game storage error reading %q: %v", rel, err)
+		http.Error(w, "游戏存储暂时不可用", http.StatusServiceUnavailable)
+		return
+	}
+	log.Printf("game file read error %q: %v", rel, err)
+	http.Error(w, "读取游戏文件失败", http.StatusInternalServerError)
+}
+
+// parseSingleRange parses a single byte range. ok=false with unsat=false means
+// no range or a malformed/multi-range header that should be ignored (200).
+func parseSingleRange(header string, size int64) (start, end int64, ok, unsat bool) {
+	header = strings.TrimSpace(header)
+	if header == "" || !strings.HasPrefix(strings.ToLower(header), "bytes=") {
+		return 0, 0, false, false
+	}
+	spec := strings.TrimSpace(header[len("bytes="):])
+	if spec == "" || strings.Contains(spec, ",") {
+		return 0, 0, false, false
+	}
+	parts := strings.SplitN(spec, "-", 2)
+	if len(parts) != 2 {
+		return 0, 0, false, false
+	}
+	left, right := strings.TrimSpace(parts[0]), strings.TrimSpace(parts[1])
+	if left == "" {
+		if right == "" {
+			return 0, 0, false, false
+		}
+		n, err := strconv.ParseInt(right, 10, 64)
+		if err != nil {
+			return 0, 0, false, false
+		}
+		if n <= 0 || size <= 0 {
+			return 0, 0, false, true
+		}
+		if n > size {
+			n = size
+		}
+		return size - n, size - 1, true, false
+	}
+	s, err := strconv.ParseInt(left, 10, 64)
+	if err != nil || s < 0 {
+		return 0, 0, false, false
+	}
+	if right == "" {
+		if s >= size {
+			return 0, 0, false, true
+		}
+		return s, size - 1, true, false
+	}
+	e, err := strconv.ParseInt(right, 10, 64)
+	if err != nil || e < 0 {
+		return 0, 0, false, false
+	}
+	if s > e || s >= size {
+		return 0, 0, false, true
+	}
+	if e >= size {
+		e = size - 1
+	}
+	return s, e, true, false
+}
+
+func (a *App) serveStaticGameFile(w http.ResponseWriter, r *http.Request, gfs gameFS, rootRel, displayName, cacheNS, base string) {
+	ctx := r.Context()
+	info, err := gfs.Stat(ctx, rootRel)
+	if err != nil {
+		writeStorageError(w, r, rootRel, err)
 		return
 	}
 	ct := contentTypeFor(displayName)
-	etag := fileETag(st.ModTime(), st.Size())
+	etag := info.ETag
+	if etag == "" {
+		etag = fileETag(info.ModTime, info.Size)
+	}
 	// Every HTML page served from the game host (cheat standalone/map windows,
 	// FOSSIL frames, ...) gets runtime.js so child windows inherit the opener's
 	// nw/process/fs shims. The game's own index.html goes through
 	// serveInjectedIndex instead.
-	if strings.HasPrefix(strings.ToLower(ct), "text/html") && st.Size() <= 4<<20 {
-		raw, readErr := io.ReadAll(io.LimitReader(f, 4<<20))
+	if strings.HasPrefix(strings.ToLower(ct), "text/html") && info.Size <= 4<<20 {
+		raw, readErr := gfs.ReadFile(ctx, rootRel, 4<<20)
 		if readErr != nil {
-			http.Error(w, "读取页面失败", http.StatusInternalServerError)
+			writeStorageError(w, r, rootRel, readErr)
 			return
 		}
 		out := injectHeadScript(raw, runtimeScriptTagFor(base))
@@ -57,43 +129,123 @@ func (a *App) serveStaticGameFile(w http.ResponseWriter, r *http.Request, root *
 		serveBytesCached(w, r, path.Base(displayName), out, ct, "private, no-cache", "")
 		return
 	}
-	if base != "" && strings.EqualFold(strings.TrimSpace(strings.Split(ct, ";")[0]), "text/css") && st.Size() <= 4<<20 {
-		raw, readErr := io.ReadAll(io.LimitReader(f, 4<<20))
+	if base != "" && strings.EqualFold(strings.TrimSpace(strings.Split(ct, ";")[0]), "text/css") && info.Size <= 4<<20 {
+		raw, readErr := gfs.ReadFile(ctx, rootRel, 4<<20)
 		if readErr == nil {
 			out := []byte(rewritePathModeCSS(string(raw), base))
 			serveBytesCached(w, r, path.Base(displayName), out, ct, "private, max-age=300", "")
 			return
 		}
-		_, _ = f.Seek(0, io.SeekStart)
+		if isStorageUnavailable(readErr) {
+			writeStorageError(w, r, rootRel, readErr)
+			return
+		}
+	}
+	rangeHeader := r.Header.Get("Range")
+	// Small files are read through the storage layer so the S3 backend can
+	// serve repeat requests from its bounded small-file cache.
+	if rangeHeader == "" && info.Size <= 1<<20 && (r.Method == http.MethodGet || r.Method == http.MethodHead) {
+		data, readErr := gfs.ReadFile(ctx, rootRel, 1<<20)
+		if readErr == nil && int64(len(data)) == info.Size {
+			serveBytesCached(w, r, path.Base(displayName), data, ct, "private, max-age=300", etag)
+			return
+		}
+		if readErr != nil {
+			if storageErrorIsNotFound(readErr) {
+				http.NotFound(w, r)
+				return
+			}
+			if isStorageUnavailable(readErr) {
+				log.Printf("game storage error reading %q: %v", rootRel, readErr)
+				http.Error(w, "游戏存储暂时不可用", http.StatusServiceUnavailable)
+				return
+			}
+		}
 	}
 	h := w.Header()
 	h.Set("Content-Type", ct)
 	h.Set("Cache-Control", "private, max-age=300")
 	h.Set("X-Content-Type-Options", "nosniff")
 	h.Set("ETag", etag)
+	h.Set("Accept-Ranges", "bytes")
 	compressible := isCompressibleContentType(ct)
 	if compressible {
 		h.Add("Vary", "Accept-Encoding")
 	}
-	if compressible && st.Size() >= smallGzipThreshold && st.Size() <= 32<<20 &&
-		acceptsGzip(r) && r.Header.Get("Range") == "" &&
+	if compressible && info.Size >= smallGzipThreshold && info.Size <= 32<<20 &&
+		acceptsGzip(r) && rangeHeader == "" &&
 		(r.Method == http.MethodGet || r.Method == http.MethodHead) {
 		cacheKey := "static|" + cacheNS + "|" + rootRel + "|" + etag
 		if gz, ok := responseGzipCache.get(cacheKey); ok {
 			h.Set("Content-Encoding", "gzip")
-			http.ServeContent(w, r, path.Base(displayName), st.ModTime(), bytes.NewReader(gz))
+			http.ServeContent(w, r, path.Base(displayName), info.ModTime, bytes.NewReader(gz))
 			return
 		}
-		raw, readErr := io.ReadAll(io.LimitReader(f, 32<<20))
-		if readErr == nil && int64(len(raw)) == st.Size() {
+		raw, readErr := gfs.ReadFile(ctx, rootRel, 32<<20)
+		if readErr == nil && int64(len(raw)) == info.Size {
 			gz := gzipBytesCached(cacheKey, raw)
 			h.Set("Content-Encoding", "gzip")
-			http.ServeContent(w, r, path.Base(displayName), st.ModTime(), bytes.NewReader(gz))
+			http.ServeContent(w, r, path.Base(displayName), info.ModTime, bytes.NewReader(gz))
 			return
 		}
-		_, _ = f.Seek(0, io.SeekStart)
+		if isStorageUnavailable(readErr) {
+			h.Del("ETag")
+			h.Del("Content-Type")
+			h.Del("Cache-Control")
+			h.Del("Accept-Ranges")
+			h.Del("Vary")
+			writeStorageError(w, r, rootRel, readErr)
+			return
+		}
 	}
-	http.ServeContent(w, r, path.Base(displayName), st.ModTime(), f)
+	if etagMatches(r.Header.Get("If-None-Match"), etag) {
+		w.WriteHeader(http.StatusNotModified)
+		return
+	}
+	start, end, hasRange, unsat := parseSingleRange(rangeHeader, info.Size)
+	if unsat {
+		h.Set("Content-Range", "bytes */"+strconv.FormatInt(info.Size, 10))
+		w.WriteHeader(http.StatusRequestedRangeNotSatisfiable)
+		return
+	}
+	if hasRange {
+		length := end - start + 1
+		h.Set("Content-Range", "bytes "+strconv.FormatInt(start, 10)+"-"+strconv.FormatInt(end, 10)+"/"+strconv.FormatInt(info.Size, 10))
+		h.Set("Content-Length", strconv.FormatInt(length, 10))
+		if r.Method == http.MethodHead {
+			w.WriteHeader(http.StatusPartialContent)
+			return
+		}
+		body, _, openErr := gfs.Open(ctx, rootRel, start, length)
+		if openErr != nil {
+			h.Del("Content-Range")
+			h.Del("Content-Length")
+			writeStorageError(w, r, rootRel, openErr)
+			return
+		}
+		defer body.Close()
+		w.WriteHeader(http.StatusPartialContent)
+		if _, copyErr := io.Copy(w, body); copyErr != nil {
+			log.Printf("stream game file %q failed: %v", rootRel, copyErr)
+		}
+		return
+	}
+	h.Set("Content-Length", strconv.FormatInt(info.Size, 10))
+	if r.Method == http.MethodHead {
+		w.WriteHeader(http.StatusOK)
+		return
+	}
+	body, _, openErr := gfs.Open(ctx, rootRel, -1, -1)
+	if openErr != nil {
+		h.Del("Content-Length")
+		writeStorageError(w, r, rootRel, openErr)
+		return
+	}
+	defer body.Close()
+	w.WriteHeader(http.StatusOK)
+	if _, copyErr := io.Copy(w, body); copyErr != nil {
+		log.Printf("stream game file %q failed: %v", rootRel, copyErr)
+	}
 }
 
 // serveEmbeddedCheatFile serves a file from the cheat UI bundled into the
@@ -145,37 +297,33 @@ func (a *App) serveGameAsset(w http.ResponseWriter, r *http.Request, g Game, u U
 		http.NotFound(w, r)
 		return
 	}
-	root, err := os.OpenRoot(g.RootPath)
+	gfs, err := a.gameStorageFor(g)
 	if err != nil {
+		if isStorageUnavailable(err) {
+			log.Printf("game storage unavailable for %s: %v", g.Key, err)
+			http.Error(w, "对象存储暂时不可用", http.StatusServiceUnavailable)
+			return
+		}
 		http.NotFound(w, r)
 		return
 	}
-	defer root.Close()
-	webRel, err := filepath.Rel(g.RootPath, g.WebRoot)
-	if err != nil {
-		http.NotFound(w, r)
-		return
-	}
+	webRel := gameWebPrefix(g)
+	ctx := r.Context()
 	// /cheat/* precedence: explicit -cheat-dir override > cheat folder inside the
 	// game > bundled embedded cheat UI. The game's own files are never modified.
 	if strings.HasPrefix(relURL, "cheat/") {
 		if a.cheatDirValid() {
-			cheatRoot, err := os.OpenRoot(a.cfg.CheatDir)
-			if err != nil {
-				http.NotFound(w, r)
-				return
-			}
-			defer cheatRoot.Close()
-			a.serveStaticGameFile(w, r, cheatRoot, strings.TrimPrefix(relURL, "cheat/"), relURL, "cheatdir|"+a.cfg.CheatDir, base)
+			cheatFS := newLocalGameFS(a.cfg.CheatDir, "")
+			a.serveStaticGameFile(w, r, cheatFS, strings.TrimPrefix(relURL, "cheat/"), relURL, "cheatdir|"+a.cfg.CheatDir, base)
 			return
 		}
-		if !a.localCheatExists(root, webRel) && a.embeddedCheatEnabled() && !a.gameCheatDisabled(g) {
+		if !a.localCheatExists(ctx, gfs, webRel) && a.embeddedCheatEnabled() && !a.gameCheatDisabled(g) {
 			a.serveEmbeddedCheatFile(w, r, strings.TrimPrefix(relURL, "cheat/"), base)
 			return
 		}
 	}
-	full := filepath.ToSlash(filepath.Join(webRel, filepath.FromSlash(relURL)))
-	a.serveStaticGameFile(w, r, root, full, relURL, "game|"+g.Key+"|"+g.RootPath, base)
+	full := joinGameRel(webRel, relURL)
+	a.serveStaticGameFile(w, r, gfs, full, relURL, "game|"+gfs.Identity(), base)
 }
 
 func (a *App) runtimeUser(w http.ResponseWriter, r *http.Request, g Game, touch bool) (User, bool) {

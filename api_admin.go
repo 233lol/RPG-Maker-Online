@@ -1,8 +1,10 @@
 package main
 
 import (
+	"errors"
 	"fmt"
 	"io"
+	"log"
 	"net/http"
 	"os"
 	"path/filepath"
@@ -32,6 +34,12 @@ func (a *App) apiAdmin(w http.ResponseWriter, r *http.Request) {
 			"game_routing": a.cfg.gameRoutingMode(), "game_path_prefix": a.cfg.gamePathPrefix(),
 			"allow_registration": a.cfg.AllowOpenRegistr, "snapshot_limit": a.cfg.SnapshotLimit,
 			"password_min_length": a.cfg.PasswordMinLength,
+			"s3_configured":       a.cfg.s3Configured() && a.s3 != nil,
+			"s3_endpoint":         a.cfg.S3Endpoint,
+			"s3_region":           a.cfg.S3Region,
+			"s3_bucket":           a.cfg.S3Bucket,
+			"s3_prefix":           normalizeObjectPrefix(a.cfg.S3Prefix),
+			"s3_path_style":       a.cfg.S3PathStyle,
 		})
 	case rest == "audit" && r.Method == http.MethodGet:
 		a.handleAdminAudit(w, r)
@@ -47,9 +55,39 @@ func (a *App) apiAdmin(w http.ResponseWriter, r *http.Request) {
 		a.handleAdminRestore(w, r, u)
 	case rest == "scan" && r.Method == http.MethodPost:
 		var req struct {
-			Path string `json:"path"`
+			Path   string `json:"path"`
+			Prefix string `json:"prefix"`
+			Source string `json:"source"`
 		}
-		if err := readJSON(r, &req); err != nil || strings.TrimSpace(req.Path) == "" {
+		if err := readJSON(r, &req); err != nil {
+			writeError(w, 400, "请求格式错误")
+			return
+		}
+		source := strings.ToLower(strings.TrimSpace(req.Source))
+		if source == "s3" || source == "object" || source == "object_storage" || source == "storage" ||
+			(source == "" && strings.HasPrefix(strings.ToLower(strings.TrimSpace(req.Path)), "s3://")) {
+			prefix := strings.TrimSpace(req.Prefix)
+			if prefix == "" {
+				prefix = strings.TrimSpace(req.Path)
+			}
+			cands, err := a.ScanS3Games(prefix)
+			if err != nil {
+				if errors.Is(err, errObjectStorageNotConfigured) {
+					writeError(w, 400, "对象存储未配置")
+					return
+				}
+				if isStorageUnavailable(err) {
+					log.Printf("S3 scan failed: %v", err)
+					writeError(w, 503, "对象存储暂时不可用")
+					return
+				}
+				writeError(w, 400, err.Error())
+				return
+			}
+			writeJSON(w, 200, map[string]any{"candidates": cands})
+			return
+		}
+		if strings.TrimSpace(req.Path) == "" {
 			writeError(w, 400, "请输入服务器上的目录路径")
 			return
 		}
@@ -215,6 +253,14 @@ func (a *App) apiAdminGame(w http.ResponseWriter, r *http.Request, admin User, r
 		a.handleAdminGameCompat(w, r, admin, id)
 		return
 	}
+	if len(parts) == 2 && parts[1] == "check-storage" && r.Method == http.MethodGet {
+		a.handleAdminCheckStorage(w, r, admin, id)
+		return
+	}
+	if len(parts) == 2 && parts[1] == "upload-s3" {
+		a.handleAdminUploadS3(w, r, admin, id)
+		return
+	}
 	if len(parts) == 2 && parts[1] == "import-local-saves" && r.Method == http.MethodPost {
 		g, err := a.store.GetGame(id)
 		if err != nil {
@@ -247,6 +293,15 @@ func (a *App) apiAdminGame(w http.ResponseWriter, r *http.Request, admin User, r
 	if len(parts) == 2 && parts[1] == "refresh" && r.Method == http.MethodPost {
 		g, err := a.RefreshGame(id)
 		if err != nil {
+			if errors.Is(err, errObjectStorageNotConfigured) {
+				writeError(w, 400, "对象存储未配置")
+				return
+			}
+			if isStorageUnavailable(err) {
+				log.Printf("refresh game #%d failed: %v", id, err)
+				writeError(w, 503, "对象存储暂时不可用")
+				return
+			}
 			writeError(w, 400, err.Error())
 			return
 		}

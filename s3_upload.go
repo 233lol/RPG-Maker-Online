@@ -1,0 +1,517 @@
+package main
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"io/fs"
+	"log"
+	"net/http"
+	"os"
+	"path/filepath"
+	"strings"
+	"sync"
+	"time"
+)
+
+type S3UploadProgress struct {
+	GameID         int64  `json:"game_id"`
+	GameName       string `json:"game_name"`
+	Status         string `json:"status"`
+	Bucket         string `json:"bucket"`
+	Prefix         string `json:"prefix"`
+	TargetURL      string `json:"target_url"`
+	TotalFiles     int    `json:"total_files"`
+	TotalBytes     int64  `json:"total_bytes"`
+	ProcessedFiles int    `json:"processed_files"`
+	ProcessedBytes int64  `json:"processed_bytes"`
+	UploadedFiles  int    `json:"uploaded_files"`
+	UploadedBytes  int64  `json:"uploaded_bytes"`
+	SkippedFiles   int    `json:"skipped_files"`
+	SkippedBytes   int64  `json:"skipped_bytes"`
+	Error          string `json:"error,omitempty"`
+	StartedAt      int64  `json:"started_at"`
+	FinishedAt     int64  `json:"finished_at,omitempty"`
+}
+
+type s3UploadJob struct {
+	mu sync.Mutex
+	p  S3UploadProgress
+}
+
+func (j *s3UploadJob) update(fn func(*S3UploadProgress)) {
+	j.mu.Lock()
+	fn(&j.p)
+	j.mu.Unlock()
+}
+
+func (j *s3UploadJob) snapshot() S3UploadProgress {
+	j.mu.Lock()
+	defer j.mu.Unlock()
+	return j.p
+}
+
+func (a *App) runStartupS3Check() {
+	if a.s3 == nil {
+		return
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+	defer cancel()
+	if err := a.s3.Check(ctx); err != nil {
+		log.Printf("S3 connectivity check failed (S3 games may be unavailable): %v", err)
+		return
+	}
+	log.Printf("S3 connectivity OK: endpoint=%s bucket=%s prefix=%q path_style=%t",
+		a.cfg.S3Endpoint, a.cfg.S3Bucket, normalizeObjectPrefix(a.cfg.S3Prefix), a.cfg.S3PathStyle)
+}
+
+func (a *App) handleAdminUploadS3(w http.ResponseWriter, r *http.Request, admin User, id int64) {
+	if r.Method == http.MethodGet {
+		job, ok := a.getUploadJob(id)
+		if !ok {
+			writeJSON(w, 200, map[string]any{"job": nil})
+			return
+		}
+		writeJSON(w, 200, map[string]any{"job": job})
+		return
+	}
+	if r.Method != http.MethodPost {
+		writeError(w, 405, "method not allowed")
+		return
+	}
+	if !a.cfg.s3Configured() || a.s3 == nil {
+		writeError(w, 400, "对象存储未配置")
+		return
+	}
+	g, err := a.store.GetGame(id)
+	if err != nil {
+		writeError(w, 404, "游戏不存在")
+		return
+	}
+	if normalizeStorageKind(g.StorageKind) == storageKindS3() {
+		writeError(w, 409, "游戏已在对象存储中")
+		return
+	}
+	if !dirExists(g.RootPath) {
+		writeError(w, 409, "游戏原目录不存在："+g.RootPath)
+		return
+	}
+	bucket := a.cfg.S3Bucket
+	prefix := normalizeObjectPrefix(joinGameRel(a.cfg.S3Prefix, g.Key))
+	if prefix == "" {
+		prefix = g.Key
+	}
+	rootURL := canonicalS3Root(bucket, prefix)
+	if games, err := a.store.ListGames(true); err == nil {
+		for _, other := range games {
+			if other.ID == g.ID || normalizeStorageKind(other.StorageKind) != storageKindS3() || other.S3Bucket != bucket {
+				continue
+			}
+			if s3PrefixesOverlap(prefix, normalizeObjectPrefix(other.S3Prefix)) {
+				writeError(w, 409, "目标对象前缀与其他游戏的对象前缀重叠："+canonicalS3Root(bucket, other.S3Prefix))
+				return
+			}
+		}
+	}
+	a.uploadMu.Lock()
+	if existing := a.uploadJobs[g.ID]; existing != nil {
+		st := existing.snapshot().Status
+		if st == "running" || st == "verifying" {
+			a.uploadMu.Unlock()
+			writeError(w, 409, "该游戏已有上传任务正在进行")
+			return
+		}
+	}
+	job := &s3UploadJob{p: S3UploadProgress{
+		GameID:    g.ID,
+		GameName:  g.Name,
+		Status:    "running",
+		Bucket:    bucket,
+		Prefix:    prefix,
+		TargetURL: rootURL,
+		StartedAt: now(),
+	}}
+	a.uploadJobs[g.ID] = job
+	a.uploadMu.Unlock()
+
+	adminCopy := admin
+	ip := a.clientIP(r)
+	go a.runS3Upload(job, g, adminCopy, ip)
+	writeJSON(w, 202, map[string]any{"job": job.snapshot()})
+}
+
+func (a *App) getUploadJob(gameID int64) (S3UploadProgress, bool) {
+	a.uploadMu.Lock()
+	job := a.uploadJobs[gameID]
+	a.uploadMu.Unlock()
+	if job == nil {
+		return S3UploadProgress{}, false
+	}
+	return job.snapshot(), true
+}
+
+type uploadManifestFile struct {
+	rel  string
+	abs  string
+	size int64
+}
+
+func s3PrefixesOverlap(a, b string) bool {
+	a = normalizeObjectPrefix(a)
+	b = normalizeObjectPrefix(b)
+	if a == b {
+		return true
+	}
+	if a == "" || b == "" {
+		return true
+	}
+	return strings.HasPrefix(a, b+"/") || strings.HasPrefix(b, a+"/")
+}
+
+func skipUploadDirName(name string) bool {
+	low := strings.ToLower(name)
+	if strings.HasPrefix(low, ".") {
+		return true
+	}
+	switch low {
+	case "save", "cheat-settings", "_rmo", "node_modules":
+		return true
+	}
+	return false
+}
+
+func skipUploadFileName(name string) bool {
+	low := strings.ToLower(name)
+	if strings.HasPrefix(low, ".") {
+		return true
+	}
+	switch low {
+	case "thumbs.db", "desktop.ini":
+		return true
+	}
+	return false
+}
+
+func (a *App) runS3Upload(job *s3UploadJob, g Game, admin User, ip string) {
+	fail := func(err error) {
+		msg := truncateUTF8(err.Error(), 500)
+		job.update(func(p *S3UploadProgress) {
+			p.Status = "failed"
+			p.Error = msg
+			p.FinishedAt = now()
+		})
+		log.Printf("S3 upload failed for game %d (%s): %v", g.ID, g.Name, err)
+	}
+	targetPrefix := job.snapshot().Prefix
+	bucket := job.snapshot().Bucket
+	rootURL := job.snapshot().TargetURL
+
+	// Collect the runtime manifest: skip desktop save/, cheat-settings/, VCS
+	// metadata, hidden entries and node_modules.
+	manifest := []uploadManifestFile{}
+	var totalBytes int64
+	walkErr := filepath.WalkDir(g.RootPath, func(p string, d fs.DirEntry, err error) error {
+		if err != nil {
+			return err
+		}
+		if p == g.RootPath {
+			return nil
+		}
+		name := d.Name()
+		if d.IsDir() {
+			if skipUploadDirName(name) {
+				return filepath.SkipDir
+			}
+			return nil
+		}
+		if skipUploadFileName(name) {
+			return nil
+		}
+		if !d.Type().IsRegular() {
+			return nil
+		}
+		info, err := d.Info()
+		if err != nil {
+			return err
+		}
+		rel, err := filepath.Rel(g.RootPath, p)
+		if err != nil {
+			return err
+		}
+		rel = filepath.ToSlash(rel)
+		if clean, ok := cleanGameRel(rel); !ok || clean != rel {
+			if !ok {
+				return nil
+			}
+			rel = clean
+		}
+		manifest = append(manifest, uploadManifestFile{rel: rel, abs: p, size: info.Size()})
+		totalBytes += info.Size()
+		return nil
+	})
+	if walkErr != nil {
+		fail(fmt.Errorf("遍历游戏目录失败：%w", walkErr))
+		return
+	}
+	if len(manifest) == 0 {
+		fail(errors.New("游戏目录中没有可上传的运行文件"))
+		return
+	}
+
+	webPrefix := gameWebPrefix(g)
+	indexRel := joinGameRel(webPrefix, "index.html")
+	coreName := "js/rpg_core.js"
+	if g.Engine == "mz" {
+		coreName = "js/rmmz_core.js"
+	}
+	coreRel := joinGameRel(webPrefix, coreName)
+	haveIndex, haveCore := false, false
+	for _, f := range manifest {
+		if f.rel == indexRel {
+			haveIndex = true
+		}
+		if f.rel == coreRel {
+			haveCore = true
+		}
+	}
+	if !haveIndex {
+		fail(fmt.Errorf("本地游戏缺少首页文件：%s", indexRel))
+		return
+	}
+	if !haveCore {
+		fail(fmt.Errorf("本地游戏缺少核心脚本：%s", coreRel))
+		return
+	}
+
+	job.update(func(p *S3UploadProgress) {
+		p.TotalFiles = len(manifest)
+		p.TotalBytes = totalBytes
+	})
+
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	failErrCh := make(chan error, 1)
+	recordFail := func(err error) {
+		select {
+		case failErrCh <- err:
+		default:
+		}
+		cancel()
+	}
+
+	jobs := make(chan uploadManifestFile)
+	var wg sync.WaitGroup
+	for i := 0; i < s3UploadWorkerCount; i++ {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			for f := range jobs {
+				if ctx.Err() != nil {
+					return
+				}
+				key := targetPrefix + "/" + f.rel
+				if targetPrefix == "" {
+					key = f.rel
+				}
+				skipped := false
+				existing, err := a.s3.HeadObject(ctx, bucket, key)
+				if err == nil {
+					if existing.Size == f.size {
+						skipped = true
+					}
+				} else if !errors.Is(err, errGameFileNotFound) {
+					recordFail(fmt.Errorf("检查已存在对象 %s 失败：%w", f.rel, err))
+					return
+				}
+				if !skipped {
+					file, openErr := os.Open(f.abs)
+					if openErr != nil {
+						recordFail(fmt.Errorf("读取本地文件 %s 失败：%w", f.rel, openErr))
+						return
+					}
+					upErr := a.s3.Upload(ctx, bucket, key, file, f.size)
+					file.Close()
+					if upErr != nil {
+						recordFail(fmt.Errorf("上传 %s 失败：%w", f.rel, upErr))
+						return
+					}
+				}
+				job.update(func(p *S3UploadProgress) {
+					p.ProcessedFiles++
+					p.ProcessedBytes += f.size
+					if skipped {
+						p.SkippedFiles++
+						p.SkippedBytes += f.size
+					} else {
+						p.UploadedFiles++
+						p.UploadedBytes += f.size
+					}
+				})
+			}
+		}()
+	}
+sendLoop:
+	for _, f := range manifest {
+		select {
+		case <-ctx.Done():
+			break sendLoop
+		case jobs <- f:
+		}
+	}
+	close(jobs)
+	wg.Wait()
+	select {
+	case err := <-failErrCh:
+		fail(err)
+		return
+	default:
+	}
+	if ctx.Err() != nil {
+		fail(ctx.Err())
+		return
+	}
+
+	job.update(func(p *S3UploadProgress) { p.Status = "verifying" })
+
+	verifyCtx, verifyCancel := context.WithTimeout(context.Background(), 5*time.Minute)
+	defer verifyCancel()
+	listed, err := a.s3.ListAllObjects(verifyCtx, bucket, targetPrefix+"/")
+	if err != nil {
+		fail(fmt.Errorf("核对已上传对象失败：%w", err))
+		return
+	}
+	expected := make(map[string]int64, len(manifest))
+	for _, f := range manifest {
+		expected[f.rel] = f.size
+	}
+	remote := make(map[string]int64, len(manifest))
+	var extras []string
+	for _, obj := range listed {
+		rel := strings.TrimPrefix(obj.Key, targetPrefix+"/")
+		if rel == obj.Key {
+			extras = append(extras, obj.Key)
+			continue
+		}
+		if _, ok := expected[rel]; !ok {
+			extras = append(extras, obj.Key)
+			continue
+		}
+		remote[rel] = obj.Size
+	}
+	if len(extras) > 0 {
+		if err := a.s3.DeleteObjects(verifyCtx, bucket, extras); err != nil {
+			fail(fmt.Errorf("清理目标前缀下的多余对象失败：%w", err))
+			return
+		}
+	}
+	var verifiedBytes int64
+	for _, f := range manifest {
+		sz, ok := remote[f.rel]
+		if !ok {
+			fail(fmt.Errorf("校验失败：对象缺失 %s", f.rel))
+			return
+		}
+		if sz != f.size {
+			fail(fmt.Errorf("校验失败：对象大小不一致 %s（本地 %d，远端 %d）", f.rel, f.size, sz))
+			return
+		}
+		verifiedBytes += sz
+	}
+	if len(remote) != len(manifest) || verifiedBytes != totalBytes {
+		fail(fmt.Errorf("校验失败：文件数量或总大小不一致（本地 %d 个 / %d 字节，远端 %d 个 / %d 字节）",
+			len(manifest), totalBytes, len(remote), verifiedBytes))
+		return
+	}
+	if _, ok := remote[indexRel]; !ok {
+		fail(fmt.Errorf("校验失败：对象存储中缺少 %s", indexRel))
+		return
+	}
+	if _, ok := remote[coreRel]; !ok {
+		fail(fmt.Errorf("校验失败：对象存储中缺少 %s", coreRel))
+		return
+	}
+
+	webRootURL := canonicalS3WebRoot(bucket, targetPrefix, webPrefix)
+	if err := a.store.SwitchGameStorage(g.ID, bucket, targetPrefix, webPrefix, rootURL, webRootURL); err != nil {
+		fail(fmt.Errorf("保存存储切换失败：%w", err))
+		return
+	}
+	a.clearGameCaches()
+	snap := job.snapshot()
+	detail := fmt.Sprintf("%s：上传 %d 个文件（%d 字节，跳过 %d 个）并切换到 %s",
+		g.Name, snap.UploadedFiles, snap.UploadedBytes, snap.SkippedFiles, rootURL)
+	a.store.AddAudit(&admin.ID, admin.Username, "game_upload_s3", detail, ip)
+	job.update(func(p *S3UploadProgress) {
+		p.Status = "done"
+		p.FinishedAt = now()
+	})
+	log.Printf("game %s (#%d) switched to object storage: %s", g.Name, g.ID, rootURL)
+}
+
+type StorageCheck struct {
+	OK          bool   `json:"ok"`
+	StorageKind string `json:"storage_kind"`
+	RootPath    string `json:"root_path,omitempty"`
+	IndexExists bool   `json:"index_exists"`
+	CoreExists  bool   `json:"core_exists"`
+	Error       string `json:"error,omitempty"`
+}
+
+func (a *App) handleAdminCheckStorage(w http.ResponseWriter, r *http.Request, admin User, id int64) {
+	g, err := a.store.GetGame(id)
+	if err != nil {
+		writeError(w, 404, "游戏不存在")
+		return
+	}
+	kind := normalizeStorageKind(g.StorageKind)
+	resp := StorageCheck{StorageKind: kind, RootPath: g.RootPath}
+	if kind == storageKindS3() && (!a.cfg.s3Configured() || a.s3 == nil) {
+		resp.Error = "对象存储未配置"
+		writeJSON(w, 200, resp)
+		return
+	}
+	gfs, err := a.gameStorageFor(g)
+	if err != nil {
+		resp.Error = storageStatusMessage(err)
+		writeJSON(w, 200, resp)
+		return
+	}
+	ctx, cancel := context.WithTimeout(r.Context(), 10*time.Second)
+	defer cancel()
+	webRel := gameWebPrefix(g)
+	indexRel := joinGameRel(webRel, "index.html")
+	coreRel := joinGameRel(webRel, "js/rpg_core.js")
+	if g.Engine == "mz" {
+		coreRel = joinGameRel(webRel, "js/rmmz_core.js")
+	}
+	indexExists := true
+	if _, err := gfs.Stat(ctx, indexRel); err != nil {
+		if isStorageUnavailable(err) {
+			log.Printf("storage check failed for game #%d: %v", id, err)
+			resp.Error = "存储暂时不可用"
+			writeJSON(w, 200, resp)
+			return
+		}
+		indexExists = false
+	}
+	coreExists := true
+	if _, err := gfs.Stat(ctx, coreRel); err != nil {
+		if isStorageUnavailable(err) {
+			log.Printf("storage check failed for game #%d: %v", id, err)
+			resp.Error = "存储暂时不可用"
+			writeJSON(w, 200, resp)
+			return
+		}
+		coreExists = false
+	}
+	resp.IndexExists = indexExists
+	resp.CoreExists = coreExists
+	if indexExists && coreExists {
+		resp.OK = true
+	} else if !indexExists {
+		resp.Error = "找不到 " + indexRel
+	} else {
+		resp.Error = "找不到核心脚本 " + coreRel
+	}
+	writeJSON(w, 200, resp)
+}

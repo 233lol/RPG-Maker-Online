@@ -1,10 +1,13 @@
 package main
 
 import (
+	"context"
+	"errors"
+	"log"
 	"mime"
 	"net/http"
 	"os"
-	"path/filepath"
+	"path"
 	"strconv"
 	"strings"
 	"time"
@@ -90,8 +93,9 @@ func (a *App) listGames(w http.ResponseWriter, u User) {
 			"id": g.ID, "key": g.Key, "name": g.Name, "engine": g.Engine,
 			"title": g.Title, "version": g.Version, "description": g.Description,
 			"tags": g.Tags, "enabled": g.Enabled, "access_mode": g.AccessMode,
-			"has_icon": g.IconPath != "" || card.HasCover,
-			"favorite": card.Favorite, "last_played_at": card.LastPlayedAt, "play_count": card.PlayCount,
+			"storage_kind": normalizeStorageKind(g.StorageKind),
+			"has_icon":     g.IconPath != "" || card.HasCover,
+			"favorite":     card.Favorite, "last_played_at": card.LastPlayedAt, "play_count": card.PlayCount,
 			"playtime_seconds": card.PlaytimeSeconds,
 			"save_count":       card.SaveCount, "save_bytes": card.SaveBytes,
 			"rating_avg": card.RatingAvg, "rating_count": card.RatingCount,
@@ -210,6 +214,9 @@ func (a *App) handleGameRoot(w http.ResponseWriter, r *http.Request, id int64) {
 	if !isAdmin {
 		gameOut.RootPath = ""
 		gameOut.WebRoot = ""
+		gameOut.S3Bucket = ""
+		gameOut.S3Prefix = ""
+		gameOut.WebPrefix = ""
 	}
 	saveViews := a.enrichSaveMetas(u.ID, g, saves)
 	snapshots, err := a.store.ListSnapshots(u.ID, id)
@@ -234,7 +241,11 @@ func (a *App) handleGameRoot(w http.ResponseWriter, r *http.Request, id int64) {
 		"my_review": myReview, "reviews": reviews,
 	}
 	if isAdmin {
-		resp["root_exists"] = dirExists(g.RootPath)
+		exists, statusErr := a.gameStorageStatus(g)
+		resp["root_exists"] = exists
+		if statusErr != nil {
+			resp["storage_error"] = storageStatusMessage(statusErr)
+		}
 		events, _ := a.store.ListEvents(id, 20)
 		resp["events"] = events
 		if mode, ids, groupIDs, err := a.store.GetGameAccess(id); err == nil {
@@ -249,6 +260,41 @@ func (a *App) handleGameRoot(w http.ResponseWriter, r *http.Request, id int64) {
 func dirExists(p string) bool {
 	st, err := os.Stat(p)
 	return err == nil && st.IsDir()
+}
+
+func storageStatusMessage(err error) string {
+	switch {
+	case err == nil:
+		return ""
+	case errors.Is(err, errObjectStorageNotConfigured):
+		return "对象存储未配置"
+	case errors.Is(err, errStorageUnavailable):
+		return "对象存储暂时不可用"
+	default:
+		return "游戏存储不可用"
+	}
+}
+
+// gameStorageStatus reports whether the game's entry page is reachable. For
+// local games this keeps the historical directory-exists check.
+func (a *App) gameStorageStatus(g Game) (bool, error) {
+	if normalizeStorageKind(g.StorageKind) != storageKindS3() {
+		return dirExists(g.RootPath), nil
+	}
+	gfs, err := a.gameStorageFor(g)
+	if err != nil {
+		return false, err
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+	defer cancel()
+	_, err = gfs.Stat(ctx, joinGameRel(gameWebPrefix(g), "index.html"))
+	if err == nil {
+		return true, nil
+	}
+	if storageErrorIsNotFound(err) {
+		return false, nil
+	}
+	return false, err
 }
 
 func (a *App) handleFavorite(w http.ResponseWriter, r *http.Request, id int64) {
@@ -291,30 +337,45 @@ func (a *App) handleGameIcon(w http.ResponseWriter, r *http.Request, id int64) {
 		writeError(w, 404, "no icon")
 		return
 	}
-	root, err := os.OpenRoot(g.RootPath)
+	gfs, err := a.gameStorageFor(g)
 	if err != nil {
+		if isStorageUnavailable(err) {
+			log.Printf("game storage unavailable reading icon for %s: %v", g.Key, err)
+			writeError(w, 503, "对象存储暂时不可用")
+			return
+		}
 		writeError(w, 404, "icon missing")
 		return
 	}
-	defer root.Close()
-	f, err := root.Open(filepath.FromSlash(g.IconPath))
+	ctx := r.Context()
+	info, err := gfs.Stat(ctx, g.IconPath)
 	if err != nil {
+		if isStorageUnavailable(err) {
+			log.Printf("game storage error reading icon for %s: %v", g.Key, err)
+			writeError(w, 503, "对象存储暂时不可用")
+			return
+		}
 		writeError(w, 404, "icon missing")
 		return
 	}
-	defer f.Close()
-	st, err := f.Stat()
-	if err != nil || st.IsDir() || st.Size() > 8<<20 {
+	if info.Size > 8<<20 {
 		writeError(w, 404, "icon missing")
 		return
 	}
-	ct := mime.TypeByExtension(strings.ToLower(filepath.Ext(g.IconPath)))
+	data, err := gfs.ReadFile(ctx, g.IconPath, 8<<20)
+	if err != nil {
+		if isStorageUnavailable(err) {
+			writeError(w, 503, "对象存储暂时不可用")
+			return
+		}
+		writeError(w, 404, "icon missing")
+		return
+	}
+	ct := mime.TypeByExtension(strings.ToLower(path.Ext(g.IconPath)))
 	if ct == "" {
 		ct = "image/png"
 	}
-	w.Header().Set("Content-Type", ct)
-	w.Header().Set("Cache-Control", "private, max-age=300")
-	http.ServeContent(w, r, filepath.Base(g.IconPath), st.ModTime(), f)
+	serveBytesCached(w, r, path.Base(g.IconPath), data, ct, "private, max-age=300", info.ETag)
 }
 
 func (a *App) handleLaunch(w http.ResponseWriter, r *http.Request) {
@@ -345,7 +406,24 @@ func (a *App) handleLaunch(w http.ResponseWriter, r *http.Request) {
 		writeError(w, 404, "游戏不存在或已停用")
 		return
 	}
-	if !dirExists(g.RootPath) {
+	if normalizeStorageKind(g.StorageKind) == storageKindS3() {
+		gfs, err := a.gameStorageFor(g)
+		if err != nil {
+			writeError(w, 503, "对象存储暂时不可用")
+			return
+		}
+		ctx, cancel := context.WithTimeout(r.Context(), 10*time.Second)
+		defer cancel()
+		if _, err := gfs.Stat(ctx, joinGameRel(gameWebPrefix(g), "index.html")); err != nil {
+			if storageErrorIsNotFound(err) {
+				writeError(w, 409, "对象存储中找不到游戏首页文件："+g.RootPath)
+				return
+			}
+			log.Printf("S3 launch check failed for %s: %v", g.Key, err)
+			writeError(w, 503, "对象存储暂时不可用")
+			return
+		}
+	} else if !dirExists(g.RootPath) {
 		writeError(w, 409, "游戏原目录不存在："+g.RootPath)
 		return
 	}
