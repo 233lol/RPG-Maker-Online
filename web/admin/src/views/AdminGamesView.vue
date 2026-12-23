@@ -1,11 +1,11 @@
 <script setup lang="ts">
-import { computed, onMounted, reactive, ref } from "vue";
+import { computed, onMounted, onUnmounted, reactive, ref } from "vue";
 import { useRouter } from "vue-router";
 import { ElMessage, ElMessageBox } from "element-plus";
 import { Refresh, Search, Plus, Delete, Monitor, FolderOpened, VideoPlay, Download, Upload, Warning } from "@element-plus/icons-vue";
 import { api } from "../api";
-import type { AdminInfo, Candidate, GameListResponse, GameSummary } from "../types";
-import { t } from "../i18n";
+import type { AdminInfo, ArchiveUploadJob, Candidate, GameListResponse, GameSummary } from "../types";
+import { locale, t } from "../i18n";
 import { formatBytes } from "../format";
 
 const router = useRouter();
@@ -284,11 +284,118 @@ function downloadBackup() {
   window.location.href = "/api/v1/admin/backup";
 }
 
+interface ArchiveUploadState {
+  filename: string;
+  phase: "uploading" | "converting" | "done" | "failed";
+  uploadPercent: number;
+  job: ArchiveUploadJob | null;
+  error?: string;
+}
+
 const archiveInput = ref<HTMLInputElement | null>(null);
-const uploadingArchive = ref(false);
+const archiveUpload = ref<ArchiveUploadState | null>(null);
+const archiveBusy = computed(() => archiveUpload.value?.phase === "uploading" || archiveUpload.value?.phase === "converting");
+const archivePercent = computed(() => {
+  const s = archiveUpload.value;
+  if (!s) return 0;
+  if (s.phase === "uploading") return s.uploadPercent;
+  return s.phase === "converting" ? 0 : 100;
+});
+const archiveProgressStatus = computed<"success" | "exception" | undefined>(() => {
+  if (archiveUpload.value?.phase === "done") return "success";
+  if (archiveUpload.value?.phase === "failed") return "exception";
+  return undefined;
+});
+let archivePollTimer: number | undefined;
+
+function archivePhaseLabel(phase: string): string {
+  switch (phase) {
+    case "uploading":
+      return t("上传中");
+    case "converting":
+      return t("转换中");
+    case "done":
+      return t("已完成");
+    case "failed":
+      return t("失败");
+    default:
+      return phase;
+  }
+}
+
+function stopArchivePolling() {
+  if (archivePollTimer !== undefined) {
+    window.clearInterval(archivePollTimer);
+    archivePollTimer = undefined;
+  }
+}
+
+function startArchivePolling(id: string) {
+  stopArchivePolling();
+  archivePollTimer = window.setInterval(() => void pollArchiveJob(id), 1000);
+}
 
 function pickGameArchive() {
+  if (archiveBusy.value) return;
   archiveInput.value?.click();
+}
+
+function uploadArchiveWithProgress(file: File, onProgress: (percent: number) => void): Promise<{ job: ArchiveUploadJob }> {
+  return new Promise((resolve, reject) => {
+    const xhr = new XMLHttpRequest();
+    xhr.open("POST", "/api/v1/admin/games/upload");
+    xhr.setRequestHeader("Accept-Language", locale.value === "en" ? "en" : "zh-CN");
+    xhr.upload.onprogress = (ev) => {
+      if (ev.lengthComputable && ev.total > 0) onProgress(Math.min(100, Math.round((ev.loaded / ev.total) * 100)));
+    };
+    xhr.onerror = () => reject(new Error(t("无法连接服务器，请检查网络或服务是否运行")));
+    xhr.onload = () => {
+      let data: any = null;
+      try {
+        data = xhr.responseText ? JSON.parse(xhr.responseText) : null;
+      } catch {
+        data = null;
+      }
+      if (xhr.status >= 200 && xhr.status < 300 && data?.job) {
+        resolve(data as { job: ArchiveUploadJob });
+        return;
+      }
+      reject(new Error((data && data.error) || t("请求失败 ({status})", { status: xhr.status })));
+    };
+    const fd = new FormData();
+    fd.append("file", file);
+    xhr.send(fd);
+  });
+}
+
+async function pollArchiveJob(id: string) {
+  try {
+    const res = await api<{ job: ArchiveUploadJob | null }>(`/admin/games/upload/${encodeURIComponent(id)}`);
+    const job = res.job;
+    const current = archiveUpload.value;
+    if (!job || !current) {
+      stopArchivePolling();
+      return;
+    }
+    if (job.status === "converting") {
+      archiveUpload.value = { ...current, filename: job.filename, phase: "converting", job };
+      return;
+    }
+    stopArchivePolling();
+    const phase = job.status === "done" ? "done" : "failed";
+    archiveUpload.value = { ...current, filename: job.filename, phase, job, error: job.error };
+    if (phase === "done") {
+      ElMessage.success(t("已上传并创建游戏：{name}", { name: job.game_name || job.filename }));
+      await loadGames(true);
+    } else {
+      ElMessage.error(job.error || t("上传压缩包失败"));
+    }
+  } catch (e: any) {
+    stopArchivePolling();
+    const current = archiveUpload.value;
+    if (current) archiveUpload.value = { ...current, phase: "failed", error: e?.message || t("上传压缩包失败") };
+    ElMessage.error(e?.message || t("上传压缩包失败"));
+  }
 }
 
 async function onGameArchiveSelected(ev: Event) {
@@ -296,19 +403,24 @@ async function onGameArchiveSelected(ev: Event) {
   const file = input.files?.[0];
   input.value = "";
   if (!file) return;
-  uploadingArchive.value = true;
+  stopArchivePolling();
+  archiveUpload.value = { filename: file.name, phase: "uploading", uploadPercent: 0, job: null };
   try {
-    const fd = new FormData();
-    fd.append("file", file);
-    const res = await api<{ game: { name: string } }>("/admin/games/upload", { method: "POST", body: fd });
-    ElMessage.success(t("已上传并创建游戏：{name}", { name: res.game.name }));
-    await loadGames(true);
+    const res = await uploadArchiveWithProgress(file, (pct) => {
+      const cur = archiveUpload.value;
+      if (cur && cur.phase === "uploading") archiveUpload.value = { ...cur, uploadPercent: pct };
+    });
+    archiveUpload.value = { filename: res.job.filename, phase: "converting", uploadPercent: 100, job: res.job };
+    startArchivePolling(res.job.id);
+    void pollArchiveJob(res.job.id);
   } catch (e: any) {
-    ElMessage.error(e?.message || t("上传压缩包失败"));
-  } finally {
-    uploadingArchive.value = false;
+    const msg = e?.message || t("上传压缩包失败");
+    archiveUpload.value = { filename: file.name, phase: "failed", uploadPercent: 0, job: null, error: msg };
+    ElMessage.error(msg);
   }
 }
+
+onUnmounted(stopArchivePolling);
 
 const restoreInput = ref<HTMLInputElement | null>(null);
 const restoring = ref(false);
@@ -370,11 +482,7 @@ async function onRestoreFileSelected(ev: Event) {
           <span>{{ t("从备份恢复") }}</span>
         </el-button>
         <input ref="restoreInput" type="file" accept=".db,application/octet-stream" style="display: none" @change="onRestoreFileSelected" />
-        <el-button
-          :loading="uploadingArchive"
-          :title="t('上传 zip / 7z 等游戏压缩包，转换为 .rmopk 并登记为游戏')"
-          @click="pickGameArchive"
-        >
+        <el-button :loading="archiveBusy" :title="t('上传 zip / 7z 等游戏压缩包，转换为 .rmopk 并登记为游戏')" @click="pickGameArchive">
           <el-icon><Upload /></el-icon>
           <span>{{ t("上传压缩包创建游戏") }}</span>
         </el-button>
@@ -469,6 +577,34 @@ async function onRestoreFileSelected(ev: Event) {
           >
           {{ t("，单存档上限：") }}<code>{{ info.max_save_mb }} MB</code>。
         </template>
+      </p>
+    </section>
+
+    <section v-if="archiveUpload" class="panel archive-upload-panel">
+      <div class="archive-upload-head">
+        <div>
+          <strong>{{ archiveUpload.filename }}</strong>
+          <span class="archive-phase">{{ archivePhaseLabel(archiveUpload.phase) }}</span>
+        </div>
+        <el-button v-if="!archiveBusy" link type="primary" @click="archiveUpload = null">{{ t("关闭") }}</el-button>
+      </div>
+      <el-progress
+        :percentage="archivePercent"
+        :status="archiveProgressStatus"
+        :indeterminate="archiveUpload.phase === 'converting'"
+        :show-text="archiveUpload.phase !== 'converting'"
+      />
+      <p v-if="archiveUpload.phase === 'converting'" class="hint">
+        {{
+          t("正在转换：已处理 {n} 个文件（{size}）", {
+            n: archiveUpload.job?.processed_files || 0,
+            size: formatBytes(archiveUpload.job?.processed_bytes || 0),
+          })
+        }}
+      </p>
+      <p v-else-if="archiveUpload.phase === 'uploading'" class="hint">{{ t("正在上传压缩包…") }}</p>
+      <p v-else-if="archiveUpload.phase === 'failed'" class="upload-error">
+        {{ archiveUpload.error || archiveUpload.job?.error || t("上传压缩包失败") }}
       </p>
     </section>
 
@@ -765,6 +901,36 @@ section {
 .games-panel {
   padding: 22px 24px 24px;
 }
+.archive-upload-panel {
+  padding: 18px 24px 20px;
+}
+.archive-upload-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  margin-bottom: 10px;
+}
+.archive-upload-head > div {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  flex-wrap: wrap;
+  min-width: 0;
+}
+.archive-upload-head strong {
+  overflow-wrap: anywhere;
+}
+.archive-phase {
+  color: var(--muted);
+  font-size: 12px;
+}
+.upload-error {
+  margin: 10px 0 0;
+  color: #ff8a8a;
+  font-size: 13px;
+  overflow-wrap: anywhere;
+}
 .panel-title {
   display: flex;
   align-items: flex-start;
@@ -1044,7 +1210,8 @@ section {
   }
   .scan-panel,
   .candidates-panel,
-  .games-panel {
+  .games-panel,
+  .archive-upload-panel {
     padding: 18px 16px;
   }
 }

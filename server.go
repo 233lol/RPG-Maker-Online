@@ -18,29 +18,31 @@ import (
 )
 
 type App struct {
-	cfg              Config
-	store            *Store
-	web              fs.FS
-	index            []byte
-	summaryCache     *lruCache[string, SaveSummary]
-	gameDataMu       sync.RWMutex
-	gameDataCache    map[gameDataCacheKey]*gameData
-	bootCache        *lruCache[bootCacheKey, bootCacheEntry]
-	cheatFS          fs.FS
-	cheatEmbedded    bool
-	spaMu            sync.RWMutex
-	spaAssets        map[string]spaAsset
-	indexAsset       spaAsset
-	loginMu          sync.Mutex
-	loginAttempts    map[string]*loginAttempt
-	registerMu       sync.Mutex
-	registerAttempts map[string][]time.Time
-	s3               *s3Service
-	uploadMu         sync.Mutex
-	uploadJobs       map[int64]*s3UploadJob
-	packCache        *packRuntimeCache
-	packMu           sync.Mutex
-	packJobs         map[int64]*packJob
+	cfg               Config
+	store             *Store
+	web               fs.FS
+	index             []byte
+	summaryCache      *lruCache[string, SaveSummary]
+	gameDataMu        sync.RWMutex
+	gameDataCache     map[gameDataCacheKey]*gameData
+	bootCache         *lruCache[bootCacheKey, bootCacheEntry]
+	cheatFS           fs.FS
+	cheatEmbedded     bool
+	spaMu             sync.RWMutex
+	spaAssets         map[string]spaAsset
+	indexAsset        spaAsset
+	loginMu           sync.Mutex
+	loginAttempts     map[string]*loginAttempt
+	registerMu        sync.Mutex
+	registerAttempts  map[string][]time.Time
+	s3                *s3Service
+	uploadMu          sync.Mutex
+	uploadJobs        map[int64]*s3UploadJob
+	packCache         *packRuntimeCache
+	packMu            sync.Mutex
+	packJobs          map[int64]*packJob
+	archiveUploadMu   sync.Mutex
+	archiveUploadJobs map[string]*archiveUploadJob
 }
 
 func (a *App) getCachedSummary(key string) (SaveSummary, bool) {
@@ -106,16 +108,17 @@ func NewApp(cfg Config, store *Store) (*App, error) {
 	ttl := time.Duration(cfg.CacheTTLMinutes) * time.Minute
 	a := &App{
 		cfg: cfg, store: store, web: adminDistFS(),
-		summaryCache:     newLRUCache[string, SaveSummary](2000, 0, ttl),
-		gameDataCache:    map[gameDataCacheKey]*gameData{},
-		bootCache:        newLRUCache[bootCacheKey, bootCacheEntry](0, bootCacheMaxTotal, ttl),
-		cheatFS:          cheatFS,
-		cheatEmbedded:    cheatEmbedded,
-		loginAttempts:    map[string]*loginAttempt{},
-		registerAttempts: map[string][]time.Time{},
-		uploadJobs:       map[int64]*s3UploadJob{},
-		packCache:        newPackRuntimeCache(cfg),
-		packJobs:         map[int64]*packJob{},
+		summaryCache:      newLRUCache[string, SaveSummary](2000, 0, ttl),
+		gameDataCache:     map[gameDataCacheKey]*gameData{},
+		bootCache:         newLRUCache[bootCacheKey, bootCacheEntry](0, bootCacheMaxTotal, ttl),
+		cheatFS:           cheatFS,
+		cheatEmbedded:     cheatEmbedded,
+		loginAttempts:     map[string]*loginAttempt{},
+		registerAttempts:  map[string][]time.Time{},
+		uploadJobs:        map[int64]*s3UploadJob{},
+		packCache:         newPackRuntimeCache(cfg),
+		packJobs:          map[int64]*packJob{},
+		archiveUploadJobs: map[string]*archiveUploadJob{},
 	}
 	if cfg.s3Configured() {
 		svc, err := newS3Service(cfg)
@@ -485,6 +488,7 @@ func main() {
 				}
 				app.cleanupExpiredUploads()
 				app.cleanupExpiredPackJobs()
+				app.cleanupExpiredArchiveUploadJobs()
 				if app.cfg.AutoSnapshotHours > 0 {
 					if n, err := app.RunAutoSnapshots(time.Now()); err != nil {
 						log.Printf("automatic save snapshots: %v", err)

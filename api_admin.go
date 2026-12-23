@@ -144,6 +144,18 @@ func (a *App) apiAdmin(w http.ResponseWriter, r *http.Request) {
 		a.handleAdminBatchGames(w, r, u)
 	case rest == "games/upload" && r.Method == http.MethodPost:
 		a.handleAdminUploadGameArchive(w, r, u)
+	case strings.HasPrefix(rest, "games/upload/") && r.Method == http.MethodGet:
+		jobID := strings.TrimPrefix(rest, "games/upload/")
+		if jobID == "" || strings.Contains(jobID, "/") {
+			writeError(w, 404, "任务不存在")
+			return
+		}
+		job, ok := a.getArchiveUploadJob(jobID)
+		if !ok {
+			writeError(w, 404, "任务不存在")
+			return
+		}
+		writeJSON(w, 200, map[string]any{"job": job})
 	case rest == "users" || strings.HasPrefix(rest, "users/"):
 		a.apiAdminUsers(w, r)
 	case strings.HasPrefix(rest, "games/"):

@@ -9,6 +9,7 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 )
 
 func uploadArchiveRequest(env *testEnv, filename string, data []byte) *http.Response {
@@ -29,6 +30,27 @@ func uploadArchiveRequest(env *testEnv, filename string, data []byte) *http.Resp
 		map[string]string{"Content-Type": mw.FormDataContentType(), "Origin": "http://localhost"})
 }
 
+func waitArchiveUploadJob(t *testing.T, env *testEnv, id string) ArchiveUploadJob {
+	t.Helper()
+	deadline := time.Now().Add(15 * time.Second)
+	for time.Now().Before(deadline) {
+		res := env.request(http.MethodGet, "localhost", "/api/v1/admin/games/upload/"+id, nil, []*http.Cookie{env.cookie}, nil)
+		var out struct {
+			Job *ArchiveUploadJob `json:"job"`
+		}
+		if err := json.NewDecoder(res.Body).Decode(&out); err != nil {
+			t.Fatal(err)
+		}
+		res.Body.Close()
+		if out.Job != nil && out.Job.Status != "converting" {
+			return *out.Job
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+	t.Fatal("archive upload job did not finish in time")
+	return ArchiveUploadJob{}
+}
+
 func TestAdminUploadGameArchiveCreatesPackGame(t *testing.T) {
 	env := newTestEnv(t)
 	env.setupAndRegister()
@@ -39,18 +61,28 @@ func TestAdminUploadGameArchiveCreatesPackGame(t *testing.T) {
 	})
 
 	res := uploadArchiveRequest(env, "My Game.zip", archive)
-	if res.StatusCode != 201 {
+	if res.StatusCode != 202 {
 		t.Fatalf("upload status=%d body=%s", res.StatusCode, readBody(t, res))
 	}
-	var payload struct {
-		Game Game `json:"game"`
+	var started struct {
+		Job ArchiveUploadJob `json:"job"`
 	}
-	if err := json.NewDecoder(res.Body).Decode(&payload); err != nil {
+	if err := json.NewDecoder(res.Body).Decode(&started); err != nil {
 		t.Fatal(err)
 	}
 	res.Body.Close()
-	g := payload.Game
-	if g.ID == 0 || g.StorageKind != storageKindPack() || g.Engine != "mv" {
+	if started.Job.ID == "" || started.Job.Status != "converting" || started.Job.Filename != "My Game.zip" {
+		t.Fatalf("unexpected start job: %+v", started.Job)
+	}
+	job := waitArchiveUploadJob(t, env, started.Job.ID)
+	if job.Status != "done" || job.GameID == 0 || job.GameName != "Uploaded Game" || job.TotalFiles == 0 {
+		t.Fatalf("unexpected upload job: %+v", job)
+	}
+	g, err := env.store.GetGame(job.GameID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if g.StorageKind != storageKindPack() || g.Engine != "mv" {
 		t.Fatalf("unexpected uploaded game: %+v", g)
 	}
 	if !strings.HasPrefix(g.RootPath, filepath.Join(env.cfg.DataDir, "packs")) {
@@ -68,22 +100,58 @@ func TestAdminUploadGameArchiveCreatesPackGame(t *testing.T) {
 		t.Fatalf("uploaded game content = %q, %v", data, err)
 	}
 
-	// Unsupported extension and archives without a game are rejected.
-	for _, tc := range []struct {
-		name string
-		data []byte
-	}{
-		{"game.exe", []byte("not an archive")},
-		{"empty.zip", zipWithFiles(t, map[string]string{"readme.txt": "hello"})},
-	} {
-		res := uploadArchiveRequest(env, tc.name, tc.data)
-		if res.StatusCode != 400 {
-			t.Fatalf("%s upload status=%d body=%s", tc.name, res.StatusCode, readBody(t, res))
-		}
-		res.Body.Close()
+	// Unsupported extensions are rejected synchronously.
+	res = uploadArchiveRequest(env, "game.exe", []byte("not an archive"))
+	if res.StatusCode != 400 {
+		t.Fatalf("unsupported upload status=%d body=%s", res.StatusCode, readBody(t, res))
+	}
+	res.Body.Close()
+
+	// Archives without a game fail asynchronously and leave no pack behind.
+	res = uploadArchiveRequest(env, "empty.zip", zipWithFiles(t, map[string]string{"readme.txt": "hello"}))
+	if res.StatusCode != 202 {
+		t.Fatalf("empty archive upload status=%d body=%s", res.StatusCode, readBody(t, res))
+	}
+	if err := json.NewDecoder(res.Body).Decode(&started); err != nil {
+		t.Fatal(err)
+	}
+	res.Body.Close()
+	failed := waitArchiveUploadJob(t, env, started.Job.ID)
+	if failed.Status != "failed" || !strings.Contains(failed.Error, "未检测到") {
+		t.Fatalf("empty archive job = %+v", failed)
 	}
 	entries, _ := os.ReadDir(filepath.Join(env.cfg.DataDir, "packs"))
 	if len(entries) != 1 {
 		t.Fatalf("pack dir entries after failed uploads = %v", entries)
+	}
+
+	// Unknown job IDs return 404.
+	res = env.request(http.MethodGet, "localhost", "/api/v1/admin/games/upload/missing-job", nil, []*http.Cookie{env.cookie}, nil)
+	if res.StatusCode != 404 {
+		t.Fatalf("unknown job status=%d", res.StatusCode)
+	}
+	res.Body.Close()
+}
+
+func TestCleanupExpiredArchiveUploadJobs(t *testing.T) {
+	env := newTestEnv(t)
+	ts := now()
+	env.app.archiveUploadJobs["old"] = &archiveUploadJob{p: ArchiveUploadJob{ID: "old", Status: "done", StartedAt: ts - 7200, FinishedAt: ts - 7000}}
+	env.app.archiveUploadJobs["recent"] = &archiveUploadJob{p: ArchiveUploadJob{ID: "recent", Status: "failed", StartedAt: ts - 300, FinishedAt: ts - 300}}
+	env.app.archiveUploadJobs["legacy"] = &archiveUploadJob{p: ArchiveUploadJob{ID: "legacy", Status: "done", StartedAt: ts - 4000}}
+	env.app.archiveUploadJobs["running"] = &archiveUploadJob{p: ArchiveUploadJob{ID: "running", Status: "converting", StartedAt: ts - 7200}}
+	env.app.cleanupExpiredArchiveUploadJobs()
+	for _, id := range []string{"old", "legacy"} {
+		if _, ok := env.app.archiveUploadJobs[id]; ok {
+			t.Fatalf("expired upload job %q should have been removed", id)
+		}
+	}
+	for _, id := range []string{"recent", "running"} {
+		if _, ok := env.app.archiveUploadJobs[id]; !ok {
+			t.Fatalf("upload job %q should be kept", id)
+		}
+	}
+	if _, ok := env.app.getArchiveUploadJob("recent"); !ok {
+		t.Fatal("recent upload job should remain queryable")
 	}
 }

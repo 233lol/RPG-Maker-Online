@@ -316,6 +316,22 @@ export interface PackJob {
   finished_at?: number;
 }
 
+export interface ArchiveUploadJob {
+  id: string;
+  filename: string;
+  status: "converting" | "done" | "failed" | string;
+  processed_files: number;
+  processed_bytes: number;
+  total_files: number;
+  total_bytes: number;
+  stored_bytes: number;
+  game_id?: number;
+  game_name?: string;
+  error?: string;
+  started_at: number;
+  finished_at?: number;
+}
+
 export interface AdminInfo {
   library_roots: string[];
   max_save_mb: number;
