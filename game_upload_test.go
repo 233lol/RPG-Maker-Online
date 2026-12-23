@@ -2,6 +2,8 @@ package main
 
 import (
 	"bytes"
+	"crypto/sha256"
+	"encoding/hex"
 	"encoding/json"
 	"mime/multipart"
 	"net/http"
@@ -398,4 +400,87 @@ func TestCancelArchiveUploadSession(t *testing.T) {
 		t.Fatalf("chunk after cancel status=%d, want 404", res.StatusCode)
 	}
 	res.Body.Close()
+}
+
+func TestArchiveUploadChecksumVerification(t *testing.T) {
+	env := newTestEnv(t)
+	env.setupAndRegister()
+	archive := zipWithFiles(t, map[string]string{
+		"index.html":       `<!doctype html><html><body><script src="js/rpg_core.js"></script></body></html>`,
+		"js/rpg_core.js":   "window.RPGMAKER_NAME='MV';",
+		"data/System.json": `{"gameTitle":"Hashed Game"}`,
+	})
+	sum := sha256.Sum256(archive)
+	goodHash := hex.EncodeToString(sum[:])
+	initWithHash := func(hash string) ArchiveUploadSession {
+		t.Helper()
+		res := env.request(http.MethodPost, "localhost", "/api/v1/admin/games/upload/init",
+			jsonBody(t, map[string]any{"filename": "hashed.zip", "size": len(archive), "sha256": hash}), []*http.Cookie{env.cookie},
+			map[string]string{"Content-Type": "application/json", "Origin": "http://localhost"})
+		if res.StatusCode != 201 {
+			t.Fatalf("init status=%d body=%s", res.StatusCode, readBody(t, res))
+		}
+		var out struct {
+			Upload ArchiveUploadSession `json:"upload"`
+		}
+		if err := json.NewDecoder(res.Body).Decode(&out); err != nil {
+			t.Fatal(err)
+		}
+		res.Body.Close()
+		return out.Upload
+	}
+	// Invalid checksum format is rejected.
+	res := env.request(http.MethodPost, "localhost", "/api/v1/admin/games/upload/init",
+		jsonBody(t, map[string]any{"filename": "hashed.zip", "size": len(archive), "sha256": "not-hex"}), []*http.Cookie{env.cookie},
+		map[string]string{"Content-Type": "application/json", "Origin": "http://localhost"})
+	if res.StatusCode != 400 {
+		t.Fatalf("invalid checksum init status=%d", res.StatusCode)
+	}
+	res.Body.Close()
+
+	// Correct checksum passes and completes.
+	session := initWithHash(goodHash)
+	res = putArchiveChunk(env, session.ID, 0, archive)
+	if res.StatusCode != 200 {
+		t.Fatalf("chunk status=%d body=%s", res.StatusCode, readBody(t, res))
+	}
+	res.Body.Close()
+	res = env.request(http.MethodPost, "localhost", "/api/v1/admin/games/upload/sessions/"+session.ID+"/complete", nil, []*http.Cookie{env.cookie}, map[string]string{"Origin": "http://localhost"})
+	if res.StatusCode != 202 {
+		t.Fatalf("complete status=%d body=%s", res.StatusCode, readBody(t, res))
+	}
+	var complete struct {
+		Job ArchiveUploadJob `json:"job"`
+	}
+	if err := json.NewDecoder(res.Body).Decode(&complete); err != nil {
+		t.Fatal(err)
+	}
+	res.Body.Close()
+	job := waitArchiveUploadJob(t, env, complete.Job.ID)
+	if job.Status != "done" || job.GameName != "Hashed Game" {
+		t.Fatalf("hashed upload job = %+v", job)
+	}
+
+	// Mismatched checksum fails and drops the session/temp dir.
+	bad := initWithHash(strings.Repeat("0", 64))
+	sess := env.app.getArchiveUploadSession(bad.ID)
+	if sess == nil {
+		t.Fatal("bad session missing")
+	}
+	tmpDir := sess.tmpDir
+	res = putArchiveChunk(env, bad.ID, 0, archive)
+	if res.StatusCode != 200 {
+		t.Fatalf("bad chunk status=%d body=%s", res.StatusCode, readBody(t, res))
+	}
+	res.Body.Close()
+	res = env.request(http.MethodPost, "localhost", "/api/v1/admin/games/upload/sessions/"+bad.ID+"/complete", nil, []*http.Cookie{env.cookie}, map[string]string{"Origin": "http://localhost"})
+	if res.StatusCode != 400 || !strings.Contains(readBody(t, res), "校验失败") {
+		t.Fatalf("mismatch complete status=%d", res.StatusCode)
+	}
+	if _, err := os.Stat(tmpDir); !os.IsNotExist(err) {
+		t.Fatalf("mismatched session temp dir should be removed: %v", err)
+	}
+	if env.app.getArchiveUploadSession(bad.ID) != nil {
+		t.Fatal("mismatched session should be removed")
+	}
 }

@@ -934,6 +934,7 @@ const en: Record<string, string> = {
   上传文件过大: "Uploaded file is too large",
   取消上传: "Cancel upload",
   已取消上传: "Upload cancelled",
+  "正在计算文件校验和…": "Calculating file checksum…",
   上传会话不存在或已过期: "Upload session not found or expired",
   "正在上传压缩包…": "Uploading archive…",
   "正在转换：已处理 {n} 个文件（{size}）": "Converting: {n} files processed ({size})",

@@ -7,6 +7,7 @@ import { api } from "../api";
 import type { AdminInfo, ArchiveUploadJob, ArchiveUploadSession, Candidate, GameListResponse, GameSummary } from "../types";
 import { locale, t } from "../i18n";
 import { formatBytes } from "../format";
+import { sha256Blob } from "../sha256";
 
 const router = useRouter();
 const info = ref<AdminInfo | null>(null);
@@ -286,7 +287,7 @@ function downloadBackup() {
 
 interface ArchiveUploadState {
   filename: string;
-  phase: "uploading" | "converting" | "done" | "failed";
+  phase: "hashing" | "uploading" | "converting" | "done" | "failed";
   uploadPercent: number;
   job: ArchiveUploadJob | null;
   sessionId?: string;
@@ -296,13 +297,16 @@ interface ArchiveUploadState {
 const archiveInput = ref<HTMLInputElement | null>(null);
 const archiveUpload = ref<ArchiveUploadState | null>(null);
 const archiveCancelled = ref(false);
-const archiveBusy = computed(() => archiveUpload.value?.phase === "uploading" || archiveUpload.value?.phase === "converting");
+const archiveBusy = computed(() => {
+  const p = archiveUpload.value?.phase;
+  return p === "hashing" || p === "uploading" || p === "converting";
+});
 const maxArchiveBytes = computed(() => (info.value?.max_archive_upload_mb || 4096) * 1024 * 1024);
 const archivePercent = computed(() => {
   const s = archiveUpload.value;
   if (!s) return 0;
   if (s.phase === "uploading") return s.uploadPercent;
-  return s.phase === "converting" ? 0 : 100;
+  return s.phase === "converting" || s.phase === "hashing" ? 0 : 100;
 });
 const archiveProgressStatus = computed<"success" | "exception" | undefined>(() => {
   if (archiveUpload.value?.phase === "done") return "success";
@@ -313,6 +317,8 @@ let archivePollTimer: number | undefined;
 
 function archivePhaseLabel(phase: string): string {
   switch (phase) {
+    case "hashing":
+      return t("校验中");
     case "uploading":
       return t("上传中");
     case "converting":
@@ -426,6 +432,7 @@ function xhrErrorMessage(data: any, status: number): string {
 // transient network failure or page reload can continue from the last chunk.
 async function uploadArchiveResumable(
   file: File,
+  expectedSha256: string,
   onProgress: (percent: number) => void,
   onSession: (id: string) => void
 ): Promise<{ job: ArchiveUploadJob }> {
@@ -446,7 +453,7 @@ async function uploadArchiveResumable(
     const res = await xhrRequest<{ upload: ArchiveUploadSession }>(
       "POST",
       "/api/v1/admin/games/upload/init",
-      JSON.stringify({ filename: file.name, size: file.size }),
+      JSON.stringify({ filename: file.name, size: file.size, sha256: expectedSha256 }),
       { "Content-Type": "application/json" }
     );
     if (res.status < 200 || res.status >= 300 || !res.data?.upload) {
@@ -518,7 +525,7 @@ async function uploadArchiveResumable(
     `/api/v1/admin/games/upload/sessions/${encodeURIComponent(session.id)}/complete`
   );
   if (complete.status < 200 || complete.status >= 300 || !complete.data?.job) {
-    if (complete.status === 404) clearArchiveUploadSession();
+    if (complete.status >= 400 && complete.status < 500) clearArchiveUploadSession();
     throw new Error(xhrErrorMessage(complete.data, complete.status));
   }
   clearArchiveUploadSession();
@@ -568,10 +575,17 @@ async function onGameArchiveSelected(ev: Event) {
   }
   stopArchivePolling();
   archiveCancelled.value = false;
-  archiveUpload.value = { filename: file.name, phase: "uploading", uploadPercent: 0, job: null };
+  archiveUpload.value = { filename: file.name, phase: "hashing", uploadPercent: 0, job: null };
   try {
+    const checksum = await sha256Blob(file);
+    if (archiveCancelled.value) {
+      archiveUpload.value = null;
+      return;
+    }
+    archiveUpload.value = { filename: file.name, phase: "uploading", uploadPercent: 0, job: null };
     const res = await uploadArchiveResumable(
       file,
+      checksum,
       (pct) => {
         const cur = archiveUpload.value;
         if (cur && cur.phase === "uploading") archiveUpload.value = { ...cur, uploadPercent: pct };
@@ -598,7 +612,7 @@ async function onGameArchiveSelected(ev: Event) {
 
 async function cancelArchiveUpload() {
   const cur = archiveUpload.value;
-  if (!cur || cur.phase !== "uploading") return;
+  if (!cur || (cur.phase !== "uploading" && cur.phase !== "hashing")) return;
   archiveCancelled.value = true;
   clearArchiveUploadSession();
   archiveUpload.value = null;
@@ -785,8 +799,8 @@ async function onRestoreFileSelected(ev: Event) {
       <el-progress
         :percentage="archivePercent"
         :status="archiveProgressStatus"
-        :indeterminate="archiveUpload.phase === 'converting'"
-        :show-text="archiveUpload.phase !== 'converting'"
+        :indeterminate="archiveUpload.phase === 'converting' || archiveUpload.phase === 'hashing'"
+        :show-text="archiveUpload.phase !== 'converting' && archiveUpload.phase !== 'hashing'"
       />
       <p v-if="archiveUpload.phase === 'converting'" class="hint">
         {{
@@ -797,6 +811,7 @@ async function onRestoreFileSelected(ev: Event) {
         }}
       </p>
       <p v-else-if="archiveUpload.phase === 'uploading'" class="hint">{{ t("正在上传压缩包…") }}</p>
+      <p v-else-if="archiveUpload.phase === 'hashing'" class="hint">{{ t("正在计算文件校验和…") }}</p>
       <p v-else-if="archiveUpload.phase === 'failed'" class="upload-error">
         {{ archiveUpload.error || archiveUpload.job?.error || t("上传压缩包失败") }}
       </p>

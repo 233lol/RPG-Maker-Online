@@ -1,6 +1,8 @@
 package main
 
 import (
+	"crypto/sha256"
+	"encoding/hex"
 	"io"
 	"net/http"
 	"os"
@@ -22,6 +24,7 @@ type ArchiveUploadSession struct {
 	Filename  string `json:"filename"`
 	Size      int64  `json:"size"`
 	Received  int64  `json:"received"`
+	SHA256    string `json:"sha256,omitempty"`
 	StartedAt int64  `json:"started_at"`
 }
 
@@ -69,6 +72,7 @@ func (a *App) handleInitArchiveUpload(w http.ResponseWriter, r *http.Request, ad
 	var req struct {
 		Filename string `json:"filename"`
 		Size     int64  `json:"size"`
+		SHA256   string `json:"sha256"`
 	}
 	if err := readJSON(r, &req); err != nil {
 		writeError(w, 400, "请求格式错误")
@@ -88,6 +92,17 @@ func (a *App) handleInitArchiveUpload(w http.ResponseWriter, r *http.Request, ad
 	if req.Size > maxBytes {
 		writeError(w, 413, "上传文件过大")
 		return
+	}
+	checksum := strings.ToLower(strings.TrimSpace(req.SHA256))
+	if checksum != "" {
+		if len(checksum) != 64 {
+			writeError(w, 400, "无效的校验和")
+			return
+		}
+		if _, err := hex.DecodeString(checksum); err != nil {
+			writeError(w, 400, "无效的校验和")
+			return
+		}
 	}
 	tempRoot := a.archiveUploadTempRoot()
 	if err := os.MkdirAll(tempRoot, 0o700); err != nil {
@@ -112,6 +127,7 @@ func (a *App) handleInitArchiveUpload(w http.ResponseWriter, r *http.Request, ad
 			ID:        randomToken(16),
 			Filename:  filename,
 			Size:      req.Size,
+			SHA256:    checksum,
 			StartedAt: now(),
 		},
 		tmpDir:  tmpDir,
@@ -211,12 +227,51 @@ func (a *App) handleArchiveUploadChunk(w http.ResponseWriter, r *http.Request, s
 	writeJSON(w, 200, map[string]any{"upload": session.info})
 }
 
+func fileSHA256(path string) (string, error) {
+	f, err := os.Open(path)
+	if err != nil {
+		return "", err
+	}
+	defer f.Close()
+	h := sha256.New()
+	if _, err := io.Copy(h, f); err != nil {
+		return "", err
+	}
+	return hex.EncodeToString(h.Sum(nil)), nil
+}
+
+func (a *App) dropArchiveUploadSession(session *archiveUploadSession) bool {
+	a.archiveUploadMu.Lock()
+	if a.archiveUploadSessions[session.info.ID] != session {
+		a.archiveUploadMu.Unlock()
+		return false
+	}
+	delete(a.archiveUploadSessions, session.info.ID)
+	a.archiveUploadMu.Unlock()
+	_ = os.RemoveAll(session.tmpDir)
+	return true
+}
+
 func (a *App) handleArchiveUploadComplete(w http.ResponseWriter, r *http.Request, admin User, session *archiveUploadSession) {
 	session.mu.Lock()
 	if session.info.Received != session.info.Size {
 		session.mu.Unlock()
 		writeError(w, 400, "上传尚未完成")
 		return
+	}
+	if expected := session.info.SHA256; expected != "" {
+		got, err := fileSHA256(session.tmpPath)
+		if err != nil {
+			session.mu.Unlock()
+			writeError(w, 500, "读取上传文件失败")
+			return
+		}
+		if got != expected {
+			session.mu.Unlock()
+			a.dropArchiveUploadSession(session)
+			writeError(w, 400, "上传校验失败，请重新上传")
+			return
+		}
 	}
 	info := session.info
 	tmpDir, tmpPath := session.tmpDir, session.tmpPath
@@ -257,14 +312,9 @@ func (a *App) handleArchiveUploadComplete(w http.ResponseWriter, r *http.Request
 func (a *App) handleCancelArchiveUploadSession(w http.ResponseWriter, r *http.Request, session *archiveUploadSession) {
 	session.mu.Lock()
 	defer session.mu.Unlock()
-	a.archiveUploadMu.Lock()
-	if a.archiveUploadSessions[session.info.ID] != session {
-		a.archiveUploadMu.Unlock()
+	if !a.dropArchiveUploadSession(session) {
 		writeError(w, 404, "上传会话不存在或已过期")
 		return
 	}
-	delete(a.archiveUploadSessions, session.info.ID)
-	a.archiveUploadMu.Unlock()
-	_ = os.RemoveAll(session.tmpDir)
 	writeJSON(w, 200, map[string]any{"ok": true})
 }
