@@ -288,6 +288,13 @@ func PackToFile(ctx context.Context, srcPath, outPath string, opts packBuildOpti
 
 func packDirectory(ctx context.Context, w *packWriter, srcAbs, outAbs string) error {
 	outDir := filepath.Dir(outAbs)
+	type dirItem struct {
+		path    string
+		entry   string
+		modTime time.Time
+		size    int64
+	}
+	var items []dirItem
 	err := filepath.WalkDir(srcAbs, func(p string, d fs.DirEntry, walkErr error) error {
 		if walkErr != nil {
 			return walkErr
@@ -333,15 +340,30 @@ func packDirectory(ctx context.Context, w *packWriter, srcAbs, outAbs string) er
 		if !ok || skipPackArchivePath(entry) {
 			return nil
 		}
-		f, err := os.Open(p)
+		items = append(items, dirItem{path: p, entry: entry, modTime: info.ModTime(), size: info.Size()})
+		return nil
+	})
+	if err != nil {
+		return err
+	}
+	// Write entries in normalized path order so co-located game data (for
+	// example www/data/*.json and www/js) stays contiguous in the pack.
+	sort.Slice(items, func(i, j int) bool { return items[i].entry < items[j].entry })
+	for _, it := range items {
+		if err := ctx.Err(); err != nil {
+			return err
+		}
+		f, err := os.Open(it.path)
 		if err != nil {
 			return err
 		}
-		addErr := w.Add(entry, info.ModTime(), info.Size(), f)
+		addErr := w.Add(it.entry, it.modTime, it.size, f)
 		f.Close()
-		return addErr
-	})
-	return err
+		if addErr != nil {
+			return addErr
+		}
+	}
+	return nil
 }
 
 func stripArchivePrefix(name, prefix string) (string, bool) {
@@ -388,24 +410,34 @@ func packZip(ctx context.Context, w *packWriter, srcAbs string) (string, error) 
 		rawNames = append(rawNames, clean)
 	}
 	prefix := detectPackRootPrefix(rawNames)
+	type selectedItem struct {
+		rel     string
+		size    int64
+		modTime time.Time
+		open    func() (io.ReadCloser, error)
+	}
+	selected := make([]selectedItem, 0, len(items))
 	for _, it := range items {
+		rel, ok := stripArchivePrefix(it.name, prefix)
+		if !ok || skipPackArchivePath(rel) {
+			continue
+		}
+		file := it.file
+		selected = append(selected, selectedItem{
+			rel: rel, size: file.FileInfo().Size(), modTime: file.Modified,
+			open: file.Open,
+		})
+	}
+	sort.Slice(selected, func(i, j int) bool { return selected[i].rel < selected[j].rel })
+	for _, it := range selected {
 		if err := ctx.Err(); err != nil {
 			return prefix, err
 		}
-		rel, ok := stripArchivePrefix(it.name, prefix)
-		if !ok {
-			continue
-		}
-		if skipPackArchivePath(rel) {
-			continue
-		}
-		rc, err := it.file.Open()
+		rc, err := it.open()
 		if err != nil {
 			return prefix, err
 		}
-		size := it.file.FileInfo().Size()
-		mt := it.file.Modified
-		addErr := w.Add(rel, mt, size, rc)
+		addErr := w.Add(it.rel, it.modTime, it.size, rc)
 		rc.Close()
 		if addErr != nil {
 			return prefix, addErr
@@ -439,24 +471,34 @@ func pack7z(ctx context.Context, w *packWriter, srcAbs string) (string, error) {
 		rawNames = append(rawNames, clean)
 	}
 	prefix := detectPackRootPrefix(rawNames)
+	type selectedItem struct {
+		rel     string
+		size    int64
+		modTime time.Time
+		open    func() (io.ReadCloser, error)
+	}
+	selected := make([]selectedItem, 0, len(items))
 	for _, it := range items {
+		rel, ok := stripArchivePrefix(it.name, prefix)
+		if !ok || skipPackArchivePath(rel) {
+			continue
+		}
+		file := it.file
+		selected = append(selected, selectedItem{
+			rel: rel, size: file.FileInfo().Size(), modTime: file.Modified,
+			open: file.Open,
+		})
+	}
+	sort.Slice(selected, func(i, j int) bool { return selected[i].rel < selected[j].rel })
+	for _, it := range selected {
 		if err := ctx.Err(); err != nil {
 			return prefix, err
 		}
-		rel, ok := stripArchivePrefix(it.name, prefix)
-		if !ok {
-			continue
-		}
-		if skipPackArchivePath(rel) {
-			continue
-		}
-		rc, err := it.file.Open()
+		rc, err := it.open()
 		if err != nil {
 			return prefix, err
 		}
-		size := it.file.FileInfo().Size()
-		mt := it.file.Modified
-		addErr := w.Add(rel, mt, size, rc)
+		addErr := w.Add(it.rel, it.modTime, it.size, rc)
 		rc.Close()
 		if addErr != nil {
 			return prefix, addErr

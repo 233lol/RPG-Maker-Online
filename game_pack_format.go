@@ -451,6 +451,17 @@ func (c countingWriter) Write(p []byte) (int, error) {
 	return n, err
 }
 
+type packDedupKey struct {
+	size int64
+	crc  uint32
+}
+
+type packDedupTarget struct {
+	offset   int64
+	method   byte
+	compSize int64
+}
+
 type packWriter struct {
 	f         *os.File
 	tmpPath   string
@@ -462,6 +473,7 @@ type packWriter struct {
 	spoolPath string
 	entries   []packEntry
 	seen      map[string]bool
+	dedup     map[packDedupKey][]packDedupTarget
 	closed    bool
 	progress  func(files int, bytes int64)
 	totalIn   int64
@@ -487,7 +499,8 @@ func newPackWriter(outPath string, opts packWriteOptions) (*packWriter, error) {
 	_ = tmp.Chmod(0o644)
 	w := &packWriter{
 		f: tmp, tmpPath: tmp.Name(), outPath: outPath, opts: opts,
-		seen: map[string]bool{}, off: int64(len(packHeaderMagic)),
+		seen: map[string]bool{}, dedup: map[packDedupKey][]packDedupTarget{},
+		off: int64(len(packHeaderMagic)),
 	}
 	if _, err := tmp.WriteString(packHeaderMagic); err != nil {
 		tmp.Close()
@@ -557,6 +570,91 @@ func (w *packWriter) closeSpool() {
 	}
 }
 
+// packContentEqual compares a previously written target with the original
+// bytes currently located at currentOffset in the output file. Existing
+// entries are verified before sharing their data so a CRC/size collision can
+// never make two different files alias each other.
+func (w *packWriter) packContentEqual(t packDedupTarget, currentOffset, size int64) (bool, error) {
+	var existing io.Reader
+	switch t.method {
+	case packMethodStore:
+		existing = io.NewSectionReader(w.f, t.offset, size)
+	case packMethodZstd:
+		comp := io.NewSectionReader(w.f, t.offset, t.compSize)
+		dec, err := zstd.NewReader(comp, zstd.WithDecoderConcurrency(1), zstd.WithDecoderLowmem(true))
+		if err != nil {
+			return false, err
+		}
+		defer dec.Close()
+		existing = io.LimitReader(dec, size)
+	default:
+		return false, errPackCorrupt
+	}
+	current := io.NewSectionReader(w.f, currentOffset, size)
+	bufA := make([]byte, 64<<10)
+	bufB := make([]byte, 64<<10)
+	for remaining := size; remaining > 0; {
+		n := int64(len(bufA))
+		if remaining < n {
+			n = remaining
+		}
+		if _, err := io.ReadFull(existing, bufA[:n]); err != nil {
+			return false, err
+		}
+		if _, err := io.ReadFull(current, bufB[:n]); err != nil {
+			return false, err
+		}
+		if !bytes.Equal(bufA[:n], bufB[:n]) {
+			return false, nil
+		}
+		remaining -= n
+	}
+	return true, nil
+}
+
+func (w *packWriter) findDuplicate(size int64, crc uint32, currentOffset int64) (packDedupTarget, bool, error) {
+	if size <= 0 {
+		return packDedupTarget{}, false, nil
+	}
+	for _, t := range w.dedup[packDedupKey{size: size, crc: crc}] {
+		equal, err := w.packContentEqual(t, currentOffset, size)
+		if err != nil {
+			return packDedupTarget{}, false, err
+		}
+		if equal {
+			return t, true, nil
+		}
+	}
+	return packDedupTarget{}, false, nil
+}
+
+func (w *packWriter) registerDedupTarget(size int64, crc uint32, t packDedupTarget) {
+	if size <= 0 {
+		return
+	}
+	key := packDedupKey{size: size, crc: crc}
+	w.dedup[key] = append(w.dedup[key], t)
+}
+
+func (w *packWriter) rewindOutput(off int64) error {
+	if _, err := w.f.Seek(off, io.SeekStart); err != nil {
+		return err
+	}
+	w.off = off
+	return nil
+}
+
+func (w *packWriter) recordEntry(name string, modTime time.Time, method byte, offset, compSize, size int64, crc uint32) {
+	w.entries = append(w.entries, packEntry{
+		Name: name, Method: method, Offset: offset, CompSize: compSize,
+		Size: size, CRC32: crc, ModTime: modTime.Unix(),
+	})
+	w.totalIn += size
+	if w.progress != nil {
+		w.progress(len(w.entries), w.totalIn)
+	}
+}
+
 func (w *packWriter) Add(name string, modTime time.Time, size int64, r io.Reader) error {
 	if w.closed {
 		return errors.New("pack writer already closed")
@@ -611,6 +709,15 @@ func (w *packWriter) Add(name string, modTime time.Time, size int64, r io.Reader
 		if size >= 0 && copied != size {
 			return fmt.Errorf("条目大小不一致：%s（声明 %d，实际 %d）", name, size, copied)
 		}
+		if target, dup, err := w.findDuplicate(copied, crc.Sum32(), start); err != nil {
+			return err
+		} else if dup {
+			if err := w.rewindOutput(start); err != nil {
+				return err
+			}
+			w.recordEntry(name, modTime, target.method, target.offset, target.compSize, copied, crc.Sum32())
+			return nil
+		}
 		spoolInfo, err := spool.Stat()
 		if err != nil {
 			return err
@@ -642,16 +749,19 @@ func (w *packWriter) Add(name string, modTime time.Time, size int64, r io.Reader
 		if size >= 0 && copied != size {
 			return fmt.Errorf("条目大小不一致：%s（声明 %d，实际 %d）", name, size, copied)
 		}
+		if target, dup, err := w.findDuplicate(copied, crc.Sum32(), start); err != nil {
+			return err
+		} else if dup {
+			if err := w.rewindOutput(start); err != nil {
+				return err
+			}
+			w.recordEntry(name, modTime, target.method, target.offset, target.compSize, copied, crc.Sum32())
+			return nil
+		}
 		compSize = copied
 	}
-	w.entries = append(w.entries, packEntry{
-		Name: name, Method: method, Offset: start, CompSize: compSize,
-		Size: copied, CRC32: crc.Sum32(), ModTime: modTime.Unix(),
-	})
-	w.totalIn += copied
-	if w.progress != nil {
-		w.progress(len(w.entries), w.totalIn)
-	}
+	w.registerDedupTarget(copied, crc.Sum32(), packDedupTarget{offset: start, method: method, compSize: compSize})
+	w.recordEntry(name, modTime, method, start, compSize, copied, crc.Sum32())
 	return nil
 }
 

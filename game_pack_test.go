@@ -200,12 +200,14 @@ func TestPackAdaptiveCompression(t *testing.T) {
 		return b
 	}
 	textData := bytes.Repeat([]byte(`{"id":1,"name":"Hero","note":"repeatable map data"}`+"\n"), 400)
+	unknownTextData := bytes.Repeat([]byte("plain extensionless game text block\n"), 500)
+	mediaLikeText := bytes.Repeat([]byte("would-compress-but-is-media\n"), 500)
 
 	write("package.json", []byte(`{"name":"adaptive","version":"1.0.0"}`))
 	write("www/index.html", []byte(`<html><body><script src="js/rpg_core.js"></script></body></html>`))
 	write("www/js/rpg_core.js", textData)
 	// Unknown extension but clearly compressible text.
-	write("www/data/unknowntext", textData)
+	write("www/data/unknowntext", unknownTextData)
 	// Text extension but incompressible content: must fall back to store.
 	write("www/data/random.json", randBytes(300<<10))
 	// The sample is compressible, but the whole file is not worth compressing.
@@ -213,8 +215,8 @@ func TestPackAdaptiveCompression(t *testing.T) {
 	write("www/data/mixed.json", mixed)
 	// Precompressed media and RPG Maker encrypted assets are stored even when
 	// their content would compress.
-	write("www/img/pic.png", textData)
-	write("www/audio/bgm.ogg", textData)
+	write("www/img/pic.png", mediaLikeText)
+	write("www/audio/bgm.ogg", mediaLikeText)
 	write("www/data/encrypted.bin", append([]byte("RPGMV"), randBytes(8<<10)...))
 
 	out := filepath.Join(t.TempDir(), "adaptive.rmopk")
@@ -267,6 +269,154 @@ func TestPackAdaptiveCompression(t *testing.T) {
 		if !bytes.Equal(got, raw) {
 			t.Fatalf("ReadFile(%s) mismatch: got %d bytes, want %d", rel, len(got), len(raw))
 		}
+	}
+}
+
+func TestPackDedupAndSortedOrder(t *testing.T) {
+	dir := t.TempDir()
+	write := func(rel string, data []byte) {
+		t.Helper()
+		p := filepath.Join(dir, filepath.FromSlash(rel))
+		if err := os.MkdirAll(filepath.Dir(p), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(p, data, 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	randBytes := func(n int, seed int64) []byte {
+		b := make([]byte, n)
+		_, _ = rand.New(rand.NewSource(seed)).Read(b)
+		return b
+	}
+	write("package.json", []byte(`{"name":"dedup","version":"1.0.0"}`))
+	write("www/index.html", []byte(`<html><body><script src="js/rpg_core.js"></script></body></html>`))
+	write("www/js/rpg_core.js", bytes.Repeat([]byte("window.RPGMAKER_NAME='MV';\n"), 200))
+	write("www/data/a.txt", bytes.Repeat([]byte("aaa unique\n"), 80))
+	write("www/data/a/b.txt", bytes.Repeat([]byte("bbb unique\n"), 80))
+
+	storeDup := randBytes(64<<10, 7)
+	write("www/img/a.png", storeDup)
+	write("www/img/copy/a.png", storeDup)
+	textDup := bytes.Repeat([]byte(`{"mapId":1,"eventId":2,"note":"duplicate map data"}`+"\n"), 300)
+	write("www/data/one.json", textDup)
+	write("www/data/two.json", textDup)
+	write("www/data/unique.json", bytes.Repeat([]byte(`{"mapId":3,"different":true}`+"\n"), 300))
+
+	out := filepath.Join(t.TempDir(), "dedup.rmopk")
+	res, err := PackToFile(context.Background(), dir, out, packBuildOptions{
+		Write: packWriteOptions{Compress: "auto"}, Force: true,
+	})
+	if err != nil {
+		t.Fatalf("PackToFile: %v", err)
+	}
+	idx, err := loadPackIndex(context.Background(), newLocalPackSource(out), nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	// Directory conversion writes entries in normalized path order, even when
+	// WalkDir's traversal order differs (directory "a" before file "a.txt").
+	aTxt, ok := idx.lookup("www/data/a.txt")
+	if !ok {
+		t.Fatal("missing www/data/a.txt")
+	}
+	aInA, ok := idx.lookup("www/data/a/b.txt")
+	if !ok {
+		t.Fatal("missing www/data/a/b.txt")
+	}
+	if aTxt.Offset >= aInA.Offset {
+		t.Fatalf("entries not sorted by path: a.txt offset=%d a/b.txt offset=%d", aTxt.Offset, aInA.Offset)
+	}
+	pngA, _ := idx.lookup("www/img/a.png")
+	pngB, _ := idx.lookup("www/img/copy/a.png")
+	if pngA == nil || pngB == nil || pngA.Method != packMethodStore || pngB.Method != packMethodStore {
+		t.Fatalf("store duplicates = %+v / %+v", pngA, pngB)
+	}
+	if pngA.Offset != pngB.Offset || pngA.CompSize != pngB.CompSize || pngA.CRC32 != pngB.CRC32 {
+		t.Fatalf("store duplicate targets differ: %+v vs %+v", *pngA, *pngB)
+	}
+	jsonA, _ := idx.lookup("www/data/one.json")
+	jsonB, _ := idx.lookup("www/data/two.json")
+	if jsonA == nil || jsonB == nil || jsonA.Method != packMethodZstd || jsonB.Method != packMethodZstd {
+		t.Fatalf("compressed duplicates = %+v / %+v", jsonA, jsonB)
+	}
+	if jsonA.Offset != jsonB.Offset || jsonA.CompSize != jsonB.CompSize {
+		t.Fatalf("compressed duplicate targets differ: %+v vs %+v", *jsonA, *jsonB)
+	}
+	if ja, _ := idx.lookup("www/data/unique.json"); ja == nil || ja.Offset == jsonA.Offset {
+		t.Fatalf("unique file aliased duplicate: %+v", ja)
+	}
+	// Stored byte counts must not double count shared ranges.
+	var uniqueStored int64
+	seen := map[[2]int64]bool{}
+	for _, e := range idx.Entries {
+		key := [2]int64{e.Offset, e.CompSize}
+		if !seen[key] {
+			seen[key] = true
+			uniqueStored += e.CompSize
+		}
+	}
+	if res.StoredBytes != uniqueStored {
+		t.Fatalf("StoredBytes=%d want unique stored bytes %d", res.StoredBytes, uniqueStored)
+	}
+	gfs := newPackGameFS(newLocalPackSource(out), nil, "", 0)
+	for rel, want := range map[string][]byte{
+		"www/img/copy/a.png": storeDup,
+		"www/data/two.json":  textDup,
+	} {
+		got, err := gfs.ReadFile(context.Background(), rel, 0)
+		if err != nil || !bytes.Equal(got, want) {
+			t.Fatalf("dedup ReadFile(%s): len=%d err=%v", rel, len(got), err)
+		}
+	}
+	rc, _, err := gfs.Open(context.Background(), "www/data/two.json", 3, 20)
+	if err != nil {
+		t.Fatal(err)
+	}
+	part, err := io.ReadAll(rc)
+	rc.Close()
+	if err != nil || !bytes.Equal(part, textDup[3:23]) {
+		t.Fatalf("dedup range read = %q err=%v", part, err)
+	}
+
+	// ZIP archive entries are also reordered by path before writing.
+	zipPath := filepath.Join(t.TempDir(), "order.zip")
+	zf, err := os.Create(zipPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	zw := zip.NewWriter(zf)
+	addZip := func(name string, body []byte) {
+		w, err := zw.Create(name)
+		if err != nil {
+			t.Fatal(err)
+		}
+		_, _ = w.Write(body)
+	}
+	addZip("www/z.txt", bytes.Repeat([]byte("z first in archive\n"), 60))
+	addZip("www/js/rpg_core.js", []byte("window.RPGMAKER_NAME='MV';"))
+	addZip("www/index.html", []byte("<html></html>"))
+	addZip("www/a.txt", bytes.Repeat([]byte("a second in archive\n"), 60))
+	if err := zw.Close(); err != nil {
+		t.Fatal(err)
+	}
+	if err := zf.Close(); err != nil {
+		t.Fatal(err)
+	}
+	zipOut := filepath.Join(t.TempDir(), "order.rmopk")
+	if _, err := PackToFile(context.Background(), zipPath, zipOut, packBuildOptions{
+		Write: packWriteOptions{Compress: "auto"}, Force: true,
+	}); err != nil {
+		t.Fatalf("zip PackToFile: %v", err)
+	}
+	zipIdx, err := loadPackIndex(context.Background(), newLocalPackSource(zipOut), nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	zipA, _ := zipIdx.lookup("www/a.txt")
+	zipZ, _ := zipIdx.lookup("www/z.txt")
+	if zipA == nil || zipZ == nil || zipA.Offset >= zipZ.Offset {
+		t.Fatalf("zip entries not path-sorted: a=%+v z=%+v", zipA, zipZ)
 	}
 }
 

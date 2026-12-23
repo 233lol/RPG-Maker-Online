@@ -244,6 +244,9 @@ func collectPackFSFiles(ctx context.Context, gfs gameFS) ([]packFSFile, error) {
 	if err := walk(""); err != nil {
 		return nil, err
 	}
+	// Match the deterministic path ordering used by directory/zip conversion
+	// so small game data and scripts are contiguous in the pack.
+	sort.Slice(out, func(i, j int) bool { return out[i].name < out[j].name })
 	return out, nil
 }
 

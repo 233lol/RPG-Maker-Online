@@ -647,9 +647,21 @@ func packIndexDescription(packPath string) (files int, totalBytes int64, storedB
 	if err != nil {
 		return 0, 0, 0, err
 	}
+	seenRanges := make(map[struct {
+		off  int64
+		size int64
+	}]bool, len(idx.Entries))
 	for i := range idx.Entries {
 		totalBytes += idx.Entries[i].Size
-		storedBytes += idx.Entries[i].CompSize
+		// Deduplicated entries share one stored range; count it once.
+		key := struct {
+			off  int64
+			size int64
+		}{idx.Entries[i].Offset, idx.Entries[i].CompSize}
+		if !seenRanges[key] {
+			seenRanges[key] = true
+			storedBytes += key.size
+		}
 	}
 	return len(idx.Entries), totalBytes, storedBytes, nil
 }
