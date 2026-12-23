@@ -38,6 +38,7 @@ type fakeS3 struct {
 	failAll     bool
 	requests    int
 	keyRequests map[string]int
+	keyMethods  map[string]map[string]int
 	multiparts  int
 }
 
@@ -49,6 +50,7 @@ func newFakeS3(t *testing.T, bucket string) (*fakeS3, *httptest.Server) {
 		uploads:     map[string]*fakeS3Upload{},
 		failPutKeys: map[string]int{},
 		keyRequests: map[string]int{},
+		keyMethods:  map[string]map[string]int{},
 	}
 	srv := httptest.NewServer(f)
 	t.Cleanup(srv.Close)
@@ -124,6 +126,12 @@ func (f *fakeS3) keyRequestCount(key string) int {
 	return f.keyRequests[key]
 }
 
+func (f *fakeS3) keyMethodCount(key, method string) int {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	return f.keyMethods[key][method]
+}
+
 func fakeS3Error(w http.ResponseWriter, status int, code, msg string) {
 	w.Header().Set("Content-Type", "application/xml")
 	w.WriteHeader(status)
@@ -166,6 +174,10 @@ func (f *fakeS3) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	if key != "" {
 		f.mu.Lock()
 		f.keyRequests[key]++
+		if f.keyMethods[key] == nil {
+			f.keyMethods[key] = map[string]int{}
+		}
+		f.keyMethods[key][r.Method]++
 		f.mu.Unlock()
 	}
 	q := r.URL.Query()

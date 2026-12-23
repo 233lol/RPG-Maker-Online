@@ -25,6 +25,10 @@ const (
 	s3FileCacheMaxBytes   = 64 << 20
 	s3FileCacheMaxEntry   = 2 << 20
 	s3FileCacheTTL        = 5 * time.Minute
+	s3MetaCacheMaxEntries = 8192
+	s3MetaCacheTTL        = 5 * time.Minute
+	s3MissingCacheMax     = 4096
+	s3MissingCacheTTL     = 30 * time.Second
 	s3DirCacheMaxEntries  = 2048
 	s3DirCacheTTL         = 60 * time.Second
 	s3UploadPartSize      = 8 << 20
@@ -40,11 +44,16 @@ type s3CachedFile struct {
 }
 
 type s3Service struct {
-	cfg      Config
-	client   *s3.Client
-	uploader *manager.Uploader
-	files    *lruCache[string, s3CachedFile]
-	dirs     *lruCache[string, []gameDirEntry]
+	cfg        Config
+	client     *s3.Client
+	uploader   *manager.Uploader
+	files      *lruCache[string, s3CachedFile]
+	dirs       *lruCache[string, []gameDirEntry]
+	meta       *lruCache[string, s3ObjectMeta]
+	missing    *lruCache[string, struct{}]
+	statFlight flightGroup[s3ObjectMeta]
+	readFlight flightGroup[[]byte]
+	listFlight flightGroup[[]gameDirEntry]
 }
 
 func newS3Service(cfg Config) (*s3Service, error) {
@@ -90,6 +99,8 @@ func newS3Service(cfg Config) (*s3Service, error) {
 		uploader: uploader,
 		files:    newLRUCache[string, s3CachedFile](8192, s3FileCacheMaxBytes, s3FileCacheTTL),
 		dirs:     newLRUCache[string, []gameDirEntry](s3DirCacheMaxEntries, 0, s3DirCacheTTL),
+		meta:     newLRUCache[string, s3ObjectMeta](s3MetaCacheMaxEntries, 0, s3MetaCacheTTL),
+		missing:  newLRUCache[string, struct{}](s3MissingCacheMax, 0, s3MissingCacheTTL),
 	}, nil
 }
 
@@ -99,6 +110,8 @@ func (s *s3Service) clearCaches() {
 	}
 	s.files.Clear()
 	s.dirs.Clear()
+	s.meta.Clear()
+	s.missing.Clear()
 }
 
 // Check verifies connectivity and bucket/prefix permission with a tiny list.
@@ -359,6 +372,40 @@ func (s *s3GameFS) dirCacheKey(rel string) string {
 	return s.identity + "|dir|" + rel
 }
 
+func (s *s3GameFS) missingCacheKey(rel string) string {
+	return s.identity + "|missing|" + rel
+}
+
+// statMeta returns object metadata, using the metadata and negative caches and
+// coalescing concurrent lookups for the same object.
+func (s *s3GameFS) statMeta(ctx context.Context, clean string) (s3ObjectMeta, error) {
+	cacheKey := s.fileCacheKey(clean)
+	if meta, hit := s.svc.meta.Get(cacheKey); hit {
+		return meta, nil
+	}
+	missingKey := s.missingCacheKey(clean)
+	if _, hit := s.svc.missing.Get(missingKey); hit {
+		return s3ObjectMeta{}, errGameFileNotFound
+	}
+	return s.svc.statFlight.Do(cacheKey, func() (s3ObjectMeta, error) {
+		if meta, hit := s.svc.meta.Get(cacheKey); hit {
+			return meta, nil
+		}
+		if _, hit := s.svc.missing.Get(missingKey); hit {
+			return s3ObjectMeta{}, errGameFileNotFound
+		}
+		meta, err := s.svc.HeadObject(ctx, s.bucket, s.objectKey(clean))
+		if err != nil {
+			if errors.Is(err, errGameFileNotFound) {
+				s.svc.missing.Put(missingKey, struct{}{}, 0)
+			}
+			return s3ObjectMeta{}, err
+		}
+		s.svc.meta.Put(cacheKey, meta, 0)
+		return meta, nil
+	})
+}
+
 func s3FileInfo(meta s3ObjectMeta) gameFileInfo {
 	etag := meta.ETag
 	if etag == "" {
@@ -375,7 +422,7 @@ func (s *s3GameFS) Stat(ctx context.Context, rel string) (gameFileInfo, error) {
 	if entry, hit := s.svc.files.Get(s.fileCacheKey(clean)); hit {
 		return entry.info, nil
 	}
-	meta, err := s.svc.HeadObject(ctx, s.bucket, s.objectKey(clean))
+	meta, err := s.statMeta(ctx, clean)
 	if err != nil {
 		return gameFileInfo{}, err
 	}
@@ -415,30 +462,40 @@ func (s *s3GameFS) ReadFile(ctx context.Context, rel string, limit int64) ([]byt
 		}
 		return data, nil
 	}
-	key := s.objectKey(clean)
-	meta, err := s.svc.HeadObject(ctx, s.bucket, key)
+	meta, err := s.statMeta(ctx, clean)
 	if err != nil {
 		return nil, err
 	}
 	info := s3FileInfo(meta)
+	key := s.objectKey(clean)
 	if meta.Size <= limit && meta.Size <= s3FileCacheMaxEntry {
-		body, err := s.svc.GetObject(ctx, s.bucket, key, -1, -1)
+		data, err := s.svc.readFlight.Do(cacheKey, func() ([]byte, error) {
+			if entry, hit := s.svc.files.Get(cacheKey); hit {
+				return entry.data, nil
+			}
+			body, err := s.svc.GetObject(ctx, s.bucket, key, -1, -1)
+			if err != nil {
+				return nil, err
+			}
+			data, readErr := io.ReadAll(io.LimitReader(body, meta.Size+1))
+			body.Close()
+			if readErr != nil {
+				return nil, fmt.Errorf("%w: %v", errStorageUnavailable, readErr)
+			}
+			if int64(len(data)) != meta.Size {
+				// Object changed between HEAD and GET; don't cache it.
+				return data, nil
+			}
+			s.svc.meta.Put(cacheKey, meta, 0)
+			s.svc.files.Put(cacheKey, s3CachedFile{data: data, info: info}, int64(len(data)))
+			return data, nil
+		})
 		if err != nil {
 			return nil, err
 		}
-		data, readErr := io.ReadAll(io.LimitReader(body, limit+1))
-		body.Close()
-		if readErr != nil {
-			return nil, fmt.Errorf("%w: %v", errStorageUnavailable, readErr)
+		if int64(len(data)) > limit {
+			data = data[:limit]
 		}
-		if int64(len(data)) != meta.Size {
-			// Object changed between HEAD and GET; return what we read without caching.
-			if int64(len(data)) > limit {
-				data = data[:limit]
-			}
-			return data, nil
-		}
-		s.svc.files.Put(cacheKey, s3CachedFile{data: data, info: info}, int64(len(data)))
 		return data, nil
 	}
 	readLen := limit
@@ -478,15 +535,27 @@ func (s *s3GameFS) List(ctx context.Context, rel string) ([]gameDirEntry, error)
 	if prefix != "" {
 		prefix += "/"
 	}
-	entries, err := s.svc.ListDelimited(ctx, s.bucket, prefix)
+	entries, err := s.svc.listFlight.Do(cacheKey, func() ([]gameDirEntry, error) {
+		if cached, hit := s.svc.dirs.Get(cacheKey); hit {
+			return cached, nil
+		}
+		entries, err := s.svc.ListDelimited(ctx, s.bucket, prefix)
+		if err != nil {
+			return nil, err
+		}
+		if len(entries) == 0 {
+			s.svc.dirs.Put(cacheKey, nil, 0)
+			return nil, nil
+		}
+		s.svc.dirs.Put(cacheKey, entries, int64(len(entries)*64))
+		return entries, nil
+	})
 	if err != nil {
 		return nil, err
 	}
 	if len(entries) == 0 {
-		s.svc.dirs.Put(cacheKey, nil, 0)
 		return nil, errGameFileNotFound
 	}
-	s.svc.dirs.Put(cacheKey, entries, int64(len(entries)*64))
 	out := make([]gameDirEntry, len(entries))
 	copy(out, entries)
 	return out, nil
