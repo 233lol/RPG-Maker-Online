@@ -984,6 +984,10 @@ const en: Record<string, string> = {
   "上传压缩包失败": "Failed to upload archive",
   "将把对象存储中的游戏目录打包为 .rmopk 单个对象并切换到压缩包读取；原对象目录会保留，打包和上传期间请勿关闭服务。":
     "The game directory in object storage will be packed into a single .rmopk object and the game will switch to reading the pack; the original objects are kept. Do not stop the server while packing and uploading.",
+  "将从对象存储中的 .tar 压缩包重新打包为 .rmopk 单个对象并切换到压缩包读取；原 .tar 对象会保留。":
+    "The .tar archive in object storage will be repacked into a single .rmopk object and the game will switch to reading the pack; the original .tar object is kept.",
+  "将把本地 .tar 压缩包重新打包为 .rmopk 并切换到压缩包存储；原 .tar 文件会保留。":
+    "The local .tar archive will be repacked into a .rmopk file and the game will switch to pack storage; the original .tar file is kept.",
 };
 
 export function t(zh: string, vars?: Record<string, string | number>): string {

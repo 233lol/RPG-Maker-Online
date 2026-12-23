@@ -85,10 +85,25 @@ func (a *App) handleAdminPackGame(w http.ResponseWriter, r *http.Request, admin 
 	switch kind {
 	case storageKindTar():
 		if isPackRootPath(g.RootPath) {
-			writeError(w, 409, "对象存储中的 TAR 压缩包暂不支持网页直接转换；请使用离线 pack 命令")
-			return
-		}
-		if st, err := os.Stat(g.RootPath); err != nil || !st.Mode().IsRegular() {
+			if a.s3 == nil || !a.cfg.s3Configured() {
+				writeError(w, 400, "对象存储未配置")
+				return
+			}
+			fs, err := a.gameStorageFor(g)
+			if err != nil {
+				writeError(w, 409, storageStatusMessage(err))
+				return
+			}
+			gfs = fs
+			bucket, _, ok := parseS3Ref(g.RootPath)
+			if !ok || bucket == "" {
+				writeError(w, 409, "无效的对象存储地址")
+				return
+			}
+			uploadBucket = bucket
+			uploadKey = joinGameRel(a.cfg.S3Prefix, g.Key+".rmopk")
+			targetRoot = canonicalS3Root(bucket, uploadKey)
+		} else if st, err := os.Stat(g.RootPath); err != nil || !st.Mode().IsRegular() {
 			writeError(w, 409, "原游戏压缩包已不存在："+g.RootPath)
 			return
 		}

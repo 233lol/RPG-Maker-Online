@@ -35,6 +35,16 @@ func PackGameFSToFile(ctx context.Context, gfs gameFS, outPath string, opts pack
 	w.progress = opts.Progress
 	files := 0
 	total := int64(0)
+	startRel := ""
+	stripPrefix := ""
+	if pg, ok := gfs.(*packGameFS); ok && strings.HasPrefix(pg.Identity(), "tar|") {
+		if idx, err := pg.index(ctx); err == nil {
+			if p := detectTarRootPrefix(idx); p != "" {
+				startRel = p
+				stripPrefix = p + "/"
+			}
+		}
+	}
 	var walk func(rel string) error
 	walk = func(rel string) error {
 		if err := ctx.Err(); err != nil {
@@ -50,11 +60,15 @@ func PackGameFSToFile(ctx context.Context, gfs gameFS, outPath string, opts pack
 			if rel != "" {
 				child = rel + "/" + e.Name
 			}
+			packName := child
+			if stripPrefix != "" {
+				packName = strings.TrimPrefix(child, stripPrefix)
+			}
 			if e.IsDir {
 				if skipPackDirSegment(e.Name) {
 					continue
 				}
-				if _, ok := normalizePackEntryName(child); !ok {
+				if _, ok := normalizePackEntryName(packName); !ok {
 					continue
 				}
 				if err := walk(child); err != nil {
@@ -65,7 +79,7 @@ func PackGameFSToFile(ctx context.Context, gfs gameFS, outPath string, opts pack
 			if skipPackFileSegment(e.Name) {
 				continue
 			}
-			clean, ok := normalizePackEntryName(child)
+			clean, ok := normalizePackEntryName(packName)
 			if !ok || skipPackArchivePath(clean) {
 				continue
 			}
@@ -86,7 +100,7 @@ func PackGameFSToFile(ctx context.Context, gfs gameFS, outPath string, opts pack
 		}
 		return nil
 	}
-	if err := walk(""); err != nil {
+	if err := walk(startRel); err != nil {
 		w.Abort()
 		return res, err
 	}

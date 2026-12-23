@@ -150,6 +150,14 @@ const packConfirmMessage = computed(() => {
       "将把对象存储中的游戏目录打包为 .rmopk 单个对象并切换到压缩包读取；原对象目录会保留，打包和上传期间请勿关闭服务。"
     );
   }
+  if (isTar.value && packOnS3.value) {
+    return t(
+      "将从对象存储中的 .tar 压缩包重新打包为 .rmopk 单个对象并切换到压缩包读取；原 .tar 对象会保留。"
+    );
+  }
+  if (isTar.value) {
+    return t("将把本地 .tar 压缩包重新打包为 .rmopk 并切换到压缩包存储；原 .tar 文件会保留。");
+  }
   return t(
     "将把本地游戏目录打包为 .rmopk 文件（跳过 save/、cheat-settings/ 与隐藏/节点模块）并切换到压缩包存储。原目录会完整保留但切换后不再读取；“导入原目录存档”会不可用。"
   );
@@ -501,7 +509,7 @@ watch(
           <span>{{ t("导入原目录存档") }}</span>
         </el-button>
         <el-button
-          v-if="!isPack && !(isTar && packOnS3)"
+          v-if="!isPack"
           type="primary"
           plain
           :loading="packStarting"

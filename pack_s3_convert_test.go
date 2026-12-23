@@ -103,3 +103,57 @@ func TestPackS3DirectoryGameToS3Pack(t *testing.T) {
 		t.Fatalf("temporary local pack should be removed: %v", err)
 	}
 }
+
+func TestPackS3TarGameToS3Pack(t *testing.T) {
+	env := newTestEnv(t)
+	fake, srv := newFakeS3(t, "test-bucket")
+	attachTestS3(t, env, srv, "test-bucket", "rmo/games")
+	env.setupAndRegister()
+
+	tarPath := filepath.Join(t.TempDir(), "FixtureGame.tar")
+	writeTarFromDir(t, env.gameDir, "Wrapper", tarPath)
+	tarBytes, err := os.ReadFile(tarPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	fake.put("rmo/games/fixture.tar", tarBytes)
+	g, _, err := env.app.RegisterGame("s3://test-bucket/rmo/games/fixture.tar")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if g.StorageKind != storageKindTar() {
+		t.Fatalf("registered kind = %q", g.StorageKind)
+	}
+
+	res := env.request(http.MethodPost, "localhost", "/api/v1/admin/games/"+jsonNumber(g.ID)+"/pack", nil, []*http.Cookie{env.cookie},
+		map[string]string{"Origin": "http://localhost"})
+	if res.StatusCode != 202 {
+		t.Fatalf("start pack status=%d body=%s", res.StatusCode, readBody(t, res))
+	}
+	res.Body.Close()
+	job := waitPackJob(t, env, g.ID)
+	if job.Status != "done" {
+		t.Fatalf("pack job = %+v", job)
+	}
+	stored, err := env.store.GetGame(g.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if stored.StorageKind != storageKindPack() || !strings.HasSuffix(stored.RootPath, ".rmopk") {
+		t.Fatalf("stored game after convert: %+v", stored)
+	}
+	_, key, _ := parseS3Ref(stored.RootPath)
+	if data, ok := fake.get(key); !ok || !strings.HasPrefix(string(data), packHeaderMagic) {
+		t.Fatalf("uploaded pack object missing or invalid (ok=%v)", ok)
+	}
+	if _, ok := fake.get("rmo/games/fixture.tar"); !ok {
+		t.Fatal("source tar object should be kept")
+	}
+	gfs, err := env.app.gameStorageFor(stored)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := gfs.ReadFile(context.Background(), "www/data/System.json", 0); err != nil {
+		t.Fatalf("read from converted pack: %v", err)
+	}
+}
