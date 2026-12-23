@@ -479,6 +479,7 @@ func main() {
 				log.Printf("cleanup orphan save blobs: %v", err)
 			}
 			app.cleanupExpiredUploads()
+			app.cleanupExpiredPackJobs()
 			if app.cfg.AutoSnapshotHours > 0 {
 				if n, err := app.RunAutoSnapshots(time.Now()); err != nil {
 					log.Printf("automatic save snapshots: %v", err)

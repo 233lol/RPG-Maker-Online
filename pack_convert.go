@@ -34,6 +34,29 @@ type packJob struct {
 	p  PackJob
 }
 
+const packJobRetention = time.Hour
+
+// cleanupExpiredPackJobs removes finished pack jobs whose results are older
+// than packJobRetention so completed job records do not accumulate forever.
+func (a *App) cleanupExpiredPackJobs() {
+	cutoff := now() - int64(packJobRetention.Seconds())
+	a.packMu.Lock()
+	for id, job := range a.packJobs {
+		snap := job.snapshot()
+		if snap.Status == "running" {
+			continue
+		}
+		finished := snap.FinishedAt
+		if finished == 0 {
+			finished = snap.StartedAt
+		}
+		if finished < cutoff {
+			delete(a.packJobs, id)
+		}
+	}
+	a.packMu.Unlock()
+}
+
 func (j *packJob) update(fn func(*PackJob)) {
 	j.mu.Lock()
 	fn(&j.p)
