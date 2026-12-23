@@ -491,7 +491,7 @@ server {
 
 ## 测试
 
-CI（`.github/workflows/ci.yml`）除运行 Go 测试（带 `-race` 与覆盖率输出）、前端类型检查/构建与单测（输出覆盖率）、合成夹具 API/浏览器回归外，还会执行 `gofmt` 检查、`go vet ./...`、ESLint/Prettier 检查以及 i18n 完整性单测；提交前可先在本地运行 `gofmt -l *.go`、`go vet ./...`、`pnpm run lint`、`pnpm run format:check`、`pnpm --dir web/admin test` 与 `pnpm --dir web/runtime test`。
+CI（`.github/workflows/ci.yml`）除运行 Go 测试（带 `-race` 与覆盖率输出）、前端类型检查/构建与单测（输出覆盖率）、合成夹具 API/浏览器回归外，还会执行 `gofmt` 检查、`go vet ./...`、ESLint/Prettier 检查以及 i18n 完整性单测；管理端构建完成后还会通过 `web/admin/scripts/check-bundle.mjs` 检查入口包/启动 gzip/总 JS 与 CSS 预算，并确认每个路由视图都独立分块。提交前可先在本地运行 `gofmt -l *.go`、`go vet ./...`、`pnpm run lint`、`pnpm run format:check`、`pnpm --dir web/admin test` 与 `pnpm --dir web/runtime test`。
 
 ```powershell
 go test ./...                       # Go 单元/集成测试（无需真实游戏）
