@@ -136,11 +136,6 @@ function move(delta: number) {
 }
 
 function onWindowKeydown(event: KeyboardEvent) {
-  if ((event.ctrlKey || event.metaKey) && event.key.toLowerCase() === "k") {
-    event.preventDefault();
-    open.value = !open.value;
-    return;
-  }
   if (open.value && event.key === "Escape") {
     event.preventDefault();
     close();

@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, defineAsyncComponent, ref, watch } from "vue";
+import { computed, defineAsyncComponent, onBeforeUnmount, onMounted, ref, watch } from "vue";
 import { useRoute, useRouter } from "vue-router";
 import {
   ArrowDown,
@@ -38,6 +38,15 @@ const router = useRouter();
 const bare = computed(() => !!route.meta.bare);
 const elLocale = computed(() => (locale.value === "en" ? enLocale : zhCn));
 const commandPaletteOpen = ref(false);
+
+function onGlobalKeydown(event: KeyboardEvent) {
+  if ((event.ctrlKey || event.metaKey) && event.key.toLowerCase() === "k") {
+    event.preventDefault();
+    commandPaletteOpen.value = !commandPaletteOpen.value;
+  }
+}
+onMounted(() => window.addEventListener("keydown", onGlobalKeydown));
+onBeforeUnmount(() => window.removeEventListener("keydown", onGlobalKeydown));
 
 const passwordVisible = ref(false);
 const totpVisible = ref(false);
@@ -282,7 +291,7 @@ watch(
       <AccountTotpDialog v-if="totpVisible" v-model="totpVisible" />
       <AccountStorageDialog v-if="storageVisible" v-model="storageVisible" />
       <AccountSessionsDialog v-if="sessionsVisible" v-model="sessionsVisible" />
-      <CommandPalette v-if="commandPaletteOpen" v-model="commandPaletteOpen" />
+      <CommandPalette v-model="commandPaletteOpen" />
     </div>
   </el-config-provider>
 </template>
