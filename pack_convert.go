@@ -8,7 +8,9 @@ import (
 	"net/http"
 	"os"
 	"path/filepath"
+	"strings"
 	"sync"
+	"time"
 )
 
 type PackJob struct {
@@ -78,7 +80,10 @@ func (a *App) handleAdminPackGame(w http.ResponseWriter, r *http.Request, admin 
 		writeError(w, 409, "游戏已经是压缩包存储")
 		return
 	}
-	if kind == storageKindTar() {
+	var gfs gameFS
+	var uploadBucket, uploadKey, targetRoot string
+	switch kind {
+	case storageKindTar():
 		if isPackRootPath(g.RootPath) {
 			writeError(w, 409, "对象存储中的 TAR 压缩包暂不支持网页直接转换；请使用离线 pack 命令")
 			return
@@ -87,15 +92,55 @@ func (a *App) handleAdminPackGame(w http.ResponseWriter, r *http.Request, admin 
 			writeError(w, 409, "原游戏压缩包已不存在："+g.RootPath)
 			return
 		}
-	} else if kind == storageKindS3() {
-		writeError(w, 409, "对象存储游戏暂不支持直接转换；请转换本地原目录后再上传，或使用离线 pack 命令")
-		return
-	} else if !dirExists(g.RootPath) {
-		writeError(w, 409, "游戏原目录不存在："+g.RootPath)
-		return
+	case storageKindS3():
+		if a.s3 == nil || !a.cfg.s3Configured() {
+			writeError(w, 400, "对象存储未配置")
+			return
+		}
+		fs, err := a.gameStorageFor(g)
+		if err != nil {
+			writeError(w, 409, storageStatusMessage(err))
+			return
+		}
+		gfs = fs
+		bucket := strings.TrimSpace(g.S3Bucket)
+		if bucket == "" {
+			if b, _, ok := parseS3Ref(g.RootPath); ok {
+				bucket = b
+			}
+		}
+		if bucket == "" {
+			bucket = a.cfg.S3Bucket
+		}
+		uploadBucket = bucket
+		uploadKey = joinGameRel(a.cfg.S3Prefix, g.Key+".rmopk")
+		targetRoot = canonicalS3Root(bucket, uploadKey)
+	default:
+		if !dirExists(g.RootPath) {
+			writeError(w, 409, "游戏原目录不存在："+g.RootPath)
+			return
+		}
 	}
 	outPath := filepath.Join(a.cfg.packDir(), g.Key+".rmopk")
-	if other, err := a.store.GetGameByRoot(outPath); err == nil && other.ID != g.ID {
+	displayPath := outPath
+	if targetRoot != "" {
+		displayPath = targetRoot
+		if other, err := a.store.GetGameByRoot(targetRoot); err == nil && other.ID != g.ID {
+			writeError(w, 409, "目标压缩包路径已被其他游戏占用："+targetRoot)
+			return
+		}
+		if games, err := a.store.ListGames(true); err == nil {
+			for _, other := range games {
+				if other.ID == g.ID || normalizeStorageKind(other.StorageKind) != storageKindS3() || other.S3Bucket != uploadBucket {
+					continue
+				}
+				if s3PrefixesOverlap(uploadKey, normalizeObjectPrefix(other.S3Prefix)) {
+					writeError(w, 409, "目标对象路径与其他游戏的对象前缀重叠："+targetRoot)
+					return
+				}
+			}
+		}
+	} else if other, err := a.store.GetGameByRoot(outPath); err == nil && other.ID != g.ID {
 		writeError(w, 409, "目标压缩包路径已被其他游戏占用："+outPath)
 		return
 	}
@@ -110,17 +155,17 @@ func (a *App) handleAdminPackGame(w http.ResponseWriter, r *http.Request, admin 
 	}
 	job := &packJob{p: PackJob{
 		GameID: g.ID, GameName: g.Name, Status: "running",
-		OutputPath: outPath, StartedAt: now(),
+		OutputPath: displayPath, StartedAt: now(),
 	}}
 	a.packJobs[g.ID] = job
 	a.packMu.Unlock()
 	adminCopy := admin
 	ip := a.clientIP(r)
-	go a.runPackJob(job, g, adminCopy, ip, outPath)
+	go a.runPackJob(job, g, adminCopy, ip, outPath, gfs, uploadBucket, uploadKey, targetRoot)
 	writeJSON(w, 202, map[string]any{"job": job.snapshot()})
 }
 
-func (a *App) runPackJob(job *packJob, g Game, admin User, ip, outPath string) {
+func (a *App) runPackJob(job *packJob, g Game, admin User, ip, outPath string, gfs gameFS, uploadBucket, uploadKey, targetRoot string) {
 	fail := func(err error) {
 		msg := truncateUTF8(err.Error(), 500)
 		job.update(func(p *PackJob) {
@@ -130,7 +175,7 @@ func (a *App) runPackJob(job *packJob, g Game, admin User, ip, outPath string) {
 		})
 		log.Printf("pack game %d (%s) failed: %v", g.ID, g.Name, err)
 	}
-	res, err := PackToFile(context.Background(), g.RootPath, outPath, packBuildOptions{
+	opts := packBuildOptions{
 		Write: packWriteOptions{Compress: "auto"},
 		Force: true,
 		Progress: func(files int, bytes int64) {
@@ -139,7 +184,14 @@ func (a *App) runPackJob(job *packJob, g Game, admin User, ip, outPath string) {
 				p.ProcessedBytes = bytes
 			})
 		},
-	})
+	}
+	var res packBuildResult
+	var err error
+	if gfs != nil {
+		res, err = PackGameFSToFile(context.Background(), gfs, outPath, opts)
+	} else {
+		res, err = PackToFile(context.Background(), g.RootPath, outPath, opts)
+	}
 	if err != nil {
 		fail(fmt.Errorf("打包失败：%w", err))
 		return
@@ -148,7 +200,45 @@ func (a *App) runPackJob(job *packJob, g Game, admin User, ip, outPath string) {
 		fail(errors.New("游戏目录中没有可打包的运行文件"))
 		return
 	}
-	if err := a.store.SwitchGameStoragePack(g.ID, res.Output, res.WebRoot, res.WebPrefix); err != nil {
+	rootPath, webRoot := res.Output, res.WebRoot
+	if uploadKey != "" {
+		defer os.Remove(outPath)
+		f, err := os.Open(outPath)
+		if err != nil {
+			fail(fmt.Errorf("读取本地压缩包失败：%w", err))
+			return
+		}
+		st, err := f.Stat()
+		if err != nil || !st.Mode().IsRegular() {
+			f.Close()
+			fail(errors.New("压缩包文件不存在或不是普通文件"))
+			return
+		}
+		size := st.Size()
+		uploadErr := a.s3.Upload(context.Background(), uploadBucket, uploadKey, f, size)
+		f.Close()
+		if uploadErr != nil {
+			fail(fmt.Errorf("上传压缩包 %s 失败：%w", uploadKey, uploadErr))
+			return
+		}
+		verifyCtx, verifyCancel := context.WithTimeout(context.Background(), 2*time.Minute)
+		meta, verifyErr := a.s3.HeadObject(verifyCtx, uploadBucket, uploadKey)
+		verifyCancel()
+		if verifyErr != nil {
+			fail(fmt.Errorf("核对已上传压缩包失败：%w", verifyErr))
+			return
+		}
+		if meta.Size != size {
+			fail(fmt.Errorf("校验失败：对象大小不一致（本地 %d，远端 %d）", size, meta.Size))
+			return
+		}
+		rootPath = targetRoot
+		webRoot = packPathDisplay(targetRoot, res.WebPrefix)
+		if err := a.store.SwitchGameStorageArchive(g.ID, storageKindPack(), rootPath, webRoot, res.WebPrefix); err != nil {
+			fail(fmt.Errorf("保存存储切换失败：%w", err))
+			return
+		}
+	} else if err := a.store.SwitchGameStoragePack(g.ID, rootPath, webRoot, res.WebPrefix); err != nil {
 		fail(fmt.Errorf("保存存储切换失败：%w", err))
 		return
 	}
@@ -162,7 +252,7 @@ func (a *App) runPackJob(job *packJob, g Game, admin User, ip, outPath string) {
 		p.FinishedAt = now()
 	})
 	detail := fmt.Sprintf("%s：打包 %d 个文件（%d 字节，包体 %d 字节）并切换到 %s",
-		g.Name, res.Files, res.TotalBytes, res.StoredBytes, res.Output)
+		g.Name, res.Files, res.TotalBytes, res.StoredBytes, rootPath)
 	a.store.AddAudit(&admin.ID, admin.Username, "game_pack", detail, ip)
-	log.Printf("game %s (#%d) converted to pack: %s (%d files, %d bytes)", g.Name, g.ID, res.Output, res.Files, res.TotalBytes)
+	log.Printf("game %s (#%d) converted to pack: %s (%d files, %d bytes)", g.Name, g.ID, rootPath, res.Files, res.TotalBytes)
 }

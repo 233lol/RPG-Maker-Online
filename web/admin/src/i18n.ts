@@ -982,6 +982,8 @@ const en: Record<string, string> = {
     "Upload a zip / 7z (or tar) game archive, convert it to .rmopk and register it as a game",
   "已上传并创建游戏：{name}": "Uploaded archive and created game: {name}",
   "上传压缩包失败": "Failed to upload archive",
+  "将把对象存储中的游戏目录打包为 .rmopk 单个对象并切换到压缩包读取；原对象目录会保留，打包和上传期间请勿关闭服务。":
+    "The game directory in object storage will be packed into a single .rmopk object and the game will switch to reading the pack; the original objects are kept. Do not stop the server while packing and uploading.",
 };
 
 export function t(zh: string, vars?: Record<string, string | number>): string {

@@ -144,15 +144,24 @@ async function loadPackJob() {
   }
 }
 
+const packConfirmMessage = computed(() => {
+  if (isS3.value) {
+    return t(
+      "将把对象存储中的游戏目录打包为 .rmopk 单个对象并切换到压缩包读取；原对象目录会保留，打包和上传期间请勿关闭服务。"
+    );
+  }
+  return t(
+    "将把本地游戏目录打包为 .rmopk 文件（跳过 save/、cheat-settings/ 与隐藏/节点模块）并切换到压缩包存储。原目录会完整保留但切换后不再读取；“导入原目录存档”会不可用。"
+  );
+});
+
 async function startPack() {
   try {
-    await ElMessageBox.confirm(
-      t(
-        "将把本地游戏目录打包为 .rmopk 文件（跳过 save/、cheat-settings/ 与隐藏/节点模块）并切换到压缩包存储。原目录会完整保留但切换后不再读取；“导入原目录存档”会不可用。"
-      ),
-      t("转换为压缩包"),
-      { type: "warning", confirmButtonText: t("开始转换"), cancelButtonText: t("取消") }
-    );
+    await ElMessageBox.confirm(packConfirmMessage.value, t("转换为压缩包"), {
+      type: "warning",
+      confirmButtonText: t("开始转换"),
+      cancelButtonText: t("取消"),
+    });
   } catch {
     return;
   }
@@ -492,7 +501,7 @@ watch(
           <span>{{ t("导入原目录存档") }}</span>
         </el-button>
         <el-button
-          v-if="!isS3 && !isPack && !packOnS3"
+          v-if="!isPack && !(isTar && packOnS3)"
           type="primary"
           plain
           :loading="packStarting"
