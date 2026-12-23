@@ -26,16 +26,17 @@ const (
 
 // UserTOTP is the private two-factor state of a user. It is never serialized.
 type UserTOTP struct {
-	Secret   string
-	Enabled  bool
-	Recovery string
+	Secret      string
+	Enabled     bool
+	Recovery    string
+	LastCounter int64
 }
 
 func (s *Store) GetUserTOTP(userID int64) (UserTOTP, error) {
 	var t UserTOTP
 	var enabled int
-	err := s.rdb().QueryRow(`SELECT totp_secret,totp_enabled,totp_recovery FROM users WHERE id=?`, userID).
-		Scan(&t.Secret, &enabled, &t.Recovery)
+	err := s.rdb().QueryRow(`SELECT totp_secret,totp_enabled,totp_recovery,totp_last_counter FROM users WHERE id=?`, userID).
+		Scan(&t.Secret, &enabled, &t.Recovery, &t.LastCounter)
 	if errors.Is(err, sql.ErrNoRows) {
 		return t, errNotFound
 	}
@@ -46,14 +47,30 @@ func (s *Store) GetUserTOTP(userID int64) (UserTOTP, error) {
 // SetUserTOTPSecret stores a pending (not yet enabled) TOTP secret and clears
 // any previous recovery codes.
 func (s *Store) SetUserTOTPSecret(userID int64, secret string) error {
-	_, err := s.db.Exec(`UPDATE users SET totp_secret=?, totp_enabled=0, totp_recovery='' WHERE id=?`, secret, userID)
+	_, err := s.db.Exec(`UPDATE users SET totp_secret=?, totp_enabled=0, totp_recovery='', totp_last_counter=0 WHERE id=?`, secret, userID)
 	return err
 }
 
+// ConsumeUserTOTPCounter records the matched TOTP time step and reports whether
+// it was newer than the last accepted step, preventing replay of a code within
+// its validity window.
+func (s *Store) ConsumeUserTOTPCounter(userID, counter int64) (bool, error) {
+	res, err := s.db.Exec(`UPDATE users SET totp_last_counter=? WHERE id=? AND totp_last_counter < ?`, counter, userID, counter)
+	if err != nil {
+		return false, err
+	}
+	n, err := res.RowsAffected()
+	if err != nil {
+		return false, err
+	}
+	return n > 0, nil
+}
+
 // EnableUserTOTP activates a previously stored secret and saves hashed
-// single-use recovery codes.
-func (s *Store) EnableUserTOTP(userID int64, recovery string) error {
-	_, err := s.db.Exec(`UPDATE users SET totp_enabled=1, totp_recovery=? WHERE id=? AND totp_secret<>''`, recovery, userID)
+// single-use recovery codes. counter is the TOTP step verified during
+// enrollment and is recorded so the same code cannot be reused at login.
+func (s *Store) EnableUserTOTP(userID int64, recovery string, counter int64) error {
+	_, err := s.db.Exec(`UPDATE users SET totp_enabled=1, totp_recovery=?, totp_last_counter=? WHERE id=? AND totp_secret<>''`, recovery, counter, userID)
 	return err
 }
 
@@ -63,7 +80,7 @@ func (s *Store) UpdateUserTOTPRecovery(userID int64, recovery string) error {
 }
 
 func (s *Store) DisableUserTOTP(userID int64) error {
-	_, err := s.db.Exec(`UPDATE users SET totp_secret='', totp_enabled=0, totp_recovery='' WHERE id=?`, userID)
+	_, err := s.db.Exec(`UPDATE users SET totp_secret='', totp_enabled=0, totp_recovery='', totp_last_counter=0 WHERE id=?`, userID)
 	return err
 }
 
@@ -140,29 +157,34 @@ func totpCodeAt(secret string, t time.Time) (string, error) {
 	return totpCodeForCounter(key, uint64(t.Unix()/totpPeriod)), nil
 }
 
-// verifyTOTPAt accepts the current time step and one step in either direction
-// to tolerate small clock skew between the server and the authenticator.
-func verifyTOTPAt(secret, code string, t time.Time) bool {
+// verifyTOTPCounter checks the current time step and one step in either
+// direction (to tolerate small clock skew) and returns the matched step.
+func verifyTOTPCounter(secret, code string, t time.Time) (int64, bool) {
 	code = strings.TrimSpace(code)
 	if len(code) != totpDigits || !isAllDigits(code) {
-		return false
+		return 0, false
 	}
 	key, err := decodeTOTPSecret(secret)
 	if err != nil {
-		return false
+		return 0, false
 	}
 	counter := t.Unix() / totpPeriod
-	matched := false
+	matched := int64(-1)
 	for _, delta := range []int64{-1, 0, 1} {
 		if counter+delta < 0 {
 			continue
 		}
 		want := totpCodeForCounter(key, uint64(counter+delta))
 		if subtle.ConstantTimeCompare([]byte(code), []byte(want)) == 1 {
-			matched = true
+			matched = counter + delta
 		}
 	}
-	return matched
+	return matched, matched >= 0
+}
+
+func verifyTOTPAt(secret, code string, t time.Time) bool {
+	_, ok := verifyTOTPCounter(secret, code, t)
+	return ok
 }
 
 func isAllDigits(s string) bool {
@@ -303,7 +325,14 @@ func (a *App) handleLoginTOTP(w http.ResponseWriter, r *http.Request) {
 	usedRecovery := false
 	valid := false
 	if len(req.Code) == totpDigits && isAllDigits(req.Code) {
-		valid = verifyTOTPAt(totp.Secret, req.Code, time.Now())
+		if counter, ok := verifyTOTPCounter(totp.Secret, req.Code, time.Now()); ok {
+			consumed, err := a.store.ConsumeUserTOTPCounter(u.ID, counter)
+			if err != nil {
+				writeError(w, 500, "数据库错误")
+				return
+			}
+			valid = consumed
+		}
 	} else if remaining, ok := consumeRecoveryCode(totp.Recovery, req.Code); ok {
 		if err := a.store.UpdateUserTOTPRecovery(u.ID, remaining); err != nil {
 			writeError(w, 500, "更新恢复码失败")
@@ -400,7 +429,8 @@ func (a *App) handleMeTOTP(w http.ResponseWriter, r *http.Request) {
 			writeError(w, 400, "请先生成两步验证密钥")
 			return
 		}
-		if !verifyTOTPAt(totp.Secret, code, time.Now()) {
+		counter, ok := verifyTOTPCounter(totp.Secret, code, time.Now())
+		if !ok {
 			writeError(w, 400, "验证码不正确")
 			return
 		}
@@ -409,7 +439,7 @@ func (a *App) handleMeTOTP(w http.ResponseWriter, r *http.Request) {
 			writeError(w, 500, "生成恢复码失败")
 			return
 		}
-		if err := a.store.EnableUserTOTP(u.ID, hashes); err != nil {
+		if err := a.store.EnableUserTOTP(u.ID, hashes, counter); err != nil {
 			writeError(w, 500, "启用两步验证失败")
 			return
 		}

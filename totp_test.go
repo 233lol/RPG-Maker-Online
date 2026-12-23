@@ -32,10 +32,12 @@ func TestTOTPVectors(t *testing.T) {
 	if verifyTOTPAt(secret, "000000", time.Unix(59, 0)) {
 		t.Fatal("wrong TOTP code accepted")
 	}
-	if verifyTOTPAt("not-base32!!", "123456", time.Unix(59, 0)) {
+	if matched, ok := verifyTOTPCounter(secret, "287082", time.Unix(59, 0)); !ok || matched != 1 {
+		t.Fatalf("verifyTOTPCounter = %d, %v; want 1, true", matched, ok)
+	}
+	if _, ok := verifyTOTPCounter("not-base32!!", "123456", time.Unix(59, 0)); ok {
 		t.Fatal("malformed secret accepted")
 	}
-
 	codes, hashes, err := generateRecoveryCodes()
 	if err != nil {
 		t.Fatal(err)
@@ -118,6 +120,16 @@ func TestTOTPEnrollmentAndLoginFlow(t *testing.T) {
 		t.Fatalf("unexpected enable payload: %+v", enabled)
 	}
 	recoveryCodes := enabled.RecoveryCodes
+	admin, err := env.store.GetUserByUsername("admin")
+	if err != nil {
+		t.Fatal(err)
+	}
+	resetCounter := func() {
+		t.Helper()
+		if _, err := env.store.db.Exec(`UPDATE users SET totp_last_counter=0 WHERE id=?`, admin.ID); err != nil {
+			t.Fatal(err)
+		}
+	}
 
 	// /me reflects the enabled flag, but never leaks the secret.
 	res = env.request(http.MethodGet, "localhost", "/api/v1/me", nil, []*http.Cookie{env.cookie}, nil)
@@ -160,6 +172,7 @@ func TestTOTPEnrollmentAndLoginFlow(t *testing.T) {
 	res.Body.Close()
 
 	// Correct code completes login and issues a session cookie.
+	resetCounter()
 	res = post("/api/v1/login/totp", map[string]string{"challenge": challenge, "code": codeNow()}, nil)
 	if res.StatusCode != 200 {
 		t.Fatalf("totp login status=%d body=%s", res.StatusCode, readBody(t, res))
@@ -182,6 +195,18 @@ func TestTOTPEnrollmentAndLoginFlow(t *testing.T) {
 	res = post("/api/v1/login/totp", map[string]string{"challenge": challenge, "code": codeNow()}, nil)
 	if res.StatusCode != 401 {
 		t.Fatalf("reused challenge status=%d body=%s", res.StatusCode, readBody(t, res))
+	}
+	res.Body.Close()
+
+	// The same TOTP code cannot be replayed on a fresh challenge.
+	res = post("/api/v1/login", creds, nil)
+	var replayResp struct {
+		Challenge string `json:"challenge"`
+	}
+	decode(res, &replayResp)
+	res = post("/api/v1/login/totp", map[string]string{"challenge": replayResp.Challenge, "code": codeNow()}, nil)
+	if res.StatusCode != 401 {
+		t.Fatalf("replayed TOTP code status=%d body=%s", res.StatusCode, readBody(t, res))
 	}
 	res.Body.Close()
 
@@ -214,6 +239,7 @@ func TestTOTPEnrollmentAndLoginFlow(t *testing.T) {
 	}
 	res.Body.Close()
 	// The failed attempt did not consume the challenge; a valid TOTP still works.
+	resetCounter()
 	res = post("/api/v1/login/totp", map[string]string{"challenge": challengeResp3.Challenge, "code": codeNow()}, nil)
 	if res.StatusCode != 200 {
 		t.Fatalf("totp login after failed recovery status=%d body=%s", res.StatusCode, readBody(t, res))
@@ -247,6 +273,35 @@ func TestTOTPEnrollmentAndLoginFlow(t *testing.T) {
 	}
 }
 
+func TestTOTPCounterReplayProtection(t *testing.T) {
+	env := newTestEnv(t)
+	env.setupAndRegister()
+	admin, err := env.store.GetUserByUsername("admin")
+	if err != nil {
+		t.Fatal(err)
+	}
+	secret := "GEZDGNBVGY3TQOJQGEZDGNBVGY3TQOJQ"
+	if err := env.store.SetUserTOTPSecret(admin.ID, secret); err != nil {
+		t.Fatal(err)
+	}
+	counter, ok := verifyTOTPCounter(secret, "287082", time.Unix(59, 0))
+	if !ok || counter != 1 {
+		t.Fatalf("verifyTOTPCounter = %d, %v", counter, ok)
+	}
+	if err := env.store.EnableUserTOTP(admin.ID, "", counter); err != nil {
+		t.Fatal(err)
+	}
+	if consumed, err := env.store.ConsumeUserTOTPCounter(admin.ID, counter); err != nil || consumed {
+		t.Fatalf("enrollment counter replay consumed=%v err=%v", consumed, err)
+	}
+	if consumed, err := env.store.ConsumeUserTOTPCounter(admin.ID, counter+1); err != nil || !consumed {
+		t.Fatalf("newer counter consumed=%v err=%v", consumed, err)
+	}
+	if consumed, err := env.store.ConsumeUserTOTPCounter(admin.ID, counter); err != nil || consumed {
+		t.Fatalf("older counter replay consumed=%v err=%v", consumed, err)
+	}
+}
+
 func TestTOTPLockoutAcrossIPs(t *testing.T) {
 	env := newTestEnv(t)
 	env.setupAndRegister()
@@ -259,7 +314,7 @@ func TestTOTPLockoutAcrossIPs(t *testing.T) {
 	if err := env.store.SetUserTOTPSecret(admin.ID, "GEZDGNBVGY3TQOJQGEZDGNBVGY3TQOJQ"); err != nil {
 		t.Fatal(err)
 	}
-	if err := env.store.EnableUserTOTP(admin.ID, ""); err != nil {
+	if err := env.store.EnableUserTOTP(admin.ID, "", 0); err != nil {
 		t.Fatal(err)
 	}
 	if err := env.store.CreateLoginChallenge(sha256hex("lockout-challenge"), admin.ID, 5*time.Minute); err != nil {
@@ -327,7 +382,7 @@ func TestAdminResetTOTPAndChallengeCleanup(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := env.store.EnableUserTOTP(u.ID, hashes); err != nil {
+	if err := env.store.EnableUserTOTP(u.ID, hashes, 0); err != nil {
 		t.Fatal(err)
 	}
 

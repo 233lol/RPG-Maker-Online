@@ -563,7 +563,7 @@ func TestStatsStorageTOTPAndGroupsErrorBranches(t *testing.T) {
 		t.Fatalf("totp setup status=%d body=%s", res.StatusCode, readBody(t, res))
 	}
 	res.Body.Close()
-	if err := env.store.EnableUserTOTP(admin.ID, ""); err != nil {
+	if err := env.store.EnableUserTOTP(admin.ID, "", 0); err != nil {
 		t.Fatal(err)
 	}
 	for _, target := range []string{"/api/v1/me/totp/setup", "/api/v1/me/totp/enable"} {
