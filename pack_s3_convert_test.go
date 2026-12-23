@@ -124,6 +124,7 @@ func TestPackS3TarGameToS3Pack(t *testing.T) {
 	if g.StorageKind != storageKindTar() {
 		t.Fatalf("registered kind = %q", g.StorageKind)
 	}
+	getsBefore := fake.keyMethodCount("rmo/games/fixture.tar", "GET")
 
 	res := env.request(http.MethodPost, "localhost", "/api/v1/admin/games/"+jsonNumber(g.ID)+"/pack", nil, []*http.Cookie{env.cookie},
 		map[string]string{"Origin": "http://localhost"})
@@ -134,6 +135,11 @@ func TestPackS3TarGameToS3Pack(t *testing.T) {
 	job := waitPackJob(t, env, g.ID)
 	if job.Status != "done" {
 		t.Fatalf("pack job = %+v", job)
+	}
+	// Streaming the tar sequentially takes two full-object reads instead of
+	// one range request per file.
+	if got := fake.keyMethodCount("rmo/games/fixture.tar", "GET") - getsBefore; got > 3 {
+		t.Fatalf("tar conversion issued %d GET requests; want sequential streaming", got)
 	}
 	stored, err := env.store.GetGame(g.ID)
 	if err != nil {
