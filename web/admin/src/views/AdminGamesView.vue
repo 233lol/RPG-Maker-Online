@@ -289,11 +289,13 @@ interface ArchiveUploadState {
   phase: "uploading" | "converting" | "done" | "failed";
   uploadPercent: number;
   job: ArchiveUploadJob | null;
+  sessionId?: string;
   error?: string;
 }
 
 const archiveInput = ref<HTMLInputElement | null>(null);
 const archiveUpload = ref<ArchiveUploadState | null>(null);
+const archiveCancelled = ref(false);
 const archiveBusy = computed(() => archiveUpload.value?.phase === "uploading" || archiveUpload.value?.phase === "converting");
 const maxArchiveBytes = computed(() => (info.value?.max_archive_upload_mb || 4096) * 1024 * 1024);
 const archivePercent = computed(() => {
@@ -422,7 +424,11 @@ function xhrErrorMessage(data: any, status: number): string {
 // Uploads the archive in resumable chunks: progress is stored on the server
 // (offset via X-RMO-Offset) and the session ID is kept in localStorage so a
 // transient network failure or page reload can continue from the last chunk.
-async function uploadArchiveResumable(file: File, onProgress: (percent: number) => void): Promise<{ job: ArchiveUploadJob }> {
+async function uploadArchiveResumable(
+  file: File,
+  onProgress: (percent: number) => void,
+  onSession: (id: string) => void
+): Promise<{ job: ArchiveUploadJob }> {
   let session: ArchiveUploadSession | null = null;
   const saved = loadArchiveUploadSession(file);
   if (saved) {
@@ -449,11 +455,13 @@ async function uploadArchiveResumable(file: File, onProgress: (percent: number) 
     session = res.data.upload;
     saveArchiveUploadSession(file, session.id);
   }
+  onSession(session.id);
   const report = (received: number) => onProgress(Math.min(100, Math.round((received / file.size) * 100)));
   let offset = session.received || 0;
   report(offset);
   let failures = 0;
   while (offset < file.size) {
+    if (archiveCancelled.value) throw new Error(t("已取消上传"));
     const end = Math.min(file.size, offset + ARCHIVE_UPLOAD_CHUNK_SIZE);
     const chunk = file.slice(offset, end);
     try {
@@ -504,6 +512,7 @@ async function uploadArchiveResumable(file: File, onProgress: (percent: number) 
       }
     }
   }
+  if (archiveCancelled.value) throw new Error(t("已取消上传"));
   const complete = await xhrRequest<{ job: ArchiveUploadJob }>(
     "POST",
     `/api/v1/admin/games/upload/sessions/${encodeURIComponent(session.id)}/complete`
@@ -558,19 +567,47 @@ async function onGameArchiveSelected(ev: Event) {
     return;
   }
   stopArchivePolling();
+  archiveCancelled.value = false;
   archiveUpload.value = { filename: file.name, phase: "uploading", uploadPercent: 0, job: null };
   try {
-    const res = await uploadArchiveResumable(file, (pct) => {
-      const cur = archiveUpload.value;
-      if (cur && cur.phase === "uploading") archiveUpload.value = { ...cur, uploadPercent: pct };
-    });
+    const res = await uploadArchiveResumable(
+      file,
+      (pct) => {
+        const cur = archiveUpload.value;
+        if (cur && cur.phase === "uploading") archiveUpload.value = { ...cur, uploadPercent: pct };
+      },
+      (id) => {
+        const cur = archiveUpload.value;
+        if (cur && cur.phase === "uploading") archiveUpload.value = { ...cur, sessionId: id };
+      }
+    );
+    if (archiveCancelled.value) return;
     archiveUpload.value = { filename: res.job.filename, phase: "converting", uploadPercent: 100, job: res.job };
     startArchivePolling(res.job.id);
     void pollArchiveJob(res.job.id);
   } catch (e: any) {
+    if (archiveCancelled.value) {
+      archiveUpload.value = null;
+      return;
+    }
     const msg = e?.message || t("上传压缩包失败");
     archiveUpload.value = { filename: file.name, phase: "failed", uploadPercent: 0, job: null, error: msg };
     ElMessage.error(msg);
+  }
+}
+
+async function cancelArchiveUpload() {
+  const cur = archiveUpload.value;
+  if (!cur || cur.phase !== "uploading") return;
+  archiveCancelled.value = true;
+  clearArchiveUploadSession();
+  archiveUpload.value = null;
+  if (cur.sessionId) {
+    try {
+      await xhrRequest("DELETE", `/api/v1/admin/games/upload/sessions/${encodeURIComponent(cur.sessionId)}`);
+    } catch {
+      /* the session also expires automatically */
+    }
   }
 }
 
@@ -740,7 +777,10 @@ async function onRestoreFileSelected(ev: Event) {
           <strong>{{ archiveUpload.filename }}</strong>
           <span class="archive-phase">{{ archivePhaseLabel(archiveUpload.phase) }}</span>
         </div>
-        <el-button v-if="!archiveBusy" link type="primary" @click="archiveUpload = null">{{ t("关闭") }}</el-button>
+        <el-button v-if="archiveUpload.phase === 'uploading'" link type="danger" @click="cancelArchiveUpload">{{
+          t("取消上传")
+        }}</el-button>
+        <el-button v-else-if="!archiveBusy" link type="primary" @click="archiveUpload = null">{{ t("关闭") }}</el-button>
       </div>
       <el-progress
         :percentage="archivePercent"

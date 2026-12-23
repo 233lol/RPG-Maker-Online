@@ -154,6 +154,8 @@ func (a *App) handleArchiveUploadSession(w http.ResponseWriter, r *http.Request,
 		a.handleArchiveUploadChunk(w, r, session)
 	case action == "complete" && r.Method == http.MethodPost:
 		a.handleArchiveUploadComplete(w, r, admin, session)
+	case action == "" && r.Method == http.MethodDelete:
+		a.handleCancelArchiveUploadSession(w, r, session)
 	default:
 		writeError(w, 405, "method not allowed")
 	}
@@ -250,4 +252,19 @@ func (a *App) handleArchiveUploadComplete(w http.ResponseWriter, r *http.Request
 	ip := a.clientIP(r)
 	go a.runArchiveUploadJob(job, tmpDir, tmpPath, info.Filename, outPath, info.Size, adminCopy, ip)
 	writeJSON(w, 202, map[string]any{"job": job.snapshot()})
+}
+
+func (a *App) handleCancelArchiveUploadSession(w http.ResponseWriter, r *http.Request, session *archiveUploadSession) {
+	session.mu.Lock()
+	defer session.mu.Unlock()
+	a.archiveUploadMu.Lock()
+	if a.archiveUploadSessions[session.info.ID] != session {
+		a.archiveUploadMu.Unlock()
+		writeError(w, 404, "上传会话不存在或已过期")
+		return
+	}
+	delete(a.archiveUploadSessions, session.info.ID)
+	a.archiveUploadMu.Unlock()
+	_ = os.RemoveAll(session.tmpDir)
+	writeJSON(w, 200, map[string]any{"ok": true})
 }

@@ -359,3 +359,43 @@ func TestCleanupExpiredArchiveUploadSessions(t *testing.T) {
 		t.Fatalf("recent session temp dir should be kept: %v", err)
 	}
 }
+
+func TestCancelArchiveUploadSession(t *testing.T) {
+	env := newTestEnv(t)
+	env.setupAndRegister()
+	res := initArchiveUpload(env, "cancel.zip", 16)
+	if res.StatusCode != 201 {
+		t.Fatalf("init status=%d body=%s", res.StatusCode, readBody(t, res))
+	}
+	var initResp struct {
+		Upload ArchiveUploadSession `json:"upload"`
+	}
+	if err := json.NewDecoder(res.Body).Decode(&initResp); err != nil {
+		t.Fatal(err)
+	}
+	res.Body.Close()
+	session := initResp.Upload
+	sess := env.app.getArchiveUploadSession(session.ID)
+	if sess == nil {
+		t.Fatal("session missing")
+	}
+	tmpDir := sess.tmpDir
+	res = env.request(http.MethodDelete, "localhost", "/api/v1/admin/games/upload/sessions/"+session.ID, nil, []*http.Cookie{env.cookie}, map[string]string{"Origin": "http://localhost"})
+	if res.StatusCode != 200 {
+		t.Fatalf("cancel status=%d body=%s", res.StatusCode, readBody(t, res))
+	}
+	res.Body.Close()
+	if _, err := os.Stat(tmpDir); !os.IsNotExist(err) {
+		t.Fatalf("cancelled session temp dir should be removed: %v", err)
+	}
+	res = env.request(http.MethodGet, "localhost", "/api/v1/admin/games/upload/sessions/"+session.ID, nil, []*http.Cookie{env.cookie}, nil)
+	if res.StatusCode != 404 {
+		t.Fatalf("cancelled session status=%d, want 404", res.StatusCode)
+	}
+	res.Body.Close()
+	res = putArchiveChunk(env, session.ID, 0, make([]byte, 4))
+	if res.StatusCode != 404 {
+		t.Fatalf("chunk after cancel status=%d, want 404", res.StatusCode)
+	}
+	res.Body.Close()
+}
