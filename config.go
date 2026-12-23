@@ -76,6 +76,8 @@ type Config struct {
 	LongOperationTimeoutMinutes  int
 	ArchiveUploadTimeoutMinutes  int
 	GameStreamIdleTimeoutMinutes int
+	PackPrefetchWorkers          int
+	PackPrefetchMaxMB            int
 }
 
 func (c Config) s3Configured() bool {
@@ -147,6 +149,28 @@ func (c Config) longOperationTimeout() time.Duration {
 		m = defaultLongOperationTimeoutMinutes
 	}
 	return time.Duration(m) * time.Minute
+}
+
+func (c Config) packPrefetchWorkers() int {
+	w := c.PackPrefetchWorkers
+	if w < 1 {
+		w = defaultPackPrefetchWorkers
+	}
+	if w > 32 {
+		w = 32
+	}
+	return w
+}
+
+func (c Config) packPrefetchMaxFile() int64 {
+	mb := c.PackPrefetchMaxMB
+	if mb < 1 {
+		return defaultPackPrefetchMaxFile
+	}
+	if mb > 256 {
+		mb = 256
+	}
+	return int64(mb) << 20
 }
 
 func (c Config) gameStreamIdleTimeout() time.Duration {
@@ -300,6 +324,8 @@ func loadConfig() Config {
 	flag.IntVar(&cfg.LongOperationTimeoutMinutes, "long-op-timeout-minutes", envInt("RMO_LONG_OP_TIMEOUT_MINUTES", defaultLongOperationTimeoutMinutes), "timeout in minutes for long operations such as backup restore/download and pack conversion")
 	flag.IntVar(&cfg.ArchiveUploadTimeoutMinutes, "archive-upload-timeout-minutes", envInt("RMO_ARCHIVE_UPLOAD_TIMEOUT_MINUTES", defaultArchiveUploadTimeoutMinutes), "request body read timeout in minutes for uploading game archives")
 	flag.IntVar(&cfg.GameStreamIdleTimeoutMinutes, "game-stream-idle-timeout-minutes", envNonNegInt("RMO_GAME_STREAM_IDLE_TIMEOUT_MINUTES", 0), "idle write timeout in minutes for large streamed game file downloads; 0 disables the limit")
+	flag.IntVar(&cfg.PackPrefetchWorkers, "pack-prefetch-workers", envInt("RMO_PACK_PREFETCH_WORKERS", defaultPackPrefetchWorkers), "concurrent prefetch workers when packing S3 directory games (1-32)")
+	flag.IntVar(&cfg.PackPrefetchMaxMB, "pack-prefetch-max-mb", envInt("RMO_PACK_PREFETCH_MAX_MB", defaultPackPrefetchMaxFile>>20), "maximum file size in MiB prefetched in parallel when packing S3 directory games; larger files stream sequentially")
 	flag.Parse()
 
 	if cfg.SnapshotLimit < 1 {

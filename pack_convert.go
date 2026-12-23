@@ -214,8 +214,10 @@ func (a *App) runPackJob(job *packJob, g Game, admin User, ip, outPath string, g
 		log.Printf("pack game %d (%s) failed: %v", g.ID, g.Name, err)
 	}
 	opts := packBuildOptions{
-		Write: packWriteOptions{Compress: "auto"},
-		Force: true,
+		Write:           packWriteOptions{Compress: "auto"},
+		Force:           true,
+		PrefetchWorkers: a.cfg.packPrefetchWorkers(),
+		PrefetchMaxFile: a.cfg.packPrefetchMaxFile(),
 		Progress: func(files int, bytes int64) {
 			job.update(func(p *PackJob) {
 				p.ProcessedFiles = files

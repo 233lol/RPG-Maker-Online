@@ -13,8 +13,8 @@ import (
 )
 
 const (
-	packPrefetchWorkers = 4
-	packPrefetchMaxFile = 8 << 20
+	defaultPackPrefetchWorkers = 4
+	defaultPackPrefetchMaxFile = 8 << 20
 )
 
 type packFSFile struct {
@@ -69,7 +69,18 @@ func PackGameFSToFile(ctx context.Context, gfs gameFS, outPath string, opts pack
 		return res, err
 	}
 	w.progress = opts.Progress
-	if err := addPackFSFilesConcurrent(ctx, gfs, w, files); err != nil {
+	workers := opts.PrefetchWorkers
+	if workers < 1 {
+		workers = defaultPackPrefetchWorkers
+	}
+	if workers > 32 {
+		workers = 32
+	}
+	maxFile := opts.PrefetchMaxFile
+	if maxFile <= 0 {
+		maxFile = defaultPackPrefetchMaxFile
+	}
+	if err := addPackFSFilesConcurrent(ctx, gfs, w, files, workers, maxFile); err != nil {
 		w.Abort()
 		return res, err
 	}
@@ -236,14 +247,14 @@ func collectPackFSFiles(ctx context.Context, gfs gameFS) ([]packFSFile, error) {
 	return out, nil
 }
 
-func fetchPackFSFile(ctx context.Context, gfs gameFS, f packFSFile, idx int) packPrefetchResult {
+func fetchPackFSFile(ctx context.Context, gfs gameFS, f packFSFile, idx int, maxFile int64) packPrefetchResult {
 	r := packPrefetchResult{idx: idx, rel: f.rel, name: f.name}
 	info, err := gfs.Stat(ctx, f.rel)
 	if err != nil {
 		r.err = err
 		return r
 	}
-	if info.Size > packPrefetchMaxFile {
+	if info.Size > maxFile {
 		r.big = true
 		r.info = info
 		return r
@@ -253,7 +264,7 @@ func fetchPackFSFile(ctx context.Context, gfs gameFS, f packFSFile, idx int) pac
 		r.err = err
 		return r
 	}
-	if openedInfo.Size > packPrefetchMaxFile {
+	if openedInfo.Size > maxFile {
 		_ = rc.Close()
 		r.big = true
 		r.info = openedInfo
@@ -280,21 +291,21 @@ func fetchPackFSFile(ctx context.Context, gfs gameFS, f packFSFile, idx int) pac
 // addPackFSFilesConcurrent prefetches small files with a sliding pipeline of
 // bounded workers and writes them in the original order. Files above
 // packPrefetchMaxFile are streamed sequentially to keep memory usage bounded.
-func addPackFSFilesConcurrent(ctx context.Context, gfs gameFS, w *packWriter, files []packFSFile) error {
+func addPackFSFilesConcurrent(ctx context.Context, gfs gameFS, w *packWriter, files []packFSFile, workers int, maxFile int64) error {
 	if len(files) == 0 {
 		return nil
 	}
 	ctx, cancel := context.WithCancel(ctx)
 	defer cancel()
 	jobs := make(chan int)
-	results := make(chan packPrefetchResult, packPrefetchWorkers)
+	results := make(chan packPrefetchResult, workers)
 	var wg sync.WaitGroup
-	for i := 0; i < packPrefetchWorkers; i++ {
+	for i := 0; i < workers; i++ {
 		wg.Add(1)
 		go func() {
 			defer wg.Done()
 			for idx := range jobs {
-				r := fetchPackFSFile(ctx, gfs, files[idx], idx)
+				r := fetchPackFSFile(ctx, gfs, files[idx], idx, maxFile)
 				select {
 				case results <- r:
 				case <-ctx.Done():

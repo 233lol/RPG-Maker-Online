@@ -41,9 +41,11 @@ type packBuildResult struct {
 }
 
 type packBuildOptions struct {
-	Write    packWriteOptions
-	Force    bool
-	Progress func(files int, bytes int64)
+	Write           packWriteOptions
+	Force           bool
+	Progress        func(files int, bytes int64)
+	PrefetchWorkers int
+	PrefetchMaxFile int64
 }
 
 func skipPackDirSegment(name string) bool {
