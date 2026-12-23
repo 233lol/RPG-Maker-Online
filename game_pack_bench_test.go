@@ -6,12 +6,16 @@ import (
 	"bytes"
 	"context"
 	"fmt"
+	"hash/crc32"
 	"io"
 	"math/rand"
 	"os"
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
+
+	"github.com/klauspost/compress/zstd"
 )
 
 type benchFormat struct {
@@ -36,7 +40,7 @@ type benchFixture struct {
 	mediaRel string
 }
 
-func newBenchFixture(b *testing.B) benchFixture {
+func newBenchFixture(b testing.TB) benchFixture {
 	b.Helper()
 	dir := filepath.Join(b.TempDir(), "BenchGame")
 	small := []byte(strings.Repeat(`[null,{"id":1,"name":"Start","note":"benchmark data"}],`, 600))
@@ -319,6 +323,80 @@ func BenchmarkPackReadLargeMedia(b *testing.B) {
 			}
 		})
 	}
+}
+
+func BenchmarkPackIndexColdLoad(b *testing.B) {
+	const count = 20000
+	pack := filepath.Join(b.TempDir(), "index-bench.rmopk")
+	w, err := newPackWriter(pack, packWriteOptions{Compress: "auto"})
+	if err != nil {
+		b.Fatal(err)
+	}
+	for i := 0; i < count; i++ {
+		name := fmt.Sprintf("www/data/group-%02d/map-%05d-%08x.json", i%37, i, uint32(i)*2654435761)
+		if err := w.Add(name, time.Unix(1700000000, 0), 2, strings.NewReader("{}")); err != nil {
+			b.Fatal(err)
+		}
+	}
+	if err := w.Close(); err != nil {
+		b.Fatal(err)
+	}
+	st, err := os.Stat(pack)
+	if err != nil {
+		b.Fatal(err)
+	}
+	b.Logf("index test pack: %d entries, %d bytes", count, st.Size())
+	ctx := context.Background()
+	b.Run("StreamingChunked", func(b *testing.B) {
+		b.ReportAllocs()
+		for i := 0; i < b.N; i++ {
+			idx, err := loadPackIndex(ctx, newLocalPackSource(pack), nil)
+			if err != nil || len(idx.Entries) != count {
+				b.Fatalf("streaming load failed: entries=%d err=%v", len(idx.Entries), err)
+			}
+		}
+	})
+	b.Run("FullBuffer", func(b *testing.B) {
+		b.ReportAllocs()
+		for i := 0; i < b.N; i++ {
+			src := newLocalPackSource(pack)
+			meta, err := src.ReadMeta(ctx)
+			if err != nil {
+				b.Fatal(err)
+			}
+			footerBytes, err := readPackRange(ctx, src, meta.Size-packFooterSize, packFooterSize)
+			if err != nil {
+				b.Fatal(err)
+			}
+			footer, err := parsePackFooter(footerBytes)
+			if err != nil {
+				b.Fatal(err)
+			}
+			stored, err := readPackRange(ctx, src, footer.IndexOffset, footer.IndexSize)
+			if err != nil {
+				b.Fatal(err)
+			}
+			if crc32.ChecksumIEEE(stored) != footer.IndexCRC {
+				b.Fatal("crc mismatch")
+			}
+			raw := stored
+			if footer.Flags&packFlagIndexZstd != 0 {
+				dec, err := zstd.NewReader(bytes.NewReader(stored), zstd.WithDecoderConcurrency(1))
+				if err != nil {
+					b.Fatal(err)
+				}
+				raw, err = io.ReadAll(io.LimitReader(dec, footer.IndexRaw+1))
+				dec.Close()
+				if err != nil || int64(len(raw)) != footer.IndexRaw {
+					b.Fatalf("decode failed: len=%d err=%v", len(raw), err)
+				}
+			}
+			idx, err := parsePackIndex(raw, footer.IndexOffset)
+			if err != nil || len(idx.Entries) != count {
+				b.Fatalf("full-buffer load failed: entries=%d err=%v", len(idx.Entries), err)
+			}
+		}
+	})
 }
 
 func BenchmarkPackRangeMedia(b *testing.B) {

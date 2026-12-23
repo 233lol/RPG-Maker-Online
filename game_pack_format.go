@@ -1,6 +1,7 @@
 package main
 
 import (
+	"bytes"
 	"encoding/binary"
 	"errors"
 	"fmt"
@@ -63,9 +64,7 @@ type packEntry struct {
 }
 
 type packIndex struct {
-	Entries  []packEntry // sorted by Name
-	names    []string
-	byName   map[string]int
+	Entries  []packEntry // sorted by Name; lookup/listing use binary search
 	meta     packSourceMeta
 	rawBytes int64
 }
@@ -74,8 +73,8 @@ func (idx *packIndex) lookup(rel string) (*packEntry, bool) {
 	if idx == nil {
 		return nil, false
 	}
-	i, ok := idx.byName[rel]
-	if !ok {
+	i := sort.Search(len(idx.Entries), func(i int) bool { return idx.Entries[i].Name >= rel })
+	if i >= len(idx.Entries) || idx.Entries[i].Name != rel {
 		return nil, false
 	}
 	return &idx.Entries[i], true
@@ -93,10 +92,16 @@ func validPackName(name string) bool {
 	if strings.HasPrefix(name, "/") || strings.HasSuffix(name, "/") || strings.ContainsAny(name, "\\\x00") {
 		return false
 	}
-	for _, seg := range strings.Split(name, "/") {
+	start := 0
+	for i := 0; i <= len(name); i++ {
+		if i != len(name) && name[i] != '/' {
+			continue
+		}
+		seg := name[start:i]
 		if seg == "" || seg == "." || seg == ".." {
 			return false
 		}
+		start = i + 1
 	}
 	return true
 }
@@ -147,49 +152,104 @@ func encodePackIndex(entries []packEntry) []byte {
 	return buf
 }
 
-func parsePackIndex(raw []byte, dataLimit int64) (*packIndex, error) {
-	if len(raw) < 4 {
+// packIndexDecoder reads an index incrementally while enforcing the declared
+// uncompressed index size. It never holds the full index byte slice in memory.
+type packIndexDecoder struct {
+	r         io.Reader
+	remaining int64
+}
+
+func (d *packIndexDecoder) readFull(p []byte) error {
+	if int64(len(p)) > d.remaining {
+		return errPackCorrupt
+	}
+	if _, err := io.ReadFull(d.r, p); err != nil {
+		if errors.Is(err, io.EOF) || errors.Is(err, io.ErrUnexpectedEOF) {
+			return errPackCorrupt
+		}
+		return err
+	}
+	d.remaining -= int64(len(p))
+	return nil
+}
+
+func (d *packIndexDecoder) uint16() (uint16, error) {
+	var b [2]byte
+	if err := d.readFull(b[:]); err != nil {
+		return 0, err
+	}
+	return binary.LittleEndian.Uint16(b[:]), nil
+}
+
+func (d *packIndexDecoder) uint32() (uint32, error) {
+	var b [4]byte
+	if err := d.readFull(b[:]); err != nil {
+		return 0, err
+	}
+	return binary.LittleEndian.Uint32(b[:]), nil
+}
+
+// parsePackIndexStream parses an index from r, consuming exactly rawSize
+// uncompressed bytes. Callers must verify any outer compression stream and
+// its trailing data/CRC separately.
+func parsePackIndexStream(r io.Reader, rawSize, dataLimit int64) (*packIndex, error) {
+	if rawSize < 4 || rawSize > packMaxIndexBytes || dataLimit < packHeaderSize {
 		return nil, errPackCorrupt
 	}
-	count := int(binary.LittleEndian.Uint32(raw[:4]))
+	dec := &packIndexDecoder{r: r, remaining: rawSize}
+	count32, err := dec.uint32()
+	if err != nil {
+		return nil, err
+	}
+	count := int(count32)
 	if count < 0 || count > packMaxEntries {
 		return nil, errPackCorrupt
 	}
 	// Each entry needs at least 41 bytes (2-byte name length, 1-byte name,
-	// method/reserved, offset, compSize, size, crc32, modTime). Reject a
-	// declared count that cannot fit before allocating the entry slice, so a
-	// tiny malformed index cannot trigger a huge allocation.
-	if count > (len(raw)-4)/41 {
+	// method/reserved, offset, compSize, size, crc32, modTime). Validate
+	// against the declared uncompressed size before growing the slice, and
+	// start with a small capacity so a tiny truncated stream that declares a
+	// huge count cannot trigger a large allocation.
+	if int64(count) > (rawSize-4)/41 {
 		return nil, errPackCorrupt
 	}
-	pos := 4
-	entries := make([]packEntry, 0, count)
+	capHint := count
+	if capHint > 65536 {
+		capHint = 65536
+	}
+	entries := make([]packEntry, 0, capHint)
+	var nameBuf []byte
 	for i := 0; i < count; i++ {
-		if pos+2 > len(raw) {
+		nlen, err := dec.uint16()
+		if err != nil {
+			return nil, err
+		}
+		if nlen == 0 || int(nlen) > packMaxNameBytes {
 			return nil, errPackCorrupt
 		}
-		nlen := int(binary.LittleEndian.Uint16(raw[pos : pos+2]))
-		pos += 2
-		if nlen == 0 || nlen > packMaxNameBytes || pos+nlen+38 > len(raw) {
-			return nil, errPackCorrupt
+		if cap(nameBuf) < int(nlen) {
+			nameBuf = make([]byte, int(nlen))
+		} else {
+			nameBuf = nameBuf[:int(nlen)]
 		}
-		name := string(raw[pos : pos+nlen])
-		pos += nlen
+		if err := dec.readFull(nameBuf); err != nil {
+			return nil, err
+		}
+		name := string(nameBuf)
 		if !validPackName(name) {
 			return nil, errPackCorrupt
 		}
-		method := raw[pos]
-		pos += 2 // method + reserved
-		offset := int64(binary.LittleEndian.Uint64(raw[pos : pos+8]))
-		pos += 8
-		compSize := int64(binary.LittleEndian.Uint64(raw[pos : pos+8]))
-		pos += 8
-		size := int64(binary.LittleEndian.Uint64(raw[pos : pos+8]))
-		pos += 8
-		crc := binary.LittleEndian.Uint32(raw[pos : pos+4])
-		pos += 4
-		modTime := int64(binary.LittleEndian.Uint64(raw[pos : pos+8]))
-		pos += 8
+		var fixed [38]byte
+		if err := dec.readFull(fixed[:]); err != nil {
+			return nil, err
+		}
+		method := fixed[0]
+		// fixed[1] is reserved for future flags.
+		offset := int64(binary.LittleEndian.Uint64(fixed[2:10]))
+		compSize := int64(binary.LittleEndian.Uint64(fixed[10:18]))
+		size := int64(binary.LittleEndian.Uint64(fixed[18:26]))
+		crc := binary.LittleEndian.Uint32(fixed[26:30])
+		modTime := int64(binary.LittleEndian.Uint64(fixed[30:38]))
 		if method != packMethodStore && method != packMethodZstd {
 			return nil, errPackCorrupt
 		}
@@ -204,20 +264,23 @@ func parsePackIndex(raw []byte, dataLimit int64) (*packIndex, error) {
 			Size: size, CRC32: crc, ModTime: modTime,
 		})
 	}
-	if pos != len(raw) {
+	if dec.remaining != 0 {
 		return nil, errPackCorrupt
 	}
 	sort.Slice(entries, func(i, j int) bool { return entries[i].Name < entries[j].Name })
-	names := make([]string, len(entries))
-	byName := make(map[string]int, len(entries))
-	for i := range entries {
-		if i > 0 && entries[i].Name == entries[i-1].Name {
+	for i := 1; i < len(entries); i++ {
+		if entries[i].Name == entries[i-1].Name {
 			return nil, errPackCorrupt
 		}
-		names[i] = entries[i].Name
-		byName[entries[i].Name] = i
 	}
-	return &packIndex{Entries: entries, names: names, byName: byName, rawBytes: int64(len(raw))}, nil
+	return &packIndex{Entries: entries, rawBytes: rawSize}, nil
+}
+
+// parsePackIndex parses an in-memory index. Steady-state pack loading uses
+// parsePackIndexStream over chunked storage reads; this helper is kept for
+// tests and small synthetic indexes.
+func parsePackIndex(raw []byte, dataLimit int64) (*packIndex, error) {
+	return parsePackIndexStream(bytes.NewReader(raw), int64(len(raw)), dataLimit)
 }
 
 type packFooter struct {

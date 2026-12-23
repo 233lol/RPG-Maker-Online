@@ -9,11 +9,13 @@ import (
 	"encoding/base64"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"io"
 	"net/http"
 	"os"
 	"path/filepath"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 )
@@ -242,7 +244,7 @@ func TestPackDirectoryConversionScanRegisterServeRefresh(t *testing.T) {
 			t.Fatal(err)
 		}
 		if _, ok := idx.lookup("www/index.html"); !ok {
-			t.Fatalf("tar pack missing stripped index: %+v", idx.names)
+			t.Fatalf("tar pack missing stripped index: %+v", idx.Entries)
 		}
 		if _, ok := idx.lookup("save/file1.rpgsave"); ok {
 			t.Fatal("tar pack should skip desktop save folder")
@@ -542,6 +544,83 @@ func TestPackDirectoryConversionScanRegisterServeRefresh(t *testing.T) {
 	}
 	if dup, _, err := env.app.RegisterGame(secondURL); err != nil || dup.ID != g2.ID {
 		t.Fatalf("re-register S3 pack = %+v err=%v", dup, err)
+	}
+}
+
+type countingPackSource struct {
+	packSource
+	mu     sync.Mutex
+	ranges []int64
+}
+
+func (c *countingPackSource) OpenRange(ctx context.Context, off, length int64) (io.ReadCloser, error) {
+	c.mu.Lock()
+	c.ranges = append(c.ranges, length)
+	c.mu.Unlock()
+	return c.packSource.OpenRange(ctx, off, length)
+}
+
+func (c *countingPackSource) maxRange() int64 {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	var max int64
+	for _, n := range c.ranges {
+		if n > max {
+			max = n
+		}
+	}
+	return max
+}
+
+func TestPackIndexStreamingChunks(t *testing.T) {
+	pack := filepath.Join(t.TempDir(), "many.rmopk")
+	w, err := newPackWriter(pack, packWriteOptions{Compress: "none"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	const count = 20000
+	content := []byte("{}")
+	for i := 0; i < count; i++ {
+		name := fmt.Sprintf("www/data/entries/item-%05d-with-a-reasonably-long-entry-name-for-index-chunking.json", i)
+		if err := w.Add(name, time.Unix(1700000000, 0), int64(len(content)), bytes.NewReader(content)); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := w.Close(); err != nil {
+		t.Fatal(err)
+	}
+	st, err := os.Stat(pack)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if st.Size() <= int64(packIndexChunkSize) {
+		t.Fatalf("test pack unexpectedly small: %d", st.Size())
+	}
+	src := &countingPackSource{packSource: newLocalPackSource(pack)}
+	ctx := context.Background()
+	idx, err := loadPackIndex(ctx, src, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(idx.Entries) != count {
+		t.Fatalf("entries = %d, want %d", len(idx.Entries), count)
+	}
+	if idx.rawBytes <= int64(packIndexChunkSize) {
+		t.Fatalf("raw index bytes = %d, expected > chunk size", idx.rawBytes)
+	}
+	if max := src.maxRange(); max > int64(packIndexChunkSize) {
+		t.Fatalf("index read range %d exceeds chunk size %d", max, packIndexChunkSize)
+	}
+	// Header + footer + at least two index chunks.
+	if len(src.ranges) < 4 {
+		t.Fatalf("expected chunked range reads, got lengths %v", src.ranges)
+	}
+	if _, ok := idx.lookup(fmt.Sprintf("www/data/entries/item-%05d-with-a-reasonably-long-entry-name-for-index-chunking.json", count-1)); !ok {
+		t.Fatal("last streamed entry missing")
+	}
+	entries, err := idx.list("www/data/entries")
+	if err != nil || len(entries) != count {
+		t.Fatalf("list streamed index = %d entries, err=%v", len(entries), err)
 	}
 }
 

@@ -13,7 +13,8 @@
 | `pack_build.go` | 目录/zip/7z/tar/tar.gz/tar.zst/tar.bz2 转 `.rmopk`，跳过规则与包装目录剥离 |
 | `pack_convert.go` | 管理端“转换为压缩包”后台任务 |
 | `pack_cli.go` | `rmo pack` 离线命令 |
-| `game_pack_test.go` / `game_pack_bench_test.go` | 正确性测试与性能基准 |
+| `game_pack_test.go` / `game_pack_bench_test.go` | 正确性测试与本地性能基准 |
+| `s3_pack_bench_test.go` | 真实 S3（Garage / SeaweedFS）目录 vs 单对象包性能基准 |
 
 ---
 
@@ -41,7 +42,7 @@ indexOffset .. footer      索引区（可选用 zstd 压缩）
 | 40 | `uint32` | indexCRC32 | 索引区存储字节的 IEEE CRC32 |
 | 44 | `uint32` | reserved | 保留为 0 |
 
-读取时先通过存储后端读取文件最后 48 字节；S3 上只需要一次 Range GET（对象大小的提前获取通过缓存的 HEAD）。
+读取时先通过存储后端读取文件最后 48 字节（S3 上为一次 Range GET，对象大小通过缓存的 HEAD 获取），随后按索引区大小分块读取索引。
 
 ### 1.2 索引区
 
@@ -63,7 +64,8 @@ uint32 count
 
 约束与校验：
 
-- `count <= 1000000`，索引解压后不超过 256 MiB；解析前先按索引长度校验声明条目数（每条至少 41 字节）再分配内存，避免小体积畸形索引触发大分配，解压时同样使用有上限的流式读取，避免压缩炸弹。
+- `count <= 1000000`，索引解压后不超过 256 MiB；解析前先按索引长度校验声明条目数（每条至少 41 字节）再分配内存，避免小体积畸形索引触发大分配。
+- **分块/流式解析**：索引区通过 `packChunkReader` 按固定 1 MiB 分块 Range 读取（本地包为 `SectionReader`，S3 为多次 1 MiB Range GET），经 64 KiB 缓冲流式解压（如启用）并逐条解析；全过程中不保存完整的压缩索引字节或解压索引字节，只保留解析后的条目表（路径字符串 + 定长条目结构）。CRC32 在流式读取存储字节时同步计算，解析结束后校验长度和 CRC。查表与列目录直接对有序条目做二分查找，不再维护额外的 `map`/名称数组副本。
 - 路径读取后再次按安全规则校验；重复路径、越界偏移、`offset + compSize > indexOffset`、未知 method、`store` 条目 `compSize != size` 均视为损坏。
 - 解析完成后按路径排序并建立查表；`List` 通过对有序路径做前缀二分查找得到直接子目录和文件，不额外存储目录树。
 - 每个条目的内容 CRC32 用于生成 ETag（`W/"p-<crc>-<size>"`）；热读路径不会每个请求重新校验全文 CRC。
@@ -77,7 +79,7 @@ uint32 count
 ### 1.4 缓存与失效
 
 - 本地包索引缓存键包含：绝对路径 + 文件大小 + mtime 纳秒；替换同路径的 `.rmopk` 会立即重新读取索引。
-- S3 包索引/小文件解码缓存默认使用现有 `S3CacheTTLMinutes`（默认 5 分钟）；`刷新信息`、存储切换、上传成功会清理运行时缓存。
+- 索引缓存保存的是解析后的条目表（按 `rawSize` 计入 LRU 预算，总预算 256 MiB），不是整个原始索引字节。S3 包索引/小文件解码缓存默认使用现有 `S3CacheTTLMinutes`（默认 5 分钟）；`刷新信息`、存储切换、上传成功会清理运行时缓存。
 - S3 小文件（不超过 S3 单条缓存上限且未被单次读取上限截断）会把解压后的内容放入 LRU 缓存；大媒体不缓存，按 Range 读取。
 - `gameStorageIdentity` 对本地包包含文件大小和 mtime，保证启动数据、存档元数据等缓存随换包失效。
 
@@ -166,7 +168,7 @@ rmo pack -src /srv/games/MyGame -out /srv/games/MyGame.rmopk -force
   - 打包前或转换后的原目录/本地包文件不被删除。
 - 也可以直接把 `.rmopk` 对象放到桶里：在扫描页选择“对象存储”，输入前缀后扫描；扫描会同时发现目录型 S3 游戏和 `.rmopk` 对象（最多两层），也可直接登记 `s3://bucket/path/game.rmopk`。
 - 运行期 `packGameFS` 对 S3 的读取方式：
-  - 首次访问读取尾部（Range）和索引（Range），之后命中内存 LRU；
+  - 首次访问读取头部/尾部（Range），再以 1 MiB 分块 Range 流式读取并解析索引，之后命中内存 LRU；
   - `store` 条目直接用 Range 读取目标区间；
   - `zstd` 条目按需拉取整段压缩数据并解压到目标区间；
   - 小文件（默认不超过 `S3CacheEntryMB` 和单次读取上限）填入解码缓存，重复请求和条件请求不再访问 S3；大媒体每次按 Range 请求。
@@ -194,35 +196,48 @@ go test -run '^$' -bench 'BenchmarkPack' -benchmem -benchtime=100ms -count=1 .
 
 | 小 JSON 读取 ~33KB | ns/op | 吞吐 |
 | --- | ---: | ---: |
-| LocalDir | 18,198 | 1813 MB/s |
-| PackStore | 16,133 | 2045 MB/s |
-| PackZstdAuto | 33,851 | 975 MB/s |
-| PackZstdAll | 35,597 | 927 MB/s |
-| ZipStore | 15,244 | 2165 MB/s |
-| ZipDeflate | 16,722 | 1973 MB/s |
-| Tar | 3,992 | 8266 MB/s |
+| LocalDir | 16,980 | 1943 MB/s |
+| PackStore | 15,634 | 2111 MB/s |
+| PackZstdAuto | 33,594 | 982 MB/s |
+| PackZstdAll | 33,411 | 988 MB/s |
+| ZipStore | 14,024 | 2353 MB/s |
+| ZipDeflate | 16,258 | 2030 MB/s |
+| Tar | 3,962 | 8329 MB/s |
 
 > TAR 行使用基准内自定义的偏移 `ReadAt` 适配器（单次分配），与通用存储层打开文件/包装读取的路径略有差异；主要看同一层级内的相对趋势。
 
 | 大媒体 4MiB 顺序读取 | ns/op | 吞吐 |
 | --- | ---: | ---: |
-| LocalDir | 1,600,492 | 2621 MB/s |
-| PackStore | 1,432,686 | 2928 MB/s |
-| PackZstdAuto | 1,643,279 | 2552 MB/s |
-| PackZstdAll | 2,752,747 | 1524 MB/s |
-| ZipStore | 1,936,440 | 2166 MB/s |
-| ZipDeflate | 1,813,027 | 2313 MB/s |
-| Tar | 715,276 | 5864 MB/s |
+| LocalDir | 1,964,126 | 2135 MB/s |
+| PackStore | 1,646,284 | 2548 MB/s |
+| PackZstdAuto | 1,816,443 | 2309 MB/s |
+| PackZstdAll | 2,806,375 | 1495 MB/s |
+| ZipStore | 1,742,947 | 2406 MB/s |
+| ZipDeflate | 2,021,124 | 2075 MB/s |
+| Tar | 753,765 | 5564 MB/s |
 
 | 大媒体 64KB 随机 Range 读取 | ns/op | 吞吐 |
 | --- | ---: | ---: |
-| LocalDir | 24,560 | 2668 MB/s |
-| PackStore | 21,341 | 3071 MB/s |
-| PackZstdAuto | 21,413 | 3061 MB/s |
-| PackZstdAll | 1,031,919 | 63.5 MB/s |
-| ZipStore | 165,327 | 396 MB/s |
-| ZipDeflate | 173,081 | 379 MB/s |
-| Tar | 6,999 | 9364 MB/s |
+| LocalDir | 24,479 | 2677 MB/s |
+| PackStore | 21,303 | 3076 MB/s |
+| PackZstdAuto | 22,615 | 2898 MB/s |
+| PackZstdAll | 1,018,673 | 64.3 MB/s |
+| ZipStore | 177,310 | 370 MB/s |
+| ZipDeflate | 238,552 | 275 MB/s |
+| Tar | 6,565 | 9982 MB/s |
+
+以上数值为本轮复测（100ms 短基准，存在运行间波动，主要看趋势）。`PackZstdAuto` 对大媒体不压缩，因此该列与 `PackZstdAll` 的差距体现了“不要强制压缩媒体”的结论。
+
+#### 索引冷加载：流式分块 vs 一次性读入内存
+
+基准 `BenchmarkPackIndexColdLoad` 使用 20,000 条目、索引经 zstd 压缩后 516,518 字节的包，每次从磁盘重新加载索引：
+
+| 索引加载方式 | ns/op | B/op | allocs/op |
+| --- | ---: | ---: | ---: |
+| StreamingChunked（1MiB 分块 + 流式解压解析） | 4,415,582 | 7,002,460 | 60,078 |
+| FullBuffer（旧方式：整段读入再解压再解析） | 5,265,720 | 10,576,372 | 60,114 |
+
+流式路径在该样本上约有 16% 时间和 34% 分配字节优势，但更重要的是：它不再随索引大小额外分配整段压缩索引和整段解压索引内存，而是固定 1 MiB 分块缓冲 + 64 KiB 缓冲，只保留条目表；索引越大（尤其是数百万条目或 S3 上需分块 Range 拉取时）优势越明显。20,000 条目的索引热读取本身与之无关（运行期命中解析后的条目缓存）。
 
 ### 4.2 结论
 
@@ -231,7 +246,61 @@ go test -run '^$' -bench 'BenchmarkPack' -benchmem -benchtime=100ms -count=1 .
 3. **不要对媒体强制 `all` 压缩**：4MiB 随机媒体压缩几乎无收益（甚至略膨胀），但会令 Range 读取从约 21µs 变成约 1ms（每次要从条目头解压丢弃），吞吐从 3GB/s 降到 63MB/s。因此默认策略只压缩文本，且限制大小。
 4. **自定义格式 vs ZIP/TAR**：三者随机读取大媒体都不差；自定义格式的优势是单个索引文件同时服务本地和 S3（S3 上一个对象即可，不需要列举/上传几千个对象）、条目级 CRC/ETag、可跳过桌面存档目录以及自动剥离包装目录。TAR 无压缩时性能很好且标准工具可读，但不能像 `.rmopk` 那样按条目选择 zstd，也没有单文件 S3 索引语义。
 5. **整包 tar+zstd 不适用于运行期**：连续 zstd 流需要从头解压才能访问中间文件，任何随机资源请求都会变得极慢；本格式按条目压缩，正是为了避免这个问题。
-6. **S3**：单对象 `.rmopk` 把对象数从几千降到 1 个；第一次访问需要 3 次 Range GET（HEAD/尾部/索引），随后索引与热点小文件命中内存缓存，大媒体每次一个 Range GET。性能主要受对象存储网络延迟影响，与包内格式基本无关；媒体条目保持 store 可以避免每次 Range 都解压大条目。
+6. **S3**：单对象 `.rmopk` 把对象数从几千降到 1 个；第一次访问需要 HEAD 与头部/尾部的少量 Range GET，再按索引大小分成若干 1 MiB Range GET 流式解析，随后索引与热点小文件命中内存缓存，大媒体每次一个 Range GET。分块读取避免单个几百 MiB 的索引响应导致瞬时内存峰值，代价是大索引首次访问会多几次顺序 Range 请求。性能主要受对象存储网络延迟影响，与包内格式基本无关；媒体条目保持 store 可以避免每次 Range 都解压大条目。
+
+---
+
+
+### 4.3 真实 S3 性能对比（Garage / SeaweedFS）
+
+基准文件：`s3_pack_bench_test.go`，通过现有 `RMO_TEST_S3_*` 环境变量指向真实 S3 服务；测试会在唯一前缀下上传同一份合成游戏（110 个文件：约 33KB JSON、4MiB 不可压缩 PNG、2MiB OGG、100 个约 450 字节的小 JSON）：
+- **Directory**：S3 目录型游戏，110 个独立对象，走现有 `s3GameFS`；
+- **PackZstdAuto / PackStore**：单个 `.rmopk` 对象，分别用默认 auto 压缩和 `-compress none`，走 `packGameFS`。
+
+直接测存储层（不含浏览器/管理器 HTTP 开销），本机 HTTP 连接：
+
+```bash
+# Garage（示例）
+RMO_TEST_S3_ENDPOINT=http://127.0.0.1:3900 RMO_TEST_S3_BUCKET=rmo-test \
+RMO_TEST_S3_ACCESS_KEY=... RMO_TEST_S3_SECRET_KEY=... RMO_TEST_S3_REGION=garage \
+RMO_TEST_S3_PATH_STYLE=true RMO_TEST_S3_PREFIX=pack-perf-garage \
+go test -run '^$' -bench 'BenchmarkS3PackVsDirectory' -benchmem -benchtime=300ms -count=1 .
+```
+
+#### SeaweedFS（本地 :8333，benchtime=200ms）
+
+| 场景 | Directory | PackZstdAuto | PackStore |
+| --- | ---: | ---: | ---: |
+| 首次小文件读（冷缓存） | 2.09ms / 2 req | 4.08ms / 5 req | 4.25ms / 5 req |
+| 小文件缓存命中 | 211ns / 0 req | 126ns / 0 req | 124ns / 0 req |
+| 小文件 Open（索引/元数据已热） | 0.91ms / 1 req | 0.86ms / 1 req | 0.90ms / 1 req |
+| 100 个小文件并发 16 线程冷缓存 | 26.3ms / 200 req | 18.3ms / 104 req | 17.1ms / 104 req |
+| 100 个小文件缓存命中 | 25.3µs / 0 req | 14.5µs / 0 req | 14.7µs / 0 req |
+| 4MiB 媒体完整 Open | 3.60ms / 1 req | 5.73ms / 1 req | 5.63ms / 1 req |
+| 4MiB 媒体 64KB Range | 0.99ms / 1 req | 0.89ms / 1 req | 0.91ms / 1 req |
+
+SeaweedFS 上，包格式在“多小文件冷启动”场景把 S3 请求数从 200 降到 104（省掉每个文件的 HEAD 和索引开销合并），耗时约降低 30–35%；首次访问因需要读取索引有约 2ms 额外固定开销；大媒体完整读取略慢于目录对象（Range GET vs 整对象 GET），单次 Range 相当。
+
+#### Garage（本地 :3900，benchtime=300ms）
+
+| 场景 | Directory | PackZstdAuto | PackStore |
+| --- | ---: | ---: | ---: |
+| 首次小文件读（冷缓存） | 1.46ms / 2 req | 10.56ms / 5 req | 11.07ms / 5 req |
+| 小文件缓存命中 | 225ns / 0 req | 123ns / 0 req | 128ns / 0 req |
+| 小文件 Open（索引/元数据已热） | 1.04ms / 1 req | 2.69ms / 1 req | 2.81ms / 1 req |
+| 100 个小文件并发 16 线程冷缓存 | 28.5ms / 200 req | 107.1ms / 104 req | 111.2ms / 104 req |
+| 100 个小文件缓存命中 | 23.3µs / 0 req | 15.1µs / 0 req | 14.9µs / 0 req |
+| 4MiB 媒体完整 Open | 10.82ms / 1 req | 11.33ms / 1 req | 13.04ms / 1 req |
+| 4MiB 媒体 64KB Range | 3.14ms / 1 req | 3.73ms / 1 req | 2.97ms / 1 req |
+
+Garage 单对象包在**热缓存**场景下内存命中略快，但冷缓存小文件场景明显慢于目录对象：Garage 对每个小 Range GET 的处理延迟远高于普通整对象 GET（实测约 2–3ms/次，和本仓库此前记录的 Garage 小 Range 延迟特征一致）。包格式的每个条目都落在对象中间，必须用 Range GET，因此 100 个小文件的 104 次 Range GET 比目录模式的 200 次 HEAD/GET 更慢；首次冷启动还要多读索引（5 个 Range 请求，约 10ms）。大媒体（4MiB 完整读或 64KB Range）两者接近。
+
+#### 结论与建议
+
+1. **SeaweedFS / 低延迟 Range 的 S3 兼容服务**：单对象 `.rmopk` 在文件数多、小文件多时更优，减少 HEAD/索引请求；建议默认 `auto` 或 `none`，大媒体保持 store。
+2. **Garage（小 Range GET 延迟较高）**：单对象包会放大小文件读取延迟；本地包仍是最快选择。若必须用 S3，建议把多个小文件合并/预取（例如按 1MiB 数据块在客户端缓存，或把 S3 包缓存块大小调到覆盖相邻小文件）后再评估，或继续使用目录型 S3 存储。
+3. 并发冷启动时索引加载已用 `flightGroup` 合并：100 文件并发冷读从 164 次 S3 请求降到 104 次（索引只读一次），小文件解码缓存也用 flight 合并同文件并发读取。
+4. 所有数值为本地回环网络、热进程基准，只用于相对比较；公网/真实延迟会放大请求次数差异，Garage 的 Range 延迟特征也会随版本/配置变化。
 
 ---
 

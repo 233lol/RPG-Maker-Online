@@ -1,8 +1,9 @@
 package main
 
 import (
-	"bytes"
+	"bufio"
 	"context"
+	"errors"
 	"fmt"
 	"hash/crc32"
 	"io"
@@ -155,8 +156,10 @@ func (s *s3PackSource) OpenRange(ctx context.Context, off, length int64) (io.Rea
 }
 
 type packRuntimeCache struct {
-	indexes *lruCache[string, *packIndex]
-	files   *lruCache[string, []byte]
+	indexes     *lruCache[string, *packIndex]
+	files       *lruCache[string, []byte]
+	indexFlight flightGroup[*packIndex]
+	fileFlight  flightGroup[[]byte]
 }
 
 func newPackRuntimeCache(cfg Config) *packRuntimeCache {
@@ -200,16 +203,120 @@ func readPackRange(ctx context.Context, src packSource, off, length int64) ([]by
 	return data, nil
 }
 
+const (
+	// Index data is fetched in bounded ranges and parsed as a stream, so even
+	// a multi-hundred-MiB index never needs to be held in memory in full.
+	packIndexChunkSize = 1 << 20
+	packIndexBufSize   = 64 << 10
+)
+
+type countingReader struct {
+	r io.Reader
+	n int64
+}
+
+func (c *countingReader) Read(p []byte) (int, error) {
+	n, err := c.r.Read(p)
+	c.n += int64(n)
+	return n, err
+}
+
+// packChunkReader streams an absolute byte range of a pack source in bounded
+// chunks. Local packs read with SectionReader; S3 packs issue chunked Range
+// GETs instead of one giant response.
+type packChunkReader struct {
+	ctx       context.Context
+	src       packSource
+	pos       int64
+	end       int64
+	chunkSize int64
+	buf       []byte
+	bufOff    int
+}
+
+func newPackChunkReader(ctx context.Context, src packSource, off, length int64) *packChunkReader {
+	return &packChunkReader{ctx: ctx, src: src, pos: off, end: off + length, chunkSize: packIndexChunkSize}
+}
+
+func (r *packChunkReader) Read(p []byte) (int, error) {
+	if len(p) == 0 {
+		return 0, nil
+	}
+	if r.bufOff >= len(r.buf) {
+		if r.pos >= r.end {
+			return 0, io.EOF
+		}
+		n := r.end - r.pos
+		if n > r.chunkSize {
+			n = r.chunkSize
+		}
+		rc, err := r.src.OpenRange(r.ctx, r.pos, n)
+		if err != nil {
+			return 0, err
+		}
+		if cap(r.buf) < int(n) {
+			r.buf = make([]byte, n)
+		} else {
+			r.buf = r.buf[:n]
+		}
+		_, readErr := io.ReadFull(rc, r.buf)
+		closeErr := rc.Close()
+		if readErr != nil {
+			if errors.Is(readErr, io.EOF) || errors.Is(readErr, io.ErrUnexpectedEOF) {
+				return 0, errPackCorrupt
+			}
+			return 0, readErr
+		}
+		if closeErr != nil {
+			return 0, closeErr
+		}
+		r.bufOff = 0
+		r.pos += n
+	}
+	n := copy(p, r.buf[r.bufOff:])
+	r.bufOff += n
+	return n, nil
+}
+
+func normalizeIndexError(err error) error {
+	if err == nil {
+		return nil
+	}
+	if errors.Is(err, errPackCorrupt) || errors.Is(err, errPackFormat) ||
+		errors.Is(err, context.Canceled) || errors.Is(err, context.DeadlineExceeded) {
+		return err
+	}
+	if isStorageUnavailable(err) || storageErrorIsNotFound(err) {
+		return err
+	}
+	return fmt.Errorf("%w: %v", errPackCorrupt, err)
+}
+
 func loadPackIndex(ctx context.Context, src packSource, cache *packRuntimeCache) (*packIndex, error) {
 	ver, err := src.CacheVersion(ctx)
 	if err != nil {
 		return nil, err
 	}
-	if cache != nil && cache.indexes != nil {
+	if cache == nil {
+		return loadPackIndexUncached(ctx, src)
+	}
+	if idx, ok := cache.indexes.Get(ver); ok {
+		return idx, nil
+	}
+	return cache.indexFlight.Do(ver, func() (*packIndex, error) {
 		if idx, ok := cache.indexes.Get(ver); ok {
 			return idx, nil
 		}
-	}
+		idx, err := loadPackIndexUncached(ctx, src)
+		if err != nil {
+			return nil, err
+		}
+		cache.indexes.Put(ver, idx, idx.rawBytes)
+		return idx, nil
+	})
+}
+
+func loadPackIndexUncached(ctx context.Context, src packSource) (*packIndex, error) {
 	meta, err := src.ReadMeta(ctx)
 	if err != nil {
 		return nil, err
@@ -236,38 +343,51 @@ func loadPackIndex(ctx context.Context, src packSource, cache *packRuntimeCache)
 		footer.IndexOffset+footer.IndexSize > meta.Size-packFooterSize {
 		return nil, errPackCorrupt
 	}
-	stored, err := readPackRange(ctx, src, footer.IndexOffset, footer.IndexSize)
-	if err != nil {
-		return nil, err
-	}
-	if crc32.ChecksumIEEE(stored) != footer.IndexCRC {
+	if footer.Flags&packFlagIndexZstd == 0 && footer.IndexRaw != footer.IndexSize {
 		return nil, errPackCorrupt
 	}
-	var raw []byte
+	storedHash := crc32.NewIEEE()
+	chunk := newPackChunkReader(ctx, src, footer.IndexOffset, footer.IndexSize)
+	stored := &countingReader{r: io.TeeReader(chunk, storedHash)}
+	var dec *zstd.Decoder
+	var stream io.Reader = stored
 	if footer.Flags&packFlagIndexZstd != 0 {
-		dec, err := zstd.NewReader(bytes.NewReader(stored), zstd.WithDecoderConcurrency(1))
+		dec, err = zstd.NewReader(stored, zstd.WithDecoderConcurrency(1), zstd.WithDecoderLowmem(true))
 		if err != nil {
-			return nil, errPackCorrupt
+			return nil, normalizeIndexError(err)
 		}
-		raw, err = io.ReadAll(io.LimitReader(dec, footer.IndexRaw+1))
-		dec.Close()
-		if err != nil || int64(len(raw)) != footer.IndexRaw {
-			return nil, errPackCorrupt
-		}
-	} else {
-		if int64(len(stored)) != footer.IndexRaw {
-			return nil, errPackCorrupt
-		}
-		raw = stored
+		stream = dec
 	}
-	idx, err := parsePackIndex(raw, footer.IndexOffset)
-	if err != nil {
-		return nil, err
+	br := bufio.NewReaderSize(stream, packIndexBufSize)
+	idx, parseErr := parsePackIndexStream(br, footer.IndexRaw, footer.IndexOffset)
+	if parseErr == nil {
+		// The uncompressed index must contain exactly IndexRaw bytes; any
+		// extra byte means the footer size or compressed stream is invalid.
+		if _, extraErr := br.ReadByte(); extraErr != io.EOF {
+			if extraErr == nil {
+				parseErr = errPackCorrupt
+			} else {
+				parseErr = extraErr
+			}
+		}
+	}
+	if dec != nil {
+		dec.Close()
+	}
+	if parseErr != nil {
+		return nil, normalizeIndexError(parseErr)
+	}
+	// Drain any trailing stored/index bytes and verify the stored CRC and size.
+	if _, err := io.Copy(io.Discard, stored); err != nil {
+		return nil, normalizeIndexError(err)
+	}
+	if stored.n != footer.IndexSize {
+		return nil, errPackCorrupt
+	}
+	if storedHash.Sum32() != footer.IndexCRC {
+		return nil, errPackCorrupt
 	}
 	idx.meta = meta
-	if cache != nil && cache.indexes != nil {
-		cache.indexes.Put(ver, idx, idx.rawBytes)
-	}
 	return idx, nil
 }
 
@@ -276,11 +396,11 @@ func (idx *packIndex) list(rel string) ([]gameDirEntry, error) {
 	if rel != "" {
 		prefix = rel + "/"
 	}
-	i := sort.SearchStrings(idx.names, prefix)
+	i := sort.Search(len(idx.Entries), func(i int) bool { return idx.Entries[i].Name >= prefix })
 	out := make([]gameDirEntry, 0, 16)
 	seenDir := map[string]bool{}
-	for ; i < len(idx.names); i++ {
-		name := idx.names[i]
+	for ; i < len(idx.Entries); i++ {
+		name := idx.Entries[i].Name
 		if prefix != "" && !strings.HasPrefix(name, prefix) {
 			break
 		}
@@ -398,7 +518,7 @@ func (p *packGameFS) openEntry(ctx context.Context, e *packEntry, offset, length
 	if err != nil {
 		return nil, err
 	}
-	dec, err := zstd.NewReader(body, zstd.WithDecoderConcurrency(1))
+	dec, err := zstd.NewReader(body, zstd.WithDecoderConcurrency(1), zstd.WithDecoderLowmem(true))
 	if err != nil {
 		body.Close()
 		return nil, fmt.Errorf("%w: %v", errPackCorrupt, err)
@@ -442,17 +562,43 @@ func (p *packGameFS) ReadFile(ctx context.Context, rel string, limit int64) ([]b
 			if int64(len(data)) > limit {
 				data = data[:limit]
 			}
-			return append([]byte(nil), data...), nil
+			return data, nil
 		}
 	}
 	e, _, err := p.entry(ctx, rel)
 	if err != nil {
 		return nil, err
 	}
+	if e.Size <= 0 {
+		return []byte{}, nil
+	}
+	cacheable := p.src.CacheFiles() && p.cache != nil && p.cache.files != nil &&
+		e.Size <= limit && (p.cachedFileLimit <= 0 || e.Size <= p.cachedFileLimit)
+	if cacheable {
+		data, err := p.cache.fileFlight.Do(cacheKey, func() ([]byte, error) {
+			if cached, ok := p.cache.files.Get(cacheKey); ok {
+				return cached, nil
+			}
+			data, err := p.readEntryData(ctx, e, e.Size)
+			if err != nil {
+				return nil, err
+			}
+			p.cache.files.Put(cacheKey, append([]byte(nil), data...), int64(len(data)))
+			return data, nil
+		})
+		if err != nil {
+			return nil, err
+		}
+		return data, nil
+	}
 	want := e.Size
 	if want > limit {
 		want = limit
 	}
+	return p.readEntryData(ctx, e, want)
+}
+
+func (p *packGameFS) readEntryData(ctx context.Context, e *packEntry, want int64) ([]byte, error) {
 	if want <= 0 {
 		return []byte{}, nil
 	}
@@ -470,10 +616,6 @@ func (p *packGameFS) ReadFile(ctx context.Context, rel string, limit int64) ([]b
 	}
 	if int64(len(data)) != want {
 		return nil, errPackCorrupt
-	}
-	if p.src.CacheFiles() && p.cache != nil && p.cache.files != nil &&
-		e.Size <= limit && (p.cachedFileLimit <= 0 || e.Size <= p.cachedFileLimit) {
-		p.cache.files.Put(cacheKey, append([]byte(nil), data...), int64(len(data)))
 	}
 	return data, nil
 }
