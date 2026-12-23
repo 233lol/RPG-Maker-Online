@@ -41,6 +41,7 @@ func TestApplyAPIResponseTimeouts(t *testing.T) {
 		write time.Duration
 	}{
 		{"/api/v1/games", apiReadTimeout, apiWriteTimeout},
+		{"/_rmo/api/save", apiReadTimeout, apiWriteTimeout},
 		{"/api/v1/admin/restore", apiLongOperationTime, apiWriteTimeout},
 		{"/api/v1/admin/backup", apiReadTimeout, apiLongOperationTime},
 		{"/api/v1/admin/games/upload", apiUploadTimeout, apiLongOperationTime},
