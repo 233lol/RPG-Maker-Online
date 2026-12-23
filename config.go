@@ -62,10 +62,47 @@ type Config struct {
 	S3SecretKey           string
 	S3PathStyle           bool
 	S3UploadWorkers       int
+	S3CacheMB             int
+	S3CacheEntryMB        int
+	S3CacheTTLMinutes     int
 }
 
 func (c Config) s3Configured() bool {
 	return c.S3Bucket != "" && c.S3AccessKey != "" && c.S3SecretKey != ""
+}
+
+func (c Config) s3CacheBytes() int64 {
+	mb := c.S3CacheMB
+	if mb < 1 {
+		mb = s3FileCacheDefaultMB
+	}
+	return int64(mb) << 20
+}
+
+func (c Config) s3CacheEntryBytes() int64 {
+	mb := c.S3CacheEntryMB
+	if mb < 1 {
+		mb = s3FileCacheDefaultEntryMB
+	}
+	return int64(mb) << 20
+}
+
+// s3CacheEntryLimit caps a single cached object by both the per-entry and total
+// content cache limits.
+func (c Config) s3CacheEntryLimit() int64 {
+	entry := c.s3CacheEntryBytes()
+	if total := c.s3CacheBytes(); total < entry {
+		return total
+	}
+	return entry
+}
+
+func (c Config) s3CacheTTL() time.Duration {
+	minutes := c.S3CacheTTLMinutes
+	if minutes < 1 {
+		minutes = s3FileCacheDefaultTTLMin
+	}
+	return time.Duration(minutes) * time.Minute
 }
 
 func (c Config) s3UploadWorkers() int {
@@ -180,6 +217,9 @@ func loadConfig() Config {
 	flag.StringVar(&cfg.S3SecretKey, "s3-secret-key", env("RMO_S3_SECRET_KEY", ""), "S3 secret access key")
 	flag.BoolVar(&cfg.S3PathStyle, "s3-path-style", envBool("RMO_S3_PATH_STYLE", true), "use path-style S3 addressing (required by Garage)")
 	flag.IntVar(&cfg.S3UploadWorkers, "s3-upload-workers", envInt("RMO_S3_UPLOAD_WORKERS", s3UploadDefaultWorkers), "concurrent upload workers when uploading a local game to S3")
+	flag.IntVar(&cfg.S3CacheMB, "s3-cache-mb", envInt("RMO_S3_CACHE_MB", s3FileCacheDefaultMB), "total S3 game file content cache size in MiB")
+	flag.IntVar(&cfg.S3CacheEntryMB, "s3-cache-entry-mb", envInt("RMO_S3_CACHE_ENTRY_MB", s3FileCacheDefaultEntryMB), "maximum cached S3 object size in MiB")
+	flag.IntVar(&cfg.S3CacheTTLMinutes, "s3-cache-ttl-minutes", envInt("RMO_S3_CACHE_TTL_MINUTES", s3FileCacheDefaultTTLMin), "S3 file content cache TTL in minutes")
 	flag.Parse()
 
 	if cfg.SnapshotLimit < 1 {
@@ -281,6 +321,15 @@ func loadConfig() Config {
 		cfg.S3UploadWorkers = s3UploadDefaultWorkers
 	} else if cfg.S3UploadWorkers > s3UploadMaxWorkers {
 		cfg.S3UploadWorkers = s3UploadMaxWorkers
+	}
+	if cfg.S3CacheMB < 1 {
+		cfg.S3CacheMB = s3FileCacheDefaultMB
+	}
+	if cfg.S3CacheEntryMB < 1 {
+		cfg.S3CacheEntryMB = s3FileCacheDefaultEntryMB
+	}
+	if cfg.S3CacheTTLMinutes < 1 {
+		cfg.S3CacheTTLMinutes = s3FileCacheDefaultTTLMin
 	}
 	return cfg
 }

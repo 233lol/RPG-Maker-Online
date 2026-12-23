@@ -8,6 +8,7 @@ import (
 	"io"
 	"sync"
 	"testing"
+	"time"
 )
 
 func newTestS3FS(t *testing.T) (*fakeS3, *s3GameFS) {
@@ -75,6 +76,64 @@ func TestS3MetadataAndNegativeCache(t *testing.T) {
 	}
 	if got := fake.keyRequestCount(missingKey); got != 2 {
 		t.Fatalf("negative entry survived clear: requests=%d, want 2", got)
+	}
+}
+
+func TestS3CacheConfigHelpers(t *testing.T) {
+	var cfg Config
+	if got := cfg.s3CacheBytes(); got != int64(s3FileCacheDefaultMB)<<20 {
+		t.Fatalf("default cache bytes = %d", got)
+	}
+	if got := cfg.s3CacheEntryLimit(); got != int64(s3FileCacheDefaultEntryMB)<<20 {
+		t.Fatalf("default entry limit = %d", got)
+	}
+	if got := cfg.s3CacheTTL(); got != time.Duration(s3FileCacheDefaultTTLMin)*time.Minute {
+		t.Fatalf("default ttl = %v", got)
+	}
+	cfg.S3CacheMB = 32
+	cfg.S3CacheEntryMB = 64
+	cfg.S3CacheTTLMinutes = 15
+	if got := cfg.s3CacheBytes(); got != 32<<20 {
+		t.Fatalf("configured cache bytes = %d", got)
+	}
+	if got := cfg.s3CacheEntryLimit(); got != 32<<20 {
+		t.Fatalf("entry limit should clamp to total cache: %d", got)
+	}
+	if got := cfg.s3CacheTTL(); got != 15*time.Minute {
+		t.Fatalf("configured ttl = %v", got)
+	}
+}
+
+func TestS3ReadFileHonorsConfiguredEntryLimit(t *testing.T) {
+	fake, srv := newFakeS3(t, "limit-bucket")
+	cfg := Config{
+		S3Endpoint: srv.URL, S3Region: "garage", S3Bucket: "limit-bucket", S3Prefix: "rmo/limit",
+		S3AccessKey: "test-access", S3SecretKey: "test-secret", S3PathStyle: true,
+		S3CacheMB: 4, S3CacheEntryMB: 1, S3CacheTTLMinutes: 5,
+	}
+	svc, err := newS3Service(cfg)
+	if err != nil {
+		t.Fatal(err)
+	}
+	fs := newS3GameFS(svc, "limit-bucket", "rmo/limit", "")
+	ctx := context.Background()
+	key := "rmo/limit/big.bin"
+	content := bytes.Repeat([]byte("0123456789abcdef"), 100000) // 1.6 MB > 1 MiB entry limit
+	fake.put(key, content)
+	if got := fs.CachedFileLimit(); got != 1<<20 {
+		t.Fatalf("CachedFileLimit = %d, want 1 MiB", got)
+	}
+	data, err := fs.ReadFile(ctx, "big.bin", 4<<20)
+	if err != nil || !bytes.Equal(data, content) {
+		t.Fatalf("first read len=%d err=%v", len(data), err)
+	}
+	base := fake.keyRequestCount(key)
+	data, err = fs.ReadFile(ctx, "big.bin", 4<<20)
+	if err != nil || !bytes.Equal(data, content) {
+		t.Fatalf("second read len=%d err=%v", len(data), err)
+	}
+	if delta := fake.keyRequestCount(key) - base; delta != 1 {
+		t.Fatalf("2 MiB object over 1 MiB limit: second read made %d S3 requests, want 1 GET", delta)
 	}
 }
 

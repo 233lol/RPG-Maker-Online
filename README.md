@@ -119,6 +119,9 @@ $env:RMO_LIBRARY_ROOTS = "C:\Games"
 | `-s3-secret-key` | `RMO_S3_SECRET_KEY` | 空 | S3 Secret Key；建议只通过运行时环境变量提供，不会出现在日志或管理端响应中 |
 | `-s3-path-style` | `RMO_S3_PATH_STYLE` | `true` | 使用 path-style 寻址（Garage / MinIO 等通常需要 `true`） |
 | `-s3-upload-workers` | `RMO_S3_UPLOAD_WORKERS` | `8` | 本地游戏上传到对象存储时的并发上传 worker 数（1–32） |
+| `-s3-cache-mb` | `RMO_S3_CACHE_MB` | `128` | S3 游戏文件内容内存缓存总容量（MiB） |
+| `-s3-cache-entry-mb` | `RMO_S3_CACHE_ENTRY_MB` | `8` | 单个 S3 对象可进入内容缓存的最大大小（MiB，同时受总容量限制） |
+| `-s3-cache-ttl-minutes` | `RMO_S3_CACHE_TTL_MINUTES` | `5` | S3 文件内容缓存 TTL（分钟） |
 
 ## 对象存储（S3 / Garage）
 

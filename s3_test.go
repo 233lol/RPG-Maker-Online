@@ -46,6 +46,7 @@ func TestS3ScanRegisterServeAndSync(t *testing.T) {
 	mainJS := strings.Repeat("console.log('s3 main asset');\n", 24)
 	indexHTML := `<!doctype html><html><head><title>S3MZ</title></head><body><script src="js/rmmz_core.js"></script></body></html>`
 	pngBytes := []byte("\x89PNG\r\n\x1a\nfake-png-bytes-0123456789")
+	largePng := bytes.Repeat([]byte("0123456789abcdef"), 100000) // 1.6 MB, above the old 1 MiB threshold
 	seed := map[string]string{
 		"package.json":        `{"name":"s3mz","version":"3.0.0"}`,
 		"index.html":          indexHTML,
@@ -57,6 +58,7 @@ func TestS3ScanRegisterServeAndSync(t *testing.T) {
 		"data/MapInfos.json":  `[null,{"id":1,"name":"Village"}]`,
 		"icon/icon.png":       string(pngBytes),
 		"img/pics/a.png":      string(pngBytes),
+		"img/pics/large.png":  string(largePng),
 		"save/file1.rmmzsave": "desktop save",
 	}
 	for rel, content := range seed {
@@ -248,6 +250,27 @@ func TestS3ScanRegisterServeAndSync(t *testing.T) {
 	}
 	if got := fake.keyRequestCount(imgKey); got != beforeRange {
 		t.Fatalf("cached small range hit S3: before=%d after=%d", beforeRange, got)
+	}
+
+	// Larger images within the configured S3 cache entry limit are cached too.
+	largeKey := gamePrefix + "/img/pics/large.png"
+	res = env.request(http.MethodGet, host, "/img/pics/large.png", nil, rc, nil)
+	largeBody, _ := io.ReadAll(res.Body)
+	largeETag := res.Header.Get("ETag")
+	res.Body.Close()
+	if res.StatusCode != 200 || !bytes.Equal(largeBody, largePng) || largeETag == "" {
+		t.Fatalf("large S3 image status=%d len=%d etag=%q", res.StatusCode, len(largeBody), largeETag)
+	}
+	if got := fake.keyRequestCount(largeKey); got != 2 {
+		t.Fatalf("large S3 image cold requests=%d, want HEAD+GET (2)", got)
+	}
+	res = env.request(http.MethodGet, host, "/img/pics/large.png", nil, rc, map[string]string{"If-None-Match": largeETag})
+	res.Body.Close()
+	if res.StatusCode != http.StatusNotModified {
+		t.Fatalf("cached large image status=%d, want 304", res.StatusCode)
+	}
+	if got := fake.keyRequestCount(largeKey); got != 2 {
+		t.Fatalf("cached large image hit S3: requests=%d, want 2", got)
 	}
 
 	// Missing object, blocked paths, and CSS content.

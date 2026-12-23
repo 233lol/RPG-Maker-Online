@@ -142,11 +142,19 @@ func (a *App) serveStaticGameFile(w http.ResponseWriter, r *http.Request, gfs ga
 		}
 	}
 	rangeHeader := r.Header.Get("Range")
-	// Small files are read through the storage layer (including Range
-	// requests) so the S3 backend can serve repeat requests from its bounded
-	// small-file cache instead of re-fetching from object storage.
-	if info.Size <= 1<<20 && (r.Method == http.MethodGet || r.Method == http.MethodHead) {
-		data, readErr := gfs.ReadFile(ctx, rootRel, 1<<20)
+	// Cached backends (S3) advertise how large an object they can keep in
+	// memory; local files keep the smaller streaming threshold.
+	cacheLimit := int64(1 << 20)
+	if cf, ok := gfs.(interface{ CachedFileLimit() int64 }); ok {
+		if l := cf.CachedFileLimit(); l > 0 {
+			cacheLimit = l
+		}
+	}
+	// Files within the cache limit are read through the storage layer
+	// (including Range requests) so repeat requests are served locally instead
+	// of re-fetching from object storage.
+	if info.Size <= cacheLimit && (r.Method == http.MethodGet || r.Method == http.MethodHead) {
+		data, readErr := gfs.ReadFile(ctx, rootRel, cacheLimit)
 		if readErr == nil && int64(len(data)) == info.Size {
 			serveBytesCached(w, r, path.Base(displayName), data, ct, "private, max-age=300", etag)
 			return

@@ -22,21 +22,21 @@ import (
 )
 
 const (
-	s3FileCacheMaxBytes    = 64 << 20
-	s3FileCacheMaxEntry    = 2 << 20
-	s3FileCacheTTL         = 5 * time.Minute
-	s3MetaCacheMaxEntries  = 8192
-	s3MetaCacheTTL         = 5 * time.Minute
-	s3MissingCacheMax      = 4096
-	s3MissingCacheTTL      = 30 * time.Second
-	s3DirCacheMaxEntries   = 2048
-	s3DirCacheTTL          = 60 * time.Second
-	s3UploadPartSize       = 8 << 20
-	s3UploadConcurrency    = 2
-	s3UploadDefaultWorkers = 8
-	s3UploadMaxWorkers     = 32
-	s3HeadJSONReadLimit    = 4 << 20
-	s3ManifestListMaxKeys  = 1000
+	s3FileCacheDefaultMB      = 128
+	s3FileCacheDefaultEntryMB = 8
+	s3FileCacheDefaultTTLMin  = 5
+	s3MetaCacheMaxEntries     = 8192
+	s3MetaCacheTTL            = 5 * time.Minute
+	s3MissingCacheMax         = 4096
+	s3MissingCacheTTL         = 30 * time.Second
+	s3DirCacheMaxEntries      = 2048
+	s3DirCacheTTL             = 60 * time.Second
+	s3UploadPartSize          = 8 << 20
+	s3UploadConcurrency       = 2
+	s3UploadDefaultWorkers    = 8
+	s3UploadMaxWorkers        = 32
+	s3HeadJSONReadLimit       = 4 << 20
+	s3ManifestListMaxKeys     = 1000
 )
 
 type s3CachedFile struct {
@@ -98,7 +98,7 @@ func newS3Service(cfg Config) (*s3Service, error) {
 		cfg:      cfg,
 		client:   client,
 		uploader: uploader,
-		files:    newLRUCache[string, s3CachedFile](8192, s3FileCacheMaxBytes, s3FileCacheTTL),
+		files:    newLRUCache[string, s3CachedFile](8192, cfg.s3CacheBytes(), cfg.s3CacheTTL()),
 		dirs:     newLRUCache[string, []gameDirEntry](s3DirCacheMaxEntries, 0, s3DirCacheTTL),
 		meta:     newLRUCache[string, s3ObjectMeta](s3MetaCacheMaxEntries, 0, s3MetaCacheTTL),
 		missing:  newLRUCache[string, struct{}](s3MissingCacheMax, 0, s3MissingCacheTTL),
@@ -378,6 +378,9 @@ func newS3GameFS(svc *s3Service, bucket, prefix, webPrefix string) *s3GameFS {
 
 func (s *s3GameFS) Identity() string { return s.identity }
 
+// CachedFileLimit is the largest object size the S3 backend can cache.
+func (s *s3GameFS) CachedFileLimit() int64 { return s.svc.cfg.s3CacheEntryLimit() }
+
 func (s *s3GameFS) objectKey(rel string) string {
 	if rel == "" {
 		return s.prefix
@@ -492,7 +495,7 @@ func (s *s3GameFS) ReadFile(ctx context.Context, rel string, limit int64) ([]byt
 	}
 	info := s3FileInfo(meta)
 	key := s.objectKey(clean)
-	if meta.Size <= limit && meta.Size <= s3FileCacheMaxEntry {
+	if meta.Size <= limit && meta.Size <= s.svc.cfg.s3CacheEntryLimit() {
 		data, err := s.svc.readFlight.Do(cacheKey, func() ([]byte, error) {
 			if entry, hit := s.svc.files.Get(cacheKey); hit {
 				return entry.data, nil
