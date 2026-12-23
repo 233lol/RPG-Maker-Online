@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, ref, watch } from "vue";
+import { computed, defineAsyncComponent, ref, watch } from "vue";
 import { useRoute, useRouter } from "vue-router";
 import {
   ArrowDown,
@@ -27,11 +27,11 @@ import { auth, api } from "./api";
 import type { Announcement } from "./types";
 import { t, locale, toggleLocale } from "./i18n";
 import { theme, toggleTheme } from "./theme";
-import CommandPalette from "./components/CommandPalette.vue";
-import AccountPasswordDialog from "./components/account/AccountPasswordDialog.vue";
-import AccountTotpDialog from "./components/account/AccountTotpDialog.vue";
-import AccountStorageDialog from "./components/account/AccountStorageDialog.vue";
-import AccountSessionsDialog from "./components/account/AccountSessionsDialog.vue";
+const CommandPalette = defineAsyncComponent(() => import("./components/CommandPalette.vue"));
+const AccountPasswordDialog = defineAsyncComponent(() => import("./components/account/AccountPasswordDialog.vue"));
+const AccountTotpDialog = defineAsyncComponent(() => import("./components/account/AccountTotpDialog.vue"));
+const AccountStorageDialog = defineAsyncComponent(() => import("./components/account/AccountStorageDialog.vue"));
+const AccountSessionsDialog = defineAsyncComponent(() => import("./components/account/AccountSessionsDialog.vue"));
 
 const route = useRoute();
 const router = useRouter();
@@ -278,11 +278,11 @@ watch(
 
       <footer class="footer">RPG Maker Online · {{ t("原始游戏目录只读挂载 · 存档保存于服务端数据库") }}</footer>
 
-      <AccountPasswordDialog v-model="passwordVisible" />
-      <AccountTotpDialog v-model="totpVisible" />
-      <AccountStorageDialog v-model="storageVisible" />
-      <AccountSessionsDialog v-model="sessionsVisible" />
-      <CommandPalette v-model="commandPaletteOpen" />
+      <AccountPasswordDialog v-if="passwordVisible" v-model="passwordVisible" />
+      <AccountTotpDialog v-if="totpVisible" v-model="totpVisible" />
+      <AccountStorageDialog v-if="storageVisible" v-model="storageVisible" />
+      <AccountSessionsDialog v-if="sessionsVisible" v-model="sessionsVisible" />
+      <CommandPalette v-if="commandPaletteOpen" v-model="commandPaletteOpen" />
     </div>
   </el-config-provider>
 </template>

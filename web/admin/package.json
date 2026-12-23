@@ -5,7 +5,7 @@
   "type": "module",
   "scripts": {
     "dev": "vite",
-    "build": "node scripts/clean-dist.mjs && vite build",
+    "build": "node scripts/clean-dist.mjs && vite build && node scripts/check-bundle.mjs",
     "typecheck": "vue-tsc --noEmit",
     "test": "node --experimental-strip-types --test tests/*.test.ts && vitest run",
     "test:coverage": "node --experimental-strip-types --test tests/*.test.ts && vitest run --coverage"
