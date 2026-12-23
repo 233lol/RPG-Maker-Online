@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"errors"
+	"fmt"
 	"io"
 	"sync"
 	"testing"
@@ -74,6 +75,97 @@ func TestS3MetadataAndNegativeCache(t *testing.T) {
 	}
 	if got := fake.keyRequestCount(missingKey); got != 2 {
 		t.Fatalf("negative entry survived clear: requests=%d, want 2", got)
+	}
+}
+
+func TestS3InvalidatePrefixIsScoped(t *testing.T) {
+	fake, srv := newFakeS3(t, "inv-bucket")
+	cfg := Config{
+		S3Endpoint: srv.URL, S3Region: "garage", S3Bucket: "inv-bucket", S3Prefix: "rmo",
+		S3AccessKey: "test-access", S3SecretKey: "test-secret", S3PathStyle: true,
+	}
+	svc, err := newS3Service(cfg)
+	if err != nil {
+		t.Fatal(err)
+	}
+	fsA := newS3GameFS(svc, "inv-bucket", "rmo/a", "")
+	fsB := newS3GameFS(svc, "inv-bucket", "rmo/b", "")
+	ctx := context.Background()
+	keyA, keyB := "rmo/a/file.bin", "rmo/b/file.bin"
+	fake.put(keyA, []byte("game-a"))
+	fake.put(keyB, []byte("game-b"))
+	if data, err := fsA.ReadFile(ctx, "file.bin", 1024); err != nil || string(data) != "game-a" {
+		t.Fatalf("read a: %q err=%v", data, err)
+	}
+	if data, err := fsB.ReadFile(ctx, "file.bin", 1024); err != nil || string(data) != "game-b" {
+		t.Fatalf("read b: %q err=%v", data, err)
+	}
+	beforeA, beforeB := fake.keyRequestCount(keyA), fake.keyRequestCount(keyB)
+
+	svc.invalidatePrefix("inv-bucket", "rmo/a")
+	if data, err := fsB.ReadFile(ctx, "file.bin", 1024); err != nil || string(data) != "game-b" {
+		t.Fatalf("cached read b: %q err=%v", data, err)
+	}
+	if got := fake.keyRequestCount(keyB); got != beforeB {
+		t.Fatalf("invalidating rmo/a touched rmo/b cache: before=%d after=%d", beforeB, got)
+	}
+	if data, err := fsA.ReadFile(ctx, "file.bin", 1024); err != nil || string(data) != "game-a" {
+		t.Fatalf("refetch a: %q err=%v", data, err)
+	}
+	if got := fake.keyRequestCount(keyA); got != beforeA+2 {
+		t.Fatalf("invalidated game refetch requests=%d, want %d (HEAD+GET)", got, beforeA+2)
+	}
+}
+
+func seedS3Candidate(fake *fakeS3, prefix, title string, withIcon bool) {
+	fake.put(prefix+"/package.json", []byte(`{"name":"s3game","version":"1.0.0"}`))
+	fake.put(prefix+"/index.html", []byte(`<!doctype html><html><head></head><body><script src="js/rpg_core.js"></script></body></html>`))
+	fake.put(prefix+"/js/rpg_core.js", []byte("window.RPGMAKER_NAME='MV';"))
+	fake.put(prefix+"/data/System.json", []byte(fmt.Sprintf(`{"gameTitle":%q}`, title)))
+	if withIcon {
+		fake.put(prefix+"/icon/icon.png", []byte("\x89PNG\r\n\x1a\n"))
+	}
+}
+
+func TestS3ScanParallelAndKeepsServingCache(t *testing.T) {
+	env := newTestEnv(t)
+	fake, srv := newFakeS3(t, "scan-bucket")
+	attachTestS3(t, env, srv, "scan-bucket", "games")
+	seedS3Candidate(fake, "games/game1", "Game One", false)
+	seedS3Candidate(fake, "games/game2", "Game Two", true)
+	imgKey := "games/game1/img/a.png"
+	fake.put(imgKey, []byte("cached-image"))
+	gfs := newS3GameFS(env.app.s3, "scan-bucket", "games/game1", "")
+	ctx := context.Background()
+	if data, err := gfs.ReadFile(ctx, "img/a.png", 1<<20); err != nil || string(data) != "cached-image" {
+		t.Fatalf("warm image cache: %q err=%v", data, err)
+	}
+	beforeImg := fake.keyRequestCount(imgKey)
+
+	cands, err := env.app.ScanS3Games("")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(cands) != 2 || cands[0].Name != "Game One" || cands[1].Name != "Game Two" ||
+		cands[0].HasIcon || !cands[1].HasIcon {
+		t.Fatalf("scan candidates = %+v", cands)
+	}
+	// The scan must not evict hot file caches for running games.
+	if data, err := gfs.ReadFile(ctx, "img/a.png", 1<<20); err != nil || string(data) != "cached-image" {
+		t.Fatalf("cached image after scan: %q err=%v", data, err)
+	}
+	if got := fake.keyRequestCount(imgKey); got != beforeImg {
+		t.Fatalf("scan evicted serving cache: before=%d after=%d", beforeImg, got)
+	}
+
+	// Newly added files must still be discovered because scans clear negative lookups.
+	fake.put("games/game1/icon/icon.png", []byte("\x89PNG\r\n\x1a\n"))
+	cands, err = env.app.ScanS3Games("")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(cands) != 2 || !cands[0].HasIcon || cands[0].IconPath != "icon/icon.png" {
+		t.Fatalf("rescan candidates = %+v", cands)
 	}
 }
 

@@ -163,6 +163,20 @@ func (c *lruCache[K, V]) Clear() {
 	c.bytes = 0
 }
 
+// DeleteFunc removes every entry whose key matches the predicate.
+func (c *lruCache[K, V]) DeleteFunc(match func(K) bool) {
+	if c == nil || match == nil {
+		return
+	}
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	for k, el := range c.items {
+		if match(k) {
+			c.removeElement(el)
+		}
+	}
+}
+
 func (c *lruCache[K, V]) Stats() CacheStats {
 	if c == nil {
 		return CacheStats{}

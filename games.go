@@ -11,7 +11,9 @@ import (
 	"path"
 	"path/filepath"
 	"regexp"
+	"sort"
 	"strings"
+	"sync"
 	"time"
 )
 
@@ -84,20 +86,32 @@ func webPrefixFromWebRoot(webRoot string) string {
 // package.json / System.json and icon candidates.
 func detectGameFS(ctx context.Context, gfs gameFS, directoryName string) (scannedMeta, bool) {
 	m := scannedMeta{}
-	candidates := []struct {
+	type engineCandidate struct {
 		webPrefix string
 		core      string
 		engine    string
-	}{
+	}
+	candidates := []engineCandidate{
 		{"www", "www/js/rmmz_core.js", "mz"},
 		{"www", "www/js/rpg_core.js", "mv"},
 		{"", "js/rmmz_core.js", "mz"},
 		{"", "js/rpg_core.js", "mv"},
 	}
-	for _, c := range candidates {
-		if gameFileExists(ctx, gfs, c.core) && gameFileExists(ctx, gfs, joinGameRel(c.webPrefix, "index.html")) {
-			m.Engine = c.engine
-			m.WebPrefix = c.webPrefix
+	matches := make([]bool, len(candidates))
+	var probeWG sync.WaitGroup
+	for i := range candidates {
+		c := candidates[i]
+		probeWG.Add(1)
+		go func(i int, c engineCandidate) {
+			defer probeWG.Done()
+			matches[i] = gameFileExists(ctx, gfs, c.core) && gameFileExists(ctx, gfs, joinGameRel(c.webPrefix, "index.html"))
+		}(i, c)
+	}
+	probeWG.Wait()
+	for i, ok := range matches {
+		if ok {
+			m.Engine = candidates[i].engine
+			m.WebPrefix = candidates[i].webPrefix
 			break
 		}
 	}
@@ -117,17 +131,26 @@ func detectGameFS(ctx context.Context, gfs gameFS, directoryName string) (scanne
 		} `json:"window"`
 	}
 	var pkg pkgJSON
-	if b, err := gfs.ReadFile(ctx, "package.json", 1<<20); err == nil {
-		b = trimBOM(b)
-		_ = json.Unmarshal(b, &pkg)
-	}
 	var sys struct {
 		GameTitle string `json:"gameTitle"`
 	}
-	if b, err := gfs.ReadFile(ctx, joinGameRel(m.WebPrefix, "data", "System.json"), s3HeadJSONReadLimit); err == nil {
-		b = trimBOM(b)
-		_ = json.Unmarshal(b, &sys)
-	}
+	var metaWG sync.WaitGroup
+	metaWG.Add(2)
+	go func() {
+		defer metaWG.Done()
+		if b, err := gfs.ReadFile(ctx, "package.json", 1<<20); err == nil {
+			b = trimBOM(b)
+			_ = json.Unmarshal(b, &pkg)
+		}
+	}()
+	go func() {
+		defer metaWG.Done()
+		if b, err := gfs.ReadFile(ctx, joinGameRel(m.WebPrefix, "data", "System.json"), s3HeadJSONReadLimit); err == nil {
+			b = trimBOM(b)
+			_ = json.Unmarshal(b, &sys)
+		}
+	}()
+	metaWG.Wait()
 	switch {
 	case strings.TrimSpace(sys.GameTitle) != "":
 		m.Name = strings.TrimSpace(sys.GameTitle)
@@ -152,12 +175,22 @@ func detectGameFS(ctx context.Context, gfs gameFS, directoryName string) (scanne
 			iconCandidates = append(iconCandidates, p)
 		}
 	}
-	for _, ic := range iconCandidates {
+	iconFound := make([]bool, len(iconCandidates))
+	var iconWG sync.WaitGroup
+	for i, ic := range iconCandidates {
 		if ic == "" {
 			continue
 		}
-		if gameFileExists(ctx, gfs, ic) {
-			m.IconPath = ic
+		iconWG.Add(1)
+		go func(i int, ic string) {
+			defer iconWG.Done()
+			iconFound[i] = gameFileExists(ctx, gfs, ic)
+		}(i, ic)
+	}
+	iconWG.Wait()
+	for i, ok := range iconFound {
+		if ok {
+			m.IconPath = iconCandidates[i]
 			m.HasIcon = true
 			break
 		}
@@ -298,13 +331,17 @@ func (a *App) ScanGames(rootPath string) ([]GameCandidate, error) {
 	return out, err
 }
 
+const s3ScanWorkers = 8
+
 // ScanS3Games scans an object prefix (defaulting to the configured
 // RMO_S3_PREFIX) up to two directory levels deep for MV/MZ games.
 func (a *App) ScanS3Games(prefix string) ([]GameCandidate, error) {
 	if a.s3 == nil || !a.cfg.s3Configured() {
 		return nil, errObjectStorageNotConfigured
 	}
-	a.s3.clearCaches()
+	// A read-only scan must not evict hot serving caches for running games.
+	// Clearing negative lookups lets newly added objects be discovered.
+	a.s3.clearMissingCache()
 	cfgPrefix := normalizeObjectPrefix(a.cfg.S3Prefix)
 	raw := strings.TrimSpace(prefix)
 	if strings.HasPrefix(strings.ToLower(raw), "s3://") {
@@ -325,54 +362,111 @@ func (a *App) ScanS3Games(prefix string) ([]GameCandidate, error) {
 	bucket := a.cfg.S3Bucket
 	ctx, cancel := context.WithTimeout(context.Background(), 60*time.Second)
 	defer cancel()
+	type scanNodeResult struct {
+		candidate GameCandidate
+		ok        bool
+		children  []string
+		err       error
+	}
+	runLevel := func(nodes []string, depth int) ([]scanNodeResult, error) {
+		results := make([]scanNodeResult, len(nodes))
+		workers := s3ScanWorkers
+		if len(nodes) < workers {
+			workers = len(nodes)
+		}
+		if workers < 1 {
+			workers = 1
+		}
+		jobs := make(chan int)
+		var wg sync.WaitGroup
+		for w := 0; w < workers; w++ {
+			wg.Add(1)
+			go func() {
+				defer wg.Done()
+				for idx := range jobs {
+					p := nodes[idx]
+					if err := ctx.Err(); err != nil {
+						results[idx].err = fmt.Errorf("%w: %v", errStorageUnavailable, err)
+						continue
+					}
+					if c, ok := a.buildS3CandidateCtx(ctx, p); ok {
+						results[idx].candidate = c
+						results[idx].ok = true
+						continue
+					}
+					if depth >= 2 {
+						continue
+					}
+					listPrefix := ""
+					if p != "" {
+						listPrefix = p + "/"
+					}
+					children, err := a.s3.listChildPrefixes(ctx, bucket, listPrefix)
+					if err != nil {
+						results[idx].err = err
+						continue
+					}
+					filtered := make([]string, 0, len(children))
+					for _, child := range children {
+						rel := child
+						if p != "" {
+							if !strings.HasPrefix(child, p+"/") {
+								continue
+							}
+							rel = strings.TrimPrefix(child, p+"/")
+						}
+						if rel == "" || strings.Contains(rel, "/") {
+							continue
+						}
+						if skipScanDirName(rel) {
+							continue
+						}
+						filtered = append(filtered, child)
+					}
+					results[idx].children = filtered
+				}
+			}()
+		}
+		for i := range nodes {
+			select {
+			case <-ctx.Done():
+				close(jobs)
+				wg.Wait()
+				return nil, fmt.Errorf("%w: %v", errStorageUnavailable, ctx.Err())
+			case jobs <- i:
+			}
+		}
+		close(jobs)
+		wg.Wait()
+		return results, nil
+	}
 	out := []GameCandidate{}
 	seen := map[string]bool{}
-	var walk func(p string, depth int) error
-	walk = func(p string, depth int) error {
-		if err := ctx.Err(); err != nil {
-			return fmt.Errorf("%w: %v", errStorageUnavailable, err)
-		}
-		if c, ok := a.buildS3CandidateCtx(ctx, p); ok {
-			if !seen[c.Path] {
-				seen[c.Path] = true
-				out = append(out, c)
-			}
-			return nil
-		}
-		if depth >= 2 {
-			return nil
-		}
-		listPrefix := ""
-		if p != "" {
-			listPrefix = p + "/"
-		}
-		children, err := a.s3.listChildPrefixes(ctx, bucket, listPrefix)
+	pending := []string{prefix}
+	for depth := 0; depth <= 2 && len(pending) > 0; depth++ {
+		results, err := runLevel(pending, depth)
 		if err != nil {
-			return err
+			return nil, err
 		}
-		for _, child := range children {
-			rel := child
-			if p != "" {
-				if !strings.HasPrefix(child, p+"/") {
-					continue
+		var next []string
+		for _, res := range results {
+			if res.err != nil {
+				return nil, res.err
+			}
+			if res.ok {
+				if !seen[res.candidate.Path] {
+					seen[res.candidate.Path] = true
+					out = append(out, res.candidate)
 				}
-				rel = strings.TrimPrefix(child, p+"/")
-			}
-			if rel == "" || strings.Contains(rel, "/") {
 				continue
 			}
-			if skipScanDirName(rel) {
-				continue
-			}
-			if err := walk(child, depth+1); err != nil {
-				return err
+			if depth < 2 {
+				next = append(next, res.children...)
 			}
 		}
-		return nil
+		pending = next
 	}
-	if err := walk(prefix, 0); err != nil {
-		return nil, err
-	}
+	sort.Slice(out, func(i, j int) bool { return out[i].Path < out[j].Path })
 	return out, nil
 }
 
@@ -533,7 +627,6 @@ func (a *App) RefreshGame(id int64) (Game, error) {
 		if err := a.s3.Check(ctx); err != nil {
 			return g, fmt.Errorf("%w: %v", errStorageUnavailable, err)
 		}
-		a.s3.clearCaches()
 		bucket, prefix := g.S3Bucket, normalizeObjectPrefix(g.S3Prefix)
 		if bucket == "" || prefix == "" {
 			if b, p, ok := parseS3Ref(g.RootPath); ok {
@@ -545,6 +638,7 @@ func (a *App) RefreshGame(id int64) (Game, error) {
 				}
 			}
 		}
+		a.s3.invalidatePrefix(bucket, prefix)
 		dirName := path.Base(prefix)
 		if prefix == "" {
 			dirName = bucket

@@ -115,6 +115,29 @@ func (s *s3Service) clearCaches() {
 	s.missing.Clear()
 }
 
+// clearMissingCache only drops negative lookups, keeping hot file metadata and
+// content caches intact for running games.
+func (s *s3Service) clearMissingCache() {
+	if s == nil {
+		return
+	}
+	s.missing.Clear()
+}
+
+// invalidatePrefix drops cached entries for one game object prefix while
+// leaving other games' caches untouched.
+func (s *s3Service) invalidatePrefix(bucket, prefix string) {
+	if s == nil {
+		return
+	}
+	base := "s3|" + bucket + "|" + normalizeObjectPrefix(prefix) + "|"
+	match := func(key string) bool { return strings.HasPrefix(key, base) }
+	s.files.DeleteFunc(match)
+	s.dirs.DeleteFunc(match)
+	s.meta.DeleteFunc(match)
+	s.missing.DeleteFunc(match)
+}
+
 // Check verifies connectivity and bucket/prefix permission with a tiny list.
 func (s *s3Service) Check(ctx context.Context) error {
 	input := &s3.ListObjectsV2Input{
