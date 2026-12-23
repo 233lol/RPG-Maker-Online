@@ -132,6 +132,7 @@ $env:RMO_LIBRARY_ROOTS = "C:\Games"
 - **只读数据模型**：`games` 表通过 `ensureColumn` 增加 `storage_kind`（`local` / `s3`）、`s3_bucket`、`s3_prefix`、`web_prefix`；S3 游戏的 `root_path` 保存规范的 `s3://<bucket>/<prefix>` 地址用于唯一约束和管理端展示。游戏 key、存档、历史版本、快照、封面、评价、访问权限与插件存储全部保留在 SQLite 中，游玩过程不会写入 S3。
 - **扫描与登记**：游戏管理页可在“本地目录 / 对象存储”之间切换来源，输入桶内前缀后最多向下扫描两层（受 `RMO_S3_PREFIX` 范围限制），读取 `package.json`、`System.json` 并识别图标；登记只写数据库不复制对象，重复前缀会被识别为已登记，刷新游戏信息也会重新读取 S3 元数据。游戏详情会显示存储类型、`s3://...` 地址，并可“检查存储可用性”。
 - **上传并切换**：本地游戏管理页提供“上传到对象存储”。服务端在后台遍历本地游戏目录，跳过桌面版 `save/`、`cheat-settings/`、`.git`、隐藏文件与 `node_modules` 等非运行内容，其余文件原样并发上传（大文件分片）；已完成且大小一致的远端对象会在重跑时跳过。上传后核对文件数量、总大小以及 `index.html`/核心 JS 存在，全部通过后在单个数据库事务中切换存储并清空相关缓存、记录审计日志（`game_upload_s3`）。失败不会切换；本地目录不会被删除或修改，但切换后游戏不再读取它，“导入原目录存档”按钮会禁用（需要在切换前完成本地存档导入）。从管理器移除游戏同样不会删除桶里的对象。
+- **本地缓存与连接优化**：S3 游戏文件元数据、目录列表、404 负缓存和 ≤`-s3-cache-entry-mb` 的内容会写入有界内存缓存（总容量 `-s3-cache-mb`、TTL `-s3-cache-ttl-minutes`），并发同对象读取会合并回源；Linux 下 S3 连接启用 `TCP_QUICKACK`，避免 Garage 长连接上的小 Range 响应受 delayed-ACK 影响（约 40 ms）。
 - **集成测试**：`go test ./...` 默认跳过需要真实 S3 的用例；设置 `RMO_TEST_S3_ENDPOINT`、`RMO_TEST_S3_BUCKET`、`RMO_TEST_S3_ACCESS_KEY`、`RMO_TEST_S3_SECRET_KEY`（可选 `RMO_TEST_S3_REGION`、`RMO_TEST_S3_PATH_STYLE`、`RMO_TEST_S3_PREFIX`）后运行 `go test -run TestS3IntegrationGarage ./... -v`。测试只使用 `<RMO_TEST_S3_PREFIX>/it-*` 形式的独立前缀并在结束时清理，仓库不包含任何真实密钥。
 
 ## 工作原理
