@@ -76,6 +76,26 @@ func PackGameFSToFile(ctx context.Context, gfs gameFS, outPath string, opts pack
 	return finishPackBuild(ctx, w, outAbs, res)
 }
 
+const packTarDiskMargin int64 = 64 << 20
+
+// ensureDiskSpace returns an error when the filesystem containing dir does not
+// have at least need bytes free. It is a no-op where free space cannot be
+// queried.
+func ensureDiskSpace(dir string, need int64) error {
+	if need <= 0 {
+		return nil
+	}
+	free, ok := diskFreeBytes(dir)
+	if !ok {
+		return nil
+	}
+	if uint64(need) > free {
+		return fmt.Errorf("临时目录磁盘空间不足：需要约 %d MiB，可用 %d MiB（可通过 -pack-dir 更换转换临时目录）",
+			(uint64(need)+(1<<20)-1)>>20, free>>20)
+	}
+	return nil
+}
+
 // packTarSourceToFile streams a tar archive from a packSource (local or S3)
 // into the pack. S3 sources are downloaded once to a local temp file first so
 // the two sequential tar passes only transfer the object over the network
@@ -91,6 +111,15 @@ func packTarSourceToFile(ctx context.Context, pg *packGameFS, outAbs string, opt
 		return pg.src.OpenRange(ctx, 0, -1)
 	}
 	if _, isS3 := pg.src.(*s3PackSource); isS3 {
+		meta, err := pg.src.ReadMeta(ctx)
+		if err != nil {
+			w.Abort()
+			return res, err
+		}
+		if err := ensureDiskSpace(filepath.Dir(outAbs), meta.Size+packTarDiskMargin); err != nil {
+			w.Abort()
+			return res, err
+		}
 		tmp, err := os.CreateTemp(filepath.Dir(outAbs), ".rmo-tar-*.src")
 		if err != nil {
 			w.Abort()
