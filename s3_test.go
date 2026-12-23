@@ -239,6 +239,17 @@ func TestS3ScanRegisterServeAndSync(t *testing.T) {
 		t.Fatalf("range status=%d encoding=%q body=%q", res.StatusCode, res.Header.Get("Content-Encoding"), rangeBody)
 	}
 
+	// Range requests on cached small files are served locally without hitting S3.
+	beforeRange := fake.keyRequestCount(imgKey)
+	res = env.request(http.MethodGet, host, "/img/pics/a.png", nil, rc, map[string]string{"Range": "bytes=0-3", "Accept-Encoding": "gzip"})
+	rangeImg := readBody(t, res)
+	if res.StatusCode != http.StatusPartialContent || res.Header.Get("Content-Encoding") != "" || rangeImg != string(pngBytes[:4]) {
+		t.Fatalf("cached small range status=%d encoding=%q body=%q", res.StatusCode, res.Header.Get("Content-Encoding"), rangeImg)
+	}
+	if got := fake.keyRequestCount(imgKey); got != beforeRange {
+		t.Fatalf("cached small range hit S3: before=%d after=%d", beforeRange, got)
+	}
+
 	// Missing object, blocked paths, and CSS content.
 	res = env.request(http.MethodGet, host, "/js/missing.js", nil, rc, nil)
 	res.Body.Close()

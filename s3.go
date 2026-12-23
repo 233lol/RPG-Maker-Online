@@ -434,7 +434,7 @@ func (s *s3GameFS) Open(ctx context.Context, rel string, offset, length int64) (
 	if !ok {
 		return nil, gameFileInfo{}, errGameFileNotFound
 	}
-	meta, err := s.svc.HeadObject(ctx, s.bucket, s.objectKey(clean))
+	meta, err := s.statMeta(ctx, clean)
 	if err != nil {
 		return nil, gameFileInfo{}, err
 	}

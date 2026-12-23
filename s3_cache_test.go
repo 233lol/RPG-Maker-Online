@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"errors"
+	"io"
 	"sync"
 	"testing"
 )
@@ -73,6 +74,31 @@ func TestS3MetadataAndNegativeCache(t *testing.T) {
 	}
 	if got := fake.keyRequestCount(missingKey); got != 2 {
 		t.Fatalf("negative entry survived clear: requests=%d, want 2", got)
+	}
+}
+
+func TestS3OpenUsesCachedMetadata(t *testing.T) {
+	fake, fs := newTestS3FS(t)
+	ctx := context.Background()
+	key := "rmo/cache/big.bin"
+	content := bytes.Repeat([]byte("0123456789abcdef"), 8192)
+	fake.put(key, content)
+
+	if _, err := fs.Stat(ctx, "big.bin"); err != nil {
+		t.Fatal(err)
+	}
+	base := fake.keyRequestCount(key)
+	body, info, err := fs.Open(ctx, "big.bin", -1, -1)
+	if err != nil {
+		t.Fatal(err)
+	}
+	got, readErr := io.ReadAll(body)
+	body.Close()
+	if readErr != nil || !bytes.Equal(got, content) || info.Size != int64(len(content)) {
+		t.Fatalf("open content len=%d info=%+v err=%v", len(got), info, readErr)
+	}
+	if delta := fake.keyRequestCount(key) - base; delta != 1 {
+		t.Fatalf("Open after Stat made %d S3 requests, want 1 (GET only)", delta)
 	}
 }
 
