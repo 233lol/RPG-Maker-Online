@@ -23,6 +23,7 @@ type packFSFile struct {
 }
 
 type packPrefetchResult struct {
+	idx  int
 	rel  string
 	name string
 	data []byte
@@ -76,7 +77,9 @@ func PackGameFSToFile(ctx context.Context, gfs gameFS, outPath string, opts pack
 }
 
 // packTarSourceToFile streams a tar archive from a packSource (local or S3)
-// twice: once to build the entry index and once to copy into the pack.
+// into the pack. S3 sources are downloaded once to a local temp file first so
+// the two sequential tar passes only transfer the object over the network
+// once.
 func packTarSourceToFile(ctx context.Context, pg *packGameFS, outAbs string, opts packBuildOptions) (packBuildResult, error) {
 	res := packBuildResult{Source: pg.src.Identity(), Output: outAbs, InputFormat: "tar", CompressMode: opts.Write.Compress}
 	w, err := newPackWriter(outAbs, opts.Write)
@@ -84,9 +87,35 @@ func packTarSourceToFile(ctx context.Context, pg *packGameFS, outAbs string, opt
 		return res, err
 	}
 	w.progress = opts.Progress
-	prefix, err := packTarStream(ctx, w, "", func() (io.ReadCloser, error) {
+	open := func() (io.ReadCloser, error) {
 		return pg.src.OpenRange(ctx, 0, -1)
-	})
+	}
+	if _, isS3 := pg.src.(*s3PackSource); isS3 {
+		tmp, err := os.CreateTemp(filepath.Dir(outAbs), ".rmo-tar-*.src")
+		if err != nil {
+			w.Abort()
+			return res, err
+		}
+		tmpName := tmp.Name()
+		rc, err := pg.src.OpenRange(ctx, 0, -1)
+		if err == nil {
+			_, err = io.Copy(tmp, rc)
+			_ = rc.Close()
+		}
+		if closeErr := tmp.Close(); err == nil {
+			err = closeErr
+		}
+		if err != nil {
+			_ = os.Remove(tmpName)
+			w.Abort()
+			return res, err
+		}
+		defer os.Remove(tmpName)
+		open = func() (io.ReadCloser, error) {
+			return os.Open(tmpName)
+		}
+	}
+	prefix, err := packTarStream(ctx, w, "", open)
 	if err != nil {
 		w.Abort()
 		return res, err
@@ -178,93 +207,138 @@ func collectPackFSFiles(ctx context.Context, gfs gameFS) ([]packFSFile, error) {
 	return out, nil
 }
 
-// addPackFSFilesConcurrent fetches small files in bounded parallel batches and
-// writes them in the original order. Files above packPrefetchMaxFile are
-// streamed sequentially to keep memory usage bounded.
+func fetchPackFSFile(ctx context.Context, gfs gameFS, f packFSFile, idx int) packPrefetchResult {
+	r := packPrefetchResult{idx: idx, rel: f.rel, name: f.name}
+	info, err := gfs.Stat(ctx, f.rel)
+	if err != nil {
+		r.err = err
+		return r
+	}
+	if info.Size > packPrefetchMaxFile {
+		r.big = true
+		r.info = info
+		return r
+	}
+	rc, openedInfo, err := gfs.Open(ctx, f.rel, 0, -1)
+	if err != nil {
+		r.err = err
+		return r
+	}
+	if openedInfo.Size > packPrefetchMaxFile {
+		_ = rc.Close()
+		r.big = true
+		r.info = openedInfo
+		return r
+	}
+	data, readErr := io.ReadAll(io.LimitReader(rc, openedInfo.Size+1))
+	closeErr := rc.Close()
+	if readErr == nil {
+		readErr = closeErr
+	}
+	if readErr != nil {
+		r.err = readErr
+		return r
+	}
+	if int64(len(data)) != openedInfo.Size {
+		r.err = fmt.Errorf("文件大小在转换期间发生变化：%s", f.rel)
+		return r
+	}
+	r.data = data
+	r.info = openedInfo
+	return r
+}
+
+// addPackFSFilesConcurrent prefetches small files with a sliding pipeline of
+// bounded workers and writes them in the original order. Files above
+// packPrefetchMaxFile are streamed sequentially to keep memory usage bounded.
 func addPackFSFilesConcurrent(ctx context.Context, gfs gameFS, w *packWriter, files []packFSFile) error {
-	for start := 0; start < len(files); start += packPrefetchWorkers {
-		end := start + packPrefetchWorkers
-		if end > len(files) {
-			end = len(files)
+	if len(files) == 0 {
+		return nil
+	}
+	ctx, cancel := context.WithCancel(ctx)
+	defer cancel()
+	jobs := make(chan int)
+	results := make(chan packPrefetchResult, packPrefetchWorkers)
+	var wg sync.WaitGroup
+	for i := 0; i < packPrefetchWorkers; i++ {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			for idx := range jobs {
+				r := fetchPackFSFile(ctx, gfs, files[idx], idx)
+				select {
+				case results <- r:
+				case <-ctx.Done():
+					return
+				}
+			}
+		}()
+	}
+	go func() {
+		defer close(jobs)
+		for i := range files {
+			select {
+			case jobs <- i:
+			case <-ctx.Done():
+				return
+			}
 		}
-		batch := files[start:end]
-		results := make([]packPrefetchResult, len(batch))
-		var wg sync.WaitGroup
-		for i := range batch {
-			wg.Add(1)
-			go func(i int) {
-				defer wg.Done()
-				f := batch[i]
-				r := packPrefetchResult{rel: f.rel, name: f.name}
-				info, err := gfs.Stat(ctx, f.rel)
-				if err != nil {
-					r.err = err
-					results[i] = r
-					return
-				}
-				if info.Size > packPrefetchMaxFile {
-					r.big = true
-					r.info = info
-					results[i] = r
-					return
-				}
-				rc, openedInfo, err := gfs.Open(ctx, f.rel, 0, -1)
-				if err != nil {
-					r.err = err
-					results[i] = r
-					return
-				}
-				if openedInfo.Size > packPrefetchMaxFile {
-					_ = rc.Close()
-					r.big = true
-					r.info = openedInfo
-					results[i] = r
-					return
-				}
-				data, readErr := io.ReadAll(io.LimitReader(rc, openedInfo.Size+1))
-				closeErr := rc.Close()
-				if readErr == nil {
-					readErr = closeErr
-				}
-				if readErr != nil {
-					r.err = readErr
-					results[i] = r
-					return
-				}
-				if int64(len(data)) != openedInfo.Size {
-					r.err = fmt.Errorf("文件大小在转换期间发生变化：%s", f.rel)
-					results[i] = r
-					return
-				}
-				r.data = data
-				r.info = openedInfo
-				results[i] = r
-			}(i)
-		}
+	}()
+	go func() {
 		wg.Wait()
-		for _, r := range results {
-			if r.err != nil {
-				return r.err
+		close(results)
+	}()
+	pending := map[int]packPrefetchResult{}
+	next := 0
+	var writeErr error
+	for r := range results {
+		if writeErr != nil {
+			continue
+		}
+		if r.err != nil {
+			writeErr = r.err
+			cancel()
+			continue
+		}
+		pending[r.idx] = r
+		for {
+			cur, ok := pending[next]
+			if !ok {
+				break
 			}
-			if r.big {
-				rc, info, err := gfs.Open(ctx, r.rel, 0, -1)
-				if err != nil {
-					return err
-				}
-				addErr := w.Add(r.name, info.ModTime, info.Size, rc)
-				closeErr := rc.Close()
-				if addErr != nil {
-					return addErr
-				}
-				if closeErr != nil {
-					return closeErr
-				}
-				continue
+			delete(pending, next)
+			if err := writePrefetchedPackFile(ctx, gfs, w, files[next], cur); err != nil {
+				writeErr = err
+				cancel()
+				break
 			}
-			if err := w.Add(r.name, r.info.ModTime, r.info.Size, bytes.NewReader(r.data)); err != nil {
-				return err
-			}
+			next++
 		}
 	}
+	if writeErr != nil {
+		return writeErr
+	}
+	if next < len(files) {
+		if err := ctx.Err(); err != nil {
+			return err
+		}
+		return fmt.Errorf("打包中断：仅写入 %d/%d 个文件", next, len(files))
+	}
 	return nil
+}
+
+func writePrefetchedPackFile(ctx context.Context, gfs gameFS, w *packWriter, f packFSFile, r packPrefetchResult) error {
+	if !r.big {
+		return w.Add(r.name, r.info.ModTime, r.info.Size, bytes.NewReader(r.data))
+	}
+	rc, info, err := gfs.Open(ctx, r.rel, 0, -1)
+	if err != nil {
+		return err
+	}
+	addErr := w.Add(f.name, info.ModTime, info.Size, rc)
+	closeErr := rc.Close()
+	if addErr != nil {
+		return addErr
+	}
+	return closeErr
 }

@@ -136,10 +136,10 @@ func TestPackS3TarGameToS3Pack(t *testing.T) {
 	if job.Status != "done" {
 		t.Fatalf("pack job = %+v", job)
 	}
-	// Streaming the tar sequentially takes two full-object reads instead of
-	// one range request per file.
-	if got := fake.keyMethodCount("rmo/games/fixture.tar", "GET") - getsBefore; got > 3 {
-		t.Fatalf("tar conversion issued %d GET requests; want sequential streaming", got)
+	// Streaming the tar sequentially downloads the object once instead of
+	// issuing one range request per file.
+	if got := fake.keyMethodCount("rmo/games/fixture.tar", "GET") - getsBefore; got > 1 {
+		t.Fatalf("tar conversion issued %d GET requests; want one sequential download", got)
 	}
 	stored, err := env.store.GetGame(g.ID)
 	if err != nil {
