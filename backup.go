@@ -174,14 +174,6 @@ func (a *App) handleAdminRestore(w http.ResponseWriter, r *http.Request, admin U
 	writeJSON(w, 200, map[string]any{"ok": true, "relogin_required": true})
 }
 
-var restoreTables = []string{
-	"users", "login_challenges", "sessions", "games", "user_games",
-	"launch_tickets", "runtime_sessions", "save_files", "save_revisions",
-	"game_events", "save_snapshots", "save_snapshot_files", "save_blobs",
-	"audit_logs", "playtime_daily", "game_covers", "game_storage",
-	"game_reviews", "announcements",
-}
-
 func schemaColumns(ctx context.Context, q interface {
 	QueryContext(context.Context, string, ...any) (*sql.Rows, error)
 }, schema, table string) ([]string, error) {
@@ -230,7 +222,7 @@ func (s *Store) RestoreFromFile(path string) error {
 		return err
 	}
 	defer tx.Rollback()
-	for _, table := range restoreTables {
+	for _, table := range backupTables {
 		mainCols, err := schemaColumns(ctx, tx, "main", table)
 		if err != nil {
 			return err
