@@ -38,6 +38,7 @@ var backupTables = []string{
 	"game_reviews",
 	"announcements",
 	"upload_sessions",
+	"archive_upload_sessions",
 }
 
 var sequenceIDTables = []string{

@@ -4,6 +4,7 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"io"
+	"log"
 	"net/http"
 	"os"
 	"path/filepath"
@@ -48,6 +49,12 @@ func (a *App) getArchiveUploadSession(id string) *archiveUploadSession {
 	return session
 }
 
+func (a *App) archiveUploadSessionPaths(id, filename string) (tmpDir, tmpPath string) {
+	ext := archiveUploadExt(filename)
+	dir := filepath.Join(a.archiveUploadTempRoot(), "session-"+id)
+	return dir, filepath.Join(dir, "upload"+ext)
+}
+
 func (a *App) cleanupExpiredArchiveUploadSessions() {
 	cutoff := now() - int64(archiveUploadSessionTTL.Seconds())
 	a.archiveUploadMu.Lock()
@@ -60,7 +67,57 @@ func (a *App) cleanupExpiredArchiveUploadSessions() {
 	}
 	a.archiveUploadMu.Unlock()
 	for _, session := range expired {
+		_ = a.store.DeleteArchiveUploadSession(session.info.ID)
 		_ = os.RemoveAll(session.tmpDir)
+	}
+}
+
+// loadPersistedArchiveUploadSessions restores resumable upload sessions saved
+// in the database after a restart and drops rows whose temp files are missing
+// or expired.
+func (a *App) loadPersistedArchiveUploadSessions() {
+	rows, err := a.store.ListArchiveUploadSessions()
+	if err != nil {
+		log.Printf("load archive upload sessions: %v", err)
+		return
+	}
+	cutoff := now() - int64(archiveUploadSessionTTL.Seconds())
+	restored := 0
+	for _, row := range rows {
+		if row.ID == "" || strings.ContainsAny(row.ID, "/\\") || row.CreatedAt < cutoff || row.Received < 0 || row.Received > row.Size {
+			_ = a.store.DeleteArchiveUploadSession(row.ID)
+			if dir, _ := a.archiveUploadSessionPaths(row.ID, row.Filename); row.ID != "" && !strings.ContainsAny(row.ID, "/\\") {
+				_ = os.RemoveAll(dir)
+			}
+			continue
+		}
+		tmpDir, tmpPath := a.archiveUploadSessionPaths(row.ID, row.Filename)
+		st, err := os.Stat(tmpPath)
+		if err != nil || !st.Mode().IsRegular() || st.Size() < row.Received {
+			_ = os.RemoveAll(tmpDir)
+			_ = a.store.DeleteArchiveUploadSession(row.ID)
+			continue
+		}
+		if st.Size() > row.Received {
+			// Drop any unconfirmed bytes written just before a crash.
+			_ = os.Truncate(tmpPath, row.Received)
+		}
+		a.archiveUploadSessions[row.ID] = &archiveUploadSession{
+			info: ArchiveUploadSession{
+				ID:        row.ID,
+				Filename:  row.Filename,
+				Size:      row.Size,
+				Received:  row.Received,
+				SHA256:    row.SHA256,
+				StartedAt: row.CreatedAt,
+			},
+			tmpDir:  tmpDir,
+			tmpPath: tmpPath,
+		}
+		restored++
+	}
+	if restored > 0 {
+		log.Printf("restored %d resumable archive upload session(s)", restored)
 	}
 }
 
@@ -109,12 +166,12 @@ func (a *App) handleInitArchiveUpload(w http.ResponseWriter, r *http.Request, ad
 		writeError(w, 500, "创建上传临时目录失败")
 		return
 	}
-	tmpDir, err := os.MkdirTemp(tempRoot, "job-*")
-	if err != nil {
+	id := randomToken(16)
+	tmpDir, tmpPath := a.archiveUploadSessionPaths(id, filename)
+	if err := os.Mkdir(tmpDir, 0o700); err != nil {
 		writeError(w, 500, "创建上传临时目录失败")
 		return
 	}
-	tmpPath := filepath.Join(tmpDir, "upload"+ext)
 	f, err := os.OpenFile(tmpPath, os.O_CREATE|os.O_EXCL|os.O_WRONLY, 0o600)
 	if err != nil {
 		_ = os.RemoveAll(tmpDir)
@@ -122,13 +179,21 @@ func (a *App) handleInitArchiveUpload(w http.ResponseWriter, r *http.Request, ad
 		return
 	}
 	_ = f.Close()
+	ts := now()
+	if err := a.store.CreateArchiveUploadSession(StoredArchiveUploadSession{
+		ID: id, Filename: filename, Size: req.Size, Received: 0, SHA256: checksum, CreatedAt: ts, UpdatedAt: ts,
+	}); err != nil {
+		_ = os.RemoveAll(tmpDir)
+		writeError(w, 500, "保存上传会话失败")
+		return
+	}
 	session := &archiveUploadSession{
 		info: ArchiveUploadSession{
-			ID:        randomToken(16),
+			ID:        id,
 			Filename:  filename,
 			Size:      req.Size,
 			SHA256:    checksum,
-			StartedAt: now(),
+			StartedAt: ts,
 		},
 		tmpDir:  tmpDir,
 		tmpPath: tmpPath,
@@ -223,7 +288,12 @@ func (a *App) handleArchiveUploadChunk(w http.ResponseWriter, r *http.Request, s
 		writeError(w, 500, "写入上传文件失败")
 		return
 	}
-	session.info.Received = offset + int64(len(data))
+	newReceived := offset + int64(len(data))
+	if err := a.store.UpdateArchiveUploadSessionReceived(session.info.ID, newReceived, now()); err != nil {
+		writeError(w, 500, "保存上传进度失败")
+		return
+	}
+	session.info.Received = newReceived
 	writeJSON(w, 200, map[string]any{"upload": session.info})
 }
 
@@ -248,6 +318,7 @@ func (a *App) dropArchiveUploadSession(session *archiveUploadSession) bool {
 	}
 	delete(a.archiveUploadSessions, session.info.ID)
 	a.archiveUploadMu.Unlock()
+	_ = a.store.DeleteArchiveUploadSession(session.info.ID)
 	_ = os.RemoveAll(session.tmpDir)
 	return true
 }
@@ -289,6 +360,7 @@ func (a *App) handleArchiveUploadComplete(w http.ResponseWriter, r *http.Request
 		return
 	}
 	delete(a.archiveUploadSessions, info.ID)
+	_ = a.store.DeleteArchiveUploadSession(info.ID)
 	job := &archiveUploadJob{
 		tmpDir: tmpDir,
 		p: ArchiveUploadJob{

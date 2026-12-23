@@ -137,6 +137,7 @@ func NewApp(cfg Config, store *Store) (*App, error) {
 	a.index = idx
 	a.indexAsset = spaAsset{data: idx, ct: "text/html; charset=utf-8", etag: dataETag(idx)}
 	a.spaAssets = map[string]spaAsset{}
+	a.loadPersistedArchiveUploadSessions()
 	store.setBootInvalidator(a.invalidateBootCache)
 	return a, nil
 }

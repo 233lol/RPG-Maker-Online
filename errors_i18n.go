@@ -46,6 +46,8 @@ var errorTranslations = map[string]string{
 	`上传尚未完成`:                                `Upload is not complete yet`,
 	`上传会话不存在或已过期`:                           `Upload session not found or expired`,
 	`无效的校验和`:                                `Invalid checksum`,
+	`保存上传会话失败`:                              `Failed to save upload session`,
+	`保存上传进度失败`:                              `Failed to save upload progress`,
 	`上传校验失败，请重新上传`:                          `Upload checksum mismatch; please upload again`,
 	`创建登录验证失败`:                              `Failed to create login challenge`,
 	`创建公告失败`:                                `Failed to create announcement`,

@@ -484,3 +484,88 @@ func TestArchiveUploadChecksumVerification(t *testing.T) {
 		t.Fatal("mismatched session should be removed")
 	}
 }
+
+func TestArchiveUploadSessionPersistsAcrossRestart(t *testing.T) {
+	env := newTestEnv(t)
+	env.setupAndRegister()
+	archive := zipWithFiles(t, map[string]string{
+		"index.html":       `<!doctype html><html><body><script src="js/rpg_core.js"></script></body></html>`,
+		"js/rpg_core.js":   "window.RPGMAKER_NAME='MV';",
+		"data/System.json": `{"gameTitle":"Resumed Game"}`,
+	})
+	sum := sha256.Sum256(archive)
+	res := env.request(http.MethodPost, "localhost", "/api/v1/admin/games/upload/init",
+		jsonBody(t, map[string]any{"filename": "resume.zip", "size": len(archive), "sha256": hex.EncodeToString(sum[:])}), []*http.Cookie{env.cookie},
+		map[string]string{"Content-Type": "application/json", "Origin": "http://localhost"})
+	if res.StatusCode != 201 {
+		t.Fatalf("init status=%d body=%s", res.StatusCode, readBody(t, res))
+	}
+	var initResp struct {
+		Upload ArchiveUploadSession `json:"upload"`
+	}
+	if err := json.NewDecoder(res.Body).Decode(&initResp); err != nil {
+		t.Fatal(err)
+	}
+	res.Body.Close()
+	session := initResp.Upload
+	half := len(archive) / 2
+	res = putArchiveChunk(env, session.ID, 0, archive[:half])
+	if res.StatusCode != 200 {
+		t.Fatalf("chunk status=%d body=%s", res.StatusCode, readBody(t, res))
+	}
+	res.Body.Close()
+
+	// Simulate a process restart: drop in-memory state, reload from the DB and
+	// run the startup temp cleanup. The session and confirmed bytes survive.
+	orig := env.app.getArchiveUploadSession(session.ID)
+	if orig == nil {
+		t.Fatal("session missing before reload")
+	}
+	tmpDir := orig.tmpDir
+	env.app.archiveUploadMu.Lock()
+	env.app.archiveUploadSessions = map[string]*archiveUploadSession{}
+	env.app.archiveUploadMu.Unlock()
+	env.app.loadPersistedArchiveUploadSessions()
+	env.app.cleanupArchiveUploadTemps(true)
+	loaded := env.app.getArchiveUploadSession(session.ID)
+	if loaded == nil || loaded.info.Received != int64(half) || loaded.info.SHA256 != hex.EncodeToString(sum[:]) {
+		t.Fatalf("reloaded session = %+v", loaded)
+	}
+	if _, err := os.Stat(tmpDir); err != nil {
+		t.Fatalf("session temp dir should survive startup cleanup: %v", err)
+	}
+	res = env.request(http.MethodGet, "localhost", "/api/v1/admin/games/upload/sessions/"+session.ID, nil, []*http.Cookie{env.cookie}, nil)
+	var statusResp struct {
+		Upload ArchiveUploadSession `json:"upload"`
+	}
+	if err := json.NewDecoder(res.Body).Decode(&statusResp); err != nil {
+		t.Fatal(err)
+	}
+	res.Body.Close()
+	if res.StatusCode != 200 || statusResp.Upload.Received != int64(half) {
+		t.Fatalf("status after reload = %d %+v", res.StatusCode, statusResp.Upload)
+	}
+	res = putArchiveChunk(env, session.ID, int64(half), archive[half:])
+	if res.StatusCode != 200 {
+		t.Fatalf("resumed chunk status=%d body=%s", res.StatusCode, readBody(t, res))
+	}
+	res.Body.Close()
+	res = env.request(http.MethodPost, "localhost", "/api/v1/admin/games/upload/sessions/"+session.ID+"/complete", nil, []*http.Cookie{env.cookie}, map[string]string{"Origin": "http://localhost"})
+	if res.StatusCode != 202 {
+		t.Fatalf("complete status=%d body=%s", res.StatusCode, readBody(t, res))
+	}
+	var complete struct {
+		Job ArchiveUploadJob `json:"job"`
+	}
+	if err := json.NewDecoder(res.Body).Decode(&complete); err != nil {
+		t.Fatal(err)
+	}
+	res.Body.Close()
+	job := waitArchiveUploadJob(t, env, complete.Job.ID)
+	if job.Status != "done" || job.GameName != "Resumed Game" {
+		t.Fatalf("resumed upload job = %+v", job)
+	}
+	if _, err := env.store.GetArchiveUploadSession(session.ID); err == nil {
+		t.Fatal("completed session row should be deleted from the database")
+	}
+}

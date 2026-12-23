@@ -648,6 +648,16 @@ func (s *Store) migrateWith(q sqlExecutor, pg bool) error {
 			encoding TEXT NOT NULL DEFAULT '',
 			created_at INTEGER NOT NULL
 		)`,
+		`CREATE TABLE IF NOT EXISTS archive_upload_sessions (
+			id TEXT PRIMARY KEY,
+			filename TEXT NOT NULL,
+			size INTEGER NOT NULL,
+			received INTEGER NOT NULL DEFAULT 0,
+			sha256 TEXT NOT NULL DEFAULT '',
+			created_at INTEGER NOT NULL,
+			updated_at INTEGER NOT NULL
+		)`,
+		`CREATE INDEX IF NOT EXISTS idx_archive_upload_sessions_created ON archive_upload_sessions(created_at)`,
 		`CREATE INDEX IF NOT EXISTS idx_reviews_game ON game_reviews(game_id, updated_at DESC)`,
 		`CREATE INDEX IF NOT EXISTS idx_announcements_active ON announcements(active, updated_at DESC)`,
 		`CREATE INDEX IF NOT EXISTS idx_saves_user_game ON save_files(user_id, game_id)`,
