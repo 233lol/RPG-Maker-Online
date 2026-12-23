@@ -385,7 +385,7 @@ function loadArchiveUploadSession(file: File): SavedArchiveUpload | null {
 function xhrRequest<T>(
   method: string,
   url: string,
-  body?: XMLHttpRequestBodyInit | null,
+  body?: any,
   headers?: Record<string, string>,
   onUploadProgress?: (loaded: number, total: number) => void
 ): Promise<{ status: number; data: T | null }> {
