@@ -35,29 +35,44 @@ func TestLocalizedResponseWriterUnwrap(t *testing.T) {
 }
 
 func TestApplyAPIResponseTimeouts(t *testing.T) {
-	cases := []struct {
-		path  string
-		read  time.Duration
-		write time.Duration
-	}{
-		{"/api/v1/games", apiReadTimeout, apiWriteTimeout},
-		{"/_rmo/api/save", apiReadTimeout, apiWriteTimeout},
-		{"/api/v1/admin/restore", apiLongOperationTime, apiWriteTimeout},
-		{"/api/v1/admin/backup", apiReadTimeout, apiLongOperationTime},
-		{"/api/v1/admin/games/upload", apiUploadTimeout, apiLongOperationTime},
+	type cfgCase struct {
+		name   string
+		cfg    Config
+		api    time.Duration
+		long   time.Duration
+		upload time.Duration
 	}
-	for _, tc := range cases {
-		dw := &deadlineWriter{ResponseRecorder: httptest.NewRecorder()}
-		w := &localizedResponseWriter{ResponseWriter: dw, locale: "zh"}
-		r := httptest.NewRequest(http.MethodPost, "http://localhost"+tc.path, nil)
-		before := time.Now()
-		applyAPIResponseTimeouts(w, r)
-		if dw.readDeadline.Before(before.Add(tc.read)) || dw.readDeadline.After(time.Now().Add(tc.read)) {
-			t.Fatalf("%s read deadline not set to %v", tc.path, tc.read)
-		}
-		if dw.writeDeadline.Before(before.Add(tc.write)) || dw.writeDeadline.After(time.Now().Add(tc.write)) {
-			t.Fatalf("%s write deadline not set to %v", tc.path, tc.write)
-		}
+	for _, cc := range []cfgCase{
+		{name: "defaults", cfg: Config{}, api: 5 * time.Minute, long: 30 * time.Minute, upload: 60 * time.Minute},
+		{name: "custom", cfg: Config{APITimeoutMinutes: 2, LongOperationTimeoutMinutes: 7, ArchiveUploadTimeoutMinutes: 11}, api: 2 * time.Minute, long: 7 * time.Minute, upload: 11 * time.Minute},
+	} {
+		t.Run(cc.name, func(t *testing.T) {
+			app := &App{cfg: cc.cfg}
+			cases := []struct {
+				path  string
+				read  time.Duration
+				write time.Duration
+			}{
+				{"/api/v1/games", cc.api, cc.api},
+				{"/_rmo/api/save", cc.api, cc.api},
+				{"/api/v1/admin/restore", cc.long, cc.api},
+				{"/api/v1/admin/backup", cc.api, cc.long},
+				{"/api/v1/admin/games/upload", cc.upload, cc.long},
+			}
+			for _, tc := range cases {
+				dw := &deadlineWriter{ResponseRecorder: httptest.NewRecorder()}
+				w := &localizedResponseWriter{ResponseWriter: dw, locale: "zh"}
+				r := httptest.NewRequest(http.MethodPost, "http://localhost"+tc.path, nil)
+				before := time.Now()
+				app.applyAPIResponseTimeouts(w, r)
+				if dw.readDeadline.Before(before.Add(tc.read)) || dw.readDeadline.After(time.Now().Add(tc.read)) {
+					t.Fatalf("%s read deadline not set to %v", tc.path, tc.read)
+				}
+				if dw.writeDeadline.Before(before.Add(tc.write)) || dw.writeDeadline.After(time.Now().Add(tc.write)) {
+					t.Fatalf("%s write deadline not set to %v", tc.path, tc.write)
+				}
+			}
+		})
 	}
 }
 

@@ -204,26 +204,19 @@ func (w *localizedResponseWriter) Locale() string { return w.locale }
 
 func (w *localizedResponseWriter) Unwrap() http.ResponseWriter { return w.ResponseWriter }
 
-const (
-	apiReadTimeout       = 5 * time.Minute
-	apiWriteTimeout      = 5 * time.Minute
-	apiLongOperationTime = 30 * time.Minute
-	apiUploadTimeout     = 60 * time.Minute
-)
-
-// applyAPIResponseTimeouts bounds how long a manager API request may take to
-// read its body and write its response, preventing slow clients from holding
+// applyAPIResponseTimeouts bounds how long an API request may take to read its
+// body and write its response, preventing slow clients from holding
 // connections indefinitely. Large backup upload/download endpoints get a
-// longer allowance.
-func applyAPIResponseTimeouts(w http.ResponseWriter, r *http.Request) {
-	readTimeout, writeTimeout := apiReadTimeout, apiWriteTimeout
+// longer allowance. Timeouts are configurable in minutes.
+func (a *App) applyAPIResponseTimeouts(w http.ResponseWriter, r *http.Request) {
+	readTimeout, writeTimeout := a.cfg.apiTimeout(), a.cfg.apiTimeout()
 	switch r.URL.Path {
 	case "/api/v1/admin/restore":
-		readTimeout, writeTimeout = apiLongOperationTime, apiWriteTimeout
+		readTimeout, writeTimeout = a.cfg.longOperationTimeout(), a.cfg.apiTimeout()
 	case "/api/v1/admin/games/upload":
-		readTimeout, writeTimeout = apiUploadTimeout, apiLongOperationTime
+		readTimeout, writeTimeout = a.cfg.archiveUploadTimeout(), a.cfg.longOperationTimeout()
 	case "/api/v1/admin/backup":
-		readTimeout, writeTimeout = apiReadTimeout, apiLongOperationTime
+		readTimeout, writeTimeout = a.cfg.apiTimeout(), a.cfg.longOperationTimeout()
 	}
 	rc := http.NewResponseController(w)
 	_ = rc.SetReadDeadline(time.Now().Add(readTimeout))
@@ -274,7 +267,7 @@ func (a *App) serveManager(w http.ResponseWriter, r *http.Request) {
 	p := r.URL.Path
 	if strings.HasPrefix(p, "/api/v1/") {
 		h.Set("Cache-Control", "no-store")
-		applyAPIResponseTimeouts(w, r)
+		a.applyAPIResponseTimeouts(w, r)
 		a.routeAPI(w, r)
 		return
 	}

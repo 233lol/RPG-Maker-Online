@@ -73,7 +73,7 @@ func (a *App) serveGameHost(w http.ResponseWriter, r *http.Request, key, base st
 		return
 	}
 	if strings.HasPrefix(p, "/_rmo/api/") {
-		applyAPIResponseTimeouts(w, r)
+		a.applyAPIResponseTimeouts(w, r)
 		a.handleRuntimeAPI(w, r, g)
 		return
 	}

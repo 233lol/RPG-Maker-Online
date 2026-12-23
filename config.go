@@ -15,60 +15,63 @@ import (
 
 // Config holds all runtime configuration. Values come from flags or env vars.
 type Config struct {
-	Addr                  string
-	DataDir               string
-	GameBaseDomain        string
-	GameRouting           string
-	GamePathPrefix        string
-	GameScheme            string
-	GamePort              string
-	PublicURL             string
-	PprofAddr             string
-	LibraryRoots          []string
-	CheatDir              string
-	DisableCheat          bool
-	CookieSecure          bool
-	MaxSaveBytes          int64
-	HistoryKeep           int
-	SessionTTLDays        int
-	RuntimeTTLHours       int
-	AllowOpenRegistr      bool
-	SnapshotLimit         int
-	LoginMaxFails         int
-	LoginLockMinutes      int
-	TrustedProxies        []netip.Prefix
-	PasswordMinLength     int
-	RegisterMaxPerHour    int
-	RegisterInviteCode    string
-	AutoSnapshotHours     int
-	AutoSnapshotKeep      int
-	HistoryMaxAgeDays     int
-	EventRetentionDays    int
-	PlaytimeRetentionDays int
-	AuditRetentionDays    int
-	BackupDir             string
-	PackDir               string
-	MaintenanceMinutes    int
-	BackupHours           int
-	BackupKeep            int
-	BootLazyMiB           int
-	CacheTTLMinutes       int
-	StorageMaxValueKB     int
-	StorageMaxTotalKB     int
-	StorageMaxEntries     int
-	S3Endpoint            string
-	S3Region              string
-	S3Bucket              string
-	S3Prefix              string
-	S3AccessKey           string
-	S3SecretKey           string
-	S3PathStyle           bool
-	S3UploadWorkers       int
-	S3CacheMB             int
-	S3CacheEntryMB        int
-	S3CacheTTLMinutes     int
-	DatabaseURL           string
-	DBReadConns           int
+	Addr                        string
+	DataDir                     string
+	GameBaseDomain              string
+	GameRouting                 string
+	GamePathPrefix              string
+	GameScheme                  string
+	GamePort                    string
+	PublicURL                   string
+	PprofAddr                   string
+	LibraryRoots                []string
+	CheatDir                    string
+	DisableCheat                bool
+	CookieSecure                bool
+	MaxSaveBytes                int64
+	HistoryKeep                 int
+	SessionTTLDays              int
+	RuntimeTTLHours             int
+	AllowOpenRegistr            bool
+	SnapshotLimit               int
+	LoginMaxFails               int
+	LoginLockMinutes            int
+	TrustedProxies              []netip.Prefix
+	PasswordMinLength           int
+	RegisterMaxPerHour          int
+	RegisterInviteCode          string
+	AutoSnapshotHours           int
+	AutoSnapshotKeep            int
+	HistoryMaxAgeDays           int
+	EventRetentionDays          int
+	PlaytimeRetentionDays       int
+	AuditRetentionDays          int
+	BackupDir                   string
+	PackDir                     string
+	MaintenanceMinutes          int
+	BackupHours                 int
+	BackupKeep                  int
+	BootLazyMiB                 int
+	CacheTTLMinutes             int
+	StorageMaxValueKB           int
+	StorageMaxTotalKB           int
+	StorageMaxEntries           int
+	S3Endpoint                  string
+	S3Region                    string
+	S3Bucket                    string
+	S3Prefix                    string
+	S3AccessKey                 string
+	S3SecretKey                 string
+	S3PathStyle                 bool
+	S3UploadWorkers             int
+	S3CacheMB                   int
+	S3CacheEntryMB              int
+	S3CacheTTLMinutes           int
+	DatabaseURL                 string
+	DBReadConns                 int
+	APITimeoutMinutes           int
+	LongOperationTimeoutMinutes int
+	ArchiveUploadTimeoutMinutes int
 }
 
 func (c Config) s3Configured() bool {
@@ -118,6 +121,36 @@ func (c Config) s3UploadWorkers() int {
 		return s3UploadMaxWorkers
 	}
 	return n
+}
+
+const (
+	defaultAPITimeoutMinutes           = 5
+	defaultLongOperationTimeoutMinutes = 30
+	defaultArchiveUploadTimeoutMinutes = 60
+)
+
+func (c Config) apiTimeout() time.Duration {
+	m := c.APITimeoutMinutes
+	if m <= 0 {
+		m = defaultAPITimeoutMinutes
+	}
+	return time.Duration(m) * time.Minute
+}
+
+func (c Config) longOperationTimeout() time.Duration {
+	m := c.LongOperationTimeoutMinutes
+	if m <= 0 {
+		m = defaultLongOperationTimeoutMinutes
+	}
+	return time.Duration(m) * time.Minute
+}
+
+func (c Config) archiveUploadTimeout() time.Duration {
+	m := c.ArchiveUploadTimeoutMinutes
+	if m <= 0 {
+		m = defaultArchiveUploadTimeoutMinutes
+	}
+	return time.Duration(m) * time.Minute
 }
 
 func (c Config) maintenanceInterval() time.Duration {
@@ -235,6 +268,9 @@ func loadConfig() Config {
 	flag.IntVar(&cfg.S3CacheTTLMinutes, "s3-cache-ttl-minutes", envInt("RMO_S3_CACHE_TTL_MINUTES", s3FileCacheDefaultTTLMin), "S3 file content cache TTL in minutes")
 	flag.StringVar(&cfg.DatabaseURL, "database-url", env("RMO_DATABASE_URL", ""), "database URL: empty uses SQLite in <data>/rmo.db; postgres://... uses PostgreSQL")
 	flag.IntVar(&cfg.DBReadConns, "db-read-conns", envInt("RMO_DB_READ_CONNS", defaultDBReadConns), "size of the dedicated read connection pool (1 disables the pool and uses the serialized write connection)")
+	flag.IntVar(&cfg.APITimeoutMinutes, "api-timeout-minutes", envInt("RMO_API_TIMEOUT_MINUTES", defaultAPITimeoutMinutes), "read/write timeout in minutes for regular manager and runtime API requests")
+	flag.IntVar(&cfg.LongOperationTimeoutMinutes, "long-op-timeout-minutes", envInt("RMO_LONG_OP_TIMEOUT_MINUTES", defaultLongOperationTimeoutMinutes), "timeout in minutes for long operations such as backup restore/download and pack conversion")
+	flag.IntVar(&cfg.ArchiveUploadTimeoutMinutes, "archive-upload-timeout-minutes", envInt("RMO_ARCHIVE_UPLOAD_TIMEOUT_MINUTES", defaultArchiveUploadTimeoutMinutes), "request body read timeout in minutes for uploading game archives")
 	flag.Parse()
 
 	if cfg.SnapshotLimit < 1 {
