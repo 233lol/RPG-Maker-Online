@@ -3,9 +3,11 @@ package main
 import (
 	"bytes"
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
+	"net/http"
 	"sync"
 	"testing"
 	"time"
@@ -76,6 +78,72 @@ func TestS3MetadataAndNegativeCache(t *testing.T) {
 	}
 	if got := fake.keyRequestCount(missingKey); got != 2 {
 		t.Fatalf("negative entry survived clear: requests=%d, want 2", got)
+	}
+}
+
+func TestAdminS3Stats(t *testing.T) {
+	env := newTestEnv(t)
+	env.setupAndRegister()
+	fetch := func() (int, S3Stats) {
+		t.Helper()
+		res := env.request(http.MethodGet, "localhost", "/api/v1/admin/s3/stats", nil, []*http.Cookie{env.cookie}, nil)
+		defer res.Body.Close()
+		var st S3Stats
+		if res.StatusCode == 200 {
+			if err := json.NewDecoder(res.Body).Decode(&st); err != nil {
+				t.Fatal(err)
+			}
+		}
+		return res.StatusCode, st
+	}
+
+	status, st := fetch()
+	if status != 200 || st.Configured {
+		t.Fatalf("unconfigured s3 stats status=%d stats=%+v", status, st)
+	}
+
+	fake, srv := newFakeS3(t, "stats-bucket")
+	attachTestS3(t, env, srv, "stats-bucket", "rmo")
+	content := []byte("console.log('stats');")
+	fake.put("rmo/stats/js/app.js", content)
+	fs := newS3GameFS(env.app.s3, "stats-bucket", "rmo/stats", "")
+	ctx := context.Background()
+	for i := 0; i < 2; i++ {
+		data, err := fs.ReadFile(ctx, "js/app.js", 1<<20)
+		if err != nil || !bytes.Equal(data, content) {
+			t.Fatalf("read #%d: %q err=%v", i, data, err)
+		}
+	}
+	for i := 0; i < 2; i++ {
+		if _, err := fs.Stat(ctx, "js/missing.js"); !errors.Is(err, errGameFileNotFound) {
+			t.Fatalf("missing stat #%d err=%v", i, err)
+		}
+	}
+
+	status, st = fetch()
+	if status != 200 || !st.Configured {
+		t.Fatalf("configured s3 stats status=%d stats=%+v", status, st)
+	}
+	if st.Requests != 3 || st.Errors != 1 || st.BytesIn != int64(len(content)) {
+		t.Fatalf("unexpected traffic stats: %+v (want requests=3 errors=1 bytes_in=%d)", st, len(content))
+	}
+	if st.FileCache.Hits < 1 || st.FileCache.Misses < 1 {
+		t.Fatalf("file cache stats = %+v", st.FileCache)
+	}
+	if st.MissingCache.Hits < 1 || st.MissingCache.Misses < 1 {
+		t.Fatalf("missing cache stats = %+v", st.MissingCache)
+	}
+	if st.MetaCache.Misses < 1 {
+		t.Fatalf("meta cache stats = %+v", st.MetaCache)
+	}
+	if st.CacheLimitBytes != int64(s3FileCacheDefaultMB)<<20 || st.CacheEntryLimitBytes != int64(s3FileCacheDefaultEntryMB)<<20 {
+		t.Fatalf("cache limits = %d / %d", st.CacheLimitBytes, st.CacheEntryLimitBytes)
+	}
+
+	res := env.request(http.MethodGet, "localhost", "/api/v1/admin/s3/stats", nil, nil, nil)
+	res.Body.Close()
+	if res.StatusCode != http.StatusUnauthorized {
+		t.Fatalf("unauthenticated s3 stats status=%d, want 401", res.StatusCode)
 	}
 }
 

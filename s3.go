@@ -52,6 +52,7 @@ type s3Service struct {
 	dirs       *lruCache[string, []gameDirEntry]
 	meta       *lruCache[string, s3ObjectMeta]
 	missing    *lruCache[string, struct{}]
+	metrics    *s3ServiceMetrics
 	statFlight flightGroup[s3ObjectMeta]
 	readFlight flightGroup[[]byte]
 	listFlight flightGroup[[]gameDirEntry]
@@ -62,22 +63,24 @@ func newS3Service(cfg Config) (*s3Service, error) {
 		Timeout:   10 * time.Second,
 		KeepAlive: 30 * time.Second,
 	}
-	httpClient := &http.Client{
-		Transport: &http.Transport{
-			Proxy: http.ProxyFromEnvironment,
-			DialContext: func(ctx context.Context, network, addr string) (net.Conn, error) {
-				conn, err := dialer.DialContext(ctx, network, addr)
-				if err != nil {
-					return nil, err
-				}
-				return enableQuickAck(conn), nil
-			},
-			MaxIdleConns:          64,
-			MaxIdleConnsPerHost:   16,
-			IdleConnTimeout:       90 * time.Second,
-			TLSHandshakeTimeout:   10 * time.Second,
-			ResponseHeaderTimeout: 30 * time.Second,
+	metrics := &s3ServiceMetrics{}
+	httpTransport := &http.Transport{
+		Proxy: http.ProxyFromEnvironment,
+		DialContext: func(ctx context.Context, network, addr string) (net.Conn, error) {
+			conn, err := dialer.DialContext(ctx, network, addr)
+			if err != nil {
+				return nil, err
+			}
+			return enableQuickAck(conn), nil
 		},
+		MaxIdleConns:          256,
+		MaxIdleConnsPerHost:   64,
+		IdleConnTimeout:       90 * time.Second,
+		TLSHandshakeTimeout:   10 * time.Second,
+		ResponseHeaderTimeout: 30 * time.Second,
+	}
+	httpClient := &http.Client{
+		Transport: &s3MetricsTransport{base: httpTransport, metrics: metrics},
 	}
 	awsCfg, err := awscfg.LoadDefaultConfig(context.Background(),
 		awscfg.WithRegion(cfg.S3Region),
@@ -109,6 +112,7 @@ func newS3Service(cfg Config) (*s3Service, error) {
 		dirs:     newLRUCache[string, []gameDirEntry](s3DirCacheMaxEntries, 0, s3DirCacheTTL),
 		meta:     newLRUCache[string, s3ObjectMeta](s3MetaCacheMaxEntries, 0, s3MetaCacheTTL),
 		missing:  newLRUCache[string, struct{}](s3MissingCacheMax, 0, s3MissingCacheTTL),
+		metrics:  metrics,
 	}, nil
 }
 
