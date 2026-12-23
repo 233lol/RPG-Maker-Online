@@ -112,12 +112,13 @@ func s3BenchSetup(tb testing.TB) s3BenchSetupResult {
 			tb.Fatalf("upload directory object %s: %v", rel, err)
 		}
 	}
-	packPath := filepath.Join(tb.TempDir(), "s3bench.rmopk")
+	packDir := benchTempDir(tb, "s3-pack")
+	packPath := filepath.Join(packDir, "s3bench.rmopk")
 	packRes, err := PackToFile(ctx, fx.dir, packPath, packBuildOptions{Write: packWriteOptions{Compress: "auto"}, Force: true})
 	if err != nil {
 		tb.Fatalf("PackToFile: %v", err)
 	}
-	packStorePath := filepath.Join(tb.TempDir(), "s3bench-store.rmopk")
+	packStorePath := filepath.Join(packDir, "s3bench-store.rmopk")
 	if _, err := PackToFile(ctx, fx.dir, packStorePath, packBuildOptions{Write: packWriteOptions{Compress: "none"}, Force: true}); err != nil {
 		tb.Fatalf("PackToFile(store): %v", err)
 	}

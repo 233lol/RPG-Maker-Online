@@ -106,11 +106,12 @@ func s3IOSetup(tb testing.TB) s3IOFixture {
 		total += int64(len(data))
 	}
 
-	packStorePath := filepath.Join(tb.TempDir(), "io-store.rmopk")
+	ioDir := benchTempDir(tb, "s3-io")
+	packStorePath := filepath.Join(ioDir, "io-store.rmopk")
 	if _, err := PackToFile(ctx, fx.dir, packStorePath, packBuildOptions{Write: packWriteOptions{Compress: "none"}, Force: true}); err != nil {
 		tb.Fatalf("PackToFile store: %v", err)
 	}
-	packAutoPath := filepath.Join(tb.TempDir(), "io-auto.rmopk")
+	packAutoPath := filepath.Join(ioDir, "io-auto.rmopk")
 	if _, err := PackToFile(ctx, fx.dir, packAutoPath, packBuildOptions{Write: packWriteOptions{Compress: "auto"}, Force: true}); err != nil {
 		tb.Fatalf("PackToFile auto: %v", err)
 	}

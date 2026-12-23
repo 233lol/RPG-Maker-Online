@@ -15,6 +15,7 @@
 | `pack_convert.go` | 管理端“转换为压缩包”后台任务 |
 | `pack_cli.go` | `rmo pack` 离线命令 |
 | `game_pack_test.go` / `game_pack_bench_test.go` | 正确性测试与本地性能基准 |
+| `game_pack_real_bench_test.go` | 约 560 MiB / 3,054 文件的磁盘目录真实规模基准（顺序/随机、热缓存/冷磁盘） |
 | `s3_pack_bench_test.go` | 真实 S3（Garage / SeaweedFS）目录 vs 单对象包延迟/请求数基准 |
 | `s3_io_bench_test.go` | 真实 S3 上传/下载 I/O 吞吐基准（含 32MiB 大文件） |
 
@@ -198,7 +199,7 @@ rmo pack -src /srv/games/MyGame -out /srv/games/MyGame.rmopk -force
   - 小型 JSON 约 33 KB（`www/data/Actors.json`，可压缩文本）
   - 大型媒体 4 MiB 不可压缩随机字节（模拟 PNG/OGG，`www/img/pics/bg.png`）
   - 其余 JS/CSS/JSON/图标/音频共 10 个文件，总计 6,496,226 字节
-- 每种格式均从热缓存的临时目录读取；基准命令：
+- 每种格式均读取已缓存的基准夹具。基准脚本的夹具与产物现在统一写到仓库下 `bench-data/`（可用 `RMO_BENCH_DIR` 覆盖；避免 `/tmp` tmpfs/内存盘影响）；基准命令：
 
 ```bash
 go test -run '^$' -bench 'BenchmarkPack' -benchmem -benchtime=100ms -count=1 .
@@ -255,6 +256,58 @@ go test -run '^$' -bench 'BenchmarkPack' -benchmem -benchtime=100ms -count=1 .
 
 流式路径在该样本上约有 16% 时间和 34% 分配字节优势，但更重要的是：它不再随索引大小额外分配整段压缩索引和整段解压索引内存，而是固定 1 MiB 分块缓冲 + 64 KiB 缓冲，只保留条目表；索引越大（尤其是数百万条目或 S3 上需分块 Range 拉取时）优势越明显。20,000 条目的索引热读取本身与之无关（运行期命中解析后的条目缓存）。
 
+#### 4.1.1 真实游戏规模与磁盘环境基准（约 560 MiB / 3,054 文件）
+
+`game_pack_real_bench_test.go` 使用确定性生成的真实规模 MV 游戏目录，全部数据写入仓库下 `bench-data/`（已 gitignore，btrfs 磁盘，不是 `/tmp` tmpfs）：
+
+- 夹具：3,054 个文件、559.5 MiB（小于 256 KiB 的小文件 2,985 个）
+  - `www/movies/opening.webm` 256 MiB（不可压缩）
+  - 32 张 1–4 MiB 图片、24 首 2–8 MiB BGM、12 首 1–3 MiB ME、400 张 32–160 KiB 角色图、40 个 16–128 KiB SE
+  - 2,400 个 6–18 KiB 的 `www/data/MapNNN.json`、120 个 4–16 KiB 的 `www/js/plugins/*.js` 及基础引擎/数据文件
+- 产物：`PackStore` 559.6 MiB、`PackZstdAuto` 530.4 MiB、`TAR` 561.7 MiB；首次构建耗时约 9.1s / 3.5s / 1.3s（仅构建一次并复用，不计入读取基准）
+- 环境：12th Gen Intel Core i5-12500，7.6 GiB RAM，Linux amd64，Go 1.27.5，`/home` 为 btrfs（`compress=zstd:3,noatime`）虚拟磁盘
+- 命令：
+
+```bash
+go test -run '^$' -bench '^BenchmarkPackRealGame$' -benchmem -benchtime=1s -count=1 .
+# 只跑冷磁盘逐次驱逐页缓存的场景：
+go test -run '^$' -bench '^BenchmarkPackRealGame$/ColdDisk' -benchmem -benchtime=1s -count=1 .
+```
+
+#### 页缓存热读取（运行期重复访问场景）
+
+| 场景 | LocalDir | PackStore | PackZstdAuto | TarDirect |
+| --- | ---: | ---: | ---: | ---: |
+| 顺序读取 256 MiB 大文件 | 25.89ms / 10,367 MB/s | 26.88ms / 9,988 MB/s | 27.35ms / 9,816 MB/s | 24.20ms / 11,094 MB/s |
+| 顺序读取全部 3,054 文件（559.5 MiB） | 103.52ms / 5,667 MB/s | 105.19ms / 5,577 MB/s | 125.85ms / 4,661 MB/s | 101.89ms / 5,758 MB/s |
+| 随机 4 KiB Range（256 MiB 大文件内） | 6.06µs / 676 MB/s | 4.10µs / 999 MB/s | 3.91µs / 1,047 MB/s | 4.07µs / 1,007 MB/s |
+| 随机 64 KiB Range | 11.99µs / 5,466 MB/s | 10.15µs / 6,455 MB/s | 9.84µs / 6,659 MB/s | 10.26µs / 6,385 MB/s |
+| 随机 1 MiB Range | 123.4µs / 8,498 MB/s | 118.0µs / 8,884 MB/s | 116.8µs / 8,976 MB/s | 125.4µs / 8,362 MB/s |
+| 随机完整读取小文件（约 24 KiB 平均） | 19.84µs / 1,250 MB/s | 19.81µs / 1,252 MB/s | 26.17µs / 948 MB/s | 18.03µs / 1,376 MB/s |
+
+热缓存下三种存储读取大文件和小文件基本同档，排序差异主要来自内核页缓存/单次基准波动；`PackZstdAuto` 对文本小文件需要解压，小文件随机读取约慢 30%，但顺序读全部文件因文本压缩后字节更少约慢 20%。
+
+#### 进程缓存冷启动（清空运行时索引缓存，页缓存热）
+
+| 场景 | LocalDir | PackStore | PackZstdAuto | TarDirect |
+| --- | ---: | ---: | ---: | ---: |
+| 首次 Stat（加载索引） | 4.80µs | 449.9µs | 609.1µs | 20.06ms |
+| 首次读取小文件（含冷索引） | 14.19µs | 493.9µs | 648.4µs | 20.42ms |
+
+`.rmopk` 索引冷加载在 0.45–0.65ms；`TarDirect` 首次扫描需要按 1 MiB 窗口跳过约 560 MiB 中的大文件数据并读取各条目 header，约 20ms，明显高于 pack，但只需一次（之后索引命中 LRU）。若服务频繁重启且使用大量大媒体 tar，tar 首次访问固定开销不可忽略。
+
+#### 冷磁盘读取（每次操作前用 `POSIX_FADV_DONTNEED` 驱逐页缓存）
+
+Linux 上按 8 MiB 对齐范围驱逐目标文件/归档区间的页缓存（驱逐本身不计入耗时），其他平台退化为普通热缓存基准：
+
+| 场景 | LocalDir | PackStore | PackZstdAuto | TarDirect |
+| --- | ---: | ---: | ---: | ---: |
+| 顺序读取 256 MiB（冷磁盘） | 1.41s / 190.3 MB/s | 1.63s / 164.3 MB/s | 2.02s / 132.8 MB/s | 1.69s / 159.1 MB/s |
+| 随机 64 KiB Range（冷磁盘） | 12.09ms / 5.42 MB/s | 10.79ms / 6.07 MB/s | 10.79ms / 6.08 MB/s | 15.10ms / 4.34 MB/s |
+| 随机小文件读取（冷磁盘，2s 基准） | 1.44ms / 17.27 MB/s | 6.35ms / 3.91 MB/s | 1.68ms / 14.72 MB/s | 4.26ms / 5.83 MB/s |
+
+冷磁盘大文件顺序读取都受磁盘顺序吞吐限制（约 133–190 MB/s），随机 64 KiB Range 都受单次随机 I/O 延迟限制（约 10–15ms、4–6 MB/s）；本地目录、单文件包和 tar 在 I/O 层面没有本质差距。冷随机小文件数值受虚拟磁盘布局/大小与页缓存驱逐粒度影响较大，只作量级参考；真正需要 S3 多对象对比时见 4.3 节。
+
 ### 4.2 结论
 
 1. **只减文件数时优先 `PackStore`（`-compress none` 或 auto 且媒体占绝大多数）**：读取性能与本地目录相当甚至略好（少一次目录项解析），Range 与本地文件同为直接读取，CPU 开销最低。
@@ -263,6 +316,7 @@ go test -run '^$' -bench 'BenchmarkPack' -benchmem -benchtime=100ms -count=1 .
 4. **自定义格式 vs ZIP/TAR**：三者随机读取大媒体都不差；自定义格式的优势是单个索引文件同时服务本地和 S3（S3 上一个对象即可，不需要列举/上传几千个对象）、条目级 CRC/ETag、可跳过桌面存档目录以及自动剥离包装目录。TAR 无压缩时性能很好且标准工具可读，但不能像 `.rmopk` 那样按条目选择 zstd，也没有单文件 S3 索引语义。
 5. **整包 tar+zstd 不适用于运行期**：连续 zstd 流需要从头解压才能访问中间文件，任何随机资源请求都会变得极慢；本格式按条目压缩，正是为了避免这个问题。
 6. **S3**：单对象 `.rmopk` 把对象数从几千降到 1 个；第一次访问需要 HEAD 与头部/尾部的少量 Range GET，再按索引大小分成若干 1 MiB Range GET 流式解析，随后索引与热点小文件命中内存缓存，大媒体每次一个 Range GET。分块读取避免单个几百 MiB 的索引响应导致瞬时内存峰值，代价是大索引首次访问会多几次顺序 Range 请求。性能主要受对象存储网络延迟影响，与包内格式基本无关；媒体条目保持 store 可以避免每次 Range 都解压大条目。
+7. **真实游戏规模/本地磁盘（4.1.1）**：约 560 MiB、3,054 文件的夹具上，热缓存下 `LocalDir`/`PackStore`/`TarDirect` 大文件顺序和随机 Range 读取都在同一档；冷磁盘顺序读取约 133–190 MB/s、随机 64 KiB Range 约 4–6 MB/s，瓶颈是磁盘 I/O，不是格式。首次索引加载 `PackStore`/`PackZstdAuto` 约 0.45–0.65ms，`TarDirect` 约 20ms（1 MiB 窗口扫描大量数据 header），因此大量大媒体 tar 的冷启动固定开销更高。
 
 ---
 

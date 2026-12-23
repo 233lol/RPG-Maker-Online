@@ -527,8 +527,11 @@ E2E 脚本默认使用 `http://localhost:8080`、管理员 `admin / admin12345`�
 ```bash
 go test -run '^$' -bench . -benchmem ./...   # 或 pnpm run bench
 go test -run '^$' -bench 'BenchmarkExportSavesZip|BenchmarkServeBoot' -benchmem -benchtime=2s ./...
+go test -run '^$' -bench '^BenchmarkPackRealGame$' -benchmem -benchtime=1s .   # 真实规模 pack/tar/目录；夹具在 ./bench-data（可用 RMO_BENCH_DIR 覆盖）
 go test -race ./... -count=1                 # 竞态检测
 ```
+
+`BenchmarkPackRealGame` 会在仓库下 `bench-data/`（gitignore，可用 `RMO_BENCH_DIR` 改到其他磁盘目录，勿用 `/tmp` 内存盘）生成约 560 MiB / 3,054 文件的夹具并复用；`-bench '^BenchmarkPackRealGame$/ColdDisk'` 只跑逐次驱逐页缓存的冷磁盘场景。完整说明与结果见 [`docs/PACK_FORMAT.md`](docs/PACK_FORMAT.md)。
 
 示例基线（Linux / i5-12500 / `-benchtime=5x`，用于回归对比，不代表所有机器）：
 

@@ -18,6 +18,39 @@ import (
 	"github.com/klauspost/compress/zstd"
 )
 
+// benchDataRoot keeps benchmark fixtures and archives in a disk-backed
+// directory under the repository (gitignored), instead of /tmp which is often
+// a RAM disk and produces misleading I/O numbers. Override with RMO_BENCH_DIR.
+func benchDataRoot(tb testing.TB) string {
+	tb.Helper()
+	root := strings.TrimSpace(os.Getenv("RMO_BENCH_DIR"))
+	if root == "" {
+		wd, err := os.Getwd()
+		if err != nil {
+			tb.Fatal(err)
+		}
+		root = filepath.Join(wd, "bench-data")
+	}
+	abs, err := filepath.Abs(root)
+	if err != nil {
+		tb.Fatal(err)
+	}
+	if err := os.MkdirAll(abs, 0o755); err != nil {
+		tb.Fatal(err)
+	}
+	return abs
+}
+
+func benchTempDir(tb testing.TB, label string) string {
+	tb.Helper()
+	dir, err := os.MkdirTemp(benchDataRoot(tb), label+"-*")
+	if err != nil {
+		tb.Fatal(err)
+	}
+	tb.Cleanup(func() { _ = os.RemoveAll(dir) })
+	return dir
+}
+
 type benchFormat struct {
 	name   string
 	read   func(rel string) ([]byte, error)
@@ -42,7 +75,7 @@ type benchFixture struct {
 
 func newBenchFixture(b testing.TB) benchFixture {
 	b.Helper()
-	dir := filepath.Join(b.TempDir(), "BenchGame")
+	dir := filepath.Join(benchTempDir(b, "fixture"), "BenchGame")
 	small := []byte(strings.Repeat(`[null,{"id":1,"name":"Start","note":"benchmark data"}],`, 600))
 	media := benchDeterministicBytes(4<<20, 42)
 	text := []byte(strings.Repeat("function benchPlugin(){ return 123456789; }\n", 3000))
@@ -217,6 +250,7 @@ func writeBenchTar(b *testing.B, path string, files map[string][]byte) (map[stri
 func benchFormats(b *testing.B) ([]benchFormat, benchFixture) {
 	b.Helper()
 	fx := newBenchFixture(b)
+	outDir := benchTempDir(b, "formats")
 	ctx := context.Background()
 	var formats []benchFormat
 
@@ -231,7 +265,7 @@ func benchFormats(b *testing.B) ([]benchFormat, benchFixture) {
 		{"PackZstdAuto", "auto"},
 		{"PackZstdAll", "all"},
 	} {
-		path := filepath.Join(b.TempDir(), tc.name+".rmopk")
+		path := filepath.Join(outDir, tc.name+".rmopk")
 		res, err := PackToFile(ctx, fx.dir, path, packBuildOptions{Write: packWriteOptions{Compress: tc.compress}, Force: true})
 		if err != nil {
 			b.Fatal(err)
@@ -247,7 +281,7 @@ func benchFormats(b *testing.B) ([]benchFormat, benchFixture) {
 		name   string
 		method uint16
 	}{{"ZipStore", zip.Store}, {"ZipDeflate", zip.Deflate}} {
-		path := filepath.Join(b.TempDir(), tc.name+".zip")
+		path := filepath.Join(outDir, tc.name+".zip")
 		writeBenchZip(b, path, fx.files, tc.method)
 		st, _ := os.Stat(path)
 		b.Logf("%s: %d files, original=%d bytes, zip=%d bytes (%.1f%%)", tc.name, len(fx.files), totalBenchBytes(fx.files), st.Size(), float64(st.Size())/float64(totalBenchBytes(fx.files))*100)
@@ -257,7 +291,7 @@ func benchFormats(b *testing.B) ([]benchFormat, benchFixture) {
 	}
 
 	// Uncompressed TAR: raw span adapter (lower bound) and production tarGameFS.
-	tarPath := filepath.Join(b.TempDir(), "game.tar")
+	tarPath := filepath.Join(outDir, "game.tar")
 	spans, tf := writeBenchTar(b, tarPath, fx.files)
 	tarGFS := newTarGameFS(newLocalPackSource(tarPath), newPackRuntimeCache(Config{}), "www", 0)
 	tarDirectRead, tarDirectRange := benchGameFSAdapter(tarGFS)
@@ -330,7 +364,7 @@ func BenchmarkPackReadLargeMedia(b *testing.B) {
 
 func BenchmarkPackIndexColdLoad(b *testing.B) {
 	const count = 20000
-	pack := filepath.Join(b.TempDir(), "index-bench.rmopk")
+	pack := filepath.Join(benchTempDir(b, "index-bench"), "index-bench.rmopk")
 	w, err := newPackWriter(pack, packWriteOptions{Compress: "auto"})
 	if err != nil {
 		b.Fatal(err)
