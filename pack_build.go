@@ -41,11 +41,12 @@ type packBuildResult struct {
 }
 
 type packBuildOptions struct {
-	Write           packWriteOptions
-	Force           bool
-	Progress        func(files int, bytes int64)
-	PrefetchWorkers int
-	PrefetchMaxFile int64
+	Write             packWriteOptions
+	Force             bool
+	Progress          func(files int, bytes int64)
+	PrefetchWorkers   int
+	PrefetchMaxFile   int64
+	DisableDictionary bool
 }
 
 func skipPackDirSegment(name string) bool {
@@ -207,7 +208,11 @@ func PackToFile(ctx context.Context, srcPath, outPath string, opts packBuildOpti
 		return packBuildResult{}, err
 	}
 	res := packBuildResult{Source: srcAbs, Output: outAbs, CompressMode: mode}
-	w, err := newPackWriter(outAbs, opts.Write)
+	writeOpts := opts.Write
+	if !opts.DisableDictionary && mode != "none" && len(writeOpts.Dict) == 0 {
+		writeOpts.Dict = packSampleDictionaryPath(ctx, srcAbs, outAbs, st)
+	}
+	w, err := newPackWriter(outAbs, writeOpts)
 	if err != nil {
 		return res, err
 	}

@@ -428,7 +428,7 @@ func BenchmarkPackIndexColdLoad(b *testing.B) {
 					b.Fatalf("decode failed: len=%d err=%v", len(raw), err)
 				}
 			}
-			idx, err := parsePackIndex(raw, footer.IndexOffset)
+			idx, err := parsePackIndex(raw, packHeaderSize, footer.IndexOffset)
 			if err != nil || len(idx.Entries) != count {
 				b.Fatalf("full-buffer load failed: entries=%d err=%v", len(idx.Entries), err)
 			}

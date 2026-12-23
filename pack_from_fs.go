@@ -64,7 +64,11 @@ func PackGameFSToFile(ctx context.Context, gfs gameFS, outPath string, opts pack
 	if len(files) == 0 {
 		return res, errPackNoGame
 	}
-	w, err := newPackWriter(outAbs, opts.Write)
+	writeOpts := opts.Write
+	if !opts.DisableDictionary && mode != "none" && len(writeOpts.Dict) == 0 {
+		writeOpts.Dict = samplePackDictionaryFS(ctx, gfs, files)
+	}
+	w, err := newPackWriter(outAbs, writeOpts)
 	if err != nil {
 		return res, err
 	}

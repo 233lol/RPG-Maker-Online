@@ -10,6 +10,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"hash/crc32"
 	"io"
 	"math/rand"
 	"net/http"
@@ -19,6 +20,8 @@ import (
 	"sync"
 	"testing"
 	"time"
+
+	"github.com/klauspost/compress/zstd"
 )
 
 func writePackForTest(t *testing.T, dir, out, compress string) packBuildResult {
@@ -137,7 +140,7 @@ func TestPackFormatRoundTripRangesAndValidation(t *testing.T) {
 
 	// Invalid names in the index are rejected by the parser.
 	bad := encodePackIndex([]packEntry{{Name: "../evil", Method: packMethodStore, Offset: packHeaderSize, CompSize: 1, Size: 1}})
-	if _, err := parsePackIndex(bad, 100); err == nil {
+	if _, err := parsePackIndex(bad, packHeaderSize, 100); err == nil {
 		t.Fatal("parsePackIndex accepted traversal entry")
 	}
 	// Corrupted index CRC is rejected.
@@ -145,7 +148,7 @@ func TestPackFormatRoundTripRangesAndValidation(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	raw[len(raw)-10] ^= 0xff
+	raw[len(raw)-packFooterSize-1] ^= 0xff
 	badPack := filepath.Join(base, "corrupt.rmopk")
 	if err := os.WriteFile(badPack, raw, 0o644); err != nil {
 		t.Fatal(err)
@@ -473,6 +476,12 @@ func TestPackS3SmallFileReadAhead(t *testing.T) {
 	if _, err := gfs.Stat(ctx, "package.json"); err != nil {
 		t.Fatal(err)
 	}
+	if head := fake.keyMethodCount(key, http.MethodHead); head != 0 {
+		t.Fatalf("index load issued %d HEAD requests, want 0 (header carries index metadata)", head)
+	}
+	if gets := fake.keyMethodCount(key, http.MethodGet); gets != 2 {
+		t.Fatalf("index load GET requests = %d, want 2 (header + one index chunk)", gets)
+	}
 	before := fake.keyRequestCount(key)
 	firstRel := "www/data/small/item-000.json"
 	got, err := gfs.ReadFile(ctx, firstRel, cfg.s3CacheEntryLimit())
@@ -575,6 +584,157 @@ func TestPackReadAheadRequiresNeighbors(t *testing.T) {
 	}
 	if len(lengths) != 1 || lengths[0] != e.CompSize {
 		t.Fatalf("isolated small file read ranges = %v, want single exact entry range %d", lengths, e.CompSize)
+	}
+}
+
+func TestPackGameDictionary(t *testing.T) {
+	dir := t.TempDir()
+	write := func(rel string, data []byte) {
+		t.Helper()
+		p := filepath.Join(dir, filepath.FromSlash(rel))
+		if err := os.MkdirAll(filepath.Dir(p), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(p, data, 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	write("package.json", []byte(`{"name":"dictgame","version":"1.0.0"}`))
+	write("www/index.html", []byte(`<html><body><script src="js/rpg_core.js"></script></body></html>`))
+	write("www/js/rpg_core.js", []byte("window.RPGMAKER_NAME='MV';"))
+	rng := rand.New(rand.NewSource(123))
+	expected := make(map[string][]byte)
+	const mapCount = 1000
+	for i := 0; i < mapCount; i++ {
+		var b strings.Builder
+		fmt.Fprintf(&b, `{"id":%d,"name":"Map %d","tilesetId":%d,"events":[`, i, i, i%8)
+		for j := 0; j < 60; j++ {
+			fmt.Fprintf(&b, `{"id":%d,"name":"EV%03d","note":"event on map %d","pages":[{"conditions":{"switch1Valid":false},"list":[{"code":101,"indent":0,"parameters":["Text %d"]},{"code":0,"indent":0,"parameters":[]}]}]},`,
+				j, j, i, j)
+		}
+		b.WriteString(`],"data":[`)
+		for j := 0; j < 64; j++ {
+			fmt.Fprintf(&b, "%d,", rng.Intn(1000))
+		}
+		b.WriteString(`],"padding":"`)
+		const alphabet = "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789"
+		for j := 0; j < 256; j++ {
+			b.WriteByte(alphabet[rng.Intn(len(alphabet))])
+		}
+		b.WriteString(`"}`)
+		body := []byte(b.String())
+		rel := fmt.Sprintf("www/data/Map%03d.json", i)
+		write(rel, body)
+		expected[rel] = body
+	}
+	dupRel := "www/data/Dup.json"
+	write(dupRel, expected["www/data/Map000.json"])
+	expected[dupRel] = expected["www/data/Map000.json"]
+	out := filepath.Join(t.TempDir(), "dict.rmopk")
+	res, err := PackToFile(context.Background(), dir, out, packBuildOptions{
+		Write: packWriteOptions{Compress: "auto"}, Force: true,
+	})
+	if err != nil {
+		t.Fatalf("PackToFile: %v", err)
+	}
+	if res.Files != mapCount+4 {
+		t.Fatalf("files = %d, want %d", res.Files, mapCount+4)
+	}
+	packBytes, err := os.ReadFile(out)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(packBytes) < packHeaderSize || string(packBytes[:len(packHeaderMagic)]) != packHeaderMagic {
+		t.Fatalf("pack header magic missing")
+	}
+	header, err := parsePackHeader(packBytes[:packHeaderSize])
+	if err != nil {
+		t.Fatalf("parsePackHeader: %v", err)
+	}
+	if header.DictSize == 0 {
+		t.Fatal("expected a trained dictionary in the pack header")
+	}
+	dict := packBytes[packHeaderSize : packHeaderSize+int(header.DictSize)]
+	if crc32.ChecksumIEEE(dict) != header.DictCRC {
+		t.Fatal("dictionary CRC mismatch")
+	}
+	if _, err := zstd.InspectDictionary(dict); err != nil {
+		t.Fatalf("dict is not a valid zstd dictionary: %v", err)
+	}
+	badDictPack := append([]byte(nil), packBytes...)
+	badDictPack[packHeaderSize] ^= 0xff
+	badDictPath := filepath.Join(t.TempDir(), "baddict.rmopk")
+	if err := os.WriteFile(badDictPath, badDictPack, 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := loadPackIndex(context.Background(), newLocalPackSource(badDictPath), nil); err == nil {
+		t.Fatal("corrupted dictionary was accepted")
+	}
+	idx, err := loadPackIndex(context.Background(), newLocalPackSource(out), nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(idx.dict) != int(header.DictSize) || !bytes.Equal(idx.dict, dict) {
+		t.Fatalf("loaded dictionary len=%d want %d", len(idx.dict), header.DictSize)
+	}
+	mapEntry, ok := idx.lookup("www/data/Map000.json")
+	if !ok || mapEntry.Method != packMethodZstd {
+		t.Fatalf("Map000 entry = %+v", mapEntry)
+	}
+	dupEntry, ok := idx.lookup(dupRel)
+	if !ok || dupEntry.Method != packMethodZstd || dupEntry.Offset != mapEntry.Offset || dupEntry.CompSize != mapEntry.CompSize {
+		t.Fatalf("dictionary duplicate entry = %+v (want shared offset %d)", dupEntry, mapEntry.Offset)
+	}
+	// Exercise streaming decode, range decode, and the S3 block read-ahead
+	// decode path with the dictionary.
+	gfs := newPackGameFS(newLocalPackSource(out), nil, "", 0)
+	got, err := gfs.ReadFile(context.Background(), "www/data/Map000.json", 0)
+	if err != nil || !bytes.Equal(got, expected["www/data/Map000.json"]) {
+		t.Fatalf("ReadFile Map000: len=%d err=%v", len(got), err)
+	}
+	rc, _, err := gfs.Open(context.Background(), "www/data/Map000.json", 10, 200)
+	if err != nil {
+		t.Fatal(err)
+	}
+	part, err := io.ReadAll(rc)
+	rc.Close()
+	if err != nil || !bytes.Equal(part, expected["www/data/Map000.json"][10:210]) {
+		t.Fatalf("Open range Map000: len=%d err=%v", len(part), err)
+	}
+	cfg := Config{S3CacheMB: 4, S3CacheEntryMB: 1, S3CacheTTLMinutes: 5}
+	src := &readAheadCountingSource{localPackSource: newLocalPackSource(out)}
+	cachedFS := newPackGameFS(src, newPackRuntimeCache(cfg), "", cfg.s3CacheEntryLimit())
+	for rel, want := range expected {
+		got, err := cachedFS.ReadFile(context.Background(), rel, cfg.s3CacheEntryLimit())
+		if err != nil || !bytes.Equal(got, want) {
+			t.Fatalf("cached dict ReadFile %s: len=%d err=%v", rel, len(got), err)
+		}
+	}
+
+	// Without dictionary training the same game still packs and reads.
+	noDictOut := filepath.Join(t.TempDir(), "nodict.rmopk")
+	if _, err := PackToFile(context.Background(), dir, noDictOut, packBuildOptions{
+		Write: packWriteOptions{Compress: "auto"}, Force: true, DisableDictionary: true,
+	}); err != nil {
+		t.Fatalf("PackToFile without dict: %v", err)
+	}
+	noDictBytes, err := os.ReadFile(noDictOut)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(packBytes) >= len(noDictBytes) {
+		t.Fatalf("trained dictionary did not reduce pack size: with=%d without=%d", len(packBytes), len(noDictBytes))
+	}
+	noDictHeader, err := parsePackHeader(noDictBytes[:packHeaderSize])
+	if err != nil {
+		t.Fatal(err)
+	}
+	if noDictHeader.DictSize != 0 {
+		t.Fatalf("disabled dictionary DictSize = %d", noDictHeader.DictSize)
+	}
+	noDictFS := newPackGameFS(newLocalPackSource(noDictOut), nil, "", 0)
+	if got, err := noDictFS.ReadFile(context.Background(), "www/data/Map000.json", 0); err != nil || !bytes.Equal(got, expected["www/data/Map000.json"]) {
+		t.Fatalf("no-dict ReadFile: len=%d err=%v", len(got), err)
 	}
 }
 
