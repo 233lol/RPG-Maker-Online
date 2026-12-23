@@ -28,6 +28,9 @@ type App struct {
 	bootCache        *lruCache[bootCacheKey, bootCacheEntry]
 	cheatFS          fs.FS
 	cheatEmbedded    bool
+	spaMu            sync.RWMutex
+	spaAssets        map[string]spaAsset
+	indexAsset       spaAsset
 	loginMu          sync.Mutex
 	loginAttempts    map[string]*loginAttempt
 	registerMu       sync.Mutex
@@ -127,6 +130,8 @@ func NewApp(cfg Config, store *Store) (*App, error) {
 		return nil, err
 	}
 	a.index = idx
+	a.indexAsset = spaAsset{data: idx, ct: "text/html; charset=utf-8", etag: dataETag(idx)}
+	a.spaAssets = map[string]spaAsset{}
 	store.setBootInvalidator(a.invalidateBootCache)
 	return a, nil
 }
@@ -339,6 +344,12 @@ func (a *App) routeAPI(w http.ResponseWriter, r *http.Request) {
 	writeError(w, 404, "接口不存在")
 }
 
+type spaAsset struct {
+	data []byte
+	ct   string
+	etag string
+}
+
 func (a *App) serveSPA(w http.ResponseWriter, r *http.Request) {
 	if r.Method != http.MethodGet && r.Method != http.MethodHead {
 		http.Error(w, "method not allowed", http.StatusMethodNotAllowed)
@@ -355,12 +366,9 @@ func (a *App) serveSPA(w http.ResponseWriter, r *http.Request) {
 	}
 	rel := strings.TrimPrefix(p, "/")
 	if rel != "" && rel != "." {
-		if b, err := fs.ReadFile(a.web, rel); err == nil {
-			cc := "no-cache"
-			if strings.HasPrefix(p, "/assets/") {
-				cc = "public, max-age=31536000, immutable"
-			}
-			serveBytesCached(w, r, path.Base(rel), b, contentTypeFor(rel), cc, "")
+		asset, ok := a.cachedSPAAsset(rel, p)
+		if ok {
+			serveBytesCached(w, r, path.Base(rel), asset.data, asset.ct, spaCacheControl(p), asset.etag)
 			return
 		}
 		if strings.HasPrefix(p, "/assets/") || strings.HasPrefix(p, "/runtime/") {
@@ -368,7 +376,41 @@ func (a *App) serveSPA(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 	}
-	serveBytesCached(w, r, "index.html", a.index, "text/html; charset=utf-8", "no-cache", "")
+	serveBytesCached(w, r, "index.html", a.indexAsset.data, a.indexAsset.ct, "no-cache", a.indexAsset.etag)
+}
+
+func spaCacheControl(p string) string {
+	if strings.HasPrefix(p, "/assets/") {
+		return "public, max-age=31536000, immutable"
+	}
+	return "no-cache"
+}
+
+// cachedSPAAsset loads an embedded manager asset once and reuses its bytes,
+// content type and ETag for subsequent requests. Misses are not cached.
+func (a *App) cachedSPAAsset(rel, p string) (spaAsset, bool) {
+	a.spaMu.RLock()
+	asset, ok := a.spaAssets[rel]
+	a.spaMu.RUnlock()
+	if ok {
+		return asset, true
+	}
+	b, err := fs.ReadFile(a.web, rel)
+	if err != nil {
+		return spaAsset{}, false
+	}
+	asset = spaAsset{data: b, ct: contentTypeFor(rel), etag: dataETag(b)}
+	a.spaMu.Lock()
+	if a.spaAssets == nil {
+		a.spaAssets = map[string]spaAsset{}
+	}
+	if existing, exists := a.spaAssets[rel]; exists {
+		asset = existing
+	} else {
+		a.spaAssets[rel] = asset
+	}
+	a.spaMu.Unlock()
+	return asset, true
 }
 
 func main() {
