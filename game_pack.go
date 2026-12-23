@@ -450,6 +450,7 @@ type packGameFS struct {
 	webPrefix       string
 	identity        string
 	cachedFileLimit int64
+	loadIndexFunc   func(context.Context) (*packIndex, error)
 }
 
 func newPackGameFS(src packSource, cache *packRuntimeCache, webPrefix string, cachedFileLimit int64) *packGameFS {
@@ -470,12 +471,19 @@ func (p *packGameFS) CachedFileLimit() int64 {
 	return 0
 }
 
+func (p *packGameFS) index(ctx context.Context) (*packIndex, error) {
+	if p.loadIndexFunc != nil {
+		return p.loadIndexFunc(ctx)
+	}
+	return loadPackIndex(ctx, p.src, p.cache)
+}
+
 func (p *packGameFS) entry(ctx context.Context, rel string) (*packEntry, *packIndex, error) {
 	clean, ok := cleanGameRel(rel)
 	if !ok || clean == "" {
 		return nil, nil, errGameFileNotFound
 	}
-	idx, err := loadPackIndex(ctx, p.src, p.cache)
+	idx, err := p.index(ctx)
 	if err != nil {
 		return nil, nil, err
 	}
@@ -625,7 +633,7 @@ func (p *packGameFS) List(ctx context.Context, rel string) ([]gameDirEntry, erro
 	if !ok {
 		return nil, errGameFileNotFound
 	}
-	idx, err := loadPackIndex(ctx, p.src, p.cache)
+	idx, err := p.index(ctx)
 	if err != nil {
 		return nil, err
 	}

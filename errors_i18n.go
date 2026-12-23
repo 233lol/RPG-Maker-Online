@@ -235,6 +235,7 @@ var errorTranslations = map[string]string{
 	`保存存储切换失败：`:                                 `Failed to save the storage switch: `,
 	`打包失败：`:                                     `Pack failed: `,
 	`输出路径不能与源文件相同`:                              `The output path cannot be the same as the source file`,
+	`对象存储中的 TAR 压缩包暂不支持网页直接转换；请使用离线 pack 命令`:    `TAR archives in object storage cannot be converted directly from the web UI; use the offline pack command`,
 }
 
 type errorPrefix struct{ zh, en string }
@@ -250,6 +251,7 @@ var errorPrefixes = []errorPrefix{
 	{`游戏压缩包不存在：`, `Game pack file does not exist: `},
 	{`游戏压缩包中找不到游戏首页文件：`, `Game index file not found in the game pack: `},
 	{`目标压缩包路径已被其他游戏占用：`, `Target pack path is already used by another game: `},
+	{`原游戏压缩包已不存在：`, `The game pack file no longer exists: `},
 	{`打包失败：`, `Pack failed: `},
 	{`保存存储切换失败：`, `Failed to save the storage switch: `},
 	{`上传压缩包 `, `Failed to upload the pack `},

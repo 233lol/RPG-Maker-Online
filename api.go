@@ -407,7 +407,7 @@ func (a *App) handleLaunch(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if normalizeStorageKind(g.StorageKind) != storageKindLocal() {
-		isPack := normalizeStorageKind(g.StorageKind) == storageKindPack()
+		isPack := isArchiveStorageKind(g.StorageKind)
 		gfs, err := a.gameStorageFor(g)
 		if err != nil {
 			if isPack {

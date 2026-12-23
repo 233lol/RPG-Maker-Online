@@ -10,11 +10,13 @@
 | --- | --- |
 | `game_pack_format.go` | 包格式常量、索引/尾部编解码、`packWriter` |
 | `game_pack.go` | `packSource`（本地/S3 Range）、`packGameFS`、索引与解码缓存 |
+| `game_tar.go` | 直接读取 `.tar`：按 1MiB 窗口扫描 header/Seek 跳过数据、复用 `packGameFS` 读取 |
 | `pack_build.go` | 目录/zip/7z/tar/tar.gz/tar.zst/tar.bz2 转 `.rmopk`，跳过规则与包装目录剥离 |
 | `pack_convert.go` | 管理端“转换为压缩包”后台任务 |
 | `pack_cli.go` | `rmo pack` 离线命令 |
 | `game_pack_test.go` / `game_pack_bench_test.go` | 正确性测试与本地性能基准 |
-| `s3_pack_bench_test.go` | 真实 S3（Garage / SeaweedFS）目录 vs 单对象包性能基准 |
+| `s3_pack_bench_test.go` | 真实 S3（Garage / SeaweedFS）目录 vs 单对象包延迟/请求数基准 |
+| `s3_io_bench_test.go` | 真实 S3 上传/下载 I/O 吞吐基准（含 32MiB 大文件） |
 
 ---
 
@@ -174,6 +176,17 @@ rmo pack -src /srv/games/MyGame -out /srv/games/MyGame.rmopk -force
   - 小文件（默认不超过 `S3CacheEntryMB` 和单次读取上限）填入解码缓存，重复请求和条件请求不再访问 S3；大媒体每次按 Range 请求。
 - 注意：S3 上目录型游戏与单对象包是不同存储形态；网页端暂时只支持把**本地目录**转换为本地包，再上传 S3（S3 目录型游戏暂不直接合并为单对象包）。
 
+### 3.4 直接读取 `.tar`（无需转换）
+
+除转换到 `.rmopk` 外，也可以直接登记和运行未压缩的 `.tar`（支持 ustar / PAX / GNU tar，支持普通文件条目）：
+
+- 存储类型为 `storage_kind=tar`，本地文件路径或 S3 单对象 `s3://bucket/key.tar` 均可；`root_path` 存文件/对象地址，`web_prefix` 存包内 Web 根（可包含包装目录，例如 `Game/www`）。
+- 索引扫描通过 1MiB 窗口按需读取 header，并利用 tar 的 `Seek` 语义直接跳过文件数据，不读取整个归档内容；条目数据仍按原始字节偏移通过 `ReadFile`/`Open(offset,length)` 读取，支持 HTTP Range。
+- 自动识别压缩包内 1–2 层包装目录（`Game/www/...` 或 `Game/js/...`），把包装前缀并入 `web_prefix`；扫描、登记、刷新、启动检查、图标、运行时虚拟 FS、存档元数据识别都走同一路径。跳过 `save/`、`cheat-settings/`、隐藏项、`node_modules/`、`__MACOSX/`。
+- 管理端可本地扫描 `.tar` 或对象存储扫描前缀中的 `.tar` 对象并登记；本地 tar 也可“上传到对象存储”为单个 `<key>.tar` 对象。详情页显示“TAR 压缩包”，可直接用“转换为压缩包”把本地 tar 转成 `.rmopk`（转换后去掉包装前缀为标准 `.rmopk`）；S3 tar 暂不支持在线转 `.rmopk`，可下载后使用 `rmo pack -src game.tar -out game.rmopk`。
+- 仅支持未压缩 `.tar`；`.tar.gz`/`.tar.zst` 无法直接随机定位，仍需先转换为 `.rmopk`（`rmo pack` 已支持作为输入格式）。
+- 性能：本地基准中 `TarDirect` 与 `PackStore`/`LocalDir` 同档（小文件 ~18µs、4MiB ~1.95ms、64KB Range ~28µs），而基准内绕过通用层的简化 `Tar` 适配器更快；详见 4.1 节两条 TAR 行。S3 上 tar 直接读取与 pack 相同受单对象 Range GET 延迟影响，且没有 zstd 压缩选项。
+
 ---
 
 ## 4. 性能对比
@@ -196,35 +209,38 @@ go test -run '^$' -bench 'BenchmarkPack' -benchmem -benchtime=100ms -count=1 .
 
 | 小 JSON 读取 ~33KB | ns/op | 吞吐 |
 | --- | ---: | ---: |
-| LocalDir | 16,980 | 1943 MB/s |
-| PackStore | 15,634 | 2111 MB/s |
-| PackZstdAuto | 33,594 | 982 MB/s |
-| PackZstdAll | 33,411 | 988 MB/s |
-| ZipStore | 14,024 | 2353 MB/s |
-| ZipDeflate | 16,258 | 2030 MB/s |
-| Tar | 3,962 | 8329 MB/s |
+| LocalDir | 17,562 | 1879 MB/s |
+| PackStore | 16,373 | 2016 MB/s |
+| PackZstdAuto | 39,339 | 839 MB/s |
+| PackZstdAll | 43,491 | 759 MB/s |
+| ZipStore | 16,590 | 1989 MB/s |
+| ZipDeflate | 20,907 | 1578 MB/s |
+| TarDirect（正式 tarGameFS） | 18,212 | 1812 MB/s |
+| Tar（基准内简化 ReadAt 适配器） | 4,520 | 7301 MB/s |
 
-> TAR 行使用基准内自定义的偏移 `ReadAt` 适配器（单次分配），与通用存储层打开文件/包装读取的路径略有差异；主要看同一层级内的相对趋势。
+> `TarDirect` 走正式 `gameFS` 路径（`tarGameFS` → `packGameFS`，包含路径校验、索引缓存、文件打开/关闭与通用 buffer 分配）；`Tar` 行是基准内自建的偏移 `ReadAt` 适配器（单次分配、直接持 fd/偏移表），仅用于展示“绕过通用读取层”的理论下限。两者对比可见 `TarDirect` 与 `PackStore`/`LocalDir` 处于同一水平。
 
 | 大媒体 4MiB 顺序读取 | ns/op | 吞吐 |
 | --- | ---: | ---: |
-| LocalDir | 1,964,126 | 2135 MB/s |
-| PackStore | 1,646,284 | 2548 MB/s |
-| PackZstdAuto | 1,816,443 | 2309 MB/s |
-| PackZstdAll | 2,806,375 | 1495 MB/s |
-| ZipStore | 1,742,947 | 2406 MB/s |
-| ZipDeflate | 2,021,124 | 2075 MB/s |
-| Tar | 753,765 | 5564 MB/s |
+| LocalDir | 1,566,177 | 2678 MB/s |
+| PackStore | 1,969,359 | 2130 MB/s |
+| PackZstdAuto | 1,881,435 | 2229 MB/s |
+| PackZstdAll | 3,218,595 | 1303 MB/s |
+| ZipStore | 2,160,614 | 1941 MB/s |
+| ZipDeflate | 2,821,875 | 1486 MB/s |
+| TarDirect（正式 tarGameFS） | 1,949,058 | 2152 MB/s |
+| Tar（基准内简化 ReadAt 适配器） | 848,272 | 4945 MB/s |
 
 | 大媒体 64KB 随机 Range 读取 | ns/op | 吞吐 |
 | --- | ---: | ---: |
-| LocalDir | 24,479 | 2677 MB/s |
-| PackStore | 21,303 | 3076 MB/s |
-| PackZstdAuto | 22,615 | 2898 MB/s |
-| PackZstdAll | 1,018,673 | 64.3 MB/s |
-| ZipStore | 177,310 | 370 MB/s |
-| ZipDeflate | 238,552 | 275 MB/s |
-| Tar | 6,565 | 9982 MB/s |
+| LocalDir | 32,517 | 2015 MB/s |
+| PackStore | 27,210 | 2409 MB/s |
+| PackZstdAuto | 31,820 | 2060 MB/s |
+| PackZstdAll | 1,308,576 | 50.1 MB/s |
+| ZipStore | 198,254 | 331 MB/s |
+| ZipDeflate | 209,198 | 313 MB/s |
+| TarDirect（正式 tarGameFS） | 28,230 | 2321 MB/s |
+| Tar（基准内简化 ReadAt 适配器） | 9,189 | 7132 MB/s |
 
 以上数值为本轮复测（100ms 短基准，存在运行间波动，主要看趋势）。`PackZstdAuto` 对大媒体不压缩，因此该列与 `PackZstdAll` 的差距体现了“不要强制压缩媒体”的结论。
 
@@ -295,6 +311,36 @@ SeaweedFS 上，包格式在“多小文件冷启动”场景把 S3 请求数从
 
 Garage 单对象包在**热缓存**场景下内存命中略快，但冷缓存小文件场景明显慢于目录对象：Garage 对每个小 Range GET 的处理延迟远高于普通整对象 GET（实测约 2–3ms/次，和本仓库此前记录的 Garage 小 Range 延迟特征一致）。包格式的每个条目都落在对象中间，必须用 Range GET，因此 100 个小文件的 104 次 Range GET 比目录模式的 200 次 HEAD/GET 更慢；首次冷启动还要多读索引（5 个 Range 请求，约 10ms）。大媒体（4MiB 完整读或 64KB Range）两者接近。
 
+#### S3 I/O 吞吐（上传 / 下载，benchtime=3x）
+
+基准 `s3_io_bench_test.go` 使用约 40MB、111 个文件的数据集（32MiB 不可压缩媒体 + 100 个小 JSON + 原基准夹具），直接通过 `s3Service.Upload` / `s3GameFS` / `packGameFS` 测量真实 S3 I/O：
+
+上传（并发 8 worker 的目录对象 vs 单个 pack 对象，pack 为 multipart 7 个请求）：
+
+| 上传 | SeaweedFS | Garage |
+| --- | ---: | ---: |
+| Directory（111 对象，8 worker） | 395.0ms / 101.5 MB/s / 116 req | 135.2ms / 296.6 MB/s / 116 req |
+| PackStore 单对象 | 211.2ms / 189.9 MB/s / 7 req | 90.4ms / 443.4 MB/s / 7 req |
+| PackZstdAuto 单对象 | 152.2ms / 262.1 MB/s / 7 req | 95.0ms / 419.9 MB/s / 7 req |
+
+下载（32MiB 完整文件读取 / 全部 111 文件冷缓存并发读取）：
+
+| 读取 | SeaweedFS | Garage |
+| --- | ---: | ---: |
+| Directory 32MiB 单文件 | 15.5ms / 2166 MB/s | 82.3ms / 408 MB/s |
+| PackStore 32MiB 单文件 | 15.3ms / 2200 MB/s | 108.5ms / 309 MB/s |
+| PackZstdAuto 32MiB 单文件 | 18.0ms / 1869 MB/s | 90.9ms / 369 MB/s |
+| Directory 全部文件冷读 | 82.2ms / 488 MB/s / 222 req | 134.5ms / 298 MB/s / 222 req |
+| PackStore 全部文件冷读 | 43.5ms / 922 MB/s / 115 req | 261.8ms / 153 MB/s / 115 req |
+| PackZstdAuto 全部文件冷读 | 55.5ms / 723 MB/s / 115 req | 223.6ms / 179 MB/s / 115 req |
+
+I/O 结论：
+
+- **写（上传）**：单对象 `.rmopk` 在两个后端都明显更快，请求数从 116 降到 7，吞吐约提升 1.5–2.5 倍；这是包格式最稳定的收益之一。
+- **读（下载大文件）**：两端大文件顺序吞吐接近（SeaweedFS 2GB/s 级，Garage 300–400MB/s 级）；pack 的 Range GET 在 Garage 上略慢。
+- **读（下载全部文件）**：SeaweedFS 上 pack 请求减半且总吞吐更高（43–55ms vs 82ms）；Garage 上小文件 Range GET 惩罚使 pack 冷读全部文件慢于目录对象（223–262ms vs 135ms），但热缓存后 pack 略快。
+- 数值为本地回环网络、短基准（3 次迭代），用于相对比较；真实公网带宽/延迟下，单对象上传和减少请求数的收益会更明显。
+
 #### 结论与建议
 
 1. **SeaweedFS / 低延迟 Range 的 S3 兼容服务**：单对象 `.rmopk` 在文件数多、小文件多时更优，减少 HEAD/索引请求；建议默认 `auto` 或 `none`，大媒体保持 store。
@@ -308,6 +354,7 @@ Garage 单对象包在**热缓存**场景下内存命中略快，但冷缓存小
 
 - `.rmopk` 为只读不可变容器；更新游戏需要重新打包并替换/重新上传，切换后旧会话会随缓存清理/下一次请求读取新包。
 - 不支持加密包、嵌套 `.rmopk`、加密 7z（纯 Go 7z 读取器不支持密码，转换会报错）以及 `.rar`；其他格式请先用 7-Zip 等工具转为 zip/7z/tar 再执行 `rmo pack`。
+- `.tar` 仅支持未压缩归档直接读取（不能直接随机读 `.tar.gz`/`.tar.zst`）；压缩 tar 请转为 `.rmopk`。
 - `zstd` 条目 Range 读取需要从条目帧头解压并跳过前缀；大文件建议保持 store（默认策略已保证媒体不压缩）。
 - 运行期不修改原游戏目录；托管在包内的 `save/` 会被忽略，云端存档仍保存在数据库。
 - 从本地目录切换到压缩包后，“导入原目录存档”不可用；需要保留桌面存档时请在转换前导入。

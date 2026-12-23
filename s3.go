@@ -602,15 +602,16 @@ func (s *s3GameFS) List(ctx context.Context, rel string) ([]gameDirEntry, error)
 // listPrefixes returns immediate child "directories" (CommonPrefixes) under
 // prefix. It is used by the S3 game scanner before deciding to descend.
 func (s *s3Service) listChildPrefixes(ctx context.Context, bucket, prefix string) ([]string, error) {
-	prefixes, _, err := s.listChildPrefixesAndPacks(ctx, bucket, prefix)
+	prefixes, _, _, err := s.listChildPrefixesAndArchives(ctx, bucket, prefix)
 	return prefixes, err
 }
 
-// listChildPrefixesAndPacks lists immediate child directory prefixes and
-// immediate .rmopk pack objects under prefix.
-func (s *s3Service) listChildPrefixesAndPacks(ctx context.Context, bucket, prefix string) ([]string, []string, error) {
+// listChildPrefixesAndArchives lists immediate child directory prefixes,
+// .rmopk pack objects and .tar objects under prefix.
+func (s *s3Service) listChildPrefixesAndArchives(ctx context.Context, bucket, prefix string) ([]string, []string, []string, error) {
 	var out []string
 	var packs []string
+	var tars []string
 	var token *string
 	for {
 		input := &s3.ListObjectsV2Input{
@@ -623,7 +624,7 @@ func (s *s3Service) listChildPrefixesAndPacks(ctx context.Context, bucket, prefi
 		}
 		res, err := s.client.ListObjectsV2(ctx, input)
 		if err != nil {
-			return nil, nil, classifyS3Error(err)
+			return nil, nil, nil, classifyS3Error(err)
 		}
 		for _, cp := range res.CommonPrefixes {
 			p := strings.TrimSuffix(aws.ToString(cp.Prefix), "/")
@@ -633,10 +634,16 @@ func (s *s3Service) listChildPrefixesAndPacks(ctx context.Context, bucket, prefi
 		}
 		for _, obj := range res.Contents {
 			key := aws.ToString(obj.Key)
-			if key == "" || strings.HasSuffix(key, "/") || !strings.HasSuffix(strings.ToLower(key), ".rmopk") {
+			if key == "" || strings.HasSuffix(key, "/") {
 				continue
 			}
-			packs = append(packs, key)
+			low := strings.ToLower(key)
+			switch {
+			case strings.HasSuffix(low, ".rmopk"):
+				packs = append(packs, key)
+			case strings.HasSuffix(low, ".tar"):
+				tars = append(tars, key)
+			}
 		}
 		if !aws.ToBool(res.IsTruncated) || res.NextContinuationToken == nil {
 			break
@@ -645,5 +652,6 @@ func (s *s3Service) listChildPrefixesAndPacks(ctx context.Context, bucket, prefi
 	}
 	sort.Strings(out)
 	sort.Strings(packs)
-	return out, packs, nil
+	sort.Strings(tars)
+	return out, packs, tars, nil
 }

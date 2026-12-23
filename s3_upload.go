@@ -95,12 +95,12 @@ func (a *App) handleAdminUploadS3(w http.ResponseWriter, r *http.Request, admin 
 		return
 	}
 	bucket := a.cfg.S3Bucket
-	isPackUpload := kind == storageKindPack()
-	if isPackUpload && isPackRootPath(g.RootPath) {
+	isArchiveUpload := isArchiveStorageKind(kind)
+	if isArchiveUpload && isPackRootPath(g.RootPath) {
 		writeError(w, 409, "游戏压缩包已在对象存储中")
 		return
 	}
-	if isPackUpload {
+	if isArchiveUpload {
 		if st, err := os.Stat(g.RootPath); err != nil || !st.Mode().IsRegular() {
 			writeError(w, 409, "游戏压缩包不存在："+g.RootPath)
 			return
@@ -112,8 +112,12 @@ func (a *App) handleAdminUploadS3(w http.ResponseWriter, r *http.Request, admin 
 	var prefix string
 	var rootURL string
 	var objectKey string
-	if isPackUpload {
-		objectKey = joinGameRel(a.cfg.S3Prefix, g.Key+".rmopk")
+	if isArchiveUpload {
+		ext := ".rmopk"
+		if kind == storageKindTar() {
+			ext = ".tar"
+		}
+		objectKey = joinGameRel(a.cfg.S3Prefix, g.Key+ext)
 		prefix = objectKey
 		rootURL = canonicalS3Root(bucket, objectKey)
 	} else {
@@ -157,8 +161,8 @@ func (a *App) handleAdminUploadS3(w http.ResponseWriter, r *http.Request, admin 
 
 	adminCopy := admin
 	ip := a.clientIP(r)
-	if isPackUpload {
-		go a.runPackS3Upload(job, g, adminCopy, ip, objectKey)
+	if isArchiveUpload {
+		go a.runArchiveS3Upload(job, g, adminCopy, ip, objectKey)
 	} else {
 		go a.runS3Upload(job, g, adminCopy, ip)
 	}
@@ -511,9 +515,10 @@ func (u *uploadProgressReader) Read(p []byte) (int, error) {
 	return n, err
 }
 
-// runPackS3Upload uploads a local .rmopk as one S3 object and switches the game
-// to reading the pack via HTTP Range requests.
-func (a *App) runPackS3Upload(job *s3UploadJob, g Game, admin User, ip, objectKey string) {
+// runArchiveS3Upload uploads a local .rmopk/.tar as one S3 object and switches
+// the game to reading that archive via HTTP Range requests.
+func (a *App) runArchiveS3Upload(job *s3UploadJob, g Game, admin User, ip, objectKey string) {
+	kind := normalizeStorageKind(g.StorageKind)
 	fail := func(err error) {
 		msg := truncateUTF8(err.Error(), 500)
 		job.update(func(p *S3UploadProgress) {
@@ -568,14 +573,24 @@ func (a *App) runPackS3Upload(job *s3UploadJob, g Game, admin User, ip, objectKe
 		return
 	}
 	cache := newPackRuntimeCache(a.cfg)
-	gfs := newPackGameFS(newS3PackSource(a.s3, bucket, objectKey), cache, "", a.cfg.s3CacheEntryLimit())
-	metaGame, ok := detectGameFS(verifyCtx, gfs, filepath.Base(objectKey))
+	src := newS3PackSource(a.s3, bucket, objectKey)
+	var metaGame scannedMeta
+	var ok bool
+	if kind == storageKindTar() {
+		metaGame, ok, err = detectTarGameFS(verifyCtx, newTarGameFS(src, cache, "", a.cfg.s3CacheEntryLimit()), filepath.Base(objectKey))
+		if err != nil {
+			fail(fmt.Errorf("校验已上传压缩包失败：%w", err))
+			return
+		}
+	} else {
+		metaGame, ok = detectGameFS(verifyCtx, newPackGameFS(src, cache, "", a.cfg.s3CacheEntryLimit()), filepath.Base(objectKey))
+	}
 	if !ok {
 		fail(errors.New("校验失败：上传的对象不是可识别的游戏压缩包"))
 		return
 	}
 	webPrefix := metaGame.WebPrefix
-	if err := a.store.SwitchGameStoragePack(g.ID, rootURL, packPathDisplay(rootURL, webPrefix), webPrefix); err != nil {
+	if err := a.store.SwitchGameStorageArchive(g.ID, kind, rootURL, packPathDisplay(rootURL, webPrefix), webPrefix); err != nil {
 		fail(fmt.Errorf("保存存储切换失败：%w", err))
 		return
 	}
@@ -586,7 +601,7 @@ func (a *App) runPackS3Upload(job *s3UploadJob, g Game, admin User, ip, objectKe
 	})
 	detail := fmt.Sprintf("%s：上传压缩包 %s（%d 字节）并切换到 %s", g.Name, objectKey, size, rootURL)
 	a.store.AddAudit(&admin.ID, admin.Username, "game_upload_s3", detail, ip)
-	log.Printf("game %s (#%d) switched to S3 pack: %s", g.Name, g.ID, rootURL)
+	log.Printf("game %s (#%d) switched to S3 %s: %s", g.Name, g.ID, kind, rootURL)
 }
 
 type StorageCheck struct {

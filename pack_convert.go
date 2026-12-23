@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"log"
 	"net/http"
+	"os"
 	"path/filepath"
 	"sync"
 )
@@ -77,11 +78,19 @@ func (a *App) handleAdminPackGame(w http.ResponseWriter, r *http.Request, admin 
 		writeError(w, 409, "游戏已经是压缩包存储")
 		return
 	}
-	if kind == storageKindS3() {
+	if kind == storageKindTar() {
+		if isPackRootPath(g.RootPath) {
+			writeError(w, 409, "对象存储中的 TAR 压缩包暂不支持网页直接转换；请使用离线 pack 命令")
+			return
+		}
+		if st, err := os.Stat(g.RootPath); err != nil || !st.Mode().IsRegular() {
+			writeError(w, 409, "原游戏压缩包已不存在："+g.RootPath)
+			return
+		}
+	} else if kind == storageKindS3() {
 		writeError(w, 409, "对象存储游戏暂不支持直接转换；请转换本地原目录后再上传，或使用离线 pack 命令")
 		return
-	}
-	if !dirExists(g.RootPath) {
+	} else if !dirExists(g.RootPath) {
 		writeError(w, 409, "游戏原目录不存在："+g.RootPath)
 		return
 	}

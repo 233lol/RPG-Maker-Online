@@ -27,8 +27,12 @@ let packTimer: number | undefined;
 const storageKind = computed(() => props.detail.game.storage_kind || "local");
 const isS3 = computed(() => storageKind.value === "s3");
 const isPack = computed(() => storageKind.value === "pack");
-const packOnS3 = computed(() => isPack.value && (props.detail.game.root_path || "").toLowerCase().startsWith("s3://"));
-const storageKindLabel = computed(() => (isS3.value ? t("对象存储") : isPack.value ? t("压缩包") : t("本地目录")));
+const isTar = computed(() => storageKind.value === "tar");
+const isArchive = computed(() => isPack.value || isTar.value);
+const packOnS3 = computed(() => isArchive.value && (props.detail.game.root_path || "").toLowerCase().startsWith("s3://"));
+const storageKindLabel = computed(() =>
+  isS3.value ? t("对象存储") : isPack.value ? t("压缩包") : isTar.value ? t("TAR 压缩包") : t("本地目录")
+);
 const packActive = computed(() => packJob.value?.status === "running");
 const packDone = computed(() => packJob.value?.status === "done");
 const packFailed = computed(() => packJob.value?.status === "failed");
@@ -39,7 +43,7 @@ const uploadPercent = computed(() => {
   return Math.min(100, Math.round((j.processed_files / j.total_files) * 100));
 });
 const targetUploadURL = computed(() => {
-  const object = isPack.value ? `${props.detail.game.key}.rmopk` : props.detail.game.key;
+  const object = isPack.value ? `${props.detail.game.key}.rmopk` : isTar.value ? `${props.detail.game.key}.tar` : props.detail.game.key;
   const prefix = [s3Prefix.value.replace(/^\/+|\/+$/g, ""), object].filter(Boolean).join("/");
   return `s3://${s3Bucket.value}/${prefix}`;
 });
@@ -205,8 +209,8 @@ async function startUpload() {
     return;
   }
   try {
-    const message = isPack.value
-      ? t("将把本地 .rmopk 压缩包作为单个对象上传到 {target} 并切换到对象存储读取；原压缩包文件会保留。", { target: targetUploadURL.value })
+    const message = isArchive.value
+      ? t("将把本地压缩包作为单个对象上传到 {target} 并切换到对象存储读取；原压缩包文件会保留。", { target: targetUploadURL.value })
       : t(
           "将把本地游戏运行文件上传到 {target} 并切换到对象存储。本地原目录会完整保留；切换后“导入原目录存档”将不可用，如需导入桌面存档请先完成。",
           { target: targetUploadURL.value }
@@ -480,15 +484,15 @@ watch(
           type="primary"
           plain
           :loading="importingLocal"
-          :disabled="detail.root_exists === false || isS3 || isPack"
-          :title="isS3 || isPack ? t('已切换到对象存储或压缩包后不能再从本地原目录导入存档') : ''"
+          :disabled="detail.root_exists === false || isS3 || isArchive"
+          :title="isS3 || isArchive ? t('已切换到对象存储或压缩包后不能再从本地原目录导入存档') : ''"
           @click="importLocalSaves"
         >
           <el-icon><FolderOpened /></el-icon>
           <span>{{ t("导入原目录存档") }}</span>
         </el-button>
         <el-button
-          v-if="!isS3 && !isPack"
+          v-if="!isS3 && !isPack && !packOnS3"
           type="primary"
           plain
           :loading="packStarting"
@@ -516,11 +520,11 @@ watch(
       <div>
         <dt>{{ t("存储类型") }}</dt>
         <dd>
-          <span class="storage-pill" :class="{ s3: isS3, pack: isPack }">{{ storageKindLabel }}</span>
+          <span class="storage-pill" :class="{ s3: isS3, pack: isArchive }">{{ storageKindLabel }}</span>
         </dd>
       </div>
       <div>
-        <dt>{{ isS3 || packOnS3 ? t("对象存储地址") : isPack ? t("压缩包路径") : t("原始目录") }}</dt>
+        <dt>{{ isS3 || packOnS3 ? t("对象存储地址") : isArchive ? t("压缩包路径") : t("原始目录") }}</dt>
         <dd class="mono">{{ detail.game.root_path }}</dd>
       </div>
       <div>
@@ -550,10 +554,13 @@ watch(
       {{ t("该游戏当前从对象存储读取文件资源；本地原目录已保留但不再被读取，云端存档仍保存在服务器数据库中。") }}
     </p>
     <p v-else-if="packOnS3" class="storage-switch-note">
-      {{ t("该游戏当前从对象存储中的单个 .rmopk 压缩包按需读取文件资源；云端存档仍保存在服务器数据库中。") }}
+      {{ t("该游戏当前从对象存储中的单个压缩包按需读取文件资源；云端存档仍保存在服务器数据库中。") }}
     </p>
     <p v-else-if="isPack" class="storage-switch-note">
       {{ t("该游戏当前从本地 .rmopk 压缩包读取文件资源；原目录已保留但不再被读取，云端存档仍保存在服务器数据库中。") }}
+    </p>
+    <p v-else-if="isTar" class="storage-switch-note">
+      {{ t("该游戏当前从本地 .tar 压缩包读取文件资源；云端存档仍保存在服务器数据库中。") }}
     </p>
     <p v-else-if="!s3Configured" class="storage-switch-note">
       {{ t("对象存储未配置，无法上传或登记 S3 游戏；本地游戏不受影响。") }}

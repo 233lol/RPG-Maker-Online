@@ -229,7 +229,7 @@ func (s *Store) CreateGame(g Game) (Game, error) {
 	case storageKindS3():
 		g.S3Prefix = normalizeObjectPrefix(g.S3Prefix)
 		g.WebPrefix = normalizeObjectPrefix(g.WebPrefix)
-	case storageKindPack():
+	case storageKindPack(), storageKindTar():
 		g.WebPrefix = normalizeObjectPrefix(g.WebPrefix)
 		g.S3Prefix = normalizeObjectPrefix(g.S3Prefix)
 	default:
@@ -334,6 +334,20 @@ func (s *Store) SwitchGameStorage(id int64, bucket, prefix, webPrefix, rootPath,
 // (local file or a single S3 object). Original game directories are left
 // untouched.
 func (s *Store) SwitchGameStoragePack(id int64, rootPath, webRoot, webPrefix string) error {
+	return s.SwitchGameStorageArchive(id, storageKindPack(), rootPath, webRoot, webPrefix)
+}
+
+func (s *Store) SwitchGameStorageTar(id int64, rootPath, webRoot, webPrefix string) error {
+	return s.SwitchGameStorageArchive(id, storageKindTar(), rootPath, webRoot, webPrefix)
+}
+
+// SwitchGameStorageArchive atomically switches a game to pack or tar archive
+// storage (local file or a single S3 object).
+func (s *Store) SwitchGameStorageArchive(id int64, kind, rootPath, webRoot, webPrefix string) error {
+	kind = normalizeStorageKind(kind)
+	if kind != storageKindPack() && kind != storageKindTar() {
+		return errors.New("invalid archive storage kind")
+	}
 	webPrefix = normalizeObjectPrefix(webPrefix)
 	tx, err := s.db.Begin()
 	if err != nil {
@@ -352,7 +366,7 @@ func (s *Store) SwitchGameStoragePack(id int64, rootPath, webRoot, webPrefix str
 		ts = updatedAt + 1
 	}
 	res, err := tx.Exec(`UPDATE games SET storage_kind=?, s3_bucket=?, s3_prefix=?, web_prefix=?, root_path=?, web_root=?, updated_at=? WHERE id=?`,
-		storageKindPack(), "", "", webPrefix, rootPath, webRoot, ts, id)
+		kind, "", "", webPrefix, rootPath, webRoot, ts, id)
 	if err != nil {
 		return err
 	}

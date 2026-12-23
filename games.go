@@ -85,6 +85,13 @@ func webPrefixFromWebRoot(webRoot string) string {
 // engine, relative web root prefix and best-effort metadata read from
 // package.json / System.json and icon candidates.
 func detectGameFS(ctx context.Context, gfs gameFS, directoryName string) (scannedMeta, bool) {
+	return detectGameFSAtRoot(ctx, gfs, directoryName, "")
+}
+
+// detectGameFSAtRoot is detectGameFS with an optional archive wrapper prefix
+// (for direct .tar reading where the archive may contain GameName/www/...).
+func detectGameFSAtRoot(ctx context.Context, gfs gameFS, directoryName, rootPrefix string) (scannedMeta, bool) {
+	rootPrefix = normalizeObjectPrefix(rootPrefix)
 	m := scannedMeta{}
 	type engineCandidate struct {
 		webPrefix string
@@ -104,14 +111,16 @@ func detectGameFS(ctx context.Context, gfs gameFS, directoryName string) (scanne
 		probeWG.Add(1)
 		go func(i int, c engineCandidate) {
 			defer probeWG.Done()
-			matches[i] = gameFileExists(ctx, gfs, c.core) && gameFileExists(ctx, gfs, joinGameRel(c.webPrefix, "index.html"))
+			coreRel := joinGameRel(rootPrefix, c.core)
+			indexRel := joinGameRel(rootPrefix, c.webPrefix, "index.html")
+			matches[i] = gameFileExists(ctx, gfs, coreRel) && gameFileExists(ctx, gfs, indexRel)
 		}(i, c)
 	}
 	probeWG.Wait()
 	for i, ok := range matches {
 		if ok {
 			m.Engine = candidates[i].engine
-			m.WebPrefix = candidates[i].webPrefix
+			m.WebPrefix = joinGameRel(rootPrefix, candidates[i].webPrefix)
 			break
 		}
 	}
@@ -138,7 +147,7 @@ func detectGameFS(ctx context.Context, gfs gameFS, directoryName string) (scanne
 	metaWG.Add(2)
 	go func() {
 		defer metaWG.Done()
-		if b, err := gfs.ReadFile(ctx, "package.json", 1<<20); err == nil {
+		if b, err := gfs.ReadFile(ctx, joinGameRel(rootPrefix, "package.json"), 1<<20); err == nil {
 			b = trimBOM(b)
 			_ = json.Unmarshal(b, &pkg)
 		}
@@ -167,6 +176,8 @@ func detectGameFS(ctx context.Context, gfs gameFS, directoryName string) (scanne
 	iconCandidates := []string{
 		joinGameRel(m.WebPrefix, "icon", "icon.png"),
 		joinGameRel(m.WebPrefix, "icon.png"),
+		joinGameRel(rootPrefix, "icon", "icon.png"),
+		joinGameRel(rootPrefix, "icon.png"),
 		"icon/icon.png",
 		"icon.png",
 	}
@@ -215,7 +226,13 @@ func (a *App) buildCandidate(dir string) (GameCandidate, bool) {
 		return GameCandidate{}, false
 	}
 	if st.Mode().IsRegular() {
-		return a.buildPackCandidate(root)
+		switch strings.ToLower(filepath.Ext(root)) {
+		case ".rmopk":
+			return a.buildPackCandidate(root)
+		case ".tar":
+			return a.buildTarCandidate(root)
+		}
+		return GameCandidate{}, false
 	}
 	if !st.IsDir() {
 		return GameCandidate{}, false
@@ -263,6 +280,63 @@ func (a *App) buildPackCandidate(root string) (GameCandidate, bool) {
 		StorageKind: storageKindPack(),
 	}
 	if g, err := a.store.GetGameByRoot(root); err == nil {
+		c.Already = true
+		c.GameID = g.ID
+		c.GameKey = g.Key
+	}
+	return c, true
+}
+
+func (a *App) buildTarCandidate(root string) (GameCandidate, bool) {
+	gfs := newTarGameFS(newLocalPackSource(root), a.packCache, "", 0)
+	meta, ok, err := detectTarGameFS(context.Background(), gfs, filepath.Base(root))
+	if err != nil || !ok {
+		return GameCandidate{}, false
+	}
+	c := GameCandidate{
+		Path:        root,
+		Name:        meta.Name,
+		Engine:      meta.Engine,
+		WebRoot:     displayWebRoot(meta.WebPrefix),
+		Title:       meta.Title,
+		Version:     meta.Version,
+		IconPath:    meta.IconPath,
+		HasIcon:     meta.HasIcon,
+		Directory:   meta.Directory,
+		StorageKind: storageKindTar(),
+	}
+	if g, err := a.store.GetGameByRoot(root); err == nil {
+		c.Already = true
+		c.GameID = g.ID
+		c.GameKey = g.Key
+	}
+	return c, true
+}
+
+func (a *App) buildS3TarCandidateCtx(ctx context.Context, bucket, key string) (GameCandidate, bool) {
+	if a.s3 == nil || !a.cfg.s3Configured() {
+		return GameCandidate{}, false
+	}
+	rootURL := canonicalS3Root(bucket, key)
+	src := newS3PackSource(a.s3, bucket, key)
+	gfs := newTarGameFS(src, a.packCache, "", a.cfg.s3CacheEntryLimit())
+	meta, ok, err := detectTarGameFS(ctx, gfs, path.Base(key))
+	if err != nil || !ok {
+		return GameCandidate{}, false
+	}
+	c := GameCandidate{
+		Path:        rootURL,
+		Name:        meta.Name,
+		Engine:      meta.Engine,
+		WebRoot:     displayWebRoot(meta.WebPrefix),
+		Title:       meta.Title,
+		Version:     meta.Version,
+		IconPath:    meta.IconPath,
+		HasIcon:     meta.HasIcon,
+		Directory:   meta.Directory,
+		StorageKind: storageKindTar(),
+	}
+	if g, err := a.store.GetGameByRoot(rootURL); err == nil {
 		c.Already = true
 		c.GameID = g.ID
 		c.GameKey = g.Key
@@ -396,7 +470,7 @@ func (a *App) ScanGames(rootPath string) ([]GameCandidate, error) {
 			return nil
 		}
 		low := strings.ToLower(d.Name())
-		if strings.HasPrefix(low, ".") || !strings.HasSuffix(low, ".rmopk") {
+		if strings.HasPrefix(low, ".") || (!strings.HasSuffix(low, ".rmopk") && !strings.HasSuffix(low, ".tar")) {
 			return nil
 		}
 		if !d.Type().IsRegular() {
@@ -449,6 +523,7 @@ func (a *App) ScanS3Games(prefix string) ([]GameCandidate, error) {
 		ok        bool
 		children  []string
 		packs     []GameCandidate
+		tars      []GameCandidate
 		err       error
 	}
 	runLevel := func(nodes []string, depth int) ([]scanNodeResult, error) {
@@ -484,7 +559,7 @@ func (a *App) ScanS3Games(prefix string) ([]GameCandidate, error) {
 					if p != "" {
 						listPrefix = p + "/"
 					}
-					children, packKeys, err := a.s3.listChildPrefixesAndPacks(ctx, bucket, listPrefix)
+					children, packKeys, tarKeys, err := a.s3.listChildPrefixesAndArchives(ctx, bucket, listPrefix)
 					if err != nil {
 						results[idx].err = err
 						continue
@@ -500,6 +575,18 @@ func (a *App) ScanS3Games(prefix string) ([]GameCandidate, error) {
 							}
 						}
 						results[idx].packs = packs
+					}
+					if len(tarKeys) > 0 {
+						tars := make([]GameCandidate, 0, len(tarKeys))
+						for _, key := range tarKeys {
+							if ctx.Err() != nil {
+								break
+							}
+							if c, ok := a.buildS3TarCandidateCtx(ctx, bucket, key); ok {
+								tars = append(tars, c)
+							}
+						}
+						results[idx].tars = tars
 					}
 					filtered := make([]string, 0, len(children))
 					for _, child := range children {
@@ -554,6 +641,12 @@ func (a *App) ScanS3Games(prefix string) ([]GameCandidate, error) {
 					out = append(out, pc)
 				}
 			}
+			for _, tc := range res.tars {
+				if !seen[tc.Path] {
+					seen[tc.Path] = true
+					out = append(out, tc)
+				}
+			}
 			if res.ok {
 				if !seen[res.candidate.Path] {
 					seen[res.candidate.Path] = true
@@ -606,8 +699,12 @@ func validSaveName(name string) bool {
 func (a *App) RegisterGame(dir string) (Game, GameCandidate, error) {
 	trimmed := strings.TrimSpace(dir)
 	if strings.HasPrefix(strings.ToLower(trimmed), "s3://") {
-		if strings.HasSuffix(strings.ToLower(trimmed), ".rmopk") {
-			return a.registerS3PackGame(trimmed)
+		low := strings.ToLower(trimmed)
+		if strings.HasSuffix(low, ".rmopk") {
+			return a.registerS3ArchiveGame(trimmed, storageKindPack())
+		}
+		if strings.HasSuffix(low, ".tar") {
+			return a.registerS3ArchiveGame(trimmed, storageKindTar())
 		}
 		return a.registerS3Game(dir)
 	}
@@ -623,7 +720,7 @@ func (a *App) RegisterGame(dir string) (Game, GameCandidate, error) {
 	webPrefix := webPrefixFromWebRoot(c.WebRoot)
 	rootPath := c.Path
 	webRoot := filepath.Join(c.Path, filepath.FromSlash(c.WebRoot))
-	if kind == storageKindPack() {
+	if isArchiveStorageKind(kind) {
 		webRoot = packPathDisplay(rootPath, webPrefix)
 	}
 	var g Game
@@ -661,7 +758,8 @@ func (a *App) RegisterGame(dir string) (Game, GameCandidate, error) {
 	return g, c, nil
 }
 
-func (a *App) registerS3PackGame(ref string) (Game, GameCandidate, error) {
+func (a *App) registerS3ArchiveGame(ref, kind string) (Game, GameCandidate, error) {
+	kind = normalizeStorageKind(kind)
 	bucket, key, ok := parseS3Ref(ref)
 	if !ok || key == "" {
 		return Game{}, GameCandidate{}, errors.New("无效的对象存储地址")
@@ -678,8 +776,14 @@ func (a *App) registerS3PackGame(ref string) (Game, GameCandidate, error) {
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
 	defer cancel()
-	c, ok := a.buildS3PackCandidateCtx(ctx, bucket, key)
-	if !ok {
+	var c GameCandidate
+	var found bool
+	if kind == storageKindTar() {
+		c, found = a.buildS3TarCandidateCtx(ctx, bucket, key)
+	} else {
+		c, found = a.buildS3PackCandidateCtx(ctx, bucket, key)
+	}
+	if !found {
 		return Game{}, c, errors.New("未在该对象检测到 RPG Maker MV / MZ 游戏压缩包")
 	}
 	if c.Already {
@@ -705,7 +809,7 @@ func (a *App) registerS3PackGame(ref string) (Game, GameCandidate, error) {
 			Version:     c.Version,
 			IconPath:    c.IconPath,
 			Enabled:     true,
-			StorageKind: storageKindPack(),
+			StorageKind: kind,
 			WebPrefix:   webPrefix,
 			CreatedAt:   now(),
 			UpdatedAt:   now(),
@@ -791,9 +895,22 @@ func (a *App) RefreshGame(id int64) (Game, error) {
 	var meta scannedMeta
 	var ok bool
 	var absWeb, webPrefix string
-	if normalizeStorageKind(g.StorageKind) == storageKindPack() {
+	if isArchiveStorageKind(g.StorageKind) {
+		kind := normalizeStorageKind(g.StorageKind)
 		if a.packCache != nil {
 			a.packCache.clear()
+		}
+		detectArchive := func(ctx context.Context, src packSource, dirName string) (bool, error) {
+			if kind == storageKindTar() {
+				m, found, err := detectTarGameFS(ctx, newTarGameFS(src, a.packCache, "", a.cfg.s3CacheEntryLimit()), dirName)
+				if err != nil {
+					return false, err
+				}
+				meta, ok = m, found
+				return found, nil
+			}
+			meta, ok = detectGameFS(ctx, newPackGameFS(src, a.packCache, "", a.cfg.s3CacheEntryLimit()), dirName)
+			return ok, nil
 		}
 		if isPackRootPath(g.RootPath) {
 			if a.s3 == nil || !a.cfg.s3Configured() {
@@ -805,8 +922,11 @@ func (a *App) RefreshGame(id int64) (Game, error) {
 			}
 			ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
 			defer cancel()
-			meta, ok = detectGameFS(ctx, newPackGameFS(newS3PackSource(a.s3, bucket, key), a.packCache, "", a.cfg.s3CacheEntryLimit()), path.Base(key))
-			if !ok {
+			found, err := detectArchive(ctx, newS3PackSource(a.s3, bucket, key), path.Base(key))
+			if err != nil {
+				return g, err
+			}
+			if !found {
 				return g, errors.New("对象存储中已找不到可识别的游戏压缩包")
 			}
 			webPrefix = meta.WebPrefix
@@ -820,8 +940,11 @@ func (a *App) RefreshGame(id int64) (Game, error) {
 			if statErr != nil || !st.Mode().IsRegular() {
 				return g, errors.New("原游戏压缩包已不存在")
 			}
-			meta, ok = detectGameFS(context.Background(), newPackGameFS(newLocalPackSource(root), a.packCache, "", 0), filepath.Base(root))
-			if !ok {
+			found, err := detectArchive(context.Background(), newLocalPackSource(root), filepath.Base(root))
+			if err != nil {
+				return g, err
+			}
+			if !found {
 				return g, errors.New("原压缩包中已找不到可识别的游戏文件")
 			}
 			webPrefix = meta.WebPrefix

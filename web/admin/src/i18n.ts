@@ -968,6 +968,15 @@ const en: Record<string, string> = {
   "已处理 {n} 个文件": "{n} files processed",
   "包体 {size}": "Pack size {size}",
   "已完成 {files} 个文件，原始 {orig} → 包体 {pack}": "{files} files packed, original {orig} → pack {pack}",
+  "TAR 压缩包": "TAR pack",
+  "将把本地压缩包作为单个对象上传到 {target} 并切换到对象存储读取；原压缩包文件会保留。":
+    "The local archive will be uploaded as a single object to {target} and the game will switch to reading it from object storage; the local archive file is kept.",
+  "该游戏当前从对象存储中的单个压缩包按需读取文件资源；云端存档仍保存在服务器数据库中。":
+    "This game reads file assets on demand from a single archive object in object storage; cloud saves remain in the server database.",
+  "该游戏当前从本地 .tar 压缩包读取文件资源；云端存档仍保存在服务器数据库中。":
+    "This game reads file assets from a local .tar archive; cloud saves remain in the server database.",
+  "扫描服务器上的 RPG Maker MV / MZ 游戏目录或 .rmopk / .tar 压缩包并原地只读登记；原始游戏目录不会被复制或修改。":
+    "Scan RPG Maker MV / MZ game folders or .rmopk / .tar archives on the server and register them read-only in place; original folders are never copied or modified.",
 };
 
 export function t(zh: string, vars?: Record<string, string | number>): string {

@@ -330,7 +330,7 @@ async function onRestoreFileSelected(ev: Event) {
       <div>
         <p class="eyebrow">ADMIN · GAMES</p>
         <h1>{{ t("游戏管理") }}</h1>
-        <p class="sub">{{ t("扫描服务器上的 RPG Maker MV / MZ 游戏目录或 .rmopk 压缩包并原地只读登记；原始游戏目录不会被复制或修改。") }}</p>
+        <p class="sub">{{ t("扫描服务器上的 RPG Maker MV / MZ 游戏目录或 .rmopk / .tar 压缩包并原地只读登记；原始游戏目录不会被复制或修改。") }}</p>
       </div>
       <div class="backup-actions">
         <el-button class="backup-btn" :title="t('下载包含全部账号、游戏、存档、历史版本与快照的 SQLite 在线备份')" @click="downloadBackup">
@@ -470,8 +470,14 @@ async function onRestoreFileSelected(ev: Event) {
           </el-table-column>
           <el-table-column :label="t('来源')" width="92">
             <template #default="{ row }">
-              <span class="storage-pill" :class="{ s3: row.storage_kind === 's3', pack: row.storage_kind === 'pack' }">{{
-                row.storage_kind === "s3" ? "S3" : row.storage_kind === "pack" ? t("压缩包") : t("本地")
+              <span class="storage-pill" :class="{ s3: row.storage_kind === 's3', pack: row.storage_kind === 'pack' || row.storage_kind === 'tar' }">{{
+                row.storage_kind === "s3"
+                  ? "S3"
+                  : row.storage_kind === "pack"
+                    ? t("压缩包")
+                    : row.storage_kind === "tar"
+                      ? t("TAR 压缩包")
+                      : t("本地")
               }}</span>
             </template>
           </el-table-column>
@@ -567,8 +573,14 @@ async function onRestoreFileSelected(ev: Event) {
                 <router-link :to="`/games/${row.id}`" class="game-link">{{ row.name }}</router-link>
                 <span class="game-key mono"
                   >{{ row.key }}
-                  <span class="storage-pill inline" :class="{ s3: row.storage_kind === 's3', pack: row.storage_kind === 'pack' }">{{
-                    row.storage_kind === "s3" ? "S3" : row.storage_kind === "pack" ? t("压缩包") : t("本地")
+                  <span class="storage-pill inline" :class="{ s3: row.storage_kind === 's3', pack: row.storage_kind === 'pack' || row.storage_kind === 'tar' }">{{
+                    row.storage_kind === "s3"
+                      ? "S3"
+                      : row.storage_kind === "pack"
+                        ? t("压缩包")
+                        : row.storage_kind === "tar"
+                          ? t("TAR 压缩包")
+                          : t("本地")
                   }}</span></span
                 >
               </div>

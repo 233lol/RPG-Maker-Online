@@ -256,9 +256,12 @@ func benchFormats(b *testing.B) ([]benchFormat, benchFixture) {
 		formats = append(formats, f)
 	}
 
-	// Uncompressed TAR.
+	// Uncompressed TAR: raw span adapter (lower bound) and production tarGameFS.
 	tarPath := filepath.Join(b.TempDir(), "game.tar")
 	spans, tf := writeBenchTar(b, tarPath, fx.files)
+	tarGFS := newTarGameFS(newLocalPackSource(tarPath), newPackRuntimeCache(Config{}), "www", 0)
+	tarDirectRead, tarDirectRange := benchGameFSAdapter(tarGFS)
+	formats = append(formats, benchFormat{name: "TarDirect", read: tarDirectRead, range_: tarDirectRange})
 	tarRead := func(rel string) ([]byte, error) {
 		sp, ok := spans[rel]
 		if !ok {
