@@ -61,10 +61,22 @@ type Config struct {
 	S3AccessKey           string
 	S3SecretKey           string
 	S3PathStyle           bool
+	S3UploadWorkers       int
 }
 
 func (c Config) s3Configured() bool {
 	return c.S3Bucket != "" && c.S3AccessKey != "" && c.S3SecretKey != ""
+}
+
+func (c Config) s3UploadWorkers() int {
+	n := c.S3UploadWorkers
+	if n < 1 {
+		return s3UploadDefaultWorkers
+	}
+	if n > s3UploadMaxWorkers {
+		return s3UploadMaxWorkers
+	}
+	return n
 }
 
 func (c Config) bootLazyBytes() int64 {
@@ -167,6 +179,7 @@ func loadConfig() Config {
 	flag.StringVar(&cfg.S3AccessKey, "s3-access-key", env("RMO_S3_ACCESS_KEY", ""), "S3 access key id")
 	flag.StringVar(&cfg.S3SecretKey, "s3-secret-key", env("RMO_S3_SECRET_KEY", ""), "S3 secret access key")
 	flag.BoolVar(&cfg.S3PathStyle, "s3-path-style", envBool("RMO_S3_PATH_STYLE", true), "use path-style S3 addressing (required by Garage)")
+	flag.IntVar(&cfg.S3UploadWorkers, "s3-upload-workers", envInt("RMO_S3_UPLOAD_WORKERS", s3UploadDefaultWorkers), "concurrent upload workers when uploading a local game to S3")
 	flag.Parse()
 
 	if cfg.SnapshotLimit < 1 {
@@ -263,6 +276,11 @@ func loadConfig() Config {
 	cfg.S3SecretKey = strings.TrimSpace(cfg.S3SecretKey)
 	if cfg.S3Region == "" {
 		cfg.S3Region = "garage"
+	}
+	if cfg.S3UploadWorkers < 1 {
+		cfg.S3UploadWorkers = s3UploadDefaultWorkers
+	} else if cfg.S3UploadWorkers > s3UploadMaxWorkers {
+		cfg.S3UploadWorkers = s3UploadMaxWorkers
 	}
 	return cfg
 }

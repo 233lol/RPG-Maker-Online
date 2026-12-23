@@ -22,20 +22,21 @@ import (
 )
 
 const (
-	s3FileCacheMaxBytes   = 64 << 20
-	s3FileCacheMaxEntry   = 2 << 20
-	s3FileCacheTTL        = 5 * time.Minute
-	s3MetaCacheMaxEntries = 8192
-	s3MetaCacheTTL        = 5 * time.Minute
-	s3MissingCacheMax     = 4096
-	s3MissingCacheTTL     = 30 * time.Second
-	s3DirCacheMaxEntries  = 2048
-	s3DirCacheTTL         = 60 * time.Second
-	s3UploadPartSize      = 8 << 20
-	s3UploadConcurrency   = 2
-	s3UploadWorkerCount   = 4
-	s3HeadJSONReadLimit   = 4 << 20
-	s3ManifestListMaxKeys = 1000
+	s3FileCacheMaxBytes    = 64 << 20
+	s3FileCacheMaxEntry    = 2 << 20
+	s3FileCacheTTL         = 5 * time.Minute
+	s3MetaCacheMaxEntries  = 8192
+	s3MetaCacheTTL         = 5 * time.Minute
+	s3MissingCacheMax      = 4096
+	s3MissingCacheTTL      = 30 * time.Second
+	s3DirCacheMaxEntries   = 2048
+	s3DirCacheTTL          = 60 * time.Second
+	s3UploadPartSize       = 8 << 20
+	s3UploadConcurrency    = 2
+	s3UploadDefaultWorkers = 8
+	s3UploadMaxWorkers     = 32
+	s3HeadJSONReadLimit    = 4 << 20
+	s3ManifestListMaxKeys  = 1000
 )
 
 type s3CachedFile struct {

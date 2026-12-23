@@ -290,6 +290,30 @@ func (a *App) runS3Upload(job *s3UploadJob, g Game, admin User, ip string) {
 
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
+
+	// List existing objects once instead of issuing a HeadObject per file.
+	// Already uploaded objects with matching size are skipped on reruns.
+	listPrefix := ""
+	if targetPrefix != "" {
+		listPrefix = targetPrefix + "/"
+	}
+	existing := map[string]int64{}
+	listed, err := a.s3.ListAllObjects(ctx, bucket, listPrefix)
+	if err != nil {
+		fail(fmt.Errorf("列举目标前缀下已有对象失败：%w", err))
+		return
+	}
+	for _, obj := range listed {
+		if listPrefix != "" && !strings.HasPrefix(obj.Key, listPrefix) {
+			continue
+		}
+		rel := strings.TrimPrefix(obj.Key, listPrefix)
+		if rel == "" || strings.HasSuffix(rel, "/") {
+			continue
+		}
+		existing[rel] = obj.Size
+	}
+
 	failErrCh := make(chan error, 1)
 	recordFail := func(err error) {
 		select {
@@ -301,7 +325,8 @@ func (a *App) runS3Upload(job *s3UploadJob, g Game, admin User, ip string) {
 
 	jobs := make(chan uploadManifestFile)
 	var wg sync.WaitGroup
-	for i := 0; i < s3UploadWorkerCount; i++ {
+	workers := a.cfg.s3UploadWorkers()
+	for i := 0; i < workers; i++ {
 		wg.Add(1)
 		go func() {
 			defer wg.Done()
@@ -314,14 +339,8 @@ func (a *App) runS3Upload(job *s3UploadJob, g Game, admin User, ip string) {
 					key = f.rel
 				}
 				skipped := false
-				existing, err := a.s3.HeadObject(ctx, bucket, key)
-				if err == nil {
-					if existing.Size == f.size {
-						skipped = true
-					}
-				} else if !errors.Is(err, errGameFileNotFound) {
-					recordFail(fmt.Errorf("检查已存在对象 %s 失败：%w", f.rel, err))
-					return
+				if size, ok := existing[f.rel]; ok && size == f.size {
+					skipped = true
 				}
 				if !skipped {
 					file, openErr := os.Open(f.abs)
@@ -375,7 +394,7 @@ sendLoop:
 
 	verifyCtx, verifyCancel := context.WithTimeout(context.Background(), 5*time.Minute)
 	defer verifyCancel()
-	listed, err := a.s3.ListAllObjects(verifyCtx, bucket, targetPrefix+"/")
+	listed, err = a.s3.ListAllObjects(verifyCtx, bucket, targetPrefix+"/")
 	if err != nil {
 		fail(fmt.Errorf("核对已上传对象失败：%w", err))
 		return

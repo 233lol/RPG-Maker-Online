@@ -118,6 +118,7 @@ $env:RMO_LIBRARY_ROOTS = "C:\Games"
 | `-s3-access-key` | `RMO_S3_ACCESS_KEY` | 空 | S3 Access Key；建议只通过运行时环境变量提供，不要写入仓库或前端 |
 | `-s3-secret-key` | `RMO_S3_SECRET_KEY` | 空 | S3 Secret Key；建议只通过运行时环境变量提供，不会出现在日志或管理端响应中 |
 | `-s3-path-style` | `RMO_S3_PATH_STYLE` | `true` | 使用 path-style 寻址（Garage / MinIO 等通常需要 `true`） |
+| `-s3-upload-workers` | `RMO_S3_UPLOAD_WORKERS` | `8` | 本地游戏上传到对象存储时的并发上传 worker 数（1–32） |
 
 ## 对象存储（S3 / Garage）
 

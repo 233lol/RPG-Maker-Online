@@ -502,6 +502,14 @@ func TestS3UploadSwitchAndFailureRetry(t *testing.T) {
 			t.Fatalf("missing uploaded object %s in %v", want, keys)
 		}
 	}
+	// Existing objects are discovered with one prefix listing, not per-file HEADs.
+	indexKey := targetPrefix + "/www/index.html"
+	if heads := fake.keyMethodCount(indexKey, http.MethodHead); heads != 0 {
+		t.Fatalf("upload issued %d per-file HEAD requests for %s, want 0", heads, indexKey)
+	}
+	if puts := fake.keyMethodCount(indexKey, http.MethodPut); puts != 1 {
+		t.Fatalf("index.html PUT count=%d, want 1", puts)
+	}
 	for _, k := range keys {
 		rel := strings.TrimPrefix(k, targetPrefix+"/")
 		if strings.Contains(rel, "save/") || strings.Contains(rel, "cheat-settings/") ||
