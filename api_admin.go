@@ -166,6 +166,10 @@ func (a *App) handleAdminBackup(w http.ResponseWriter, r *http.Request) {
 		writeError(w, 500, "生成数据库备份失败")
 		return
 	}
+	if err := verifySQLiteBackup(path); err != nil {
+		writeError(w, 500, "生成数据库备份失败")
+		return
+	}
 	f, err := os.Open(path)
 	if err != nil {
 		writeError(w, 500, "读取数据库备份失败")

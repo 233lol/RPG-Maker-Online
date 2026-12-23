@@ -1,9 +1,11 @@
 package main
 
 import (
+	"os"
 	"path/filepath"
 	"slices"
 	"testing"
+	"time"
 )
 
 func TestBackupTablesCoverAllSchemaTables(t *testing.T) {
@@ -102,5 +104,36 @@ func TestRestoreFromFileRestoresAllApplicationTables(t *testing.T) {
 	}
 	if string(prefs) != `{"touch":true}` {
 		t.Fatalf("runtime prefs after restore = %s", prefs)
+	}
+}
+
+func TestScheduledBackupIsAtomicAndVerified(t *testing.T) {
+	env := newTestEnv(t)
+	env.setupAndRegister()
+	env.app.cfg.BackupDir = t.TempDir()
+	env.app.cfg.BackupHours = 24
+	base := time.Now().Truncate(time.Second)
+
+	// A leftover temp file from a crashed run is ignored and cleaned up.
+	stale := filepath.Join(env.app.cfg.BackupDir, autoBackupPrefix+base.Format(autoBackupLayout)+".db.tmp")
+	if err := os.WriteFile(stale, []byte("partial"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	p, err := env.app.RunScheduledBackup(base)
+	if err != nil || p == "" {
+		t.Fatalf("scheduled backup = %q, %v", p, err)
+	}
+	if _, err := os.Stat(stale); !os.IsNotExist(err) {
+		t.Fatalf("stale temp file should be removed: %v", err)
+	}
+	if err := verifySQLiteBackup(p); err != nil {
+		t.Fatalf("backup failed verification: %v", err)
+	}
+	corrupt := filepath.Join(t.TempDir(), "corrupt.db")
+	if err := os.WriteFile(corrupt, []byte("not a sqlite database"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := verifySQLiteBackup(corrupt); err == nil {
+		t.Fatal("corrupt backup passed verification")
 	}
 }

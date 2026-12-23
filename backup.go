@@ -59,6 +59,25 @@ func listAutoBackups(dir string) ([]autoBackupFile, error) {
 	return out, nil
 }
 
+// verifySQLiteBackup opens path read-only and checks that it is an intact
+// SQLite database before it is published as a usable backup.
+func verifySQLiteBackup(path string) error {
+	db, err := sql.Open("sqlite", "file:"+filepath.ToSlash(path)+"?mode=ro")
+	if err != nil {
+		return err
+	}
+	db.SetMaxOpenConns(1)
+	defer db.Close()
+	var integrity string
+	if err := db.QueryRow(`PRAGMA integrity_check`).Scan(&integrity); err != nil {
+		return err
+	}
+	if integrity != "ok" {
+		return fmt.Errorf("integrity check: %s", integrity)
+	}
+	return nil
+}
+
 // RunScheduledBackup creates an automatic database backup when the configured
 // interval has elapsed and prunes older automatic backups to BackupKeep.
 func (a *App) RunScheduledBackup(at time.Time) (string, error) {
@@ -83,8 +102,18 @@ func (a *App) RunScheduledBackup(at time.Time) (string, error) {
 		// Same-second backup already exists; nothing to do.
 		return path, nil
 	}
-	if err := a.store.BackupTo(path); err != nil {
-		_ = os.Remove(path)
+	tmpPath := path + ".tmp"
+	_ = os.Remove(tmpPath)
+	if err := a.store.BackupTo(tmpPath); err != nil {
+		_ = os.Remove(tmpPath)
+		return "", err
+	}
+	if err := verifySQLiteBackup(tmpPath); err != nil {
+		_ = os.Remove(tmpPath)
+		return "", fmt.Errorf("backup validation failed: %w", err)
+	}
+	if err := os.Rename(tmpPath, path); err != nil {
+		_ = os.Remove(tmpPath)
 		return "", err
 	}
 	backups = append(backups, autoBackupFile{path: path, ts: at})
