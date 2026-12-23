@@ -428,11 +428,9 @@ func main() {
 	if err != nil {
 		log.Fatalf("init app (did you run frontend/runtime builds?): %v", err)
 	}
-	// Scan for leftover temporary archives from interrupted uploads. Age-based
-	// cleanup runs in the maintenance loop as well.
-	if app.cfg.MaintenanceMinutes > 0 {
-		app.cleanupArchiveUploadTemps(true)
-	}
+	// Clean leftover temporary archives from interrupted uploads regardless of
+	// the configured maintenance interval.
+	app.cleanupArchiveUploadTemps(true)
 	if app.s3 != nil {
 		go app.runStartupS3Check()
 	}
@@ -471,85 +469,40 @@ func main() {
 	stop := make(chan os.Signal, 1)
 	signal.Notify(stop, os.Interrupt, syscall.SIGTERM)
 	janitorStop := make(chan struct{})
-	janitorDone := make(chan struct{})
-	maintenanceInterval := cfg.maintenanceInterval()
-	if maintenanceInterval <= 0 {
-		close(janitorDone)
-		log.Printf("periodic background maintenance disabled (-maintenance-minutes 0)")
-	} else {
+	var janitorWG sync.WaitGroup
+	startTask := func(name string, interval time.Duration, fn func()) {
+		if interval <= 0 {
+			log.Printf("%s maintenance disabled", name)
+			return
+		}
+		janitorWG.Add(1)
 		go func() {
-			defer close(janitorDone)
-			runMaintenance := func() {
-				if err := store.CleanupExpired(); err != nil {
-					log.Printf("cleanup expired auth artifacts: %v", err)
-				}
-				if err := store.CleanupOrphanBlobs(); err != nil {
-					log.Printf("cleanup orphan save blobs: %v", err)
-				}
-				app.cleanupExpiredUploads()
-				app.cleanupExpiredPackJobs()
-				app.cleanupExpiredArchiveUploadJobs()
-				app.cleanupExpiredArchiveUploadSessions()
-				app.cleanupArchiveUploadTemps(false)
-				if app.cfg.AutoSnapshotHours > 0 {
-					if n, err := app.RunAutoSnapshots(time.Now()); err != nil {
-						log.Printf("automatic save snapshots: %v", err)
-					} else if n > 0 {
-						log.Printf("created %d automatic save snapshot(s)", n)
-					}
-				}
-				if app.cfg.HistoryMaxAgeDays > 0 {
-					if n, err := store.PruneOldRevisions(time.Duration(app.cfg.HistoryMaxAgeDays)*24*time.Hour, now()); err != nil {
-						log.Printf("prune old save revisions: %v", err)
-					} else if n > 0 {
-						log.Printf("pruned %d old save revision(s)", n)
-					}
-				}
-				if app.cfg.EventRetentionDays > 0 {
-					cutoff := time.Now().AddDate(0, 0, -app.cfg.EventRetentionDays).Unix()
-					if n, err := store.PruneOldEvents(cutoff); err != nil {
-						log.Printf("prune old runtime events: %v", err)
-					} else if n > 0 {
-						log.Printf("pruned %d old runtime event(s)", n)
-					}
-				}
-				if app.cfg.PlaytimeRetentionDays > 0 {
-					cutoffDay := time.Now().AddDate(0, 0, -app.cfg.PlaytimeRetentionDays).Format("2006-01-02")
-					if n, err := store.PruneOldPlaytime(cutoffDay); err != nil {
-						log.Printf("prune old playtime rows: %v", err)
-					} else if n > 0 {
-						log.Printf("pruned %d old playtime row(s)", n)
-					}
-				}
-				if app.cfg.AuditRetentionDays > 0 {
-					cutoff := time.Now().AddDate(0, 0, -app.cfg.AuditRetentionDays).Unix()
-					if n, err := store.PruneOldAuditLogs(cutoff); err != nil {
-						log.Printf("prune old audit logs: %v", err)
-					} else if n > 0 {
-						log.Printf("pruned %d old audit log(s)", n)
-					}
-				}
-				if app.cfg.BackupHours > 0 {
-					if path, err := app.RunScheduledBackup(time.Now()); err != nil {
-						log.Printf("scheduled database backup: %v", err)
-					} else if path != "" {
-						log.Printf("database backup written: %s", path)
-					}
-				}
-			}
-			runMaintenance()
-			ticker := time.NewTicker(maintenanceInterval)
+			defer janitorWG.Done()
+			fn()
+			ticker := time.NewTicker(interval)
 			defer ticker.Stop()
 			for {
 				select {
 				case <-ticker.C:
-					runMaintenance()
+					fn()
 				case <-janitorStop:
 					return
 				}
 			}
 		}()
 	}
+	startTask("cleanup", cfg.maintenanceInterval(), app.runCleanupMaintenance)
+	if cfg.AutoSnapshotHours > 0 {
+		startTask("auto-snapshot", cfg.snapshotCheckInterval(), app.runAutoSnapshotMaintenance)
+	}
+	if cfg.BackupHours > 0 {
+		startTask("backup", cfg.backupCheckInterval(), app.runBackupMaintenance)
+	}
+	janitorDone := make(chan struct{})
+	go func() {
+		janitorWG.Wait()
+		close(janitorDone)
+	}()
 	<-stop
 	close(janitorStop)
 	ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)

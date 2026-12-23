@@ -50,6 +50,8 @@ type Config struct {
 	BackupDir                   string
 	PackDir                     string
 	MaintenanceMinutes          int
+	SnapshotCheckMinutes        int
+	BackupCheckMinutes          int
 	BackupHours                 int
 	BackupKeep                  int
 	BootLazyMiB                 int
@@ -161,6 +163,20 @@ func (c Config) maintenanceInterval() time.Duration {
 	return time.Duration(c.MaintenanceMinutes) * time.Minute
 }
 
+func (c Config) snapshotCheckInterval() time.Duration {
+	if c.SnapshotCheckMinutes <= 0 {
+		return 0
+	}
+	return time.Duration(c.SnapshotCheckMinutes) * time.Minute
+}
+
+func (c Config) backupCheckInterval() time.Duration {
+	if c.BackupCheckMinutes <= 0 {
+		return 0
+	}
+	return time.Duration(c.BackupCheckMinutes) * time.Minute
+}
+
 func (c Config) bootLazyBytes() int64 {
 	if c.BootLazyMiB > 0 {
 		return int64(c.BootLazyMiB) << 20
@@ -249,7 +265,9 @@ func loadConfig() Config {
 	flag.IntVar(&cfg.AuditRetentionDays, "audit-retention-days", envNonNegInt("RMO_AUDIT_RETENTION_DAYS", 0), "delete audit log entries older than this many days (0 keeps only the latest 5000 rows)")
 	flag.StringVar(&cfg.BackupDir, "backup-dir", env("RMO_BACKUP_DIR", ""), "directory for automatic backups (default <data>/backups)")
 	flag.StringVar(&cfg.PackDir, "pack-dir", env("RMO_PACK_DIR", ""), "directory for converted .rmopk game packs (default <data>/packs)")
-	flag.IntVar(&cfg.MaintenanceMinutes, "maintenance-minutes", envNonNegInt("RMO_MAINTENANCE_MINUTES", 30), "interval in minutes for background maintenance (cleanup, auto snapshots, pruning, backups); 0 disables periodic maintenance")
+	flag.IntVar(&cfg.MaintenanceMinutes, "maintenance-minutes", envNonNegInt("RMO_MAINTENANCE_MINUTES", 30), "interval in minutes for background cleanup and retention pruning; 0 disables periodic cleanup")
+	flag.IntVar(&cfg.SnapshotCheckMinutes, "snapshot-check-minutes", envNonNegInt("RMO_SNAPSHOT_CHECK_MINUTES", 30), "how often to check for due automatic save snapshots, in minutes; actual interval is -auto-snapshot-hours; 0 disables periodic checks")
+	flag.IntVar(&cfg.BackupCheckMinutes, "backup-check-minutes", envNonNegInt("RMO_BACKUP_CHECK_MINUTES", 30), "how often to check for due scheduled backups, in minutes; actual interval is -backup-hours; 0 disables periodic checks")
 	flag.IntVar(&cfg.BackupHours, "backup-hours", envNonNegInt("RMO_BACKUP_HOURS", 24), "automatic database backup interval in hours (0 disables)")
 	flag.IntVar(&cfg.BackupKeep, "backup-keep", envInt("RMO_BACKUP_KEEP", 7), "number of automatic database backups to keep")
 	flag.IntVar(&cfg.BootLazyMiB, "boot-lazy-mb", envInt("RMO_BOOT_LAZY_MB", 2), "total save size threshold (MiB) for lazy boot save loading")

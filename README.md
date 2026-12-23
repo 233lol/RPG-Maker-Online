@@ -107,7 +107,9 @@ $env:RMO_LIBRARY_ROOTS = "C:\Games"
 | `-playtime-retention-days` | `RMO_PLAYETIME_RETENTION_DAYS` | `400` | 清理超过该天数的每日游玩时长明细，`0` 不清理 |
 | `-audit-retention-days` | `RMO_AUDIT_RETENTION_DAYS` | `0` | 清理超过该天数的审计日志，`0` 不按时间清理（始终保留最近 5000 条） |
 | `-backup-dir` | `RMO_BACKUP_DIR` | `<data>/backups` | 自动备份目录 |
-| `-maintenance-minutes` | `RMO_MAINTENANCE_MINUTES` | `30` | 后台维护周期（分钟）：清理过期会话/孤立存档块、自动快照、保留策略清理与定时备份；`0` 关闭周期维护（启动时也不执行） |
+| `-maintenance-minutes` | `RMO_MAINTENANCE_MINUTES` | `30` | 后台清理周期（分钟）：清理过期会话/上传任务/临时文件/孤立存档块并执行历史版本、诊断、游玩时长与审计日志保留策略；`0` 关闭周期清理 |
+| `-snapshot-check-minutes` | `RMO_SNAPSHOT_CHECK_MINUTES` | `30` | 自动快照检查周期（分钟）；实际创建间隔由 `-auto-snapshot-hours` 决定，`0` 关闭周期检查 |
+| `-backup-check-minutes` | `RMO_BACKUP_CHECK_MINUTES` | `30` | 定时备份检查周期（分钟）；实际备份间隔由 `-backup-hours` 决定，`0` 关闭周期检查 |
 | `-api-timeout-minutes` | `RMO_API_TIMEOUT_MINUTES` | `5` | 管理器与运行时 API 常规请求的读取/写入超时（分钟）；无效或非正值回退默认 |
 | `-long-op-timeout-minutes` | `RMO_LONG_OP_TIMEOUT_MINUTES` | `30` | 备份上传恢复、备份下载与压缩包上传等长操作的超时（分钟） |
 | `-archive-upload-timeout-minutes` | `RMO_ARCHIVE_UPLOAD_TIMEOUT_MINUTES` | `60` | 上传游戏压缩包时请求体的读取超时（分钟） |

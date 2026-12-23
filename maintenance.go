@@ -1,0 +1,76 @@
+package main
+
+import (
+	"log"
+	"time"
+)
+
+// runCleanupMaintenance runs periodic cleanup and retention pruning.
+func (a *App) runCleanupMaintenance() {
+	if err := a.store.CleanupExpired(); err != nil {
+		log.Printf("cleanup expired auth artifacts: %v", err)
+	}
+	if err := a.store.CleanupOrphanBlobs(); err != nil {
+		log.Printf("cleanup orphan save blobs: %v", err)
+	}
+	a.cleanupExpiredUploads()
+	a.cleanupExpiredPackJobs()
+	a.cleanupExpiredArchiveUploadJobs()
+	a.cleanupExpiredArchiveUploadSessions()
+	a.cleanupArchiveUploadTemps(false)
+	if a.cfg.HistoryMaxAgeDays > 0 {
+		if n, err := a.store.PruneOldRevisions(time.Duration(a.cfg.HistoryMaxAgeDays)*24*time.Hour, now()); err != nil {
+			log.Printf("prune old save revisions: %v", err)
+		} else if n > 0 {
+			log.Printf("pruned %d old save revision(s)", n)
+		}
+	}
+	if a.cfg.EventRetentionDays > 0 {
+		cutoff := time.Now().AddDate(0, 0, -a.cfg.EventRetentionDays).Unix()
+		if n, err := a.store.PruneOldEvents(cutoff); err != nil {
+			log.Printf("prune old runtime events: %v", err)
+		} else if n > 0 {
+			log.Printf("pruned %d old runtime event(s)", n)
+		}
+	}
+	if a.cfg.PlaytimeRetentionDays > 0 {
+		cutoffDay := time.Now().AddDate(0, 0, -a.cfg.PlaytimeRetentionDays).Format("2006-01-02")
+		if n, err := a.store.PruneOldPlaytime(cutoffDay); err != nil {
+			log.Printf("prune old playtime rows: %v", err)
+		} else if n > 0 {
+			log.Printf("pruned %d old playtime row(s)", n)
+		}
+	}
+	if a.cfg.AuditRetentionDays > 0 {
+		cutoff := time.Now().AddDate(0, 0, -a.cfg.AuditRetentionDays).Unix()
+		if n, err := a.store.PruneOldAuditLogs(cutoff); err != nil {
+			log.Printf("prune old audit logs: %v", err)
+		} else if n > 0 {
+			log.Printf("pruned %d old audit log(s)", n)
+		}
+	}
+}
+
+// runAutoSnapshotMaintenance checks whether automatic save snapshots are due.
+func (a *App) runAutoSnapshotMaintenance() {
+	if a.cfg.AutoSnapshotHours <= 0 {
+		return
+	}
+	if n, err := a.RunAutoSnapshots(time.Now()); err != nil {
+		log.Printf("automatic save snapshots: %v", err)
+	} else if n > 0 {
+		log.Printf("created %d automatic save snapshot(s)", n)
+	}
+}
+
+// runBackupMaintenance checks whether a scheduled database backup is due.
+func (a *App) runBackupMaintenance() {
+	if a.cfg.BackupHours <= 0 {
+		return
+	}
+	if path, err := a.RunScheduledBackup(time.Now()); err != nil {
+		log.Printf("scheduled database backup: %v", err)
+	} else if path != "" {
+		log.Printf("database backup written: %s", path)
+	}
+}
