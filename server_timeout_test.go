@@ -106,3 +106,22 @@ func TestApplySmallResponseTimeout(t *testing.T) {
 		t.Fatalf("default write deadline = %v, want ~5m", dw2.writeDeadline.Sub(before))
 	}
 }
+
+func TestGameStreamIdleTimeout(t *testing.T) {
+	if got := (Config{}).gameStreamIdleTimeout(); got != 0 {
+		t.Fatalf("default stream idle timeout = %v, want 0", got)
+	}
+	if got := (Config{GameStreamIdleTimeoutMinutes: 7}).gameStreamIdleTimeout(); got != 7*time.Minute {
+		t.Fatalf("stream idle timeout = %v", got)
+	}
+	dw := &deadlineWriter{ResponseRecorder: httptest.NewRecorder()}
+	w := &idleWriteDeadlineWriter{ResponseWriter: dw, rc: http.NewResponseController(dw), timeout: 2 * time.Minute}
+	before := time.Now()
+	n, err := w.Write([]byte("abc"))
+	if err != nil || n != 3 || dw.Body.String() != "abc" {
+		t.Fatalf("write = %d, %v, body=%q", n, err, dw.Body.String())
+	}
+	if dw.writeDeadline.Before(before.Add(2*time.Minute)) || dw.writeDeadline.After(time.Now().Add(2*time.Minute)) {
+		t.Fatalf("write deadline = %v, want ~2m", dw.writeDeadline.Sub(before))
+	}
+}

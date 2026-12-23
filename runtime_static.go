@@ -10,6 +10,7 @@ import (
 	"path"
 	"strconv"
 	"strings"
+	"time"
 )
 
 func unsafePath(p string) bool {
@@ -98,6 +99,27 @@ func parseSingleRange(header string, size int64) (start, end int64, ok, unsat bo
 		e = size - 1
 	}
 	return s, e, true, false
+}
+
+// idleWriteDeadlineWriter refreshes the connection write deadline before each
+// write so slow/stalled clients cannot hold streaming downloads open forever.
+type idleWriteDeadlineWriter struct {
+	http.ResponseWriter
+	rc      *http.ResponseController
+	timeout time.Duration
+}
+
+func (w *idleWriteDeadlineWriter) Write(p []byte) (int, error) {
+	_ = w.rc.SetWriteDeadline(time.Now().Add(w.timeout))
+	return w.ResponseWriter.Write(p)
+}
+
+func (a *App) streamingGameWriter(w http.ResponseWriter) http.ResponseWriter {
+	idle := a.cfg.gameStreamIdleTimeout()
+	if idle <= 0 {
+		return w
+	}
+	return &idleWriteDeadlineWriter{ResponseWriter: w, rc: http.NewResponseController(w), timeout: idle}
 }
 
 func (a *App) serveStaticGameFile(w http.ResponseWriter, r *http.Request, gfs gameFS, rootRel, displayName, cacheNS, base string) {
@@ -236,8 +258,9 @@ func (a *App) serveStaticGameFile(w http.ResponseWriter, r *http.Request, gfs ga
 			return
 		}
 		defer body.Close()
-		w.WriteHeader(http.StatusPartialContent)
-		if _, copyErr := io.Copy(w, body); copyErr != nil {
+		out := a.streamingGameWriter(w)
+		out.WriteHeader(http.StatusPartialContent)
+		if _, copyErr := io.Copy(out, body); copyErr != nil {
 			log.Printf("stream game file %q failed: %v", rootRel, copyErr)
 		}
 		return
@@ -254,8 +277,9 @@ func (a *App) serveStaticGameFile(w http.ResponseWriter, r *http.Request, gfs ga
 		return
 	}
 	defer body.Close()
-	w.WriteHeader(http.StatusOK)
-	if _, copyErr := io.Copy(w, body); copyErr != nil {
+	out := a.streamingGameWriter(w)
+	out.WriteHeader(http.StatusOK)
+	if _, copyErr := io.Copy(out, body); copyErr != nil {
 		log.Printf("stream game file %q failed: %v", rootRel, copyErr)
 	}
 }
