@@ -471,9 +471,9 @@ go test ./...                       # Go 单元/集成测试（无需真实游�
 RMO_TEST_PG_URL='postgres://user:pass@127.0.0.1:5432/rmo_test?sslmode=disable' go test ./...  # 全套测试切到 PostgreSQL（每用例独立 schema）
 go test -race ./...                 # Go 竞态检测（CI 同款，耗时较长）
 go test ./... -count=1 -covermode=atomic -coverprofile=coverage.out
-go tool cover -func=coverage.out | tail -1   # Go 覆盖率摘要（当前约 73%）
-pnpm run test:runtime:coverage      # 运行时单测 + Node 覆盖率与阈值（当前基线 55%/45%/60%，行/函数/分支）
-pnpm run test:admin:coverage        # 管理端单测 + Vitest V8 覆盖率（当前基线阈值 16%/12%/16%/16%，行/函数/分支/语句）
+go tool cover -func=coverage.out | tail -1   # Go 覆盖率摘要（当前约 77%）
+pnpm run test:runtime:coverage      # 运行时单测 + Node 覆盖率与阈值（当前基线 58%/48%/64%，行/函数/分支）
+pnpm run test:admin:coverage        # 管理端单测 + Vitest V8 覆盖率（当前基线阈值 26%/22%/24%/25%，行/函数/分支/语句）
 node tests/e2e/smoke.mjs            # 真实 MV/MZ 冒烟 + 截图（需先启动服务并登记游戏）
 node tests/e2e/extended.mjs         # 持久化、版本恢复、双标签冲突、导入导出、删除/恢复
 node tests/e2e/journal.mjs          # 断网写入 → 刷新后日志恢复上传

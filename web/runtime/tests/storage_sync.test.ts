@@ -380,3 +380,203 @@ test("storage sync does not delete IndexedDB entries when restore/support is una
     else (globalThis as any).indexedDB = prevIDB;
   }
 });
+
+test("storage sync push applies server updates and handles server errors", async () => {
+  const { store } = installLocalStorage();
+  const warnings: string[] = [];
+  let response: any = {
+    ok: true,
+    status: 200,
+    json: async () => ({
+      applied: [
+        { key: "ls:created", value: "cloud", version: 1 },
+        { key: "ls:removed", version: 2, deleted: true },
+      ],
+      conflicts: [
+        { key: "ls:conflict", value: "server-value", version: 4 },
+        { key: "ls:conflict2", value: "server-two", version: 5 },
+      ],
+    }),
+  };
+  (globalThis as any).fetch = async () => response;
+  const syncer = new StorageSyncer({
+    apiBase: "/_rmo/api",
+    storage: [
+      { key: "ls:removed", value: "gone", version: 1 },
+      { key: "ls:conflict", value: "old", version: 3 },
+    ],
+  });
+  syncer.onWarn = (m) => warnings.push(m);
+  syncer.onConflict = (c) => c.key === "ls:conflict2";
+  store.set("removed", "gone");
+  store.set("conflict", "old");
+  store.set("conflict2", "local-two");
+  await (syncer as any).push([
+    { key: "ls:conflict", value: "old", base_version: 3 },
+    { key: "ls:conflict2", value: "local-two", base_version: 4 },
+  ]);
+  assert.equal(store.get("conflict"), "server-value");
+  assert.equal(store.get("conflict2"), "local-two");
+  const st = syncer.status();
+  assert.equal(st.entries, 2);
+  assert.ok(st.bytes > 0);
+  assert.match(warnings.join("\n"), /冲突/);
+  // The overriding conflict is retried automatically; reply with the applied result.
+  response = {
+    ok: true,
+    status: 200,
+    json: async () => ({ applied: [{ key: "ls:conflict2", value: "local-two", version: 5 }], conflicts: [] }),
+  };
+  await new Promise((r) => setTimeout(r, 20));
+  assert.equal(syncer.status().entries, 3);
+
+  for (const [status, pattern] of [
+    [401, /重新启动/],
+    [500, /同步失败/],
+    [413, /容量限制/],
+  ] as const) {
+    response = { ok: false, status, json: async () => ({}) };
+    warnings.length = 0;
+    const fresh = new StorageSyncer({ apiBase: "/_rmo/api", storage: [] });
+    fresh.onWarn = (m) => warnings.push(m);
+    await (fresh as any).push([{ key: "ls:x", value: "1", base_version: 0 }]);
+    assert.equal(fresh.status().lastError, `HTTP ${status}`);
+    assert.match(warnings.join("\n"), pattern);
+  }
+  response = null;
+  (globalThis as any).fetch = async () => {
+    throw new Error("offline");
+  };
+  await (syncer as any).push([{ key: "ls:retry", value: "1", base_version: 0 }]);
+  assert.equal(syncer.status().lastError, "network");
+});
+
+test("storage sync applies state changes, deletions, sizes and warnings", () => {
+  installLocalStorage();
+  const warnings: string[] = [];
+  const syncer = new StorageSyncer({
+    apiBase: "/_rmo/api",
+    storage: [{ key: "ls:a", value: "12345", version: 1 }],
+    storageLimits: { maxTotalBytes: 2 << 20 },
+  });
+  syncer.onWarn = (m) => warnings.push(m);
+  assert.equal(syncer.status().entries, 1);
+  assert.equal(syncer.status().bytes, 5);
+  (syncer as any).applyServerState({ key: "ls:a", value: "12", version: 2 });
+  assert.equal(syncer.status().bytes, 2);
+  (syncer as any).applyServerState({ key: "ls:b", value: "abc", version: 1 });
+  assert.equal(syncer.status().entries, 2);
+  assert.equal(syncer.status().bytes, 5);
+  (syncer as any).applyServerState({ key: "ls:b", version: 2, deleted: true });
+  assert.equal(syncer.status().entries, 1);
+  assert.equal(syncer.status().bytes, 2);
+  (syncer as any).applyServerState({ key: "ls:missing", version: 1, deleted: true });
+  assert.equal(syncer.status().entries, 1);
+
+  const longKeys = ["a".repeat(60), "b".repeat(60), "c".repeat(60), "d", "e", "d"];
+  (syncer as any).warnOversized("localStorage", longKeys);
+  (syncer as any).warnOversized("localStorage", []);
+  assert.equal(warnings.length, 1);
+  assert.match(warnings[0], /5 条/);
+  assert.match(warnings[0], /…/);
+  // Repeating the same warning is deduplicated.
+  (syncer as any).warnOversized("localStorage", longKeys);
+  assert.equal(warnings.length, 1);
+  assert.equal((syncer as any).limitKB(1), 1);
+  assert.equal((syncer as any).limitKB(2500), 2);
+  assert.equal((syncer as any).limitMB(2 << 20), "2 MB");
+  assert.equal((syncer as any).limitMB(1536 * 1024), "1.5 MB");
+  assert.equal((syncer as any).limitMB(3000), "3 KB");
+});
+
+test("pollLocalStorage deletes remote keys removed locally and ignores oversized entries", async () => {
+  const { store } = installLocalStorage();
+  const calls: any[] = [];
+  (globalThis as any).fetch = async (url: string, init: any) => {
+    const body = JSON.parse(init.body);
+    calls.push({ url, body });
+    return {
+      ok: true,
+      status: 200,
+      json: async () => ({
+        applied: body.changes.map((c: any) => ({
+          key: c.key,
+          value: c.value ?? "",
+          version: (c.base_version || 0) + 1,
+          deleted: c.value === null,
+        })),
+        conflicts: [],
+      }),
+    };
+  };
+  const syncer = new StorageSyncer({
+    apiBase: "/_rmo/api",
+    storage: [
+      { key: "ls:keep", value: "same", version: 1 },
+      { key: "ls:gone", value: "bye", version: 1 },
+    ],
+  });
+  (syncer as any).applyBootLocalStorage();
+  store.set("keep", "same");
+  store.delete("gone");
+  assert.equal(await (syncer as any).pollLocalStorage(), true);
+  assert.equal(calls.length, 1);
+  assert.deepEqual(calls[0].body.changes, [{ key: "ls:gone", value: null, base_version: 1 }]);
+  assert.equal(await (syncer as any).pollLocalStorage(), false);
+  assert.equal(calls.length, 1);
+});
+
+test("installLocalStorageHook dispatches storage events once", () => {
+  const prevWindow = (globalThis as any).window;
+  const prevLocal = (globalThis as any).localStorage;
+  const prevStorage = (globalThis as any).Storage;
+  const events: string[] = [];
+  class FakeStorage {
+    map = new Map<string, string>();
+    get length() {
+      return this.map.size;
+    }
+    key(i: number) {
+      return Array.from(this.map.keys())[i] ?? null;
+    }
+    getItem(k: string) {
+      return this.map.get(k) ?? null;
+    }
+    setItem(k: string, v: string) {
+      this.map.set(k, String(v));
+    }
+    removeItem(k: string) {
+      this.map.delete(k);
+    }
+    clear() {
+      this.map.clear();
+    }
+  }
+  const fakeLocal = new FakeStorage();
+  (globalThis as any).Storage = FakeStorage;
+  (globalThis as any).localStorage = fakeLocal;
+  (globalThis as any).window = {
+    dispatchEvent(ev: any) {
+      events.push(ev.type);
+      return true;
+    },
+    setTimeout,
+    clearTimeout,
+  };
+  try {
+    const syncer = new StorageSyncer({ apiBase: "/_rmo/api", storage: [] });
+    (syncer as any).installLocalStorageHook();
+    (syncer as any).installLocalStorageHook();
+    fakeLocal.setItem("a", "1");
+    fakeLocal.removeItem("a");
+    fakeLocal.clear();
+    assert.deepEqual(events, ["__rmo-storage-changed", "__rmo-storage-changed", "__rmo-localstorage-cleared", "__rmo-storage-changed"]);
+  } finally {
+    if (prevWindow === undefined) delete (globalThis as any).window;
+    else (globalThis as any).window = prevWindow;
+    if (prevLocal === undefined) delete (globalThis as any).localStorage;
+    else (globalThis as any).localStorage = prevLocal;
+    if (prevStorage === undefined) delete (globalThis as any).Storage;
+    else (globalThis as any).Storage = prevStorage;
+  }
+});
