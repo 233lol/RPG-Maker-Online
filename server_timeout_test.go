@@ -43,6 +43,7 @@ func TestApplyAPIResponseTimeouts(t *testing.T) {
 		{"/api/v1/games", apiReadTimeout, apiWriteTimeout},
 		{"/api/v1/admin/restore", apiLongOperationTime, apiWriteTimeout},
 		{"/api/v1/admin/backup", apiReadTimeout, apiLongOperationTime},
+		{"/api/v1/admin/games/upload", apiUploadTimeout, apiLongOperationTime},
 	}
 	for _, tc := range cases {
 		dw := &deadlineWriter{ResponseRecorder: httptest.NewRecorder()}

@@ -200,6 +200,7 @@ const (
 	apiReadTimeout       = 5 * time.Minute
 	apiWriteTimeout      = 5 * time.Minute
 	apiLongOperationTime = 30 * time.Minute
+	apiUploadTimeout     = 60 * time.Minute
 )
 
 // applyAPIResponseTimeouts bounds how long a manager API request may take to
@@ -211,6 +212,8 @@ func applyAPIResponseTimeouts(w http.ResponseWriter, r *http.Request) {
 	switch r.URL.Path {
 	case "/api/v1/admin/restore":
 		readTimeout, writeTimeout = apiLongOperationTime, apiWriteTimeout
+	case "/api/v1/admin/games/upload":
+		readTimeout, writeTimeout = apiUploadTimeout, apiLongOperationTime
 	case "/api/v1/admin/backup":
 		readTimeout, writeTimeout = apiReadTimeout, apiLongOperationTime
 	}

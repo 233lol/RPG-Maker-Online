@@ -142,6 +142,8 @@ func (a *App) apiAdmin(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, 200, map[string]any{"added": added, "skipped": skipped, "failed": failed})
 	case rest == "games/batch" && r.Method == http.MethodPost:
 		a.handleAdminBatchGames(w, r, u)
+	case rest == "games/upload" && r.Method == http.MethodPost:
+		a.handleAdminUploadGameArchive(w, r, u)
 	case rest == "users" || strings.HasPrefix(rest, "users/"):
 		a.apiAdminUsers(w, r)
 	case strings.HasPrefix(rest, "games/"):

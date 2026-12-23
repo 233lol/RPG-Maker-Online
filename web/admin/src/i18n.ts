@@ -977,6 +977,11 @@ const en: Record<string, string> = {
     "This game reads file assets from a local .tar archive; cloud saves remain in the server database.",
   "扫描服务器上的 RPG Maker MV / MZ 游戏目录或 .rmopk / .tar 压缩包并原地只读登记；原始游戏目录不会被复制或修改。":
     "Scan RPG Maker MV / MZ game folders or .rmopk / .tar archives on the server and register them read-only in place; original folders are never copied or modified.",
+  "上传压缩包创建游戏": "Upload archive",
+  "上传 zip / 7z 等游戏压缩包，转换为 .rmopk 并登记为游戏":
+    "Upload a zip / 7z (or tar) game archive, convert it to .rmopk and register it as a game",
+  "已上传并创建游戏：{name}": "Uploaded archive and created game: {name}",
+  "上传压缩包失败": "Failed to upload archive",
 };
 
 export function t(zh: string, vars?: Record<string, string | number>): string {

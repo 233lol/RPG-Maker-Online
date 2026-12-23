@@ -284,6 +284,32 @@ function downloadBackup() {
   window.location.href = "/api/v1/admin/backup";
 }
 
+const archiveInput = ref<HTMLInputElement | null>(null);
+const uploadingArchive = ref(false);
+
+function pickGameArchive() {
+  archiveInput.value?.click();
+}
+
+async function onGameArchiveSelected(ev: Event) {
+  const input = ev.target as HTMLInputElement;
+  const file = input.files?.[0];
+  input.value = "";
+  if (!file) return;
+  uploadingArchive.value = true;
+  try {
+    const fd = new FormData();
+    fd.append("file", file);
+    const res = await api<{ game: { name: string } }>("/admin/games/upload", { method: "POST", body: fd });
+    ElMessage.success(t("已上传并创建游戏：{name}", { name: res.game.name }));
+    await loadGames(true);
+  } catch (e: any) {
+    ElMessage.error(e?.message || t("上传压缩包失败"));
+  } finally {
+    uploadingArchive.value = false;
+  }
+}
+
 const restoreInput = ref<HTMLInputElement | null>(null);
 const restoring = ref(false);
 
@@ -342,6 +368,21 @@ async function onRestoreFileSelected(ev: Event) {
           <span>{{ t("从备份恢复") }}</span>
         </el-button>
         <input ref="restoreInput" type="file" accept=".db,application/octet-stream" style="display: none" @change="onRestoreFileSelected" />
+        <el-button
+          :loading="uploadingArchive"
+          :title="t('上传 zip / 7z 等游戏压缩包，转换为 .rmopk 并登记为游戏')"
+          @click="pickGameArchive"
+        >
+          <el-icon><Upload /></el-icon>
+          <span>{{ t("上传压缩包创建游戏") }}</span>
+        </el-button>
+        <input
+          ref="archiveInput"
+          type="file"
+          accept=".zip,.7z,.tar,.tar.gz,.tgz,.tar.zst,.tzst,.tar.bz2,.tbz2"
+          style="display: none"
+          @change="onGameArchiveSelected"
+        />
       </div>
     </div>
 
