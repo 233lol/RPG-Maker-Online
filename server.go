@@ -194,6 +194,31 @@ type localizedResponseWriter struct {
 
 func (w *localizedResponseWriter) Locale() string { return w.locale }
 
+func (w *localizedResponseWriter) Unwrap() http.ResponseWriter { return w.ResponseWriter }
+
+const (
+	apiReadTimeout       = 5 * time.Minute
+	apiWriteTimeout      = 5 * time.Minute
+	apiLongOperationTime = 30 * time.Minute
+)
+
+// applyAPIResponseTimeouts bounds how long a manager API request may take to
+// read its body and write its response, preventing slow clients from holding
+// connections indefinitely. Large backup upload/download endpoints get a
+// longer allowance.
+func applyAPIResponseTimeouts(w http.ResponseWriter, r *http.Request) {
+	readTimeout, writeTimeout := apiReadTimeout, apiWriteTimeout
+	switch r.URL.Path {
+	case "/api/v1/admin/restore":
+		readTimeout, writeTimeout = apiLongOperationTime, apiWriteTimeout
+	case "/api/v1/admin/backup":
+		readTimeout, writeTimeout = apiReadTimeout, apiLongOperationTime
+	}
+	rc := http.NewResponseController(w)
+	_ = rc.SetReadDeadline(time.Now().Add(readTimeout))
+	_ = rc.SetWriteDeadline(time.Now().Add(writeTimeout))
+}
+
 func requestLocale(r *http.Request) string {
 	lang := strings.ToLower(strings.TrimSpace(strings.Split(r.Header.Get("Accept-Language"), ",")[0]))
 	if strings.HasPrefix(lang, "en") {
@@ -238,6 +263,7 @@ func (a *App) serveManager(w http.ResponseWriter, r *http.Request) {
 	p := r.URL.Path
 	if strings.HasPrefix(p, "/api/v1/") {
 		h.Set("Cache-Control", "no-store")
+		applyAPIResponseTimeouts(w, r)
 		a.routeAPI(w, r)
 		return
 	}
@@ -381,6 +407,7 @@ func main() {
 		Handler:           app,
 		ReadHeaderTimeout: 10 * time.Second,
 		IdleTimeout:       120 * time.Second,
+		MaxHeaderBytes:    64 << 10,
 	}
 	ln, err := net.Listen("tcp", cfg.Addr)
 	if err != nil {
@@ -396,7 +423,9 @@ func main() {
 	stop := make(chan os.Signal, 1)
 	signal.Notify(stop, os.Interrupt, syscall.SIGTERM)
 	janitorStop := make(chan struct{})
+	janitorDone := make(chan struct{})
 	go func() {
+		defer close(janitorDone)
 		runMaintenance := func() {
 			if err := store.CleanupExpired(); err != nil {
 				log.Printf("cleanup expired auth artifacts: %v", err)
@@ -465,9 +494,17 @@ func main() {
 	}()
 	<-stop
 	close(janitorStop)
-	ctx, cancel := context.WithTimeout(context.Background(), 8*time.Second)
+	ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
 	defer cancel()
-	_ = srv.Shutdown(ctx)
+	if err := srv.Shutdown(ctx); err != nil {
+		log.Printf("graceful HTTP shutdown: %v", err)
+		_ = srv.Close()
+	}
+	select {
+	case <-janitorDone:
+	case <-ctx.Done():
+		log.Printf("maintenance tasks did not finish before shutdown: %v", ctx.Err())
+	}
 }
 
 func portOf(addr string) string {
