@@ -113,9 +113,10 @@ uint32 count
 
 ### 2.3 压缩策略
 
-- `auto`（默认）：只对文本类扩展名且 `0 < size <= 16 MiB` 的条目做 zstd，例如 `.json`、`.js`、`.mjs`、`.html`、`.css`、`.xml`、`.svg`、`.txt`、`.csv`、`.map`、`.yml`、`.ini`、`.plist`、`.tmx` 等。PNG/JPG/OGG/M4A/字体等直接 store。
+- 媒体/加密资源直接 `store`：按扩展名识别图片（PNG/JPG/WebP/GIF 等）、音频（OGG/M4A/MP3/FLAC 等）、视频（WebM/MP4 等）、Web 字体（WOFF/WOFF2）和 RPG Maker MV/MZ 加密资源（`.rpgmvp/.rpgmvo/.rpgmvm/.png_/.ogg_/.m4a_`），并按文件头识别常见已压缩格式和 `RPGMV`/`RPGMZ` 加密头；这些条目不做压缩。
+- `auto`（默认）：其余条目在 `0 < size <= 16 MiB` 时先取前 64 KiB 用 zstd 试压，只有节省至少 32 字节且至少 5% 才尝试压缩；完整压缩后若实际收益不足（例如前段可压、后段不可压）会回退为 `store`，不会保留压后更大的帧。无法识别的扩展名、`.wasm`、字体等可压缩内容也能自动识别，避免只依赖扩展名白名单。
 - `none`：所有条目 store。只减少文件数量、零解压开销时使用。
-- `all`：所有 `<= 64 MiB` 的条目都尝试 zstd。
+- `all`：所有 `<= 64 MiB` 的候选条目按同样规则尝试（预压缩/加密资源仍直接 store，采样或最终收益不足则回退 store），适合文本/二进制混合且以压缩体积为目标的场景。
 - 压缩后的索引通常较小，会自动选择是否压缩索引。
 
 ### 2.4 校验与原子写入
@@ -139,7 +140,7 @@ rmo pack -src /srv/games/MyGame.zip -out /srv/games/MyGame.rmopk
 rmo pack -src /srv/games/MyGame.7z -out /srv/games/MyGame.rmopk
 rmo pack -src /srv/games/MyGame.tar.zst -out /srv/games/MyGame.rmopk
 
-# 只减文件数、不压缩；或强制全部压缩
+# 只减文件数、不压缩；或用更宽的候选上限（压不动仍回退存储）
 rmo pack -src /srv/games/MyGame -out /srv/games/MyGame.rmopk -compress none
 rmo pack -src /srv/games/MyGame -out /srv/games/MyGame.rmopk -compress all
 
@@ -312,7 +313,7 @@ Linux 上按 8 MiB 对齐范围驱逐目标文件/归档区间的页缓存（驱
 
 1. **只减文件数时优先 `PackStore`（`-compress none` 或 auto 且媒体占绝大多数）**：读取性能与本地目录相当甚至略好（少一次目录项解析），Range 与本地文件同为直接读取，CPU 开销最低。
 2. **文本压缩用 auto 足够**：压缩小文本会让单次读取比 store 慢约 2 倍（需要解压帧），但文件数/包体略小；实际游戏体积主要是图片/音频，auto 对媒体不压缩，因此整体包体通常接近原大小（本基准 6.5MB 中媒体占 6MB，auto 仅减少 2.6%）。
-3. **不要对媒体强制 `all` 压缩**：4MiB 随机媒体压缩几乎无收益（甚至略膨胀），但会令 Range 读取从约 21µs 变成约 1ms（每次要从条目头解压丢弃），吞吐从 3GB/s 降到 63MB/s。因此默认策略只压缩文本，且限制大小。
+3. **不要对媒体强制压缩**：4MiB 随机媒体压缩几乎无收益（甚至略膨胀），但会令 Range 读取从约 21µs 变成约 1ms（每次要从条目头解压丢弃），吞吐从 3GB/s 降到 63MB/s。因此默认策略按内容识别并直接存储媒体/加密资源，且压缩候选限制大小、按采样和最终收益回退 store。
 4. **自定义格式 vs ZIP/TAR**：三者随机读取大媒体都不差；自定义格式的优势是单个索引文件同时服务本地和 S3（S3 上一个对象即可，不需要列举/上传几千个对象）、条目级 CRC/ETag、可跳过桌面存档目录以及自动剥离包装目录。TAR 无压缩时性能很好且标准工具可读，但不能像 `.rmopk` 那样按条目选择 zstd，也没有单文件 S3 索引语义。
 5. **整包 tar+zstd 不适用于运行期**：连续 zstd 流需要从头解压才能访问中间文件，任何随机资源请求都会变得极慢；本格式按条目压缩，正是为了避免这个问题。
 6. **S3**：单对象 `.rmopk` 把对象数从几千降到 1 个；第一次访问需要 HEAD 与头部/尾部的少量 Range GET，再按索引大小分成若干 1 MiB Range GET 流式解析，随后索引与热点小文件命中内存缓存，大媒体每次一个 Range GET。分块读取避免单个几百 MiB 的索引响应导致瞬时内存峰值，代价是大索引首次访问会多几次顺序 Range 请求。性能主要受对象存储网络延迟影响，与包内格式基本无关；媒体条目保持 store 可以避免每次 Range 都解压大条目。

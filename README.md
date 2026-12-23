@@ -229,10 +229,10 @@ rmo -s3-endpoint http://127.0.0.1:8333 -s3-bucket rmo-test \
 
 ## 自定义压缩包格式（.rmopk）
 
-把游戏目录合并为单个 `.rmopk` 文件可显著减少文件数量，同时保留按文件随机读取能力（HTTP Range 可直接读取 store 条目）。默认策略只对 JS/JSON/CSS 等文本条目做 zstd 压缩，PNG/OGG/M4A 等已压缩媒体原样存储；因此默认以“减少文件数”为主，不会为了压缩媒体消耗运行时 CPU。完整格式规范、校验规则、转换与性能对比见 [`docs/PACK_FORMAT.md`](docs/PACK_FORMAT.md)。
+把游戏目录合并为单个 `.rmopk` 文件可显著减少文件数量，同时保留按文件随机读取能力（HTTP Range 可直接读取 store 条目）。默认策略按内容自适应：PNG/OGG/M4A/WebM 等已压缩媒体与 RPG Maker 加密资源直接存储；其他条目先采样试压，满足最小收益才做 zstd，完整压缩收益不足时回退存储，因此默认以“减少文件数”为主，不会为了压缩媒体或无收益数据消耗运行时 CPU。完整格式规范、校验规则、转换与性能对比见 [`docs/PACK_FORMAT.md`](docs/PACK_FORMAT.md)。
 
 ```bash
-# 离线把游戏目录或 zip/7z/tar/tar.zst 转换为 .rmopk（默认只压缩文本条目）
+# 离线把游戏目录或 zip/7z/tar/tar.zst 转换为 .rmopk（默认按内容自适应压缩文本）
 ./rmo pack -src /srv/games/MyGame -out /srv/games/MyGame.rmopk
 ./rmo pack -src /srv/games/MyGame.zip -out /srv/games/MyGame.rmopk
 

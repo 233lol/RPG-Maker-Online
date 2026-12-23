@@ -11,6 +11,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"math/rand"
 	"net/http"
 	"os"
 	"path/filepath"
@@ -178,6 +179,94 @@ func TestPackFormatRoundTripRangesAndValidation(t *testing.T) {
 	}
 	if b, err := gfs2.ReadFile(ctx, "index.html", 100); err != nil || string(b) != "second" {
 		t.Fatalf("replaced read = %q err=%v", b, err)
+	}
+}
+
+func TestPackAdaptiveCompression(t *testing.T) {
+	dir := t.TempDir()
+	write := func(rel string, data []byte) {
+		t.Helper()
+		p := filepath.Join(dir, filepath.FromSlash(rel))
+		if err := os.MkdirAll(filepath.Dir(p), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(p, data, 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	randBytes := func(n int) []byte {
+		b := make([]byte, n)
+		_, _ = rand.New(rand.NewSource(42)).Read(b)
+		return b
+	}
+	textData := bytes.Repeat([]byte(`{"id":1,"name":"Hero","note":"repeatable map data"}`+"\n"), 400)
+
+	write("package.json", []byte(`{"name":"adaptive","version":"1.0.0"}`))
+	write("www/index.html", []byte(`<html><body><script src="js/rpg_core.js"></script></body></html>`))
+	write("www/js/rpg_core.js", textData)
+	// Unknown extension but clearly compressible text.
+	write("www/data/unknowntext", textData)
+	// Text extension but incompressible content: must fall back to store.
+	write("www/data/random.json", randBytes(300<<10))
+	// The sample is compressible, but the whole file is not worth compressing.
+	mixed := append(bytes.Repeat([]byte("A"), 64<<10), randBytes(2<<20)...)
+	write("www/data/mixed.json", mixed)
+	// Precompressed media and RPG Maker encrypted assets are stored even when
+	// their content would compress.
+	write("www/img/pic.png", textData)
+	write("www/audio/bgm.ogg", textData)
+	write("www/data/encrypted.bin", append([]byte("RPGMV"), randBytes(8<<10)...))
+
+	out := filepath.Join(t.TempDir(), "adaptive.rmopk")
+	res, err := PackToFile(context.Background(), dir, out, packBuildOptions{
+		Write: packWriteOptions{Compress: "auto"}, Force: true,
+	})
+	if err != nil {
+		t.Fatalf("PackToFile: %v", err)
+	}
+	if res.Files != 9 {
+		t.Fatalf("packed files = %d, want 9", res.Files)
+	}
+	idx, err := loadPackIndex(context.Background(), newLocalPackSource(out), nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	wantMethod := map[string]byte{
+		"package.json":           packMethodStore,
+		"www/index.html":         packMethodStore,
+		"www/js/rpg_core.js":     packMethodZstd,
+		"www/data/unknowntext":   packMethodZstd,
+		"www/data/random.json":   packMethodStore,
+		"www/data/mixed.json":    packMethodStore,
+		"www/img/pic.png":        packMethodStore,
+		"www/audio/bgm.ogg":      packMethodStore,
+		"www/data/encrypted.bin": packMethodStore,
+	}
+	if len(idx.Entries) != len(wantMethod) {
+		t.Fatalf("index entries = %d, want %d", len(idx.Entries), len(wantMethod))
+	}
+	for name, want := range wantMethod {
+		e, ok := idx.lookup(name)
+		if !ok {
+			t.Fatalf("missing entry %s", name)
+		}
+		if e.Method != want {
+			t.Errorf("%s method = %d, want %d (size=%d comp=%d)", name, e.Method, want, e.Size, e.CompSize)
+		}
+	}
+	gfs := newPackGameFS(newLocalPackSource(out), nil, "", 0)
+	for _, rel := range []string{"www/data/unknowntext", "www/data/random.json", "www/data/mixed.json", "www/img/pic.png", "www/audio/bgm.ogg", "www/data/encrypted.bin"} {
+		raw, err := os.ReadFile(filepath.Join(dir, filepath.FromSlash(rel)))
+		if err != nil {
+			t.Fatal(err)
+		}
+		got, err := gfs.ReadFile(context.Background(), rel, 0)
+		if err != nil {
+			t.Fatalf("ReadFile(%s): %v", rel, err)
+		}
+		if !bytes.Equal(got, raw) {
+			t.Fatalf("ReadFile(%s) mismatch: got %d bytes, want %d", rel, len(got), len(raw))
+		}
 	}
 }
 

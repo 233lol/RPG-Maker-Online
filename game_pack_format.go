@@ -347,44 +347,97 @@ func normalizePackCompress(v string) string {
 	}
 }
 
-var packTextExtensions = map[string]bool{
-	".json": true, ".js": true, ".mjs": true, ".cjs": true, ".jsx": true,
-	".html": true, ".htm": true, ".xhtml": true, ".css": true, ".scss": true,
-	".txt": true, ".xml": true, ".svg": true, ".csv": true, ".tsv": true,
-	".map": true, ".md": true, ".ini": true, ".cfg": true, ".conf": true,
-	".yml": true, ".yaml": true, ".toml": true, ".plist": true, ".fnt": true,
-	".glsl": true, ".vert": true, ".frag": true, ".tmx": true, ".tsx": true,
-	".tiled": true, ".rpy": true, ".rmmzplugin": true, ".rmmvplugin": true,
-	".wasm.map": true, ".d.ts": true,
+var packPrecompressedExtensions = map[string]bool{
+	// Images.
+	".png": true, ".jpg": true, ".jpeg": true, ".jpe": true, ".webp": true,
+	".gif": true, ".avif": true, ".heic": true, ".heif": true,
+	// Audio.
+	".ogg": true, ".oga": true, ".opus": true, ".m4a": true, ".mp3": true,
+	".aac": true, ".flac": true, ".wma": true,
+	// Video.
+	".webm": true, ".mp4": true, ".m4v": true, ".mov": true, ".mkv": true,
+	// Web fonts, archives and documents.
+	".woff2": true, ".woff": true, ".zip": true, ".7z": true, ".rar": true,
+	".gz": true, ".tgz": true, ".zst": true, ".xz": true, ".bz2": true, ".pdf": true,
+	// RPG Maker MV / MZ encrypted assets.
+	".rpgmvp": true, ".rpgmvo": true, ".rpgmvm": true,
+	".png_": true, ".ogg_": true, ".m4a_": true,
 }
 
 const (
 	packAutoCompressMaxSize = 16 << 20
 	packAllCompressMaxSize  = 64 << 20
+
+	// packCompressSampleSize bounds the content probe used to decide whether
+	// an entry is worth compressing.
+	packCompressSampleSize = 64 << 10
+
+	// packMinCompressGain is the minimum absolute saving, and
+	// packCompressGainDiv requires saving at least 1/20 (5%) of the input.
+	packMinCompressGain = 32
+	packCompressGainDiv = 20
 )
 
-func packShouldCompress(mode, name string, size int64) bool {
-	switch mode {
-	case "none":
-		return false
-	case "all":
-		return size > 0 && size <= packAllCompressMaxSize
-	default:
-		if size <= 0 || size > packAutoCompressMaxSize {
-			return false
-		}
-		low := strings.ToLower(name)
-		ext := filepath.Ext(low)
-		if packTextExtensions[ext] {
+func packPrecompressedExt(name string) bool {
+	return packPrecompressedExtensions[filepath.Ext(strings.ToLower(name))]
+}
+
+func packPrecompressedMagic(head []byte) bool {
+	has := func(prefix string) bool { return bytes.HasPrefix(head, []byte(prefix)) }
+	if has("\x89PNG\r\n\x1a\n") || has("\xff\xd8\xff") || has("GIF87a") || has("GIF89a") ||
+		has("OggS") || has("fLaC") || has("wOF2") || has("wOFF") ||
+		has("PK\x03\x04") || has("\x1f\x8b") || has("\x28\xb5\x2f\xfd") ||
+		has("\xfd7zXZ\x00") || has("BZh") || has("7z\xbc\xaf\x27\x1c") || has("Rar!") ||
+		has("RPGMV") || has("RPGMZ") || has("\x1a\x45\xdf\xa3") {
+		return true
+	}
+	if len(head) >= 12 {
+		if string(head[0:4]) == "RIFF" && string(head[8:12]) == "WEBP" {
 			return true
 		}
-		for suffix := range packTextExtensions {
-			if strings.HasSuffix(low, suffix) {
-				return true
-			}
+		if string(head[4:8]) == "ftyp" {
+			return true
 		}
+	}
+	return false
+}
+
+func packCompressionWorthwhile(original, compressed int64) bool {
+	if original <= 0 || compressed <= 0 || compressed >= original {
 		return false
 	}
+	gain := original - compressed
+	return gain >= packMinCompressGain && gain*packCompressGainDiv >= original
+}
+
+func packCompressLimit(mode string) int64 {
+	switch mode {
+	case "auto":
+		return packAutoCompressMaxSize
+	case "all":
+		return packAllCompressMaxSize
+	default:
+		return 0
+	}
+}
+
+// packMayCompress reports whether an entry is worth probing. Media and
+// encrypted assets are stored directly; other entries are sampled and then
+// checked after compression so incompressible data falls back to store.
+func (w *packWriter) packMayCompress(name string, size int64) bool {
+	limit := packCompressLimit(w.opts.Compress)
+	if limit <= 0 || size <= 0 || size > limit {
+		return false
+	}
+	return !packPrecompressedExt(name)
+}
+
+func (w *packWriter) sampleCompressible(sample []byte) bool {
+	if len(sample) < packMinCompressGain {
+		return false
+	}
+	comp := w.enc.EncodeAll(sample, nil)
+	return packCompressionWorthwhile(int64(len(sample)), int64(len(comp)))
 }
 
 type countingWriter struct {
@@ -399,17 +452,19 @@ func (c countingWriter) Write(p []byte) (int, error) {
 }
 
 type packWriter struct {
-	f        *os.File
-	tmpPath  string
-	outPath  string
-	off      int64
-	opts     packWriteOptions
-	enc      *zstd.Encoder
-	entries  []packEntry
-	seen     map[string]bool
-	closed   bool
-	progress func(files int, bytes int64)
-	totalIn  int64
+	f         *os.File
+	tmpPath   string
+	outPath   string
+	off       int64
+	opts      packWriteOptions
+	enc       *zstd.Encoder
+	spool     *os.File
+	spoolPath string
+	entries   []packEntry
+	seen      map[string]bool
+	closed    bool
+	progress  func(files int, bytes int64)
+	totalIn   int64
 }
 
 func newPackWriter(outPath string, opts packWriteOptions) (*packWriter, error) {
@@ -465,6 +520,41 @@ func (w *packWriter) Abort() {
 		os.Remove(w.tmpPath)
 		w.tmpPath = ""
 	}
+	w.closeSpool()
+}
+
+// spoolWriter returns a reusable temporary file for candidate compressed
+// entries. Writing the original entry to the output first lets a failed
+// compression attempt fall back to store without re-reading the input.
+func (w *packWriter) spoolWriter() (*os.File, error) {
+	if w.spool != nil {
+		if _, err := w.spool.Seek(0, io.SeekStart); err != nil {
+			return nil, err
+		}
+		if err := w.spool.Truncate(0); err != nil {
+			return nil, err
+		}
+		return w.spool, nil
+	}
+	f, err := os.CreateTemp(filepath.Dir(w.outPath), ".rmopk-*.tmp")
+	if err != nil {
+		return nil, err
+	}
+	_ = f.Chmod(0o644)
+	w.spool = f
+	w.spoolPath = f.Name()
+	return f, nil
+}
+
+func (w *packWriter) closeSpool() {
+	if w.spool != nil {
+		w.spool.Close()
+		w.spool = nil
+	}
+	if w.spoolPath != "" {
+		os.Remove(w.spoolPath)
+		w.spoolPath = ""
+	}
 }
 
 func (w *packWriter) Add(name string, modTime time.Time, size int64, r io.Reader) error {
@@ -479,15 +569,38 @@ func (w *packWriter) Add(name string, modTime time.Time, size int64, r io.Reader
 	}
 	w.seen[name] = true
 	start := w.off
+	src := r
+	compress := false
+	if w.packMayCompress(name, size) {
+		head := make([]byte, packCompressSampleSize)
+		n, readErr := io.ReadFull(r, head)
+		if readErr != nil && readErr != io.EOF && readErr != io.ErrUnexpectedEOF {
+			return readErr
+		}
+		head = head[:n]
+		if n > 0 {
+			src = io.MultiReader(bytes.NewReader(head), r)
+		}
+		if !packPrecompressedMagic(head) {
+			compress = w.sampleCompressible(head)
+		}
+	}
 	crc := crc32.NewIEEE()
-	tee := io.TeeReader(r, crc)
+	crcReader := io.TeeReader(src, crc)
 	cw := countingWriter{w: w.f, n: &w.off}
 	method := packMethodStore
 	var copied int64
-	if packShouldCompress(w.opts.Compress, name, size) {
-		method = packMethodZstd
-		w.enc.Reset(cw)
-		n, err := io.Copy(w.enc, tee)
+	var compSize int64
+	if compress {
+		spool, err := w.spoolWriter()
+		if err != nil {
+			return err
+		}
+		w.enc.Reset(spool)
+		// Write the original entry to the output while encoding a compressed
+		// copy into the spool. The original stays available for a store
+		// fallback or duplicate verification.
+		n, err := io.Copy(cw, io.TeeReader(crcReader, w.enc))
 		if err != nil {
 			return err
 		}
@@ -495,17 +608,42 @@ func (w *packWriter) Add(name string, modTime time.Time, size int64, r io.Reader
 			return err
 		}
 		copied = n
+		if size >= 0 && copied != size {
+			return fmt.Errorf("条目大小不一致：%s（声明 %d，实际 %d）", name, size, copied)
+		}
+		spoolInfo, err := spool.Stat()
+		if err != nil {
+			return err
+		}
+		compSize = spoolInfo.Size()
+		if packCompressionWorthwhile(copied, compSize) {
+			if _, err := w.f.Seek(start, io.SeekStart); err != nil {
+				return err
+			}
+			if _, err := spool.Seek(0, io.SeekStart); err != nil {
+				return err
+			}
+			if _, err := io.CopyN(w.f, spool, compSize); err != nil {
+				return err
+			}
+			w.off = start + compSize
+			method = packMethodZstd
+		} else {
+			// Keep the original bytes already written at start.
+			w.off = start + copied
+			compSize = copied
+		}
 	} else {
-		n, err := io.Copy(cw, tee)
+		n, err := io.Copy(cw, crcReader)
 		if err != nil {
 			return err
 		}
 		copied = n
+		if size >= 0 && copied != size {
+			return fmt.Errorf("条目大小不一致：%s（声明 %d，实际 %d）", name, size, copied)
+		}
+		compSize = copied
 	}
-	if size >= 0 && copied != size {
-		return fmt.Errorf("条目大小不一致：%s（声明 %d，实际 %d）", name, size, copied)
-	}
-	compSize := w.off - start
 	w.entries = append(w.entries, packEntry{
 		Name: name, Method: method, Offset: start, CompSize: compSize,
 		Size: copied, CRC32: crc.Sum32(), ModTime: modTime.Unix(),
@@ -554,7 +692,10 @@ func (w *packWriter) finalize() error {
 		IndexRaw:    int64(len(raw)),
 		IndexCRC:    crc32.ChecksumIEEE(stored),
 	})
-	if _, err := w.f.Write(footer); err != nil {
+	if _, err := fw.Write(footer); err != nil {
+		return err
+	}
+	if err := w.f.Truncate(w.off); err != nil {
 		return err
 	}
 	if err := w.f.Sync(); err != nil {
@@ -564,6 +705,7 @@ func (w *packWriter) finalize() error {
 		return err
 	}
 	w.f = nil
+	w.closeSpool()
 	return nil
 }
 
