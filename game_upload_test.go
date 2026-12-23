@@ -155,3 +155,64 @@ func TestCleanupExpiredArchiveUploadJobs(t *testing.T) {
 		t.Fatal("recent upload job should remain queryable")
 	}
 }
+
+func TestArchiveUploadSizeLimitIsConfigurable(t *testing.T) {
+	if got := (Config{}).archiveUploadBytes(); got != defaultMaxArchiveUploadBytes {
+		t.Fatalf("default archive upload limit = %d", got)
+	}
+	if got := (Config{MaxArchiveUploadMB: 2}).archiveUploadBytes(); got != 2<<20 {
+		t.Fatalf("configured archive upload limit = %d", got)
+	}
+	env := newTestEnv(t)
+	env.setupAndRegister()
+	env.app.cfg.MaxArchiveUploadMB = 1
+	res := uploadArchiveRequest(env, "too-big.zip", make([]byte, (1<<20)+64))
+	if res.StatusCode != 413 {
+		t.Fatalf("oversized upload status=%d body=%s", res.StatusCode, readBody(t, res))
+	}
+	res.Body.Close()
+	entries, _ := os.ReadDir(env.app.archiveUploadTempRoot())
+	if len(entries) != 0 {
+		t.Fatalf("rejected upload left temp dirs: %v", entries)
+	}
+}
+
+func TestCleanupArchiveUploadTemps(t *testing.T) {
+	env := newTestEnv(t)
+	root := env.app.archiveUploadTempRoot()
+	if err := os.MkdirAll(root, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	mk := func(name string, age time.Duration) string {
+		dir := filepath.Join(root, name)
+		if err := os.MkdirAll(dir, 0o700); err != nil {
+			t.Fatal(err)
+		}
+		ts := time.Now().Add(-age)
+		if err := os.Chtimes(dir, ts, ts); err != nil {
+			t.Fatal(err)
+		}
+		return dir
+	}
+	oldDir := mk("old", 48*time.Hour)
+	freshDir := mk("fresh", time.Minute)
+	activeDir := mk("active", 48*time.Hour)
+	env.app.archiveUploadJobs["busy"] = &archiveUploadJob{tmpDir: activeDir, p: ArchiveUploadJob{ID: "busy", Status: "converting"}}
+
+	env.app.cleanupArchiveUploadTemps(false)
+	if _, err := os.Stat(oldDir); !os.IsNotExist(err) {
+		t.Fatalf("old temp dir should be removed: %v", err)
+	}
+	for _, dir := range []string{freshDir, activeDir} {
+		if _, err := os.Stat(dir); err != nil {
+			t.Fatalf("temp dir should be kept in age-based cleanup: %s %v", dir, err)
+		}
+	}
+	env.app.cleanupArchiveUploadTemps(true)
+	if _, err := os.Stat(freshDir); !os.IsNotExist(err) {
+		t.Fatalf("startup cleanup should remove inactive temp dirs: %v", err)
+	}
+	if _, err := os.Stat(activeDir); err != nil {
+		t.Fatalf("active temp dir should be kept: %v", err)
+	}
+}

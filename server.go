@@ -426,6 +426,11 @@ func main() {
 	if err != nil {
 		log.Fatalf("init app (did you run frontend/runtime builds?): %v", err)
 	}
+	// Scan for leftover temporary archives from interrupted uploads. Age-based
+	// cleanup runs in the maintenance loop as well.
+	if app.cfg.MaintenanceMinutes > 0 {
+		app.cleanupArchiveUploadTemps(true)
+	}
 	if app.s3 != nil {
 		go app.runStartupS3Check()
 	}
@@ -482,6 +487,7 @@ func main() {
 				app.cleanupExpiredUploads()
 				app.cleanupExpiredPackJobs()
 				app.cleanupExpiredArchiveUploadJobs()
+				app.cleanupArchiveUploadTemps(false)
 				if app.cfg.AutoSnapshotHours > 0 {
 					if n, err := app.RunAutoSnapshots(time.Now()); err != nil {
 						log.Printf("automatic save snapshots: %v", err)

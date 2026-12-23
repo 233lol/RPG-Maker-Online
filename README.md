@@ -89,6 +89,7 @@ $env:RMO_LIBRARY_ROOTS = "C:\Games"
 | `-no-cheat` | `RMO_NO_CHEAT` | `false` | 禁用内置作弊 UI；游戏目录内自带的 `cheat/init/import.js` 仍会生效 |
 | `-cookie-secure` | `RMO_COOKIE_SECURE` | `false` | 为 Cookie 加 `Secure`（HTTPS 部署设为 `true`） |
 | `-max-save-mb` | `RMO_MAX_SAVE_MB` | `32` | 单个存档文件上限（MiB） |
+| `-max-archive-upload-mb` | `RMO_MAX_ARCHIVE_UPLOAD_MB` | `4096` | 管理端网页上传游戏压缩包的大小上限（MiB） |
 | `-boot-lazy-mb` | `RMO_BOOT_LAZY_MB` | `2` | 存档总大小超过该阈值（MiB）时启动包只下发元数据，存档内容首次读取时按需拉取 |
 | `-cache-ttl-minutes` | `RMO_CACHE_TTL_MINUTES` | `30` | 启动包与存档摘要进程内缓存的过期时间（分钟）；`0` 表示不按时间过期（仍受 LRU 容量上限约束） |
 | `-storage-max-value-kb` | `RMO_STORAGE_MAX_VALUE_KB` | `256` | 插件存储单条最大值（KiB，按 UTF-8 字节计） |

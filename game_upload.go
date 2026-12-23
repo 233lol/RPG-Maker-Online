@@ -14,11 +14,21 @@ import (
 	"time"
 )
 
-// maxArchiveUploadBytes caps the compressed archive size accepted from the
-// admin web upload; the archive is converted into a .rmopk in packDir.
-const maxArchiveUploadBytes int64 = 4 << 30
+// defaultMaxArchiveUploadBytes caps the compressed archive size accepted from
+// the admin web upload.
+const defaultMaxArchiveUploadBytes int64 = 4 << 30
 
-const archiveUploadJobRetention = time.Hour
+const (
+	archiveUploadJobRetention = time.Hour
+	archiveUploadTempTTL      = 24 * time.Hour
+)
+
+func (c Config) archiveUploadBytes() int64 {
+	if c.MaxArchiveUploadMB < 1 {
+		return defaultMaxArchiveUploadBytes
+	}
+	return int64(c.MaxArchiveUploadMB) << 20
+}
 
 var archiveUploadExts = []string{".zip", ".7z", ".tar", ".tar.gz", ".tgz", ".tar.zst", ".tzst", ".tar.bz2", ".tbz2"}
 
@@ -51,8 +61,49 @@ type ArchiveUploadJob struct {
 }
 
 type archiveUploadJob struct {
-	mu sync.Mutex
-	p  ArchiveUploadJob
+	mu     sync.Mutex
+	p      ArchiveUploadJob
+	tmpDir string
+}
+
+func (a *App) archiveUploadTempRoot() string {
+	return filepath.Join(a.cfg.DataDir, "archive-uploads")
+}
+
+// cleanupArchiveUploadTemps removes leftover temporary upload directories.
+// When all is true every inactive directory is removed (startup cleanup);
+// otherwise only directories older than archiveUploadTempTTL are removed.
+func (a *App) cleanupArchiveUploadTemps(all bool) {
+	root := a.archiveUploadTempRoot()
+	entries, err := os.ReadDir(root)
+	if err != nil {
+		return
+	}
+	a.archiveUploadMu.Lock()
+	active := map[string]bool{}
+	for _, job := range a.archiveUploadJobs {
+		if job.p.Status == "converting" && job.tmpDir != "" {
+			active[job.tmpDir] = true
+		}
+	}
+	a.archiveUploadMu.Unlock()
+	cutoff := time.Now().Add(-archiveUploadTempTTL)
+	for _, e := range entries {
+		if !e.IsDir() {
+			continue
+		}
+		full := filepath.Join(root, e.Name())
+		if active[full] {
+			continue
+		}
+		if !all {
+			info, err := e.Info()
+			if err != nil || !info.ModTime().Before(cutoff) {
+				continue
+			}
+		}
+		_ = os.RemoveAll(full)
+	}
 }
 
 func (j *archiveUploadJob) update(fn func(*ArchiveUploadJob)) {
@@ -103,13 +154,19 @@ func (a *App) handleAdminUploadGameArchive(w http.ResponseWriter, r *http.Reques
 		writeError(w, 405, "method not allowed")
 		return
 	}
-	r.Body = http.MaxBytesReader(w, r.Body, maxArchiveUploadBytes+(1<<20))
+	maxBytes := a.cfg.archiveUploadBytes()
+	r.Body = http.MaxBytesReader(w, r.Body, maxBytes+(1<<20))
 	mr, err := r.MultipartReader()
 	if err != nil {
 		writeError(w, 400, "请求格式错误")
 		return
 	}
-	tmpDir, err := os.MkdirTemp("", "rmo-upload-*")
+	tempRoot := a.archiveUploadTempRoot()
+	if err := os.MkdirAll(tempRoot, 0o700); err != nil {
+		writeError(w, 500, "创建上传临时目录失败")
+		return
+	}
+	tmpDir, err := os.MkdirTemp(tempRoot, "job-*")
 	if err != nil {
 		writeError(w, 500, "创建上传临时目录失败")
 		return
@@ -155,7 +212,7 @@ func (a *App) handleAdminUploadGameArchive(w http.ResponseWriter, r *http.Reques
 			writeError(w, 500, "创建上传文件失败")
 			return
 		}
-		n, copyErr := io.Copy(f, io.LimitReader(part, maxArchiveUploadBytes+1))
+		n, copyErr := io.Copy(f, io.LimitReader(part, maxBytes+1))
 		closeErr := f.Close()
 		part.Close()
 		written = n
@@ -168,7 +225,7 @@ func (a *App) handleAdminUploadGameArchive(w http.ResponseWriter, r *http.Reques
 			}
 			return
 		}
-		if n > maxArchiveUploadBytes {
+		if n > maxBytes {
 			writeError(w, 413, "上传文件过大")
 			return
 		}
@@ -199,12 +256,15 @@ func (a *App) handleAdminUploadGameArchive(w http.ResponseWriter, r *http.Reques
 		writeError(w, 500, "无法分配压缩包路径")
 		return
 	}
-	job := &archiveUploadJob{p: ArchiveUploadJob{
-		ID:        randomToken(16),
-		Filename:  filename,
-		Status:    "converting",
-		StartedAt: now(),
-	}}
+	job := &archiveUploadJob{
+		tmpDir: tmpDir,
+		p: ArchiveUploadJob{
+			ID:        randomToken(16),
+			Filename:  filename,
+			Status:    "converting",
+			StartedAt: now(),
+		},
+	}
 	a.archiveUploadMu.Lock()
 	if a.archiveUploadJobs == nil {
 		a.archiveUploadJobs = map[string]*archiveUploadJob{}

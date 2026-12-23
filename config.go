@@ -29,6 +29,7 @@ type Config struct {
 	DisableCheat                bool
 	CookieSecure                bool
 	MaxSaveBytes                int64
+	MaxArchiveUploadMB          int
 	HistoryKeep                 int
 	SessionTTLDays              int
 	RuntimeTTLHours             int
@@ -226,6 +227,7 @@ func loadConfig() Config {
 	flag.StringVar(&cfg.CheatDir, "cheat-dir", env("RMO_CHEAT_DIR", ""), "override the bundled cheat UI with a directory containing init/import.js (served at /cheat/)")
 	flag.BoolVar(&cfg.DisableCheat, "no-cheat", envBool("RMO_NO_CHEAT", false), "disable the bundled cheat UI (game-local cheat folders still work)")
 	flag.BoolVar(&cfg.CookieSecure, "cookie-secure", envBool("RMO_COOKIE_SECURE", false), "set Secure on cookies (use with HTTPS)")
+	flag.IntVar(&cfg.MaxArchiveUploadMB, "max-archive-upload-mb", envInt("RMO_MAX_ARCHIVE_UPLOAD_MB", 4096), "maximum size in MiB of a game archive uploaded from the admin web UI")
 	flag.Int64Var(&cfg.MaxSaveBytes, "max-save-mb", int64(envInt("RMO_MAX_SAVE_MB", 32)), "maximum bytes per save file, in MiB")
 	flag.IntVar(&cfg.HistoryKeep, "history-keep", envInt("RMO_HISTORY_KEEP", 10), "save revisions kept per file")
 	flag.IntVar(&cfg.SessionTTLDays, "session-days", envInt("RMO_SESSION_DAYS", 30), "manager session lifetime in days")
