@@ -1,6 +1,12 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { rewritePathModeAssetUrl, rewritePathModeCss, installPathModeAssetRewrite } from "../src/url_base.ts";
+import {
+  rewritePathModeAssetUrl,
+  rewritePathModeCss,
+  rewritePathModeHtml,
+  rewritePathModeSrcset,
+  installPathModeAssetRewrite,
+} from "../src/url_base.ts";
 
 test("rewritePathModeCss prefixes root-absolute url() and @import references", () => {
   const base = "/play/key1";
@@ -235,5 +241,183 @@ test("installPathModeAssetRewrite wraps DOM src properties", () => {
   } finally {
     if (prevWindow === undefined) delete (globalThis as any).window;
     else (globalThis as any).window = prevWindow;
+  }
+});
+
+test("rewritePathModeHtml prefixes root-absolute attributes and style urls", () => {
+  const base = "/play/key1";
+  const html =
+    '<link rel="stylesheet" href="/ui/theme.css">' +
+    '<img src="/img/a.png" srcset="/img/a.png 1x, img/b.png 2x">' +
+    '<video poster="/img/p.png" src="video/loop.mp4"></video>' +
+    '<div style="background-image:url(/img/bg.png)"></div>' +
+    '<a href="/some/link">x</a><script src="/api/v1/status"></script>';
+  const out = rewritePathModeHtml(html, base);
+  assert.ok(out.includes('href="/play/key1/ui/theme.css"'));
+  assert.ok(out.includes('src="/play/key1/img/a.png"'));
+  assert.ok(out.includes('srcset="/play/key1/img/a.png 1x, img/b.png 2x"'));
+  assert.ok(out.includes('poster="/play/key1/img/p.png"'));
+  assert.ok(out.includes('src="video/loop.mp4"'));
+  assert.ok(out.includes("url(/play/key1/img/bg.png)"));
+  assert.ok(out.includes('<a href="/some/link">'), "anchor links should stay untouched");
+  assert.ok(out.includes('src="/api/v1/status"'));
+  assert.equal(rewritePathModeSrcset("/a.png 1x, /b.png 2x", base), "/play/key1/a.png 1x, /play/key1/b.png 2x");
+  assert.equal(rewritePathModeHtml("<p>no urls</p>", base), "<p>no urls</p>");
+  assert.equal(rewritePathModeHtml(html, ""), html);
+});
+
+test("installPathModeAssetRewrite covers more DOM properties, inline styles and dynamic HTML", () => {
+  const prevWindow = (globalThis as any).window;
+  const prevDocument = (globalThis as any).document;
+  class FakeLink {
+    value = "";
+    get href() {
+      return this.value;
+    }
+    set href(v: string) {
+      this.value = v;
+    }
+  }
+  class FakeVideo {
+    value = "";
+    get poster() {
+      return this.value;
+    }
+    set poster(v: string) {
+      this.value = v;
+    }
+  }
+  class FakeImageEl {
+    srcValue = "";
+    srcsetValue = "";
+    get src() {
+      return this.srcValue;
+    }
+    set src(v: string) {
+      this.srcValue = v;
+    }
+    get srcset() {
+      return this.srcsetValue;
+    }
+    set srcset(v: string) {
+      this.srcsetValue = v;
+    }
+  }
+  class FakeStyleDecl {
+    private bg = "";
+    props: Record<string, string> = {};
+    get backgroundImage() {
+      return this.bg;
+    }
+    set backgroundImage(v: string) {
+      this.bg = v;
+    }
+    setProperty(k: string, v: string) {
+      this.props[k] = v;
+    }
+  }
+  class FakeElement {
+    tagName = "DIV";
+    html = "";
+    attrs: Record<string, string> = {};
+    inserted = "";
+    get innerHTML() {
+      return this.html;
+    }
+    set innerHTML(v: string) {
+      this.html = v;
+    }
+    setAttribute(k: string, v: string) {
+      this.attrs[k] = v;
+    }
+    insertAdjacentHTML(_pos: string, v: string) {
+      this.inserted = v;
+    }
+  }
+  class FakeShadowRoot {
+    html = "";
+    get innerHTML() {
+      return this.html;
+    }
+    set innerHTML(v: string) {
+      this.html = v;
+    }
+  }
+  function FakeAudio(src?: string) {
+    (this as any).src = src;
+  }
+  function FakeImageCtor(src?: string) {
+    (this as any).src = src;
+  }
+  const fakeDoc = {
+    written: [] as string[],
+    write(...args: string[]) {
+      this.written.push(args.join(""));
+    },
+    writeln(...args: string[]) {
+      this.written.push(args.join("") + "\n");
+    },
+  };
+  (globalThis as any).window = {
+    fetch: async () => ({ ok: true }),
+    HTMLImageElement: FakeImageEl,
+    HTMLVideoElement: FakeVideo,
+    HTMLLinkElement: FakeLink,
+    CSSStyleDeclaration: FakeStyleDecl,
+    Element: FakeElement,
+    ShadowRoot: FakeShadowRoot,
+    Audio: FakeAudio,
+    Image: FakeImageCtor,
+    document: fakeDoc,
+  };
+  (globalThis as any).document = fakeDoc;
+  try {
+    installPathModeAssetRewrite("/play/key1");
+    installPathModeAssetRewrite("/play/key1");
+    const link = new FakeLink();
+    link.href = "/ui/theme.css";
+    assert.equal(link.href, "/play/key1/ui/theme.css");
+    const video = new FakeVideo();
+    video.poster = "/img/p.png";
+    assert.equal(video.poster, "/play/key1/img/p.png");
+    const img = new FakeImageEl();
+    img.srcset = "/img/a.png 1x, /img/b.png 2x";
+    assert.equal(img.srcset, "/play/key1/img/a.png 1x, /play/key1/img/b.png 2x");
+
+    const el = new FakeElement();
+    el.innerHTML = '<img src="/img/x.png" srcset="/img/y.png 2x">';
+    assert.ok(el.innerHTML.includes("/play/key1/img/x.png"));
+    assert.ok(el.innerHTML.includes("/play/key1/img/y.png"));
+    el.insertAdjacentHTML("beforeend", '<div style="background:url(/img/z.png)"></div>');
+    assert.ok(el.inserted.includes("url(/play/key1/img/z.png)"));
+    el.setAttribute("src", "/img/s.png");
+    assert.equal(el.attrs.src, "/play/key1/img/s.png");
+    el.setAttribute("style", "background:url('/img/t.png')");
+    assert.equal(el.attrs.style, "background:url('/play/key1/img/t.png')");
+    el.setAttribute("data-src", "/img/keep.png");
+    assert.equal(el.attrs["data-src"], "/img/keep.png");
+
+    const shadow = new FakeShadowRoot();
+    shadow.innerHTML = '<img src="/img/sh.png">';
+    assert.ok(shadow.innerHTML.includes("/play/key1/img/sh.png"));
+
+    const decl = new FakeStyleDecl();
+    decl.backgroundImage = "url(/img/w.png)";
+    assert.equal(decl.backgroundImage, "url(/play/key1/img/w.png)");
+    decl.setProperty("background-image", "url('/img/v.png')");
+    assert.equal(decl.props["background-image"], "url('/play/key1/img/v.png')");
+
+    const audio = new (globalThis as any).window.Audio("/audio/a.ogg");
+    assert.equal(audio.src, "/play/key1/audio/a.ogg");
+    const image = new (globalThis as any).window.Image("/img/ctor.png");
+    assert.equal(image.src, "/play/key1/img/ctor.png");
+
+    fakeDoc.write('<img src="/img/dw.png">');
+    assert.ok(fakeDoc.written[0].includes("/play/key1/img/dw.png"));
+  } finally {
+    if (prevWindow === undefined) delete (globalThis as any).window;
+    else (globalThis as any).window = prevWindow;
+    if (prevDocument === undefined) delete (globalThis as any).document;
+    else (globalThis as any).document = prevDocument;
   }
 });

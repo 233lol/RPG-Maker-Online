@@ -67,6 +67,54 @@ export function rewritePathModeCss(css: string, base: string): string {
   return out;
 }
 
+export function rewritePathModeSrcset(value: string, base: string): string {
+  const root = String(base || "").replace(/\/+$/, "");
+  if (!root || !value) return value;
+  return value
+    .split(",")
+    .map((part) => {
+      const trimmed = part.trim();
+      if (!trimmed) return part;
+      const fields = trimmed.split(/\s+/);
+      if (fields.length === 0) return part;
+      fields[0] = rewritePathModeAssetUrl(fields[0], root);
+      return fields.join(" ");
+    })
+    .join(", ");
+}
+
+const htmlAssetAttrRe = /(\b(?:src|poster)\s*=\s*)(["'])(\/[^"']*)/gi;
+const htmlLinkHrefRe = /(<link\b[^>]*?\bhref\s*=\s*)(["'])(\/[^"']*)/gi;
+const htmlSrcsetAttrRe = /(\bsrcset\s*=\s*)(["'])([^"']*)/gi;
+
+// Rewrites root-absolute asset attributes inside an HTML fragment. Used for
+// server-side HTML responses and for dynamic markup inserted via innerHTML,
+// insertAdjacentHTML or document.write in path mode.
+export function rewritePathModeHtml(html: string, base: string): string {
+  const root = String(base || "").replace(/\/+$/, "");
+  if (!root || !html) return html;
+  if (!/(?:=\s*["']\/|url\(\s*["']?\/)/i.test(html)) return html;
+  let out = html.replace(htmlAssetAttrRe, (m: string, prefix: string, quote: string, value: string) => {
+    const next = rewritePathModeAssetUrl(value, root);
+    return next === value ? m : prefix + quote + next;
+  });
+  out = out.replace(htmlLinkHrefRe, (m: string, prefix: string, quote: string, value: string) => {
+    const next = rewritePathModeAssetUrl(value, root);
+    return next === value ? m : prefix + quote + next;
+  });
+  out = out.replace(htmlSrcsetAttrRe, (m: string, prefix: string, quote: string, value: string) => {
+    const next = rewritePathModeSrcset(value, root);
+    return next === value ? m : prefix + quote + next;
+  });
+  return rewritePathModeCss(out, root);
+}
+
+function rewritePathModeCssValue(value: any, base: string): any {
+  if (typeof value !== "string" || !value) return value;
+  if (!/url\(/i.test(value)) return value;
+  return rewritePathModeCss(value, base);
+}
+
 // Installs runtime-side URL rewriting for path mode. Covers XMLHttpRequest
 // (used by RPG Maker's ResourceHandler and most plugins), fetch, DOM src
 // properties and dynamically inserted CSS (<style>, CSSOM insertRule/replace).
@@ -123,7 +171,7 @@ export function installPathModeAssetRewrite(base: string): void {
   } catch {
     /* ignore */
   }
-  const wrapSrcProperty = (globalName: string, protoName: string, prop: string) => {
+  const wrapSrcProperty = (globalName: string, protoName: string, prop: string, transform?: (v: string) => string) => {
     try {
       const Ctor: any = (window as any)[globalName];
       const proto: any = Ctor && Ctor.prototype ? Ctor.prototype : (window as any)[protoName]?.prototype;
@@ -134,7 +182,9 @@ export function installPathModeAssetRewrite(base: string): void {
       const wrappedSet = function (this: any, value: any) {
         let next = value;
         try {
-          if (typeof value === "string") next = rewritePathModeRequestUrl(value, root);
+          if (typeof value === "string") {
+            next = transform ? transform(value) : rewritePathModeRequestUrl(value, root);
+          }
         } catch {
           /* keep original value */
         }
@@ -155,6 +205,180 @@ export function installPathModeAssetRewrite(base: string): void {
   wrapSrcProperty("HTMLMediaElement", "HTMLMediaElement", "src");
   wrapSrcProperty("HTMLScriptElement", "HTMLScriptElement", "src");
   wrapSrcProperty("HTMLSourceElement", "HTMLSourceElement", "src");
+  wrapSrcProperty("HTMLIFrameElement", "HTMLIFrameElement", "src");
+  wrapSrcProperty("HTMLInputElement", "HTMLInputElement", "src");
+  wrapSrcProperty("HTMLTrackElement", "HTMLTrackElement", "src");
+  wrapSrcProperty("HTMLEmbedElement", "HTMLEmbedElement", "src");
+  wrapSrcProperty("HTMLVideoElement", "HTMLVideoElement", "poster");
+  wrapSrcProperty("HTMLLinkElement", "HTMLLinkElement", "href");
+  wrapSrcProperty("HTMLImageElement", "HTMLImageElement", "srcset", (v: string) => rewritePathModeSrcset(v, root));
+  wrapSrcProperty("HTMLSourceElement", "HTMLSourceElement", "srcset", (v: string) => rewritePathModeSrcset(v, root));
+
+  // Wrap URL-taking constructors such as new Audio("/audio/bgm.ogg") and
+  // new Image() with a rewritten source argument.
+  const wrapUrlConstructor = (name: string) => {
+    try {
+      const Ctor: any = (window as any)[name] || (globalThis as any)[name];
+      if (typeof Ctor !== "function" || Ctor.__rmoPathBaseWrapped) return;
+      const Wrapped: any = function (this: any, src?: any) {
+        let next = src;
+        try {
+          if (typeof src === "string") next = rewritePathModeAssetUrl(src, root);
+        } catch {
+          /* keep original argument */
+        }
+        return new Ctor(next);
+      };
+      Wrapped.prototype = Ctor.prototype;
+      try {
+        Object.setPrototypeOf(Wrapped, Ctor);
+      } catch {
+        /* ignore */
+      }
+      Wrapped.__rmoPathBaseWrapped = true;
+      (window as any)[name] = Wrapped;
+    } catch {
+      /* ignore */
+    }
+  };
+  wrapUrlConstructor("Audio");
+  wrapUrlConstructor("Image");
+
+  // Inline style property assignments (el.style.backgroundImage = ...).
+  try {
+    const StyleDecl: any = (window as any).CSSStyleDeclaration;
+    const proto: any = StyleDecl && StyleDecl.prototype;
+    if (proto) {
+      if (typeof proto.setProperty === "function" && !proto.setProperty.__rmoPathBaseWrapped) {
+        const origSetProperty = proto.setProperty;
+        const wrappedSetProperty = function (this: any, property: string, value: any, priority?: string) {
+          return origSetProperty.call(this, property, rewritePathModeCssValue(value, root), priority);
+        };
+        (wrappedSetProperty as any).__rmoPathBaseWrapped = true;
+        proto.setProperty = wrappedSetProperty;
+      }
+      const urlProps = new Set([
+        "background",
+        "backgroundImage",
+        "borderImage",
+        "borderImageSource",
+        "webkitBorderImage",
+        "webkitBorderImageSource",
+        "listStyle",
+        "listStyleImage",
+        "content",
+        "cursor",
+        "mask",
+        "maskImage",
+        "webkitMask",
+        "webkitMaskImage",
+        "shapeOutside",
+      ]);
+      for (const prop of Object.getOwnPropertyNames(proto)) {
+        if (!urlProps.has(prop)) continue;
+        const desc = Object.getOwnPropertyDescriptor(proto, prop);
+        if (!desc || typeof desc.set !== "function" || typeof desc.get !== "function" || desc.configurable === false) continue;
+        if ((desc.set as any).__rmoPathBaseWrapped) continue;
+        const origSet = desc.set;
+        const wrappedSet = function (this: any, value: any) {
+          return origSet.call(this, rewritePathModeCssValue(value, root));
+        };
+        (wrappedSet as any).__rmoPathBaseWrapped = true;
+        Object.defineProperty(proto, prop, {
+          configurable: desc.configurable,
+          enumerable: desc.enumerable,
+          get: desc.get,
+          set: wrappedSet,
+        });
+      }
+    }
+  } catch {
+    /* ignore */
+  }
+
+  // setAttribute("src"/"style"/...) bypasses DOM property setters.
+  try {
+    const ElementCtor: any = (window as any).Element || (globalThis as any).Element;
+    const proto: any = ElementCtor && ElementCtor.prototype;
+    if (proto && typeof proto.setAttribute === "function" && !proto.setAttribute.__rmoPathBaseWrapped) {
+      const origSetAttribute = proto.setAttribute;
+      const wrappedSetAttribute = function (this: any, name: any, value: any) {
+        let next = value;
+        try {
+          if (typeof value === "string") {
+            const attr = String(name || "").toLowerCase();
+            if (attr === "src" || attr === "poster") next = rewritePathModeAssetUrl(value, root);
+            else if (attr === "href" && String(this.tagName || "").toUpperCase() === "LINK") {
+              next = rewritePathModeAssetUrl(value, root);
+            } else if (attr === "srcset") next = rewritePathModeSrcset(value, root);
+            else if (attr === "style") next = rewritePathModeCss(value, root);
+          }
+        } catch {
+          /* keep original value */
+        }
+        return origSetAttribute.call(this, name, next);
+      };
+      (wrappedSetAttribute as any).__rmoPathBaseWrapped = true;
+      proto.setAttribute = wrappedSetAttribute;
+    }
+  } catch {
+    /* ignore */
+  }
+
+  // Dynamic HTML fragments (innerHTML / insertAdjacentHTML / document.write).
+  const wrapHtmlStringMethod = (proto: any, name: string, argIndex: number, prop = false) => {
+    if (!proto) return;
+    try {
+      const desc = prop ? Object.getOwnPropertyDescriptor(proto, name) : null;
+      if (prop) {
+        if (!desc || typeof desc.set !== "function" || typeof desc.get !== "function" || desc.configurable === false) return;
+        if ((desc.set as any).__rmoPathBaseWrapped) return;
+        const origSet = desc.set;
+        const wrappedSet = function (this: any, value: any) {
+          const next = typeof value === "string" ? rewritePathModeHtml(value, root) : value;
+          return origSet.call(this, next);
+        };
+        (wrappedSet as any).__rmoPathBaseWrapped = true;
+        Object.defineProperty(proto, name, {
+          configurable: desc.configurable,
+          enumerable: desc.enumerable,
+          get: desc.get,
+          set: wrappedSet,
+        });
+        return;
+      }
+      const orig = proto[name];
+      if (typeof orig !== "function" || orig.__rmoPathBaseWrapped) return;
+      const wrapped = function (this: any, ...args: any[]) {
+        if (typeof args[argIndex] === "string") args[argIndex] = rewritePathModeHtml(args[argIndex], root);
+        return orig.apply(this, args);
+      };
+      (wrapped as any).__rmoPathBaseWrapped = true;
+      proto[name] = wrapped;
+    } catch {
+      /* ignore */
+    }
+  };
+  const elemCtor: any = (window as any).Element || (globalThis as any).Element;
+  wrapHtmlStringMethod(elemCtor && elemCtor.prototype, "innerHTML", 0, true);
+  wrapHtmlStringMethod(elemCtor && elemCtor.prototype, "outerHTML", 0, true);
+  wrapHtmlStringMethod(elemCtor && elemCtor.prototype, "insertAdjacentHTML", 1);
+  const shadowCtor: any = (window as any).ShadowRoot || (globalThis as any).ShadowRoot;
+  wrapHtmlStringMethod(shadowCtor && shadowCtor.prototype, "innerHTML", 0, true);
+  try {
+    const doc: any = (window as any).document || (globalThis as any).document;
+    for (const name of ["write", "writeln"]) {
+      const orig = doc && doc[name];
+      if (typeof orig !== "function" || orig.__rmoPathBaseWrapped) continue;
+      doc[name] = function (this: any, ...args: any[]) {
+        const next = args.map((a) => (typeof a === "string" ? rewritePathModeHtml(a, root) : a));
+        return orig.apply(this, next);
+      };
+      doc[name].__rmoPathBaseWrapped = true;
+    }
+  } catch {
+    /* ignore */
+  }
 
   // Dynamic stylesheets/CSSOM may add root-absolute asset URLs after load.
   try {
