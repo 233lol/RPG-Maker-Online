@@ -5,6 +5,7 @@
 - **Go 单二进制服务**：管理器站点 + 各游戏独立子域或 `/play/<key>/` 路径前缀 + 静态资源 + 存档同步 API + SQLite / PostgreSQL。
 - **Vue 3 管理端**：中文界面，游戏库、存档历史/导入导出、管理员扫描登记、用户管理。
 - **游戏原文件零修改**：原地只读挂载，不复制、不覆盖；`index.html` 只在 HTTP 响应中注入运行时。
+- **SMB / Windows 网络共享（UNC）**：Windows 上可直接把已由系统挂载并认证的 SMB 共享 UNC 路径（如 `\\192.168.1.5\Disk1\test`，同时支持 `//server/share/...` 与 `\\?\UNC\...` 写法）作为本地游戏目录扫描、登记、运行、转换压缩包与导入原目录存档；Linux / macOS 将 SMB/CIFS 挂载到本地目录后同样可用。RMO 不保存 SMB 账号或凭据，认证由操作系统负责。
 - **数据库云端存档**：MV/MZ 的存档、`config`、`global`、自动存档与备份文件以原始格式保存在数据库（默认 SQLite，可通过 `-database-url` 切换到 PostgreSQL）；换浏览器登录同一账号即可继续游玩。
 - **存档识别与迁移**：自动解析存档槽位、游玩时间、所在地图与队伍角色；管理员可一键把原游戏目录 `save/` 中的桌面存档导入云端。
 - **整包存档快照**：把当前全部云端存档冻结为命名时间点，可下载整包 zip 或一键回滚（快照之后新增的存档会被移除，历史版本仍保留）。
@@ -59,7 +60,7 @@ $env:RMO_LIBRARY_ROOTS = "C:\Games"
 启动后：
 
 1. 打开 <http://localhost:8080>，首次进入按提示创建管理员账号。
-2. 进入 **游戏管理**，输入服务器上的游戏目录并点击 **扫描目录**（会自动查找两层目录内的 MV/MZ 游戏）。
+2. 进入 **游戏管理**，输入服务器上的游戏目录或 SMB/UNC 共享路径并点击 **扫描目录 / 扫描共享**（会自动查找两层目录内的 MV/MZ 游戏）。
 3. 勾选检测到的游戏并 **登记所选**。
 4. 回到 **游戏库**，点击 **开始游戏**，游戏会在新标签页以独立子域（默认）或路径前缀运行。
 
@@ -84,7 +85,7 @@ $env:RMO_LIBRARY_ROOTS = "C:\Games"
 | `-game-port` | `RMO_GAME_PORT` | 空 | 子域模式下游戏地址的端口；为空时沿用管理器请求的端口 |
 | `-public-url` | `RMO_PUBLIC_URL` | 空 | 管理器对外地址，如 `https://rmo.example.com`；公网部署必填 |
 | `-pprof-addr` | `RMO_PPROF_ADDR` | 空 | 可选：在独立端口启动 `net/http/pprof`（如 `127.0.0.1:6060`）；为空关闭，建议仅监听本机或加访问控制 |
-| `-library-roots` | `RMO_LIBRARY_ROOTS` | 空 | 预设的游戏库根目录，多个用分号 `;` 分隔 |
+| `-library-roots` | `RMO_LIBRARY_ROOTS` | 空 | 预设的游戏库根目录，多个用分号 `;` 分隔；支持挂载后的共享路径与 Windows SMB/UNC 路径（如 `\\192.168.1.5\Disk1\test`） |
 | `-cheat-dir` | `RMO_CHEAT_DIR` | 空 | 可选：用磁盘目录覆盖内置作弊 UI（目录需含 `init/import.js`）；默认直接使用打包进二进制内的作弊 UI |
 | `-no-cheat` | `RMO_NO_CHEAT` | `false` | 禁用内置作弊 UI；游戏目录内自带的 `cheat/init/import.js` 仍会生效 |
 | `-cookie-secure` | `RMO_COOKIE_SECURE` | `false` | 为 Cookie 加 `Secure`（HTTPS 部署设为 `true`） |
@@ -157,6 +158,21 @@ RMO_DATABASE_URL='postgres://rmo:change-me@127.0.0.1:5432/rmo?sslmode=disable' .
 - 内置“下载数据库备份”和“从备份恢复”在 PostgreSQL 下也可用：备份会把全部业务表一致性导出为 SQLite 格式文件供离线保存/迁移，恢复会校验该 SQLite 备份后在单个 PostgreSQL 事务内替换全部业务表并重置自增序列；恢复后同样清除所有会话并要求重新登录。也可继续使用 `pg_dump`/`pg_restore` 做数据库级运维。
 - 测试 PostgreSQL 后端：`RMO_TEST_PG_URL='postgres://user:pass@127.0.0.1:5432/your_test_db?sslmode=disable' go test ./...`（目标库需有创建/删除 schema 权限；测试会为每个用例创建独立 schema 并在结束时清理，建议本地加 `&synchronous_commit=off` 加速）。
 
+## SMB / 网络共享（UNC）
+
+SMB 游戏库复用本地目录存储，不需要额外配置或第三方 SMB 客户端：Windows 下只要共享已由系统挂载/认证（资源管理器可访问，或服务账号已建立 SMB 会话），即可在管理端的 **游戏管理 → 扫描并登记游戏** 中选择 **SMB 网络共享**，或直接在本地目录中填入 UNC 路径。`RMO_LIBRARY_ROOTS` / `-library-roots` 也可预设多个共享根目录（用 `;` 分隔），例如：
+
+```powershell
+$env:RMO_LIBRARY_ROOTS = "\\192.168.1.5\Disk1\test"
+.\rmo.exe -data .\data
+```
+
+- **路径写法**：支持 `\\192.168.1.5\Disk1\test`、`//192.168.1.5/Disk1/test` 与 `\\?\UNC\192.168.1.5\Disk1\test`，登记时会统一规范为标准 `\\server\share\...` 形式；也支持映射后的盘符（如 `Z:\Games`）。
+- **功能一致**：扫描与登记、刷新元数据、运行期静态资源与 Range 读取、`save/` 只读导入、`.rmopk` / `.tar` 直接读取与转换压缩包、上传到 S3 等功能都与本地目录相同；游戏目录始终保持只读，存档仍保存在数据库。
+- **操作系统负责认证**：RMO 不保存 SMB 用户名或密码。若以 Windows 服务方式运行，请确保运行服务的账号能够访问该共享（必要时通过服务账号或 `New-SmbMapping` 建立连接）；共享断开或无法访问时，扫描返回“无法访问目录”，游戏资源请求返回 5xx 而不是误报 404。
+- **Linux / macOS**：先用 `mount.cifs` / `mount_smbfs` 等方式挂载到本地目录（例如 `/mnt/smb/test`），再把该挂载点作为本地目录或 SMB 共享目录使用即可；挂载选项需保证运行 RMO 的用户可读（建议只读挂载）。
+- **集成测试**：`go test ./...` 默认跳过需要真实共享的用例；设置 `RMO_TEST_SMB_PATH` 指向可访问的共享根目录后运行 `go test -run TestSMBSharedGameFlow ./... -v`。测试会在该根目录下创建独立临时目录、复制合成 MV 夹具并验证扫描/登记/运行/刷新/导入存档/打包，最后自动清理（不会改动共享上的其他文件）。
+
 ## 对象存储（S3 / Garage / SeaweedFS）
 
 本地目录仍是默认游戏存储；配置 `RMO_S3_*`（或对应 `-s3-*` 参数）后额外启用对象存储能力。未配置或 S3 暂时不可用时只会影响 S3 游戏，本地游戏仍正常运行，服务启动也不会因 S3 检查失败而中止（启动时会异步检查一次连通性与桶权限并记录日志）。兼容标准 S3 实现，已用 Garage 与 SeaweedFS 实测扫描、上传切换、分页列举、分片上传、Range 读取与删除。
@@ -164,7 +180,7 @@ RMO_DATABASE_URL='postgres://rmo:change-me@127.0.0.1:5432/rmo?sslmode=disable' .
 - **文件布局**：游戏资源键为 `<游戏前缀>/<游戏内相对路径>`；例如 MZ 游戏首页在 `<前缀>/index.html`，MV 游戏在原目录 `www/` 下时 `www_prefix=www`，首页在 `<前缀>/www/index.html`。上传默认目标为 `<RMO_S3_PREFIX>/<游戏 key>/`（未配置前缀时为 `<游戏 key>/`）。
 - **安全与边界**：桶无需公开、也不把 S3 地址暴露给浏览器；所有 `/_rmo/runtime` 资源请求由 RMO 校验运行 Cookie 后代理（支持 HEAD、Range、ETag、gzip 与有界的小文件/目录缓存）。继续阻止访问 `save/`、`/_rmo/` 与隐藏路径，并保证映射后的对象键不越出游戏前缀。S3 故障返回明确的 5xx 并记录日志，缺失对象仍是 404。
 - **只读数据模型**：`games` 表通过 `ensureColumn` 增加 `storage_kind`（`local` / `s3`）、`s3_bucket`、`s3_prefix`、`web_prefix`；S3 游戏的 `root_path` 保存规范的 `s3://<bucket>/<prefix>` 地址用于唯一约束和管理端展示。游戏 key、存档、历史版本、快照、封面、评价、访问权限与插件存储全部保留在 SQLite 中，游玩过程不会写入 S3。
-- **扫描与登记**：游戏管理页可在“本地目录 / 对象存储”之间切换来源，输入桶内前缀后最多向下扫描两层（受 `RMO_S3_PREFIX` 范围限制），读取 `package.json`、`System.json` 并识别图标；登记只写数据库不复制对象，重复前缀会被识别为已登记，刷新游戏信息也会重新读取 S3 元数据。游戏详情会显示存储类型、`s3://...` 地址，并可“检查存储可用性”。
+- **扫描与登记**：游戏管理页可在“本地目录 / SMB 网络共享 / 对象存储”之间切换来源，输入桶内前缀后最多向下扫描两层（受 `RMO_S3_PREFIX` 范围限制），读取 `package.json`、`System.json` 并识别图标；登记只写数据库不复制对象，重复前缀会被识别为已登记，刷新游戏信息也会重新读取 S3 元数据。游戏详情会显示存储类型、`s3://...` 地址，并可“检查存储可用性”。
 - **上传并切换**：本地游戏管理页提供“上传到对象存储”。服务端在后台遍历本地游戏目录，跳过桌面版 `save/`、`cheat-settings/`、`.git`、隐藏文件与 `node_modules` 等非运行内容，其余文件原样并发上传（大文件分片）；已完成且大小一致的远端对象会在重跑时跳过。上传后核对文件数量、总大小以及 `index.html`/核心 JS 存在，全部通过后在单个数据库事务中切换存储并清空相关缓存、记录审计日志（`game_upload_s3`）。失败不会切换；本地目录不会被删除或修改，但切换后游戏不再读取它，“导入原目录存档”按钮会禁用（需要在切换前完成本地存档导入）。从管理器移除游戏同样不会删除桶里的对象。
 - **本地缓存与连接优化**：S3 游戏文件元数据、目录列表、404 负缓存和 ≤`-s3-cache-entry-mb` 的内容会写入有界内存缓存（总容量 `-s3-cache-mb`、TTL `-s3-cache-ttl-minutes`），并发同对象读取会合并回源；Linux 下 S3 连接启用 `TCP_QUICKACK`，避免 Garage 长连接上的小 Range 响应受 delayed-ACK 影响（约 40 ms）。管理员可通过 `GET /api/v1/admin/s3/stats` 查看 S3 请求数、错误数、收发字节和各类缓存命中/未命中统计。
 - **集成测试**：`go test ./...` 默认跳过需要真实 S3 的用例；设置 `RMO_TEST_S3_ENDPOINT`、`RMO_TEST_S3_BUCKET`、`RMO_TEST_S3_ACCESS_KEY`、`RMO_TEST_S3_SECRET_KEY`（可选 `RMO_TEST_S3_REGION`、`RMO_TEST_S3_PATH_STYLE`、`RMO_TEST_S3_PREFIX`）后运行 `go test -run TestS3IntegrationGarage ./... -v`。测试只使用 `<RMO_TEST_S3_PREFIX>/it-*` 形式的独立前缀并在结束时清理，仓库不包含任何真实密钥；该用例对 Garage、SeaweedFS 等 S3 兼容服务通用（函数名沿用历史名称）。
@@ -587,6 +603,7 @@ BenchmarkImportSavesZip-6          1781464 ns/op     289297 B/op  1366 allocs/op
 ├─ runtime_boot.go                          启动包 ETag/缓存构建与 boot.js 输出
 ├─ runtime_static.go                        游戏静态资源、作弊文件与运行时鉴权
 ├─ game_storage.go                         游戏文件存储抽象、本地 os.Root 实现与存储身份
+├─ local_path.go                           本地/SMB UNC 路径规范化与共享路径识别
 ├─ s3.go                                    S3 客户端、缓存、范围读取与对象存储实现
 ├─ s3_stats.go                              S3 请求/字节/缓存统计与管理员诊断
 ├─ s3_upload.go                             本地游戏上传到 S3、校验切换与存储检查

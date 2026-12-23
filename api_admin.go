@@ -69,6 +69,12 @@ func (a *App) apiAdmin(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		source := strings.ToLower(strings.TrimSpace(req.Source))
+		// SMB/UNC shares use the same local filesystem scan path (the OS
+		// handles mounting and authentication), but accept the explicit source
+		// names sent by the admin UI or API clients.
+		if source == "smb" || source == "cifs" || source == "network" {
+			source = "local"
+		}
 		if source == "s3" || source == "object" || source == "object_storage" || source == "storage" ||
 			(source == "" && strings.HasPrefix(strings.ToLower(strings.TrimSpace(req.Path)), "s3://")) {
 			prefix := strings.TrimSpace(req.Prefix)

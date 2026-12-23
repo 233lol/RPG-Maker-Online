@@ -21,9 +21,9 @@ const filteredGames = computed(() =>
   games.value.filter((g) => accessFilter.value === "all" || (g.access_mode || "public") === accessFilter.value)
 );
 const scanPath = ref("");
-const scanSource = ref<"local" | "s3">("local");
+const scanSource = ref<"local" | "smb" | "s3">("local");
 const s3ScanPrefix = ref("");
-const lastScanSource = ref<"local" | "s3">("local");
+const lastScanSource = ref<"local" | "smb" | "s3">("local");
 const scanning = ref(false);
 const scanningDone = ref(false);
 const candidates = ref<Candidate[]>([]);
@@ -113,6 +113,15 @@ onMounted(() => {
 const addable = computed(() => candidates.value.filter((c) => !c.already));
 const allSelected = computed(() => addable.value.length > 0 && addable.value.every((c) => selected.value.includes(c.path)));
 
+function looksLikeSMBPath(p: string): boolean {
+  return /^[\\/]{2}/.test(p || "") && !/^[\\/]{2}[?.][\\/]/.test(p || "");
+}
+
+function scanInputPlaceholder(): string {
+  if (scanSource.value === "smb") return t("例如 SMB 共享路径") + " \\\\192.168.1.5\\Disk1\\test";
+  return t("例如 D:\\Games 或 /srv/games");
+}
+
 async function scan(showMessage = true, keepNote = false) {
   const source = scanSource.value;
   const p = source === "s3" ? s3ScanPrefix.value.trim() : scanPath.value.trim();
@@ -129,7 +138,7 @@ async function scan(showMessage = true, keepNote = false) {
   if (!keepNote) resultNote.value = "";
   lastScanSource.value = source;
   try {
-    const body = source === "s3" ? { source: "s3", prefix: p } : { source: "local", path: p };
+    const body = source === "s3" ? { source: "s3", prefix: p } : { source, path: p };
     const res = await api<{ candidates: Candidate[] }>("/admin/scan", { method: "POST", body });
     candidates.value = res.candidates;
     selected.value = res.candidates.filter((c) => !c.already).map((c) => c.path);
@@ -712,7 +721,9 @@ async function onRestoreFileSelected(ev: Event) {
             {{
               scanSource === "s3"
                 ? t("输入桶内前缀（最多向下查找两层）；只登记对象位置，不复制对象。")
-                : t("输入服务器上的目录路径（最多向下查找两层）。也可以直接点击已配置的游戏库根目录。")
+                : scanSource === "smb"
+                  ? t("输入 SMB / UNC 共享路径或已挂载的共享目录（最多向下查找两层）。")
+                  : t("输入服务器上的目录路径（最多向下查找两层）。也可以直接点击已配置的游戏库根目录。")
             }}
           </p>
         </div>
@@ -721,6 +732,7 @@ async function onRestoreFileSelected(ev: Event) {
       <div class="scan-source-row">
         <el-radio-group v-model="scanSource" size="default">
           <el-radio-button value="local">{{ t("本地目录") }}</el-radio-button>
+          <el-radio-button value="smb">{{ t("SMB 网络共享") }}</el-radio-button>
           <el-radio-button value="s3">{{ t("对象存储") }}</el-radio-button>
         </el-radio-group>
         <span v-if="scanSource === 's3'" class="scan-source-note">
@@ -732,9 +744,12 @@ async function onRestoreFileSelected(ev: Event) {
           </template>
           <template v-else>{{ t("对象存储未配置，请设置 RMO_S3_* 环境变量或 -s3-* 参数。") }}</template>
         </span>
+        <span v-else-if="scanSource === 'smb'" class="scan-source-note">
+          {{ t("SMB 共享由操作系统挂载和认证；Windows 可直接填写 UNC 路径，Linux / macOS 请先挂载共享目录。") }}
+        </span>
       </div>
 
-      <div v-if="scanSource === 'local' && info?.library_roots?.length" class="root-chips">
+      <div v-if="scanSource !== 's3' && info?.library_roots?.length" class="root-chips">
         <span class="chips-label">{{ t("已配置根目录") }}</span>
         <button v-for="r in info.library_roots" :key="r" class="root-chip" :class="{ active: scanPath === r }" @click="useRoot(r)">
           {{ r }}
@@ -754,19 +769,23 @@ async function onRestoreFileSelected(ev: Event) {
             ><el-icon><Search /></el-icon
           ></template>
         </el-input>
-        <el-input v-else v-model="scanPath" size="large" clearable :placeholder="t('例如 D:\\Games 或 /srv/games')" @keyup.enter="scan()">
+        <el-input v-else v-model="scanPath" size="large" clearable :placeholder="scanInputPlaceholder()" @keyup.enter="scan()">
           <template #prefix
             ><el-icon><Search /></el-icon
           ></template>
         </el-input>
         <el-button type="primary" size="large" :loading="scanning" :disabled="scanSource === 's3' && !info?.s3_configured" @click="scan()">
           <el-icon><Search /></el-icon>
-          <span>{{ scanSource === "s3" ? t("扫描对象存储") : t("扫描目录") }}</span>
+          <span>{{ scanSource === "s3" ? t("扫描对象存储") : scanSource === "smb" ? t("扫描共享") : t("扫描目录") }}</span>
         </el-button>
       </div>
       <p v-if="scanSource === 's3'" class="hint">
         {{ t("配置项") }} <code>RMO_S3_ENDPOINT</code> / <code>RMO_S3_BUCKET</code> / <code>RMO_S3_PREFIX</code>
         {{ t("用于限定对象存储范围；密钥只通过运行时环境变量或启动参数提供，不会返回给管理端。") }}
+      </p>
+      <p v-else-if="scanSource === 'smb'" class="hint">
+        {{ t("SMB 共享使用系统已挂载的连接，无需在此填写账号密码；扫描只读取少量元数据，不会修改共享中的文件。") }}
+        <code>RMO_LIBRARY_ROOTS</code> / <code>-library-roots</code> {{ t("也可以预设常用的共享根目录。") }}
       </p>
       <p v-else class="hint">
         {{ t("配置项") }} <code>RMO_LIBRARY_ROOTS</code> {{ t("或") }} <code>-library-roots</code>
@@ -860,7 +879,11 @@ async function onRestoreFileSelected(ev: Event) {
             <template #default="{ row }">
               <span
                 class="storage-pill"
-                :class="{ s3: row.storage_kind === 's3', pack: row.storage_kind === 'pack' || row.storage_kind === 'tar' }"
+                :class="{
+                  s3: row.storage_kind === 's3',
+                  pack: row.storage_kind === 'pack' || row.storage_kind === 'tar',
+                  smb: row.storage_kind === 'local' && looksLikeSMBPath(row.path),
+                }"
                 >{{
                   row.storage_kind === "s3"
                     ? "S3"
@@ -868,7 +891,9 @@ async function onRestoreFileSelected(ev: Event) {
                       ? t("压缩包")
                       : row.storage_kind === "tar"
                         ? t("TAR 压缩包")
-                        : t("本地")
+                        : row.storage_kind === "local" && looksLikeSMBPath(row.path)
+                          ? "SMB"
+                          : t("本地")
                 }}</span
               >
             </template>
@@ -967,7 +992,11 @@ async function onRestoreFileSelected(ev: Event) {
                   >{{ row.key }}
                   <span
                     class="storage-pill inline"
-                    :class="{ s3: row.storage_kind === 's3', pack: row.storage_kind === 'pack' || row.storage_kind === 'tar' }"
+                    :class="{
+                      s3: row.storage_kind === 's3',
+                      pack: row.storage_kind === 'pack' || row.storage_kind === 'tar',
+                      smb: row.smb,
+                    }"
                     >{{
                       row.storage_kind === "s3"
                         ? "S3"
@@ -975,7 +1004,9 @@ async function onRestoreFileSelected(ev: Event) {
                           ? t("压缩包")
                           : row.storage_kind === "tar"
                             ? t("TAR 压缩包")
-                            : t("本地")
+                            : row.smb
+                              ? "SMB"
+                              : t("本地")
                     }}</span
                   ></span
                 >
@@ -1210,6 +1241,11 @@ section {
   color: #b6e3a1;
   border-color: rgba(120, 200, 120, 0.35);
   background: rgba(90, 180, 90, 0.12);
+}
+.storage-pill.smb {
+  color: #ffd59a;
+  border-color: rgba(255, 190, 100, 0.35);
+  background: rgba(255, 170, 60, 0.12);
 }
 .storage-pill.inline {
   margin-left: 5px;

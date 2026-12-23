@@ -5,10 +5,12 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"io/fs"
 	"os"
 	"path"
 	"path/filepath"
 	"strings"
+	"syscall"
 	"time"
 )
 
@@ -202,6 +204,18 @@ func newLocalGameFS(rootPath, webPrefix string) *localGameFS {
 
 func (l *localGameFS) Identity() string { return l.identity }
 
+// localStorageFileError distinguishes missing files (404) from backend
+// failures such as an offline SMB share or permission problems (503).
+func localStorageFileError(err error) error {
+	if err == nil {
+		return nil
+	}
+	if errors.Is(err, fs.ErrNotExist) || errors.Is(err, syscall.ENOTDIR) || errors.Is(err, syscall.ENAMETOOLONG) {
+		return errGameFileNotFound
+	}
+	return fmt.Errorf("%w: %v", errStorageUnavailable, err)
+}
+
 type localGameFile struct {
 	io.Reader
 	f    *os.File
@@ -224,15 +238,20 @@ func (l *localGameFS) openFile(rel string) (*os.File, *os.Root, gameFileInfo, er
 	}
 	root, err := os.OpenRoot(l.rootPath)
 	if err != nil {
-		return nil, nil, gameFileInfo{}, errGameFileNotFound
+		return nil, nil, gameFileInfo{}, localStorageFileError(err)
 	}
 	f, err := root.Open(filepath.FromSlash(clean))
 	if err != nil {
 		root.Close()
-		return nil, nil, gameFileInfo{}, errGameFileNotFound
+		return nil, nil, gameFileInfo{}, localStorageFileError(err)
 	}
 	st, err := f.Stat()
-	if err != nil || st.IsDir() {
+	if err != nil {
+		f.Close()
+		root.Close()
+		return nil, nil, gameFileInfo{}, localStorageFileError(err)
+	}
+	if st.IsDir() {
 		f.Close()
 		root.Close()
 		return nil, nil, gameFileInfo{}, errGameFileNotFound
@@ -296,7 +315,7 @@ func (l *localGameFS) List(ctx context.Context, rel string) ([]gameDirEntry, err
 	}
 	root, err := os.OpenRoot(l.rootPath)
 	if err != nil {
-		return nil, errGameFileNotFound
+		return nil, localStorageFileError(err)
 	}
 	defer root.Close()
 	name := filepath.FromSlash(clean)
@@ -305,16 +324,19 @@ func (l *localGameFS) List(ctx context.Context, rel string) ([]gameDirEntry, err
 	}
 	f, err := root.Open(name)
 	if err != nil {
-		return nil, errGameFileNotFound
+		return nil, localStorageFileError(err)
 	}
 	defer f.Close()
 	st, err := f.Stat()
-	if err != nil || !st.IsDir() {
+	if err != nil {
+		return nil, localStorageFileError(err)
+	}
+	if !st.IsDir() {
 		return nil, errGameFileNotFound
 	}
 	entries, err := f.ReadDir(-1)
 	if err != nil {
-		return nil, err
+		return nil, localStorageFileError(err)
 	}
 	out := make([]gameDirEntry, 0, len(entries))
 	for _, e := range entries {

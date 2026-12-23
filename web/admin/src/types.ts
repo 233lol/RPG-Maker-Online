@@ -41,6 +41,7 @@ export interface GameSummary {
   enabled: boolean;
   access_mode?: "public" | "restricted" | string;
   storage_kind?: "local" | "s3" | "pack" | "tar" | string;
+  smb?: boolean;
   has_icon: boolean;
   favorite: boolean;
   last_played_at: number | null;

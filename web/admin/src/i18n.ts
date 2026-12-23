@@ -995,6 +995,17 @@ const en: Record<string, string> = {
     "The .tar archive in object storage will be repacked into a single .rmopk object and the game will switch to reading the pack; the original .tar object is kept.",
   "将把本地 .tar 压缩包重新打包为 .rmopk 并切换到压缩包存储；原 .tar 文件会保留。":
     "The local .tar archive will be repacked into a .rmopk file and the game will switch to pack storage; the original .tar file is kept.",
+  // SMB / UNC network shares
+  "SMB 网络共享": "SMB network share",
+  "例如 SMB 共享路径": "e.g. SMB share path",
+  "输入 SMB / UNC 共享路径或已挂载的共享目录（最多向下查找两层）。":
+    "Enter an SMB / UNC share path or a mounted shared directory (scans up to two levels deep).",
+  "SMB 共享由操作系统挂载和认证；Windows 可直接填写 UNC 路径，Linux / macOS 请先挂载共享目录。":
+    "SMB shares are mounted and authenticated by the operating system; enter a UNC path on Windows, or mount the share first on Linux / macOS.",
+  "扫描共享": "Scan share",
+  "SMB 共享使用系统已挂载的连接，无需在此填写账号密码；扫描只读取少量元数据，不会修改共享中的文件。":
+    "SMB shares use connections already mounted by the system; no username or password is needed here. Scanning only reads light metadata and never modifies files on the share.",
+  "也可以预设常用的共享根目录。": "You can also preset common share roots.",
 };
 
 export function t(zh: string, vars?: Record<string, string | number>): string {

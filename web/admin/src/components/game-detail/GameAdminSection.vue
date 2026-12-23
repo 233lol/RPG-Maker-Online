@@ -29,9 +29,21 @@ const isS3 = computed(() => storageKind.value === "s3");
 const isPack = computed(() => storageKind.value === "pack");
 const isTar = computed(() => storageKind.value === "tar");
 const isArchive = computed(() => isPack.value || isTar.value);
+const isSmbLocal = computed(() => {
+  const p = props.detail.game.root_path || "";
+  return storageKind.value === "local" && /^[\\/]{2}/.test(p) && !/^[\\/]{2}[?.][\\/]/.test(p);
+});
 const packOnS3 = computed(() => isArchive.value && (props.detail.game.root_path || "").toLowerCase().startsWith("s3://"));
 const storageKindLabel = computed(() =>
-  isS3.value ? t("对象存储") : isPack.value ? t("压缩包") : isTar.value ? t("TAR 压缩包") : t("本地目录")
+  isS3.value
+    ? t("对象存储")
+    : isPack.value
+      ? t("压缩包")
+      : isTar.value
+        ? t("TAR 压缩包")
+        : isSmbLocal.value
+          ? t("SMB 网络共享")
+          : t("本地目录")
 );
 const packActive = computed(() => packJob.value?.status === "running");
 const packDone = computed(() => packJob.value?.status === "done");
@@ -533,7 +545,7 @@ watch(
       <div>
         <dt>{{ t("存储类型") }}</dt>
         <dd>
-          <span class="storage-pill" :class="{ s3: isS3, pack: isArchive }">{{ storageKindLabel }}</span>
+          <span class="storage-pill" :class="{ s3: isS3, pack: isArchive, smb: isSmbLocal }">{{ storageKindLabel }}</span>
         </dd>
       </div>
       <div>
@@ -799,6 +811,11 @@ watch(
   color: #b6e3a1;
   border-color: rgba(120, 200, 120, 0.35);
   background: rgba(90, 180, 90, 0.12);
+}
+.storage-pill.smb {
+  color: #ffd59a;
+  border-color: rgba(255, 190, 100, 0.35);
+  background: rgba(255, 170, 60, 0.12);
 }
 .storage-switch-note {
   margin: 12px 0 0;

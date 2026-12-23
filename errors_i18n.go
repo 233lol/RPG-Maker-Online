@@ -222,6 +222,7 @@ var errorTranslations = map[string]string{
 	`对象存储未配置`:                         `Object storage is not configured`,
 	`对象存储暂时不可用`:                       `Object storage is temporarily unavailable`,
 	`游戏存储暂时不可用`:                       `Game storage is temporarily unavailable`,
+	`游戏存储不可用`:                         `Game storage is unavailable`,
 	`无效的对象存储地址`:                       `Invalid object storage address`,
 	`对象存储地址必须使用配置的桶`:                  `Object storage address must use the configured bucket`,
 	`对象存储地址无效或与配置的桶不一致`:               `Object storage address is invalid or does not match the configured bucket`,
@@ -278,6 +279,8 @@ var errorPrefixes = []errorPrefix{
 	{`对象存储中找不到游戏首页文件：`, `Game index file not found in object storage: `},
 	{`目标对象前缀已被其他游戏占用：`, `Target object prefix is already used by another game: `},
 	{`目标对象前缀与其他游戏的对象前缀重叠：`, `Target object prefix overlaps another game: `},
+	{`无法访问目录：`, `Cannot access directory: `},
+	{`无法访问游戏目录：`, `Cannot access game directory: `},
 }
 
 type errorPattern struct {

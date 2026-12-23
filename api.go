@@ -3,6 +3,7 @@ package main
 import (
 	"context"
 	"errors"
+	"fmt"
 	"log"
 	"mime"
 	"net/http"
@@ -95,6 +96,7 @@ func (a *App) listGames(w http.ResponseWriter, u User) {
 			"tags": g.Tags, "enabled": g.Enabled, "access_mode": g.AccessMode,
 			"storage_kind": normalizeStorageKind(g.StorageKind),
 			"has_icon":     g.IconPath != "" || card.HasCover,
+			"smb":          normalizeStorageKind(g.StorageKind) == storageKindLocal() && isSMBLocalPath(g.RootPath),
 			"favorite":     card.Favorite, "last_played_at": card.LastPlayedAt, "play_count": card.PlayCount,
 			"playtime_seconds": card.PlaytimeSeconds,
 			"save_count":       card.SaveCount, "save_bytes": card.SaveBytes,
@@ -276,10 +278,18 @@ func storageStatusMessage(err error) string {
 }
 
 // gameStorageStatus reports whether the game's entry page is reachable. For
-// local games this keeps the historical directory-exists check.
+// local games this keeps the historical directory-exists check while exposing
+// non-missing filesystem failures (for example an offline SMB share).
 func (a *App) gameStorageStatus(g Game) (bool, error) {
 	if normalizeStorageKind(g.StorageKind) == storageKindLocal() {
-		return dirExists(g.RootPath), nil
+		st, err := os.Stat(normalizeLocalPathInput(g.RootPath))
+		if err == nil {
+			return st.IsDir(), nil
+		}
+		if errors.Is(err, os.ErrNotExist) {
+			return false, nil
+		}
+		return false, fmt.Errorf("无法访问游戏目录：%v", err)
 	}
 	gfs, err := a.gameStorageFor(g)
 	if err != nil {

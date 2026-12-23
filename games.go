@@ -47,7 +47,7 @@ type scannedMeta struct {
 }
 
 func canonicalPath(p string) (string, error) {
-	abs, err := filepath.Abs(p)
+	abs, err := filepath.Abs(normalizeLocalPathInput(p))
 	if err != nil {
 		return "", err
 	}
@@ -427,11 +427,14 @@ func skipScanDirName(name string) bool {
 func (a *App) ScanGames(rootPath string) ([]GameCandidate, error) {
 	root, err := canonicalPath(rootPath)
 	if err != nil {
-		return nil, err
+		return nil, errors.New("目录不存在")
 	}
 	st, err := os.Stat(root)
 	if err != nil {
-		return nil, errors.New("目录不存在")
+		if errors.Is(err, fs.ErrNotExist) {
+			return nil, errors.New("目录不存在")
+		}
+		return nil, fmt.Errorf("无法访问目录：%v", err)
 	}
 	if !st.IsDir() {
 		return nil, errors.New("不是目录")
