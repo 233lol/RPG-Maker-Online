@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"io"
 	"io/fs"
 	"log"
 	"net/http"
@@ -88,20 +89,40 @@ func (a *App) handleAdminUploadS3(w http.ResponseWriter, r *http.Request, admin 
 		writeError(w, 404, "游戏不存在")
 		return
 	}
-	if normalizeStorageKind(g.StorageKind) == storageKindS3() {
+	kind := normalizeStorageKind(g.StorageKind)
+	if kind == storageKindS3() {
 		writeError(w, 409, "游戏已在对象存储中")
 		return
 	}
-	if !dirExists(g.RootPath) {
+	bucket := a.cfg.S3Bucket
+	isPackUpload := kind == storageKindPack()
+	if isPackUpload && isPackRootPath(g.RootPath) {
+		writeError(w, 409, "游戏压缩包已在对象存储中")
+		return
+	}
+	if isPackUpload {
+		if st, err := os.Stat(g.RootPath); err != nil || !st.Mode().IsRegular() {
+			writeError(w, 409, "游戏压缩包不存在："+g.RootPath)
+			return
+		}
+	} else if !dirExists(g.RootPath) {
 		writeError(w, 409, "游戏原目录不存在："+g.RootPath)
 		return
 	}
-	bucket := a.cfg.S3Bucket
-	prefix := normalizeObjectPrefix(joinGameRel(a.cfg.S3Prefix, g.Key))
-	if prefix == "" {
-		prefix = g.Key
+	var prefix string
+	var rootURL string
+	var objectKey string
+	if isPackUpload {
+		objectKey = joinGameRel(a.cfg.S3Prefix, g.Key+".rmopk")
+		prefix = objectKey
+		rootURL = canonicalS3Root(bucket, objectKey)
+	} else {
+		prefix = normalizeObjectPrefix(joinGameRel(a.cfg.S3Prefix, g.Key))
+		if prefix == "" {
+			prefix = g.Key
+		}
+		rootURL = canonicalS3Root(bucket, prefix)
 	}
-	rootURL := canonicalS3Root(bucket, prefix)
 	if games, err := a.store.ListGames(true); err == nil {
 		for _, other := range games {
 			if other.ID == g.ID || normalizeStorageKind(other.StorageKind) != storageKindS3() || other.S3Bucket != bucket {
@@ -136,7 +157,11 @@ func (a *App) handleAdminUploadS3(w http.ResponseWriter, r *http.Request, admin 
 
 	adminCopy := admin
 	ip := a.clientIP(r)
-	go a.runS3Upload(job, g, adminCopy, ip)
+	if isPackUpload {
+		go a.runPackS3Upload(job, g, adminCopy, ip, objectKey)
+	} else {
+		go a.runS3Upload(job, g, adminCopy, ip)
+	}
 	writeJSON(w, 202, map[string]any{"job": job.snapshot()})
 }
 
@@ -465,6 +490,103 @@ sendLoop:
 		p.FinishedAt = now()
 	})
 	log.Printf("game %s (#%d) switched to object storage: %s", g.Name, g.ID, rootURL)
+}
+
+type uploadProgressReader struct {
+	r       io.Reader
+	done    int64
+	last    int64
+	onBytes func(int64)
+}
+
+func (u *uploadProgressReader) Read(p []byte) (int, error) {
+	n, err := u.r.Read(p)
+	u.done += int64(n)
+	if u.done-u.last >= 1<<20 || (err == io.EOF && u.done != u.last) {
+		u.last = u.done
+		if u.onBytes != nil {
+			u.onBytes(u.done)
+		}
+	}
+	return n, err
+}
+
+// runPackS3Upload uploads a local .rmopk as one S3 object and switches the game
+// to reading the pack via HTTP Range requests.
+func (a *App) runPackS3Upload(job *s3UploadJob, g Game, admin User, ip, objectKey string) {
+	fail := func(err error) {
+		msg := truncateUTF8(err.Error(), 500)
+		job.update(func(p *S3UploadProgress) {
+			p.Status = "failed"
+			p.Error = msg
+			p.FinishedAt = now()
+		})
+		log.Printf("pack S3 upload failed for game %d (%s): %v", g.ID, g.Name, err)
+	}
+	snap := job.snapshot()
+	bucket, rootURL := snap.Bucket, snap.TargetURL
+	f, err := os.Open(g.RootPath)
+	if err != nil {
+		fail(fmt.Errorf("读取本地压缩包失败：%w", err))
+		return
+	}
+	defer f.Close()
+	st, err := f.Stat()
+	if err != nil || !st.Mode().IsRegular() {
+		fail(errors.New("游戏压缩包不存在或不是普通文件"))
+		return
+	}
+	size := st.Size()
+	job.update(func(p *S3UploadProgress) {
+		p.TotalFiles = 1
+		p.TotalBytes = size
+	})
+	reader := &uploadProgressReader{r: f, onBytes: func(done int64) {
+		job.update(func(p *S3UploadProgress) { p.ProcessedBytes = done })
+	}}
+	ctx := context.Background()
+	if err := a.s3.Upload(ctx, bucket, objectKey, reader, size); err != nil {
+		fail(fmt.Errorf("上传压缩包 %s 失败：%w", objectKey, err))
+		return
+	}
+	job.update(func(p *S3UploadProgress) {
+		p.Status = "verifying"
+		p.ProcessedFiles = 1
+		p.ProcessedBytes = size
+		p.UploadedFiles = 1
+		p.UploadedBytes = size
+	})
+	verifyCtx, verifyCancel := context.WithTimeout(context.Background(), 2*time.Minute)
+	defer verifyCancel()
+	meta, err := a.s3.HeadObject(verifyCtx, bucket, objectKey)
+	if err != nil {
+		fail(fmt.Errorf("核对已上传压缩包失败：%w", err))
+		return
+	}
+	if meta.Size != size {
+		fail(fmt.Errorf("校验失败：对象大小不一致（本地 %d，远端 %d）", size, meta.Size))
+		return
+	}
+	cache := newPackRuntimeCache(a.cfg)
+	gfs := newPackGameFS(newS3PackSource(a.s3, bucket, objectKey), cache, "", a.cfg.s3CacheEntryLimit())
+	metaGame, ok := detectGameFS(verifyCtx, gfs, filepath.Base(objectKey))
+	if !ok {
+		fail(errors.New("校验失败：上传的对象不是可识别的游戏压缩包"))
+		return
+	}
+	webPrefix := metaGame.WebPrefix
+	if err := a.store.SwitchGameStoragePack(g.ID, rootURL, packPathDisplay(rootURL, webPrefix), webPrefix); err != nil {
+		fail(fmt.Errorf("保存存储切换失败：%w", err))
+		return
+	}
+	a.clearGameCaches()
+	job.update(func(p *S3UploadProgress) {
+		p.Status = "done"
+		p.FinishedAt = now()
+	})
+	detail := fmt.Sprintf("%s：上传压缩包 %s（%d 字节）并切换到 %s", g.Name, objectKey, size, rootURL)
+	a.store.AddAudit(&admin.ID, admin.Username, "game_upload_s3", detail, ip)
+	log.Printf("game %s (#%d) switched to S3 pack: %s", g.Name, g.ID, rootURL)
 }
 
 type StorageCheck struct {

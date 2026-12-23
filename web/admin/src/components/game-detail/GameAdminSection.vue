@@ -1,9 +1,9 @@
 <script setup lang="ts">
 import { computed, onMounted, onUnmounted, ref, watch } from "vue";
 import { ElMessage, ElMessageBox } from "element-plus";
-import { FolderOpened, Upload } from "@element-plus/icons-vue";
+import { Files, FolderOpened, Upload } from "@element-plus/icons-vue";
 import { api } from "../../api";
-import type { AdminInfo, EventItem, GameDetail, S3UploadJob, StorageCheck, User, UserGroup } from "../../types";
+import type { AdminInfo, EventItem, GameDetail, PackJob, S3UploadJob, StorageCheck, User, UserGroup } from "../../types";
 import { t } from "../../i18n";
 import { formatBytes, formatDateTime } from "../../format";
 import { levelLabel } from "../../save_labels";
@@ -17,11 +17,21 @@ const s3Bucket = ref("");
 const s3Prefix = ref("");
 const uploadJob = ref<S3UploadJob | null>(null);
 const uploadStarting = ref(false);
+const packJob = ref<PackJob | null>(null);
+const packStarting = ref(false);
 const storageChecking = ref(false);
 const storageCheck = ref<StorageCheck | null>(null);
 let uploadTimer: number | undefined;
+let packTimer: number | undefined;
 
-const isS3 = computed(() => (props.detail.game.storage_kind || "local") === "s3");
+const storageKind = computed(() => props.detail.game.storage_kind || "local");
+const isS3 = computed(() => storageKind.value === "s3");
+const isPack = computed(() => storageKind.value === "pack");
+const packOnS3 = computed(() => isPack.value && (props.detail.game.root_path || "").toLowerCase().startsWith("s3://"));
+const storageKindLabel = computed(() => (isS3.value ? t("对象存储") : isPack.value ? t("压缩包") : t("本地目录")));
+const packActive = computed(() => packJob.value?.status === "running");
+const packDone = computed(() => packJob.value?.status === "done");
+const packFailed = computed(() => packJob.value?.status === "failed");
 const uploadActive = computed(() => uploadJob.value?.status === "running" || uploadJob.value?.status === "verifying");
 const uploadPercent = computed(() => {
   const j = uploadJob.value;
@@ -29,7 +39,8 @@ const uploadPercent = computed(() => {
   return Math.min(100, Math.round((j.processed_files / j.total_files) * 100));
 });
 const targetUploadURL = computed(() => {
-  const prefix = [s3Prefix.value.replace(/^\/+|\/+$/g, ""), props.detail.game.key].filter(Boolean).join("/");
+  const object = isPack.value ? `${props.detail.game.key}.rmopk` : props.detail.game.key;
+  const prefix = [s3Prefix.value.replace(/^\/+|\/+$/g, ""), object].filter(Boolean).join("/");
   return `s3://${s3Bucket.value}/${prefix}`;
 });
 
@@ -39,6 +50,19 @@ function uploadStatusLabel(status: string): string {
       return t("上传中");
     case "verifying":
       return t("校验中");
+    case "done":
+      return t("已完成");
+    case "failed":
+      return t("失败");
+    default:
+      return status;
+  }
+}
+
+function packStatusLabel(status: string): string {
+  switch (status) {
+    case "running":
+      return t("打包中");
     case "done":
       return t("已完成");
     case "failed":
@@ -69,6 +93,75 @@ function stopUploadPolling() {
 function startUploadPolling() {
   stopUploadPolling();
   uploadTimer = window.setInterval(() => void pollUploadJob(), 1000);
+}
+
+function stopPackPolling() {
+  if (packTimer !== undefined) {
+    window.clearInterval(packTimer);
+    packTimer = undefined;
+  }
+}
+
+function startPackPolling() {
+  stopPackPolling();
+  packTimer = window.setInterval(() => void pollPackJob(), 1000);
+}
+
+async function pollPackJob() {
+  try {
+    const res = await api<{ job: PackJob | null }>(`/admin/games/${props.id}/pack`);
+    packJob.value = res.job;
+  } catch {
+    return;
+  }
+  const j = packJob.value;
+  if (!j) {
+    stopPackPolling();
+    return;
+  }
+  if (j.status === "running") return;
+  stopPackPolling();
+  if (j.status === "done") {
+    ElMessage.success(t("已转换为压缩包"));
+    emit("changed");
+  } else if (j.status === "failed") {
+    ElMessage.error(j.error || t("转换为压缩包失败"));
+  }
+}
+
+async function loadPackJob() {
+  if (!props.detail.is_admin) return;
+  try {
+    const res = await api<{ job: PackJob | null }>(`/admin/games/${props.id}/pack`);
+    packJob.value = res.job;
+    if (packJob.value && packJob.value.status === "running") startPackPolling();
+  } catch {
+    /* ignore */
+  }
+}
+
+async function startPack() {
+  try {
+    await ElMessageBox.confirm(
+      t(
+        "将把本地游戏目录打包为 .rmopk 文件（跳过 save/、cheat-settings/ 与隐藏/节点模块）并切换到压缩包存储。原目录会完整保留但切换后不再读取；“导入原目录存档”会不可用。"
+      ),
+      t("转换为压缩包"),
+      { type: "warning", confirmButtonText: t("开始转换"), cancelButtonText: t("取消") }
+    );
+  } catch {
+    return;
+  }
+  packStarting.value = true;
+  try {
+    const res = await api<{ job: PackJob }>(`/admin/games/${props.id}/pack`, { method: "POST" });
+    packJob.value = res.job;
+    if (res.job && res.job.status === "running") startPackPolling();
+  } catch (e: any) {
+    ElMessage.error(e?.message || t("启动打包任务失败"));
+  } finally {
+    packStarting.value = false;
+  }
 }
 
 async function pollUploadJob() {
@@ -112,14 +205,17 @@ async function startUpload() {
     return;
   }
   try {
-    await ElMessageBox.confirm(
-      t(
-        "将把本地游戏运行文件上传到 {target} 并切换到对象存储。本地原目录会完整保留；切换后“导入原目录存档”将不可用，如需导入桌面存档请先完成。",
-        { target: targetUploadURL.value }
-      ),
-      t("上传到对象存储"),
-      { type: "warning", confirmButtonText: t("开始上传"), cancelButtonText: t("取消") }
-    );
+    const message = isPack.value
+      ? t("将把本地 .rmopk 压缩包作为单个对象上传到 {target} 并切换到对象存储读取；原压缩包文件会保留。", { target: targetUploadURL.value })
+      : t(
+          "将把本地游戏运行文件上传到 {target} 并切换到对象存储。本地原目录会完整保留；切换后“导入原目录存档”将不可用，如需导入桌面存档请先完成。",
+          { target: targetUploadURL.value }
+        );
+    await ElMessageBox.confirm(message, t("上传到对象存储"), {
+      type: "warning",
+      confirmButtonText: t("开始上传"),
+      cancelButtonText: t("取消"),
+    });
   } catch {
     return;
   }
@@ -153,8 +249,12 @@ async function checkStorage() {
 onMounted(() => {
   void loadStorageInfo();
   void loadUploadJob();
+  void loadPackJob();
 });
-onUnmounted(stopUploadPolling);
+onUnmounted(() => {
+  stopUploadPolling();
+  stopPackPolling();
+});
 
 const events = ref<EventItem[]>([]);
 const eventLevel = ref("all");
@@ -380,15 +480,26 @@ watch(
           type="primary"
           plain
           :loading="importingLocal"
-          :disabled="detail.root_exists === false || isS3"
-          :title="isS3 ? t('已切换到对象存储后不能再从本地原目录导入存档') : ''"
+          :disabled="detail.root_exists === false || isS3 || isPack"
+          :title="isS3 || isPack ? t('已切换到对象存储或压缩包后不能再从本地原目录导入存档') : ''"
           @click="importLocalSaves"
         >
           <el-icon><FolderOpened /></el-icon>
           <span>{{ t("导入原目录存档") }}</span>
         </el-button>
         <el-button
-          v-if="!isS3"
+          v-if="!isS3 && !isPack"
+          type="primary"
+          plain
+          :loading="packStarting"
+          :disabled="packActive || detail.root_exists === false"
+          @click="startPack"
+        >
+          <el-icon><Files /></el-icon>
+          <span>{{ t("转换为压缩包") }}</span>
+        </el-button>
+        <el-button
+          v-if="!isS3 && !packOnS3"
           type="primary"
           plain
           :loading="uploadStarting"
@@ -405,11 +516,11 @@ watch(
       <div>
         <dt>{{ t("存储类型") }}</dt>
         <dd>
-          <span class="storage-pill" :class="{ s3: isS3 }">{{ isS3 ? t("对象存储") : t("本地目录") }}</span>
+          <span class="storage-pill" :class="{ s3: isS3, pack: isPack }">{{ storageKindLabel }}</span>
         </dd>
       </div>
       <div>
-        <dt>{{ isS3 ? t("对象存储地址") : t("原始目录") }}</dt>
+        <dt>{{ isS3 || packOnS3 ? t("对象存储地址") : isPack ? t("压缩包路径") : t("原始目录") }}</dt>
         <dd class="mono">{{ detail.game.root_path }}</dd>
       </div>
       <div>
@@ -438,9 +549,37 @@ watch(
     <p v-if="isS3" class="storage-switch-note">
       {{ t("该游戏当前从对象存储读取文件资源；本地原目录已保留但不再被读取，云端存档仍保存在服务器数据库中。") }}
     </p>
+    <p v-else-if="packOnS3" class="storage-switch-note">
+      {{ t("该游戏当前从对象存储中的单个 .rmopk 压缩包按需读取文件资源；云端存档仍保存在服务器数据库中。") }}
+    </p>
+    <p v-else-if="isPack" class="storage-switch-note">
+      {{ t("该游戏当前从本地 .rmopk 压缩包读取文件资源；原目录已保留但不再被读取，云端存档仍保存在服务器数据库中。") }}
+    </p>
     <p v-else-if="!s3Configured" class="storage-switch-note">
       {{ t("对象存储未配置，无法上传或登记 S3 游戏；本地游戏不受影响。") }}
     </p>
+    <div v-if="packJob" class="storage-upload-card" :class="packJob.status">
+      <div class="upload-head">
+        <span class="upload-title">{{ t("转换为压缩包") }} · {{ packStatusLabel(packJob.status) }}</span>
+        <span class="upload-target mono">{{ packJob.output_path }}</span>
+      </div>
+      <el-progress
+        :percentage="packDone ? 100 : 0"
+        :indeterminate="packActive"
+        :duration="2"
+        :status="packDone ? 'success' : packFailed ? 'exception' : undefined"
+        :stroke-width="10"
+      />
+      <div class="upload-stats">
+        <span>{{ t("已处理 {n} 个文件", { n: packJob.processed_files }) }}</span>
+        <span>{{ formatBytes(packJob.processed_bytes) }}</span>
+        <span v-if="packDone">{{ t("包体 {size}", { size: formatBytes(packJob.stored_bytes) }) }}</span>
+      </div>
+      <p v-if="packDone" class="upload-note">
+        {{ t("已完成 {files} 个文件，原始 {orig} → 包体 {pack}", { files: packJob.total_files, orig: formatBytes(packJob.total_bytes), pack: formatBytes(packJob.stored_bytes) }) }}
+      </p>
+      <p v-if="packFailed && packJob.error" class="upload-error">{{ packJob.error }}</p>
+    </div>
     <div v-if="uploadJob" class="storage-upload-card" :class="uploadJob.status">
       <div class="upload-head">
         <span class="upload-title">{{ t("对象存储上传") }} · {{ uploadStatusLabel(uploadJob.status) }}</span>
@@ -629,6 +768,11 @@ watch(
   color: #9fdcff;
   border-color: rgba(100, 190, 255, 0.35);
   background: rgba(80, 160, 255, 0.12);
+}
+.storage-pill.pack {
+  color: #b6e3a1;
+  border-color: rgba(120, 200, 120, 0.35);
+  background: rgba(90, 180, 90, 0.12);
 }
 .storage-switch-note {
   margin: 12px 0 0;

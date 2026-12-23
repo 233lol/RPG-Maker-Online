@@ -225,10 +225,14 @@ func (s *Store) cacheGameLocked(g Game) {
 func (s *Store) CreateGame(g Game) (Game, error) {
 	ts := now()
 	g.StorageKind = normalizeStorageKind(g.StorageKind)
-	if g.StorageKind == storageKindS3() {
+	switch g.StorageKind {
+	case storageKindS3():
 		g.S3Prefix = normalizeObjectPrefix(g.S3Prefix)
 		g.WebPrefix = normalizeObjectPrefix(g.WebPrefix)
-	} else {
+	case storageKindPack():
+		g.WebPrefix = normalizeObjectPrefix(g.WebPrefix)
+		g.S3Prefix = normalizeObjectPrefix(g.S3Prefix)
+	default:
 		g.StorageKind = storageKindLocal()
 	}
 	err := s.db.QueryRow(`INSERT INTO games(key,name,engine,root_path,web_root,title,version,icon_path,description,tags,enabled,storage_kind,s3_bucket,s3_prefix,web_prefix,created_at,updated_at)
@@ -313,6 +317,42 @@ func (s *Store) SwitchGameStorage(id int64, bucket, prefix, webPrefix, rootPath,
 	}
 	res, err := tx.Exec(`UPDATE games SET storage_kind=?, s3_bucket=?, s3_prefix=?, web_prefix=?, root_path=?, web_root=?, updated_at=? WHERE id=?`,
 		storageKindS3(), bucket, prefix, webPrefix, rootPath, webRoot, ts, id)
+	if err != nil {
+		return err
+	}
+	if n, _ := res.RowsAffected(); n == 0 {
+		return errNotFound
+	}
+	if err := tx.Commit(); err != nil {
+		return err
+	}
+	s.invalidateGameCache()
+	return nil
+}
+
+// SwitchGameStoragePack atomically switches a game to the custom pack format
+// (local file or a single S3 object). Original game directories are left
+// untouched.
+func (s *Store) SwitchGameStoragePack(id int64, rootPath, webRoot, webPrefix string) error {
+	webPrefix = normalizeObjectPrefix(webPrefix)
+	tx, err := s.db.Begin()
+	if err != nil {
+		return err
+	}
+	defer tx.Rollback()
+	var updatedAt int64
+	if err := tx.QueryRow(`SELECT updated_at FROM games WHERE id=?`, id).Scan(&updatedAt); err != nil {
+		if errors.Is(err, sql.ErrNoRows) {
+			return errNotFound
+		}
+		return err
+	}
+	ts := now()
+	if ts <= updatedAt {
+		ts = updatedAt + 1
+	}
+	res, err := tx.Exec(`UPDATE games SET storage_kind=?, s3_bucket=?, s3_prefix=?, web_prefix=?, root_path=?, web_root=?, updated_at=? WHERE id=?`,
+		storageKindPack(), "", "", webPrefix, rootPath, webRoot, ts, id)
 	if err != nil {
 		return err
 	}

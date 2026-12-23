@@ -47,6 +47,7 @@ type Config struct {
 	PlaytimeRetentionDays int
 	AuditRetentionDays    int
 	BackupDir             string
+	PackDir               string
 	BackupHours           int
 	BackupKeep            int
 	BootLazyMiB           int
@@ -204,6 +205,7 @@ func loadConfig() Config {
 	flag.IntVar(&cfg.PlaytimeRetentionDays, "playtime-retention-days", envNonNegInt("RMO_PLAYETIME_RETENTION_DAYS", 400), "delete daily playtime rows older than this many days (0 keeps all)")
 	flag.IntVar(&cfg.AuditRetentionDays, "audit-retention-days", envNonNegInt("RMO_AUDIT_RETENTION_DAYS", 0), "delete audit log entries older than this many days (0 keeps only the latest 5000 rows)")
 	flag.StringVar(&cfg.BackupDir, "backup-dir", env("RMO_BACKUP_DIR", ""), "directory for automatic backups (default <data>/backups)")
+	flag.StringVar(&cfg.PackDir, "pack-dir", env("RMO_PACK_DIR", ""), "directory for converted .rmopk game packs (default <data>/packs)")
 	flag.IntVar(&cfg.BackupHours, "backup-hours", envNonNegInt("RMO_BACKUP_HOURS", 24), "automatic database backup interval in hours (0 disables)")
 	flag.IntVar(&cfg.BackupKeep, "backup-keep", envInt("RMO_BACKUP_KEEP", 7), "number of automatic database backups to keep")
 	flag.IntVar(&cfg.BootLazyMiB, "boot-lazy-mb", envInt("RMO_BOOT_LAZY_MB", 2), "total save size threshold (MiB) for lazy boot save loading")
@@ -297,6 +299,11 @@ func loadConfig() Config {
 		cfg.BackupDir = filepath.Join(cfg.DataDir, "backups")
 	} else if abs, err := filepath.Abs(cfg.BackupDir); err == nil {
 		cfg.BackupDir = abs
+	}
+	if cfg.PackDir == "" {
+		cfg.PackDir = filepath.Join(cfg.DataDir, "packs")
+	} else if abs, err := filepath.Abs(cfg.PackDir); err == nil {
+		cfg.PackDir = abs
 	}
 	if cfg.CheatDir != "" {
 		if abs, err := filepath.Abs(cfg.CheatDir); err == nil {
@@ -401,6 +408,12 @@ func (c Config) pathRoutingEnabled() bool {
 func (c Config) gamePathPrefix() string { return normalizeGamePathPrefix(c.GamePathPrefix) }
 
 func (c Config) sessionTTL() time.Duration { return time.Duration(c.SessionTTLDays) * 24 * time.Hour }
+func (c Config) packDir() string {
+	if c.PackDir != "" {
+		return c.PackDir
+	}
+	return filepath.Join(c.DataDir, "packs")
+}
 func (c Config) storageLimits() StorageLimits {
 	valueKB := c.StorageMaxValueKB
 	if valueKB <= 0 {

@@ -602,7 +602,15 @@ func (s *s3GameFS) List(ctx context.Context, rel string) ([]gameDirEntry, error)
 // listPrefixes returns immediate child "directories" (CommonPrefixes) under
 // prefix. It is used by the S3 game scanner before deciding to descend.
 func (s *s3Service) listChildPrefixes(ctx context.Context, bucket, prefix string) ([]string, error) {
+	prefixes, _, err := s.listChildPrefixesAndPacks(ctx, bucket, prefix)
+	return prefixes, err
+}
+
+// listChildPrefixesAndPacks lists immediate child directory prefixes and
+// immediate .rmopk pack objects under prefix.
+func (s *s3Service) listChildPrefixesAndPacks(ctx context.Context, bucket, prefix string) ([]string, []string, error) {
 	var out []string
+	var packs []string
 	var token *string
 	for {
 		input := &s3.ListObjectsV2Input{
@@ -615,7 +623,7 @@ func (s *s3Service) listChildPrefixes(ctx context.Context, bucket, prefix string
 		}
 		res, err := s.client.ListObjectsV2(ctx, input)
 		if err != nil {
-			return nil, classifyS3Error(err)
+			return nil, nil, classifyS3Error(err)
 		}
 		for _, cp := range res.CommonPrefixes {
 			p := strings.TrimSuffix(aws.ToString(cp.Prefix), "/")
@@ -623,11 +631,19 @@ func (s *s3Service) listChildPrefixes(ctx context.Context, bucket, prefix string
 				out = append(out, p)
 			}
 		}
+		for _, obj := range res.Contents {
+			key := aws.ToString(obj.Key)
+			if key == "" || strings.HasSuffix(key, "/") || !strings.HasSuffix(strings.ToLower(key), ".rmopk") {
+				continue
+			}
+			packs = append(packs, key)
+		}
 		if !aws.ToBool(res.IsTruncated) || res.NextContinuationToken == nil {
 			break
 		}
 		token = res.NextContinuationToken
 	}
 	sort.Strings(out)
-	return out, nil
+	sort.Strings(packs)
+	return out, packs, nil
 }

@@ -40,7 +40,7 @@ export interface GameSummary {
   tags: string;
   enabled: boolean;
   access_mode?: "public" | "restricted" | string;
-  storage_kind?: "local" | "s3" | string;
+  storage_kind?: "local" | "s3" | "pack" | string;
   has_icon: boolean;
   favorite: boolean;
   last_played_at: number | null;
@@ -120,7 +120,7 @@ export interface GameFull {
   tags: string;
   enabled: boolean;
   access_mode?: string;
-  storage_kind?: "local" | "s3" | string;
+  storage_kind?: "local" | "s3" | "pack" | string;
   s3_bucket?: string;
   s3_prefix?: string;
   web_prefix?: string;
@@ -295,9 +295,25 @@ export interface Candidate {
   game_id?: number;
   game_key?: string;
   directory: string;
-  storage_kind?: "local" | "s3" | string;
+  storage_kind?: "local" | "s3" | "pack" | string;
   s3_bucket?: string;
   s3_prefix?: string;
+}
+
+export interface PackJob {
+  game_id: number;
+  game_name: string;
+  status: "running" | "done" | "failed" | string;
+  output_path: string;
+  processed_files: number;
+  processed_bytes: number;
+  total_files: number;
+  total_bytes: number;
+  stored_bytes: number;
+  web_root?: string;
+  error?: string;
+  started_at: number;
+  finished_at?: number;
 }
 
 export interface AdminInfo {
@@ -315,6 +331,7 @@ export interface AdminInfo {
   s3_bucket?: string;
   s3_prefix?: string;
   s3_path_style?: boolean;
+  pack_dir?: string;
 }
 
 export interface StorageCheck {

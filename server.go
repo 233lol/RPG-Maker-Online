@@ -35,6 +35,9 @@ type App struct {
 	s3               *s3Service
 	uploadMu         sync.Mutex
 	uploadJobs       map[int64]*s3UploadJob
+	packCache        *packRuntimeCache
+	packMu           sync.Mutex
+	packJobs         map[int64]*packJob
 }
 
 func (a *App) getCachedSummary(key string) (SaveSummary, bool) {
@@ -62,6 +65,9 @@ func (a *App) clearGameCaches() {
 	}
 	if a.s3 != nil {
 		a.s3.clearCaches()
+	}
+	if a.packCache != nil {
+		a.packCache.clear()
 	}
 }
 
@@ -105,6 +111,8 @@ func NewApp(cfg Config, store *Store) (*App, error) {
 		loginAttempts:    map[string]*loginAttempt{},
 		registerAttempts: map[string][]time.Time{},
 		uploadJobs:       map[int64]*s3UploadJob{},
+		packCache:        newPackRuntimeCache(cfg),
+		packJobs:         map[int64]*packJob{},
 	}
 	if cfg.s3Configured() {
 		svc, err := newS3Service(cfg)
@@ -335,6 +343,9 @@ func (a *App) serveSPA(w http.ResponseWriter, r *http.Request) {
 }
 
 func main() {
+	if len(os.Args) > 1 && os.Args[1] == "pack" {
+		os.Exit(runPackCLI(os.Args[2:]))
+	}
 	cfg := loadConfig()
 	if err := os.MkdirAll(cfg.DataDir, 0o755); err != nil {
 		log.Fatalf("create data dir: %v", err)

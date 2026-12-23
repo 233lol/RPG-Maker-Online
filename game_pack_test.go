@@ -1,0 +1,579 @@
+package main
+
+import (
+	"archive/tar"
+	"archive/zip"
+	"bytes"
+	"compress/gzip"
+	"context"
+	"encoding/base64"
+	"encoding/json"
+	"errors"
+	"io"
+	"net/http"
+	"os"
+	"path/filepath"
+	"strings"
+	"testing"
+	"time"
+)
+
+func writePackForTest(t *testing.T, dir, out, compress string) packBuildResult {
+	t.Helper()
+	res, err := PackToFile(context.Background(), dir, out, packBuildOptions{
+		Write: packWriteOptions{Compress: compress},
+		Force: true,
+	})
+	if err != nil {
+		t.Fatalf("PackToFile(%s): %v", dir, err)
+	}
+	return res
+}
+
+func TestPackFormatRoundTripRangesAndValidation(t *testing.T) {
+	base := t.TempDir()
+	pack := filepath.Join(base, "roundtrip.rmopk")
+	w, err := newPackWriter(pack, packWriteOptions{Compress: "all"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	text := strings.Repeat("RPG Maker pack data 0123456789\n", 2000)
+	files := map[string]string{
+		"package.json":                `{"name":"demo","version":"1.2.3"}`,
+		"www/index.html":              "<html><body>demo</body></html>",
+		"www/js/rpg_core.js":          "window.RPGMAKER_NAME='MV';",
+		"www/data/Actors.json":        strings.Repeat("[1,2,3,4,5,6,7,8,9,0]", 500),
+		"www/data/MapInfos.json":      `[null,{"id":1,"name":"Start"}]`,
+		"www/img/pics/中文 图片.png":      string(bytes.Repeat([]byte{0x89, 0x50, 0x4e, 0x47, 0, 1, 2, 3}, 100)),
+		"www/audio/bgm.ogg":           text,
+		"www/js/plugins/sub/extra.js": "console.log('x');",
+	}
+	names := make([]string, 0, len(files))
+	for name := range files {
+		names = append(names, name)
+	}
+	// Deterministic writing order; index is sorted on write anyway.
+	for _, name := range names {
+		data := []byte(files[name])
+		if err := w.Add(name, time.Unix(1700000000, 0), int64(len(data)), bytes.NewReader(data)); err != nil {
+			t.Fatalf("Add %s: %v", name, err)
+		}
+	}
+	if err := w.Close(); err != nil {
+		t.Fatal(err)
+	}
+
+	// Verify footer/index metadata and compression presence through writer API.
+	ctx := context.Background()
+	src := newLocalPackSource(pack)
+	cache := newPackRuntimeCache(Config{})
+	gfs := newPackGameFS(src, cache, "www", 0)
+	for name, body := range files {
+		rel := name
+		got, err := gfs.ReadFile(ctx, rel, 1<<20)
+		if err != nil {
+			t.Fatalf("ReadFile(%s): %v", rel, err)
+		}
+		if string(got) != body {
+			t.Fatalf("ReadFile(%s) mismatch (len %d vs %d)", rel, len(got), len(body))
+		}
+		info, err := gfs.Stat(ctx, rel)
+		if err != nil || info.Size != int64(len(body)) || info.ETag == "" {
+			t.Fatalf("Stat(%s) = %+v err=%v", rel, info, err)
+		}
+		// Full and middle ranges, including zstd entries (offset skipping).
+		for _, rng := range [][2]int64{{0, 1}, {1, 7}, {int64(len(body)) / 3, 11}, {int64(len(body)) - 1, 1}} {
+			if rng[1] <= 0 || rng[0] >= int64(len(body)) {
+				continue
+			}
+			length := rng[1]
+			if rng[0]+length > int64(len(body)) {
+				length = int64(len(body)) - rng[0]
+			}
+			rc, _, err := gfs.Open(ctx, rel, rng[0], length)
+			if err != nil {
+				t.Fatalf("Open(%s,%d,%d): %v", rel, rng[0], length, err)
+			}
+			data, err := io.ReadAll(rc)
+			rc.Close()
+			if err != nil {
+				t.Fatalf("read range %s: %v", rel, err)
+			}
+			if string(data) != body[rng[0]:rng[0]+length] {
+				t.Fatalf("range %s[%d:%d] mismatch: %q vs %q", rel, rng[0], length, data, body[rng[0]:rng[0]+length])
+			}
+		}
+	}
+	if _, err := gfs.ReadFile(ctx, "missing.txt", 100); !errors.Is(err, errGameFileNotFound) {
+		t.Fatalf("missing entry error = %v", err)
+	}
+	rootList, err := gfs.List(ctx, "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	foundPkg := false
+	foundWWW := false
+	for _, e := range rootList {
+		if e.Name == "package.json" && !e.IsDir {
+			foundPkg = true
+		}
+		if e.Name == "www" && e.IsDir {
+			foundWWW = true
+		}
+	}
+	if !foundPkg || !foundWWW {
+		t.Fatalf("root list = %+v", rootList)
+	}
+	pics, err := gfs.List(ctx, "www/img/pics")
+	if err != nil || len(pics) != 1 || pics[0].Name != "中文 图片.png" || pics[0].IsDir {
+		t.Fatalf("pics list = %+v err=%v", pics, err)
+	}
+	if _, err := gfs.List(ctx, "www/nope"); !errors.Is(err, errGameFileNotFound) {
+		t.Fatalf("missing list error = %v", err)
+	}
+
+	// Invalid names in the index are rejected by the parser.
+	bad := encodePackIndex([]packEntry{{Name: "../evil", Method: packMethodStore, Offset: packHeaderSize, CompSize: 1, Size: 1}})
+	if _, err := parsePackIndex(bad, 100); err == nil {
+		t.Fatal("parsePackIndex accepted traversal entry")
+	}
+	// Corrupted index CRC is rejected.
+	raw, err := os.ReadFile(pack)
+	if err != nil {
+		t.Fatal(err)
+	}
+	raw[len(raw)-10] ^= 0xff
+	badPack := filepath.Join(base, "corrupt.rmopk")
+	if err := os.WriteFile(badPack, raw, 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := loadPackIndex(ctx, newLocalPackSource(badPack), nil); err == nil {
+		t.Fatal("corrupt index was accepted")
+	}
+	// Replacing a pack at the same path invalidates the local cache.
+	newPack := filepath.Join(base, "replace.rmopk")
+	w2, err := newPackWriter(newPack, packWriteOptions{Compress: "none"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	_ = w2.Add("index.html", time.Unix(1, 0), 5, strings.NewReader("first"))
+	if err := w2.Close(); err != nil {
+		t.Fatal(err)
+	}
+	src2 := newLocalPackSource(newPack)
+	gfs2 := newPackGameFS(src2, cache, "", 0)
+	if b, err := gfs2.ReadFile(ctx, "index.html", 100); err != nil || string(b) != "first" {
+		t.Fatalf("first read = %q err=%v", b, err)
+	}
+	w3, err := newPackWriter(newPack, packWriteOptions{Compress: "none"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	_ = w3.Add("index.html", time.Unix(2, 0), 6, strings.NewReader("second"))
+	_ = w3.Add("extra.txt", time.Unix(2, 0), 1, strings.NewReader("x"))
+	if err := w3.Close(); err != nil {
+		t.Fatal(err)
+	}
+	if b, err := gfs2.ReadFile(ctx, "index.html", 100); err != nil || string(b) != "second" {
+		t.Fatalf("replaced read = %q err=%v", b, err)
+	}
+}
+
+func TestPackDirectoryConversionScanRegisterServeRefresh(t *testing.T) {
+	env := newTestEnv(t)
+	env.setupAndRegister()
+	localID := env.game.ID
+	cookie := []*http.Cookie{env.cookie}
+
+	// Converter rejects a directory without a game.
+	emptyDir := t.TempDir()
+	if _, err := PackToFile(context.Background(), emptyDir, filepath.Join(t.TempDir(), "none.rmopk"), packBuildOptions{}); !errors.Is(err, errPackNoGame) {
+		t.Fatalf("empty dir conversion error = %v", err)
+	}
+	// Simple tar and tar.gz archives are accepted; wrapper directories are stripped.
+	buildTar := func(gz bool) string {
+		var buf bytes.Buffer
+		var gzr *gzip.Writer
+		target := &buf
+		if gz {
+			gzr = gzip.NewWriter(&buf)
+			target = nil
+			_ = target
+		}
+		var tw *tar.Writer
+		if gz {
+			tw = tar.NewWriter(gzr)
+		} else {
+			tw = tar.NewWriter(&buf)
+		}
+		add := func(name, body string) {
+			_ = tw.WriteHeader(&tar.Header{Name: name, Mode: 0o644, Size: int64(len(body))})
+			_, _ = tw.Write([]byte(body))
+		}
+		add("WrapperGame/www/index.html", "<html></html>")
+		add("WrapperGame/www/js/rpg_core.js", "window.RPGMAKER_NAME='MV';")
+		add("WrapperGame/www/data/System.json", `{"gameTitle":"Tar Game"}`)
+		add("WrapperGame/save/file1.rpgsave", "desktop save")
+		_ = tw.Close()
+		if gzr != nil {
+			_ = gzr.Close()
+		}
+		ext := ".tar"
+		if gz {
+			ext = ".tar.gz"
+		}
+		path := filepath.Join(t.TempDir(), "wrapped"+ext)
+		if err := os.WriteFile(path, buf.Bytes(), 0o644); err != nil {
+			t.Fatal(err)
+		}
+		return path
+	}
+	for _, src := range []string{buildTar(false), buildTar(true)} {
+		out := filepath.Join(t.TempDir(), "tarout.rmopk")
+		res, err := PackToFile(context.Background(), src, out, packBuildOptions{Write: packWriteOptions{Compress: "auto"}})
+		if err != nil {
+			t.Fatalf("tar conversion %s: %v", src, err)
+		}
+		if res.WebPrefix != "www" || res.Engine != "mv" || res.ArchivePrefix != "WrapperGame" || res.Name != "Tar Game" {
+			t.Fatalf("tar conversion result = %+v", res)
+		}
+		idx, err := loadPackIndex(context.Background(), newLocalPackSource(out), nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if _, ok := idx.lookup("www/index.html"); !ok {
+			t.Fatalf("tar pack missing stripped index: %+v", idx.names)
+		}
+		if _, ok := idx.lookup("save/file1.rpgsave"); ok {
+			t.Fatal("tar pack should skip desktop save folder")
+		}
+	}
+
+	// Build a zip with a wrapper, a Chinese filename, and junk that must be skipped.
+	zipPath := filepath.Join(t.TempDir(), "wrapped.zip")
+	zf, err := os.Create(zipPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	zw := zip.NewWriter(zf)
+	addZip := func(name, body string) {
+		h := &zip.FileHeader{Name: name, Method: zip.Deflate}
+		w, err := zw.CreateHeader(h)
+		if err != nil {
+			t.Fatal(err)
+		}
+		_, _ = w.Write([]byte(body))
+	}
+	addZip("ZipWrapper/www/index.html", "<html></html>")
+	addZip("ZipWrapper/www/js/rpg_core.js", "window.RPGMAKER_NAME='MV';")
+	addZip("ZipWrapper/www/data/System.json", `{"gameTitle":"Zip Game"}`)
+	addZip("ZipWrapper/www/img/中文.png", "png")
+	addZip("ZipWrapper/save/file1.rpgsave", "save")
+	addZip("__MACOSX/._index.html", "junk")
+	if err := zw.Close(); err != nil {
+		t.Fatal(err)
+	}
+	if err := zf.Close(); err != nil {
+		t.Fatal(err)
+	}
+	zipOut := filepath.Join(t.TempDir(), "zipout.rmopk")
+	zipRes, err := PackToFile(context.Background(), zipPath, zipOut, packBuildOptions{Write: packWriteOptions{Compress: "auto"}})
+	if err != nil {
+		t.Fatalf("zip conversion: %v", err)
+	}
+	if zipRes.WebPrefix != "www" || zipRes.ArchivePrefix != "ZipWrapper" || zipRes.Name != "Zip Game" {
+		t.Fatalf("zip conversion result = %+v", zipRes)
+	}
+
+	// Convert the real fixture directory to a pack and register it from a scan.
+	packDir := filepath.Join(filepath.Dir(env.gameDir), "packs")
+	if err := os.MkdirAll(packDir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	packPath := filepath.Join(packDir, "FixtureGame.rmopk")
+	res := writePackForTest(t, env.gameDir, packPath, "auto")
+	if res.Engine != "mv" || res.WebPrefix != "www" || res.Files == 0 || res.ArchivePrefix != "" {
+		t.Fatalf("fixture pack result = %+v", res)
+	}
+	if _, err := os.Stat(filepath.Join(packDir, "nope.rmopk")); err == nil {
+		t.Fatal("unexpected output")
+	}
+
+	scanRes := env.request(http.MethodPost, "localhost", "/api/v1/admin/scan",
+		jsonBody(t, map[string]string{"source": "local", "path": packDir}), cookie, jsonHeaders())
+	if scanRes.StatusCode != 200 {
+		t.Fatalf("scan status=%d body=%s", scanRes.StatusCode, readBody(t, scanRes))
+	}
+	var scan struct {
+		Candidates []GameCandidate `json:"candidates"`
+	}
+	_ = json.NewDecoder(scanRes.Body).Decode(&scan)
+	scanRes.Body.Close()
+	if len(scan.Candidates) != 1 {
+		t.Fatalf("scan candidates = %+v", scan.Candidates)
+	}
+	cand := scan.Candidates[0]
+	if cand.StorageKind != "pack" || cand.Engine != "mv" || cand.Path != mustCanonical(t, packPath) || cand.WebRoot != "www" {
+		t.Fatalf("unexpected pack candidate: %+v", cand)
+	}
+
+	regRes := env.request(http.MethodPost, "localhost", "/api/v1/admin/games",
+		jsonBody(t, map[string]any{"paths": []string{cand.Path}}), cookie, jsonHeaders())
+	if regRes.StatusCode != 200 {
+		t.Fatalf("register status=%d body=%s", regRes.StatusCode, readBody(t, regRes))
+	}
+	var reg struct {
+		Added []Game `json:"added"`
+	}
+	_ = json.NewDecoder(regRes.Body).Decode(&reg)
+	regRes.Body.Close()
+	if len(reg.Added) != 1 {
+		t.Fatalf("registered games = %+v", reg)
+	}
+	pg := reg.Added[0]
+	if pg.StorageKind != "pack" || pg.RootPath != cand.Path || pg.WebPrefix != "www" || !strings.Contains(pg.WebRoot, "!/www") {
+		t.Fatalf("registered pack game = %+v", pg)
+	}
+	if pg.ID == localID {
+		t.Fatal("pack registration unexpectedly reused local game")
+	}
+
+	// Detail/status endpoints check pack availability.
+	detailRes := env.request(http.MethodGet, "localhost", "/api/v1/games/"+jsonNumber(pg.ID), nil, cookie, nil)
+	var detail struct {
+		Game       Game `json:"game"`
+		RootExists bool `json:"root_exists"`
+	}
+	_ = json.NewDecoder(detailRes.Body).Decode(&detail)
+	detailRes.Body.Close()
+	if detailRes.StatusCode != 200 || !detail.RootExists || detail.Game.StorageKind != "pack" {
+		t.Fatalf("pack detail status=%d detail=%+v", detailRes.StatusCode, detail)
+	}
+	checkRes := env.request(http.MethodGet, "localhost", "/api/v1/admin/games/"+jsonNumber(pg.ID)+"/check-storage", nil, cookie, nil)
+	var chk StorageCheck
+	_ = json.NewDecoder(checkRes.Body).Decode(&chk)
+	checkRes.Body.Close()
+	if !chk.OK || chk.StorageKind != "pack" {
+		t.Fatalf("pack check-storage = %+v", chk)
+	}
+
+	// Launch and serve files over the runtime host.
+	env.game = pg
+	_, rt := env.launchRuntime()
+	host := pg.Key + ".localhost"
+	rc := []*http.Cookie{rt}
+	resp := env.request(http.MethodGet, host, "/", nil, rc, nil)
+	htmlBody := readBody(t, resp)
+	if resp.StatusCode != 200 || !strings.Contains(htmlBody, "/_rmo/boot.js?v=") || !strings.Contains(htmlBody, "js/rpg_core.js") {
+		t.Fatalf("pack injected index status=%d body=%s", resp.StatusCode, htmlBody)
+	}
+	resp = env.request(http.MethodGet, host, "/js/plugin.js", nil, rc, nil)
+	if resp.StatusCode != 200 || readBody(t, resp) != "console.log('plugin');" {
+		t.Fatalf("pack asset status=%d", resp.StatusCode)
+	}
+	resp = env.request(http.MethodGet, host, "/data/Actors.json", nil, rc, map[string]string{"Range": "bytes=0-10"})
+	rangeBody := readBody(t, resp)
+	if resp.StatusCode != http.StatusPartialContent || !strings.HasPrefix(rangeBody, `[null,{"na`) {
+		t.Fatalf("pack range status=%d body=%q", resp.StatusCode, rangeBody)
+	}
+	// Desktop save inside the original directory was skipped from the pack.
+	resp = env.request(http.MethodGet, host, "/save/file9.rpgsave", nil, rc, nil)
+	resp.Body.Close()
+	if resp.StatusCode != http.StatusNotFound {
+		t.Fatalf("save path status=%d, want 404", resp.StatusCode)
+	}
+
+	// Refresh re-reads metadata from the pack.
+	refreshRes := env.request(http.MethodPost, "localhost", "/api/v1/admin/games/"+jsonNumber(pg.ID)+"/refresh", nil, cookie, jsonHeaders())
+	if refreshRes.StatusCode != 200 {
+		t.Fatalf("refresh pack status=%d body=%s", refreshRes.StatusCode, readBody(t, refreshRes))
+	}
+	refreshRes.Body.Close()
+	refreshed, _ := env.store.GetGame(pg.ID)
+	if refreshed.Name != pg.Name || refreshed.StorageKind != "pack" || refreshed.WebPrefix != "www" {
+		t.Fatalf("refreshed pack game = %+v", refreshed)
+	}
+
+	// Web conversion of an existing local game directory.
+	packRes := env.request(http.MethodPost, "localhost", "/api/v1/admin/games/"+jsonNumber(localID)+"/pack", nil, cookie, jsonHeaders())
+	if packRes.StatusCode != 202 {
+		t.Fatalf("start pack job status=%d body=%s", packRes.StatusCode, readBody(t, packRes))
+	}
+	packRes.Body.Close()
+	var job PackJob
+	deadline := time.Now().Add(15 * time.Second)
+	for {
+		poll := env.request(http.MethodGet, "localhost", "/api/v1/admin/games/"+jsonNumber(localID)+"/pack", nil, cookie, nil)
+		var wrap struct {
+			Job *PackJob `json:"job"`
+		}
+		_ = json.NewDecoder(poll.Body).Decode(&wrap)
+		poll.Body.Close()
+		if wrap.Job != nil && wrap.Job.Status != "running" {
+			job = *wrap.Job
+			break
+		}
+		if time.Now().After(deadline) {
+			t.Fatal("pack job timed out")
+		}
+		time.Sleep(20 * time.Millisecond)
+	}
+	if job.Status != "done" {
+		t.Fatalf("pack job = %+v", job)
+	}
+	converted, err := env.store.GetGame(localID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	wantOut := filepath.Join(env.cfg.DataDir, "packs", converted.Key+".rmopk")
+	if converted.StorageKind != "pack" || converted.RootPath != wantOut || converted.WebPrefix != "www" {
+		t.Fatalf("converted game = %+v (want out %s)", converted, wantOut)
+	}
+	if st, err := os.Stat(wantOut); err != nil || !st.Mode().IsRegular() {
+		t.Fatalf("converted pack missing: %v", err)
+	}
+	// The converted game can still be served from its pack immediately.
+	env.game = converted
+	_, rt2 := env.launchRuntime()
+	host2 := converted.Key + ".localhost"
+	resp = env.request(http.MethodGet, host2, "/js/plugin.js", nil, []*http.Cookie{rt2}, nil)
+	if resp.StatusCode != 200 || readBody(t, resp) != "console.log('plugin');" {
+		t.Fatalf("converted game asset status=%d", resp.StatusCode)
+	}
+	// Importing local saves is rejected after conversion.
+	impRes := env.request(http.MethodPost, "localhost", "/api/v1/admin/games/"+jsonNumber(localID)+"/import-local-saves", nil, cookie, jsonHeaders())
+	if impRes.StatusCode != 400 {
+		t.Fatalf("import local saves after pack status=%d", impRes.StatusCode)
+	}
+	impRes.Body.Close()
+
+	// Upload the local pack as a single S3 object and serve from S3 Range reads.
+	fake, srv := newFakeS3(t, "test-bucket")
+	attachTestS3(t, env, srv, "test-bucket", "rmo/games")
+	upRes := env.request(http.MethodPost, "localhost", "/api/v1/admin/games/"+jsonNumber(localID)+"/upload-s3", nil, cookie, jsonHeaders())
+	if upRes.StatusCode != 202 {
+		t.Fatalf("start pack S3 upload status=%d body=%s", upRes.StatusCode, readBody(t, upRes))
+	}
+	upRes.Body.Close()
+	var upJob S3UploadProgress
+	deadline = time.Now().Add(15 * time.Second)
+	for {
+		poll := env.request(http.MethodGet, "localhost", "/api/v1/admin/games/"+jsonNumber(localID)+"/upload-s3", nil, cookie, nil)
+		var wrap struct {
+			Job *S3UploadProgress `json:"job"`
+		}
+		_ = json.NewDecoder(poll.Body).Decode(&wrap)
+		poll.Body.Close()
+		if wrap.Job != nil && wrap.Job.Status != "running" && wrap.Job.Status != "verifying" {
+			upJob = *wrap.Job
+			break
+		}
+		if time.Now().After(deadline) {
+			t.Fatal("pack S3 upload timed out")
+		}
+		time.Sleep(20 * time.Millisecond)
+	}
+	if upJob.Status != "done" {
+		t.Fatalf("pack S3 upload job = %+v", upJob)
+	}
+	s3PackGame, _ := env.store.GetGame(localID)
+	key := "rmo/games/" + converted.Key + ".rmopk"
+	wantURL := "s3://test-bucket/" + key
+	if s3PackGame.StorageKind != "pack" || s3PackGame.RootPath != wantURL {
+		t.Fatalf("S3 pack game = %+v", s3PackGame)
+	}
+	if _, ok := fake.get(key); !ok {
+		t.Fatalf("uploaded pack object %s missing; keys=%v", key, fake.keys())
+	}
+	env.game = s3PackGame
+	_, rt3 := env.launchRuntime()
+	host3 := s3PackGame.Key + ".localhost"
+	resp = env.request(http.MethodGet, host3, "/js/plugin.js", nil, []*http.Cookie{rt3}, nil)
+	if resp.StatusCode != 200 || readBody(t, resp) != "console.log('plugin');" {
+		t.Fatalf("S3 pack asset status=%d", resp.StatusCode)
+	}
+	refsBefore := fake.keyRequestCount(key)
+	resp = env.request(http.MethodGet, host3, "/js/plugin.js", nil, []*http.Cookie{rt3}, nil)
+	if resp.StatusCode != 200 || readBody(t, resp) != "console.log('plugin');" {
+		t.Fatalf("S3 pack asset repeat status=%d", resp.StatusCode)
+	}
+	if got := fake.keyRequestCount(key); got != refsBefore {
+		t.Fatalf("cached S3 pack small file hit S3 again: before=%d after=%d", refsBefore, got)
+	}
+	resp = env.request(http.MethodGet, host3, "/data/Actors.json", nil, []*http.Cookie{rt3}, map[string]string{"Range": "bytes=5-12"})
+	body := readBody(t, resp)
+	if resp.StatusCode != http.StatusPartialContent || !strings.Contains(`[null,{"name":"Alice"`, body) {
+		t.Fatalf("S3 pack range status=%d body=%q", resp.StatusCode, body)
+	}
+	// S3 pack scan discovers the single .rmopk object.
+	scanRes = env.request(http.MethodPost, "localhost", "/api/v1/admin/scan",
+		jsonBody(t, map[string]string{"source": "s3", "prefix": "rmo/games"}), cookie, jsonHeaders())
+	if scanRes.StatusCode != 200 {
+		t.Fatalf("S3 pack scan status=%d body=%s", scanRes.StatusCode, readBody(t, scanRes))
+	}
+	var s3Scan struct {
+		Candidates []GameCandidate `json:"candidates"`
+	}
+	_ = json.NewDecoder(scanRes.Body).Decode(&s3Scan)
+	scanRes.Body.Close()
+	foundPack := false
+	for _, c := range s3Scan.Candidates {
+		if c.Path == wantURL && c.StorageKind == "pack" && c.Already {
+			foundPack = true
+		}
+	}
+	if !foundPack {
+		t.Fatalf("S3 pack not found in scan: %+v", s3Scan.Candidates)
+	}
+	// Direct registration of an s3://...rmopk object.
+	packBytes, err := os.ReadFile(wantOut)
+	if err != nil {
+		t.Fatal(err)
+	}
+	secondKey := "rmo/games/second.rmopk"
+	fake.put(secondKey, packBytes)
+	secondURL := "s3://test-bucket/" + secondKey
+	g2, cand2, err := env.app.RegisterGame(secondURL)
+	if err != nil {
+		t.Fatalf("direct S3 pack registration: %v", err)
+	}
+	if g2.StorageKind != "pack" || g2.RootPath != secondURL || g2.WebPrefix != "www" || cand2.StorageKind != "pack" {
+		t.Fatalf("direct S3 pack game = %+v candidate=%+v", g2, cand2)
+	}
+	if dup, _, err := env.app.RegisterGame(secondURL); err != nil || dup.ID != g2.ID {
+		t.Fatalf("re-register S3 pack = %+v err=%v", dup, err)
+	}
+}
+
+func TestPack7zConversion(t *testing.T) {
+	raw, err := base64.StdEncoding.DecodeString("N3q8ryccAAQVZ6ehMgEAAAAAAAAiAAAAAAAAALM5FH7gAG8AXl0AMhlKzWelqAGWYcvzeiJTC6J9VE1oEB8sf+EdcXFFihcccoETO5/3OnaGghM9WbAgfpKAufcygZwoZP++HgYbsdRS+W36AvpO9pS/e1ZoKIMceG2N5YG1A/qCUrqBIgAAAIEzB64P091PfUDAkNL/fWlNjCtvyQkOG37GAz9um+bdJ1KrSNzr0vlzRHZWaV73FUwpDh7ni7gZrMWFX26wYJ3xGykU0KTNBOP7o2OcKkN3glCC5H8Z+a17gpxydT0vgxIcmC8MXzDXR5TtwpYg+qg1QV9a1K6KHwHpcpmpKs+LIaEdX81Iu18+TWDq70Rh/Ev5P/uQV0XT89EhSX/bmWpuENoeE1LmorFZDyBxzVbL3qDE46oYVHJ9bVKOb1etr8I1MI4p3zAAAAAXBmYBCYDMAAcLAQABIwMBAQVdABAAAAyB1goB96sb4gAA")
+	if err != nil {
+		t.Fatal(err)
+	}
+	src := filepath.Join(t.TempDir(), "wrapped.7z")
+	if err := os.WriteFile(src, raw, 0o644); err != nil {
+		t.Fatal(err)
+	}
+	out := filepath.Join(t.TempDir(), "out.rmopk")
+	res, err := PackToFile(context.Background(), src, out, packBuildOptions{Write: packWriteOptions{Compress: "auto"}})
+	if err != nil {
+		t.Fatalf("7z conversion: %v", err)
+	}
+	if res.InputFormat != "7z" || res.WebPrefix != "www" || res.ArchivePrefix != "Wrapper" || res.Engine != "mv" || res.Name != "7z Game" {
+		t.Fatalf("7z conversion result = %+v", res)
+	}
+	gfs := newPackGameFS(newLocalPackSource(out), nil, "www", 0)
+	body, err := gfs.ReadFile(context.Background(), "www/js/rpg_core.js", 1<<20)
+	if err != nil || string(body) != "window.RPGMAKER_NAME='MV';" {
+		t.Fatalf("7z packed entry = %q err=%v", body, err)
+	}
+}
+
+func mustCanonical(t *testing.T, p string) string {
+	t.Helper()
+	c, err := canonicalPath(p)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return c
+}

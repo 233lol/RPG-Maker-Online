@@ -28,6 +28,7 @@
 - **管理员游戏列表快捷操作**：游戏管理页展示每个游戏的访问状态（所有玩家 / 指定玩家），可按访问权限筛选，并可直接切换公开或受限。切换为公开会清空当前单独配置的玩家与分组授权；切换为受限后普通玩家不可见，直到在游戏详情中分配玩家或分组。
 - **批量管理**：管理员可批量编辑游戏（启用状态、标签）、批量编辑/导入用户（CSV 文本），并可批量删除/导出存档与快照（管理员查看用户存档页同样支持）。
 - **对象存储游戏库（S3 / Garage / SeaweedFS）**：可选配置 S3 兼容对象存储后，可扫描并登记桶内已有 MV/MZ 游戏，或把本地游戏在后台并发上传（大文件分片、失败可安全重跑）并切换为从对象存储读取。游戏资源仍由 RMO 代理并在校验运行 Cookie 后返回，桶无需公开；存档、历史、快照、封面与插件存储继续保存在数据库中，本地原目录完整保留。
+- **自定义游戏压缩包（`.rmopk`）**：把整个游戏目录打包为单个文件（支持目录、zip、7z、tar、tar.gz、tar.zst、tar.bz2 输入转换），条目按需存储或 zstd 压缩，运行期按文件/HTTP Range 直接读取，不整体解压。管理端可对已有本地游戏一键“转换为压缩包”，也可扫描登记 `.rmopk`；包可上传为 S3 单个对象并按 Range 读取。格式规范、命令与性能对比见 [`docs/PACK_FORMAT.md`](docs/PACK_FORMAT.md)。
 - **可安装的 PWA 管理端**：带图标、manifest 与 Service Worker，可添加到平板主屏幕并在断网时打开管理器外壳。
 
 ## 快速开始
@@ -124,6 +125,7 @@ $env:RMO_LIBRARY_ROOTS = "C:\Games"
 | `-s3-cache-mb` | `RMO_S3_CACHE_MB` | `128` | S3 游戏文件内容内存缓存总容量（MiB） |
 | `-s3-cache-entry-mb` | `RMO_S3_CACHE_ENTRY_MB` | `8` | 单个 S3 对象可进入内容缓存的最大大小（MiB，同时受总容量限制） |
 | `-s3-cache-ttl-minutes` | `RMO_S3_CACHE_TTL_MINUTES` | `5` | S3 文件内容缓存 TTL（分钟） |
+| `-pack-dir` | `RMO_PACK_DIR` | `<data>/packs` | 管理端“转换为压缩包”生成的 `.rmopk` 存放目录 |
 
 ## 数据库后端（SQLite / PostgreSQL）
 
@@ -198,6 +200,24 @@ rmo -s3-endpoint http://127.0.0.1:8333 -s3-bucket rmo-test \
 - S3 网关端口默认 `8333`，Filer UI `8888`，Master UI `9333`；生产部署请限制这些端口只对内网/本机开放，桶不需要公开。
 - 官方镜像 `/data` 同时保存卷数据和 filer 元数据，`-dir` 指向其他路径时仍需保留 `/data` 持久卷；不要用临时容器目录承载生产数据。
 - 验证连通性：`RMO_TEST_S3_ENDPOINT=http://127.0.0.1:8333 RMO_TEST_S3_BUCKET=rmo-test RMO_TEST_S3_ACCESS_KEY=... RMO_TEST_S3_SECRET_KEY=... RMO_TEST_S3_PREFIX=rmo-test go test -run TestS3IntegrationGarage ./... -v`。
+
+## 自定义压缩包格式（.rmopk）
+
+把游戏目录合并为单个 `.rmopk` 文件可显著减少文件数量，同时保留按文件随机读取能力（HTTP Range 可直接读取 store 条目）。默认策略只对 JS/JSON/CSS 等文本条目做 zstd 压缩，PNG/OGG/M4A 等已压缩媒体原样存储；因此默认以“减少文件数”为主，不会为了压缩媒体消耗运行时 CPU。完整格式规范、校验规则、转换与性能对比见 [`docs/PACK_FORMAT.md`](docs/PACK_FORMAT.md)。
+
+```bash
+# 离线把游戏目录或 zip/7z/tar/tar.zst 转换为 .rmopk（默认只压缩文本条目）
+./rmo pack -src /srv/games/MyGame -out /srv/games/MyGame.rmopk
+./rmo pack -src /srv/games/MyGame.zip -out /srv/games/MyGame.rmopk
+
+# 只减文件数、不压缩
+./rmo pack -src /srv/games/MyGame -out /srv/games/MyGame.rmopk -compress none
+```
+
+- 管理端 **游戏详情 → 管理员信息 → 转换为压缩包** 可转换已有本地目录游戏（后台任务、进度轮询、完成后原子切换数据库存储类型并清空缓存）；原目录完整保留但不再被读取，切换前请先完成“导入原目录存档”。
+- 扫描页支持识别 `.rmopk` 文件并原地登记；包内会跳过 `save/`、`cheat-settings/`、隐藏文件与 `node_modules`，自动剥离压缩包的单层/两层包装目录，并在写入前验证确实存在 `index.html` 与核心脚本。
+- 本地 `.rmopk` 可像普通游戏一样切换到 S3：上传为单个对象后 `root_path` 为 `s3://<bucket>/<key>.rmopk`，运行期首次读取索引后按条目 Range 拉取，小文件进入现有 S3 内容缓存。S3 扫描也会发现 `.rmopk` 对象。
+- 运行期读取继续经过统一 `gameFS`，静态资源、启动页注入、图标、作弊 UI 探测、运行时虚拟文件系统列目录与存档元数据识别都无需修改游戏包；存档/快照仍保存在数据库中。
 
 ## 工作原理
 

@@ -1,0 +1,590 @@
+package main
+
+import (
+	"archive/tar"
+	"archive/zip"
+	"compress/bzip2"
+	"compress/gzip"
+	"context"
+	"errors"
+	"fmt"
+	"io"
+	"io/fs"
+	"os"
+	"path/filepath"
+	"sort"
+	"strings"
+	"time"
+	"unicode/utf8"
+
+	"github.com/bodgit/sevenzip"
+	"github.com/klauspost/compress/zstd"
+	"golang.org/x/text/encoding/simplifiedchinese"
+)
+
+var errPackNoGame = errors.New("未检测到 RPG Maker MV / MZ 游戏")
+
+type packBuildResult struct {
+	Source        string `json:"source"`
+	Output        string `json:"output"`
+	InputFormat   string `json:"input_format"`
+	Files         int    `json:"files"`
+	TotalBytes    int64  `json:"total_bytes"`
+	StoredBytes   int64  `json:"stored_bytes"`
+	Engine        string `json:"engine"`
+	Name          string `json:"name"`
+	WebPrefix     string `json:"web_prefix"`
+	WebRoot       string `json:"web_root"`
+	Compressed    bool   `json:"compressed"`
+	CompressMode  string `json:"compress_mode"`
+	ArchivePrefix string `json:"archive_prefix,omitempty"`
+}
+
+type packBuildOptions struct {
+	Write    packWriteOptions
+	Force    bool
+	Progress func(files int, bytes int64)
+}
+
+func skipPackDirSegment(name string) bool {
+	low := strings.ToLower(strings.TrimSpace(name))
+	if low == "" || strings.HasPrefix(low, ".") {
+		return true
+	}
+	switch low {
+	case "save", "cheat-settings", "_rmo", "node_modules", "__macosx":
+		return true
+	}
+	return false
+}
+
+func skipPackFileSegment(name string) bool {
+	low := strings.ToLower(strings.TrimSpace(name))
+	if low == "" || strings.HasPrefix(low, ".") {
+		return true
+	}
+	switch low {
+	case "thumbs.db", "desktop.ini":
+		return true
+	}
+	return false
+}
+
+// skipPackArchivePath reports whether a normalized archive path should be
+// skipped (hidden/junk dirs, desktop saves, cheat settings, node_modules, OS
+// metadata).
+func skipPackArchivePath(p string) bool {
+	segs := strings.Split(p, "/")
+	for i, seg := range segs {
+		if i == len(segs)-1 {
+			if skipPackFileSegment(seg) {
+				return true
+			}
+		} else if skipPackDirSegment(seg) {
+			return true
+		}
+	}
+	return false
+}
+
+func isPackGameNameSet(names map[string]bool) bool {
+	has := func(n string) bool { return names[n] }
+	if has("www/index.html") && (has("www/js/rmmz_core.js") || has("www/js/rpg_core.js")) {
+		return true
+	}
+	if has("index.html") && (has("js/rmmz_core.js") || has("js/rpg_core.js")) {
+		return true
+	}
+	return false
+}
+
+// detectPackRootPrefix finds a wrapper directory inside an archive that
+// contains the actual game root. It returns "" when the archive root is the
+// game root. Only up to two wrapper levels are considered.
+func detectPackRootPrefix(names []string) string {
+	set := make(map[string]bool, len(names))
+	prefixes := map[string]bool{"": true}
+	for _, n := range names {
+		set[n] = true
+		segs := strings.Split(n, "/")
+		if len(segs) >= 2 {
+			prefixes[segs[0]] = true
+		}
+		if len(segs) >= 3 {
+			prefixes[segs[0]+"/"+segs[1]] = true
+		}
+	}
+	cands := make([]string, 0, len(prefixes))
+	for p := range prefixes {
+		cands = append(cands, p)
+	}
+	sort.Slice(cands, func(i, j int) bool {
+		di, dj := strings.Count(cands[i], "/"), strings.Count(cands[j], "/")
+		if cands[i] == "" {
+			di = -1
+		}
+		if cands[j] == "" {
+			dj = -1
+		}
+		if di != dj {
+			return di < dj
+		}
+		return cands[i] < cands[j]
+	})
+	for _, p := range cands {
+		if p == "" {
+			if isPackGameNameSet(set) {
+				return ""
+			}
+			continue
+		}
+		pref := p + "/"
+		sub := make(map[string]bool)
+		for n := range set {
+			if strings.HasPrefix(n, pref) {
+				sub[strings.TrimPrefix(n, pref)] = true
+			}
+		}
+		if isPackGameNameSet(sub) {
+			return p
+		}
+	}
+	return ""
+}
+
+func decodeZipEntryName(raw string, nonUTF8 bool) string {
+	if utf8.ValidString(raw) {
+		return raw
+	}
+	if dec := simplifiedchinese.GBK.NewDecoder(); dec != nil {
+		if b, err := dec.Bytes([]byte(raw)); err == nil && utf8.ValidString(string(b)) {
+			return string(b)
+		}
+	}
+	return raw
+}
+
+func newLocalPackSourceFile(path string) (packSource, error) {
+	st, err := os.Stat(path)
+	if err != nil {
+		return nil, err
+	}
+	if !st.Mode().IsRegular() {
+		return nil, fmt.Errorf("不是压缩包文件：%s", path)
+	}
+	return newLocalPackSource(path), nil
+}
+
+// PackToFile converts a game directory or archive (zip/tar/tar.gz/tar.zst/
+// tar.bz2/7z) into the custom RMO pack format.
+func PackToFile(ctx context.Context, srcPath, outPath string, opts packBuildOptions) (packBuildResult, error) {
+	mode := normalizePackCompress(opts.Write.Compress)
+	if mode == "" {
+		return packBuildResult{}, fmt.Errorf("不支持的压缩模式：%s", opts.Write.Compress)
+	}
+	opts.Write.Compress = mode
+	if strings.TrimSpace(srcPath) == "" || strings.TrimSpace(outPath) == "" {
+		return packBuildResult{}, errors.New("源路径和输出路径不能为空")
+	}
+	srcAbs, err := filepath.Abs(srcPath)
+	if err != nil {
+		return packBuildResult{}, err
+	}
+	outAbs, err := filepath.Abs(outPath)
+	if err != nil {
+		return packBuildResult{}, err
+	}
+	if outAbs == srcAbs {
+		return packBuildResult{}, errors.New("输出路径不能与源文件相同")
+	}
+	if _, err := os.Stat(outAbs); err == nil && !opts.Force {
+		return packBuildResult{}, fmt.Errorf("输出文件已存在：%s（使用 -force 覆盖）", outAbs)
+	}
+	st, err := os.Stat(srcAbs)
+	if err != nil {
+		return packBuildResult{}, err
+	}
+	res := packBuildResult{Source: srcAbs, Output: outAbs, CompressMode: mode}
+	w, err := newPackWriter(outAbs, opts.Write)
+	if err != nil {
+		return res, err
+	}
+	w.progress = opts.Progress
+	var prefix string
+	if st.IsDir() {
+		res.InputFormat = "directory"
+		err = packDirectory(ctx, w, srcAbs, outAbs)
+	} else {
+		low := strings.ToLower(srcAbs)
+		switch {
+		case strings.HasSuffix(low, ".zip"):
+			res.InputFormat = "zip"
+			prefix, err = packZip(ctx, w, srcAbs)
+		case strings.HasSuffix(low, ".7z"):
+			res.InputFormat = "7z"
+			prefix, err = pack7z(ctx, w, srcAbs)
+		case strings.HasSuffix(low, ".tar"):
+			res.InputFormat = "tar"
+			prefix, err = packTarStream(ctx, w, srcAbs, func() (io.ReadCloser, error) {
+				return os.Open(srcAbs)
+			})
+		case strings.HasSuffix(low, ".tar.gz") || strings.HasSuffix(low, ".tgz"):
+			res.InputFormat = "tar.gz"
+			prefix, err = packTarStream(ctx, w, srcAbs, func() (io.ReadCloser, error) {
+				return openGzipStream(srcAbs)
+			})
+		case strings.HasSuffix(low, ".tar.zst") || strings.HasSuffix(low, ".tzst"):
+			res.InputFormat = "tar.zst"
+			prefix, err = packTarStream(ctx, w, srcAbs, func() (io.ReadCloser, error) {
+				return openZstdStream(srcAbs)
+			})
+		case strings.HasSuffix(low, ".tar.bz2") || strings.HasSuffix(low, ".tbz2"):
+			res.InputFormat = "tar.bz2"
+			prefix, err = packTarStream(ctx, w, srcAbs, func() (io.ReadCloser, error) {
+				return openBzip2Stream(srcAbs)
+			})
+		default:
+			w.Abort()
+			return res, fmt.Errorf("不支持的输入格式：%s（支持目录、zip、7z、tar、tar.gz、tar.zst、tar.bz2，其他压缩包请先转换）", filepath.Base(srcAbs))
+		}
+	}
+	if err != nil {
+		w.Abort()
+		return res, err
+	}
+	if err := w.finalize(); err != nil {
+		w.Abort()
+		return res, err
+	}
+	tmpPath := w.tmpPath
+	gfs := newPackGameFS(newLocalPackSource(tmpPath), nil, "", 0)
+	meta, ok := detectGameFS(ctx, gfs, strings.TrimSuffix(filepath.Base(srcAbs), filepath.Ext(srcAbs)))
+	if !ok {
+		w.Abort()
+		return res, errPackNoGame
+	}
+	files, total, stored, err := packIndexDescription(tmpPath)
+	if err != nil {
+		w.Abort()
+		return res, err
+	}
+	if err := w.commitTemp(); err != nil {
+		w.Abort()
+		return res, err
+	}
+	res.ArchivePrefix = prefix
+	res.WebPrefix = meta.WebPrefix
+	res.WebRoot = packPathDisplay(outAbs, meta.WebPrefix)
+	res.Engine = meta.Engine
+	res.Name = meta.Name
+	res.Files = files
+	res.TotalBytes = total
+	res.StoredBytes = stored
+	res.Compressed = stored < total
+	return res, nil
+}
+
+func packDirectory(ctx context.Context, w *packWriter, srcAbs, outAbs string) error {
+	outDir := filepath.Dir(outAbs)
+	err := filepath.WalkDir(srcAbs, func(p string, d fs.DirEntry, walkErr error) error {
+		if walkErr != nil {
+			return walkErr
+		}
+		if err := ctx.Err(); err != nil {
+			return err
+		}
+		rel, err := filepath.Rel(srcAbs, p)
+		if err != nil {
+			return err
+		}
+		if rel == "." {
+			return nil
+		}
+		name := d.Name()
+		if d.IsDir() {
+			if skipPackDirSegment(name) {
+				return filepath.SkipDir
+			}
+			if abs, err := filepath.Abs(p); err == nil && abs == outDir {
+				return filepath.SkipDir
+			}
+			return nil
+		}
+		abs, err := filepath.Abs(p)
+		if err != nil {
+			return err
+		}
+		if abs == outAbs || (filepath.Dir(abs) == outDir && strings.HasPrefix(name, ".rmopk-") && strings.HasSuffix(name, ".tmp")) {
+			return nil
+		}
+		if skipPackFileSegment(name) {
+			return nil
+		}
+		if !d.Type().IsRegular() {
+			return nil
+		}
+		info, err := d.Info()
+		if err != nil {
+			return err
+		}
+		entry, ok := normalizePackEntryName(filepath.ToSlash(rel))
+		if !ok || skipPackArchivePath(entry) {
+			return nil
+		}
+		f, err := os.Open(p)
+		if err != nil {
+			return err
+		}
+		addErr := w.Add(entry, info.ModTime(), info.Size(), f)
+		f.Close()
+		return addErr
+	})
+	return err
+}
+
+func stripArchivePrefix(name, prefix string) (string, bool) {
+	if prefix == "" {
+		return name, true
+	}
+	p := prefix + "/"
+	if !strings.HasPrefix(name, p) {
+		return "", false
+	}
+	out := strings.TrimPrefix(name, p)
+	if out == "" {
+		return "", false
+	}
+	return out, true
+}
+
+func packZip(ctx context.Context, w *packWriter, srcAbs string) (string, error) {
+	zr, err := zip.OpenReader(srcAbs)
+	if err != nil {
+		return "", err
+	}
+	defer zr.Close()
+	type item struct {
+		file *zip.File
+		name string
+		rel  string
+	}
+	items := make([]item, 0, len(zr.File))
+	rawNames := make([]string, 0, len(zr.File))
+	for _, f := range zr.File {
+		if f.FileInfo().IsDir() || strings.HasSuffix(f.Name, "/") || f.FileInfo().Mode()&fs.ModeSymlink != 0 {
+			continue
+		}
+		if !f.FileInfo().Mode().IsRegular() && f.FileInfo().Mode() != 0 {
+			continue
+		}
+		name := decodeZipEntryName(f.Name, f.NonUTF8)
+		clean, ok := normalizePackEntryName(name)
+		if !ok || skipPackArchivePath(clean) {
+			continue
+		}
+		items = append(items, item{file: f, name: clean})
+		rawNames = append(rawNames, clean)
+	}
+	prefix := detectPackRootPrefix(rawNames)
+	for _, it := range items {
+		if err := ctx.Err(); err != nil {
+			return prefix, err
+		}
+		rel, ok := stripArchivePrefix(it.name, prefix)
+		if !ok {
+			continue
+		}
+		if skipPackArchivePath(rel) {
+			continue
+		}
+		rc, err := it.file.Open()
+		if err != nil {
+			return prefix, err
+		}
+		size := it.file.FileInfo().Size()
+		mt := it.file.Modified
+		addErr := w.Add(rel, mt, size, rc)
+		rc.Close()
+		if addErr != nil {
+			return prefix, addErr
+		}
+	}
+	return prefix, nil
+}
+
+func pack7z(ctx context.Context, w *packWriter, srcAbs string) (string, error) {
+	zr, err := sevenzip.OpenReader(srcAbs)
+	if err != nil {
+		return "", err
+	}
+	defer zr.Close()
+	type item struct {
+		file *sevenzip.File
+		name string
+		rel  string
+	}
+	items := make([]item, 0, len(zr.File))
+	rawNames := make([]string, 0, len(zr.File))
+	for _, f := range zr.File {
+		if f.FileInfo().IsDir() {
+			continue
+		}
+		clean, ok := normalizePackEntryName(f.Name)
+		if !ok || skipPackArchivePath(clean) {
+			continue
+		}
+		items = append(items, item{file: f, name: clean})
+		rawNames = append(rawNames, clean)
+	}
+	prefix := detectPackRootPrefix(rawNames)
+	for _, it := range items {
+		if err := ctx.Err(); err != nil {
+			return prefix, err
+		}
+		rel, ok := stripArchivePrefix(it.name, prefix)
+		if !ok {
+			continue
+		}
+		if skipPackArchivePath(rel) {
+			continue
+		}
+		rc, err := it.file.Open()
+		if err != nil {
+			return prefix, err
+		}
+		size := it.file.FileInfo().Size()
+		mt := it.file.Modified
+		addErr := w.Add(rel, mt, size, rc)
+		rc.Close()
+		if addErr != nil {
+			return prefix, addErr
+		}
+	}
+	return prefix, nil
+}
+
+type tarItemMeta struct {
+	name    string
+	rel     string
+	size    int64
+	modTime time.Time
+}
+
+func packTarStream(ctx context.Context, w *packWriter, srcAbs string, open func() (io.ReadCloser, error)) (string, error) {
+	// First pass: list regular files and find a wrapper directory.
+	var items []tarItemMeta
+	rawNames := []string{}
+	rc, err := open()
+	if err != nil {
+		return "", err
+	}
+	tr := tar.NewReader(rc)
+	for {
+		if err := ctx.Err(); err != nil {
+			rc.Close()
+			return "", err
+		}
+		hdr, err := tr.Next()
+		if err == io.EOF {
+			break
+		}
+		if err != nil {
+			rc.Close()
+			return "", err
+		}
+		if hdr.Typeflag != tar.TypeReg && hdr.Typeflag != tar.TypeRegA {
+			continue
+		}
+		clean, ok := normalizePackEntryName(hdr.Name)
+		if !ok || skipPackArchivePath(clean) {
+			continue
+		}
+		items = append(items, tarItemMeta{name: clean, size: hdr.Size, modTime: hdr.ModTime})
+		rawNames = append(rawNames, clean)
+	}
+	rc.Close()
+	prefix := detectPackRootPrefix(rawNames)
+	// Second pass: stream files into the pack.
+	selected := map[string]tarItemMeta{}
+	for _, it := range items {
+		rel, ok := stripArchivePrefix(it.name, prefix)
+		if !ok || skipPackArchivePath(rel) {
+			continue
+		}
+		if _, dup := selected[it.name]; dup {
+			return prefix, fmt.Errorf("压缩包内存在重复路径：%s", it.name)
+		}
+		it.rel = rel
+		selected[it.name] = it
+	}
+	if len(selected) == 0 {
+		return prefix, errPackNoGame
+	}
+	rc, err = open()
+	if err != nil {
+		return prefix, err
+	}
+	defer rc.Close()
+	tr = tar.NewReader(rc)
+	for {
+		if err := ctx.Err(); err != nil {
+			return prefix, err
+		}
+		hdr, err := tr.Next()
+		if err == io.EOF {
+			break
+		}
+		if err != nil {
+			return prefix, err
+		}
+		if hdr.Typeflag != tar.TypeReg && hdr.Typeflag != tar.TypeRegA {
+			continue
+		}
+		clean, ok := normalizePackEntryName(hdr.Name)
+		if !ok {
+			continue
+		}
+		it, ok := selected[clean]
+		if !ok {
+			continue
+		}
+		if err := w.Add(it.rel, it.modTime, it.size, tr); err != nil {
+			return prefix, err
+		}
+	}
+	return prefix, nil
+}
+
+func openGzipStream(path string) (io.ReadCloser, error) {
+	f, err := os.Open(path)
+	if err != nil {
+		return nil, err
+	}
+	gr, err := gzip.NewReader(f)
+	if err != nil {
+		f.Close()
+		return nil, err
+	}
+	return &packMultiCloser{Reader: gr, closers: []io.Closer{gr, f}}, nil
+}
+
+func openZstdStream(path string) (io.ReadCloser, error) {
+	f, err := os.Open(path)
+	if err != nil {
+		return nil, err
+	}
+	dec, err := zstd.NewReader(f, zstd.WithDecoderConcurrency(1))
+	if err != nil {
+		f.Close()
+		return nil, err
+	}
+	return &packMultiCloser{Reader: dec, closers: []io.Closer{closeFunc(func() error { dec.Close(); return nil }), f}}, nil
+}
+
+func openBzip2Stream(path string) (io.ReadCloser, error) {
+	f, err := os.Open(path)
+	if err != nil {
+		return nil, err
+	}
+	return &packMultiCloser{Reader: bzip2.NewReader(f), closers: []io.Closer{f}}, nil
+}

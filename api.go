@@ -278,7 +278,7 @@ func storageStatusMessage(err error) string {
 // gameStorageStatus reports whether the game's entry page is reachable. For
 // local games this keeps the historical directory-exists check.
 func (a *App) gameStorageStatus(g Game) (bool, error) {
-	if normalizeStorageKind(g.StorageKind) != storageKindS3() {
+	if normalizeStorageKind(g.StorageKind) == storageKindLocal() {
 		return dirExists(g.RootPath), nil
 	}
 	gfs, err := a.gameStorageFor(g)
@@ -406,21 +406,38 @@ func (a *App) handleLaunch(w http.ResponseWriter, r *http.Request) {
 		writeError(w, 404, "游戏不存在或已停用")
 		return
 	}
-	if normalizeStorageKind(g.StorageKind) == storageKindS3() {
+	if normalizeStorageKind(g.StorageKind) != storageKindLocal() {
+		isPack := normalizeStorageKind(g.StorageKind) == storageKindPack()
 		gfs, err := a.gameStorageFor(g)
 		if err != nil {
-			writeError(w, 503, "对象存储暂时不可用")
+			if isPack {
+				if storageErrorIsNotFound(err) {
+					writeError(w, 409, "游戏压缩包不存在："+g.RootPath)
+				} else {
+					writeError(w, 503, "游戏压缩包存储暂时不可用")
+				}
+			} else {
+				writeError(w, 503, "对象存储暂时不可用")
+			}
 			return
 		}
 		ctx, cancel := context.WithTimeout(r.Context(), 10*time.Second)
 		defer cancel()
 		if _, err := gfs.Stat(ctx, joinGameRel(gameWebPrefix(g), "index.html")); err != nil {
 			if storageErrorIsNotFound(err) {
-				writeError(w, 409, "对象存储中找不到游戏首页文件："+g.RootPath)
+				if isPack {
+					writeError(w, 409, "游戏压缩包中找不到游戏首页文件："+g.RootPath)
+				} else {
+					writeError(w, 409, "对象存储中找不到游戏首页文件："+g.RootPath)
+				}
 				return
 			}
-			log.Printf("S3 launch check failed for %s: %v", g.Key, err)
-			writeError(w, 503, "对象存储暂时不可用")
+			log.Printf("game storage launch check failed for %s: %v", g.Key, err)
+			if isPack {
+				writeError(w, 503, "游戏压缩包存储暂时不可用")
+			} else {
+				writeError(w, 503, "对象存储暂时不可用")
+			}
 			return
 		}
 	} else if !dirExists(g.RootPath) {

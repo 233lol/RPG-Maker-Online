@@ -57,7 +57,7 @@ func (a *App) newGameData(g Game) *gameData {
 	gd := &gameData{engine: g.Engine, maps: map[int]string{}}
 	var gfs gameFS
 	var webRel string
-	if normalizeStorageKind(g.StorageKind) == storageKindS3() {
+	if normalizeStorageKind(g.StorageKind) != storageKindLocal() {
 		var err error
 		gfs, err = a.gameStorageFor(g)
 		if err != nil {

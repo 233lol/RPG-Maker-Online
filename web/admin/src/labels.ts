@@ -23,6 +23,7 @@ const actionLabels: Record<string, string> = {
   game_delete: "移除游戏",
   game_refresh: "刷新游戏信息",
   game_upload_s3: "上传到对象存储",
+  game_pack: "转换为压缩包",
   game_cover_update: "更新游戏封面",
   game_cover_delete: "移除游戏封面",
   import_local_saves: "导入原目录存档",

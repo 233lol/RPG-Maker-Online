@@ -943,6 +943,31 @@ const en: Record<string, string> = {
   存储资源不可用: "Storage is unavailable",
   检查存储失败: "Failed to check storage",
   对象存储资源不可用: "Object storage unavailable",
+  // custom pack format (.rmopk)
+  压缩包: "Pack",
+  压缩包路径: "Pack path",
+  压缩包资源不可用: "Pack unavailable",
+  转换为压缩包: "Convert to pack",
+  开始转换: "Start conversion",
+  已转换为压缩包: "Converted to pack",
+  转换为压缩包失败: "Failed to convert to pack",
+  启动打包任务失败: "Failed to start the pack task",
+  打包中: "Packing",
+  "扫描服务器上的 RPG Maker MV / MZ 游戏目录或 .rmopk 压缩包并原地只读登记；原始游戏目录不会被复制或修改。":
+    "Scan RPG Maker MV / MZ game folders or .rmopk packs on the server and register them read-only in place; original folders are never copied or modified.",
+  "已切换到对象存储或压缩包后不能再从本地原目录导入存档":
+    "Local saves cannot be imported after switching to object storage or a pack",
+  "将把本地 .rmopk 压缩包作为单个对象上传到 {target} 并切换到对象存储读取；原压缩包文件会保留。":
+    "The local .rmopk pack will be uploaded as a single object to {target} and the game will switch to reading it from object storage; the local pack file is kept.",
+  "将把本地游戏目录打包为 .rmopk 文件（跳过 save/、cheat-settings/ 与隐藏/节点模块）并切换到压缩包存储。原目录会完整保留但切换后不再读取；“导入原目录存档”会不可用。":
+    "The local game folder will be packed into a .rmopk file (skipping save/, cheat-settings/, hidden entries and node_modules) and the game will switch to pack storage. The original folder is kept but no longer read; \"Import local saves\" becomes unavailable.",
+  "该游戏当前从对象存储中的单个 .rmopk 压缩包按需读取文件资源；云端存档仍保存在服务器数据库中。":
+    "This game reads file assets on demand from a single .rmopk object in object storage; cloud saves remain in the server database.",
+  "该游戏当前从本地 .rmopk 压缩包读取文件资源；原目录已保留但不再被读取，云端存档仍保存在服务器数据库中。":
+    "This game reads file assets from a local .rmopk pack; the original folder is kept but no longer read, and cloud saves remain in the server database.",
+  "已处理 {n} 个文件": "{n} files processed",
+  "包体 {size}": "Pack size {size}",
+  "已完成 {files} 个文件，原始 {orig} → 包体 {pack}": "{files} files packed, original {orig} → pack {pack}",
 };
 
 export function t(zh: string, vars?: Record<string, string | number>): string {

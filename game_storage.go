@@ -3,6 +3,7 @@ package main
 import (
 	"context"
 	"errors"
+	"fmt"
 	"io"
 	"os"
 	"path"
@@ -116,12 +117,21 @@ func normalizeObjectPrefix(p string) string {
 
 func storageKindLocal() string { return "local" }
 func storageKindS3() string    { return "s3" }
+func storageKindPack() string  { return "pack" }
 
 func normalizeStorageKind(kind string) string {
-	if strings.EqualFold(strings.TrimSpace(kind), storageKindS3()) {
+	switch strings.ToLower(strings.TrimSpace(kind)) {
+	case storageKindS3():
 		return storageKindS3()
+	case storageKindPack(), "archive", "rmopk":
+		return storageKindPack()
+	default:
+		return storageKindLocal()
 	}
-	return storageKindLocal()
+}
+
+func isPackRootPath(root string) bool {
+	return strings.HasPrefix(strings.ToLower(strings.TrimSpace(root)), "s3://")
 }
 
 func canonicalS3Root(bucket, prefix string) string {
@@ -305,7 +315,7 @@ func (l *localGameFS) List(ctx context.Context, rel string) ([]gameDirEntry, err
 
 // gameWebPrefix returns the slash-separated web root relative to the game root.
 func gameWebPrefix(g Game) string {
-	if normalizeStorageKind(g.StorageKind) == storageKindS3() {
+	if normalizeStorageKind(g.StorageKind) == storageKindS3() || normalizeStorageKind(g.StorageKind) == storageKindPack() {
 		return normalizeObjectPrefix(g.WebPrefix)
 	}
 	if g.RootPath == "" || g.WebRoot == "" {
@@ -332,12 +342,49 @@ func gameStorageIdentity(g Game) string {
 	if kind == storageKindS3() {
 		return "s3|" + g.S3Bucket + "|" + g.S3Prefix + "|" + g.WebPrefix
 	}
+	if kind == storageKindPack() {
+		if isPackRootPath(g.RootPath) {
+			return "pack|" + g.RootPath + "|" + g.WebPrefix
+		}
+		if st, err := os.Stat(g.RootPath); err == nil && st.Mode().IsRegular() {
+			return fmt.Sprintf("pack|%s|%d|%d|%s", g.RootPath, st.Size(), st.ModTime().UnixNano(), g.WebPrefix)
+		}
+		return "pack|" + g.RootPath + "|" + g.WebPrefix
+	}
 	return "local|" + g.RootPath + "|" + g.WebRoot
 }
 
 // gameStorageFor returns the storage implementation for g.
 func (a *App) gameStorageFor(g Game) (gameFS, error) {
 	webPrefix := gameWebPrefix(g)
+	if normalizeStorageKind(g.StorageKind) == storageKindPack() {
+		root := strings.TrimSpace(g.RootPath)
+		if root == "" {
+			return nil, errGameFileNotFound
+		}
+		if isPackRootPath(root) {
+			bucket, key, ok := parseS3Ref(root)
+			if !ok || key == "" {
+				return nil, errGameFileNotFound
+			}
+			if a.s3 == nil || !a.cfg.s3Configured() {
+				return nil, errObjectStorageNotConfigured
+			}
+			if !strings.EqualFold(bucket, a.cfg.S3Bucket) {
+				return nil, errStorageUnavailable
+			}
+			cache := a.packCache
+			var fileLimit int64
+			if a.cfg.s3CacheEntryLimit() > 0 {
+				fileLimit = a.cfg.s3CacheEntryLimit()
+			}
+			return newPackGameFS(newS3PackSource(a.s3, bucket, key), cache, webPrefix, fileLimit), nil
+		}
+		if st, err := os.Stat(root); err != nil || !st.Mode().IsRegular() {
+			return nil, errGameFileNotFound
+		}
+		return newPackGameFS(newLocalPackSource(root), a.packCache, webPrefix, 0), nil
+	}
 	if normalizeStorageKind(g.StorageKind) == storageKindS3() {
 		if a.s3 == nil || !a.cfg.s3Configured() {
 			return nil, errObjectStorageNotConfigured

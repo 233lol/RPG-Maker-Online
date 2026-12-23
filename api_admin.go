@@ -40,6 +40,7 @@ func (a *App) apiAdmin(w http.ResponseWriter, r *http.Request) {
 			"s3_bucket":           a.cfg.S3Bucket,
 			"s3_prefix":           normalizeObjectPrefix(a.cfg.S3Prefix),
 			"s3_path_style":       a.cfg.S3PathStyle,
+			"pack_dir":            a.cfg.packDir(),
 			"database_driver":     a.store.DatabaseDriver(),
 		})
 	case rest == "audit" && r.Method == http.MethodGet:
@@ -262,6 +263,10 @@ func (a *App) apiAdminGame(w http.ResponseWriter, r *http.Request, admin User, r
 	}
 	if len(parts) == 2 && parts[1] == "upload-s3" {
 		a.handleAdminUploadS3(w, r, admin, id)
+		return
+	}
+	if len(parts) == 2 && parts[1] == "pack" {
+		a.handleAdminPackGame(w, r, admin, id)
 		return
 	}
 	if len(parts) == 2 && parts[1] == "import-local-saves" && r.Method == http.MethodPost {
