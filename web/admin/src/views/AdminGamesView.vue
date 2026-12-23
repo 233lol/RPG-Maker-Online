@@ -4,7 +4,7 @@ import { useRouter } from "vue-router";
 import { ElMessage, ElMessageBox } from "element-plus";
 import { Refresh, Search, Plus, Delete, Monitor, FolderOpened, VideoPlay, Download, Upload, Warning } from "@element-plus/icons-vue";
 import { api } from "../api";
-import type { AdminInfo, ArchiveUploadJob, Candidate, GameListResponse, GameSummary } from "../types";
+import type { AdminInfo, ArchiveUploadJob, ArchiveUploadSession, Candidate, GameListResponse, GameSummary } from "../types";
 import { locale, t } from "../i18n";
 import { formatBytes } from "../format";
 
@@ -295,6 +295,7 @@ interface ArchiveUploadState {
 const archiveInput = ref<HTMLInputElement | null>(null);
 const archiveUpload = ref<ArchiveUploadState | null>(null);
 const archiveBusy = computed(() => archiveUpload.value?.phase === "uploading" || archiveUpload.value?.phase === "converting");
+const maxArchiveBytes = computed(() => (info.value?.max_archive_upload_mb || 4096) * 1024 * 1024);
 const archivePercent = computed(() => {
   const s = archiveUpload.value;
   if (!s) return 0;
@@ -340,32 +341,179 @@ function pickGameArchive() {
   archiveInput.value?.click();
 }
 
-function uploadArchiveWithProgress(file: File, onProgress: (percent: number) => void): Promise<{ job: ArchiveUploadJob }> {
+interface SavedArchiveUpload {
+  id: string;
+  filename: string;
+  size: number;
+  lastModified: number;
+}
+
+const ARCHIVE_UPLOAD_STORAGE_KEY = "rmo_archive_upload_session";
+const ARCHIVE_UPLOAD_CHUNK_SIZE = 4 << 20;
+
+function saveArchiveUploadSession(file: File, id: string) {
+  try {
+    const saved: SavedArchiveUpload = { id, filename: file.name, size: file.size, lastModified: file.lastModified };
+    localStorage.setItem(ARCHIVE_UPLOAD_STORAGE_KEY, JSON.stringify(saved));
+  } catch {
+    /* ignore storage failures */
+  }
+}
+
+function clearArchiveUploadSession() {
+  try {
+    localStorage.removeItem(ARCHIVE_UPLOAD_STORAGE_KEY);
+  } catch {
+    /* ignore storage failures */
+  }
+}
+
+function loadArchiveUploadSession(file: File): SavedArchiveUpload | null {
+  try {
+    const raw = localStorage.getItem(ARCHIVE_UPLOAD_STORAGE_KEY);
+    if (!raw) return null;
+    const saved = JSON.parse(raw) as Partial<SavedArchiveUpload>;
+    if (saved.id && saved.filename === file.name && saved.size === file.size && saved.lastModified === file.lastModified) {
+      return saved as SavedArchiveUpload;
+    }
+  } catch {
+    /* ignore malformed state */
+  }
+  return null;
+}
+
+function xhrRequest<T>(
+  method: string,
+  url: string,
+  body?: XMLHttpRequestBodyInit | null,
+  headers?: Record<string, string>,
+  onUploadProgress?: (loaded: number, total: number) => void
+): Promise<{ status: number; data: T | null }> {
   return new Promise((resolve, reject) => {
     const xhr = new XMLHttpRequest();
-    xhr.open("POST", "/api/v1/admin/games/upload");
+    xhr.open(method, url);
     xhr.setRequestHeader("Accept-Language", locale.value === "en" ? "en" : "zh-CN");
-    xhr.upload.onprogress = (ev) => {
-      if (ev.lengthComputable && ev.total > 0) onProgress(Math.min(100, Math.round((ev.loaded / ev.total) * 100)));
-    };
+    if (headers) {
+      for (const [key, value] of Object.entries(headers)) xhr.setRequestHeader(key, value);
+    }
+    if (onUploadProgress) {
+      xhr.upload.onprogress = (ev) => {
+        if (ev.lengthComputable && ev.total > 0) onUploadProgress(ev.loaded, ev.total);
+      };
+    }
     xhr.onerror = () => reject(new Error(t("无法连接服务器，请检查网络或服务是否运行")));
     xhr.onload = () => {
-      let data: any = null;
+      let data: T | null = null;
       try {
-        data = xhr.responseText ? JSON.parse(xhr.responseText) : null;
+        data = xhr.responseText ? (JSON.parse(xhr.responseText) as T) : null;
       } catch {
         data = null;
       }
-      if (xhr.status >= 200 && xhr.status < 300 && data?.job) {
-        resolve(data as { job: ArchiveUploadJob });
-        return;
-      }
-      reject(new Error((data && data.error) || t("请求失败 ({status})", { status: xhr.status })));
+      resolve({ status: xhr.status, data });
     };
-    const fd = new FormData();
-    fd.append("file", file);
-    xhr.send(fd);
+    xhr.send(body ?? null);
   });
+}
+
+function xhrErrorMessage(data: any, status: number): string {
+  return (data && typeof data.error === "string" && data.error) || t("请求失败 ({status})", { status });
+}
+
+// Uploads the archive in resumable chunks: progress is stored on the server
+// (offset via X-RMO-Offset) and the session ID is kept in localStorage so a
+// transient network failure or page reload can continue from the last chunk.
+async function uploadArchiveResumable(file: File, onProgress: (percent: number) => void): Promise<{ job: ArchiveUploadJob }> {
+  let session: ArchiveUploadSession | null = null;
+  const saved = loadArchiveUploadSession(file);
+  if (saved) {
+    const res = await xhrRequest<{ upload: ArchiveUploadSession }>(
+      "GET",
+      `/api/v1/admin/games/upload/sessions/${encodeURIComponent(saved.id)}`
+    );
+    if (res.status === 200 && res.data?.upload && res.data.upload.size === file.size) {
+      session = res.data.upload;
+    } else if (res.status === 404) {
+      clearArchiveUploadSession();
+    }
+  }
+  if (!session) {
+    const res = await xhrRequest<{ upload: ArchiveUploadSession }>(
+      "POST",
+      "/api/v1/admin/games/upload/init",
+      JSON.stringify({ filename: file.name, size: file.size }),
+      { "Content-Type": "application/json" }
+    );
+    if (res.status < 200 || res.status >= 300 || !res.data?.upload) {
+      throw new Error(xhrErrorMessage(res.data, res.status));
+    }
+    session = res.data.upload;
+    saveArchiveUploadSession(file, session.id);
+  }
+  const report = (received: number) => onProgress(Math.min(100, Math.round((received / file.size) * 100)));
+  let offset = session.received || 0;
+  report(offset);
+  let failures = 0;
+  while (offset < file.size) {
+    const end = Math.min(file.size, offset + ARCHIVE_UPLOAD_CHUNK_SIZE);
+    const chunk = file.slice(offset, end);
+    try {
+      const res = await xhrRequest<{ upload: ArchiveUploadSession }>(
+        "PUT",
+        `/api/v1/admin/games/upload/sessions/${encodeURIComponent(session.id)}`,
+        chunk,
+        { "X-RMO-Offset": String(offset) },
+        (loaded) => report(offset + loaded)
+      );
+      if (res.status === 409) {
+        const latest = await xhrRequest<{ upload: ArchiveUploadSession }>(
+          "GET",
+          `/api/v1/admin/games/upload/sessions/${encodeURIComponent(session.id)}`
+        );
+        if (latest.status !== 200 || !latest.data?.upload) {
+          throw new Error(xhrErrorMessage(latest.data, latest.status));
+        }
+        offset = latest.data.upload.received;
+        failures = 0;
+        continue;
+      }
+      if (res.status < 200 || res.status >= 300 || !res.data?.upload) {
+        if (res.status === 404) clearArchiveUploadSession();
+        throw new Error(xhrErrorMessage(res.data, res.status));
+      }
+      offset = res.data.upload.received;
+      failures = 0;
+      report(offset);
+    } catch (e) {
+      failures++;
+      if (failures > 3) throw e;
+      await new Promise((resolve) => window.setTimeout(resolve, 1000 * failures));
+      try {
+        const latest = await xhrRequest<{ upload: ArchiveUploadSession }>(
+          "GET",
+          `/api/v1/admin/games/upload/sessions/${encodeURIComponent(session.id)}`
+        );
+        if (latest.status === 200 && latest.data?.upload) {
+          offset = latest.data.upload.received;
+          report(offset);
+        } else if (latest.status === 404) {
+          clearArchiveUploadSession();
+          throw e;
+        }
+      } catch (statusErr) {
+        if (statusErr === e) throw e;
+      }
+    }
+  }
+  const complete = await xhrRequest<{ job: ArchiveUploadJob }>(
+    "POST",
+    `/api/v1/admin/games/upload/sessions/${encodeURIComponent(session.id)}/complete`
+  );
+  if (complete.status < 200 || complete.status >= 300 || !complete.data?.job) {
+    if (complete.status === 404) clearArchiveUploadSession();
+    throw new Error(xhrErrorMessage(complete.data, complete.status));
+  }
+  clearArchiveUploadSession();
+  return complete.data;
 }
 
 async function pollArchiveJob(id: string) {
@@ -403,10 +551,16 @@ async function onGameArchiveSelected(ev: Event) {
   const file = input.files?.[0];
   input.value = "";
   if (!file) return;
+  if (file.size > maxArchiveBytes.value) {
+    const msg = t("上传文件过大");
+    archiveUpload.value = { filename: file.name, phase: "failed", uploadPercent: 0, job: null, error: msg };
+    ElMessage.error(msg);
+    return;
+  }
   stopArchivePolling();
   archiveUpload.value = { filename: file.name, phase: "uploading", uploadPercent: 0, job: null };
   try {
-    const res = await uploadArchiveWithProgress(file, (pct) => {
+    const res = await uploadArchiveResumable(file, (pct) => {
       const cur = archiveUpload.value;
       if (cur && cur.phase === "uploading") archiveUpload.value = { ...cur, uploadPercent: pct };
     });

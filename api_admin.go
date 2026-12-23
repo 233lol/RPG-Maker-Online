@@ -33,15 +33,16 @@ func (a *App) apiAdmin(w http.ResponseWriter, r *http.Request) {
 			"history_keep": a.cfg.HistoryKeep, "game_domain": a.cfg.GameBaseDomain,
 			"game_routing": a.cfg.gameRoutingMode(), "game_path_prefix": a.cfg.gamePathPrefix(),
 			"allow_registration": a.cfg.AllowOpenRegistr, "snapshot_limit": a.cfg.SnapshotLimit,
-			"password_min_length": a.cfg.PasswordMinLength,
-			"s3_configured":       a.cfg.s3Configured() && a.s3 != nil,
-			"s3_endpoint":         a.cfg.S3Endpoint,
-			"s3_region":           a.cfg.S3Region,
-			"s3_bucket":           a.cfg.S3Bucket,
-			"s3_prefix":           normalizeObjectPrefix(a.cfg.S3Prefix),
-			"s3_path_style":       a.cfg.S3PathStyle,
-			"pack_dir":            a.cfg.packDir(),
-			"database_driver":     a.store.DatabaseDriver(),
+			"password_min_length":   a.cfg.PasswordMinLength,
+			"s3_configured":         a.cfg.s3Configured() && a.s3 != nil,
+			"s3_endpoint":           a.cfg.S3Endpoint,
+			"s3_region":             a.cfg.S3Region,
+			"s3_bucket":             a.cfg.S3Bucket,
+			"s3_prefix":             normalizeObjectPrefix(a.cfg.S3Prefix),
+			"s3_path_style":         a.cfg.S3PathStyle,
+			"pack_dir":              a.cfg.packDir(),
+			"max_archive_upload_mb": a.cfg.archiveUploadBytes() >> 20,
+			"database_driver":       a.store.DatabaseDriver(),
 		})
 	case rest == "audit" && r.Method == http.MethodGet:
 		a.handleAdminAudit(w, r)
@@ -144,6 +145,10 @@ func (a *App) apiAdmin(w http.ResponseWriter, r *http.Request) {
 		a.handleAdminBatchGames(w, r, u)
 	case rest == "games/upload" && r.Method == http.MethodPost:
 		a.handleAdminUploadGameArchive(w, r, u)
+	case rest == "games/upload/init" && r.Method == http.MethodPost:
+		a.handleInitArchiveUpload(w, r, u)
+	case strings.HasPrefix(rest, "games/upload/sessions/"):
+		a.handleArchiveUploadSession(w, r, u, strings.TrimPrefix(rest, "games/upload/sessions/"))
 	case strings.HasPrefix(rest, "games/upload/") && r.Method == http.MethodGet:
 		jobID := strings.TrimPrefix(rest, "games/upload/")
 		if jobID == "" || strings.Contains(jobID, "/") {

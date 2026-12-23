@@ -1,0 +1,253 @@
+package main
+
+import (
+	"io"
+	"net/http"
+	"os"
+	"path/filepath"
+	"strconv"
+	"strings"
+	"sync"
+	"time"
+)
+
+const (
+	archiveUploadSessionTTL = 24 * time.Hour
+	archiveUploadChunkMax   = 32 << 20
+)
+
+// ArchiveUploadSession reports the state of a resumable chunked archive upload.
+type ArchiveUploadSession struct {
+	ID        string `json:"id"`
+	Filename  string `json:"filename"`
+	Size      int64  `json:"size"`
+	Received  int64  `json:"received"`
+	StartedAt int64  `json:"started_at"`
+}
+
+type archiveUploadSession struct {
+	mu      sync.Mutex
+	info    ArchiveUploadSession
+	tmpDir  string
+	tmpPath string
+}
+
+func (s *archiveUploadSession) snapshot() ArchiveUploadSession {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.info
+}
+
+func (a *App) getArchiveUploadSession(id string) *archiveUploadSession {
+	a.archiveUploadMu.Lock()
+	session := a.archiveUploadSessions[id]
+	a.archiveUploadMu.Unlock()
+	return session
+}
+
+func (a *App) cleanupExpiredArchiveUploadSessions() {
+	cutoff := now() - int64(archiveUploadSessionTTL.Seconds())
+	a.archiveUploadMu.Lock()
+	var expired []*archiveUploadSession
+	for id, session := range a.archiveUploadSessions {
+		if session.snapshot().StartedAt < cutoff {
+			expired = append(expired, session)
+			delete(a.archiveUploadSessions, id)
+		}
+	}
+	a.archiveUploadMu.Unlock()
+	for _, session := range expired {
+		_ = os.RemoveAll(session.tmpDir)
+	}
+}
+
+func (a *App) handleInitArchiveUpload(w http.ResponseWriter, r *http.Request, admin User) {
+	if r.Method != http.MethodPost {
+		writeError(w, 405, "method not allowed")
+		return
+	}
+	var req struct {
+		Filename string `json:"filename"`
+		Size     int64  `json:"size"`
+	}
+	if err := readJSON(r, &req); err != nil {
+		writeError(w, 400, "请求格式错误")
+		return
+	}
+	filename := filepath.Base(strings.TrimSpace(req.Filename))
+	ext := archiveUploadExt(filename)
+	if ext == "" {
+		writeError(w, 400, "仅支持上传 zip、7z、tar 等游戏压缩包")
+		return
+	}
+	maxBytes := a.cfg.archiveUploadBytes()
+	if req.Size <= 0 {
+		writeError(w, 400, "无效的上传参数")
+		return
+	}
+	if req.Size > maxBytes {
+		writeError(w, 413, "上传文件过大")
+		return
+	}
+	tempRoot := a.archiveUploadTempRoot()
+	if err := os.MkdirAll(tempRoot, 0o700); err != nil {
+		writeError(w, 500, "创建上传临时目录失败")
+		return
+	}
+	tmpDir, err := os.MkdirTemp(tempRoot, "job-*")
+	if err != nil {
+		writeError(w, 500, "创建上传临时目录失败")
+		return
+	}
+	tmpPath := filepath.Join(tmpDir, "upload"+ext)
+	f, err := os.OpenFile(tmpPath, os.O_CREATE|os.O_EXCL|os.O_WRONLY, 0o600)
+	if err != nil {
+		_ = os.RemoveAll(tmpDir)
+		writeError(w, 500, "创建上传文件失败")
+		return
+	}
+	_ = f.Close()
+	session := &archiveUploadSession{
+		info: ArchiveUploadSession{
+			ID:        randomToken(16),
+			Filename:  filename,
+			Size:      req.Size,
+			StartedAt: now(),
+		},
+		tmpDir:  tmpDir,
+		tmpPath: tmpPath,
+	}
+	a.archiveUploadMu.Lock()
+	if a.archiveUploadSessions == nil {
+		a.archiveUploadSessions = map[string]*archiveUploadSession{}
+	}
+	a.archiveUploadSessions[session.info.ID] = session
+	a.archiveUploadMu.Unlock()
+	writeJSON(w, 201, map[string]any{"upload": session.snapshot()})
+}
+
+// handleArchiveUploadSession handles:
+//
+//	GET  .../sessions/{id}            status
+//	PUT  .../sessions/{id}            append chunk (X-RMO-Offset header)
+//	POST .../sessions/{id}/complete   start async conversion job
+func (a *App) handleArchiveUploadSession(w http.ResponseWriter, r *http.Request, admin User, rest string) {
+	parts := strings.Split(strings.Trim(rest, "/"), "/")
+	if len(parts) == 0 || parts[0] == "" || len(parts) > 2 {
+		writeError(w, 404, "上传会话不存在或已过期")
+		return
+	}
+	id := parts[0]
+	action := ""
+	if len(parts) == 2 {
+		action = parts[1]
+	}
+	session := a.getArchiveUploadSession(id)
+	if session == nil {
+		writeError(w, 404, "上传会话不存在或已过期")
+		return
+	}
+	switch {
+	case action == "" && r.Method == http.MethodGet:
+		writeJSON(w, 200, map[string]any{"upload": session.snapshot()})
+	case action == "" && r.Method == http.MethodPut:
+		a.handleArchiveUploadChunk(w, r, session)
+	case action == "complete" && r.Method == http.MethodPost:
+		a.handleArchiveUploadComplete(w, r, admin, session)
+	default:
+		writeError(w, 405, "method not allowed")
+	}
+}
+
+func (a *App) handleArchiveUploadChunk(w http.ResponseWriter, r *http.Request, session *archiveUploadSession) {
+	session.mu.Lock()
+	defer session.mu.Unlock()
+	offsetText := strings.TrimSpace(r.Header.Get("X-RMO-Offset"))
+	offset, err := strconv.ParseInt(offsetText, 10, 64)
+	if err != nil || offset < 0 {
+		writeError(w, 400, "无效的上传参数")
+		return
+	}
+	if offset != session.info.Received {
+		writeError(w, 409, "上传偏移不匹配")
+		return
+	}
+	remaining := session.info.Size - offset
+	if remaining < 0 {
+		writeError(w, 409, "上传偏移不匹配")
+		return
+	}
+	limit := remaining
+	if limit > archiveUploadChunkMax {
+		limit = archiveUploadChunkMax
+	}
+	data, err := io.ReadAll(io.LimitReader(r.Body, limit+1))
+	if err != nil {
+		writeError(w, 400, "读取上传文件失败")
+		return
+	}
+	if int64(len(data)) > remaining {
+		writeError(w, 413, "上传文件过大")
+		return
+	}
+	if len(data) == 0 {
+		writeError(w, 400, "读取上传文件失败")
+		return
+	}
+	f, err := os.OpenFile(session.tmpPath, os.O_WRONLY, 0o600)
+	if err != nil {
+		writeError(w, 500, "写入上传文件失败")
+		return
+	}
+	_, writeErr := f.WriteAt(data, offset)
+	closeErr := f.Close()
+	if writeErr != nil || closeErr != nil {
+		writeError(w, 500, "写入上传文件失败")
+		return
+	}
+	session.info.Received = offset + int64(len(data))
+	writeJSON(w, 200, map[string]any{"upload": session.info})
+}
+
+func (a *App) handleArchiveUploadComplete(w http.ResponseWriter, r *http.Request, admin User, session *archiveUploadSession) {
+	session.mu.Lock()
+	if session.info.Received != session.info.Size {
+		session.mu.Unlock()
+		writeError(w, 400, "上传尚未完成")
+		return
+	}
+	info := session.info
+	tmpDir, tmpPath := session.tmpDir, session.tmpPath
+	session.mu.Unlock()
+
+	outPath := a.newArchiveOutPath()
+	if outPath == "" {
+		writeError(w, 500, "无法分配压缩包路径")
+		return
+	}
+	a.archiveUploadMu.Lock()
+	if existing := a.archiveUploadSessions[info.ID]; existing != session {
+		a.archiveUploadMu.Unlock()
+		writeError(w, 404, "上传会话不存在或已过期")
+		return
+	}
+	delete(a.archiveUploadSessions, info.ID)
+	job := &archiveUploadJob{
+		tmpDir: tmpDir,
+		p: ArchiveUploadJob{
+			ID:        randomToken(16),
+			Filename:  info.Filename,
+			Status:    "converting",
+			StartedAt: now(),
+		},
+	}
+	if a.archiveUploadJobs == nil {
+		a.archiveUploadJobs = map[string]*archiveUploadJob{}
+	}
+	a.archiveUploadJobs[job.p.ID] = job
+	a.archiveUploadMu.Unlock()
+	adminCopy := admin
+	ip := a.clientIP(r)
+	go a.runArchiveUploadJob(job, tmpDir, tmpPath, info.Filename, outPath, info.Size, adminCopy, ip)
+	writeJSON(w, 202, map[string]any{"job": job.snapshot()})
+}

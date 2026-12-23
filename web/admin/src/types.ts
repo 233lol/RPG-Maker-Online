@@ -316,6 +316,14 @@ export interface PackJob {
   finished_at?: number;
 }
 
+export interface ArchiveUploadSession {
+  id: string;
+  filename: string;
+  size: number;
+  received: number;
+  started_at: number;
+}
+
 export interface ArchiveUploadJob {
   id: string;
   filename: string;
@@ -342,6 +350,7 @@ export interface AdminInfo {
   allow_registration: boolean;
   snapshot_limit: number;
   s3_configured?: boolean;
+  max_archive_upload_mb?: number;
   s3_endpoint?: string;
   s3_region?: string;
   s3_bucket?: string;

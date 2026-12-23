@@ -931,6 +931,8 @@ const en: Record<string, string> = {
   转换中: "Converting",
   已完成: "Completed",
   失败: "Failed",
+  上传文件过大: "Uploaded file is too large",
+  上传会话不存在或已过期: "Upload session not found or expired",
   "正在上传压缩包…": "Uploading archive…",
   "正在转换：已处理 {n} 个文件（{size}）": "Converting: {n} files processed ({size})",
   已上传并切换到对象存储: "Uploaded and switched to object storage",

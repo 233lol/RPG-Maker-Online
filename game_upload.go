@@ -86,6 +86,11 @@ func (a *App) cleanupArchiveUploadTemps(all bool) {
 			active[job.tmpDir] = true
 		}
 	}
+	for _, session := range a.archiveUploadSessions {
+		if session.tmpDir != "" {
+			active[session.tmpDir] = true
+		}
+	}
 	a.archiveUploadMu.Unlock()
 	cutoff := time.Now().Add(-archiveUploadTempTTL)
 	for _, e := range entries {
@@ -147,6 +152,20 @@ func (a *App) cleanupExpiredArchiveUploadJobs() {
 		}
 	}
 	a.archiveUploadMu.Unlock()
+}
+
+func (a *App) newArchiveOutPath() string {
+	for i := 0; i < 8; i++ {
+		cand := filepath.Join(a.cfg.packDir(), randomGameKey()+".rmopk")
+		if _, err := os.Stat(cand); err == nil {
+			continue
+		}
+		if _, err := a.store.GetGameByRoot(cand); err == nil {
+			continue
+		}
+		return cand
+	}
+	return ""
 }
 
 func (a *App) handleAdminUploadGameArchive(w http.ResponseWriter, r *http.Request, admin User) {
@@ -240,18 +259,7 @@ func (a *App) handleAdminUploadGameArchive(w http.ResponseWriter, r *http.Reques
 		return
 	}
 
-	var outPath string
-	for i := 0; i < 8; i++ {
-		cand := filepath.Join(a.cfg.packDir(), randomGameKey()+".rmopk")
-		if _, err := os.Stat(cand); err == nil {
-			continue
-		}
-		if _, err := a.store.GetGameByRoot(cand); err == nil {
-			continue
-		}
-		outPath = cand
-		break
-	}
+	outPath := a.newArchiveOutPath()
 	if outPath == "" {
 		writeError(w, 500, "无法分配压缩包路径")
 		return
