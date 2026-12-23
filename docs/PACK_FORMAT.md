@@ -175,7 +175,7 @@ rmo pack -src /srv/games/MyGame -out /srv/games/MyGame.rmopk -force
   - `store` 条目直接用 Range 读取目标区间；
   - `zstd` 条目按需拉取整段压缩数据并解压到目标区间；
   - 小文件（默认不超过 `S3CacheEntryMB` 和单次读取上限）填入解码缓存，重复请求和条件请求不再访问 S3；大媒体每次按 Range 请求。
-- 注意：S3 上目录型游戏与单对象包是不同存储形态；网页端支持把本地目录转换为本地包，也支持把 S3 目录型游戏一键合并为 S3 单对象 `.rmopk` 并切换存储——转换时按目录并发预取读取对象（大文件保持流式以限制内存），生成后上传到 S3 配置前缀下的 `<key>.rmopk`，原目录对象完整保留，本地临时包在上传成功后删除。
+- 注意：S3 上目录型游戏与单对象包是不同存储形态；网页端支持把本地目录转换为本地包，也支持把 S3 目录型游戏一键合并为 S3 单对象 `.rmopk` 并切换存储——转换时按目录并发预取读取对象（并发数与单文件阈值可通过 `-pack-prefetch-workers` / `-pack-prefetch-max-mb` 调整，大文件保持流式以限制内存），生成后上传到 S3 配置前缀下的 `<key>.rmopk`，原目录对象完整保留，本地临时包在上传成功后删除。
 
 ### 3.4 直接读取 `.tar`（无需转换）
 
@@ -184,7 +184,7 @@ rmo pack -src /srv/games/MyGame -out /srv/games/MyGame.rmopk -force
 - 存储类型为 `storage_kind=tar`，本地文件路径或 S3 单对象 `s3://bucket/key.tar` 均可；`root_path` 存文件/对象地址，`web_prefix` 存包内 Web 根（可包含包装目录，例如 `Game/www`）。
 - 索引扫描通过 1MiB 窗口按需读取 header，并利用 tar 的 `Seek` 语义直接跳过文件数据，不读取整个归档内容；条目数据仍按原始字节偏移通过 `ReadFile`/`Open(offset,length)` 读取，支持 HTTP Range。
 - 自动识别压缩包内 1–2 层包装目录（`Game/www/...` 或 `Game/js/...`），把包装前缀并入 `web_prefix`；扫描、登记、刷新、启动检查、图标、运行时虚拟 FS、存档元数据识别都走同一路径。跳过 `save/`、`cheat-settings/`、隐藏项、`node_modules/`、`__MACOSX/`。
-- 管理端可本地扫描 `.tar` 或对象存储扫描前缀中的 `.tar` 对象并登记；本地 tar 也可“上传到对象存储”为单个 `<key>.tar` 对象。详情页显示“TAR 压缩包”，本地 tar 和 S3 tar 都可直接使用“转换为压缩包”转成 `.rmopk`（转换后去掉包装前缀为标准 `.rmopk`）；S3 tar 在线转换会先把对象顺序流式下载到本地临时文件，再本地两遍解析并生成/上传 S3 单对象 `.rmopk`（原 `.tar` 对象保留），无需再下载后使用离线 `rmo pack` 命令。
+- 管理端可本地扫描 `.tar` 或对象存储扫描前缀中的 `.tar` 对象并登记；本地 tar 也可“上传到对象存储”为单个 `<key>.tar` 对象。详情页显示“TAR 压缩包”，本地 tar 和 S3 tar 都可直接使用“转换为压缩包”转成 `.rmopk`（转换后去掉包装前缀为标准 `.rmopk`）；S3 tar 在线转换会先把对象顺序流式下载到本地临时文件，再本地两遍解析并生成/上传 S3 单对象 `.rmopk`（原 `.tar` 对象保留），无需再下载后使用离线 `rmo pack` 命令；转换前会检查 `-pack-dir` 所在磁盘剩余空间（需要约 tar 大小 + 64 MiB），空间不足时会失败并提示，可通过 `-pack-dir` 更换临时目录。
 - 仅支持未压缩 `.tar`；`.tar.gz`/`.tar.zst` 无法直接随机定位，仍需先转换为 `.rmopk`（`rmo pack` 已支持作为输入格式）。
 - 性能：本地基准中 `TarDirect` 与 `PackStore`/`LocalDir` 同档（小文件 ~18µs、4MiB ~1.95ms、64KB Range ~28µs），而基准内绕过通用层的简化 `Tar` 适配器更快；详见 4.1 节两条 TAR 行。S3 上 tar 直接读取与 pack 相同受单对象 Range GET 延迟影响，且没有 zstd 压缩选项。
 
