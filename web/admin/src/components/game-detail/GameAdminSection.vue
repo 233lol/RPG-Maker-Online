@@ -146,14 +146,10 @@ async function loadPackJob() {
 
 const packConfirmMessage = computed(() => {
   if (isS3.value) {
-    return t(
-      "将把对象存储中的游戏目录打包为 .rmopk 单个对象并切换到压缩包读取；原对象目录会保留，打包和上传期间请勿关闭服务。"
-    );
+    return t("将把对象存储中的游戏目录打包为 .rmopk 单个对象并切换到压缩包读取；原对象目录会保留，打包和上传期间请勿关闭服务。");
   }
   if (isTar.value && packOnS3.value) {
-    return t(
-      "将从对象存储中的 .tar 压缩包重新打包为 .rmopk 单个对象并切换到压缩包读取；原 .tar 对象会保留。"
-    );
+    return t("将从对象存储中的 .tar 压缩包重新打包为 .rmopk 单个对象并切换到压缩包读取；原 .tar 对象会保留。");
   }
   if (isTar.value) {
     return t("将把本地 .tar 压缩包重新打包为 .rmopk 并切换到压缩包存储；原 .tar 文件会保留。");
@@ -600,7 +596,13 @@ watch(
         <span v-if="packDone">{{ t("包体 {size}", { size: formatBytes(packJob.stored_bytes) }) }}</span>
       </div>
       <p v-if="packDone" class="upload-note">
-        {{ t("已完成 {files} 个文件，原始 {orig} → 包体 {pack}", { files: packJob.total_files, orig: formatBytes(packJob.total_bytes), pack: formatBytes(packJob.stored_bytes) }) }}
+        {{
+          t("已完成 {files} 个文件，原始 {orig} → 包体 {pack}", {
+            files: packJob.total_files,
+            orig: formatBytes(packJob.total_bytes),
+            pack: formatBytes(packJob.stored_bytes),
+          })
+        }}
       </p>
       <p v-if="packFailed && packJob.error" class="upload-error">{{ packJob.error }}</p>
     </div>

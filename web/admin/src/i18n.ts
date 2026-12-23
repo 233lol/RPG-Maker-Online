@@ -955,12 +955,11 @@ const en: Record<string, string> = {
   打包中: "Packing",
   "扫描服务器上的 RPG Maker MV / MZ 游戏目录或 .rmopk 压缩包并原地只读登记；原始游戏目录不会被复制或修改。":
     "Scan RPG Maker MV / MZ game folders or .rmopk packs on the server and register them read-only in place; original folders are never copied or modified.",
-  "已切换到对象存储或压缩包后不能再从本地原目录导入存档":
-    "Local saves cannot be imported after switching to object storage or a pack",
+  已切换到对象存储或压缩包后不能再从本地原目录导入存档: "Local saves cannot be imported after switching to object storage or a pack",
   "将把本地 .rmopk 压缩包作为单个对象上传到 {target} 并切换到对象存储读取；原压缩包文件会保留。":
     "The local .rmopk pack will be uploaded as a single object to {target} and the game will switch to reading it from object storage; the local pack file is kept.",
   "将把本地游戏目录打包为 .rmopk 文件（跳过 save/、cheat-settings/ 与隐藏/节点模块）并切换到压缩包存储。原目录会完整保留但切换后不再读取；“导入原目录存档”会不可用。":
-    "The local game folder will be packed into a .rmopk file (skipping save/, cheat-settings/, hidden entries and node_modules) and the game will switch to pack storage. The original folder is kept but no longer read; \"Import local saves\" becomes unavailable.",
+    'The local game folder will be packed into a .rmopk file (skipping save/, cheat-settings/, hidden entries and node_modules) and the game will switch to pack storage. The original folder is kept but no longer read; "Import local saves" becomes unavailable.',
   "该游戏当前从对象存储中的单个 .rmopk 压缩包按需读取文件资源；云端存档仍保存在服务器数据库中。":
     "This game reads file assets on demand from a single .rmopk object in object storage; cloud saves remain in the server database.",
   "该游戏当前从本地 .rmopk 压缩包读取文件资源；原目录已保留但不再被读取，云端存档仍保存在服务器数据库中。":
@@ -977,11 +976,11 @@ const en: Record<string, string> = {
     "This game reads file assets from a local .tar archive; cloud saves remain in the server database.",
   "扫描服务器上的 RPG Maker MV / MZ 游戏目录或 .rmopk / .tar 压缩包并原地只读登记；原始游戏目录不会被复制或修改。":
     "Scan RPG Maker MV / MZ game folders or .rmopk / .tar archives on the server and register them read-only in place; original folders are never copied or modified.",
-  "上传压缩包创建游戏": "Upload archive",
+  上传压缩包创建游戏: "Upload archive",
   "上传 zip / 7z 等游戏压缩包，转换为 .rmopk 并登记为游戏":
     "Upload a zip / 7z (or tar) game archive, convert it to .rmopk and register it as a game",
   "已上传并创建游戏：{name}": "Uploaded archive and created game: {name}",
-  "上传压缩包失败": "Failed to upload archive",
+  上传压缩包失败: "Failed to upload archive",
   "将把对象存储中的游戏目录打包为 .rmopk 单个对象并切换到压缩包读取；原对象目录会保留，打包和上传期间请勿关闭服务。":
     "The game directory in object storage will be packed into a single .rmopk object and the game will switch to reading the pack; the original objects are kept. Do not stop the server while packing and uploading.",
   "将从对象存储中的 .tar 压缩包重新打包为 .rmopk 单个对象并切换到压缩包读取；原 .tar 对象会保留。":
