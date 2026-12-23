@@ -5,6 +5,8 @@ import (
 	"context"
 	"crypto/rand"
 	"encoding/hex"
+	"errors"
+	"fmt"
 	"io"
 	"net/http"
 	"os"
@@ -15,9 +17,10 @@ import (
 	"time"
 )
 
-// TestS3IntegrationGarage runs against a real S3-compatible service (Garage).
-// It is enabled only when the RMO_TEST_S3_* environment variables are set and
-// always works under a unique test prefix that is cleaned up afterwards.
+// TestS3IntegrationGarage runs against a real S3-compatible service (Garage,
+// SeaweedFS, MinIO, ...). It is enabled only when the RMO_TEST_S3_* environment
+// variables are set and always works under a unique test prefix that is cleaned
+// up afterwards. The historical "Garage" name is kept for existing commands.
 func TestS3IntegrationGarage(t *testing.T) {
 	endpoint := strings.TrimSpace(os.Getenv("RMO_TEST_S3_ENDPOINT"))
 	bucket := strings.TrimSpace(os.Getenv("RMO_TEST_S3_BUCKET"))
@@ -104,6 +107,29 @@ func TestS3IntegrationGarage(t *testing.T) {
 		t.Fatalf("list delimited = %+v err=%v", entries, err)
 	}
 
+	// Missing objects map to the not-found error on S3-compatible backends.
+	if _, err := svc.HeadObject(ctx, bucket, testPrefix+"/probe/missing.txt"); !errors.Is(err, errGameFileNotFound) {
+		t.Fatalf("head missing err=%v, want not found", err)
+	}
+	if _, err := svc.GetObject(ctx, bucket, testPrefix+"/probe/missing.txt", -1, -1); !errors.Is(err, errGameFileNotFound) {
+		t.Fatalf("get missing err=%v, want not found", err)
+	}
+
+	// Verify ListObjectsV2 continuation pagination and batched deletes above
+	// 1000 objects (important for SeaweedFS and other S3-compatible stores).
+	const bulkCount = 1005
+	bulkPrefix := testPrefix + "/bulk/"
+	for i := 0; i < bulkCount; i++ {
+		key := bulkPrefix + fmt.Sprintf("%04d.txt", i)
+		if err := svc.Upload(ctx, bucket, key, strings.NewReader("x"), 1); err != nil {
+			t.Fatalf("upload bulk %d: %v", i, err)
+		}
+	}
+	bulk, err := svc.ListAllObjects(ctx, bucket, bulkPrefix)
+	if err != nil || len(bulk) != bulkCount {
+		t.Fatalf("bulk ListAllObjects count=%d err=%v, want %d", len(bulk), err, bulkCount)
+	}
+
 	// Seed a synthetic MZ game and verify scan + registration + reads.
 	seed := map[string]string{
 		"package.json":       `{"name":"it-game","version":"1.2.3"}`,
@@ -150,7 +176,7 @@ func TestS3IntegrationGarage(t *testing.T) {
 		t.Fatalf("read index from S3 game: %q err=%v", data, err)
 	}
 
-	// Upload the local fixture to real Garage and switch it.
+	// Upload the local fixture to the configured S3 backend and switch it.
 	env.setupAndRegister()
 	cookie := []*http.Cookie{env.cookie}
 	idPath := "/api/v1/admin/games/" + jsonNumber(env.game.ID)

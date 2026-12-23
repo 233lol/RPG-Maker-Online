@@ -27,7 +27,7 @@
 - **用户分组 / 团队**：管理员在“用户分组”页创建、编辑、删除分组并维护成员；把分组授权给受限游戏后，成员变动立即生效，移除成员或删除分组会立即失效受影响游戏中的运行会话与待使用启动票据。分组名称不区分大小写且唯一，所有操作记录审计日志。
 - **管理员游戏列表快捷操作**：游戏管理页展示每个游戏的访问状态（所有玩家 / 指定玩家），可按访问权限筛选，并可直接切换公开或受限。切换为公开会清空当前单独配置的玩家与分组授权；切换为受限后普通玩家不可见，直到在游戏详情中分配玩家或分组。
 - **批量管理**：管理员可批量编辑游戏（启用状态、标签）、批量编辑/导入用户（CSV 文本），并可批量删除/导出存档与快照（管理员查看用户存档页同样支持）。
-- **对象存储游戏库（S3 / Garage）**：可选配置 S3 兼容对象存储后，可扫描并登记桶内已有 MV/MZ 游戏，或把本地游戏在后台并发上传（大文件分片、失败可安全重跑）并切换为从对象存储读取。游戏资源仍由 RMO 代理并在校验运行 Cookie 后返回，桶无需公开；存档、历史、快照、封面与插件存储继续保存在 SQLite 中，本地原目录完整保留。
+- **对象存储游戏库（S3 / Garage / SeaweedFS）**：可选配置 S3 兼容对象存储后，可扫描并登记桶内已有 MV/MZ 游戏，或把本地游戏在后台并发上传（大文件分片、失败可安全重跑）并切换为从对象存储读取。游戏资源仍由 RMO 代理并在校验运行 Cookie 后返回，桶无需公开；存档、历史、快照、封面与插件存储继续保存在 SQLite 中，本地原目录完整保留。
 - **可安装的 PWA 管理端**：带图标、manifest 与 Service Worker，可添加到平板主屏幕并在断网时打开管理器外壳。
 
 ## 快速开始
@@ -111,21 +111,21 @@ $env:RMO_LIBRARY_ROOTS = "C:\Games"
 | `-password-min-length` | `RMO_PASSWORD_MIN_LENGTH` | `8` | 设置新密码时的最小字符数（按 Unicode 字符计，最大限制 256）；`0` 关闭最小长度限制，仅要求非空。已有账号的旧密码仍可正常登录 |
 | `-register-max-per-hour` | `RMO_REGISTER_MAX_PER_HOUR` | `5` | 开放注册时同一客户端 IP 每小时最多成功发起的注册请求数，超出返回 429；`0` 关闭限流 |
 | `-register-invite-code` | `RMO_REGISTER_INVITE_CODE` | 空 | 开放注册时的可选邀请码；设置后注册请求必须携带匹配的 `invite_code` |
-| `-s3-endpoint` | `RMO_S3_ENDPOINT` | 空 | S3 兼容服务地址（如 `http://192.168.1.5:3900`）；同时提供密钥与桶时启用对象存储 |
-| `-s3-region` | `RMO_S3_REGION` | `garage` | S3 区域（Garage 通常可填任意值，如 `garage`） |
-| `-s3-bucket` | `RMO_S3_BUCKET` | 空 | 存放游戏文件的对象存储桶（如 `ol-test`） |
+| `-s3-endpoint` | `RMO_S3_ENDPOINT` | 空 | S3 兼容服务地址（如 Garage `http://192.168.1.5:3900`、SeaweedFS `http://127.0.0.1:8333`）；同时提供密钥与桶时启用对象存储 |
+| `-s3-region` | `RMO_S3_REGION` | `garage` | S3 区域；Garage 和未配置 `-s3.region` 的 SeaweedFS 接受任意值；若 SeaweedFS 设置了 `-s3.region`，这里需填相同值 |
+| `-s3-bucket` | `RMO_S3_BUCKET` | 空 | 存放游戏文件的对象存储桶（如 `rmo-test`） |
 | `-s3-prefix` | `RMO_S3_PREFIX` | 空 | 可选：限定 S3 扫描、登记与上传的目标前缀（如 `rmo/games`） |
 | `-s3-access-key` | `RMO_S3_ACCESS_KEY` | 空 | S3 Access Key；建议只通过运行时环境变量提供，不要写入仓库或前端 |
 | `-s3-secret-key` | `RMO_S3_SECRET_KEY` | 空 | S3 Secret Key；建议只通过运行时环境变量提供，不会出现在日志或管理端响应中 |
-| `-s3-path-style` | `RMO_S3_PATH_STYLE` | `true` | 使用 path-style 寻址（Garage / MinIO 等通常需要 `true`） |
+| `-s3-path-style` | `RMO_S3_PATH_STYLE` | `true` | 使用 path-style 寻址（Garage / SeaweedFS / MinIO 推荐 `true`） |
 | `-s3-upload-workers` | `RMO_S3_UPLOAD_WORKERS` | `8` | 本地游戏上传到对象存储时的并发上传 worker 数（1–32） |
 | `-s3-cache-mb` | `RMO_S3_CACHE_MB` | `128` | S3 游戏文件内容内存缓存总容量（MiB） |
 | `-s3-cache-entry-mb` | `RMO_S3_CACHE_ENTRY_MB` | `8` | 单个 S3 对象可进入内容缓存的最大大小（MiB，同时受总容量限制） |
 | `-s3-cache-ttl-minutes` | `RMO_S3_CACHE_TTL_MINUTES` | `5` | S3 文件内容缓存 TTL（分钟） |
 
-## 对象存储（S3 / Garage）
+## 对象存储（S3 / Garage / SeaweedFS）
 
-本地目录仍是默认游戏存储；配置 `RMO_S3_*`（或对应 `-s3-*` 参数）后额外启用对象存储能力。未配置或 S3 暂时不可用时只会影响 S3 游戏，本地游戏仍正常运行，服务启动也不会因 S3 检查失败而中止（启动时会异步检查一次连通性与桶权限并记录日志）。
+本地目录仍是默认游戏存储；配置 `RMO_S3_*`（或对应 `-s3-*` 参数）后额外启用对象存储能力。未配置或 S3 暂时不可用时只会影响 S3 游戏，本地游戏仍正常运行，服务启动也不会因 S3 检查失败而中止（启动时会异步检查一次连通性与桶权限并记录日志）。兼容标准 S3 实现，已用 Garage 与 SeaweedFS 实测扫描、上传切换、分页列举、分片上传、Range 读取与删除。
 
 - **文件布局**：游戏资源键为 `<游戏前缀>/<游戏内相对路径>`；例如 MZ 游戏首页在 `<前缀>/index.html`，MV 游戏在原目录 `www/` 下时 `www_prefix=www`，首页在 `<前缀>/www/index.html`。上传默认目标为 `<RMO_S3_PREFIX>/<游戏 key>/`（未配置前缀时为 `<游戏 key>/`）。
 - **安全与边界**：桶无需公开、也不把 S3 地址暴露给浏览器；所有 `/_rmo/runtime` 资源请求由 RMO 校验运行 Cookie 后代理（支持 HEAD、Range、ETag、gzip 与有界的小文件/目录缓存）。继续阻止访问 `save/`、`/_rmo/` 与隐藏路径，并保证映射后的对象键不越出游戏前缀。S3 故障返回明确的 5xx 并记录日志，缺失对象仍是 404。
@@ -133,7 +133,49 @@ $env:RMO_LIBRARY_ROOTS = "C:\Games"
 - **扫描与登记**：游戏管理页可在“本地目录 / 对象存储”之间切换来源，输入桶内前缀后最多向下扫描两层（受 `RMO_S3_PREFIX` 范围限制），读取 `package.json`、`System.json` 并识别图标；登记只写数据库不复制对象，重复前缀会被识别为已登记，刷新游戏信息也会重新读取 S3 元数据。游戏详情会显示存储类型、`s3://...` 地址，并可“检查存储可用性”。
 - **上传并切换**：本地游戏管理页提供“上传到对象存储”。服务端在后台遍历本地游戏目录，跳过桌面版 `save/`、`cheat-settings/`、`.git`、隐藏文件与 `node_modules` 等非运行内容，其余文件原样并发上传（大文件分片）；已完成且大小一致的远端对象会在重跑时跳过。上传后核对文件数量、总大小以及 `index.html`/核心 JS 存在，全部通过后在单个数据库事务中切换存储并清空相关缓存、记录审计日志（`game_upload_s3`）。失败不会切换；本地目录不会被删除或修改，但切换后游戏不再读取它，“导入原目录存档”按钮会禁用（需要在切换前完成本地存档导入）。从管理器移除游戏同样不会删除桶里的对象。
 - **本地缓存与连接优化**：S3 游戏文件元数据、目录列表、404 负缓存和 ≤`-s3-cache-entry-mb` 的内容会写入有界内存缓存（总容量 `-s3-cache-mb`、TTL `-s3-cache-ttl-minutes`），并发同对象读取会合并回源；Linux 下 S3 连接启用 `TCP_QUICKACK`，避免 Garage 长连接上的小 Range 响应受 delayed-ACK 影响（约 40 ms）。管理员可通过 `GET /api/v1/admin/s3/stats` 查看 S3 请求数、错误数、收发字节和各类缓存命中/未命中统计。
-- **集成测试**：`go test ./...` 默认跳过需要真实 S3 的用例；设置 `RMO_TEST_S3_ENDPOINT`、`RMO_TEST_S3_BUCKET`、`RMO_TEST_S3_ACCESS_KEY`、`RMO_TEST_S3_SECRET_KEY`（可选 `RMO_TEST_S3_REGION`、`RMO_TEST_S3_PATH_STYLE`、`RMO_TEST_S3_PREFIX`）后运行 `go test -run TestS3IntegrationGarage ./... -v`。测试只使用 `<RMO_TEST_S3_PREFIX>/it-*` 形式的独立前缀并在结束时清理，仓库不包含任何真实密钥。
+- **集成测试**：`go test ./...` 默认跳过需要真实 S3 的用例；设置 `RMO_TEST_S3_ENDPOINT`、`RMO_TEST_S3_BUCKET`、`RMO_TEST_S3_ACCESS_KEY`、`RMO_TEST_S3_SECRET_KEY`（可选 `RMO_TEST_S3_REGION`、`RMO_TEST_S3_PATH_STYLE`、`RMO_TEST_S3_PREFIX`）后运行 `go test -run TestS3IntegrationGarage ./... -v`。测试只使用 `<RMO_TEST_S3_PREFIX>/it-*` 形式的独立前缀并在结束时清理，仓库不包含任何真实密钥；该用例对 Garage、SeaweedFS 等 S3 兼容服务通用（函数名沿用历史名称）。
+
+### SeaweedFS 快速启动
+
+官方镜像自带一体化 `mini` 模式（master + volume + filer + S3 gateway + Admin UI），适合单机/测试部署。准备凭证配置（来自 `deploy/seaweedfs.s3.json.example`，注意替换访问密钥）：
+
+```json
+{
+  "identities": [
+    {
+      "name": "rmo",
+      "credentials": [{"accessKey": "CHANGE_ME_ACCESS_KEY", "secretKey": "CHANGE_ME_SECRET_KEY"}],
+      "actions": ["Admin", "Read", "Write", "List", "Tagging"]
+    }
+  ]
+}
+```
+
+```bash
+mkdir -p /srv/seaweedfs/data /srv/seaweedfs/etc
+cp deploy/seaweedfs.s3.json.example /srv/seaweedfs/etc/s3.json
+# 编辑 /srv/seaweedfs/etc/s3.json 替换密钥
+podman run -d --name seaweedfs --network host \
+  -v /srv/seaweedfs/data:/data:Z \
+  -v /srv/seaweedfs/etc/s3.json:/etc/seaweedfs/s3.json:ro,Z \
+  docker.io/chrislusf/seaweedfs:4.59 \
+  mini -dir=/data -s3.config=/etc/seaweedfs/s3.json -bucket=rmo-test
+```
+
+启动后 S3 端点为 `http://127.0.0.1:8333`，桶 `rmo-test` 已自动创建；用以下参数启动 RMO（或对应 `RMO_S3_*` 环境变量）：
+
+```bash
+rmo -s3-endpoint http://127.0.0.1:8333 -s3-bucket rmo-test \
+  -s3-access-key CHANGE_ME_ACCESS_KEY -s3-secret-key CHANGE_ME_SECRET_KEY \
+  -s3-region garage -s3-path-style=true
+```
+
+说明：
+
+- SeaweedFS 默认不限制签名 region；如果启动参数设置了 `-s3.region=us-east-1`，RMO 的 `-s3-region` 也必须改为 `us-east-1`。
+- S3 网关端口默认 `8333`，Filer UI `8888`，Master UI `9333`；生产部署请限制这些端口只对内网/本机开放，桶不需要公开。
+- 官方镜像 `/data` 同时保存卷数据和 filer 元数据，`-dir` 指向其他路径时仍需保留 `/data` 持久卷；不要用临时容器目录承载生产数据。
+- 验证连通性：`RMO_TEST_S3_ENDPOINT=http://127.0.0.1:8333 RMO_TEST_S3_BUCKET=rmo-test RMO_TEST_S3_ACCESS_KEY=... RMO_TEST_S3_SECRET_KEY=... RMO_TEST_S3_PREFIX=rmo-test go test -run TestS3IntegrationGarage ./... -v`。
 
 ## 工作原理
 
