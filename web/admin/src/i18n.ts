@@ -1002,7 +1002,7 @@ const en: Record<string, string> = {
     "Enter an SMB / UNC share path or a mounted shared directory (scans up to two levels deep).",
   "SMB 共享由操作系统挂载和认证；Windows 可直接填写 UNC 路径，Linux / macOS 请先挂载共享目录。":
     "SMB shares are mounted and authenticated by the operating system; enter a UNC path on Windows, or mount the share first on Linux / macOS.",
-  "扫描共享": "Scan share",
+  扫描共享: "Scan share",
   "SMB 共享使用系统已挂载的连接，无需在此填写账号密码；扫描只读取少量元数据，不会修改共享中的文件。":
     "SMB shares use connections already mounted by the system; no username or password is needed here. Scanning only reads light metadata and never modifies files on the share.",
   "也可以预设常用的共享根目录。": "You can also preset common share roots.",
