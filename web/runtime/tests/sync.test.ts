@@ -413,3 +413,127 @@ test("discardPending removes journaled save changes", async () => {
   await syncer.discardPending();
   assert.equal(store.size, 0);
 });
+
+test("snapshot subscriptions and pause/retry state transitions", async () => {
+  const vfs = new VirtualFS("/rpg", "/rpg/www", [], () => null);
+  const syncer = new Syncer({ apiBase: "/_rmo/api" }, vfs, [], []);
+  const states: string[] = [];
+  const unsubscribe = syncer.subscribe((s) => states.push(s.state));
+  assert.deepEqual(states, ["synced"]);
+  unsubscribe();
+  let calls = 0;
+  (globalThis as any).fetch = async () => {
+    calls++;
+    return fakeResponse(413, { error: "quota exceeded" });
+  };
+  vfs.writeFileBytes("/rpg/www/save/a.rpgsave", new Uint8Array([1]));
+  syncer.markDirty("a.rpgsave");
+  await (syncer as any).run();
+  assert.equal(syncer.snapshot().state, "error");
+  syncer.paused = false;
+  syncer.retryNow();
+  assert.equal(await syncer.waitIdle(1000), false);
+
+  // Auth state blocks pause toggles and dirty scheduling.
+  (syncer as any).setState("auth", "expired");
+  syncer.setPaused(true);
+  assert.equal(syncer.isPaused(), false);
+  assert.equal(syncer.snapshot().state, "auth");
+  syncer.markDirty("a.rpgsave");
+  syncer.syncNow();
+  assert.equal(syncer.snapshot().state, "auth");
+  (syncer as any).setState("syncing");
+  syncer.markDirty("a.rpgsave");
+  assert.equal(syncer.snapshot().pending, 1);
+  // Clear pending timer so the test process exits cleanly.
+  if ((syncer as any).timer !== null) clearTimeout((syncer as any).timer);
+  assert.ok(calls >= 1);
+});
+
+test("fetchServerCopy handles 200, 404, 401 and server errors", async () => {
+  const vfs = new VirtualFS("/rpg", "/rpg/www", [], () => null);
+  const syncer = new Syncer({ apiBase: "/_rmo/api" }, vfs, [], []);
+  (globalThis as any).fetch = async () => fakeResponse(200, new Uint8Array([1, 2]), { "X-RMO-Version": "4" });
+  assert.deepEqual(Array.from((await syncer.fetchServerCopy("a.rpgsave")) || []), [1, 2]);
+
+  (globalThis as any).fetch = async () => fakeResponse(404, {});
+  assert.equal(await syncer.fetchServerCopy("missing.rpgsave"), null);
+
+  (globalThis as any).fetch = async () => fakeResponse(401, {});
+  assert.equal(await syncer.fetchServerCopy("private.rpgsave"), null);
+  assert.equal(syncer.snapshot().state, "auth");
+
+  const syncer2 = new Syncer({ apiBase: "/_rmo/api" }, vfs, [], []);
+  (globalThis as any).fetch = async () => fakeResponse(500, {});
+  await assert.rejects(syncer2.fetchServerCopy("boom.rpgsave"));
+});
+
+test("start recovers local journal entries and drops stale or invalid ones", async () => {
+  const store = installLocalStorage();
+  const encode = (name: string, rec: any) => store.set("__rmo_journal_v1__:" + name, JSON.stringify(rec));
+  // Valid recreation of a file modified since boot.
+  encode("kept.rpgsave", { name: "kept.rpgsave", deleted: false, baseVersion: 1, data: Buffer.from([9, 8]).toString("base64") });
+  // Stale base version is discarded.
+  encode("stale.rpgsave", { name: "stale.rpgsave", deleted: false, baseVersion: 99, data: Buffer.from([1]).toString("base64") });
+  // Deleting a server file that is no longer at that version is discarded.
+  encode("del.rpgsave", { name: "del.rpgsave", deleted: true, baseVersion: 1 });
+  // Invalid JSON and missing names are removed.
+  store.set("__rmo_journal_v1__:bad.rpgsave", "{not-json");
+  encode("noname.rpgsave", { deleted: false, baseVersion: 0, data: "" });
+  // New file created offline with baseVersion 0 is restored.
+  encode("new.rpgsave", { name: "new.rpgsave", deleted: false, baseVersion: 0, data: Buffer.from([7]).toString("base64") });
+
+  const initial = [
+    { name: "kept.rpgsave", version: 1, bytes: new Uint8Array([1]) },
+    { name: "stale.rpgsave", version: 2, bytes: new Uint8Array([2]) },
+    { name: "del.rpgsave", version: 2, bytes: new Uint8Array([3]) },
+  ];
+  (globalThis as any).fetch = async () => fakeResponse(200, { version: 2 });
+  const vfs = new VirtualFS("/rpg", "/rpg/www", initial, () => null);
+  const syncer = new Syncer({ apiBase: "/_rmo/api" }, vfs, initial, []);
+  syncer.start();
+  syncer.start();
+  assert.deepEqual(Array.from(vfs.readFileBytes("/rpg/www/save/kept.rpgsave") || []), [9, 8]);
+  assert.deepEqual(Array.from(vfs.readFileBytes("/rpg/www/save/new.rpgsave") || []), [7]);
+  assert.deepEqual(Array.from(vfs.readFileBytes("/rpg/www/save/stale.rpgsave") || []), [2]);
+  assert.deepEqual(Array.from(vfs.readFileBytes("/rpg/www/save/del.rpgsave") || []), [3]);
+  assert.equal(store.has("__rmo_journal_v1__:bad.rpgsave"), false);
+  assert.equal(store.has("__rmo_journal_v1__:stale.rpgsave"), false);
+  assert.equal(await syncer.waitIdle(1000), true);
+});
+
+test("pullRemote ignores invalid responses and transitions to auth on 401", async () => {
+  const initial = [{ name: "a.rpgsave", version: 1, bytes: new Uint8Array([1]) }];
+  const vfs = new VirtualFS("/rpg", "/rpg/www", initial, () => null);
+  const syncer = new Syncer({ apiBase: "/_rmo/api" }, vfs, initial, []);
+  (globalThis as any).fetch = async () =>
+    fakeResponse(200, { files: [null, { name: 5 }, { name: "b.rpgsave", version: 1, deleted: true }] });
+  await syncer.pullRemote();
+  assert.equal(syncer.snapshot().state, "synced");
+
+  (globalThis as any).fetch = async () => fakeResponse(200, { files: [{ name: "a.rpgsave", version: 2, deleted: true }] });
+  await syncer.pullRemote();
+  assert.equal(vfs.readFileBytes("/rpg/www/save/a.rpgsave"), null);
+
+  (globalThis as any).fetch = async () => fakeResponse(500, {});
+  await syncer.pullRemote();
+  (globalThis as any).fetch = async () => fakeResponse(401, {});
+  await syncer.pullRemote();
+  assert.equal(syncer.snapshot().state, "auth");
+});
+
+test("cancelPending restores synced data and clears conflicts", async () => {
+  (globalThis as any).fetch = async () => fakeResponse(409, { version: 2, deleted: false });
+  const initial = [{ name: "c.rpgsave", version: 1, bytes: new Uint8Array([1]) }];
+  const vfs = new VirtualFS("/rpg", "/rpg/www", initial, () => null);
+  const syncer = new Syncer({ apiBase: "/_rmo/api" }, vfs, initial, []);
+  vfs.writeFileBytes("/rpg/www/save/c.rpgsave", new Uint8Array([5]));
+  await (syncer as any).run();
+  assert.equal(syncer.snapshot().state, "conflict");
+  assert.equal(syncer.cancelPending("c.rpgsave"), true);
+  assert.deepEqual(Array.from(vfs.readFileBytes("/rpg/www/save/c.rpgsave") || []), [1]);
+  assert.equal(syncer.snapshot().conflict, null);
+  assert.equal(syncer.snapshot().state, "synced");
+  syncer.resolveOverwrite();
+  assert.equal(syncer.snapshot().state, "synced");
+});

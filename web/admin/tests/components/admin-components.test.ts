@@ -216,3 +216,123 @@ describe("CommandPalette", () => {
     expect(wrapper.text()).toContain("公告管理");
   });
 });
+
+import GameDetailReviews from "../../src/components/game-detail/GameDetailReviews.vue";
+import { ElMessageBox } from "element-plus";
+
+describe("GameDetailReviews", () => {
+  it("updates the current user's review and deletes it with confirmation", async () => {
+    const success = vi.spyOn(ElMessage, "success").mockImplementation(() => ({ close: () => {} }) as any);
+    const confirm = vi.spyOn(ElMessageBox, "confirm").mockResolvedValue("confirm" as any);
+    mockedApi.mockResolvedValue({} as never);
+    const detail = baseDetail({
+      my_review: {
+        game_id: 1,
+        user_id: 1,
+        rating: 4,
+        comment: "fun",
+        created_at: 1,
+        updated_at: 2,
+      },
+      reviews: [],
+      rating_avg: 4,
+      rating_count: 1,
+    } as any);
+    const wrapper = mount(GameDetailReviews, {
+      props: { detail, gameId: 1 },
+      global: { plugins: [ElementPlus] },
+    });
+    expect(wrapper.text()).toContain("我的评价");
+    expect((wrapper.find("textarea").element as HTMLTextAreaElement).value).toBe("fun");
+    await wrapper
+      .findAll("button")
+      .find((b) => b.text().includes("更新评价"))!
+      .trigger("click");
+    await flushPromises();
+    expect(mockedApi).toHaveBeenCalledWith("/games/1/review", {
+      method: "POST",
+      body: { rating: 4, comment: "fun" },
+    });
+    expect(success).toHaveBeenCalled();
+    expect(wrapper.emitted("changed")).toHaveLength(1);
+
+    await wrapper
+      .findAll("button")
+      .find((b) => b.text().includes("删除我的评价"))!
+      .trigger("click");
+    await flushPromises();
+    expect(confirm).toHaveBeenCalled();
+    expect(mockedApi).toHaveBeenCalledWith("/games/1/review", { method: "DELETE" });
+    expect(wrapper.emitted("changed")).toHaveLength(2);
+  });
+
+  it("lets admins moderate reviews and renders empty state", async () => {
+    const success = vi.spyOn(ElMessage, "success").mockImplementation(() => ({ close: () => {} }) as any);
+    vi.spyOn(ElMessageBox, "confirm").mockResolvedValue("confirm" as any);
+    mockedApi.mockResolvedValue({} as never);
+    const detail = baseDetail({
+      is_admin: true,
+      my_review: null,
+      rating_avg: 0,
+      rating_count: 0,
+      reviews: [
+        {
+          game_id: 1,
+          user_id: 2,
+          username: "",
+          rating: 5,
+          comment: "",
+          created_at: 1,
+          updated_at: 2,
+        },
+      ],
+    } as any);
+    const wrapper = mount(GameDetailReviews, {
+      props: { detail, gameId: 1 },
+      global: { plugins: [ElementPlus] },
+    });
+    expect(wrapper.text()).toContain("暂无评分");
+    expect(wrapper.text()).toContain("该玩家只留下了评分。");
+    expect(wrapper.text()).toContain("玩家");
+    await wrapper
+      .findAll("button")
+      .find((b) => b.text().includes("删除评价"))!
+      .trigger("click");
+    await flushPromises();
+    expect(mockedApi).toHaveBeenCalledWith("/games/1/reviews/2", { method: "DELETE" });
+    expect(success).toHaveBeenCalled();
+
+    const empty = mount(GameDetailReviews, {
+      props: { detail: baseDetail({ reviews: [] } as any), gameId: 1 },
+      global: { plugins: [ElementPlus] },
+    });
+    expect(empty.text()).toContain("还没有玩家评价");
+    expect(empty.text()).toContain("提交评价");
+  });
+
+  it("shows errors when saving or deleting fails", async () => {
+    const error = vi.spyOn(ElMessage, "error").mockImplementation(() => ({ close: () => {} }) as any);
+    vi.spyOn(ElMessageBox, "confirm").mockResolvedValue("confirm" as any);
+    mockedApi.mockRejectedValueOnce(new Error("save failed")).mockRejectedValueOnce(new Error("delete failed"));
+    const detail = baseDetail({
+      my_review: { game_id: 1, user_id: 1, rating: 3, comment: "", created_at: 1, updated_at: 1 },
+      reviews: [],
+    } as any);
+    const wrapper = mount(GameDetailReviews, {
+      props: { detail, gameId: 1 },
+      global: { plugins: [ElementPlus] },
+    });
+    await wrapper
+      .findAll("button")
+      .find((b) => b.text().includes("更新评价"))!
+      .trigger("click");
+    await flushPromises();
+    expect(error).toHaveBeenCalledWith("save failed");
+    await wrapper
+      .findAll("button")
+      .find((b) => b.text().includes("删除我的评价"))!
+      .trigger("click");
+    await flushPromises();
+    expect(error).toHaveBeenCalledWith("delete failed");
+  });
+});

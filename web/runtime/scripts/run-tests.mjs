@@ -33,9 +33,9 @@ if (coverage) {
   args.push(
     "--experimental-test-coverage",
     "--test-coverage-include=.test-dist/*.js",
-    "--test-coverage-lines=50",
-    "--test-coverage-functions=40",
-    "--test-coverage-branches=35"
+    "--test-coverage-lines=55",
+    "--test-coverage-functions=45",
+    "--test-coverage-branches=60"
   );
 }
 args.push(...files);

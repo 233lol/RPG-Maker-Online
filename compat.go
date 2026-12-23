@@ -55,12 +55,11 @@ func (s *Store) CompatSummary(gameID int64) ([]CompatMissingModule, error) {
 		if idx < 0 {
 			continue
 		}
-		mod := msg[idx+len(prefix):]
-		mod = strings.TrimPrefix(strings.TrimSpace(mod), "`")
-		mod = strings.TrimSuffix(strings.TrimSpace(mod), "`")
+		mod := strings.TrimPrefix(strings.TrimSpace(msg[idx+len(prefix):]), "`")
 		if end := strings.Index(mod, suffix); end >= 0 {
 			mod = strings.TrimSpace(mod[:end])
 		}
+		mod = strings.Trim(mod, "` ")
 		if mod == "" {
 			mod = strings.TrimSpace(msg[idx+len(prefix):])
 		}
