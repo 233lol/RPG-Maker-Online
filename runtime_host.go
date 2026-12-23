@@ -64,11 +64,13 @@ func (a *App) serveGameHost(w http.ResponseWriter, r *http.Request, key, base st
 
 	p := r.URL.Path
 	if p == "/_rmo/runtime.js" {
+		a.applySmallResponseTimeout(w)
 		b, hash := runtimeAsset()
 		serveBytesCached(w, r, "runtime.js", b, "text/javascript; charset=utf-8", "no-cache", `W/"`+hash+`"`)
 		return
 	}
 	if p == "/_rmo/enter" {
+		a.applySmallResponseTimeout(w)
 		a.handleGameEnter(w, r, g, base, pathMode)
 		return
 	}
@@ -98,10 +100,12 @@ func (a *App) serveGameHost(w http.ResponseWriter, r *http.Request, key, base st
 	}
 
 	if p == "/" || p == "/index.html" {
+		a.applySmallResponseTimeout(w)
 		a.serveInjectedIndex(w, r, g, u, base)
 		return
 	}
 	if p == "/_rmo/boot.js" {
+		a.applySmallResponseTimeout(w)
 		a.serveBootJS(w, r, g, u, base, pathMode)
 		return
 	}

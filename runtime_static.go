@@ -126,6 +126,7 @@ func (a *App) serveStaticGameFile(w http.ResponseWriter, r *http.Request, gfs ga
 		if base != "" {
 			out = []byte(rewritePathModeHTML(string(out), base))
 		}
+		a.applySmallResponseTimeout(w)
 		serveBytesCached(w, r, path.Base(displayName), out, ct, "private, no-cache", "")
 		return
 	}
@@ -133,6 +134,7 @@ func (a *App) serveStaticGameFile(w http.ResponseWriter, r *http.Request, gfs ga
 		raw, readErr := gfs.ReadFile(ctx, rootRel, 4<<20)
 		if readErr == nil {
 			out := []byte(rewritePathModeCSS(string(raw), base))
+			a.applySmallResponseTimeout(w)
 			serveBytesCached(w, r, path.Base(displayName), out, ct, "private, max-age=300", "")
 			return
 		}
@@ -156,6 +158,7 @@ func (a *App) serveStaticGameFile(w http.ResponseWriter, r *http.Request, gfs ga
 	if info.Size <= cacheLimit && (r.Method == http.MethodGet || r.Method == http.MethodHead) {
 		data, readErr := gfs.ReadFile(ctx, rootRel, cacheLimit)
 		if readErr == nil && int64(len(data)) == info.Size {
+			a.applySmallResponseTimeout(w)
 			serveBytesCached(w, r, path.Base(displayName), data, ct, "private, max-age=300", etag)
 			return
 		}
@@ -281,12 +284,14 @@ func (a *App) serveEmbeddedCheatFile(w http.ResponseWriter, r *http.Request, nam
 		if base != "" {
 			out = []byte(rewritePathModeHTML(string(out), base))
 		}
+		a.applySmallResponseTimeout(w)
 		serveBytesCached(w, r, path.Base(clean), out, ct, "private, no-cache", "")
 		return
 	}
 	if base != "" && strings.EqualFold(strings.TrimSpace(strings.Split(ct, ";")[0]), "text/css") {
 		data = []byte(rewritePathModeCSS(string(data), base))
 	}
+	a.applySmallResponseTimeout(w)
 	serveBytesCached(w, r, path.Base(clean), data, ct, "private, max-age=3600", "")
 }
 

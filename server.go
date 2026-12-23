@@ -210,6 +210,15 @@ func (w *localizedResponseWriter) Unwrap() http.ResponseWriter { return w.Respon
 // body and write its response, preventing slow clients from holding
 // connections indefinitely. Large backup upload/download endpoints get a
 // longer allowance. Timeouts are configurable in minutes.
+// applySmallResponseTimeout bounds small HTML/JSON/CSS/runtime-asset responses
+// without cutting off large streamed game file downloads.
+func (a *App) applySmallResponseTimeout(w http.ResponseWriter) {
+	rc := http.NewResponseController(w)
+	deadline := time.Now().Add(a.cfg.apiTimeout())
+	_ = rc.SetReadDeadline(deadline)
+	_ = rc.SetWriteDeadline(deadline)
+}
+
 func (a *App) applyAPIResponseTimeouts(w http.ResponseWriter, r *http.Request) {
 	readTimeout, writeTimeout := a.cfg.apiTimeout(), a.cfg.apiTimeout()
 	switch r.URL.Path {

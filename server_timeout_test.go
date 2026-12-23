@@ -85,3 +85,24 @@ func TestAPIRequestWithDeadlinesStillWorks(t *testing.T) {
 	}
 	res.Body.Close()
 }
+
+func TestApplySmallResponseTimeout(t *testing.T) {
+	app := &App{cfg: Config{APITimeoutMinutes: 3}}
+	dw := &deadlineWriter{ResponseRecorder: httptest.NewRecorder()}
+	w := &localizedResponseWriter{ResponseWriter: dw, locale: "zh"}
+	before := time.Now()
+	app.applySmallResponseTimeout(w)
+	want := 3 * time.Minute
+	if dw.readDeadline.Before(before.Add(want)) || dw.readDeadline.After(time.Now().Add(want)) {
+		t.Fatalf("read deadline = %v, want ~%v", dw.readDeadline.Sub(before), want)
+	}
+	if dw.writeDeadline.Before(before.Add(want)) || dw.writeDeadline.After(time.Now().Add(want)) {
+		t.Fatalf("write deadline = %v, want ~%v", dw.writeDeadline.Sub(before), want)
+	}
+	// Zero config falls back to the default API timeout.
+	dw2 := &deadlineWriter{ResponseRecorder: httptest.NewRecorder()}
+	(&App{cfg: Config{}}).applySmallResponseTimeout(&localizedResponseWriter{ResponseWriter: dw2, locale: "zh"})
+	if dw2.writeDeadline.Before(before.Add(5*time.Minute)) || dw2.writeDeadline.After(time.Now().Add(5*time.Minute)) {
+		t.Fatalf("default write deadline = %v, want ~5m", dw2.writeDeadline.Sub(before))
+	}
+}
