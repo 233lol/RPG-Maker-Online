@@ -33,7 +33,7 @@
 
 ## 快速开始
 
-环境要求：Go 1.24+（实测 1.27）、Node.js 20+、pnpm 12（实测 12.28）、Chromium 内核浏览器（Chrome / Edge）。
+环境要求：Go 1.26+（`go.mod` 要求 Go 1.26）、Node.js 20+（CI 使用 22）、pnpm 10（CI 与 Dockerfile 使用 10，更新的兼容版本也可用）、Chromium 内核浏览器（Chrome / Edge）。
 
 ```powershell
 # 0. 克隆仓库后初始化子模块（作弊 UI 源码，已初始化可跳过）
