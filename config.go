@@ -48,6 +48,7 @@ type Config struct {
 	AuditRetentionDays    int
 	BackupDir             string
 	PackDir               string
+	MaintenanceMinutes    int
 	BackupHours           int
 	BackupKeep            int
 	BootLazyMiB           int
@@ -117,6 +118,13 @@ func (c Config) s3UploadWorkers() int {
 		return s3UploadMaxWorkers
 	}
 	return n
+}
+
+func (c Config) maintenanceInterval() time.Duration {
+	if c.MaintenanceMinutes <= 0 {
+		return 0
+	}
+	return time.Duration(c.MaintenanceMinutes) * time.Minute
 }
 
 func (c Config) bootLazyBytes() int64 {
@@ -206,6 +214,7 @@ func loadConfig() Config {
 	flag.IntVar(&cfg.AuditRetentionDays, "audit-retention-days", envNonNegInt("RMO_AUDIT_RETENTION_DAYS", 0), "delete audit log entries older than this many days (0 keeps only the latest 5000 rows)")
 	flag.StringVar(&cfg.BackupDir, "backup-dir", env("RMO_BACKUP_DIR", ""), "directory for automatic backups (default <data>/backups)")
 	flag.StringVar(&cfg.PackDir, "pack-dir", env("RMO_PACK_DIR", ""), "directory for converted .rmopk game packs (default <data>/packs)")
+	flag.IntVar(&cfg.MaintenanceMinutes, "maintenance-minutes", envNonNegInt("RMO_MAINTENANCE_MINUTES", 30), "interval in minutes for background maintenance (cleanup, auto snapshots, pruning, backups); 0 disables periodic maintenance")
 	flag.IntVar(&cfg.BackupHours, "backup-hours", envNonNegInt("RMO_BACKUP_HOURS", 24), "automatic database backup interval in hours (0 disables)")
 	flag.IntVar(&cfg.BackupKeep, "backup-keep", envInt("RMO_BACKUP_KEEP", 7), "number of automatic database backups to keep")
 	flag.IntVar(&cfg.BootLazyMiB, "boot-lazy-mb", envInt("RMO_BOOT_LAZY_MB", 2), "total save size threshold (MiB) for lazy boot save loading")

@@ -469,75 +469,81 @@ func main() {
 	signal.Notify(stop, os.Interrupt, syscall.SIGTERM)
 	janitorStop := make(chan struct{})
 	janitorDone := make(chan struct{})
-	go func() {
-		defer close(janitorDone)
-		runMaintenance := func() {
-			if err := store.CleanupExpired(); err != nil {
-				log.Printf("cleanup expired auth artifacts: %v", err)
-			}
-			if err := store.CleanupOrphanBlobs(); err != nil {
-				log.Printf("cleanup orphan save blobs: %v", err)
-			}
-			app.cleanupExpiredUploads()
-			app.cleanupExpiredPackJobs()
-			if app.cfg.AutoSnapshotHours > 0 {
-				if n, err := app.RunAutoSnapshots(time.Now()); err != nil {
-					log.Printf("automatic save snapshots: %v", err)
-				} else if n > 0 {
-					log.Printf("created %d automatic save snapshot(s)", n)
+	maintenanceInterval := cfg.maintenanceInterval()
+	if maintenanceInterval <= 0 {
+		close(janitorDone)
+		log.Printf("periodic background maintenance disabled (-maintenance-minutes 0)")
+	} else {
+		go func() {
+			defer close(janitorDone)
+			runMaintenance := func() {
+				if err := store.CleanupExpired(); err != nil {
+					log.Printf("cleanup expired auth artifacts: %v", err)
+				}
+				if err := store.CleanupOrphanBlobs(); err != nil {
+					log.Printf("cleanup orphan save blobs: %v", err)
+				}
+				app.cleanupExpiredUploads()
+				app.cleanupExpiredPackJobs()
+				if app.cfg.AutoSnapshotHours > 0 {
+					if n, err := app.RunAutoSnapshots(time.Now()); err != nil {
+						log.Printf("automatic save snapshots: %v", err)
+					} else if n > 0 {
+						log.Printf("created %d automatic save snapshot(s)", n)
+					}
+				}
+				if app.cfg.HistoryMaxAgeDays > 0 {
+					if n, err := store.PruneOldRevisions(time.Duration(app.cfg.HistoryMaxAgeDays)*24*time.Hour, now()); err != nil {
+						log.Printf("prune old save revisions: %v", err)
+					} else if n > 0 {
+						log.Printf("pruned %d old save revision(s)", n)
+					}
+				}
+				if app.cfg.EventRetentionDays > 0 {
+					cutoff := time.Now().AddDate(0, 0, -app.cfg.EventRetentionDays).Unix()
+					if n, err := store.PruneOldEvents(cutoff); err != nil {
+						log.Printf("prune old runtime events: %v", err)
+					} else if n > 0 {
+						log.Printf("pruned %d old runtime event(s)", n)
+					}
+				}
+				if app.cfg.PlaytimeRetentionDays > 0 {
+					cutoffDay := time.Now().AddDate(0, 0, -app.cfg.PlaytimeRetentionDays).Format("2006-01-02")
+					if n, err := store.PruneOldPlaytime(cutoffDay); err != nil {
+						log.Printf("prune old playtime rows: %v", err)
+					} else if n > 0 {
+						log.Printf("pruned %d old playtime row(s)", n)
+					}
+				}
+				if app.cfg.AuditRetentionDays > 0 {
+					cutoff := time.Now().AddDate(0, 0, -app.cfg.AuditRetentionDays).Unix()
+					if n, err := store.PruneOldAuditLogs(cutoff); err != nil {
+						log.Printf("prune old audit logs: %v", err)
+					} else if n > 0 {
+						log.Printf("pruned %d old audit log(s)", n)
+					}
+				}
+				if app.cfg.BackupHours > 0 {
+					if path, err := app.RunScheduledBackup(time.Now()); err != nil {
+						log.Printf("scheduled database backup: %v", err)
+					} else if path != "" {
+						log.Printf("database backup written: %s", path)
+					}
 				}
 			}
-			if app.cfg.HistoryMaxAgeDays > 0 {
-				if n, err := store.PruneOldRevisions(time.Duration(app.cfg.HistoryMaxAgeDays)*24*time.Hour, now()); err != nil {
-					log.Printf("prune old save revisions: %v", err)
-				} else if n > 0 {
-					log.Printf("pruned %d old save revision(s)", n)
+			runMaintenance()
+			ticker := time.NewTicker(maintenanceInterval)
+			defer ticker.Stop()
+			for {
+				select {
+				case <-ticker.C:
+					runMaintenance()
+				case <-janitorStop:
+					return
 				}
 			}
-			if app.cfg.EventRetentionDays > 0 {
-				cutoff := time.Now().AddDate(0, 0, -app.cfg.EventRetentionDays).Unix()
-				if n, err := store.PruneOldEvents(cutoff); err != nil {
-					log.Printf("prune old runtime events: %v", err)
-				} else if n > 0 {
-					log.Printf("pruned %d old runtime event(s)", n)
-				}
-			}
-			if app.cfg.PlaytimeRetentionDays > 0 {
-				cutoffDay := time.Now().AddDate(0, 0, -app.cfg.PlaytimeRetentionDays).Format("2006-01-02")
-				if n, err := store.PruneOldPlaytime(cutoffDay); err != nil {
-					log.Printf("prune old playtime rows: %v", err)
-				} else if n > 0 {
-					log.Printf("pruned %d old playtime row(s)", n)
-				}
-			}
-			if app.cfg.AuditRetentionDays > 0 {
-				cutoff := time.Now().AddDate(0, 0, -app.cfg.AuditRetentionDays).Unix()
-				if n, err := store.PruneOldAuditLogs(cutoff); err != nil {
-					log.Printf("prune old audit logs: %v", err)
-				} else if n > 0 {
-					log.Printf("pruned %d old audit log(s)", n)
-				}
-			}
-			if app.cfg.BackupHours > 0 {
-				if path, err := app.RunScheduledBackup(time.Now()); err != nil {
-					log.Printf("scheduled database backup: %v", err)
-				} else if path != "" {
-					log.Printf("database backup written: %s", path)
-				}
-			}
-		}
-		runMaintenance()
-		ticker := time.NewTicker(30 * time.Minute)
-		defer ticker.Stop()
-		for {
-			select {
-			case <-ticker.C:
-				runMaintenance()
-			case <-janitorStop:
-				return
-			}
-		}
-	}()
+		}()
+	}
 	<-stop
 	close(janitorStop)
 	ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)

@@ -106,6 +106,7 @@ $env:RMO_LIBRARY_ROOTS = "C:\Games"
 | `-playtime-retention-days` | `RMO_PLAYETIME_RETENTION_DAYS` | `400` | 清理超过该天数的每日游玩时长明细，`0` 不清理 |
 | `-audit-retention-days` | `RMO_AUDIT_RETENTION_DAYS` | `0` | 清理超过该天数的审计日志，`0` 不按时间清理（始终保留最近 5000 条） |
 | `-backup-dir` | `RMO_BACKUP_DIR` | `<data>/backups` | 自动备份目录 |
+| `-maintenance-minutes` | `RMO_MAINTENANCE_MINUTES` | `30` | 后台维护周期（分钟）：清理过期会话/孤立存档块、自动快照、保留策略清理与定时备份；`0` 关闭周期维护（启动时也不执行） |
 | `-backup-hours` | `RMO_BACKUP_HOURS` | `24` | 自动数据库备份间隔小时数，`0` 关闭 |
 | `-backup-keep` | `RMO_BACKUP_KEEP` | `7` | 保留的自动备份份数（超出时删除最旧的自动备份） |
 | `-login-max-fails` | `RMO_LOGIN_MAX_FAILS` | `10` | 同一来源 IP 连续登录失败多少次后临时锁定（`0` 关闭限流） |
