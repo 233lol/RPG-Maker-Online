@@ -38,7 +38,7 @@ func (s *Store) ListEventsFiltered(gameID, beforeID int64, level string, limit i
 	}
 	q += ` ORDER BY id DESC LIMIT ?`
 	args = append(args, limit)
-	rows, err := s.db.Query(q, args...)
+	rows, err := s.rdb().Query(q, args...)
 	if err != nil {
 		return nil, err
 	}

@@ -47,7 +47,7 @@ func (s *Store) ListGameCards(userID int64, admin bool) ([]GameListEntry, error)
 	if admin {
 		includeAdmin = 1
 	}
-	rows, err := s.db.Query(`
+	rows, err := s.rdb().Query(`
 		WITH save_counts AS (
 			SELECT game_id, COUNT(*) AS cnt, COALESCE(SUM(size),0) AS bytes
 			FROM save_files
@@ -119,7 +119,7 @@ func (s *Store) ListGames(includeDisabled bool) ([]Game, error) {
 		q += ` WHERE enabled=1`
 	}
 	q += ` ORDER BY LOWER(name)`
-	rows, err := s.db.Query(q)
+	rows, err := s.rdb().Query(q)
 	if err != nil {
 		return nil, err
 	}
@@ -147,6 +147,7 @@ func (s *Store) invalidateGameCache() {
 		delete(s.gamesByRoot, k)
 	}
 	s.gameMu.Unlock()
+	s.invalidateBoot(0, 0)
 }
 
 func (s *Store) GetGame(id int64) (Game, error) {
@@ -161,7 +162,7 @@ func (s *Store) GetGame(id int64) (Game, error) {
 	if g, ok = s.gamesByID[id]; ok {
 		return g, nil
 	}
-	g, err := scanGame(s.db.QueryRow(`SELECT `+gameCols+` FROM games WHERE id=?`, id))
+	g, err := scanGame(s.rdb().QueryRow(`SELECT `+gameCols+` FROM games WHERE id=?`, id))
 	if err == nil {
 		s.cacheGameLocked(g)
 	}
@@ -180,7 +181,7 @@ func (s *Store) GetGameByKey(key string) (Game, error) {
 	if g, ok = s.gamesByKey[key]; ok {
 		return g, nil
 	}
-	g, err := scanGame(s.db.QueryRow(`SELECT `+gameCols+` FROM games WHERE key=?`, key))
+	g, err := scanGame(s.rdb().QueryRow(`SELECT `+gameCols+` FROM games WHERE key=?`, key))
 	if err == nil {
 		s.cacheGameLocked(g)
 	}
@@ -199,7 +200,7 @@ func (s *Store) GetGameByRoot(root string) (Game, error) {
 	if g, ok = s.gamesByRoot[root]; ok {
 		return g, nil
 	}
-	g, err := scanGame(s.db.QueryRow(`SELECT `+gameCols+` FROM games WHERE root_path=?`, root))
+	g, err := scanGame(s.rdb().QueryRow(`SELECT `+gameCols+` FROM games WHERE root_path=?`, root))
 	if err == nil {
 		s.cacheGameLocked(g)
 	}
@@ -350,7 +351,7 @@ func normalizeGameAccessMode(mode string) string {
 // administrators and to users explicitly listed in game_access.
 func (s *Store) CanUserAccessGame(userID, gameID int64) (bool, error) {
 	var allowed int
-	err := s.db.QueryRow(`SELECT CASE
+	err := s.rdb().QueryRow(`SELECT CASE
 		WHEN u.disabled<>0 THEN 0
 		WHEN g.access_mode<>'restricted' THEN 1
 		WHEN u.role='admin' THEN 1
@@ -372,7 +373,7 @@ func (s *Store) CanUserAccessGame(userID, gameID int64) (bool, error) {
 // AllowedGameIDs returns the set of restricted games explicitly granted to a
 // user. Public games are not included; callers combine both checks.
 func (s *Store) AllowedGameIDs(userID int64) (map[int64]bool, error) {
-	rows, err := s.db.Query(`SELECT game_id FROM game_access WHERE user_id=?
+	rows, err := s.rdb().Query(`SELECT game_id FROM game_access WHERE user_id=?
 		UNION
 		SELECT gga.game_id FROM game_group_access gga
 		JOIN user_group_members ugm ON ugm.group_id=gga.group_id
@@ -394,7 +395,7 @@ func (s *Store) AllowedGameIDs(userID int64) (map[int64]bool, error) {
 
 func (s *Store) GetGameAccess(gameID int64) (string, []int64, []int64, error) {
 	var mode string
-	err := s.db.QueryRow(`SELECT access_mode FROM games WHERE id=?`, gameID).Scan(&mode)
+	err := s.rdb().QueryRow(`SELECT access_mode FROM games WHERE id=?`, gameID).Scan(&mode)
 	if errors.Is(err, sql.ErrNoRows) {
 		return "", nil, nil, errNotFound
 	}
@@ -402,7 +403,7 @@ func (s *Store) GetGameAccess(gameID int64) (string, []int64, []int64, error) {
 		return "", nil, nil, err
 	}
 	mode = normalizeGameAccessMode(mode)
-	rows, err := s.db.Query(`SELECT user_id FROM game_access WHERE game_id=? ORDER BY user_id`, gameID)
+	rows, err := s.rdb().Query(`SELECT user_id FROM game_access WHERE game_id=? ORDER BY user_id`, gameID)
 	if err != nil {
 		return "", nil, nil, err
 	}
@@ -421,7 +422,7 @@ func (s *Store) GetGameAccess(gameID int64) (string, []int64, []int64, error) {
 	if err := rows.Err(); err != nil {
 		return "", nil, nil, err
 	}
-	groupRows, err := s.db.Query(`SELECT group_id FROM game_group_access WHERE game_id=? ORDER BY group_id`, gameID)
+	groupRows, err := s.rdb().Query(`SELECT group_id FROM game_group_access WHERE game_id=? ORDER BY group_id`, gameID)
 	if err != nil {
 		return "", nil, nil, err
 	}
@@ -507,7 +508,7 @@ func (s *Store) GetUserGameState(userID, gameID int64) (UserGameState, error) {
 	var st UserGameState
 	var fav int
 	var lp sql.NullInt64
-	err := s.db.QueryRow(`SELECT favorite,last_played_at,play_count,playtime_seconds FROM user_games WHERE user_id=? AND game_id=?`, userID, gameID).Scan(&fav, &lp, &st.PlayCount, &st.PlaytimeSeconds)
+	err := s.rdb().QueryRow(`SELECT favorite,last_played_at,play_count,playtime_seconds FROM user_games WHERE user_id=? AND game_id=?`, userID, gameID).Scan(&fav, &lp, &st.PlayCount, &st.PlaytimeSeconds)
 	if errors.Is(err, sql.ErrNoRows) {
 		return st, nil
 	}
@@ -523,7 +524,7 @@ func (s *Store) GetUserGameState(userID, gameID int64) (UserGameState, error) {
 }
 
 func (s *Store) MapUserGameStates(userID int64) (map[int64]UserGameState, error) {
-	rows, err := s.db.Query(`SELECT game_id,favorite,last_played_at,play_count,playtime_seconds FROM user_games WHERE user_id=?`, userID)
+	rows, err := s.rdb().Query(`SELECT game_id,favorite,last_played_at,play_count,playtime_seconds FROM user_games WHERE user_id=?`, userID)
 	if err != nil {
 		return nil, err
 	}

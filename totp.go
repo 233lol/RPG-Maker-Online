@@ -34,7 +34,7 @@ type UserTOTP struct {
 func (s *Store) GetUserTOTP(userID int64) (UserTOTP, error) {
 	var t UserTOTP
 	var enabled int
-	err := s.db.QueryRow(`SELECT totp_secret,totp_enabled,totp_recovery FROM users WHERE id=?`, userID).
+	err := s.rdb().QueryRow(`SELECT totp_secret,totp_enabled,totp_recovery FROM users WHERE id=?`, userID).
 		Scan(&t.Secret, &enabled, &t.Recovery)
 	if errors.Is(err, sql.ErrNoRows) {
 		return t, errNotFound

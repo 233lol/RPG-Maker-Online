@@ -5,7 +5,9 @@ import (
 	"encoding/json"
 	"fmt"
 	"net/http"
+	"strconv"
 	"strings"
+	"unicode/utf8"
 )
 
 const (
@@ -14,9 +16,14 @@ const (
 )
 
 type bootCacheKey struct {
-	userID int64
-	gameID int64
-	base   string
+	userID     int64
+	gameID     int64
+	base       string
+	managerURL string
+	revision   string
+	limits     StorageLimits
+	maxSave    int64
+	cheat      bool
 }
 
 type bootCacheEntry struct {
@@ -71,20 +78,91 @@ func etagMatches(header, etag string) bool {
 	return false
 }
 
+func appendJSONString(dst []byte, s string) []byte {
+	dst = append(dst, '"')
+	for i := 0; i < len(s); {
+		c := s[i]
+		if c < 0x20 || c == '"' || c == '\\' || c == '<' || c == '>' || c == '&' {
+			switch c {
+			case '"':
+				dst = append(dst, '\\', '"')
+			case '\\':
+				dst = append(dst, '\\', '\\')
+			case '\n':
+				dst = append(dst, '\\', 'n')
+			case '\r':
+				dst = append(dst, '\\', 'r')
+			case '\t':
+				dst = append(dst, '\\', 't')
+			default:
+				const hex = "0123456789abcdef"
+				dst = append(dst, '\\', 'u', '0', '0', hex[c>>4], hex[c&0x0f])
+			}
+			i++
+			continue
+		}
+		if c >= 0x80 {
+			r, size := utf8.DecodeRuneInString(s[i:])
+			if r == utf8.RuneError && size == 1 {
+				dst = append(dst, `\ufffd`...)
+				i++
+				continue
+			}
+			if r == '\u2028' {
+				dst = append(dst, `\u2028`...)
+				i += size
+				continue
+			}
+			if r == '\u2029' {
+				dst = append(dst, `\u2029`...)
+				i += size
+				continue
+			}
+			dst = append(dst, s[i:i+size]...)
+			i += size
+			continue
+		}
+		dst = append(dst, c)
+		i++
+	}
+	return append(dst, '"')
+}
+
+// appendSafeJSONRaw copies an already-valid JSON value while escaping the
+// sequences that could break out of an inline script tag.
+func appendSafeJSONRaw(dst, raw []byte) []byte {
+	for i := 0; i < len(raw); i++ {
+		if raw[i] == '<' {
+			dst = append(dst, `\u003c`...)
+			continue
+		}
+		if raw[i] == 0xE2 && i+2 < len(raw) && raw[i+1] == 0x80 {
+			if raw[i+2] == 0xA8 {
+				dst = append(dst, `\u2028`...)
+				i += 2
+				continue
+			}
+			if raw[i+2] == 0xA9 {
+				dst = append(dst, `\u2029`...)
+				i += 2
+				continue
+			}
+		}
+		dst = append(dst, raw[i])
+	}
+	return dst
+}
+
+func appendJSONInt(dst []byte, v int64) []byte {
+	return strconv.AppendInt(dst, v, 10)
+}
+
 func (a *App) buildBootPayload(g Game, u User, managerURL, base, revision string, metas []SaveMeta, files []SnapshotFile, storage []StorageEntry, prefs json.RawMessage, prefsVersion int64) ([]byte, error) {
 	var totalSaveBytes int64
 	for _, f := range files {
 		totalSaveBytes += int64(len(f.Data))
 	}
 	lazySaveData := totalSaveBytes > a.cfg.bootLazyBytes()
-	bootFiles := make([]bootFile, 0, len(files))
-	for _, f := range files {
-		bf := bootFile{Name: f.Name, Version: f.Version}
-		if !lazySaveData {
-			bf.Data = base64.StdEncoding.EncodeToString(f.Data)
-		}
-		bootFiles = append(bootFiles, bf)
-	}
 	tombstones := make([]SnapshotTombstone, 0)
 	for _, m := range metas {
 		if m.Deleted {
@@ -100,43 +178,150 @@ func (a *App) buildBootPayload(g Game, u User, managerURL, base, revision string
 	if err != nil {
 		return nil, err
 	}
+	if len(prefs) > 0 && !json.Valid(prefs) {
+		return nil, fmt.Errorf("invalid runtime prefs JSON")
+	}
+	if len(globalPrefs) > 0 && !json.Valid(globalPrefs) {
+		return nil, fmt.Errorf("invalid global runtime prefs JSON")
+	}
 	var storageBytes int64
 	for _, e := range storage {
 		storageBytes += int64(len(e.Value))
 	}
-	boot := runtimeBoot{
-		Game:           map[string]any{"id": g.ID, "key": g.Key, "name": g.Name, "engine": g.Engine},
-		User:           map[string]any{"id": u.ID, "username": u.Username},
-		Virtual:        map[string]any{"root": "/rpg", "webroot": virtualWeb},
-		Base:           base,
-		APIBase:        base + "/_rmo/api",
-		Files:          bootFiles,
-		Tombstones:     tombstones,
-		Storage:        storage,
-		StorageLimits:  &runtimeStorageLimits{MaxEntries: limits.MaxEntries, MaxTotalBytes: limits.MaxTotalBytes, MaxValueBytes: limits.MaxValueBytes},
-		StorageUsage:   &runtimeStorageUsage{Count: len(storage), Bytes: storageBytes},
-		Prefs:          prefs,
-		PrefsVer:       prefsVersion,
-		GlobalPrefs:    globalPrefs,
-		GlobalPrefsVer: globalPrefsVersion,
-		Cheat:          a.gameCheatInjectionEnabled(g),
-		Manager:        managerURL,
-		MaxSave:        a.cfg.MaxSaveBytes,
-		Revision:       revision,
+	estimate := 512 + len(files)*64 + len(metas)*48 + len(storage)*48
+	if !lazySaveData {
+		estimate += int(totalSaveBytes/3*4) + int(totalSaveBytes%3*4/3)
 	}
-	jb, err := json.Marshal(boot)
-	if err != nil {
-		return nil, err
+	buf := make([]byte, 0, estimate)
+	buf = append(buf, "window.__RMO_BOOT__="...)
+	buf = append(buf, `{"game":{"id":`...)
+	buf = appendJSONInt(buf, g.ID)
+	buf = append(buf, `,"key":`...)
+	buf = appendJSONString(buf, g.Key)
+	buf = append(buf, `,"name":`...)
+	buf = appendJSONString(buf, g.Name)
+	buf = append(buf, `,"engine":`...)
+	buf = appendJSONString(buf, g.Engine)
+	buf = append(buf, `},"user":{"id":`...)
+	buf = appendJSONInt(buf, u.ID)
+	buf = append(buf, `,"username":`...)
+	buf = appendJSONString(buf, u.Username)
+	buf = append(buf, `},"virtual":{"root":"/rpg","webroot":`...)
+	buf = appendJSONString(buf, virtualWeb)
+	buf = append(buf, '}')
+	if base != "" {
+		buf = append(buf, `,"base":`...)
+		buf = appendJSONString(buf, base)
 	}
-	safeJSON := strings.ReplaceAll(string(jb), "<", `\u003c`)
-	safeJSON = strings.ReplaceAll(safeJSON, "\u2028", `\u2028`)
-	safeJSON = strings.ReplaceAll(safeJSON, "\u2029", `\u2029`)
-	return []byte("window.__RMO_BOOT__=" + safeJSON + ";"), nil
+	if a.gameCheatInjectionEnabled(g) {
+		buf = append(buf, `,"cheat":true`...)
+	}
+	buf = append(buf, `,"apiBase":`...)
+	buf = appendJSONString(buf, base+"/_rmo/api")
+	buf = append(buf, `,"files":[`...)
+	for i, f := range files {
+		if i > 0 {
+			buf = append(buf, ',')
+		}
+		buf = append(buf, `{"name":`...)
+		buf = appendJSONString(buf, f.Name)
+		buf = append(buf, `,"version":`...)
+		buf = appendJSONInt(buf, f.Version)
+		if !lazySaveData && len(f.Data) > 0 {
+			buf = append(buf, `,"data":"`...)
+			buf = base64.StdEncoding.AppendEncode(buf, f.Data)
+			buf = append(buf, '"')
+		}
+		buf = append(buf, '}')
+	}
+	buf = append(buf, `],"tombstones":[`...)
+	for i, t := range tombstones {
+		if i > 0 {
+			buf = append(buf, ',')
+		}
+		buf = append(buf, `{"name":`...)
+		buf = appendJSONString(buf, t.Name)
+		buf = append(buf, `,"version":`...)
+		buf = appendJSONInt(buf, t.Version)
+		buf = append(buf, '}')
+	}
+	buf = append(buf, ']')
+	if len(storage) > 0 {
+		buf = append(buf, `,"storage":[`...)
+		for i, e := range storage {
+			if i > 0 {
+				buf = append(buf, ',')
+			}
+			buf = append(buf, `{"key":`...)
+			buf = appendJSONString(buf, e.Key)
+			buf = append(buf, `,"value":`...)
+			buf = appendJSONString(buf, e.Value)
+			buf = append(buf, `,"version":`...)
+			buf = appendJSONInt(buf, e.Version)
+			if e.Deleted {
+				buf = append(buf, `,"deleted":true`...)
+			}
+			buf = append(buf, '}')
+		}
+		buf = append(buf, ']')
+	}
+	buf = append(buf, `,"storageLimits":{"maxEntries":`...)
+	buf = appendJSONInt(buf, int64(limits.MaxEntries))
+	buf = append(buf, `,"maxTotalBytes":`...)
+	buf = appendJSONInt(buf, int64(limits.MaxTotalBytes))
+	buf = append(buf, `,"maxValueBytes":`...)
+	buf = appendJSONInt(buf, int64(limits.MaxValueBytes))
+	buf = append(buf, `},"storageUsage":{"count":`...)
+	buf = appendJSONInt(buf, int64(len(storage)))
+	buf = append(buf, `,"bytes":`...)
+	buf = appendJSONInt(buf, storageBytes)
+	buf = append(buf, '}')
+	if len(prefs) > 0 {
+		buf = append(buf, `,"prefs":`...)
+		buf = appendSafeJSONRaw(buf, prefs)
+	}
+	if prefsVersion != 0 {
+		buf = append(buf, `,"prefsVersion":`...)
+		buf = appendJSONInt(buf, prefsVersion)
+	}
+	if len(globalPrefs) > 0 {
+		buf = append(buf, `,"globalPrefs":`...)
+		buf = appendSafeJSONRaw(buf, globalPrefs)
+	}
+	if globalPrefsVersion != 0 {
+		buf = append(buf, `,"globalPrefsVersion":`...)
+		buf = appendJSONInt(buf, globalPrefsVersion)
+	}
+	buf = append(buf, `,"managerUrl":`...)
+	buf = appendJSONString(buf, managerURL)
+	buf = append(buf, `,"maxSaveBytes":`...)
+	buf = appendJSONInt(buf, a.cfg.MaxSaveBytes)
+	buf = append(buf, `,"runtimeVersion":`...)
+	buf = appendJSONString(buf, revision)
+	buf = append(buf, "};"...)
+	return buf, nil
 }
 
 func (a *App) serveBootJS(w http.ResponseWriter, r *http.Request, g Game, u User, base string, pathMode bool) {
 	managerURL := a.managerURLForGame(r, pathMode)
 	_, revision := runtimeAsset()
+	limits := a.store.StorageLimits()
+	cheat := a.gameCheatInjectionEnabled(g)
+	key := bootCacheKey{
+		userID: u.ID, gameID: g.ID, base: base, managerURL: managerURL,
+		revision: revision, limits: limits, maxSave: a.cfg.MaxSaveBytes, cheat: cheat,
+	}
+	if entry, ok := a.bootCache.Get(key); ok {
+		if etagMatches(r.Header.Get("If-None-Match"), entry.etag) {
+			w.Header().Set("ETag", entry.etag)
+			w.Header().Set("Cache-Control", "private, no-cache")
+			w.Header().Add("Vary", "Accept-Encoding")
+			w.WriteHeader(http.StatusNotModified)
+			return
+		}
+		serveBytesCached(w, r, "boot.js", entry.payload, "text/javascript; charset=utf-8", "private, no-cache", entry.etag)
+		return
+	}
 	metas, err := a.store.ListSaveMetas(u.ID, g.ID)
 	if err != nil {
 		http.Error(w, "读取存档失败", http.StatusInternalServerError)
@@ -157,8 +342,6 @@ func (a *App) serveBootJS(w http.ResponseWriter, r *http.Request, g Game, u User
 		http.Error(w, "读取运行偏好失败", http.StatusInternalServerError)
 		return
 	}
-	limits := a.store.StorageLimits()
-	cheat := a.gameCheatInjectionEnabled(g)
 	etag := bootStateETag(g, u, managerURL, base, a.cfg.MaxSaveBytes, revision, metas, versions, prefsVersion, globalPrefsVersion, limits, cheat)
 	if etagMatches(r.Header.Get("If-None-Match"), etag) {
 		w.Header().Set("ETag", etag)
@@ -168,9 +351,7 @@ func (a *App) serveBootJS(w http.ResponseWriter, r *http.Request, g Game, u User
 		return
 	}
 
-	key := bootCacheKey{userID: u.ID, gameID: g.ID, base: base}
-	entry, ok := a.bootCache.Get(key)
-	if ok && entry.etag == etag {
+	if entry, ok := a.bootCache.Get(key); ok && entry.etag == etag {
 		serveBytesCached(w, r, "boot.js", entry.payload, "text/javascript; charset=utf-8", "private, no-cache", etag)
 		return
 	}

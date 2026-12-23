@@ -415,83 +415,92 @@ declare global {
     if (state === "paused") return tr("已暂停", "Paused");
     return state;
   };
-  prefsPanel = new PrefsPanel(
-    prefsStore,
-    applyPrefs,
-    {
-      onSyncNow: () => syncer.syncNow(),
-      onOpenCheat: () => {
-        const ok = openCheatMenu(window as any);
-        if (!ok) {
-          reportEvent("warn", "cheat open failed: " + cheatDiagnostics(window));
-          ui?.notify(
-            tr("未检测到内置作弊菜单，可能已被管理员禁用。", "Built-in cheat menu is unavailable; it may be disabled for this game.")
-          );
-        } else {
-          window.setTimeout(() => {
-            if (!isCheatMenuOpen(window as any)) {
-              reportEvent("warn", "cheat open requested but modal not visible: " + cheatDiagnostics(window));
-            }
-          }, 500);
-        }
-      },
-      onReturnToManager: () => quit(),
-      onEditTouchLayout: () => {
-        ui?.touch.beginEdit();
-        ui?.notify(tr("拖动方向键/动作键区域调整位置，完成后点击顶部“完成”", "Drag the D-pad/action groups to reposition, then tap Done"));
-      },
-      onClearPluginStorage: () => {
-        void storageSyncer.clearAll().then(
-          () => ui?.notify(tr("已清除插件存储数据", "Plugin storage cleared")),
-          () => ui?.notify(tr("清除插件存储失败", "Failed to clear plugin storage"))
-        );
-      },
-      onToggleSyncPause: () => {
-        syncer.setPaused(!syncer.isPaused());
-      },
-      isSyncPaused: () => syncer.isPaused(),
-      onCancelPendingFile: (name) => {
-        syncer.cancelPending(name);
-      },
-      getStatus: () => {
-        const snap = syncer.snapshot();
-        let syncText = formatStateText(snap.state);
-        if (snap.pending > 0) {
-          const names = snap.pendingNames.slice(0, 5).join(", ");
-          const more = snap.pendingNames.length > 5 ? ` +${snap.pendingNames.length - 5}` : "";
-          syncText += ` · ${snap.pending} (${names}${more})`;
-        }
-        if (snap.state === "synced" && snap.lastSyncedAt > 0) {
-          try {
-            syncText += ` · ${new Date(snap.lastSyncedAt).toLocaleTimeString()}`;
-          } catch {
-            /* ignore */
+  const initPrefsPanel = () => {
+    if (prefsPanel) return;
+    prefsPanel = new PrefsPanel(
+      prefsStore,
+      applyPrefs,
+      {
+        onSyncNow: () => syncer.syncNow(),
+        onOpenCheat: () => {
+          const ok = openCheatMenu(window as any);
+          if (!ok) {
+            reportEvent("warn", "cheat open failed: " + cheatDiagnostics(window));
+            ui?.notify(
+              tr("未检测到内置作弊菜单，可能已被管理员禁用。", "Built-in cheat menu is unavailable; it may be disabled for this game.")
+            );
+          } else {
+            window.setTimeout(() => {
+              if (!isCheatMenuOpen(window as any)) {
+                reportEvent("warn", "cheat open requested but modal not visible: " + cheatDiagnostics(window));
+              }
+            }, 500);
           }
-        }
-        if (snap.state === "error" && snap.message) syncText += ` · ${snap.message}`;
-        const st = storageSyncer.status();
-        let storageText = st.lastError
-          ? tr("同步失败", "Sync error") + ` (${st.lastError})`
-          : st.lastSyncedAt > 0
-            ? tr("已同步", "Synced") + ` · ${new Date(st.lastSyncedAt).toLocaleTimeString()}`
-            : tr("暂无变化", "No changes yet");
-        storageText += ` · ${st.entries}/${st.maxEntries} ${tr("项", "entries")} · ${formatStorageSize(st.bytes)} / ${formatStorageSize(st.maxTotalBytes)}`;
-        if (st.lastWarning) storageText += ` · ${st.lastWarning}`;
-        const gp = gamepad.getStatus();
-        const gpText = !gp.enabled
-          ? tr("已禁用", "Disabled")
-          : gp.connected.length
-            ? gp.connected
-                .map(
-                  (p) => `${p.id || "Gamepad"}${p.battery !== null ? ` · ${Math.round(p.battery * 100)}%${p.charging ? "⚡" : ""}` : ""}`
-                )
-                .join("; ")
-            : tr("未连接", "None");
-        return { sync: syncText, storage: storageText, gamepads: gpText, pendingFiles: snap.pendingNames.slice(0, 20) };
+        },
+        onReturnToManager: () => quit(),
+        onEditTouchLayout: () => {
+          ui?.touch.beginEdit();
+          ui?.notify(
+            tr("拖动方向键/动作键区域调整位置，完成后点击顶部“完成”", "Drag the D-pad/action groups to reposition, then tap Done")
+          );
+        },
+        onClearPluginStorage: () => {
+          void storageSyncer.clearAll().then(
+            () => ui?.notify(tr("已清除插件存储数据", "Plugin storage cleared")),
+            () => ui?.notify(tr("清除插件存储失败", "Failed to clear plugin storage"))
+          );
+        },
+        onToggleSyncPause: () => {
+          syncer.setPaused(!syncer.isPaused());
+        },
+        isSyncPaused: () => syncer.isPaused(),
+        onCancelPendingFile: (name) => {
+          syncer.cancelPending(name);
+        },
+        getStatus: () => {
+          const snap = syncer.snapshot();
+          let syncText = formatStateText(snap.state);
+          if (snap.pending > 0) {
+            const names = snap.pendingNames.slice(0, 5).join(", ");
+            const more = snap.pendingNames.length > 5 ? ` +${snap.pendingNames.length - 5}` : "";
+            syncText += ` · ${snap.pending} (${names}${more})`;
+          }
+          if (snap.state === "synced" && snap.lastSyncedAt > 0) {
+            try {
+              syncText += ` · ${new Date(snap.lastSyncedAt).toLocaleTimeString()}`;
+            } catch {
+              /* ignore */
+            }
+          }
+          if (snap.state === "error" && snap.message) syncText += ` · ${snap.message}`;
+          const st = storageSyncer.status();
+          let storageText = st.lastError
+            ? tr("同步失败", "Sync error") + ` (${st.lastError})`
+            : st.lastSyncedAt > 0
+              ? tr("已同步", "Synced") + ` · ${new Date(st.lastSyncedAt).toLocaleTimeString()}`
+              : tr("暂无变化", "No changes yet");
+          storageText += ` · ${st.entries}/${st.maxEntries} ${tr("项", "entries")} · ${formatStorageSize(st.bytes)} / ${formatStorageSize(st.maxTotalBytes)}`;
+          if (st.lastWarning) storageText += ` · ${st.lastWarning}`;
+          const gp = gamepad.getStatus();
+          const gpText = !gp.enabled
+            ? tr("已禁用", "Disabled")
+            : gp.connected.length
+              ? gp.connected
+                  .map(
+                    (p) => `${p.id || "Gamepad"}${p.battery !== null ? ` · ${Math.round(p.battery * 100)}%${p.charging ? "⚡" : ""}` : ""}`
+                  )
+                  .join("; ")
+              : tr("未连接", "None");
+          return { sync: syncText, storage: storageText, gamepads: gpText, pendingFiles: snap.pendingNames.slice(0, 20) };
+        },
       },
-    },
-    ui.root
-  );
+      ui.root
+    );
+    applyPrefs(prefsStore.prefs);
+  };
+  // Building the full settings panel is only needed once the player opens it,
+  // so defer it past the synchronous bootstrap and let the game start first.
+  window.setTimeout(initPrefsPanel, 0);
   ui.touch.onToggle = (visible) => {
     prefsStore.update({ touch: visible ? "on" : "off" });
     prefsPanel?.setTouchVisible(visible);

@@ -41,8 +41,22 @@ func defaultStorageLimits() StorageLimits {
 	}
 }
 
+const (
+	defaultDBReadConns = 4
+	maxDBReadConns     = 64
+)
+
+// StoreOptions tunes optional store behavior such as the dedicated read pool.
+type StoreOptions struct {
+	// ReadConns is the size of the dedicated read-only connection pool. Values
+	// <= 1 disable the pool and route reads through the serialized write
+	// connection (the historical behavior).
+	ReadConns int
+}
+
 type Store struct {
 	db     *sql.DB
+	readDB *sql.DB
 	dbPath string
 	driver string
 	dbURL  string
@@ -57,6 +71,10 @@ type Store struct {
 	gamesByRoot  map[string]Game
 	runtimeMu    sync.RWMutex
 	runtimeCache map[runtimeSessionCacheKey]runtimeSessionCacheEntry
+
+	// onBootChange is set by App so writes affecting the runtime boot payload
+	// can invalidate cached payloads and ETags immediately.
+	onBootChange func(userID, gameID int64)
 }
 
 type runtimeSessionCacheKey struct {
@@ -131,6 +149,7 @@ type Revision struct {
 // SetStorageLimits applies non-positive fields as defaults and is intended to
 // be called once at startup before serving requests.
 func (s *Store) SetStorageLimits(l StorageLimits) {
+	defer s.invalidateBoot(0, 0)
 	d := defaultStorageLimits()
 	if l.MaxValueBytes <= 0 {
 		l.MaxValueBytes = d.MaxValueBytes
@@ -182,8 +201,22 @@ func OpenStore(dataDir string) (*Store, error) {
 
 // OpenStoreWithURL opens either SQLite in dataDir (when databaseURL is empty)
 // or a PostgreSQL database when databaseURL begins with postgres:// or
-// postgresql://.
+// postgresql:// using the default read pool configuration.
 func OpenStoreWithURL(dataDir, databaseURL string) (*Store, error) {
+	return OpenStoreWithOptions(dataDir, databaseURL, StoreOptions{ReadConns: defaultDBReadConns})
+}
+
+// OpenStoreWithOptions opens the store with explicit pool tuning. Writes always
+// use a single serialized connection to preserve optimistic-concurrency,
+// quota and snapshot transaction semantics. Pure reads can use a separate pool
+// so they no longer queue behind each other or behind writes.
+func OpenStoreWithOptions(dataDir, databaseURL string, opts StoreOptions) (*Store, error) {
+	if opts.ReadConns < 1 {
+		opts.ReadConns = 1
+	}
+	if opts.ReadConns > maxDBReadConns {
+		opts.ReadConns = maxDBReadConns
+	}
 	if err := os.MkdirAll(dataDir, 0o755); err != nil {
 		return nil, err
 	}
@@ -213,6 +246,7 @@ func OpenStoreWithURL(dataDir, databaseURL string) (*Store, error) {
 	}
 	s := &Store{
 		db:            db,
+		readDB:        db,
 		dbPath:        dbPath,
 		driver:        driver,
 		dbURL:         databaseURL,
@@ -226,9 +260,59 @@ func OpenStoreWithURL(dataDir, databaseURL string) (*Store, error) {
 		db.Close()
 		return nil, err
 	}
+	if opts.ReadConns > 1 {
+		var readDB *sql.DB
+		if driver == "postgres" {
+			readDB, err = openPostgresReadDB(databaseURL, opts.ReadConns)
+		} else {
+			readDB, err = openSQLiteReadDB(dbPath, opts.ReadConns)
+		}
+		if err != nil {
+			db.Close()
+			return nil, err
+		}
+		if err := readDB.Ping(); err != nil {
+			readDB.Close()
+			db.Close()
+			return nil, err
+		}
+		s.readDB = readDB
+	}
 	// Opportunistic cleanup of expired auth artifacts.
 	_ = s.CleanupExpired()
 	return s, nil
+}
+
+// rdb returns the connection pool used for pure read queries.
+func (s *Store) rdb() *sql.DB {
+	if s.readDB != nil {
+		return s.readDB
+	}
+	return s.db
+}
+
+// setBootInvalidator registers the callback used to drop cached boot payloads.
+func (s *Store) setBootInvalidator(fn func(userID, gameID int64)) {
+	s.onBootChange = fn
+}
+
+// invalidateBoot notifies the app that boot-relevant data changed. A zero
+// userID or gameID acts as a wildcard; both zero clears every entry.
+func (s *Store) invalidateBoot(userID, gameID int64) {
+	if s.onBootChange != nil {
+		s.onBootChange(userID, gameID)
+	}
+}
+
+func openSQLiteReadDB(dbPath string, conns int) (*sql.DB, error) {
+	dsn := "file:" + filepath.ToSlash(dbPath) + "?_pragma=busy_timeout(8000)&_pragma=query_only(1)"
+	db, err := sql.Open("sqlite", dsn)
+	if err != nil {
+		return nil, err
+	}
+	db.SetMaxOpenConns(conns)
+	db.SetMaxIdleConns(conns)
+	return db, nil
 }
 
 // CleanupExpired removes expired manager sessions, launch tickets and runtime
@@ -263,7 +347,7 @@ func (s *Store) Checkpoint() error {
 func (s *Store) DatabaseBytes() int64 {
 	if s.isPostgres() {
 		var n int64
-		if err := s.db.QueryRow(`SELECT pg_database_size(current_database())`).Scan(&n); err == nil {
+		if err := s.rdb().QueryRow(`SELECT pg_database_size(current_database())`).Scan(&n); err == nil {
 			return n
 		}
 		return 0
@@ -277,8 +361,17 @@ func (s *Store) DatabaseBytes() int64 {
 	return total
 }
 
-// Close closes the underlying database handle.
-func (s *Store) Close() error { return s.db.Close() }
+// Close closes the underlying database handles.
+func (s *Store) Close() error {
+	var err error
+	if s.readDB != nil && s.readDB != s.db {
+		err = s.readDB.Close()
+	}
+	if cerr := s.db.Close(); err == nil {
+		err = cerr
+	}
+	return err
+}
 
 // BackupTo writes a consistent online backup of the database to path as a
 // standalone SQLite file (the destination file must not exist). For SQLite
@@ -714,7 +807,7 @@ func now() int64 { return time.Now().Unix() }
 
 func (s *Store) CountUsers() (int, error) {
 	var n int
-	return n, s.db.QueryRow(`SELECT COUNT(*) FROM users`).Scan(&n)
+	return n, s.rdb().QueryRow(`SELECT COUNT(*) FROM users`).Scan(&n)
 }
 
 func (s *Store) CreateUser(username, hash, role string) (User, error) {
@@ -729,11 +822,11 @@ func (s *Store) CreateUser(username, hash, role string) (User, error) {
 const userCols = `id,username,password_hash,role,disabled,quota_bytes,totp_enabled,created_at`
 
 func (s *Store) GetUserByUsername(username string) (User, error) {
-	return scanUser(s.db.QueryRow(`SELECT `+userCols+` FROM users WHERE LOWER(username)=LOWER(?)`, username))
+	return scanUser(s.rdb().QueryRow(`SELECT `+userCols+` FROM users WHERE LOWER(username)=LOWER(?)`, username))
 }
 
 func (s *Store) GetUser(id int64) (User, error) {
-	return scanUser(s.db.QueryRow(`SELECT `+userCols+` FROM users WHERE id=?`, id))
+	return scanUser(s.rdb().QueryRow(`SELECT `+userCols+` FROM users WHERE id=?`, id))
 }
 
 func scanUser(row *sql.Row) (User, error) {
@@ -749,7 +842,7 @@ func scanUser(row *sql.Row) (User, error) {
 }
 
 func (s *Store) ListUsers() ([]User, error) {
-	rows, err := s.db.Query(`SELECT ` + userCols + ` FROM users ORDER BY id`)
+	rows, err := s.rdb().Query(`SELECT ` + userCols + ` FROM users ORDER BY id`)
 	if err != nil {
 		return nil, err
 	}
@@ -799,7 +892,7 @@ func (s *Store) UpdateUserQuota(id, quotaBytes int64) error {
 
 // UserUsage returns active save counts and bytes per user.
 func (s *Store) UserUsage() (map[int64][2]int64, error) {
-	rows, err := s.db.Query(`SELECT user_id, COUNT(*), COALESCE(SUM(size),0) FROM save_files WHERE deleted_at IS NULL GROUP BY user_id`)
+	rows, err := s.rdb().Query(`SELECT user_id, COUNT(*), COALESCE(SUM(size),0) FROM save_files WHERE deleted_at IS NULL GROUP BY user_id`)
 	if err != nil {
 		return nil, err
 	}

@@ -32,6 +32,18 @@ func openPostgresDB(databaseURL string) (*sql.DB, error) {
 	return db, nil
 }
 
+// openPostgresReadDB opens a separate pool for pure read queries. Writes stay
+// serialized on the single-connection pool from openPostgresDB.
+func openPostgresReadDB(databaseURL string, conns int) (*sql.DB, error) {
+	db, err := sql.Open(postgresDriverName, databaseURL)
+	if err != nil {
+		return nil, err
+	}
+	db.SetMaxOpenConns(conns)
+	db.SetMaxIdleConns(conns)
+	return db, nil
+}
+
 // postgresDDL translates the SQLite schema statements to PostgreSQL types.
 func postgresDDL(stmt string) string {
 	stmt = strings.ReplaceAll(stmt, "INTEGER PRIMARY KEY AUTOINCREMENT", "BIGSERIAL PRIMARY KEY")

@@ -50,7 +50,7 @@ func validStorageKey(key string) bool {
 }
 
 func (s *Store) ListStorage(userID, gameID int64) ([]StorageEntry, error) {
-	rows, err := s.db.Query(`SELECT storage_key,value,version FROM game_storage
+	rows, err := s.rdb().Query(`SELECT storage_key,value,version FROM game_storage
 		WHERE user_id=? AND game_id=? ORDER BY storage_key`, userID, gameID)
 	if err != nil {
 		return nil, err
@@ -75,7 +75,7 @@ type StorageVersion struct {
 }
 
 func (s *Store) ListStorageVersions(userID, gameID int64) ([]StorageVersion, error) {
-	rows, err := s.db.Query(`SELECT storage_key,version FROM game_storage
+	rows, err := s.rdb().Query(`SELECT storage_key,version FROM game_storage
 		WHERE user_id=? AND game_id=? ORDER BY storage_key`, userID, gameID)
 	if err != nil {
 		return nil, err
@@ -207,5 +207,6 @@ func (s *Store) ApplyStorageChanges(userID, gameID int64, changes []StorageChang
 	if err := tx.Commit(); err != nil {
 		return res, err
 	}
+	s.invalidateBoot(userID, gameID)
 	return res, nil
 }

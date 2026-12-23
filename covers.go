@@ -20,7 +20,7 @@ func (s *Store) SetGameCover(gameID int64, data []byte, contentType string) erro
 func (s *Store) GetGameCover(gameID int64) ([]byte, string, error) {
 	var data []byte
 	var ct string
-	err := s.db.QueryRow(`SELECT data,content_type FROM game_covers WHERE game_id=?`, gameID).Scan(&data, &ct)
+	err := s.rdb().QueryRow(`SELECT data,content_type FROM game_covers WHERE game_id=?`, gameID).Scan(&data, &ct)
 	if errors.Is(err, sql.ErrNoRows) {
 		return nil, "", errNotFound
 	}
@@ -34,11 +34,11 @@ func (s *Store) DeleteGameCover(gameID int64) error {
 
 func (s *Store) HasGameCover(gameID int64) bool {
 	var one int
-	return s.db.QueryRow(`SELECT 1 FROM game_covers WHERE game_id=?`, gameID).Scan(&one) == nil
+	return s.rdb().QueryRow(`SELECT 1 FROM game_covers WHERE game_id=?`, gameID).Scan(&one) == nil
 }
 
 func (s *Store) GameCoverIDs() (map[int64]bool, error) {
-	rows, err := s.db.Query(`SELECT game_id FROM game_covers`)
+	rows, err := s.rdb().Query(`SELECT game_id FROM game_covers`)
 	if err != nil {
 		return nil, err
 	}

@@ -30,7 +30,7 @@ func sessionPublicID(tokenHash string) string {
 }
 
 func (s *Store) ListSessions(userID int64, currentTokenHash string) ([]ManagerSession, error) {
-	rows, err := s.db.Query(`SELECT token_hash,created_at,expires_at,last_seen_at,ip,user_agent
+	rows, err := s.rdb().Query(`SELECT token_hash,created_at,expires_at,last_seen_at,ip,user_agent
 		FROM sessions WHERE user_id=? AND expires_at>? ORDER BY created_at DESC, token_hash`, userID, now())
 	if err != nil {
 		return nil, err
@@ -85,7 +85,7 @@ func (s *Store) DeleteSessionByPublicID(userID int64, id string) (bool, error) {
 func (s *Store) GetSessionUser(tokenHash string) (User, error) {
 	var u User
 	var disabled, totpEnabled int
-	err := s.db.QueryRow(`SELECT u.id,u.username,u.password_hash,u.role,u.disabled,u.quota_bytes,u.totp_enabled,u.created_at
+	err := s.rdb().QueryRow(`SELECT u.id,u.username,u.password_hash,u.role,u.disabled,u.quota_bytes,u.totp_enabled,u.created_at
 		FROM sessions s JOIN users u ON u.id=s.user_id WHERE s.token_hash=? AND s.expires_at>?`, tokenHash, now()).
 		Scan(&u.ID, &u.Username, &u.PasswordHash, &u.Role, &disabled, &u.QuotaBytes, &totpEnabled, &u.CreatedAt)
 	if errors.Is(err, sql.ErrNoRows) {
@@ -210,7 +210,7 @@ func (s *Store) GetRuntimeSession(tokenHash string, gameID int64, ttl time.Durat
 	var u User
 	var disabled, totpEnabled int
 	var expires int64
-	err := s.db.QueryRow(`SELECT u.id,u.username,u.password_hash,u.role,u.disabled,u.quota_bytes,u.totp_enabled,u.created_at,rs.expires_at
+	err := s.rdb().QueryRow(`SELECT u.id,u.username,u.password_hash,u.role,u.disabled,u.quota_bytes,u.totp_enabled,u.created_at,rs.expires_at
 		FROM runtime_sessions rs
 		JOIN users u ON u.id=rs.user_id
 		JOIN games g ON g.id=rs.game_id

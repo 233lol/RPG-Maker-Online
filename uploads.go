@@ -42,7 +42,7 @@ func scanUploadSession(sc interface{ Scan(...any) error }) (*UploadSession, erro
 }
 
 func (s *Store) FindResumableUpload(userID, gameID int64, name string, baseVersion, totalSize int64, encoding string) (*UploadSession, error) {
-	row := s.db.QueryRow(`SELECT id,user_id,game_id,name,base_version,total_size,received,reason,encoding,created_at
+	row := s.rdb().QueryRow(`SELECT id,user_id,game_id,name,base_version,total_size,received,reason,encoding,created_at
 		FROM upload_sessions WHERE user_id=? AND game_id=? AND name=? AND base_version=? AND total_size=? AND encoding=? AND created_at>=?
 		ORDER BY created_at DESC LIMIT 1`, userID, gameID, name, baseVersion, totalSize, encoding, now()-uploadSessionTTL)
 	u, err := scanUploadSession(row)
@@ -70,7 +70,7 @@ func (s *Store) CreateUploadSession(userID, gameID int64, name string, baseVersi
 }
 
 func (s *Store) GetUploadSession(id string) (*UploadSession, error) {
-	row := s.db.QueryRow(`SELECT id,user_id,game_id,name,base_version,total_size,received,reason,encoding,created_at
+	row := s.rdb().QueryRow(`SELECT id,user_id,game_id,name,base_version,total_size,received,reason,encoding,created_at
 		FROM upload_sessions WHERE id=?`, id)
 	u, err := scanUploadSession(row)
 	if errors.Is(err, sql.ErrNoRows) {
@@ -90,7 +90,7 @@ func (s *Store) DeleteUploadSession(id string) error {
 }
 
 func (s *Store) ListExpiredUploadSessions(cutoff int64) ([]UploadSession, error) {
-	rows, err := s.db.Query(`SELECT id,user_id,game_id,name,base_version,total_size,received,reason,encoding,created_at
+	rows, err := s.rdb().Query(`SELECT id,user_id,game_id,name,base_version,total_size,received,reason,encoding,created_at
 		FROM upload_sessions WHERE created_at<?`, cutoff)
 	if err != nil {
 		return nil, err

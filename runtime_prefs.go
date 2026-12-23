@@ -15,7 +15,7 @@ const runtimePrefsMaxBytes = 16 << 10
 func (s *Store) GetRuntimePrefs(userID, gameID int64) (json.RawMessage, int64, error) {
 	var raw string
 	var version int64
-	err := s.db.QueryRow(`SELECT prefs,version FROM runtime_prefs WHERE user_id=? AND game_id=?`, userID, gameID).Scan(&raw, &version)
+	err := s.rdb().QueryRow(`SELECT prefs,version FROM runtime_prefs WHERE user_id=? AND game_id=?`, userID, gameID).Scan(&raw, &version)
 	if errors.Is(err, sql.ErrNoRows) {
 		return json.RawMessage("{}"), 0, nil
 	}
@@ -38,6 +38,7 @@ func (s *Store) PutRuntimePrefs(userID, gameID int64, prefs []byte) (int64, erro
 	if err != nil {
 		return 0, err
 	}
+	s.invalidateBoot(userID, gameID)
 	var version int64
 	if err := s.db.QueryRow(`SELECT version FROM runtime_prefs WHERE user_id=? AND game_id=?`, userID, gameID).Scan(&version); err != nil {
 		return 0, err
@@ -50,7 +51,7 @@ func (s *Store) PutRuntimePrefs(userID, gameID int64, prefs []byte) (int64, erro
 func (s *Store) GetGlobalRuntimePrefs(userID int64) (json.RawMessage, int64, error) {
 	var raw string
 	var version int64
-	err := s.db.QueryRow(`SELECT prefs,version FROM global_runtime_prefs WHERE user_id=?`, userID).Scan(&raw, &version)
+	err := s.rdb().QueryRow(`SELECT prefs,version FROM global_runtime_prefs WHERE user_id=?`, userID).Scan(&raw, &version)
 	if errors.Is(err, sql.ErrNoRows) {
 		return json.RawMessage("{}"), 0, nil
 	}
@@ -72,6 +73,7 @@ func (s *Store) PutGlobalRuntimePrefs(userID int64, prefs []byte) (int64, error)
 	if err != nil {
 		return 0, err
 	}
+	s.invalidateBoot(userID, 0)
 	var version int64
 	if err := s.db.QueryRow(`SELECT version FROM global_runtime_prefs WHERE user_id=?`, userID).Scan(&version); err != nil {
 		return 0, err

@@ -60,7 +60,7 @@ func (s *Store) ListAudit(limit int, beforeID int64) ([]AuditLog, error) {
 	}
 	q += ` ORDER BY id DESC LIMIT ?`
 	args = append(args, limit)
-	rows, err := s.db.Query(q, args...)
+	rows, err := s.rdb().Query(q, args...)
 	if err != nil {
 		return nil, err
 	}

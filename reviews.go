@@ -40,7 +40,7 @@ func roundRating(v float64) float64 {
 
 // MapGameRatings returns average rating and review count per game.
 func (s *Store) MapGameRatings() (map[int64]GameRatingStats, error) {
-	rows, err := s.db.Query(`SELECT game_id, AVG(CAST(rating AS REAL)), COUNT(*) FROM game_reviews GROUP BY game_id`)
+	rows, err := s.rdb().Query(`SELECT game_id, AVG(CAST(rating AS REAL)), COUNT(*) FROM game_reviews GROUP BY game_id`)
 	if err != nil {
 		return nil, err
 	}
@@ -61,7 +61,7 @@ func (s *Store) MapGameRatings() (map[int64]GameRatingStats, error) {
 func (s *Store) GetGameRatingStats(gameID int64) (GameRatingStats, error) {
 	var stats GameRatingStats
 	var avg sql.NullFloat64
-	err := s.db.QueryRow(`SELECT AVG(CAST(rating AS REAL)), COUNT(*) FROM game_reviews WHERE game_id=?`, gameID).Scan(&avg, &stats.Count)
+	err := s.rdb().QueryRow(`SELECT AVG(CAST(rating AS REAL)), COUNT(*) FROM game_reviews WHERE game_id=?`, gameID).Scan(&avg, &stats.Count)
 	if err != nil {
 		return stats, err
 	}
@@ -74,7 +74,7 @@ func (s *Store) GetGameRatingStats(gameID int64) (GameRatingStats, error) {
 // GetUserReview returns the user's review for a game, or (nil, nil) when none exists.
 func (s *Store) GetUserReview(userID, gameID int64) (*GameReview, error) {
 	var r GameReview
-	err := s.db.QueryRow(`
+	err := s.rdb().QueryRow(`
 		SELECT r.game_id, r.user_id, COALESCE(u.username,''), r.rating, r.comment, r.created_at, r.updated_at
 		FROM game_reviews r LEFT JOIN users u ON u.id=r.user_id
 		WHERE r.user_id=? AND r.game_id=?`, userID, gameID).
@@ -95,7 +95,7 @@ func (s *Store) ListGameReviews(gameID int64, limit int) ([]GameReview, error) {
 	if limit > reviewListMax {
 		limit = reviewListMax
 	}
-	rows, err := s.db.Query(`
+	rows, err := s.rdb().Query(`
 		SELECT r.game_id, r.user_id, COALESCE(u.username,''), r.rating, r.comment, r.created_at, r.updated_at
 		FROM game_reviews r LEFT JOIN users u ON u.id=r.user_id
 		WHERE r.game_id=?

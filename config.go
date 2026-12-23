@@ -66,6 +66,7 @@ type Config struct {
 	S3CacheEntryMB        int
 	S3CacheTTLMinutes     int
 	DatabaseURL           string
+	DBReadConns           int
 }
 
 func (c Config) s3Configured() bool {
@@ -222,6 +223,7 @@ func loadConfig() Config {
 	flag.IntVar(&cfg.S3CacheEntryMB, "s3-cache-entry-mb", envInt("RMO_S3_CACHE_ENTRY_MB", s3FileCacheDefaultEntryMB), "maximum cached S3 object size in MiB")
 	flag.IntVar(&cfg.S3CacheTTLMinutes, "s3-cache-ttl-minutes", envInt("RMO_S3_CACHE_TTL_MINUTES", s3FileCacheDefaultTTLMin), "S3 file content cache TTL in minutes")
 	flag.StringVar(&cfg.DatabaseURL, "database-url", env("RMO_DATABASE_URL", ""), "database URL: empty uses SQLite in <data>/rmo.db; postgres://... uses PostgreSQL")
+	flag.IntVar(&cfg.DBReadConns, "db-read-conns", envInt("RMO_DB_READ_CONNS", defaultDBReadConns), "size of the dedicated read connection pool (1 disables the pool and uses the serialized write connection)")
 	flag.Parse()
 
 	if cfg.SnapshotLimit < 1 {
@@ -334,6 +336,12 @@ func loadConfig() Config {
 		cfg.S3CacheTTLMinutes = s3FileCacheDefaultTTLMin
 	}
 	cfg.DatabaseURL = strings.TrimSpace(cfg.DatabaseURL)
+	if cfg.DBReadConns < 1 {
+		cfg.DBReadConns = 1
+	}
+	if cfg.DBReadConns > maxDBReadConns {
+		cfg.DBReadConns = maxDBReadConns
+	}
 	return cfg
 }
 

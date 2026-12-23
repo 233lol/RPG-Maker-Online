@@ -32,7 +32,7 @@ func scanSaveMeta(sc interface{ Scan(...any) error }) (SaveMeta, error) {
 }
 
 func (s *Store) ListSaveMetas(userID, gameID int64) ([]SaveMeta, error) {
-	rows, err := s.db.Query(`SELECT id,name,size,sha256,version,deleted_at,created_at,updated_at FROM save_files WHERE user_id=? AND game_id=? ORDER BY name`, userID, gameID)
+	rows, err := s.rdb().Query(`SELECT id,name,size,sha256,version,deleted_at,created_at,updated_at FROM save_files WHERE user_id=? AND game_id=? ORDER BY name`, userID, gameID)
 	if err != nil {
 		return nil, err
 	}
@@ -50,7 +50,7 @@ func (s *Store) ListSaveMetas(userID, gameID int64) ([]SaveMeta, error) {
 
 // SaveCounts returns per-game active save counts and total bytes for a user.
 func (s *Store) SaveCounts(userID int64) (map[int64][2]int64, error) {
-	rows, err := s.db.Query(`SELECT game_id, COUNT(*), COALESCE(SUM(size),0) FROM save_files WHERE user_id=? AND deleted_at IS NULL GROUP BY game_id`, userID)
+	rows, err := s.rdb().Query(`SELECT game_id, COUNT(*), COALESCE(SUM(size),0) FROM save_files WHERE user_id=? AND deleted_at IS NULL GROUP BY game_id`, userID)
 	if err != nil {
 		return nil, err
 	}
@@ -80,7 +80,7 @@ type SnapshotTombstone struct {
 // SnapshotTombstones returns deleted save names and their tombstone versions so
 // clients can safely recreate a previously deleted file without a false conflict.
 func (s *Store) SnapshotTombstones(userID, gameID int64) ([]SnapshotTombstone, error) {
-	rows, err := s.db.Query(`SELECT name,version FROM save_files WHERE user_id=? AND game_id=? AND deleted_at IS NOT NULL ORDER BY name`, userID, gameID)
+	rows, err := s.rdb().Query(`SELECT name,version FROM save_files WHERE user_id=? AND game_id=? AND deleted_at IS NOT NULL ORDER BY name`, userID, gameID)
 	if err != nil {
 		return nil, err
 	}
@@ -98,7 +98,7 @@ func (s *Store) SnapshotTombstones(userID, gameID int64) ([]SnapshotTombstone, e
 
 // SnapshotFiles returns all active save files (with data) for runtime boot.
 func (s *Store) SnapshotFiles(userID, gameID int64) ([]SnapshotFile, error) {
-	rows, err := s.db.Query(`SELECT f.name,f.version,COALESCE(b.data,f.data) FROM save_files f
+	rows, err := s.rdb().Query(`SELECT f.name,f.version,COALESCE(b.data,f.data) FROM save_files f
 		LEFT JOIN save_blobs b ON b.sha256=f.sha256
 		WHERE f.user_id=? AND f.game_id=? AND f.deleted_at IS NULL ORDER BY f.name`, userID, gameID)
 	if err != nil {
@@ -120,7 +120,7 @@ func (s *Store) SnapshotFiles(userID, gameID int64) ([]SnapshotFile, error) {
 // active save data and plugin storage) inside one read transaction so the
 // resulting payload is internally consistent.
 func (s *Store) LoadBootData(userID, gameID int64) ([]SaveMeta, []SnapshotFile, []StorageEntry, error) {
-	tx, err := s.db.Begin()
+	tx, err := s.rdb().Begin()
 	if err != nil {
 		return nil, nil, nil, err
 	}
@@ -198,7 +198,7 @@ func (s *Store) LoadBootData(userID, gameID int64) ([]SaveMeta, []SnapshotFile, 
 func (s *Store) GetSaveFileByName(userID, gameID int64, name string) (SaveFile, error) {
 	var f SaveFile
 	var deleted sql.NullInt64
-	err := s.db.QueryRow(`SELECT f.id,f.user_id,f.game_id,f.name,COALESCE(b.data,f.data),f.size,f.sha256,f.version,f.deleted_at,f.created_at,f.updated_at
+	err := s.rdb().QueryRow(`SELECT f.id,f.user_id,f.game_id,f.name,COALESCE(b.data,f.data),f.size,f.sha256,f.version,f.deleted_at,f.created_at,f.updated_at
 		FROM save_files f LEFT JOIN save_blobs b ON b.sha256=f.sha256
 		WHERE f.user_id=? AND f.game_id=? AND f.name=?`, userID, gameID, name).
 		Scan(&f.ID, &f.UserID, &f.GameID, &f.Name, &f.Data, &f.Size, &f.SHA256, &f.Version, &deleted, &f.CreatedAt, &f.UpdatedAt)
@@ -236,7 +236,7 @@ func (s *Store) SaveFileDataByIDs(userID, gameID int64, ids []int64) (map[int64]
 			placeholders[i] = "?"
 			args = append(args, id)
 		}
-		rows, err := s.db.Query(`SELECT f.id,COALESCE(b.data,f.data) FROM save_files f
+		rows, err := s.rdb().Query(`SELECT f.id,COALESCE(b.data,f.data) FROM save_files f
 			LEFT JOIN save_blobs b ON b.sha256=f.sha256
 			WHERE f.user_id=? AND f.game_id=? AND f.id IN (`+strings.Join(placeholders, ",")+`)`, args...)
 		if err != nil {
@@ -264,7 +264,7 @@ func (s *Store) SaveFileDataByIDs(userID, gameID int64, ids []int64) (map[int64]
 func (s *Store) GetSaveFileByID(id, userID, gameID int64) (SaveFile, error) {
 	var f SaveFile
 	var deleted sql.NullInt64
-	err := s.db.QueryRow(`SELECT f.id,f.user_id,f.game_id,f.name,COALESCE(b.data,f.data),f.size,f.sha256,f.version,f.deleted_at,f.created_at,f.updated_at
+	err := s.rdb().QueryRow(`SELECT f.id,f.user_id,f.game_id,f.name,COALESCE(b.data,f.data),f.size,f.sha256,f.version,f.deleted_at,f.created_at,f.updated_at
 		FROM save_files f LEFT JOIN save_blobs b ON b.sha256=f.sha256
 		WHERE f.id=? AND f.user_id=? AND f.game_id=?`, id, userID, gameID).
 		Scan(&f.ID, &f.UserID, &f.GameID, &f.Name, &f.Data, &f.Size, &f.SHA256, &f.Version, &deleted, &f.CreatedAt, &f.UpdatedAt)
@@ -366,6 +366,7 @@ func (s *Store) PutSaveFile(userID, gameID int64, name string, data []byte, sha 
 	if err := tx.Commit(); err != nil {
 		return SaveMeta{}, err
 	}
+	s.invalidateBoot(userID, gameID)
 	return SaveMeta{ID: id, Name: name, Size: int64(len(data)), SHA256: sha, Version: version, CreatedAt: ts, UpdatedAt: ts}, nil
 }
 
@@ -428,6 +429,7 @@ func (s *Store) DeleteSaveFile(userID, gameID int64, name string, baseVersion in
 	if err := tx.Commit(); err != nil {
 		return SaveMeta{}, err
 	}
+	s.invalidateBoot(userID, gameID)
 	return SaveMeta{ID: id, Name: name, Size: size, SHA256: sha, Version: newVersion, Deleted: true, CreatedAt: createdAt, UpdatedAt: ts}, nil
 }
 
@@ -435,7 +437,7 @@ func (s *Store) DeleteSaveFile(userID, gameID int64, name string, baseVersion in
 func (s *Store) CurrentSaveVersion(userID, gameID int64, name string) (int64, bool, error) {
 	var v int64
 	var deleted sql.NullInt64
-	err := s.db.QueryRow(`SELECT version,deleted_at FROM save_files WHERE user_id=? AND game_id=? AND name=?`, userID, gameID, name).Scan(&v, &deleted)
+	err := s.rdb().QueryRow(`SELECT version,deleted_at FROM save_files WHERE user_id=? AND game_id=? AND name=?`, userID, gameID, name).Scan(&v, &deleted)
 	if errors.Is(err, sql.ErrNoRows) {
 		return 0, true, nil
 	}
@@ -447,7 +449,7 @@ func (s *Store) CurrentSaveVersion(userID, gameID int64, name string) (int64, bo
 
 // ListRevisions lists all content revisions of a save file, newest first.
 func (s *Store) ListRevisions(fileID int64) ([]Revision, error) {
-	rows, err := s.db.Query(`SELECT id,version,size,sha256,reason,created_at FROM save_revisions WHERE save_file_id=? ORDER BY version DESC`, fileID)
+	rows, err := s.rdb().Query(`SELECT id,version,size,sha256,reason,created_at FROM save_revisions WHERE save_file_id=? ORDER BY version DESC`, fileID)
 	if err != nil {
 		return nil, err
 	}
@@ -465,7 +467,7 @@ func (s *Store) ListRevisions(fileID int64) ([]Revision, error) {
 
 func (s *Store) GetRevision(fileID, version int64) (Revision, error) {
 	var r Revision
-	err := s.db.QueryRow(`SELECT r.id,r.version,r.size,r.sha256,r.reason,r.created_at,COALESCE(b.data,r.data)
+	err := s.rdb().QueryRow(`SELECT r.id,r.version,r.size,r.sha256,r.reason,r.created_at,COALESCE(b.data,r.data)
 		FROM save_revisions r LEFT JOIN save_blobs b ON b.sha256=r.sha256
 		WHERE r.save_file_id=? AND r.version=?`, fileID, version).
 		Scan(&r.ID, &r.Version, &r.Size, &r.SHA256, &r.Reason, &r.CreatedAt, &r.Data)
@@ -521,10 +523,14 @@ func (s *Store) ManagerPutSave(userID, gameID int64, name string, data []byte, s
 	if err := tx.Commit(); err != nil {
 		return SaveMeta{}, err
 	}
+	s.invalidateBoot(userID, gameID)
 	return SaveMeta{ID: id, Name: name, Size: int64(len(data)), SHA256: sha, Version: version, CreatedAt: ts, UpdatedAt: ts}, nil
 }
 
 func (s *Store) DeleteAllSaves(userID, gameID int64) error {
 	_, err := s.db.Exec(`DELETE FROM save_files WHERE user_id=? AND game_id=?`, userID, gameID)
+	if err == nil {
+		s.invalidateBoot(userID, gameID)
+	}
 	return err
 }

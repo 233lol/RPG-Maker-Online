@@ -141,13 +141,13 @@ func (s *Store) UserPlaytimeReport(userID int64, days int) (PlaytimeReport, erro
 	rep := PlaytimeReport{Days: days, Daily: []PlaytimeDay{}, Games: []GamePlaytime{}}
 	today := time.Now().Format("2006-01-02")
 
-	if err := s.db.QueryRow(`SELECT COALESCE(SUM(playtime_seconds),0) FROM user_games WHERE user_id=?`, userID).Scan(&rep.TotalSeconds); err != nil {
+	if err := s.rdb().QueryRow(`SELECT COALESCE(SUM(playtime_seconds),0) FROM user_games WHERE user_id=?`, userID).Scan(&rep.TotalSeconds); err != nil {
 		return rep, err
 	}
-	_ = s.db.QueryRow(`SELECT COALESCE(SUM(seconds),0) FROM playtime_daily WHERE user_id=? AND day=?`, userID, today).Scan(&rep.TodaySeconds)
+	_ = s.rdb().QueryRow(`SELECT COALESCE(SUM(seconds),0) FROM playtime_daily WHERE user_id=? AND day=?`, userID, today).Scan(&rep.TodaySeconds)
 
 	start := time.Now().AddDate(0, 0, -(days - 1)).Format("2006-01-02")
-	rows, err := s.db.Query(`SELECT day, COALESCE(SUM(seconds),0) FROM playtime_daily
+	rows, err := s.rdb().Query(`SELECT day, COALESCE(SUM(seconds),0) FROM playtime_daily
 		WHERE user_id=? AND day>=? AND day<=? GROUP BY day`, userID, start, today)
 	if err != nil {
 		return rep, err
@@ -167,7 +167,7 @@ func (s *Store) UserPlaytimeReport(userID int64, days int) (PlaytimeReport, erro
 	}
 	rep.Daily = fillDaily(days, byDay)
 
-	grows, err := s.db.Query(`SELECT ug.game_id, g.name, g.engine, ug.playtime_seconds, ug.last_played_at, ug.play_count
+	grows, err := s.rdb().Query(`SELECT ug.game_id, g.name, g.engine, ug.playtime_seconds, ug.last_played_at, ug.play_count
 		FROM user_games ug JOIN games g ON g.id=ug.game_id
 		WHERE ug.user_id=? AND (ug.playtime_seconds>0 OR ug.last_played_at IS NOT NULL)
 		ORDER BY ug.playtime_seconds DESC, ug.last_played_at DESC LIMIT 100`, userID)
@@ -196,13 +196,13 @@ func (s *Store) GlobalPlaytimeReport(days int) (PlaytimeReport, error) {
 	rep := PlaytimeReport{Days: days, Daily: []PlaytimeDay{}, Games: []GamePlaytime{}, Users: []UserPlaytime{}}
 	today := time.Now().Format("2006-01-02")
 
-	if err := s.db.QueryRow(`SELECT COALESCE(SUM(playtime_seconds),0) FROM user_games`).Scan(&rep.TotalSeconds); err != nil {
+	if err := s.rdb().QueryRow(`SELECT COALESCE(SUM(playtime_seconds),0) FROM user_games`).Scan(&rep.TotalSeconds); err != nil {
 		return rep, err
 	}
-	_ = s.db.QueryRow(`SELECT COALESCE(SUM(seconds),0) FROM playtime_daily WHERE day=?`, today).Scan(&rep.TodaySeconds)
+	_ = s.rdb().QueryRow(`SELECT COALESCE(SUM(seconds),0) FROM playtime_daily WHERE day=?`, today).Scan(&rep.TodaySeconds)
 
 	start := time.Now().AddDate(0, 0, -(days - 1)).Format("2006-01-02")
-	rows, err := s.db.Query(`SELECT day, COALESCE(SUM(seconds),0) FROM playtime_daily
+	rows, err := s.rdb().Query(`SELECT day, COALESCE(SUM(seconds),0) FROM playtime_daily
 		WHERE day>=? AND day<=? GROUP BY day`, start, today)
 	if err != nil {
 		return rep, err
@@ -222,7 +222,7 @@ func (s *Store) GlobalPlaytimeReport(days int) (PlaytimeReport, error) {
 	}
 	rep.Daily = fillDaily(days, byDay)
 
-	grows, err := s.db.Query(`SELECT g.id, g.name, g.engine, COALESCE(SUM(ug.playtime_seconds),0) AS secs,
+	grows, err := s.rdb().Query(`SELECT g.id, g.name, g.engine, COALESCE(SUM(ug.playtime_seconds),0) AS secs,
 			MAX(ug.last_played_at), COALESCE(SUM(ug.play_count),0)
 		FROM games g LEFT JOIN user_games ug ON ug.game_id=g.id
 		GROUP BY g.id HAVING COALESCE(SUM(ug.playtime_seconds),0)>0 OR MAX(ug.last_played_at) IS NOT NULL
@@ -247,7 +247,7 @@ func (s *Store) GlobalPlaytimeReport(days int) (PlaytimeReport, error) {
 		return rep, err
 	}
 
-	urows, err := s.db.Query(`SELECT u.id, u.username, COALESCE(SUM(ug.playtime_seconds),0) AS secs, COALESCE(SUM(ug.play_count),0)
+	urows, err := s.rdb().Query(`SELECT u.id, u.username, COALESCE(SUM(ug.playtime_seconds),0) AS secs, COALESCE(SUM(ug.play_count),0)
 		FROM users u LEFT JOIN user_games ug ON ug.user_id=u.id
 		GROUP BY u.id HAVING COALESCE(SUM(ug.playtime_seconds),0)>0 ORDER BY secs DESC LIMIT 50`)
 	if err != nil {

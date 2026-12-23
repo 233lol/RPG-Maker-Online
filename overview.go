@@ -69,7 +69,7 @@ func (s *Store) AdminOverview() (AdminOverview, error) {
 			(SELECT COUNT(*) FROM audit_logs),
 			(SELECT COALESCE(AVG(CAST(rating AS REAL)),0) FROM game_reviews)`
 	var avg float64
-	if err := s.db.QueryRow(scalarQuery, ts, ts).Scan(
+	if err := s.rdb().QueryRow(scalarQuery, ts, ts).Scan(
 		&o.Users,
 		&o.Admins,
 		&o.DisabledUsers,
@@ -95,7 +95,7 @@ func (s *Store) AdminOverview() (AdminOverview, error) {
 	}
 	o.RatingAvg = roundRating(avg)
 
-	rows, err := s.db.Query(`
+	rows, err := s.rdb().Query(`
 		SELECT g.id, g.name, g.engine,
 		       COALESCE(SUM(ug.playtime_seconds),0), COALESCE(SUM(ug.play_count),0)
 		FROM games g LEFT JOIN user_games ug ON ug.game_id=g.id

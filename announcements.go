@@ -80,7 +80,7 @@ func (s *Store) ListAnnouncements(activeOnly bool, limit int) ([]Announcement, e
 		q += ` WHERE active=1`
 	}
 	q += ` ORDER BY updated_at DESC, id DESC LIMIT ?`
-	rows, err := s.db.Query(q, limit)
+	rows, err := s.rdb().Query(q, limit)
 	if err != nil {
 		return nil, err
 	}
@@ -97,7 +97,7 @@ func (s *Store) ListAnnouncements(activeOnly bool, limit int) ([]Announcement, e
 }
 
 func (s *Store) GetAnnouncement(id int64) (Announcement, error) {
-	return scanAnnouncement(s.db.QueryRow(`SELECT `+announcementCols+` FROM announcements WHERE id=?`, id))
+	return scanAnnouncement(s.rdb().QueryRow(`SELECT `+announcementCols+` FROM announcements WHERE id=?`, id))
 }
 
 func (s *Store) CreateAnnouncement(title, body, level string, active bool, createdBy int64) (Announcement, error) {

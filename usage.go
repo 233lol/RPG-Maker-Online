@@ -26,20 +26,20 @@ func (u *StorageUsage) finalize() {
 // UserStorageUsage returns the storage breakdown for one user.
 func (s *Store) UserStorageUsage(userID int64) (StorageUsage, error) {
 	var u StorageUsage
-	if err := s.db.QueryRow(`SELECT COUNT(*), COALESCE(SUM(size),0) FROM save_files WHERE user_id=? AND deleted_at IS NULL`, userID).
+	if err := s.rdb().QueryRow(`SELECT COUNT(*), COALESCE(SUM(size),0) FROM save_files WHERE user_id=? AND deleted_at IS NULL`, userID).
 		Scan(&u.SaveCount, &u.SaveBytes); err != nil {
 		return u, err
 	}
-	if err := s.db.QueryRow(`SELECT COUNT(*), COALESCE(SUM(r.size),0) FROM save_revisions r
+	if err := s.rdb().QueryRow(`SELECT COUNT(*), COALESCE(SUM(r.size),0) FROM save_revisions r
 		JOIN save_files f ON f.id=r.save_file_id WHERE f.user_id=?`, userID).
 		Scan(&u.RevisionCount, &u.RevisionBytes); err != nil {
 		return u, err
 	}
-	if err := s.db.QueryRow(`SELECT COUNT(*), COALESCE(SUM(total_size),0) FROM save_snapshots WHERE user_id=?`, userID).
+	if err := s.rdb().QueryRow(`SELECT COUNT(*), COALESCE(SUM(total_size),0) FROM save_snapshots WHERE user_id=?`, userID).
 		Scan(&u.SnapshotCount, &u.SnapshotBytes); err != nil {
 		return u, err
 	}
-	if err := s.db.QueryRow(`SELECT COUNT(*), COALESCE(SUM(`+s.storageValueBytesExpr()+`),0) FROM game_storage WHERE user_id=?`, userID).
+	if err := s.rdb().QueryRow(`SELECT COUNT(*), COALESCE(SUM(`+s.storageValueBytesExpr()+`),0) FROM game_storage WHERE user_id=?`, userID).
 		Scan(&u.PluginCount, &u.PluginBytes); err != nil {
 		return u, err
 	}
@@ -51,7 +51,7 @@ func (s *Store) UserStorageUsage(userID int64) (StorageUsage, error) {
 func (s *Store) MapUserStorageUsage() (map[int64]StorageUsage, error) {
 	out := map[int64]StorageUsage{}
 	run := func(q string, apply func(id, count, bytes int64)) error {
-		rows, err := s.db.Query(q)
+		rows, err := s.rdb().Query(q)
 		if err != nil {
 			return err
 		}

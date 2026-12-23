@@ -34,7 +34,7 @@ type CompatMissingModule struct {
 // CompatSummary aggregates "unsupported Node module" runtime diagnostics for a
 // game so admins can see which shims plugins are missing most often.
 func (s *Store) CompatSummary(gameID int64) ([]CompatMissingModule, error) {
-	rows, err := s.db.Query(`SELECT message, COUNT(*), MAX(created_at) FROM game_events
+	rows, err := s.rdb().Query(`SELECT message, COUNT(*), MAX(created_at) FROM game_events
 		WHERE game_id=? AND message LIKE '%不支持的 Node 模块：%'
 		GROUP BY message ORDER BY COUNT(*) DESC, MAX(created_at) DESC LIMIT 100`, gameID)
 	if err != nil {

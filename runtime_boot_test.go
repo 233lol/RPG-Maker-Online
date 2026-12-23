@@ -126,3 +126,58 @@ func TestBootJSEtagRevalidationAndInvalidation(t *testing.T) {
 		t.Fatalf("gzipped boot.js invalid: %v", err)
 	}
 }
+
+func TestBootCacheInvalidatedByRuntimePrefs(t *testing.T) {
+	env := newTestEnv(t)
+	env.setupAndRegister()
+	user, err := env.store.GetUser(1)
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, rt := env.launchRuntime()
+	host := env.game.Key + ".localhost"
+	cookies := []*http.Cookie{rt}
+
+	getBoot := func(ifNoneMatch string) (*http.Response, string) {
+		t.Helper()
+		headers := map[string]string{}
+		if ifNoneMatch != "" {
+			headers["If-None-Match"] = ifNoneMatch
+		}
+		res := env.request(http.MethodGet, host, "/_rmo/boot.js", nil, cookies, headers)
+		return res, res.Header.Get("ETag")
+	}
+
+	res, etag1 := getBoot("")
+	if res.StatusCode != 200 || etag1 == "" {
+		t.Fatalf("initial boot status=%d etag=%q", res.StatusCode, etag1)
+	}
+	res.Body.Close()
+
+	if _, err := env.store.PutRuntimePrefs(user.ID, env.game.ID, []byte(`{"scale":2}`)); err != nil {
+		t.Fatal(err)
+	}
+	res, etag2 := getBoot(etag1)
+	if res.StatusCode != 200 || etag2 == "" || etag2 == etag1 {
+		t.Fatalf("boot after prefs status=%d etag=%q (was %q)", res.StatusCode, etag2, etag1)
+	}
+	res.Body.Close()
+
+	if _, err := env.store.PutGlobalRuntimePrefs(user.ID, []byte(`{"layout":"left"}`)); err != nil {
+		t.Fatal(err)
+	}
+	res, etag3 := getBoot(etag2)
+	if res.StatusCode != 200 || etag3 == "" || etag3 == etag2 {
+		t.Fatalf("boot after global prefs status=%d etag=%q (was %q)", res.StatusCode, etag3, etag2)
+	}
+	body := readBody(t, res)
+	if !strings.Contains(body, `"globalPrefsVersion":1`) || !strings.Contains(body, `"layout":"left"`) {
+		t.Fatalf("boot payload missing updated global prefs: %s", body)
+	}
+
+	res, _ = getBoot(etag3)
+	if res.StatusCode != http.StatusNotModified {
+		t.Fatalf("conditional boot after prefs = %d, want 304", res.StatusCode)
+	}
+	res.Body.Close()
+}

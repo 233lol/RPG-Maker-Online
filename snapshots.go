@@ -35,7 +35,7 @@ type SnapshotEntry struct {
 }
 
 func (s *Store) ListSnapshots(userID, gameID int64) ([]Snapshot, error) {
-	rows, err := s.db.Query(`SELECT id,name,note,file_count,total_size,auto,locked,created_at
+	rows, err := s.rdb().Query(`SELECT id,name,note,file_count,total_size,auto,locked,created_at
 		FROM save_snapshots WHERE user_id=? AND game_id=? ORDER BY id DESC`, userID, gameID)
 	if err != nil {
 		return nil, err
@@ -59,7 +59,7 @@ func (s *Store) ListSnapshots(userID, gameID int64) ([]Snapshot, error) {
 func (s *Store) GetSnapshotMeta(userID, gameID, snapshotID int64) (Snapshot, error) {
 	var snap Snapshot
 	var auto, locked int
-	err := s.db.QueryRow(`SELECT id,name,note,file_count,total_size,auto,locked,created_at
+	err := s.rdb().QueryRow(`SELECT id,name,note,file_count,total_size,auto,locked,created_at
 		FROM save_snapshots WHERE id=? AND user_id=? AND game_id=?`, snapshotID, userID, gameID).
 		Scan(&snap.ID, &snap.Name, &snap.Note, &snap.FileCount, &snap.TotalSize, &auto, &locked, &snap.CreatedAt)
 	if errors.Is(err, sql.ErrNoRows) {
@@ -76,7 +76,7 @@ func (s *Store) GetSnapshotMeta(userID, gameID, snapshotID int64) (Snapshot, err
 // GetSnapshotEntriesMeta lists a snapshot's files without loading data. It is
 // used by diff/download paths that only need names, sizes and hashes.
 func (s *Store) GetSnapshotEntriesMeta(snapshotID int64) ([]SnapshotEntry, error) {
-	rows, err := s.db.Query(`SELECT name,size,sha256,version FROM save_snapshot_files
+	rows, err := s.rdb().Query(`SELECT name,size,sha256,version FROM save_snapshot_files
 		WHERE snapshot_id=? ORDER BY name`, snapshotID)
 	if err != nil {
 		return nil, err
@@ -100,7 +100,7 @@ func (s *Store) GetSnapshotFileData(snapshotID int64, name, sha string) ([]byte,
 	if !errors.Is(err, errNotFound) {
 		return data, err
 	}
-	err = s.db.QueryRow(`SELECT COALESCE(b.data,f.data) FROM save_snapshot_files f
+	err = s.rdb().QueryRow(`SELECT COALESCE(b.data,f.data) FROM save_snapshot_files f
 		LEFT JOIN save_blobs b ON b.sha256=f.sha256
 		WHERE f.snapshot_id=? AND f.name=? AND f.sha256=?`, snapshotID, name, sha).Scan(&data)
 	if errors.Is(err, sql.ErrNoRows) {
@@ -114,7 +114,7 @@ func (s *Store) GetSnapshot(userID, gameID, snapshotID int64) (Snapshot, []Snaps
 	if err != nil {
 		return snap, nil, err
 	}
-	rows, err := s.db.Query(`SELECT f.name,f.size,f.sha256,f.version,COALESCE(b.data,f.data)
+	rows, err := s.rdb().Query(`SELECT f.name,f.size,f.sha256,f.version,COALESCE(b.data,f.data)
 		FROM save_snapshot_files f LEFT JOIN save_blobs b ON b.sha256=f.sha256
 		WHERE f.snapshot_id=? ORDER BY f.name`, snapshotID)
 	if err != nil {
@@ -211,7 +211,7 @@ func (s *Store) CreateAutoSnapshots(interval time.Duration, keep, limit int, ts 
 	if keep < 1 {
 		keep = 1
 	}
-	rows, err := s.db.Query(`SELECT DISTINCT user_id, game_id FROM save_files WHERE deleted_at IS NULL ORDER BY user_id, game_id`)
+	rows, err := s.rdb().Query(`SELECT DISTINCT user_id, game_id FROM save_files WHERE deleted_at IS NULL ORDER BY user_id, game_id`)
 	if err != nil {
 		return 0, err
 	}
@@ -543,6 +543,7 @@ func (s *Store) RestoreSnapshot(userID, gameID, snapshotID int64, keep int) ([]s
 	if err := tx.Commit(); err != nil {
 		return nil, nil, err
 	}
+	s.invalidateBoot(userID, gameID)
 	return restored, removed, nil
 }
 

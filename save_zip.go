@@ -25,7 +25,7 @@ func writeZipEntry(zw *zip.Writer, name string, data []byte) error {
 // data in memory (and without holding a DB cursor across network writes).
 func (s *Store) blobDataBySHA(sha string) ([]byte, error) {
 	var data []byte
-	err := s.db.QueryRow(`SELECT data FROM save_blobs WHERE sha256=?`, sha).Scan(&data)
+	err := s.rdb().QueryRow(`SELECT data FROM save_blobs WHERE sha256=?`, sha).Scan(&data)
 	if errors.Is(err, sql.ErrNoRows) {
 		return nil, errNotFound
 	}
@@ -35,7 +35,7 @@ func (s *Store) blobDataBySHA(sha string) ([]byte, error) {
 // WriteActiveSavesZip streams all active save files for user/game into zw. Data
 // is fetched per file so peak memory stays bounded by one save file.
 func (s *Store) WriteActiveSavesZip(zw *zip.Writer, userID, gameID int64) (int, error) {
-	rows, err := s.db.Query(`SELECT name,sha256 FROM save_files
+	rows, err := s.rdb().Query(`SELECT name,sha256 FROM save_files
 		WHERE user_id=? AND game_id=? AND deleted_at IS NULL ORDER BY name`, userID, gameID)
 	if err != nil {
 		return 0, err
@@ -60,7 +60,7 @@ func (s *Store) WriteActiveSavesZip(zw *zip.Writer, userID, gameID int64) (int, 
 	for _, m := range metas {
 		data, err := s.blobDataBySHA(m.sha)
 		if errors.Is(err, errNotFound) {
-			err = s.db.QueryRow(`SELECT COALESCE(b.data,f.data) FROM save_files f
+			err = s.rdb().QueryRow(`SELECT COALESCE(b.data,f.data) FROM save_files f
 				LEFT JOIN save_blobs b ON b.sha256=f.sha256
 				WHERE f.user_id=? AND f.game_id=? AND f.name=? AND f.sha256=? AND f.deleted_at IS NULL`,
 				userID, gameID, m.name, m.sha).Scan(&data)
@@ -81,7 +81,7 @@ func (s *Store) WriteActiveSavesZip(zw *zip.Writer, userID, gameID int64) (int, 
 
 // WriteSnapshotZip streams all files of a snapshot into zw one file at a time.
 func (s *Store) WriteSnapshotZip(zw *zip.Writer, snapshotID int64) (int, error) {
-	rows, err := s.db.Query(`SELECT name,sha256 FROM save_snapshot_files
+	rows, err := s.rdb().Query(`SELECT name,sha256 FROM save_snapshot_files
 		WHERE snapshot_id=? ORDER BY name`, snapshotID)
 	if err != nil {
 		return 0, err
@@ -106,7 +106,7 @@ func (s *Store) WriteSnapshotZip(zw *zip.Writer, snapshotID int64) (int, error) 
 	for _, m := range metas {
 		data, err := s.blobDataBySHA(m.sha)
 		if errors.Is(err, errNotFound) {
-			err = s.db.QueryRow(`SELECT COALESCE(b.data,f.data) FROM save_snapshot_files f
+			err = s.rdb().QueryRow(`SELECT COALESCE(b.data,f.data) FROM save_snapshot_files f
 				LEFT JOIN save_blobs b ON b.sha256=f.sha256
 				WHERE f.snapshot_id=? AND f.name=? AND f.sha256=?`, snapshotID, m.name, m.sha).Scan(&data)
 			if errors.Is(err, sql.ErrNoRows) {

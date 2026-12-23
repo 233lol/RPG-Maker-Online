@@ -44,7 +44,7 @@ func scanUserGroup(sc interface{ Scan(...any) error }) (UserGroup, error) {
 }
 
 func (s *Store) loadGroupMembers(groups map[int64]*UserGroup) error {
-	rows, err := s.db.Query(`SELECT group_id,user_id FROM user_group_members ORDER BY group_id,user_id`)
+	rows, err := s.rdb().Query(`SELECT group_id,user_id FROM user_group_members ORDER BY group_id,user_id`)
 	if err != nil {
 		return err
 	}
@@ -62,7 +62,7 @@ func (s *Store) loadGroupMembers(groups map[int64]*UserGroup) error {
 }
 
 func (s *Store) ListUserGroups() ([]UserGroup, error) {
-	rows, err := s.db.Query(`SELECT id,name,note,created_at,updated_at FROM user_groups ORDER BY LOWER(name)`)
+	rows, err := s.rdb().Query(`SELECT id,name,note,created_at,updated_at FROM user_groups ORDER BY LOWER(name)`)
 	if err != nil {
 		return nil, err
 	}
@@ -94,11 +94,11 @@ func (s *Store) ListUserGroups() ([]UserGroup, error) {
 }
 
 func (s *Store) GetUserGroup(id int64) (UserGroup, error) {
-	g, err := scanUserGroup(s.db.QueryRow(`SELECT id,name,note,created_at,updated_at FROM user_groups WHERE id=?`, id))
+	g, err := scanUserGroup(s.rdb().QueryRow(`SELECT id,name,note,created_at,updated_at FROM user_groups WHERE id=?`, id))
 	if err != nil {
 		return g, err
 	}
-	rows, err := s.db.Query(`SELECT user_id FROM user_group_members WHERE group_id=? ORDER BY user_id`, id)
+	rows, err := s.rdb().Query(`SELECT user_id FROM user_group_members WHERE group_id=? ORDER BY user_id`, id)
 	if err != nil {
 		return g, err
 	}

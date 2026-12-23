@@ -65,6 +65,25 @@ func (a *App) clearGameCaches() {
 	}
 }
 
+func (a *App) invalidateBootCache(userID, gameID int64) {
+	if a.bootCache == nil {
+		return
+	}
+	if userID == 0 && gameID == 0 {
+		a.bootCache.Clear()
+		return
+	}
+	a.bootCache.DeleteFunc(func(k bootCacheKey) bool {
+		if userID != 0 && k.userID != userID {
+			return false
+		}
+		if gameID != 0 && k.gameID != gameID {
+			return false
+		}
+		return true
+	})
+}
+
 func (a *App) clearCaches() {
 	a.clearGameCaches()
 	a.loginMu.Lock()
@@ -100,6 +119,7 @@ func NewApp(cfg Config, store *Store) (*App, error) {
 		return nil, err
 	}
 	a.index = idx
+	store.setBootInvalidator(a.invalidateBootCache)
 	return a, nil
 }
 
@@ -319,7 +339,7 @@ func main() {
 	if err := os.MkdirAll(cfg.DataDir, 0o755); err != nil {
 		log.Fatalf("create data dir: %v", err)
 	}
-	store, err := OpenStoreWithURL(cfg.DataDir, cfg.DatabaseURL)
+	store, err := OpenStoreWithOptions(cfg.DataDir, cfg.DatabaseURL, StoreOptions{ReadConns: cfg.DBReadConns})
 	if err != nil {
 		log.Fatalf("open database: %v", err)
 	}
