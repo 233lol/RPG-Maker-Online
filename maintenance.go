@@ -7,6 +7,8 @@ import (
 
 // runCleanupMaintenance runs periodic cleanup and retention pruning.
 func (a *App) runCleanupMaintenance() {
+	a.maintenanceMu.Lock()
+	defer a.maintenanceMu.Unlock()
 	if err := a.store.CleanupExpired(); err != nil {
 		log.Printf("cleanup expired auth artifacts: %v", err)
 	}
@@ -53,6 +55,8 @@ func (a *App) runCleanupMaintenance() {
 
 // runAutoSnapshotMaintenance checks whether automatic save snapshots are due.
 func (a *App) runAutoSnapshotMaintenance() {
+	a.maintenanceMu.Lock()
+	defer a.maintenanceMu.Unlock()
 	if a.cfg.AutoSnapshotHours <= 0 {
 		return
 	}
@@ -65,6 +69,8 @@ func (a *App) runAutoSnapshotMaintenance() {
 
 // runBackupMaintenance checks whether a scheduled database backup is due.
 func (a *App) runBackupMaintenance() {
+	a.maintenanceMu.Lock()
+	defer a.maintenanceMu.Unlock()
 	if a.cfg.BackupHours <= 0 {
 		return
 	}

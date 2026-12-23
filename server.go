@@ -44,6 +44,7 @@ type App struct {
 	archiveUploadMu       sync.Mutex
 	archiveUploadJobs     map[string]*archiveUploadJob
 	archiveUploadSessions map[string]*archiveUploadSession
+	maintenanceMu         sync.Mutex
 }
 
 func (a *App) getCachedSummary(key string) (SaveSummary, bool) {

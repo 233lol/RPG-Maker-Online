@@ -41,3 +41,24 @@ func TestRunCleanupMaintenanceAndBackupTaskNoop(t *testing.T) {
 	env.app.runBackupMaintenance()
 	env.app.runCleanupMaintenance()
 }
+
+func TestMaintenanceTasksAreSerialized(t *testing.T) {
+	env := newTestEnv(t)
+	env.app.maintenanceMu.Lock()
+	done := make(chan struct{})
+	go func() {
+		env.app.runCleanupMaintenance()
+		close(done)
+	}()
+	select {
+	case <-done:
+		t.Fatal("maintenance task should wait for the global maintenance mutex")
+	case <-time.After(30 * time.Millisecond):
+	}
+	env.app.maintenanceMu.Unlock()
+	select {
+	case <-done:
+	case <-time.After(2 * time.Second):
+		t.Fatal("maintenance task did not finish after mutex was released")
+	}
+}
