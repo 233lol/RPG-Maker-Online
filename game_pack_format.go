@@ -64,9 +64,10 @@ type packEntry struct {
 }
 
 type packIndex struct {
-	Entries  []packEntry // sorted by Name; lookup/listing use binary search
-	meta     packSourceMeta
-	rawBytes int64
+	Entries   []packEntry // sorted by Name; lookup/listing use binary search
+	meta      packSourceMeta
+	rawBytes  int64
+	dataLimit int64 // pack index offset (end of entry data region)
 }
 
 func (idx *packIndex) lookup(rel string) (*packEntry, bool) {

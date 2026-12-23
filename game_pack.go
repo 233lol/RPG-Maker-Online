@@ -2,6 +2,7 @@ package main
 
 import (
 	"bufio"
+	"bytes"
 	"context"
 	"errors"
 	"fmt"
@@ -388,6 +389,7 @@ func loadPackIndexUncached(ctx context.Context, src packSource) (*packIndex, err
 		return nil, errPackCorrupt
 	}
 	idx.meta = meta
+	idx.dataLimit = footer.IndexOffset
 	return idx, nil
 }
 
@@ -556,6 +558,123 @@ func (p *packGameFS) Open(ctx context.Context, rel string, offset, length int64)
 	return rc, packFileInfo(e), nil
 }
 
+const (
+	// S3 pack small-file read-ahead: a cacheable small entry miss fetches an
+	// aligned block covering neighboring entries when at least two cacheable
+	// entries fit inside it. This turns the many small Range GETs issued while
+	// an RPG Maker engine loads its data files into a few block requests.
+	packS3ReadAheadBlockSize = 256 << 10
+	packS3ReadAheadMinFiles  = 2
+)
+
+// readAheadBlock returns the aligned block containing e when e fits inside it.
+// Only .rmopk indexes have dataLimit set.
+func (p *packGameFS) readAheadBlock(idx *packIndex, e *packEntry) (int64, int64, bool) {
+	if idx == nil || idx.dataLimit <= packHeaderSize || e.CompSize <= 0 || e.CompSize > packS3ReadAheadBlockSize {
+		return 0, 0, false
+	}
+	if e.Offset < packHeaderSize || e.Offset+e.CompSize > idx.dataLimit {
+		return 0, 0, false
+	}
+	rel := e.Offset - packHeaderSize
+	blockStart := packHeaderSize + (rel/packS3ReadAheadBlockSize)*packS3ReadAheadBlockSize
+	blockEnd := blockStart + packS3ReadAheadBlockSize
+	if blockEnd > idx.dataLimit {
+		blockEnd = idx.dataLimit
+	}
+	if e.Offset+e.CompSize > blockEnd {
+		return 0, 0, false
+	}
+	return blockStart, blockEnd - blockStart, true
+}
+
+func (p *packGameFS) countCacheableEntriesInBlock(idx *packIndex, blockStart, blockEnd int64, maxFile int64) int {
+	seenOffsets := make(map[int64]struct{})
+	for i := range idx.Entries {
+		x := &idx.Entries[i]
+		if x.Size <= 0 || x.CompSize <= 0 || x.CompSize > packS3ReadAheadBlockSize {
+			continue
+		}
+		if maxFile > 0 && x.Size > maxFile {
+			continue
+		}
+		if x.Offset < blockStart || x.Offset+x.CompSize > blockEnd {
+			continue
+		}
+		if _, dup := seenOffsets[x.Offset]; dup {
+			continue
+		}
+		seenOffsets[x.Offset] = struct{}{}
+		if len(seenOffsets) >= packS3ReadAheadMinFiles {
+			return len(seenOffsets)
+		}
+	}
+	return len(seenOffsets)
+}
+
+func entryDataFromBlock(e *packEntry, block []byte, blockStart int64) ([]byte, error) {
+	off := e.Offset - blockStart
+	if off < 0 || e.CompSize < 0 || off+e.CompSize > int64(len(block)) {
+		return nil, errPackCorrupt
+	}
+	span := block[off : off+e.CompSize]
+	switch e.Method {
+	case packMethodStore:
+		if e.CompSize != e.Size || int64(len(span)) != e.Size {
+			return nil, errPackCorrupt
+		}
+		return append([]byte(nil), span...), nil
+	case packMethodZstd:
+		dec, err := zstd.NewReader(bytes.NewReader(span), zstd.WithDecoderConcurrency(1), zstd.WithDecoderLowmem(true))
+		if err != nil {
+			return nil, fmt.Errorf("%w: %v", errPackCorrupt, err)
+		}
+		defer dec.Close()
+		data, err := io.ReadAll(io.LimitReader(dec, e.Size+1))
+		if err != nil {
+			return nil, fmt.Errorf("%w: %v", errPackCorrupt, err)
+		}
+		if int64(len(data)) != e.Size {
+			return nil, errPackCorrupt
+		}
+		return data, nil
+	default:
+		return nil, errPackCorrupt
+	}
+}
+
+// readEntryForCache loads a full cacheable entry, optionally via a cached
+// aligned read-ahead block on S3-backed packs.
+func (p *packGameFS) readEntryForCache(ctx context.Context, ver string, idx *packIndex, e *packEntry) ([]byte, error) {
+	if p.cache != nil && p.cache.files != nil && p.cachedFileLimit > 0 &&
+		e.Size > 0 && e.Size <= p.cachedFileLimit {
+		if blockStart, blockLen, ok := p.readAheadBlock(idx, e); ok {
+			blockKey := fmt.Sprintf("%s|block|%d|%d", ver, blockStart, blockLen)
+			if block, hit := p.cache.files.Get(blockKey); hit {
+				return entryDataFromBlock(e, block, blockStart)
+			}
+			if p.countCacheableEntriesInBlock(idx, blockStart, blockStart+blockLen, p.cachedFileLimit) >= packS3ReadAheadMinFiles {
+				block, err := p.cache.fileFlight.Do(blockKey, func() ([]byte, error) {
+					if cached, ok := p.cache.files.Get(blockKey); ok {
+						return cached, nil
+					}
+					data, err := readPackRange(ctx, p.src, blockStart, blockLen)
+					if err != nil {
+						return nil, err
+					}
+					p.cache.files.Put(blockKey, data, int64(len(data)))
+					return data, nil
+				})
+				if err != nil {
+					return nil, err
+				}
+				return entryDataFromBlock(e, block, blockStart)
+			}
+		}
+	}
+	return p.readEntryData(ctx, e, e.Size)
+}
+
 func (p *packGameFS) ReadFile(ctx context.Context, rel string, limit int64) ([]byte, error) {
 	if limit <= 0 {
 		limit = defaultGameReadLimit
@@ -573,7 +692,7 @@ func (p *packGameFS) ReadFile(ctx context.Context, rel string, limit int64) ([]b
 			return data, nil
 		}
 	}
-	e, _, err := p.entry(ctx, rel)
+	e, idx, err := p.entry(ctx, rel)
 	if err != nil {
 		return nil, err
 	}
@@ -587,7 +706,7 @@ func (p *packGameFS) ReadFile(ctx context.Context, rel string, limit int64) ([]b
 			if cached, ok := p.cache.files.Get(cacheKey); ok {
 				return cached, nil
 			}
-			data, err := p.readEntryData(ctx, e, e.Size)
+			data, err := p.readEntryForCache(ctx, ver, idx, e)
 			if err != nil {
 				return nil, err
 			}

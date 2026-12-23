@@ -420,6 +420,164 @@ func TestPackDedupAndSortedOrder(t *testing.T) {
 	}
 }
 
+func TestPackS3SmallFileReadAhead(t *testing.T) {
+	dir := t.TempDir()
+	write := func(rel string, data []byte) {
+		t.Helper()
+		p := filepath.Join(dir, filepath.FromSlash(rel))
+		if err := os.MkdirAll(filepath.Dir(p), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(p, data, 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	write("package.json", []byte(`{"name":"readahead","version":"1.0.0"}`))
+	write("www/index.html", []byte(`<html><body><script src="js/rpg_core.js"></script></body></html>`))
+	write("www/js/rpg_core.js", []byte("window.RPGMAKER_NAME='MV';"))
+	expected := make(map[string][]byte)
+	const smallCount = 40
+	for i := 0; i < smallCount; i++ {
+		rel := fmt.Sprintf("www/data/small/item-%03d.json", i)
+		body := []byte(fmt.Sprintf(`{"index":%d,"label":"item %d","padding":"%s"}`,
+			i, i, strings.Repeat("x", 400+i)))
+		write(rel, body)
+		expected[rel] = body
+	}
+	out := filepath.Join(t.TempDir(), "readahead.rmopk")
+	if _, err := PackToFile(context.Background(), dir, out, packBuildOptions{
+		Write: packWriteOptions{Compress: "auto"}, Force: true,
+	}); err != nil {
+		t.Fatalf("PackToFile: %v", err)
+	}
+	packBytes, err := os.ReadFile(out)
+	if err != nil {
+		t.Fatal(err)
+	}
+	fake, srv := newFakeS3(t, "bucket")
+	const key = "game.rmopk"
+	fake.put(key, packBytes)
+	cfg := Config{
+		S3Endpoint: srv.URL, S3Region: "garage", S3Bucket: "bucket",
+		S3AccessKey: "test-access", S3SecretKey: "test-secret", S3PathStyle: true,
+		S3CacheMB: 8, S3CacheEntryMB: 1, S3CacheTTLMinutes: 5,
+	}
+	svc, err := newS3Service(cfg)
+	if err != nil {
+		t.Fatal(err)
+	}
+	cache := newPackRuntimeCache(cfg)
+	gfs := newPackGameFS(newS3PackSource(svc, "bucket", key), cache, "", cfg.s3CacheEntryLimit())
+	ctx := context.Background()
+	// Warm the index so request deltas measure only file/block reads.
+	if _, err := gfs.Stat(ctx, "package.json"); err != nil {
+		t.Fatal(err)
+	}
+	before := fake.keyRequestCount(key)
+	firstRel := "www/data/small/item-000.json"
+	got, err := gfs.ReadFile(ctx, firstRel, cfg.s3CacheEntryLimit())
+	if err != nil || !bytes.Equal(got, expected[firstRel]) {
+		t.Fatalf("first small read: len=%d err=%v", len(got), err)
+	}
+	afterFirst := fake.keyRequestCount(key)
+	if delta := afterFirst - before; delta != 1 {
+		t.Fatalf("first small read issued %d S3 requests, want 1 read-ahead block GET", delta)
+	}
+	for rel, want := range expected {
+		got, err := gfs.ReadFile(ctx, rel, cfg.s3CacheEntryLimit())
+		if err != nil || !bytes.Equal(got, want) {
+			t.Fatalf("small read %s: len=%d err=%v", rel, len(got), err)
+		}
+	}
+	if got := fake.keyRequestCount(key); got != afterFirst {
+		t.Fatalf("neighboring small files hit S3 again: requests=%d after first=%d", got, afterFirst)
+	}
+	// Re-reads are served from the decoded file cache too.
+	if got, err := gfs.ReadFile(ctx, firstRel, cfg.s3CacheEntryLimit()); err != nil || !bytes.Equal(got, expected[firstRel]) {
+		t.Fatalf("repeat small read: len=%d err=%v", len(got), err)
+	}
+	if got := fake.keyRequestCount(key); got != afterFirst {
+		t.Fatalf("repeat small read hit S3: requests=%d after first=%d", got, afterFirst)
+	}
+}
+
+type readAheadCountingSource struct {
+	*localPackSource
+	mu      sync.Mutex
+	lengths []int64
+}
+
+func (c *readAheadCountingSource) CacheFiles() bool { return true }
+
+func (c *readAheadCountingSource) OpenRange(ctx context.Context, off, length int64) (io.ReadCloser, error) {
+	c.mu.Lock()
+	c.lengths = append(c.lengths, length)
+	c.mu.Unlock()
+	return c.localPackSource.OpenRange(ctx, off, length)
+}
+
+func (c *readAheadCountingSource) takeLengths() []int64 {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	out := append([]int64(nil), c.lengths...)
+	c.lengths = nil
+	return out
+}
+
+func TestPackReadAheadRequiresNeighbors(t *testing.T) {
+	dir := t.TempDir()
+	write := func(rel string, data []byte) {
+		t.Helper()
+		p := filepath.Join(dir, filepath.FromSlash(rel))
+		if err := os.MkdirAll(filepath.Dir(p), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(p, data, 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	write("package.json", []byte(`{"name":"isolated","version":"1.0.0"}`))
+	write("www/index.html", []byte(`<html><body><script src="js/rpg_core.js"></script></body></html>`))
+	write("www/js/rpg_core.js", []byte("window.RPGMAKER_NAME='MV';"))
+	big := make([]byte, 600<<10)
+	_, _ = rand.New(rand.NewSource(9)).Read(big)
+	write("www/y_big.bin", big)
+	solo := bytes.Repeat([]byte(`{"solo":"isolated map data"}`+"\n"), 100)
+	write("www/z_solo.json", solo)
+
+	out := filepath.Join(t.TempDir(), "isolated.rmopk")
+	if _, err := PackToFile(context.Background(), dir, out, packBuildOptions{
+		Write: packWriteOptions{Compress: "auto"}, Force: true,
+	}); err != nil {
+		t.Fatalf("PackToFile: %v", err)
+	}
+	cfg := Config{S3CacheMB: 4, S3CacheEntryMB: 1, S3CacheTTLMinutes: 5}
+	cache := newPackRuntimeCache(cfg)
+	src := &readAheadCountingSource{localPackSource: newLocalPackSource(out)}
+	gfs := newPackGameFS(src, cache, "", cfg.s3CacheEntryLimit())
+	ctx := context.Background()
+	if _, err := gfs.Stat(ctx, "package.json"); err != nil {
+		t.Fatal(err)
+	}
+	_ = src.takeLengths()
+	got, err := gfs.ReadFile(ctx, "www/z_solo.json", cfg.s3CacheEntryLimit())
+	if err != nil || !bytes.Equal(got, solo) {
+		t.Fatalf("isolated small read: len=%d err=%v", len(got), err)
+	}
+	lengths := src.takeLengths()
+	idx, err := loadPackIndex(ctx, src, cache)
+	if err != nil {
+		t.Fatal(err)
+	}
+	e, ok := idx.lookup("www/z_solo.json")
+	if !ok {
+		t.Fatal("missing isolated entry")
+	}
+	if len(lengths) != 1 || lengths[0] != e.CompSize {
+		t.Fatalf("isolated small file read ranges = %v, want single exact entry range %d", lengths, e.CompSize)
+	}
+}
+
 func TestPackDirectoryConversionScanRegisterServeRefresh(t *testing.T) {
 	env := newTestEnv(t)
 	env.setupAndRegister()
