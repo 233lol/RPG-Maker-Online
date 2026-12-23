@@ -50,12 +50,12 @@ func (s *Store) RecordPlayHeartbeat(tokenHash string, gameID int64, ttl time.Dur
 	if added > 0 {
 		day := time.Unix(ts, 0).Format("2006-01-02")
 		if _, err := tx.Exec(`INSERT INTO playtime_daily(user_id,game_id,day,seconds) VALUES(?,?,?,?)
-			ON CONFLICT(user_id,game_id,day) DO UPDATE SET seconds=seconds+excluded.seconds`,
+			ON CONFLICT(user_id,game_id,day) DO UPDATE SET seconds=playtime_daily.seconds+excluded.seconds`,
 			userID, gameID, day, added); err != nil {
 			return 0, err
 		}
 		if _, err := tx.Exec(`INSERT INTO user_games(user_id,game_id,last_played_at,play_count,playtime_seconds) VALUES(?,?,?,0,?)
-			ON CONFLICT(user_id,game_id) DO UPDATE SET playtime_seconds=playtime_seconds+excluded.playtime_seconds`,
+			ON CONFLICT(user_id,game_id) DO UPDATE SET playtime_seconds=user_games.playtime_seconds+excluded.playtime_seconds`,
 			userID, gameID, ts, added); err != nil {
 			return 0, err
 		}
@@ -225,7 +225,7 @@ func (s *Store) GlobalPlaytimeReport(days int) (PlaytimeReport, error) {
 	grows, err := s.db.Query(`SELECT g.id, g.name, g.engine, COALESCE(SUM(ug.playtime_seconds),0) AS secs,
 			MAX(ug.last_played_at), COALESCE(SUM(ug.play_count),0)
 		FROM games g LEFT JOIN user_games ug ON ug.game_id=g.id
-		GROUP BY g.id HAVING secs>0 OR MAX(ug.last_played_at) IS NOT NULL
+		GROUP BY g.id HAVING COALESCE(SUM(ug.playtime_seconds),0)>0 OR MAX(ug.last_played_at) IS NOT NULL
 		ORDER BY secs DESC, MAX(ug.last_played_at) DESC LIMIT 100`)
 	if err != nil {
 		return rep, err
@@ -249,7 +249,7 @@ func (s *Store) GlobalPlaytimeReport(days int) (PlaytimeReport, error) {
 
 	urows, err := s.db.Query(`SELECT u.id, u.username, COALESCE(SUM(ug.playtime_seconds),0) AS secs, COALESCE(SUM(ug.play_count),0)
 		FROM users u LEFT JOIN user_games ug ON ug.user_id=u.id
-		GROUP BY u.id HAVING secs>0 ORDER BY secs DESC LIMIT 50`)
+		GROUP BY u.id HAVING COALESCE(SUM(ug.playtime_seconds),0)>0 ORDER BY secs DESC LIMIT 50`)
 	if err != nil {
 		return rep, err
 	}

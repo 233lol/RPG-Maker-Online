@@ -164,7 +164,7 @@ func (s *Store) CreateRuntimeSession(tokenHash string, userID, gameID int64, ttl
 	if err == nil {
 		s.removeCachedRuntimeSession(tokenHash, gameID)
 		_, _ = s.db.Exec(`INSERT INTO user_games(user_id,game_id,last_played_at,play_count) VALUES(?,?,?,1)
-			ON CONFLICT(user_id,game_id) DO UPDATE SET last_played_at=excluded.last_played_at, play_count=play_count+1`, userID, gameID, ts)
+			ON CONFLICT(user_id,game_id) DO UPDATE SET last_played_at=excluded.last_played_at, play_count=user_games.play_count+1`, userID, gameID, ts)
 	}
 	return err
 }

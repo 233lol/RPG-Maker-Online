@@ -114,7 +114,7 @@ func (s *Store) ApplyStorageChanges(userID, gameID int64, changes []StorageChang
 		size    int
 	}
 	existing := map[string]existingRow{}
-	rows, err := tx.Query(`SELECT storage_key,version,length(CAST(value AS BLOB)) FROM game_storage WHERE user_id=? AND game_id=?`, userID, gameID)
+	rows, err := tx.Query(`SELECT storage_key,version,`+s.storageValueBytesExpr()+` FROM game_storage WHERE user_id=? AND game_id=?`, userID, gameID)
 	if err != nil {
 		return res, err
 	}

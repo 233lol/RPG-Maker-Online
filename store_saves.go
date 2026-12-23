@@ -328,12 +328,10 @@ func (s *Store) PutSaveFile(userID, gameID int64, name string, data []byte, sha 
 			return SaveMeta{}, err
 		}
 		newVersion := int64(1)
-		res, err := tx.Exec(`INSERT INTO save_files(user_id,game_id,name,data,size,sha256,version,deleted_at,created_at,updated_at) VALUES(?,?,?,?,?,?,?,NULL,?,?)`,
-			userID, gameID, name, emptyBlob, len(data), sha, newVersion, ts, ts)
-		if err != nil {
+		if err := tx.QueryRow(`INSERT INTO save_files(user_id,game_id,name,data,size,sha256,version,deleted_at,created_at,updated_at) VALUES(?,?,?,?,?,?,?,NULL,?,?) RETURNING id`,
+			userID, gameID, name, emptyBlob, len(data), sha, newVersion, ts, ts).Scan(&id); err != nil {
 			return SaveMeta{}, err
 		}
-		id, _ = res.LastInsertId()
 		version = newVersion
 		if _, err := tx.Exec(`INSERT INTO save_revisions(save_file_id,version,data,size,sha256,reason,created_at) VALUES(?,?,?,?,?,?,?)`,
 			id, version, emptyBlob, len(data), sha, reason, ts); err != nil {
@@ -496,12 +494,10 @@ func (s *Store) ManagerPutSave(userID, gameID int64, name string, data []byte, s
 			return SaveMeta{}, err
 		}
 		version = 1
-		res, err := tx.Exec(`INSERT INTO save_files(user_id,game_id,name,data,size,sha256,version,deleted_at,created_at,updated_at) VALUES(?,?,?,?,?,?,?,NULL,?,?)`,
-			userID, gameID, name, emptyBlob, len(data), sha, version, ts, ts)
-		if err != nil {
+		if err := tx.QueryRow(`INSERT INTO save_files(user_id,game_id,name,data,size,sha256,version,deleted_at,created_at,updated_at) VALUES(?,?,?,?,?,?,?,NULL,?,?) RETURNING id`,
+			userID, gameID, name, emptyBlob, len(data), sha, version, ts, ts).Scan(&id); err != nil {
 			return SaveMeta{}, err
 		}
-		id, _ = res.LastInsertId()
 	} else if err != nil {
 		return SaveMeta{}, err
 	} else {

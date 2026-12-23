@@ -54,7 +54,7 @@ func (s *Store) ListGameCards(userID int64, admin bool) ([]GameListEntry, error)
 			WHERE user_id=? AND deleted_at IS NULL
 			GROUP BY game_id
 		), ratings AS (
-			SELECT game_id, AVG(rating) AS avg, COUNT(*) AS cnt
+			SELECT game_id, AVG(CAST(rating AS REAL)) AS avg, COUNT(*) AS cnt
 			FROM game_reviews
 			GROUP BY game_id
 		)
@@ -76,7 +76,7 @@ func (s *Store) ListGameCards(userID int64, admin bool) ([]GameListEntry, error)
 		       OR EXISTS(SELECT 1 FROM game_group_access gga
 		                 JOIN user_group_members ugm ON ugm.group_id=gga.group_id
 		                 WHERE gga.game_id=g.id AND ugm.user_id=?))
-		ORDER BY g.name COLLATE NOCASE`,
+		ORDER BY LOWER(g.name)`,
 		userID, userID, includeAdmin, includeAdmin, userID, userID)
 	if err != nil {
 		return nil, err
@@ -118,7 +118,7 @@ func (s *Store) ListGames(includeDisabled bool) ([]Game, error) {
 	if !includeDisabled {
 		q += ` WHERE enabled=1`
 	}
-	q += ` ORDER BY name COLLATE NOCASE`
+	q += ` ORDER BY LOWER(name)`
 	rows, err := s.db.Query(q)
 	if err != nil {
 		return nil, err
@@ -230,12 +230,11 @@ func (s *Store) CreateGame(g Game) (Game, error) {
 	} else {
 		g.StorageKind = storageKindLocal()
 	}
-	res, err := s.db.Exec(`INSERT INTO games(key,name,engine,root_path,web_root,title,version,icon_path,description,tags,enabled,storage_kind,s3_bucket,s3_prefix,web_prefix,created_at,updated_at)
-		VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`, g.Key, g.Name, g.Engine, g.RootPath, g.WebRoot, g.Title, g.Version, g.IconPath, g.Description, g.Tags, boolInt(g.Enabled), g.StorageKind, g.S3Bucket, g.S3Prefix, g.WebPrefix, ts, ts)
+	err := s.db.QueryRow(`INSERT INTO games(key,name,engine,root_path,web_root,title,version,icon_path,description,tags,enabled,storage_kind,s3_bucket,s3_prefix,web_prefix,created_at,updated_at)
+		VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?) RETURNING id`, g.Key, g.Name, g.Engine, g.RootPath, g.WebRoot, g.Title, g.Version, g.IconPath, g.Description, g.Tags, boolInt(g.Enabled), g.StorageKind, g.S3Bucket, g.S3Prefix, g.WebPrefix, ts, ts).Scan(&g.ID)
 	if err != nil {
 		return g, err
 	}
-	g.ID, _ = res.LastInsertId()
 	g.AccessMode = gameAccessPublic
 	g.CreatedAt, g.UpdatedAt = ts, ts
 	s.invalidateGameCache()
@@ -551,7 +550,7 @@ func (s *Store) MapUserGameStates(userID int64) (map[int64]UserGameState, error)
 
 func (s *Store) ToggleFavorite(userID, gameID int64) (bool, error) {
 	_, err := s.db.Exec(`INSERT INTO user_games(user_id,game_id,favorite) VALUES(?,?,1)
-		ON CONFLICT(user_id,game_id) DO UPDATE SET favorite=1-favorite`, userID, gameID)
+		ON CONFLICT(user_id,game_id) DO UPDATE SET favorite=1-user_games.favorite`, userID, gameID)
 	if err != nil {
 		return false, err
 	}

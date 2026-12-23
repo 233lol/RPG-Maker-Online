@@ -2,8 +2,6 @@ package main
 
 import (
 	"net/http"
-	"os"
-	"path/filepath"
 )
 
 // AdminOverview aggregates site-wide counts shown on the admin dashboard.
@@ -69,7 +67,7 @@ func (s *Store) AdminOverview() (AdminOverview, error) {
 			(SELECT COALESCE(SUM(playtime_seconds),0) FROM user_games),
 			(SELECT COUNT(*) FROM game_events WHERE level='error'),
 			(SELECT COUNT(*) FROM audit_logs),
-			(SELECT COALESCE(AVG(rating),0) FROM game_reviews)`
+			(SELECT COALESCE(AVG(CAST(rating AS REAL)),0) FROM game_reviews)`
 	var avg float64
 	if err := s.db.QueryRow(scalarQuery, ts, ts).Scan(
 		&o.Users,
@@ -122,13 +120,7 @@ func (s *Store) AdminOverview() (AdminOverview, error) {
 }
 
 func (a *App) databaseBytes() int64 {
-	var total int64
-	for _, name := range []string{"rmo.db", "rmo.db-wal", "rmo.db-shm"} {
-		if st, err := os.Stat(filepath.Join(a.cfg.DataDir, name)); err == nil && !st.IsDir() {
-			total += st.Size()
-		}
-	}
-	return total
+	return a.store.DatabaseBytes()
 }
 
 func (a *App) handleAdminOverview(w http.ResponseWriter, r *http.Request) {

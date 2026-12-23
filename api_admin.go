@@ -40,6 +40,7 @@ func (a *App) apiAdmin(w http.ResponseWriter, r *http.Request) {
 			"s3_bucket":           a.cfg.S3Bucket,
 			"s3_prefix":           normalizeObjectPrefix(a.cfg.S3Prefix),
 			"s3_path_style":       a.cfg.S3PathStyle,
+			"database_driver":     a.store.DatabaseDriver(),
 		})
 	case rest == "audit" && r.Method == http.MethodGet:
 		a.handleAdminAudit(w, r)

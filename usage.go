@@ -39,7 +39,7 @@ func (s *Store) UserStorageUsage(userID int64) (StorageUsage, error) {
 		Scan(&u.SnapshotCount, &u.SnapshotBytes); err != nil {
 		return u, err
 	}
-	if err := s.db.QueryRow(`SELECT COUNT(*), COALESCE(SUM(length(CAST(value AS BLOB))),0) FROM game_storage WHERE user_id=?`, userID).
+	if err := s.db.QueryRow(`SELECT COUNT(*), COALESCE(SUM(`+s.storageValueBytesExpr()+`),0) FROM game_storage WHERE user_id=?`, userID).
 		Scan(&u.PluginCount, &u.PluginBytes); err != nil {
 		return u, err
 	}
@@ -90,7 +90,7 @@ func (s *Store) MapUserStorageUsage() (map[int64]StorageUsage, error) {
 		}); err != nil {
 		return nil, err
 	}
-	if err := run(`SELECT user_id, COUNT(*), COALESCE(SUM(length(CAST(value AS BLOB))),0) FROM game_storage GROUP BY user_id`,
+	if err := run(`SELECT user_id, COUNT(*), COALESCE(SUM(`+s.storageValueBytesExpr()+`),0) FROM game_storage GROUP BY user_id`,
 		func(id, count, bytes int64) {
 			u := out[id]
 			u.PluginCount, u.PluginBytes = count, bytes

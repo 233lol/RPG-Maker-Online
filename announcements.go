@@ -102,12 +102,11 @@ func (s *Store) GetAnnouncement(id int64) (Announcement, error) {
 
 func (s *Store) CreateAnnouncement(title, body, level string, active bool, createdBy int64) (Announcement, error) {
 	ts := now()
-	res, err := s.db.Exec(`INSERT INTO announcements(title,body,level,active,created_by,created_at,updated_at) VALUES(?,?,?,?,?,?,?)`,
-		title, body, level, boolInt(active), createdBy, ts, ts)
-	if err != nil {
+	var id int64
+	if err := s.db.QueryRow(`INSERT INTO announcements(title,body,level,active,created_by,created_at,updated_at) VALUES(?,?,?,?,?,?,?) RETURNING id`,
+		title, body, level, boolInt(active), createdBy, ts, ts).Scan(&id); err != nil {
 		return Announcement{}, err
 	}
-	id, _ := res.LastInsertId()
 	return s.GetAnnouncement(id)
 }
 
@@ -115,8 +114,10 @@ func (s *Store) UpdateAnnouncement(id int64, title, body, level string, active b
 	// Bump updated_at strictly past the previous value even when an edit happens
 	// in the same second; player-side dismissal is keyed by updated_at so an
 	// edited announcement must re-appear and list ordering stays stable.
-	res, err := s.db.Exec(`UPDATE announcements SET title=?, body=?, level=?, active=?, updated_at=MAX(?, updated_at+1) WHERE id=?`,
-		title, body, level, boolInt(active), now(), id)
+	ts := now()
+	res, err := s.db.Exec(`UPDATE announcements SET title=?, body=?, level=?, active=?,
+		updated_at=CASE WHEN updated_at+1 > ? THEN updated_at+1 ELSE ? END WHERE id=?`,
+		title, body, level, boolInt(active), ts, ts, id)
 	if err != nil {
 		return Announcement{}, err
 	}

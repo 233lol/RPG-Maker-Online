@@ -207,6 +207,9 @@ func schemaColumns(ctx context.Context, q interface {
 // into the live database. It pins the single SQLite connection for the whole
 // swap so concurrent requests either complete before or wait after it.
 func (s *Store) RestoreFromFile(path string) error {
+	if s.isPostgres() {
+		return s.restorePostgresFromSQLite(path)
+	}
 	ctx := context.Background()
 	conn, err := s.db.Conn(ctx)
 	if err != nil {

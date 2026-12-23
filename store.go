@@ -44,6 +44,8 @@ func defaultStorageLimits() StorageLimits {
 type Store struct {
 	db     *sql.DB
 	dbPath string
+	driver string
+	dbURL  string
 
 	storageLimits StorageLimits
 
@@ -157,19 +159,63 @@ func sqliteDSN(dbPath string) string {
 	return "file:" + filepath.ToSlash(dbPath) + "?_pragma=busy_timeout(8000)&_pragma=journal_mode(WAL)&_pragma=foreign_keys(ON)&_pragma=synchronous(NORMAL)"
 }
 
+func (s *Store) isPostgres() bool { return s.driver == "postgres" }
+
+// DatabaseDriver reports the active storage backend ("sqlite" or "postgres").
+func (s *Store) DatabaseDriver() string {
+	if s.isPostgres() {
+		return "postgres"
+	}
+	return "sqlite"
+}
+
+func (s *Store) storageValueBytesExpr() string {
+	if s.isPostgres() {
+		return "octet_length(value)"
+	}
+	return "length(CAST(value AS BLOB))"
+}
+
 func OpenStore(dataDir string) (*Store, error) {
+	return OpenStoreWithURL(dataDir, "")
+}
+
+// OpenStoreWithURL opens either SQLite in dataDir (when databaseURL is empty)
+// or a PostgreSQL database when databaseURL begins with postgres:// or
+// postgresql://.
+func OpenStoreWithURL(dataDir, databaseURL string) (*Store, error) {
 	if err := os.MkdirAll(dataDir, 0o755); err != nil {
 		return nil, err
 	}
-	dbPath := filepath.Join(dataDir, "rmo.db")
-	db, err := sql.Open("sqlite", sqliteDSN(dbPath))
-	if err != nil {
-		return nil, err
+	databaseURL = strings.TrimSpace(databaseURL)
+	driver := "sqlite"
+	dbPath := ""
+	var (
+		db  *sql.DB
+		err error
+	)
+	if databaseURL != "" {
+		if !isPostgresURL(databaseURL) {
+			return nil, fmt.Errorf("unsupported database URL: only postgres:// or postgresql:// URLs are supported")
+		}
+		driver = "postgres"
+		db, err = openPostgresDB(databaseURL)
+		if err != nil {
+			return nil, err
+		}
+	} else {
+		dbPath = filepath.Join(dataDir, "rmo.db")
+		db, err = sql.Open("sqlite", sqliteDSN(dbPath))
+		if err != nil {
+			return nil, err
+		}
+		db.SetMaxOpenConns(1)
 	}
-	db.SetMaxOpenConns(1)
 	s := &Store{
 		db:            db,
 		dbPath:        dbPath,
+		driver:        driver,
+		dbURL:         databaseURL,
 		storageLimits: defaultStorageLimits(),
 		gamesByID:     map[int64]Game{},
 		gamesByKey:    map[string]Game{},
@@ -206,17 +252,42 @@ func (s *Store) CleanupExpired() error {
 }
 
 func (s *Store) Checkpoint() error {
+	if s.isPostgres() {
+		return nil
+	}
 	_, err := s.db.Exec(`PRAGMA wal_checkpoint(TRUNCATE)`)
 	return err
 }
 
+// DatabaseBytes reports the database footprint in bytes.
+func (s *Store) DatabaseBytes() int64 {
+	if s.isPostgres() {
+		var n int64
+		if err := s.db.QueryRow(`SELECT pg_database_size(current_database())`).Scan(&n); err == nil {
+			return n
+		}
+		return 0
+	}
+	var total int64
+	for _, name := range []string{"rmo.db", "rmo.db-wal", "rmo.db-shm"} {
+		if st, err := os.Stat(filepath.Join(filepath.Dir(s.dbPath), name)); err == nil && !st.IsDir() {
+			total += st.Size()
+		}
+	}
+	return total
+}
+
+// Close closes the underlying database handle.
 func (s *Store) Close() error { return s.db.Close() }
 
-// BackupTo writes a consistent online backup of the SQLite database to path
-// using VACUUM INTO (the destination file must not exist). It runs on a
-// short-lived dedicated connection so a large backup does not block the main
-// request connection; WAL still provides a consistent snapshot.
+// BackupTo writes a consistent online backup of the database to path as a
+// standalone SQLite file (the destination file must not exist). For SQLite
+// this uses VACUUM INTO on a short-lived dedicated connection; for PostgreSQL
+// it exports all application tables into a temporary SQLite database.
 func (s *Store) BackupTo(path string) error {
+	if s.isPostgres() {
+		return s.backupPostgresToSQLite(path)
+	}
 	if s.dbPath == "" {
 		_, err := s.db.Exec(`VACUUM INTO ?`, path)
 		return err
@@ -231,11 +302,32 @@ func (s *Store) BackupTo(path string) error {
 	return err
 }
 
+type sqlExecutor interface {
+	Exec(query string, args ...any) (sql.Result, error)
+	Query(query string, args ...any) (*sql.Rows, error)
+	QueryRow(query string, args ...any) *sql.Row
+}
+
 func (s *Store) migrate() error {
+	if s.isPostgres() {
+		tx, err := s.db.Begin()
+		if err != nil {
+			return err
+		}
+		defer tx.Rollback()
+		if err := s.migrateWith(tx, true); err != nil {
+			return err
+		}
+		return tx.Commit()
+	}
+	return s.migrateWith(s.db, false)
+}
+
+func (s *Store) migrateWith(q sqlExecutor, pg bool) error {
 	stmts := []string{
 		`CREATE TABLE IF NOT EXISTS users (
 			id INTEGER PRIMARY KEY AUTOINCREMENT,
-			username TEXT NOT NULL UNIQUE COLLATE NOCASE,
+			username TEXT NOT NULL UNIQUE,
 			password_hash TEXT NOT NULL,
 			role TEXT NOT NULL DEFAULT 'user',
 			disabled INTEGER NOT NULL DEFAULT 0,
@@ -295,7 +387,7 @@ func (s *Store) migrate() error {
 		)`,
 		`CREATE TABLE IF NOT EXISTS user_groups (
 			id INTEGER PRIMARY KEY AUTOINCREMENT,
-			name TEXT NOT NULL UNIQUE COLLATE NOCASE,
+			name TEXT NOT NULL UNIQUE,
 			note TEXT NOT NULL DEFAULT '',
 			created_at INTEGER NOT NULL,
 			updated_at INTEGER NOT NULL
@@ -485,13 +577,20 @@ func (s *Store) migrate() error {
 		`CREATE INDEX IF NOT EXISTS idx_game_access_user ON game_access(user_id, game_id)`,
 		`CREATE INDEX IF NOT EXISTS idx_user_group_members_user ON user_group_members(user_id, group_id)`,
 		`CREATE INDEX IF NOT EXISTS idx_game_group_access_group ON game_group_access(group_id, game_id)`,
+		`CREATE UNIQUE INDEX IF NOT EXISTS idx_users_username_lower ON users(LOWER(username))`,
+		`CREATE UNIQUE INDEX IF NOT EXISTS idx_user_groups_name_lower ON user_groups(LOWER(name))`,
+	}
+	if pg {
+		for i := range stmts {
+			stmts[i] = postgresDDL(stmts[i])
+		}
 	}
 	for _, stmt := range stmts {
-		if _, err := s.db.Exec(stmt); err != nil {
+		if _, err := q.Exec(stmt); err != nil {
 			return fmt.Errorf("migrate: %w", err)
 		}
 	}
-	if err := s.ensureColumn("users", "quota_bytes", "INTEGER NOT NULL DEFAULT 0"); err != nil {
+	if err := s.ensureColumn(q, pg, "users", "quota_bytes", "INTEGER NOT NULL DEFAULT 0"); err != nil {
 		return fmt.Errorf("migrate users.quota_bytes: %w", err)
 	}
 	for _, col := range []struct{ name, ddl string }{
@@ -499,7 +598,7 @@ func (s *Store) migrate() error {
 		{"totp_enabled", "INTEGER NOT NULL DEFAULT 0"},
 		{"totp_recovery", "TEXT NOT NULL DEFAULT ''"},
 	} {
-		if err := s.ensureColumn("users", col.name, col.ddl); err != nil {
+		if err := s.ensureColumn(q, pg, "users", col.name, col.ddl); err != nil {
 			return fmt.Errorf("migrate users.%s: %w", col.name, err)
 		}
 	}
@@ -508,29 +607,29 @@ func (s *Store) migrate() error {
 		{"ip", "TEXT NOT NULL DEFAULT ''"},
 		{"user_agent", "TEXT NOT NULL DEFAULT ''"},
 	} {
-		if err := s.ensureColumn("sessions", col.name, col.ddl); err != nil {
+		if err := s.ensureColumn(q, pg, "sessions", col.name, col.ddl); err != nil {
 			return fmt.Errorf("migrate sessions.%s: %w", col.name, err)
 		}
 	}
-	if err := s.ensureColumn("runtime_sessions", "last_heartbeat_at", "INTEGER NOT NULL DEFAULT 0"); err != nil {
+	if err := s.ensureColumn(q, pg, "runtime_sessions", "last_heartbeat_at", "INTEGER NOT NULL DEFAULT 0"); err != nil {
 		return fmt.Errorf("migrate runtime_sessions.last_heartbeat_at: %w", err)
 	}
-	if err := s.ensureColumn("user_games", "playtime_seconds", "INTEGER NOT NULL DEFAULT 0"); err != nil {
+	if err := s.ensureColumn(q, pg, "user_games", "playtime_seconds", "INTEGER NOT NULL DEFAULT 0"); err != nil {
 		return fmt.Errorf("migrate user_games.playtime_seconds: %w", err)
 	}
-	if err := s.ensureColumn("save_snapshots", "auto", "INTEGER NOT NULL DEFAULT 0"); err != nil {
+	if err := s.ensureColumn(q, pg, "save_snapshots", "auto", "INTEGER NOT NULL DEFAULT 0"); err != nil {
 		return fmt.Errorf("migrate save_snapshots.auto: %w", err)
 	}
-	if err := s.ensureColumn("save_snapshots", "locked", "INTEGER NOT NULL DEFAULT 0"); err != nil {
+	if err := s.ensureColumn(q, pg, "save_snapshots", "locked", "INTEGER NOT NULL DEFAULT 0"); err != nil {
 		return fmt.Errorf("migrate save_snapshots.locked: %w", err)
 	}
-	if err := s.ensureColumn("upload_sessions", "encoding", "TEXT NOT NULL DEFAULT ''"); err != nil {
+	if err := s.ensureColumn(q, pg, "upload_sessions", "encoding", "TEXT NOT NULL DEFAULT ''"); err != nil {
 		return err
 	}
-	if err := s.ensureColumn("games", "runtime_config", "TEXT NOT NULL DEFAULT ''"); err != nil {
+	if err := s.ensureColumn(q, pg, "games", "runtime_config", "TEXT NOT NULL DEFAULT ''"); err != nil {
 		return fmt.Errorf("migrate games.runtime_config: %w", err)
 	}
-	if err := s.ensureColumn("games", "access_mode", "TEXT NOT NULL DEFAULT 'public'"); err != nil {
+	if err := s.ensureColumn(q, pg, "games", "access_mode", "TEXT NOT NULL DEFAULT 'public'"); err != nil {
 		return fmt.Errorf("migrate games.access_mode: %w", err)
 	}
 	for _, col := range []struct{ name, ddl string }{
@@ -539,7 +638,7 @@ func (s *Store) migrate() error {
 		{"s3_prefix", "TEXT NOT NULL DEFAULT ''"},
 		{"web_prefix", "TEXT NOT NULL DEFAULT ''"},
 	} {
-		if err := s.ensureColumn("games", col.name, col.ddl); err != nil {
+		if err := s.ensureColumn(q, pg, "games", col.name, col.ddl); err != nil {
 			return fmt.Errorf("migrate games.%s: %w", col.name, err)
 		}
 	}
@@ -549,10 +648,10 @@ func (s *Store) migrate() error {
 		{"save_files"}, {"save_revisions"}, {"save_snapshot_files"},
 	}
 	for _, l := range legacy {
-		if _, err := s.db.Exec(`INSERT OR IGNORE INTO save_blobs(sha256,data,size) SELECT sha256,data,size FROM ` + l.table + ` WHERE length(data)>0`); err != nil {
+		if _, err := q.Exec(`INSERT INTO save_blobs(sha256,data,size) SELECT sha256,data,size FROM ` + l.table + ` WHERE length(data)>0 ON CONFLICT(sha256) DO NOTHING`); err != nil {
 			return fmt.Errorf("migrate blobs from %s: %w", l.table, err)
 		}
-		if _, err := s.db.Exec(`UPDATE ` + l.table + ` SET data=x'' WHERE length(data)>0 AND EXISTS(SELECT 1 FROM save_blobs b WHERE b.sha256=` + l.table + `.sha256)`); err != nil {
+		if _, err := q.Exec(`UPDATE `+l.table+` SET data=? WHERE length(data)>0 AND EXISTS(SELECT 1 FROM save_blobs b WHERE b.sha256=`+l.table+`.sha256)`, emptyBlob); err != nil {
 			return fmt.Errorf("clear legacy blobs in %s: %w", l.table, err)
 		}
 	}
@@ -562,7 +661,7 @@ func (s *Store) migrate() error {
 // putBlobTx stores content once per SHA-256. data may be truncated to zero
 // bytes in the referring row; read paths join save_blobs by sha256.
 func putBlobTx(tx *sql.Tx, sha string, data []byte) error {
-	_, err := tx.Exec(`INSERT OR IGNORE INTO save_blobs(sha256,data,size) VALUES(?,?,?)`, sha, data, len(data))
+	_, err := tx.Exec(`INSERT INTO save_blobs(sha256,data,size) VALUES(?,?,?) ON CONFLICT(sha256) DO NOTHING`, sha, data, len(data))
 	return err
 }
 
@@ -579,8 +678,12 @@ func (s *Store) CleanupOrphanBlobs() error {
 // ensureColumn adds a column to an existing table when it is missing. This is
 // the lightweight migration path used by older databases created before the
 // column existed (CREATE TABLE IF NOT EXISTS does not alter existing tables).
-func (s *Store) ensureColumn(table, column, ddl string) error {
-	rows, err := s.db.Query(`PRAGMA table_info(` + table + `)`)
+func (s *Store) ensureColumn(q sqlExecutor, pg bool, table, column, ddl string) error {
+	if pg {
+		_, err := q.Exec(`ALTER TABLE ` + table + ` ADD COLUMN IF NOT EXISTS ` + column + ` ` + postgresDDL(ddl))
+		return err
+	}
+	rows, err := q.Query(`PRAGMA table_info(` + table + `)`)
 	if err != nil {
 		return err
 	}
@@ -603,7 +706,7 @@ func (s *Store) ensureColumn(table, column, ddl string) error {
 	if found {
 		return nil
 	}
-	_, err = s.db.Exec(`ALTER TABLE ` + table + ` ADD COLUMN ` + column + ` ` + ddl)
+	_, err = q.Exec(`ALTER TABLE ` + table + ` ADD COLUMN ` + column + ` ` + ddl)
 	return err
 }
 
@@ -616,18 +719,17 @@ func (s *Store) CountUsers() (int, error) {
 
 func (s *Store) CreateUser(username, hash, role string) (User, error) {
 	u := User{Username: username, PasswordHash: hash, Role: role, CreatedAt: now()}
-	res, err := s.db.Exec(`INSERT INTO users(username,password_hash,role,created_at) VALUES(?,?,?,?)`, username, hash, role, u.CreatedAt)
-	if err != nil {
+	if err := s.db.QueryRow(`INSERT INTO users(username,password_hash,role,created_at) VALUES(?,?,?,?) RETURNING id`,
+		username, hash, role, u.CreatedAt).Scan(&u.ID); err != nil {
 		return u, err
 	}
-	u.ID, _ = res.LastInsertId()
 	return u, nil
 }
 
 const userCols = `id,username,password_hash,role,disabled,quota_bytes,totp_enabled,created_at`
 
 func (s *Store) GetUserByUsername(username string) (User, error) {
-	return scanUser(s.db.QueryRow(`SELECT `+userCols+` FROM users WHERE username=?`, username))
+	return scanUser(s.db.QueryRow(`SELECT `+userCols+` FROM users WHERE LOWER(username)=LOWER(?)`, username))
 }
 
 func (s *Store) GetUser(id int64) (User, error) {

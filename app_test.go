@@ -31,6 +31,16 @@ type testEnv struct {
 
 func newTestEnv(t *testing.T) *testEnv {
 	t.Helper()
+	if strings.TrimSpace(os.Getenv("RMO_TEST_PG_URL")) != "" {
+		return newPGTestEnv(t)
+	}
+	return newTestEnvWithStore(t, func(dataDir string) (*Store, error) {
+		return OpenStore(dataDir)
+	})
+}
+
+func newTestEnvWithStore(t *testing.T, open func(dataDir string) (*Store, error)) *testEnv {
+	t.Helper()
 	base := t.TempDir()
 	dataDir := filepath.Join(base, "data")
 	gameDir := filepath.Join(base, "games", "FixtureGame")
@@ -57,7 +67,7 @@ func newTestEnv(t *testing.T) *testEnv {
 		MaxSaveBytes: 1 << 20, HistoryKeep: 3, SessionTTLDays: 1, RuntimeTTLHours: 1,
 		SnapshotLimit: 5, LoginMaxFails: 10, LoginLockMinutes: 5, PasswordMinLength: 8,
 	}
-	st, err := OpenStore(dataDir)
+	st, err := open(dataDir)
 	if err != nil {
 		t.Fatal(err)
 	}

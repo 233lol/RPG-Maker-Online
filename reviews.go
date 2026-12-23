@@ -40,7 +40,7 @@ func roundRating(v float64) float64 {
 
 // MapGameRatings returns average rating and review count per game.
 func (s *Store) MapGameRatings() (map[int64]GameRatingStats, error) {
-	rows, err := s.db.Query(`SELECT game_id, AVG(rating), COUNT(*) FROM game_reviews GROUP BY game_id`)
+	rows, err := s.db.Query(`SELECT game_id, AVG(CAST(rating AS REAL)), COUNT(*) FROM game_reviews GROUP BY game_id`)
 	if err != nil {
 		return nil, err
 	}
@@ -61,7 +61,7 @@ func (s *Store) MapGameRatings() (map[int64]GameRatingStats, error) {
 func (s *Store) GetGameRatingStats(gameID int64) (GameRatingStats, error) {
 	var stats GameRatingStats
 	var avg sql.NullFloat64
-	err := s.db.QueryRow(`SELECT AVG(rating), COUNT(*) FROM game_reviews WHERE game_id=?`, gameID).Scan(&avg, &stats.Count)
+	err := s.db.QueryRow(`SELECT AVG(CAST(rating AS REAL)), COUNT(*) FROM game_reviews WHERE game_id=?`, gameID).Scan(&avg, &stats.Count)
 	if err != nil {
 		return stats, err
 	}

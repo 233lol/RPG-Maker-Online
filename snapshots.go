@@ -167,9 +167,10 @@ func (s *Store) createSnapshot(userID, gameID int64, name, note string, limit in
 	}
 
 	// Copy legacy inline data (if any) into save_blobs before linking rows.
-	if _, err := tx.Exec(`INSERT OR IGNORE INTO save_blobs(sha256,data,size)
+	if _, err := tx.Exec(`INSERT INTO save_blobs(sha256,data,size)
 		SELECT sha256,data,size FROM save_files
-		WHERE user_id=? AND game_id=? AND deleted_at IS NULL AND length(data)>0`, userID, gameID); err != nil {
+		WHERE user_id=? AND game_id=? AND deleted_at IS NULL AND length(data)>0
+		ON CONFLICT(sha256) DO NOTHING`, userID, gameID); err != nil {
 		return Snapshot{}, err
 	}
 	var fileCount int
@@ -182,12 +183,11 @@ func (s *Store) createSnapshot(userID, gameID int64, name, note string, limit in
 		return Snapshot{}, errNoSaves
 	}
 
-	res, err := tx.Exec(`INSERT INTO save_snapshots(user_id,game_id,name,note,file_count,total_size,auto,created_at)
-		VALUES(?,?,?,?,?,?,?,?)`, userID, gameID, name, note, fileCount, total, boolInt(auto), ts)
-	if err != nil {
+	var id int64
+	if err := tx.QueryRow(`INSERT INTO save_snapshots(user_id,game_id,name,note,file_count,total_size,auto,created_at)
+		VALUES(?,?,?,?,?,?,?,?) RETURNING id`, userID, gameID, name, note, fileCount, total, boolInt(auto), ts).Scan(&id); err != nil {
 		return Snapshot{}, err
 	}
-	id, _ := res.LastInsertId()
 	if _, err := tx.Exec(`INSERT INTO save_snapshot_files(snapshot_id,name,data,size,sha256,version)
 		SELECT ?,name,?,size,sha256,version FROM save_files
 		WHERE user_id=? AND game_id=? AND deleted_at IS NULL ORDER BY name`,
@@ -342,12 +342,11 @@ func (s *Store) createAutoSnapshot(userID, gameID int64, interval time.Duration,
 	}
 
 	name := "自动快照 " + time.Unix(ts, 0).Format("2006-01-02 15:04:05")
-	res, err := tx.Exec(`INSERT INTO save_snapshots(user_id,game_id,name,note,file_count,total_size,auto,created_at)
-		VALUES(?,?,?,?,?,?,1,?)`, userID, gameID, name, "", len(files), total, ts)
-	if err != nil {
+	var id int64
+	if err := tx.QueryRow(`INSERT INTO save_snapshots(user_id,game_id,name,note,file_count,total_size,auto,created_at)
+		VALUES(?,?,?,?,?,?,1,?) RETURNING id`, userID, gameID, name, "", len(files), total, ts).Scan(&id); err != nil {
 		return false, err
 	}
-	id, _ := res.LastInsertId()
 	for _, f := range files {
 		if _, err := tx.Exec(`INSERT INTO save_snapshot_files(snapshot_id,name,data,size,sha256,version) VALUES(?,?,?,?,?,?)`,
 			id, f.Name, emptyBlob, f.Size, f.SHA256, f.Version); err != nil {
@@ -423,9 +422,10 @@ func (s *Store) RestoreSnapshot(userID, gameID, snapshotID int64, keep int) ([]s
 
 	// Ensure legacy inline snapshot data is present in save_blobs before rows
 	// are linked; normal saves are already content-addressed.
-	if _, err := tx.Exec(`INSERT OR IGNORE INTO save_blobs(sha256,data,size)
+	if _, err := tx.Exec(`INSERT INTO save_blobs(sha256,data,size)
 		SELECT sha256,data,size FROM save_snapshot_files
-		WHERE snapshot_id=? AND length(data)>0`, snapshotID); err != nil {
+		WHERE snapshot_id=? AND length(data)>0
+		ON CONFLICT(sha256) DO NOTHING`, snapshotID); err != nil {
 		return nil, nil, err
 	}
 	rows, err := tx.Query(`SELECT f.name,f.size,f.sha256
@@ -497,12 +497,11 @@ func (s *Store) RestoreSnapshot(userID, gameID, snapshotID int64, keep int) ([]s
 	for _, f := range snapFiles {
 		c, ok := cur[f.Name]
 		if !ok {
-			res, err := tx.Exec(`INSERT INTO save_files(user_id,game_id,name,data,size,sha256,version,deleted_at,created_at,updated_at)
-				VALUES(?,?,?,?,?,?,1,NULL,?,?)`, userID, gameID, f.Name, emptyBlob, f.Size, f.SHA256, ts, ts)
-			if err != nil {
+			var id int64
+			if err := tx.QueryRow(`INSERT INTO save_files(user_id,game_id,name,data,size,sha256,version,deleted_at,created_at,updated_at)
+				VALUES(?,?,?,?,?,?,1,NULL,?,?) RETURNING id`, userID, gameID, f.Name, emptyBlob, f.Size, f.SHA256, ts, ts).Scan(&id); err != nil {
 				return nil, nil, err
 			}
-			id, _ := res.LastInsertId()
 			if _, err := tx.Exec(`INSERT INTO save_revisions(save_file_id,version,data,size,sha256,reason,created_at)
 				VALUES(?,?,?,?,?,?,?)`, id, 1, emptyBlob, f.Size, f.SHA256, "snapshot", ts); err != nil {
 				return nil, nil, err

@@ -62,7 +62,7 @@ func (s *Store) loadGroupMembers(groups map[int64]*UserGroup) error {
 }
 
 func (s *Store) ListUserGroups() ([]UserGroup, error) {
-	rows, err := s.db.Query(`SELECT id,name,note,created_at,updated_at FROM user_groups ORDER BY name COLLATE NOCASE`)
+	rows, err := s.db.Query(`SELECT id,name,note,created_at,updated_at FROM user_groups ORDER BY LOWER(name)`)
 	if err != nil {
 		return nil, err
 	}
@@ -130,12 +130,7 @@ func (s *Store) CreateUserGroup(name, note string, memberIDs []int64) (UserGroup
 		return g, err
 	}
 	defer tx.Rollback()
-	res, err := tx.Exec(`INSERT INTO user_groups(name,note,created_at,updated_at) VALUES(?,?,?,?)`, name, note, ts, ts)
-	if err != nil {
-		return g, err
-	}
-	g.ID, err = res.LastInsertId()
-	if err != nil {
+	if err := tx.QueryRow(`INSERT INTO user_groups(name,note,created_at,updated_at) VALUES(?,?,?,?) RETURNING id`, name, note, ts, ts).Scan(&g.ID); err != nil {
 		return g, err
 	}
 	if len(g.MemberIDs) > 0 {
@@ -344,7 +339,11 @@ func validateGroupNote(note string) bool {
 }
 
 func isUniqueConstraintError(err error) bool {
-	return err != nil && strings.Contains(strings.ToUpper(err.Error()), "UNIQUE")
+	if err == nil {
+		return false
+	}
+	msg := strings.ToUpper(err.Error())
+	return strings.Contains(msg, "UNIQUE") || strings.Contains(msg, "DUPLICATE KEY")
 }
 
 func (a *App) handleAdminGroups(w http.ResponseWriter, r *http.Request, admin User, rest string) {
