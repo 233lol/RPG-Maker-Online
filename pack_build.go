@@ -14,6 +14,7 @@ import (
 	"path/filepath"
 	"sort"
 	"strings"
+	"sync"
 	"time"
 	"unicode/utf8"
 
@@ -220,13 +221,13 @@ func PackToFile(ctx context.Context, srcPath, outPath string, opts packBuildOpti
 	var prefix string
 	if st.IsDir() {
 		res.InputFormat = "directory"
-		err = packDirectory(ctx, w, srcAbs, outAbs)
+		err = packDirectory(ctx, w, srcAbs, outAbs, opts)
 	} else {
 		low := strings.ToLower(srcAbs)
 		switch {
 		case strings.HasSuffix(low, ".zip"):
 			res.InputFormat = "zip"
-			prefix, err = packZip(ctx, w, srcAbs)
+			prefix, err = packZip(ctx, w, srcAbs, opts)
 		case strings.HasSuffix(low, ".7z"):
 			res.InputFormat = "7z"
 			prefix, err = pack7z(ctx, w, srcAbs)
@@ -294,7 +295,7 @@ func PackToFile(ctx context.Context, srcPath, outPath string, opts packBuildOpti
 	return res, nil
 }
 
-func packDirectory(ctx context.Context, w *packWriter, srcAbs, outAbs string) error {
+func packDirectory(ctx context.Context, w *packWriter, srcAbs, outAbs string, opts packBuildOptions) error {
 	outDir := filepath.Dir(outAbs)
 	type dirItem struct {
 		path    string
@@ -357,19 +358,192 @@ func packDirectory(ctx context.Context, w *packWriter, srcAbs, outAbs string) er
 	// Write entries in normalized path order so co-located game data (for
 	// example www/data/*.json and www/js) stays contiguous in the pack.
 	sort.Slice(items, func(i, j int) bool { return items[i].entry < items[j].entry })
-	for _, it := range items {
+	pipe := make([]packPipelineItem, len(items))
+	for i, it := range items {
+		path := it.path
+		pipe[i] = packPipelineItem{
+			name: it.entry, modTime: it.modTime, size: it.size,
+			open: func() (io.ReadCloser, error) { return os.Open(path) },
+		}
+	}
+	workers, maxFile := packPipelineLimits(opts)
+	return addPackItemsConcurrent(ctx, w, pipe, workers, maxFile)
+}
+
+type packPipelineItem struct {
+	name    string
+	modTime time.Time
+	size    int64
+	open    func() (io.ReadCloser, error)
+}
+
+func packPipelineLimits(opts packBuildOptions) (workers int, maxFile int64) {
+	workers = opts.PrefetchWorkers
+	if workers < 1 {
+		workers = defaultPackPrefetchWorkers
+	}
+	if workers > 32 {
+		workers = 32
+	}
+	maxFile = opts.PrefetchMaxFile
+	if maxFile <= 0 {
+		maxFile = defaultPackPrefetchMaxFile
+	}
+	return workers, maxFile
+}
+
+// addPackItemsConcurrent reads and compresses small items on a bounded worker
+// pool, then writes them in path order. Items above maxFile are streamed
+// sequentially in the writer to keep memory bounded.
+func addPackItemsConcurrent(ctx context.Context, w *packWriter, items []packPipelineItem, workers int, maxFile int64) error {
+	if len(items) == 0 {
+		return nil
+	}
+	if workers < 1 {
+		workers = 1
+	}
+	if workers > len(items) {
+		workers = len(items)
+	}
+	encoders := make([]*zstd.Encoder, workers)
+	for i := range encoders {
+		enc, err := w.NewEntryEncoder()
+		if err != nil {
+			for j := 0; j < i; j++ {
+				encoders[j].Close()
+			}
+			return err
+		}
+		encoders[i] = enc
+	}
+	defer func() {
+		for _, enc := range encoders {
+			enc.Close()
+		}
+	}()
+	ctx, cancel := context.WithCancel(ctx)
+	defer cancel()
+	type pipelineResult struct {
+		idx      int
+		prepared packPreparedEntry
+		big      bool
+		err      error
+	}
+	jobs := make(chan int)
+	results := make(chan pipelineResult, workers)
+	slots := make(chan struct{}, workers)
+	var wg sync.WaitGroup
+	for i := 0; i < workers; i++ {
+		wg.Add(1)
+		go func(worker int) {
+			defer wg.Done()
+			enc := encoders[worker]
+			for idx := range jobs {
+				it := items[idx]
+				if it.size > maxFile {
+					results <- pipelineResult{idx: idx, big: true}
+					continue
+				}
+				rc, err := it.open()
+				if err != nil {
+					results <- pipelineResult{idx: idx, err: err}
+					continue
+				}
+				limit := it.size + 1
+				if it.size < 0 {
+					limit = maxFile + 1
+				}
+				data, readErr := io.ReadAll(io.LimitReader(rc, limit))
+				closeErr := rc.Close()
+				if readErr == nil {
+					readErr = closeErr
+				}
+				if readErr != nil {
+					results <- pipelineResult{idx: idx, err: readErr}
+					continue
+				}
+				if it.size >= 0 && int64(len(data)) != it.size {
+					results <- pipelineResult{idx: idx, err: fmt.Errorf("文件大小在转换期间发生变化：%s", it.name)}
+					continue
+				}
+				prep := w.PrepareEntry(enc, it.name, it.modTime, data)
+				results <- pipelineResult{idx: idx, prepared: prep}
+			}
+		}(i)
+	}
+	go func() {
+		defer close(jobs)
+		for i := range items {
+			select {
+			case slots <- struct{}{}:
+			case <-ctx.Done():
+				return
+			}
+			select {
+			case jobs <- i:
+			case <-ctx.Done():
+				return
+			}
+		}
+	}()
+	go func() {
+		wg.Wait()
+		close(results)
+	}()
+	pending := map[int]pipelineResult{}
+	next := 0
+	var writeErr error
+	for r := range results {
+		if writeErr != nil {
+			continue
+		}
+		if r.err != nil {
+			writeErr = r.err
+			cancel()
+			continue
+		}
+		pending[r.idx] = r
+		for {
+			cur, ok := pending[next]
+			if !ok {
+				break
+			}
+			delete(pending, next)
+			it := items[next]
+			if cur.big {
+				rc, err := it.open()
+				if err != nil {
+					writeErr = err
+					cancel()
+					break
+				}
+				addErr := w.Add(it.name, it.modTime, it.size, rc)
+				closeErr := rc.Close()
+				if addErr == nil {
+					addErr = closeErr
+				}
+				if addErr != nil {
+					writeErr = addErr
+					cancel()
+					break
+				}
+			} else if err := w.AddPrepared(cur.prepared); err != nil {
+				writeErr = err
+				cancel()
+				break
+			}
+			<-slots
+			next++
+		}
+	}
+	if writeErr != nil {
+		return writeErr
+	}
+	if next < len(items) {
 		if err := ctx.Err(); err != nil {
 			return err
 		}
-		f, err := os.Open(it.path)
-		if err != nil {
-			return err
-		}
-		addErr := w.Add(it.entry, it.modTime, it.size, f)
-		f.Close()
-		if addErr != nil {
-			return addErr
-		}
+		return fmt.Errorf("打包中断：仅写入 %d/%d 个文件", next, len(items))
 	}
 	return nil
 }
@@ -389,7 +563,7 @@ func stripArchivePrefix(name, prefix string) (string, bool) {
 	return out, true
 }
 
-func packZip(ctx context.Context, w *packWriter, srcAbs string) (string, error) {
+func packZip(ctx context.Context, w *packWriter, srcAbs string, opts packBuildOptions) (string, error) {
 	zr, err := zip.OpenReader(srcAbs)
 	if err != nil {
 		return "", err
@@ -418,38 +592,22 @@ func packZip(ctx context.Context, w *packWriter, srcAbs string) (string, error) 
 		rawNames = append(rawNames, clean)
 	}
 	prefix := detectPackRootPrefix(rawNames)
-	type selectedItem struct {
-		rel     string
-		size    int64
-		modTime time.Time
-		open    func() (io.ReadCloser, error)
-	}
-	selected := make([]selectedItem, 0, len(items))
+	selected := make([]packPipelineItem, 0, len(items))
 	for _, it := range items {
 		rel, ok := stripArchivePrefix(it.name, prefix)
 		if !ok || skipPackArchivePath(rel) {
 			continue
 		}
 		file := it.file
-		selected = append(selected, selectedItem{
-			rel: rel, size: file.FileInfo().Size(), modTime: file.Modified,
+		selected = append(selected, packPipelineItem{
+			name: rel, size: file.FileInfo().Size(), modTime: file.Modified,
 			open: file.Open,
 		})
 	}
-	sort.Slice(selected, func(i, j int) bool { return selected[i].rel < selected[j].rel })
-	for _, it := range selected {
-		if err := ctx.Err(); err != nil {
-			return prefix, err
-		}
-		rc, err := it.open()
-		if err != nil {
-			return prefix, err
-		}
-		addErr := w.Add(it.rel, it.modTime, it.size, rc)
-		rc.Close()
-		if addErr != nil {
-			return prefix, addErr
-		}
+	sort.Slice(selected, func(i, j int) bool { return selected[i].name < selected[j].name })
+	workers, maxFile := packPipelineLimits(opts)
+	if err := addPackItemsConcurrent(ctx, w, selected, workers, maxFile); err != nil {
+		return prefix, err
 	}
 	return prefix, nil
 }
