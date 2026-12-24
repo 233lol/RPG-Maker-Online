@@ -3,7 +3,7 @@ import assert from "node:assert/strict";
 import fs from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
-import { en } from "../src/locales/en.ts";
+import { en, enAdmin, enCore, enExtra, enSaves } from "../src/locales/en.ts";
 
 const srcDir = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "../src");
 
@@ -81,4 +81,16 @@ test("English translations preserve every {placeholder} from the Chinese source"
     }
   }
   assert.deepEqual(mismatched, [], `placeholder mismatches:\n${mismatched.join("\n")}`);
+});
+
+test("locale domain files do not define duplicate translation keys", () => {
+  const parts = [enCore, enAdmin, enSaves, enExtra];
+  const total = parts.reduce((n, part) => n + Object.keys(part).length, 0);
+  assert.equal(Object.keys(en).length, total, "duplicate keys across locales/en/*.ts");
+  for (const part of parts) {
+    for (const [key, value] of Object.entries(part)) {
+      assert.equal(typeof value, "string", `non-string translation for ${key}`);
+      assert.notEqual(value.trim(), "", `empty translation for ${key}`);
+    }
+  }
 });

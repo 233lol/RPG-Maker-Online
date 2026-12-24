@@ -9,7 +9,7 @@ import (
 
 func parseREADMEConfigFlags(t *testing.T) map[string]string {
 	t.Helper()
-	raw, err := os.ReadFile("README.md")
+	raw, err := os.ReadFile("docs/configuration.md")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -41,16 +41,16 @@ func TestConfigFlagsDocumentedInREADME(t *testing.T) {
 	for name, envKey := range registered {
 		docEnv, ok := documented[name]
 		if !ok {
-			t.Errorf("config flag -%s is missing from the README configuration table", name)
+			t.Errorf("config flag -%s is missing from the docs/configuration.md table", name)
 			continue
 		}
 		if docEnv != envKey {
-			t.Errorf("README env for -%s = %s, want %s", name, docEnv, envKey)
+			t.Errorf("docs env for -%s = %s, want %s", name, docEnv, envKey)
 		}
 	}
 	for name := range documented {
 		if _, ok := registered[name]; !ok {
-			t.Errorf("README documents -%s but no flag is registered", name)
+			t.Errorf("docs/configuration.md documents -%s but no flag is registered", name)
 		}
 	}
 }

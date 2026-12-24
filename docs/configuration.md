@@ -1,0 +1,166 @@
+# 配置与存储
+
+## 配置
+
+所有配置都可通过命令行参数或同名环境变量（`RMO_*`）设置：
+
+| 参数 | 环境变量 | 默认值 | 说明 |
+|---|---|---|---|
+| `-addr` | `RMO_ADDR` | `127.0.0.1:8080` | 监听地址；局域网访问需改为 `0.0.0.0:8080`（并配置域名，见下文） |
+| `-data` | `RMO_DATA_DIR` | `./data` | 数据目录，包含 SQLite `rmo.db`、备份与临时文件（PostgreSQL 模式下仍用于备份与本地文件） |
+| `-database-url` | `RMO_DATABASE_URL` | 空 | 数据库连接地址；为空使用 `<data>/rmo.db` SQLite，`postgres://` 或 `postgresql://` 切换为 PostgreSQL（见下方数据库后端说明） |
+| `-db-read-conns` | `RMO_DB_READ_CONNS` | `4` | 纯读查询使用的独立连接池大小（1–64）；设为 `1` 关闭读连接池、回退到与写操作共用连接 |
+| `-db-write-conns` | `RMO_DB_WRITE_CONNS` | `4` | PostgreSQL 写连接池大小（1–32）；设为 `1` 时所有写事务在单连接上串行执行；SQLite 始终使用单个写连接 |
+| `-game-domain` | `RMO_GAME_BASE_DOMAIN` | `localhost` | 子域模式下游戏地址的域名后缀：`<key>.<domain>` |
+| `-game-routing` | `RMO_GAME_ROUTING` | `host` | 游戏 URL 路由方式：`host`（独立子域）、`path`（路径前缀）、`both`（同时接受子域与路径；启动时优先生成路径地址） |
+| `-game-path-prefix` | `RMO_GAME_PATH_PREFIX` | `/play` | 路径模式前缀，游戏地址为 `<prefix>/<key>/`；非法值回退为 `/play` |
+| `-game-scheme` | `RMO_GAME_SCHEME` | `http` | 子域模式下游戏地址使用的协议（HTTPS 部署改为 `https`） |
+| `-game-port` | `RMO_GAME_PORT` | 空 | 子域模式下游戏地址的端口；为空时沿用管理器请求的端口 |
+| `-public-url` | `RMO_PUBLIC_URL` | 空 | 管理器对外地址，如 `https://rmo.example.com`；公网部署必填 |
+| `-pprof-addr` | `RMO_PPROF_ADDR` | 空 | 可选：在独立端口启动 `net/http/pprof`（如 `127.0.0.1:6060`）；为空关闭，建议仅监听本机或加访问控制 |
+| `-library-roots` | `RMO_LIBRARY_ROOTS` | 空 | 预设的游戏库根目录，多个用分号 `;` 分隔；支持挂载后的共享路径与 Windows SMB/UNC 路径（如 `\\192.168.1.5\Disk1\test`） |
+| `-cheat-dir` | `RMO_CHEAT_DIR` | 空 | 可选：用磁盘目录覆盖内置作弊 UI（目录需含 `init/import.js`）；默认直接使用打包进二进制内的作弊 UI |
+| `-no-cheat` | `RMO_NO_CHEAT` | `false` | 禁用内置作弊 UI；游戏目录内自带的 `cheat/init/import.js` 仍会生效 |
+| `-cookie-secure` | `RMO_COOKIE_SECURE` | `false` | 为 Cookie 加 `Secure`（HTTPS 部署设为 `true`） |
+| `-max-save-mb` | `RMO_MAX_SAVE_MB` | `32` | 单个存档文件上限（MiB） |
+| `-max-archive-upload-mb` | `RMO_MAX_ARCHIVE_UPLOAD_MB` | `4096` | 管理端网页上传游戏压缩包的大小上限（MiB） |
+| `-boot-lazy-mb` | `RMO_BOOT_LAZY_MB` | `2` | 存档总大小超过该阈值（MiB）时启动包只下发元数据，存档内容首次读取时按需拉取 |
+| `-cache-ttl-minutes` | `RMO_CACHE_TTL_MINUTES` | `30` | 启动包与存档摘要进程内缓存的过期时间（分钟）；`0` 表示不按时间过期（仍受 LRU 容量上限约束） |
+| `-storage-max-value-kb` | `RMO_STORAGE_MAX_VALUE_KB` | `256` | 插件存储单条最大值（KiB，按 UTF-8 字节计） |
+| `-storage-max-total-kb` | `RMO_STORAGE_MAX_TOTAL_KB` | `4096` | 每个用户在每个游戏下插件存储总容量上限（KiB）；低于单条上限时自动对齐 |
+| `-storage-max-entries` | `RMO_STORAGE_MAX_ENTRIES` | `500` | 每个用户在每个游戏下插件存储条目数上限 |
+| `-history-keep` | `RMO_HISTORY_KEEP` | `10` | 每个存档文件保留的历史版本数 |
+| `-history-file-max-mb` | `RMO_HISTORY_FILE_MAX_MB` | `0` | 单个存档文件历史版本总逻辑大小上限（MiB）；超出时删除最旧历史版本并始终保留最新版本；`0` 关闭 |
+| `-session-days` | `RMO_SESSION_DAYS` | `30` | 管理器登录会话有效天数 |
+| `-runtime-hours` | `RMO_RUNTIME_HOURS` | `24` | 游戏运行会话有效小时数（同步时自动续期） |
+| `-open-registration` | `RMO_ALLOW_REGISTRATION` | `false` | 是否允许登录页自助注册；默认由管理员创建账号 |
+| `-snapshot-limit` | `RMO_SNAPSHOT_LIMIT` | `20` | 每个用户在每个游戏下保留的存档快照上限 |
+| `-auto-snapshot-hours` | `RMO_AUTO_SNAPSHOT_HOURS` | `24` | 自动快照间隔小时数；仅在存档内容较上次自动快照有变化时创建，`0` 关闭 |
+| `-auto-snapshot-keep` | `RMO_AUTO_SNAPSHOT_KEEP` | `5` | 每个用户在每个游戏下保留的自动快照数量（超出时清理最旧的自动快照） |
+| `-auto-snapshot-max-mb` | `RMO_AUTO_SNAPSHOT_MAX_MB` | `0` | 每个用户在每个游戏下自动快照的总逻辑大小上限（MiB）；超出时清理最旧的未锁定自动快照，始终保留最近一次自动快照；`0` 关闭 |
+| `-history-max-age-days` | `RMO_HISTORY_MAX_AGE_DAYS` | `0` | 清理超过该天数的历史版本（每个文件仍保留最新版本），`0` 不清理 |
+| `-event-retention-days` | `RMO_EVENT_RETENTION_DAYS` | `30` | 清理超过该天数的运行诊断事件，`0` 不按时间清理（仍保留最近 2000 条） |
+| `-playtime-retention-days` | `RMO_PLAYETIME_RETENTION_DAYS` | `400` | 清理超过该天数的每日游玩时长明细，`0` 不清理 |
+| `-audit-retention-days` | `RMO_AUDIT_RETENTION_DAYS` | `0` | 清理超过该天数的审计日志，`0` 不按时间清理（始终保留最近 5000 条） |
+| `-backup-dir` | `RMO_BACKUP_DIR` | `<data>/backups` | 自动备份目录 |
+| `-backup-encryption-key` | `RMO_BACKUP_ENCRYPTION_KEY` | 空 | 可选备份加密口令（AES-256-GCM + Argon2id）；配置后自动备份与下载的在线备份均加密为 `.db.enc`，恢复时自动识别加密/旧明文备份；恢复加密备份需要相同口令 |
+| `-backup-s3-bucket` | `RMO_BACKUP_S3_BUCKET` | 空 | 可选异地备份 S3 桶；自动备份完成后上传并保留最近 `-backup-keep` 份（复用 `-s3-endpoint`/`-s3-region` 与访问密钥，需同时配置 endpoint/access/secret） |
+| `-backup-s3-prefix` | `RMO_BACKUP_S3_PREFIX` | 空 | 异地备份在 S3 桶中的对象前缀 |
+| `-maintenance-minutes` | `RMO_MAINTENANCE_MINUTES` | `30` | 后台清理周期（分钟）：清理过期会话/上传任务/临时文件/孤立存档块并执行历史版本、诊断、游玩时长与审计日志保留策略；`0` 关闭周期清理 |
+| `-snapshot-check-minutes` | `RMO_SNAPSHOT_CHECK_MINUTES` | `30` | 自动快照检查周期（分钟）；实际创建间隔由 `-auto-snapshot-hours` 决定，`0` 关闭周期检查 |
+| `-backup-check-minutes` | `RMO_BACKUP_CHECK_MINUTES` | `30` | 定时备份检查周期（分钟）；实际备份间隔由 `-backup-hours` 决定，`0` 关闭周期检查 |
+| `-api-timeout-minutes` | `RMO_API_TIMEOUT_MINUTES` | `5` | 管理器与运行时 API 常规请求的读取/写入超时（分钟）；无效或非正值回退默认 |
+| `-long-op-timeout-minutes` | `RMO_LONG_OP_TIMEOUT_MINUTES` | `30` | 备份上传恢复、备份下载与压缩包上传等长操作的超时（分钟） |
+| `-archive-upload-timeout-minutes` | `RMO_ARCHIVE_UPLOAD_TIMEOUT_MINUTES` | `60` | 上传游戏压缩包时请求体的读取超时（分钟） |
+| `-game-stream-idle-timeout-minutes` | `RMO_GAME_STREAM_IDLE_TIMEOUT_MINUTES` | `0` | 大型游戏文件流式下载的写入空闲超时（分钟）：每次写入前重置截止时间，`0` 不限制 |
+| `-pack-prefetch-workers` | `RMO_PACK_PREFETCH_WORKERS` | `4` | S3 目录型游戏转换为 `.rmopk` 时的并发预取 worker 数（1–32） |
+| `-pack-prefetch-max-mb` | `RMO_PACK_PREFETCH_MAX_MB` | `8` | 转换 S3 目录型游戏时可并发预取的单文件大小上限（MiB）；更大的文件保持顺序流式读取 |
+| `-backup-hours` | `RMO_BACKUP_HOURS` | `24` | 自动数据库备份间隔小时数，`0` 关闭 |
+| `-backup-keep` | `RMO_BACKUP_KEEP` | `7` | 保留的自动备份份数（超出时删除最旧的自动备份） |
+| `-login-max-fails` | `RMO_LOGIN_MAX_FAILS` | `10` | 同一来源 IP 连续登录失败多少次后临时锁定（`0` 关闭限流） |
+| `-login-lock-minutes` | `RMO_LOGIN_LOCK_MINUTES` | `5` | 登录失败锁定时长（分钟） |
+| `-trusted-proxies` | `RMO_TRUSTED_PROXIES` | 空 | 可信反向代理 IP / CIDR（逗号或分号分隔）。仅当直连来源属于列表时才解析 `X-Forwarded-For` 取真实客户端 IP，用于登录限流、审计日志和登录设备记录 |
+| `-password-min-length` | `RMO_PASSWORD_MIN_LENGTH` | `8` | 设置新密码时的最小字符数（按 Unicode 字符计，最大限制 256）；`0` 关闭最小长度限制，仅要求非空。已有账号的旧密码仍可正常登录 |
+| `-register-max-per-hour` | `RMO_REGISTER_MAX_PER_HOUR` | `5` | 开放注册时同一客户端 IP 每小时最多成功发起的注册请求数，超出返回 429；`0` 关闭限流 |
+| `-register-invite-code` | `RMO_REGISTER_INVITE_CODE` | 空 | 开放注册时的可选邀请码；设置后注册请求必须携带匹配的 `invite_code` |
+| `-s3-endpoint` | `RMO_S3_ENDPOINT` | 空 | S3 兼容服务地址（如 Garage `http://192.168.1.5:3900`、SeaweedFS `http://127.0.0.1:8333`）；同时提供密钥与桶时启用对象存储 |
+| `-s3-region` | `RMO_S3_REGION` | `garage` | S3 区域；Garage 和未配置 `-s3.region` 的 SeaweedFS 接受任意值；若 SeaweedFS 设置了 `-s3.region`，这里需填相同值 |
+| `-s3-bucket` | `RMO_S3_BUCKET` | 空 | 存放游戏文件的对象存储桶（如 `rmo-test`） |
+| `-s3-prefix` | `RMO_S3_PREFIX` | 空 | 可选：限定 S3 扫描、登记与上传的目标前缀（如 `rmo/games`） |
+| `-s3-access-key` | `RMO_S3_ACCESS_KEY` | 空 | S3 Access Key；建议只通过运行时环境变量提供，不要写入仓库或前端 |
+| `-s3-secret-key` | `RMO_S3_SECRET_KEY` | 空 | S3 Secret Key；建议只通过运行时环境变量提供，不会出现在日志或管理端响应中 |
+| `-s3-path-style` | `RMO_S3_PATH_STYLE` | `true` | 使用 path-style 寻址（Garage / SeaweedFS / MinIO 推荐 `true`） |
+| `-s3-upload-workers` | `RMO_S3_UPLOAD_WORKERS` | `8` | 本地游戏上传到对象存储时的并发上传 worker 数（1–32） |
+| `-s3-cache-mb` | `RMO_S3_CACHE_MB` | `128` | S3 游戏文件内容内存缓存总容量（MiB） |
+| `-s3-cache-entry-mb` | `RMO_S3_CACHE_ENTRY_MB` | `8` | 单个 S3 对象可进入内容缓存的最大大小（MiB，同时受总容量限制） |
+| `-s3-cache-ttl-minutes` | `RMO_S3_CACHE_TTL_MINUTES` | `5` | S3 文件内容缓存 TTL（分钟） |
+| `-pack-dir` | `RMO_PACK_DIR` | `<data>/packs` | 管理端“转换为压缩包”生成的 `.rmopk` 存放目录 |
+
+## 数据库后端（SQLite / PostgreSQL）
+
+默认使用 `<data>/rmo.db` SQLite（WAL），适合零依赖单机部署。SQLite 写操作和读改写事务使用单个串行连接以保持版本号/配额/快照语义；PostgreSQL 使用可配置写连接池（`-db-write-conns`，默认 4），写事务通过按用户/游戏/权限域的 PostgreSQL advisory lock 串行化相关的读改写操作，不同用户之间的存档、快照、存储与游玩时长写入可并行提交。纯读查询默认使用独立只读连接池（`-db-read-conns`，默认 4，设为 1 可关闭，PostgreSQL 读事务使用可重复读快照），因此页面列表、启动数据、统计与游戏静态资源查询不再互相阻塞。设置 `-database-url`（或 `RMO_DATABASE_URL`）为 `postgres://...` / `postgresql://...` 后切换为 PostgreSQL，所有账号、会话、游戏登记、存档/历史/快照、内容块、封面、评价、公告、分组、运行偏好、插件存储、游玩时长与审计日志都存到 PostgreSQL。
+
+```bash
+# 准备数据库（需要业务用户拥有该库并可建表/建索引）
+createdb -O rmo rmo
+
+rmo -database-url 'postgres://rmo:change-me@127.0.0.1:5432/rmo?sslmode=disable' -data /srv/rmo
+# 或
+RMO_DATABASE_URL='postgres://rmo:change-me@127.0.0.1:5432/rmo?sslmode=disable' ./rmo -data /srv/rmo
+```
+
+说明：
+
+- 首次启动会在目标数据库的当前 schema（默认 `public`，也可通过连接参数 `search_path=...` 指定）自动建表、建索引并做增量列迁移；Playwright/测试可用 `search_path` 隔离数据。PG 模式保留与 SQLite 相同的版本号/配额/快照事务语义：写事务按资源域获取事务级 advisory lock（同一用户的写事务串行，不同用户并行），写连接池大小由 `-db-write-conns` 控制（设为 1 可回到单连接完全串行）；纯读查询使用独立连接池（`-db-read-conns`，设为 1 回退单连接）。
+- 管理员 `GET /api/v1/admin/info` 会返回 `"database_driver": "postgres"` 或 `"sqlite"`；管理概览的数据库占用在 PostgreSQL 下取自 `pg_database_size(current_database())`。
+- 内置“下载数据库备份”和“从备份恢复”在 PostgreSQL 下也可用：备份会把全部业务表一致性导出为 SQLite 格式文件供离线保存/迁移，恢复会校验该 SQLite 备份后在单个 PostgreSQL 事务内替换全部业务表并重置自增序列；恢复后同样清除所有会话并要求重新登录。也可继续使用 `pg_dump`/`pg_restore` 做数据库级运维。
+- 测试 PostgreSQL 后端：`RMO_TEST_PG_URL='postgres://user:pass@127.0.0.1:5432/your_test_db?sslmode=disable' go test ./...`（目标库需有创建/删除 schema 权限；测试会为每个用例创建独立 schema 并在结束时清理，建议本地加 `&synchronous_commit=off` 加速）。
+
+## SMB / 网络共享（UNC）
+
+SMB 游戏库复用本地目录存储，不需要额外配置或第三方 SMB 客户端：Windows 下只要共享已由系统挂载/认证（资源管理器可访问，或服务账号已建立 SMB 会话），即可在管理端的 **游戏管理 → 扫描并登记游戏** 中选择 **SMB 网络共享**，或直接在本地目录中填入 UNC 路径。`RMO_LIBRARY_ROOTS` / `-library-roots` 也可预设多个共享根目录（用 `;` 分隔），例如：
+
+```powershell
+$env:RMO_LIBRARY_ROOTS = "\\192.168.1.5\Disk1\test"
+.\rmo.exe -data .\data
+```
+
+- **路径写法**：支持 `\\192.168.1.5\Disk1\test`、`//192.168.1.5/Disk1/test` 与 `\\?\UNC\192.168.1.5\Disk1\test`，登记时会统一规范为标准 `\\server\share\...` 形式；也支持映射后的盘符（如 `Z:\Games`）。
+- **功能一致**：扫描与登记、刷新元数据、运行期静态资源与 Range 读取、`save/` 只读导入、`.rmopk` / `.tar` 直接读取与转换压缩包、上传到 S3 等功能都与本地目录相同；游戏目录始终保持只读，存档仍保存在数据库。
+- **操作系统负责认证**：RMO 不保存 SMB 用户名或密码。若以 Windows 服务方式运行，请确保运行服务的账号能够访问该共享（必要时通过服务账号或 `New-SmbMapping` 建立连接）；共享断开或无法访问时，扫描返回“无法访问目录”，游戏资源请求返回 5xx 而不是误报 404。
+- **Linux / macOS**：先用 `mount.cifs` / `mount_smbfs` 等方式挂载到本地目录（例如 `/mnt/smb/test`），再把该挂载点作为本地目录或 SMB 共享目录使用即可；挂载选项需保证运行 RMO 的用户可读（建议只读挂载）。
+- **集成测试**：`go test ./...` 默认跳过需要真实共享的用例；设置 `RMO_TEST_SMB_PATH` 指向可访问的共享根目录后运行 `go test -run TestSMBSharedGameFlow ./... -v`。测试会在该根目录下创建独立临时目录、复制合成 MV 夹具并验证扫描/登记/运行/刷新/导入存档/打包，最后自动清理（不会改动共享上的其他文件）。
+
+## 对象存储（S3 / Garage / SeaweedFS）
+
+本地目录仍是默认游戏存储；配置 `RMO_S3_*`（或对应 `-s3-*` 参数）后额外启用对象存储能力。未配置或 S3 暂时不可用时只会影响 S3 游戏，本地游戏仍正常运行，服务启动也不会因 S3 检查失败而中止（启动时会异步检查一次连通性与桶权限并记录日志）。兼容标准 S3 实现，已用 Garage 与 SeaweedFS 实测扫描、上传切换、分页列举、分片上传、Range 读取与删除。
+
+- **文件布局**：游戏资源键为 `<游戏前缀>/<游戏内相对路径>`；例如 MZ 游戏首页在 `<前缀>/index.html`，MV 游戏在原目录 `www/` 下时 `www_prefix=www`，首页在 `<前缀>/www/index.html`。上传默认目标为 `<RMO_S3_PREFIX>/<游戏 key>/`（未配置前缀时为 `<游戏 key>/`）。
+- **安全与边界**：桶无需公开、也不把 S3 地址暴露给浏览器；所有 `/_rmo/runtime` 资源请求由 RMO 校验运行 Cookie 后代理（支持 HEAD、Range、ETag、gzip 与有界的小文件/目录缓存）。继续阻止访问 `save/`、`/_rmo/` 与隐藏路径，并保证映射后的对象键不越出游戏前缀。S3 故障返回明确的 5xx 并记录日志，缺失对象仍是 404。
+- **只读数据模型**：`games` 表通过 `ensureColumn` 增加 `storage_kind`（`local` / `s3`）、`s3_bucket`、`s3_prefix`、`web_prefix`；S3 游戏的 `root_path` 保存规范的 `s3://<bucket>/<prefix>` 地址用于唯一约束和管理端展示。游戏 key、存档、历史版本、快照、封面、评价、访问权限与插件存储全部保留在 SQLite 中，游玩过程不会写入 S3。
+- **扫描与登记**：游戏管理页可在“本地目录 / SMB 网络共享 / 对象存储”之间切换来源，输入桶内前缀后最多向下扫描两层（受 `RMO_S3_PREFIX` 范围限制），读取 `package.json`、`System.json` 并识别图标；登记只写数据库不复制对象，重复前缀会被识别为已登记，刷新游戏信息也会重新读取 S3 元数据。游戏详情会显示存储类型、`s3://...` 地址，并可“检查存储可用性”。
+- **上传并切换**：本地游戏管理页提供“上传到对象存储”。服务端在后台遍历本地游戏目录，跳过桌面版 `save/`、`cheat-settings/`、`.git`、隐藏文件与 `node_modules` 等非运行内容，其余文件原样并发上传（大文件分片）；已完成且大小一致的远端对象会在重跑时跳过。上传后核对文件数量、总大小以及 `index.html`/核心 JS 存在，全部通过后在单个数据库事务中切换存储并清空相关缓存、记录审计日志（`game_upload_s3`）。失败不会切换；本地目录不会被删除或修改，但切换后游戏不再读取它，“导入原目录存档”按钮会禁用（需要在切换前完成本地存档导入）。从管理器移除游戏同样不会删除桶里的对象。
+- **本地缓存与连接优化**：S3 游戏文件元数据、目录列表、404 负缓存和 ≤`-s3-cache-entry-mb` 的内容会写入有界内存缓存（总容量 `-s3-cache-mb`、TTL `-s3-cache-ttl-minutes`），并发同对象读取会合并回源；Linux 下 S3 连接启用 `TCP_QUICKACK`，避免 Garage 长连接上的小 Range 响应受 delayed-ACK 影响（约 40 ms）。管理员可通过 `GET /api/v1/admin/s3/stats` 查看 S3 请求数、错误数、收发字节和各类缓存命中/未命中统计。
+- **集成测试**：`go test ./...` 默认跳过需要真实 S3 的用例；设置 `RMO_TEST_S3_ENDPOINT`、`RMO_TEST_S3_BUCKET`、`RMO_TEST_S3_ACCESS_KEY`、`RMO_TEST_S3_SECRET_KEY`（可选 `RMO_TEST_S3_REGION`、`RMO_TEST_S3_PATH_STYLE`、`RMO_TEST_S3_PREFIX`）后运行 `go test -run TestS3IntegrationGarage ./... -v`。测试只使用 `<RMO_TEST_S3_PREFIX>/it-*` 形式的独立前缀并在结束时清理，仓库不包含任何真实密钥；该用例对 Garage、SeaweedFS 等 S3 兼容服务通用（函数名沿用历史名称）。
+
+### SeaweedFS 快速启动
+
+官方镜像自带一体化 `mini` 模式（master + volume + filer + S3 gateway + Admin UI），适合单机/测试部署。准备凭证配置（来自 `deploy/seaweedfs.s3.json.example`，注意替换访问密钥）：
+
+```json
+{
+  "identities": [
+    {
+      "name": "rmo",
+      "credentials": [{"accessKey": "CHANGE_ME_ACCESS_KEY", "secretKey": "CHANGE_ME_SECRET_KEY"}],
+      "actions": ["Admin", "Read", "Write", "List", "Tagging"]
+    }
+  ]
+}
+```
+
+```bash
+mkdir -p /srv/seaweedfs/data /srv/seaweedfs/etc
+cp deploy/seaweedfs.s3.json.example /srv/seaweedfs/etc/s3.json
+# 编辑 /srv/seaweedfs/etc/s3.json 替换密钥
+podman run -d --name seaweedfs --network host \
+  -v /srv/seaweedfs/data:/data:Z \
+  -v /srv/seaweedfs/etc/s3.json:/etc/seaweedfs/s3.json:ro,Z \
+  docker.io/chrislusf/seaweedfs:4.59 \
+  mini -dir=/data -s3.config=/etc/seaweedfs/s3.json -bucket=rmo-test
+```
+
+启动后 S3 端点为 `http://127.0.0.1:8333`，桶 `rmo-test` 已自动创建；用以下参数启动 RMO（或对应 `RMO_S3_*` 环境变量）：
+
+```bash
+rmo -s3-endpoint http://127.0.0.1:8333 -s3-bucket rmo-test \
+  -s3-access-key CHANGE_ME_ACCESS_KEY -s3-secret-key CHANGE_ME_SECRET_KEY \
+  -s3-region garage -s3-path-style=true
+```
+
+说明：
+
+- SeaweedFS 默认不限制签名 region；如果启动参数设置了 `-s3.region=us-east-1`，RMO 的 `-s3-region` 也必须改为 `us-east-1`。
+- S3 网关端口默认 `8333`，Filer UI `8888`，Master UI `9333`；生产部署请限制这些端口只对内网/本机开放，桶不需要公开。
+- 官方镜像 `/data` 同时保存卷数据和 filer 元数据，`-dir` 指向其他路径时仍需保留 `/data` 持久卷；不要用临时容器目录承载生产数据。
+- 验证连通性：`RMO_TEST_S3_ENDPOINT=http://127.0.0.1:8333 RMO_TEST_S3_BUCKET=rmo-test RMO_TEST_S3_ACCESS_KEY=... RMO_TEST_S3_SECRET_KEY=... RMO_TEST_S3_PREFIX=rmo-test go test -run TestS3IntegrationGarage ./... -v`。
