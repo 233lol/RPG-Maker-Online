@@ -3,6 +3,7 @@ package main
 import (
 	"bytes"
 	"context"
+	"errors"
 	"fmt"
 	"math/rand"
 	"net/http"
@@ -169,5 +170,61 @@ func TestS3PackCacheVersionFollowsETag(t *testing.T) {
 	got, err = gfs2.ReadFile(ctx, "www/version.txt", 1<<20)
 	if err != nil || string(got) != "second-version" {
 		t.Fatalf("v2 read = %q err=%v (stale cache returned?)", got, err)
+	}
+}
+
+func TestS3PackReadVersionMismatchRejected(t *testing.T) {
+	dir := t.TempDir()
+	write := func(rel string, body string) {
+		t.Helper()
+		p := filepath.Join(dir, filepath.FromSlash(rel))
+		if err := os.MkdirAll(filepath.Dir(p), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(p, []byte(body), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	write("package.json", `{"name":"s3-version","version":"1.0.0"}`)
+	write("www/index.html", `<html><body><script src="js/rpg_core.js"></script></body></html>`)
+	write("www/js/rpg_core.js", "window.RPGMAKER_NAME='MV';")
+	write("www/data/Map.json", strings.Repeat(`{"d":"v1"}`, 200))
+	outDir := t.TempDir()
+	p1 := filepath.Join(outDir, "v1.rmopk")
+	if _, err := PackToFile(context.Background(), dir, p1, packBuildOptions{Write: packWriteOptions{Compress: "none"}, Force: true}); err != nil {
+		t.Fatal(err)
+	}
+	write("www/data/Map.json", strings.Repeat(`{"d":"v2"}`, 200))
+	p2 := filepath.Join(outDir, "v2.rmopk")
+	if _, err := PackToFile(context.Background(), dir, p2, packBuildOptions{Write: packWriteOptions{Compress: "none"}, Force: true}); err != nil {
+		t.Fatal(err)
+	}
+	raw1, _ := os.ReadFile(p1)
+	raw2, _ := os.ReadFile(p2)
+	fake, srv := newFakeS3(t, "bucket")
+	const key = "replace.rmopk"
+	fake.put(key, raw1)
+	cfg := Config{
+		S3Endpoint: srv.URL, S3Region: "garage", S3Bucket: "bucket",
+		S3AccessKey: "test-access", S3SecretKey: "test-secret", S3PathStyle: true,
+		S3CacheMB: 4, S3CacheEntryMB: 1, S3CacheTTLMinutes: 5,
+	}
+	svc, err := newS3Service(cfg)
+	if err != nil {
+		t.Fatal(err)
+	}
+	cache := newPackRuntimeCache(cfg)
+	gfs := newPackGameFS(newS3PackSource(svc, "bucket", key), cache, "", cfg.s3CacheEntryLimit())
+	ctx := context.Background()
+	// Warm the index version without caching the file data.
+	if _, err := gfs.Stat(ctx, "www/data/Map.json"); err != nil {
+		t.Fatal(err)
+	}
+	fake.put(key, raw2)
+	if rc, _, err := gfs.Open(ctx, "www/data/Map.json", 0, 10); !errors.Is(err, errPackCorrupt) {
+		if rc != nil {
+			rc.Close()
+		}
+		t.Fatalf("stale S3 version open error = %v, want errPackCorrupt", err)
 	}
 }

@@ -183,6 +183,29 @@ func (s *s3PackSource) OpenRange(ctx context.Context, off, length int64) (io.Rea
 	return s.svc.GetObject(ctx, s.bucket, s.key, off, length)
 }
 
+func (s *s3PackSource) OpenRangeVersion(ctx context.Context, off, length int64, version string) (io.ReadCloser, error) {
+	if off < 0 {
+		off = 0
+	}
+	if length == 0 {
+		return io.NopCloser(strings.NewReader("")), nil
+	}
+	expectedETag := ""
+	prefix := s.Identity() + "|"
+	if strings.HasPrefix(version, prefix) {
+		expectedETag = version[len(prefix):]
+	}
+	body, etag, err := s.svc.GetObjectWithETag(ctx, s.bucket, s.key, off, length)
+	if err != nil {
+		return nil, err
+	}
+	if expectedETag != "" && etag != "" && etag != expectedETag {
+		body.Close()
+		return nil, fmt.Errorf("%w: 压缩包在读取期间被替换", errPackCorrupt)
+	}
+	return body, nil
+}
+
 type packRuntimeCache struct {
 	indexes        *lruCache[string, *packIndex]
 	sourceVersions *lruCache[string, string]
@@ -864,9 +887,19 @@ func (p *packGameFS) Stat(ctx context.Context, rel string) (gameFileInfo, error)
 	return packFileInfo(e), nil
 }
 
+type packVersionedSource interface {
+	OpenRangeVersion(ctx context.Context, off, length int64, version string) (io.ReadCloser, error)
+}
+
 func (p *packGameFS) openSourceRange(ctx context.Context, idx *packIndex, off, length int64) (io.ReadCloser, error) {
-	if vs, ok := p.src.(*localPackSource); ok && idx != nil && idx.Version != "" {
-		return vs.OpenRangeVersion(ctx, off, length, idx.Version)
+	if idx == nil || idx.Version == "" {
+		return p.src.OpenRange(ctx, off, length)
+	}
+	switch p.src.(type) {
+	case *localPackSource, *s3PackSource:
+		if vs, ok := p.src.(packVersionedSource); ok {
+			return vs.OpenRangeVersion(ctx, off, length, idx.Version)
+		}
 	}
 	return p.src.OpenRange(ctx, off, length)
 }
