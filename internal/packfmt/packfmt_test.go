@@ -459,3 +459,42 @@ func TestPrepareEntrySkipsCompressionForCommittedDuplicate(t *testing.T) {
 		t.Fatalf("dedup entries a=%+v b=%+v", a, b)
 	}
 }
+
+func TestWriterAutoChunkSizeByEntrySize(t *testing.T) {
+	out := filepath.Join(t.TempDir(), "auto-chunk.rmopk")
+	w, err := NewWriter(out, WriteOptions{Compress: "all"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	data := strings.Repeat("auto chunk payload line\n", 30000) // ~750 KiB
+	if err := w.Add("auto.txt", time.Unix(1700000000, 0), int64(len(data)), strings.NewReader(data)); err != nil {
+		t.Fatal(err)
+	}
+	if err := w.Close(); err != nil {
+		t.Fatal(err)
+	}
+	idx, err := loadTestPackIndex(out)
+	if err != nil {
+		t.Fatal(err)
+	}
+	e, ok := idx.Lookup("auto.txt")
+	if !ok || e.Method != MethodZstd {
+		t.Fatalf("entry = %+v ok=%v", e, ok)
+	}
+	f, err := os.Open(out)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer f.Close()
+	hdr := make([]byte, ChunkHeaderSize)
+	if _, err := f.ReadAt(hdr, e.Offset); err != nil {
+		t.Fatal(err)
+	}
+	h, err := ParseChunkHeader(hdr)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if h.ChunkSize != 64<<10 {
+		t.Fatalf("auto chunk size = %d, want 64 KiB for ~750 KiB entry", h.ChunkSize)
+	}
+}
