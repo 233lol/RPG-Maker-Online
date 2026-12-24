@@ -187,6 +187,7 @@ type packRuntimeCache struct {
 	indexes        *lruCache[string, *packIndex]
 	sourceVersions *lruCache[string, string]
 	files          *lruCache[string, []byte]
+	blocks         *lruCache[string, []byte]
 	blockSkip      *lruCache[string, struct{}]
 	indexFlight    flightGroup[*packIndex]
 	fileFlight     flightGroup[[]byte]
@@ -198,10 +199,16 @@ type packRuntimeCache struct {
 }
 
 func newPackRuntimeCache(cfg Config) *packRuntimeCache {
+	totalBytes := cfg.s3CacheBytes()
+	blockBytes := totalBytes / 4
+	if blockBytes < 1<<20 {
+		blockBytes = 1 << 20
+	}
 	return &packRuntimeCache{
 		indexes:            newLRUCache[string, *packIndex](128, int64(packMaxIndexBytes), cfg.s3CacheTTL()),
 		sourceVersions:     newLRUCache[string, string](512, 0, cfg.s3CacheTTL()),
-		files:              newLRUCache[string, []byte](8192, cfg.s3CacheBytes(), cfg.s3CacheTTL()),
+		files:              newLRUCache[string, []byte](8192, totalBytes, cfg.s3CacheTTL()),
+		blocks:             newLRUCache[string, []byte](4096, blockBytes, cfg.s3CacheTTL()),
 		blockSkip:          newLRUCache[string, struct{}](8192, 0, cfg.s3CacheTTL()),
 		readAheadBlockSize: cfg.packReadAheadBlockSize(),
 		decoders:           map[string]*sync.Pool{},
@@ -220,6 +227,9 @@ func (c *packRuntimeCache) clear() {
 	}
 	if c.files != nil {
 		c.files.Clear()
+	}
+	if c.blocks != nil {
+		c.blocks.Clear()
 	}
 	if c.blockSkip != nil {
 		c.blockSkip.Clear()
@@ -1217,7 +1227,10 @@ func (p *packGameFS) readEntryForCache(ctx context.Context, ver string, idx *pac
 		e.Size > 0 && e.Size <= p.cachedFileLimit {
 		if blockStart, blockLen, ok := p.readAheadBlock(idx, e); ok {
 			blockKey := fmt.Sprintf("%s|block|%d|%d", ver, blockStart, blockLen)
-			if block, hit := p.cache.files.Get(blockKey); hit {
+			if p.cache.blocks == nil {
+				return p.readEntryData(ctx, idx, e, e.Size)
+			}
+			if block, hit := p.cache.blocks.Get(blockKey); hit {
 				return entryDataFromBlock(idx, e, block, blockStart)
 			}
 			skipKey := fmt.Sprintf("%s|skipblock|%d|%d|%d", ver, blockStart, blockLen, p.cachedFileLimit)
@@ -1226,14 +1239,14 @@ func (p *packGameFS) readEntryForCache(ctx context.Context, ver string, idx *pac
 					p.cache.blockSkip.Put(skipKey, struct{}{}, 0)
 				} else {
 					block, err := p.cache.fileFlight.Do(blockKey, func() ([]byte, error) {
-						if cached, ok := p.cache.files.Get(blockKey); ok {
+						if cached, ok := p.cache.blocks.Get(blockKey); ok {
 							return cached, nil
 						}
 						data, err := readPackRange(ctx, p.src, blockStart, blockLen)
 						if err != nil {
 							return nil, err
 						}
-						p.cache.files.Put(blockKey, data, int64(len(data)))
+						p.cache.blocks.Put(blockKey, data, int64(len(data)))
 						return data, nil
 					})
 					if err != nil {
