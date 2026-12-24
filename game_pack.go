@@ -335,9 +335,14 @@ func loadPackIndexUncached(ctx context.Context, src packSource) (*packIndex, err
 	if err != nil {
 		return nil, err
 	}
+	return loadPackIndexFromHeader(ctx, src, header)
+}
+
+func loadPackIndexFromHeader(ctx context.Context, src packSource, header packHeader) (*packIndex, error) {
 	dataStart := int64(packHeaderSize) + int64(header.DictSize)
 	var dict []byte
 	if header.DictSize > 0 {
+		var err error
 		dict, err = readPackRange(ctx, src, packHeaderSize, int64(header.DictSize))
 		if err != nil {
 			return nil, err
@@ -355,6 +360,7 @@ func loadPackIndexUncached(ctx context.Context, src packSource) (*packIndex, err
 	var dec *zstd.Decoder
 	var stream io.Reader = stored
 	if header.Flags&packFlagIndexZstd != 0 {
+		var err error
 		dec, err = zstd.NewReader(stored, zstd.WithDecoderConcurrency(1), zstd.WithDecoderLowmem(true))
 		if err != nil {
 			return nil, normalizeIndexError(err)

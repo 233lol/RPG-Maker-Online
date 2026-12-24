@@ -70,7 +70,7 @@ func VerifyPackFile(ctx context.Context, path string, quick bool, progress func(
 		return res, errPackCorrupt
 	}
 
-	idx, err := loadPackIndexUncached(ctx, src)
+	idx, err := loadPackIndexFromHeader(ctx, src, header)
 	if err != nil {
 		return res, err
 	}
@@ -96,6 +96,11 @@ func VerifyPackFile(ctx context.Context, path string, quick bool, progress func(
 	}
 
 	entries := idx.Entries
+	file, err := os.Open(path)
+	if err != nil {
+		return res, err
+	}
+	defer file.Close()
 	workers := runtime.GOMAXPROCS(0)
 	if workers > 8 {
 		workers = 8
@@ -118,7 +123,8 @@ func VerifyPackFile(ctx context.Context, path string, quick bool, progress func(
 		go func() {
 			defer wg.Done()
 			for i := range jobs {
-				err := verifyPackEntry(ctx, src, idx, &entries[i])
+				e := &entries[i]
+				err := verifyPackEntry(idx, e, io.NewSectionReader(file, e.Offset, e.CompSize))
 				results <- verifyResult{idx: i, err: err}
 			}
 		}()
@@ -187,20 +193,16 @@ func VerifyPackFile(ctx context.Context, path string, quick bool, progress func(
 	return res, nil
 }
 
-func verifyPackEntry(ctx context.Context, src packSource, idx *packIndex, e *packEntry) error {
-	rc, err := src.OpenRange(ctx, e.Offset, e.CompSize)
-	if err != nil {
-		return err
-	}
-	defer rc.Close()
+func verifyPackEntry(idx *packIndex, e *packEntry, r io.Reader) error {
 	hash := crc32.NewIEEE()
 	var n int64
+	var err error
 	switch e.Method {
 	case packMethodStore:
 		if e.CompSize != e.Size {
 			return errors.New("stored size mismatch")
 		}
-		n, err = io.Copy(hash, rc)
+		n, err = io.Copy(hash, r)
 		if err != nil {
 			return err
 		}
@@ -209,7 +211,7 @@ func verifyPackEntry(ctx context.Context, src packSource, idx *packIndex, e *pac
 		if idx != nil {
 			dict = idx.Dict
 		}
-		cr, err := newPackChunkedReader(rc, e.CompSize, e.Size, dict)
+		cr, err := newPackChunkedReader(r, e.CompSize, e.Size, dict)
 		if err != nil {
 			return err
 		}
