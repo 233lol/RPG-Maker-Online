@@ -85,7 +85,7 @@ func VerifyPackFile(ctx context.Context, path string, quick bool, progress func(
 	res.StoredEntryBytes = 0
 	for i := range idx.Entries {
 		e := &idx.Entries[i]
-		if e.Method == packMethodZstd {
+		if e.Method == packMethodZstd || e.Method == packMethodZstdChunked {
 			res.CompressedEntries++
 		} else {
 			res.StoredEntries++
@@ -217,6 +217,20 @@ func verifyPackEntry(ctx context.Context, src packSource, idx *packIndex, e *pac
 		}
 		n, err = io.Copy(hash, dec)
 		dec.Close()
+		if err != nil {
+			return err
+		}
+	case packMethodZstdChunked:
+		var dict []byte
+		if idx != nil {
+			dict = idx.Dict
+		}
+		cr, err := newPackChunkedReader(rc, e.CompSize, e.Size, dict)
+		if err != nil {
+			return err
+		}
+		n, err = io.Copy(hash, cr)
+		cr.Close()
 		if err != nil {
 			return err
 		}

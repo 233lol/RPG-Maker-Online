@@ -31,17 +31,25 @@ import (
 // produced on write.
 
 const (
-	FormatVersion = 1
+	FormatVersion = 2
 
 	HeaderMagic = "RMOPACK1"
 	FooterMagic = "RMOPKEND"
 	HeaderSize  = 64
 	FooterSize  = 48
 
-	MethodStore byte = 0
-	MethodZstd  byte = 1
+	MethodStore       byte = 0
+	MethodZstd        byte = 1
+	MethodZstdChunked byte = 2
 
 	FlagIndexZstd uint32 = 1 << 0
+
+	// ZstdChunkSize is the uncompressed chunk size used for chunked zstd
+	// entries so Range requests only decode the chunks they need.
+	ZstdChunkSize   = 256 << 10
+	ChunkHeaderSize = 16
+	maxChunkCount   = 1 << 20
+	chunkMagic      = "RMCK"
 
 	MaxIndexBytes = 256 << 20
 	MaxEntries    = 1_000_000
@@ -278,13 +286,16 @@ func ParseIndexStream(r io.Reader, rawSize, dataStart, dataLimit int64) (*Index,
 		size := int64(binary.LittleEndian.Uint64(fixed[18:26]))
 		crc := binary.LittleEndian.Uint32(fixed[26:30])
 		modTime := int64(binary.LittleEndian.Uint64(fixed[30:38]))
-		if method != MethodStore && method != MethodZstd {
+		if method != MethodStore && method != MethodZstd && method != MethodZstdChunked {
 			return nil, ErrCorrupt
 		}
 		if offset < dataStart || compSize < 0 || size < 0 || offset > dataLimit-compSize {
 			return nil, ErrCorrupt
 		}
 		if method == MethodStore && compSize != size {
+			return nil, ErrCorrupt
+		}
+		if method == MethodZstdChunked && (size <= 0 || compSize < ChunkHeaderSize+4) {
 			return nil, ErrCorrupt
 		}
 		entries = append(entries, Entry{
@@ -420,6 +431,182 @@ func ParseFooter(buf []byte) (Footer, error) {
 		return Footer{}, ErrCorrupt
 	}
 	return f, nil
+}
+
+type ChunkHeader struct {
+	ChunkSize  uint32
+	ChunkCount uint32
+}
+
+func ParseChunkHeader(buf []byte) (ChunkHeader, error) {
+	if len(buf) < ChunkHeaderSize || string(buf[0:4]) != chunkMagic {
+		return ChunkHeader{}, ErrCorrupt
+	}
+	for _, b := range buf[12:16] {
+		if b != 0 {
+			return ChunkHeader{}, ErrCorrupt
+		}
+	}
+	h := ChunkHeader{
+		ChunkSize:  binary.LittleEndian.Uint32(buf[4:8]),
+		ChunkCount: binary.LittleEndian.Uint32(buf[8:12]),
+	}
+	if h.ChunkSize == 0 || h.ChunkSize > 1<<30 || h.ChunkCount == 0 || h.ChunkCount > maxChunkCount {
+		return ChunkHeader{}, ErrCorrupt
+	}
+	return h, nil
+}
+
+func ChunkTableSize(h ChunkHeader) int64 {
+	return int64(ChunkHeaderSize) + int64(h.ChunkCount)*4
+}
+
+func EncodeChunkedTable(chunkSize uint32, sizes []uint32) []byte {
+	buf := make([]byte, ChunkHeaderSize+len(sizes)*4)
+	copy(buf[0:4], chunkMagic)
+	binary.LittleEndian.PutUint32(buf[4:8], chunkSize)
+	binary.LittleEndian.PutUint32(buf[8:12], uint32(len(sizes)))
+	for i, size := range sizes {
+		binary.LittleEndian.PutUint32(buf[ChunkHeaderSize+i*4:], size)
+	}
+	return buf
+}
+
+func ParseChunkTable(buf []byte, h ChunkHeader, compSize, uncompSize int64) ([]uint32, error) {
+	tableLen := ChunkTableSize(h)
+	if uncompSize <= 0 || tableLen > compSize || int64(len(buf)) < tableLen {
+		return nil, ErrCorrupt
+	}
+	expectedCount := (uncompSize + int64(h.ChunkSize) - 1) / int64(h.ChunkSize)
+	if expectedCount != int64(h.ChunkCount) {
+		return nil, ErrCorrupt
+	}
+	sizes := make([]uint32, int(h.ChunkCount))
+	total := tableLen
+	for i := 0; i < int(h.ChunkCount); i++ {
+		size := binary.LittleEndian.Uint32(buf[ChunkHeaderSize+i*4:])
+		if size == 0 {
+			return nil, ErrCorrupt
+		}
+		sizes[i] = size
+		total += int64(size)
+		if total > compSize {
+			return nil, ErrCorrupt
+		}
+	}
+	if total != compSize {
+		return nil, ErrCorrupt
+	}
+	return sizes, nil
+}
+
+func ChunkUncompressedLen(uncompSize int64, chunkSize uint32, index int) int64 {
+	start := int64(index) * int64(chunkSize)
+	if start < 0 || start >= uncompSize {
+		return 0
+	}
+	n := int64(chunkSize)
+	if remain := uncompSize - start; remain < n {
+		n = remain
+	}
+	return n
+}
+
+// ChunkedReader decodes a sequential chunked-zstd entry (chunk header/table
+// followed by one independent zstd frame per chunk) from r.
+type ChunkedReader struct {
+	r          io.Reader
+	dict       []byte
+	h          ChunkHeader
+	sizes      []uint32
+	uncompSize int64
+	next       int
+	buf        []byte
+	pos        int
+	closed     bool
+}
+
+func chunkReadFull(r io.Reader, buf []byte) error {
+	if _, err := io.ReadFull(r, buf); err != nil {
+		if errors.Is(err, io.EOF) || errors.Is(err, io.ErrUnexpectedEOF) {
+			return ErrCorrupt
+		}
+		return err
+	}
+	return nil
+}
+
+func NewChunkedReader(r io.Reader, compSize, uncompSize int64, dict []byte) (*ChunkedReader, error) {
+	if compSize < ChunkHeaderSize {
+		return nil, ErrCorrupt
+	}
+	hdr := make([]byte, ChunkHeaderSize)
+	if err := chunkReadFull(r, hdr); err != nil {
+		return nil, err
+	}
+	h, err := ParseChunkHeader(hdr)
+	if err != nil {
+		return nil, err
+	}
+	tableLen := ChunkTableSize(h)
+	if tableLen > compSize {
+		return nil, ErrCorrupt
+	}
+	tail := make([]byte, int(tableLen)-ChunkHeaderSize)
+	if err := chunkReadFull(r, tail); err != nil {
+		return nil, err
+	}
+	full := make([]byte, 0, int(tableLen))
+	full = append(full, hdr...)
+	full = append(full, tail...)
+	sizes, err := ParseChunkTable(full, h, compSize, uncompSize)
+	if err != nil {
+		return nil, err
+	}
+	return &ChunkedReader{r: r, dict: dict, h: h, sizes: sizes, uncompSize: uncompSize}, nil
+}
+
+func (r *ChunkedReader) Read(p []byte) (int, error) {
+	if r.closed {
+		return 0, io.EOF
+	}
+	for r.pos >= len(r.buf) {
+		if r.next >= len(r.sizes) {
+			return 0, io.EOF
+		}
+		compLen := int64(r.sizes[r.next])
+		lr := &io.LimitedReader{R: r.r, N: compLen}
+		dec, err := zstd.NewReader(lr, ZstdDecoderOptions(r.dict)...)
+		if err != nil {
+			return 0, fmt.Errorf("%w: %v", ErrCorrupt, err)
+		}
+		want := ChunkUncompressedLen(r.uncompSize, r.h.ChunkSize, r.next)
+		data, err := io.ReadAll(io.LimitReader(dec, want+1))
+		dec.Close()
+		if err == nil {
+			if _, drainErr := io.Copy(io.Discard, lr); drainErr != nil {
+				err = drainErr
+			}
+		}
+		if err != nil {
+			return 0, fmt.Errorf("%w: %v", ErrCorrupt, err)
+		}
+		if int64(len(data)) != want {
+			return 0, ErrCorrupt
+		}
+		r.next++
+		r.buf = data
+		r.pos = 0
+	}
+	n := copy(p, r.buf[r.pos:])
+	r.pos += n
+	return n, nil
+}
+
+func (r *ChunkedReader) Close() error {
+	r.closed = true
+	r.buf = nil
+	return nil
 }
 
 type WriteOptions struct {
@@ -656,34 +843,65 @@ func (w *Writer) NewEntryEncoder() (*zstd.Encoder, error) {
 	return zstd.NewWriter(io.Discard, encOpts...)
 }
 
-// PrepareEntry computes the entry CRC and compression choice for data. It is
-// safe to call from multiple goroutines as long as each goroutine uses its own
-// encoder from NewEntryEncoder and the writer is not finalized concurrently.
-func (w *Writer) PrepareEntry(enc *zstd.Encoder, name string, modTime time.Time, data []byte) PreparedEntry {
+// compressData decides whether data is worth compressing and returns the
+// encoded entry data (a single zstd frame for small entries, or a chunked
+// header/table plus independent frames for larger entries).
+func (w *Writer) compressData(enc *zstd.Encoder, name string, data []byte) (byte, []byte) {
 	size := int64(len(data))
-	p := PreparedEntry{
-		Name: name, ModTime: modTime, Size: size,
-		CRC32: crc32.ChecksumIEEE(data), Method: MethodStore, Data: data,
-	}
 	if enc == nil || size <= 0 || !w.packMayCompress(name, size) {
-		return p
+		return MethodStore, nil
 	}
 	head := data
 	if len(head) > compressSampleSize {
 		head = head[:compressSampleSize]
 	}
 	if len(head) < minCompressGain || PrecompressedMagic(head) {
-		return p
+		return MethodStore, nil
 	}
-	sampleComp := enc.EncodeAll(head, nil)
-	if !CompressionWorthwhile(int64(len(head)), int64(len(sampleComp))) {
-		return p
+	if !CompressionWorthwhile(int64(len(head)), int64(len(enc.EncodeAll(head, nil)))) {
+		return MethodStore, nil
 	}
-	comp := enc.EncodeAll(data, nil)
-	if CompressionWorthwhile(size, int64(len(comp))) {
-		p.Method = MethodZstd
-		p.Compressed = comp
+	if size <= ZstdChunkSize {
+		comp := enc.EncodeAll(data, nil)
+		if CompressionWorthwhile(size, int64(len(comp))) {
+			return MethodZstd, comp
+		}
+		return MethodStore, nil
 	}
+	chunkSize := int64(ZstdChunkSize)
+	count := int((size + chunkSize - 1) / chunkSize)
+	tableLen := ChunkHeaderSize + count*4
+	out := make([]byte, tableLen)
+	sizes := make([]uint32, count)
+	for i := 0; i < count; i++ {
+		start := int64(i) * chunkSize
+		end := start + chunkSize
+		if end > size {
+			end = size
+		}
+		comp := enc.EncodeAll(data[start:end], nil)
+		if uint64(len(comp)) > 0xffffffff {
+			return MethodStore, nil
+		}
+		sizes[i] = uint32(len(comp))
+		out = append(out, comp...)
+	}
+	copy(out, EncodeChunkedTable(ZstdChunkSize, sizes))
+	if CompressionWorthwhile(size, int64(len(out))) {
+		return MethodZstdChunked, out
+	}
+	return MethodStore, nil
+}
+
+// PrepareEntry computes the entry CRC and compression choice for data. It is
+// safe to call from multiple goroutines as long as each goroutine uses its own
+// encoder from NewEntryEncoder and the writer is not finalized concurrently.
+func (w *Writer) PrepareEntry(enc *zstd.Encoder, name string, modTime time.Time, data []byte) PreparedEntry {
+	p := PreparedEntry{
+		Name: name, ModTime: modTime, Size: int64(len(data)),
+		CRC32: crc32.ChecksumIEEE(data), Method: MethodStore, Data: data,
+	}
+	p.Method, p.Compressed = w.compressData(enc, name, data)
 	return p
 }
 
@@ -716,9 +934,9 @@ func (w *Writer) AddPrepared(p PreparedEntry) error {
 	out := p.Data
 	switch p.Method {
 	case MethodStore:
-	case MethodZstd:
+	case MethodZstd, MethodZstdChunked:
 		if len(p.Compressed) > 0 && CompressionWorthwhile(p.Size, int64(len(p.Compressed))) {
-			method = MethodZstd
+			method = p.Method
 			out = p.Compressed
 		}
 	default:
@@ -804,6 +1022,13 @@ func (w *Writer) openDedupTarget(t packDedupTarget, size int64) (io.Reader, func
 			return nil, nil, err
 		}
 		return io.LimitReader(dec, size), func() { dec.Close() }, nil
+	case MethodZstdChunked:
+		comp := io.NewSectionReader(w.f, t.offset, t.compSize)
+		cr, err := NewChunkedReader(comp, t.compSize, size, w.dict)
+		if err != nil {
+			return nil, nil, err
+		}
+		return cr, func() { cr.Close() }, nil
 	default:
 		return nil, nil, ErrCorrupt
 	}
@@ -935,20 +1160,9 @@ func (w *Writer) Add(name string, modTime time.Time, size int64, r io.Reader) er
 			w.recordEntry(name, modTime, target.method, target.offset, target.compSize, size, crc)
 			return nil
 		}
-		method := MethodStore
-		out := data
-		if w.packMayCompress(name, size) {
-			head := data
-			if len(head) > compressSampleSize {
-				head = head[:compressSampleSize]
-			}
-			if len(head) > 0 && !PrecompressedMagic(head) && w.sampleCompressible(head) {
-				comp := w.enc.EncodeAll(data, nil)
-				if CompressionWorthwhile(size, int64(len(comp))) {
-					method = MethodZstd
-					out = comp
-				}
-			}
+		method, out := w.compressData(w.enc, name, data)
+		if method == MethodStore {
+			out = data
 		}
 		n, err := w.f.Write(out)
 		if err != nil {
@@ -980,30 +1194,53 @@ func (w *Writer) Add(name string, modTime time.Time, size int64, r io.Reader) er
 		}
 	}
 	crc := crc32.NewIEEE()
-	crcReader := io.TeeReader(src, crc)
-	cw := countingWriter{w: w.f, n: &w.off}
 	method := MethodStore
 	var copied int64
 	var compSize int64
-	if compress {
+	if compress && size > int64(ZstdChunkSize) {
 		spool, err := w.spoolWriter()
 		if err != nil {
 			return err
 		}
-		w.enc.Reset(spool)
-		// Write the original entry to the output while encoding a compressed
-		// copy into the spool. The original stays available for a store
-		// fallback or duplicate verification.
-		n, err := io.Copy(cw, io.TeeReader(crcReader, w.enc))
-		if err != nil {
-			return err
+		chunkSize := int64(ZstdChunkSize)
+		chunkCount := int((size + chunkSize - 1) / chunkSize)
+		if chunkCount <= 0 || chunkCount > maxChunkCount {
+			return fmt.Errorf("条目过大无法分块压缩：%s", name)
 		}
-		if err := w.enc.Close(); err != nil {
-			return err
+		sizes := make([]uint32, chunkCount)
+		buf := make([]byte, chunkSize)
+		cw := countingWriter{w: w.f, n: &w.off}
+		for i := 0; i < chunkCount; i++ {
+			want := chunkSize
+			if remain := size - copied; remain < want {
+				want = remain
+			}
+			if _, err := io.ReadFull(src, buf[:want]); err != nil {
+				if errors.Is(err, io.EOF) || errors.Is(err, io.ErrUnexpectedEOF) {
+					return fmt.Errorf("条目大小不一致：%s（声明 %d，实际 %d）", name, size, copied)
+				}
+				return err
+			}
+			chunk := buf[:want]
+			if _, err := cw.Write(chunk); err != nil {
+				return err
+			}
+			crc.Write(chunk)
+			copied += want
+			comp := w.enc.EncodeAll(chunk, nil)
+			if len(comp) == 0 || uint64(len(comp)) > 0xffffffff {
+				return fmt.Errorf("压缩条目失败：%s", name)
+			}
+			sizes[i] = uint32(len(comp))
+			if _, err := spool.Write(comp); err != nil {
+				return err
+			}
 		}
-		copied = n
-		if size >= 0 && copied != size {
-			return fmt.Errorf("条目大小不一致：%s（声明 %d，实际 %d）", name, size, copied)
+		var extra [1]byte
+		if n, extraErr := src.Read(extra[:]); n > 0 {
+			return fmt.Errorf("条目大小不一致：%s（声明 %d，实际超过）", name, size)
+		} else if extraErr != nil && extraErr != io.EOF {
+			return extraErr
 		}
 		if target, dup, err := w.findDuplicate(copied, crc.Sum32(), start); err != nil {
 			return err
@@ -1014,47 +1251,108 @@ func (w *Writer) Add(name string, modTime time.Time, size int64, r io.Reader) er
 			w.recordEntry(name, modTime, target.method, target.offset, target.compSize, copied, crc.Sum32())
 			return nil
 		}
-		spoolInfo, err := spool.Stat()
-		if err != nil {
-			return err
+		prefix := EncodeChunkedTable(ZstdChunkSize, sizes)
+		totalComp := int64(len(prefix))
+		for _, s := range sizes {
+			totalComp += int64(s)
 		}
-		compSize = spoolInfo.Size()
-		if CompressionWorthwhile(copied, compSize) {
+		if CompressionWorthwhile(copied, totalComp) {
 			if _, err := w.f.Seek(start, io.SeekStart); err != nil {
 				return err
 			}
+			w.off = start
+			if _, err := w.f.Write(prefix); err != nil {
+				return err
+			}
+			w.off += int64(len(prefix))
 			if _, err := spool.Seek(0, io.SeekStart); err != nil {
 				return err
 			}
-			if _, err := io.CopyN(w.f, spool, compSize); err != nil {
+			if _, err := io.CopyN(w.f, spool, totalComp-int64(len(prefix))); err != nil {
 				return err
 			}
-			w.off = start + compSize
-			method = MethodZstd
+			w.off = start + totalComp
+			method = MethodZstdChunked
+			compSize = totalComp
 		} else {
 			// Keep the original bytes already written at start.
 			w.off = start + copied
 			compSize = copied
 		}
 	} else {
-		n, err := io.Copy(cw, crcReader)
-		if err != nil {
-			return err
-		}
-		copied = n
-		if size >= 0 && copied != size {
-			return fmt.Errorf("条目大小不一致：%s（声明 %d，实际 %d）", name, size, copied)
-		}
-		if target, dup, err := w.findDuplicate(copied, crc.Sum32(), start); err != nil {
-			return err
-		} else if dup {
-			if err := w.rewindOutput(start); err != nil {
+		crcReader := io.TeeReader(src, crc)
+		cw := countingWriter{w: w.f, n: &w.off}
+		if compress {
+			spool, err := w.spoolWriter()
+			if err != nil {
 				return err
 			}
-			w.recordEntry(name, modTime, target.method, target.offset, target.compSize, copied, crc.Sum32())
-			return nil
+			w.enc.Reset(spool)
+			// Write the original entry to the output while encoding a
+			// compressed copy into the spool. The original stays available for
+			// a store fallback or duplicate verification.
+			n, err := io.Copy(cw, io.TeeReader(crcReader, w.enc))
+			if err != nil {
+				return err
+			}
+			if err := w.enc.Close(); err != nil {
+				return err
+			}
+			copied = n
+			if size >= 0 && copied != size {
+				return fmt.Errorf("条目大小不一致：%s（声明 %d，实际 %d）", name, size, copied)
+			}
+			if target, dup, err := w.findDuplicate(copied, crc.Sum32(), start); err != nil {
+				return err
+			} else if dup {
+				if err := w.rewindOutput(start); err != nil {
+					return err
+				}
+				w.recordEntry(name, modTime, target.method, target.offset, target.compSize, copied, crc.Sum32())
+				return nil
+			}
+			spoolInfo, err := spool.Stat()
+			if err != nil {
+				return err
+			}
+			compSize = spoolInfo.Size()
+			if CompressionWorthwhile(copied, compSize) {
+				if _, err := w.f.Seek(start, io.SeekStart); err != nil {
+					return err
+				}
+				if _, err := spool.Seek(0, io.SeekStart); err != nil {
+					return err
+				}
+				if _, err := io.CopyN(w.f, spool, compSize); err != nil {
+					return err
+				}
+				w.off = start + compSize
+				method = MethodZstd
+			} else {
+				// Keep the original bytes already written at start.
+				w.off = start + copied
+				compSize = copied
+			}
+		} else {
+			n, err := io.Copy(cw, crcReader)
+			if err != nil {
+				return err
+			}
+			copied = n
+			if size >= 0 && copied != size {
+				return fmt.Errorf("条目大小不一致：%s（声明 %d，实际 %d）", name, size, copied)
+			}
+			if target, dup, err := w.findDuplicate(copied, crc.Sum32(), start); err != nil {
+				return err
+			} else if dup {
+				if err := w.rewindOutput(start); err != nil {
+					return err
+				}
+				w.recordEntry(name, modTime, target.method, target.offset, target.compSize, copied, crc.Sum32())
+				return nil
+			}
+			compSize = copied
 		}
-		compSize = copied
 	}
 	w.registerDedupTarget(copied, crc.Sum32(), packDedupTarget{offset: start, method: method, compSize: compSize})
 	w.recordEntry(name, modTime, method, start, compSize, copied, crc.Sum32())

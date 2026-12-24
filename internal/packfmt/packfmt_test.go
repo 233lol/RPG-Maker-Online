@@ -297,3 +297,57 @@ func TestWriterPrepareEntryConcurrentAddPrepared(t *testing.T) {
 		t.Fatalf("dup entry = %+v first=%+v", dupEntry, first)
 	}
 }
+
+func TestChunkedZstdEntryRoundTripAndValidation(t *testing.T) {
+	data := []byte(strings.Repeat(`{"id":1,"name":"chunked","events":[1,2,3,4,5]}`+"\n", 9000))
+	out := filepath.Join(t.TempDir(), "chunked.rmopk")
+	w, err := NewWriter(out, WriteOptions{Compress: "all"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := w.Add("www/data/Big.json", time.Unix(1700000000, 0), int64(len(data)), strings.NewReader(string(data))); err != nil {
+		t.Fatal(err)
+	}
+	if err := w.Close(); err != nil {
+		t.Fatal(err)
+	}
+	idx, err := loadTestPackIndex(out)
+	if err != nil {
+		t.Fatal(err)
+	}
+	e, ok := idx.Lookup("www/data/Big.json")
+	if !ok || e.Method != MethodZstdChunked {
+		t.Fatalf("entry = %+v ok=%v, want chunked zstd", e, ok)
+	}
+	f, err := os.Open(out)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer f.Close()
+	comp := make([]byte, e.CompSize)
+	if _, err := f.ReadAt(comp, e.Offset); err != nil {
+		t.Fatal(err)
+	}
+	cr, err := NewChunkedReader(bytes.NewReader(comp), e.CompSize, e.Size, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	got, err := io.ReadAll(cr)
+	cr.Close()
+	if err != nil || !bytes.Equal(got, data) {
+		t.Fatalf("decoded chunked len=%d err=%v", len(got), err)
+	}
+	if _, err := NewChunkedReader(bytes.NewReader(nil), e.CompSize, e.Size, nil); !errors.Is(err, ErrCorrupt) {
+		t.Fatalf("empty chunked reader error = %v", err)
+	}
+	bad := append([]byte(nil), comp...)
+	bad[0] ^= 0xff
+	if _, err := NewChunkedReader(bytes.NewReader(bad), e.CompSize, e.Size, nil); !errors.Is(err, ErrCorrupt) {
+		t.Fatalf("bad chunk magic error = %v", err)
+	}
+	bad = append([]byte(nil), comp...)
+	bad[ChunkHeaderSize] ^= 0xff
+	if _, err := NewChunkedReader(bytes.NewReader(bad), e.CompSize, e.Size, nil); !errors.Is(err, ErrCorrupt) {
+		t.Fatalf("bad chunk table error = %v", err)
+	}
+}

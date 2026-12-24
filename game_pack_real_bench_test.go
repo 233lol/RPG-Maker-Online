@@ -385,7 +385,7 @@ func realBenchArchiveDrop(b *testing.B, ctx context.Context, gfs *packGameFS, ar
 		if !ok {
 			return fmt.Errorf("drop cache: missing entry %s", rel)
 		}
-		if e.Method == packMethodZstd {
+		if e.Method == packMethodZstd || e.Method == packMethodZstdChunked {
 			return realBenchDropCache(archivePath, e.Offset, e.CompSize)
 		}
 		if off < 0 {
