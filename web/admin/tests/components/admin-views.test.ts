@@ -196,6 +196,18 @@ function overviewData(overrides: Record<string, any> = {}) {
     db_bytes: 4096,
     top_games: [{ game_id: 1, name: "Top Game", engine: "mv", playtime_seconds: 3600, play_count: 5 }],
     recent_audit: [{ id: 1, user_id: 1, username: "admin", action: "login", detail: "detail", ip: "127.0.0.1", created_at: 1700000000 }],
+    cache: {
+      summary: { entries: 2, bytes: 100, hits: 5, misses: 1, evictions: 0, expirations: 0 },
+      boot: { entries: 1, bytes: 50, hits: 3, misses: 2, evictions: 0, expirations: 0 },
+      pack: {
+        indexes: { entries: 1, bytes: 1000, hits: 4, misses: 1, evictions: 0, expirations: 0 },
+        files: { entries: 3, bytes: 2048, hits: 7, misses: 2, evictions: 0, expirations: 0 },
+        blocks: { entries: 1, bytes: 4096, hits: 1, misses: 1, evictions: 0, expirations: 0 },
+        block_skip: { entries: 0, bytes: 0, hits: 0, misses: 0, evictions: 0, expirations: 0 },
+        source_versions: { entries: 1, bytes: 0, hits: 1, misses: 1, evictions: 0, expirations: 0 },
+        decoders: 2,
+      },
+    },
     ...overrides,
   };
 }
@@ -211,6 +223,9 @@ describe("AdminOverviewView", () => {
     expect(wrapper.text()).toContain("当前有 1 条生效中的玩家公告");
     expect(wrapper.text()).toContain("Top Game");
     expect(wrapper.text()).toContain("detail");
+    expect(wrapper.text()).toContain("运行期缓存");
+    expect(wrapper.text()).toContain("Pack 解码文件");
+    expect(wrapper.text()).toContain("解码器池 2 个");
     const buttons = wrapper.findAll("button");
     const gamesBtn = buttons.find((b) => b.text().includes("游戏管理"))!;
     await gamesBtn.trigger("click");

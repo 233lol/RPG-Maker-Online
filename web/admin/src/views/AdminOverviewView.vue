@@ -262,6 +262,49 @@ function downloadBackup() {
         </div>
       </section>
 
+      <section v-if="overview.cache" class="panel capacity-card cache-card">
+        <div class="section-head">
+          <div>
+            <h2>{{ t("运行期缓存") }}</h2>
+            <p>{{ t("缓存命中与占用（进程内，重启后清空）。") }}</p>
+          </div>
+        </div>
+        <div class="capacity-grid">
+          <div>
+            <span>{{ t("存档摘要") }}</span>
+            <strong>{{ t("命中 {h} / 未命中 {m}", { h: overview.cache.summary.hits, m: overview.cache.summary.misses }) }}</strong>
+            <small>{{ formatBytes(overview.cache.summary.bytes) }} · {{ overview.cache.summary.entries }} {{ t("项") }}</small>
+          </div>
+          <div>
+            <span>{{ t("启动数据") }}</span>
+            <strong>{{ t("命中 {h} / 未命中 {m}", { h: overview.cache.boot.hits, m: overview.cache.boot.misses }) }}</strong>
+            <small>{{ formatBytes(overview.cache.boot.bytes) }} · {{ overview.cache.boot.entries }} {{ t("项") }}</small>
+          </div>
+          <template v-if="overview.cache.pack">
+            <div>
+              <span>{{ t("Pack 索引") }}</span>
+              <strong>{{ t("命中 {h} / 未命中 {m}", { h: overview.cache.pack.indexes.hits, m: overview.cache.pack.indexes.misses }) }}</strong>
+              <small>{{ overview.cache.pack.indexes.entries }} {{ t("项") }}</small>
+            </div>
+            <div>
+              <span>{{ t("Pack 解码文件") }}</span>
+              <strong>{{ t("命中 {h} / 未命中 {m}", { h: overview.cache.pack.files.hits, m: overview.cache.pack.files.misses }) }}</strong>
+              <small>{{ formatBytes(overview.cache.pack.files.bytes) }}</small>
+            </div>
+            <div>
+              <span>{{ t("Pack 预读块") }}</span>
+              <strong>{{ t("命中 {h} / 未命中 {m}", { h: overview.cache.pack.blocks.hits, m: overview.cache.pack.blocks.misses }) }}</strong>
+              <small>{{ formatBytes(overview.cache.pack.blocks.bytes) }}</small>
+            </div>
+            <div>
+              <span>{{ t("Pack 跳过判定") }}</span>
+              <strong>{{ overview.cache.pack.block_skip.entries }} {{ t("项") }}</strong>
+              <small>{{ t("解码器池 {n} 个", { n: overview.cache.pack.decoders }) }}</small>
+            </div>
+          </template>
+        </div>
+      </section>
+
       <div class="overview-grid">
         <section class="panel table-panel">
           <div class="section-head">
