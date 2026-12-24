@@ -61,12 +61,22 @@ type StoreOptions struct {
 	WriteConns int
 }
 
+// RetentionLimits caps storage consumed by automatic snapshots and revision
+// history. Zero or negative values disable the corresponding cap.
+type RetentionLimits struct {
+	AutoSnapshotMaxBytes int64 // total logical size of automatic snapshots per user+game
+	HistoryFileMaxBytes  int64 // total revision history size per save file
+}
+
 type Store struct {
 	db     *sql.DB
 	readDB *sql.DB
 	dbPath string
 	driver string
 	dbURL  string
+
+	retentionMu     sync.RWMutex
+	retentionLimits RetentionLimits
 
 	// txGate lets backup restore pause every write transaction while swapping
 	// tables. Normal write transactions only take the read lock.
@@ -160,6 +170,28 @@ type Revision struct {
 	Reason    string `json:"reason"`
 	CreatedAt int64  `json:"created_at"`
 	Data      []byte `json:"-"`
+}
+
+// SetRetentionLimits sets the size caps applied to automatic snapshots and
+// revision history. Intended to be called at startup (or in tests) before
+// serving requests.
+func (s *Store) SetRetentionLimits(l RetentionLimits) {
+	if l.AutoSnapshotMaxBytes < 0 {
+		l.AutoSnapshotMaxBytes = 0
+	}
+	if l.HistoryFileMaxBytes < 0 {
+		l.HistoryFileMaxBytes = 0
+	}
+	s.retentionMu.Lock()
+	s.retentionLimits = l
+	s.retentionMu.Unlock()
+}
+
+func (s *Store) RetentionLimits() RetentionLimits {
+	s.retentionMu.RLock()
+	l := s.retentionLimits
+	s.retentionMu.RUnlock()
+	return l
 }
 
 // SetStorageLimits applies non-positive fields as defaults and is intended to

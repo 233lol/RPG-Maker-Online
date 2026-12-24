@@ -106,6 +106,7 @@ func (a *App) clearCaches() {
 
 func NewApp(cfg Config, store *Store) (*App, error) {
 	store.SetStorageLimits(cfg.storageLimits())
+	store.SetRetentionLimits(cfg.retentionLimits())
 	cheatFS, cheatEmbedded := embeddedCheatFS()
 	ttl := time.Duration(cfg.CacheTTLMinutes) * time.Minute
 	a := &App{

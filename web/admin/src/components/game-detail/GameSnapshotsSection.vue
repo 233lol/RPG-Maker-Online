@@ -268,6 +268,13 @@ function compareWith(s: Snapshot) {
             )
           }}
         </p>
+        <p v-if="detail.auto_snapshot_max_bytes">
+          {{
+            t("自动快照总大小上限：{size}；超出时优先清理最旧的未锁定自动快照，始终保留最近一次自动快照。", {
+              size: formatBytes(detail.auto_snapshot_max_bytes),
+            })
+          }}
+        </p>
       </div>
       <div class="section-actions">
         <el-button v-if="snapshots.length >= 2" plain @click="openCompare">

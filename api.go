@@ -239,6 +239,7 @@ func (a *App) handleGameRoot(w http.ResponseWriter, r *http.Request, id int64) {
 		"saves":            saveViews, "max_save_bytes": a.cfg.MaxSaveBytes, "is_admin": isAdmin,
 		"has_icon": g.IconPath != "" || customCover, "custom_cover": customCover, "history_keep": a.cfg.HistoryKeep,
 		"snapshots": snapshots, "snapshot_limit": a.cfg.SnapshotLimit,
+		"auto_snapshot_max_bytes": a.cfg.autoSnapshotMaxBytes(), "history_file_max_bytes": a.cfg.historyFileMaxBytes(),
 		"rating_avg": ratingStats.Average, "rating_count": ratingStats.Count,
 		"my_review": myReview, "reviews": reviews,
 	}

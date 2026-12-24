@@ -250,7 +250,9 @@ async function restoreRevision(rev: Revision) {
           t(
             "游戏内读档列表由 global 存档维护。单独删除或恢复某个槽位后，若游戏内列表没有立即变化，属于引擎的元数据缓存现象；整批导入 / 导出一致性更好。"
           )
-        }}{{ t("覆盖存档会保留历史版本") }}（{{ detail.history_keep }}）。
+        }}{{ t("覆盖存档会保留历史版本") }}（{{ detail.history_keep }}）。<template v-if="detail.history_file_max_bytes">{{
+          t("单文件历史版本总大小上限：{size}。", { size: formatBytes(detail.history_file_max_bytes) })
+        }}</template>
       </span>
     </div>
 

@@ -360,7 +360,7 @@ func (s *Store) PutSaveFile(userID, gameID int64, name string, data []byte, sha 
 			}
 			version = newVersion
 		}
-		if err := trimRevisions(tx, id, keep); err != nil {
+		if err := s.trimRevisions(tx, id, keep); err != nil {
 			return err
 		}
 		meta = SaveMeta{ID: id, Name: name, Size: int64(len(data)), SHA256: sha, Version: version, CreatedAt: ts, UpdatedAt: ts}
@@ -380,6 +380,86 @@ func trimRevisions(tx *sql.Tx, fileID int64, keep int) error {
 	_, err := tx.Exec(`DELETE FROM save_revisions WHERE save_file_id=? AND id NOT IN (
 		SELECT id FROM save_revisions WHERE save_file_id=? ORDER BY version DESC LIMIT ?)`, fileID, fileID, keep)
 	return err
+}
+
+// trimRevisions enforces the per-file revision count and optional history size
+// cap. Always keeps the newest revision, even if it alone exceeds maxBytes.
+func (s *Store) trimRevisions(tx *sql.Tx, fileID int64, keep int) error {
+	if err := trimRevisions(tx, fileID, keep); err != nil {
+		return err
+	}
+	if maxBytes := s.RetentionLimits().HistoryFileMaxBytes; maxBytes > 0 {
+		_, err := trimRevisionsToBytes(tx, fileID, maxBytes)
+		return err
+	}
+	return nil
+}
+
+// trimRevisionsToBytes deletes the oldest revisions of a file until the total
+// size of its remaining revisions is within maxBytes. The newest revision is
+// never deleted. Returns the number of deleted rows.
+func trimRevisionsToBytes(tx *sql.Tx, fileID, maxBytes int64) (int64, error) {
+	if maxBytes <= 0 {
+		return 0, nil
+	}
+	rows, err := tx.Query(`SELECT id,size FROM save_revisions WHERE save_file_id=? ORDER BY version DESC`, fileID)
+	if err != nil {
+		return 0, err
+	}
+	type rev struct {
+		id   int64
+		size int64
+	}
+	var revs []rev
+	for rows.Next() {
+		var r rev
+		if err := rows.Scan(&r.id, &r.size); err != nil {
+			rows.Close()
+			return 0, err
+		}
+		revs = append(revs, r)
+	}
+	if err := rows.Err(); err != nil {
+		rows.Close()
+		return 0, err
+	}
+	if err := rows.Close(); err != nil {
+		return 0, err
+	}
+	var total int64
+	var deleteIDs []int64
+	for i, r := range revs {
+		if i == 0 {
+			total = r.size
+			continue
+		}
+		if total+r.size > maxBytes {
+			deleteIDs = append(deleteIDs, r.id)
+			continue
+		}
+		total += r.size
+	}
+	var deleted int64
+	for start := 0; start < len(deleteIDs); start += 200 {
+		end := start + 200
+		if end > len(deleteIDs) {
+			end = len(deleteIDs)
+		}
+		chunk := deleteIDs[start:end]
+		placeholders := make([]string, len(chunk))
+		args := make([]any, len(chunk))
+		for i, id := range chunk {
+			placeholders[i] = "?"
+			args[i] = id
+		}
+		res, err := tx.Exec(`DELETE FROM save_revisions WHERE id IN (`+strings.Join(placeholders, ",")+`)`, args...)
+		if err != nil {
+			return deleted, err
+		}
+		n, _ := res.RowsAffected()
+		deleted += n
+	}
+	return deleted, nil
 }
 
 // PruneOldRevisions deletes revision history entries older than maxAge while
@@ -529,7 +609,7 @@ func (s *Store) ManagerPutSave(userID, gameID int64, name string, data []byte, s
 		if _, err := tx.Exec(`INSERT INTO save_revisions(save_file_id,version,data,size,sha256,reason,created_at) VALUES(?,?,?,?,?,?,?)`, id, version, emptyBlob, len(data), sha, reason, ts); err != nil {
 			return err
 		}
-		if err := trimRevisions(tx, id, keep); err != nil {
+		if err := s.trimRevisions(tx, id, keep); err != nil {
 			return err
 		}
 		meta = SaveMeta{ID: id, Name: name, Size: int64(len(data)), SHA256: sha, Version: version, CreatedAt: ts, UpdatedAt: ts}

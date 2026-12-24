@@ -38,6 +38,11 @@ func (a *App) runCleanupMaintenance() {
 			log.Printf("pruned %d old runtime event(s)", n)
 		}
 	}
+	if n, m, err := a.store.EnforceRetentionLimits(); err != nil {
+		log.Printf("enforce retention limits: %v", err)
+	} else if n > 0 || m > 0 {
+		log.Printf("retention limits pruned %d automatic snapshot(s) and %d save revision(s)", n, m)
+	}
 	if a.cfg.PlaytimeRetentionDays > 0 {
 		cutoffDay := time.Now().AddDate(0, 0, -a.cfg.PlaytimeRetentionDays).Format("2006-01-02")
 		if n, err := a.store.PruneOldPlaytime(cutoffDay); err != nil {

@@ -94,15 +94,17 @@ func (a *App) handleAdminUserSaves(w http.ResponseWriter, r *http.Request, uid, 
 			"game": map[string]any{
 				"id": game.ID, "key": game.Key, "name": game.Name, "engine": game.Engine,
 			},
-			"saves":            a.enrichSaveMetas(uid, game, saves),
-			"snapshots":        snaps,
-			"snapshot_limit":   a.cfg.SnapshotLimit,
-			"history_keep":     a.cfg.HistoryKeep,
-			"max_save_bytes":   a.cfg.MaxSaveBytes,
-			"save_count":       counts[gid][0],
-			"save_bytes":       counts[gid][1],
-			"playtime_seconds": st.PlaytimeSeconds,
-			"last_played_at":   st.LastPlayedAt,
+			"saves":                   a.enrichSaveMetas(uid, game, saves),
+			"snapshots":               snaps,
+			"snapshot_limit":          a.cfg.SnapshotLimit,
+			"history_keep":            a.cfg.HistoryKeep,
+			"auto_snapshot_max_bytes": a.cfg.autoSnapshotMaxBytes(),
+			"history_file_max_bytes":  a.cfg.historyFileMaxBytes(),
+			"max_save_bytes":          a.cfg.MaxSaveBytes,
+			"save_count":              counts[gid][0],
+			"save_bytes":              counts[gid][1],
+			"playtime_seconds":        st.PlaytimeSeconds,
+			"last_played_at":          st.LastPlayedAt,
 		})
 		return
 	}
@@ -265,7 +267,11 @@ func (a *App) handleAdminUserSnapshots(w http.ResponseWriter, r *http.Request, u
 			writeError(w, 500, "读取快照失败")
 			return
 		}
-		writeJSON(w, 200, map[string]any{"snapshots": snaps, "snapshot_limit": a.cfg.SnapshotLimit})
+		writeJSON(w, 200, map[string]any{
+			"snapshots":               snaps,
+			"snapshot_limit":          a.cfg.SnapshotLimit,
+			"auto_snapshot_max_bytes": a.cfg.autoSnapshotMaxBytes(),
+		})
 		return
 	}
 	if parts[0] == "batch-delete" && len(parts) == 1 && r.Method == http.MethodPost {

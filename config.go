@@ -45,6 +45,8 @@ type Config struct {
 	RegisterInviteCode           string
 	AutoSnapshotHours            int
 	AutoSnapshotKeep             int
+	AutoSnapshotMaxMB            int
+	HistoryFileMaxMB             int
 	HistoryMaxAgeDays            int
 	EventRetentionDays           int
 	PlaytimeRetentionDays        int
@@ -212,6 +214,27 @@ func (c Config) backupCheckInterval() time.Duration {
 	return time.Duration(c.BackupCheckMinutes) * time.Minute
 }
 
+func (c Config) autoSnapshotMaxBytes() int64 {
+	if c.AutoSnapshotMaxMB <= 0 {
+		return 0
+	}
+	return int64(c.AutoSnapshotMaxMB) << 20
+}
+
+func (c Config) historyFileMaxBytes() int64 {
+	if c.HistoryFileMaxMB <= 0 {
+		return 0
+	}
+	return int64(c.HistoryFileMaxMB) << 20
+}
+
+func (c Config) retentionLimits() RetentionLimits {
+	return RetentionLimits{
+		AutoSnapshotMaxBytes: c.autoSnapshotMaxBytes(),
+		HistoryFileMaxBytes:  c.historyFileMaxBytes(),
+	}
+}
+
 func (c Config) bootLazyBytes() int64 {
 	if c.BootLazyMiB > 0 {
 		return int64(c.BootLazyMiB) << 20
@@ -341,6 +364,8 @@ func registerConfigFlags(cf *configFlags, cfg *Config, roots, trustedProxiesRaw 
 	cf.StringVar(&cfg.RegisterInviteCode, "register-invite-code", "RMO_REGISTER_INVITE_CODE", "", "optional invite code required for self-registration")
 	cf.NonNegIntVar(&cfg.AutoSnapshotHours, "auto-snapshot-hours", "RMO_AUTO_SNAPSHOT_HOURS", 24, "automatic snapshot interval in hours (0 disables)")
 	cf.IntVar(&cfg.AutoSnapshotKeep, "auto-snapshot-keep", "RMO_AUTO_SNAPSHOT_KEEP", 5, "automatic snapshots kept per user and game")
+	cf.NonNegIntVar(&cfg.AutoSnapshotMaxMB, "auto-snapshot-max-mb", "RMO_AUTO_SNAPSHOT_MAX_MB", 0, "maximum total size in MiB of automatic snapshots per user and game; 0 disables the size cap")
+	cf.NonNegIntVar(&cfg.HistoryFileMaxMB, "history-file-max-mb", "RMO_HISTORY_FILE_MAX_MB", 0, "maximum total size in MiB of revision history per save file; 0 disables the size cap")
 	cf.NonNegIntVar(&cfg.HistoryMaxAgeDays, "history-max-age-days", "RMO_HISTORY_MAX_AGE_DAYS", 0, "delete save revisions older than this many days (0 keeps all)")
 	cf.NonNegIntVar(&cfg.EventRetentionDays, "event-retention-days", "RMO_EVENT_RETENTION_DAYS", 30, "delete runtime diagnostics older than this many days (0 keeps all)")
 	cf.NonNegIntVar(&cfg.PlaytimeRetentionDays, "playtime-retention-days", "RMO_PLAYETIME_RETENTION_DAYS", 400, "delete daily playtime rows older than this many days (0 keeps all)")
@@ -399,6 +424,12 @@ func normalizeConfig(cfg Config, roots, trustedProxiesRaw string) Config {
 	}
 	if cfg.AutoSnapshotKeep < 1 {
 		cfg.AutoSnapshotKeep = 1
+	}
+	if cfg.AutoSnapshotMaxMB < 0 {
+		cfg.AutoSnapshotMaxMB = 0
+	}
+	if cfg.HistoryFileMaxMB < 0 {
+		cfg.HistoryFileMaxMB = 0
 	}
 	if cfg.HistoryMaxAgeDays < 0 {
 		cfg.HistoryMaxAgeDays = 0

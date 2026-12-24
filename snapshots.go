@@ -359,6 +359,9 @@ func (s *Store) createAutoSnapshot(userID, gameID int64, interval time.Duration,
 			userID, gameID, userID, gameID, keep); err != nil {
 			return err
 		}
+		if _, err := s.enforceAutoSnapshotSizeTx(tx, userID, gameID, id); err != nil {
+			return err
+		}
 		created = true
 		return nil
 	})
@@ -366,6 +369,162 @@ func (s *Store) createAutoSnapshot(userID, gameID int64, interval time.Duration,
 		return false, err
 	}
 	return created, nil
+}
+
+// enforceAutoSnapshotSizeTx prunes the oldest unlocked automatic snapshots of
+// a user+game until their total logical size fits the configured cap. keepID
+// (the newest or just-created automatic snapshot) is never deleted, and locked
+// snapshots are skipped. Returns the number of deleted snapshots.
+func (s *Store) enforceAutoSnapshotSizeTx(tx *sql.Tx, userID, gameID, keepID int64) (int64, error) {
+	maxBytes := s.RetentionLimits().AutoSnapshotMaxBytes
+	if maxBytes <= 0 {
+		return 0, nil
+	}
+	var total int64
+	if err := tx.QueryRow(`SELECT COALESCE(SUM(total_size),0) FROM save_snapshots
+		WHERE user_id=? AND game_id=? AND auto=1`, userID, gameID).Scan(&total); err != nil {
+		return 0, err
+	}
+	if total <= maxBytes {
+		return 0, nil
+	}
+	rows, err := tx.Query(`SELECT id,total_size FROM save_snapshots
+		WHERE user_id=? AND game_id=? AND auto=1 AND locked=0 AND id<>?
+		ORDER BY id ASC`, userID, gameID, keepID)
+	if err != nil {
+		return 0, err
+	}
+	type candidate struct{ id, size int64 }
+	var candidates []candidate
+	for rows.Next() {
+		var c candidate
+		if err := rows.Scan(&c.id, &c.size); err != nil {
+			rows.Close()
+			return 0, err
+		}
+		candidates = append(candidates, c)
+	}
+	if err := rows.Err(); err != nil {
+		rows.Close()
+		return 0, err
+	}
+	if err := rows.Close(); err != nil {
+		return 0, err
+	}
+	var deleted int64
+	for _, c := range candidates {
+		if total <= maxBytes {
+			break
+		}
+		res, err := tx.Exec(`DELETE FROM save_snapshots WHERE id=?`, c.id)
+		if err != nil {
+			return deleted, err
+		}
+		if n, _ := res.RowsAffected(); n > 0 {
+			total -= c.size
+			deleted += n
+		}
+	}
+	return deleted, nil
+}
+
+// EnforceRetentionLimits applies configured size caps to existing automatic
+// snapshots and per-file revision history. It is called from maintenance so
+// newly lowered limits take effect without waiting for new writes.
+func (s *Store) EnforceRetentionLimits() (snapshotsDeleted, revisionsDeleted int64, err error) {
+	limits := s.RetentionLimits()
+	if limits.AutoSnapshotMaxBytes > 0 {
+		type pair struct{ userID, gameID int64 }
+		rows, err := s.rdb().Query(`SELECT DISTINCT user_id, game_id FROM save_snapshots WHERE auto=1 ORDER BY user_id, game_id`)
+		if err != nil {
+			return 0, 0, err
+		}
+		var pairs []pair
+		for rows.Next() {
+			var p pair
+			if err := rows.Scan(&p.userID, &p.gameID); err != nil {
+				rows.Close()
+				return 0, 0, err
+			}
+			pairs = append(pairs, p)
+		}
+		if err := rows.Err(); err != nil {
+			rows.Close()
+			return 0, 0, err
+		}
+		if err := rows.Close(); err != nil {
+			return 0, 0, err
+		}
+		for _, p := range pairs {
+			err := s.withTx(func(tx *sql.Tx) error {
+				if err := s.lockUserTx(tx, p.userID); err != nil {
+					return err
+				}
+				var newest int64
+				err := tx.QueryRow(`SELECT id FROM save_snapshots
+					WHERE user_id=? AND game_id=? AND auto=1 ORDER BY id DESC LIMIT 1`, p.userID, p.gameID).Scan(&newest)
+				if errors.Is(err, sql.ErrNoRows) {
+					return nil
+				}
+				if err != nil {
+					return err
+				}
+				n, err := s.enforceAutoSnapshotSizeTx(tx, p.userID, p.gameID, newest)
+				if err != nil {
+					return err
+				}
+				snapshotsDeleted += n
+				return nil
+			})
+			if err != nil {
+				return snapshotsDeleted, revisionsDeleted, err
+			}
+		}
+	}
+	if limits.HistoryFileMaxBytes > 0 {
+		type fileRef struct{ fileID, userID int64 }
+		rows, err := s.rdb().Query(`SELECT DISTINCT r.save_file_id, f.user_id
+			FROM save_revisions r JOIN save_files f ON f.id=r.save_file_id
+			ORDER BY f.user_id, r.save_file_id`)
+		if err != nil {
+			return snapshotsDeleted, revisionsDeleted, err
+		}
+		var refs []fileRef
+		for rows.Next() {
+			var ref fileRef
+			if err := rows.Scan(&ref.fileID, &ref.userID); err != nil {
+				rows.Close()
+				return snapshotsDeleted, revisionsDeleted, err
+			}
+			refs = append(refs, ref)
+		}
+		if err := rows.Err(); err != nil {
+			rows.Close()
+			return snapshotsDeleted, revisionsDeleted, err
+		}
+		if err := rows.Close(); err != nil {
+			return snapshotsDeleted, revisionsDeleted, err
+		}
+		for _, ref := range refs {
+			var deleted int64
+			err := s.withTx(func(tx *sql.Tx) error {
+				if err := s.lockUserTx(tx, ref.userID); err != nil {
+					return err
+				}
+				n, err := trimRevisionsToBytes(tx, ref.fileID, limits.HistoryFileMaxBytes)
+				if err != nil {
+					return err
+				}
+				deleted = n
+				return nil
+			})
+			if err != nil {
+				return snapshotsDeleted, revisionsDeleted, err
+			}
+			revisionsDeleted += deleted
+		}
+	}
+	return snapshotsDeleted, revisionsDeleted, nil
 }
 
 // RunAutoSnapshots creates due automatic snapshots using the configured interval.
@@ -525,7 +684,7 @@ func (s *Store) RestoreSnapshot(userID, gameID, snapshotID int64, keep int) ([]s
 				VALUES(?,?,?,?,?,?,?)`, c.id, newVersion, emptyBlob, f.Size, f.SHA256, "snapshot", ts); err != nil {
 				return err
 			}
-			if err := trimRevisions(tx, c.id, keep); err != nil {
+			if err := s.trimRevisions(tx, c.id, keep); err != nil {
 				return err
 			}
 			restored = append(restored, f.Name)
@@ -577,7 +736,11 @@ func (a *App) handleSnapshots(w http.ResponseWriter, r *http.Request, gameID int
 				writeError(w, 500, "读取快照失败")
 				return
 			}
-			writeJSON(w, 200, map[string]any{"snapshots": snaps, "limit": a.cfg.SnapshotLimit})
+			writeJSON(w, 200, map[string]any{
+				"snapshots":               snaps,
+				"limit":                   a.cfg.SnapshotLimit,
+				"auto_snapshot_max_bytes": a.cfg.autoSnapshotMaxBytes(),
+			})
 		case http.MethodPost:
 			a.createSnapshot(w, r, u, gameID)
 		default:

@@ -265,6 +265,8 @@ export interface GameDetail {
   saves: SaveMeta[];
   snapshots: Snapshot[];
   snapshot_limit: number;
+  auto_snapshot_max_bytes?: number;
+  history_file_max_bytes?: number;
   max_save_bytes: number;
   is_admin: boolean;
   has_icon: boolean;

@@ -62,7 +62,7 @@ func TestConfigFlagDefaultsAndOverrides(t *testing.T) {
 	var cfg Config
 	var roots, trusted string
 	registerConfigFlags(cf, &cfg, &roots, &trusted)
-	if err := cf.fs.Parse([]string{"-addr", "0.0.0.0:9000", "-max-save-mb", "4", "-game-routing", "bogus", "-snapshot-limit", "0"}); err != nil {
+	if err := cf.fs.Parse([]string{"-addr", "0.0.0.0:9000", "-max-save-mb", "4", "-game-routing", "bogus", "-snapshot-limit", "0", "-auto-snapshot-max-mb", "16", "-history-file-max-mb", "4"}); err != nil {
 		t.Fatal(err)
 	}
 	got := normalizeConfig(cfg, roots, trusted)
@@ -95,6 +95,13 @@ func TestConfigFlagDefaultsAndOverrides(t *testing.T) {
 	}
 	if got.PasswordMinLength != 8 || got.BackupHours != 24 || got.AutoSnapshotHours != 24 {
 		t.Errorf("unexpected defaults: passwordMin=%d backupHours=%d autoSnap=%d", got.PasswordMinLength, got.BackupHours, got.AutoSnapshotHours)
+	}
+	if got.AutoSnapshotMaxMB != 16 || got.HistoryFileMaxMB != 4 {
+		t.Errorf("retention MB = auto %d history %d", got.AutoSnapshotMaxMB, got.HistoryFileMaxMB)
+	}
+	limits := got.retentionLimits()
+	if limits.AutoSnapshotMaxBytes != 16<<20 || limits.HistoryFileMaxBytes != 4<<20 {
+		t.Errorf("retention bytes = %+v", limits)
 	}
 }
 

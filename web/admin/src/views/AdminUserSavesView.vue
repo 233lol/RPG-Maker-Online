@@ -36,6 +36,8 @@ interface SaveListView {
   saves: SaveMeta[];
   snapshots: Snapshot[];
   snapshot_limit: number;
+  auto_snapshot_max_bytes?: number;
+  history_file_max_bytes?: number;
   history_keep: number;
   max_save_bytes: number;
   save_count: number;
@@ -425,6 +427,9 @@ onMounted(() => void loadGames(true));
             <div>
               <h2>{{ t("云端存档") }}</h2>
               <p>{{ detail.game.name }} · {{ t("覆盖或恢复会保留历史版本（每文件最近 {n} 个）。", { n: detail.history_keep }) }}</p>
+              <p v-if="detail.history_file_max_bytes">
+                {{ t("单文件历史版本总大小上限：{size}。", { size: formatBytes(detail.history_file_max_bytes) }) }}
+              </p>
             </div>
             <div v-if="selectedSaveIds.length" class="batch-actions">
               <el-button size="small" :loading="batchSaving" @click="exportSelectedSaves"
@@ -494,6 +499,13 @@ onMounted(() => void loadGames(true));
           <div class="section-head">
             <div>
               <h2>{{ t("存档快照（{n} / {limit}）", { n: detail.snapshots.length, limit: detail.snapshot_limit }) }}</h2>
+              <p v-if="detail.auto_snapshot_max_bytes">
+                {{
+                  t("自动快照总大小上限：{size}；超出时优先清理最旧的未锁定自动快照，始终保留最近一次自动快照。", {
+                    size: formatBytes(detail.auto_snapshot_max_bytes),
+                  })
+                }}
+              </p>
               <p>{{ t("可下载整包 zip、回滚到快照时间点或删除快照。") }}</p>
             </div>
             <div v-if="selectedSnapIds.length" class="batch-actions">
