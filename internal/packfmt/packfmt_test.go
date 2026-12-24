@@ -202,3 +202,31 @@ func loadTestPackIndex(path string) (*Index, error) {
 	}
 	return ParseIndexStream(bytes.NewReader(raw), h.IndexRaw, HeaderSize+int64(h.DictSize), h.IndexOffset)
 }
+
+func TestWriterBufferedEntryValidatesDeclaredSize(t *testing.T) {
+	out := filepath.Join(t.TempDir(), "size.rmopk")
+	w, err := NewWriter(out, WriteOptions{Compress: "auto"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	mt := time.Unix(1700000000, 0)
+	if err := w.Add("short.txt", mt, 3, strings.NewReader("ab")); err == nil {
+		t.Fatal("Add accepted truncated entry")
+	}
+	if err := w.Add("long.txt", mt, 2, strings.NewReader("abc")); err == nil {
+		t.Fatal("Add accepted oversized entry")
+	}
+	if err := w.Add("ok.txt", mt, 2, strings.NewReader("ab")); err != nil {
+		t.Fatalf("Add valid entry: %v", err)
+	}
+	if err := w.Close(); err != nil {
+		t.Fatal(err)
+	}
+	idx, err := loadTestPackIndex(out)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, ok := idx.Lookup("ok.txt"); !ok || len(idx.Entries) != 1 {
+		t.Fatalf("entries = %+v", idx.Entries)
+	}
+}

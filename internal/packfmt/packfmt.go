@@ -450,6 +450,11 @@ const (
 	autoCompressMaxSize = 16 << 20
 	allCompressMaxSize  = 64 << 20
 
+	// packFastPathMaxBytes bounds the in-memory buffered write path used for
+	// small/medium entries so they can be deduplicated and compressed before a
+	// single write to the output file.
+	packFastPathMaxBytes = 4 << 20
+
 	// compressSampleSize bounds the content probe used to decide whether
 	// an entry is worth compressing.
 	compressSampleSize = 64 << 10
@@ -680,27 +685,25 @@ func (w *Writer) closeSpool() {
 	}
 }
 
-// packContentEqual compares a previously written target with the original
-// bytes currently located at currentOffset in the output file. Existing
-// entries are verified before sharing their data so a CRC/size collision can
-// never make two different files alias each other.
-func (w *Writer) packContentEqual(t packDedupTarget, currentOffset, size int64) (bool, error) {
-	var existing io.Reader
+// openDedupTarget returns a reader over a previously written target's decoded
+// content and a cleanup function.
+func (w *Writer) openDedupTarget(t packDedupTarget, size int64) (io.Reader, func(), error) {
 	switch t.method {
 	case MethodStore:
-		existing = io.NewSectionReader(w.f, t.offset, size)
+		return io.NewSectionReader(w.f, t.offset, size), func() {}, nil
 	case MethodZstd:
 		comp := io.NewSectionReader(w.f, t.offset, t.compSize)
 		dec, err := zstd.NewReader(comp, ZstdDecoderOptions(w.dict)...)
 		if err != nil {
-			return false, err
+			return nil, nil, err
 		}
-		defer dec.Close()
-		existing = io.LimitReader(dec, size)
+		return io.LimitReader(dec, size), func() { dec.Close() }, nil
 	default:
-		return false, ErrCorrupt
+		return nil, nil, ErrCorrupt
 	}
-	current := io.NewSectionReader(w.f, currentOffset, size)
+}
+
+func packReadersEqual(a, b io.Reader, size int64) (bool, error) {
 	bufA := make([]byte, 64<<10)
 	bufB := make([]byte, 64<<10)
 	for remaining := size; remaining > 0; {
@@ -708,10 +711,10 @@ func (w *Writer) packContentEqual(t packDedupTarget, currentOffset, size int64) 
 		if remaining < n {
 			n = remaining
 		}
-		if _, err := io.ReadFull(existing, bufA[:n]); err != nil {
+		if _, err := io.ReadFull(a, bufA[:n]); err != nil {
 			return false, err
 		}
-		if _, err := io.ReadFull(current, bufB[:n]); err != nil {
+		if _, err := io.ReadFull(b, bufB[:n]); err != nil {
 			return false, err
 		}
 		if !bytes.Equal(bufA[:n], bufB[:n]) {
@@ -722,12 +725,46 @@ func (w *Writer) packContentEqual(t packDedupTarget, currentOffset, size int64) 
 	return true, nil
 }
 
+// packContentEqual compares a previously written target with the original
+// bytes currently located at currentOffset in the output file. Existing
+// entries are verified before sharing their data so a CRC/size collision can
+// never make two different files alias each other.
+func (w *Writer) packContentEqual(t packDedupTarget, currentOffset, size int64) (bool, error) {
+	existing, cleanup, err := w.openDedupTarget(t, size)
+	if err != nil {
+		return false, err
+	}
+	defer cleanup()
+	return packReadersEqual(existing, io.NewSectionReader(w.f, currentOffset, size), size)
+}
+
 func (w *Writer) findDuplicate(size int64, crc uint32, currentOffset int64) (packDedupTarget, bool, error) {
 	if size <= 0 {
 		return packDedupTarget{}, false, nil
 	}
 	for _, t := range w.dedup[packDedupKey{size: size, crc: crc}] {
 		equal, err := w.packContentEqual(t, currentOffset, size)
+		if err != nil {
+			return packDedupTarget{}, false, err
+		}
+		if equal {
+			return t, true, nil
+		}
+	}
+	return packDedupTarget{}, false, nil
+}
+
+func (w *Writer) findDuplicateData(size int64, crc uint32, data []byte) (packDedupTarget, bool, error) {
+	if size <= 0 {
+		return packDedupTarget{}, false, nil
+	}
+	for _, t := range w.dedup[packDedupKey{size: size, crc: crc}] {
+		existing, cleanup, err := w.openDedupTarget(t, size)
+		if err != nil {
+			return packDedupTarget{}, false, err
+		}
+		equal, err := packReadersEqual(existing, bytes.NewReader(data), size)
+		cleanup()
 		if err != nil {
 			return packDedupTarget{}, false, err
 		}
@@ -777,6 +814,49 @@ func (w *Writer) Add(name string, modTime time.Time, size int64, r io.Reader) er
 	}
 	w.seen[name] = true
 	start := w.off
+	if size >= 0 && size <= packFastPathMaxBytes {
+		data, err := io.ReadAll(io.LimitReader(r, size+1))
+		if err != nil {
+			return err
+		}
+		if int64(len(data)) != size {
+			return fmt.Errorf("条目大小不一致：%s（声明 %d，实际 %d）", name, size, len(data))
+		}
+		crc := crc32.ChecksumIEEE(data)
+		if target, dup, err := w.findDuplicateData(size, crc, data); err != nil {
+			return err
+		} else if dup {
+			w.recordEntry(name, modTime, target.method, target.offset, target.compSize, size, crc)
+			return nil
+		}
+		method := MethodStore
+		out := data
+		if w.packMayCompress(name, size) {
+			head := data
+			if len(head) > compressSampleSize {
+				head = head[:compressSampleSize]
+			}
+			if len(head) > 0 && !PrecompressedMagic(head) && w.sampleCompressible(head) {
+				comp := w.enc.EncodeAll(data, nil)
+				if CompressionWorthwhile(size, int64(len(comp))) {
+					method = MethodZstd
+					out = comp
+				}
+			}
+		}
+		n, err := w.f.Write(out)
+		if err != nil {
+			return err
+		}
+		if n != len(out) {
+			return io.ErrShortWrite
+		}
+		w.off += int64(n)
+		compSize := int64(len(out))
+		w.registerDedupTarget(size, crc, packDedupTarget{offset: start, method: method, compSize: compSize})
+		w.recordEntry(name, modTime, method, start, compSize, size, crc)
+		return nil
+	}
 	src := r
 	compress := false
 	if w.packMayCompress(name, size) {
