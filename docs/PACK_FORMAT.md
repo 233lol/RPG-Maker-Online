@@ -89,7 +89,7 @@ uint32 count
   其后                       chunkCount 个独立 zstd 帧（每帧最多 chunkSize 字节原始内容，可带每游戏字典）
   ```
 
-  不超过默认分块大小的压缩条目只有 1 块（`chunkCount=1`），更大的条目按块切成多个独立帧。默认原始块大小为 256 KiB，可通过 `WriteOptions.ChunkSize` 或 `rmo pack -chunk-kb <16-4096>` 调整。读取时先读取条目前缀（最多 4 KiB，足以覆盖当前 64 MiB 压缩上限对应的分块表；表更大时再补读），校验分块表与 `size/compSize` 一致后，只按需读取目标偏移所在分块（以及跨分块范围覆盖的连续分块 Range），逐块解码并跳过首块内的偏移；请求只覆盖块内一段时流式丢弃前缀并只读取所需字节。小条目的前缀一次即可覆盖整个条目数据，因此仍只需一次读取；大条目 Range 读取只需“分块头/表前缀 + 目标分块区间”，不再从帧头解压整段。不再支持旧版单帧整条 zstd 布局。单块压缩结果不得超过 uint32。
+  不超过默认分块大小的压缩条目只有 1 块（`chunkCount=1`），更大的条目按块切成多个独立帧。`ChunkSize` 默认为 0（按条目大小自动选择：≤256 KiB 用单块、≤4 MiB 用 64 KiB 块、≤16 MiB 用 256 KiB 块、>16 MiB 用 512 KiB 块），也可通过 `WriteOptions.ChunkSize` 或 `rmo pack -chunk-kb <16-4096>` 显式指定。读取时先读取条目前缀（最多 4 KiB，足以覆盖当前 64 MiB 压缩上限对应的分块表；表更大时再补读），校验分块表与 `size/compSize` 一致后，只按需读取目标偏移所在分块（以及跨分块范围覆盖的连续分块 Range），逐块解码并跳过首块内的偏移；请求只覆盖块内一段时流式丢弃前缀并只读取所需字节。小条目的前缀一次即可覆盖整个条目数据，因此仍只需一次读取；大条目 Range 读取只需“分块头/表前缀 + 目标分块区间”，不再从帧头解压整段。不再支持旧版单帧整条 zstd 布局。单块压缩结果不得超过 uint32。
 - 索引本身默认尝试 zstd 压缩（仅当比原始索引更小时采用，并在 flags 标记）。
 
 ### 1.4 每游戏 zstd 字典
@@ -177,6 +177,12 @@ rmo pack -src /srv/games/MyGame -out /srv/games/MyGame.rmopk -force
 # 校验已有包：完整校验（默认）或快速结构校验，支持 -json 供脚本读取
 rmo pack verify /srv/games/MyGame.rmopk
 rmo pack verify /srv/games/MyGame.rmopk -quick -json
+
+# 查看、列出、解包和重打包
+rmo pack info /srv/games/MyGame.rmopk -json
+rmo pack list /srv/games/MyGame.rmopk
+rmo pack extract /srv/games/MyGame.rmopk /srv/games/extracted
+rmo pack repack /srv/games/MyGame.rmopk -out /srv/games/MyGame-new.rmopk -compress all -level 9 -chunk-kb 64
 ```
 
 不指定 `-out` 时：目录输出为 `<dir>.rmopk`；压缩包去掉已知扩展名后加 `.rmopk`。命令结束时输出文件数、原始字节、包体字节、压缩比例、引擎与包内 Web 根目录。
@@ -289,6 +295,18 @@ go test -run '^$' -bench 'BenchmarkPack' -benchmem -benchtime=100ms -count=1 .
 | FullBuffer（旧方式：整段读入再解压再解析） | 5,265,720 | 10,576,372 | 60,114 |
 
 流式路径在该样本上约有 16% 时间和 34% 分配字节优势，但更重要的是：它不再随索引大小额外分配整段压缩索引和整段解压索引内存，而是固定 1 MiB 分块缓冲 + 64 KiB 缓冲，只保留条目表；索引越大（尤其是数百万条目或 S3 上需分块 Range 拉取时）优势越明显。20,000 条目的索引热读取本身与之无关（运行期命中解析后的条目缓存）。
+
+#### 本地解码缓存与分块 Range 基准
+
+`pack_perf_bench_test.go` 中新增两个基准（Linux amd64，Go 当前版本，200ms）：
+
+| 场景 | ns/op | B/op | allocs/op |
+| --- | ---: | ---: | ---: |
+| 小文本读取（本地包，无解码缓存） | 36,961 | 181,103 | 59 |
+| 小文本读取（本地包，解码缓存命中） | 1,675 | 712 | 10 |
+| 分块 zstd 条目 64 KiB Range（4 MiB 条目，自动分块） | 176,176 | 843,024 | 83 |
+
+本地小文件解码缓存（`-s3-cache-entry-mb`/本地 1 MiB 上限）在重复读取时显著减少 zstd 解码和分配；分块条目 Range 只解码目标分块。上述数值为局部微基准，运行间会有波动。
 
 #### 4.1.1 真实游戏规模与磁盘环境基准（约 560 MiB / 3,054 文件）
 
