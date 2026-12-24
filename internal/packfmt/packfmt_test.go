@@ -392,3 +392,29 @@ func TestWriterCustomChunkSize(t *testing.T) {
 		t.Fatalf("chunk header = %+v, want size=%d count=%d", h, chunk, wantCount)
 	}
 }
+
+func TestWriterCompressionLevel(t *testing.T) {
+	if NormalizeLevel(0) != 0 || NormalizeLevel(99) != 22 || NormalizeLevel(-1) != 0 {
+		t.Fatal("NormalizeLevel contract broken")
+	}
+	out := filepath.Join(t.TempDir(), "level.rmopk")
+	w, err := NewWriter(out, WriteOptions{Compress: "auto", Level: 9})
+	if err != nil {
+		t.Fatal(err)
+	}
+	body := strings.Repeat(`{"id":1,"text":"compression level test"}`, 200)
+	if err := w.Add("www/data/a.json", time.Unix(1700000000, 0), int64(len(body)), strings.NewReader(body)); err != nil {
+		t.Fatal(err)
+	}
+	if err := w.Close(); err != nil {
+		t.Fatal(err)
+	}
+	idx, err := loadTestPackIndex(out)
+	if err != nil {
+		t.Fatal(err)
+	}
+	e, ok := idx.Lookup("www/data/a.json")
+	if !ok || e.Method != MethodZstd {
+		t.Fatalf("entry = %+v ok=%v", e, ok)
+	}
+}

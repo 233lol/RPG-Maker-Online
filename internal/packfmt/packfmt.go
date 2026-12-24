@@ -637,6 +637,31 @@ type WriteOptions struct {
 	// ChunkSize is the uncompressed chunk size for zstd entries in bytes
 	// (default ZstdChunkSize, clamped to 16 KiB..4 MiB).
 	ChunkSize int64
+	// Level is the zstd compression level (0 = default, otherwise 1..22).
+	Level int
+}
+
+func NormalizeLevel(level int) int {
+	if level <= 0 {
+		return 0
+	}
+	if level > 22 {
+		return 22
+	}
+	return level
+}
+
+func (w *Writer) encoderOptions() []zstd.EOption {
+	level := w.opts.Level
+	encLevel := zstd.SpeedDefault
+	if level > 0 {
+		encLevel = zstd.EncoderLevelFromZstd(NormalizeLevel(level))
+	}
+	opts := []zstd.EOption{zstd.WithEncoderLevel(encLevel), zstd.WithEncoderConcurrency(1)}
+	if len(w.dict) > 0 {
+		opts = append(opts, zstd.WithEncoderDict(w.dict))
+	}
+	return opts
 }
 
 func NormalizeChunkSize(size int64) int64 {
@@ -820,6 +845,7 @@ func NewWriter(outPath string, opts WriteOptions) (*Writer, error) {
 	}
 	opts.Compress = mode
 	opts.ChunkSize = NormalizeChunkSize(opts.ChunkSize)
+	opts.Level = NormalizeLevel(opts.Level)
 	if len(opts.Dict) > MaxDictionaryBytes {
 		return nil, fmt.Errorf("压缩字典过大：%d 字节（上限 %d）", len(opts.Dict), MaxDictionaryBytes)
 	}
@@ -855,11 +881,7 @@ func NewWriter(outPath string, opts WriteOptions) (*Writer, error) {
 			return nil, err
 		}
 	}
-	encOpts := []zstd.EOption{zstd.WithEncoderLevel(zstd.SpeedDefault), zstd.WithEncoderConcurrency(1)}
-	if len(dict) > 0 {
-		encOpts = append(encOpts, zstd.WithEncoderDict(dict))
-	}
-	enc, err := zstd.NewWriter(io.Discard, encOpts...)
+	enc, err := zstd.NewWriter(io.Discard, w.encoderOptions()...)
 	if err != nil {
 		tmp.Close()
 		os.Remove(tmp.Name())
@@ -873,11 +895,7 @@ func NewWriter(outPath string, opts WriteOptions) (*Writer, error) {
 // writer's own encoder. Workers can each own one and call PrepareEntry
 // concurrently without contending with the writer.
 func (w *Writer) NewEntryEncoder() (*zstd.Encoder, error) {
-	encOpts := []zstd.EOption{zstd.WithEncoderLevel(zstd.SpeedDefault), zstd.WithEncoderConcurrency(1)}
-	if len(w.dict) > 0 {
-		encOpts = append(encOpts, zstd.WithEncoderDict(w.dict))
-	}
-	return zstd.NewWriter(io.Discard, encOpts...)
+	return zstd.NewWriter(io.Discard, w.encoderOptions()...)
 }
 
 // compressData decides whether data is worth compressing and returns the

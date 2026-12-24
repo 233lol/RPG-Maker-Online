@@ -39,7 +39,7 @@ func runPackCLI(args []string) int {
 
 func printPackCLIUsage() {
 	fmt.Fprintf(os.Stderr, `Usage:
-  rmo pack -src <directory|archive> [-out <file.rmopk>] [-compress auto|none|all] [-chunk-kb 256] [-force] [-verify=true]
+  rmo pack -src <directory|archive> [-out <file.rmopk>] [-compress auto|none|all] [-chunk-kb 256] [-level 0] [-force] [-verify=true]
   rmo pack verify <file.rmopk> [-quick] [-json]
 
 Build converts an RPG Maker MV/MZ game directory, zip, 7z, tar, tar.gz, tar.zst or tar.bz2 archive
@@ -52,7 +52,7 @@ func runPackBuildCLI(args []string) int {
 	fs := flag.NewFlagSet("pack", flag.ContinueOnError)
 	fs.SetOutput(os.Stderr)
 	fs.Usage = func() {
-		fmt.Fprintf(os.Stderr, "Usage: rmo pack -src <directory|archive> [-out <file.rmopk>] [-compress auto|none|all] [-chunk-kb 256] [-force] [-verify=true]\n\n")
+		fmt.Fprintf(os.Stderr, "Usage: rmo pack -src <directory|archive> [-out <file.rmopk>] [-compress auto|none|all] [-chunk-kb 256] [-level 0] [-force] [-verify=true]\n\n")
 		fmt.Fprintf(os.Stderr, "Convert an RPG Maker MV/MZ game directory, zip, 7z, tar, tar.gz, tar.zst or tar.bz2 archive\n")
 		fmt.Fprintf(os.Stderr, "into the custom RMO pack format (.rmopk).\n")
 		fmt.Fprintf(os.Stderr, "Use 'rmo pack verify <file.rmopk>' to validate an existing pack.\n\n")
@@ -60,11 +60,12 @@ func runPackBuildCLI(args []string) int {
 	}
 	var src, out, compress string
 	var force, verify bool
-	var chunkKB int
+	var chunkKB, level int
 	fs.StringVar(&src, "src", "", "game directory or archive path")
 	fs.StringVar(&out, "out", "", "output .rmopk path (default: <src>.rmopk)")
 	fs.StringVar(&compress, "compress", "auto", "entry compression: auto, none or all")
 	fs.IntVar(&chunkKB, "chunk-kb", 256, "zstd entry chunk size in KiB (16-4096)")
+	fs.IntVar(&level, "level", 0, "zstd compression level (0=default, 1-22)")
 	fs.BoolVar(&force, "force", false, "overwrite an existing output file")
 	fs.BoolVar(&verify, "verify", true, "verify the produced pack by decoding every entry and checking its size and CRC32 (use -verify=false to skip)")
 	if err := fs.Parse(args); err != nil {
@@ -84,7 +85,7 @@ func runPackBuildCLI(args []string) int {
 	started := time.Now()
 	lastPrint := time.Time{}
 	res, err := PackToFile(context.Background(), src, out, packBuildOptions{
-		Write: packWriteOptions{Compress: compress, ChunkSize: int64(chunkKB) << 10},
+		Write: packWriteOptions{Compress: compress, ChunkSize: int64(chunkKB) << 10, Level: level},
 		Force: force,
 		Progress: func(files int, bytes int64) {
 			now := time.Now()
