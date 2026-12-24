@@ -699,13 +699,15 @@ func TestServeStaticGameFileHeadDoesNotReadBody(t *testing.T) {
 	root := t.TempDir()
 	writeTestFile(t, root, "small.txt", []byte("hello-world"))
 	writeTestFile(t, root, "gzip.txt", bytes.Repeat([]byte("compress-me "), 100_000))
+	writeTestFile(t, root, "page.html", []byte(`<html><body><img src="/img/a.png"></body></html>`))
+	writeTestFile(t, root, "style.css", []byte(`body{background:url('/img/a.png')}`))
 	fs := &headCountingFS{gameFS: newLocalGameFS(root, "")}
 	app := &App{}
-	for _, rel := range []string{"small.txt", "gzip.txt"} {
+	for _, rel := range []string{"small.txt", "gzip.txt", "page.html", "style.css"} {
 		req := httptest.NewRequest(http.MethodHead, "/"+rel, nil)
 		req.Header.Set("Accept-Encoding", "gzip")
 		rec := httptest.NewRecorder()
-		app.serveStaticGameFile(rec, req, fs, rel, rel, "test", "")
+		app.serveStaticGameFile(rec, req, fs, rel, rel, "test", "/play/g")
 		if rec.Code != http.StatusOK || rec.Body.Len() != 0 {
 			t.Fatalf("HEAD %s code=%d len=%d", rel, rec.Code, rec.Body.Len())
 		}

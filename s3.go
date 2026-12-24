@@ -493,6 +493,32 @@ func (s *s3GameFS) Open(ctx context.Context, rel string, offset, length int64) (
 	return body, info, nil
 }
 
+func (s *s3GameFS) ReadFileForServing(ctx context.Context, rel string, limit int64) ([]byte, gameFileInfo, error) {
+	clean, ok := cleanGameRel(rel)
+	if !ok {
+		return nil, gameFileInfo{}, errGameFileNotFound
+	}
+	if entry, hit := s.svc.files.Get(s.fileCacheKey(clean)); hit {
+		if limit <= 0 || entry.info.Size > limit {
+			return nil, entry.info, nil
+		}
+		return entry.data, entry.info, nil
+	}
+	meta, err := s.statMeta(ctx, clean)
+	if err != nil {
+		return nil, gameFileInfo{}, err
+	}
+	info := s3FileInfo(meta)
+	if limit <= 0 || meta.Size > limit {
+		return nil, info, nil
+	}
+	data, err := s.ReadFile(ctx, clean, limit)
+	if err != nil {
+		return nil, info, err
+	}
+	return data, info, nil
+}
+
 func (s *s3GameFS) ReadFile(ctx context.Context, rel string, limit int64) ([]byte, error) {
 	clean, ok := cleanGameRel(rel)
 	if !ok {

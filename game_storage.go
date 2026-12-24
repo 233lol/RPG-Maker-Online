@@ -308,6 +308,28 @@ func (l *localGameFS) ReadFile(ctx context.Context, rel string, limit int64) ([]
 	return data, nil
 }
 
+func (l *localGameFS) ReadFileForServing(ctx context.Context, rel string, limit int64) ([]byte, gameFileInfo, error) {
+	f, root, info, err := l.openFile(rel)
+	if err != nil {
+		return nil, gameFileInfo{}, err
+	}
+	defer func() {
+		f.Close()
+		root.Close()
+	}()
+	if limit <= 0 || info.Size > limit {
+		return nil, info, nil
+	}
+	data, err := io.ReadAll(io.LimitReader(f, info.Size+1))
+	if err != nil {
+		return nil, info, err
+	}
+	if int64(len(data)) != info.Size {
+		return nil, info, fmt.Errorf("%w: file size changed while reading", errStorageUnavailable)
+	}
+	return data, info, nil
+}
+
 func (l *localGameFS) List(ctx context.Context, rel string) ([]gameDirEntry, error) {
 	clean, ok := cleanGameRel(rel)
 	if !ok {
