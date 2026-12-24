@@ -132,6 +132,16 @@ const CSS = `
 .rmo-touch-toggle.scale-small { font-size: 10px; padding: 4px 8px; }
 .rmo-touch-toggle.scale-large { font-size: 13px; padding: 8px 14px; }
 .rmo-touch-toggle svg { width: 14px; height: 14px; display: block; }
+.rmo-touch .tbtn:focus-visible, .rmo-touch .edit-done:focus-visible, .rmo-touch-toggle:focus-visible {
+  outline: 2px solid #aab4ff; outline-offset: 2px;
+}
+@media (prefers-reduced-motion: reduce) {
+  .rmo-touch *, .rmo-touch *::before, .rmo-touch *::after {
+    animation-duration: .01ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: .01ms !important;
+  }
+}
 `;
 
 function readStored(): string | null {

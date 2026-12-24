@@ -336,7 +336,7 @@ async function forceLogout(u: User) {
         <el-button v-if="selectedUserIds.length" type="primary" plain @click="openBatchDialog">
           {{ t("批量操作") }} ({{ selectedUserIds.length }})
         </el-button>
-        <el-button :loading="loading" circle :title="t('刷新')" @click="load()"
+        <el-button :loading="loading" circle :title="t('刷新')" :aria-label="t('刷新')" @click="load()"
           ><el-icon><Refresh /></el-icon
         ></el-button>
         <el-button @click="openImport">{{ t("批量导入") }}</el-button>

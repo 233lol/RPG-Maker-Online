@@ -69,15 +69,15 @@ onMounted(() => void load());
           <el-option :value="30" :label="t('最近 30 天')" />
           <el-option :value="90" :label="t('最近 90 天')" />
         </el-select>
-        <el-button :loading="loading" circle :title="t('刷新')" @click="load()"
+        <el-button :loading="loading" circle :title="t('刷新')" :aria-label="t('刷新')" @click="load()"
           ><el-icon><Refresh /></el-icon
         ></el-button>
       </div>
     </div>
 
     <div v-if="isAdmin" class="seg scope-seg">
-      <button :class="{ active: scope === 'me' }" @click="scope = 'me'">{{ t("我的统计") }}</button>
-      <button :class="{ active: scope === 'all' }" @click="scope = 'all'">{{ t("全站统计") }}</button>
+      <button :class="{ active: scope === 'me' }" :aria-pressed="scope === 'me'" @click="scope = 'me'">{{ t("我的统计") }}</button>
+      <button :class="{ active: scope === 'all' }" :aria-pressed="scope === 'all'" @click="scope = 'all'">{{ t("全站统计") }}</button>
     </div>
 
     <div v-if="error" class="panel state-box state-error" role="alert">

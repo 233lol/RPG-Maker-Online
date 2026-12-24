@@ -751,7 +751,14 @@ async function onRestoreFileSelected(ev: Event) {
 
       <div v-if="scanSource !== 's3' && info?.library_roots?.length" class="root-chips">
         <span class="chips-label">{{ t("已配置根目录") }}</span>
-        <button v-for="r in info.library_roots" :key="r" class="root-chip" :class="{ active: scanPath === r }" @click="useRoot(r)">
+        <button
+          v-for="r in info.library_roots"
+          :key="r"
+          class="root-chip"
+          :class="{ active: scanPath === r }"
+          :aria-pressed="scanPath === r"
+          @click="useRoot(r)"
+        >
           {{ r }}
         </button>
       </div>

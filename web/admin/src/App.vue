@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, defineAsyncComponent, onBeforeUnmount, onMounted, ref, watch } from "vue";
+import { computed, defineAsyncComponent, nextTick, onBeforeUnmount, onMounted, ref, watch } from "vue";
 import { useRoute, useRouter } from "vue-router";
 import {
   ArrowDown,
@@ -38,6 +38,29 @@ const router = useRouter();
 const bare = computed(() => !!route.meta.bare);
 const elLocale = computed(() => (locale.value === "en" ? enLocale : zhCn));
 const commandPaletteOpen = ref(false);
+const mainEl = ref<HTMLElement | null>(null);
+const pageAnnouncement = ref("");
+const pageTitle = computed(() => {
+  const title = (route.meta.title as string) || "";
+  return title ? t(title) : "";
+});
+
+function focusMain() {
+  mainEl.value?.focus({ preventScroll: true });
+}
+
+// Move keyboard focus to the main landmark and announce the new page title
+// after client-side navigation so keyboard and screen-reader users follow it.
+watch(
+  () => route.path,
+  () => {
+    if (bare.value) return;
+    void nextTick(() => {
+      focusMain();
+      pageAnnouncement.value = pageTitle.value;
+    });
+  }
+);
 
 function onGlobalKeydown(event: KeyboardEvent) {
   if ((event.ctrlKey || event.metaKey) && event.key.toLowerCase() === "k") {
@@ -143,6 +166,7 @@ watch(
       <router-view />
     </div>
     <div v-else class="shell">
+      <a class="skip-link" href="#rmo-main" @click.prevent="focusMain">{{ t("跳到主要内容") }}</a>
       <header class="topbar">
         <router-link to="/library" class="brand">
           <span class="brand-mark">
@@ -222,7 +246,7 @@ watch(
           </el-button>
 
           <el-dropdown trigger="click" popper-class="account-menu-popper" @command="onAccountCommand">
-            <button type="button" class="account-trigger" :aria-label="t('账号菜单')">
+            <button type="button" class="account-trigger" aria-haspopup="menu" :aria-label="t('账号菜单')">
               <span class="avatar">{{ auth.user?.username?.slice(0, 1).toUpperCase() }}</span>
               <span class="user-name">{{ auth.user?.username }}</span>
               <span v-if="auth.user?.role === 'admin'" class="role-tag">{{ t("管理员") }}</span>
@@ -265,9 +289,15 @@ watch(
         </div>
       </header>
 
-      <main class="main">
+      <main id="rmo-main" ref="mainEl" class="main" tabindex="-1">
         <div v-if="visibleAnnouncements.length" class="announcement-stack">
-          <div v-for="a in visibleAnnouncements" :key="a.id" class="announcement-banner" :class="a.level">
+          <div
+            v-for="a in visibleAnnouncements"
+            :key="a.id"
+            class="announcement-banner"
+            :class="a.level"
+            :role="a.level === 'error' ? 'alert' : 'status'"
+          >
             <el-icon class="ann-icon"><Bell /></el-icon>
             <div class="ann-body">
               <strong>{{ a.title }}</strong>
@@ -286,6 +316,8 @@ watch(
       </main>
 
       <footer class="footer">RPG Maker Online · {{ t("原始游戏目录只读挂载 · 存档保存于服务端数据库") }}</footer>
+
+      <div class="sr-only" aria-live="polite" aria-atomic="true">{{ pageAnnouncement }}</div>
 
       <AccountPasswordDialog v-if="passwordVisible" v-model="passwordVisible" />
       <AccountTotpDialog v-if="totpVisible" v-model="totpVisible" />

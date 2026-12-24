@@ -59,7 +59,7 @@ onMounted(() => void load());
         <p class="sub">{{ t("记录登录、改密、管理员操作、存档导入导出、历史恢复与快照回滚等安全相关事件，最多保留最近 5000 条。") }}</p>
       </div>
       <div class="head-actions">
-        <el-button :loading="loading" circle :title="t('刷新')" @click="load()"
+        <el-button :loading="loading" circle :title="t('刷新')" :aria-label="t('刷新')" @click="load()"
           ><el-icon><Refresh /></el-icon
         ></el-button>
       </div>

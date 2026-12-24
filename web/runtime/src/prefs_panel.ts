@@ -130,6 +130,16 @@ button.btn {
   background: #aab4ff;
 }
 button.btn.ghost { background: rgba(255,255,255,.1); color: #e9ecf5; }
+button:focus-visible, select:focus-visible, input:focus-visible, textarea:focus-visible {
+  outline: 2px solid #aab4ff; outline-offset: 2px;
+}
+@media (prefers-reduced-motion: reduce) {
+  *, *::before, *::after {
+    animation-duration: .01ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: .01ms !important;
+  }
+}
 `;
 
 const BUTTON_LABELS: { id: TouchButtonId; zh: string; en: string }[] = [
@@ -234,6 +244,9 @@ export class PrefsPanel {
 
     this.backdrop = document.createElement("div");
     this.backdrop.className = "backdrop";
+    this.backdrop.setAttribute("role", "dialog");
+    this.backdrop.setAttribute("aria-modal", "true");
+    this.backdrop.setAttribute("aria-label", tr("运行设置", "Runtime settings"));
     this.root.appendChild(this.backdrop);
     gear.addEventListener("click", () => this.open());
 
@@ -459,6 +472,11 @@ export class PrefsPanel {
     this.backdrop.innerHTML = "";
     this.backdrop.appendChild(modal);
     this.backdrop.classList.add("show");
+    try {
+      modal.querySelector<HTMLButtonElement>('[data-action="close-top"]')?.focus({ preventScroll: true });
+    } catch {
+      /* ignore */
+    }
 
     const close = () => {
       if (this.statusTimer !== null) {
@@ -467,6 +485,11 @@ export class PrefsPanel {
       }
       this.backdrop.classList.remove("show");
       this.backdrop.innerHTML = "";
+      try {
+        this.gear?.focus({ preventScroll: true });
+      } catch {
+        /* ignore */
+      }
     };
     const statusEl = modal.querySelector<HTMLElement>('[data-field="status"]');
     const pendingEl = modal.querySelector<HTMLElement>('[data-field="pending"]');

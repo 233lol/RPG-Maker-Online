@@ -155,7 +155,7 @@ async function removeAnnouncement(a: Announcement) {
         </p>
       </div>
       <div class="head-actions">
-        <el-button :loading="loading" circle :title="t('刷新')" @click="load()">
+        <el-button :loading="loading" circle :title="t('刷新')" :aria-label="t('刷新')" @click="load()">
           <el-icon><Refresh /></el-icon>
         </el-button>
         <el-button type="primary" @click="openCreate">

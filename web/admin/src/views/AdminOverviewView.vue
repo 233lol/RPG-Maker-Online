@@ -55,7 +55,7 @@ function downloadBackup() {
         <p class="sub">{{ t("集中查看玩家、游戏、云端存档、评价与运行会话的整体状态，并快速进入常用管理页面。") }}</p>
       </div>
       <div class="head-actions">
-        <el-button :loading="loading" circle :title="t('刷新')" @click="load()">
+        <el-button :loading="loading" circle :title="t('刷新')" :aria-label="t('刷新')" @click="load()">
           <el-icon><Refresh /></el-icon>
         </el-button>
         <el-button @click="router.push('/admin/games')">

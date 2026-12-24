@@ -987,4 +987,7 @@ export const en: Record<string, string> = {
   "自动快照总大小上限：{size}；超出时优先清理最旧的未锁定自动快照，始终保留最近一次自动快照。":
     "Automatic snapshot size cap: {size}; when exceeded, the oldest unlocked automatic snapshots are pruned first, always keeping the newest automatic snapshot.",
   "单文件历史版本总大小上限：{size}。": "Per-file revision history size cap: {size}.",
+  跳到主要内容: "Skip to main content",
+  搜索游戏: "Search games",
+  排序方式: "Sort by",
 };

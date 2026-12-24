@@ -157,7 +157,7 @@ async function removeGroup(g: UserGroup) {
         <p class="sub">{{ t("把多个玩家编为一个分组，在游戏访问权限中可按分组授权受限游戏；成员变动会立即生效。") }}</p>
       </div>
       <div class="head-actions">
-        <el-button :loading="loading" circle :title="t('刷新')" @click="load()">
+        <el-button :loading="loading" circle :title="t('刷新')" :aria-label="t('刷新')" @click="load()">
           <el-icon><Refresh /></el-icon>
         </el-button>
         <el-button type="primary" @click="openCreate">

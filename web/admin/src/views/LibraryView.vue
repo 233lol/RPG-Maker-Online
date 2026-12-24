@@ -189,30 +189,37 @@ function initialOf(g: GameSummary): string {
           <el-icon><Setting /></el-icon>
           <span>{{ t("管理游戏") }}</span>
         </el-button>
-        <el-button :loading="loading" circle :title="t('刷新')" @click="load()">
+        <el-button :loading="loading" circle :title="t('刷新')" :aria-label="t('刷新')" @click="load()">
           <el-icon><Refresh /></el-icon>
         </el-button>
       </div>
     </div>
 
     <div class="toolbar panel">
-      <el-input v-model="search" class="toolbar-search" size="large" clearable :placeholder="t('搜索游戏名称、标签或简介…')">
+      <el-input
+        v-model="search"
+        class="toolbar-search"
+        size="large"
+        clearable
+        :aria-label="t('搜索游戏')"
+        :placeholder="t('搜索游戏名称、标签或简介…')"
+      >
         <template #prefix
           ><el-icon><Search /></el-icon
         ></template>
       </el-input>
       <div class="seg">
-        <button :class="{ active: filter === 'all' }" @click="filter = 'all'">
+        <button :class="{ active: filter === 'all' }" :aria-pressed="filter === 'all'" @click="filter = 'all'">
           {{ t("全部") }} <em>{{ games.length }}</em>
         </button>
-        <button :class="{ active: filter === 'favorite' }" @click="filter = 'favorite'">
+        <button :class="{ active: filter === 'favorite' }" :aria-pressed="filter === 'favorite'" @click="filter = 'favorite'">
           {{ t("收藏") }} <em>{{ favoriteCount }}</em>
         </button>
-        <button :class="{ active: filter === 'played' }" @click="filter = 'played'">
+        <button :class="{ active: filter === 'played' }" :aria-pressed="filter === 'played'" @click="filter = 'played'">
           {{ t("玩过") }} <em>{{ playedCount }}</em>
         </button>
       </div>
-      <el-select v-model="sort" class="sort-select" size="large" style="width: 150px">
+      <el-select v-model="sort" class="sort-select" size="large" style="width: 150px" :aria-label="t('排序方式')">
         <el-option :label="t('最近游玩')" value="recent" />
         <el-option :label="t('收藏优先')" value="favorite" />
         <el-option :label="t('评分最高')" value="rating" />
@@ -227,6 +234,7 @@ function initialOf(g: GameSummary): string {
           :key="tag.name"
           class="filter-chip"
           :class="{ active: selectedTag === tag.name }"
+          :aria-pressed="selectedTag === tag.name"
           @click="toggleTag(tag.name)"
         >
           {{ tag.name }} <em>{{ tag.count }}</em>

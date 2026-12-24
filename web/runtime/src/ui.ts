@@ -111,6 +111,14 @@ button:disabled { opacity: .4; cursor: not-allowed; }
   background: #aab4ff;
 }
 .choice-actions button.ghost { background: rgba(255,255,255,.1); color: #e9ecf5; }
+button:focus-visible { outline: 2px solid #aab4ff; outline-offset: 2px; }
+@media (prefers-reduced-motion: reduce) {
+  *, *::before, *::after {
+    animation-duration: .01ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: .01ms !important;
+  }
+}
 `;
 
 function formatBytes(n: number): string {
@@ -161,6 +169,9 @@ export class RuntimeUI {
 
     this.backdrop = document.createElement("div");
     this.backdrop.className = "backdrop";
+    this.backdrop.setAttribute("role", "dialog");
+    this.backdrop.setAttribute("aria-modal", "true");
+    this.backdrop.setAttribute("aria-label", tr("存档同步冲突", "Save sync conflict"));
     this.modalBody = document.createElement("div");
     this.modalBody.className = "modal";
     this.backdrop.appendChild(this.modalBody);
@@ -232,6 +243,9 @@ export class RuntimeUI {
       try {
         const wrap = document.createElement("div");
         wrap.className = "choice-backdrop";
+        wrap.setAttribute("role", "dialog");
+        wrap.setAttribute("aria-modal", "true");
+        wrap.setAttribute("aria-label", title);
         const modal = document.createElement("div");
         modal.className = "choice-modal";
         const h = document.createElement("h3");
@@ -251,7 +265,13 @@ export class RuntimeUI {
         actions.append(cancel, confirm);
         modal.append(h, p, actions);
         wrap.appendChild(modal);
+        const previousFocus = document.activeElement as HTMLElement | null;
         this.root.appendChild(wrap);
+        try {
+          cancel.focus({ preventScroll: true });
+        } catch {
+          /* ignore */
+        }
         const finish = (value: boolean) => {
           try {
             document.removeEventListener("keydown", onKey, true);
@@ -263,6 +283,11 @@ export class RuntimeUI {
           } catch {
             /* ignore */
           }
+          try {
+            previousFocus?.focus?.({ preventScroll: true });
+          } catch {
+            /* ignore */
+          }
           resolve(value);
         };
         const onKey = (e: KeyboardEvent) => {
@@ -270,7 +295,16 @@ export class RuntimeUI {
         };
         cancel.addEventListener("click", () => finish(false));
         confirm.addEventListener("click", () => finish(true));
-        wrap.addEventListener("keydown", (e) => e.stopPropagation());
+        wrap.addEventListener("keydown", (e) => {
+          e.stopPropagation();
+          if (e.key === "Tab") {
+            const next = e.shiftKey ? cancel : confirm;
+            if (document.activeElement !== next) {
+              e.preventDefault();
+              next.focus();
+            }
+          }
+        });
         try {
           document.addEventListener("keydown", onKey, true);
         } catch {
@@ -597,5 +631,10 @@ export class RuntimeUI {
         "Tip: when multiple tabs play the same game, usually only the last page that saved can sync directly. Download the cloud version before overwriting if you want a backup."
       );
     body.append(h, p1, code, p2, actions, hint);
+    try {
+      actions.querySelector<HTMLButtonElement>("button:not(:disabled)")?.focus({ preventScroll: true });
+    } catch {
+      /* ignore */
+    }
   }
 }

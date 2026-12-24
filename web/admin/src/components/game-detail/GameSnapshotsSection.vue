@@ -289,7 +289,7 @@ function compareWith(s: Snapshot) {
           <el-icon><Camera /></el-icon>
           <span>{{ t("创建快照") }}</span>
         </el-button>
-        <el-button circle :title="t('刷新')" @click="emit('changed')">
+        <el-button circle :title="t('刷新')" :aria-label="t('刷新')" @click="emit('changed')">
           <el-icon><Refresh /></el-icon>
         </el-button>
       </div>
