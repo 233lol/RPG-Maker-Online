@@ -25,20 +25,46 @@ func defaultPackOutput(src string) string {
 }
 
 func runPackCLI(args []string) int {
+	if len(args) > 0 {
+		switch args[0] {
+		case "verify":
+			return runPackVerifyCLI(args[1:])
+		case "help", "-h", "--help":
+			printPackCLIUsage()
+			return 0
+		}
+	}
+	return runPackBuildCLI(args)
+}
+
+func printPackCLIUsage() {
+	fmt.Fprintf(os.Stderr, `Usage:
+  rmo pack -src <directory|archive> [-out <file.rmopk>] [-compress auto|none|all] [-force] [-verify=true]
+  rmo pack verify <file.rmopk> [-quick] [-json]
+
+Build converts an RPG Maker MV/MZ game directory, zip, 7z, tar, tar.gz, tar.zst or tar.bz2 archive
+into the custom RMO pack format (.rmopk). Builds verify the output by default.
+Verify checks header, index, footer and every entry's size and CRC32 (use -quick to skip entry payloads).
+`)
+}
+
+func runPackBuildCLI(args []string) int {
 	fs := flag.NewFlagSet("pack", flag.ContinueOnError)
 	fs.SetOutput(os.Stderr)
 	fs.Usage = func() {
-		fmt.Fprintf(os.Stderr, "Usage: rmo pack -src <directory|archive> [-out <file.rmopk>] [-compress auto|none|all] [-force]\n\n")
+		fmt.Fprintf(os.Stderr, "Usage: rmo pack -src <directory|archive> [-out <file.rmopk>] [-compress auto|none|all] [-force] [-verify=true]\n\n")
 		fmt.Fprintf(os.Stderr, "Convert an RPG Maker MV/MZ game directory, zip, 7z, tar, tar.gz, tar.zst or tar.bz2 archive\n")
-		fmt.Fprintf(os.Stderr, "into the custom RMO pack format (.rmopk).\n\n")
+		fmt.Fprintf(os.Stderr, "into the custom RMO pack format (.rmopk).\n")
+		fmt.Fprintf(os.Stderr, "Use 'rmo pack verify <file.rmopk>' to validate an existing pack.\n\n")
 		fs.PrintDefaults()
 	}
 	var src, out, compress string
-	var force bool
+	var force, verify bool
 	fs.StringVar(&src, "src", "", "game directory or archive path")
 	fs.StringVar(&out, "out", "", "output .rmopk path (default: <src>.rmopk)")
 	fs.StringVar(&compress, "compress", "auto", "entry compression: auto, none or all")
 	fs.BoolVar(&force, "force", false, "overwrite an existing output file")
+	fs.BoolVar(&verify, "verify", true, "verify the produced pack by decoding every entry and checking its size and CRC32 (use -verify=false to skip)")
 	if err := fs.Parse(args); err != nil {
 		if err == flag.ErrHelp {
 			return 0
@@ -83,6 +109,14 @@ func runPackCLI(args []string) int {
 		fmt.Printf("  stripped archive wrapper: %s/\n", res.ArchivePrefix)
 	}
 	fmt.Printf("  compression: %s, elapsed: %s\n", res.CompressMode, time.Since(started).Round(time.Millisecond))
+	if verify {
+		vr, err := VerifyPackFile(context.Background(), res.Output, false, nil)
+		if err != nil {
+			fmt.Fprintf(os.Stderr, "pack verification failed: %v\n", err)
+			return 1
+		}
+		fmt.Printf("  verified: %d entries, %d bytes original, %d bytes stored entries\n", vr.Entries, vr.TotalBytes, vr.StoredEntryBytes)
+	}
 	fmt.Printf("  ready: scan/register the .rmopk in the manager admin UI\n")
 	return 0
 }

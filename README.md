@@ -241,7 +241,13 @@ rmo -s3-endpoint http://127.0.0.1:8333 -s3-bucket rmo-test \
 
 # 只减文件数、不压缩
 ./rmo pack -src /srv/games/MyGame -out /srv/games/MyGame.rmopk -compress none
+
+# 校验已有包（默认解码全部条目并核对大小与 CRC32；-quick 仅校验头部/索引/尾部/边界）
+./rmo pack verify /srv/games/MyGame.rmopk
+./rmo pack verify /srv/games/MyGame.rmopk -quick -json
 ```
+
+`rmo pack` 构建完成后默认立即执行完整校验（`-verify=true`，可用 `-verify=false` 关闭）；`rmo pack verify` 失败时以非零退出码返回并指出首个损坏条目，便于在切换存储前发现传输或磁盘损坏。
 
 - 管理端 **游戏详情 → 管理员信息 → 转换为压缩包** 可转换已有本地目录游戏（后台任务、进度轮询、完成后原子切换数据库存储类型并清空缓存）；原目录完整保留但不再被读取，切换前请先完成“导入原目录存档”。
 - 扫描页支持识别 `.rmopk` 与未压缩 `.tar` 文件并原地登记；包内会跳过 `save/`、`cheat-settings/`、隐藏文件与 `node_modules`，自动剥离压缩包的单层/两层包装目录，并在写入前验证确实存在 `index.html` 与核心脚本。直接读取 `.tar` 时以 1MiB 窗口按需扫描 header 并用 Seek 跳过数据，包装目录前缀写入 `web_prefix`；`.tar.gz`/`.tar.zst` 仍需转换为 `.rmopk`。

@@ -14,7 +14,7 @@
 | `game_tar.go` | 直接读取 `.tar`：按 1MiB 窗口扫描 header/Seek 跳过数据、复用 `packGameFS` 读取 |
 | `pack_build.go` | 目录/zip/7z/tar/tar.gz/tar.zst/tar.bz2 转 `.rmopk`，跳过规则与包装目录剥离 |
 | `pack_convert.go` | 管理端“转换为压缩包”后台任务 |
-| `pack_cli.go` | `rmo pack` 离线命令 |
+| `pack_cli.go` / `pack_verify.go` | `rmo pack` 离线命令与 `verify` 完整性校验 |
 | `game_pack_test.go` / `game_pack_bench_test.go` | 正确性测试与本地性能基准 |
 | `game_pack_real_bench_test.go` | 约 560 MiB / 3,054 文件的磁盘目录真实规模基准（顺序/随机、热缓存/冷磁盘） |
 | `s3_pack_bench_test.go` | 真实 S3（Garage / SeaweedFS）目录 vs 单对象包延迟/请求数基准 |
@@ -164,9 +164,15 @@ rmo pack -src /srv/games/MyGame -out /srv/games/MyGame.rmopk -compress all
 
 # 覆盖已有输出
 rmo pack -src /srv/games/MyGame -out /srv/games/MyGame.rmopk -force
+
+# 校验已有包：完整校验（默认）或快速结构校验，支持 -json 供脚本读取
+rmo pack verify /srv/games/MyGame.rmopk
+rmo pack verify /srv/games/MyGame.rmopk -quick -json
 ```
 
 不指定 `-out` 时：目录输出为 `<dir>.rmopk`；压缩包去掉已知扩展名后加 `.rmopk`。命令结束时输出文件数、原始字节、包体字节、压缩比例、引擎与包内 Web 根目录。
+
+构建命令默认在写入完成后执行完整校验（`-verify=false` 可跳过），确认生成文件的条目大小与 CRC32 全部正确。`rmo pack verify` 的完整模式依次校验：固定头部与保留位、可选字典 CRC32、索引区解压后长度与 CRC32、索引条目路径/边界/排序/唯一性、尾部与头部字段一致且文件无截断或尾随数据，最后解码每个条目（store 直接校验，zstd 使用包内字典解码）并核对大小与 CRC32；`-quick` 跳过最后的条目内容解码，只做结构与边界校验。
 
 ### 3.2 管理端网页转换已有游戏
 
