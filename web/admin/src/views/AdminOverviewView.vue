@@ -226,6 +226,42 @@ function downloadBackup() {
         </p>
       </section>
 
+      <section class="panel capacity-card">
+        <div class="section-head">
+          <div>
+            <h2>{{ t("存储容量构成") }}</h2>
+            <p>{{ t("逻辑字节按引用统计；去重内容块只计实际存储的一份。") }}</p>
+          </div>
+        </div>
+        <div class="capacity-grid">
+          <div>
+            <span>{{ t("有效存档") }}</span>
+            <strong>{{ formatBytes(overview.save_bytes) }}</strong>
+            <small>{{ t("{n} 个文件", { n: overview.save_files }) }}</small>
+          </div>
+          <div>
+            <span>{{ t("历史版本") }}</span>
+            <strong>{{ formatBytes(overview.revision_bytes) }}</strong>
+            <small>{{ t("{n} 个版本", { n: overview.revisions }) }}</small>
+          </div>
+          <div>
+            <span>{{ t("存档快照") }}</span>
+            <strong>{{ formatBytes(overview.snapshot_bytes) }}</strong>
+            <small>{{ t("{n} 个快照", { n: overview.snapshots }) }}</small>
+          </div>
+          <div>
+            <span>{{ t("插件存储") }}</span>
+            <strong>{{ formatBytes(overview.plugin_bytes) }}</strong>
+            <small>{{ t("键值同步数据") }}</small>
+          </div>
+          <div>
+            <span>{{ t("去重内容块") }}</span>
+            <strong>{{ formatBytes(overview.blob_bytes) }}</strong>
+            <small>{{ t("{n} 份内容", { n: overview.blob_count }) }}</small>
+          </div>
+        </div>
+      </section>
+
       <div class="overview-grid">
         <section class="panel table-panel">
           <div class="section-head">
@@ -475,6 +511,48 @@ function downloadBackup() {
   font-size: 12px;
   line-height: 1.55;
   overflow-wrap: anywhere;
+}
+.capacity-card {
+  padding: 16px 20px;
+  margin-bottom: 16px;
+}
+.capacity-grid {
+  display: grid;
+  grid-template-columns: repeat(5, minmax(0, 1fr));
+  gap: 10px;
+}
+.capacity-grid > div {
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+  padding: 10px 12px;
+  border-radius: 11px;
+  border: 1px solid var(--line);
+  background: rgba(255, 255, 255, 0.025);
+  min-width: 0;
+}
+.capacity-grid span {
+  color: var(--muted);
+  font-size: 12px;
+}
+.capacity-grid strong {
+  font-size: 16px;
+  font-variant-numeric: tabular-nums;
+  overflow-wrap: anywhere;
+}
+.capacity-grid small {
+  color: var(--faint);
+  font-size: 11.5px;
+}
+@media (max-width: 1080px) {
+  .capacity-grid {
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+  }
+}
+@media (max-width: 560px) {
+  .capacity-grid {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
 }
 .backup-card {
   padding: 16px 20px;

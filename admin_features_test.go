@@ -356,11 +356,14 @@ func TestAdminOverviewCountsAfterActivity(t *testing.T) {
 	if overview.SaveFiles != 2 || overview.SaveBytes != activeSaveBytes {
 		t.Fatalf("save counts: files=%d bytes=%d, want 2/%d", overview.SaveFiles, overview.SaveBytes, activeSaveBytes)
 	}
-	if overview.Revisions < 1 {
-		t.Fatalf("revisions=%d want >=1", overview.Revisions)
+	if overview.Revisions < 1 || overview.RevisionBytes <= 0 {
+		t.Fatalf("revisions=%d bytes=%d want >=1/>0", overview.Revisions, overview.RevisionBytes)
 	}
-	if overview.Snapshots != 1 {
-		t.Fatalf("snapshots=%d want 1", overview.Snapshots)
+	if overview.Snapshots != 1 || overview.SnapshotBytes != activeSaveBytes {
+		t.Fatalf("snapshots=%d bytes=%d want 1/%d", overview.Snapshots, overview.SnapshotBytes, activeSaveBytes)
+	}
+	if overview.PluginBytes < 0 {
+		t.Fatalf("plugin bytes = %d", overview.PluginBytes)
 	}
 	if overview.Reviews != 2 || overview.RatingAvg != 4.5 {
 		t.Fatalf("review counts: reviews=%d avg=%v, want 2/4.5", overview.Reviews, overview.RatingAvg)

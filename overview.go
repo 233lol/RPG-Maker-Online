@@ -13,6 +13,9 @@ type AdminOverview struct {
 	EnabledGames          int                `json:"enabled_games"`
 	SaveFiles             int                `json:"save_files"`
 	SaveBytes             int64              `json:"save_bytes"`
+	RevisionBytes         int64              `json:"revision_bytes"`
+	SnapshotBytes         int64              `json:"snapshot_bytes"`
+	PluginBytes           int64              `json:"plugin_bytes"`
 	Revisions             int                `json:"revisions"`
 	Snapshots             int                `json:"snapshots"`
 	Reviews               int                `json:"reviews"`
@@ -47,7 +50,7 @@ func (s *Store) AdminOverview() (AdminOverview, error) {
 	o := AdminOverview{TopGames: []OverviewGame{}, RecentAudit: []AuditLog{}}
 	// All scalar counters are folded into one round-trip because the store uses
 	// a single SQLite connection and every extra QueryRow adds latency.
-	const scalarQuery = `
+	scalarQuery := `
 		SELECT
 			(SELECT COUNT(*) FROM users),
 			(SELECT COUNT(*) FROM users WHERE role='admin'),
@@ -56,6 +59,9 @@ func (s *Store) AdminOverview() (AdminOverview, error) {
 			(SELECT COUNT(*) FROM games WHERE enabled<>0),
 			(SELECT COUNT(*) FROM save_files WHERE deleted_at IS NULL),
 			(SELECT COALESCE(SUM(size),0) FROM save_files WHERE deleted_at IS NULL),
+			(SELECT COALESCE(SUM(size),0) FROM save_revisions),
+			(SELECT COALESCE(SUM(total_size),0) FROM save_snapshots),
+			(SELECT COALESCE(SUM(` + s.storageValueBytesExpr() + `),0) FROM game_storage),
 			(SELECT COUNT(*) FROM save_revisions),
 			(SELECT COUNT(*) FROM save_snapshots),
 			(SELECT COUNT(*) FROM game_reviews),
@@ -78,6 +84,9 @@ func (s *Store) AdminOverview() (AdminOverview, error) {
 		&o.EnabledGames,
 		&o.SaveFiles,
 		&o.SaveBytes,
+		&o.RevisionBytes,
+		&o.SnapshotBytes,
+		&o.PluginBytes,
 		&o.Revisions,
 		&o.Snapshots,
 		&o.Reviews,

@@ -20,6 +20,7 @@ func TestMaintenanceIndexesExist(t *testing.T) {
 		"idx_login_challenges_user",
 		"idx_login_challenges_expires",
 		"idx_saves_user_game_active",
+		"idx_revisions_created",
 		"idx_events_game_level",
 		"idx_playtime_user_day",
 		"idx_playtime_day",

@@ -108,6 +108,9 @@ export interface AdminOverview {
   enabled_games: number;
   save_files: number;
   save_bytes: number;
+  revision_bytes: number;
+  snapshot_bytes: number;
+  plugin_bytes: number;
   revisions: number;
   snapshots: number;
   reviews: number;

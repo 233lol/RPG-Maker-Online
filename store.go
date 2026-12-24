@@ -786,6 +786,7 @@ func (s *Store) migrateWith(q sqlExecutor, pg bool) error {
 		`CREATE INDEX IF NOT EXISTS idx_announcements_active ON announcements(active, updated_at DESC)`,
 		`CREATE INDEX IF NOT EXISTS idx_saves_user_game ON save_files(user_id, game_id)`,
 		`CREATE INDEX IF NOT EXISTS idx_revisions_file ON save_revisions(save_file_id, version DESC)`,
+		`CREATE INDEX IF NOT EXISTS idx_revisions_created ON save_revisions(created_at)`,
 		`CREATE INDEX IF NOT EXISTS idx_events_game ON game_events(game_id, id DESC)`,
 		`CREATE INDEX IF NOT EXISTS idx_snapshots_user_game ON save_snapshots(user_id, game_id, id DESC)`,
 		`CREATE INDEX IF NOT EXISTS idx_save_files_sha ON save_files(sha256)`,

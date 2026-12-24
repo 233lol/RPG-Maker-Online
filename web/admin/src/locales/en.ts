@@ -1000,4 +1000,12 @@ export const en: Record<string, string> = {
     "Automatic backup is overdue or has not succeeded; check -backup-hours, backup directory permissions and maintenance logs.",
   "最近备份失败：{error}": "Last backup failed: {error}",
   "最近异地备份上传失败：{error}": "Last offsite backup upload failed: {error}",
+  存储容量构成: "Storage breakdown",
+  "逻辑字节按引用统计；去重内容块只计实际存储的一份。":
+    "Logical bytes count each reference; deduplicated content blobs count only one stored copy.",
+  "{n} 个版本": "{n} revisions",
+  "{n} 个快照": "{n} snapshots",
+  键值同步数据: "Synced key-value data",
+  去重内容块: "Deduplicated blobs",
+  "{n} 份内容": "{n} blobs",
 };

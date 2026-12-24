@@ -433,20 +433,23 @@ func (s *Store) enforceAutoSnapshotSizeTx(tx *sql.Tx, userID, gameID, keepID int
 // newly lowered limits take effect without waiting for new writes.
 func (s *Store) EnforceRetentionLimits() (snapshotsDeleted, revisionsDeleted int64, err error) {
 	limits := s.RetentionLimits()
+	if limits.AutoSnapshotMaxBytes <= 0 && limits.HistoryFileMaxBytes <= 0 {
+		return 0, 0, nil
+	}
+	snapshotGamesByUser := map[int64][]int64{}
+	revisionFilesByUser := map[int64][]int64{}
 	if limits.AutoSnapshotMaxBytes > 0 {
-		type pair struct{ userID, gameID int64 }
 		rows, err := s.rdb().Query(`SELECT DISTINCT user_id, game_id FROM save_snapshots WHERE auto=1 ORDER BY user_id, game_id`)
 		if err != nil {
 			return 0, 0, err
 		}
-		var pairs []pair
 		for rows.Next() {
-			var p pair
-			if err := rows.Scan(&p.userID, &p.gameID); err != nil {
+			var uid, gid int64
+			if err := rows.Scan(&uid, &gid); err != nil {
 				rows.Close()
 				return 0, 0, err
 			}
-			pairs = append(pairs, p)
+			snapshotGamesByUser[uid] = append(snapshotGamesByUser[uid], gid)
 		}
 		if err := rows.Err(); err != nil {
 			rows.Close()
@@ -454,75 +457,79 @@ func (s *Store) EnforceRetentionLimits() (snapshotsDeleted, revisionsDeleted int
 		}
 		if err := rows.Close(); err != nil {
 			return 0, 0, err
-		}
-		for _, p := range pairs {
-			err := s.withTx(func(tx *sql.Tx) error {
-				if err := s.lockUserTx(tx, p.userID); err != nil {
-					return err
-				}
-				var newest int64
-				err := tx.QueryRow(`SELECT id FROM save_snapshots
-					WHERE user_id=? AND game_id=? AND auto=1 ORDER BY id DESC LIMIT 1`, p.userID, p.gameID).Scan(&newest)
-				if errors.Is(err, sql.ErrNoRows) {
-					return nil
-				}
-				if err != nil {
-					return err
-				}
-				n, err := s.enforceAutoSnapshotSizeTx(tx, p.userID, p.gameID, newest)
-				if err != nil {
-					return err
-				}
-				snapshotsDeleted += n
-				return nil
-			})
-			if err != nil {
-				return snapshotsDeleted, revisionsDeleted, err
-			}
 		}
 	}
 	if limits.HistoryFileMaxBytes > 0 {
-		type fileRef struct{ fileID, userID int64 }
-		rows, err := s.rdb().Query(`SELECT DISTINCT r.save_file_id, f.user_id
+		rows, err := s.rdb().Query(`SELECT DISTINCT f.user_id, r.save_file_id
 			FROM save_revisions r JOIN save_files f ON f.id=r.save_file_id
 			ORDER BY f.user_id, r.save_file_id`)
 		if err != nil {
-			return snapshotsDeleted, revisionsDeleted, err
+			return 0, 0, err
 		}
-		var refs []fileRef
 		for rows.Next() {
-			var ref fileRef
-			if err := rows.Scan(&ref.fileID, &ref.userID); err != nil {
+			var uid, fileID int64
+			if err := rows.Scan(&uid, &fileID); err != nil {
 				rows.Close()
-				return snapshotsDeleted, revisionsDeleted, err
+				return 0, 0, err
 			}
-			refs = append(refs, ref)
+			revisionFilesByUser[uid] = append(revisionFilesByUser[uid], fileID)
 		}
 		if err := rows.Err(); err != nil {
 			rows.Close()
-			return snapshotsDeleted, revisionsDeleted, err
+			return 0, 0, err
 		}
 		if err := rows.Close(); err != nil {
-			return snapshotsDeleted, revisionsDeleted, err
+			return 0, 0, err
 		}
-		for _, ref := range refs {
-			var deleted int64
-			err := s.withTx(func(tx *sql.Tx) error {
-				if err := s.lockUserTx(tx, ref.userID); err != nil {
-					return err
+	}
+	userSet := map[int64]bool{}
+	for uid := range snapshotGamesByUser {
+		userSet[uid] = true
+	}
+	for uid := range revisionFilesByUser {
+		userSet[uid] = true
+	}
+	users := make([]int64, 0, len(userSet))
+	for uid := range userSet {
+		users = append(users, uid)
+	}
+	sort.Slice(users, func(i, j int) bool { return users[i] < users[j] })
+	for _, uid := range users {
+		var txSnapshots, txRevisions int64
+		err := s.withTx(func(tx *sql.Tx) error {
+			if err := s.lockUserTx(tx, uid); err != nil {
+				return err
+			}
+			for _, gid := range snapshotGamesByUser[uid] {
+				var newest int64
+				err := tx.QueryRow(`SELECT id FROM save_snapshots
+					WHERE user_id=? AND game_id=? AND auto=1 ORDER BY id DESC LIMIT 1`, uid, gid).Scan(&newest)
+				if errors.Is(err, sql.ErrNoRows) {
+					continue
 				}
-				n, err := trimRevisionsToBytes(tx, ref.fileID, limits.HistoryFileMaxBytes)
 				if err != nil {
 					return err
 				}
-				deleted = n
-				return nil
-			})
-			if err != nil {
-				return snapshotsDeleted, revisionsDeleted, err
+				n, err := s.enforceAutoSnapshotSizeTx(tx, uid, gid, newest)
+				if err != nil {
+					return err
+				}
+				txSnapshots += n
 			}
-			revisionsDeleted += deleted
+			for _, fileID := range revisionFilesByUser[uid] {
+				n, err := trimRevisionsToBytes(tx, fileID, limits.HistoryFileMaxBytes)
+				if err != nil {
+					return err
+				}
+				txRevisions += n
+			}
+			return nil
+		})
+		if err != nil {
+			return snapshotsDeleted, revisionsDeleted, err
 		}
+		snapshotsDeleted += txSnapshots
+		revisionsDeleted += txRevisions
 	}
 	return snapshotsDeleted, revisionsDeleted, nil
 }
