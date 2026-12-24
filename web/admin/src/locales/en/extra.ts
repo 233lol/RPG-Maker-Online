@@ -197,7 +197,6 @@ export const enExtra: Record<string, string> = {
   压缩包资源不可用: "Pack unavailable",
   转换为压缩包: "Convert to pack",
   压缩模式: "Compression mode",
-  自动: "Auto",
   不压缩: "Store (none)",
   全部压缩: "All",
   "分块大小 (KiB)": "Chunk size (KiB)",
