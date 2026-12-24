@@ -19,6 +19,10 @@ const uploadJob = ref<S3UploadJob | null>(null);
 const uploadStarting = ref(false);
 const packJob = ref<PackJob | null>(null);
 const packStarting = ref(false);
+const packCanceling = ref(false);
+const packCompress = ref<"auto" | "none" | "all">("auto");
+const packChunkKB = ref(0);
+const packLevel = ref(0);
 const storageChecking = ref(false);
 const storageCheck = ref<StorageCheck | null>(null);
 let uploadTimer: number | undefined;
@@ -48,6 +52,7 @@ const storageKindLabel = computed(() =>
 const packActive = computed(() => packJob.value?.status === "running");
 const packDone = computed(() => packJob.value?.status === "done");
 const packFailed = computed(() => packJob.value?.status === "failed");
+const packCanceled = computed(() => packJob.value?.status === "canceled");
 const uploadActive = computed(() => uploadJob.value?.status === "running" || uploadJob.value?.status === "verifying");
 const uploadPercent = computed(() => {
   const j = uploadJob.value;
@@ -70,6 +75,8 @@ function uploadStatusLabel(status: string): string {
       return t("已完成");
     case "failed":
       return t("失败");
+    case "canceled":
+      return t("已取消");
     default:
       return status;
   }
@@ -142,6 +149,8 @@ async function pollPackJob() {
     emit("changed");
   } else if (j.status === "failed") {
     ElMessage.error(j.error || t("转换为压缩包失败"));
+  } else if (j.status === "canceled") {
+    ElMessage.info(j.error || t("打包任务已取消"));
   }
 }
 
@@ -183,13 +192,37 @@ async function startPack() {
   }
   packStarting.value = true;
   try {
-    const res = await api<{ job: PackJob }>(`/admin/games/${props.id}/pack`, { method: "POST" });
+    const res = await api<{ job: PackJob }>(`/admin/games/${props.id}/pack`, {
+      method: "POST",
+      body: { compress: packCompress.value, chunk_kb: packChunkKB.value, level: packLevel.value },
+    });
     packJob.value = res.job;
     if (res.job && res.job.status === "running") startPackPolling();
   } catch (e: any) {
     ElMessage.error(e?.message || t("启动打包任务失败"));
   } finally {
     packStarting.value = false;
+  }
+}
+
+async function cancelPack() {
+  try {
+    await ElMessageBox.confirm(t("确定取消当前打包任务？"), t("取消任务"), {
+      type: "warning",
+      confirmButtonText: t("取消任务"),
+      cancelButtonText: t("取消"),
+    });
+  } catch {
+    return;
+  }
+  packCanceling.value = true;
+  try {
+    await api<{ job: PackJob }>(`/admin/games/${props.id}/pack`, { method: "DELETE" });
+    ElMessage.info(t("打包任务已取消"));
+  } catch (e: any) {
+    ElMessage.error(e?.message || t("取消打包任务失败"));
+  } finally {
+    packCanceling.value = false;
   }
 }
 
@@ -541,6 +574,18 @@ watch(
         <el-button :loading="storageChecking" @click="checkStorage">{{ t("检查存储可用性") }}</el-button>
       </div>
     </div>
+    <div v-if="!isPack" class="pack-options">
+      <span>{{ t("压缩模式") }}</span>
+      <el-select v-model="packCompress" size="small" :disabled="packActive">
+        <el-option value="auto" :label="t('自动')" />
+        <el-option value="none" :label="t('不压缩')" />
+        <el-option value="all" :label="t('全部压缩')" />
+      </el-select>
+      <span>{{ t("分块大小 (KiB)") }}</span>
+      <el-input-number v-model="packChunkKB" :min="0" :max="4096" size="small" :disabled="packActive" />
+      <span>{{ t("压缩级别") }}</span>
+      <el-input-number v-model="packLevel" :min="0" :max="22" size="small" :disabled="packActive" />
+    </div>
     <dl class="kv">
       <div>
         <dt>{{ t("存储类型") }}</dt>
@@ -594,12 +639,18 @@ watch(
       <div class="upload-head">
         <span class="upload-title">{{ t("转换为压缩包") }} · {{ packStatusLabel(packJob.status) }}</span>
         <span class="upload-target mono">{{ packJob.output_path }}</span>
+        <el-button
+          v-if="packActive"
+          size="small"
+          :loading="packCanceling"
+          @click="cancelPack"
+        >{{ t("取消任务") }}</el-button>
       </div>
       <el-progress
         :percentage="packDone ? 100 : 0"
         :indeterminate="packActive"
         :duration="2"
-        :status="packDone ? 'success' : packFailed ? 'exception' : undefined"
+        :status="packDone ? 'success' : packFailed || packCanceled ? 'exception' : undefined"
         :stroke-width="10"
       />
       <div class="upload-stats">
@@ -616,7 +667,7 @@ watch(
           })
         }}
       </p>
-      <p v-if="packFailed && packJob.error" class="upload-error">{{ packJob.error }}</p>
+      <p v-if="(packFailed || packCanceled) && packJob.error" class="upload-error">{{ packJob.error }}</p>
     </div>
     <div v-if="uploadJob" class="storage-upload-card" :class="uploadJob.status">
       <div class="upload-head">
@@ -1042,6 +1093,15 @@ watch(
   color: var(--faint);
   white-space: nowrap;
   font-size: 11px;
+}
+.pack-options {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+  margin: 8px 0 12px;
+  color: var(--muted);
+  font-size: 13px;
 }
 @media (max-width: 700px) {
   .admin-panel {
