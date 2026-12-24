@@ -40,10 +40,13 @@ const (
 	FooterSize  = 48
 
 	MethodStore byte = 0
-	// MethodZstd stores a chunked-zstd entry: a small chunk header/table
-	// followed by one independent zstd frame per chunk (a single chunk for
-	// entries up to ZstdChunkSize). Range reads decode only the chunks needed.
+	// MethodZstd stores chunked zstd frames (one independent frame per chunk);
+	// chunk metadata lives in the index entry.
 	MethodZstd byte = 1
+
+	// entryFlagChunked marks index entries followed by chunkSize and per-chunk
+	// compressed sizes (reserved byte bit0 in the fixed index entry).
+	entryFlagChunked byte = 1 << 0
 
 	FlagIndexZstd uint32 = 1 << 0
 
@@ -218,20 +221,21 @@ func EncodeIndex(entries []Entry) []byte {
 	for _, e := range sorted {
 		buf = binary.LittleEndian.AppendUint16(buf, uint16(len(e.Name)))
 		buf = append(buf, e.Name...)
-		buf = append(buf, e.Method, 0)
+		flags := byte(0)
+		if e.Method == MethodZstd {
+			flags = entryFlagChunked
+		}
+		buf = append(buf, e.Method, flags)
 		buf = binary.LittleEndian.AppendUint64(buf, uint64(e.Offset))
 		buf = binary.LittleEndian.AppendUint64(buf, uint64(e.CompSize))
 		buf = binary.LittleEndian.AppendUint64(buf, uint64(e.Size))
 		buf = binary.LittleEndian.AppendUint32(buf, e.CRC32)
 		buf = binary.LittleEndian.AppendUint64(buf, uint64(e.ModTime))
-		chunkSize := e.ChunkSize
-		if e.Method != MethodZstd {
-			chunkSize = 0
-		}
-		buf = binary.LittleEndian.AppendUint32(buf, chunkSize)
-		buf = binary.LittleEndian.AppendUint32(buf, uint32(len(e.Chunks)))
-		for _, chunk := range e.Chunks {
-			buf = binary.LittleEndian.AppendUint32(buf, chunk)
+		if flags&entryFlagChunked != 0 {
+			buf = binary.LittleEndian.AppendUint32(buf, e.ChunkSize)
+			for _, chunk := range e.Chunks {
+				buf = binary.LittleEndian.AppendUint32(buf, chunk)
+			}
 		}
 	}
 	return buf
@@ -291,11 +295,11 @@ func ParseIndexStream(r io.Reader, rawSize, dataStart, dataLimit int64) (*Index,
 	if count < 0 || count > MaxEntries {
 		return nil, ErrCorrupt
 	}
-	// Each entry needs at least 49 bytes (2-byte name length, 1-byte name,
-	// method/reserved, offset, compSize, size, crc32, modTime, chunkSize,
-	// chunkCount). Validate against the declared uncompressed size before
-	// growing the slice.
-	if int64(count) > (rawSize-4)/49 {
+	// Each entry needs at least 41 bytes (2-byte name length, 1-byte name,
+	// method/flags, offset, compSize, size, crc32, modTime); zstd entries add
+	// chunkSize and compressed chunk sizes afterwards. Validate against the
+	// declared uncompressed size before growing the slice.
+	if int64(count) > (rawSize-4)/41 {
 		return nil, ErrCorrupt
 	}
 	capHint := count
@@ -330,7 +334,7 @@ func ParseIndexStream(r io.Reader, rawSize, dataStart, dataLimit int64) (*Index,
 			return nil, err
 		}
 		method := fixed[0]
-		// fixed[1] is reserved for future flags.
+		flags := fixed[1]
 		offset := int64(binary.LittleEndian.Uint64(fixed[2:10]))
 		compSize := int64(binary.LittleEndian.Uint64(fixed[10:18]))
 		size := int64(binary.LittleEndian.Uint64(fixed[18:26]))
@@ -339,35 +343,40 @@ func ParseIndexStream(r io.Reader, rawSize, dataStart, dataLimit int64) (*Index,
 		if method != MethodStore && method != MethodZstd {
 			return nil, ErrCorrupt
 		}
+		if flags&^entryFlagChunked != 0 {
+			return nil, ErrCorrupt
+		}
 		if offset < dataStart || compSize < 0 || size < 0 || offset > dataLimit-compSize {
 			return nil, ErrCorrupt
 		}
-		var extra [8]byte
-		if err := dec.readFull(extra[:]); err != nil {
-			return nil, err
-		}
-		chunkSize := binary.LittleEndian.Uint32(extra[0:4])
-		chunkCount := binary.LittleEndian.Uint32(extra[4:8])
 		e := Entry{
 			Name: name, Method: method, Offset: offset, CompSize: compSize,
-			Size: size, CRC32: crc, ModTime: modTime, ChunkSize: chunkSize,
+			Size: size, CRC32: crc, ModTime: modTime,
 		}
 		switch method {
 		case MethodStore:
-			if compSize != size || chunkSize != 0 || chunkCount != 0 {
+			if flags != 0 || compSize != size {
 				return nil, ErrCorrupt
 			}
 		case MethodZstd:
-			if size <= 0 || chunkSize == 0 || chunkSize > 1<<30 || chunkCount == 0 || chunkCount > maxChunkCount {
+			if flags != entryFlagChunked || size <= 0 {
+				return nil, ErrCorrupt
+			}
+			chunkSize, err := dec.uint32()
+			if err != nil {
+				return nil, err
+			}
+			if chunkSize == 0 || chunkSize > 1<<30 {
 				return nil, ErrCorrupt
 			}
 			expectedCount := (size + int64(chunkSize) - 1) / int64(chunkSize)
-			if expectedCount != int64(chunkCount) || int64(chunkCount)*4 > dec.remaining {
+			if expectedCount <= 0 || expectedCount > maxChunkCount || expectedCount*4 > dec.remaining {
 				return nil, ErrCorrupt
 			}
+			e.ChunkSize = chunkSize
 			start := len(chunkBacking)
 			var total int64
-			for c := uint32(0); c < chunkCount; c++ {
+			for c := int64(0); c < expectedCount; c++ {
 				cs, err := dec.uint32()
 				if err != nil {
 					return nil, err

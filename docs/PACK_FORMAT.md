@@ -62,22 +62,24 @@ uint32 count
     uint16 nameLen
     [nameLen]byte name
     uint8  method        // 0 = store，1 = zstd（分块格式）
-    uint8  reserved      // 0
+    uint8  flags         // bit0 = 1 表示 zstd 条目后有 chunkSize 与分块大小表；store 为 0
     uint64 offset        // 数据区中的起始偏移（从文件头开始计）
     uint64 compSize      // 数据区中实际占用字节数
     uint64 size          // 解压后字节数
     uint32 crc32         // 解压后内容的 IEEE CRC32
     int64  modTime       // Unix 秒
-    uint32 chunkSize     // zstd 条目的原始分块大小；store 条目为 0
-    uint32 chunkCount    // zstd 条目分块数；store 条目为 0
-    [chunkCount]uint32 chunkCompSize // 仅 zstd：每块压缩后字节数，总和等于 compSize
+    // 仅 zstd 条目（flags bit0=1）继续读取：
+    uint32 chunkSize     // 原始分块大小
+    [ceil(size/chunkSize)]uint32 chunkCompSize // 每块压缩后字节数，总和等于 compSize
 ```
+
+`store` 条目在固定字段后直接结束，不携带任何 chunk 字段；`chunkCount` 不落盘，读取时由 `ceil(size/chunkSize)` 推导并校验。
 
 约束与校验：
 
 - `count <= 1000000`，索引解压后不超过 256 MiB；解析前先按索引长度校验声明条目数（每条至少 41 字节）再分配内存，避免小体积畸形索引触发大分配。
 - **分块/流式解析**：索引区通过 `packChunkReader` 按固定 1 MiB 分块 Range 读取（本地包为 `SectionReader`，S3 为多次 1 MiB Range GET），经 64 KiB 缓冲流式解压（如启用）并逐条解析；全过程中不保存完整的压缩索引字节或解压索引字节，只保留解析后的条目表（路径字符串 + 定长条目结构）。CRC32 在流式读取存储字节时同步计算，解析结束后校验长度和 CRC。查表与列目录直接对有序条目做二分查找，不再维护额外的 `map`/名称数组副本。
-- 路径读取后再次按安全规则校验；重复路径、越界偏移（必须满足 `dataStart <= offset` 且 `offset + compSize <= indexOffset`）、未知 method、`store` 条目 `compSize != size` 或带分块信息均视为损坏；`zstd` 条目要求 `chunkSize > 0`、`chunkCount == ceil(size/chunkSize)`、每块压缩大小非零且总和等于 `compSize`。分块表随索引一起加载，读取条目时无需额外前缀读取；格式不保留旧版单帧整条 zstd 兼容路径。
+- 路径读取后再次按安全规则校验；重复路径、越界偏移（必须满足 `dataStart <= offset` 且 `offset + compSize <= indexOffset`）、未知 method/flags、`store` 条目 `compSize != size` 或 flags 非 0 均视为损坏；`zstd` 条目要求 flags bit0=1、`chunkSize > 0`、按 `ceil(size/chunkSize)` 推导的块数读取完整分块表、每块压缩大小非零且总和等于 `compSize`。分块表随索引一起加载，读取条目时无需额外前缀读取；格式不保留旧版单帧整条 zstd 兼容路径。
 - 解析完成后按路径排序并建立查表；`List` 通过对有序路径做前缀二分查找得到直接子目录和文件，不额外存储目录树。
 - 每个条目的内容 CRC32 用于生成 ETag（`W/"p-<crc>-<size>"`）；热读路径不会每个请求重新校验全文 CRC。
 

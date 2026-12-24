@@ -543,3 +543,38 @@ func TestPrepareEntrySharesInFlightCompression(t *testing.T) {
 		t.Fatal("duplicate Data mismatch")
 	}
 }
+
+func TestIndexChunkFieldsOnlyForZstd(t *testing.T) {
+	store := Entry{Name: "a", Method: MethodStore, Offset: 64, CompSize: 3, Size: 3}
+	zstdEntry := Entry{
+		Name: "b", Method: MethodZstd, Offset: 67, CompSize: 30, Size: 200,
+		ChunkSize: 100, Chunks: []uint32{14, 16},
+	}
+	raw := EncodeIndex([]Entry{store, zstdEntry})
+	// 4-byte count + store entry (2+1+38) + zstd entry (2+1+38 + chunkSize4 + 2*chunk4).
+	want := 4 + (2 + 1 + 38) + (2 + 1 + 38 + 4 + 8)
+	if len(raw) != want {
+		t.Fatalf("raw index len = %d, want %d (store entries must not carry chunk fields)", len(raw), want)
+	}
+	idx, err := ParseIndexStream(bytes.NewReader(raw), int64(len(raw)), 64, 1000)
+	if err != nil {
+		t.Fatal(err)
+	}
+	gotStore, _ := idx.Lookup("a")
+	gotZstd, _ := idx.Lookup("b")
+	if gotStore == nil || len(gotStore.Chunks) != 0 || gotStore.ChunkSize != 0 {
+		t.Fatalf("store entry = %+v", gotStore)
+	}
+	if gotZstd == nil || gotZstd.ChunkSize != 100 || len(gotZstd.Chunks) != 2 || gotZstd.Chunks[0] != 14 || gotZstd.Chunks[1] != 16 {
+		t.Fatalf("zstd entry = %+v", gotZstd)
+	}
+	// Malformed: zstd flag missing / wrong chunk count derived from size.
+	bad := append([]byte(nil), raw...)
+	// Locate the zstd entry's flags byte: 4 + 41 + 2(nameLen)+1(name)+1(method) = 49? compute offset
+	// Header: count(4) + store(2+1+38=41) + nameLen(2) + name(1) + method(1) + flags(1)
+	flagsOff := 4 + 41 + 2 + 1 + 1
+	bad[flagsOff] = 0
+	if _, err := ParseIndexStream(bytes.NewReader(bad), int64(len(bad)), 64, 1000); !errors.Is(err, ErrCorrupt) {
+		t.Fatalf("missing chunk flag error = %v", err)
+	}
+}
