@@ -2,7 +2,7 @@
 import { computed, onMounted, ref } from "vue";
 import { useRoute, useRouter } from "vue-router";
 import { ElMessage, ElMessageBox } from "element-plus";
-import { ArrowLeft, Refresh, Warning } from "@element-plus/icons-vue";
+import { ArrowLeft, Files, Refresh, Warning } from "@element-plus/icons-vue";
 import { api } from "../api";
 import { usePagination } from "../pagination";
 import type { SaveMeta, Snapshot, Revision } from "../types";

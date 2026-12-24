@@ -382,8 +382,26 @@ func newZipGameFS(src packSource, cache *packRuntimeCache, webPrefix string, cac
 }
 
 type sevenzipArchive struct {
-	reader *sevenzip.Reader
-	files  map[string]*sevenzip.File
+	reader    *sevenzip.Reader
+	files     map[string]*sevenzip.File
+	closer    io.Closer
+	closeOnce sync.Once
+	closeErr  error
+}
+
+// Close releases the backing reader of a cached archive (a local *os.File for
+// local archives). Cached archives are closed when evicted or when the runtime
+// cache is cleared.
+func (a *sevenzipArchive) Close() error {
+	if a == nil {
+		return nil
+	}
+	a.closeOnce.Do(func() {
+		if a.closer != nil {
+			a.closeErr = a.closer.Close()
+		}
+	})
+	return a.closeErr
 }
 
 func buildSevenzipArchiveIndex(zr *sevenzip.Reader) map[string]*sevenzip.File {
@@ -461,19 +479,20 @@ func (p *packGameFS) sevenzipArchive(ctx context.Context, idx *packIndex) (*seve
 			return archive, func() error { return nil }, nil
 		}
 		// The cached reader may outlive the request that created it, so it must
-		// not be bound to that request's cancellation/deadline. Local files are
-		// kept open (closed by the runtime's file finalizer once evicted); S3
-		// sources use range reads.
+		// not be bound to that request's cancellation/deadline. Local files stay
+		// open while cached and are closed when evicted/cleared; S3 sources use
+		// range reads.
 		readerCtx := context.WithoutCancel(ctx)
-		ra, _, err := openPackSourceReaderAt(readerCtx, p.src, meta, version)
+		ra, closer, err := openPackSourceReaderAt(readerCtx, p.src, meta, version)
 		if err != nil {
 			return nil, nil, err
 		}
 		zr, err := sevenzip.NewReader(ra, meta.Size)
 		if err != nil {
+			_ = closer.Close()
 			return nil, nil, normalizeIndexError(err)
 		}
-		archive := &sevenzipArchive{reader: zr, files: buildSevenzipArchiveIndex(zr)}
+		archive := &sevenzipArchive{reader: zr, files: buildSevenzipArchiveIndex(zr), closer: closer}
 		p.cache.sevenz.Put(key, archive, 1)
 		return archive, func() error { return nil }, nil
 	}

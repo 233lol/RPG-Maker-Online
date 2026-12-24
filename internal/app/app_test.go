@@ -76,6 +76,7 @@ func newTestEnvWithStore(t *testing.T, open func(dataDir string) (*Store, error)
 	if err != nil {
 		t.Fatal(err)
 	}
+	t.Cleanup(func() { app.clearGameCaches() })
 	env := &testEnv{t: t, app: app, store: st, cfg: cfg, gameDir: gameDir}
 	return env
 }

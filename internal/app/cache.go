@@ -54,6 +54,11 @@ type lruCache[K comparable, V any] struct {
 	misses      int64
 	evictions   int64
 	expirations int64
+	// onRemove, when set, is called for every value leaving the cache
+	// (expiration, eviction, delete, overwrite, clear). It is invoked while
+	// the cache lock is held, so it must be quick and must not call back into
+	// the cache.
+	onRemove func(V)
 }
 
 func newLRUCache[K comparable, V any](maxEntries int, maxBytes int64, ttl time.Duration) *lruCache[K, V] {
@@ -79,6 +84,9 @@ func (c *lruCache[K, V]) removeElement(el *list.Element) {
 	delete(c.items, item.key)
 	c.bytes -= item.size
 	c.ll.Remove(el)
+	if c.onRemove != nil {
+		c.onRemove(item.value)
+	}
 }
 
 func (c *lruCache[K, V]) Get(key K) (V, bool) {
@@ -123,12 +131,16 @@ func (c *lruCache[K, V]) Put(key K, value V, size int64) bool {
 	}
 	if el, ok := c.items[key]; ok {
 		item := el.Value.(*lruItem[K, V])
+		old := item.value
 		c.bytes -= item.size
 		item.value = value
 		item.size = size
 		item.expiresAt = expiresAt
 		c.bytes += size
 		c.ll.MoveToFront(el)
+		if c.onRemove != nil {
+			c.onRemove(old)
+		}
 	} else {
 		item := &lruItem[K, V]{key: key, value: value, size: size, expiresAt: expiresAt}
 		el := c.ll.PushFront(item)
@@ -168,6 +180,11 @@ func (c *lruCache[K, V]) Clear() {
 	}
 	c.mu.Lock()
 	defer c.mu.Unlock()
+	if c.onRemove != nil {
+		for _, el := range c.items {
+			c.onRemove(el.Value.(*lruItem[K, V]).value)
+		}
+	}
 	c.items = make(map[K]*list.Element)
 	c.ll.Init()
 	c.bytes = 0

@@ -1,6 +1,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import { installStorageScope, logicalIDBName } from "../src/scope_storage.ts";
+import { installFakeIDB } from "./fake_idb.ts";
 
 function fakeStorage() {
   const map = new Map<string, string>();
@@ -52,10 +53,10 @@ function fakeIDB() {
   };
 }
 
-function makeEnv() {
+function makeEnv(explicitIDB?: any) {
   const rawLocal = fakeStorage();
   const rawSession = fakeStorage();
-  const rawIDB = fakeIDB();
+  const rawIDB = explicitIDB ?? fakeIDB();
   const events: string[] = [];
   const win: any = { dispatchEvent: (ev: any) => (events.push(String(ev.type)), true) };
   const reset = () => {
@@ -135,4 +136,248 @@ test("path-mode storage scope prefixes localStorage and sessionStorage per game"
     installStorageScope("g1", "");
     assert.equal(env.win.localStorage, hostLocal);
   });
+});
+
+function settledRequest(req: any): Promise<any> {
+  return new Promise((resolve, reject) => {
+    req.onsuccess = () => resolve(req);
+    req.onerror = () => reject(new Error("request failed"));
+  });
+}
+
+test("scoped IndexedDB wraps requests, connections, transactions and databases", async () => {
+  const idb = installFakeIDB();
+  const prevWindow = (globalThis as any).window;
+  const env = makeEnv(idb.factory);
+  try {
+    const rawDb = idb.createDB("rmo:g:g1:plugin_db", 1);
+    rawDb.createObjectStore("store", {});
+    installStorageScope("g1", "/play/g1");
+    const scoped: any = env.win.indexedDB;
+    assert.notEqual(scoped, idb.factory);
+
+    const req = scoped.open("plugin_db", 2);
+    req.custom = 5;
+    assert.equal(req.custom, 5);
+    const bound = req.addEventListener;
+    assert.equal(req.addEventListener, bound);
+    const settled = await settledRequest(req);
+    const db1 = settled.result;
+    assert.equal(settled.result, db1);
+    assert.equal(db1.name, "plugin_db");
+    assert.equal(rawDb.name, "rmo:g:g1:plugin_db");
+    assert.equal(idb.factory.openCalls[0].name, "rmo:g:g1:plugin_db");
+    assert.equal(idb.factory.openCalls[0].version, 2);
+    assert.equal(rawDb.version, 2);
+
+    const callsTx: any[] = [];
+    const origTx = rawDb.transaction.bind(rawDb);
+    (rawDb as any).transaction = (...args: any[]) => {
+      callsTx.push(args);
+      return origTx(...args);
+    };
+    assert.equal(db1.transaction, db1.transaction);
+    const tx = db1.transaction("store");
+    assert.equal(tx.db, db1);
+    const tx2 = db1.transaction("store", "readwrite", { durability: "relaxed" });
+    assert.equal(tx2.db, db1);
+    assert.deepEqual(callsTx, [["store"], ["store", "readwrite", { durability: "relaxed" }]]);
+    assert.equal(tx.objectStore, tx.objectStore);
+    assert.equal(tx.objectStore("store").name, "store");
+    tx.custom = 7;
+    assert.equal(tx.custom, 7);
+
+    const closeFn = db1.close;
+    assert.equal(db1.close, closeFn);
+    db1.customProp = 9;
+    assert.equal((rawDb as any).customProp, 9);
+
+    const dreq = scoped.deleteDatabase("old_db");
+    await settledRequest(dreq);
+    assert.ok(idb.factory.deleteCalls.includes("rmo:g:g1:old_db"));
+    const delReq = scoped.deleteDatabase("gone");
+    const delSettled = await settledRequest(delReq);
+    assert.equal(delSettled.result, undefined);
+
+    idb.createDB("rmo:g:g1:other", 3);
+    idb.createDB("unscoped", 1);
+    assert.deepEqual(await scoped.databases(), [
+      { name: "plugin_db", version: 2 },
+      { name: "other", version: 3 },
+    ]);
+    assert.equal(scoped.cmp("a", "b"), -1);
+
+    (idb.factory as any).customValue = 42;
+    (idb.factory as any).customFn = function (this: any) {
+      return this === idb.factory;
+    };
+    assert.equal(scoped.customValue, 42);
+    assert.equal(scoped.customFn(), true);
+    assert.equal(logicalIDBName("rmo:g:g1:plugin_db"), "plugin_db");
+    assert.equal(logicalIDBName("rmo:g:g2:other"), "rmo:g:g2:other");
+  } finally {
+    if (prevWindow === undefined) delete (globalThis as any).window;
+    else (globalThis as any).window = prevWindow;
+    idb.uninstall();
+  }
+});
+
+test("installStorageScope falls back to prototype patching and property getters", async () => {
+  const idb = installFakeIDB();
+  const prevWindow = (globalThis as any).window;
+  const prevWarn = console.warn;
+  const prevDefine = Object.defineProperty;
+  const warnings: string[] = [];
+  console.warn = (...args: any[]) => warnings.push(args.join(" "));
+  const proto = (globalThis as any).IDBFactory.prototype;
+  const orig = { open: proto.open, deleteDatabase: proto.deleteDatabase, databases: proto.databases };
+  const origFactory = (globalThis as any).IDBFactory;
+  try {
+    const backing = new Map<string, string>();
+    const rawLocal = {
+      get length() { return backing.size; },
+      key(i: number) { return Array.from(backing.keys())[i] ?? null; },
+      getItem(k: string) { return backing.get(k) ?? null; },
+      setItem(k: string, v: string) { backing.set(k, String(v)); },
+      removeItem(k: string) { backing.delete(k); },
+      clear() { backing.clear(); },
+    };
+    const win: any = { dispatchEvent: () => true, localStorage: rawLocal };
+    Object.defineProperty(win, "indexedDB", { value: idb.factory, configurable: false, writable: false });
+    let failedValueDefine = false;
+    Object.defineProperty = function (obj: any, prop: any, desc: any) {
+      if (obj === win && prop === "localStorage" && "value" in desc && !failedValueDefine) {
+        failedValueDefine = true;
+        throw new Error("cannot define value");
+      }
+      return prevDefine.call(Object, obj, prop, desc);
+    };
+    (globalThis as any).window = win;
+    installStorageScope("g9", "/play/g9");
+    Object.defineProperty = prevDefine;
+    assert.equal(failedValueDefine, true);
+    const scopedLocal: any = win.localStorage;
+    assert.equal(typeof scopedLocal.getItem, "function");
+    scopedLocal.setItem("k", "v");
+    assert.equal(scopedLocal.getItem("k"), "v");
+
+    const req = idb.factory.open("db1");
+    const settled = await settledRequest(req);
+    assert.equal(settled.result.name, "db1");
+    assert.equal(idb.factory.openCalls[0].name, "rmo:g:g9:db1");
+    const dreq = idb.factory.deleteDatabase("db2");
+    await settledRequest(dreq);
+    assert.ok(idb.factory.deleteCalls.includes("rmo:g:g9:db2"));
+    idb.createDB("rmo:g:g1:other", 2);
+    idb.createDB("rmo:g:g9:mine", 1);
+    const dbs = await idb.factory.databases();
+    assert.ok(dbs.some((d: any) => d.name === "mine"));
+    assert.equal(dbs.some((d: any) => d.name.includes("g1")), false);
+
+    // Both property definitions blocked: warn and keep going.
+    const badWin: any = { dispatchEvent: () => true, sessionStorage: {} };
+    prevDefine(badWin, "localStorage", {
+      get() {
+        return { getItem: () => null };
+      },
+      configurable: false,
+    });
+    prevDefine(badWin, "indexedDB", { value: idb.factory, configurable: false, writable: false });
+    delete (globalThis as any).IDBFactory;
+    (globalThis as any).window = badWin;
+    installStorageScope("gb", "/play/gb");
+    assert.ok(warnings.some((w) => /failed to scope localStorage/.test(w)));
+    assert.ok(warnings.some((w) => /failed to scope indexedDB/.test(w)));
+  } finally {
+    Object.defineProperty = prevDefine;
+    proto.open = orig.open;
+    proto.deleteDatabase = orig.deleteDatabase;
+    proto.databases = orig.databases;
+    if (origFactory === undefined) delete (globalThis as any).IDBFactory;
+    else (globalThis as any).IDBFactory = origFactory;
+    console.warn = prevWarn;
+    if (prevWindow === undefined) delete (globalThis as any).window;
+    else (globalThis as any).window = prevWindow;
+    idb.uninstall();
+  }
+});
+
+test("scoped storage tolerates throwing backends, dispatch errors and missing window", () => {
+  const prevWindow = (globalThis as any).window;
+  const map = new Map<string, string>();
+  const state = { throwAll: false, throwRemove: false };
+  const raw: any = {
+    get length() {
+      if (state.throwAll) throw new Error("blocked");
+      return map.size;
+    },
+    key(i: number) {
+      if (state.throwAll) throw new Error("blocked");
+      return Array.from(map.keys())[i] ?? null;
+    },
+    getItem(k: string) {
+      return map.get(k) ?? null;
+    },
+    setItem(k: string, v: string) {
+      map.set(k, v);
+    },
+    removeItem(k: string) {
+      if (state.throwRemove) throw new Error("remove failed");
+      map.delete(k);
+    },
+    clear() {
+      map.clear();
+    },
+  };
+  const events: string[] = [];
+  const win: any = {
+    localStorage: raw,
+    sessionStorage: raw,
+    dispatchEvent(ev: any) {
+      events.push(ev.type);
+      throw new Error("dispatch failed");
+    },
+  };
+  (globalThis as any).window = win;
+  try {
+    installStorageScope("gt", "/play/gt");
+    const local: any = win.localStorage;
+    {
+      state.throwAll = true;
+      assert.equal(local.length, 0);
+      assert.equal(local.key(0), null);
+      assert.doesNotThrow(() => local.clear());
+      state.throwAll = false;
+    }
+    assert.ok(events.includes("__rmo-localstorage-cleared"));
+    events.length = 0;
+    assert.doesNotThrow(() => local.setItem("a", "1"));
+    assert.deepEqual(events, ["__rmo-storage-changed"]);
+    assert.equal(map.get("rmo:g:gt:a"), "1");
+    state.throwRemove = true;
+    assert.doesNotThrow(() => local.clear());
+    assert.ok(events.includes("__rmo-localstorage-cleared"));
+    state.throwRemove = false;
+    map.set("rmo:g:gt:b", "2");
+    delete local.b;
+    assert.equal("b" in local, false);
+
+    // Missing storage objects are harmless.
+    const emptyWin: any = { dispatchEvent: () => true, localStorage: null, sessionStorage: null, indexedDB: null };
+    (globalThis as any).window = emptyWin;
+    assert.doesNotThrow(() => installStorageScope("g-empty", "/play/g-empty"));
+
+    // Without a window object, notifications are skipped.
+    win.localStorage = raw;
+    win.sessionStorage = raw;
+    (globalThis as any).window = win;
+    installStorageScope("g-off", "/play/g-off");
+    const local2: any = win.localStorage;
+    delete (globalThis as any).window;
+    assert.doesNotThrow(() => local2.setItem("x", "1"));
+    assert.equal(map.get("rmo:g:g-off:x"), "1");
+  } finally {
+    if (prevWindow === undefined) delete (globalThis as any).window;
+    else (globalThis as any).window = prevWindow;
+  }
 });

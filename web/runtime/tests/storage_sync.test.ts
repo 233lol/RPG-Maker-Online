@@ -1,6 +1,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import { StorageSyncer, decodeValue, encodeValue, encodeValueAsync, storeTokenOfKey, utf8ByteLength } from "../src/storage_sync.ts";
+import { installFakeIDB, microtask } from "./fake_idb.ts";
 
 function installLocalStorage(opts: { failKey?: string } = {}) {
   const store = new Map<string, string>();
@@ -578,5 +579,678 @@ test("installLocalStorageHook dispatches storage events once", () => {
     else (globalThis as any).localStorage = prevLocal;
     if (prevStorage === undefined) delete (globalThis as any).Storage;
     else (globalThis as any).Storage = prevStorage;
+  }
+});
+
+// ---------- extended coverage ----------
+
+function installFakeEnv() {
+  const listeners = new Map<string, Function[]>();
+  const docListeners = new Map<string, Function[]>();
+  const timers = new Map<number, { fn: Function; ms: number }>();
+  let nextId = 1;
+  const win: any = {
+    addEventListener(type: string, fn: Function) {
+      listeners.set(type, [...(listeners.get(type) || []), fn]);
+    },
+    removeEventListener(type: string, fn: Function) {
+      listeners.set(
+        type,
+        (listeners.get(type) || []).filter((f) => f !== fn)
+      );
+    },
+    dispatchEvent(ev: any) {
+      for (const fn of listeners.get(ev.type) || []) fn(ev);
+      return true;
+    },
+    setTimeout(fn: Function, ms: number) {
+      const id = nextId++;
+      timers.set(id, { fn, ms });
+      return id;
+    },
+    clearTimeout(id: number) {
+      timers.delete(id);
+    },
+  };
+  const doc: any = {
+    visibilityState: "visible",
+    hidden: false,
+    addEventListener(type: string, fn: Function) {
+      docListeners.set(type, [...(docListeners.get(type) || []), fn]);
+    },
+    removeEventListener(type: string, fn: Function) {
+      docListeners.set(
+        type,
+        (docListeners.get(type) || []).filter((f) => f !== fn)
+      );
+    },
+  };
+  return {
+    win,
+    doc,
+    listeners,
+    docListeners,
+    timers,
+    fire(type: string, ev: any = { type }) {
+      for (const fn of listeners.get(type) || []) fn(ev);
+    },
+    fireDoc(type: string, ev: any = { type }) {
+      for (const fn of docListeners.get(type) || []) fn(ev);
+    },
+  };
+}
+
+test("async storage codec preserves named blobs and complex containers", async () => {
+  const blob = new Blob([new Uint8Array([9, 8])], { type: "application/octet-stream" });
+  (blob as any).name = "save.dat";
+  const encoded = JSON.parse(
+    JSON.stringify(
+      await encodeValueAsync({
+        blob,
+        map: new Map<any, any>([[1, new Set<any>(["a", { b: [9n] }])]]),
+        arr: [new Date(7), /x/g, new Uint8Array([1, 2])],
+      })
+    )
+  );
+  assert.equal(encoded.v.blob.$rmo, "blob");
+  assert.equal(encoded.v.blob.f, "save.dat");
+  assert.equal(encoded.v.blob.t, "application/octet-stream");
+  assert.equal(encoded.v.map.$rmo, "map");
+  const decoded = decodeValue(encoded);
+  assert.ok(decoded.map instanceof Map);
+  assert.ok(decoded.map.get(1) instanceof Set);
+  assert.equal(decoded.arr[0].getTime(), 7);
+  assert.equal(decoded.arr[1].flags, "g");
+  assert.deepEqual(Array.from(decoded.arr[2]), [1, 2]);
+
+  assert.equal(storeTokenOfKey("idbmeta:"), null);
+  assert.equal(storeTokenOfKey("idbmeta:a/b/c"), "a/b/c");
+  assert.equal(storeTokenOfKey("idb:noslash"), null);
+  assert.equal(storeTokenOfKey("idb:dbonly"), null);
+  assert.equal(storeTokenOfKey("idb:a/b"), "a/b");
+});
+
+test("pollIDB scans stores, pushes changes incrementally and suppresses incomplete deletions", async () => {
+  const idb = installFakeIDB();
+  installLocalStorage();
+  const calls: any[] = [];
+  const prevFetch = (globalThis as any).fetch;
+  try {
+    const db = idb.createDB("localforage", 1);
+    const st = db.createObjectStore("keyvalue", {});
+    st.put({ n: 1, d: new Date(10), map: new Map([["a", 1]]) }, "k1");
+    st.put("hello", "k2");
+    const skipDb = idb.createDB("rmo-journal", 1);
+    skipDb.createObjectStore("entries", { keyPath: "name" });
+    const skip2 = idb.createDB("__rmo_internal", 1);
+    skip2.createObjectStore("x", {});
+    (globalThis as any).fetch = async (_url: string, init: any) => {
+      const body = JSON.parse(init.body);
+      calls.push({ body });
+      return {
+        ok: true,
+        status: 200,
+        json: async () => ({
+          applied: body.changes.map((c: any) => ({
+            key: c.key,
+            value: c.value ?? "",
+            version: c.base_version + 1,
+            deleted: c.value === null,
+          })),
+          conflicts: [],
+        }),
+      };
+    };
+    const warnings: string[] = [];
+    const syncer = new StorageSyncer({ apiBase: "/_rmo/api", storage: [] });
+    syncer.onWarn = (m) => warnings.push(m);
+    await (syncer as any).restoreIDB();
+    (syncer as any).idbReady = true;
+
+    assert.equal(await (syncer as any).pollIDB(), true);
+    assert.equal(calls.length, 1);
+    const keys1 = calls[0].body.changes.map((c: any) => c.key);
+    assert.ok(keys1.includes("idbmeta:localforage/keyvalue"));
+    assert.ok(keys1.includes('idb:localforage/keyvalue/%22k1%22'));
+    assert.ok(keys1.includes('idb:localforage/keyvalue/%22k2%22'));
+    assert.equal(keys1.some((k: string) => k.includes("rmo-journal")), false);
+    assert.equal(syncer.status().entries, 3);
+    assert.ok(syncer.status().lastSyncedAt > 0);
+    assert.equal(await (syncer as any).pollIDB(), false);
+
+    st.put("v2", "k3");
+    (syncer as any).onIDBChanged({ detail: { db: "localforage", store: "keyvalue" } });
+    assert.equal((syncer as any).dirtyIDBStores.has("localforage/keyvalue"), true);
+    assert.equal(await (syncer as any).pollIDB(), true);
+    assert.deepEqual(
+      calls[1].body.changes.map((c: any) => c.key),
+      ['idb:localforage/keyvalue/%22k3%22']
+    );
+
+    st.delete("k2");
+    (syncer as any).idbFullScanNeeded = true;
+    assert.equal(await (syncer as any).pollIDB(), true);
+    const delChange = calls[2].body.changes.find((c: any) => c.key === 'idb:localforage/keyvalue/%22k2%22');
+    assert.equal(delChange.value, null);
+    assert.equal(delChange.base_version, 1);
+    assert.equal(syncer.status().entries, 3);
+
+    st.put("x".repeat(200), "k4");
+    (syncer as any).maxValueBytes = 50;
+    (syncer as any).idbFullScanNeeded = true;
+    const callsBefore = calls.length;
+    await (syncer as any).pollIDB();
+    assert.equal(calls.length, callsBefore);
+    assert.ok(warnings.some((w) => /IndexedDB/.test(w) && /k4/.test(w)));
+  } finally {
+    if (prevFetch === undefined) delete (globalThis as any).fetch;
+    else (globalThis as any).fetch = prevFetch;
+    idb.uninstall();
+  }
+});
+
+test("restoreIDB recreates stores, applies metadata and honors deletions", async () => {
+  const idb = installFakeIDB();
+  const { store } = installLocalStorage();
+  const prevFetch = (globalThis as any).fetch;
+  try {
+    const existing = idb.createDB("app", 1);
+    const existingStore = existing.createObjectStore("items", { keyPath: "id" });
+    existingStore.put({ id: "old" });
+    store.set("__rmo_storage_versions_v1__", JSON.stringify({ "idb:app/items/%22old%22": 1 }));
+    const goodValue = JSON.stringify(encodeValue({ id: "k1", when: new Date(5) }));
+    const badKey = "idb:app/items/%22bad%22";
+    const missingKey = "idb:app/missing/%22x%22";
+    const syncer = new StorageSyncer({
+      apiBase: "/_rmo/api",
+      storage: [
+        { key: "idbmeta:app/items", value: JSON.stringify({ keyPath: "id", autoIncrement: false }), version: 1 },
+        { key: "idb:app/items/%22k1%22", value: goodValue, version: 1 },
+        { key: badKey, value: "not-json", version: 1 },
+        { key: missingKey, value: JSON.stringify(encodeValue({ a: 1 })), version: 1 },
+      ],
+    });
+    await (syncer as any).restoreIDB();
+    const app = idb.database("app");
+    assert.equal(app.version, 2);
+    const items = app.stores.get("items")!;
+    assert.equal(items.records.has("old"), false);
+    assert.equal(items.records.get("k1").when instanceof Date, true);
+    assert.equal(items.records.get("k1").when.getTime(), 5);
+    assert.equal(items.records.has("bad"), false);
+    const missing = app.stores.get("missing")!;
+    assert.equal(missing.keyPath, null);
+    assert.deepEqual(missing.records.get("x"), { a: 1 });
+    assert.equal((syncer as any).unrestoredIDB.has(badKey), true);
+    assert.equal((syncer as any).unrestoredIDB.has(missingKey), false);
+
+    const calls: any[] = [];
+    (globalThis as any).fetch = async (url: string, init?: any) => {
+      const body = JSON.parse(init.body);
+      calls.push({ url, body });
+      return {
+        ok: true,
+        status: 200,
+        json: async () => ({
+          applied: body.changes.map((c: any) => ({
+            key: c.key,
+            value: c.value ?? "",
+            version: c.base_version + 1,
+            deleted: c.value === null,
+          })),
+          conflicts: [],
+        }),
+      };
+    };
+    (syncer as any).idbReady = true;
+    assert.equal(await (syncer as any).pollIDB(), true);
+    assert.equal(calls.length, 1);
+    assert.equal(
+      calls[0].body.changes.some((c: any) => c.key === badKey && c.value === null),
+      false
+    );
+    assert.equal(await (syncer as any).pollIDB(), false);
+    assert.equal(calls.length, 1);
+  } finally {
+    if (prevFetch === undefined) delete (globalThis as any).fetch;
+    else (globalThis as any).fetch = prevFetch;
+    idb.uninstall();
+  }
+});
+
+test("storage push handles conflict fallbacks, async overrides and malformed responses", async () => {
+  const { store } = installLocalStorage();
+  const idb = installFakeIDB();
+  const prevFetch = (globalThis as any).fetch;
+  try {
+    const db = idb.createDB("app", 1);
+    const st = db.createObjectStore("kv", {});
+    st.put("remote", "r1");
+    const calls: any[] = [];
+    let mode = "conflicts";
+    (globalThis as any).fetch = async (_url: string, init: any) => {
+      const body = JSON.parse(init.body);
+      calls.push({ body });
+      if (mode === "conflicts") {
+        return {
+          ok: true,
+          status: 200,
+          json: async () => ({
+            applied: [{ key: "ls:gone", version: 2, deleted: true }],
+            conflicts: [
+              { key: "ls:a", value: "server", version: 2, deleted: false },
+              { key: "ls:unrelated", value: "cloud", version: 4, deleted: false },
+              { key: 'idb:app/kv/%22r1%22', version: 2, deleted: true },
+            ],
+          }),
+        };
+      }
+      if (mode === "async") {
+        if (body.changes.some((c: any) => c.key === "ls:b" && c.base_version === 2)) {
+          return {
+            ok: true,
+            status: 200,
+            json: async () => ({ applied: [{ key: "ls:b", value: "localb", version: 3 }], conflicts: [] }),
+          };
+        }
+        return {
+          ok: true,
+          status: 200,
+          json: async () => ({
+            applied: [],
+            conflicts: [
+              { key: "ls:del", value: "serverdel", version: 3, deleted: false },
+              { key: "ls:removed", version: 4, deleted: true },
+              { key: "ls:b", value: "srv", version: 2, deleted: false },
+            ],
+          }),
+        };
+      }
+      if (mode === "badjson") {
+        return {
+          ok: true,
+          status: 200,
+          json: async () => {
+            throw new Error("bad");
+          },
+        };
+      }
+      return { ok: false, status: 429, json: async () => ({}) };
+    };
+    const warnings: string[] = [];
+    const seen: any[] = [];
+    const syncer = new StorageSyncer({
+      apiBase: "/_rmo/api",
+      storage: [
+        { key: "ls:gone", value: "bye", version: 1 },
+        { key: "ls:a", value: "old", version: 1 },
+        { key: 'idb:app/kv/%22r1%22', value: JSON.stringify(encodeValue("remote")), version: 1 },
+      ],
+    });
+    syncer.onWarn = (m) => warnings.push(m);
+    syncer.onConflict = (c) => {
+      seen.push(c);
+      throw new Error("no");
+    };
+    store.set("gone", "bye");
+    store.set("a", "local");
+    store.set("unrelated", "mine");
+    await (syncer as any).push([{ key: "ls:a", value: "local", base_version: 1 }]);
+    assert.equal(store.get("a"), "server");
+    assert.equal(store.get("unrelated"), "cloud");
+    assert.equal(seen.length, 1);
+    assert.equal(st.records.has("r1"), false);
+    assert.match(warnings.join("\n"), /3 个键与云端冲突/);
+    assert.equal(syncer.status().entries, 2);
+
+    mode = "async";
+    const asyncSyncer = new StorageSyncer({
+      apiBase: "/_rmo/api",
+      storage: [{ key: "ls:b", value: "old", version: 1 }],
+    });
+    asyncSyncer.onConflict = async (c) => c.key === "ls:b";
+    store.set("removed", "here");
+    store.set("b", "localb");
+    await (asyncSyncer as any).push([
+      { key: "ls:del", value: null, base_version: 2 },
+      { key: "ls:b", value: "localb", base_version: 1 },
+    ]);
+    await new Promise((r) => setTimeout(r, 25));
+    assert.equal(store.get("del"), "serverdel");
+    assert.equal(store.has("removed"), false);
+    assert.equal(store.get("b"), "localb");
+    const retryBody = calls.find((c) => c.body.changes.some((x: any) => x.key === "ls:b" && x.base_version === 2));
+    assert.ok(retryBody);
+    assert.equal(asyncSyncer.status().entries, 2);
+
+    mode = "badjson";
+    const badSyncer = new StorageSyncer({ apiBase: "/_rmo/api", storage: [] });
+    await (badSyncer as any).push([{ key: "ls:x", value: "1", base_version: 0 }]);
+    assert.equal(badSyncer.status().lastError, "network");
+
+    mode = "429";
+    const rateWarnings: string[] = [];
+    const rateSyncer = new StorageSyncer({ apiBase: "/_rmo/api", storage: [] });
+    rateSyncer.onWarn = (m) => rateWarnings.push(m);
+    await (rateSyncer as any).push([{ key: "ls:x", value: "1", base_version: 0 }]);
+    assert.match(rateWarnings[0], /HTTP 429/);
+
+    const beforeCalls = calls.length;
+    await badSyncer.push([]);
+    (badSyncer as any).pushing = true;
+    await badSyncer.push([{ key: "ls:x", value: "1", base_version: 0 }]);
+    (badSyncer as any).pushing = false;
+    assert.equal(calls.length, beforeCalls);
+  } finally {
+    if (prevFetch === undefined) delete (globalThis as any).fetch;
+    else (globalThis as any).fetch = prevFetch;
+    idb.uninstall();
+  }
+});
+
+test("storage boot restore removes stale keys and sync start registers event handlers", async () => {
+  const idb = installFakeIDB();
+  const { store } = installLocalStorage();
+  const prevWindow = (globalThis as any).window;
+  const prevDoc = (globalThis as any).document;
+  const prevStorage = (globalThis as any).Storage;
+  const prevBC = (globalThis as any).BroadcastChannel;
+  const env = installFakeEnv();
+  try {
+    (globalThis as any).window = env.win;
+    (globalThis as any).document = env.doc;
+    delete (globalThis as any).Storage;
+    (globalThis as any).BroadcastChannel = undefined;
+    store.set("stale", "old");
+    store.set("__rmo_storage_versions_v1__", JSON.stringify({ "ls:stale": 1 }));
+    store.set("keep", "old");
+    const syncer = new StorageSyncer({
+      apiBase: "/_rmo/api",
+      storage: [
+        { key: "ls:keep", value: "new", version: 2 },
+        { key: "ls:oversized", value: "x".repeat(20), version: 1 },
+      ],
+      storageLimits: { maxValueBytes: 10 },
+    });
+    assert.equal(syncer.status().maxValueBytes, 10);
+    syncer.start();
+    assert.equal(store.has("stale"), false);
+    assert.equal(store.get("keep"), "new");
+    assert.equal(store.has("oversized"), false);
+    assert.equal((syncer as any).unrestoredLS.has("ls:oversized"), true);
+    const meta = JSON.parse(store.get("__rmo_storage_versions_v1__")!);
+    assert.equal(meta["ls:keep"], 2);
+    assert.equal(meta["ls:oversized"], 1);
+    assert.equal(meta["ls:stale"], undefined);
+    for (const name of [
+      "storage",
+      "online",
+      "__rmo-storage-changed",
+      "__rmo-idb-changed",
+      "__rmo-localstorage-cleared",
+      "__rmo-idb-cleared",
+    ]) {
+      assert.ok((env.listeners.get(name) || []).length >= 1, name);
+    }
+    assert.ok((env.docListeners.get("visibilitychange") || []).length >= 1);
+    await microtask();
+    await microtask();
+    assert.ok([...env.timers.values()].some((t) => t.ms === 400));
+    assert.ok([...env.timers.values()].some((t) => t.ms === 800));
+
+    env.fire("__rmo-localstorage-cleared");
+    assert.equal((syncer as any).sawClear, true);
+    env.fire("__rmo-idb-cleared");
+    assert.equal((syncer as any).sawIDBClear, true);
+    assert.equal((syncer as any).idbFullScanNeeded, true);
+
+    env.timers.clear();
+    env.fire("storage");
+    assert.ok([...env.timers.values()].some((t) => t.ms === 120));
+
+    env.timers.clear();
+    (syncer as any).lsTimer = null;
+    env.doc.visibilityState = "hidden";
+    env.doc.hidden = true;
+    env.fire("storage");
+    assert.equal((syncer as any).lsTimer, null);
+    env.fireDoc("visibilitychange");
+    assert.equal((syncer as any).lsTimer, null);
+
+    env.doc.visibilityState = "visible";
+    env.doc.hidden = false;
+    (syncer as any).lsDelay = 9000;
+    (syncer as any).idbDelay = 9000;
+    env.timers.clear();
+    env.fireDoc("visibilitychange");
+    assert.equal((syncer as any).lsDelay, 2000);
+    assert.equal((syncer as any).idbDelay, 8000);
+    assert.ok([...env.timers.values()].some((t) => t.ms === 100));
+    assert.ok([...env.timers.values()].some((t) => t.ms === 150));
+
+    env.timers.clear();
+    env.fire("online");
+    assert.ok([...env.timers.values()].some((t) => t.ms === 100));
+
+    env.timers.clear();
+    env.fire("__rmo-idb-changed", { detail: { db: "d", store: "s" } });
+    assert.equal((syncer as any).dirtyIDBStores.has("d/s"), true);
+    assert.ok([...env.timers.values()].some((t) => t.ms === 250));
+
+    env.doc.visibilityState = "hidden";
+    env.timers.clear();
+    env.fire("__rmo-idb-changed");
+    assert.equal(env.timers.size, 0);
+    env.doc.visibilityState = "visible";
+  } finally {
+    if (prevWindow === undefined) delete (globalThis as any).window;
+    else (globalThis as any).window = prevWindow;
+    if (prevDoc === undefined) delete (globalThis as any).document;
+    else (globalThis as any).document = prevDoc;
+    if (prevStorage === undefined) delete (globalThis as any).Storage;
+    else (globalThis as any).Storage = prevStorage;
+    if (prevBC === undefined) delete (globalThis as any).BroadcastChannel;
+    else (globalThis as any).BroadcastChannel = prevBC;
+    idb.uninstall();
+  }
+});
+
+test("storage pollIDB recovers cleared IndexedDB and clearAll batches deletions", async () => {
+  const idb = installFakeIDB();
+  const { store } = installLocalStorage();
+  const prevFetch = (globalThis as any).fetch;
+  try {
+    const db = idb.createDB("localforage", 1);
+    const st = db.createObjectStore("kv", {});
+    const cloudVal = JSON.stringify(encodeValue("cloud"));
+    const dataKey = "idb:localforage/kv/%22k1%22";
+    const metaKey = "idbmeta:localforage/kv";
+    const syncer = new StorageSyncer({
+      apiBase: "/_rmo/api",
+      storage: [
+        { key: metaKey, value: JSON.stringify({ keyPath: null, autoIncrement: false }), version: 1 },
+        { key: dataKey, value: cloudVal, version: 1 },
+      ],
+    });
+    const warnings: string[] = [];
+    syncer.onWarn = (m) => warnings.push(m);
+    await (syncer as any).restoreIDB();
+    assert.equal(st.records.get("k1"), "cloud");
+    (syncer as any).idbReady = true;
+    st.clear();
+    (syncer as any).sawIDBClear = true;
+    const calls: any[] = [];
+    (globalThis as any).fetch = async (url: string, init?: any) => {
+      calls.push({ url, init });
+      return { ok: true, status: 200, json: async () => ({ applied: [], conflicts: [] }) };
+    };
+    assert.equal(await (syncer as any).pollIDB(), false);
+    assert.equal(calls.length, 0);
+    assert.equal(st.records.get("k1"), "cloud");
+    assert.match(warnings.join("\n"), /恢复/);
+
+    store.set("a", "x");
+    store.set("b", "y");
+    store.set("__rmo_internal", "keep");
+    const bigStorage: any[] = [];
+    for (let i = 0; i < 105; i++) bigStorage.push({ key: "ls:k" + i, value: "v" + i, version: 1 });
+    bigStorage.push(
+      { key: metaKey, value: JSON.stringify({ keyPath: null, autoIncrement: false }), version: 1 },
+      { key: dataKey, value: cloudVal, version: 1 }
+    );
+    const fetchCalls: any[] = [];
+    (globalThis as any).fetch = async (_url: string, init: any) => {
+      const body = JSON.parse(init.body);
+      fetchCalls.push(body);
+      return { ok: true, status: 200, json: async () => ({ applied: [], conflicts: [] }) };
+    };
+    const clearSyncer = new StorageSyncer({ apiBase: "/_rmo/api", storage: bigStorage });
+    await clearSyncer.clearAll();
+    assert.equal(store.has("a"), false);
+    assert.equal(store.has("b"), false);
+    assert.equal(store.has("__rmo_internal"), true);
+    assert.equal(st.records.has("k1"), false);
+    assert.deepEqual(
+      fetchCalls.map((b) => b.changes.length),
+      [100, 7]
+    );
+    assert.equal(
+      fetchCalls.flatMap((b) => b.changes).every((c: any) => c.value === null),
+      true
+    );
+    assert.equal((clearSyncer as any).idbFullScanNeeded, true);
+    assert.equal((clearSyncer as any).dirtyIDBStores.size, 0);
+  } finally {
+    if (prevFetch === undefined) delete (globalThis as any).fetch;
+    else (globalThis as any).fetch = prevFetch;
+    idb.uninstall();
+  }
+});
+
+test("storage sync scheduling backs off and reacts to broadcasts", async () => {
+  const idb = installFakeIDB();
+  installLocalStorage();
+  const prevWindow = (globalThis as any).window;
+  const prevDoc = (globalThis as any).document;
+  const prevBC = (globalThis as any).BroadcastChannel;
+  const env = installFakeEnv();
+  class FakeBC {
+    static last: FakeBC | null = null;
+    onmessage: ((ev: any) => void) | null = null;
+    constructor(public name: string) {
+      FakeBC.last = this;
+    }
+    postMessage() {}
+  }
+  try {
+    (globalThis as any).window = env.win;
+    (globalThis as any).document = env.doc;
+    (globalThis as any).BroadcastChannel = FakeBC;
+    const syncer = new StorageSyncer({ apiBase: "/_rmo/api", storage: [], game: { key: "g" }, user: { id: 3 } });
+    const bc = FakeBC.last!;
+    assert.equal(bc.name, "rmo-storage:3:g");
+    bc.onmessage({ data: { type: "changed", tab: "peer" } });
+    assert.equal((syncer as any).lsTimer, null);
+    (syncer as any).started = true;
+    env.doc.visibilityState = "hidden";
+    env.doc.hidden = true;
+    bc.onmessage({ data: { type: "changed", tab: "peer" } });
+    assert.equal((syncer as any).lsTimer, null);
+    env.doc.visibilityState = "visible";
+    env.doc.hidden = false;
+    env.timers.clear();
+    bc.onmessage({ data: { type: "changed", tab: (syncer as any).tabId } });
+    bc.onmessage({ data: { type: "other", tab: "peer" } });
+    assert.equal(env.timers.size, 0);
+    (syncer as any).idbReady = true;
+    bc.onmessage({ data: { type: "changed", tab: "peer" } });
+    assert.ok([...env.timers.values()].some((t) => t.ms === 120));
+    assert.ok([...env.timers.values()].some((t) => t.ms === 200));
+
+    env.timers.clear();
+    (syncer as any).lsTimer = null;
+    (syncer as any).idbTimer = null;
+    (syncer as any).lsDelay = 2000;
+    (syncer as any).pollLocalStorage = async () => false;
+    (syncer as any).scheduleLocalStorage(5);
+    let timer = [...env.timers.values()].find((t) => t.ms === 5)!;
+    timer.fn();
+    await microtask();
+    await microtask();
+    assert.equal((syncer as any).lsDelay, 4000);
+    assert.ok([...env.timers.values()].some((t) => t.ms === 4000));
+
+    env.timers.clear();
+    (syncer as any).lsTimer = null;
+    (syncer as any).pollLocalStorage = async () => {
+      throw new Error("fail");
+    };
+    (syncer as any).scheduleLocalStorage(5);
+    timer = [...env.timers.values()].find((t) => t.ms === 5)!;
+    timer.fn();
+    await microtask();
+    await microtask();
+    assert.equal((syncer as any).lsDelay, 2000);
+
+    env.timers.clear();
+    (syncer as any).lsTimer = null;
+    env.doc.visibilityState = "hidden";
+    env.doc.hidden = true;
+    (syncer as any).scheduleLocalStorage(5);
+    const hiddenLsTimer = [...env.timers.values()].find((t) => t.ms === 5)!;
+    env.timers.clear();
+    hiddenLsTimer.fn();
+    await microtask();
+    assert.equal((syncer as any).lsTimer, null);
+    env.doc.visibilityState = "visible";
+    env.doc.hidden = false;
+
+    env.timers.clear();
+    (syncer as any).idbDelay = 8000;
+    (syncer as any).idbTimer = null;
+    (syncer as any).pollIDB = async () => true;
+    (syncer as any).scheduleIDBPoll(7);
+    const idbTimer = [...env.timers.values()].find((t) => t.ms === 7)!;
+    idbTimer.fn();
+    await microtask();
+    await microtask();
+    assert.equal((syncer as any).idbDelay, 8000);
+
+    env.timers.clear();
+    (syncer as any).idbTimer = null;
+    (syncer as any).idbReady = false;
+    (syncer as any).scheduleIDBPoll(7);
+    assert.equal((syncer as any).idbTimer, null);
+
+    (syncer as any).idbReady = true;
+    env.timers.clear();
+    env.doc.visibilityState = "hidden";
+    (syncer as any).scheduleIDBPoll(3);
+    const hiddenIdbTimer = [...env.timers.values()].find((t) => t.ms === 3)!;
+    env.timers.clear();
+    hiddenIdbTimer.fn();
+    await microtask();
+    assert.equal((syncer as any).idbTimer, null);
+    env.doc.visibilityState = "visible";
+
+    const warnings: string[] = [];
+    const prevWarn = console.warn;
+    console.warn = (...args: any[]) => warnings.push(args.join(" "));
+    try {
+      const s2 = new StorageSyncer({ apiBase: "/_rmo/api", storage: [] });
+      (s2 as any).warn("hello");
+      (s2 as any).warn("hello");
+    } finally {
+      console.warn = prevWarn;
+    }
+    assert.deepEqual(warnings, ["[RMO] hello"]);
+  } finally {
+    if (prevWindow === undefined) delete (globalThis as any).window;
+    else (globalThis as any).window = prevWindow;
+    if (prevDoc === undefined) delete (globalThis as any).document;
+    else (globalThis as any).document = prevDoc;
+    if (prevBC === undefined) delete (globalThis as any).BroadcastChannel;
+    else (globalThis as any).BroadcastChannel = prevBC;
+    idb.uninstall();
   }
 });

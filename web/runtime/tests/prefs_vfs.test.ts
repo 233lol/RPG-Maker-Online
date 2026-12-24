@@ -3,7 +3,7 @@ import assert from "node:assert/strict";
 import { DEFAULT_KEYS, PrefsStore, normalizePrefs, parsePreset, serializePreset } from "../src/prefs.ts";
 import { VirtualFS } from "../src/vfs.ts";
 import { KEY_INFO, dispatchKey } from "../src/input.ts";
-import { GAMEPAD_BUTTONS, deadzoneFor, gamepadKeyMap } from "../src/gamepad.ts";
+import { GAMEPAD_BUTTONS, GamepadController, deadzoneFor, gamepadKeyMap } from "../src/gamepad.ts";
 
 test("normalizePrefs keeps valid fields and drops invalid key codes", () => {
   const p = normalizePrefs({
@@ -284,4 +284,645 @@ test("dispatchKey sends synthetic key events with engine-compatible fields", () 
   assert.equal(events[0].which, 90);
   assert.equal(events[1].type, "keyup");
   assert.equal(events[1].code, "ArrowLeft");
+});
+
+// ---------- extended coverage ----------
+
+function installPrefsEnv() {
+  const handlers = new Map<string, Function[]>();
+  const docHandlers = new Map<string, Function[]>();
+  const win: any = {
+    addEventListener(type: string, fn: Function) {
+      handlers.set(type, [...(handlers.get(type) || []), fn]);
+    },
+    removeEventListener() {},
+  };
+  const doc: any = {
+    visibilityState: "visible",
+    addEventListener(type: string, fn: Function) {
+      docHandlers.set(type, [...(docHandlers.get(type) || []), fn]);
+    },
+    removeEventListener() {},
+  };
+  return {
+    win,
+    doc,
+    handlers,
+    docHandlers,
+    fire(type: string, ev: any = {}) {
+      for (const fn of handlers.get(type) || []) fn(ev);
+    },
+    fireDoc(type: string, ev: any = {}) {
+      for (const fn of docHandlers.get(type) || []) fn(ev);
+    },
+  };
+}
+
+function installPrefsStorage(opts: { invalid?: boolean; throwOnGet?: boolean; throwOnSet?: boolean } = {}) {
+  const store = new Map<string, string>();
+  const state = { invalid: !!opts.invalid, throwOnGet: !!opts.throwOnGet, throwOnSet: !!opts.throwOnSet };
+  const raw = {
+    get length() {
+      return store.size;
+    },
+    key: (i: number) => Array.from(store.keys())[i] ?? null,
+    getItem(k: string) {
+      if (state.throwOnGet) throw new Error("blocked");
+      return store.has(k) ? store.get(k)! : null;
+    },
+    setItem(k: string, v: string) {
+      if (state.throwOnSet) throw new Error("quota");
+      store.set(k, String(v));
+    },
+    removeItem: (k: string) => void store.delete(k),
+    clear: () => store.clear(),
+  };
+  (globalThis as any).localStorage = raw;
+  return { store, state };
+}
+
+test("normalizePrefs and presets handle remaining edge inputs", () => {
+  const p = normalizePrefs({
+    extraKeys: [119, { code: 120, label: "  Long Label Name  " }, { code: 0 }, { code: 256 }, null],
+    buttonSizes: { up: "xsmall", bad: "large", down: "huge" },
+    keys: { a: 90.5, b: 0, menu: 255 },
+    gamepadKeys: { a: 65.5, b: 1, stickL: 255 },
+    touchPadOffset: { x: "10", y: "20" },
+    touchActionsOffset: { x: Infinity, y: 1 },
+  });
+  assert.deepEqual(p.extraKeys, [
+    { code: 119, label: "K119" },
+    { code: 120, label: "Long Lab" },
+  ]);
+  assert.deepEqual(p.buttonSizes, { up: "xsmall" });
+  assert.deepEqual(p.keys, { menu: 255 });
+  assert.deepEqual(p.gamepadKeys, { b: 1, stickL: 255 });
+  assert.deepEqual(p.touchPadOffset, { x: 10, y: 20 });
+  assert.equal(p.touchActionsOffset, undefined);
+  const many = normalizePrefs({ extraKeys: Array.from({ length: 20 }, (_, i) => 65 + i) });
+  assert.equal(many.extraKeys?.length, 16);
+  assert.equal(parsePreset(JSON.stringify({ prefs: [] })), null);
+  assert.equal(parsePreset(JSON.stringify({ prefs: null })), null);
+  assert.equal(parsePreset("[1,2]"), null);
+  assert.equal(parsePreset(JSON.stringify({ version: 1, prefs: { touch: "on" } }))?.touch, "on");
+  assert.equal(parsePreset("   "), null);
+});
+
+test("PrefsStore adopts local prefs on first boot and tolerates storage failures", async () => {
+  const prevWindow = (globalThis as any).window;
+  const prevDoc = (globalThis as any).document;
+  const prevFetch = (globalThis as any).fetch;
+  const prevLS = (globalThis as any).localStorage;
+  const env = installPrefsEnv();
+  const { store, state } = installPrefsStorage();
+  (globalThis as any).window = env.win;
+  (globalThis as any).document = env.doc;
+  const calls: any[] = [];
+  (globalThis as any).fetch = async (url: string, init?: any) => {
+    calls.push({ url, body: init?.body ? JSON.parse(init.body) : null });
+    return { ok: true, status: 200, json: async () => ({ version: 7 }) };
+  };
+  try {
+    store.set("__rmo_runtime_prefs__", JSON.stringify({ touch: "off", layout: "left" }));
+    const adopted = new PrefsStore("/_rmo/api", { touch: "on" }, 0, { hideStatus: true }, 0);
+    assert.equal(adopted.prefs.touch, "off");
+    assert.equal(adopted.prefs.layout, "left");
+    assert.equal(adopted.prefs.hideStatus, true);
+    await new Promise((r) => setTimeout(r, 0));
+    assert.equal(calls.length, 1);
+    assert.equal(calls[0].url, "/_rmo/api/prefs");
+    assert.equal(calls[0].body.prefs.touch, "off");
+    assert.equal(adopted.version, 7);
+
+    // Invalid local JSON falls back to boot prefs and does not push.
+    calls.length = 0;
+    store.set("__rmo_runtime_prefs__", "{bad json");
+    const invalid = new PrefsStore("/_rmo/api", { touch: "on" }, 0, {}, 0);
+    assert.equal(invalid.prefs.touch, "on");
+    await new Promise((r) => setTimeout(r, 0));
+    assert.equal(calls.length, 0);
+
+    // Boot version > 0 merges global and game prefs without reading local storage.
+    state.throwOnGet = true;
+    const cloud = new PrefsStore("/_rmo/api", { layout: "left" }, 3, { touch: "off", layout: "default" }, 2);
+    assert.equal(cloud.prefs.touch, "off");
+    assert.equal(cloud.prefs.layout, "left");
+    assert.equal(cloud.version, 3);
+    assert.equal(cloud.globalVersion, 2);
+    state.throwOnGet = false;
+
+    // Local storage write failures are ignored on update and reset.
+    state.throwOnSet = true;
+    cloud.update({ touch: "on" });
+    assert.equal(cloud.prefs.touch, "on");
+    state.throwOnSet = false;
+
+    // Non-function window/document event targets are tolerated.
+    const broken = { addEventListener() { throw new Error("no"); } };
+    const prevWin = (globalThis as any).window;
+    const prevDoc2 = (globalThis as any).document;
+    (globalThis as any).window = broken;
+    (globalThis as any).document = broken;
+    assert.doesNotThrow(() => new PrefsStore("/_rmo/api", {}, 0));
+    (globalThis as any).window = prevWin;
+    (globalThis as any).document = prevDoc2;
+  } finally {
+    if (prevWindow === undefined) delete (globalThis as any).window;
+    else (globalThis as any).window = prevWindow;
+    if (prevDoc === undefined) delete (globalThis as any).document;
+    else (globalThis as any).document = prevDoc;
+    if (prevFetch === undefined) delete (globalThis as any).fetch;
+    else (globalThis as any).fetch = prevFetch;
+    if (prevLS === undefined) delete (globalThis as any).localStorage;
+    else (globalThis as any).localStorage = prevLS;
+  }
+});
+
+test("PrefsStore coalesces saves, retries and handles global save failures", async () => {
+  const prevWindow = (globalThis as any).window;
+  const prevDoc = (globalThis as any).document;
+  const prevFetch = (globalThis as any).fetch;
+  const prevLS = (globalThis as any).localStorage;
+  const env = installPrefsEnv();
+  installPrefsStorage();
+  (globalThis as any).window = env.win;
+  (globalThis as any).document = env.doc;
+  const resolvers: Array<(res: any) => void> = [];
+  const calls: any[] = [];
+  let mode = "deferred";
+  (globalThis as any).fetch = async (url: string, init?: any) => {
+    const body = init?.body ? JSON.parse(init.body) : null;
+    calls.push({ url, body });
+    if (mode === "deferred") {
+      return await new Promise((resolve) => resolvers.push(resolve));
+    }
+    if (mode === "global-ok-bad-json") {
+      return {
+        ok: true,
+        status: 200,
+        json: async () => {
+          throw new Error("bad");
+        },
+      };
+    }
+    if (mode === "global-fail") return { ok: false, status: 500, json: async () => ({}) };
+    throw new Error("offline");
+  };
+  try {
+    const store = new PrefsStore("/_rmo/api", {}, 0, {}, 0);
+    const seen: any[] = [];
+    const unsub = store.subscribe((p) => seen.push(p));
+    store.update({ touch: "on" });
+    store.update({ layout: "left" });
+    assert.equal(resolvers.length, 1);
+    assert.equal((globalThis as any).localStorage.getItem("__rmo_runtime_prefs__"), JSON.stringify(store.prefs));
+    resolvers.shift()({ ok: true, status: 200, json: async () => ({ version: 5 }) });
+    await new Promise((r) => setTimeout(r, 0));
+    assert.equal(resolvers.length, 1);
+    assert.equal(calls[1].body.prefs.layout, "left");
+    assert.equal(store.version, 5);
+    resolvers.shift()({ ok: true, status: 200, json: async () => { throw new Error("bad"); } });
+    await new Promise((r) => setTimeout(r, 0));
+    assert.equal(store.version, 5);
+
+    // Failed request keeps dirty state; online retries.
+    mode = "offline";
+    const before = calls.length;
+    store.update({ touch: "off" });
+    await new Promise((r) => setTimeout(r, 0));
+    assert.equal(calls.length, before + 1);
+    mode = "global-fail";
+    env.fire("online");
+    await new Promise((r) => setTimeout(r, 0));
+    assert.equal(calls.length, before + 2);
+    env.doc.visibilityState = "hidden";
+    env.fireDoc("visibilitychange");
+    assert.equal(calls.length, before + 2);
+    env.doc.visibilityState = "visible";
+    env.fireDoc("visibilitychange");
+    await new Promise((r) => setTimeout(r, 0));
+    assert.equal(calls.length, before + 3);
+
+    assert.equal(await store.saveGlobal(), false);
+    mode = "global-ok-bad-json";
+    const globalCallsBefore = calls.length;
+    assert.equal(await store.saveGlobal(), true);
+    assert.equal(calls.length, globalCallsBefore + 1);
+    assert.equal(calls[calls.length - 1].url, "/_rmo/api/prefs/global");
+    assert.equal(store.globalPrefs.touch, "off");
+    assert.equal(store.resetToGlobalDefaults(), true);
+    await new Promise((r) => setTimeout(r, 0));
+
+    // A second reset with empty global defaults is a no-op.
+    const empty = new PrefsStore("/_rmo/api", {}, 0, {}, 0);
+    assert.equal(empty.resetToGlobalDefaults(), false);
+
+    // Unsubscribing stops notifications.
+    const countBefore = seen.length;
+    unsub();
+    store.update({ touch: "on" });
+    assert.equal(seen.length, countBefore);
+  } finally {
+    if (prevWindow === undefined) delete (globalThis as any).window;
+    else (globalThis as any).window = prevWindow;
+    if (prevDoc === undefined) delete (globalThis as any).document;
+    else (globalThis as any).document = prevDoc;
+    if (prevFetch === undefined) delete (globalThis as any).fetch;
+    else (globalThis as any).fetch = prevFetch;
+    if (prevLS === undefined) delete (globalThis as any).localStorage;
+    else (globalThis as any).localStorage = prevLS;
+  }
+});
+
+test("PrefsStore storage events handle clears, malformed data and throwing listeners", () => {
+  const prevWindow = (globalThis as any).window;
+  const handlers = new Map<string, Function[]>();
+  (globalThis as any).window = {
+    addEventListener(type: string, fn: Function) {
+      handlers.set(type, [...(handlers.get(type) || []), fn]);
+    },
+  };
+  const fire = (ev: any) => {
+    for (const fn of handlers.get("storage") || []) fn(ev);
+  };
+  try {
+    const store = new PrefsStore("/_rmo/api", {}, 3);
+    let seen = 0;
+    store.subscribe(() => {
+      throw new Error("listener failed");
+    });
+    store.subscribe(() => seen++);
+    fire({ key: "__rmo_runtime_prefs__", newValue: JSON.stringify({ touch: "off" }) });
+    assert.equal(store.prefs.touch, "off");
+    assert.equal(seen, 1);
+    fire({ key: "other", newValue: "x" });
+    assert.equal(seen, 1);
+    fire({ key: null, newValue: null });
+    assert.deepEqual(store.prefs, {});
+    assert.equal(seen, 2);
+    fire({ key: "__rmo_runtime_prefs__", newValue: "{bad" });
+    assert.deepEqual(store.prefs, {});
+    assert.equal(seen, 2);
+  } finally {
+    if (prevWindow === undefined) delete (globalThis as any).window;
+    else (globalThis as any).window = prevWindow;
+  }
+});
+
+function installVfsStorage(opts: { throwSet?: boolean } = {}) {
+  const map = new Map<string, string>();
+  const state = { throwSet: !!opts.throwSet };
+  const mock = {
+    get length() {
+      return map.size;
+    },
+    key: (i: number) => Array.from(map.keys())[i] ?? null,
+    getItem: (k: string) => (map.has(k) ? map.get(k)! : null),
+    setItem(k: string, v: string) {
+      if (state.throwSet) {
+        const e: any = new Error("quota");
+        e.name = "QuotaExceededError";
+        throw e;
+      }
+      map.set(k, String(v));
+    },
+    removeItem: (k: string) => void map.delete(k),
+    clear: () => map.clear(),
+  };
+  (globalThis as any).localStorage = mock;
+  return { map, state };
+}
+
+test("VirtualFS persists cheat-settings and survives storage failures", () => {
+  const prevLS = (globalThis as any).localStorage;
+  const { map, state } = installVfsStorage();
+  try {
+    map.set("__rmo_cheat_settings_v1__:settings.json", Buffer.from("hi").toString("base64"));
+    map.set("__rmo_cheat_settings_v1__:%2Fbad", Buffer.from("x").toString("base64"));
+    map.set("__rmo_cheat_settings_v1__:bad%2F..%2Fescape", Buffer.from("x").toString("base64"));
+    map.set("__rmo_cheat_settings_v1__:empty", "");
+    map.set("__rmo_cheat_settings_v1__:bad%ZZ", Buffer.from("x").toString("base64"));
+    const warnings: string[] = [];
+    const vfs = new VirtualFS("/rpg", "/rpg/www", [], () => null);
+    vfs.onWarn = (m) => warnings.push(m);
+    assert.equal(vfs.readFileString("/rpg/www/cheat-settings/settings.json"), "hi");
+    vfs.writeFileBytes("/rpg/www/cheat-settings/nested/a.json", new Uint8Array([1, 2, 3]));
+    assert.equal(map.get("__rmo_cheat_settings_v1__:nested%2Fa.json"), Buffer.from([1, 2, 3]).toString("base64"));
+    const reloaded = new VirtualFS("/rpg", "/rpg/www", [], () => null);
+    reloaded.onWarn = (m) => warnings.push(m);
+    assert.deepEqual(Array.from(reloaded.readFileBytes("/rpg/www/cheat-settings/nested/a.json") || []), [1, 2, 3]);
+
+    reloaded.mkdir("/rpg/www/cheat-settings/nested2");
+    reloaded.writeFileBytes("/rpg/www/cheat-settings/nested2/b.json", new Uint8Array([4]));
+    reloaded.rmdir("/rpg/www/cheat-settings/nested2");
+    assert.equal(map.has("__rmo_cheat_settings_v1__:nested2%2Fb.json"), false);
+
+    reloaded.unlink("/rpg/www/cheat-settings/nested/a.json");
+    assert.equal(map.has("__rmo_cheat_settings_v1__:nested%2Fa.json"), false);
+
+    state.throwSet = true;
+    reloaded.writeFileBytes("/rpg/www/cheat-settings/a.json", new Uint8Array([5]));
+    reloaded.writeFileBytes("/rpg/www/cheat-settings/b.json", new Uint8Array([6]));
+    assert.equal(warnings.length, 1);
+    assert.match(warnings[0], /QuotaExceededError|quota/);
+    assert.deepEqual(Array.from(reloaded.readFileBytes("/rpg/www/cheat-settings/a.json") || []), [5]);
+  } finally {
+    if (prevLS === undefined) delete (globalThis as any).localStorage;
+    else (globalThis as any).localStorage = prevLS;
+  }
+});
+
+test("VirtualFS symlinks, renames, metadata and error paths", () => {
+  const vfs = new VirtualFS("/rpg", "/rpg/www", [], () => null);
+  const warned: string[] = [];
+  const pathEvents: any[] = [];
+  const localChanges: string[] = [];
+  vfs.onWarn = (m) => warned.push(m);
+  vfs.onPathChange = (p, k) => pathEvents.push([p, k]);
+  vfs.onLocalChange = (n) => localChanges.push(n);
+
+  const real = "/rpg/www/save/real.txt";
+  const link = "/rpg/www/save/link.txt";
+  vfs.writeFileBytes(real, new Uint8Array([1, 2]));
+  vfs.symlink("real.txt", link);
+  assert.equal(vfs.isSymbolicLink(link), true);
+  assert.equal(vfs.readlink(link), "real.txt");
+  assert.throws(() => vfs.symlink("x", link), /EEXIST/);
+  assert.equal(vfs.lstat(link).isSymbolicLink(), true);
+  assert.equal(vfs.stat(link).isFile(), true);
+  vfs.writeFileBytes(link, new Uint8Array([3]));
+  assert.deepEqual(Array.from(vfs.readFileBytes(real) || []), [3]);
+  vfs.chmod(real, 0o600);
+  assert.equal(vfs.stat(real).mode & 0o777, 0o600);
+  assert.throws(() => vfs.chmod("/rpg/www/save/missing", 0o600), /ENOENT/);
+  vfs.setMtime(real, 12345);
+  assert.equal(vfs.stat(real).mtimeMs, 12345);
+  vfs.setMtime(real, NaN);
+  assert.equal(vfs.stat(real).mtimeMs, 12345);
+  assert.throws(() => vfs.setMtime("/rpg/www/save/missing", 1), /ENOENT/);
+
+  vfs.symlink("/rpg/www/save/loopB", "/rpg/www/save/loopA");
+  vfs.symlink("/rpg/www/save/loopA", "/rpg/www/save/loopB");
+  let loopErr: any = null;
+  try {
+    vfs.readFileBytes("/rpg/www/save/loopA");
+  } catch (e) {
+    loopErr = e;
+  }
+  assert.equal(loopErr?.code, "ELOOP");
+
+  vfs.unlink(link);
+  assert.equal(vfs.exists(link), false);
+  assert.equal(vfs.exists(real), true);
+  assert.throws(() => vfs.unlink(link), /ENOENT/);
+  assert.throws(() => vfs.readlink(real), /EINVAL/);
+
+  vfs.rename(real, "/rpg/www/save/moved.txt");
+  assert.equal(vfs.exists(real), false);
+  assert.deepEqual(localChanges.slice(-2), ["real.txt", "moved.txt"]);
+  assert.throws(() => vfs.rename("/rpg/www/save/missing", "/rpg/www/save/x"), /ENOENT/);
+  vfs.rename("/rpg/www/save/moved.txt", "/rpg/www/save/moved.txt");
+  assert.throws(() => vfs.rename("/rpg/www/save/nope", "/rpg/www/save/nope"), /ENOENT/);
+
+  vfs.writeFileBytes("/rpg/www/save/sub/a.rpgsave", new Uint8Array([1]));
+  vfs.writeFileBytes("/rpg/www/save/sub/b.rpgsave", new Uint8Array([2]));
+  localChanges.length = 0;
+  vfs.rename("/rpg/www/save/sub", "/rpg/www/save/sub2");
+  assert.equal(vfs.readFileBytes("/rpg/www/save/sub/a.rpgsave"), null);
+  assert.deepEqual(Array.from(vfs.readFileBytes("/rpg/www/save/sub2/a.rpgsave") || []), [1]);
+  assert.equal(localChanges.length, 4);
+
+  // Symlink renames replace existing files and preserve the target.
+  vfs.writeFileBytes("/rpg/www/save/other.txt", new Uint8Array([9]));
+  vfs.symlink("sub2/a.rpgsave", "/rpg/www/save/slink");
+  vfs.rename("/rpg/www/save/slink", "/rpg/www/save/other.txt");
+  assert.equal(vfs.isSymbolicLink("/rpg/www/save/other.txt"), true);
+  assert.equal(vfs.readlink("/rpg/www/save/other.txt"), "sub2/a.rpgsave");
+
+  assert.throws(() => vfs.readdir("/rpg/www/save/sub2/a.rpgsave"), /ENOTDIR/);
+  assert.throws(() => vfs.readdir("/rpg/www/save/none"), /ENOENT/);
+  vfs.mkdir("/rpg/www/scratch/dir");
+  assert.equal(vfs.isDirectory("/rpg/www/scratch/dir"), true);
+  vfs.mkdir("/rpg/www/scratch/dir");
+  vfs.writeFileBytes("/rpg/www/scratch/file", new Uint8Array([1]));
+  assert.throws(() => vfs.mkdir("/rpg/www/scratch/file"), /EEXIST/);
+  assert.throws(() => vfs.rmdir("/rpg/www/save"), /EPERM/);
+  assert.throws(() => vfs.rmdir("/rpg/www/scratch/missing"), /ENOENT/);
+  vfs.rmdir("/rpg/www/scratch/dir");
+
+  assert.throws(() => vfs.rm("/rpg/www/save"), /EPERM/);
+  vfs.rm("/rpg/www/missing", false, true);
+  assert.throws(() => vfs.rm("/rpg/www/missing"), /ENOENT/);
+  assert.throws(() => vfs.rm("/rpg/www/save/sub2"), /ENOTEMPTY/);
+  vfs.rm("/rpg/www/save/sub2", true);
+  assert.equal(vfs.exists("/rpg/www/save/sub2"), false);
+
+  vfs.symlink("moved.txt", "/rpg/www/save/remlink");
+  vfs.rm("/rpg/www/save/remlink");
+  assert.equal(vfs.exists("/rpg/www/save/remlink"), false);
+
+  // Renaming scratch files and directories.
+  vfs.writeFileBytes("/rpg/www/scratch/f1.txt", new Uint8Array([7, 8]));
+  vfs.rename("/rpg/www/scratch/f1.txt", "/rpg/www/scratch/f2.txt");
+  assert.deepEqual(Array.from(vfs.readFileBytes("/rpg/www/scratch/f2.txt") || []), [7, 8]);
+  vfs.mkdir("/rpg/www/scratch/dir2");
+  vfs.rename("/rpg/www/scratch/dir2", "/rpg/www/scratch/dir3");
+  assert.equal(vfs.isDirectory("/rpg/www/scratch/dir3"), true);
+
+  // Unlinking a read-only asset is blocked with a warning.
+  const assetVfs = new VirtualFS(
+    "/rpg",
+    "/rpg/www",
+    [],
+    (rel) => (rel === "index.html" ? new Uint8Array([1]) : null)
+  );
+  assetVfs.onWarn = (m) => warned.push(m);
+  assetVfs.unlink("/rpg/www/index.html");
+  assert.ok(warned.some((w) => /Blocked unlink/.test(w)));
+});
+
+test("GamepadController polls buttons, sticks, triggers, visibility and vibration", () => {
+  const prevWindow = (globalThis as any).window;
+  const prevDoc = (globalThis as any).document;
+  const navDesc = Object.getOwnPropertyDescriptor(globalThis, "navigator");
+  const winListeners = new Map<string, Function[]>();
+  const docListeners = new Map<string, Function[]>();
+  const keyEvents: any[] = [];
+  const doc: any = {
+    hidden: false,
+    addEventListener(type: string, fn: Function) {
+      docListeners.set(type, [...(docListeners.get(type) || []), fn]);
+    },
+    removeEventListener(type: string, fn: Function) {
+      docListeners.set(
+        type,
+        (docListeners.get(type) || []).filter((f) => f !== fn)
+      );
+    },
+    dispatchEvent(ev: any) {
+      keyEvents.push({ type: ev.type, keyCode: (ev as any).keyCode });
+      return true;
+    },
+  };
+  let intervalFn: Function | null = null;
+  let intervalCleared = false;
+  const win: any = {
+    setInterval(fn: Function) {
+      intervalFn = fn;
+      return 42;
+    },
+    clearInterval(id: number) {
+      if (id === 42) intervalCleared = true;
+    },
+    addEventListener(type: string, fn: Function) {
+      winListeners.set(type, [...(winListeners.get(type) || []), fn]);
+    },
+    removeEventListener(type: string, fn: Function) {
+      winListeners.set(
+        type,
+        (winListeners.get(type) || []).filter((f) => f !== fn)
+      );
+    },
+  };
+  (globalThis as any).window = win;
+  (globalThis as any).document = doc;
+  let pads: any[] = [];
+  let throwPads = false;
+  const fatalHandlers = new Map<string, Function[]>();
+  Object.defineProperty(globalThis, "navigator", {
+    value: {
+      getGamepads() {
+        if (throwPads) throw new Error("denied");
+        return pads;
+      },
+    },
+    configurable: true,
+    writable: true,
+  });
+  try {
+    const gamepad = new GamepadController();
+    let changes: any[] = [];
+    gamepad.onGamepadChange = (count, status) => changes.push({ count, status });
+    gamepad.setDeadzone("high");
+    gamepad.setVibration(true);
+    gamepad.setKeyMap({ a: 67 }, { b: 66 });
+    gamepad.setEnabled(false);
+    gamepad.setEnabled(true);
+    gamepad.setEnabled(true);
+    assert.ok(intervalFn);
+    assert.equal((winListeners.get("blur") || []).length, 1);
+    assert.equal((docListeners.get("visibilitychange") || []).length, 1);
+    assert.equal(gamepad.getStatus().enabled, true);
+
+    const makePad = (overrides: any = {}) => {
+      const buttons = Array.from({ length: 17 }, () => ({ pressed: false, value: 0 }));
+      buttons[0].pressed = true;
+      buttons[6].value = 0.9;
+      const pad: any = {
+        index: 0,
+        id: "Pad-1",
+        connected: true,
+        mapping: "standard",
+        buttons,
+        axes: [-0.9, 0, 0, 0.9, 0.8, 0.8, 0, 0],
+        battery: { level: 0.5, charging: true },
+        vibrationActuator: {
+          playEffect() {
+            vibrations++;
+            return { catch() {} };
+          },
+        },
+        ...overrides,
+      };
+      return pad;
+    };
+    let vibrations = 0;
+    pads = [makePad()];
+    intervalFn!();
+    const downCodes = keyEvents.filter((e) => e.type === "keydown").map((e) => e.keyCode).sort();
+    assert.deepEqual(downCodes, [33, 34, 37, 40, 67]);
+    assert.ok(downCodes.includes(67));
+    assert.ok(downCodes.includes(37));
+    assert.ok(downCodes.includes(40));
+    assert.ok(downCodes.includes(33));
+    assert.ok(downCodes.includes(34));
+    assert.equal(vibrations, 1);
+    assert.equal(changes.length, 1);
+    assert.equal(changes[0].count, 1);
+    assert.equal(changes[0].status[0].battery, 0.5);
+    assert.equal(changes[0].status[0].charging, true);
+
+    // Same connected device and pressed buttons do not refire events.
+    const eventCount = keyEvents.length;
+    intervalFn!();
+    assert.equal(keyEvents.length, eventCount);
+    assert.equal(changes.length, 1);
+    assert.equal(vibrations, 1);
+
+    // Change id triggers a status callback with missing battery metadata.
+    pads = [makePad({ id: "Pad-2", battery: undefined })];
+    changes = [];
+    intervalFn!();
+    assert.equal(changes.length, 1);
+    assert.equal(changes[0].status[0].battery, null);
+    assert.equal(changes[0].status[0].charging, null);
+
+    // Releasing buttons fires keyup; callback errors are ignored.
+    pads = [makePad({ buttons: Array.from({ length: 17 }, () => ({ pressed: false, value: 0 })), axes: [0, 0, 0, 0, 0, 0] })];
+    gamepad.onGamepadChange = () => {
+      throw new Error("listener");
+    };
+    intervalFn!();
+    assert.ok(keyEvents.some((e) => e.type === "keyup" && e.keyCode === 67));
+    assert.equal(vibrations, 1);
+
+    // Changing the key map while enabled releases held keys.
+    keyEvents.length = 0;
+    pads = [makePad()];
+    intervalFn!();
+    assert.ok(keyEvents.some((e) => e.type === "keydown"));
+    keyEvents.length = 0;
+    gamepad.setKeyMap({ a: 90 }, {});
+    assert.ok(keyEvents.some((e) => e.type === "keyup"));
+
+    // Visibility hidden and window blur release held keys.
+    keyEvents.length = 0;
+    intervalFn!();
+    keyEvents.length = 0;
+    doc.hidden = true;
+    for (const fn of docListeners.get("visibilitychange") || []) fn();
+    assert.ok(keyEvents.some((e) => e.type === "keyup"));
+    doc.hidden = false;
+    intervalFn!();
+    keyEvents.length = 0;
+    for (const fn of winListeners.get("blur") || []) fn();
+    assert.ok(keyEvents.some((e) => e.type === "keyup"));
+
+    // Navigator errors and disconnected pads are handled.
+    throwPads = true;
+    assert.doesNotThrow(() => intervalFn!());
+    throwPads = false;
+    pads = [null, { connected: false }];
+    changes = [];
+    gamepad.onGamepadChange = (count, status) => changes.push({ count, status });
+    intervalFn!();
+    assert.equal(changes.length, 1);
+    assert.equal(changes[0].count, 0);
+
+    pads = [makePad()];
+    intervalFn!();
+    gamepad.setEnabled(false);
+    assert.equal(intervalCleared, true);
+    assert.equal(gamepad.getStatus().enabled, false);
+    assert.equal((winListeners.get("blur") || []).length, 0);
+    assert.equal((docListeners.get("visibilitychange") || []).length, 0);
+    void fatalHandlers;
+  } finally {
+    if (prevWindow === undefined) delete (globalThis as any).window;
+    else (globalThis as any).window = prevWindow;
+    if (prevDoc === undefined) delete (globalThis as any).document;
+    else (globalThis as any).document = prevDoc;
+    if (navDesc) Object.defineProperty(globalThis, "navigator", navDesc);
+    else delete (globalThis as any).navigator;
+  }
 });

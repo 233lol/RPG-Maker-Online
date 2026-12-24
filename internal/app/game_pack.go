@@ -230,13 +230,17 @@ func newPackRuntimeCache(cfg Config) *packRuntimeCache {
 	if blockBytes < 1<<20 {
 		blockBytes = 1 << 20
 	}
+	sevenz := newLRUCache[string, *sevenzipArchive](64, 0, cfg.s3CacheTTL())
+	sevenz.onRemove = func(a *sevenzipArchive) {
+		_ = a.Close()
+	}
 	return &packRuntimeCache{
 		indexes:            newLRUCache[string, *packIndex](128, int64(packMaxIndexBytes), cfg.s3CacheTTL()),
 		sourceVersions:     newLRUCache[string, string](512, 0, cfg.s3CacheTTL()),
 		files:              newLRUCache[string, []byte](8192, totalBytes, cfg.s3CacheTTL()),
 		blocks:             newLRUCache[string, []byte](4096, blockBytes, cfg.s3CacheTTL()),
 		blockSkip:          newLRUCache[string, struct{}](8192, 0, cfg.s3CacheTTL()),
-		sevenz:             newLRUCache[string, *sevenzipArchive](64, 0, cfg.s3CacheTTL()),
+		sevenz:             sevenz,
 		readAheadBlockSize: cfg.packReadAheadBlockSize(),
 		decoders:           map[string]*sync.Pool{},
 	}
