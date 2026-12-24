@@ -64,6 +64,24 @@ type archiveUploadJob struct {
 	mu     sync.Mutex
 	p      ArchiveUploadJob
 	tmpDir string
+	cancel context.CancelFunc
+}
+
+func (j *archiveUploadJob) setCancel(cancel context.CancelFunc) {
+	j.mu.Lock()
+	j.cancel = cancel
+	j.mu.Unlock()
+}
+
+func (j *archiveUploadJob) cancelJob() bool {
+	j.mu.Lock()
+	cancel := j.cancel
+	j.mu.Unlock()
+	if cancel == nil {
+		return false
+	}
+	cancel()
+	return true
 }
 
 func (a *App) archiveUploadTempRoot() string {
@@ -286,20 +304,62 @@ func (a *App) handleAdminUploadGameArchive(w http.ResponseWriter, r *http.Reques
 	writeJSON(w, 202, map[string]any{"job": job.snapshot()})
 }
 
+func (a *App) recordArchiveUploadHistory(p ArchiveUploadJob) {
+	a.archiveUploadMu.Lock()
+	a.archiveUploadHistory = append([]ArchiveUploadJob{p}, a.archiveUploadHistory...)
+	if len(a.archiveUploadHistory) > 50 {
+		a.archiveUploadHistory = a.archiveUploadHistory[:50]
+	}
+	a.archiveUploadMu.Unlock()
+}
+
+func (a *App) recentArchiveUploadJobs(limit int) []ArchiveUploadJob {
+	a.archiveUploadMu.Lock()
+	defer a.archiveUploadMu.Unlock()
+	if limit <= 0 || limit > len(a.archiveUploadHistory) {
+		limit = len(a.archiveUploadHistory)
+	}
+	out := make([]ArchiveUploadJob, limit)
+	copy(out, a.archiveUploadHistory[:limit])
+	return out
+}
+
+func (a *App) cancelArchiveUploadJob(id string) bool {
+	a.archiveUploadMu.Lock()
+	job := a.archiveUploadJobs[id]
+	a.archiveUploadMu.Unlock()
+	if job == nil {
+		return false
+	}
+	return job.cancelJob()
+}
+
 func (a *App) runArchiveUploadJob(job *archiveUploadJob, tmpDir, tmpPath, filename, outPath string, uploadedBytes int64, admin User, ip string) {
 	defer os.RemoveAll(tmpDir)
+	ctx, cancel := context.WithTimeout(context.Background(), a.cfg.longOperationTimeout())
+	job.setCancel(cancel)
+	defer cancel()
 	fail := func(err error) {
 		_ = os.Remove(outPath)
+		if errors.Is(err, context.Canceled) || errors.Is(ctx.Err(), context.Canceled) {
+			job.update(func(p *ArchiveUploadJob) {
+				p.Status = "canceled"
+				p.Error = "任务已取消"
+				p.FinishedAt = now()
+			})
+			a.recordArchiveUploadHistory(job.snapshot())
+			log.Printf("archive upload %q canceled", filename)
+			return
+		}
 		msg := truncateUTF8(err.Error(), 500)
 		job.update(func(p *ArchiveUploadJob) {
 			p.Status = "failed"
 			p.Error = msg
 			p.FinishedAt = now()
 		})
+		a.recordArchiveUploadHistory(job.snapshot())
 		log.Printf("archive upload %q failed: %v", filename, err)
 	}
-	ctx, cancel := context.WithTimeout(context.Background(), a.cfg.longOperationTimeout())
-	defer cancel()
 	res, err := PackToFile(ctx, tmpPath, outPath, packBuildOptions{
 		Write: packWriteOptions{Compress: "auto"},
 		Progress: func(files int, bytes int64) {
@@ -337,5 +397,6 @@ func (a *App) runArchiveUploadJob(job *archiveUploadJob, tmpDir, tmpPath, filena
 		p.GameName = g.Name
 		p.FinishedAt = now()
 	})
+	a.recordArchiveUploadHistory(job.snapshot())
 	log.Printf("uploaded archive %q created game %s (#%d): %s (%d files, %d bytes)", filename, g.Name, g.ID, g.RootPath, res.Files, res.TotalBytes)
 }

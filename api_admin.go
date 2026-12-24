@@ -157,7 +157,7 @@ func (a *App) apiAdmin(w http.ResponseWriter, r *http.Request) {
 		a.handleInitArchiveUpload(w, r, u)
 	case strings.HasPrefix(rest, "games/upload/sessions/"):
 		a.handleArchiveUploadSession(w, r, u, strings.TrimPrefix(rest, "games/upload/sessions/"))
-	case strings.HasPrefix(rest, "games/upload/") && r.Method == http.MethodGet:
+	case strings.HasPrefix(rest, "games/upload/") && (r.Method == http.MethodGet || r.Method == http.MethodDelete):
 		jobID := strings.TrimPrefix(rest, "games/upload/")
 		if jobID == "" || strings.Contains(jobID, "/") {
 			writeError(w, 404, "任务不存在")
@@ -166,6 +166,15 @@ func (a *App) apiAdmin(w http.ResponseWriter, r *http.Request) {
 		job, ok := a.getArchiveUploadJob(jobID)
 		if !ok {
 			writeError(w, 404, "任务不存在")
+			return
+		}
+		if r.Method == http.MethodDelete {
+			if job.Status != "converting" {
+				writeError(w, 409, "转换任务已结束")
+				return
+			}
+			_ = a.cancelArchiveUploadJob(jobID)
+			writeJSON(w, 202, map[string]any{"job": job})
 			return
 		}
 		writeJSON(w, 200, map[string]any{"job": job})

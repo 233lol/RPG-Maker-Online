@@ -154,6 +154,8 @@ export interface AdminOverview {
   backup?: BackupStatus;
   cache?: RuntimeCacheStats;
   pack_jobs?: PackJob[];
+  upload_jobs?: S3UploadJob[];
+  archive_upload_jobs?: ArchiveUploadJob[];
 }
 
 export interface GameFull {

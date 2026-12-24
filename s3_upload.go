@@ -36,8 +36,26 @@ type S3UploadProgress struct {
 }
 
 type s3UploadJob struct {
-	mu sync.Mutex
-	p  S3UploadProgress
+	mu     sync.Mutex
+	p      S3UploadProgress
+	cancel context.CancelFunc
+}
+
+func (j *s3UploadJob) setCancel(cancel context.CancelFunc) {
+	j.mu.Lock()
+	j.cancel = cancel
+	j.mu.Unlock()
+}
+
+func (j *s3UploadJob) cancelJob() bool {
+	j.mu.Lock()
+	cancel := j.cancel
+	j.mu.Unlock()
+	if cancel == nil {
+		return false
+	}
+	cancel()
+	return true
 }
 
 func (j *s3UploadJob) update(fn func(*S3UploadProgress)) {
@@ -66,6 +84,36 @@ func (a *App) runStartupS3Check() {
 		a.cfg.S3Endpoint, a.cfg.S3Bucket, normalizeObjectPrefix(a.cfg.S3Prefix), a.cfg.S3PathStyle)
 }
 
+func (a *App) recordUploadJobHistory(p S3UploadProgress) {
+	a.uploadMu.Lock()
+	a.uploadJobHistory = append([]S3UploadProgress{p}, a.uploadJobHistory...)
+	if len(a.uploadJobHistory) > 50 {
+		a.uploadJobHistory = a.uploadJobHistory[:50]
+	}
+	a.uploadMu.Unlock()
+}
+
+func (a *App) recentUploadJobs(limit int) []S3UploadProgress {
+	a.uploadMu.Lock()
+	defer a.uploadMu.Unlock()
+	if limit <= 0 || limit > len(a.uploadJobHistory) {
+		limit = len(a.uploadJobHistory)
+	}
+	out := make([]S3UploadProgress, limit)
+	copy(out, a.uploadJobHistory[:limit])
+	return out
+}
+
+func (a *App) cancelUploadJob(gameID int64) bool {
+	a.uploadMu.Lock()
+	job := a.uploadJobs[gameID]
+	a.uploadMu.Unlock()
+	if job == nil {
+		return false
+	}
+	return job.cancelJob()
+}
+
 func (a *App) handleAdminUploadS3(w http.ResponseWriter, r *http.Request, admin User, id int64) {
 	if r.Method == http.MethodGet {
 		job, ok := a.getUploadJob(id)
@@ -74,6 +122,20 @@ func (a *App) handleAdminUploadS3(w http.ResponseWriter, r *http.Request, admin 
 			return
 		}
 		writeJSON(w, 200, map[string]any{"job": job})
+		return
+	}
+	if r.Method == http.MethodDelete {
+		job, ok := a.getUploadJob(id)
+		if !ok {
+			writeError(w, 404, "上传任务不存在")
+			return
+		}
+		if job.Status != "running" && job.Status != "verifying" {
+			writeError(w, 409, "上传任务已结束")
+			return
+		}
+		_ = a.cancelUploadJob(id)
+		writeJSON(w, 202, map[string]any{"job": job})
 		return
 	}
 	if r.Method != http.MethodPost {
@@ -222,13 +284,27 @@ func skipUploadFileName(name string) bool {
 }
 
 func (a *App) runS3Upload(job *s3UploadJob, g Game, admin User, ip string) {
+	ctx, cancel := context.WithTimeout(context.Background(), a.cfg.longOperationTimeout())
+	job.setCancel(cancel)
+	defer cancel()
 	fail := func(err error) {
+		if errors.Is(err, context.Canceled) {
+			job.update(func(p *S3UploadProgress) {
+				p.Status = "canceled"
+				p.Error = "任务已取消"
+				p.FinishedAt = now()
+			})
+			a.recordUploadJobHistory(job.snapshot())
+			log.Printf("S3 upload canceled for game %d (%s)", g.ID, g.Name)
+			return
+		}
 		msg := truncateUTF8(err.Error(), 500)
 		job.update(func(p *S3UploadProgress) {
 			p.Status = "failed"
 			p.Error = msg
 			p.FinishedAt = now()
 		})
+		a.recordUploadJobHistory(job.snapshot())
 		log.Printf("S3 upload failed for game %d (%s): %v", g.ID, g.Name, err)
 	}
 	targetPrefix := job.snapshot().Prefix
@@ -316,9 +392,6 @@ func (a *App) runS3Upload(job *s3UploadJob, g Game, admin User, ip string) {
 		p.TotalFiles = len(manifest)
 		p.TotalBytes = totalBytes
 	})
-
-	ctx, cancel := context.WithTimeout(context.Background(), a.cfg.longOperationTimeout())
-	defer cancel()
 
 	// List existing objects once instead of issuing a HeadObject per file.
 	// Already uploaded objects with matching size are skipped on reruns.
@@ -493,6 +566,7 @@ sendLoop:
 		p.Status = "done"
 		p.FinishedAt = now()
 	})
+	a.recordUploadJobHistory(job.snapshot())
 	log.Printf("game %s (#%d) switched to object storage: %s", g.Name, g.ID, rootURL)
 }
 
@@ -519,13 +593,27 @@ func (u *uploadProgressReader) Read(p []byte) (int, error) {
 // the game to reading that archive via HTTP Range requests.
 func (a *App) runArchiveS3Upload(job *s3UploadJob, g Game, admin User, ip, objectKey string) {
 	kind := normalizeStorageKind(g.StorageKind)
+	ctx, cancel := context.WithTimeout(context.Background(), a.cfg.longOperationTimeout())
+	job.setCancel(cancel)
+	defer cancel()
 	fail := func(err error) {
+		if errors.Is(err, context.Canceled) {
+			job.update(func(p *S3UploadProgress) {
+				p.Status = "canceled"
+				p.Error = "任务已取消"
+				p.FinishedAt = now()
+			})
+			a.recordUploadJobHistory(job.snapshot())
+			log.Printf("pack S3 upload canceled for game %d (%s)", g.ID, g.Name)
+			return
+		}
 		msg := truncateUTF8(err.Error(), 500)
 		job.update(func(p *S3UploadProgress) {
 			p.Status = "failed"
 			p.Error = msg
 			p.FinishedAt = now()
 		})
+		a.recordUploadJobHistory(job.snapshot())
 		log.Printf("pack S3 upload failed for game %d (%s): %v", g.ID, g.Name, err)
 	}
 	snap := job.snapshot()
@@ -549,8 +637,6 @@ func (a *App) runArchiveS3Upload(job *s3UploadJob, g Game, admin User, ip, objec
 	reader := &uploadProgressReader{r: f, onBytes: func(done int64) {
 		job.update(func(p *S3UploadProgress) { p.ProcessedBytes = done })
 	}}
-	ctx, cancel := context.WithTimeout(context.Background(), a.cfg.longOperationTimeout())
-	defer cancel()
 	if err := a.s3.Upload(ctx, bucket, objectKey, reader, size); err != nil {
 		fail(fmt.Errorf("上传压缩包 %s 失败：%w", objectKey, err))
 		return
@@ -600,6 +686,7 @@ func (a *App) runArchiveS3Upload(job *s3UploadJob, g Game, admin User, ip, objec
 		p.Status = "done"
 		p.FinishedAt = now()
 	})
+	a.recordUploadJobHistory(job.snapshot())
 	detail := fmt.Sprintf("%s：上传压缩包 %s（%d 字节）并切换到 %s", g.Name, objectKey, size, rootURL)
 	a.store.AddAudit(&admin.ID, admin.Username, "game_upload_s3", detail, ip)
 	log.Printf("game %s (#%d) switched to S3 %s: %s", g.Name, g.ID, kind, rootURL)

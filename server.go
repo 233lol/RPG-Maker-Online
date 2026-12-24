@@ -42,12 +42,14 @@ type App struct {
 	backupState           backupRuntimeState
 	uploadMu              sync.Mutex
 	uploadJobs            map[int64]*s3UploadJob
+	uploadJobHistory      []S3UploadProgress
 	packCache             *packRuntimeCache
 	packMu                sync.Mutex
 	packJobs              map[int64]*packJob
 	packJobHistory        []PackJob
 	archiveUploadMu       sync.Mutex
 	archiveUploadJobs     map[string]*archiveUploadJob
+	archiveUploadHistory  []ArchiveUploadJob
 	archiveUploadSessions map[string]*archiveUploadSession
 	maintenanceMu         sync.Mutex
 }
