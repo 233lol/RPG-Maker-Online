@@ -479,8 +479,8 @@ func TestPackS3SmallFileReadAhead(t *testing.T) {
 	if head := fake.keyMethodCount(key, http.MethodHead); head != 0 {
 		t.Fatalf("index load issued %d HEAD requests, want 0 (header carries index metadata)", head)
 	}
-	if gets := fake.keyMethodCount(key, http.MethodGet); gets != 2 {
-		t.Fatalf("index load GET requests = %d, want 2 (header + one index chunk)", gets)
+	if gets := fake.keyMethodCount(key, http.MethodGet); gets != 1 {
+		t.Fatalf("index load GET requests = %d, want 1 (prefix covers header and index)", gets)
 	}
 	before := fake.keyRequestCount(key)
 	firstRel := "www/data/small/item-000.json"
