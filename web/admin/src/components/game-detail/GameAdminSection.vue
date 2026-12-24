@@ -17,6 +17,7 @@ const s3Bucket = ref("");
 const s3Prefix = ref("");
 const uploadJob = ref<S3UploadJob | null>(null);
 const uploadStarting = ref(false);
+const uploadCanceling = ref(false);
 const packJob = ref<PackJob | null>(null);
 const packStarting = ref(false);
 const packCanceling = ref(false);
@@ -54,6 +55,7 @@ const packDone = computed(() => packJob.value?.status === "done");
 const packFailed = computed(() => packJob.value?.status === "failed");
 const packCanceled = computed(() => packJob.value?.status === "canceled");
 const uploadActive = computed(() => uploadJob.value?.status === "running" || uploadJob.value?.status === "verifying");
+const uploadCanceled = computed(() => uploadJob.value?.status === "canceled");
 const uploadPercent = computed(() => {
   const j = uploadJob.value;
   if (!j || !j.total_files) return j?.status === "done" ? 100 : 0;
@@ -226,6 +228,27 @@ async function cancelPack() {
   }
 }
 
+async function cancelUpload() {
+  try {
+    await ElMessageBox.confirm(t("确定取消当前上传任务？"), t("取消上传任务"), {
+      type: "warning",
+      confirmButtonText: t("取消上传任务"),
+      cancelButtonText: t("取消"),
+    });
+  } catch {
+    return;
+  }
+  uploadCanceling.value = true;
+  try {
+    await api<{ job: S3UploadJob }>(`/admin/games/${props.id}/upload-s3`, { method: "DELETE" });
+    ElMessage.info(t("上传任务已取消"));
+  } catch (e: any) {
+    ElMessage.error(e?.message || t("取消上传任务失败"));
+  } finally {
+    uploadCanceling.value = false;
+  }
+}
+
 async function pollUploadJob() {
   try {
     const res = await api<{ job: S3UploadJob | null }>(`/admin/games/${props.id}/upload-s3`);
@@ -245,6 +268,8 @@ async function pollUploadJob() {
     emit("changed");
   } else if (j.status === "failed") {
     ElMessage.error(j.error || t("上传到对象存储失败"));
+  } else if (j.status === "canceled") {
+    ElMessage.info(j.error || t("上传任务已取消"));
   }
 }
 
@@ -673,10 +698,16 @@ watch(
       <div class="upload-head">
         <span class="upload-title">{{ t("对象存储上传") }} · {{ uploadStatusLabel(uploadJob.status) }}</span>
         <span class="upload-target mono">{{ uploadJob.target_url }}</span>
+        <el-button
+          v-if="uploadActive"
+          size="small"
+          :loading="uploadCanceling"
+          @click="cancelUpload"
+        >{{ t("取消上传任务") }}</el-button>
       </div>
       <el-progress
         :percentage="uploadPercent"
-        :status="uploadJob.status === 'done' ? 'success' : uploadJob.status === 'failed' ? 'exception' : undefined"
+        :status="uploadJob.status === 'done' ? 'success' : uploadJob.status === 'failed' || uploadCanceled ? 'exception' : undefined"
         :stroke-width="10"
       />
       <div class="upload-stats">
@@ -685,7 +716,7 @@ watch(
         <span>{{ t("新上传 {u}，跳过 {s}", { u: uploadJob.uploaded_files, s: uploadJob.skipped_files }) }}</span>
       </div>
       <p v-if="uploadJob.status === 'verifying'" class="upload-note">{{ t("正在核对上传文件数量、大小和核心文件…") }}</p>
-      <p v-if="uploadJob.status === 'failed' && uploadJob.error" class="upload-error">{{ uploadJob.error }}</p>
+      <p v-if="(uploadJob.status === 'failed' || uploadCanceled) && uploadJob.error" class="upload-error">{{ uploadJob.error }}</p>
     </div>
     <div class="access-card">
       <div class="access-head">
