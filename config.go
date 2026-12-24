@@ -439,6 +439,16 @@ func loadConfig() Config {
 	return normalizeConfig(cfg, roots, trustedProxiesRaw)
 }
 
+// loadEnvConfig loads configuration from RMO_* environment variables only,
+// used by offline CLI commands that may need S3 access.
+func loadEnvConfig() Config {
+	cfg := Config{}
+	cf := newConfigFlags("rmo")
+	var roots, trustedProxiesRaw string
+	registerConfigFlags(cf, &cfg, &roots, &trustedProxiesRaw)
+	return normalizeConfig(cfg, roots, trustedProxiesRaw)
+}
+
 // normalizeConfig clamps flag values and resolves derived paths/settings.
 func normalizeConfig(cfg Config, roots, trustedProxiesRaw string) Config {
 

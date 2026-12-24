@@ -178,6 +178,10 @@ rmo pack info /srv/games/MyGame.rmopk -json
 rmo pack list /srv/games/MyGame.rmopk
 rmo pack extract /srv/games/MyGame.rmopk /srv/games/extracted -prefix www/data/ -exclude map_test
 rmo pack repack /srv/games/MyGame.rmopk -out /srv/games/MyGame-new.rmopk -compress all -level 9 -chunk-kb 64
+
+# verify/info/list/extract/repack 也支持 s3://bucket/key.rmopk 远端对象
+RMO_S3_ENDPOINT=https://s3.example.com RMO_S3_ACCESS_KEY=... RMO_S3_SECRET_KEY=... \
+  rmo pack info s3://my-bucket/games/MyGame.rmopk
 ```
 
 不指定 `-out` 时：目录输出为 `<dir>.rmopk`；压缩包去掉已知扩展名后加 `.rmopk`。命令结束时输出文件数、原始字节、包体字节、压缩比例、引擎与包内 Web 根目录。

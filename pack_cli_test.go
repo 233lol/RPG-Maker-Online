@@ -79,3 +79,62 @@ func TestPackCLISubcommands(t *testing.T) {
 		t.Fatalf("repack without input exit=%d", code)
 	}
 }
+
+func TestPackCLIRemoteS3Operations(t *testing.T) {
+	src := t.TempDir()
+	writeFile := func(rel, body string) {
+		t.Helper()
+		p := filepath.Join(src, filepath.FromSlash(rel))
+		if err := os.MkdirAll(filepath.Dir(p), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(p, []byte(body), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	writeFile("package.json", `{"name":"remote-cli","version":"1.0.0"}`)
+	writeFile("www/index.html", `<html><body><script src="js/rpg_core.js"></script></body></html>`)
+	writeFile("www/js/rpg_core.js", `window.RPGMAKER_NAME='MV';`)
+	writeFile("www/data/Map.json", strings.Repeat(`{"id":1,"name":"Remote"}`, 100))
+	out := filepath.Join(t.TempDir(), "local.rmopk")
+	if code := runPackCLI([]string{"-src", src, "-out", out, "-compress", "auto", "-verify=false"}); code != 0 {
+		t.Fatalf("build exit=%d", code)
+	}
+	raw, err := os.ReadFile(out)
+	if err != nil {
+		t.Fatal(err)
+	}
+	fake, srv := newFakeS3(t, "bucket")
+	const key = "remote/game.rmopk"
+	fake.put(key, raw)
+	t.Setenv("RMO_S3_ENDPOINT", srv.URL)
+	t.Setenv("RMO_S3_REGION", "garage")
+	t.Setenv("RMO_S3_BUCKET", "bucket")
+	t.Setenv("RMO_S3_ACCESS_KEY", "test-access")
+	t.Setenv("RMO_S3_SECRET_KEY", "test-secret")
+	t.Setenv("RMO_S3_PATH_STYLE", "true")
+	remote := "s3://bucket/" + key
+	for _, args := range [][]string{
+		{"verify", remote, "-quick"},
+		{"info", remote},
+		{"list", remote},
+	} {
+		if code := runPackCLI(args); code != 0 {
+			t.Fatalf("pack %v exit=%d", args, code)
+		}
+	}
+	dest := filepath.Join(t.TempDir(), "remote-extract")
+	if code := runPackCLI([]string{"extract", remote, dest}); code != 0 {
+		t.Fatalf("remote extract exit=%d", code)
+	}
+	if data, err := os.ReadFile(filepath.Join(dest, "package.json")); err != nil || !strings.Contains(string(data), "remote-cli") {
+		t.Fatalf("extracted remote package.json = %q err=%v", data, err)
+	}
+	repacked := filepath.Join(t.TempDir(), "remote-repacked.rmopk")
+	if code := runPackCLI([]string{"repack", remote, "-out", repacked, "-compress", "none", "-verify=true"}); code != 0 {
+		t.Fatalf("remote repack exit=%d", code)
+	}
+	if idx, err := loadPackIndex(t.Context(), newLocalPackSource(repacked), nil); err != nil || len(idx.Entries) != 4 {
+		t.Fatalf("repacked remote pack idx=%+v err=%v", idx, err)
+	}
+}

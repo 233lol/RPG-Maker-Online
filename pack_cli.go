@@ -4,6 +4,7 @@ import (
 	"archive/zip"
 	"context"
 	"encoding/json"
+	"errors"
 	"flag"
 	"fmt"
 	"io"
@@ -14,6 +15,48 @@ import (
 
 	"github.com/bodgit/sevenzip"
 )
+
+func isS3PackLocation(loc string) bool {
+	return strings.HasPrefix(strings.ToLower(strings.TrimSpace(loc)), "s3://")
+}
+
+func openCliPackSource(location string) (packSource, error) {
+	if !isS3PackLocation(location) {
+		return newLocalPackSource(location), nil
+	}
+	bucket, key, ok := parseS3Ref(location)
+	if !ok || bucket == "" || key == "" {
+		return nil, fmt.Errorf("无效的对象存储压缩包路径：%s", location)
+	}
+	cfg := loadEnvConfig()
+	if cfg.S3Endpoint == "" || cfg.S3AccessKey == "" || cfg.S3SecretKey == "" {
+		return nil, errors.New("对象存储未配置（需要 RMO_S3_ENDPOINT / RMO_S3_ACCESS_KEY / RMO_S3_SECRET_KEY）")
+	}
+	if cfg.S3Bucket == "" {
+		cfg.S3Bucket = bucket
+	}
+	svc, err := newS3Service(cfg)
+	if err != nil {
+		return nil, err
+	}
+	return newS3PackSource(svc, bucket, key), nil
+}
+
+func loadCliPackIndex(ctx context.Context, src packSource) (*packIndex, error) {
+	idx, _, err := loadPackIndexVersioned(ctx, src, nil)
+	return idx, err
+}
+
+func verifyCliPackLocation(ctx context.Context, location string, quick bool, progress func(done, total int)) (PackVerifyResult, error) {
+	if !isS3PackLocation(location) {
+		return VerifyPackFile(ctx, location, quick, progress)
+	}
+	src, err := openCliPackSource(location)
+	if err != nil {
+		return PackVerifyResult{}, err
+	}
+	return VerifyPackSource(ctx, src, location, quick, progress)
+}
 
 func defaultPackOutput(src string) string {
 	src = filepath.Clean(src)
@@ -53,16 +96,17 @@ func runPackCLI(args []string) int {
 func printPackCLIUsage() {
 	fmt.Fprintf(os.Stderr, `Usage:
   rmo pack -src <directory|archive> [-out <file.rmopk>] [-compress auto|none|all] [-chunk-kb 0] [-level 0] [-force] [-verify=true] [-json]
-  rmo pack verify <file.rmopk> [-quick] [-json]
-  rmo pack info <file.rmopk> [-json]
-  rmo pack list <file.rmopk> [-json]
-  rmo pack extract <file.rmopk> <dest-dir> [-prefix path] [-exclude a,b] [-force]
-  rmo pack repack <file.rmopk> [-out <file.rmopk>] [-compress auto|none|all] [-chunk-kb 0] [-level 0] [-force] [-verify=true] [-json]
+  rmo pack verify <file.rmopk|s3://bucket/key.rmopk> [-quick] [-json]
+  rmo pack info <file.rmopk|s3://bucket/key.rmopk> [-json]
+  rmo pack list <file.rmopk|s3://bucket/key.rmopk> [-json]
+  rmo pack extract <file.rmopk|s3://bucket/key.rmopk> <dest-dir> [-prefix path] [-exclude a,b] [-force]
+  rmo pack repack <file.rmopk|s3://bucket/key.rmopk> [-out <file.rmopk>] [-compress auto|none|all] [-chunk-kb 0] [-level 0] [-force] [-verify=true] [-json]
 
 Build converts an RPG Maker MV/MZ game directory, zip, 7z, tar, tar.gz, tar.zst or tar.bz2 archive
 into the custom RMO pack format (.rmopk). Builds verify the output by default.
 Verify checks header, index, footer and every entry's size and CRC32 (use -quick to skip entry payloads).
 Info prints pack summary; list prints index entries; extract unpacks entries; repack re-encodes a pack.
+Remote s3:// paths use RMO_S3_ENDPOINT / RMO_S3_ACCESS_KEY / RMO_S3_SECRET_KEY (and optional RMO_S3_REGION / RMO_S3_PATH_STYLE).
 `)
 }
 
@@ -268,7 +312,7 @@ func runPackInfoCLI(args []string) int {
 		fmt.Fprintln(os.Stderr, "pack info: exactly one .rmopk file is required")
 		return 2
 	}
-	res, err := VerifyPackFile(context.Background(), positional[0], true, nil)
+	res, err := verifyCliPackLocation(context.Background(), positional[0], true, nil)
 	if err != nil {
 		fmt.Fprintf(os.Stderr, "pack info failed: %v\n", err)
 		return 1
@@ -313,7 +357,12 @@ func runPackListCLI(args []string) int {
 		fmt.Fprintln(os.Stderr, "pack list: exactly one .rmopk file is required")
 		return 2
 	}
-	idx, err := loadPackIndex(context.Background(), newLocalPackSource(positional[0]), nil)
+	src, err := openCliPackSource(positional[0])
+	if err != nil {
+		fmt.Fprintf(os.Stderr, "pack list failed: %v\n", err)
+		return 1
+	}
+	idx, err := loadCliPackIndex(context.Background(), src)
 	if err != nil {
 		fmt.Fprintf(os.Stderr, "pack list failed: %v\n", err)
 		return 1
@@ -366,8 +415,12 @@ func runPackExtractCLI(args []string) int {
 		fmt.Fprintln(os.Stderr, "pack extract: <file.rmopk> <dest-dir> are required")
 		return 2
 	}
-	src := newLocalPackSource(positional[0])
-	idx, err := loadPackIndex(context.Background(), src, nil)
+	src, err := openCliPackSource(positional[0])
+	if err != nil {
+		fmt.Fprintf(os.Stderr, "pack extract failed: %v\n", err)
+		return 1
+	}
+	idx, err := loadCliPackIndex(context.Background(), src)
 	if err != nil {
 		fmt.Fprintf(os.Stderr, "pack extract failed: %v\n", err)
 		return 1
@@ -489,19 +542,27 @@ func runPackRepackCLI(args []string) int {
 	}
 	in := positional[0]
 	if out == "" {
-		out = strings.TrimSuffix(in, filepath.Ext(in)) + ".repack.rmopk"
+		if isS3PackLocation(in) {
+			out = strings.TrimSuffix(filepath.Base(in), filepath.Ext(in)) + ".repack.rmopk"
+		} else {
+			out = strings.TrimSuffix(in, filepath.Ext(in)) + ".repack.rmopk"
+		}
 	}
-	inAbs, err := filepath.Abs(in)
-	if err != nil {
-		fmt.Fprintf(os.Stderr, "pack repack failed: %v\n", err)
-		return 1
+	inAbs := in
+	var err error
+	if !isS3PackLocation(in) {
+		inAbs, err = filepath.Abs(in)
+		if err != nil {
+			fmt.Fprintf(os.Stderr, "pack repack failed: %v\n", err)
+			return 1
+		}
 	}
 	outAbs, err := filepath.Abs(out)
 	if err != nil {
 		fmt.Fprintf(os.Stderr, "pack repack failed: %v\n", err)
 		return 1
 	}
-	if inAbs == outAbs {
+	if !isS3PackLocation(in) && inAbs == outAbs {
 		fmt.Fprintln(os.Stderr, "pack repack: output path must differ from input")
 		return 1
 	}
@@ -509,8 +570,17 @@ func runPackRepackCLI(args []string) int {
 		fmt.Fprintf(os.Stderr, "pack repack: output file exists: %s (use -force)\n", outAbs)
 		return 1
 	}
-	src := newLocalPackSource(inAbs)
-	idx, err := loadPackIndex(context.Background(), src, nil)
+	var src packSource
+	if isS3PackLocation(in) {
+		src, err = openCliPackSource(in)
+	} else {
+		src = newLocalPackSource(inAbs)
+	}
+	if err != nil {
+		fmt.Fprintf(os.Stderr, "pack repack failed: %v\n", err)
+		return 1
+	}
+	idx, err := loadCliPackIndex(context.Background(), src)
 	if err != nil {
 		fmt.Fprintf(os.Stderr, "pack repack failed: %v\n", err)
 		return 1

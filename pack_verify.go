@@ -32,8 +32,43 @@ type PackVerifyResult struct {
 // CRC, footer consistency and entry bounds. Unless quick is true, every entry
 // is also decoded and its size and CRC32 are checked against the index.
 func VerifyPackFile(ctx context.Context, path string, quick bool, progress func(done, total int)) (PackVerifyResult, error) {
+	return verifyPackSource(ctx, newLocalPackSource(path), path, quick, progress, true)
+}
+
+// VerifyPackSource verifies a pack through any packSource (local or S3).
+func VerifyPackSource(ctx context.Context, src packSource, displayPath string, quick bool, progress func(done, total int)) (PackVerifyResult, error) {
+	return verifyPackSource(ctx, src, displayPath, quick, progress, false)
+}
+
+type packSourceReaderAt struct {
+	ctx context.Context
+	src packSource
+}
+
+func (r *packSourceReaderAt) ReadAt(p []byte, off int64) (int, error) {
+	if len(p) == 0 {
+		return 0, nil
+	}
+	rc, err := r.src.OpenRange(r.ctx, off, int64(len(p)))
+	if err != nil {
+		return 0, err
+	}
+	n, readErr := io.ReadFull(rc, p)
+	closeErr := rc.Close()
+	if readErr != nil {
+		if errors.Is(readErr, io.EOF) || errors.Is(readErr, io.ErrUnexpectedEOF) {
+			return n, io.ErrUnexpectedEOF
+		}
+		return n, readErr
+	}
+	if closeErr != nil {
+		return n, closeErr
+	}
+	return n, nil
+}
+
+func verifyPackSource(ctx context.Context, src packSource, path string, quick bool, progress func(done, total int), local bool) (PackVerifyResult, error) {
 	res := PackVerifyResult{Path: path, Quick: quick}
-	src := newLocalPackSource(path)
 	meta, err := src.ReadMeta(ctx)
 	if err != nil {
 		return res, err
@@ -96,11 +131,17 @@ func VerifyPackFile(ctx context.Context, path string, quick bool, progress func(
 	}
 
 	entries := idx.Entries
-	file, err := os.Open(path)
-	if err != nil {
-		return res, err
+	var readerAt io.ReaderAt
+	if local {
+		file, err := os.Open(path)
+		if err != nil {
+			return res, err
+		}
+		defer file.Close()
+		readerAt = file
+	} else {
+		readerAt = &packSourceReaderAt{ctx: ctx, src: src}
 	}
-	defer file.Close()
 	workers := runtime.GOMAXPROCS(0)
 	if workers > 8 {
 		workers = 8
@@ -124,7 +165,7 @@ func VerifyPackFile(ctx context.Context, path string, quick bool, progress func(
 			defer wg.Done()
 			for i := range jobs {
 				e := &entries[i]
-				err := verifyPackEntry(idx, e, io.NewSectionReader(file, e.Offset, e.CompSize))
+				err := verifyPackEntry(idx, e, io.NewSectionReader(readerAt, e.Offset, e.CompSize))
 				results <- verifyResult{idx: i, err: err}
 			}
 		}()
@@ -236,7 +277,7 @@ func runPackVerifyCLI(args []string) int {
 	fs := flag.NewFlagSet("pack verify", flag.ContinueOnError)
 	fs.SetOutput(os.Stderr)
 	fs.Usage = func() {
-		fmt.Fprintf(os.Stderr, "Usage: rmo pack verify <file.rmopk> [-quick] [-json]\n\n")
+		fmt.Fprintf(os.Stderr, "Usage: rmo pack verify <file.rmopk|s3://bucket/key.rmopk> [-quick] [-json]\n\n")
 		fmt.Fprintf(os.Stderr, "Validate a .rmopk file's header, index, footer and (unless -quick) every entry's size and CRC32.\n\n")
 		fs.PrintDefaults()
 	}
@@ -264,7 +305,7 @@ func runPackVerifyCLI(args []string) int {
 		return 2
 	}
 	path := positional[0]
-	res, err := VerifyPackFile(context.Background(), path, quick, nil)
+	res, err := verifyCliPackLocation(context.Background(), path, quick, nil)
 	if err != nil {
 		fmt.Fprintf(os.Stderr, "pack verify failed: %v\n", err)
 		return 1
