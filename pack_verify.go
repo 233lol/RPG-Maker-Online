@@ -9,7 +9,9 @@ import (
 	"hash/crc32"
 	"io"
 	"os"
+	"runtime"
 	"strings"
+	"sync"
 
 	"github.com/klauspost/compress/zstd"
 )
@@ -95,17 +97,94 @@ func VerifyPackFile(ctx context.Context, path string, quick bool, progress func(
 		return res, nil
 	}
 
-	for i := range idx.Entries {
-		if err := ctx.Err(); err != nil {
-			return res, err
+	entries := idx.Entries
+	workers := runtime.GOMAXPROCS(0)
+	if workers > 8 {
+		workers = 8
+	}
+	if workers > len(entries) {
+		workers = len(entries)
+	}
+	if workers < 1 {
+		workers = 1
+	}
+	type verifyResult struct {
+		idx int
+		err error
+	}
+	jobs := make(chan int)
+	results := make(chan verifyResult, workers)
+	var wg sync.WaitGroup
+	for w := 0; w < workers; w++ {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			for i := range jobs {
+				err := verifyPackEntry(ctx, src, idx, &entries[i])
+				results <- verifyResult{idx: i, err: err}
+			}
+		}()
+	}
+	go func() {
+		defer close(jobs)
+		for i := range entries {
+			if ctx.Err() != nil {
+				return
+			}
+			jobs <- i
 		}
-		e := &idx.Entries[i]
-		if err := verifyPackEntry(ctx, src, idx, e); err != nil {
-			return res, fmt.Errorf("%w: entry %q: %v", errPackCorrupt, e.Name, err)
+	}()
+	go func() {
+		wg.Wait()
+		close(results)
+	}()
+	// Report progress in index order even though workers finish out of order,
+	// and keep the lowest-index failure for deterministic error reporting.
+	pending := make(map[int]error, workers)
+	next := 0
+	failIdx := -1
+	var failErr error
+	recordFailure := func(i int, err error) {
+		canceled := errors.Is(err, context.Canceled) || errors.Is(err, context.DeadlineExceeded)
+		if canceled {
+			if failIdx < 0 {
+				failIdx, failErr = i, err
+			}
+			return
 		}
-		if progress != nil {
-			progress(i+1, len(idx.Entries))
+		prevCanceled := failIdx >= 0 && (errors.Is(failErr, context.Canceled) || errors.Is(failErr, context.DeadlineExceeded))
+		if failIdx < 0 || prevCanceled || i < failIdx {
+			failIdx, failErr = i, err
 		}
+	}
+	for r := range results {
+		pending[r.idx] = r.err
+		if r.err != nil {
+			recordFailure(r.idx, r.err)
+		}
+		for {
+			err, ok := pending[next]
+			if !ok {
+				break
+			}
+			delete(pending, next)
+			if err != nil {
+				break
+			}
+			if progress != nil {
+				progress(next+1, len(entries))
+			}
+			next++
+		}
+	}
+	if failIdx >= 0 {
+		if (errors.Is(failErr, context.Canceled) || errors.Is(failErr, context.DeadlineExceeded)) && ctx.Err() != nil {
+			return res, ctx.Err()
+		}
+		return res, fmt.Errorf("%w: entry %q: %v", errPackCorrupt, entries[failIdx].Name, failErr)
+	}
+	if err := ctx.Err(); err != nil {
+		return res, err
 	}
 	return res, nil
 }
