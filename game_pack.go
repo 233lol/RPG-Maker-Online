@@ -215,6 +215,32 @@ func newPackRuntimeCache(cfg Config) *packRuntimeCache {
 	}
 }
 
+func (c *packRuntimeCache) stats() *PackCacheStats {
+	if c == nil {
+		return nil
+	}
+	out := &PackCacheStats{}
+	if c.indexes != nil {
+		out.Indexes = c.indexes.Stats()
+	}
+	if c.files != nil {
+		out.Files = c.files.Stats()
+	}
+	if c.blocks != nil {
+		out.Blocks = c.blocks.Stats()
+	}
+	if c.blockSkip != nil {
+		out.BlockSkip = c.blockSkip.Stats()
+	}
+	if c.sourceVersions != nil {
+		out.SourceVersions = c.sourceVersions.Stats()
+	}
+	c.decoderMu.Lock()
+	out.Decoders = len(c.decoders)
+	c.decoderMu.Unlock()
+	return out
+}
+
 func (c *packRuntimeCache) clear() {
 	if c == nil {
 		return

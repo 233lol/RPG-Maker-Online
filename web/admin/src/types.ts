@@ -100,6 +100,30 @@ export interface BackupStatus {
   stale: boolean;
 }
 
+export interface CacheStats {
+  entries: number;
+  bytes: number;
+  hits: number;
+  misses: number;
+  evictions: number;
+  expirations: number;
+}
+
+export interface PackCacheStats {
+  indexes: CacheStats;
+  files: CacheStats;
+  blocks: CacheStats;
+  block_skip: CacheStats;
+  source_versions: CacheStats;
+  decoders: number;
+}
+
+export interface RuntimeCacheStats {
+  summary: CacheStats;
+  boot: CacheStats;
+  pack?: PackCacheStats;
+}
+
 export interface AdminOverview {
   users: number;
   admins: number;
@@ -128,6 +152,7 @@ export interface AdminOverview {
   top_games: OverviewGame[];
   recent_audit: AuditLog[];
   backup?: BackupStatus;
+  cache?: RuntimeCacheStats;
 }
 
 export interface GameFull {

@@ -16,9 +16,19 @@ type CacheStats struct {
 	Expirations int64 `json:"expirations"`
 }
 
+type PackCacheStats struct {
+	Indexes        CacheStats `json:"indexes"`
+	Files          CacheStats `json:"files"`
+	Blocks         CacheStats `json:"blocks"`
+	BlockSkip      CacheStats `json:"block_skip"`
+	SourceVersions CacheStats `json:"source_versions"`
+	Decoders       int        `json:"decoders"`
+}
+
 type RuntimeCacheStats struct {
-	Summary CacheStats `json:"summary"`
-	Boot    CacheStats `json:"boot"`
+	Summary CacheStats      `json:"summary"`
+	Boot    CacheStats      `json:"boot"`
+	Pack    *PackCacheStats `json:"pack,omitempty"`
 }
 
 type lruItem[K comparable, V any] struct {
@@ -194,8 +204,12 @@ func (c *lruCache[K, V]) Stats() CacheStats {
 }
 
 func (a *App) cacheStats() RuntimeCacheStats {
-	return RuntimeCacheStats{
+	stats := RuntimeCacheStats{
 		Summary: a.summaryCache.Stats(),
 		Boot:    a.bootCache.Stats(),
 	}
+	if a.packCache != nil {
+		stats.Pack = a.packCache.stats()
+	}
+	return stats
 }
