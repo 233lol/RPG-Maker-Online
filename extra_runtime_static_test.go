@@ -717,3 +717,42 @@ func TestServeStaticGameFileHeadDoesNotReadBody(t *testing.T) {
 		t.Fatalf("HEAD triggered body read/open: reads=%d opens=%d", fs.reads.Load(), fs.opens.Load())
 	}
 }
+
+func TestServeStaticGameFilePackServingReader(t *testing.T) {
+	dir := t.TempDir()
+	writeTestFile(t, dir, "package.json", []byte(`{"name":"static-pack","version":"1.0.0"}`))
+	writeTestFile(t, dir, "www/index.html", []byte(`<html><head></head><body>pack</body></html>`))
+	writeTestFile(t, dir, "www/js/rpg_core.js", []byte("window.RPGMAKER_NAME='MV';"))
+	writeTestFile(t, dir, "www/data/small.json", bytes.Repeat([]byte(`{"id":1,"text":"pack serving test"}`+"\n"), 50))
+	out := filepath.Join(t.TempDir(), "static.rmopk")
+	if _, err := PackToFile(context.Background(), dir, out, packBuildOptions{
+		Write: packWriteOptions{Compress: "auto"}, Force: true,
+	}); err != nil {
+		t.Fatalf("PackToFile: %v", err)
+	}
+	gfs := newPackGameFS(newLocalPackSource(out), newPackRuntimeCache(Config{}), "", 1<<20)
+	app := &App{}
+	for _, tc := range []struct {
+		method string
+		rel    string
+		want   string
+	}{
+		{http.MethodGet, "www/data/small.json", "pack serving test"},
+		{http.MethodHead, "www/data/small.json", ""},
+		{http.MethodGet, "www/index.html", "_rmo/runtime.js"},
+	} {
+		req := httptest.NewRequest(tc.method, "/"+tc.rel, nil)
+		rec := httptest.NewRecorder()
+		app.serveStaticGameFile(rec, req, gfs, tc.rel, filepath.Base(tc.rel), "pack", "")
+		if rec.Code != http.StatusOK {
+			t.Fatalf("%s %s code=%d", tc.method, tc.rel, rec.Code)
+		}
+		body := rec.Body.String()
+		if tc.method == http.MethodHead && len(body) != 0 {
+			t.Fatalf("HEAD %s returned body", tc.rel)
+		}
+		if tc.want != "" && !strings.Contains(body, tc.want) {
+			t.Fatalf("%s %s body missing %q: %q", tc.method, tc.rel, tc.want, body)
+		}
+	}
+}

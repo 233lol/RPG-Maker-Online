@@ -1042,19 +1042,8 @@ func (p *packGameFS) readEntryForCache(ctx context.Context, ver string, idx *pac
 	return p.readEntryData(ctx, idx, e, e.Size)
 }
 
-func (p *packGameFS) ReadFile(ctx context.Context, rel string, limit int64) ([]byte, error) {
-	if limit <= 0 {
-		limit = defaultGameReadLimit
-	}
-	clean, ok := cleanGameRel(rel)
-	if !ok || clean == "" {
-		return nil, errGameFileNotFound
-	}
-	idx, ver, err := p.indexVersioned(ctx)
-	if err != nil {
-		return nil, err
-	}
-	cacheKey := ver + "|files|" + clean
+func (p *packGameFS) readFileWithEntry(ctx context.Context, ver string, idx *packIndex, e *packEntry, limit int64) ([]byte, error) {
+	cacheKey := ver + "|files|" + e.Name
 	if p.src.CacheFiles() && p.cache != nil && p.cache.files != nil && p.cachedFileLimit > 0 {
 		if data, ok := p.cache.files.Get(cacheKey); ok {
 			if int64(len(data)) > limit {
@@ -1062,10 +1051,6 @@ func (p *packGameFS) ReadFile(ctx context.Context, rel string, limit int64) ([]b
 			}
 			return data, nil
 		}
-	}
-	e, ok := idx.Lookup(clean)
-	if !ok {
-		return nil, errGameFileNotFound
 	}
 	if e.Size <= 0 {
 		return []byte{}, nil
@@ -1094,6 +1079,52 @@ func (p *packGameFS) ReadFile(ctx context.Context, rel string, limit int64) ([]b
 		want = limit
 	}
 	return p.readEntryData(ctx, idx, e, want)
+}
+
+func (p *packGameFS) ReadFile(ctx context.Context, rel string, limit int64) ([]byte, error) {
+	if limit <= 0 {
+		limit = defaultGameReadLimit
+	}
+	clean, ok := cleanGameRel(rel)
+	if !ok || clean == "" {
+		return nil, errGameFileNotFound
+	}
+	idx, ver, err := p.indexVersioned(ctx)
+	if err != nil {
+		return nil, err
+	}
+	e, ok := idx.Lookup(clean)
+	if !ok {
+		return nil, errGameFileNotFound
+	}
+	return p.readFileWithEntry(ctx, ver, idx, e, limit)
+}
+
+// ReadFileForServing returns entry metadata and, when the entry fits within
+// limit, its full decoded content. It avoids a separate Stat lookup on the
+// static file serving path.
+func (p *packGameFS) ReadFileForServing(ctx context.Context, rel string, limit int64) ([]byte, gameFileInfo, error) {
+	clean, ok := cleanGameRel(rel)
+	if !ok || clean == "" {
+		return nil, gameFileInfo{}, errGameFileNotFound
+	}
+	idx, ver, err := p.indexVersioned(ctx)
+	if err != nil {
+		return nil, gameFileInfo{}, err
+	}
+	e, ok := idx.Lookup(clean)
+	if !ok {
+		return nil, gameFileInfo{}, errGameFileNotFound
+	}
+	info := packFileInfo(e)
+	if limit <= 0 || e.Size > limit {
+		return nil, info, nil
+	}
+	data, err := p.readFileWithEntry(ctx, ver, idx, e, limit)
+	if err != nil {
+		return nil, info, err
+	}
+	return data, info, nil
 }
 
 func (p *packGameFS) readEntryData(ctx context.Context, idx *packIndex, e *packEntry, want int64) ([]byte, error) {

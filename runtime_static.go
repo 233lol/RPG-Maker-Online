@@ -2,6 +2,7 @@ package main
 
 import (
 	"bytes"
+	"context"
 	"errors"
 	"io"
 	"io/fs"
@@ -122,14 +123,50 @@ func (a *App) streamingGameWriter(w http.ResponseWriter) http.ResponseWriter {
 	return &idleWriteDeadlineWriter{ResponseWriter: w, rc: http.NewResponseController(w), timeout: idle}
 }
 
+type gameFSServingReader interface {
+	ReadFileForServing(ctx context.Context, rel string, limit int64) ([]byte, gameFileInfo, error)
+}
+
 func (a *App) serveStaticGameFile(w http.ResponseWriter, r *http.Request, gfs gameFS, rootRel, displayName, cacheNS, base string) {
 	ctx := r.Context()
-	info, err := gfs.Stat(ctx, rootRel)
-	if err != nil {
-		writeStorageError(w, r, rootRel, err)
-		return
-	}
 	ct := contentTypeFor(displayName)
+	specialHTML := strings.HasPrefix(strings.ToLower(ct), "text/html")
+	specialCSS := base != "" && strings.EqualFold(strings.TrimSpace(strings.Split(ct, ";")[0]), "text/css")
+	// Cached backends (S3) advertise how large an object they can keep in
+	// memory; local files keep the smaller streaming threshold.
+	cacheLimit := int64(1 << 20)
+	if cf, ok := gfs.(interface{ CachedFileLimit() int64 }); ok {
+		if l := cf.CachedFileLimit(); l > 0 {
+			cacheLimit = l
+		}
+	}
+	var info gameFileInfo
+	var prefetched []byte
+	havePrefetched := false
+	if sr, ok := gfs.(gameFSServingReader); ok {
+		limit := int64(0)
+		if r.Method == http.MethodGet {
+			if specialHTML || specialCSS {
+				limit = 4 << 20
+			} else {
+				limit = cacheLimit
+			}
+		}
+		var err error
+		prefetched, info, err = sr.ReadFileForServing(ctx, rootRel, limit)
+		if err != nil {
+			writeStorageError(w, r, rootRel, err)
+			return
+		}
+		havePrefetched = limit > 0 && info.Size <= limit
+	} else {
+		var err error
+		info, err = gfs.Stat(ctx, rootRel)
+		if err != nil {
+			writeStorageError(w, r, rootRel, err)
+			return
+		}
+	}
 	etag := info.ETag
 	if etag == "" {
 		etag = fileETag(info.ModTime, info.Size)
@@ -138,8 +175,12 @@ func (a *App) serveStaticGameFile(w http.ResponseWriter, r *http.Request, gfs ga
 	// FOSSIL frames, ...) gets runtime.js so child windows inherit the opener's
 	// nw/process/fs shims. The game's own index.html goes through
 	// serveInjectedIndex instead.
-	if strings.HasPrefix(strings.ToLower(ct), "text/html") && info.Size <= 4<<20 {
-		raw, readErr := gfs.ReadFile(ctx, rootRel, 4<<20)
+	if specialHTML && info.Size <= 4<<20 {
+		raw := prefetched
+		var readErr error
+		if !havePrefetched {
+			raw, readErr = gfs.ReadFile(ctx, rootRel, 4<<20)
+		}
 		if readErr != nil {
 			writeStorageError(w, r, rootRel, readErr)
 			return
@@ -152,8 +193,12 @@ func (a *App) serveStaticGameFile(w http.ResponseWriter, r *http.Request, gfs ga
 		serveBytesCached(w, r, path.Base(displayName), out, ct, "private, no-cache", "")
 		return
 	}
-	if base != "" && strings.EqualFold(strings.TrimSpace(strings.Split(ct, ";")[0]), "text/css") && info.Size <= 4<<20 {
-		raw, readErr := gfs.ReadFile(ctx, rootRel, 4<<20)
+	if specialCSS && info.Size <= 4<<20 {
+		raw := prefetched
+		var readErr error
+		if !havePrefetched {
+			raw, readErr = gfs.ReadFile(ctx, rootRel, 4<<20)
+		}
 		if readErr == nil {
 			out := []byte(rewritePathModeCSS(string(raw), base))
 			a.applySmallResponseTimeout(w)
@@ -166,19 +211,15 @@ func (a *App) serveStaticGameFile(w http.ResponseWriter, r *http.Request, gfs ga
 		}
 	}
 	rangeHeader := r.Header.Get("Range")
-	// Cached backends (S3) advertise how large an object they can keep in
-	// memory; local files keep the smaller streaming threshold.
-	cacheLimit := int64(1 << 20)
-	if cf, ok := gfs.(interface{ CachedFileLimit() int64 }); ok {
-		if l := cf.CachedFileLimit(); l > 0 {
-			cacheLimit = l
-		}
-	}
 	// Files within the cache limit are read through the storage layer
 	// (including Range requests) so repeat requests are served locally instead
 	// of re-fetching from object storage.
 	if info.Size <= cacheLimit && r.Method == http.MethodGet {
-		data, readErr := gfs.ReadFile(ctx, rootRel, cacheLimit)
+		data := prefetched
+		var readErr error
+		if !havePrefetched {
+			data, readErr = gfs.ReadFile(ctx, rootRel, cacheLimit)
+		}
 		if readErr == nil && int64(len(data)) == info.Size {
 			a.applySmallResponseTimeout(w)
 			serveBytesCached(w, r, path.Base(displayName), data, ct, "private, max-age=300", etag)
