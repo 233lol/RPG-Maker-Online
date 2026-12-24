@@ -1,4 +1,4 @@
-package main
+package packfmt
 
 import (
 	"bytes"
@@ -31,30 +31,37 @@ import (
 // produced on write.
 
 const (
-	packFormatVersion = 1
+	FormatVersion = 1
 
-	packHeaderMagic = "RMOPACK1"
-	packFooterMagic = "RMOPKEND"
-	packHeaderSize  = 64
-	packFooterSize  = 48
+	HeaderMagic = "RMOPACK1"
+	FooterMagic = "RMOPKEND"
+	HeaderSize  = 64
+	FooterSize  = 48
 
-	packMethodStore byte = 0
-	packMethodZstd  byte = 1
+	MethodStore byte = 0
+	MethodZstd  byte = 1
 
-	packFlagIndexZstd uint32 = 1 << 0
+	FlagIndexZstd uint32 = 1 << 0
 
-	packMaxIndexBytes      = 256 << 20
-	packMaxEntries         = 1_000_000
-	packMaxNameBytes       = 1 << 16
-	packMaxDictionaryBytes = 256 << 10
+	MaxIndexBytes      = 256 << 20
+	MaxEntries         = 1_000_000
+	MaxNameBytes       = 1 << 16
+	MaxDictionaryBytes = 256 << 10
 )
 
 var (
-	errPackCorrupt = errors.New("游戏压缩包已损坏或格式无效")
-	errPackFormat  = errors.New("不是有效的 RMO 游戏压缩包")
+	ErrCorrupt = errors.New("游戏压缩包已损坏或格式无效")
+	ErrFormat  = errors.New("不是有效的 RMO 游戏压缩包")
 )
 
-type packEntry struct {
+// SourceMeta describes the backing pack file identity used for cache keys.
+type SourceMeta struct {
+	Size    int64
+	ModTime time.Time
+	ETag    string
+}
+
+type Entry struct {
 	Name     string
 	Method   byte
 	Offset   int64
@@ -64,16 +71,17 @@ type packEntry struct {
 	ModTime  int64
 }
 
-type packIndex struct {
-	Entries   []packEntry // sorted by Name; lookup/listing use binary search
-	meta      packSourceMeta
-	rawBytes  int64
-	dataStart int64  // first byte after the fixed header and optional dictionary
-	dataLimit int64  // pack index offset (end of entry data region)
-	dict      []byte // optional per-game zstd dictionary
+type Index struct {
+	Entries   []Entry // sorted by Name; lookup/listing use binary search
+	Meta      SourceMeta
+	RawBytes  int64
+	DataStart int64  // first byte after the fixed header and optional dictionary
+	DataLimit int64  // pack index offset (end of entry data region)
+	Dict      []byte // optional per-game zstd dictionary
 }
 
-func (idx *packIndex) lookup(rel string) (*packEntry, bool) {
+// Lookup finds an entry by normalized name using binary search.
+func (idx *Index) Lookup(rel string) (*Entry, bool) {
 	if idx == nil {
 		return nil, false
 	}
@@ -84,13 +92,13 @@ func (idx *packIndex) lookup(rel string) (*packEntry, bool) {
 	return &idx.Entries[i], true
 }
 
-func packEntryETag(e *packEntry) string {
+func EntryETag(e *Entry) string {
 	return fmt.Sprintf(`W/"p-%08x-%x"`, e.CRC32, e.Size)
 }
 
-// validPackName validates a normalized slash-separated entry path.
-func validPackName(name string) bool {
-	if name == "" || len(name) > packMaxNameBytes || !utf8.ValidString(name) {
+// ValidName validates a normalized slash-separated entry path.
+func ValidName(name string) bool {
+	if name == "" || len(name) > MaxNameBytes || !utf8.ValidString(name) {
 		return false
 	}
 	if strings.HasPrefix(name, "/") || strings.HasSuffix(name, "/") || strings.ContainsAny(name, "\\\x00") {
@@ -110,10 +118,10 @@ func validPackName(name string) bool {
 	return true
 }
 
-// normalizePackEntryName converts an archive path (possibly using backslashes
+// NormalizeEntryName converts an archive path (possibly using backslashes
 // or a leading "./") into a safe pack entry name. Returns ok=false for paths
 // that must be skipped (absolute paths, traversal, empty).
-func normalizePackEntryName(name string) (string, bool) {
+func NormalizeEntryName(name string) (string, bool) {
 	name = strings.ReplaceAll(name, "\\", "/")
 	name = strings.TrimPrefix(name, "./")
 	if name == "" || strings.HasPrefix(name, "/") || strings.HasSuffix(name, "/") {
@@ -137,8 +145,8 @@ func normalizePackEntryName(name string) (string, bool) {
 	return name, true
 }
 
-func encodePackIndex(entries []packEntry) []byte {
-	sorted := make([]packEntry, len(entries))
+func EncodeIndex(entries []Entry) []byte {
+	sorted := make([]Entry, len(entries))
 	copy(sorted, entries)
 	sort.Slice(sorted, func(i, j int) bool { return sorted[i].Name < sorted[j].Name })
 	buf := make([]byte, 0, 4+len(sorted)*64)
@@ -156,20 +164,20 @@ func encodePackIndex(entries []packEntry) []byte {
 	return buf
 }
 
-// packIndexDecoder reads an index incrementally while enforcing the declared
+// indexDecoder reads an index incrementally while enforcing the declared
 // uncompressed index size. It never holds the full index byte slice in memory.
-type packIndexDecoder struct {
+type indexDecoder struct {
 	r         io.Reader
 	remaining int64
 }
 
-func (d *packIndexDecoder) readFull(p []byte) error {
+func (d *indexDecoder) readFull(p []byte) error {
 	if int64(len(p)) > d.remaining {
-		return errPackCorrupt
+		return ErrCorrupt
 	}
 	if _, err := io.ReadFull(d.r, p); err != nil {
 		if errors.Is(err, io.EOF) || errors.Is(err, io.ErrUnexpectedEOF) {
-			return errPackCorrupt
+			return ErrCorrupt
 		}
 		return err
 	}
@@ -177,7 +185,7 @@ func (d *packIndexDecoder) readFull(p []byte) error {
 	return nil
 }
 
-func (d *packIndexDecoder) uint16() (uint16, error) {
+func (d *indexDecoder) uint16() (uint16, error) {
 	var b [2]byte
 	if err := d.readFull(b[:]); err != nil {
 		return 0, err
@@ -185,7 +193,7 @@ func (d *packIndexDecoder) uint16() (uint16, error) {
 	return binary.LittleEndian.Uint16(b[:]), nil
 }
 
-func (d *packIndexDecoder) uint32() (uint32, error) {
+func (d *indexDecoder) uint32() (uint32, error) {
 	var b [4]byte
 	if err := d.readFull(b[:]); err != nil {
 		return 0, err
@@ -193,22 +201,22 @@ func (d *packIndexDecoder) uint32() (uint32, error) {
 	return binary.LittleEndian.Uint32(b[:]), nil
 }
 
-// parsePackIndexStream parses an index from r, consuming exactly rawSize
+// ParseIndexStream parses an index from r, consuming exactly rawSize
 // uncompressed bytes. Callers must verify any outer compression stream and
 // its trailing data/CRC separately. Entry data must lie within
 // [dataStart, dataLimit].
-func parsePackIndexStream(r io.Reader, rawSize, dataStart, dataLimit int64) (*packIndex, error) {
-	if rawSize < 4 || rawSize > packMaxIndexBytes || dataStart < packHeaderSize || dataLimit < dataStart {
-		return nil, errPackCorrupt
+func ParseIndexStream(r io.Reader, rawSize, dataStart, dataLimit int64) (*Index, error) {
+	if rawSize < 4 || rawSize > MaxIndexBytes || dataStart < HeaderSize || dataLimit < dataStart {
+		return nil, ErrCorrupt
 	}
-	dec := &packIndexDecoder{r: r, remaining: rawSize}
+	dec := &indexDecoder{r: r, remaining: rawSize}
 	count32, err := dec.uint32()
 	if err != nil {
 		return nil, err
 	}
 	count := int(count32)
-	if count < 0 || count > packMaxEntries {
-		return nil, errPackCorrupt
+	if count < 0 || count > MaxEntries {
+		return nil, ErrCorrupt
 	}
 	// Each entry needs at least 41 bytes (2-byte name length, 1-byte name,
 	// method/reserved, offset, compSize, size, crc32, modTime). Validate
@@ -216,21 +224,21 @@ func parsePackIndexStream(r io.Reader, rawSize, dataStart, dataLimit int64) (*pa
 	// start with a small capacity so a tiny truncated stream that declares a
 	// huge count cannot trigger a large allocation.
 	if int64(count) > (rawSize-4)/41 {
-		return nil, errPackCorrupt
+		return nil, ErrCorrupt
 	}
 	capHint := count
 	if capHint > 65536 {
 		capHint = 65536
 	}
-	entries := make([]packEntry, 0, capHint)
+	entries := make([]Entry, 0, capHint)
 	var nameBuf []byte
 	for i := 0; i < count; i++ {
 		nlen, err := dec.uint16()
 		if err != nil {
 			return nil, err
 		}
-		if nlen == 0 || int(nlen) > packMaxNameBytes {
-			return nil, errPackCorrupt
+		if nlen == 0 || int(nlen) > MaxNameBytes {
+			return nil, ErrCorrupt
 		}
 		if cap(nameBuf) < int(nlen) {
 			nameBuf = make([]byte, int(nlen))
@@ -241,8 +249,8 @@ func parsePackIndexStream(r io.Reader, rawSize, dataStart, dataLimit int64) (*pa
 			return nil, err
 		}
 		name := string(nameBuf)
-		if !validPackName(name) {
-			return nil, errPackCorrupt
+		if !ValidName(name) {
+			return nil, ErrCorrupt
 		}
 		var fixed [38]byte
 		if err := dec.readFull(fixed[:]); err != nil {
@@ -255,40 +263,40 @@ func parsePackIndexStream(r io.Reader, rawSize, dataStart, dataLimit int64) (*pa
 		size := int64(binary.LittleEndian.Uint64(fixed[18:26]))
 		crc := binary.LittleEndian.Uint32(fixed[26:30])
 		modTime := int64(binary.LittleEndian.Uint64(fixed[30:38]))
-		if method != packMethodStore && method != packMethodZstd {
-			return nil, errPackCorrupt
+		if method != MethodStore && method != MethodZstd {
+			return nil, ErrCorrupt
 		}
 		if offset < dataStart || compSize < 0 || size < 0 || offset > dataLimit-compSize {
-			return nil, errPackCorrupt
+			return nil, ErrCorrupt
 		}
-		if method == packMethodStore && compSize != size {
-			return nil, errPackCorrupt
+		if method == MethodStore && compSize != size {
+			return nil, ErrCorrupt
 		}
-		entries = append(entries, packEntry{
+		entries = append(entries, Entry{
 			Name: name, Method: method, Offset: offset, CompSize: compSize,
 			Size: size, CRC32: crc, ModTime: modTime,
 		})
 	}
 	if dec.remaining != 0 {
-		return nil, errPackCorrupt
+		return nil, ErrCorrupt
 	}
 	sort.Slice(entries, func(i, j int) bool { return entries[i].Name < entries[j].Name })
 	for i := 1; i < len(entries); i++ {
 		if entries[i].Name == entries[i-1].Name {
-			return nil, errPackCorrupt
+			return nil, ErrCorrupt
 		}
 	}
-	return &packIndex{Entries: entries, rawBytes: rawSize}, nil
+	return &Index{Entries: entries, RawBytes: rawSize}, nil
 }
 
-// parsePackIndex parses an in-memory index. Steady-state pack loading uses
-// parsePackIndexStream over chunked storage reads; this helper is kept for
+// ParseIndex parses an in-memory index. Steady-state pack loading uses
+// ParseIndexStream over chunked storage reads; this helper is kept for
 // tests and small synthetic indexes.
-func parsePackIndex(raw []byte, dataStart, dataLimit int64) (*packIndex, error) {
-	return parsePackIndexStream(bytes.NewReader(raw), int64(len(raw)), dataStart, dataLimit)
+func ParseIndex(raw []byte, dataStart, dataLimit int64) (*Index, error) {
+	return ParseIndexStream(bytes.NewReader(raw), int64(len(raw)), dataStart, dataLimit)
 }
 
-type packHeader struct {
+type Header struct {
 	Version     uint32
 	Flags       uint32
 	IndexOffset int64
@@ -299,9 +307,9 @@ type packHeader struct {
 	DictCRC     uint32
 }
 
-func encodePackHeader(h packHeader) []byte {
-	buf := make([]byte, packHeaderSize)
-	copy(buf[0:8], packHeaderMagic)
+func EncodeHeader(h Header) []byte {
+	buf := make([]byte, HeaderSize)
+	copy(buf[0:8], HeaderMagic)
 	binary.LittleEndian.PutUint32(buf[8:12], h.Version)
 	binary.LittleEndian.PutUint32(buf[12:16], h.Flags)
 	binary.LittleEndian.PutUint64(buf[16:24], uint64(h.IndexOffset))
@@ -313,11 +321,11 @@ func encodePackHeader(h packHeader) []byte {
 	return buf
 }
 
-func parsePackHeader(buf []byte) (packHeader, error) {
-	if len(buf) != packHeaderSize || string(buf[0:8]) != packHeaderMagic {
-		return packHeader{}, errPackFormat
+func ParseHeader(buf []byte) (Header, error) {
+	if len(buf) != HeaderSize || string(buf[0:8]) != HeaderMagic {
+		return Header{}, ErrFormat
 	}
-	h := packHeader{
+	h := Header{
 		Version:     binary.LittleEndian.Uint32(buf[8:12]),
 		Flags:       binary.LittleEndian.Uint32(buf[12:16]),
 		IndexOffset: int64(binary.LittleEndian.Uint64(buf[16:24])),
@@ -327,33 +335,33 @@ func parsePackHeader(buf []byte) (packHeader, error) {
 		DictSize:    binary.LittleEndian.Uint32(buf[44:48]),
 		DictCRC:     binary.LittleEndian.Uint32(buf[48:52]),
 	}
-	if h.Version != packFormatVersion {
-		return packHeader{}, errPackFormat
+	if h.Version != FormatVersion {
+		return Header{}, ErrFormat
 	}
-	if h.Flags&^packFlagIndexZstd != 0 {
-		return packHeader{}, errPackFormat
+	if h.Flags&^FlagIndexZstd != 0 {
+		return Header{}, ErrFormat
 	}
-	for _, b := range buf[52:packHeaderSize] {
+	for _, b := range buf[52:HeaderSize] {
 		if b != 0 {
-			return packHeader{}, errPackCorrupt
+			return Header{}, ErrCorrupt
 		}
 	}
-	if h.DictSize > packMaxDictionaryBytes {
-		return packHeader{}, errPackCorrupt
+	if h.DictSize > MaxDictionaryBytes {
+		return Header{}, ErrCorrupt
 	}
 	if h.IndexSize <= 0 || h.IndexRaw <= 0 ||
-		h.IndexRaw > packMaxIndexBytes || h.IndexSize > packMaxIndexBytes ||
+		h.IndexRaw > MaxIndexBytes || h.IndexSize > MaxIndexBytes ||
 		h.IndexOffset > (1<<62) || h.IndexSize > (1<<62)-h.IndexOffset {
-		return packHeader{}, errPackCorrupt
+		return Header{}, ErrCorrupt
 	}
-	dataStart := int64(packHeaderSize) + int64(h.DictSize)
+	dataStart := int64(HeaderSize) + int64(h.DictSize)
 	if h.IndexOffset < dataStart {
-		return packHeader{}, errPackCorrupt
+		return Header{}, ErrCorrupt
 	}
 	return h, nil
 }
 
-type packFooter struct {
+type Footer struct {
 	Version     uint32
 	Flags       uint32
 	IndexOffset int64
@@ -362,9 +370,9 @@ type packFooter struct {
 	IndexCRC    uint32
 }
 
-func encodePackFooter(f packFooter) []byte {
-	buf := make([]byte, packFooterSize)
-	copy(buf[0:8], packFooterMagic)
+func EncodeFooter(f Footer) []byte {
+	buf := make([]byte, FooterSize)
+	copy(buf[0:8], FooterMagic)
 	binary.LittleEndian.PutUint32(buf[8:12], f.Version)
 	binary.LittleEndian.PutUint32(buf[12:16], f.Flags)
 	binary.LittleEndian.PutUint64(buf[16:24], uint64(f.IndexOffset))
@@ -374,11 +382,11 @@ func encodePackFooter(f packFooter) []byte {
 	return buf
 }
 
-func parsePackFooter(buf []byte) (packFooter, error) {
-	if len(buf) != packFooterSize || string(buf[0:8]) != packFooterMagic {
-		return packFooter{}, errPackFormat
+func ParseFooter(buf []byte) (Footer, error) {
+	if len(buf) != FooterSize || string(buf[0:8]) != FooterMagic {
+		return Footer{}, ErrFormat
 	}
-	f := packFooter{
+	f := Footer{
 		Version:     binary.LittleEndian.Uint32(buf[8:12]),
 		Flags:       binary.LittleEndian.Uint32(buf[12:16]),
 		IndexOffset: int64(binary.LittleEndian.Uint64(buf[16:24])),
@@ -386,27 +394,27 @@ func parsePackFooter(buf []byte) (packFooter, error) {
 		IndexRaw:    int64(binary.LittleEndian.Uint64(buf[32:40])),
 		IndexCRC:    binary.LittleEndian.Uint32(buf[40:44]),
 	}
-	if f.Version != packFormatVersion {
-		return packFooter{}, errPackFormat
+	if f.Version != FormatVersion {
+		return Footer{}, ErrFormat
 	}
-	if f.Flags&^packFlagIndexZstd != 0 {
-		return packFooter{}, errPackFormat
+	if f.Flags&^FlagIndexZstd != 0 {
+		return Footer{}, ErrFormat
 	}
-	if f.IndexOffset < packHeaderSize || f.IndexSize <= 0 || f.IndexRaw <= 0 ||
-		f.IndexRaw > packMaxIndexBytes || f.IndexSize > packMaxIndexBytes {
-		return packFooter{}, errPackCorrupt
+	if f.IndexOffset < HeaderSize || f.IndexSize <= 0 || f.IndexRaw <= 0 ||
+		f.IndexRaw > MaxIndexBytes || f.IndexSize > MaxIndexBytes {
+		return Footer{}, ErrCorrupt
 	}
 	return f, nil
 }
 
-type packWriteOptions struct {
+type WriteOptions struct {
 	// Compress is "auto" (default), "none" or "all".
 	Compress string
 	// Dict optionally supplies a trained zstd dictionary stored in the pack.
 	Dict []byte
 }
 
-func normalizePackCompress(v string) string {
+func NormalizeCompress(v string) string {
 	switch strings.ToLower(strings.TrimSpace(v)) {
 	case "", "auto":
 		return "auto"
@@ -419,7 +427,7 @@ func normalizePackCompress(v string) string {
 	}
 }
 
-var packPrecompressedExtensions = map[string]bool{
+var PrecompressedExtensions = map[string]bool{
 	// Images.
 	".png": true, ".jpg": true, ".jpeg": true, ".jpe": true, ".webp": true,
 	".gif": true, ".avif": true, ".heic": true, ".heif": true,
@@ -437,24 +445,24 @@ var packPrecompressedExtensions = map[string]bool{
 }
 
 const (
-	packAutoCompressMaxSize = 16 << 20
-	packAllCompressMaxSize  = 64 << 20
+	autoCompressMaxSize = 16 << 20
+	allCompressMaxSize  = 64 << 20
 
-	// packCompressSampleSize bounds the content probe used to decide whether
+	// compressSampleSize bounds the content probe used to decide whether
 	// an entry is worth compressing.
-	packCompressSampleSize = 64 << 10
+	compressSampleSize = 64 << 10
 
-	// packMinCompressGain is the minimum absolute saving, and
-	// packCompressGainDiv requires saving at least 1/20 (5%) of the input.
-	packMinCompressGain = 32
-	packCompressGainDiv = 20
+	// minCompressGain is the minimum absolute saving, and
+	// compressGainDiv requires saving at least 1/20 (5%) of the input.
+	minCompressGain = 32
+	compressGainDiv = 20
 )
 
-func packPrecompressedExt(name string) bool {
-	return packPrecompressedExtensions[filepath.Ext(strings.ToLower(name))]
+func PrecompressedExt(name string) bool {
+	return PrecompressedExtensions[filepath.Ext(strings.ToLower(name))]
 }
 
-func packPrecompressedMagic(head []byte) bool {
+func PrecompressedMagic(head []byte) bool {
 	has := func(prefix string) bool { return bytes.HasPrefix(head, []byte(prefix)) }
 	if has("\x89PNG\r\n\x1a\n") || has("\xff\xd8\xff") || has("GIF87a") || has("GIF89a") ||
 		has("OggS") || has("fLaC") || has("wOF2") || has("wOFF") ||
@@ -474,20 +482,20 @@ func packPrecompressedMagic(head []byte) bool {
 	return false
 }
 
-func packCompressionWorthwhile(original, compressed int64) bool {
+func CompressionWorthwhile(original, compressed int64) bool {
 	if original <= 0 || compressed <= 0 || compressed >= original {
 		return false
 	}
 	gain := original - compressed
-	return gain >= packMinCompressGain && gain*packCompressGainDiv >= original
+	return gain >= minCompressGain && gain*compressGainDiv >= original
 }
 
-func packCompressLimit(mode string) int64 {
+func CompressLimit(mode string) int64 {
 	switch mode {
 	case "auto":
-		return packAutoCompressMaxSize
+		return autoCompressMaxSize
 	case "all":
-		return packAllCompressMaxSize
+		return allCompressMaxSize
 	default:
 		return 0
 	}
@@ -496,20 +504,20 @@ func packCompressLimit(mode string) int64 {
 // packMayCompress reports whether an entry is worth probing. Media and
 // encrypted assets are stored directly; other entries are sampled and then
 // checked after compression so incompressible data falls back to store.
-func (w *packWriter) packMayCompress(name string, size int64) bool {
-	limit := packCompressLimit(w.opts.Compress)
+func (w *Writer) packMayCompress(name string, size int64) bool {
+	limit := CompressLimit(w.opts.Compress)
 	if limit <= 0 || size <= 0 || size > limit {
 		return false
 	}
-	return !packPrecompressedExt(name)
+	return !PrecompressedExt(name)
 }
 
-func (w *packWriter) sampleCompressible(sample []byte) bool {
-	if len(sample) < packMinCompressGain {
+func (w *Writer) sampleCompressible(sample []byte) bool {
+	if len(sample) < minCompressGain {
 		return false
 	}
 	comp := w.enc.EncodeAll(sample, nil)
-	return packCompressionWorthwhile(int64(len(sample)), int64(len(comp)))
+	return CompressionWorthwhile(int64(len(sample)), int64(len(comp)))
 }
 
 type countingWriter struct {
@@ -534,25 +542,27 @@ type packDedupTarget struct {
 	compSize int64
 }
 
-type packWriter struct {
+type Writer struct {
 	f         *os.File
-	tmpPath   string
+	TmpPath   string
 	outPath   string
 	off       int64
-	opts      packWriteOptions
+	opts      WriteOptions
 	dict      []byte
 	enc       *zstd.Encoder
 	spool     *os.File
 	spoolPath string
-	entries   []packEntry
+	Entries   []Entry
 	seen      map[string]bool
 	dedup     map[packDedupKey][]packDedupTarget
 	closed    bool
-	progress  func(files int, bytes int64)
-	totalIn   int64
+	// Progress, when set, is called after each entry with the entry count and
+	// total input bytes written so far.
+	Progress func(files int, bytes int64)
+	totalIn  int64
 }
 
-func packZstdDecoderOptions(dict []byte) []zstd.DOption {
+func ZstdDecoderOptions(dict []byte) []zstd.DOption {
 	opts := []zstd.DOption{zstd.WithDecoderConcurrency(1), zstd.WithDecoderLowmem(true)}
 	if len(dict) > 0 {
 		opts = append(opts, zstd.WithDecoderDicts(dict))
@@ -560,14 +570,14 @@ func packZstdDecoderOptions(dict []byte) []zstd.DOption {
 	return opts
 }
 
-func newPackWriter(outPath string, opts packWriteOptions) (*packWriter, error) {
-	mode := normalizePackCompress(opts.Compress)
+func NewWriter(outPath string, opts WriteOptions) (*Writer, error) {
+	mode := NormalizeCompress(opts.Compress)
 	if mode == "" {
 		return nil, fmt.Errorf("不支持的压缩模式：%s（可用 auto / none / all）", opts.Compress)
 	}
 	opts.Compress = mode
-	if len(opts.Dict) > packMaxDictionaryBytes {
-		return nil, fmt.Errorf("压缩字典过大：%d 字节（上限 %d）", len(opts.Dict), packMaxDictionaryBytes)
+	if len(opts.Dict) > MaxDictionaryBytes {
+		return nil, fmt.Errorf("压缩字典过大：%d 字节（上限 %d）", len(opts.Dict), MaxDictionaryBytes)
 	}
 	if strings.TrimSpace(outPath) == "" {
 		return nil, errors.New("输出路径不能为空")
@@ -582,13 +592,13 @@ func newPackWriter(outPath string, opts packWriteOptions) (*packWriter, error) {
 	}
 	_ = tmp.Chmod(0o644)
 	dict := append([]byte(nil), opts.Dict...)
-	w := &packWriter{
-		f: tmp, tmpPath: tmp.Name(), outPath: outPath, opts: opts, dict: dict,
+	w := &Writer{
+		f: tmp, TmpPath: tmp.Name(), outPath: outPath, opts: opts, dict: dict,
 		seen: map[string]bool{}, dedup: map[packDedupKey][]packDedupTarget{},
-		off: int64(packHeaderSize) + int64(len(dict)),
+		off: int64(HeaderSize) + int64(len(dict)),
 	}
-	hdr := make([]byte, packHeaderSize)
-	copy(hdr[0:8], packHeaderMagic)
+	hdr := make([]byte, HeaderSize)
+	copy(hdr[0:8], HeaderMagic)
 	if _, err := tmp.Write(hdr); err != nil {
 		tmp.Close()
 		os.Remove(tmp.Name())
@@ -615,7 +625,7 @@ func newPackWriter(outPath string, opts packWriteOptions) (*packWriter, error) {
 	return w, nil
 }
 
-func (w *packWriter) Abort() {
+func (w *Writer) Abort() {
 	if w == nil {
 		return
 	}
@@ -627,9 +637,9 @@ func (w *packWriter) Abort() {
 		w.f.Close()
 		w.f = nil
 	}
-	if w.tmpPath != "" {
-		os.Remove(w.tmpPath)
-		w.tmpPath = ""
+	if w.TmpPath != "" {
+		os.Remove(w.TmpPath)
+		w.TmpPath = ""
 	}
 	w.closeSpool()
 }
@@ -637,7 +647,7 @@ func (w *packWriter) Abort() {
 // spoolWriter returns a reusable temporary file for candidate compressed
 // entries. Writing the original entry to the output first lets a failed
 // compression attempt fall back to store without re-reading the input.
-func (w *packWriter) spoolWriter() (*os.File, error) {
+func (w *Writer) spoolWriter() (*os.File, error) {
 	if w.spool != nil {
 		if _, err := w.spool.Seek(0, io.SeekStart); err != nil {
 			return nil, err
@@ -657,7 +667,7 @@ func (w *packWriter) spoolWriter() (*os.File, error) {
 	return f, nil
 }
 
-func (w *packWriter) closeSpool() {
+func (w *Writer) closeSpool() {
 	if w.spool != nil {
 		w.spool.Close()
 		w.spool = nil
@@ -672,21 +682,21 @@ func (w *packWriter) closeSpool() {
 // bytes currently located at currentOffset in the output file. Existing
 // entries are verified before sharing their data so a CRC/size collision can
 // never make two different files alias each other.
-func (w *packWriter) packContentEqual(t packDedupTarget, currentOffset, size int64) (bool, error) {
+func (w *Writer) packContentEqual(t packDedupTarget, currentOffset, size int64) (bool, error) {
 	var existing io.Reader
 	switch t.method {
-	case packMethodStore:
+	case MethodStore:
 		existing = io.NewSectionReader(w.f, t.offset, size)
-	case packMethodZstd:
+	case MethodZstd:
 		comp := io.NewSectionReader(w.f, t.offset, t.compSize)
-		dec, err := zstd.NewReader(comp, packZstdDecoderOptions(w.dict)...)
+		dec, err := zstd.NewReader(comp, ZstdDecoderOptions(w.dict)...)
 		if err != nil {
 			return false, err
 		}
 		defer dec.Close()
 		existing = io.LimitReader(dec, size)
 	default:
-		return false, errPackCorrupt
+		return false, ErrCorrupt
 	}
 	current := io.NewSectionReader(w.f, currentOffset, size)
 	bufA := make([]byte, 64<<10)
@@ -710,7 +720,7 @@ func (w *packWriter) packContentEqual(t packDedupTarget, currentOffset, size int
 	return true, nil
 }
 
-func (w *packWriter) findDuplicate(size int64, crc uint32, currentOffset int64) (packDedupTarget, bool, error) {
+func (w *Writer) findDuplicate(size int64, crc uint32, currentOffset int64) (packDedupTarget, bool, error) {
 	if size <= 0 {
 		return packDedupTarget{}, false, nil
 	}
@@ -726,7 +736,7 @@ func (w *packWriter) findDuplicate(size int64, crc uint32, currentOffset int64) 
 	return packDedupTarget{}, false, nil
 }
 
-func (w *packWriter) registerDedupTarget(size int64, crc uint32, t packDedupTarget) {
+func (w *Writer) registerDedupTarget(size int64, crc uint32, t packDedupTarget) {
 	if size <= 0 {
 		return
 	}
@@ -734,7 +744,7 @@ func (w *packWriter) registerDedupTarget(size int64, crc uint32, t packDedupTarg
 	w.dedup[key] = append(w.dedup[key], t)
 }
 
-func (w *packWriter) rewindOutput(off int64) error {
+func (w *Writer) rewindOutput(off int64) error {
 	if _, err := w.f.Seek(off, io.SeekStart); err != nil {
 		return err
 	}
@@ -742,22 +752,22 @@ func (w *packWriter) rewindOutput(off int64) error {
 	return nil
 }
 
-func (w *packWriter) recordEntry(name string, modTime time.Time, method byte, offset, compSize, size int64, crc uint32) {
-	w.entries = append(w.entries, packEntry{
+func (w *Writer) recordEntry(name string, modTime time.Time, method byte, offset, compSize, size int64, crc uint32) {
+	w.Entries = append(w.Entries, Entry{
 		Name: name, Method: method, Offset: offset, CompSize: compSize,
 		Size: size, CRC32: crc, ModTime: modTime.Unix(),
 	})
 	w.totalIn += size
-	if w.progress != nil {
-		w.progress(len(w.entries), w.totalIn)
+	if w.Progress != nil {
+		w.Progress(len(w.Entries), w.totalIn)
 	}
 }
 
-func (w *packWriter) Add(name string, modTime time.Time, size int64, r io.Reader) error {
+func (w *Writer) Add(name string, modTime time.Time, size int64, r io.Reader) error {
 	if w.closed {
 		return errors.New("pack writer already closed")
 	}
-	if !validPackName(name) {
+	if !ValidName(name) {
 		return fmt.Errorf("非法条目路径：%q", name)
 	}
 	if w.seen[name] {
@@ -768,7 +778,7 @@ func (w *packWriter) Add(name string, modTime time.Time, size int64, r io.Reader
 	src := r
 	compress := false
 	if w.packMayCompress(name, size) {
-		head := make([]byte, packCompressSampleSize)
+		head := make([]byte, compressSampleSize)
 		n, readErr := io.ReadFull(r, head)
 		if readErr != nil && readErr != io.EOF && readErr != io.ErrUnexpectedEOF {
 			return readErr
@@ -777,14 +787,14 @@ func (w *packWriter) Add(name string, modTime time.Time, size int64, r io.Reader
 		if n > 0 {
 			src = io.MultiReader(bytes.NewReader(head), r)
 		}
-		if !packPrecompressedMagic(head) {
+		if !PrecompressedMagic(head) {
 			compress = w.sampleCompressible(head)
 		}
 	}
 	crc := crc32.NewIEEE()
 	crcReader := io.TeeReader(src, crc)
 	cw := countingWriter{w: w.f, n: &w.off}
-	method := packMethodStore
+	method := MethodStore
 	var copied int64
 	var compSize int64
 	if compress {
@@ -821,7 +831,7 @@ func (w *packWriter) Add(name string, modTime time.Time, size int64, r io.Reader
 			return err
 		}
 		compSize = spoolInfo.Size()
-		if packCompressionWorthwhile(copied, compSize) {
+		if CompressionWorthwhile(copied, compSize) {
 			if _, err := w.f.Seek(start, io.SeekStart); err != nil {
 				return err
 			}
@@ -832,7 +842,7 @@ func (w *packWriter) Add(name string, modTime time.Time, size int64, r io.Reader
 				return err
 			}
 			w.off = start + compSize
-			method = packMethodZstd
+			method = MethodZstd
 		} else {
 			// Keep the original bytes already written at start.
 			w.off = start + copied
@@ -863,7 +873,8 @@ func (w *packWriter) Add(name string, modTime time.Time, size int64, r io.Reader
 	return nil
 }
 
-func (w *packWriter) finalize() error {
+// Finalize writes the index, footer and header synchronously and closes the temp file.
+func (w *Writer) Finalize() error {
 	if w.closed {
 		return nil
 	}
@@ -872,7 +883,7 @@ func (w *packWriter) finalize() error {
 		w.enc.Close()
 		w.enc = nil
 	}
-	raw := encodePackIndex(w.entries)
+	raw := EncodeIndex(w.Entries)
 	stored := raw
 	flags := uint32(0)
 	if w.opts.Compress != "none" {
@@ -884,7 +895,7 @@ func (w *packWriter) finalize() error {
 		enc.Close()
 		if len(comp) > 0 && len(comp) < len(raw) {
 			stored = comp
-			flags |= packFlagIndexZstd
+			flags |= FlagIndexZstd
 		}
 	}
 	indexOffset := w.off
@@ -893,8 +904,8 @@ func (w *packWriter) finalize() error {
 		return err
 	}
 	indexCRC := crc32.ChecksumIEEE(stored)
-	footer := encodePackFooter(packFooter{
-		Version:     packFormatVersion,
+	footer := EncodeFooter(Footer{
+		Version:     FormatVersion,
 		Flags:       flags,
 		IndexOffset: indexOffset,
 		IndexSize:   int64(len(stored)),
@@ -904,8 +915,8 @@ func (w *packWriter) finalize() error {
 	if _, err := fw.Write(footer); err != nil {
 		return err
 	}
-	header := encodePackHeader(packHeader{
-		Version:     packFormatVersion,
+	header := EncodeHeader(Header{
+		Version:     FormatVersion,
 		Flags:       flags,
 		IndexOffset: indexOffset,
 		IndexSize:   int64(len(stored)),
@@ -932,23 +943,24 @@ func (w *packWriter) finalize() error {
 }
 
 // commitTemp renames the finished temporary file to its final output path.
-func (w *packWriter) commitTemp() error {
-	if err := w.finalize(); err != nil {
+// CommitTemp finalizes and atomically renames the temp file to the output path.
+func (w *Writer) CommitTemp() error {
+	if err := w.Finalize(); err != nil {
 		return err
 	}
-	if w.tmpPath == "" {
+	if w.TmpPath == "" {
 		return nil
 	}
-	if err := os.Rename(w.tmpPath, w.outPath); err != nil {
+	if err := os.Rename(w.TmpPath, w.outPath); err != nil {
 		return err
 	}
-	w.tmpPath = ""
+	w.TmpPath = ""
 	return nil
 }
 
-func (w *packWriter) Close() error {
-	if err := w.finalize(); err != nil {
+func (w *Writer) Close() error {
+	if err := w.Finalize(); err != nil {
 		return err
 	}
-	return w.commitTemp()
+	return w.CommitTemp()
 }

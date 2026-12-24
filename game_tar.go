@@ -131,7 +131,7 @@ func loadTarIndex(ctx context.Context, src packSource, cache *packRuntimeCache) 
 		if err != nil {
 			return nil, err
 		}
-		cache.indexes.Put(key, idx, idx.rawBytes)
+		cache.indexes.Put(key, idx, idx.RawBytes)
 		return idx, nil
 	})
 }
@@ -194,7 +194,7 @@ func loadTarIndexUncached(ctx context.Context, src packSource) (*packIndex, erro
 	if rawBytes < 1 {
 		rawBytes = 1
 	}
-	return &packIndex{Entries: entries, meta: meta, rawBytes: rawBytes}, nil
+	return &packIndex{Entries: entries, Meta: meta, RawBytes: rawBytes}, nil
 }
 
 func newTarGameFS(src packSource, cache *packRuntimeCache, webPrefix string, cachedFileLimit int64) *packGameFS {

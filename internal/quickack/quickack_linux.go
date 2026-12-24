@@ -1,6 +1,6 @@
 //go:build linux
 
-package main
+package quickack
 
 import (
 	"net"
@@ -26,7 +26,7 @@ func (c *quickAckConn) Read(b []byte) (int, error) {
 	return c.TCPConn.Read(b)
 }
 
-func enableQuickAck(conn net.Conn) net.Conn {
+func Enable(conn net.Conn) net.Conn {
 	tc, ok := conn.(*net.TCPConn)
 	if !ok {
 		return conn

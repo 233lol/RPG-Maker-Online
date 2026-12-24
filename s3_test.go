@@ -350,7 +350,7 @@ func TestS3ScanRegisterServeAndSync(t *testing.T) {
 
 	// Save summaries read Actors/MapInfos via the storage abstraction.
 	gd := env.app.newGameData(s3Game)
-	if len(gd.actors) < 2 || gd.actors[1].Name != "Rex" || gd.maps[1] != "Village" {
+	if len(gd.Actors) < 2 || gd.Actors[1].Name != "Rex" || gd.Maps[1] != "Village" {
 		t.Fatalf("game data from S3 = %+v", gd)
 	}
 

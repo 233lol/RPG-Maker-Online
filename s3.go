@@ -19,6 +19,8 @@ import (
 	"github.com/aws/aws-sdk-go-v2/service/s3"
 	"github.com/aws/aws-sdk-go-v2/service/s3/types"
 	"github.com/aws/smithy-go"
+
+	"rpgmaker-online/internal/quickack"
 )
 
 const (
@@ -71,7 +73,7 @@ func newS3Service(cfg Config) (*s3Service, error) {
 			if err != nil {
 				return nil, err
 			}
-			return enableQuickAck(conn), nil
+			return quickack.Enable(conn), nil
 		},
 		MaxIdleConns:          256,
 		MaxIdleConnsPerHost:   64,

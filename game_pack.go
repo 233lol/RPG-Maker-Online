@@ -16,12 +16,6 @@ import (
 	"github.com/klauspost/compress/zstd"
 )
 
-type packSourceMeta struct {
-	Size    int64
-	ModTime time.Time
-	ETag    string
-}
-
 // packSource abstracts random byte-range reads of a pack file, either local or
 // a single object in S3.
 type packSource interface {
@@ -312,7 +306,7 @@ func loadPackIndex(ctx context.Context, src packSource, cache *packRuntimeCache)
 		if err != nil {
 			return nil, err
 		}
-		cache.indexes.Put(ver, idx, idx.rawBytes+int64(len(idx.dict)))
+		cache.indexes.Put(ver, idx, idx.RawBytes+int64(len(idx.Dict)))
 		return idx, nil
 	})
 }
@@ -381,13 +375,13 @@ func loadPackIndexUncached(ctx context.Context, src packSource) (*packIndex, err
 	if storedHash.Sum32() != header.IndexCRC {
 		return nil, errPackCorrupt
 	}
-	idx.dataStart = dataStart
-	idx.dataLimit = header.IndexOffset
-	idx.dict = dict
+	idx.DataStart = dataStart
+	idx.DataLimit = header.IndexOffset
+	idx.Dict = dict
 	return idx, nil
 }
 
-func (idx *packIndex) list(rel string) ([]gameDirEntry, error) {
+func packIndexList(idx *packIndex, rel string) ([]gameDirEntry, error) {
 	prefix := ""
 	if rel != "" {
 		prefix = rel + "/"
@@ -483,7 +477,7 @@ func (p *packGameFS) entry(ctx context.Context, rel string) (*packEntry, *packIn
 	if err != nil {
 		return nil, nil, err
 	}
-	e, ok := idx.lookup(clean)
+	e, ok := idx.Lookup(clean)
 	if !ok {
 		return nil, nil, errGameFileNotFound
 	}
@@ -524,7 +518,7 @@ func (p *packGameFS) openEntry(ctx context.Context, idx *packIndex, e *packEntry
 	}
 	var dict []byte
 	if idx != nil {
-		dict = idx.dict
+		dict = idx.Dict
 	}
 	dec, err := zstd.NewReader(body, packZstdDecoderOptions(dict)...)
 	if err != nil {
@@ -568,18 +562,18 @@ const (
 // readAheadBlock returns the aligned block containing e when e fits inside it.
 // Only .rmopk indexes have dataStart/dataLimit set.
 func (p *packGameFS) readAheadBlock(idx *packIndex, e *packEntry) (int64, int64, bool) {
-	if idx == nil || idx.dataStart < packHeaderSize || idx.dataLimit <= idx.dataStart ||
+	if idx == nil || idx.DataStart < packHeaderSize || idx.DataLimit <= idx.DataStart ||
 		e.CompSize <= 0 || e.CompSize > packS3ReadAheadBlockSize {
 		return 0, 0, false
 	}
-	if e.Offset < idx.dataStart || e.Offset+e.CompSize > idx.dataLimit {
+	if e.Offset < idx.DataStart || e.Offset+e.CompSize > idx.DataLimit {
 		return 0, 0, false
 	}
-	rel := e.Offset - idx.dataStart
-	blockStart := idx.dataStart + (rel/packS3ReadAheadBlockSize)*packS3ReadAheadBlockSize
+	rel := e.Offset - idx.DataStart
+	blockStart := idx.DataStart + (rel/packS3ReadAheadBlockSize)*packS3ReadAheadBlockSize
 	blockEnd := blockStart + packS3ReadAheadBlockSize
-	if blockEnd > idx.dataLimit {
-		blockEnd = idx.dataLimit
+	if blockEnd > idx.DataLimit {
+		blockEnd = idx.DataLimit
 	}
 	if e.Offset+e.CompSize > blockEnd {
 		return 0, 0, false
@@ -626,7 +620,7 @@ func entryDataFromBlock(idx *packIndex, e *packEntry, block []byte, blockStart i
 	case packMethodZstd:
 		var dict []byte
 		if idx != nil {
-			dict = idx.dict
+			dict = idx.Dict
 		}
 		dec, err := zstd.NewReader(bytes.NewReader(span), packZstdDecoderOptions(dict)...)
 		if err != nil {
@@ -759,7 +753,7 @@ func (p *packGameFS) List(ctx context.Context, rel string) ([]gameDirEntry, erro
 	if err != nil {
 		return nil, err
 	}
-	return idx.list(clean)
+	return packIndexList(idx, clean)
 }
 
 // packIndexDescription summarizes a pack for tooling/tests.
@@ -785,7 +779,7 @@ func packIndexDescription(packPath string) (files int, totalBytes int64, storedB
 			storedBytes += key.size
 		}
 	}
-	storedBytes += int64(len(idx.dict))
+	storedBytes += int64(len(idx.Dict))
 	return len(idx.Entries), totalBytes, storedBytes, nil
 }
 

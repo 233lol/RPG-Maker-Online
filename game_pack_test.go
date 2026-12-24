@@ -251,7 +251,7 @@ func TestPackAdaptiveCompression(t *testing.T) {
 		t.Fatalf("index entries = %d, want %d", len(idx.Entries), len(wantMethod))
 	}
 	for name, want := range wantMethod {
-		e, ok := idx.lookup(name)
+		e, ok := idx.Lookup(name)
 		if !ok {
 			t.Fatalf("missing entry %s", name)
 		}
@@ -319,34 +319,34 @@ func TestPackDedupAndSortedOrder(t *testing.T) {
 	}
 	// Directory conversion writes entries in normalized path order, even when
 	// WalkDir's traversal order differs (directory "a" before file "a.txt").
-	aTxt, ok := idx.lookup("www/data/a.txt")
+	aTxt, ok := idx.Lookup("www/data/a.txt")
 	if !ok {
 		t.Fatal("missing www/data/a.txt")
 	}
-	aInA, ok := idx.lookup("www/data/a/b.txt")
+	aInA, ok := idx.Lookup("www/data/a/b.txt")
 	if !ok {
 		t.Fatal("missing www/data/a/b.txt")
 	}
 	if aTxt.Offset >= aInA.Offset {
 		t.Fatalf("entries not sorted by path: a.txt offset=%d a/b.txt offset=%d", aTxt.Offset, aInA.Offset)
 	}
-	pngA, _ := idx.lookup("www/img/a.png")
-	pngB, _ := idx.lookup("www/img/copy/a.png")
+	pngA, _ := idx.Lookup("www/img/a.png")
+	pngB, _ := idx.Lookup("www/img/copy/a.png")
 	if pngA == nil || pngB == nil || pngA.Method != packMethodStore || pngB.Method != packMethodStore {
 		t.Fatalf("store duplicates = %+v / %+v", pngA, pngB)
 	}
 	if pngA.Offset != pngB.Offset || pngA.CompSize != pngB.CompSize || pngA.CRC32 != pngB.CRC32 {
 		t.Fatalf("store duplicate targets differ: %+v vs %+v", *pngA, *pngB)
 	}
-	jsonA, _ := idx.lookup("www/data/one.json")
-	jsonB, _ := idx.lookup("www/data/two.json")
+	jsonA, _ := idx.Lookup("www/data/one.json")
+	jsonB, _ := idx.Lookup("www/data/two.json")
 	if jsonA == nil || jsonB == nil || jsonA.Method != packMethodZstd || jsonB.Method != packMethodZstd {
 		t.Fatalf("compressed duplicates = %+v / %+v", jsonA, jsonB)
 	}
 	if jsonA.Offset != jsonB.Offset || jsonA.CompSize != jsonB.CompSize {
 		t.Fatalf("compressed duplicate targets differ: %+v vs %+v", *jsonA, *jsonB)
 	}
-	if ja, _ := idx.lookup("www/data/unique.json"); ja == nil || ja.Offset == jsonA.Offset {
+	if ja, _ := idx.Lookup("www/data/unique.json"); ja == nil || ja.Offset == jsonA.Offset {
 		t.Fatalf("unique file aliased duplicate: %+v", ja)
 	}
 	// Stored byte counts must not double count shared ranges.
@@ -416,8 +416,8 @@ func TestPackDedupAndSortedOrder(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	zipA, _ := zipIdx.lookup("www/a.txt")
-	zipZ, _ := zipIdx.lookup("www/z.txt")
+	zipA, _ := zipIdx.Lookup("www/a.txt")
+	zipZ, _ := zipIdx.Lookup("www/z.txt")
 	if zipA == nil || zipZ == nil || zipA.Offset >= zipZ.Offset {
 		t.Fatalf("zip entries not path-sorted: a=%+v z=%+v", zipA, zipZ)
 	}
@@ -578,7 +578,7 @@ func TestPackReadAheadRequiresNeighbors(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	e, ok := idx.lookup("www/z_solo.json")
+	e, ok := idx.Lookup("www/z_solo.json")
 	if !ok {
 		t.Fatal("missing isolated entry")
 	}
@@ -674,14 +674,14 @@ func TestPackGameDictionary(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if len(idx.dict) != int(header.DictSize) || !bytes.Equal(idx.dict, dict) {
-		t.Fatalf("loaded dictionary len=%d want %d", len(idx.dict), header.DictSize)
+	if len(idx.Dict) != int(header.DictSize) || !bytes.Equal(idx.Dict, dict) {
+		t.Fatalf("loaded dictionary len=%d want %d", len(idx.Dict), header.DictSize)
 	}
-	mapEntry, ok := idx.lookup("www/data/Map000.json")
+	mapEntry, ok := idx.Lookup("www/data/Map000.json")
 	if !ok || mapEntry.Method != packMethodZstd {
 		t.Fatalf("Map000 entry = %+v", mapEntry)
 	}
-	dupEntry, ok := idx.lookup(dupRel)
+	dupEntry, ok := idx.Lookup(dupRel)
 	if !ok || dupEntry.Method != packMethodZstd || dupEntry.Offset != mapEntry.Offset || dupEntry.CompSize != mapEntry.CompSize {
 		t.Fatalf("dictionary duplicate entry = %+v (want shared offset %d)", dupEntry, mapEntry.Offset)
 	}
@@ -800,10 +800,10 @@ func TestPackDirectoryConversionScanRegisterServeRefresh(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		if _, ok := idx.lookup("www/index.html"); !ok {
+		if _, ok := idx.Lookup("www/index.html"); !ok {
 			t.Fatalf("tar pack missing stripped index: %+v", idx.Entries)
 		}
-		if _, ok := idx.lookup("save/file1.rpgsave"); ok {
+		if _, ok := idx.Lookup("save/file1.rpgsave"); ok {
 			t.Fatal("tar pack should skip desktop save folder")
 		}
 	}
@@ -1162,8 +1162,8 @@ func TestPackIndexStreamingChunks(t *testing.T) {
 	if len(idx.Entries) != count {
 		t.Fatalf("entries = %d, want %d", len(idx.Entries), count)
 	}
-	if idx.rawBytes <= int64(packIndexChunkSize) {
-		t.Fatalf("raw index bytes = %d, expected > chunk size", idx.rawBytes)
+	if idx.RawBytes <= int64(packIndexChunkSize) {
+		t.Fatalf("raw index bytes = %d, expected > chunk size", idx.RawBytes)
 	}
 	if max := src.maxRange(); max > int64(packIndexChunkSize) {
 		t.Fatalf("index read range %d exceeds chunk size %d", max, packIndexChunkSize)
@@ -1172,10 +1172,10 @@ func TestPackIndexStreamingChunks(t *testing.T) {
 	if len(src.ranges) < 4 {
 		t.Fatalf("expected chunked range reads, got lengths %v", src.ranges)
 	}
-	if _, ok := idx.lookup(fmt.Sprintf("www/data/entries/item-%05d-with-a-reasonably-long-entry-name-for-index-chunking.json", count-1)); !ok {
+	if _, ok := idx.Lookup(fmt.Sprintf("www/data/entries/item-%05d-with-a-reasonably-long-entry-name-for-index-chunking.json", count-1)); !ok {
 		t.Fatal("last streamed entry missing")
 	}
-	entries, err := idx.list("www/data/entries")
+	entries, err := packIndexList(idx, "www/data/entries")
 	if err != nil || len(entries) != count {
 		t.Fatalf("list streamed index = %d entries, err=%v", len(entries), err)
 	}

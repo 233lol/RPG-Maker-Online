@@ -216,7 +216,7 @@ func PackToFile(ctx context.Context, srcPath, outPath string, opts packBuildOpti
 	if err != nil {
 		return res, err
 	}
-	w.progress = opts.Progress
+	w.Progress = opts.Progress
 	var prefix string
 	if st.IsDir() {
 		res.InputFormat = "directory"
@@ -259,11 +259,11 @@ func PackToFile(ctx context.Context, srcPath, outPath string, opts packBuildOpti
 		w.Abort()
 		return res, err
 	}
-	if err := w.finalize(); err != nil {
+	if err := w.Finalize(); err != nil {
 		w.Abort()
 		return res, err
 	}
-	tmpPath := w.tmpPath
+	tmpPath := w.TmpPath
 	gfs := newPackGameFS(newLocalPackSource(tmpPath), nil, "", 0)
 	meta, ok := detectGameFS(ctx, gfs, strings.TrimSuffix(filepath.Base(srcAbs), filepath.Ext(srcAbs)))
 	if !ok {
@@ -275,7 +275,7 @@ func PackToFile(ctx context.Context, srcPath, outPath string, opts packBuildOpti
 		w.Abort()
 		return res, err
 	}
-	if err := w.commitTemp(); err != nil {
+	if err := w.CommitTemp(); err != nil {
 		w.Abort()
 		return res, err
 	}

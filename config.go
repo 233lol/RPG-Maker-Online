@@ -11,6 +11,8 @@ import (
 	"strconv"
 	"strings"
 	"time"
+
+	"rpgmaker-online/internal/clientip"
 )
 
 // Config holds all runtime configuration. Values come from flags or env vars.
@@ -414,7 +416,7 @@ func loadConfig() Config {
 	}
 	cfg.GameBaseDomain = strings.ToLower(strings.TrimSuffix(strings.TrimSpace(cfg.GameBaseDomain), "."))
 	var invalidProxies []string
-	cfg.TrustedProxies, invalidProxies = parseTrustedProxies(trustedProxiesRaw)
+	cfg.TrustedProxies, invalidProxies = clientip.ParseTrustedProxies(trustedProxiesRaw)
 	if len(invalidProxies) > 0 {
 		log.Printf("ignoring invalid -trusted-proxies entries: %s", strings.Join(invalidProxies, ", "))
 	}

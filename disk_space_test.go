@@ -3,11 +3,13 @@ package main
 import (
 	"math"
 	"testing"
+
+	"rpgmaker-online/internal/diskfree"
 )
 
 func TestEnsureDiskSpace(t *testing.T) {
 	dir := t.TempDir()
-	if _, ok := diskFreeBytes(dir); !ok {
+	if _, ok := diskfree.FreeBytes(dir); !ok {
 		t.Skip("free disk space is not available on this platform")
 	}
 	if err := ensureDiskSpace(dir, 1); err != nil {

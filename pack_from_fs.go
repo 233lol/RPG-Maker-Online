@@ -10,6 +10,8 @@ import (
 	"sort"
 	"strings"
 	"sync"
+
+	"rpgmaker-online/internal/diskfree"
 )
 
 const (
@@ -72,7 +74,7 @@ func PackGameFSToFile(ctx context.Context, gfs gameFS, outPath string, opts pack
 	if err != nil {
 		return res, err
 	}
-	w.progress = opts.Progress
+	w.Progress = opts.Progress
 	workers := opts.PrefetchWorkers
 	if workers < 1 {
 		workers = defaultPackPrefetchWorkers
@@ -100,7 +102,7 @@ func ensureDiskSpace(dir string, need int64) error {
 	if need <= 0 {
 		return nil
 	}
-	free, ok := diskFreeBytes(dir)
+	free, ok := diskfree.FreeBytes(dir)
 	if !ok {
 		return nil
 	}
@@ -121,7 +123,7 @@ func packTarSourceToFile(ctx context.Context, pg *packGameFS, outAbs string, opt
 	if err != nil {
 		return res, err
 	}
-	w.progress = opts.Progress
+	w.Progress = opts.Progress
 	open := func() (io.ReadCloser, error) {
 		return pg.src.OpenRange(ctx, 0, -1)
 	}
@@ -169,16 +171,16 @@ func packTarSourceToFile(ctx context.Context, pg *packGameFS, outAbs string, opt
 }
 
 func finishPackBuild(ctx context.Context, w *packWriter, outAbs string, res packBuildResult) (packBuildResult, error) {
-	files := len(w.entries)
+	files := len(w.Entries)
 	if files == 0 {
 		w.Abort()
 		return res, errPackNoGame
 	}
-	if err := w.finalize(); err != nil {
+	if err := w.Finalize(); err != nil {
 		w.Abort()
 		return res, err
 	}
-	tmpPath := w.tmpPath
+	tmpPath := w.TmpPath
 	packFS := newPackGameFS(newLocalPackSource(tmpPath), nil, "", 0)
 	meta, ok := detectGameFS(ctx, packFS, strings.TrimSuffix(filepath.Base(outAbs), filepath.Ext(outAbs)))
 	if !ok {
@@ -190,7 +192,7 @@ func finishPackBuild(ctx context.Context, w *packWriter, outAbs string, res pack
 		w.Abort()
 		return res, err
 	}
-	if err := w.commitTemp(); err != nil {
+	if err := w.CommitTemp(); err != nil {
 		w.Abort()
 		return res, err
 	}

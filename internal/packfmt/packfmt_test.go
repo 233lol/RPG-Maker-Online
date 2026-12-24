@@ -1,0 +1,134 @@
+package packfmt
+
+import (
+	"bytes"
+	"errors"
+	"io"
+	"os"
+	"path/filepath"
+	"testing"
+	"time"
+
+	"github.com/klauspost/compress/zstd"
+)
+
+func TestWriterRoundTripAndIndexParsing(t *testing.T) {
+	dir := t.TempDir()
+	out := filepath.Join(dir, "game.rmopk")
+	w, err := NewWriter(out, WriteOptions{Compress: "all"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	mt := time.Unix(1700000000, 0)
+	files := map[string]string{
+		"www/data/a.json": "{\"name\":\"hero\"}",
+		"www/index.html":  "<html><body>game</body></html>",
+	}
+	for name, body := range files {
+		if err := w.Add(name, mt, int64(len(body)), bytes.NewBufferString(body)); err != nil {
+			t.Fatalf("add %s: %v", name, err)
+		}
+	}
+	if err := w.Close(); err != nil {
+		t.Fatal(err)
+	}
+
+	f, err := os.Open(out)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer f.Close()
+	hdrBuf := make([]byte, HeaderSize)
+	if _, err := io.ReadFull(f, hdrBuf); err != nil {
+		t.Fatal(err)
+	}
+	h, err := ParseHeader(hdrBuf)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if h.DictSize != 0 || h.IndexOffset < HeaderSize {
+		t.Fatalf("unexpected header: %+v", h)
+	}
+	if _, err := f.Seek(-FooterSize, io.SeekEnd); err != nil {
+		t.Fatal(err)
+	}
+	ftrBuf := make([]byte, FooterSize)
+	if _, err := io.ReadFull(f, ftrBuf); err != nil {
+		t.Fatal(err)
+	}
+	ftr, err := ParseFooter(ftrBuf)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if ftr.IndexOffset != h.IndexOffset || ftr.IndexSize != h.IndexSize || ftr.IndexRaw != h.IndexRaw {
+		t.Fatalf("footer mismatch: header=%+v footer=%+v", h, ftr)
+	}
+
+	storedIndex := make([]byte, h.IndexSize)
+	if _, err := f.ReadAt(storedIndex, h.IndexOffset); err != nil {
+		t.Fatal(err)
+	}
+	rawIndex := storedIndex
+	if h.Flags&FlagIndexZstd != 0 {
+		dec, err := zstd.NewReader(bytes.NewReader(storedIndex))
+		if err != nil {
+			t.Fatal(err)
+		}
+		rawIndex, err = io.ReadAll(dec)
+		dec.Close()
+		if err != nil {
+			t.Fatal(err)
+		}
+	}
+	if int64(len(rawIndex)) != h.IndexRaw {
+		t.Fatalf("raw index len = %d, want %d", len(rawIndex), h.IndexRaw)
+	}
+	idx, err := ParseIndexStream(bytes.NewReader(rawIndex), h.IndexRaw, HeaderSize+int64(h.DictSize), h.IndexOffset)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(idx.Entries) != len(files) {
+		t.Fatalf("entries = %d, want %d", len(idx.Entries), len(files))
+	}
+	for name, body := range files {
+		e, ok := idx.Lookup(name)
+		if !ok || e.Size != int64(len(body)) {
+			t.Fatalf("lookup %s = %+v ok=%v", name, e, ok)
+		}
+	}
+	if _, ok := idx.Lookup("missing"); ok {
+		t.Fatal("unexpected lookup of missing entry")
+	}
+	if _, err := ParseHeader(make([]byte, HeaderSize)); !errors.Is(err, ErrFormat) {
+		t.Fatalf("zero header error = %v", err)
+	}
+}
+
+func TestNormalizeEntryNameAndValidation(t *testing.T) {
+	cases := []struct {
+		in   string
+		want string
+		ok   bool
+	}{
+		{"./www\\data/a.json", "www/data/a.json", true},
+		{"a//b", "", false},
+		{"../a", "", false},
+		{"/abs", "", false},
+		{"dir/", "", false},
+	}
+	for _, tc := range cases {
+		got, ok := NormalizeEntryName(tc.in)
+		if got != tc.want || ok != tc.ok {
+			t.Errorf("NormalizeEntryName(%q) = %q,%v want %q,%v", tc.in, got, ok, tc.want, tc.ok)
+		}
+	}
+	if !ValidName("www/a.json") || ValidName("../evil") || ValidName("") {
+		t.Fatal("ValidName contract broken")
+	}
+	if NormalizeCompress("store") != "none" || NormalizeCompress("zstd") != "all" || NormalizeCompress("bogus") != "" {
+		t.Fatal("NormalizeCompress contract broken")
+	}
+	if got := EntryETag(&Entry{CRC32: 0x1234, Size: 9}); got != `W/"p-00001234-9"` {
+		t.Fatalf("EntryETag = %q", got)
+	}
+}
