@@ -19,6 +19,7 @@
 | `game_pack_real_bench_test.go` | 约 560 MiB / 3,054 文件的磁盘目录真实规模基准（顺序/随机、热缓存/冷磁盘） |
 | `s3_pack_bench_test.go` | 真实 S3（Garage / SeaweedFS）目录 vs 单对象包延迟/请求数基准 |
 | `s3_io_bench_test.go` | 真实 S3 上传/下载 I/O 吞吐基准（含 32MiB 大文件） |
+| `s3_real_bench_test.go` | 真实游戏规模（约 560 MiB / 3,054 文件）S3 上传与读取对比：目录 vs `.tar` vs `.rmopk`（Silo 实测见 4.4） |
 
 ---
 
@@ -335,6 +336,7 @@ Linux 上按 8 MiB 对齐范围驱逐目标文件/归档区间的页缓存（驱
 5. **整包 tar+zstd 不适用于运行期**：连续 zstd 流需要从头解压才能访问中间文件，任何随机资源请求都会变得极慢；本格式按条目压缩，正是为了避免这个问题。
 6. **S3**：单对象 `.rmopk` 把对象数从几千降到 1 个；固定头部携带索引与字典元数据，第一次访问只需头部 Range GET（有字典时加一次字典读取），再按索引大小分成若干 1 MiB Range GET 流式解析，随后索引与热点小文件命中内存缓存，小文件还可通过 256 KiB 对齐块预读合并请求，大媒体每次一个 Range GET。分块读取避免单个几百 MiB 的索引响应导致瞬时内存峰值，代价是大索引首次访问会多几次顺序 Range 请求。性能主要受对象存储网络延迟影响，与包内格式基本无关；媒体条目保持 store 可以避免每次 Range 都解压大条目。
 7. **真实游戏规模/本地磁盘（4.1.1）**：约 560 MiB、3,054 文件的夹具上，热缓存下 `LocalDir`/`PackStore`/`TarDirect` 大文件顺序和随机 Range 读取都在同一档；冷磁盘顺序读取约 133–190 MB/s、随机 64 KiB Range 约 4–6 MB/s，瓶颈是磁盘 I/O，不是格式。首次索引加载 `PackStore`/`PackZstdAuto` 约 0.45–0.65ms，`TarDirect` 约 20ms（1 MiB 窗口扫描大量数据 header），因此大量大媒体 tar 的冷启动固定开销更高。
+8. **真实游戏规模/S3（4.4）**：在本地 Silo 上，约 560 MiB / 3,054 文件上传单对象 `.rmopk`/`.tar` 比目录型少约 40 倍请求且快约 4.5 倍；冷启动 `.rmopk` 只需 2 次请求（约 2ms），`.tar` 需要 140 次 1 MiB Range 扫描 header（约 190ms），目录则受每个小文件 HEAD+GET 拖累；全部文件冷读 `PackStore` 最快（0.50s / 629 请求），`Directory` 最慢（3.89s / 6108 请求）。
 
 ---
 
@@ -421,6 +423,75 @@ I/O 结论：
 2. **Garage（小 Range GET 延迟较高）**：单对象包会放大小文件读取延迟；本地包仍是最快选择。若必须用 S3，建议把多个小文件合并/预取（例如按 1MiB 数据块在客户端缓存，或把 S3 包缓存块大小调到覆盖相邻小文件）后再评估，或继续使用目录型 S3 存储。
 3. 并发冷启动时索引加载已用 `flightGroup` 合并：100 文件并发冷读从 164 次 S3 请求降到 104 次（索引只读一次），小文件解码缓存也用 flight 合并同文件并发读取。当前版本进一步将首次索引读取降为固定头部 + 可选字典 + 索引分块，并用 256 KiB 块预读合并相邻小文件 Range 请求。
 4. 所有数值为本地回环网络、热进程基准，只用于相对比较；公网/真实延迟会放大请求次数差异，Garage 的 Range 延迟特征也会随版本/配置变化。
+
+---
+
+### 4.4 真实游戏规模 S3 对比（Silo + Podman，约 560 MiB / 3,054 文件）
+
+基准文件：`s3_real_bench_test.go`。复用 `game_pack_real_bench_test.go` 的确定性真实规模夹具和产物（`bench-data/real-game-v1`、`real-game-artifacts-v1`），在唯一 S3 前缀下分别上传同一游戏并读取对比：
+
+- **Directory**：3,054 个独立对象，走 `s3GameFS`；
+- **TarDirect**：单个未压缩 `.tar` 对象（561.7 MiB），走 `tarGameFS`；
+- **PackStore / PackZstdAuto**：单个 `.rmopk` 对象（559.6 MiB / 530.4 MiB），分别 `-compress none` 和默认 auto；
+- 夹具：559.5 MiB（586,633,774 字节）、3,054 个文件（2,985 个 ≤256 KiB 小文件，含 2,400 个 `data/MapNNN.json`、120 个 JS plugin；一个 256 MiB `movies/opening.webm`，其余为图片/音频）。
+
+服务端：使用 Podman 拉取并运行 [PGSTY Silo](https://github.com/pgsty/silo)（MinIO 维护分支）`docker.io/pgsty/silo:RELEASE.2026-12-16T00-00-00Z`，单节点单盘、btrfs 数据目录、本机回环 `127.0.0.1:9000`、`S3_PATH_STYLE=true`。
+
+```bash
+# 拉取（本机通过 HTTP 代理拉取镜像）
+https_proxy=http://127.0.0.1:7890 podman pull docker.io/pgsty/silo:RELEASE.2026-12-16T00-00-00Z
+podman run -d --name silo -p 127.0.0.1:9000:9000 -p 127.0.0.1:9001:9001 \
+  -e MINIO_ROOT_USER=silo-admin -e MINIO_ROOT_PASSWORD=change-me \
+  -v /path/to/silo-data:/data \
+  docker.io/pgsty/silo:RELEASE.2026-12-16T00-00-00Z server /data --console-address ':9001'
+# 镜像内置 mcli 创建桶
+podman exec silo sh -c "mcli alias set local http://127.0.0.1:9000 silo-admin change-me && mcli mb local/rmo-bench"
+
+export RMO_TEST_S3_ENDPOINT=http://127.0.0.1:9000 RMO_TEST_S3_BUCKET=rmo-bench \
+  RMO_TEST_S3_ACCESS_KEY=silo-admin RMO_TEST_S3_SECRET_KEY=change-me \
+  RMO_TEST_S3_REGION=us-east-1 RMO_TEST_S3_PATH_STYLE=true RMO_TEST_S3_PREFIX=rmo-real-bench
+go test -run '^$' -bench '^BenchmarkS3RealGameUpload$' -benchmem -benchtime=1x -count=1 .
+go test -run '^$' -bench '^BenchmarkS3RealGameRead$' -benchmem -benchtime=1s -count=1 .
+```
+
+环境：12th Gen Intel Core i5-12500、6 vCPU、7.6 GiB RAM、Linux amd64、Go 1.27.5。读取基准在每个子场景开始前通过该后端预热一遍数据，使 Silo 服务端页缓存为热，再清空 RMO 运行时缓存后计时（下表“冷”均指 RMO 应用缓存冷；避免四份 ~560 MiB 数据因上传顺序导致的本地页缓存偏差）。上传基准不预读。
+
+#### 上传（`-benchtime=1x`，单线程发起、目录使用 8 worker）
+
+| 上传方式 | 耗时 | 吞吐（上传字节） | S3 请求数 |
+| --- | ---: | ---: | ---: |
+| Directory（3,054 对象，8 worker） | 115.13s | 5.10 MB/s | 3,087 |
+| TarSingleObject | 25.63s | 22.98 MB/s | 73 |
+| PackStoreSingleObject | 27.59s | 21.27 MB/s | 72 |
+| PackZstdAutoSingleObject | 22.95s | 24.24 MB/s | 69 |
+
+本机单盘 Silo 写入受每次落盘同步拖累（绝对吞吐偏低），但相对差距很明确：单对象 tar/pack 把请求数从 3,087 降到约 70，上传时间约为目录型的 1/4.5（`PackZstdAuto` 包体最小、最快）。
+
+#### 冷启动（清空 RMO 缓存；S3 服务端数据已预热）
+
+| 场景 | Directory | TarDirect | PackStore | PackZstdAuto |
+| --- | ---: | ---: | ---: | ---: |
+| 首次 Stat（加载索引） | 0.533ms / 1 req | 191.4ms / 140 req | 2.21ms / 2 req | 2.29ms / 2 req |
+| 首次读取小文件（含冷索引） | 1.13ms / 2 req | 192.2ms / 141 req | 3.20ms / 3 req | 3.49ms / 3 req |
+
+`.rmopk` 索引只需固定头部 + 索引区（2 次 Range GET，约 2.2ms）；`.tar` 需要用 1 MiB 窗口扫描整个 561.7 MiB 归档里的 header，约 140 次 Range GET、190ms，是大量大媒体 tar 的主要短板。目录型首次 Stat 只需 1 次 HEAD，但读取小文件需要 HEAD+GET。
+
+#### 读取（`-benchtime=1s`，S3 服务端页缓存热）
+
+| 场景 | Directory | TarDirect | PackStore | PackZstdAuto |
+| --- | ---: | ---: | ---: | ---: |
+| 顺序读取 256 MiB 大文件 | 108.1ms / 2,482 MB/s / 1 req | 104.8ms / 2,562 MB/s / 1 req | 111.1ms / 2,415 MB/s / 1 req | 107.0ms / 2,510 MB/s / 1 req |
+| 全部 3,054 文件冷读（8 worker，559.5 MiB） | 3.89s / 150.7 MB/s / 6,108 req | 0.905s / 648.4 MB/s / 3,194 req | 0.500s / 1,172 MB/s / 629 req | 1.222s / 480.3 MB/s / 397 req |
+| 256 MiB 内随机 64 KiB Range | 0.903ms / 72.6 MB/s / 1 req | 0.852ms / 76.9 MB/s / 1 req | 0.859ms / 76.3 MB/s / 1 req | 0.837ms / 78.3 MB/s / 1 req |
+| 随机 128 个小文件冷读（8 worker） | 29.4ms / 113.9 MB/s / 252 req | 243.6ms / 13.8 MB/s / 266 req | 32.3ms / 103.8 MB/s / 91 req | 13.7ms / 244.5 MB/s / 24 req |
+
+结论：
+
+- **上传**：单对象 `.rmopk`/`.tar` 明显优于目录型（请求约 1/44，耗时约 1/4.5），`PackZstdAuto` 因包体更小略快。
+- **大文件与单次 Range**：四种形态都是单次 GET/Range，本机热缓存下吞吐/延迟基本一致（顺序约 2.5 GB/s，64 KiB Range 约 0.85ms）。
+- **全部文件冷启动**：`PackStore` 最快（0.50s / 629 req，约为目录 6,108 req 的 1/10）；`PackZstdAuto` 请求最少（397 req）但需解压约 3,000 个小文本，耗时 1.22s；`TarDirect` 0.905s（3,194 req）；`Directory` 因每个文件 HEAD+GET 达 6,108 req、3.89s，最慢。
+- **随机小文件冷读（128 个）**：`PackZstdAuto` 利用 256 KiB 对齐块预读 + 压缩后相邻小条目更密集，仅 24 req / 13.7ms；`PackStore` 91 req / 32.3ms；`Directory` 252 req / 29.4ms；`TarDirect` 每次冷索引都要 140 次扫描（266 req / 243.6ms）。
+- **建议**：真实规模游戏放 S3 时优先单对象 `.rmopk`；追求读取延迟/低 CPU 用 `PackStore`，追求更少请求/更小包体用 `PackZstdAuto`。`.tar` 在索引已热时顺序/随机读取都不错，但冷启动扫描 header 的固定开销随大媒体占比增大；目录型对象适合小游戏或无法打包的已有目录，文件数多时上传和冷读请求数都最高。
 
 ---
 
