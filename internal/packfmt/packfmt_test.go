@@ -6,6 +6,7 @@ import (
 	"io"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 	"time"
 
@@ -131,4 +132,73 @@ func TestNormalizeEntryNameAndValidation(t *testing.T) {
 	if got := EntryETag(&Entry{CRC32: 0x1234, Size: 9}); got != `W/"p-00001234-9"` {
 		t.Fatalf("EntryETag = %q", got)
 	}
+}
+
+func TestMaxEntryNameLengthRoundTrips(t *testing.T) {
+	if MaxNameBytes != 65535 {
+		t.Fatalf("MaxNameBytes = %d, want 65535 so uint16 nameLen cannot overflow", MaxNameBytes)
+	}
+	maxName := strings.Repeat("a", MaxNameBytes)
+	if !ValidName(maxName) {
+		t.Fatal("maximum-length name should be valid")
+	}
+	if ValidName(maxName + "a") {
+		t.Fatal("name above uint16 limit must be rejected")
+	}
+	dir := t.TempDir()
+	out := filepath.Join(dir, "maxname.rmopk")
+	w, err := NewWriter(out, WriteOptions{Compress: "none"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := w.Add(maxName+"a", time.Unix(1700000000, 0), 1, strings.NewReader("x")); err == nil {
+		t.Fatal("Add accepted a name longer than MaxNameBytes")
+	}
+	if err := w.Add(maxName, time.Unix(1700000000, 0), 1, strings.NewReader("x")); err != nil {
+		t.Fatalf("Add max name: %v", err)
+	}
+	if err := w.Close(); err != nil {
+		t.Fatal(err)
+	}
+	idx, err := loadTestPackIndex(out)
+	if err != nil {
+		t.Fatal(err)
+	}
+	e, ok := idx.Lookup(maxName)
+	if !ok || e.Name != maxName {
+		t.Fatalf("max-length name lookup failed: ok=%v len=%d", ok, len(e.Name))
+	}
+}
+
+func loadTestPackIndex(path string) (*Index, error) {
+	f, err := os.Open(path)
+	if err != nil {
+		return nil, err
+	}
+	defer f.Close()
+	hdr := make([]byte, HeaderSize)
+	if _, err := io.ReadFull(f, hdr); err != nil {
+		return nil, err
+	}
+	h, err := ParseHeader(hdr)
+	if err != nil {
+		return nil, err
+	}
+	stored := make([]byte, h.IndexSize)
+	if _, err := f.ReadAt(stored, h.IndexOffset); err != nil {
+		return nil, err
+	}
+	raw := stored
+	if h.Flags&FlagIndexZstd != 0 {
+		dec, err := zstd.NewReader(bytes.NewReader(stored))
+		if err != nil {
+			return nil, err
+		}
+		raw, err = io.ReadAll(dec)
+		dec.Close()
+		if err != nil {
+			return nil, err
+		}
+	}
+	return ParseIndexStream(bytes.NewReader(raw), h.IndexRaw, HeaderSize+int64(h.DictSize), h.IndexOffset)
 }

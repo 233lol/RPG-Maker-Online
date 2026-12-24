@@ -43,9 +43,11 @@ const (
 
 	FlagIndexZstd uint32 = 1 << 0
 
-	MaxIndexBytes      = 256 << 20
-	MaxEntries         = 1_000_000
-	MaxNameBytes       = 1 << 16
+	MaxIndexBytes = 256 << 20
+	MaxEntries    = 1_000_000
+	// Name lengths are stored as uint16 in the index, so the maximum
+	// encodable name length is 65535 bytes (not 65536).
+	MaxNameBytes       = (1 << 16) - 1
 	MaxDictionaryBytes = 256 << 10
 )
 
