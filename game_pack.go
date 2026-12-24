@@ -1163,7 +1163,7 @@ func (p *packGameFS) readAheadBlock(idx *packIndex, e *packEntry) (int64, int64,
 func (p *packGameFS) countCacheableEntriesInBlock(idx *packIndex, blockStart, blockEnd int64, maxFile int64) int {
 	seenOffsets := make(map[int64]struct{})
 	blockSize := blockEnd - blockStart
-	for i := range idx.Entries {
+	for _, i := range idx.EntryIndicesByOffset(blockStart, blockEnd) {
 		x := &idx.Entries[i]
 		if x.Size <= 0 || x.CompSize <= 0 || x.CompSize > blockSize {
 			continue
@@ -1174,7 +1174,7 @@ func (p *packGameFS) countCacheableEntriesInBlock(idx *packIndex, blockStart, bl
 		if x.Offset < blockStart || x.Offset+x.CompSize > blockEnd {
 			continue
 		}
-		if _, dup := seenOffsets[x.Offset]; dup {
+		if _, seen := seenOffsets[x.Offset]; seen {
 			continue
 		}
 		seenOffsets[x.Offset] = struct{}{}

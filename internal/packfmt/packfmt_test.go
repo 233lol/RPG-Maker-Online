@@ -498,3 +498,18 @@ func TestWriterAutoChunkSizeByEntrySize(t *testing.T) {
 		t.Fatalf("auto chunk size = %d, want 64 KiB for ~750 KiB entry", h.ChunkSize)
 	}
 }
+
+func TestIndexEntryIndicesByOffset(t *testing.T) {
+	idx := &Index{Entries: []Entry{
+		{Name: "c", Offset: 300, Size: 1, CompSize: 1},
+		{Name: "a", Offset: 100, Size: 1, CompSize: 1},
+		{Name: "b", Offset: 200, Size: 1, CompSize: 1},
+	}}
+	got := idx.EntryIndicesByOffset(150, 301)
+	if len(got) != 2 || idx.Entries[got[0]].Name != "b" || idx.Entries[got[1]].Name != "c" {
+		t.Fatalf("offset range = %v", got)
+	}
+	if got := idx.EntryIndicesByOffset(400, 500); len(got) != 0 {
+		t.Fatalf("empty range = %v", got)
+	}
+}

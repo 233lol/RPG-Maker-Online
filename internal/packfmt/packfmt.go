@@ -108,6 +108,38 @@ type Index struct {
 	// verify the opened file still has this version to avoid mixing indexes
 	// and data across a pack replacement.
 	Version string
+
+	offsetOnce  sync.Once
+	offsetOrder []int
+}
+
+// EntryIndicesByOffset returns indexes into Entries for entries whose Offset
+// lies in [start, end). The offset order is built lazily and cached on the
+// index, avoiding full-table scans for repeated S3 read-ahead block checks.
+func (idx *Index) EntryIndicesByOffset(start, end int64) []int {
+	if idx == nil || start >= end || len(idx.Entries) == 0 {
+		return nil
+	}
+	idx.offsetOnce.Do(func() {
+		order := make([]int, len(idx.Entries))
+		for i := range order {
+			order[i] = i
+		}
+		sort.SliceStable(order, func(i, j int) bool {
+			return idx.Entries[order[i]].Offset < idx.Entries[order[j]].Offset
+		})
+		idx.offsetOrder = order
+	})
+	order := idx.offsetOrder
+	lo := sort.Search(len(order), func(i int) bool { return idx.Entries[order[i]].Offset >= start })
+	hi := lo
+	for hi < len(order) && idx.Entries[order[hi]].Offset < end {
+		hi++
+	}
+	if lo >= hi {
+		return nil
+	}
+	return order[lo:hi]
 }
 
 // Lookup finds an entry by normalized name using binary search.
