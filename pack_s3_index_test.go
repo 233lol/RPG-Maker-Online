@@ -113,3 +113,61 @@ func TestS3PackIndexPrefixCoversDictionary(t *testing.T) {
 		t.Fatalf("ReadFile Map000 len=%d err=%v", len(got), err)
 	}
 }
+
+func TestS3PackCacheVersionFollowsETag(t *testing.T) {
+	dir := t.TempDir()
+	write := func(rel string, data []byte) {
+		t.Helper()
+		p := filepath.Join(dir, filepath.FromSlash(rel))
+		if err := os.MkdirAll(filepath.Dir(p), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(p, data, 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	write("package.json", []byte(`{"name":"etag","version":"1.0.0"}`))
+	write("www/index.html", []byte(`<html><body><script src="js/rpg_core.js"></script></body></html>`))
+	write("www/js/rpg_core.js", []byte("window.RPGMAKER_NAME='MV';"))
+	write("www/version.txt", []byte("first"))
+	outDir := t.TempDir()
+	pack1 := filepath.Join(outDir, "v1.rmopk")
+	if _, err := PackToFile(context.Background(), dir, pack1, packBuildOptions{Write: packWriteOptions{Compress: "none"}, Force: true}); err != nil {
+		t.Fatal(err)
+	}
+	write("www/version.txt", []byte("second-version"))
+	pack2 := filepath.Join(outDir, "v2.rmopk")
+	if _, err := PackToFile(context.Background(), dir, pack2, packBuildOptions{Write: packWriteOptions{Compress: "none"}, Force: true}); err != nil {
+		t.Fatal(err)
+	}
+	raw1, _ := os.ReadFile(pack1)
+	raw2, _ := os.ReadFile(pack2)
+	fake, srv := newFakeS3(t, "bucket")
+	const key = "same.rmopk"
+	fake.put(key, raw1)
+	cfg := Config{
+		S3Endpoint: srv.URL, S3Region: "garage", S3Bucket: "bucket",
+		S3AccessKey: "test-access", S3SecretKey: "test-secret", S3PathStyle: true,
+		S3CacheMB: 4, S3CacheEntryMB: 1, S3CacheTTLMinutes: 5,
+	}
+	svc, err := newS3Service(cfg)
+	if err != nil {
+		t.Fatal(err)
+	}
+	cache := newPackRuntimeCache(cfg)
+	gfs := newPackGameFS(newS3PackSource(svc, "bucket", key), cache, "", cfg.s3CacheEntryLimit())
+	ctx := context.Background()
+	got, err := gfs.ReadFile(ctx, "www/version.txt", 1<<20)
+	if err != nil || string(got) != "first" {
+		t.Fatalf("v1 read = %q err=%v", got, err)
+	}
+	fake.put(key, raw2)
+	// Simulate the version cache TTL expiring while the decoded file cache is
+	// still populated under the old version.
+	cache.sourceVersions.Clear()
+	gfs2 := newPackGameFS(newS3PackSource(svc, "bucket", key), cache, "", cfg.s3CacheEntryLimit())
+	got, err = gfs2.ReadFile(ctx, "www/version.txt", 1<<20)
+	if err != nil || string(got) != "second-version" {
+		t.Fatalf("v2 read = %q err=%v (stale cache returned?)", got, err)
+	}
+}

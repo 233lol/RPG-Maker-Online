@@ -3,11 +3,13 @@ package main
 import (
 	"bytes"
 	"context"
+	"errors"
 	"io"
 	"os"
 	"path/filepath"
 	"sync"
 	"testing"
+	"time"
 )
 
 type localCacheCountingSource struct {
@@ -152,4 +154,52 @@ func TestPackIndexCacheCostIncludesEntryOverhead(t *testing.T) {
 	if packIndexCacheCost(nil) != 0 {
 		t.Fatal("nil index cost should be 0")
 	}
+}
+
+func TestLocalPackVersionMismatchRejected(t *testing.T) {
+	out := filepath.Join(t.TempDir(), "replace.rmopk")
+	w, err := newPackWriter(out, packWriteOptions{Compress: "none"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := w.Add("a.txt", time.Unix(1700000000, 0), 5, bytes.NewReader([]byte("first"))); err != nil {
+		t.Fatal(err)
+	}
+	if err := w.Close(); err != nil {
+		t.Fatal(err)
+	}
+	src := newLocalPackSource(out)
+	ver, err := src.CacheVersion(context.Background())
+	if err != nil {
+		t.Fatal(err)
+	}
+	// Replace the pack with a different size/content after the version was read.
+	w2, err := newPackWriter(out, packWriteOptions{Compress: "none"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := w2.Add("a.txt", time.Unix(1700000000, 0), 6, bytes.NewReader([]byte("second"))); err != nil {
+		t.Fatal(err)
+	}
+	if err := w2.Add("b.txt", time.Unix(1700000000, 0), 1, bytes.NewReader([]byte("x"))); err != nil {
+		t.Fatal(err)
+	}
+	if err := w2.Close(); err != nil {
+		t.Fatal(err)
+	}
+	if rc, err := src.OpenRangeVersion(context.Background(), 0, 8, ver); !errors.Is(err, errPackCorrupt) {
+		if rc != nil {
+			rc.Close()
+		}
+		t.Fatalf("stale version open error = %v, want errPackCorrupt", err)
+	}
+	newVer, err := src.CacheVersion(context.Background())
+	if err != nil {
+		t.Fatal(err)
+	}
+	rc, err := src.OpenRangeVersion(context.Background(), 0, 8, newVer)
+	if err != nil {
+		t.Fatalf("current version open: %v", err)
+	}
+	rc.Close()
 }

@@ -103,6 +103,10 @@ type Index struct {
 	DataStart int64  // first byte after the fixed header and optional dictionary
 	DataLimit int64  // pack index offset (end of entry data region)
 	Dict      []byte // optional per-game zstd dictionary
+	// Version is the source version this index was loaded from; local reads
+	// verify the opened file still has this version to avoid mixing indexes
+	// and data across a pack replacement.
+	Version string
 }
 
 // Lookup finds an entry by normalized name using binary search.

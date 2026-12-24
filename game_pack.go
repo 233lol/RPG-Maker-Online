@@ -88,19 +88,7 @@ func (r *packFileReader) Close() error {
 	return r.f.Close()
 }
 
-func (s *localPackSource) OpenRange(ctx context.Context, off, length int64) (io.ReadCloser, error) {
-	f, err := os.Open(s.path)
-	if err != nil {
-		if os.IsNotExist(err) {
-			return nil, errGameFileNotFound
-		}
-		return nil, err
-	}
-	st, err := f.Stat()
-	if err != nil || !st.Mode().IsRegular() {
-		f.Close()
-		return nil, errGameFileNotFound
-	}
+func (s *localPackSource) openRangeFile(off, length int64, st os.FileInfo, f *os.File) (io.ReadCloser, error) {
 	if off < 0 {
 		off = 0
 	}
@@ -116,6 +104,45 @@ func (s *localPackSource) OpenRange(ctx context.Context, off, length int64) (io.
 		return io.NopCloser(strings.NewReader("")), nil
 	}
 	return &packFileReader{Reader: io.NewSectionReader(f, off, length), f: f}, nil
+}
+
+func (s *localPackSource) OpenRangeVersion(ctx context.Context, off, length int64, version string) (io.ReadCloser, error) {
+	f, err := os.Open(s.path)
+	if err != nil {
+		if os.IsNotExist(err) {
+			return nil, errGameFileNotFound
+		}
+		return nil, err
+	}
+	st, err := f.Stat()
+	if err != nil || !st.Mode().IsRegular() {
+		f.Close()
+		return nil, errGameFileNotFound
+	}
+	if version != "" {
+		actual := fmt.Sprintf("localpack|%s|%d|%d", s.path, st.Size(), st.ModTime().UnixNano())
+		if actual != version {
+			f.Close()
+			return nil, fmt.Errorf("%w: 压缩包在读取期间被替换", errPackCorrupt)
+		}
+	}
+	return s.openRangeFile(off, length, st, f)
+}
+
+func (s *localPackSource) OpenRange(ctx context.Context, off, length int64) (io.ReadCloser, error) {
+	f, err := os.Open(s.path)
+	if err != nil {
+		if os.IsNotExist(err) {
+			return nil, errGameFileNotFound
+		}
+		return nil, err
+	}
+	st, err := f.Stat()
+	if err != nil || !st.Mode().IsRegular() {
+		f.Close()
+		return nil, errGameFileNotFound
+	}
+	return s.openRangeFile(off, length, st, f)
 }
 
 type s3PackSource struct {
@@ -157,11 +184,12 @@ func (s *s3PackSource) OpenRange(ctx context.Context, off, length int64) (io.Rea
 }
 
 type packRuntimeCache struct {
-	indexes     *lruCache[string, *packIndex]
-	files       *lruCache[string, []byte]
-	blockSkip   *lruCache[string, struct{}]
-	indexFlight flightGroup[*packIndex]
-	fileFlight  flightGroup[[]byte]
+	indexes        *lruCache[string, *packIndex]
+	sourceVersions *lruCache[string, string]
+	files          *lruCache[string, []byte]
+	blockSkip      *lruCache[string, struct{}]
+	indexFlight    flightGroup[*packIndex]
+	fileFlight     flightGroup[[]byte]
 
 	readAheadBlockSize int64
 
@@ -172,6 +200,7 @@ type packRuntimeCache struct {
 func newPackRuntimeCache(cfg Config) *packRuntimeCache {
 	return &packRuntimeCache{
 		indexes:            newLRUCache[string, *packIndex](128, int64(packMaxIndexBytes), cfg.s3CacheTTL()),
+		sourceVersions:     newLRUCache[string, string](512, 0, cfg.s3CacheTTL()),
 		files:              newLRUCache[string, []byte](8192, cfg.s3CacheBytes(), cfg.s3CacheTTL()),
 		blockSkip:          newLRUCache[string, struct{}](8192, 0, cfg.s3CacheTTL()),
 		readAheadBlockSize: cfg.packReadAheadBlockSize(),
@@ -185,6 +214,9 @@ func (c *packRuntimeCache) clear() {
 	}
 	if c.indexes != nil {
 		c.indexes.Clear()
+	}
+	if c.sourceVersions != nil {
+		c.sourceVersions.Clear()
 	}
 	if c.files != nil {
 		c.files.Clear()
@@ -399,12 +431,18 @@ func packIndexCacheCost(idx *packIndex) int64 {
 }
 
 func loadPackIndexVersioned(ctx context.Context, src packSource, cache *packRuntimeCache) (*packIndex, string, error) {
+	if s3src, ok := src.(*s3PackSource); ok {
+		return loadS3PackIndexVersioned(ctx, s3src, cache)
+	}
 	ver, err := src.CacheVersion(ctx)
 	if err != nil {
 		return nil, "", err
 	}
 	if cache == nil {
 		idx, err := loadPackIndexUncached(ctx, src)
+		if err == nil {
+			idx.Version = ver
+		}
 		return idx, ver, err
 	}
 	if idx, ok := cache.indexes.Get(ver); ok {
@@ -418,9 +456,110 @@ func loadPackIndexVersioned(ctx context.Context, src packSource, cache *packRunt
 		if err != nil {
 			return nil, err
 		}
+		idx.Version = ver
 		cache.indexes.Put(ver, idx, packIndexCacheCost(idx))
 		return idx, nil
 	})
+	if err != nil {
+		return nil, "", err
+	}
+	return idx, ver, nil
+}
+
+func loadPackIndexUncachedS3WithETag(ctx context.Context, src *s3PackSource) (*packIndex, string, error) {
+	body, etag, err := src.svc.GetObjectWithETag(ctx, src.bucket, src.key, 0, packS3IndexPrefixProbe)
+	if err != nil {
+		return nil, "", err
+	}
+	prefix, readErr := io.ReadAll(io.LimitReader(body, packS3IndexPrefixProbe+1))
+	closeErr := body.Close()
+	if readErr != nil {
+		return nil, "", readErr
+	}
+	if closeErr != nil && readErr == nil {
+		return nil, "", closeErr
+	}
+	if int64(len(prefix)) > packS3IndexPrefixProbe || int64(len(prefix)) < packHeaderSize {
+		return nil, "", errPackCorrupt
+	}
+	header, err := parsePackHeader(prefix[:packHeaderSize])
+	if err != nil {
+		return nil, "", err
+	}
+	idx, err := loadPackIndexFromHeaderPrefix(ctx, src, header, prefix)
+	if err != nil {
+		return nil, "", err
+	}
+	return idx, etag, nil
+}
+
+func loadS3PackIndexVersioned(ctx context.Context, src *s3PackSource, cache *packRuntimeCache) (*packIndex, string, error) {
+	identity := src.Identity()
+	if cache == nil {
+		idx, etag, err := loadPackIndexUncachedS3WithETag(ctx, src)
+		if err != nil {
+			return nil, "", err
+		}
+		ver := identity
+		if etag != "" {
+			ver += "|" + etag
+		}
+		idx.Version = ver
+		return idx, ver, nil
+	}
+	loadFromSource := func(ver string) (*packIndex, error) {
+		if idx, ok := cache.indexes.Get(ver); ok {
+			return idx, nil
+		}
+		return cache.indexFlight.Do(ver, func() (*packIndex, error) {
+			if idx, ok := cache.indexes.Get(ver); ok {
+				return idx, nil
+			}
+			idx, err := loadPackIndexUncached(ctx, src)
+			if err != nil {
+				return nil, err
+			}
+			idx.Version = ver
+			cache.indexes.Put(ver, idx, packIndexCacheCost(idx))
+			return idx, nil
+		})
+	}
+	if ver, ok := cache.sourceVersions.Get(identity); ok {
+		idx, err := loadFromSource(ver)
+		if err != nil {
+			return nil, "", err
+		}
+		return idx, ver, nil
+	}
+	_, err := cache.indexFlight.Do("s3ver|"+identity, func() (*packIndex, error) {
+		if ver, ok := cache.sourceVersions.Get(identity); ok {
+			if idx, ok := cache.indexes.Get(ver); ok {
+				return idx, nil
+			}
+			_, err := loadFromSource(ver)
+			return nil, err
+		}
+		idx, etag, err := loadPackIndexUncachedS3WithETag(ctx, src)
+		if err != nil {
+			return nil, err
+		}
+		ver := identity
+		if etag != "" {
+			ver += "|" + etag
+		}
+		idx.Version = ver
+		cache.sourceVersions.Put(identity, ver, 0)
+		cache.indexes.Put(ver, idx, packIndexCacheCost(idx))
+		return idx, nil
+	})
+	if err != nil {
+		return nil, "", err
+	}
+	ver, ok := cache.sourceVersions.Get(identity)
+	if !ok {
+		ver = identity
+	}
+	idx, err := loadFromSource(ver)
 	if err != nil {
 		return nil, "", err
 	}
@@ -689,6 +828,32 @@ func (p *packGameFS) Stat(ctx context.Context, rel string) (gameFileInfo, error)
 	return packFileInfo(e), nil
 }
 
+func (p *packGameFS) openSourceRange(ctx context.Context, idx *packIndex, off, length int64) (io.ReadCloser, error) {
+	if vs, ok := p.src.(*localPackSource); ok && idx != nil && idx.Version != "" {
+		return vs.OpenRangeVersion(ctx, off, length, idx.Version)
+	}
+	return p.src.OpenRange(ctx, off, length)
+}
+
+func (p *packGameFS) readPackRangeForIndex(ctx context.Context, idx *packIndex, off, length int64) ([]byte, error) {
+	if length < 0 || length > packMaxIndexBytes*2 {
+		return nil, errPackCorrupt
+	}
+	rc, err := p.openSourceRange(ctx, idx, off, length)
+	if err != nil {
+		return nil, err
+	}
+	defer rc.Close()
+	data, err := io.ReadAll(io.LimitReader(rc, length+1))
+	if err != nil {
+		return nil, err
+	}
+	if int64(len(data)) != length {
+		return nil, errPackCorrupt
+	}
+	return data, nil
+}
+
 func (p *packGameFS) openEntry(ctx context.Context, idx *packIndex, e *packEntry, offset, length int64) (io.ReadCloser, error) {
 	if offset < 0 {
 		offset = 0
@@ -700,7 +865,7 @@ func (p *packGameFS) openEntry(ctx context.Context, idx *packIndex, e *packEntry
 		length = e.Size - offset
 	}
 	if e.Method == packMethodStore {
-		return p.src.OpenRange(ctx, e.Offset+offset, length)
+		return p.openSourceRange(ctx, idx, e.Offset+offset, length)
 	}
 	if e.Method != packMethodZstd {
 		return nil, errPackCorrupt
@@ -708,7 +873,7 @@ func (p *packGameFS) openEntry(ctx context.Context, idx *packIndex, e *packEntry
 	return p.openChunkedEntry(ctx, idx, e, offset, length)
 }
 
-func (p *packGameFS) readChunkedTable(ctx context.Context, e *packEntry) (packChunkHeader, []uint32, []byte, error) {
+func (p *packGameFS) readChunkedTable(ctx context.Context, idx *packIndex, e *packEntry) (packChunkHeader, []uint32, []byte, error) {
 	if e.CompSize < packChunkHeaderSize {
 		return packChunkHeader{}, nil, nil, errPackCorrupt
 	}
@@ -717,7 +882,7 @@ func (p *packGameFS) readChunkedTable(ctx context.Context, e *packEntry) (packCh
 	if probeLen > probeSize {
 		probeLen = probeSize
 	}
-	buf, err := readPackRange(ctx, p.src, e.Offset, probeLen)
+	buf, err := p.readPackRangeForIndex(ctx, idx, e.Offset, probeLen)
 	if err != nil {
 		return packChunkHeader{}, nil, nil, err
 	}
@@ -730,7 +895,7 @@ func (p *packGameFS) readChunkedTable(ctx context.Context, e *packEntry) (packCh
 		return packChunkHeader{}, nil, nil, errPackCorrupt
 	}
 	if int64(len(buf)) < tableLen {
-		rest, err := readPackRange(ctx, p.src, e.Offset+int64(len(buf)), tableLen-int64(len(buf)))
+		rest, err := p.readPackRangeForIndex(ctx, idx, e.Offset+int64(len(buf)), tableLen-int64(len(buf)))
 		if err != nil {
 			return packChunkHeader{}, nil, nil, err
 		}
@@ -848,7 +1013,7 @@ func (r *packChunkedReader) Close() error {
 }
 
 func (p *packGameFS) openChunkedEntry(ctx context.Context, idx *packIndex, e *packEntry, offset, length int64) (io.ReadCloser, error) {
-	h, sizes, prefix, err := p.readChunkedTable(ctx, e)
+	h, sizes, prefix, err := p.readChunkedTable(ctx, idx, e)
 	if err != nil {
 		return nil, err
 	}
@@ -876,7 +1041,7 @@ func (p *packGameFS) openChunkedEntry(ctx context.Context, idx *packIndex, e *pa
 	if endRel <= prefixLen {
 		body = io.NopCloser(bytes.NewReader(prefix[startRel:endRel]))
 	} else if startRel < prefixLen {
-		rest, err := p.src.OpenRange(ctx, e.Offset+prefixLen, endRel-prefixLen)
+		rest, err := p.openSourceRange(ctx, idx, e.Offset+prefixLen, endRel-prefixLen)
 		if err != nil {
 			return nil, err
 		}
@@ -885,7 +1050,7 @@ func (p *packGameFS) openChunkedEntry(ctx context.Context, idx *packIndex, e *pa
 			closers: []io.Closer{rest},
 		}
 	} else {
-		body, err = p.src.OpenRange(ctx, e.Offset+startRel, endRel-startRel)
+		body, err = p.openSourceRange(ctx, idx, e.Offset+startRel, endRel-startRel)
 		if err != nil {
 			return nil, err
 		}

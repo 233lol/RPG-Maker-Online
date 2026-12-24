@@ -220,6 +220,13 @@ func (s *s3Service) HeadObject(ctx context.Context, bucket, key string) (s3Objec
 // GetObject streams an object. offset >= 0 requests a byte range starting at
 // offset with an optional length limit.
 func (s *s3Service) GetObject(ctx context.Context, bucket, key string, offset, length int64) (io.ReadCloser, error) {
+	body, _, err := s.GetObjectWithETag(ctx, bucket, key, offset, length)
+	return body, err
+}
+
+// GetObjectWithETag streams an object/range and also returns its ETag so pack
+// cache versions can follow in-place object replacements.
+func (s *s3Service) GetObjectWithETag(ctx context.Context, bucket, key string, offset, length int64) (io.ReadCloser, string, error) {
 	input := &s3.GetObjectInput{
 		Bucket: aws.String(bucket),
 		Key:    aws.String(key),
@@ -227,7 +234,7 @@ func (s *s3Service) GetObject(ctx context.Context, bucket, key string, offset, l
 	if offset >= 0 {
 		if length >= 0 {
 			if length == 0 {
-				return io.NopCloser(strings.NewReader("")), nil
+				return io.NopCloser(strings.NewReader("")), "", nil
 			}
 			input.Range = aws.String(fmt.Sprintf("bytes=%d-%d", offset, offset+length-1))
 		} else {
@@ -236,9 +243,9 @@ func (s *s3Service) GetObject(ctx context.Context, bucket, key string, offset, l
 	}
 	out, err := s.client.GetObject(ctx, input)
 	if err != nil {
-		return nil, classifyS3Error(err)
+		return nil, "", classifyS3Error(err)
 	}
-	return out.Body, nil
+	return out.Body, aws.ToString(out.ETag), nil
 }
 
 func (s *s3Service) Upload(ctx context.Context, bucket, key string, body io.Reader, size int64) error {
