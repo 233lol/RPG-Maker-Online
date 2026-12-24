@@ -1,0 +1,123 @@
+package app
+
+import (
+	"context"
+	"errors"
+	"log"
+	"net"
+	"net/http"
+	"net/http/pprof"
+	"os"
+	"os/signal"
+	"sync"
+	"syscall"
+	"time"
+)
+
+// Main runs the rmo server process.
+func Main() {
+	if len(os.Args) > 1 && os.Args[1] == "pack" {
+		os.Exit(runPackCLI(os.Args[2:]))
+	}
+	cfg := loadConfig()
+	if err := os.MkdirAll(cfg.DataDir, 0o755); err != nil {
+		log.Fatalf("create data dir: %v", err)
+	}
+	store, err := OpenStoreWithOptions(cfg.DataDir, cfg.DatabaseURL, StoreOptions{ReadConns: cfg.DBReadConns, WriteConns: cfg.DBWriteConns})
+	if err != nil {
+		log.Fatalf("open database: %v", err)
+	}
+	defer store.Close()
+	app, err := NewApp(cfg, store)
+	if err != nil {
+		log.Fatalf("init app (did you run frontend/runtime builds?): %v", err)
+	}
+	// Clean leftover temporary archives from interrupted uploads regardless of
+	// the configured maintenance interval.
+	app.cleanupArchiveUploadTemps(true)
+	if app.s3 != nil {
+		go app.runStartupS3Check()
+	}
+	if cfg.PprofAddr != "" {
+		pprofMux := http.NewServeMux()
+		pprofMux.HandleFunc("/debug/pprof/", pprof.Index)
+		pprofMux.HandleFunc("/debug/pprof/cmdline", pprof.Cmdline)
+		pprofMux.HandleFunc("/debug/pprof/profile", pprof.Profile)
+		pprofMux.HandleFunc("/debug/pprof/symbol", pprof.Symbol)
+		pprofMux.HandleFunc("/debug/pprof/trace", pprof.Trace)
+		go func() {
+			log.Printf("pprof listening on http://%s/debug/pprof/", cfg.PprofAddr)
+			if err := http.ListenAndServe(cfg.PprofAddr, pprofMux); err != nil {
+				log.Printf("pprof server: %v", err)
+			}
+		}()
+	}
+	srv := &http.Server{
+		Addr:              cfg.Addr,
+		Handler:           app,
+		ReadHeaderTimeout: 10 * time.Second,
+		IdleTimeout:       120 * time.Second,
+		MaxHeaderBytes:    64 << 10,
+	}
+	ln, err := net.Listen("tcp", cfg.Addr)
+	if err != nil {
+		log.Fatalf("listen %s: %v", cfg.Addr, err)
+	}
+	go func() {
+		log.Printf("RPG Maker Online listening on http://%s", ln.Addr().String())
+		log.Printf("Manager: http://localhost:%s  Game origins: http://<game-key>.%s:%s", portOf(ln.Addr().String()), cfg.GameBaseDomain, portOf(ln.Addr().String()))
+		if err := srv.Serve(ln); err != nil && !errors.Is(err, http.ErrServerClosed) {
+			log.Fatalf("server error: %v", err)
+		}
+	}()
+	stop := make(chan os.Signal, 1)
+	signal.Notify(stop, os.Interrupt, syscall.SIGTERM)
+	janitorStop := make(chan struct{})
+	var janitorWG sync.WaitGroup
+	startTask := func(name string, interval time.Duration, fn func()) {
+		if interval <= 0 {
+			log.Printf("%s maintenance disabled", name)
+			return
+		}
+		janitorWG.Add(1)
+		go func() {
+			defer janitorWG.Done()
+			fn()
+			ticker := time.NewTicker(interval)
+			defer ticker.Stop()
+			for {
+				select {
+				case <-ticker.C:
+					fn()
+				case <-janitorStop:
+					return
+				}
+			}
+		}()
+	}
+	startTask("cleanup", cfg.maintenanceInterval(), app.runCleanupMaintenance)
+	if cfg.AutoSnapshotHours > 0 {
+		startTask("auto-snapshot", cfg.snapshotCheckInterval(), app.runAutoSnapshotMaintenance)
+	}
+	if cfg.BackupHours > 0 {
+		startTask("backup", cfg.backupCheckInterval(), app.runBackupMaintenance)
+	}
+	janitorDone := make(chan struct{})
+	go func() {
+		janitorWG.Wait()
+		close(janitorDone)
+	}()
+	<-stop
+	close(janitorStop)
+	ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
+	defer cancel()
+	if err := srv.Shutdown(ctx); err != nil {
+		log.Printf("graceful HTTP shutdown: %v", err)
+		_ = srv.Close()
+	}
+	select {
+	case <-janitorDone:
+	case <-ctx.Done():
+		log.Printf("maintenance tasks did not finish before shutdown: %v", ctx.Err())
+	}
+}

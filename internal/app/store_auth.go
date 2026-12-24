@@ -1,0 +1,261 @@
+package app
+
+import (
+	"database/sql"
+	"errors"
+	"time"
+)
+
+func (s *Store) CreateSession(tokenHash string, userID int64, expiresAt int64, ip, userAgent string) error {
+	ts := now()
+	_, err := s.db.Exec(`INSERT INTO sessions(token_hash,user_id,expires_at,created_at,last_seen_at,ip,user_agent) VALUES(?,?,?,?,?,?,?)`,
+		tokenHash, userID, expiresAt, ts, ts, ip, userAgent)
+	return err
+}
+
+// ManagerSession is a manager login session exposed to its owner. ID is a
+// one-way derived public identifier; the stored token hash is never returned.
+type ManagerSession struct {
+	ID         string `json:"id"`
+	CreatedAt  int64  `json:"created_at"`
+	ExpiresAt  int64  `json:"expires_at"`
+	LastSeenAt int64  `json:"last_seen_at"`
+	IP         string `json:"ip"`
+	UserAgent  string `json:"user_agent"`
+	Current    bool   `json:"current"`
+}
+
+func sessionPublicID(tokenHash string) string {
+	return sha256hex("rmo-session:" + tokenHash)[:16]
+}
+
+func (s *Store) ListSessions(userID int64, currentTokenHash string) ([]ManagerSession, error) {
+	rows, err := s.rdb().Query(`SELECT token_hash,created_at,expires_at,last_seen_at,ip,user_agent
+		FROM sessions WHERE user_id=? AND expires_at>? ORDER BY created_at DESC, token_hash`, userID, now())
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	out := []ManagerSession{}
+	for rows.Next() {
+		var hash string
+		var m ManagerSession
+		if err := rows.Scan(&hash, &m.CreatedAt, &m.ExpiresAt, &m.LastSeenAt, &m.IP, &m.UserAgent); err != nil {
+			return nil, err
+		}
+		m.ID = sessionPublicID(hash)
+		m.Current = currentTokenHash != "" && hash == currentTokenHash
+		out = append(out, m)
+	}
+	return out, rows.Err()
+}
+
+// DeleteSessionByPublicID revokes one of userID's sessions identified by the
+// opaque public ID returned from ListSessions. It reports whether it existed.
+func (s *Store) DeleteSessionByPublicID(userID int64, id string) (bool, error) {
+	rows, err := s.db.Query(`SELECT token_hash FROM sessions WHERE user_id=?`, userID)
+	if err != nil {
+		return false, err
+	}
+	target := ""
+	for rows.Next() {
+		var hash string
+		if err := rows.Scan(&hash); err != nil {
+			rows.Close()
+			return false, err
+		}
+		if sessionPublicID(hash) == id {
+			target = hash
+		}
+	}
+	if err := rows.Close(); err != nil {
+		return false, err
+	}
+	if target == "" {
+		return false, nil
+	}
+	res, err := s.db.Exec(`DELETE FROM sessions WHERE token_hash=? AND user_id=?`, target, userID)
+	if err != nil {
+		return false, err
+	}
+	n, _ := res.RowsAffected()
+	return n > 0, nil
+}
+
+func (s *Store) GetSessionUser(tokenHash string) (User, error) {
+	var u User
+	var disabled, totpEnabled int
+	err := s.rdb().QueryRow(`SELECT u.id,u.username,u.password_hash,u.role,u.disabled,u.quota_bytes,u.totp_enabled,u.created_at
+		FROM sessions s JOIN users u ON u.id=s.user_id WHERE s.token_hash=? AND s.expires_at>?`, tokenHash, now()).
+		Scan(&u.ID, &u.Username, &u.PasswordHash, &u.Role, &disabled, &u.QuotaBytes, &totpEnabled, &u.CreatedAt)
+	if errors.Is(err, sql.ErrNoRows) {
+		return u, errNotFound
+	}
+	u.Disabled = disabled != 0
+	u.TOTPEnabled = totpEnabled != 0
+	return u, err
+}
+
+func (s *Store) DeleteSession(tokenHash string) error {
+	_, err := s.db.Exec(`DELETE FROM sessions WHERE token_hash=?`, tokenHash)
+	return err
+}
+
+// DeleteOtherSessions revokes every manager session for the user except keepTokenHash.
+func (s *Store) DeleteOtherSessions(userID int64, keepTokenHash string) error {
+	_, err := s.db.Exec(`DELETE FROM sessions WHERE user_id=? AND token_hash<>?`, userID, keepTokenHash)
+	return err
+}
+
+// DeleteSessionsByUser revokes every manager session of a user.
+func (s *Store) DeleteSessionsByUser(userID int64) error {
+	_, err := s.db.Exec(`DELETE FROM sessions WHERE user_id=?`, userID)
+	return err
+}
+
+// TouchSession refreshes a session's last-seen timestamp at most once a minute.
+func (s *Store) TouchSession(tokenHash string) {
+	ts := now()
+	_, _ = s.db.Exec(`UPDATE sessions SET last_seen_at=? WHERE token_hash=? AND last_seen_at < ?`, ts, tokenHash, ts-60)
+}
+
+func (s *Store) CreateLaunchTicket(ticketHash string, userID, gameID int64, ttl time.Duration) error {
+	_, err := s.db.Exec(`INSERT INTO launch_tickets(ticket_hash,user_id,game_id,expires_at) VALUES(?,?,?,?)`, ticketHash, userID, gameID, now()+int64(ttl.Seconds()))
+	return err
+}
+
+// ConsumeLaunchTicket atomically validates and consumes a single-use ticket.
+// The conditional UPDATE guarantees concurrent consumers see exactly one
+// success without relying on a serialized write connection.
+func (s *Store) ConsumeLaunchTicket(ticketHash string, gameID int64) (int64, int64, error) {
+	ts := now()
+	var userID int64
+	err := s.db.QueryRow(`UPDATE launch_tickets SET used_at=?
+		WHERE ticket_hash=? AND game_id=? AND used_at IS NULL AND expires_at>=?
+		RETURNING user_id`, ts, ticketHash, gameID, ts).Scan(&userID)
+	if errors.Is(err, sql.ErrNoRows) {
+		var exists int
+		if qerr := s.rdb().QueryRow(`SELECT COUNT(*) FROM launch_tickets WHERE ticket_hash=?`, ticketHash).Scan(&exists); qerr == nil && exists == 0 {
+			return 0, 0, errNotFound
+		}
+		return 0, 0, errors.New("ticket expired or invalid")
+	}
+	if err != nil {
+		return 0, 0, err
+	}
+	var disabled int
+	if err := s.rdb().QueryRow(`SELECT disabled FROM users WHERE id=?`, userID).Scan(&disabled); err != nil {
+		if errors.Is(err, sql.ErrNoRows) {
+			return 0, 0, errNotFound
+		}
+		return 0, 0, err
+	}
+	if disabled != 0 {
+		return 0, 0, errors.New("user disabled")
+	}
+	return userID, gameID, nil
+}
+
+func (s *Store) CreateRuntimeSession(tokenHash string, userID, gameID int64, ttl time.Duration) error {
+	ts := now()
+	_, err := s.db.Exec(`INSERT INTO runtime_sessions(token_hash,user_id,game_id,expires_at,created_at,last_seen_at) VALUES(?,?,?,?,?,?)`,
+		tokenHash, userID, gameID, ts+int64(ttl.Seconds()), ts, ts)
+	if err == nil {
+		s.removeCachedRuntimeSession(tokenHash, gameID)
+		_, _ = s.db.Exec(`INSERT INTO user_games(user_id,game_id,last_played_at,play_count) VALUES(?,?,?,1)
+			ON CONFLICT(user_id,game_id) DO UPDATE SET last_played_at=excluded.last_played_at, play_count=user_games.play_count+1`, userID, gameID, ts)
+	}
+	return err
+}
+
+func (s *Store) clearRuntimeSessionCache() {
+	s.runtimeMu.Lock()
+	if s.runtimeCache == nil {
+		s.runtimeCache = map[runtimeSessionCacheKey]runtimeSessionCacheEntry{}
+	} else {
+		for k := range s.runtimeCache {
+			delete(s.runtimeCache, k)
+		}
+	}
+	s.runtimeMu.Unlock()
+}
+
+func (s *Store) removeCachedRuntimeSession(tokenHash string, gameID int64) {
+	s.runtimeMu.Lock()
+	delete(s.runtimeCache, runtimeSessionCacheKey{tokenHash: tokenHash, gameID: gameID})
+	s.runtimeMu.Unlock()
+}
+
+func (s *Store) GetRuntimeSession(tokenHash string, gameID int64, ttl time.Duration, touch bool) (User, error) {
+	key := runtimeSessionCacheKey{tokenHash: tokenHash, gameID: gameID}
+	if !touch {
+		s.runtimeMu.RLock()
+		entry, ok := s.runtimeCache[key]
+		s.runtimeMu.RUnlock()
+		if ok && entry.expires >= now() && !entry.user.Disabled {
+			return entry.user, nil
+		}
+	}
+
+	// Serialize cache misses so a burst of static asset requests for the same
+	// runtime session only performs one database lookup.
+	s.runtimeMu.Lock()
+	if !touch {
+		if entry, ok := s.runtimeCache[key]; ok && entry.expires >= now() && !entry.user.Disabled {
+			s.runtimeMu.Unlock()
+			return entry.user, nil
+		}
+	}
+	var u User
+	var disabled, totpEnabled int
+	var expires int64
+	err := s.rdb().QueryRow(`SELECT u.id,u.username,u.password_hash,u.role,u.disabled,u.quota_bytes,u.totp_enabled,u.created_at,rs.expires_at
+		FROM runtime_sessions rs
+		JOIN users u ON u.id=rs.user_id
+		JOIN games g ON g.id=rs.game_id
+		WHERE rs.token_hash=? AND rs.game_id=?
+		  AND (g.access_mode<>'restricted' OR u.role='admin'
+		       OR EXISTS(SELECT 1 FROM game_access ga WHERE ga.game_id=g.id AND ga.user_id=u.id)
+		       OR EXISTS(SELECT 1 FROM game_group_access gga
+		                 JOIN user_group_members ugm ON ugm.group_id=gga.group_id
+		                 WHERE gga.game_id=g.id AND ugm.user_id=u.id))`, tokenHash, gameID).
+		Scan(&u.ID, &u.Username, &u.PasswordHash, &u.Role, &disabled, &u.QuotaBytes, &totpEnabled, &u.CreatedAt, &expires)
+	if errors.Is(err, sql.ErrNoRows) {
+		delete(s.runtimeCache, key)
+		s.runtimeMu.Unlock()
+		return u, errNotFound
+	}
+	if err != nil {
+		s.runtimeMu.Unlock()
+		return u, err
+	}
+	if expires < now() {
+		delete(s.runtimeCache, key)
+		s.runtimeMu.Unlock()
+		_, _ = s.db.Exec(`DELETE FROM runtime_sessions WHERE token_hash=?`, tokenHash)
+		return u, errNotFound
+	}
+	u.Disabled = disabled != 0
+	u.TOTPEnabled = totpEnabled != 0
+	if u.Disabled {
+		delete(s.runtimeCache, key)
+		s.runtimeMu.Unlock()
+		return u, errNotFound
+	}
+	if touch {
+		ts := now()
+		expires = ts + int64(ttl.Seconds())
+		_, _ = s.db.Exec(`UPDATE runtime_sessions SET expires_at=?, last_seen_at=? WHERE token_hash=?`, expires, ts, tokenHash)
+	}
+	if s.runtimeCache == nil {
+		s.runtimeCache = map[runtimeSessionCacheKey]runtimeSessionCacheEntry{}
+	}
+	s.runtimeCache[key] = runtimeSessionCacheEntry{user: u, expires: expires}
+	s.runtimeMu.Unlock()
+	return u, nil
+}
+
+func (s *Store) DeleteRuntimeSessionsByUser(userID int64) {
+	_, _ = s.db.Exec(`DELETE FROM runtime_sessions WHERE user_id=?`, userID)
+	s.clearRuntimeSessionCache()
+}

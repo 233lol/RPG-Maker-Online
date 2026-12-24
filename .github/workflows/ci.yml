@@ -27,7 +27,7 @@ jobs:
           pnpm run build:admin
       - name: Go formatting
         run: |
-          unformatted="$(gofmt -l *.go)"
+          unformatted="$(gofmt -l *.go internal)"
           if [ -n "$unformatted" ]; then
             echo "The following Go files need gofmt:"
             echo "$unformatted"

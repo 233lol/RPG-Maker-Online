@@ -1,0 +1,449 @@
+package app
+
+import (
+	"errors"
+	"fmt"
+	"io/fs"
+	"log"
+	"net"
+	"net/http"
+	"path"
+	"strings"
+	"sync"
+	"time"
+)
+
+type App struct {
+	cfg                   Config
+	store                 *Store
+	web                   fs.FS
+	index                 []byte
+	summaryCache          *lruCache[string, SaveSummary]
+	gameDataMu            sync.RWMutex
+	gameDataCache         map[gameDataCacheKey]*gameData
+	bootCache             *lruCache[bootCacheKey, bootCacheEntry]
+	cheatFS               fs.FS
+	cheatEmbedded         bool
+	spaMu                 sync.RWMutex
+	spaAssets             map[string]spaAsset
+	indexAsset            spaAsset
+	loginMu               sync.Mutex
+	loginAttempts         map[string]*loginAttempt
+	registerMu            sync.Mutex
+	registerAttempts      map[string][]time.Time
+	s3                    *s3Service
+	backupS3              *s3Service
+	backupMu              sync.Mutex
+	backupState           backupRuntimeState
+	uploadMu              sync.Mutex
+	uploadJobs            map[int64]*s3UploadJob
+	uploadJobHistory      []S3UploadProgress
+	packCache             *packRuntimeCache
+	packMu                sync.Mutex
+	packJobs              map[int64]*packJob
+	packJobHistory        []PackJob
+	archiveUploadMu       sync.Mutex
+	archiveUploadJobs     map[string]*archiveUploadJob
+	archiveUploadHistory  []ArchiveUploadJob
+	archiveUploadSessions map[string]*archiveUploadSession
+	maintenanceMu         sync.Mutex
+}
+
+func (a *App) getCachedSummary(key string) (SaveSummary, bool) {
+	if a.summaryCache == nil {
+		return SaveSummary{}, false
+	}
+	return a.summaryCache.Get(key)
+}
+
+func (a *App) putCachedSummary(key string, s SaveSummary) {
+	if a.summaryCache != nil {
+		a.summaryCache.Put(key, s, 1)
+	}
+}
+
+func (a *App) clearGameCaches() {
+	if a.summaryCache != nil {
+		a.summaryCache.Clear()
+	}
+	a.gameDataMu.Lock()
+	a.gameDataCache = map[gameDataCacheKey]*gameData{}
+	a.gameDataMu.Unlock()
+	if a.bootCache != nil {
+		a.bootCache.Clear()
+	}
+	if a.s3 != nil {
+		a.s3.clearCaches()
+	}
+	if a.packCache != nil {
+		a.packCache.clear()
+	}
+}
+
+func (a *App) invalidateBootCache(userID, gameID int64) {
+	if a.bootCache == nil {
+		return
+	}
+	if userID == 0 && gameID == 0 {
+		a.bootCache.Clear()
+		return
+	}
+	a.bootCache.DeleteFunc(func(k bootCacheKey) bool {
+		if userID != 0 && k.userID != userID {
+			return false
+		}
+		if gameID != 0 && k.gameID != gameID {
+			return false
+		}
+		return true
+	})
+}
+
+func (a *App) clearCaches() {
+	a.clearGameCaches()
+	a.loginMu.Lock()
+	a.loginAttempts = map[string]*loginAttempt{}
+	a.loginMu.Unlock()
+}
+
+func NewApp(cfg Config, store *Store) (*App, error) {
+	store.SetStorageLimits(cfg.storageLimits())
+	store.SetRetentionLimits(cfg.retentionLimits())
+	cheatFS, cheatEmbedded := embeddedCheatFS()
+	ttl := time.Duration(cfg.CacheTTLMinutes) * time.Minute
+	a := &App{
+		cfg: cfg, store: store, web: adminDistFS(),
+		summaryCache:          newLRUCache[string, SaveSummary](2000, 0, ttl),
+		gameDataCache:         map[gameDataCacheKey]*gameData{},
+		bootCache:             newLRUCache[bootCacheKey, bootCacheEntry](0, bootCacheMaxTotal, ttl),
+		cheatFS:               cheatFS,
+		cheatEmbedded:         cheatEmbedded,
+		loginAttempts:         map[string]*loginAttempt{},
+		registerAttempts:      map[string][]time.Time{},
+		uploadJobs:            map[int64]*s3UploadJob{},
+		packCache:             newPackRuntimeCache(cfg),
+		packJobs:              map[int64]*packJob{},
+		archiveUploadJobs:     map[string]*archiveUploadJob{},
+		archiveUploadSessions: map[string]*archiveUploadSession{},
+	}
+	if cfg.s3Configured() {
+		svc, err := newS3Service(cfg)
+		if err != nil {
+			log.Printf("S3 storage unavailable: %v", err)
+		} else {
+			a.s3 = svc
+		}
+	}
+	if cfg.backupS3Configured() {
+		if strings.TrimSpace(cfg.S3Endpoint) == "" || strings.TrimSpace(cfg.S3AccessKey) == "" || strings.TrimSpace(cfg.S3SecretKey) == "" {
+			return nil, errors.New("backup S3 target requires -s3-endpoint, -s3-access-key and -s3-secret-key")
+		}
+		// Reuse the S3 endpoint/region/credentials with a separate client scoped
+		// to the backup bucket, independent from the game storage bucket.
+		bcfg := cfg
+		bcfg.S3Bucket = cfg.BackupS3Bucket
+		bcfg.S3Prefix = cfg.BackupS3Prefix
+		svc, err := newS3Service(bcfg)
+		if err != nil {
+			return nil, fmt.Errorf("backup S3 service: %w", err)
+		}
+		a.backupS3 = svc
+	}
+	idx, err := fs.ReadFile(a.web, "index.html")
+	if err != nil {
+		return nil, err
+	}
+	a.index = idx
+	a.indexAsset = spaAsset{data: idx, ct: "text/html; charset=utf-8", etag: dataETag(idx)}
+	a.spaAssets = map[string]spaAsset{}
+	a.loadPersistedArchiveUploadSessions()
+	store.setBootInvalidator(a.invalidateBootCache)
+	return a, nil
+}
+
+func hostOnly(hostport string) string {
+	hostport = strings.TrimSpace(hostport)
+	if h, _, err := net.SplitHostPort(hostport); err == nil {
+		hostport = h
+	}
+	hostport = strings.Trim(hostport, "[]")
+	hostport = strings.TrimSuffix(hostport, ".")
+	return strings.ToLower(hostport)
+}
+
+// gameKeyFromHost returns the game key when the request targets a game subdomain.
+func (a *App) gameKeyFromHost(hostport string) (string, bool) {
+	host := hostOnly(hostport)
+	suffix := "." + a.cfg.GameBaseDomain
+	if a.cfg.GameBaseDomain == "" || !strings.HasSuffix(host, suffix) {
+		return "", false
+	}
+	key := strings.TrimSuffix(host, suffix)
+	if key == "" || strings.Contains(key, ".") {
+		return "", false
+	}
+	return key, true
+}
+
+func validGameRouteKey(key string) bool {
+	if key == "" || len(key) > 64 || key == "." || key == ".." {
+		return false
+	}
+	for _, r := range key {
+		if !((r >= 'a' && r <= 'z') || (r >= 'A' && r <= 'Z') || (r >= '0' && r <= '9') || r == '-' || r == '_') {
+			return false
+		}
+	}
+	return true
+}
+
+// gameRouteFromPath matches <prefix>/<game-key>/<rest>. rest is empty when
+// the request omitted the trailing slash (the caller redirects so relative
+// asset URLs resolve inside the game prefix).
+func (a *App) gameRouteFromPath(p string) (key, base, rest string, ok bool) {
+	prefix := a.cfg.gamePathPrefix()
+	if !strings.HasPrefix(p, prefix+"/") {
+		return "", "", "", false
+	}
+	tail := strings.TrimPrefix(p, prefix+"/")
+	if i := strings.IndexByte(tail, '/'); i >= 0 {
+		key, rest = tail[:i], tail[i:]
+	} else {
+		key = tail
+	}
+	if !validGameRouteKey(key) {
+		return "", "", "", false
+	}
+	return key, prefix + "/" + key, rest, true
+}
+
+type localizedResponseWriter struct {
+	http.ResponseWriter
+	locale string
+}
+
+func (w *localizedResponseWriter) Locale() string { return w.locale }
+
+func (w *localizedResponseWriter) Unwrap() http.ResponseWriter { return w.ResponseWriter }
+
+// applyAPIResponseTimeouts bounds how long an API request may take to read its
+// body and write its response, preventing slow clients from holding
+// connections indefinitely. Large backup upload/download endpoints get a
+// longer allowance. Timeouts are configurable in minutes.
+// applySmallResponseTimeout bounds small HTML/JSON/CSS/runtime-asset responses
+// without cutting off large streamed game file downloads.
+func (a *App) applySmallResponseTimeout(w http.ResponseWriter) {
+	rc := http.NewResponseController(w)
+	deadline := time.Now().Add(a.cfg.apiTimeout())
+	_ = rc.SetReadDeadline(deadline)
+	_ = rc.SetWriteDeadline(deadline)
+}
+
+func (a *App) applyAPIResponseTimeouts(w http.ResponseWriter, r *http.Request) {
+	readTimeout, writeTimeout := a.cfg.apiTimeout(), a.cfg.apiTimeout()
+	switch r.URL.Path {
+	case "/api/v1/admin/restore":
+		readTimeout, writeTimeout = a.cfg.longOperationTimeout(), a.cfg.apiTimeout()
+	case "/api/v1/admin/games/upload":
+		readTimeout, writeTimeout = a.cfg.archiveUploadTimeout(), a.cfg.longOperationTimeout()
+	case "/api/v1/admin/backup":
+		readTimeout, writeTimeout = a.cfg.apiTimeout(), a.cfg.longOperationTimeout()
+	}
+	rc := http.NewResponseController(w)
+	_ = rc.SetReadDeadline(time.Now().Add(readTimeout))
+	_ = rc.SetWriteDeadline(time.Now().Add(writeTimeout))
+}
+
+func requestLocale(r *http.Request) string {
+	lang := strings.ToLower(strings.TrimSpace(strings.Split(r.Header.Get("Accept-Language"), ",")[0]))
+	if strings.HasPrefix(lang, "en") {
+		return "en"
+	}
+	return "zh"
+}
+
+func (a *App) ServeHTTP(w http.ResponseWriter, r *http.Request) {
+	w = &localizedResponseWriter{ResponseWriter: w, locale: requestLocale(r)}
+	if a.cfg.hostRoutingEnabled() {
+		if key, ok := a.gameKeyFromHost(r.Host); ok {
+			a.serveGameHost(w, r, key, "", false)
+			return
+		}
+	}
+	if a.cfg.pathRoutingEnabled() {
+		if key, base, rest, ok := a.gameRouteFromPath(r.URL.Path); ok {
+			if rest == "" {
+				target := base + "/"
+				if r.URL.RawQuery != "" {
+					target += "?" + r.URL.RawQuery
+				}
+				http.Redirect(w, r, target, http.StatusPermanentRedirect)
+				return
+			}
+			r2 := r.Clone(r.Context())
+			r2.URL.Path = rest
+			r2.URL.RawPath = ""
+			a.serveGameHost(w, r2, key, base, true)
+			return
+		}
+	}
+	a.serveManager(w, r)
+}
+
+func (a *App) serveManager(w http.ResponseWriter, r *http.Request) {
+	h := w.Header()
+	h.Set("X-Content-Type-Options", "nosniff")
+	h.Set("X-Frame-Options", "DENY")
+	h.Set("Referrer-Policy", "same-origin")
+	p := r.URL.Path
+	if strings.HasPrefix(p, "/api/v1/") {
+		h.Set("Cache-Control", "no-store")
+		a.applyAPIResponseTimeouts(w, r)
+		a.routeAPI(w, r)
+		return
+	}
+	if strings.HasPrefix(p, "/launch/") {
+		a.handleLaunch(w, r)
+		return
+	}
+	a.serveSPA(w, r)
+}
+
+func (a *App) routeAPI(w http.ResponseWriter, r *http.Request) {
+	p := r.URL.Path
+	switch p {
+	case "/api/v1/status":
+		a.handleStatus(w, r)
+		return
+	case "/api/v1/setup":
+		a.handleSetup(w, r)
+		return
+	case "/api/v1/login":
+		a.handleLogin(w, r)
+		return
+	case "/api/v1/login/totp":
+		a.handleLoginTOTP(w, r)
+		return
+	case "/api/v1/logout":
+		a.handleLogout(w, r)
+		return
+	case "/api/v1/me":
+		a.handleMe(w, r)
+		return
+	case "/api/v1/me/password":
+		a.handleChangePassword(w, r)
+		return
+	case "/api/v1/me/storage":
+		a.handleMeStorage(w, r)
+		return
+	case "/api/v1/register":
+		a.handleRegister(w, r)
+		return
+	}
+	if p == "/api/v1/me/sessions" || strings.HasPrefix(p, "/api/v1/me/sessions/") {
+		a.handleMeSessions(w, r)
+		return
+	}
+	if strings.HasPrefix(p, "/api/v1/me/totp/") {
+		a.handleMeTOTP(w, r)
+		return
+	}
+	if p == "/api/v1/stats/playtime" {
+		a.handlePlaytimeStats(w, r)
+		return
+	}
+	if p == "/api/v1/announcements" {
+		a.handleAnnouncements(w, r)
+		return
+	}
+	if p == "/api/v1/games" || strings.HasPrefix(p, "/api/v1/games/") {
+		if p == "/api/v1/games" || p == "/api/v1/games/" {
+			a.apiGames(w, r)
+		} else {
+			a.apiGame(w, r)
+		}
+		return
+	}
+	if strings.HasPrefix(p, "/api/v1/admin/") {
+		a.apiAdmin(w, r)
+		return
+	}
+	writeError(w, 404, "接口不存在")
+}
+
+type spaAsset struct {
+	data []byte
+	ct   string
+	etag string
+}
+
+func (a *App) serveSPA(w http.ResponseWriter, r *http.Request) {
+	if r.Method != http.MethodGet && r.Method != http.MethodHead {
+		http.Error(w, "method not allowed", http.StatusMethodNotAllowed)
+		return
+	}
+	p := path.Clean("/" + r.URL.Path)
+	if unsafePath(r.URL.Path) {
+		http.NotFound(w, r)
+		return
+	}
+	if strings.HasPrefix(p, "/api/") || p == "/launch" {
+		http.NotFound(w, r)
+		return
+	}
+	rel := strings.TrimPrefix(p, "/")
+	if rel != "" && rel != "." {
+		asset, ok := a.cachedSPAAsset(rel, p)
+		if ok {
+			serveBytesCached(w, r, path.Base(rel), asset.data, asset.ct, spaCacheControl(p), asset.etag)
+			return
+		}
+		if strings.HasPrefix(p, "/assets/") || strings.HasPrefix(p, "/runtime/") {
+			http.NotFound(w, r)
+			return
+		}
+	}
+	serveBytesCached(w, r, "index.html", a.indexAsset.data, a.indexAsset.ct, "no-cache", a.indexAsset.etag)
+}
+
+func spaCacheControl(p string) string {
+	if strings.HasPrefix(p, "/assets/") {
+		return "public, max-age=31536000, immutable"
+	}
+	return "no-cache"
+}
+
+// cachedSPAAsset loads an embedded manager asset once and reuses its bytes,
+// content type and ETag for subsequent requests. Misses are not cached.
+func (a *App) cachedSPAAsset(rel, p string) (spaAsset, bool) {
+	a.spaMu.RLock()
+	asset, ok := a.spaAssets[rel]
+	a.spaMu.RUnlock()
+	if ok {
+		return asset, true
+	}
+	b, err := fs.ReadFile(a.web, rel)
+	if err != nil {
+		return spaAsset{}, false
+	}
+	asset = spaAsset{data: b, ct: contentTypeFor(rel), etag: dataETag(b)}
+	a.spaMu.Lock()
+	if a.spaAssets == nil {
+		a.spaAssets = map[string]spaAsset{}
+	}
+	if existing, exists := a.spaAssets[rel]; exists {
+		asset = existing
+	} else {
+		a.spaAssets[rel] = asset
+	}
+	a.spaMu.Unlock()
+	return asset, true
+}
+
+func portOf(addr string) string {
+	_, p, err := net.SplitHostPort(addr)
+	if err != nil {
+		return "8080"
+	}
+	return p
+}
