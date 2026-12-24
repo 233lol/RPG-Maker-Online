@@ -221,10 +221,24 @@ func TestS3PackReadVersionMismatchRejected(t *testing.T) {
 		t.Fatal(err)
 	}
 	fake.put(key, raw2)
-	if rc, _, err := gfs.Open(ctx, "www/data/Map.json", 0, 10); !errors.Is(err, errPackCorrupt) {
+	got, err := gfs.ReadFile(ctx, "www/data/Map.json", 1<<20)
+	if err != nil || !bytes.Equal(got, []byte(strings.Repeat(`{"d":"v2"}`, 200))) {
+		t.Fatalf("read after S3 replacement = %d bytes err=%v", len(got), err)
+	}
+	// Direct versioned open with a stale version still reports a conflict.
+	cache.sourceVersions.Clear()
+	idx, err := loadPackIndex(ctx, newS3PackSource(svc, "bucket", key), cache)
+	if err != nil {
+		t.Fatal(err)
+	}
+	e, ok := idx.Lookup("www/data/Map.json")
+	if !ok {
+		t.Fatal("entry missing")
+	}
+	if rc, err := newS3PackSource(svc, "bucket", key).OpenRangeVersion(ctx, e.Offset, 10, "s3pack|bucket|"+key+"|stale"); !errors.Is(err, errPackChanged) {
 		if rc != nil {
 			rc.Close()
 		}
-		t.Fatalf("stale S3 version open error = %v, want errPackCorrupt", err)
+		t.Fatalf("stale version open error = %v, want errPackChanged", err)
 	}
 }

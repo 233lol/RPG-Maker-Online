@@ -17,6 +17,8 @@ import (
 	"github.com/klauspost/compress/zstd"
 )
 
+var errPackChanged = errors.New("压缩包在读取期间被替换")
+
 // packSource abstracts random byte-range reads of a pack file, either local or
 // a single object in S3.
 type packSource interface {
@@ -123,7 +125,7 @@ func (s *localPackSource) OpenRangeVersion(ctx context.Context, off, length int6
 		actual := fmt.Sprintf("localpack|%s|%d|%d", s.path, st.Size(), st.ModTime().UnixNano())
 		if actual != version {
 			f.Close()
-			return nil, fmt.Errorf("%w: 压缩包在读取期间被替换", errPackCorrupt)
+			return nil, fmt.Errorf("%w: %w", errPackChanged, errPackCorrupt)
 		}
 	}
 	return s.openRangeFile(off, length, st, f)
@@ -201,7 +203,7 @@ func (s *s3PackSource) OpenRangeVersion(ctx context.Context, off, length int64, 
 	}
 	if expectedETag != "" && etag != "" && etag != expectedETag {
 		body.Close()
-		return nil, fmt.Errorf("%w: 压缩包在读取期间被替换", errPackCorrupt)
+		return nil, fmt.Errorf("%w: %w", errPackChanged, errPackCorrupt)
 	}
 	return body, nil
 }
@@ -1114,15 +1116,21 @@ func (p *packGameFS) openChunkedEntry(ctx context.Context, idx *packIndex, e *pa
 }
 
 func (p *packGameFS) Open(ctx context.Context, rel string, offset, length int64) (io.ReadCloser, gameFileInfo, error) {
-	e, idx, err := p.entry(ctx, rel)
-	if err != nil {
-		return nil, gameFileInfo{}, err
+	for attempt := 0; ; attempt++ {
+		e, idx, err := p.entry(ctx, rel)
+		if err != nil {
+			return nil, gameFileInfo{}, err
+		}
+		rc, err := p.openEntry(ctx, idx, e, offset, length)
+		if err != nil {
+			if attempt == 0 && errors.Is(err, errPackChanged) {
+				p.invalidateVersion(idx.Version)
+				continue
+			}
+			return nil, gameFileInfo{}, err
+		}
+		return rc, packFileInfo(e), nil
 	}
-	rc, err := p.openEntry(ctx, idx, e, offset, length)
-	if err != nil {
-		return nil, gameFileInfo{}, err
-	}
-	return rc, packFileInfo(e), nil
 }
 
 const (
@@ -1308,6 +1316,16 @@ func (p *packGameFS) readFileWithEntry(ctx context.Context, ver string, idx *pac
 	return p.readEntryData(ctx, idx, e, want)
 }
 
+func (p *packGameFS) invalidateVersion(ver string) {
+	if p.cache == nil || ver == "" {
+		return
+	}
+	p.cache.indexes.Delete(ver)
+	if s3src, ok := p.src.(*s3PackSource); ok {
+		p.cache.sourceVersions.Delete(s3src.Identity())
+	}
+}
+
 func (p *packGameFS) ReadFile(ctx context.Context, rel string, limit int64) ([]byte, error) {
 	if limit <= 0 {
 		limit = defaultGameReadLimit
@@ -1316,15 +1334,22 @@ func (p *packGameFS) ReadFile(ctx context.Context, rel string, limit int64) ([]b
 	if !ok || clean == "" {
 		return nil, errGameFileNotFound
 	}
-	idx, ver, err := p.indexVersioned(ctx)
-	if err != nil {
-		return nil, err
+	for attempt := 0; ; attempt++ {
+		idx, ver, err := p.indexVersioned(ctx)
+		if err != nil {
+			return nil, err
+		}
+		e, ok := idx.Lookup(clean)
+		if !ok {
+			return nil, errGameFileNotFound
+		}
+		data, err := p.readFileWithEntry(ctx, ver, idx, e, limit)
+		if err != nil && attempt == 0 && errors.Is(err, errPackChanged) {
+			p.invalidateVersion(ver)
+			continue
+		}
+		return data, err
 	}
-	e, ok := idx.Lookup(clean)
-	if !ok {
-		return nil, errGameFileNotFound
-	}
-	return p.readFileWithEntry(ctx, ver, idx, e, limit)
 }
 
 // ReadFileForServing returns entry metadata and, when the entry fits within
@@ -1335,23 +1360,29 @@ func (p *packGameFS) ReadFileForServing(ctx context.Context, rel string, limit i
 	if !ok || clean == "" {
 		return nil, gameFileInfo{}, errGameFileNotFound
 	}
-	idx, ver, err := p.indexVersioned(ctx)
-	if err != nil {
-		return nil, gameFileInfo{}, err
+	for attempt := 0; ; attempt++ {
+		idx, ver, err := p.indexVersioned(ctx)
+		if err != nil {
+			return nil, gameFileInfo{}, err
+		}
+		e, ok := idx.Lookup(clean)
+		if !ok {
+			return nil, gameFileInfo{}, errGameFileNotFound
+		}
+		info := packFileInfo(e)
+		if limit <= 0 || e.Size > limit {
+			return nil, info, nil
+		}
+		data, err := p.readFileWithEntry(ctx, ver, idx, e, limit)
+		if err != nil {
+			if attempt == 0 && errors.Is(err, errPackChanged) {
+				p.invalidateVersion(ver)
+				continue
+			}
+			return nil, info, err
+		}
+		return data, info, nil
 	}
-	e, ok := idx.Lookup(clean)
-	if !ok {
-		return nil, gameFileInfo{}, errGameFileNotFound
-	}
-	info := packFileInfo(e)
-	if limit <= 0 || e.Size > limit {
-		return nil, info, nil
-	}
-	data, err := p.readFileWithEntry(ctx, ver, idx, e, limit)
-	if err != nil {
-		return nil, info, err
-	}
-	return data, info, nil
 }
 
 func (p *packGameFS) readEntryData(ctx context.Context, idx *packIndex, e *packEntry, want int64) ([]byte, error) {
