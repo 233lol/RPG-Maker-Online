@@ -7,6 +7,7 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -228,5 +229,71 @@ func TestWriterBufferedEntryValidatesDeclaredSize(t *testing.T) {
 	}
 	if _, ok := idx.Lookup("ok.txt"); !ok || len(idx.Entries) != 1 {
 		t.Fatalf("entries = %+v", idx.Entries)
+	}
+}
+
+func TestWriterPrepareEntryConcurrentAddPrepared(t *testing.T) {
+	out := filepath.Join(t.TempDir(), "prepared.rmopk")
+	w, err := NewWriter(out, WriteOptions{Compress: "auto"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	const count = 12
+	prepared := make([]PreparedEntry, count)
+	errs := make([]error, count)
+	var wg sync.WaitGroup
+	for i := 0; i < count; i++ {
+		wg.Add(1)
+		go func(i int) {
+			defer wg.Done()
+			enc, err := w.NewEntryEncoder()
+			if err != nil {
+				errs[i] = err
+				return
+			}
+			defer enc.Close()
+			name := filepath.ToSlash(filepath.Join("www", "data", "Map"+string(rune('A'+i))+".json"))
+			body := []byte(strings.Repeat(`{"id":1,"name":"prepared entry","events":[1,2,3]}`+"\n", 200+i))
+			prepared[i] = w.PrepareEntry(enc, name, time.Unix(1700000000, 0), body)
+		}(i)
+	}
+	wg.Wait()
+	for i, err := range errs {
+		if err != nil {
+			t.Fatalf("prepare %d: %v", i, err)
+		}
+	}
+	// Duplicate the first entry's content to exercise dedup on the prepared path.
+	dupEnc, err := w.NewEntryEncoder()
+	if err != nil {
+		t.Fatal(err)
+	}
+	dup := w.PrepareEntry(dupEnc, "www/data/Dup.json", time.Unix(1700000000, 0), prepared[0].Data)
+	dupEnc.Close()
+	for i := range prepared {
+		if err := w.AddPrepared(prepared[i]); err != nil {
+			t.Fatalf("AddPrepared %d: %v", i, err)
+		}
+	}
+	if err := w.AddPrepared(dup); err != nil {
+		t.Fatalf("AddPrepared dup: %v", err)
+	}
+	if err := w.Close(); err != nil {
+		t.Fatal(err)
+	}
+	idx, err := loadTestPackIndex(out)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(idx.Entries) != count+1 {
+		t.Fatalf("entries = %d, want %d", len(idx.Entries), count+1)
+	}
+	first, ok := idx.Lookup(prepared[0].Name)
+	if !ok || first.Method != MethodZstd {
+		t.Fatalf("first entry = %+v ok=%v", first, ok)
+	}
+	dupEntry, ok := idx.Lookup("www/data/Dup.json")
+	if !ok || dupEntry.Offset != first.Offset || dupEntry.CompSize != first.CompSize {
+		t.Fatalf("dup entry = %+v first=%+v", dupEntry, first)
 	}
 }

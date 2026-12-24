@@ -7,13 +7,14 @@ import "rpgmaker-online/internal/packfmt"
 // reader/writer and tests keep their domain vocabulary while the on-disk
 // format lives in its own package.
 type (
-	packSourceMeta   = packfmt.SourceMeta
-	packEntry        = packfmt.Entry
-	packIndex        = packfmt.Index
-	packHeader       = packfmt.Header
-	packFooter       = packfmt.Footer
-	packWriteOptions = packfmt.WriteOptions
-	packWriter       = packfmt.Writer
+	packSourceMeta    = packfmt.SourceMeta
+	packEntry         = packfmt.Entry
+	packPreparedEntry = packfmt.PreparedEntry
+	packIndex         = packfmt.Index
+	packHeader        = packfmt.Header
+	packFooter        = packfmt.Footer
+	packWriteOptions  = packfmt.WriteOptions
+	packWriter        = packfmt.Writer
 )
 
 const (

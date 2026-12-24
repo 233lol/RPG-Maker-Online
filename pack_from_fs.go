@@ -1,7 +1,6 @@
 package main
 
 import (
-	"bytes"
 	"context"
 	"fmt"
 	"io"
@@ -12,6 +11,8 @@ import (
 	"sync"
 
 	"rpgmaker-online/internal/diskfree"
+
+	"github.com/klauspost/compress/zstd"
 )
 
 const (
@@ -25,13 +26,14 @@ type packFSFile struct {
 }
 
 type packPrefetchResult struct {
-	idx  int
-	rel  string
-	name string
-	data []byte
-	info gameFileInfo
-	big  bool
-	err  error
+	idx      int
+	rel      string
+	name     string
+	data     []byte
+	info     gameFileInfo
+	prepared packPreparedEntry
+	big      bool
+	err      error
 }
 
 // PackGameFSToFile converts any game exposed through gameFS (for example an
@@ -315,20 +317,41 @@ func addPackFSFilesConcurrent(ctx context.Context, gfs gameFS, w *packWriter, fi
 	// this backpressure a slow head file lets workers prefetch every remaining
 	// small file into pending, blowing past the configured memory bound.
 	slots := make(chan struct{}, workers)
+	encoders := make([]*zstd.Encoder, workers)
+	for i := range encoders {
+		enc, err := w.NewEntryEncoder()
+		if err != nil {
+			for j := 0; j < i; j++ {
+				encoders[j].Close()
+			}
+			return err
+		}
+		encoders[i] = enc
+	}
+	defer func() {
+		for _, enc := range encoders {
+			enc.Close()
+		}
+	}()
 	var wg sync.WaitGroup
 	for i := 0; i < workers; i++ {
 		wg.Add(1)
-		go func() {
+		go func(worker int) {
 			defer wg.Done()
+			enc := encoders[worker]
 			for idx := range jobs {
-				r := fetchPackFSFile(ctx, gfs, files[idx], idx, maxFile)
+				f := files[idx]
+				r := fetchPackFSFile(ctx, gfs, f, idx, maxFile)
+				if r.err == nil && !r.big {
+					r.prepared = w.PrepareEntry(enc, f.name, r.info.ModTime, r.data)
+				}
 				select {
 				case results <- r:
 				case <-ctx.Done():
 					return
 				}
 			}
-		}()
+		}(i)
 	}
 	go func() {
 		defer close(jobs)
@@ -391,7 +414,7 @@ func addPackFSFilesConcurrent(ctx context.Context, gfs gameFS, w *packWriter, fi
 
 func writePrefetchedPackFile(ctx context.Context, gfs gameFS, w *packWriter, f packFSFile, r packPrefetchResult) error {
 	if !r.big {
-		return w.Add(r.name, r.info.ModTime, r.info.Size, bytes.NewReader(r.data))
+		return w.AddPrepared(r.prepared)
 	}
 	rc, info, err := gfs.Open(ctx, r.rel, 0, -1)
 	if err != nil {

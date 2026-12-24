@@ -73,6 +73,19 @@ type Entry struct {
 	ModTime  int64
 }
 
+// PreparedEntry is an entry whose CRC and optional compression decision were
+// computed ahead of time (possibly on worker goroutines) so the writer only
+// has to do deduplication and a single ordered write.
+type PreparedEntry struct {
+	Name       string
+	ModTime    time.Time
+	Size       int64
+	CRC32      uint32
+	Method     byte
+	Data       []byte // original bytes, used for dedup verification/store writes
+	Compressed []byte // non-nil when Method == MethodZstd
+}
+
 type Index struct {
 	Entries   []Entry // sorted by Name; lookup/listing use binary search
 	Meta      SourceMeta
@@ -630,6 +643,99 @@ func NewWriter(outPath string, opts WriteOptions) (*Writer, error) {
 	}
 	w.enc = enc
 	return w, nil
+}
+
+// NewEntryEncoder creates a standalone zstd encoder configured like the
+// writer's own encoder. Workers can each own one and call PrepareEntry
+// concurrently without contending with the writer.
+func (w *Writer) NewEntryEncoder() (*zstd.Encoder, error) {
+	encOpts := []zstd.EOption{zstd.WithEncoderLevel(zstd.SpeedDefault), zstd.WithEncoderConcurrency(1)}
+	if len(w.dict) > 0 {
+		encOpts = append(encOpts, zstd.WithEncoderDict(w.dict))
+	}
+	return zstd.NewWriter(io.Discard, encOpts...)
+}
+
+// PrepareEntry computes the entry CRC and compression choice for data. It is
+// safe to call from multiple goroutines as long as each goroutine uses its own
+// encoder from NewEntryEncoder and the writer is not finalized concurrently.
+func (w *Writer) PrepareEntry(enc *zstd.Encoder, name string, modTime time.Time, data []byte) PreparedEntry {
+	size := int64(len(data))
+	p := PreparedEntry{
+		Name: name, ModTime: modTime, Size: size,
+		CRC32: crc32.ChecksumIEEE(data), Method: MethodStore, Data: data,
+	}
+	if enc == nil || size <= 0 || !w.packMayCompress(name, size) {
+		return p
+	}
+	head := data
+	if len(head) > compressSampleSize {
+		head = head[:compressSampleSize]
+	}
+	if len(head) < minCompressGain || PrecompressedMagic(head) {
+		return p
+	}
+	sampleComp := enc.EncodeAll(head, nil)
+	if !CompressionWorthwhile(int64(len(head)), int64(len(sampleComp))) {
+		return p
+	}
+	comp := enc.EncodeAll(data, nil)
+	if CompressionWorthwhile(size, int64(len(comp))) {
+		p.Method = MethodZstd
+		p.Compressed = comp
+	}
+	return p
+}
+
+// AddPrepared writes a previously prepared entry in the writer's ordered data
+// region, sharing existing data when an identical entry was already written.
+func (w *Writer) AddPrepared(p PreparedEntry) error {
+	if w.closed {
+		return errors.New("pack writer already closed")
+	}
+	if !ValidName(p.Name) {
+		return fmt.Errorf("非法条目路径：%q", p.Name)
+	}
+	if w.seen[p.Name] {
+		return fmt.Errorf("重复条目：%s", p.Name)
+	}
+	if int64(len(p.Data)) != p.Size {
+		return fmt.Errorf("条目大小不一致：%s（声明 %d，实际 %d）", p.Name, p.Size, len(p.Data))
+	}
+	w.seen[p.Name] = true
+	start := w.off
+	if p.Size > 0 {
+		if target, dup, err := w.findDuplicateData(p.Size, p.CRC32, p.Data); err != nil {
+			return err
+		} else if dup {
+			w.recordEntry(p.Name, p.ModTime, target.method, target.offset, target.compSize, p.Size, p.CRC32)
+			return nil
+		}
+	}
+	method := MethodStore
+	out := p.Data
+	switch p.Method {
+	case MethodStore:
+	case MethodZstd:
+		if len(p.Compressed) > 0 && CompressionWorthwhile(p.Size, int64(len(p.Compressed))) {
+			method = MethodZstd
+			out = p.Compressed
+		}
+	default:
+		return fmt.Errorf("无效的压缩方法：%d", p.Method)
+	}
+	n, err := w.f.Write(out)
+	if err != nil {
+		return err
+	}
+	if n != len(out) {
+		return io.ErrShortWrite
+	}
+	w.off += int64(n)
+	compSize := int64(len(out))
+	w.registerDedupTarget(p.Size, p.CRC32, packDedupTarget{offset: start, method: method, compSize: compSize})
+	w.recordEntry(p.Name, p.ModTime, method, start, compSize, p.Size, p.CRC32)
+	return nil
 }
 
 func (w *Writer) Abort() {
