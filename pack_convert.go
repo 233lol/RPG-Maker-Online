@@ -2,8 +2,10 @@ package main
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"log"
 	"net/http"
 	"os"
@@ -30,8 +32,26 @@ type PackJob struct {
 }
 
 type packJob struct {
-	mu sync.Mutex
-	p  PackJob
+	mu     sync.Mutex
+	p      PackJob
+	cancel context.CancelFunc
+}
+
+func (j *packJob) setCancel(cancel context.CancelFunc) {
+	j.mu.Lock()
+	j.cancel = cancel
+	j.mu.Unlock()
+}
+
+func (j *packJob) cancelJob() bool {
+	j.mu.Lock()
+	cancel := j.cancel
+	j.mu.Unlock()
+	if cancel == nil {
+		return false
+	}
+	cancel()
+	return true
 }
 
 const packJobRetention = time.Hour
@@ -79,6 +99,16 @@ func (a *App) getPackJob(gameID int64) (PackJob, bool) {
 	return job.snapshot(), true
 }
 
+func (a *App) cancelPackJob(gameID int64) bool {
+	a.packMu.Lock()
+	job := a.packJobs[gameID]
+	a.packMu.Unlock()
+	if job == nil {
+		return false
+	}
+	return job.cancelJob()
+}
+
 func (a *App) handleAdminPackGame(w http.ResponseWriter, r *http.Request, admin User, id int64) {
 	if r.Method == http.MethodGet {
 		job, ok := a.getPackJob(id)
@@ -89,8 +119,46 @@ func (a *App) handleAdminPackGame(w http.ResponseWriter, r *http.Request, admin 
 		writeJSON(w, 200, map[string]any{"job": job})
 		return
 	}
+	if r.Method == http.MethodDelete {
+		job, ok := a.getPackJob(id)
+		if !ok {
+			writeError(w, 404, "打包任务不存在")
+			return
+		}
+		if job.Status != "running" {
+			writeError(w, 409, "打包任务已结束")
+			return
+		}
+		_ = a.cancelPackJob(id)
+		writeJSON(w, 202, map[string]any{"job": job})
+		return
+	}
 	if r.Method != http.MethodPost {
 		writeError(w, 405, "method not allowed")
+		return
+	}
+	var req struct {
+		Compress string `json:"compress"`
+		ChunkKB  int    `json:"chunk_kb"`
+		Level    int    `json:"level"`
+	}
+	if r.Body != nil {
+		if err := json.NewDecoder(io.LimitReader(r.Body, 1<<20)).Decode(&req); err != nil && !errors.Is(err, io.EOF) {
+			writeError(w, 400, "请求格式错误")
+			return
+		}
+	}
+	compress := normalizePackCompress(req.Compress)
+	if compress == "" {
+		writeError(w, 400, "不支持的压缩模式（可用 auto / none / all）")
+		return
+	}
+	if req.ChunkKB < 0 || req.ChunkKB > 4096 || (req.ChunkKB > 0 && req.ChunkKB < 16) {
+		writeError(w, 400, "分块大小无效（0 表示自动，或 16–4096 KiB）")
+		return
+	}
+	if req.Level < 0 || req.Level > 22 {
+		writeError(w, 400, "压缩级别无效（0 表示默认，或 1–22）")
 		return
 	}
 	g, err := a.store.GetGame(id)
@@ -199,11 +267,18 @@ func (a *App) handleAdminPackGame(w http.ResponseWriter, r *http.Request, admin 
 	a.packMu.Unlock()
 	adminCopy := admin
 	ip := a.clientIP(r)
-	go a.runPackJob(job, g, adminCopy, ip, outPath, gfs, uploadBucket, uploadKey, targetRoot)
+	go a.runPackJob(job, g, adminCopy, ip, outPath, gfs, uploadBucket, uploadKey, targetRoot, packWriteOptions{
+		Compress:  compress,
+		ChunkSize: int64(req.ChunkKB) << 10,
+		Level:     req.Level,
+	})
 	writeJSON(w, 202, map[string]any{"job": job.snapshot()})
 }
 
-func (a *App) runPackJob(job *packJob, g Game, admin User, ip, outPath string, gfs gameFS, uploadBucket, uploadKey, targetRoot string) {
+func (a *App) runPackJob(job *packJob, g Game, admin User, ip, outPath string, gfs gameFS, uploadBucket, uploadKey, targetRoot string, writeOpts packWriteOptions) {
+	ctx, cancel := context.WithTimeout(context.Background(), a.cfg.longOperationTimeout())
+	job.setCancel(cancel)
+	defer cancel()
 	fail := func(err error) {
 		msg := truncateUTF8(err.Error(), 500)
 		job.update(func(p *PackJob) {
@@ -214,7 +289,7 @@ func (a *App) runPackJob(job *packJob, g Game, admin User, ip, outPath string, g
 		log.Printf("pack game %d (%s) failed: %v", g.ID, g.Name, err)
 	}
 	opts := packBuildOptions{
-		Write:           packWriteOptions{Compress: "auto"},
+		Write:           writeOpts,
 		Force:           true,
 		PrefetchWorkers: a.cfg.packPrefetchWorkers(),
 		PrefetchMaxFile: a.cfg.packPrefetchMaxFile(),
@@ -228,11 +303,21 @@ func (a *App) runPackJob(job *packJob, g Game, admin User, ip, outPath string, g
 	var res packBuildResult
 	var err error
 	if gfs != nil {
-		res, err = PackGameFSToFile(context.Background(), gfs, outPath, opts)
+		res, err = PackGameFSToFile(ctx, gfs, outPath, opts)
 	} else {
-		res, err = PackToFile(context.Background(), g.RootPath, outPath, opts)
+		res, err = PackToFile(ctx, g.RootPath, outPath, opts)
 	}
 	if err != nil {
+		if errors.Is(ctx.Err(), context.Canceled) {
+			job.update(func(p *PackJob) {
+				p.Status = "canceled"
+				p.Error = "任务已取消"
+				p.FinishedAt = now()
+			})
+			_ = os.Remove(outPath)
+			log.Printf("pack game %d (%s) canceled", g.ID, g.Name)
+			return
+		}
 		fail(fmt.Errorf("打包失败：%w", err))
 		return
 	}
@@ -255,21 +340,44 @@ func (a *App) runPackJob(job *packJob, g Game, admin User, ip, outPath string, g
 			return
 		}
 		size := st.Size()
-		uploadErr := a.s3.Upload(context.Background(), uploadBucket, uploadKey, f, size)
+		uploadErr := a.s3.Upload(ctx, uploadBucket, uploadKey, f, size)
 		f.Close()
 		if uploadErr != nil {
+			if errors.Is(ctx.Err(), context.Canceled) {
+				job.update(func(p *PackJob) {
+					p.Status = "canceled"
+					p.Error = "任务已取消"
+					p.FinishedAt = now()
+				})
+				return
+			}
 			fail(fmt.Errorf("上传压缩包 %s 失败：%w", uploadKey, uploadErr))
 			return
 		}
-		verifyCtx, verifyCancel := context.WithTimeout(context.Background(), 2*time.Minute)
+		verifyCtx, verifyCancel := context.WithTimeout(ctx, 2*time.Minute)
 		meta, verifyErr := a.s3.HeadObject(verifyCtx, uploadBucket, uploadKey)
+		if verifyErr == nil && meta.Size != size {
+			verifyErr = fmt.Errorf("对象大小不一致（本地 %d，远端 %d）", size, meta.Size)
+		}
+		if verifyErr == nil {
+			remoteIdx, idxErr := loadPackIndexUncached(verifyCtx, newS3PackSource(a.s3, uploadBucket, uploadKey))
+			if idxErr != nil {
+				verifyErr = idxErr
+			} else if len(remoteIdx.Entries) != res.Files {
+				verifyErr = fmt.Errorf("远端条目数不一致（本地 %d，远端 %d）", res.Files, len(remoteIdx.Entries))
+			} else {
+				var remoteTotal int64
+				for i := range remoteIdx.Entries {
+					remoteTotal += remoteIdx.Entries[i].Size
+				}
+				if remoteTotal != res.TotalBytes {
+					verifyErr = fmt.Errorf("远端总大小不一致（本地 %d，远端 %d）", res.TotalBytes, remoteTotal)
+				}
+			}
+		}
 		verifyCancel()
 		if verifyErr != nil {
 			fail(fmt.Errorf("核对已上传压缩包失败：%w", verifyErr))
-			return
-		}
-		if meta.Size != size {
-			fail(fmt.Errorf("校验失败：对象大小不一致（本地 %d，远端 %d）", size, meta.Size))
 			return
 		}
 		rootPath = targetRoot

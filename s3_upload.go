@@ -317,7 +317,7 @@ func (a *App) runS3Upload(job *s3UploadJob, g Game, admin User, ip string) {
 		p.TotalBytes = totalBytes
 	})
 
-	ctx, cancel := context.WithCancel(context.Background())
+	ctx, cancel := context.WithTimeout(context.Background(), a.cfg.longOperationTimeout())
 	defer cancel()
 
 	// List existing objects once instead of issuing a HeadObject per file.
@@ -421,7 +421,7 @@ sendLoop:
 
 	job.update(func(p *S3UploadProgress) { p.Status = "verifying" })
 
-	verifyCtx, verifyCancel := context.WithTimeout(context.Background(), 5*time.Minute)
+	verifyCtx, verifyCancel := context.WithTimeout(ctx, 5*time.Minute)
 	defer verifyCancel()
 	listed, err = a.s3.ListAllObjects(verifyCtx, bucket, targetPrefix+"/")
 	if err != nil {
@@ -549,7 +549,8 @@ func (a *App) runArchiveS3Upload(job *s3UploadJob, g Game, admin User, ip, objec
 	reader := &uploadProgressReader{r: f, onBytes: func(done int64) {
 		job.update(func(p *S3UploadProgress) { p.ProcessedBytes = done })
 	}}
-	ctx := context.Background()
+	ctx, cancel := context.WithTimeout(context.Background(), a.cfg.longOperationTimeout())
+	defer cancel()
 	if err := a.s3.Upload(ctx, bucket, objectKey, reader, size); err != nil {
 		fail(fmt.Errorf("上传压缩包 %s 失败：%w", objectKey, err))
 		return
@@ -561,7 +562,7 @@ func (a *App) runArchiveS3Upload(job *s3UploadJob, g Game, admin User, ip, objec
 		p.UploadedFiles = 1
 		p.UploadedBytes = size
 	})
-	verifyCtx, verifyCancel := context.WithTimeout(context.Background(), 2*time.Minute)
+	verifyCtx, verifyCancel := context.WithTimeout(ctx, 2*time.Minute)
 	defer verifyCancel()
 	meta, err := a.s3.HeadObject(verifyCtx, bucket, objectKey)
 	if err != nil {

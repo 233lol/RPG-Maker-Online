@@ -298,7 +298,9 @@ func (a *App) runArchiveUploadJob(job *archiveUploadJob, tmpDir, tmpPath, filena
 		})
 		log.Printf("archive upload %q failed: %v", filename, err)
 	}
-	res, err := PackToFile(context.Background(), tmpPath, outPath, packBuildOptions{
+	ctx, cancel := context.WithTimeout(context.Background(), a.cfg.longOperationTimeout())
+	defer cancel()
+	res, err := PackToFile(ctx, tmpPath, outPath, packBuildOptions{
 		Write: packWriteOptions{Compress: "auto"},
 		Progress: func(files int, bytes int64) {
 			job.update(func(p *ArchiveUploadJob) {
@@ -308,7 +310,9 @@ func (a *App) runArchiveUploadJob(job *archiveUploadJob, tmpDir, tmpPath, filena
 		},
 	})
 	if err != nil {
-		if errors.Is(err, errPackNoGame) {
+		if errors.Is(ctx.Err(), context.DeadlineExceeded) {
+			fail(errors.New("压缩包转换超时"))
+		} else if errors.Is(err, errPackNoGame) {
 			fail(errors.New("上传的压缩包中未检测到 RPG Maker MV / MZ 游戏"))
 		} else {
 			fail(fmt.Errorf("压缩包转换失败：%s", truncateUTF8(err.Error(), 200)))
