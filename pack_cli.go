@@ -1,11 +1,11 @@
 package main
 
 import (
+	"archive/zip"
 	"context"
 	"encoding/json"
 	"flag"
 	"fmt"
-	"archive/zip"
 	"io"
 	"os"
 	"path/filepath"
@@ -56,7 +56,7 @@ func printPackCLIUsage() {
   rmo pack verify <file.rmopk> [-quick] [-json]
   rmo pack info <file.rmopk> [-json]
   rmo pack list <file.rmopk> [-json]
-  rmo pack extract <file.rmopk> <dest-dir> [-force]
+  rmo pack extract <file.rmopk> <dest-dir> [-prefix path] [-exclude a,b] [-force]
   rmo pack repack <file.rmopk> [-out <file.rmopk>] [-compress auto|none|all] [-chunk-kb 0] [-level 0] [-force] [-verify=true] [-json]
 
 Build converts an RPG Maker MV/MZ game directory, zip, 7z, tar, tar.gz, tar.zst or tar.bz2 archive
@@ -337,11 +337,21 @@ func runPackExtractCLI(args []string) int {
 	fs := flag.NewFlagSet("pack extract", flag.ContinueOnError)
 	fs.SetOutput(os.Stderr)
 	var force bool
+	var prefixFilter, excludeFilter string
 	fs.BoolVar(&force, "force", false, "overwrite existing files")
+	fs.StringVar(&prefixFilter, "prefix", "", "only extract entries starting with this path prefix")
+	fs.StringVar(&excludeFilter, "exclude", "", "comma-separated path substrings to skip")
 	var flagArgs, positional []string
-	for _, arg := range args {
+	valueFlags := map[string]bool{"prefix": true, "exclude": true}
+	for i := 0; i < len(args); i++ {
+		arg := args[i]
 		if strings.HasPrefix(arg, "-") && arg != "-" {
 			flagArgs = append(flagArgs, arg)
+			name := strings.TrimLeft(arg, "-")
+			if !strings.Contains(name, "=") && valueFlags[name] && i+1 < len(args) {
+				i++
+				flagArgs = append(flagArgs, args[i])
+			}
 		} else {
 			positional = append(positional, arg)
 		}
@@ -371,8 +381,28 @@ func runPackExtractCLI(args []string) int {
 	gfs := newPackGameFS(src, nil, "", 0)
 	gfs.loadIndexFunc = func(context.Context) (*packIndex, error) { return idx, nil }
 	ctx := context.Background()
+	var excludes []string
+	for _, part := range strings.Split(excludeFilter, ",") {
+		if f := strings.TrimSpace(part); f != "" {
+			excludes = append(excludes, f)
+		}
+	}
+	extracted := 0
 	for i := range idx.Entries {
 		e := &idx.Entries[i]
+		if prefixFilter != "" && !strings.HasPrefix(e.Name, prefixFilter) {
+			continue
+		}
+		skip := false
+		for _, ex := range excludes {
+			if strings.Contains(e.Name, ex) {
+				skip = true
+				break
+			}
+		}
+		if skip {
+			continue
+		}
 		target := filepath.Join(absDest, filepath.FromSlash(e.Name))
 		rel, err := filepath.Rel(absDest, target)
 		if err != nil || rel == ".." || strings.HasPrefix(rel, ".."+string(filepath.Separator)) {
@@ -409,8 +439,13 @@ func runPackExtractCLI(args []string) int {
 			fmt.Fprintf(os.Stderr, "pack extract failed: %v\n", closeErr)
 			return 1
 		}
+		mt := time.Unix(e.ModTime, 0)
+		if e.ModTime != 0 {
+			_ = os.Chtimes(target, mt, mt)
+		}
+		extracted++
 	}
-	fmt.Printf("extracted %d entries to %s\n", len(idx.Entries), absDest)
+	fmt.Printf("extracted %d entries to %s\n", extracted, absDest)
 	return 0
 }
 
@@ -482,7 +517,18 @@ func runPackRepackCLI(args []string) int {
 	}
 	gfs := newPackGameFS(src, nil, "", 0)
 	gfs.loadIndexFunc = func(context.Context) (*packIndex, error) { return idx, nil }
-	w, err := newPackWriter(outAbs, packWriteOptions{Compress: compress, ChunkSize: int64(chunkKB) << 10, Level: level})
+	writeOpts := packWriteOptions{Compress: compress, ChunkSize: int64(chunkKB) << 10, Level: level}
+	if mode := normalizePackCompress(compress); mode == "" {
+		fmt.Fprintf(os.Stderr, "pack repack failed: 不支持的压缩模式：%s\n", compress)
+		return 1
+	} else if mode != "none" {
+		files := make([]packFSFile, len(idx.Entries))
+		for i := range idx.Entries {
+			files[i] = packFSFile{rel: idx.Entries[i].Name, name: idx.Entries[i].Name}
+		}
+		writeOpts.Dict = samplePackDictionaryFS(context.Background(), gfs, files)
+	}
+	w, err := newPackWriter(outAbs, writeOpts)
 	if err != nil {
 		fmt.Fprintf(os.Stderr, "pack repack failed: %v\n", err)
 		return 1

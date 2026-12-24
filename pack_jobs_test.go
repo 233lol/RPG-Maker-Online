@@ -80,3 +80,44 @@ func TestAdminPackOptionsValidationAndCancel(t *testing.T) {
 	delete(env.app.packJobs, id)
 	env.app.packMu.Unlock()
 }
+
+func TestUploadAndArchiveJobCancelAndHistory(t *testing.T) {
+	env := newTestEnv(t)
+	ctx, cancel := context.WithCancel(context.Background())
+	job := &s3UploadJob{p: S3UploadProgress{GameID: 7, Status: "running", StartedAt: now()}}
+	job.setCancel(cancel)
+	env.app.uploadMu.Lock()
+	env.app.uploadJobs[7] = job
+	env.app.uploadMu.Unlock()
+	if !env.app.cancelUploadJob(7) {
+		t.Fatal("cancelUploadJob returned false")
+	}
+	select {
+	case <-ctx.Done():
+	case <-time.After(time.Second):
+		t.Fatal("upload cancel context not canceled")
+	}
+	env.app.recordUploadJobHistory(job.snapshot())
+	if jobs := env.app.recentUploadJobs(5); len(jobs) != 1 || jobs[0].GameID != 7 {
+		t.Fatalf("upload history = %+v", jobs)
+	}
+
+	ctx2, cancel2 := context.WithCancel(context.Background())
+	ajob := &archiveUploadJob{p: ArchiveUploadJob{ID: "j1", Status: "converting", StartedAt: now()}}
+	ajob.setCancel(cancel2)
+	env.app.archiveUploadMu.Lock()
+	env.app.archiveUploadJobs["j1"] = ajob
+	env.app.archiveUploadMu.Unlock()
+	if !env.app.cancelArchiveUploadJob("j1") {
+		t.Fatal("cancelArchiveUploadJob returned false")
+	}
+	select {
+	case <-ctx2.Done():
+	case <-time.After(time.Second):
+		t.Fatal("archive upload cancel context not canceled")
+	}
+	env.app.recordArchiveUploadHistory(ajob.snapshot())
+	if jobs := env.app.recentArchiveUploadJobs(5); len(jobs) != 1 || jobs[0].ID != "j1" {
+		t.Fatalf("archive history = %+v", jobs)
+	}
+}
