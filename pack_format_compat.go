@@ -15,7 +15,6 @@ type (
 	packFooter        = packfmt.Footer
 	packWriteOptions  = packfmt.WriteOptions
 	packWriter        = packfmt.Writer
-	packChunkHeader   = packfmt.ChunkHeader
 )
 
 const (
@@ -26,7 +25,6 @@ const (
 	packFooterSize         = packfmt.FooterSize
 	packMethodStore        = packfmt.MethodStore
 	packMethodZstd         = packfmt.MethodZstd
-	packChunkHeaderSize    = packfmt.ChunkHeaderSize
 	packFlagIndexZstd      = packfmt.FlagIndexZstd
 	packMaxIndexBytes      = packfmt.MaxIndexBytes
 	packMaxEntries         = packfmt.MaxEntries
@@ -50,9 +48,6 @@ var (
 	packZstdDecoderOptions = packfmt.ZstdDecoderOptions
 
 	packChunkUncompressedLen = packfmt.ChunkUncompressedLen
-	parsePackChunkHeader     = packfmt.ParseChunkHeader
-	parsePackChunkTable      = packfmt.ParseChunkTable
-	packChunkTableSize       = packfmt.ChunkTableSize
 	newPackChunkedReader     = packfmt.NewChunkedReader
 
 	packEntryETag             = packfmt.EntryETag

@@ -482,10 +482,10 @@ func packIndexCacheCost(idx *packIndex) int64 {
 	if idx == nil {
 		return 0
 	}
-	const entryStructBytes = 64
+	const entryStructBytes = 96
 	cost := int64(cap(idx.Entries))*entryStructBytes + int64(len(idx.Dict))
 	for i := range idx.Entries {
-		cost += int64(len(idx.Entries[i].Name))
+		cost += int64(len(idx.Entries[i].Name)) + int64(len(idx.Entries[i].Chunks))*4
 	}
 	if cost <= 0 {
 		cost = 1
@@ -946,46 +946,11 @@ func (p *packGameFS) openEntry(ctx context.Context, idx *packIndex, e *packEntry
 	return p.openChunkedEntry(ctx, idx, e, offset, length)
 }
 
-func (p *packGameFS) readChunkedTable(ctx context.Context, idx *packIndex, e *packEntry) (packChunkHeader, []uint32, []byte, error) {
-	if e.CompSize < packChunkHeaderSize {
-		return packChunkHeader{}, nil, nil, errPackCorrupt
-	}
-	const probeSize = 4 << 10
-	probeLen := e.CompSize
-	if probeLen > probeSize {
-		probeLen = probeSize
-	}
-	buf, err := p.readPackRangeForIndex(ctx, idx, e.Offset, probeLen)
-	if err != nil {
-		return packChunkHeader{}, nil, nil, err
-	}
-	h, err := parsePackChunkHeader(buf)
-	if err != nil {
-		return packChunkHeader{}, nil, nil, err
-	}
-	tableLen := packChunkTableSize(h)
-	if tableLen > e.CompSize {
-		return packChunkHeader{}, nil, nil, errPackCorrupt
-	}
-	if int64(len(buf)) < tableLen {
-		rest, err := p.readPackRangeForIndex(ctx, idx, e.Offset+int64(len(buf)), tableLen-int64(len(buf)))
-		if err != nil {
-			return packChunkHeader{}, nil, nil, err
-		}
-		buf = append(buf, rest...)
-	}
-	sizes, err := parsePackChunkTable(buf[:tableLen], h, e.CompSize, e.Size)
-	if err != nil {
-		return packChunkHeader{}, nil, nil, err
-	}
-	return h, sizes, buf, nil
-}
-
 type packChunkedReader struct {
 	body       io.ReadCloser
 	dict       []byte
 	cache      *packRuntimeCache
-	h          packChunkHeader
+	chunkSize  uint32
 	sizes      []uint32
 	uncompSize int64
 	startChunk int
@@ -1027,7 +992,7 @@ func (r *packChunkedReader) Read(p []byte) (int, error) {
 			return 0, fmt.Errorf("%w: %v", errPackCorrupt, err)
 		}
 		chunkIdx := r.startChunk + r.next
-		want := packChunkUncompressedLen(r.uncompSize, r.h.ChunkSize, chunkIdx)
+		want := packChunkUncompressedLen(r.uncompSize, r.chunkSize, chunkIdx)
 		skip := int64(0)
 		if r.next == 0 {
 			skip = r.skip
@@ -1113,55 +1078,36 @@ func (r *packChunkedReader) Close() error {
 }
 
 func (p *packGameFS) openChunkedEntry(ctx context.Context, idx *packIndex, e *packEntry, offset, length int64) (io.ReadCloser, error) {
-	h, sizes, prefix, err := p.readChunkedTable(ctx, idx, e)
-	if err != nil {
-		return nil, err
-	}
-	chunkSize := int64(h.ChunkSize)
-	first := int(offset / chunkSize)
-	last := int((offset + length - 1) / chunkSize)
-	if first < 0 || last < first || last >= len(sizes) {
+	if e.ChunkSize == 0 || len(e.Chunks) == 0 {
 		return nil, errPackCorrupt
 	}
-	tableLen := packChunkTableSize(h)
-	pos := tableLen
-	var startRel, endRel int64
-	for i, size := range sizes {
-		if i == first {
-			startRel = pos
-		}
-		pos += int64(size)
-		if i == last {
-			endRel = pos
-			break
-		}
+	chunkSize := int64(e.ChunkSize)
+	first := int(offset / chunkSize)
+	last := int((offset + length - 1) / chunkSize)
+	if first < 0 || last < first || last >= len(e.Chunks) {
+		return nil, errPackCorrupt
 	}
-	var body io.ReadCloser
-	prefixLen := int64(len(prefix))
-	if endRel <= prefixLen {
-		body = io.NopCloser(bytes.NewReader(prefix[startRel:endRel]))
-	} else if startRel < prefixLen {
-		rest, err := p.openSourceRange(ctx, idx, e.Offset+prefixLen, endRel-prefixLen)
-		if err != nil {
-			return nil, err
+	var startRel, endRel int64
+	for i := 0; i <= last; i++ {
+		if i == first {
+			startRel = endRel
 		}
-		body = &packMultiCloser{
-			Reader:  io.MultiReader(bytes.NewReader(prefix[startRel:]), rest),
-			closers: []io.Closer{rest},
-		}
-	} else {
-		body, err = p.openSourceRange(ctx, idx, e.Offset+startRel, endRel-startRel)
-		if err != nil {
-			return nil, err
-		}
+		endRel += int64(e.Chunks[i])
+	}
+	if startRel < 0 || endRel <= startRel {
+		return nil, errPackCorrupt
+	}
+	body, err := p.openSourceRange(ctx, idx, e.Offset+startRel, endRel-startRel)
+	if err != nil {
+		return nil, err
 	}
 	var dict []byte
 	if idx != nil {
 		dict = idx.Dict
 	}
 	return &packChunkedReader{
-		body: body, dict: dict, cache: p.cache, h: h,
-		sizes: sizes[first : last+1], uncompSize: e.Size,
+		body: body, dict: dict, cache: p.cache, chunkSize: e.ChunkSize,
+		sizes: e.Chunks[first : last+1], uncompSize: e.Size,
 		startChunk: first, skip: offset - int64(first)*chunkSize,
 		remaining: length,
 	}, nil
@@ -1265,7 +1211,7 @@ func entryDataFromBlock(idx *packIndex, e *packEntry, block []byte, blockStart i
 		if idx != nil {
 			dict = idx.Dict
 		}
-		cr, err := newPackChunkedReader(bytes.NewReader(span), int64(len(span)), e.Size, dict)
+		cr, err := newPackChunkedReader(bytes.NewReader(span), e.Chunks, e.ChunkSize, e.Size, dict)
 		if err != nil {
 			return nil, fmt.Errorf("%w: %v", errPackCorrupt, err)
 		}

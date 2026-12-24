@@ -49,10 +49,8 @@ const (
 
 	// ZstdChunkSize is the uncompressed chunk size used for chunked zstd
 	// entries so Range requests only decode the chunks they need.
-	ZstdChunkSize   = 256 << 10
-	ChunkHeaderSize = 16
-	maxChunkCount   = 1 << 20
-	chunkMagic      = "RMCK"
+	ZstdChunkSize = 256 << 10
+	maxChunkCount = 1 << 20
 
 	MaxIndexBytes = 256 << 20
 	MaxEntries    = 1_000_000
@@ -75,13 +73,15 @@ type SourceMeta struct {
 }
 
 type Entry struct {
-	Name     string
-	Method   byte
-	Offset   int64
-	CompSize int64
-	Size     int64
-	CRC32    uint32
-	ModTime  int64
+	Name      string
+	Method    byte
+	Offset    int64
+	CompSize  int64
+	Size      int64
+	CRC32     uint32
+	ModTime   int64
+	ChunkSize uint32   // uncompressed chunk size for zstd entries
+	Chunks    []uint32 // compressed size of each chunk (sum == CompSize)
 }
 
 // PreparedEntry is an entry whose CRC and optional compression decision were
@@ -93,8 +93,10 @@ type PreparedEntry struct {
 	Size       int64
 	CRC32      uint32
 	Method     byte
-	Data       []byte // original bytes, used for dedup verification/store writes
-	Compressed []byte // non-nil when Method == MethodZstd
+	Data       []byte   // original bytes, used for dedup verification/store writes
+	Compressed []byte   // concatenated zstd frames when Method == MethodZstd
+	ChunkSize  uint32   // uncompressed chunk size for zstd entries
+	Chunks     []uint32 // compressed size of each chunk
 }
 
 type Index struct {
@@ -222,6 +224,15 @@ func EncodeIndex(entries []Entry) []byte {
 		buf = binary.LittleEndian.AppendUint64(buf, uint64(e.Size))
 		buf = binary.LittleEndian.AppendUint32(buf, e.CRC32)
 		buf = binary.LittleEndian.AppendUint64(buf, uint64(e.ModTime))
+		chunkSize := e.ChunkSize
+		if e.Method != MethodZstd {
+			chunkSize = 0
+		}
+		buf = binary.LittleEndian.AppendUint32(buf, chunkSize)
+		buf = binary.LittleEndian.AppendUint32(buf, uint32(len(e.Chunks)))
+		for _, chunk := range e.Chunks {
+			buf = binary.LittleEndian.AppendUint32(buf, chunk)
+		}
 	}
 	return buf
 }
@@ -280,12 +291,11 @@ func ParseIndexStream(r io.Reader, rawSize, dataStart, dataLimit int64) (*Index,
 	if count < 0 || count > MaxEntries {
 		return nil, ErrCorrupt
 	}
-	// Each entry needs at least 41 bytes (2-byte name length, 1-byte name,
-	// method/reserved, offset, compSize, size, crc32, modTime). Validate
-	// against the declared uncompressed size before growing the slice, and
-	// start with a small capacity so a tiny truncated stream that declares a
-	// huge count cannot trigger a large allocation.
-	if int64(count) > (rawSize-4)/41 {
+	// Each entry needs at least 49 bytes (2-byte name length, 1-byte name,
+	// method/reserved, offset, compSize, size, crc32, modTime, chunkSize,
+	// chunkCount). Validate against the declared uncompressed size before
+	// growing the slice.
+	if int64(count) > (rawSize-4)/49 {
 		return nil, ErrCorrupt
 	}
 	capHint := count
@@ -294,6 +304,7 @@ func ParseIndexStream(r io.Reader, rawSize, dataStart, dataLimit int64) (*Index,
 	}
 	entries := make([]Entry, 0, capHint)
 	var nameBuf []byte
+	chunkBacking := make([]uint32, 0, capHint)
 	for i := 0; i < count; i++ {
 		nlen, err := dec.uint16()
 		if err != nil {
@@ -331,16 +342,48 @@ func ParseIndexStream(r io.Reader, rawSize, dataStart, dataLimit int64) (*Index,
 		if offset < dataStart || compSize < 0 || size < 0 || offset > dataLimit-compSize {
 			return nil, ErrCorrupt
 		}
-		if method == MethodStore && compSize != size {
-			return nil, ErrCorrupt
+		var extra [8]byte
+		if err := dec.readFull(extra[:]); err != nil {
+			return nil, err
 		}
-		if method == MethodZstd && (size <= 0 || compSize < ChunkHeaderSize+4) {
-			return nil, ErrCorrupt
-		}
-		entries = append(entries, Entry{
+		chunkSize := binary.LittleEndian.Uint32(extra[0:4])
+		chunkCount := binary.LittleEndian.Uint32(extra[4:8])
+		e := Entry{
 			Name: name, Method: method, Offset: offset, CompSize: compSize,
-			Size: size, CRC32: crc, ModTime: modTime,
-		})
+			Size: size, CRC32: crc, ModTime: modTime, ChunkSize: chunkSize,
+		}
+		switch method {
+		case MethodStore:
+			if compSize != size || chunkSize != 0 || chunkCount != 0 {
+				return nil, ErrCorrupt
+			}
+		case MethodZstd:
+			if size <= 0 || chunkSize == 0 || chunkSize > 1<<30 || chunkCount == 0 || chunkCount > maxChunkCount {
+				return nil, ErrCorrupt
+			}
+			expectedCount := (size + int64(chunkSize) - 1) / int64(chunkSize)
+			if expectedCount != int64(chunkCount) || int64(chunkCount)*4 > dec.remaining {
+				return nil, ErrCorrupt
+			}
+			start := len(chunkBacking)
+			var total int64
+			for c := uint32(0); c < chunkCount; c++ {
+				cs, err := dec.uint32()
+				if err != nil {
+					return nil, err
+				}
+				if cs == 0 || int64(cs) > compSize-total {
+					return nil, ErrCorrupt
+				}
+				total += int64(cs)
+				chunkBacking = append(chunkBacking, cs)
+			}
+			if total != compSize {
+				return nil, ErrCorrupt
+			}
+			e.Chunks = chunkBacking[start:len(chunkBacking):len(chunkBacking)]
+		}
+		entries = append(entries, e)
 	}
 	if dec.remaining != 0 {
 		return nil, ErrCorrupt
@@ -472,73 +515,6 @@ func ParseFooter(buf []byte) (Footer, error) {
 	return f, nil
 }
 
-type ChunkHeader struct {
-	ChunkSize  uint32
-	ChunkCount uint32
-}
-
-func ParseChunkHeader(buf []byte) (ChunkHeader, error) {
-	if len(buf) < ChunkHeaderSize || string(buf[0:4]) != chunkMagic {
-		return ChunkHeader{}, ErrCorrupt
-	}
-	for _, b := range buf[12:16] {
-		if b != 0 {
-			return ChunkHeader{}, ErrCorrupt
-		}
-	}
-	h := ChunkHeader{
-		ChunkSize:  binary.LittleEndian.Uint32(buf[4:8]),
-		ChunkCount: binary.LittleEndian.Uint32(buf[8:12]),
-	}
-	if h.ChunkSize == 0 || h.ChunkSize > 1<<30 || h.ChunkCount == 0 || h.ChunkCount > maxChunkCount {
-		return ChunkHeader{}, ErrCorrupt
-	}
-	return h, nil
-}
-
-func ChunkTableSize(h ChunkHeader) int64 {
-	return int64(ChunkHeaderSize) + int64(h.ChunkCount)*4
-}
-
-func EncodeChunkedTable(chunkSize uint32, sizes []uint32) []byte {
-	buf := make([]byte, ChunkHeaderSize+len(sizes)*4)
-	copy(buf[0:4], chunkMagic)
-	binary.LittleEndian.PutUint32(buf[4:8], chunkSize)
-	binary.LittleEndian.PutUint32(buf[8:12], uint32(len(sizes)))
-	for i, size := range sizes {
-		binary.LittleEndian.PutUint32(buf[ChunkHeaderSize+i*4:], size)
-	}
-	return buf
-}
-
-func ParseChunkTable(buf []byte, h ChunkHeader, compSize, uncompSize int64) ([]uint32, error) {
-	tableLen := ChunkTableSize(h)
-	if uncompSize <= 0 || tableLen > compSize || int64(len(buf)) < tableLen {
-		return nil, ErrCorrupt
-	}
-	expectedCount := (uncompSize + int64(h.ChunkSize) - 1) / int64(h.ChunkSize)
-	if expectedCount != int64(h.ChunkCount) {
-		return nil, ErrCorrupt
-	}
-	sizes := make([]uint32, int(h.ChunkCount))
-	total := tableLen
-	for i := 0; i < int(h.ChunkCount); i++ {
-		size := binary.LittleEndian.Uint32(buf[ChunkHeaderSize+i*4:])
-		if size == 0 {
-			return nil, ErrCorrupt
-		}
-		sizes[i] = size
-		total += int64(size)
-		if total > compSize {
-			return nil, ErrCorrupt
-		}
-	}
-	if total != compSize {
-		return nil, ErrCorrupt
-	}
-	return sizes, nil
-}
-
 func ChunkUncompressedLen(uncompSize int64, chunkSize uint32, index int) int64 {
 	start := int64(index) * int64(chunkSize)
 	if start < 0 || start >= uncompSize {
@@ -551,12 +527,12 @@ func ChunkUncompressedLen(uncompSize int64, chunkSize uint32, index int) int64 {
 	return n
 }
 
-// ChunkedReader decodes a sequential chunked-zstd entry (chunk header/table
-// followed by one independent zstd frame per chunk) from r.
+// ChunkedReader decodes chunked-zstd data using chunk compressed sizes that
+// live in the pack index.
 type ChunkedReader struct {
 	r          io.Reader
 	dict       []byte
-	h          ChunkHeader
+	chunkSize  uint32
 	sizes      []uint32
 	uncompSize int64
 	next       int
@@ -566,44 +542,23 @@ type ChunkedReader struct {
 	closed     bool
 }
 
-func chunkReadFull(r io.Reader, buf []byte) error {
-	if _, err := io.ReadFull(r, buf); err != nil {
-		if errors.Is(err, io.EOF) || errors.Is(err, io.ErrUnexpectedEOF) {
-			return ErrCorrupt
+func NewChunkedReader(r io.Reader, chunks []uint32, chunkSize uint32, uncompSize int64, dict []byte) (*ChunkedReader, error) {
+	if uncompSize <= 0 || chunkSize == 0 || len(chunks) == 0 || len(chunks) > maxChunkCount {
+		return nil, ErrCorrupt
+	}
+	expected := (uncompSize + int64(chunkSize) - 1) / int64(chunkSize)
+	if expected != int64(len(chunks)) {
+		return nil, ErrCorrupt
+	}
+	for _, size := range chunks {
+		if size == 0 {
+			return nil, ErrCorrupt
 		}
-		return err
 	}
-	return nil
-}
-
-func NewChunkedReader(r io.Reader, compSize, uncompSize int64, dict []byte) (*ChunkedReader, error) {
-	if compSize < ChunkHeaderSize {
-		return nil, ErrCorrupt
-	}
-	hdr := make([]byte, ChunkHeaderSize)
-	if err := chunkReadFull(r, hdr); err != nil {
-		return nil, err
-	}
-	h, err := ParseChunkHeader(hdr)
-	if err != nil {
-		return nil, err
-	}
-	tableLen := ChunkTableSize(h)
-	if tableLen > compSize {
-		return nil, ErrCorrupt
-	}
-	tail := make([]byte, int(tableLen)-ChunkHeaderSize)
-	if err := chunkReadFull(r, tail); err != nil {
-		return nil, err
-	}
-	full := make([]byte, 0, int(tableLen))
-	full = append(full, hdr...)
-	full = append(full, tail...)
-	sizes, err := ParseChunkTable(full, h, compSize, uncompSize)
-	if err != nil {
-		return nil, err
-	}
-	return &ChunkedReader{r: r, dict: dict, h: h, sizes: sizes, uncompSize: uncompSize}, nil
+	return &ChunkedReader{
+		r: r, dict: dict, chunkSize: chunkSize, sizes: chunks,
+		uncompSize: uncompSize,
+	}, nil
 }
 
 func (r *ChunkedReader) Read(p []byte) (int, error) {
@@ -625,7 +580,7 @@ func (r *ChunkedReader) Read(p []byte) (int, error) {
 		if err != nil {
 			return 0, fmt.Errorf("%w: %v", ErrCorrupt, err)
 		}
-		want := ChunkUncompressedLen(r.uncompSize, r.h.ChunkSize, r.next)
+		want := ChunkUncompressedLen(r.uncompSize, r.chunkSize, r.next)
 		data, err := io.ReadAll(io.LimitReader(r.dec, want+1))
 		if err == nil {
 			if _, drainErr := io.Copy(io.Discard, lr); drainErr != nil {
@@ -858,9 +813,11 @@ type packDedupKey struct {
 }
 
 type packDedupTarget struct {
-	offset   int64
-	method   byte
-	compSize int64
+	offset    int64
+	method    byte
+	compSize  int64
+	chunkSize uint32
+	chunks    []uint32
 }
 
 type Writer struct {
@@ -955,27 +912,25 @@ func (w *Writer) NewEntryEncoder() (*zstd.Encoder, error) {
 }
 
 // compressData decides whether data is worth compressing and returns the
-// encoded entry data (a single zstd frame for small entries, or a chunked
-// header/table plus independent frames for larger entries).
-func (w *Writer) compressData(enc *zstd.Encoder, name string, data []byte) (byte, []byte) {
+// concatenated zstd frames plus the per-chunk sizes stored in the index.
+func (w *Writer) compressData(enc *zstd.Encoder, name string, data []byte) (byte, []byte, uint32, []uint32) {
 	size := int64(len(data))
 	if enc == nil || size <= 0 || !w.packMayCompress(name, size) {
-		return MethodStore, nil
+		return MethodStore, nil, 0, nil
 	}
 	head := data
 	if len(head) > compressSampleSize {
 		head = head[:compressSampleSize]
 	}
 	if len(head) < minCompressGain || PrecompressedMagic(head) {
-		return MethodStore, nil
+		return MethodStore, nil, 0, nil
 	}
 	if !CompressionWorthwhile(int64(len(head)), int64(len(enc.EncodeAll(head, nil)))) {
-		return MethodStore, nil
+		return MethodStore, nil, 0, nil
 	}
 	chunkSize := w.chunkSizeForEntry(size)
 	count := int((size + chunkSize - 1) / chunkSize)
-	tableLen := ChunkHeaderSize + count*4
-	out := make([]byte, tableLen)
+	out := make([]byte, 0, int(size))
 	sizes := make([]uint32, count)
 	for i := 0; i < count; i++ {
 		start := int64(i) * chunkSize
@@ -985,16 +940,16 @@ func (w *Writer) compressData(enc *zstd.Encoder, name string, data []byte) (byte
 		}
 		comp := enc.EncodeAll(data[start:end], nil)
 		if uint64(len(comp)) > 0xffffffff {
-			return MethodStore, nil
+			return MethodStore, nil, 0, nil
 		}
 		sizes[i] = uint32(len(comp))
 		out = append(out, comp...)
 	}
-	copy(out, EncodeChunkedTable(uint32(chunkSize), sizes))
-	if CompressionWorthwhile(size, int64(len(out))) {
-		return MethodZstd, out
+	totalCost := int64(len(out)) + int64(len(sizes))*4
+	if CompressionWorthwhile(size, totalCost) {
+		return MethodZstd, out, uint32(chunkSize), sizes
 	}
-	return MethodStore, nil
+	return MethodStore, nil, 0, nil
 }
 
 // PrepareEntry computes the entry CRC and compression choice for data. It is
@@ -1011,7 +966,7 @@ func (w *Writer) PrepareEntry(enc *zstd.Encoder, name string, modTime time.Time,
 	if w.hasCommittedDedupKey(p.Size, p.CRC32) {
 		return p
 	}
-	p.Method, p.Compressed = w.compressData(enc, name, data)
+	p.Method, p.Compressed, p.ChunkSize, p.Chunks = w.compressData(enc, name, data)
 	return p
 }
 
@@ -1036,18 +991,23 @@ func (w *Writer) AddPrepared(p PreparedEntry) error {
 		if target, dup, err := w.findDuplicateData(p.Size, p.CRC32, p.Data); err != nil {
 			return err
 		} else if dup {
-			w.recordEntry(p.Name, p.ModTime, target.method, target.offset, target.compSize, p.Size, p.CRC32)
+			w.recordEntry(p.Name, p.ModTime, target.method, target.offset, target.compSize, p.Size, p.CRC32, target.chunkSize, target.chunks)
 			return nil
 		}
 	}
 	method := MethodStore
 	out := p.Data
+	var chunkSize uint32
+	var chunks []uint32
 	switch p.Method {
 	case MethodStore:
 	case MethodZstd:
-		if len(p.Compressed) > 0 && CompressionWorthwhile(p.Size, int64(len(p.Compressed))) {
+		totalCost := int64(len(p.Compressed)) + int64(len(p.Chunks))*4
+		if len(p.Compressed) > 0 && len(p.Chunks) > 0 && p.ChunkSize > 0 && CompressionWorthwhile(p.Size, totalCost) {
 			method = MethodZstd
 			out = p.Compressed
+			chunkSize = p.ChunkSize
+			chunks = p.Chunks
 		}
 	default:
 		return fmt.Errorf("无效的压缩方法：%d", p.Method)
@@ -1061,8 +1021,8 @@ func (w *Writer) AddPrepared(p PreparedEntry) error {
 	}
 	w.off += int64(n)
 	compSize := int64(len(out))
-	w.registerDedupTarget(p.Size, p.CRC32, packDedupTarget{offset: start, method: method, compSize: compSize})
-	w.recordEntry(p.Name, p.ModTime, method, start, compSize, p.Size, p.CRC32)
+	w.registerDedupTarget(p.Size, p.CRC32, packDedupTarget{offset: start, method: method, compSize: compSize, chunkSize: chunkSize, chunks: chunks})
+	w.recordEntry(p.Name, p.ModTime, method, start, compSize, p.Size, p.CRC32, chunkSize, chunks)
 	return nil
 }
 
@@ -1127,7 +1087,7 @@ func (w *Writer) openDedupTarget(t packDedupTarget, size int64) (io.Reader, func
 		return io.NewSectionReader(w.f, t.offset, size), func() {}, nil
 	case MethodZstd:
 		comp := io.NewSectionReader(w.f, t.offset, t.compSize)
-		cr, err := NewChunkedReader(comp, t.compSize, size, w.dict)
+		cr, err := NewChunkedReader(comp, t.chunks, t.chunkSize, size, w.dict)
 		if err != nil {
 			return nil, nil, err
 		}
@@ -1241,10 +1201,11 @@ func (w *Writer) rewindOutput(off int64) error {
 	return nil
 }
 
-func (w *Writer) recordEntry(name string, modTime time.Time, method byte, offset, compSize, size int64, crc uint32) {
+func (w *Writer) recordEntry(name string, modTime time.Time, method byte, offset, compSize, size int64, crc uint32, chunkSize uint32, chunks []uint32) {
 	w.Entries = append(w.Entries, Entry{
 		Name: name, Method: method, Offset: offset, CompSize: compSize,
 		Size: size, CRC32: crc, ModTime: modTime.Unix(),
+		ChunkSize: chunkSize, Chunks: chunks,
 	})
 	w.totalIn += size
 	if w.Progress != nil {
@@ -1276,12 +1237,13 @@ func (w *Writer) Add(name string, modTime time.Time, size int64, r io.Reader) er
 		if target, dup, err := w.findDuplicateData(size, crc, data); err != nil {
 			return err
 		} else if dup {
-			w.recordEntry(name, modTime, target.method, target.offset, target.compSize, size, crc)
+			w.recordEntry(name, modTime, target.method, target.offset, target.compSize, size, crc, target.chunkSize, target.chunks)
 			return nil
 		}
-		method, out := w.compressData(w.enc, name, data)
+		method, out, chunkSize, chunks := w.compressData(w.enc, name, data)
 		if method == MethodStore {
 			out = data
+			chunkSize, chunks = 0, nil
 		}
 		n, err := w.f.Write(out)
 		if err != nil {
@@ -1292,8 +1254,8 @@ func (w *Writer) Add(name string, modTime time.Time, size int64, r io.Reader) er
 		}
 		w.off += int64(n)
 		compSize := int64(len(out))
-		w.registerDedupTarget(size, crc, packDedupTarget{offset: start, method: method, compSize: compSize})
-		w.recordEntry(name, modTime, method, start, compSize, size, crc)
+		w.registerDedupTarget(size, crc, packDedupTarget{offset: start, method: method, compSize: compSize, chunkSize: chunkSize, chunks: chunks})
+		w.recordEntry(name, modTime, method, start, compSize, size, crc, chunkSize, chunks)
 		return nil
 	}
 	src := r
@@ -1316,6 +1278,8 @@ func (w *Writer) Add(name string, modTime time.Time, size int64, r io.Reader) er
 	method := MethodStore
 	var copied int64
 	var compSize int64
+	var entryChunkSize uint32
+	var entryChunks []uint32
 	if compress {
 		spool, err := w.spoolWriter()
 		if err != nil {
@@ -1367,32 +1331,30 @@ func (w *Writer) Add(name string, modTime time.Time, size int64, r io.Reader) er
 			if err := w.rewindOutput(start); err != nil {
 				return err
 			}
-			w.recordEntry(name, modTime, target.method, target.offset, target.compSize, copied, crc.Sum32())
+			w.recordEntry(name, modTime, target.method, target.offset, target.compSize, copied, crc.Sum32(), target.chunkSize, target.chunks)
 			return nil
 		}
-		prefix := EncodeChunkedTable(uint32(chunkSize), sizes)
-		totalComp := int64(len(prefix))
+		totalComp := int64(0)
 		for _, s := range sizes {
 			totalComp += int64(s)
 		}
-		if CompressionWorthwhile(copied, totalComp) {
+		totalCost := totalComp + int64(len(sizes))*4
+		if CompressionWorthwhile(copied, totalCost) {
 			if _, err := w.f.Seek(start, io.SeekStart); err != nil {
 				return err
 			}
 			w.off = start
-			if _, err := w.f.Write(prefix); err != nil {
-				return err
-			}
-			w.off += int64(len(prefix))
 			if _, err := spool.Seek(0, io.SeekStart); err != nil {
 				return err
 			}
-			if _, err := io.CopyN(w.f, spool, totalComp-int64(len(prefix))); err != nil {
+			if _, err := io.CopyN(w.f, spool, totalComp); err != nil {
 				return err
 			}
 			w.off = start + totalComp
 			method = MethodZstd
 			compSize = totalComp
+			entryChunkSize = uint32(chunkSize)
+			entryChunks = sizes
 		} else {
 			// Keep the original bytes already written at start.
 			w.off = start + copied
@@ -1415,13 +1377,13 @@ func (w *Writer) Add(name string, modTime time.Time, size int64, r io.Reader) er
 			if err := w.rewindOutput(start); err != nil {
 				return err
 			}
-			w.recordEntry(name, modTime, target.method, target.offset, target.compSize, copied, crc.Sum32())
+			w.recordEntry(name, modTime, target.method, target.offset, target.compSize, copied, crc.Sum32(), target.chunkSize, target.chunks)
 			return nil
 		}
 		compSize = copied
 	}
-	w.registerDedupTarget(copied, crc.Sum32(), packDedupTarget{offset: start, method: method, compSize: compSize})
-	w.recordEntry(name, modTime, method, start, compSize, copied, crc.Sum32())
+	w.registerDedupTarget(copied, crc.Sum32(), packDedupTarget{offset: start, method: method, compSize: compSize, chunkSize: entryChunkSize, chunks: entryChunks})
+	w.recordEntry(name, modTime, method, start, compSize, copied, crc.Sum32(), entryChunkSize, entryChunks)
 	return nil
 }
 

@@ -328,7 +328,10 @@ func TestChunkedZstdEntryRoundTripAndValidation(t *testing.T) {
 	if _, err := f.ReadAt(comp, e.Offset); err != nil {
 		t.Fatal(err)
 	}
-	cr, err := NewChunkedReader(bytes.NewReader(comp), e.CompSize, e.Size, nil)
+	if e.ChunkSize == 0 || len(e.Chunks) == 0 {
+		t.Fatalf("chunk metadata missing: %+v", e)
+	}
+	cr, err := NewChunkedReader(bytes.NewReader(comp), e.Chunks, e.ChunkSize, e.Size, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -337,17 +340,21 @@ func TestChunkedZstdEntryRoundTripAndValidation(t *testing.T) {
 	if err != nil || !bytes.Equal(got, data) {
 		t.Fatalf("decoded chunked len=%d err=%v", len(got), err)
 	}
-	if _, err := NewChunkedReader(bytes.NewReader(nil), e.CompSize, e.Size, nil); !errors.Is(err, ErrCorrupt) {
-		t.Fatalf("empty chunked reader error = %v", err)
+	if _, err := NewChunkedReader(bytes.NewReader(comp), nil, e.ChunkSize, e.Size, nil); !errors.Is(err, ErrCorrupt) {
+		t.Fatalf("empty chunk table error = %v", err)
 	}
 	bad := append([]byte(nil), comp...)
 	bad[0] ^= 0xff
-	if _, err := NewChunkedReader(bytes.NewReader(bad), e.CompSize, e.Size, nil); !errors.Is(err, ErrCorrupt) {
-		t.Fatalf("bad chunk magic error = %v", err)
+	if cr, err := NewChunkedReader(bytes.NewReader(bad), e.Chunks, e.ChunkSize, e.Size, nil); err == nil {
+		_, err = io.ReadAll(cr)
+		cr.Close()
+		if !errors.Is(err, ErrCorrupt) {
+			t.Fatalf("corrupt frame error = %v", err)
+		}
 	}
-	bad = append([]byte(nil), comp...)
-	bad[ChunkHeaderSize] ^= 0xff
-	if _, err := NewChunkedReader(bytes.NewReader(bad), e.CompSize, e.Size, nil); !errors.Is(err, ErrCorrupt) {
+	badChunks := append([]uint32(nil), e.Chunks...)
+	badChunks[0] = 0
+	if _, err := NewChunkedReader(bytes.NewReader(comp), badChunks, e.ChunkSize, e.Size, nil); !errors.Is(err, ErrCorrupt) {
 		t.Fatalf("bad chunk table error = %v", err)
 	}
 }
@@ -374,22 +381,9 @@ func TestWriterCustomChunkSize(t *testing.T) {
 	if !ok || e.Method != MethodZstd {
 		t.Fatalf("entry = %+v ok=%v", e, ok)
 	}
-	f, err := os.Open(out)
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer f.Close()
-	hdr := make([]byte, ChunkHeaderSize)
-	if _, err := f.ReadAt(hdr, e.Offset); err != nil {
-		t.Fatal(err)
-	}
-	h, err := ParseChunkHeader(hdr)
-	if err != nil {
-		t.Fatal(err)
-	}
-	wantCount := uint32((e.Size + chunk - 1) / chunk)
-	if h.ChunkSize != chunk || h.ChunkCount != wantCount {
-		t.Fatalf("chunk header = %+v, want size=%d count=%d", h, chunk, wantCount)
+	wantCount := int((e.Size + chunk - 1) / chunk)
+	if e.ChunkSize != chunk || len(e.Chunks) != wantCount {
+		t.Fatalf("chunk metadata = size %d count %d, want size=%d count=%d", e.ChunkSize, len(e.Chunks), chunk, wantCount)
 	}
 }
 
@@ -481,21 +475,8 @@ func TestWriterAutoChunkSizeByEntrySize(t *testing.T) {
 	if !ok || e.Method != MethodZstd {
 		t.Fatalf("entry = %+v ok=%v", e, ok)
 	}
-	f, err := os.Open(out)
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer f.Close()
-	hdr := make([]byte, ChunkHeaderSize)
-	if _, err := f.ReadAt(hdr, e.Offset); err != nil {
-		t.Fatal(err)
-	}
-	h, err := ParseChunkHeader(hdr)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if h.ChunkSize != 64<<10 {
-		t.Fatalf("auto chunk size = %d, want 64 KiB for ~750 KiB entry", h.ChunkSize)
+	if e.ChunkSize != 64<<10 {
+		t.Fatalf("auto chunk size = %d, want 64 KiB for ~750 KiB entry", e.ChunkSize)
 	}
 }
 

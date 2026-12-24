@@ -68,28 +68,23 @@ uint32 count
     uint64 size          // 解压后字节数
     uint32 crc32         // 解压后内容的 IEEE CRC32
     int64  modTime       // Unix 秒
+    uint32 chunkSize     // zstd 条目的原始分块大小；store 条目为 0
+    uint32 chunkCount    // zstd 条目分块数；store 条目为 0
+    [chunkCount]uint32 chunkCompSize // 仅 zstd：每块压缩后字节数，总和等于 compSize
 ```
 
 约束与校验：
 
 - `count <= 1000000`，索引解压后不超过 256 MiB；解析前先按索引长度校验声明条目数（每条至少 41 字节）再分配内存，避免小体积畸形索引触发大分配。
 - **分块/流式解析**：索引区通过 `packChunkReader` 按固定 1 MiB 分块 Range 读取（本地包为 `SectionReader`，S3 为多次 1 MiB Range GET），经 64 KiB 缓冲流式解压（如启用）并逐条解析；全过程中不保存完整的压缩索引字节或解压索引字节，只保留解析后的条目表（路径字符串 + 定长条目结构）。CRC32 在流式读取存储字节时同步计算，解析结束后校验长度和 CRC。查表与列目录直接对有序条目做二分查找，不再维护额外的 `map`/名称数组副本。
-- 路径读取后再次按安全规则校验；重复路径、越界偏移（必须满足 `dataStart <= offset` 且 `offset + compSize <= indexOffset`）、未知 method、`store` 条目 `compSize != size` 均视为损坏；`zstd` 条目要求 `size > 0` 且 `compSize >= ChunkHeaderSize + 4`，完整分块表在读取/校验条目时进一步验证。格式不再保留旧版单帧 zstd 兼容路径。
+- 路径读取后再次按安全规则校验；重复路径、越界偏移（必须满足 `dataStart <= offset` 且 `offset + compSize <= indexOffset`）、未知 method、`store` 条目 `compSize != size` 或带分块信息均视为损坏；`zstd` 条目要求 `chunkSize > 0`、`chunkCount == ceil(size/chunkSize)`、每块压缩大小非零且总和等于 `compSize`。分块表随索引一起加载，读取条目时无需额外前缀读取；格式不保留旧版单帧整条 zstd 兼容路径。
 - 解析完成后按路径排序并建立查表；`List` 通过对有序路径做前缀二分查找得到直接子目录和文件，不额外存储目录树。
 - 每个条目的内容 CRC32 用于生成 ETag（`W/"p-<crc>-<size>"`）；热读路径不会每个请求重新校验全文 CRC。
 
 ### 1.3 条目数据
 
 - `store`（0）：直接存放原始字节，`compSize == size`。本地包直接 `ReadAt`/`io.SectionReader`，HTTP Range 直接按偏移读取，零解压、零额外内存。
-- `zstd`（1）：统一使用分块 zstd 格式，`compSize` 包含分块头/表和所有分块压缩数据，条目数据布局为：
-
-  ```
-  偏移 0..16                 分块头："RMCK" + uint32 chunkSize + uint32 chunkCount + uint32 reserved(0)
-  偏移 16..16+4*chunkCount   每块压缩后字节数（uint32，按块顺序）
-  其后                       chunkCount 个独立 zstd 帧（每帧最多 chunkSize 字节原始内容，可带每游戏字典）
-  ```
-
-  不超过默认分块大小的压缩条目只有 1 块（`chunkCount=1`），更大的条目按块切成多个独立帧。`ChunkSize` 默认为 0（按条目大小自动选择：≤256 KiB 用单块、≤4 MiB 用 64 KiB 块、≤16 MiB 用 256 KiB 块、>16 MiB 用 512 KiB 块），也可通过 `WriteOptions.ChunkSize` 或 `rmo pack -chunk-kb <16-4096>` 显式指定。读取时先读取条目前缀（最多 4 KiB，足以覆盖当前 64 MiB 压缩上限对应的分块表；表更大时再补读），校验分块表与 `size/compSize` 一致后，只按需读取目标偏移所在分块（以及跨分块范围覆盖的连续分块 Range），逐块解码并跳过首块内的偏移；请求只覆盖块内一段时流式丢弃前缀并只读取所需字节。小条目的前缀一次即可覆盖整个条目数据，因此仍只需一次读取；大条目 Range 读取只需“分块头/表前缀 + 目标分块区间”，不再从帧头解压整段。不再支持旧版单帧整条 zstd 布局。单块压缩结果不得超过 uint32。
+- `zstd`（1）：统一使用分块 zstd 格式，`compSize` 是各分块压缩帧字节数之和；分块元数据（`chunkSize`、每块压缩大小）保存在索引条目中，数据区只连续存放 `chunkCount` 个独立 zstd 帧。每帧最多 `chunkSize` 字节原始内容，可带每游戏字典；索引校验会核对分块数与压缩大小总和。读取时直接根据索引中的分块表计算目标偏移所在分块的压缩区间，对本地/S3 只发一次目标 Range 请求（跨块时为一个连续 Range），逐块解码并跳过首块内的偏移；请求只覆盖块内一段时流式丢弃前缀并只读取所需字节。不超过默认分块大小的压缩条目只有 1 块（`chunkCount=1`）；`ChunkSize` 默认为 0（按条目大小自动选择：≤256 KiB 用单块、≤4 MiB 用 64 KiB 块、≤16 MiB 用 256 KiB 块、>16 MiB 用 512 KiB 块），也可通过 `WriteOptions.ChunkSize` 或 `rmo pack -chunk-kb <16-4096>` 显式指定。单块压缩结果不得超过 uint32。
 - 索引本身默认尝试 zstd 压缩（仅当比原始索引更小时采用，并在 flags 标记）。
 
 ### 1.4 每游戏 zstd 字典
@@ -213,7 +208,7 @@ rmo pack repack /srv/games/MyGame.rmopk -out /srv/games/MyGame-new.rmopk -compre
 - 运行期 `packGameFS` 对 S3 的读取方式：
   - 首次访问用一个前缀 Range GET（64 字节头部 + 最多 64 KiB）同时取回头部和默认大小以内的字典，前缀若已覆盖索引区（小包）则直接复用，否则再以 1 MiB 分块 Range 流式读取索引；之后命中内存 LRU；无需 HEAD 对象大小或读取尾部 footer；
   - `store` 条目直接用 Range 读取目标区间；
-  - `zstd` 条目先取分块头/表前缀，再只 Range 拉取目标偏移覆盖的连续分块并逐块解码；小条目（前缀覆盖整条数据）仍只有一次 Range GET，大条目访问中间位置不会从帧头解压全部前缀，块内小范围请求会流式丢弃前缀并只读取所需字节；
+  - `zstd` 条目直接根据索引中的分块表 Range 拉取目标偏移覆盖的连续分块并逐块解码；任意位置、任意大小的 Range 都只需一次目标 Range GET（跨块时覆盖连续分块），不会额外读取分块表前缀，也不会从帧头解压全部前缀；块内小范围请求会流式丢弃前缀并只读取所需字节；
   - 小文件（默认不超过 `S3CacheEntryMB` 和单次读取上限）填入解码缓存，重复请求和条件请求不再访问 S3；小文件 miss 时若对齐块（默认 256 KiB，可配置）内还包含其他可缓存小条目，会一次 Range GET 预读整块并缓存，配合按路径排序的条目布局把启动阶段大量 `data/*.json`、`js/*.js` 的 Range 请求合并为少量块请求；孤立小文件仍按精确区间读取。大媒体每次按 Range 请求。
 - 注意：S3 上目录型游戏与单对象包是不同存储形态；网页端支持把本地目录转换为本地包，也支持把 S3 目录型游戏一键合并为 S3 单对象 `.rmopk` 并切换存储——转换时按目录并发预取读取对象（并发数与单文件阈值可通过 `-pack-prefetch-workers` / `-pack-prefetch-max-mb` 调整，大文件保持流式以限制内存），生成后上传到 S3 配置前缀下的 `<key>.rmopk`，原目录对象完整保留，本地临时包在上传成功后删除。
 
@@ -535,7 +530,7 @@ go test -run '^$' -bench '^BenchmarkS3RealGameRead$' -benchmem -benchtime=1s -co
 - `.rmopk` 为只读不可变容器；更新游戏需要重新打包并替换/重新上传，切换后旧会话会随缓存清理/下一次请求读取新包。
 - 不支持加密包、嵌套 `.rmopk`、加密 7z（纯 Go 7z 读取器不支持密码，转换会报错）以及 `.rar`；其他格式请先用 7-Zip 等工具转为 zip/7z/tar 再执行 `rmo pack`。
 - `.tar` 仅支持未压缩归档直接读取（不能直接随机读 `.tar.gz`/`.tar.zst`）；压缩 tar 请转为 `.rmopk`。
-- `zstd` 条目 Range 读取只解压目标分块（单块最多 256 KiB 原始数据），但 S3 上首次读取大条目需要额外一次小的分块头/表 Range GET；大媒体仍建议保持 store（默认策略已保证媒体不压缩）。
+- `zstd` 条目 Range 读取只解压目标分块（默认单块最多 256 KiB 原始数据，大条目自动使用 512 KiB 块），分块表在索引中，S3 上也不再有额外的分块头/表前缀请求；大媒体仍建议保持 store（默认策略已保证媒体不压缩）。
 - 运行期不修改原游戏目录；托管在包内的 `save/` 会被忽略，云端存档仍保存在数据库。
 - 从本地目录切换到压缩包后，“导入原目录存档”不可用；需要保留桌面存档时请在转换前导入。
 - 网页端支持直接在“游戏管理”上传外部 zip/7z/tar（含 tar.gz/tgz/tar.zst/tar.bz2 等）压缩包创建游戏，服务端会转换为 `.rmopk` 并登记；上传使用分片断点续传（服务端保存偏移、支持主动取消、默认 24 小时过期），客户端先计算 SHA-256 并在完成时由服务端校验整个归档，支持网络中断/页面刷新/服务重启后继续未完成的上传；大小上限由 `-max-archive-upload-mb` 配置（默认 `4096` MiB），且不支持 `.rar` 与加密 7z。网页端也支持把 S3 目录型游戏与 S3 tar 在线转换为 S3 单对象 `.rmopk`（原对象保留）。

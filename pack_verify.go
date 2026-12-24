@@ -211,7 +211,7 @@ func verifyPackEntry(idx *packIndex, e *packEntry, r io.Reader) error {
 		if idx != nil {
 			dict = idx.Dict
 		}
-		cr, err := newPackChunkedReader(r, e.CompSize, e.Size, dict)
+		cr, err := newPackChunkedReader(r, e.Chunks, e.ChunkSize, e.Size, dict)
 		if err != nil {
 			return err
 		}
