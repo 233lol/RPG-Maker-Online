@@ -418,7 +418,11 @@ test("PrefsStore adopts local prefs on first boot and tolerates storage failures
     state.throwOnSet = false;
 
     // Non-function window/document event targets are tolerated.
-    const broken = { addEventListener() { throw new Error("no"); } };
+    const broken = {
+      addEventListener() {
+        throw new Error("no");
+      },
+    };
     const prevWin = (globalThis as any).window;
     const prevDoc2 = (globalThis as any).document;
     (globalThis as any).window = broken;
@@ -481,7 +485,13 @@ test("PrefsStore coalesces saves, retries and handles global save failures", asy
     assert.equal(resolvers.length, 1);
     assert.equal(calls[1].body.prefs.layout, "left");
     assert.equal(store.version, 5);
-    resolvers.shift()({ ok: true, status: 200, json: async () => { throw new Error("bad"); } });
+    resolvers.shift()({
+      ok: true,
+      status: 200,
+      json: async () => {
+        throw new Error("bad");
+      },
+    });
     await new Promise((r) => setTimeout(r, 0));
     assert.equal(store.version, 5);
 
@@ -730,12 +740,7 @@ test("VirtualFS symlinks, renames, metadata and error paths", () => {
   assert.equal(vfs.isDirectory("/rpg/www/scratch/dir3"), true);
 
   // Unlinking a read-only asset is blocked with a warning.
-  const assetVfs = new VirtualFS(
-    "/rpg",
-    "/rpg/www",
-    [],
-    (rel) => (rel === "index.html" ? new Uint8Array([1]) : null)
-  );
+  const assetVfs = new VirtualFS("/rpg", "/rpg/www", [], (rel) => (rel === "index.html" ? new Uint8Array([1]) : null));
   assetVfs.onWarn = (m) => warned.push(m);
   assetVfs.unlink("/rpg/www/index.html");
   assert.ok(warned.some((w) => /Blocked unlink/.test(w)));
@@ -839,7 +844,10 @@ test("GamepadController polls buttons, sticks, triggers, visibility and vibratio
     let vibrations = 0;
     pads = [makePad()];
     intervalFn!();
-    const downCodes = keyEvents.filter((e) => e.type === "keydown").map((e) => e.keyCode).sort();
+    const downCodes = keyEvents
+      .filter((e) => e.type === "keydown")
+      .map((e) => e.keyCode)
+      .sort();
     assert.deepEqual(downCodes, [33, 34, 37, 40, 67]);
     assert.ok(downCodes.includes(67));
     assert.ok(downCodes.includes(37));

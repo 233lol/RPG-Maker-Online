@@ -641,7 +641,8 @@ describe("AdminUsersView", () => {
     expect(errorToast).toHaveBeenCalledWith("create failed");
 
     mockedApi.mockRejectedValueOnce(new Error("quota failed"));
-    await wrapper.findAll(".el-table__row")[0]
+    await wrapper
+      .findAll(".el-table__row")[0]
       .findAll("button")
       .find((b) => b.text().includes("配额"))!
       .trigger("click");
@@ -655,7 +656,8 @@ describe("AdminUsersView", () => {
     expect(errorToast).toHaveBeenCalledWith("quota failed");
 
     mockedApi.mockRejectedValueOnce(new Error("reset failed"));
-    await wrapper.findAll(".el-table__row")[0]
+    await wrapper
+      .findAll(".el-table__row")[0]
       .findAll("button")
       .find((b) => b.text().includes("重置密码"))!
       .trigger("click");
@@ -686,7 +688,8 @@ describe("AdminUsersView", () => {
 
     // Force logout / delete failure paths.
     mockedApi.mockRejectedValueOnce(new Error("logout failed"));
-    await wrapper.findAll(".el-table__row")[0]
+    await wrapper
+      .findAll(".el-table__row")[0]
       .findAll("button")
       .find((b) => b.text().includes("强制下线"))!
       .trigger("click");

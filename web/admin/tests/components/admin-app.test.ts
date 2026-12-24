@@ -119,7 +119,10 @@ describe("App", () => {
     expect(JSON.parse(localStorage.getItem("rmo_dismissed_announcements") || "{}")).toMatchObject({ "1": 2, "2": 2 });
 
     // Updating an announcement makes it visible again for a new user id.
-    items = [announcement({ updated_at: 3 }), announcement({ id: 2, title: "Old News", body: "Old body", level: "warning", updated_at: 2 })];
+    items = [
+      announcement({ updated_at: 3 }),
+      announcement({ id: 2, title: "Old News", body: "Old body", level: "warning", updated_at: 2 }),
+    ];
     auth.user = { ...(auth.user as any), id: 5 };
     await flushPromises();
     expect(wrapper.text()).toContain("Notice");

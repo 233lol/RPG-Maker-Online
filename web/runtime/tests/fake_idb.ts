@@ -308,9 +308,7 @@ export class FakeFactory {
 
   databases(): Promise<any[]> {
     if (this.omitDatabases) return undefined as any;
-    return Promise.resolve(
-      Array.from(this.dbs.entries()).map(([name, db]: [string, any]) => ({ name, version: db.version }))
-    );
+    return Promise.resolve(Array.from(this.dbs.entries()).map(([name, db]: [string, any]) => ({ name, version: db.version })));
   }
 }
 
@@ -357,4 +355,3 @@ export function installFakeIDB() {
 }
 
 export const microtask = () => new Promise<void>((r) => queueMicrotask(r));
-

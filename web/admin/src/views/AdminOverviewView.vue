@@ -283,7 +283,9 @@ function downloadBackup() {
           <template v-if="overview.cache.pack">
             <div>
               <span>{{ t("Pack 索引") }}</span>
-              <strong>{{ t("命中 {h} / 未命中 {m}", { h: overview.cache.pack.indexes.hits, m: overview.cache.pack.indexes.misses }) }}</strong>
+              <strong>{{
+                t("命中 {h} / 未命中 {m}", { h: overview.cache.pack.indexes.hits, m: overview.cache.pack.indexes.misses })
+              }}</strong>
               <small>{{ overview.cache.pack.indexes.entries }} {{ t("项") }}</small>
             </div>
             <div>
@@ -293,7 +295,9 @@ function downloadBackup() {
             </div>
             <div>
               <span>{{ t("Pack 预读块") }}</span>
-              <strong>{{ t("命中 {h} / 未命中 {m}", { h: overview.cache.pack.blocks.hits, m: overview.cache.pack.blocks.misses }) }}</strong>
+              <strong>{{
+                t("命中 {h} / 未命中 {m}", { h: overview.cache.pack.blocks.hits, m: overview.cache.pack.blocks.misses })
+              }}</strong>
               <small>{{ formatBytes(overview.cache.pack.blocks.bytes) }}</small>
             </div>
             <div>

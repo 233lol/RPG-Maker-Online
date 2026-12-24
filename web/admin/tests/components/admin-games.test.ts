@@ -419,9 +419,7 @@ describe("AdminGamesView", () => {
       if (path === "/admin/scan" && opts?.method === "POST") {
         if (opts.body.prefix === "empty") return { candidates: [] } as any;
         return {
-          candidates: [
-            candidate({ path: "s3://game-bucket/prefix/a", name: "S3 Game", engine: "mz", already: false, storage_kind: "s3" }),
-          ],
+          candidates: [candidate({ path: "s3://game-bucket/prefix/a", name: "S3 Game", engine: "mz", already: false, storage_kind: "s3" })],
         } as any;
       }
       throw new Error("unexpected " + path);
@@ -583,7 +581,8 @@ describe("AdminGamesView", () => {
       if (path === "/games") return { games } as any;
       if (path === "/admin/games/upload/job1") {
         pollCount++;
-        if (pollCount === 1) return { job: { id: "job1", filename: "game.zip", status: "converting", processed_files: 1, processed_bytes: 10 } } as any;
+        if (pollCount === 1)
+          return { job: { id: "job1", filename: "game.zip", status: "converting", processed_files: 1, processed_bytes: 10 } } as any;
         return { job: { id: "job1", filename: "game.zip", status: "done", game_name: "Uploaded Game" } } as any;
       }
       throw new Error("unexpected " + path);

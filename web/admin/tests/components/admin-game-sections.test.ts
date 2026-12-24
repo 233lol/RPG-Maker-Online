@@ -224,9 +224,7 @@ describe("GameSavesSection", () => {
       .findAll("button")
       .find((b) => b.text().includes("对比"))!
       .trigger("click");
-    expect(wrapper.emitted("compare")?.[0]).toEqual([
-      { title: "file1.rpgsave · v2 → v3", url: "/games/5/saves/1/diff?from=2&to=3" },
-    ]);
+    expect(wrapper.emitted("compare")?.[0]).toEqual([{ title: "file1.rpgsave · v2 → v3", url: "/games/5/saves/1/diff?from=2&to=3" }]);
 
     // Restore a revision with confirmation.
     const secondDialogRow = dialogRows().find((r) => r.text().includes("v2"))!;
@@ -667,9 +665,7 @@ describe("Game sections batch operations", () => {
     const confirm = vi.spyOn(ElMessageBox, "confirm").mockResolvedValue("confirm" as any);
     const unlocked = snapshot({ id: 10, name: "Recent Snapshot", locked: false });
     const locked = snapshot({ id: 9, name: "Older Snapshot", locked: true });
-    mockedApi
-      .mockResolvedValueOnce({ deleted: [10], locked: [9] } as never)
-      .mockResolvedValueOnce({ deleted: [10], locked: [] } as never);
+    mockedApi.mockResolvedValueOnce({ deleted: [10], locked: [9] } as never).mockResolvedValueOnce({ deleted: [10], locked: [] } as never);
     const wrapper = mount(GameSnapshotsSection, {
       props: { id: 5, detail: detailData({ saves: [save()], snapshots: [unlocked, locked] }) },
       global: globalConfig,

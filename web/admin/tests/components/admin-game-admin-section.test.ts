@@ -33,10 +33,7 @@ function msg() {
   return { close: () => {} } as any;
 }
 
-function detailData(
-  detailOverrides: Partial<GameDetail> = {},
-  gameOverrides: Partial<GameDetail["game"]> = {}
-): GameDetail {
+function detailData(detailOverrides: Partial<GameDetail> = {}, gameOverrides: Partial<GameDetail["game"]> = {}): GameDetail {
   return {
     game: {
       id: 5,

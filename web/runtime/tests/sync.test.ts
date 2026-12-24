@@ -542,9 +542,6 @@ test("cancelPending restores synced data and clears conflicts", async () => {
 
 // ---------- extended coverage ----------
 
-
-
-
 test("large journal entries use IndexedDB and recover on boot", async () => {
   const idb = installFakeIndexedDB();
   const store = installLocalStorage();
@@ -695,7 +692,8 @@ test("journal recovery validates versions, tombstones and deletions", async () =
   assert.deepEqual(Array.from(vfs.readFileBytes("/rpg/www/save/delstale.rpgsave") || []), [3]);
   assert.equal(vfs.exists("/rpg/www/save/ghost.rpgsave"), false);
   assert.equal(vfs.exists("/rpg/www/save/newstale.rpgsave"), false);
-  const remaining = [...store.keys()].filter((k) => k.startsWith(prefix)).sort(); assert.deepEqual(remaining, [prefix + "active.rpgsave", prefix + "delok.rpgsave", prefix + "tomb.rpgsave"].sort());
+  const remaining = [...store.keys()].filter((k) => k.startsWith(prefix)).sort();
+  assert.deepEqual(remaining, [prefix + "active.rpgsave", prefix + "delok.rpgsave", prefix + "tomb.rpgsave"].sort());
 });
 
 test("journal recovery via IndexedDB skips local names and drops stale records", async () => {
@@ -784,9 +782,6 @@ test("sync uses navigator.locks when available and tolerates failures", async ()
     else (globalThis as any).BroadcastChannel = prevBC;
   }
 });
-
-
-
 
 test("pullRemote covers tombstones, identical content, auth and local edits", async () => {
   const prevFetch = (globalThis as any).fetch;

@@ -688,12 +688,7 @@ watch(
       <div class="upload-head">
         <span class="upload-title">{{ t("转换为压缩包") }} · {{ packStatusLabel(packJob.status) }}</span>
         <span class="upload-target mono">{{ packJob.output_path }}</span>
-        <el-button
-          v-if="packActive"
-          size="small"
-          :loading="packCanceling"
-          @click="cancelPack"
-        >{{ t("取消任务") }}</el-button>
+        <el-button v-if="packActive" size="small" :loading="packCanceling" @click="cancelPack">{{ t("取消任务") }}</el-button>
       </div>
       <el-progress
         :percentage="packDone ? 100 : 0"
@@ -722,12 +717,7 @@ watch(
       <div class="upload-head">
         <span class="upload-title">{{ t("对象存储上传") }} · {{ uploadStatusLabel(uploadJob.status) }}</span>
         <span class="upload-target mono">{{ uploadJob.target_url }}</span>
-        <el-button
-          v-if="uploadActive"
-          size="small"
-          :loading="uploadCanceling"
-          @click="cancelUpload"
-        >{{ t("取消上传任务") }}</el-button>
+        <el-button v-if="uploadActive" size="small" :loading="uploadCanceling" @click="cancelUpload">{{ t("取消上传任务") }}</el-button>
       </div>
       <el-progress
         :percentage="uploadPercent"

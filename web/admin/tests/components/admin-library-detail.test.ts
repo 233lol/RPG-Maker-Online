@@ -183,16 +183,25 @@ describe("LibraryView", () => {
 
     // Clearing search and using the favorite filter.
     await input.setValue("");
-    await wrapper.findAll(".seg button").find((b) => b.text().includes("收藏"))!.trigger("click");
+    await wrapper
+      .findAll(".seg button")
+      .find((b) => b.text().includes("收藏"))!
+      .trigger("click");
     await flushPromises();
     expect(wrapper.findAll(".game-card").length).toBe(2);
     expect(wrapper.findAll(".game-card").every((c) => !c.text().includes("Beta Story"))).toBe(true);
 
     // Played filter narrows to games with last_played_at.
-    await wrapper.findAll(".seg button").find((b) => b.text().includes("玩过"))!.trigger("click");
+    await wrapper
+      .findAll(".seg button")
+      .find((b) => b.text().includes("玩过"))!
+      .trigger("click");
     await flushPromises();
     expect(wrapper.findAll(".game-card").length).toBe(2);
-    await wrapper.findAll(".seg button").find((b) => b.text().includes("全部"))!.trigger("click");
+    await wrapper
+      .findAll(".seg button")
+      .find((b) => b.text().includes("全部"))!
+      .trigger("click");
     await flushPromises();
     expect(wrapper.findAll(".game-card").length).toBe(3);
 

@@ -235,12 +235,24 @@ test("installStorageScope falls back to prototype patching and property getters"
   try {
     const backing = new Map<string, string>();
     const rawLocal = {
-      get length() { return backing.size; },
-      key(i: number) { return Array.from(backing.keys())[i] ?? null; },
-      getItem(k: string) { return backing.get(k) ?? null; },
-      setItem(k: string, v: string) { backing.set(k, String(v)); },
-      removeItem(k: string) { backing.delete(k); },
-      clear() { backing.clear(); },
+      get length() {
+        return backing.size;
+      },
+      key(i: number) {
+        return Array.from(backing.keys())[i] ?? null;
+      },
+      getItem(k: string) {
+        return backing.get(k) ?? null;
+      },
+      setItem(k: string, v: string) {
+        backing.set(k, String(v));
+      },
+      removeItem(k: string) {
+        backing.delete(k);
+      },
+      clear() {
+        backing.clear();
+      },
     };
     const win: any = { dispatchEvent: () => true, localStorage: rawLocal };
     Object.defineProperty(win, "indexedDB", { value: idb.factory, configurable: false, writable: false });
@@ -272,7 +284,10 @@ test("installStorageScope falls back to prototype patching and property getters"
     idb.createDB("rmo:g:g9:mine", 1);
     const dbs = await idb.factory.databases();
     assert.ok(dbs.some((d: any) => d.name === "mine"));
-    assert.equal(dbs.some((d: any) => d.name.includes("g1")), false);
+    assert.equal(
+      dbs.some((d: any) => d.name.includes("g1")),
+      false
+    );
 
     // Both property definitions blocked: warn and keep going.
     const badWin: any = { dispatchEvent: () => true, sessionStorage: {} };

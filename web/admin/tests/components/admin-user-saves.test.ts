@@ -7,7 +7,12 @@ import { setLocale } from "../../src/i18n";
 import type { Revision, SaveMeta, Snapshot } from "../../src/types";
 
 const routerMock = vi.hoisted(() => ({ push: vi.fn(), replace: vi.fn() }));
-const routeState = vi.hoisted(() => ({ params: { id: "7" } as Record<string, string>, query: {}, path: "/admin/users/7/saves", name: "admin-user-saves" }));
+const routeState = vi.hoisted(() => ({
+  params: { id: "7" } as Record<string, string>,
+  query: {},
+  path: "/admin/users/7/saves",
+  name: "admin-user-saves",
+}));
 vi.mock("vue-router", () => ({
   useRouter: () => routerMock,
   useRoute: () => routeState,
@@ -215,13 +220,27 @@ describe("AdminUserSavesView", () => {
 
     const saveTable = () => wrapper.findAll(".panel-pad .el-table")[0];
     const snapTable = () => wrapper.findAll(".panel-pad .el-table")[1];
-    const saveRow = (name: string) => saveTable().findAll(".el-table__row").find((r) => r.text().includes(name))!;
-    const snapRow = (name: string) => snapTable().findAll(".el-table__row").find((r) => r.text().includes(name))!;
+    const saveRow = (name: string) =>
+      saveTable()
+        .findAll(".el-table__row")
+        .find((r) => r.text().includes(name))!;
+    const snapRow = (name: string) =>
+      snapTable()
+        .findAll(".el-table__row")
+        .find((r) => r.text().includes(name))!;
 
     // Deleted save has no delete action; disabled download is still present.
-    expect(saveRow("deleted.rpgsave").findAll("button").some((b) => b.text().trim() === "删除")).toBe(false);
     expect(
-      (saveRow("deleted.rpgsave").findAll("button").find((b) => b.text().includes("下载"))!.element as HTMLButtonElement).disabled
+      saveRow("deleted.rpgsave")
+        .findAll("button")
+        .some((b) => b.text().trim() === "删除")
+    ).toBe(false);
+    expect(
+      (
+        saveRow("deleted.rpgsave")
+          .findAll("button")
+          .find((b) => b.text().includes("下载"))!.element as HTMLButtonElement
+      ).disabled
     ).toBe(true);
 
     // Delete a save.

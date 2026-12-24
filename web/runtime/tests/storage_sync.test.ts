@@ -711,9 +711,12 @@ test("pollIDB scans stores, pushes changes incrementally and suppresses incomple
     assert.equal(calls.length, 1);
     const keys1 = calls[0].body.changes.map((c: any) => c.key);
     assert.ok(keys1.includes("idbmeta:localforage/keyvalue"));
-    assert.ok(keys1.includes('idb:localforage/keyvalue/%22k1%22'));
-    assert.ok(keys1.includes('idb:localforage/keyvalue/%22k2%22'));
-    assert.equal(keys1.some((k: string) => k.includes("rmo-journal")), false);
+    assert.ok(keys1.includes("idb:localforage/keyvalue/%22k1%22"));
+    assert.ok(keys1.includes("idb:localforage/keyvalue/%22k2%22"));
+    assert.equal(
+      keys1.some((k: string) => k.includes("rmo-journal")),
+      false
+    );
     assert.equal(syncer.status().entries, 3);
     assert.ok(syncer.status().lastSyncedAt > 0);
     assert.equal(await (syncer as any).pollIDB(), false);
@@ -724,13 +727,13 @@ test("pollIDB scans stores, pushes changes incrementally and suppresses incomple
     assert.equal(await (syncer as any).pollIDB(), true);
     assert.deepEqual(
       calls[1].body.changes.map((c: any) => c.key),
-      ['idb:localforage/keyvalue/%22k3%22']
+      ["idb:localforage/keyvalue/%22k3%22"]
     );
 
     st.delete("k2");
     (syncer as any).idbFullScanNeeded = true;
     assert.equal(await (syncer as any).pollIDB(), true);
-    const delChange = calls[2].body.changes.find((c: any) => c.key === 'idb:localforage/keyvalue/%22k2%22');
+    const delChange = calls[2].body.changes.find((c: any) => c.key === "idb:localforage/keyvalue/%22k2%22");
     assert.equal(delChange.value, null);
     assert.equal(delChange.base_version, 1);
     assert.equal(syncer.status().entries, 3);
@@ -840,7 +843,7 @@ test("storage push handles conflict fallbacks, async overrides and malformed res
             conflicts: [
               { key: "ls:a", value: "server", version: 2, deleted: false },
               { key: "ls:unrelated", value: "cloud", version: 4, deleted: false },
-              { key: 'idb:app/kv/%22r1%22', version: 2, deleted: true },
+              { key: "idb:app/kv/%22r1%22", version: 2, deleted: true },
             ],
           }),
         };
@@ -884,7 +887,7 @@ test("storage push handles conflict fallbacks, async overrides and malformed res
       storage: [
         { key: "ls:gone", value: "bye", version: 1 },
         { key: "ls:a", value: "old", version: 1 },
-        { key: 'idb:app/kv/%22r1%22', value: JSON.stringify(encodeValue("remote")), version: 1 },
+        { key: "idb:app/kv/%22r1%22", value: JSON.stringify(encodeValue("remote")), version: 1 },
       ],
     });
     syncer.onWarn = (m) => warnings.push(m);
