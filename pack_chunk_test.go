@@ -70,11 +70,11 @@ func TestPackChunkedZstdRangeReads(t *testing.T) {
 	if !ok {
 		t.Fatal("BigMap entry missing")
 	}
-	if bigEntry.Method != packMethodZstdChunked {
+	if bigEntry.Method != packMethodZstd {
 		t.Fatalf("BigMap method = %d, want chunked zstd", bigEntry.Method)
 	}
 	dupEntry, ok := idx.Lookup("www/data/BigMapDup.json")
-	if !ok || dupEntry.Method != packMethodZstdChunked ||
+	if !ok || dupEntry.Method != packMethodZstd ||
 		dupEntry.Offset != bigEntry.Offset || dupEntry.CompSize != bigEntry.CompSize {
 		t.Fatalf("duplicate chunked entry = %+v (big=%+v)", dupEntry, bigEntry)
 	}
@@ -198,11 +198,11 @@ func TestPackChunkedZstdStreamingPath(t *testing.T) {
 		t.Fatal(err)
 	}
 	e, ok := idx.Lookup("www/data/Stream.json")
-	if !ok || e.Method != packMethodZstdChunked {
+	if !ok || e.Method != packMethodZstd {
 		t.Fatalf("stream entry = %+v ok=%v", e, ok)
 	}
 	dup, ok := idx.Lookup("www/data/StreamDup.json")
-	if !ok || dup.Method != packMethodZstdChunked || dup.Offset != e.Offset || dup.CompSize != e.CompSize {
+	if !ok || dup.Method != packMethodZstd || dup.Offset != e.Offset || dup.CompSize != e.CompSize {
 		t.Fatalf("stream dup entry = %+v ok=%v (orig=%+v)", dup, ok, e)
 	}
 	gfs := newPackGameFS(newLocalPackSource(out), nil, "", 0)

@@ -26,7 +26,6 @@ const (
 	packFooterSize         = packfmt.FooterSize
 	packMethodStore        = packfmt.MethodStore
 	packMethodZstd         = packfmt.MethodZstd
-	packMethodZstdChunked  = packfmt.MethodZstdChunked
 	packChunkHeaderSize    = packfmt.ChunkHeaderSize
 	packFlagIndexZstd      = packfmt.FlagIndexZstd
 	packMaxIndexBytes      = packfmt.MaxIndexBytes

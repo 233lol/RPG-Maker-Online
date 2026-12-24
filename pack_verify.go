@@ -12,8 +12,6 @@ import (
 	"runtime"
 	"strings"
 	"sync"
-
-	"github.com/klauspost/compress/zstd"
 )
 
 // PackVerifyResult summarizes a structural or full integrity check of a pack.
@@ -85,7 +83,7 @@ func VerifyPackFile(ctx context.Context, path string, quick bool, progress func(
 	res.StoredEntryBytes = 0
 	for i := range idx.Entries {
 		e := &idx.Entries[i]
-		if e.Method == packMethodZstd || e.Method == packMethodZstdChunked {
+		if e.Method == packMethodZstd {
 			res.CompressedEntries++
 		} else {
 			res.StoredEntries++
@@ -207,20 +205,6 @@ func verifyPackEntry(ctx context.Context, src packSource, idx *packIndex, e *pac
 			return err
 		}
 	case packMethodZstd:
-		var dict []byte
-		if idx != nil {
-			dict = idx.Dict
-		}
-		dec, err := zstd.NewReader(rc, packZstdDecoderOptions(dict)...)
-		if err != nil {
-			return err
-		}
-		n, err = io.Copy(hash, dec)
-		dec.Close()
-		if err != nil {
-			return err
-		}
-	case packMethodZstdChunked:
 		var dict []byte
 		if idx != nil {
 			dict = idx.Dict

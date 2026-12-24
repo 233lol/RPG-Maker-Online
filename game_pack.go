@@ -539,41 +539,15 @@ func (p *packGameFS) openEntry(ctx context.Context, idx *packIndex, e *packEntry
 	if e.Method == packMethodStore {
 		return p.src.OpenRange(ctx, e.Offset+offset, length)
 	}
-	if e.Method == packMethodZstdChunked {
-		return p.openChunkedEntry(ctx, idx, e, offset, length)
-	}
 	if e.Method != packMethodZstd {
 		return nil, errPackCorrupt
 	}
-	body, err := p.src.OpenRange(ctx, e.Offset, e.CompSize)
-	if err != nil {
-		return nil, err
-	}
-	var dict []byte
-	if idx != nil {
-		dict = idx.Dict
-	}
-	dec, err := zstd.NewReader(body, packZstdDecoderOptions(dict)...)
-	if err != nil {
-		body.Close()
-		return nil, fmt.Errorf("%w: %v", errPackCorrupt, err)
-	}
-	if offset > 0 {
-		if _, err := io.CopyN(io.Discard, dec, offset); err != nil {
-			dec.Close()
-			body.Close()
-			return nil, fmt.Errorf("%w: %v", errPackCorrupt, err)
-		}
-	}
-	return &packMultiCloser{
-		Reader:  io.LimitReader(dec, length),
-		closers: []io.Closer{closeFunc(func() error { dec.Close(); return nil }), body},
-	}, nil
+	return p.openChunkedEntry(ctx, idx, e, offset, length)
 }
 
-func (p *packGameFS) readChunkedTable(ctx context.Context, e *packEntry) (packChunkHeader, []uint32, error) {
+func (p *packGameFS) readChunkedTable(ctx context.Context, e *packEntry) (packChunkHeader, []uint32, []byte, error) {
 	if e.CompSize < packChunkHeaderSize {
-		return packChunkHeader{}, nil, errPackCorrupt
+		return packChunkHeader{}, nil, nil, errPackCorrupt
 	}
 	const probeSize = 4 << 10
 	probeLen := e.CompSize
@@ -582,28 +556,28 @@ func (p *packGameFS) readChunkedTable(ctx context.Context, e *packEntry) (packCh
 	}
 	buf, err := readPackRange(ctx, p.src, e.Offset, probeLen)
 	if err != nil {
-		return packChunkHeader{}, nil, err
+		return packChunkHeader{}, nil, nil, err
 	}
 	h, err := parsePackChunkHeader(buf)
 	if err != nil {
-		return packChunkHeader{}, nil, err
+		return packChunkHeader{}, nil, nil, err
 	}
 	tableLen := packChunkTableSize(h)
 	if tableLen > e.CompSize {
-		return packChunkHeader{}, nil, errPackCorrupt
+		return packChunkHeader{}, nil, nil, errPackCorrupt
 	}
 	if int64(len(buf)) < tableLen {
 		rest, err := readPackRange(ctx, p.src, e.Offset+int64(len(buf)), tableLen-int64(len(buf)))
 		if err != nil {
-			return packChunkHeader{}, nil, err
+			return packChunkHeader{}, nil, nil, err
 		}
 		buf = append(buf, rest...)
 	}
 	sizes, err := parsePackChunkTable(buf[:tableLen], h, e.CompSize, e.Size)
 	if err != nil {
-		return packChunkHeader{}, nil, err
+		return packChunkHeader{}, nil, nil, err
 	}
-	return h, sizes, nil
+	return h, sizes, buf, nil
 }
 
 type packChunkedReader struct {
@@ -686,7 +660,7 @@ func (r *packChunkedReader) Close() error {
 }
 
 func (p *packGameFS) openChunkedEntry(ctx context.Context, idx *packIndex, e *packEntry, offset, length int64) (io.ReadCloser, error) {
-	h, sizes, err := p.readChunkedTable(ctx, e)
+	h, sizes, prefix, err := p.readChunkedTable(ctx, e)
 	if err != nil {
 		return nil, err
 	}
@@ -709,9 +683,24 @@ func (p *packGameFS) openChunkedEntry(ctx context.Context, idx *packIndex, e *pa
 			break
 		}
 	}
-	body, err := p.src.OpenRange(ctx, e.Offset+startRel, endRel-startRel)
-	if err != nil {
-		return nil, err
+	var body io.ReadCloser
+	prefixLen := int64(len(prefix))
+	if endRel <= prefixLen {
+		body = io.NopCloser(bytes.NewReader(prefix[startRel:endRel]))
+	} else if startRel < prefixLen {
+		rest, err := p.src.OpenRange(ctx, e.Offset+prefixLen, endRel-prefixLen)
+		if err != nil {
+			return nil, err
+		}
+		body = &packMultiCloser{
+			Reader:  io.MultiReader(bytes.NewReader(prefix[startRel:]), rest),
+			closers: []io.Closer{rest},
+		}
+	} else {
+		body, err = p.src.OpenRange(ctx, e.Offset+startRel, endRel-startRel)
+		if err != nil {
+			return nil, err
+		}
 	}
 	var dict []byte
 	if idx != nil {
@@ -809,24 +798,6 @@ func entryDataFromBlock(idx *packIndex, e *packEntry, block []byte, blockStart i
 		}
 		return append([]byte(nil), span...), nil
 	case packMethodZstd:
-		var dict []byte
-		if idx != nil {
-			dict = idx.Dict
-		}
-		dec, err := zstd.NewReader(bytes.NewReader(span), packZstdDecoderOptions(dict)...)
-		if err != nil {
-			return nil, fmt.Errorf("%w: %v", errPackCorrupt, err)
-		}
-		defer dec.Close()
-		data, err := io.ReadAll(io.LimitReader(dec, e.Size+1))
-		if err != nil {
-			return nil, fmt.Errorf("%w: %v", errPackCorrupt, err)
-		}
-		if int64(len(data)) != e.Size {
-			return nil, errPackCorrupt
-		}
-		return data, nil
-	case packMethodZstdChunked:
 		var dict []byte
 		if idx != nil {
 			dict = idx.Dict

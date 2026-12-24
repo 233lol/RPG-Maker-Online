@@ -316,7 +316,7 @@ func TestChunkedZstdEntryRoundTripAndValidation(t *testing.T) {
 		t.Fatal(err)
 	}
 	e, ok := idx.Lookup("www/data/Big.json")
-	if !ok || e.Method != MethodZstdChunked {
+	if !ok || e.Method != MethodZstd {
 		t.Fatalf("entry = %+v ok=%v, want chunked zstd", e, ok)
 	}
 	f, err := os.Open(out)
