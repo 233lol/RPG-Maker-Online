@@ -240,6 +240,14 @@ RMO_S3_ENDPOINT=https://s3.example.com RMO_S3_ACCESS_KEY=... RMO_S3_SECRET_KEY=.
 - 本地 `.zip` / `.7z` 可像 `.tar` 一样“上传到对象存储”为单个 `<key>.zip` / `<key>.7z` 对象，并可一键“转换为压缩包”生成标准 `.rmopk`（去掉包装前缀；S3 对象会先下载到临时文件转换，原对象保留）。
 - `.zip`/`.7z` 直接运行不需要额外磁盘空间，但条目压缩仍在读取时解压；需要更低读取开销或长期运行时建议转换为 `.rmopk`。
 
+### 3.6 管理端下载游戏（可重新打包为自定义包格式）
+
+游戏详情页（管理员信息）提供 **“下载游戏”**（`GET /api/v1/admin/games/{id}/download`）：
+
+- `format=zip`（默认）：按运行时文件清单流式打包为 ZIP（跳过 `save/`、`cheat-settings/`、隐藏项、`node_modules/` 与 `.rmo` 等临时目录），不占用整包临时磁盘，不修改原游戏文件；适用于本地、SMB、S3、`.rmopk`/`.tar`/`.zip`/`.7z` 任意来源。
+- `format=rmopk`：在请求期间按自定义选项重新打包并下载单个 `.rmopk` 文件，支持 `compress=auto|none|all`、`chunk_kb`（0 或 16–4096）与 `level`（0 或 1–22）；临时包写入 `-pack-dir` 并在响应结束后自动删除，原游戏文件保持不变。下载同样写审计日志 `game_download`。
+- 来源离线或不可访问时返回 `503` 与“无法访问该存储源”，前端只提示无法访问，不产生未处理异常。
+
 ---
 
 ## 4. 性能对比

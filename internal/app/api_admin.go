@@ -401,6 +401,10 @@ func (a *App) apiAdminGame(w http.ResponseWriter, r *http.Request, admin User, r
 		a.handleAdminPackGame(w, r, admin, id)
 		return
 	}
+	if len(parts) == 2 && parts[1] == "download" {
+		a.handleAdminDownloadGame(w, r, admin, id)
+		return
+	}
 	if len(parts) == 2 && parts[1] == "import-local-saves" && r.Method == http.MethodPost {
 		g, err := a.store.GetGame(id)
 		if err != nil {

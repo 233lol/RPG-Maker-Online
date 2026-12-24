@@ -412,4 +412,13 @@ export const enExtra: Record<string, string> = {
   当前目录: "Current folder",
   "正在读取目录…": "Loading folders…",
   选择此目录: "Use this folder",
+  下载游戏: "Download game",
+  下载格式: "Download format",
+  "标准 ZIP 压缩包": "Standard ZIP archive",
+  "自定义 .rmopk 压缩包": "Custom .rmopk package",
+  "按运行时文件清单流式打包为 ZIP 下载（跳过 save/、cheat-settings/、隐藏项与 node_modules），不会修改原文件。":
+    "Stream runtime files into a ZIP download (skipping save/, cheat-settings/, hidden entries and node_modules) without modifying the original files.",
+  "按下方选项重新打包为自定义 .rmopk 单文件包下载，不会修改原文件。":
+    "Repack the game using the options below into a single custom .rmopk package download without modifying the original files.",
+  开始下载: "Start download",
 };

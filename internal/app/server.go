@@ -267,6 +267,10 @@ func (a *App) applyAPIResponseTimeouts(w http.ResponseWriter, r *http.Request) {
 		readTimeout, writeTimeout = a.cfg.archiveUploadTimeout(), a.cfg.longOperationTimeout()
 	case "/api/v1/admin/backup":
 		readTimeout, writeTimeout = a.cfg.apiTimeout(), a.cfg.longOperationTimeout()
+	default:
+		if strings.HasPrefix(r.URL.Path, "/api/v1/admin/games/") && strings.HasSuffix(r.URL.Path, "/download") {
+			readTimeout, writeTimeout = a.cfg.apiTimeout(), a.cfg.longOperationTimeout()
+		}
 	}
 	rc := http.NewResponseController(w)
 	_ = rc.SetReadDeadline(time.Now().Add(readTimeout))

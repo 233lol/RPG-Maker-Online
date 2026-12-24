@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { computed, onMounted, onUnmounted, ref, watch } from "vue";
 import { ElMessage, ElMessageBox } from "element-plus";
-import { Files, FolderOpened, Upload } from "@element-plus/icons-vue";
+import { Download, Files, FolderOpened, Upload } from "@element-plus/icons-vue";
 import { api } from "../../api";
 import type {
   AdminInfo,
@@ -37,6 +37,11 @@ const packCanceling = ref(false);
 const packCompress = ref<"auto" | "none" | "all">("auto");
 const packChunkKB = ref(0);
 const packLevel = ref(0);
+const downloadVisible = ref(false);
+const downloadFormat = ref<"zip" | "rmopk">("zip");
+const downloadCompress = ref<"auto" | "none" | "all">("auto");
+const downloadChunkKB = ref(0);
+const downloadLevel = ref(0);
 const storageChecking = ref(false);
 const storageCheck = ref<StorageCheck | null>(null);
 let uploadTimer: number | undefined;
@@ -416,6 +421,31 @@ async function startUpload() {
   }
 }
 
+function openDownload() {
+  downloadFormat.value = "zip";
+  downloadCompress.value = "auto";
+  downloadChunkKB.value = 0;
+  downloadLevel.value = 0;
+  downloadVisible.value = true;
+}
+
+function startDownload() {
+  const params = new URLSearchParams();
+  params.set("format", downloadFormat.value);
+  if (downloadFormat.value === "rmopk") {
+    params.set("compress", downloadCompress.value);
+    params.set("chunk_kb", String(downloadChunkKB.value));
+    params.set("level", String(downloadLevel.value));
+  }
+  const link = document.createElement("a");
+  link.href = `/api/v1/admin/games/${props.id}/download?${params.toString()}`;
+  link.download = "";
+  document.body.appendChild(link);
+  link.click();
+  link.remove();
+  downloadVisible.value = false;
+}
+
 async function checkStorage() {
   storageChecking.value = true;
   storageCheck.value = null;
@@ -694,6 +724,10 @@ watch(
           <el-icon><Upload /></el-icon>
           <span>{{ t("上传到对象存储") }}</span>
         </el-button>
+        <el-button type="primary" plain @click="openDownload">
+          <el-icon><Download /></el-icon>
+          <span>{{ t("下载游戏") }}</span>
+        </el-button>
         <el-button :loading="storageChecking" @click="checkStorage">{{ t("检查存储可用性") }}</el-button>
       </div>
     </div>
@@ -928,6 +962,48 @@ watch(
     <div v-if="eventsHasMore" class="events-more">
       <el-button size="small" :loading="eventsLoading" @click="loadEvents(true)">{{ t("加载更多") }}</el-button>
     </div>
+
+    <el-dialog v-model="downloadVisible" :title="t('下载游戏')" width="min(520px, 94vw)" append-to-body>
+      <el-form label-position="top">
+        <el-form-item :label="t('下载格式')">
+          <el-radio-group v-model="downloadFormat">
+            <el-radio-button value="zip">{{ t("标准 ZIP 压缩包") }}</el-radio-button>
+            <el-radio-button value="rmopk">{{ t("自定义 .rmopk 压缩包") }}</el-radio-button>
+          </el-radio-group>
+        </el-form-item>
+        <p class="download-hint">
+          {{
+            downloadFormat === "zip"
+              ? t("按运行时文件清单流式打包为 ZIP 下载（跳过 save/、cheat-settings/、隐藏项与 node_modules），不会修改原文件。")
+              : t("按下方选项重新打包为自定义 .rmopk 单文件包下载，不会修改原文件。")
+          }}
+        </p>
+        <template v-if="downloadFormat === 'rmopk'">
+          <div class="download-pack-grid">
+            <el-form-item :label="t('压缩模式')">
+              <el-select v-model="downloadCompress" style="width: 100%">
+                <el-option value="auto" :label="t('自动')" />
+                <el-option value="none" :label="t('不压缩')" />
+                <el-option value="all" :label="t('全部压缩')" />
+              </el-select>
+            </el-form-item>
+            <el-form-item :label="t('分块大小 (KiB)')">
+              <el-input-number v-model="downloadChunkKB" :min="0" :max="4096" style="width: 100%" />
+            </el-form-item>
+            <el-form-item :label="t('压缩级别')">
+              <el-input-number v-model="downloadLevel" :min="0" :max="22" style="width: 100%" />
+            </el-form-item>
+          </div>
+        </template>
+      </el-form>
+      <template #footer>
+        <el-button @click="downloadVisible = false">{{ t("取消") }}</el-button>
+        <el-button type="primary" @click="startDownload">
+          <el-icon><Download /></el-icon>
+          <span>{{ t("开始下载") }}</span>
+        </el-button>
+      </template>
+    </el-dialog>
   </section>
 </template>
 
@@ -1246,6 +1322,22 @@ watch(
 .pack-target {
   color: var(--text);
   font-weight: 600;
+}
+.download-hint {
+  margin: 0 0 12px;
+  color: var(--muted);
+  font-size: 12.5px;
+  line-height: 1.65;
+}
+.download-pack-grid {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 0 12px;
+}
+@media (max-width: 620px) {
+  .download-pack-grid {
+    grid-template-columns: 1fr;
+  }
 }
 @media (max-width: 700px) {
   .admin-panel {

@@ -1,0 +1,163 @@
+package app
+
+import (
+	"archive/zip"
+	"bytes"
+	"context"
+	"io"
+	"net/http"
+	"os"
+	"path/filepath"
+	"strings"
+	"testing"
+)
+
+func TestAdminDownloadGameZipAndPack(t *testing.T) {
+	env := newTestEnv(t)
+	env.setupAndRegister()
+	cookie := []*http.Cookie{env.cookie}
+	idPath := "/api/v1/admin/games/" + jsonNumber(env.game.ID)
+	before := snapshotTreeContents(t, env.gameDir)
+
+	// Standard zip download streams runtime files and skips desktop saves.
+	res := env.request(http.MethodGet, "localhost", idPath+"/download?format=zip", nil, cookie, nil)
+	body, err := io.ReadAll(res.Body)
+	res.Body.Close()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if res.StatusCode != 200 || res.Header.Get("Content-Type") != "application/zip" ||
+		!strings.Contains(res.Header.Get("Content-Disposition"), env.game.Key+".zip") {
+		t.Fatalf("zip download status=%d headers=%v body=%s", res.StatusCode, res.Header, body)
+	}
+	zr, err := zip.NewReader(bytes.NewReader(body), int64(len(body)))
+	if err != nil {
+		t.Fatalf("parse zip download: %v", err)
+	}
+	names := map[string]string{}
+	for _, f := range zr.File {
+		rc, err := f.Open()
+		if err != nil {
+			t.Fatal(err)
+		}
+		data, readErr := io.ReadAll(rc)
+		rc.Close()
+		if readErr != nil {
+			t.Fatal(readErr)
+		}
+		names[f.Name] = string(data)
+	}
+	if !strings.Contains(names["www/js/plugin.js"], "plugin") || !strings.Contains(names["package.json"], "fixture") {
+		t.Fatalf("zip entries = %v", names)
+	}
+	for name := range names {
+		if strings.Contains(name, "save/") || strings.HasPrefix(name, ".") || strings.Contains(name, "/.") {
+			t.Fatalf("zip download included skipped file %q", name)
+		}
+	}
+
+	// Custom pack download with explicit pack options.
+	res = env.request(http.MethodGet, "localhost", idPath+"/download?format=rmopk&compress=none&chunk_kb=64&level=3", nil, cookie, nil)
+	packData, err := io.ReadAll(res.Body)
+	res.Body.Close()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if res.StatusCode != 200 || res.Header.Get("Content-Type") != "application/octet-stream" ||
+		!strings.Contains(res.Header.Get("Content-Disposition"), env.game.Key+".rmopk") ||
+		res.Header.Get("Content-Length") != jsonNumber(int64(len(packData))) {
+		t.Fatalf("pack download status=%d headers=%v len=%d body=%s", res.StatusCode, res.Header, len(packData), packData)
+	}
+	if !bytes.HasPrefix(packData, []byte(packHeaderMagic)) {
+		t.Fatalf("pack download does not start with pack magic: %q", packData[:min(len(packData), 16)])
+	}
+	tmpPack := filepath.Join(t.TempDir(), "download.rmopk")
+	if err := os.WriteFile(tmpPack, packData, 0o644); err != nil {
+		t.Fatal(err)
+	}
+	gfs := newPackGameFS(newLocalPackSource(tmpPack), env.app.packCache, "", 0)
+	got, err := gfs.ReadFile(context.Background(), "www/js/plugin.js", 0)
+	if err != nil || !strings.Contains(string(got), "plugin") {
+		t.Fatalf("downloaded pack content = %q err=%v", got, err)
+	}
+	// Source directory untouched and no temporary download file left behind.
+	after := snapshotTreeContents(t, env.gameDir)
+	if len(before) != len(after) {
+		t.Fatalf("source tree changed during download: %d -> %d", len(before), len(after))
+	}
+	for rel, data := range before {
+		if !bytes.Equal(after[rel], data) {
+			t.Fatalf("source file modified during download: %s", rel)
+		}
+	}
+	if entries, err := os.ReadDir(env.app.cfg.packDir()); err == nil {
+		for _, e := range entries {
+			if strings.HasPrefix(e.Name(), ".rmo-download-") {
+				t.Fatalf("temporary download file left behind: %s", e.Name())
+			}
+		}
+	}
+}
+
+func TestAdminDownloadGameFromS3SourceAndValidation(t *testing.T) {
+	env := newTestEnv(t)
+	fake, srv := newFakeS3(t, "download-bucket")
+	attachTestS3(t, env, srv, "download-bucket", "rmo/games")
+	env.setupAndRegister()
+	prefix := "rmo/games/dlgame"
+	seed := map[string]string{
+		"package.json":     `{"name":"dlgame","version":"1.0.0"}`,
+		"index.html":       `<!doctype html><html><body><script src="js/rpg_core.js"></script></body></html>`,
+		"js/rpg_core.js":   "window.RPGMAKER_NAME='MV';",
+		"data/System.json": `{"gameTitle":"Download Me"}`,
+	}
+	for rel, content := range seed {
+		fake.put(prefix+"/"+rel, []byte(content))
+	}
+	g, _, err := env.app.RegisterGame("s3://download-bucket/" + prefix)
+	if err != nil {
+		t.Fatal(err)
+	}
+	cookie := []*http.Cookie{env.cookie}
+	base := "/api/v1/admin/games/" + jsonNumber(g.ID) + "/download"
+
+	// S3 directory game can be streamed as zip.
+	res := env.request(http.MethodGet, "localhost", base+"?format=zip", nil, cookie, nil)
+	body := readBody(t, res)
+	if res.StatusCode != 200 || !strings.HasPrefix(body, "PK") || !strings.Contains(body, "js/rpg_core.js") {
+		t.Fatalf("s3 zip download status=%d body len=%d", res.StatusCode, len(body))
+	}
+	// S3 directory game can be repacked on the fly into a custom pack download.
+	res = env.request(http.MethodGet, "localhost", base+"?format=rmopk&compress=auto", nil, cookie, nil)
+	packBody, _ := io.ReadAll(res.Body)
+	res.Body.Close()
+	if res.StatusCode != 200 || !bytes.HasPrefix(packBody, []byte(packHeaderMagic)) {
+		t.Fatalf("s3 pack download status=%d len=%d body=%s", res.StatusCode, len(packBody), packBody)
+	}
+
+	// Validation and missing game.
+	for _, q := range []string{"?format=bogus", "?format=rmopk&compress=bogus", "?format=rmopk&chunk_kb=4", "?format=rmopk&level=99"} {
+		r := env.request(http.MethodGet, "localhost", base+q, nil, cookie, nil)
+		readBody(t, r)
+		if r.StatusCode != 400 {
+			t.Fatalf("download %s status=%d, want 400", q, r.StatusCode)
+		}
+	}
+	res = env.request(http.MethodGet, "localhost", "/api/v1/admin/games/999999/download", nil, cookie, nil)
+	readBody(t, res)
+	if res.StatusCode != 404 {
+		t.Fatalf("missing game download status=%d", res.StatusCode)
+	}
+
+	// Offline source produces a friendly 503 instead of a crash.
+	missingDir := filepath.Join(t.TempDir(), "offline-game")
+	if _, err := env.store.db.Exec(`UPDATE games SET root_path=? WHERE id=?`, missingDir, env.game.ID); err != nil {
+		t.Fatal(err)
+	}
+	env.store.invalidateGameCache()
+	res = env.request(http.MethodGet, "localhost", "/api/v1/admin/games/"+jsonNumber(env.game.ID)+"/download?format=zip", nil, cookie, nil)
+	offlineBody := readBody(t, res)
+	if res.StatusCode != 503 || !strings.Contains(offlineBody, "无法访问") {
+		t.Fatalf("offline download status=%d body=%s", res.StatusCode, offlineBody)
+	}
+}
