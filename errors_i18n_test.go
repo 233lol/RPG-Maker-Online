@@ -3,6 +3,11 @@ package main
 import (
 	"encoding/json"
 	"net/http"
+	"os"
+	"path/filepath"
+	"regexp"
+	"strconv"
+	"strings"
 	"testing"
 )
 
@@ -72,5 +77,43 @@ func TestAllWriteErrorMessagesHaveCatalogEntries(t *testing.T) {
 		if en != want {
 			t.Errorf("localizeError(%q) = %q, want %q", zh, en, want)
 		}
+	}
+}
+
+func TestLiteralWriteErrorMessagesHaveEnglishTranslations(t *testing.T) {
+	// Every literal/prefix passed to writeError must be localizable. This keeps
+	// the English catalog in sync as new handlers add validation messages.
+	literalRe := regexp.MustCompile(`writeError\(w,\s*\d+,\s*"((?:[^"\\]|\\.)*)"\s*(?:\)|\+)`)
+	files, err := filepath.Glob("*.go")
+	if err != nil {
+		t.Fatal(err)
+	}
+	var missing []string
+	checked := 0
+	for _, name := range files {
+		if strings.HasSuffix(name, "_test.go") {
+			continue
+		}
+		src, err := os.ReadFile(name)
+		if err != nil {
+			t.Fatal(err)
+		}
+		for _, m := range literalRe.FindAllStringSubmatch(string(src), -1) {
+			quoted := `"` + m[1] + `"`
+			msg, err := strconv.Unquote(quoted)
+			if err != nil {
+				t.Fatalf("%s: unquote %s: %v", name, quoted, err)
+			}
+			checked++
+			if _, en := localizeError(msg); en == "" {
+				missing = append(missing, name+": "+msg)
+			}
+		}
+	}
+	if checked == 0 {
+		t.Fatal("no literal writeError calls found to validate")
+	}
+	if len(missing) > 0 {
+		t.Fatalf("missing English error translations:\n%s", strings.Join(missing, "\n"))
 	}
 }

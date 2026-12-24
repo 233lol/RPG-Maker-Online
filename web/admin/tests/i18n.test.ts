@@ -3,6 +3,7 @@ import assert from "node:assert/strict";
 import fs from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
+import { en } from "../src/locales/en.ts";
 
 const srcDir = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "../src");
 
@@ -15,19 +16,6 @@ function walk(dir: string): string[] {
     else if (/\.(vue|ts)$/.test(entry.name)) out.push(full);
   }
   return out;
-}
-
-function enDictionaryKeys(source: string): Set<string> {
-  const start = source.indexOf("const en:");
-  const end = source.indexOf("export function t");
-  assert.ok(start >= 0 && end > start, "en dictionary block must exist");
-  const body = source.slice(start, end);
-  const keys = new Set<string>();
-  for (const m of body.matchAll(/^\s*(?:"((?:[^"\\]|\\.)*)"|'((?:[^'\\]|\\.)*)'|([^\s"'/:][^:]*?))\s*:/gm)) {
-    const raw = m[1] ?? m[2] ?? m[3] ?? "";
-    keys.add(raw.replace(/\\"/g, '"').replace(/\\\\/g, "\\"));
-  }
-  return keys;
 }
 
 function literalTranslationKeys(source: string): string[] {
@@ -45,7 +33,7 @@ function literalTranslationKeys(source: string): string[] {
 }
 
 test("every literal t() key and shared label/title has an English translation", () => {
-  const existing = enDictionaryKeys(fs.readFileSync(path.join(srcDir, "i18n.ts"), "utf8"));
+  const existing = new Set(Object.keys(en));
   const used = new Set<string>();
   for (const file of walk(srcDir)) {
     if (file.endsWith("i18n.ts")) continue;
@@ -80,4 +68,17 @@ test("no hardcoded Chinese remains in Vue templates outside t()", () => {
     if (line !== undefined) offenders.push(`${path.relative(srcDir, file)}: ${line.trim()}`);
   }
   assert.deepEqual(offenders, [], `untranslated template text:\n${offenders.join("\n")}`);
+});
+
+test("English translations preserve every {placeholder} from the Chinese source", () => {
+  const placeholders = (text: string) => [...text.matchAll(/\{([A-Za-z0-9_]+)\}/g)].map((m) => m[1]).sort();
+  const mismatched: string[] = [];
+  for (const [zh, english] of Object.entries(en)) {
+    const a = placeholders(zh);
+    const b = placeholders(english);
+    if (a.length !== b.length || a.some((v, i) => v !== b[i])) {
+      mismatched.push(`${zh} -> ${english}`);
+    }
+  }
+  assert.deepEqual(mismatched, [], `placeholder mismatches:\n${mismatched.join("\n")}`);
 });
