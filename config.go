@@ -52,6 +52,9 @@ type Config struct {
 	PlaytimeRetentionDays        int
 	AuditRetentionDays           int
 	BackupDir                    string
+	BackupEncryptionKey          string
+	BackupS3Bucket               string
+	BackupS3Prefix               string
 	PackDir                      string
 	MaintenanceMinutes           int
 	SnapshotCheckMinutes         int
@@ -87,6 +90,10 @@ type Config struct {
 
 func (c Config) s3Configured() bool {
 	return c.S3Bucket != "" && c.S3AccessKey != "" && c.S3SecretKey != ""
+}
+
+func (c Config) backupS3Configured() bool {
+	return c.BackupS3Bucket != ""
 }
 
 func (c Config) s3CacheBytes() int64 {
@@ -371,6 +378,9 @@ func registerConfigFlags(cf *configFlags, cfg *Config, roots, trustedProxiesRaw 
 	cf.NonNegIntVar(&cfg.PlaytimeRetentionDays, "playtime-retention-days", "RMO_PLAYETIME_RETENTION_DAYS", 400, "delete daily playtime rows older than this many days (0 keeps all)")
 	cf.NonNegIntVar(&cfg.AuditRetentionDays, "audit-retention-days", "RMO_AUDIT_RETENTION_DAYS", 0, "delete audit log entries older than this many days (0 keeps only the latest 5000 rows)")
 	cf.StringVar(&cfg.BackupDir, "backup-dir", "RMO_BACKUP_DIR", "", "directory for automatic backups (default <data>/backups)")
+	cf.StringVar(&cfg.BackupEncryptionKey, "backup-encryption-key", "RMO_BACKUP_ENCRYPTION_KEY", "", "passphrase used to encrypt automatic and downloaded database backups (AES-256-GCM + Argon2id; empty disables encryption)")
+	cf.StringVar(&cfg.BackupS3Bucket, "backup-s3-bucket", "RMO_BACKUP_S3_BUCKET", "", "optional S3 bucket for offsite backup copies (reuses -s3-endpoint/-s3-region/credentials; empty disables offsite upload)")
+	cf.StringVar(&cfg.BackupS3Prefix, "backup-s3-prefix", "RMO_BACKUP_S3_PREFIX", "", "optional object key prefix for offsite backups")
 	cf.StringVar(&cfg.PackDir, "pack-dir", "RMO_PACK_DIR", "", "directory for converted .rmopk game packs (default <data>/packs)")
 	cf.NonNegIntVar(&cfg.MaintenanceMinutes, "maintenance-minutes", "RMO_MAINTENANCE_MINUTES", 30, "interval in minutes for background cleanup and retention pruning; 0 disables periodic cleanup")
 	cf.NonNegIntVar(&cfg.SnapshotCheckMinutes, "snapshot-check-minutes", "RMO_SNAPSHOT_CHECK_MINUTES", 30, "how often to check for due automatic save snapshots, in minutes; actual interval is -auto-snapshot-hours; 0 disables periodic checks")
@@ -536,6 +546,9 @@ func normalizeConfig(cfg Config, roots, trustedProxiesRaw string) Config {
 	if cfg.S3CacheTTLMinutes < 1 {
 		cfg.S3CacheTTLMinutes = s3FileCacheDefaultTTLMin
 	}
+	cfg.BackupEncryptionKey = strings.TrimSpace(cfg.BackupEncryptionKey)
+	cfg.BackupS3Bucket = strings.TrimSpace(cfg.BackupS3Bucket)
+	cfg.BackupS3Prefix = normalizeObjectPrefix(cfg.BackupS3Prefix)
 	cfg.DatabaseURL = strings.TrimSpace(cfg.DatabaseURL)
 	if cfg.DBReadConns < 1 {
 		cfg.DBReadConns = 1

@@ -990,4 +990,14 @@ export const en: Record<string, string> = {
   跳到主要内容: "Skip to main content",
   搜索游戏: "Search games",
   排序方式: "Sort by",
+  数据库备份: "Database backup",
+  "上次自动备份：{time} · {size}": "Last automatic backup: {time} · {size}",
+  "尚未生成自动备份。": "No automatic backup has been generated yet.",
+  备份加密已启用: "Backup encryption enabled",
+  备份未加密: "Backup not encrypted",
+  "异地 S3：{bucket}": "Offsite S3: {bucket}",
+  "自动备份已过期或尚未成功，请检查 -backup-hours、备份目录权限和备份任务日志。":
+    "Automatic backup is overdue or has not succeeded; check -backup-hours, backup directory permissions and maintenance logs.",
+  "最近备份失败：{error}": "Last backup failed: {error}",
+  "最近异地备份上传失败：{error}": "Last offsite backup upload failed: {error}",
 };

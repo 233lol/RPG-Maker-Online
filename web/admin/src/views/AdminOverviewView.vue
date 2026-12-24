@@ -186,6 +186,46 @@ function downloadBackup() {
         </router-link>
       </div>
 
+      <section
+        v-if="overview.backup"
+        class="panel backup-card"
+        :class="{ warn: overview.backup.stale || overview.backup.last_backup_error || overview.backup.offsite_last_error }"
+      >
+        <div class="backup-head">
+          <div>
+            <h2>{{ t("数据库备份") }}</h2>
+            <p v-if="overview.backup.last_backup_at">
+              {{
+                t("上次自动备份：{time} · {size}", {
+                  time: formatDateTime(overview.backup.last_backup_at),
+                  size: formatBytes(overview.backup.last_backup_bytes || 0),
+                })
+              }}<template v-if="overview.backup.last_backup_file"> · {{ overview.backup.last_backup_file }}</template>
+            </p>
+            <p v-else>{{ t("尚未生成自动备份。") }}</p>
+          </div>
+          <div class="backup-tags">
+            <span v-if="overview.backup.encryption_enabled" class="backup-tag ok">{{ t("备份加密已启用") }}</span>
+            <span v-else class="backup-tag">{{ t("备份未加密") }}</span>
+            <span
+              v-if="overview.backup.offsite_enabled"
+              class="backup-tag"
+              :class="{ ok: !!overview.backup.offsite_last_at && !overview.backup.offsite_last_error }"
+              >{{ t("异地 S3：{bucket}", { bucket: overview.backup.offsite_bucket || "" }) }}</span
+            >
+          </div>
+        </div>
+        <p v-if="overview.backup.stale" class="backup-warn">
+          {{ t("自动备份已过期或尚未成功，请检查 -backup-hours、备份目录权限和备份任务日志。") }}
+        </p>
+        <p v-if="overview.backup.last_backup_error" class="backup-warn">
+          {{ t("最近备份失败：{error}", { error: overview.backup.last_backup_error }) }}
+        </p>
+        <p v-if="overview.backup.offsite_last_error" class="backup-warn">
+          {{ t("最近异地备份上传失败：{error}", { error: overview.backup.offsite_last_error }) }}
+        </p>
+      </section>
+
       <div class="overview-grid">
         <section class="panel table-panel">
           <div class="section-head">
@@ -434,6 +474,55 @@ function downloadBackup() {
   color: var(--muted);
   font-size: 12px;
   line-height: 1.55;
+  overflow-wrap: anywhere;
+}
+.backup-card {
+  padding: 16px 20px;
+  margin-bottom: 16px;
+}
+.backup-card.warn {
+  border-color: rgba(255, 182, 92, 0.35);
+  background: rgba(255, 182, 92, 0.06);
+}
+.backup-head {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 12px;
+  flex-wrap: wrap;
+}
+.backup-head h2 {
+  margin: 0;
+  font-size: 15px;
+}
+.backup-head p {
+  margin: 5px 0 0;
+  color: var(--muted);
+  font-size: 12.5px;
+  overflow-wrap: anywhere;
+}
+.backup-tags {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+.backup-tag {
+  padding: 3px 9px;
+  border-radius: 999px;
+  border: 1px solid var(--line);
+  background: rgba(255, 255, 255, 0.04);
+  color: var(--muted);
+  font-size: 11.5px;
+}
+.backup-tag.ok {
+  border-color: rgba(95, 227, 192, 0.3);
+  background: rgba(95, 227, 192, 0.1);
+  color: #8fe9d2;
+}
+.backup-warn {
+  margin: 9px 0 0;
+  color: #ffc37a;
+  font-size: 12.5px;
   overflow-wrap: anywhere;
 }
 .empty-inline {

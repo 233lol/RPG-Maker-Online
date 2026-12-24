@@ -292,7 +292,9 @@ var errorTranslations = map[string]string{
 	`无效的上传会话`:          `Invalid upload session`,
 	`更新上传进度失败`:         `Failed to update upload progress`,
 	`缺少或无效的分块偏移`:       `Missing or invalid chunk offset`,
-	`读取上传会话失败`:         `Failed to load upload session`,
+	`读取上传会话失败`:         `Failed to load upload session`, `加密数据库备份失败`: `Failed to encrypt database backup`,
+	`备份文件已加密，但服务器未配置备份密钥`:   `Backup file is encrypted, but no backup encryption key is configured on the server`,
+	`备份文件解密失败（密钥不正确或文件已损坏）`: `Failed to decrypt backup file (wrong key or corrupted file)`,
 }
 
 type errorPrefix struct{ zh, en string }

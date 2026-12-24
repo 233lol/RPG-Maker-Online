@@ -3,6 +3,7 @@ package main
 import (
 	"context"
 	"errors"
+	"fmt"
 	"io/fs"
 	"log"
 	"net"
@@ -36,6 +37,9 @@ type App struct {
 	registerMu            sync.Mutex
 	registerAttempts      map[string][]time.Time
 	s3                    *s3Service
+	backupS3              *s3Service
+	backupMu              sync.Mutex
+	backupState           backupRuntimeState
 	uploadMu              sync.Mutex
 	uploadJobs            map[int64]*s3UploadJob
 	packCache             *packRuntimeCache
@@ -131,6 +135,21 @@ func NewApp(cfg Config, store *Store) (*App, error) {
 		} else {
 			a.s3 = svc
 		}
+	}
+	if cfg.backupS3Configured() {
+		if strings.TrimSpace(cfg.S3Endpoint) == "" || strings.TrimSpace(cfg.S3AccessKey) == "" || strings.TrimSpace(cfg.S3SecretKey) == "" {
+			return nil, errors.New("backup S3 target requires -s3-endpoint, -s3-access-key and -s3-secret-key")
+		}
+		// Reuse the S3 endpoint/region/credentials with a separate client scoped
+		// to the backup bucket, independent from the game storage bucket.
+		bcfg := cfg
+		bcfg.S3Bucket = cfg.BackupS3Bucket
+		bcfg.S3Prefix = cfg.BackupS3Prefix
+		svc, err := newS3Service(bcfg)
+		if err != nil {
+			return nil, fmt.Errorf("backup S3 service: %w", err)
+		}
+		a.backupS3 = svc
 	}
 	idx, err := fs.ReadFile(a.web, "index.html")
 	if err != nil {

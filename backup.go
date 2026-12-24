@@ -5,6 +5,7 @@ import (
 	"database/sql"
 	"fmt"
 	"io"
+	"log"
 	"net/http"
 	"os"
 	"path/filepath"
@@ -20,8 +21,64 @@ const (
 )
 
 type autoBackupFile struct {
-	path string
-	ts   time.Time
+	path      string
+	ts        time.Time
+	encrypted bool
+}
+
+func parseAutoBackupName(name string) (ts time.Time, encrypted bool, ok bool) {
+	if !strings.HasPrefix(name, autoBackupPrefix) {
+		return ts, false, false
+	}
+	rest := strings.TrimPrefix(name, autoBackupPrefix)
+	switch {
+	case strings.HasSuffix(rest, ".db.enc"):
+		rest = strings.TrimSuffix(rest, ".db.enc")
+		encrypted = true
+	case strings.HasSuffix(rest, ".db"):
+		rest = strings.TrimSuffix(rest, ".db")
+	default:
+		return ts, false, false
+	}
+	ts, err := time.ParseInLocation(autoBackupLayout, rest, time.Local)
+	if err != nil {
+		return ts, false, false
+	}
+	return ts, encrypted, true
+}
+
+// backupRuntimeState records the most recent scheduled backup attempt for the
+// admin overview. It is process-local; existing backup files on disk are
+// scanned as a fallback after restarts.
+type backupRuntimeState struct {
+	LastAttemptAt        int64
+	LastSuccessAt        int64
+	LastSuccessFile      string
+	LastSuccessBytes     int64
+	LastSuccessEncrypted bool
+	LastError            string
+	OffsiteLastAt        int64
+	OffsiteLastKey       string
+	OffsiteLastError     string
+}
+
+// BackupStatus is the backup health summary returned by the admin overview.
+type BackupStatus struct {
+	Enabled             bool   `json:"enabled"`
+	IntervalHours       int    `json:"interval_hours"`
+	LastBackupAt        int64  `json:"last_backup_at,omitempty"`
+	LastBackupFile      string `json:"last_backup_file,omitempty"`
+	LastBackupBytes     int64  `json:"last_backup_bytes,omitempty"`
+	LastBackupEncrypted bool   `json:"last_backup_encrypted"`
+	LastBackupError     string `json:"last_backup_error,omitempty"`
+	EncryptionEnabled   bool   `json:"encryption_enabled"`
+	OffsiteEnabled      bool   `json:"offsite_enabled"`
+	OffsiteBucket       string `json:"offsite_bucket,omitempty"`
+	OffsitePrefix       string `json:"offsite_prefix,omitempty"`
+	OffsiteLastAt       int64  `json:"offsite_last_at,omitempty"`
+	OffsiteLastKey      string `json:"offsite_last_key,omitempty"`
+	OffsiteLastError    string `json:"offsite_last_error,omitempty"`
+	Stale               bool   `json:"stale"`
 }
 
 func (a *App) backupDir() string {
@@ -45,15 +102,11 @@ func listAutoBackups(dir string) ([]autoBackupFile, error) {
 			continue
 		}
 		name := e.Name()
-		if !strings.HasPrefix(name, autoBackupPrefix) || !strings.HasSuffix(name, ".db") {
+		ts, encrypted, ok := parseAutoBackupName(name)
+		if !ok {
 			continue
 		}
-		tsText := strings.TrimSuffix(strings.TrimPrefix(name, autoBackupPrefix), ".db")
-		ts, err := time.ParseInLocation(autoBackupLayout, tsText, time.Local)
-		if err != nil {
-			continue
-		}
-		out = append(out, autoBackupFile{path: filepath.Join(dir, name), ts: ts})
+		out = append(out, autoBackupFile{path: filepath.Join(dir, name), ts: ts, encrypted: encrypted})
 	}
 	sort.Slice(out, func(i, j int) bool { return out[i].ts.Before(out[j].ts) })
 	return out, nil
@@ -79,11 +132,20 @@ func verifySQLiteBackup(path string) error {
 }
 
 // RunScheduledBackup creates an automatic database backup when the configured
-// interval has elapsed and prunes older automatic backups to BackupKeep.
+// interval has elapsed, prunes older local backups, optionally encrypts the new
+// backup, uploads offsite when configured and records its status.
 func (a *App) RunScheduledBackup(at time.Time) (string, error) {
 	if a.cfg.BackupHours <= 0 {
 		return "", nil
 	}
+	path, err := a.runScheduledBackup(at)
+	if err != nil {
+		a.recordBackupFailure(err)
+	}
+	return path, err
+}
+
+func (a *App) runScheduledBackup(at time.Time) (string, error) {
 	dir := a.backupDir()
 	if err := os.MkdirAll(dir, 0o755); err != nil {
 		return "", err
@@ -96,7 +158,12 @@ func (a *App) RunScheduledBackup(at time.Time) (string, error) {
 	if len(backups) > 0 && at.Sub(backups[len(backups)-1].ts) < interval {
 		return "", nil
 	}
-	name := autoBackupPrefix + at.Format(autoBackupLayout) + ".db"
+	encrypted := strings.TrimSpace(a.cfg.BackupEncryptionKey) != ""
+	ext := ".db"
+	if encrypted {
+		ext = ".db.enc"
+	}
+	name := autoBackupPrefix + at.Format(autoBackupLayout) + ext
 	path := filepath.Join(dir, name)
 	if _, err := os.Stat(path); err == nil {
 		// Same-second backup already exists; nothing to do.
@@ -112,11 +179,24 @@ func (a *App) RunScheduledBackup(at time.Time) (string, error) {
 		_ = os.Remove(tmpPath)
 		return "", fmt.Errorf("backup validation failed: %w", err)
 	}
-	if err := os.Rename(tmpPath, path); err != nil {
+	if encrypted {
+		encPath := tmpPath + ".enc"
+		_ = os.Remove(encPath)
+		if _, err := EncryptBackupFile(tmpPath, encPath, a.cfg.BackupEncryptionKey); err != nil {
+			_ = os.Remove(tmpPath)
+			_ = os.Remove(encPath)
+			return "", fmt.Errorf("encrypt backup: %w", err)
+		}
+		_ = os.Remove(tmpPath)
+		if err := os.Rename(encPath, path); err != nil {
+			_ = os.Remove(encPath)
+			return "", err
+		}
+	} else if err := os.Rename(tmpPath, path); err != nil {
 		_ = os.Remove(tmpPath)
 		return "", err
 	}
-	backups = append(backups, autoBackupFile{path: path, ts: at})
+	backups = append(backups, autoBackupFile{path: path, ts: at, encrypted: encrypted})
 	keep := a.cfg.BackupKeep
 	if keep < 1 {
 		keep = 1
@@ -129,8 +209,166 @@ func (a *App) RunScheduledBackup(at time.Time) (string, error) {
 		_ = os.Remove(old.path + "-shm")
 	}
 	fileName := filepath.Base(path)
-	a.store.AddAudit(nil, "", "backup_auto", "自动备份："+fileName, "")
+	offsiteKey := ""
+	var offsiteErr error
+	if a.cfg.backupS3Configured() && a.backupS3 != nil {
+		ctx, cancel := context.WithTimeout(context.Background(), 10*time.Minute)
+		offsiteKey, offsiteErr = a.uploadBackupOffsite(ctx, path, fileName)
+		cancel()
+	}
+	a.recordBackupResult(at, path, encrypted, offsiteKey, offsiteErr)
+	detail := "自动备份：" + fileName
+	if encrypted {
+		detail += "（已加密）"
+	}
+	if offsiteKey != "" {
+		detail += "（已上传 S3：" + offsiteKey + "）"
+	}
+	if offsiteErr != nil {
+		detail += "（S3 上传失败）"
+	}
+	a.store.AddAudit(nil, "", "backup_auto", detail, "")
+	if offsiteErr != nil {
+		return path, fmt.Errorf("backup offsite upload failed: %w", offsiteErr)
+	}
 	return path, nil
+}
+
+func (a *App) recordBackupFailure(err error) {
+	a.backupMu.Lock()
+	defer a.backupMu.Unlock()
+	ts := now()
+	a.backupState.LastAttemptAt = ts
+	a.backupState.LastError = err.Error()
+}
+
+func (a *App) recordBackupResult(at time.Time, path string, encrypted bool, offsiteKey string, offsiteErr error) {
+	size := int64(0)
+	if info, err := os.Stat(path); err == nil {
+		size = info.Size()
+	}
+	a.backupMu.Lock()
+	defer a.backupMu.Unlock()
+	st := &a.backupState
+	st.LastAttemptAt = now()
+	st.LastSuccessAt = at.Unix()
+	st.LastSuccessFile = filepath.Base(path)
+	st.LastSuccessBytes = size
+	st.LastSuccessEncrypted = encrypted
+	st.LastError = ""
+	if a.cfg.backupS3Configured() {
+		st.OffsiteLastAt = at.Unix()
+		st.OffsiteLastKey = offsiteKey
+		st.OffsiteLastError = ""
+		if offsiteErr != nil {
+			st.OffsiteLastError = offsiteErr.Error()
+		}
+	}
+}
+
+func (a *App) backupStatusView() BackupStatus {
+	a.backupMu.Lock()
+	st := a.backupState
+	a.backupMu.Unlock()
+	out := BackupStatus{
+		Enabled:             a.cfg.BackupHours > 0,
+		IntervalHours:       a.cfg.BackupHours,
+		LastBackupAt:        st.LastSuccessAt,
+		LastBackupFile:      st.LastSuccessFile,
+		LastBackupBytes:     st.LastSuccessBytes,
+		LastBackupEncrypted: st.LastSuccessEncrypted,
+		LastBackupError:     st.LastError,
+		EncryptionEnabled:   strings.TrimSpace(a.cfg.BackupEncryptionKey) != "",
+		OffsiteEnabled:      a.cfg.backupS3Configured(),
+		OffsiteBucket:       a.cfg.BackupS3Bucket,
+		OffsitePrefix:       normalizeObjectPrefix(a.cfg.BackupS3Prefix),
+		OffsiteLastAt:       st.OffsiteLastAt,
+		OffsiteLastKey:      st.OffsiteLastKey,
+		OffsiteLastError:    st.OffsiteLastError,
+	}
+	if out.LastBackupAt == 0 {
+		if backups, err := listAutoBackups(a.backupDir()); err == nil && len(backups) > 0 {
+			last := backups[len(backups)-1]
+			out.LastBackupAt = last.ts.Unix()
+			out.LastBackupFile = filepath.Base(last.path)
+			out.LastBackupEncrypted = last.encrypted
+			if info, err := os.Stat(last.path); err == nil {
+				out.LastBackupBytes = info.Size()
+			}
+		}
+	}
+	if out.Enabled {
+		interval := time.Duration(a.cfg.BackupHours) * time.Hour
+		out.Stale = out.LastBackupAt == 0 || time.Since(time.Unix(out.LastBackupAt, 0)) > 2*interval
+	}
+	return out
+}
+
+func (a *App) uploadBackupOffsite(ctx context.Context, path, fileName string) (string, error) {
+	bucket := a.cfg.BackupS3Bucket
+	prefix := normalizeObjectPrefix(a.cfg.BackupS3Prefix)
+	key := fileName
+	if prefix != "" {
+		key = prefix + "/" + fileName
+	}
+	f, err := os.Open(path)
+	if err != nil {
+		return "", err
+	}
+	defer f.Close()
+	st, err := f.Stat()
+	if err != nil {
+		return "", err
+	}
+	if err := a.backupS3.Upload(ctx, bucket, key, f, st.Size()); err != nil {
+		return "", err
+	}
+	if err := a.pruneOffsiteBackups(ctx); err != nil {
+		log.Printf("prune offsite backups: %v", err)
+	}
+	return key, nil
+}
+
+func (a *App) pruneOffsiteBackups(ctx context.Context) error {
+	prefix := normalizeObjectPrefix(a.cfg.BackupS3Prefix)
+	listPrefix := ""
+	if prefix != "" {
+		listPrefix = prefix + "/"
+	}
+	objs, err := a.backupS3.ListAllObjects(ctx, a.cfg.BackupS3Bucket, listPrefix)
+	if err != nil {
+		return err
+	}
+	type offsiteItem struct {
+		key string
+		ts  time.Time
+	}
+	items := make([]offsiteItem, 0, len(objs))
+	for _, obj := range objs {
+		ts, _, ok := parseAutoBackupName(filepath.Base(obj.Key))
+		if !ok {
+			continue
+		}
+		items = append(items, offsiteItem{key: obj.Key, ts: ts})
+	}
+	sort.Slice(items, func(i, j int) bool {
+		if items[i].ts.Equal(items[j].ts) {
+			return items[i].key < items[j].key
+		}
+		return items[i].ts.Before(items[j].ts)
+	})
+	keep := a.cfg.BackupKeep
+	if keep < 1 {
+		keep = 1
+	}
+	if len(items) <= keep {
+		return nil
+	}
+	oldKeys := make([]string, 0, len(items)-keep)
+	for _, item := range items[:len(items)-keep] {
+		oldKeys = append(oldKeys, item.key)
+	}
+	return a.backupS3.DeleteObjects(ctx, a.cfg.BackupS3Bucket, oldKeys)
 }
 
 func (a *App) handleAdminRestore(w http.ResponseWriter, r *http.Request, admin User) {
@@ -164,6 +402,30 @@ func (a *App) handleAdminRestore(w http.ResponseWriter, r *http.Request, admin U
 	if written == 0 {
 		writeError(w, 400, "备份文件为空")
 		return
+	}
+	encrypted, encErr := IsEncryptedBackupFile(dbPath)
+	if encErr != nil {
+		writeError(w, 400, "读取备份文件失败")
+		return
+	}
+	if encrypted {
+		if strings.TrimSpace(a.cfg.BackupEncryptionKey) == "" {
+			writeError(w, 400, "备份文件已加密，但服务器未配置备份密钥")
+			return
+		}
+		decPath := dbPath + ".dec"
+		_ = os.Remove(decPath)
+		if _, err := DecryptBackupFile(dbPath, decPath, a.cfg.BackupEncryptionKey); err != nil {
+			_ = os.Remove(decPath)
+			writeError(w, 400, "备份文件解密失败（密钥不正确或文件已损坏）")
+			return
+		}
+		_ = os.Remove(dbPath)
+		if err := os.Rename(decPath, dbPath); err != nil {
+			_ = os.Remove(decPath)
+			writeError(w, 500, "写入恢复文件失败")
+			return
+		}
 	}
 
 	// Validate the upload as a SQLite database and migrate a working copy to
@@ -199,7 +461,11 @@ func (a *App) handleAdminRestore(w http.ResponseWriter, r *http.Request, admin U
 	}
 	_ = a.store.ClearAllAuthSessions()
 	a.clearCaches()
-	a.audit(r, nil, admin.Username, "backup_restore", "从上传备份恢复数据库")
+	detail := "从上传备份恢复数据库"
+	if encrypted {
+		detail = "从上传的加密备份恢复数据库"
+	}
+	a.audit(r, nil, admin.Username, "backup_restore", detail)
 	writeJSON(w, 200, map[string]any{"ok": true, "relogin_required": true})
 }
 

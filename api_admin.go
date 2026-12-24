@@ -195,6 +195,16 @@ func (a *App) handleAdminBackup(w http.ResponseWriter, r *http.Request) {
 		writeError(w, 500, "生成数据库备份失败")
 		return
 	}
+	encrypted := strings.TrimSpace(a.cfg.BackupEncryptionKey) != ""
+	if encrypted {
+		encPath := filepath.Join(dir, "rmo.db.enc")
+		if _, err := EncryptBackupFile(path, encPath, a.cfg.BackupEncryptionKey); err != nil {
+			writeError(w, 500, "加密数据库备份失败")
+			return
+		}
+		_ = os.Remove(path)
+		path = encPath
+	}
 	f, err := os.Open(path)
 	if err != nil {
 		writeError(w, 500, "读取数据库备份失败")
@@ -207,8 +217,13 @@ func (a *App) handleAdminBackup(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	name := "rmo-backup-" + time.Now().Format("20060102-150405") + ".db"
+	detail := "下载数据库在线备份"
+	if encrypted {
+		name += ".enc"
+		detail += "（已加密）"
+	}
 	if me, ok := a.currentManagerUser(r); ok {
-		a.audit(r, &me, "", "backup_download", "下载数据库在线备份")
+		a.audit(r, &me, "", "backup_download", detail)
 	}
 	w.Header().Set("Content-Type", "application/octet-stream")
 	w.Header().Set("Content-Disposition", fmt.Sprintf(`attachment; filename="%s"`, name))

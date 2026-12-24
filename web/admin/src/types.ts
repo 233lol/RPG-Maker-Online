@@ -82,6 +82,24 @@ export interface OverviewGame {
   play_count: number;
 }
 
+export interface BackupStatus {
+  enabled: boolean;
+  interval_hours: number;
+  last_backup_at?: number;
+  last_backup_file?: string;
+  last_backup_bytes?: number;
+  last_backup_encrypted?: boolean;
+  last_backup_error?: string;
+  encryption_enabled: boolean;
+  offsite_enabled: boolean;
+  offsite_bucket?: string;
+  offsite_prefix?: string;
+  offsite_last_at?: number;
+  offsite_last_key?: string;
+  offsite_last_error?: string;
+  stale: boolean;
+}
+
 export interface AdminOverview {
   users: number;
   admins: number;
@@ -106,6 +124,7 @@ export interface AdminOverview {
   db_bytes: number;
   top_games: OverviewGame[];
   recent_audit: AuditLog[];
+  backup?: BackupStatus;
 }
 
 export interface GameFull {

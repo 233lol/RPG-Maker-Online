@@ -695,7 +695,13 @@ async function onRestoreFileSelected(ev: Event) {
           <el-icon><Upload /></el-icon>
           <span>{{ t("从备份恢复") }}</span>
         </el-button>
-        <input ref="restoreInput" type="file" accept=".db,application/octet-stream" style="display: none" @change="onRestoreFileSelected" />
+        <input
+          ref="restoreInput"
+          type="file"
+          accept=".db,.enc,application/octet-stream"
+          style="display: none"
+          @change="onRestoreFileSelected"
+        />
         <el-button :loading="archiveBusy" :title="t('上传 zip / 7z 等游戏压缩包，转换为 .rmopk 并登记为游戏')" @click="pickGameArchive">
           <el-icon><Upload /></el-icon>
           <span>{{ t("上传压缩包创建游戏") }}</span>
