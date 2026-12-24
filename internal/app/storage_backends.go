@@ -7,13 +7,16 @@ import (
 	"log"
 	"net/http"
 	"net/url"
+	"os"
+	"path/filepath"
 	"strconv"
 	"strings"
 )
 
 const (
-	storageBackendKindS3  = "s3"
-	storageBackendKindSMB = "smb"
+	storageBackendKindS3    = "s3"
+	storageBackendKindSMB   = "smb"
+	storageBackendKindLocal = "local"
 )
 
 func normalizeStorageBackendKind(kind string) string {
@@ -22,6 +25,8 @@ func normalizeStorageBackendKind(kind string) string {
 		return storageBackendKindSMB
 	case storageBackendKindS3, "object", "object_storage":
 		return storageBackendKindS3
+	case storageBackendKindLocal, "dir", "directory", "folder", "local_dir":
+		return storageBackendKindLocal
 	default:
 		return strings.ToLower(strings.TrimSpace(kind))
 	}
@@ -53,6 +58,9 @@ type StorageBackendConfig struct {
 	Username string `json:"username,omitempty"`
 	Password string `json:"password,omitempty"`
 	Domain   string `json:"domain,omitempty"`
+
+	// Local directory (for example a mounted NAS share or dedicated disk)
+	RootPath string `json:"root_path,omitempty"`
 }
 
 func (c StorageBackendConfig) usesPathStyle() bool {
@@ -83,6 +91,8 @@ type StorageBackendView struct {
 	Username     string `json:"username,omitempty"`
 	Domain       string `json:"domain,omitempty"`
 	HasPassword  bool   `json:"has_password,omitempty"`
+	RootPath     string `json:"root_path,omitempty"`
+	IsDefault    bool   `json:"is_default,omitempty"`
 	GameCount    int    `json:"game_count"`
 	CreatedAt    int64  `json:"created_at"`
 	UpdatedAt    int64  `json:"updated_at"`
@@ -100,6 +110,12 @@ type smbTarget struct {
 	svc         *smbService
 	backendID   int64
 	backendName string
+}
+
+type localBackendTarget struct {
+	backendID   int64
+	backendName string
+	rootPath    string
 }
 
 type backendRuntime struct {
@@ -141,7 +157,7 @@ func (c StorageBackendConfig) normalize(kind string) (StorageBackendConfig, erro
 		if c.PathStyle == nil {
 			c.setPathStyle(true)
 		}
-		c.Host, c.Port, c.Share, c.BasePath, c.Username, c.Password, c.Domain = "", 0, "", "", "", "", ""
+		c.Host, c.Port, c.Share, c.BasePath, c.Username, c.Password, c.Domain, c.RootPath = "", 0, "", "", "", "", "", ""
 	case storageBackendKindSMB:
 		c.Host = strings.TrimSpace(c.Host)
 		c.Share = strings.Trim(strings.TrimSpace(c.Share), `\/`)
@@ -158,10 +174,27 @@ func (c StorageBackendConfig) normalize(kind string) (StorageBackendConfig, erro
 			return c, err
 		}
 		c.Endpoint, c.Region, c.Bucket, c.Prefix, c.AccessKey, c.SecretKey, c.PathStyle = "", "", "", "", "", "", nil
+		c.RootPath = ""
+	case storageBackendKindLocal:
+		c.RootPath = strings.TrimSpace(c.RootPath)
+		if c.RootPath == "" {
+			return c, errors.New("本地目录路径不能为空")
+		}
+		root, err := canonicalPath(c.RootPath)
+		if err != nil || root == "." || root == filepathSeparator() {
+			return c, errors.New("本地目录路径无效")
+		}
+		c.RootPath = root
+		c.Endpoint, c.Region, c.Bucket, c.Prefix, c.AccessKey, c.SecretKey, c.PathStyle = "", "", "", "", "", "", nil
+		c.Host, c.Port, c.Share, c.BasePath, c.Username, c.Password, c.Domain = "", 0, "", "", "", "", ""
 	default:
 		return c, errors.New("不支持的存储后端类型")
 	}
 	return c, nil
+}
+
+func filepathSeparator() string {
+	return string(os.PathSeparator)
 }
 
 func (a *App) encodeBackendConfig(cfg StorageBackendConfig) (string, error) {
@@ -226,6 +259,8 @@ func (a *App) backendView(rec StorageBackendRecord, cfg StorageBackendConfig, co
 		if v.Port == 0 {
 			v.Port = 445
 		}
+	case storageBackendKindLocal:
+		v.RootPath = cfg.RootPath
 	}
 	return v
 }
@@ -358,6 +393,87 @@ func (a *App) resolveSMBTarget(backendID int64) (*smbTarget, error) {
 		return nil, fmt.Errorf("%w: %v", errStorageUnavailable, rt.initErr)
 	}
 	return &smbTarget{svc: rt.smb, backendID: rt.rec.ID, backendName: rt.rec.Name}, nil
+}
+
+func (a *App) resolveLocalBackendTarget(backendID int64) (*localBackendTarget, error) {
+	if backendID <= 0 {
+		return nil, errStorageBackendNotFound
+	}
+	rt, ok := a.backendRuntimeByID(backendID)
+	if !ok {
+		return nil, errStorageBackendNotFound
+	}
+	if rt.rec.Kind != storageBackendKindLocal {
+		return nil, errStorageBackendNotFound
+	}
+	if !rt.rec.Enabled {
+		return nil, errStorageBackendDisabled
+	}
+	if rt.initErr != nil || strings.TrimSpace(rt.cfg.RootPath) == "" {
+		if rt.initErr != nil {
+			return nil, fmt.Errorf("%w: %v", errStorageUnavailable, rt.initErr)
+		}
+		return nil, errStorageUnavailable
+	}
+	return &localBackendTarget{backendID: rt.rec.ID, backendName: rt.rec.Name, rootPath: rt.cfg.RootPath}, nil
+}
+
+// relativeWithinRoot checks that p is inside root and returns the slash
+// separated relative path ("" for root itself).
+func relativeWithinRoot(root, p string) (string, bool) {
+	rootAbs, err := filepath.Abs(normalizeLocalPathInput(root))
+	if err != nil {
+		return "", false
+	}
+	pAbs, err := filepath.Abs(normalizeLocalPathInput(p))
+	if err != nil {
+		return "", false
+	}
+	rel, err := filepath.Rel(rootAbs, pAbs)
+	if err != nil {
+		return "", false
+	}
+	rel = filepath.ToSlash(filepath.Clean(rel))
+	if rel == "." {
+		return "", true
+	}
+	if rel == ".." || strings.HasPrefix(rel, "../") {
+		return "", false
+	}
+	return rel, true
+}
+
+func (a *App) defaultStorageBackendID() int64 {
+	raw, err := a.store.GetAppSetting(settingDefaultStorageBackendID)
+	if err != nil {
+		return 0
+	}
+	id, err := strconv.ParseInt(strings.TrimSpace(raw), 10, 64)
+	if err != nil || id < 0 {
+		return 0
+	}
+	return id
+}
+
+func (a *App) setDefaultStorageBackendID(id int64) error {
+	if id < 0 {
+		id = 0
+	}
+	return a.store.SetAppSetting(settingDefaultStorageBackendID, strconv.FormatInt(id, 10))
+}
+
+// defaultStorageBackendRuntime returns the configured default backend row when
+// one is set. found=false with err==nil means no explicit default is configured.
+func (a *App) defaultStorageBackendRuntime() (*backendRuntime, bool, error) {
+	id := a.defaultStorageBackendID()
+	if id <= 0 {
+		return nil, false, nil
+	}
+	rt, ok := a.backendRuntimeByID(id)
+	if !ok {
+		return nil, false, errStorageBackendNotFound
+	}
+	return rt, true, nil
 }
 
 func canonicalSMBRoot(backendID int64, rel string) string {

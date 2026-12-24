@@ -33,16 +33,17 @@ func (a *App) apiAdmin(w http.ResponseWriter, r *http.Request) {
 			"history_keep": a.cfg.HistoryKeep, "game_domain": a.cfg.GameBaseDomain,
 			"game_routing": a.cfg.gameRoutingMode(), "game_path_prefix": a.cfg.gamePathPrefix(),
 			"allow_registration": a.cfg.AllowOpenRegistr, "snapshot_limit": a.cfg.SnapshotLimit,
-			"password_min_length":   a.cfg.PasswordMinLength,
-			"s3_configured":         a.cfg.s3Configured() && a.s3 != nil,
-			"s3_endpoint":           a.cfg.S3Endpoint,
-			"s3_region":             a.cfg.S3Region,
-			"s3_bucket":             a.cfg.S3Bucket,
-			"s3_prefix":             normalizeObjectPrefix(a.cfg.S3Prefix),
-			"s3_path_style":         a.cfg.S3PathStyle,
-			"pack_dir":              a.cfg.packDir(),
-			"max_archive_upload_mb": a.cfg.archiveUploadBytes() >> 20,
-			"database_driver":       a.store.DatabaseDriver(),
+			"password_min_length":        a.cfg.PasswordMinLength,
+			"s3_configured":              a.cfg.s3Configured() && a.s3 != nil,
+			"s3_endpoint":                a.cfg.S3Endpoint,
+			"s3_region":                  a.cfg.S3Region,
+			"s3_bucket":                  a.cfg.S3Bucket,
+			"s3_prefix":                  normalizeObjectPrefix(a.cfg.S3Prefix),
+			"s3_path_style":              a.cfg.S3PathStyle,
+			"pack_dir":                   a.cfg.packDir(),
+			"max_archive_upload_mb":      a.cfg.archiveUploadBytes() >> 20,
+			"database_driver":            a.store.DatabaseDriver(),
+			"default_storage_backend_id": a.defaultStorageBackendID(),
 		})
 	case rest == "storage-backends" || strings.HasPrefix(rest, "storage-backends/"):
 		a.handleAdminStorageBackends(w, r, u, strings.Trim(strings.TrimPrefix(rest, "storage-backends"), "/"))
@@ -92,6 +93,21 @@ func (a *App) apiAdmin(w http.ResponseWriter, r *http.Request) {
 			}
 			writeJSON(w, 200, map[string]any{"candidates": cands})
 			return
+		}
+		if backendID > 0 {
+			if rt, ok := a.backendRuntimeByID(backendID); ok && rt.rec.Kind == storageBackendKindLocal {
+				targetPath := strings.TrimSpace(req.Path)
+				if targetPath == "" {
+					targetPath = strings.TrimSpace(req.Prefix)
+				}
+				cands, err := a.ScanLocalBackendGames(backendID, targetPath)
+				if err != nil {
+					a.writeStorageScanError(w, "本地存储", backendID, err)
+					return
+				}
+				writeJSON(w, 200, map[string]any{"candidates": cands})
+				return
+			}
 		}
 		// SMB/UNC shares use the same local filesystem scan path (the OS
 		// handles mounting and authentication), but accept the explicit source

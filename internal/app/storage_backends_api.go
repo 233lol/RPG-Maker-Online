@@ -3,30 +3,33 @@ package app
 import (
 	"context"
 	"errors"
+	"fmt"
 	"log"
 	"net/http"
+	"os"
 	"strings"
 	"time"
 )
 
 type storageBackendInput struct {
-	Name       string `json:"name"`
-	Kind       string `json:"kind"`
-	Enabled    *bool  `json:"enabled"`
-	Endpoint   string `json:"endpoint"`
-	Region     string `json:"region"`
-	Bucket     string `json:"bucket"`
-	Prefix     string `json:"prefix"`
-	AccessKey  string `json:"access_key"`
-	SecretKey  string `json:"secret_key"`
-	PathStyle  *bool  `json:"path_style"`
-	Host       string `json:"host"`
-	Port       int    `json:"port"`
-	Share      string `json:"share"`
-	BasePath   string `json:"base_path"`
-	Username   string `json:"username"`
-	Password   string `json:"password"`
-	Domain     string `json:"domain"`
+	Name      string `json:"name"`
+	Kind      string `json:"kind"`
+	Enabled   *bool  `json:"enabled"`
+	Endpoint  string `json:"endpoint"`
+	Region    string `json:"region"`
+	Bucket    string `json:"bucket"`
+	Prefix    string `json:"prefix"`
+	AccessKey string `json:"access_key"`
+	SecretKey string `json:"secret_key"`
+	PathStyle *bool  `json:"path_style"`
+	Host      string `json:"host"`
+	Port      int    `json:"port"`
+	Share     string `json:"share"`
+	BasePath  string `json:"base_path"`
+	Username  string `json:"username"`
+	Password  string `json:"password"`
+	Domain    string `json:"domain"`
+	RootPath  string `json:"root_path"`
 }
 
 func (in storageBackendInput) applyTo(base StorageBackendConfig, kind string) StorageBackendConfig {
@@ -58,6 +61,10 @@ func (in storageBackendInput) applyTo(base StorageBackendConfig, kind string) St
 			cfg.Password = in.Password
 		}
 		cfg.Domain = in.Domain
+	case storageBackendKindLocal:
+		if strings.TrimSpace(in.RootPath) != "" {
+			cfg.RootPath = in.RootPath
+		}
 	}
 	return cfg
 }
@@ -78,6 +85,14 @@ func (a *App) backendGameCounts() map[int64]int {
 
 func (a *App) handleAdminStorageBackends(w http.ResponseWriter, r *http.Request, admin User, rest string) {
 	rest = strings.Trim(rest, "/")
+	if rest == "default" {
+		if r.Method == http.MethodPut || r.Method == http.MethodPost {
+			a.setDefaultStorageBackend(w, r, admin)
+			return
+		}
+		writeError(w, 405, "method not allowed")
+		return
+	}
 	if rest == "" {
 		switch r.Method {
 		case http.MethodGet:
@@ -120,6 +135,7 @@ func (a *App) listStorageBackends(w http.ResponseWriter) {
 		return
 	}
 	counts := a.backendGameCounts()
+	defaultID := a.defaultStorageBackendID()
 	views := make([]StorageBackendView, 0, len(recs))
 	for _, rec := range recs {
 		cfg, decodeErr := a.decodeBackendConfig(rec)
@@ -127,9 +143,51 @@ func (a *App) listStorageBackends(w http.ResponseWriter) {
 			// Do not fail the whole list because one row's ciphertext is corrupt.
 			cfg = StorageBackendConfig{}
 		}
-		views = append(views, a.backendView(rec, cfg, counts[rec.ID]))
+		v := a.backendView(rec, cfg, counts[rec.ID])
+		v.IsDefault = defaultID > 0 && rec.ID == defaultID
+		views = append(views, v)
 	}
-	writeJSON(w, 200, map[string]any{"backends": views})
+	writeJSON(w, 200, map[string]any{"backends": views, "default_backend_id": defaultID})
+}
+
+func (a *App) setDefaultStorageBackend(w http.ResponseWriter, r *http.Request, admin User) {
+	var req struct {
+		BackendID        int64 `json:"backend_id"`
+		StorageBackendID int64 `json:"storage_backend_id"`
+	}
+	if err := readJSON(r, &req); err != nil {
+		writeError(w, 400, "请求格式错误")
+		return
+	}
+	id := req.BackendID
+	if id == 0 {
+		id = req.StorageBackendID
+	}
+	if id < 0 {
+		writeError(w, 400, "无效的存储后端 ID")
+		return
+	}
+	if id > 0 {
+		rt, ok := a.backendRuntimeByID(id)
+		if !ok {
+			writeError(w, 404, "存储后端不存在")
+			return
+		}
+		if !rt.rec.Enabled {
+			writeError(w, 400, "存储后端已停用")
+			return
+		}
+	}
+	if err := a.setDefaultStorageBackendID(id); err != nil {
+		writeError(w, 500, "保存默认存储后端失败")
+		return
+	}
+	detail := "清除默认存储后端"
+	if id > 0 {
+		detail = "设置默认存储后端：" + a.backendName(id)
+	}
+	a.audit(r, &admin, "", "storage_backend_default", detail)
+	writeJSON(w, 200, map[string]any{"default_backend_id": id})
 }
 
 func (a *App) backendNameTaken(name string, exceptID int64) (bool, error) {
@@ -157,7 +215,7 @@ func (a *App) createStorageBackend(w http.ResponseWriter, r *http.Request, admin
 		return
 	}
 	kind := normalizeStorageBackendKind(in.Kind)
-	if kind != storageBackendKindS3 && kind != storageBackendKindSMB {
+	if kind != storageBackendKindS3 && kind != storageBackendKindSMB && kind != storageBackendKindLocal {
 		writeError(w, 400, "不支持的存储后端类型")
 		return
 	}
@@ -308,6 +366,11 @@ func (a *App) deleteStorageBackend(w http.ResponseWriter, r *http.Request, admin
 	if err := a.reloadBackends(); err != nil {
 		log.Printf("reload storage backends after delete failed: %v", err)
 	}
+	if a.defaultStorageBackendID() == id {
+		if err := a.setDefaultStorageBackendID(0); err != nil {
+			log.Printf("clear default storage backend after delete failed: %v", err)
+		}
+	}
 	a.clearGameCaches()
 	a.audit(r, &admin, "", "storage_backend_delete", "删除存储后端："+rec.Name)
 	writeJSON(w, 200, map[string]any{"ok": true})
@@ -340,6 +403,12 @@ func (a *App) checkStorageBackend(w http.ResponseWriter, r *http.Request, admin 
 			}
 		} else {
 			err = rt.smb.Check(ctx)
+		}
+	case storageBackendKindLocal:
+		if rt.cfg.RootPath == "" {
+			err = errStorageUnavailable
+		} else if _, statErr := os.Stat(rt.cfg.RootPath); statErr != nil {
+			err = fmt.Errorf("无法访问本地目录：%v", statErr)
 		}
 	default:
 		err = errStorageBackendNotFound

@@ -10,6 +10,8 @@ const items = ref<StorageBackendView[]>([]);
 const loading = ref(true);
 const error = ref("");
 const busyId = ref<number | null>(null);
+const defaultBackendId = ref(0);
+const defaultSaving = ref(false);
 const checkResults = reactive<Record<number, { checking: boolean; ok?: boolean; error?: string }>>({});
 
 const dialogVisible = ref(false);
@@ -17,7 +19,7 @@ const editingId = ref<number | null>(null);
 const saving = ref(false);
 const form = reactive({
   name: "",
-  kind: "s3" as "s3" | "smb",
+  kind: "s3" as "s3" | "smb" | "local",
   enabled: true,
   endpoint: "",
   region: "garage",
@@ -33,6 +35,7 @@ const form = reactive({
   username: "",
   password: "",
   domain: "",
+  root_path: "",
 });
 
 const editingBackend = computed(() => items.value.find((b) => b.id === editingId.value) || null);
@@ -42,8 +45,9 @@ async function load(silent = false) {
   if (!silent) loading.value = true;
   error.value = "";
   try {
-    const res = await api<{ backends: StorageBackendView[] }>("/admin/storage-backends");
+    const res = await api<{ backends: StorageBackendView[]; default_backend_id?: number }>("/admin/storage-backends");
     items.value = res.backends || [];
+    defaultBackendId.value = res.default_backend_id || 0;
   } catch (e: any) {
     error.value = e?.message || t("读取存储后端失败");
   } finally {
@@ -54,16 +58,36 @@ async function load(silent = false) {
 onMounted(() => void load());
 
 function kindLabel(kind: string): string {
-  return kind === "smb" ? t("SMB 共享") : t("对象存储");
+  if (kind === "smb") return t("SMB 共享");
+  if (kind === "local") return t("本地目录");
+  return t("对象存储");
 }
 
 function summary(row: StorageBackendView): string {
+  if (row.kind === "local") {
+    return row.root_path || "";
+  }
   if (row.kind === "smb") {
     const base = row.base_path ? `/${row.base_path}` : "";
     return `\\\\${row.host || ""}:${row.port || 445}\\${row.share || ""}${base}`;
   }
   const prefix = row.prefix ? `/${row.prefix}` : "";
   return `${row.endpoint || ""} · ${row.bucket || ""}${prefix}`;
+}
+
+async function setDefaultBackend(id: number) {
+  defaultSaving.value = true;
+  try {
+    await api("/admin/storage-backends/default", { method: "PUT", body: { backend_id: id } });
+    defaultBackendId.value = id;
+    items.value = items.value.map((b) => ({ ...b, is_default: id > 0 && b.id === id }));
+    ElMessage.success(id > 0 ? t("已设为默认存储后端") : t("已清除默认存储后端"));
+  } catch (e: any) {
+    ElMessage.error(e?.message || t("保存默认存储后端失败"));
+    await load(true);
+  } finally {
+    defaultSaving.value = false;
+  }
 }
 
 function openCreate() {
@@ -86,6 +110,7 @@ function openCreate() {
     username: "",
     password: "",
     domain: "",
+    root_path: "",
   });
   dialogVisible.value = true;
 }
@@ -94,7 +119,7 @@ function openEdit(row: StorageBackendView) {
   editingId.value = row.id;
   Object.assign(form, {
     name: row.name,
-    kind: row.kind === "smb" ? "smb" : "s3",
+    kind: row.kind === "smb" ? "smb" : row.kind === "local" ? "local" : "s3",
     enabled: row.enabled,
     endpoint: row.endpoint || "",
     region: row.region || "garage",
@@ -110,6 +135,7 @@ function openEdit(row: StorageBackendView) {
     username: row.username || "",
     password: "",
     domain: row.domain || "",
+    root_path: row.root_path || "",
   });
   dialogVisible.value = true;
 }
@@ -120,7 +146,9 @@ function buildInput(): StorageBackendInput {
     kind: form.kind,
     enabled: form.enabled,
   };
-  if (form.kind === "smb") {
+  if (form.kind === "local") {
+    body.root_path = form.root_path.trim();
+  } else if (form.kind === "smb") {
     body.host = form.host.trim();
     body.port = Number(form.port) || 445;
     body.share = form.share.trim();
@@ -238,10 +266,23 @@ async function checkBackend(row: StorageBackendView) {
     </div>
 
     <section v-else class="panel list-panel">
+      <div class="default-row">
+        <div>
+          <strong>{{ t("默认存储后端") }}</strong>
+          <p>
+            {{ t("转换压缩包与迁移时使用的目标后端；未设置时保留原存储位置（本地目录仍用内置 pack 目录，S3 / SMB 仍上传到当前后端）。") }}
+          </p>
+        </div>
+        <el-select :model-value="defaultBackendId" :loading="defaultSaving" style="min-width: 240px" @change="setDefaultBackend">
+          <el-option :label="t('未设置')" :value="0" />
+          <el-option v-for="b in items" :key="b.id" :label="`${b.name} · ${kindLabel(b.kind)}`" :value="b.id" :disabled="!b.enabled" />
+        </el-select>
+      </div>
       <el-table v-if="items.length" :data="items" style="width: 100%">
         <el-table-column :label="t('名称')" min-width="150">
           <template #default="{ row }">
             <strong>{{ row.name }}</strong>
+            <el-tag v-if="row.is_default" size="small" type="success" effect="plain" style="margin-left: 6px">{{ t("默认") }}</el-tag>
             <div
               v-if="checkResults[row.id] && checkResults[row.id].ok !== undefined"
               class="check-line"
@@ -253,7 +294,9 @@ async function checkBackend(row: StorageBackendView) {
         </el-table-column>
         <el-table-column :label="t('类型')" width="110">
           <template #default="{ row }">
-            <el-tag :type="row.kind === 'smb' ? 'warning' : 'primary'" size="small" effect="plain">{{ kindLabel(row.kind) }}</el-tag>
+            <el-tag :type="row.kind === 'smb' ? 'warning' : row.kind === 'local' ? 'success' : 'primary'" size="small" effect="plain">{{
+              kindLabel(row.kind)
+            }}</el-tag>
           </template>
         </el-table-column>
         <el-table-column :label="t('配置')" min-width="280">
@@ -315,6 +358,7 @@ async function checkBackend(row: StorageBackendView) {
             <el-select v-model="form.kind" :disabled="!!editingId" style="width: 100%">
               <el-option :label="t('对象存储')" value="s3" />
               <el-option :label="t('SMB 共享')" value="smb" />
+              <el-option :label="t('本地目录')" value="local" />
             </el-select>
           </el-form-item>
         </div>
@@ -353,6 +397,12 @@ async function checkBackend(row: StorageBackendView) {
           </div>
           <el-form-item>
             <el-checkbox v-model="form.path_style">{{ t("使用路径风格寻址（ Garage / SeaweedFS 推荐）") }}</el-checkbox>
+          </el-form-item>
+        </template>
+
+        <template v-else-if="form.kind === 'local'">
+          <el-form-item :label="t('目录路径')">
+            <el-input v-model="form.root_path" :placeholder="t('例如 D:/Games 或 /srv/games（可为挂载后的 NAS 目录）')" />
           </el-form-item>
         </template>
 
@@ -412,6 +462,24 @@ async function checkBackend(row: StorageBackendView) {
 .summary-text {
   font-size: 12px;
   overflow-wrap: anywhere;
+}
+.default-row {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 12px;
+  padding: 4px 8px 14px;
+}
+.default-row strong {
+  font-size: 13.5px;
+}
+.default-row p {
+  margin: 4px 0 0;
+  color: var(--muted);
+  font-size: 12px;
+  line-height: 1.55;
+  max-width: 620px;
 }
 .check-line {
   margin-top: 4px;

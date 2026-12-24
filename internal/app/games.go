@@ -18,18 +18,18 @@ import (
 )
 
 type GameCandidate struct {
-	Path        string `json:"path"`
-	Name        string `json:"name"`
-	Engine      string `json:"engine"`
-	WebRoot     string `json:"web_root"`
-	Title       string `json:"title"`
-	Version     string `json:"version"`
-	IconPath    string `json:"icon_path"`
-	HasIcon     bool   `json:"has_icon"`
-	Already     bool   `json:"already"`
-	GameID      int64  `json:"game_id,omitempty"`
-	GameKey     string `json:"game_key,omitempty"`
-	Directory   string `json:"directory"`
+	Path               string `json:"path"`
+	Name               string `json:"name"`
+	Engine             string `json:"engine"`
+	WebRoot            string `json:"web_root"`
+	Title              string `json:"title"`
+	Version            string `json:"version"`
+	IconPath           string `json:"icon_path"`
+	HasIcon            bool   `json:"has_icon"`
+	Already            bool   `json:"already"`
+	GameID             int64  `json:"game_id,omitempty"`
+	GameKey            string `json:"game_key,omitempty"`
+	Directory          string `json:"directory"`
 	StorageKind        string `json:"storage_kind,omitempty"`
 	S3Bucket           string `json:"s3_bucket,omitempty"`
 	S3Prefix           string `json:"s3_prefix,omitempty"`
@@ -818,6 +818,52 @@ func (a *App) scanS3TargetGames(target *s3Target, prefix string) ([]GameCandidat
 	return out, nil
 }
 
+// ScanLocalBackendGames scans a configured local-directory backend (optionally
+// a subdirectory relative to its root, or an absolute path inside the root).
+func (a *App) ScanLocalBackendGames(backendID int64, targetPath string) ([]GameCandidate, error) {
+	target, err := a.resolveLocalBackendTarget(backendID)
+	if err != nil {
+		return nil, err
+	}
+	search := target.rootPath
+	if raw := strings.TrimSpace(targetPath); raw != "" {
+		if filepath.IsAbs(normalizeLocalPathInput(raw)) {
+			search = raw
+		} else {
+			search = filepath.Join(target.rootPath, filepath.FromSlash(normalizeExtensionPath(raw)))
+		}
+		if _, ok := relativeWithinRoot(target.rootPath, search); !ok {
+			return nil, errors.New("扫描目录必须位于该本地存储后端根目录内")
+		}
+	}
+	resolved, err := canonicalPath(search)
+	if err != nil {
+		return nil, fmt.Errorf("无法访问目录：%v", err)
+	}
+	st, err := os.Stat(resolved)
+	if err != nil {
+		if _, rootErr := os.Stat(target.rootPath); rootErr != nil {
+			return nil, fmt.Errorf("%w: %v", errStorageUnavailable, rootErr)
+		}
+		if errors.Is(err, fs.ErrNotExist) || errors.Is(err, os.ErrNotExist) {
+			return nil, errors.New("目录不存在")
+		}
+		return nil, fmt.Errorf("%w: %v", errStorageUnavailable, err)
+	}
+	if !st.IsDir() {
+		return nil, errors.New("不是目录")
+	}
+	cands, err := a.ScanGames(resolved)
+	if err != nil {
+		return nil, err
+	}
+	for i := range cands {
+		cands[i].StorageBackendID = target.backendID
+		cands[i].StorageBackendName = target.backendName
+	}
+	return cands, nil
+}
+
 // ScanSMBBackendGames scans an SMB backend's base path (and optional
 // subdirectory) up to two directory levels deep for MV/MZ games and archives.
 func (a *App) ScanSMBBackendGames(backendID int64, rel string) ([]GameCandidate, error) {
@@ -952,9 +998,23 @@ func (a *App) RegisterGameWithBackend(dir string, backendID int64) (Game, GameCa
 		}
 		return a.registerSMBGame(refID, rel)
 	}
+	var localBackendID int64
+	var localBackendName string
+	if backendID > 0 {
+		if target, err := a.resolveLocalBackendTarget(backendID); err == nil {
+			if _, ok := relativeWithinRoot(target.rootPath, trimmed); !ok {
+				return Game{}, GameCandidate{}, errors.New("游戏目录必须位于该本地存储后端根目录内")
+			}
+			localBackendID, localBackendName = target.backendID, target.backendName
+		}
+	}
 	c, ok := a.buildCandidate(dir)
 	if !ok {
 		return Game{}, c, errors.New("未在该目录或压缩包中检测到 RPG Maker MV / MZ 游戏")
+	}
+	if localBackendID > 0 {
+		c.StorageBackendID = localBackendID
+		c.StorageBackendName = localBackendName
 	}
 	if c.Already {
 		g, err := a.store.GetGame(c.GameID)
@@ -985,6 +1045,7 @@ func (a *App) RegisterGameWithBackend(dir string, backendID int64) (Game, GameCa
 			IconPath:    c.IconPath,
 			Enabled:     true,
 			StorageKind: kind,
+			BackendID:   localBackendID,
 			WebPrefix:   webPrefix,
 			CreatedAt:   now(),
 			UpdatedAt:   now(),

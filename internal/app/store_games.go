@@ -236,10 +236,6 @@ func (s *Store) CreateGame(g Game) (Game, error) {
 		g.S3Prefix = normalizeObjectPrefix(g.S3Prefix)
 	default:
 		g.StorageKind = storageKindLocal()
-		g.BackendID = 0
-	}
-	if g.StorageKind == storageKindLocal() {
-		g.BackendID = 0
 	}
 	err := s.db.QueryRow(`INSERT INTO games(key,name,engine,root_path,web_root,title,version,icon_path,description,tags,enabled,storage_kind,s3_bucket,s3_prefix,web_prefix,storage_backend_id,created_at,updated_at)
 		VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?) RETURNING id`, g.Key, g.Name, g.Engine, g.RootPath, g.WebRoot, g.Title, g.Version, g.IconPath, g.Description, g.Tags, boolInt(g.Enabled), g.StorageKind, g.S3Bucket, g.S3Prefix, g.WebPrefix, g.BackendID, ts, ts).Scan(&g.ID)

@@ -52,6 +52,7 @@ const actionLabels: Record<string, string> = {
   storage_backend_update: "更新存储后端",
   storage_backend_delete: "删除存储后端",
   storage_backend_check: "测试存储后端",
+  storage_backend_default: "设置默认存储后端",
 };
 
 export function auditActionLabel(action: string): string {

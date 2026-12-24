@@ -35,6 +35,7 @@ const lastScanSource = ref<"local" | "smb" | "s3">("local");
 const backends = ref<StorageBackendView[]>([]);
 const s3BackendId = ref(0);
 const smbBackendId = ref(0);
+const localBackendId = ref(0);
 const scanning = ref(false);
 const scanningDone = ref(false);
 const candidates = ref<Candidate[]>([]);
@@ -148,8 +149,10 @@ const s3Options = computed<S3ScanOption[]>(() => {
   return out;
 });
 const smbOptions = computed(() => enabledBackends.value.filter((b) => b.kind === "smb"));
+const localOptions = computed(() => enabledBackends.value.filter((b) => b.kind === "local"));
 const currentS3 = computed(() => s3Options.value.find((o) => o.id === s3BackendId.value) || s3Options.value[0] || null);
 const currentSmb = computed(() => smbOptions.value.find((b) => b.id === smbBackendId.value) || smbOptions.value[0] || null);
+const currentLocal = computed(() => localOptions.value.find((b) => b.id === localBackendId.value) || null);
 
 function onS3BackendChange(id: number) {
   s3BackendId.value = id;
@@ -161,9 +164,14 @@ function onSmbBackendChange(id: number) {
   smbBackendId.value = id;
 }
 
+function onLocalBackendChange(id: number) {
+  localBackendId.value = id;
+}
+
 function canRescanLast(): boolean {
   if (lastScanSource.value === "s3") return !!currentS3.value;
   if (lastScanSource.value === "smb") return smbOptions.value.length > 0 || !!scanPath.value.trim();
+  if (lastScanSource.value === "local" && currentLocal.value && !scanPath.value.trim()) return true;
   return !!scanPath.value.trim();
 }
 
@@ -187,6 +195,7 @@ function looksLikeSMBPath(p: string): boolean {
 function scanInputPlaceholder(): string {
   if (scanSource.value === "smb")
     return currentSmb.value ? t("例如 游戏目录（留空扫描共享根目录）") : t("例如 SMB 共享路径") + " \\\\192.168.1.5\\Disk1\\test";
+  if (scanSource.value === "local" && currentLocal.value) return t("留空扫描该本地存储后端根目录，或输入其子目录");
   return t("例如 D:\\Games 或 /srv/games");
 }
 
@@ -203,7 +212,7 @@ async function scan(showMessage = true, keepNote = false) {
       ElMessage.warning(t("请输入服务器上的游戏目录路径"));
       return;
     }
-  } else if (!p) {
+  } else if (!p && !currentLocal.value) {
     ElMessage.warning(t("请输入服务器上的游戏目录路径"));
     return;
   }
@@ -220,6 +229,7 @@ async function scan(showMessage = true, keepNote = false) {
       if (currentSmb.value) body.backend_id = currentSmb.value.id;
     } else {
       body = { source, path: p };
+      if (currentLocal.value) body.backend_id = currentLocal.value.id;
     }
     const res = await api<{ candidates: Candidate[] }>("/admin/scan", { method: "POST", body });
     candidates.value = res.candidates;
@@ -857,6 +867,13 @@ async function onRestoreFileSelected(ev: Event) {
         <span class="chips-label">{{ t("SMB 存储后端") }}</span>
         <el-select :model-value="currentSmb?.id" size="default" style="min-width: 240px" @change="onSmbBackendChange">
           <el-option v-for="opt in smbOptions" :key="opt.id" :label="opt.name" :value="opt.id" />
+        </el-select>
+      </div>
+      <div v-else-if="scanSource === 'local' && localOptions.length" class="scan-backend-row">
+        <span class="chips-label">{{ t("本地存储后端") }}</span>
+        <el-select :model-value="currentLocal?.id || 0" size="default" style="min-width: 240px" @change="onLocalBackendChange">
+          <el-option :label="t('不指定（直接输入服务器路径）')" :value="0" />
+          <el-option v-for="opt in localOptions" :key="opt.id" :label="`${opt.name} · ${opt.root_path || ''}`" :value="opt.id" />
         </el-select>
       </div>
 

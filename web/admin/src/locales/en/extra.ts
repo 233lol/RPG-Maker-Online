@@ -376,4 +376,18 @@ export const enExtra: Record<string, string> = {
   更新存储后端: "Update storage backend",
   测试存储后端: "Test storage backend",
   上传到存储后端: "Upload to storage backend",
+  默认存储后端: "Default storage backend",
+  未设置: "Not set",
+  默认: "Default",
+  "转换压缩包与迁移时使用的目标后端；未设置时保留原存储位置（本地目录仍用内置 pack 目录，S3 / SMB 仍上传到当前后端）。":
+    "Target backend used when converting to packs and migrating games. When not set, the game keeps its current storage behavior (local games still use the built-in pack directory; S3 / SMB games upload to their current backend).",
+  已设为默认存储后端: "Default storage backend updated",
+  已清除默认存储后端: "Default storage backend cleared",
+  保存默认存储后端失败: "Failed to save the default storage backend",
+  设置默认存储后端: "Set default storage backend",
+  目录路径: "Directory path",
+  "例如 D:/Games 或 /srv/games（可为挂载后的 NAS 目录）": "e.g. D:/Games or /srv/games (can be a mounted NAS directory)",
+  本地存储后端: "Local storage backend",
+  "不指定（直接输入服务器路径）": "Not specified (enter server path directly)",
+  "留空扫描该本地存储后端根目录，或输入其子目录": "Leave blank to scan this local backend root, or enter a subdirectory",
 };

@@ -414,6 +414,7 @@ export interface AdminInfo {
   s3_prefix?: string;
   s3_path_style?: boolean;
   pack_dir?: string;
+  default_storage_backend_id?: number;
 }
 
 export interface StorageCheck {
@@ -451,8 +452,9 @@ export interface S3UploadJob {
 export interface StorageBackendView {
   id: number;
   name: string;
-  kind: "s3" | "smb" | string;
+  kind: "s3" | "smb" | "local" | string;
   enabled: boolean;
+  is_default?: boolean;
   endpoint?: string;
   region?: string;
   bucket?: string;
@@ -467,6 +469,7 @@ export interface StorageBackendView {
   username?: string;
   domain?: string;
   has_password?: boolean;
+  root_path?: string;
   game_count: number;
   created_at: number;
   updated_at: number;
@@ -474,7 +477,7 @@ export interface StorageBackendView {
 
 export interface StorageBackendInput {
   name: string;
-  kind: "s3" | "smb";
+  kind: "s3" | "smb" | "local";
   enabled: boolean;
   endpoint?: string;
   region?: string;
@@ -490,6 +493,7 @@ export interface StorageBackendInput {
   username?: string;
   password?: string;
   domain?: string;
+  root_path?: string;
 }
 
 export interface StorageBackendCheck {
