@@ -634,6 +634,22 @@ type WriteOptions struct {
 	Compress string
 	// Dict optionally supplies a trained zstd dictionary stored in the pack.
 	Dict []byte
+	// ChunkSize is the uncompressed chunk size for zstd entries in bytes
+	// (default ZstdChunkSize, clamped to 16 KiB..4 MiB).
+	ChunkSize int64
+}
+
+func NormalizeChunkSize(size int64) int64 {
+	if size <= 0 {
+		return ZstdChunkSize
+	}
+	if size < 16<<10 {
+		return 16 << 10
+	}
+	if size > 4<<20 {
+		return 4 << 20
+	}
+	return size
 }
 
 func NormalizeCompress(v string) string {
@@ -803,6 +819,7 @@ func NewWriter(outPath string, opts WriteOptions) (*Writer, error) {
 		return nil, fmt.Errorf("不支持的压缩模式：%s（可用 auto / none / all）", opts.Compress)
 	}
 	opts.Compress = mode
+	opts.ChunkSize = NormalizeChunkSize(opts.ChunkSize)
 	if len(opts.Dict) > MaxDictionaryBytes {
 		return nil, fmt.Errorf("压缩字典过大：%d 字节（上限 %d）", len(opts.Dict), MaxDictionaryBytes)
 	}
@@ -881,7 +898,7 @@ func (w *Writer) compressData(enc *zstd.Encoder, name string, data []byte) (byte
 	if !CompressionWorthwhile(int64(len(head)), int64(len(enc.EncodeAll(head, nil)))) {
 		return MethodStore, nil
 	}
-	chunkSize := int64(ZstdChunkSize)
+	chunkSize := w.opts.ChunkSize
 	count := int((size + chunkSize - 1) / chunkSize)
 	tableLen := ChunkHeaderSize + count*4
 	out := make([]byte, tableLen)
@@ -899,7 +916,7 @@ func (w *Writer) compressData(enc *zstd.Encoder, name string, data []byte) (byte
 		sizes[i] = uint32(len(comp))
 		out = append(out, comp...)
 	}
-	copy(out, EncodeChunkedTable(ZstdChunkSize, sizes))
+	copy(out, EncodeChunkedTable(uint32(w.opts.ChunkSize), sizes))
 	if CompressionWorthwhile(size, int64(len(out))) {
 		return MethodZstd, out
 	}
@@ -1208,7 +1225,7 @@ func (w *Writer) Add(name string, modTime time.Time, size int64, r io.Reader) er
 		if err != nil {
 			return err
 		}
-		chunkSize := int64(ZstdChunkSize)
+		chunkSize := w.opts.ChunkSize
 		chunkCount := int((size + chunkSize - 1) / chunkSize)
 		if chunkCount <= 0 || chunkCount > maxChunkCount {
 			return fmt.Errorf("条目过大无法分块压缩：%s", name)
@@ -1257,7 +1274,7 @@ func (w *Writer) Add(name string, modTime time.Time, size int64, r io.Reader) er
 			w.recordEntry(name, modTime, target.method, target.offset, target.compSize, copied, crc.Sum32())
 			return nil
 		}
-		prefix := EncodeChunkedTable(ZstdChunkSize, sizes)
+		prefix := EncodeChunkedTable(uint32(w.opts.ChunkSize), sizes)
 		totalComp := int64(len(prefix))
 		for _, s := range sizes {
 			totalComp += int64(s)

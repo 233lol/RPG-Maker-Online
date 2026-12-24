@@ -955,35 +955,62 @@ func (r *packChunkedReader) Read(p []byte) (int, error) {
 		}
 		chunkIdx := r.startChunk + r.next
 		want := packChunkUncompressedLen(r.uncompSize, r.h.ChunkSize, chunkIdx)
-		data, err := io.ReadAll(io.LimitReader(r.dec, want+1))
-		if err == nil {
+		skip := int64(0)
+		if r.next == 0 {
+			skip = r.skip
+		}
+		if skip > want {
+			r.dec.Close()
+			r.dec = nil
+			return 0, errPackCorrupt
+		}
+		if skip > 0 {
+			if _, err := io.CopyN(io.Discard, r.dec, skip); err != nil {
+				r.dec.Close()
+				r.dec = nil
+				return 0, fmt.Errorf("%w: %v", errPackCorrupt, err)
+			}
+		}
+		available := want - skip
+		take := available
+		partial := false
+		if take > r.remaining {
+			take = r.remaining
+			partial = true
+		}
+		var data []byte
+		if partial {
+			data, err = io.ReadAll(io.LimitReader(r.dec, take))
+		} else {
+			data, err = io.ReadAll(io.LimitReader(r.dec, take+1))
+			if err == nil && int64(len(data)) != take {
+				err = errPackCorrupt
+			}
+		}
+		if err == nil && !partial {
 			if _, drainErr := io.Copy(io.Discard, lr); drainErr != nil {
 				err = drainErr
 			}
-		}
-		if err == nil {
-			_ = r.dec.Reset(nil)
 		}
 		if err != nil {
 			r.dec.Close()
 			r.dec = nil
 			return 0, fmt.Errorf("%w: %v", errPackCorrupt, err)
 		}
-		if int64(len(data)) != want {
-			return 0, errPackCorrupt
+		if partial {
+			if int64(len(data)) != take {
+				r.dec.Close()
+				r.dec = nil
+				return 0, errPackCorrupt
+			}
+			// The requested range ends inside this chunk; abort the decoder
+			// instead of decompressing the rest of the chunk.
+			r.dec.Close()
+			r.dec = nil
+		} else {
+			_ = r.dec.Reset(nil)
 		}
 		r.next++
-		if r.skip > 0 {
-			if r.skip >= int64(len(data)) {
-				r.skip -= int64(len(data))
-				continue
-			}
-			data = data[r.skip:]
-			r.skip = 0
-		}
-		if int64(len(data)) > r.remaining {
-			data = data[:int(r.remaining)]
-		}
 		r.buf = data
 		r.pos = 0
 	}

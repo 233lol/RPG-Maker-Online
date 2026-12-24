@@ -351,3 +351,44 @@ func TestChunkedZstdEntryRoundTripAndValidation(t *testing.T) {
 		t.Fatalf("bad chunk table error = %v", err)
 	}
 }
+
+func TestWriterCustomChunkSize(t *testing.T) {
+	out := filepath.Join(t.TempDir(), "chunk-size.rmopk")
+	const chunk = 64 << 10
+	w, err := NewWriter(out, WriteOptions{Compress: "all", ChunkSize: chunk})
+	if err != nil {
+		t.Fatal(err)
+	}
+	data := strings.Repeat("chunk size test payload line\n", 8000)
+	if err := w.Add("big.txt", time.Unix(1700000000, 0), int64(len(data)), strings.NewReader(data)); err != nil {
+		t.Fatal(err)
+	}
+	if err := w.Close(); err != nil {
+		t.Fatal(err)
+	}
+	idx, err := loadTestPackIndex(out)
+	if err != nil {
+		t.Fatal(err)
+	}
+	e, ok := idx.Lookup("big.txt")
+	if !ok || e.Method != MethodZstd {
+		t.Fatalf("entry = %+v ok=%v", e, ok)
+	}
+	f, err := os.Open(out)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer f.Close()
+	hdr := make([]byte, ChunkHeaderSize)
+	if _, err := f.ReadAt(hdr, e.Offset); err != nil {
+		t.Fatal(err)
+	}
+	h, err := ParseChunkHeader(hdr)
+	if err != nil {
+		t.Fatal(err)
+	}
+	wantCount := uint32((e.Size + chunk - 1) / chunk)
+	if h.ChunkSize != chunk || h.ChunkCount != wantCount {
+		t.Fatalf("chunk header = %+v, want size=%d count=%d", h, chunk, wantCount)
+	}
+}
