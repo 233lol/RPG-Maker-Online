@@ -230,7 +230,7 @@ func PackToFile(ctx context.Context, srcPath, outPath string, opts packBuildOpti
 			prefix, err = packZip(ctx, w, srcAbs, opts)
 		case strings.HasSuffix(low, ".7z"):
 			res.InputFormat = "7z"
-			prefix, err = pack7z(ctx, w, srcAbs)
+			prefix, err = pack7z(ctx, w, srcAbs, opts)
 		case strings.HasSuffix(low, ".tar"):
 			res.InputFormat = "tar"
 			prefix, err = packTarStream(ctx, w, srcAbs, func() (io.ReadCloser, error) {
@@ -612,7 +612,7 @@ func packZip(ctx context.Context, w *packWriter, srcAbs string, opts packBuildOp
 	return prefix, nil
 }
 
-func pack7z(ctx context.Context, w *packWriter, srcAbs string) (string, error) {
+func pack7z(ctx context.Context, w *packWriter, srcAbs string, opts packBuildOptions) (string, error) {
 	zr, err := sevenzip.OpenReader(srcAbs)
 	if err != nil {
 		return "", err
@@ -637,38 +637,22 @@ func pack7z(ctx context.Context, w *packWriter, srcAbs string) (string, error) {
 		rawNames = append(rawNames, clean)
 	}
 	prefix := detectPackRootPrefix(rawNames)
-	type selectedItem struct {
-		rel     string
-		size    int64
-		modTime time.Time
-		open    func() (io.ReadCloser, error)
-	}
-	selected := make([]selectedItem, 0, len(items))
+	selected := make([]packPipelineItem, 0, len(items))
 	for _, it := range items {
 		rel, ok := stripArchivePrefix(it.name, prefix)
 		if !ok || skipPackArchivePath(rel) {
 			continue
 		}
 		file := it.file
-		selected = append(selected, selectedItem{
-			rel: rel, size: file.FileInfo().Size(), modTime: file.Modified,
+		selected = append(selected, packPipelineItem{
+			name: rel, size: file.FileInfo().Size(), modTime: file.Modified,
 			open: file.Open,
 		})
 	}
-	sort.Slice(selected, func(i, j int) bool { return selected[i].rel < selected[j].rel })
-	for _, it := range selected {
-		if err := ctx.Err(); err != nil {
-			return prefix, err
-		}
-		rc, err := it.open()
-		if err != nil {
-			return prefix, err
-		}
-		addErr := w.Add(it.rel, it.modTime, it.size, rc)
-		rc.Close()
-		if addErr != nil {
-			return prefix, addErr
-		}
+	sort.Slice(selected, func(i, j int) bool { return selected[i].name < selected[j].name })
+	workers, maxFile := packPipelineLimits(opts)
+	if err := addPackItemsConcurrent(ctx, w, selected, workers, maxFile); err != nil {
+		return prefix, err
 	}
 	return prefix, nil
 }

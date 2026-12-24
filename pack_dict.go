@@ -1,6 +1,7 @@
 package main
 
 import (
+	"archive/tar"
 	"archive/zip"
 	"context"
 	"io"
@@ -325,6 +326,45 @@ func samplePackDictionaryFS(ctx context.Context, gfs gameFS, files []packFSFile)
 	return sampler.build()
 }
 
+func samplePackDictionaryTar(ctx context.Context, srcAbs string, open func() (io.ReadCloser, error)) []byte {
+	rc, err := open()
+	if err != nil {
+		return nil
+	}
+	defer rc.Close()
+	tr := tar.NewReader(rc)
+	sampler := packDictSampler{}
+	var totalText int64
+	for {
+		if ctx.Err() != nil {
+			break
+		}
+		hdr, err := tr.Next()
+		if err == io.EOF {
+			break
+		}
+		if err != nil {
+			break
+		}
+		if hdr.Typeflag != tar.TypeReg && hdr.Typeflag != tar.TypeRegA {
+			continue
+		}
+		clean, ok := normalizePackEntryName(hdr.Name)
+		if !ok || skipPackArchivePath(clean) || !packDictionaryCandidate(clean) {
+			continue
+		}
+		if hdr.Size > 0 {
+			totalText += hdr.Size
+		}
+		if !sampler.full() && hdr.Size >= 16 {
+			data, _ := io.ReadAll(io.LimitReader(tr, packDictionaryMaxSample))
+			sampler.add(data)
+		}
+	}
+	sampler.totalTextBytes = totalText
+	return sampler.build()
+}
+
 func packSampleDictionaryPath(ctx context.Context, srcAbs, outAbs string, st os.FileInfo) []byte {
 	if st.IsDir() {
 		return samplePackDictionaryDir(ctx, srcAbs, outAbs)
@@ -335,6 +375,14 @@ func packSampleDictionaryPath(ctx context.Context, srcAbs, outAbs string, st os.
 		return samplePackDictionaryZip(ctx, srcAbs)
 	case strings.HasSuffix(low, ".7z"):
 		return samplePackDictionary7z(ctx, srcAbs)
+	case strings.HasSuffix(low, ".tar"):
+		return samplePackDictionaryTar(ctx, srcAbs, func() (io.ReadCloser, error) { return os.Open(srcAbs) })
+	case strings.HasSuffix(low, ".tar.gz") || strings.HasSuffix(low, ".tgz"):
+		return samplePackDictionaryTar(ctx, srcAbs, func() (io.ReadCloser, error) { return openGzipStream(srcAbs) })
+	case strings.HasSuffix(low, ".tar.zst") || strings.HasSuffix(low, ".tzst"):
+		return samplePackDictionaryTar(ctx, srcAbs, func() (io.ReadCloser, error) { return openZstdStream(srcAbs) })
+	case strings.HasSuffix(low, ".tar.bz2") || strings.HasSuffix(low, ".tbz2"):
+		return samplePackDictionaryTar(ctx, srcAbs, func() (io.ReadCloser, error) { return openBzip2Stream(srcAbs) })
 	default:
 		return nil
 	}
