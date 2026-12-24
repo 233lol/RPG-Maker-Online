@@ -4,6 +4,7 @@ import { existsSync, readdirSync, readFileSync, statSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { gzipSync } from "node:zlib";
+import { computeBuildVersion, SW_VERSION_PLACEHOLDER } from "./sw-version.mjs";
 
 const root = join(dirname(fileURLToPath(import.meta.url)), "..");
 const dist = join(root, "dist");
@@ -59,6 +60,17 @@ if (missing.length) {
   bad = true;
   console.error(`route views not split into their own chunks: ${missing.join(", ")}`);
 }
+
+// The service worker cache version must be injected from the built shell hash.
+const swPath = join(dist, "sw.js");
+if (!existsSync(swPath)) fail("dist/sw.js is missing");
+const sw = readFileSync(swPath, "utf8");
+if (sw.includes(SW_VERSION_PLACEHOLDER)) fail("dist/sw.js still contains the version placeholder");
+const expectedVersion = computeBuildVersion(dist);
+if (!sw.includes(`const VERSION = "${expectedVersion}"`)) {
+  fail(`dist/sw.js cache version does not match the built shell hash (expected ${expectedVersion})`);
+}
+console.log(`ok   service worker cache version: ${expectedVersion}`);
 
 console.log("largest chunks:");
 for (const e of entries.slice(0, 8)) {

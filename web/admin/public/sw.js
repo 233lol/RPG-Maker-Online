@@ -3,7 +3,8 @@
  * - Hashed /assets, icons and manifest: cache-first with background fill.
  * - Never touches /api, /launch or game runtime paths.
  */
-const VERSION = "rmo-shell-v23";
+// Injected automatically at build time from the built shell content hash.
+const VERSION = "__RMO_BUILD_VERSION__";
 const STATIC_CACHE = VERSION + "-static";
 const PAGE_CACHE = VERSION + "-pages";
 const CORE = [
