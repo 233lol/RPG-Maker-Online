@@ -15,6 +15,9 @@ func (a *App) runCleanupMaintenance() {
 	if err := a.store.CleanupOrphanBlobs(); err != nil {
 		log.Printf("cleanup orphan save blobs: %v", err)
 	}
+	if err := a.store.TrimAudit(); err != nil {
+		log.Printf("trim audit logs: %v", err)
+	}
 	a.cleanupExpiredUploads()
 	a.cleanupExpiredPackJobs()
 	a.cleanupExpiredArchiveUploadJobs()

@@ -72,6 +72,11 @@ type Store struct {
 	// tables. Normal write transactions only take the read lock.
 	txGate sync.RWMutex
 
+	// Cached audit_logs row count so AddAudit only trims in batches.
+	auditMu         sync.Mutex
+	auditCount      int64
+	auditCountKnown bool
+
 	storageLimits StorageLimits
 
 	// Read-through caches for hot game-host lookups. All writes in this file

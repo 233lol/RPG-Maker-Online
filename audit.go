@@ -2,6 +2,7 @@ package main
 
 import (
 	"database/sql"
+	"log"
 	"net/http"
 	"strconv"
 )
@@ -18,7 +19,13 @@ type AuditLog struct {
 	CreatedAt int64  `json:"created_at"`
 }
 
-const auditKeep = 5000
+const (
+	auditKeep = 5000
+	// When the log grows past auditKeep, the oldest entries are removed in one
+	// batch down to auditKeep-auditTrimSlack so the table stays bounded without
+	// running a DELETE statement on every insert.
+	auditTrimSlack = 500
+)
 
 func truncateUTF8(s string, max int) string {
 	if len(s) <= max {
@@ -31,7 +38,9 @@ func truncateUTF8(s string, max int) string {
 	return string(r)
 }
 
-// AddAudit appends an audit entry and trims the log to the most recent auditKeep rows.
+// AddAudit appends an audit entry and keeps the log bounded to at most
+// auditKeep rows. Trimming happens in batches only when the cached row count
+// crosses the limit instead of issuing a DELETE on every insert.
 func (s *Store) AddAudit(userID *int64, username, action, detail, ip string) {
 	username = truncateUTF8(username, 64)
 	action = truncateUTF8(action, 64)
@@ -39,9 +48,81 @@ func (s *Store) AddAudit(userID *int64, username, action, detail, ip string) {
 	ip = truncateUTF8(ip, 64)
 	if _, err := s.db.Exec(`INSERT INTO audit_logs(user_id,username,action,detail,ip,created_at) VALUES(?,?,?,?,?,?)`,
 		userID, username, action, detail, ip, now()); err != nil {
+		log.Printf("audit insert failed: %v", err)
 		return
 	}
-	_, _ = s.db.Exec(`DELETE FROM audit_logs WHERE id NOT IN (SELECT id FROM audit_logs ORDER BY id DESC LIMIT ?)`, auditKeep)
+	s.auditMu.Lock()
+	defer s.auditMu.Unlock()
+	if !s.auditCountKnown {
+		var n int64
+		if err := s.rdb().QueryRow(`SELECT COUNT(*) FROM audit_logs`).Scan(&n); err != nil {
+			log.Printf("audit count failed: %v", err)
+			return
+		}
+		s.auditCount = n
+		s.auditCountKnown = true
+		return
+	}
+	s.auditCount++
+	if s.auditCount <= auditKeep {
+		return
+	}
+	deleted, err := s.trimAuditToLocked(int64(auditKeep - auditTrimSlack))
+	if err != nil {
+		log.Printf("audit trim failed: %v", err)
+		s.auditCountKnown = false
+		return
+	}
+	s.auditCount -= deleted
+	if s.auditCount < 0 {
+		s.auditCount = 0
+	}
+}
+
+// trimAuditToLocked deletes all but the newest keep rows. Caller holds auditMu.
+func (s *Store) trimAuditToLocked(keep int64) (int64, error) {
+	if keep < 1 {
+		keep = 1
+	}
+	res, err := s.db.Exec(`DELETE FROM audit_logs WHERE id NOT IN (
+		SELECT id FROM audit_logs ORDER BY id DESC LIMIT ?)`, keep)
+	if err != nil {
+		return 0, err
+	}
+	n, _ := res.RowsAffected()
+	return n, nil
+}
+
+// TrimAudit prunes the audit log to the hard limit using the authoritative row
+// count. It is called from maintenance as a safety net and after backups.
+func (s *Store) TrimAudit() error {
+	s.auditMu.Lock()
+	defer s.auditMu.Unlock()
+	var n int64
+	if err := s.rdb().QueryRow(`SELECT COUNT(*) FROM audit_logs`).Scan(&n); err != nil {
+		return err
+	}
+	if n <= auditKeep {
+		s.auditCount = n
+		s.auditCountKnown = true
+		return nil
+	}
+	deleted, err := s.trimAuditToLocked(int64(auditKeep - auditTrimSlack))
+	if err != nil {
+		s.auditCountKnown = false
+		return err
+	}
+	s.auditCount = n - deleted
+	s.auditCountKnown = true
+	return nil
+}
+
+// invalidateAuditCount forces the next AddAudit/TrimAudit call to recount rows.
+// Used after restoring a backup that replaced the audit_logs table contents.
+func (s *Store) invalidateAuditCount() {
+	s.auditMu.Lock()
+	s.auditCountKnown = false
+	s.auditMu.Unlock()
 }
 
 // ListAudit returns audit entries newest first. beforeID paginates older entries.

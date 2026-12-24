@@ -303,6 +303,7 @@ func (s *Store) RestoreFromFile(path string) error {
 	}
 	s.invalidateGameCache()
 	s.clearRuntimeSessionCache()
+	s.invalidateAuditCount()
 	return nil
 }
 
