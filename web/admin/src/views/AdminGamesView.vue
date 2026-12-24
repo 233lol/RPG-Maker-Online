@@ -16,6 +16,7 @@ import type {
 import { locale, t } from "../i18n";
 import { formatBytes } from "../format";
 import { sha256Blob } from "../sha256";
+import StorageBrowserDialog from "../components/StorageBrowserDialog.vue";
 
 const router = useRouter();
 const info = ref<AdminInfo | null>(null);
@@ -36,6 +37,8 @@ const backends = ref<StorageBackendView[]>([]);
 const s3BackendId = ref(0);
 const smbBackendId = ref(0);
 const localBackendId = ref(0);
+const browserVisible = ref(false);
+const browserInitialPath = ref("");
 const scanning = ref(false);
 const scanningDone = ref(false);
 const candidates = ref<Candidate[]>([]);
@@ -153,6 +156,39 @@ const localOptions = computed(() => enabledBackends.value.filter((b) => b.kind =
 const currentS3 = computed(() => s3Options.value.find((o) => o.id === s3BackendId.value) || s3Options.value[0] || null);
 const currentSmb = computed(() => smbOptions.value.find((b) => b.id === smbBackendId.value) || smbOptions.value[0] || null);
 const currentLocal = computed(() => localOptions.value.find((b) => b.id === localBackendId.value) || null);
+const browserBackendId = computed(() => {
+  if (scanSource.value === "s3") return currentS3.value?.id || 0;
+  if (scanSource.value === "smb") return currentSmb.value?.id || 0;
+  return currentLocal.value?.id || 0;
+});
+const canBrowse = computed(() => {
+  if (scanSource.value === "s3") return !!currentS3.value;
+  if (scanSource.value === "smb") return !!currentSmb.value || !!scanPath.value.trim();
+  return true;
+});
+const browseHint = computed(() => {
+  if (scanSource.value === "s3") return currentS3.value ? t("打开对象存储前缀浏览器") : t("对象存储未配置，无法浏览");
+  if (scanSource.value === "smb" && !currentSmb.value) return t("指定 SMB 存储后端后可浏览共享目录，或直接输入路径");
+  return t("像文件浏览器一样选择扫描目录");
+});
+
+function openBrowser() {
+  if (!canBrowse.value) {
+    ElMessage.warning(browseHint.value);
+    return;
+  }
+  if (scanSource.value === "s3") {
+    browserInitialPath.value = s3ScanPrefix.value.trim() || currentS3.value?.prefix || "";
+  } else {
+    browserInitialPath.value = scanPath.value.trim();
+  }
+  browserVisible.value = true;
+}
+
+function onBrowserSelect(path: string) {
+  if (scanSource.value === "s3") s3ScanPrefix.value = path;
+  else scanPath.value = path;
+}
 
 function onS3BackendChange(id: number) {
   s3BackendId.value = id;
@@ -909,6 +945,10 @@ async function onRestoreFileSelected(ev: Event) {
             ><el-icon><Search /></el-icon
           ></template>
         </el-input>
+        <el-button size="large" :disabled="!canBrowse" :title="browseHint" :aria-label="t('浏览目录')" @click="openBrowser">
+          <el-icon><FolderOpened /></el-icon>
+          <span>{{ t("浏览目录") }}</span>
+        </el-button>
         <el-button type="primary" size="large" :loading="scanning" :disabled="scanSource === 's3' && !currentS3" @click="scan()">
           <el-icon><Search /></el-icon>
           <span>{{ scanSource === "s3" ? t("扫描对象存储") : scanSource === "smb" ? t("扫描共享") : t("扫描目录") }}</span>
@@ -1076,6 +1116,14 @@ async function onRestoreFileSelected(ev: Event) {
         </div>
       </section>
     </transition>
+
+    <StorageBrowserDialog
+      v-model="browserVisible"
+      :source="scanSource"
+      :backend-id="browserBackendId"
+      :initial-path="browserInitialPath"
+      @select="onBrowserSelect"
+    />
 
     <section class="panel games-panel">
       <div class="section-head">

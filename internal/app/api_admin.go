@@ -45,6 +45,8 @@ func (a *App) apiAdmin(w http.ResponseWriter, r *http.Request) {
 			"database_driver":            a.store.DatabaseDriver(),
 			"default_storage_backend_id": a.defaultStorageBackendID(),
 		})
+	case rest == "storage-browse" && r.Method == http.MethodGet:
+		a.handleAdminStorageBrowse(w, r)
 	case rest == "storage-backends" || strings.HasPrefix(rest, "storage-backends/"):
 		a.handleAdminStorageBackends(w, r, u, strings.Trim(strings.TrimPrefix(rest, "storage-backends"), "/"))
 	case rest == "audit" && r.Method == http.MethodGet:

@@ -501,6 +501,27 @@ export interface StorageBackendCheck {
   error?: string;
 }
 
+export interface StorageBrowseEntry {
+  name: string;
+  path: string;
+  is_dir: boolean;
+}
+
+export interface StorageBrowseRoot {
+  name: string;
+  path: string;
+}
+
+export interface StorageBrowseResult {
+  source: string;
+  backend_id?: number;
+  path: string;
+  parent?: string;
+  has_parent?: boolean;
+  roots?: StorageBrowseRoot[];
+  entries: StorageBrowseEntry[];
+}
+
 export interface GameListResponse {
   games: GameSummary[];
 }
