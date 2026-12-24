@@ -29,8 +29,11 @@ type packSource interface {
 	// OpenRange opens [off, off+length) from the pack file. length < 0 reads to
 	// the end.
 	OpenRange(ctx context.Context, off, length int64) (io.ReadCloser, error)
-	// CacheFiles enables decoded small-file caching (used for S3 sources).
+	// CacheFiles enables decoded small-file caching.
 	CacheFiles() bool
+	// ReadAheadBlocks enables aligned block read-ahead for cacheable small
+	// entries (used for high-latency S3 sources).
+	ReadAheadBlocks() bool
 }
 
 type localPackSource struct {
@@ -41,8 +44,9 @@ func newLocalPackSource(p string) *localPackSource {
 	return &localPackSource{path: p}
 }
 
-func (s *localPackSource) Identity() string { return "localpack|" + s.path }
-func (s *localPackSource) CacheFiles() bool { return false }
+func (s *localPackSource) Identity() string      { return "localpack|" + s.path }
+func (s *localPackSource) CacheFiles() bool      { return true }
+func (s *localPackSource) ReadAheadBlocks() bool { return false }
 
 func (s *localPackSource) stat() (os.FileInfo, error) {
 	st, err := os.Stat(s.path)
@@ -126,7 +130,8 @@ func newS3PackSource(svc *s3Service, bucket, key string) *s3PackSource {
 func (s *s3PackSource) Identity() string {
 	return "s3pack|" + s.bucket + "|" + s.key
 }
-func (s *s3PackSource) CacheFiles() bool { return true }
+func (s *s3PackSource) CacheFiles() bool      { return true }
+func (s *s3PackSource) ReadAheadBlocks() bool { return true }
 
 func (s *s3PackSource) CacheVersion(ctx context.Context) (string, error) {
 	return s.Identity(), nil
@@ -287,18 +292,19 @@ func normalizeIndexError(err error) error {
 	return fmt.Errorf("%w: %v", errPackCorrupt, err)
 }
 
-func loadPackIndex(ctx context.Context, src packSource, cache *packRuntimeCache) (*packIndex, error) {
+func loadPackIndexVersioned(ctx context.Context, src packSource, cache *packRuntimeCache) (*packIndex, string, error) {
 	ver, err := src.CacheVersion(ctx)
 	if err != nil {
-		return nil, err
+		return nil, "", err
 	}
 	if cache == nil {
-		return loadPackIndexUncached(ctx, src)
+		idx, err := loadPackIndexUncached(ctx, src)
+		return idx, ver, err
 	}
 	if idx, ok := cache.indexes.Get(ver); ok {
-		return idx, nil
+		return idx, ver, nil
 	}
-	return cache.indexFlight.Do(ver, func() (*packIndex, error) {
+	idx, err := cache.indexFlight.Do(ver, func() (*packIndex, error) {
 		if idx, ok := cache.indexes.Get(ver); ok {
 			return idx, nil
 		}
@@ -309,6 +315,15 @@ func loadPackIndex(ctx context.Context, src packSource, cache *packRuntimeCache)
 		cache.indexes.Put(ver, idx, idx.RawBytes+int64(len(idx.Dict)))
 		return idx, nil
 	})
+	if err != nil {
+		return nil, "", err
+	}
+	return idx, ver, nil
+}
+
+func loadPackIndex(ctx context.Context, src packSource, cache *packRuntimeCache) (*packIndex, error) {
+	idx, _, err := loadPackIndexVersioned(ctx, src, cache)
+	return idx, err
 }
 
 func loadPackIndexUncached(ctx context.Context, src packSource) (*packIndex, error) {
@@ -468,6 +483,21 @@ func (p *packGameFS) index(ctx context.Context) (*packIndex, error) {
 	return loadPackIndex(ctx, p.src, p.cache)
 }
 
+func (p *packGameFS) indexVersioned(ctx context.Context) (*packIndex, string, error) {
+	if p.loadIndexFunc != nil {
+		idx, err := p.loadIndexFunc(ctx)
+		if err != nil {
+			return nil, "", err
+		}
+		ver, err := p.src.CacheVersion(ctx)
+		if err != nil {
+			return nil, "", err
+		}
+		return idx, ver, nil
+	}
+	return loadPackIndexVersioned(ctx, p.src, p.cache)
+}
+
 func (p *packGameFS) entry(ctx context.Context, rel string) (*packEntry, *packIndex, error) {
 	clean, ok := cleanGameRel(rel)
 	if !ok || clean == "" {
@@ -551,6 +581,10 @@ func (p *packGameFS) Open(ctx context.Context, rel string, offset, length int64)
 }
 
 const (
+	// localPackCacheFileLimit caps decoded small-file caching for local packs;
+	// it shares the pack content cache with S3-backed packs.
+	localPackCacheFileLimit = 1 << 20
+
 	// S3 pack small-file read-ahead: a cacheable small entry miss fetches an
 	// aligned block covering neighboring entries when at least two cacheable
 	// entries fit inside it. This turns the many small Range GETs issued while
@@ -643,7 +677,7 @@ func entryDataFromBlock(idx *packIndex, e *packEntry, block []byte, blockStart i
 // readEntryForCache loads a full cacheable entry, optionally via a cached
 // aligned read-ahead block on S3-backed packs.
 func (p *packGameFS) readEntryForCache(ctx context.Context, ver string, idx *packIndex, e *packEntry) ([]byte, error) {
-	if p.cache != nil && p.cache.files != nil && p.cachedFileLimit > 0 &&
+	if p.src.ReadAheadBlocks() && p.cache != nil && p.cache.files != nil && p.cachedFileLimit > 0 &&
 		e.Size > 0 && e.Size <= p.cachedFileLimit {
 		if blockStart, blockLen, ok := p.readAheadBlock(idx, e); ok {
 			blockKey := fmt.Sprintf("%s|block|%d|%d", ver, blockStart, blockLen)
@@ -676,12 +710,16 @@ func (p *packGameFS) ReadFile(ctx context.Context, rel string, limit int64) ([]b
 	if limit <= 0 {
 		limit = defaultGameReadLimit
 	}
-	ver, err := p.src.CacheVersion(ctx)
+	clean, ok := cleanGameRel(rel)
+	if !ok || clean == "" {
+		return nil, errGameFileNotFound
+	}
+	idx, ver, err := p.indexVersioned(ctx)
 	if err != nil {
 		return nil, err
 	}
-	cacheKey := ver + "|files|" + rel
-	if p.src.CacheFiles() && p.cache != nil && p.cache.files != nil {
+	cacheKey := ver + "|files|" + clean
+	if p.src.CacheFiles() && p.cache != nil && p.cache.files != nil && p.cachedFileLimit > 0 {
 		if data, ok := p.cache.files.Get(cacheKey); ok {
 			if int64(len(data)) > limit {
 				data = data[:limit]
@@ -689,15 +727,15 @@ func (p *packGameFS) ReadFile(ctx context.Context, rel string, limit int64) ([]b
 			return data, nil
 		}
 	}
-	e, idx, err := p.entry(ctx, rel)
-	if err != nil {
-		return nil, err
+	e, ok := idx.Lookup(clean)
+	if !ok {
+		return nil, errGameFileNotFound
 	}
 	if e.Size <= 0 {
 		return []byte{}, nil
 	}
 	cacheable := p.src.CacheFiles() && p.cache != nil && p.cache.files != nil &&
-		e.Size <= limit && (p.cachedFileLimit <= 0 || e.Size <= p.cachedFileLimit)
+		p.cachedFileLimit > 0 && e.Size <= limit && e.Size <= p.cachedFileLimit
 	if cacheable {
 		data, err := p.cache.fileFlight.Do(cacheKey, func() ([]byte, error) {
 			if cached, ok := p.cache.files.Get(cacheKey); ok {
@@ -707,7 +745,7 @@ func (p *packGameFS) ReadFile(ctx context.Context, rel string, limit int64) ([]b
 			if err != nil {
 				return nil, err
 			}
-			p.cache.files.Put(cacheKey, append([]byte(nil), data...), int64(len(data)))
+			p.cache.files.Put(cacheKey, data, int64(len(data)))
 			return data, nil
 		})
 		if err != nil {

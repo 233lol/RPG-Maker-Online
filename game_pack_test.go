@@ -516,7 +516,8 @@ type readAheadCountingSource struct {
 	lengths []int64
 }
 
-func (c *readAheadCountingSource) CacheFiles() bool { return true }
+func (c *readAheadCountingSource) CacheFiles() bool      { return true }
+func (c *readAheadCountingSource) ReadAheadBlocks() bool { return true }
 
 func (c *readAheadCountingSource) OpenRange(ctx context.Context, off, length int64) (io.ReadCloser, error) {
 	c.mu.Lock()

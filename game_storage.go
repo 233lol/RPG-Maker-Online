@@ -420,10 +420,14 @@ func (a *App) gameStorageFor(g Game) (gameFS, error) {
 			return nil, errGameFileNotFound
 		}
 		src := newLocalPackSource(root)
-		if kind == storageKindTar() {
-			return newTarGameFS(src, a.packCache, webPrefix, 0), nil
+		fileLimit = int64(localPackCacheFileLimit)
+		if limit := a.cfg.s3CacheEntryLimit(); limit > 0 && limit < fileLimit {
+			fileLimit = limit
 		}
-		return newPackGameFS(src, a.packCache, webPrefix, 0), nil
+		if kind == storageKindTar() {
+			return newTarGameFS(src, a.packCache, webPrefix, fileLimit), nil
+		}
+		return newPackGameFS(src, a.packCache, webPrefix, fileLimit), nil
 	}
 	if normalizeStorageKind(g.StorageKind) == storageKindS3() {
 		if a.s3 == nil || !a.cfg.s3Configured() {
