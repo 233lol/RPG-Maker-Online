@@ -264,17 +264,20 @@ func PackToFile(ctx context.Context, srcPath, outPath string, opts packBuildOpti
 		return res, err
 	}
 	tmpPath := w.TmpPath
-	gfs := newPackGameFS(newLocalPackSource(tmpPath), nil, "", 0)
+	src := newLocalPackSource(tmpPath)
+	idx, err := loadPackIndex(ctx, src, nil)
+	if err != nil {
+		w.Abort()
+		return res, err
+	}
+	gfs := newPackGameFS(src, nil, "", 0)
+	gfs.loadIndexFunc = func(context.Context) (*packIndex, error) { return idx, nil }
 	meta, ok := detectGameFS(ctx, gfs, strings.TrimSuffix(filepath.Base(srcAbs), filepath.Ext(srcAbs)))
 	if !ok {
 		w.Abort()
 		return res, errPackNoGame
 	}
-	files, total, stored, err := packIndexDescription(tmpPath)
-	if err != nil {
-		w.Abort()
-		return res, err
-	}
+	files, total, stored := packIndexStats(idx)
 	if err := w.CommitTemp(); err != nil {
 		w.Abort()
 		return res, err

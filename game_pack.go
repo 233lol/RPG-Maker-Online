@@ -801,13 +801,22 @@ func packIndexDescription(packPath string) (files int, totalBytes int64, storedB
 	if err != nil {
 		return 0, 0, 0, err
 	}
+	files, totalBytes, storedBytes = packIndexStats(idx)
+	return files, totalBytes, storedBytes, nil
+}
+
+// packIndexStats computes entry and unique stored byte totals from an already
+// loaded index (deduplicated entries share one stored range).
+func packIndexStats(idx *packIndex) (files int, totalBytes int64, storedBytes int64) {
+	if idx == nil {
+		return 0, 0, 0
+	}
 	seenRanges := make(map[struct {
 		off  int64
 		size int64
 	}]bool, len(idx.Entries))
 	for i := range idx.Entries {
 		totalBytes += idx.Entries[i].Size
-		// Deduplicated entries share one stored range; count it once.
 		key := struct {
 			off  int64
 			size int64
@@ -818,7 +827,7 @@ func packIndexDescription(packPath string) (files int, totalBytes int64, storedB
 		}
 	}
 	storedBytes += int64(len(idx.Dict))
-	return len(idx.Entries), totalBytes, storedBytes, nil
+	return len(idx.Entries), totalBytes, storedBytes
 }
 
 // packPathDisplay formats the stored web root for admin display.

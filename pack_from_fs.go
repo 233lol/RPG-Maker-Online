@@ -181,17 +181,20 @@ func finishPackBuild(ctx context.Context, w *packWriter, outAbs string, res pack
 		return res, err
 	}
 	tmpPath := w.TmpPath
-	packFS := newPackGameFS(newLocalPackSource(tmpPath), nil, "", 0)
+	src := newLocalPackSource(tmpPath)
+	idx, err := loadPackIndex(ctx, src, nil)
+	if err != nil {
+		w.Abort()
+		return res, err
+	}
+	packFS := newPackGameFS(src, nil, "", 0)
+	packFS.loadIndexFunc = func(context.Context) (*packIndex, error) { return idx, nil }
 	meta, ok := detectGameFS(ctx, packFS, strings.TrimSuffix(filepath.Base(outAbs), filepath.Ext(outAbs)))
 	if !ok {
 		w.Abort()
 		return res, errPackNoGame
 	}
-	_, totalBytes, storedBytes, err := packIndexDescription(tmpPath)
-	if err != nil {
-		w.Abort()
-		return res, err
-	}
+	_, totalBytes, storedBytes := packIndexStats(idx)
 	if err := w.CommitTemp(); err != nil {
 		w.Abort()
 		return res, err
