@@ -177,7 +177,7 @@ func (a *App) serveStaticGameFile(w http.ResponseWriter, r *http.Request, gfs ga
 	// Files within the cache limit are read through the storage layer
 	// (including Range requests) so repeat requests are served locally instead
 	// of re-fetching from object storage.
-	if info.Size <= cacheLimit && (r.Method == http.MethodGet || r.Method == http.MethodHead) {
+	if info.Size <= cacheLimit && r.Method == http.MethodGet {
 		data, readErr := gfs.ReadFile(ctx, rootRel, cacheLimit)
 		if readErr == nil && int64(len(data)) == info.Size {
 			a.applySmallResponseTimeout(w)
@@ -207,8 +207,7 @@ func (a *App) serveStaticGameFile(w http.ResponseWriter, r *http.Request, gfs ga
 		h.Add("Vary", "Accept-Encoding")
 	}
 	if compressible && info.Size >= smallGzipThreshold && info.Size <= 32<<20 &&
-		acceptsGzip(r) && rangeHeader == "" &&
-		(r.Method == http.MethodGet || r.Method == http.MethodHead) {
+		acceptsGzip(r) && rangeHeader == "" && r.Method == http.MethodGet {
 		cacheKey := "static|" + cacheNS + "|" + rootRel + "|" + etag
 		if gz, ok := responseGzipCache.get(cacheKey); ok {
 			h.Set("Content-Encoding", "gzip")

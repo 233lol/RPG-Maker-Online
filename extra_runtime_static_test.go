@@ -12,6 +12,7 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
 )
@@ -677,4 +678,42 @@ func TestStatsStorageTOTPAndGroupsErrorBranches(t *testing.T) {
 		t.Fatalf("delete group status=%d body=%s", res.StatusCode, readBody(t, res))
 	}
 	res.Body.Close()
+}
+
+type headCountingFS struct {
+	gameFS
+	reads atomic.Int32
+	opens atomic.Int32
+}
+
+func (h *headCountingFS) ReadFile(ctx context.Context, rel string, limit int64) ([]byte, error) {
+	h.reads.Add(1)
+	return h.gameFS.ReadFile(ctx, rel, limit)
+}
+func (h *headCountingFS) Open(ctx context.Context, rel string, offset, length int64) (io.ReadCloser, gameFileInfo, error) {
+	h.opens.Add(1)
+	return h.gameFS.Open(ctx, rel, offset, length)
+}
+
+func TestServeStaticGameFileHeadDoesNotReadBody(t *testing.T) {
+	root := t.TempDir()
+	writeTestFile(t, root, "small.txt", []byte("hello-world"))
+	writeTestFile(t, root, "gzip.txt", bytes.Repeat([]byte("compress-me "), 100_000))
+	fs := &headCountingFS{gameFS: newLocalGameFS(root, "")}
+	app := &App{}
+	for _, rel := range []string{"small.txt", "gzip.txt"} {
+		req := httptest.NewRequest(http.MethodHead, "/"+rel, nil)
+		req.Header.Set("Accept-Encoding", "gzip")
+		rec := httptest.NewRecorder()
+		app.serveStaticGameFile(rec, req, fs, rel, rel, "test", "")
+		if rec.Code != http.StatusOK || rec.Body.Len() != 0 {
+			t.Fatalf("HEAD %s code=%d len=%d", rel, rec.Code, rec.Body.Len())
+		}
+		if got := rec.Header().Get("Content-Length"); got == "" {
+			t.Fatalf("HEAD %s missing Content-Length", rel)
+		}
+	}
+	if fs.reads.Load() != 0 || fs.opens.Load() != 0 {
+		t.Fatalf("HEAD triggered body read/open: reads=%d opens=%d", fs.reads.Load(), fs.opens.Load())
+	}
 }
