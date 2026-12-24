@@ -131,7 +131,7 @@ func loadTarIndex(ctx context.Context, src packSource, cache *packRuntimeCache) 
 		if err != nil {
 			return nil, err
 		}
-		cache.indexes.Put(key, idx, idx.RawBytes)
+		cache.indexes.Put(key, idx, packIndexCacheCost(idx))
 		return idx, nil
 	})
 }

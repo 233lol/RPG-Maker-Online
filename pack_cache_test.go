@@ -138,3 +138,18 @@ func TestLocalPackCacheHonorsLimit(t *testing.T) {
 		t.Fatal("file larger than per-entry cache limit should be re-read from source")
 	}
 }
+
+func TestPackIndexCacheCostIncludesEntryOverhead(t *testing.T) {
+	idx := &packIndex{
+		Entries:  []packEntry{{Name: "www/data/Map001.json"}},
+		RawBytes: 100,
+		Dict:     []byte("dict"),
+	}
+	cost := packIndexCacheCost(idx)
+	if cost < int64(64+len("www/data/Map001.json")+len("dict")) {
+		t.Fatalf("index cache cost = %d, expected entry struct overhead included", cost)
+	}
+	if packIndexCacheCost(nil) != 0 {
+		t.Fatal("nil index cost should be 0")
+	}
+}

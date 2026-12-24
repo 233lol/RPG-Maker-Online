@@ -159,6 +159,7 @@ func (s *s3PackSource) OpenRange(ctx context.Context, off, length int64) (io.Rea
 type packRuntimeCache struct {
 	indexes     *lruCache[string, *packIndex]
 	files       *lruCache[string, []byte]
+	blockSkip   *lruCache[string, struct{}]
 	indexFlight flightGroup[*packIndex]
 	fileFlight  flightGroup[[]byte]
 
@@ -168,9 +169,10 @@ type packRuntimeCache struct {
 
 func newPackRuntimeCache(cfg Config) *packRuntimeCache {
 	return &packRuntimeCache{
-		indexes:  newLRUCache[string, *packIndex](128, int64(packMaxIndexBytes), cfg.s3CacheTTL()),
-		files:    newLRUCache[string, []byte](8192, cfg.s3CacheBytes(), cfg.s3CacheTTL()),
-		decoders: map[string]*sync.Pool{},
+		indexes:   newLRUCache[string, *packIndex](128, int64(packMaxIndexBytes), cfg.s3CacheTTL()),
+		files:     newLRUCache[string, []byte](8192, cfg.s3CacheBytes(), cfg.s3CacheTTL()),
+		blockSkip: newLRUCache[string, struct{}](8192, 0, cfg.s3CacheTTL()),
+		decoders:  map[string]*sync.Pool{},
 	}
 }
 
@@ -183,6 +185,9 @@ func (c *packRuntimeCache) clear() {
 	}
 	if c.files != nil {
 		c.files.Clear()
+	}
+	if c.blockSkip != nil {
+		c.blockSkip.Clear()
 	}
 	c.decoderMu.Lock()
 	c.decoders = map[string]*sync.Pool{}
@@ -352,6 +357,23 @@ func normalizeIndexError(err error) error {
 	return fmt.Errorf("%w: %v", errPackCorrupt, err)
 }
 
+// packIndexCacheCost estimates the actual memory retained by a parsed index
+// (entry structs, their backing array and path strings) for LRU accounting.
+func packIndexCacheCost(idx *packIndex) int64 {
+	if idx == nil {
+		return 0
+	}
+	const entryStructBytes = 64
+	cost := int64(cap(idx.Entries))*entryStructBytes + int64(len(idx.Dict))
+	for i := range idx.Entries {
+		cost += int64(len(idx.Entries[i].Name))
+	}
+	if cost <= 0 {
+		cost = 1
+	}
+	return cost
+}
+
 func loadPackIndexVersioned(ctx context.Context, src packSource, cache *packRuntimeCache) (*packIndex, string, error) {
 	ver, err := src.CacheVersion(ctx)
 	if err != nil {
@@ -372,7 +394,7 @@ func loadPackIndexVersioned(ctx context.Context, src packSource, cache *packRunt
 		if err != nil {
 			return nil, err
 		}
-		cache.indexes.Put(ver, idx, idx.RawBytes+int64(len(idx.Dict)))
+		cache.indexes.Put(ver, idx, packIndexCacheCost(idx))
 		return idx, nil
 	})
 	if err != nil {
@@ -921,22 +943,27 @@ func (p *packGameFS) readEntryForCache(ctx context.Context, ver string, idx *pac
 			if block, hit := p.cache.files.Get(blockKey); hit {
 				return entryDataFromBlock(idx, e, block, blockStart)
 			}
-			if p.countCacheableEntriesInBlock(idx, blockStart, blockStart+blockLen, p.cachedFileLimit) >= packS3ReadAheadMinFiles {
-				block, err := p.cache.fileFlight.Do(blockKey, func() ([]byte, error) {
-					if cached, ok := p.cache.files.Get(blockKey); ok {
-						return cached, nil
-					}
-					data, err := readPackRange(ctx, p.src, blockStart, blockLen)
+			skipKey := fmt.Sprintf("%s|skipblock|%d|%d|%d", ver, blockStart, blockLen, p.cachedFileLimit)
+			if _, skip := p.cache.blockSkip.Get(skipKey); !skip {
+				if p.countCacheableEntriesInBlock(idx, blockStart, blockStart+blockLen, p.cachedFileLimit) < packS3ReadAheadMinFiles {
+					p.cache.blockSkip.Put(skipKey, struct{}{}, 0)
+				} else {
+					block, err := p.cache.fileFlight.Do(blockKey, func() ([]byte, error) {
+						if cached, ok := p.cache.files.Get(blockKey); ok {
+							return cached, nil
+						}
+						data, err := readPackRange(ctx, p.src, blockStart, blockLen)
+						if err != nil {
+							return nil, err
+						}
+						p.cache.files.Put(blockKey, data, int64(len(data)))
+						return data, nil
+					})
 					if err != nil {
 						return nil, err
 					}
-					p.cache.files.Put(blockKey, data, int64(len(data)))
-					return data, nil
-				})
-				if err != nil {
-					return nil, err
+					return entryDataFromBlock(idx, e, block, blockStart)
 				}
-				return entryDataFromBlock(idx, e, block, blockStart)
 			}
 		}
 	}
