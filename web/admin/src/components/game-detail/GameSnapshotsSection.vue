@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { computed, reactive, ref } from "vue";
 import { ElMessage, ElMessageBox } from "element-plus";
-import { Camera, Delete, Download, Files, Refresh, RefreshLeft } from "@element-plus/icons-vue";
+import { Camera, Delete, Download, Files, Refresh, RefreshLeft, Upload } from "@element-plus/icons-vue";
 import { api } from "../../api";
 import { usePagination } from "../../pagination";
 import type { GameDetail, Snapshot } from "../../types";
@@ -23,11 +23,36 @@ const saving = ref(false);
 const form = reactive({ name: "", note: "" });
 const busyId = ref<number | null>(null);
 const restoringId = ref<number | null>(null);
+const snapshotImportInput = ref<HTMLInputElement | null>(null);
+const snapshotImporting = ref(false);
 
 function openCreate() {
   form.name = "";
   form.note = "";
   dialogVisible.value = true;
+}
+
+function pickSnapshotImport() {
+  snapshotImportInput.value?.click();
+}
+
+async function onSnapshotImportSelected(event: Event) {
+  const input = event.target as HTMLInputElement;
+  const file = input.files?.[0];
+  input.value = "";
+  if (!file) return;
+  snapshotImporting.value = true;
+  try {
+    const fd = new FormData();
+    fd.append("file", file, file.name);
+    const res = await api<{ snapshot: Snapshot }>(`/games/${props.id}/snapshots/import`, { method: "POST", body: fd });
+    ElMessage.success(t("已导入快照：{name}", { name: res.snapshot.name }));
+    emit("changed");
+  } catch (e: any) {
+    ElMessage.error(e?.message || t("导入快照失败"));
+  } finally {
+    snapshotImporting.value = false;
+  }
 }
 
 async function createSnapshot() {
@@ -277,6 +302,17 @@ function compareWith(s: Snapshot) {
         </p>
       </div>
       <div class="section-actions">
+        <input
+          ref="snapshotImportInput"
+          type="file"
+          accept=".zip,application/zip"
+          class="hidden-input"
+          @change="onSnapshotImportSelected"
+        />
+        <el-button :loading="snapshotImporting" :title="t('从导出的快照 zip 恢复为新的快照')" @click="pickSnapshotImport">
+          <el-icon><Upload /></el-icon>
+          <span>{{ t("导入快照") }}</span>
+        </el-button>
         <el-button v-if="snapshots.length >= 2" plain @click="openCompare">
           <el-icon><Files /></el-icon>
           <span>{{ t("对比快照") }}</span>
@@ -429,6 +465,10 @@ function compareWith(s: Snapshot) {
 </template>
 
 <style scoped>
+.hidden-input {
+  display: none;
+}
+
 .snapshots-panel {
   padding: 22px 24px 24px;
   margin-bottom: 18px;

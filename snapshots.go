@@ -5,6 +5,7 @@ import (
 	"database/sql"
 	"errors"
 	"fmt"
+	"io"
 	"net/http"
 	"sort"
 	"strconv"
@@ -194,6 +195,77 @@ func (s *Store) createSnapshot(userID, gameID int64, name, note string, limit in
 			return err
 		}
 		snap = Snapshot{ID: id, Name: name, Note: note, FileCount: fileCount, TotalSize: total, Auto: auto, CreatedAt: ts}
+		return nil
+	})
+	if err != nil {
+		return Snapshot{}, err
+	}
+	return snap, nil
+}
+
+// ImportSnapshot creates a manual snapshot from imported save files (for
+// example a previously downloaded snapshot zip). It follows the same snapshot
+// limit/eviction rules as CreateSnapshot and stores file content in save_blobs.
+func (s *Store) ImportSnapshot(userID, gameID int64, name, note string, files []zipSaveEntry, limit int) (Snapshot, error) {
+	type preparedFile struct {
+		name string
+		sha  string
+		data []byte
+	}
+	seen := map[string]bool{}
+	prepared := make([]preparedFile, 0, len(files))
+	var total int64
+	for _, f := range files {
+		if f.Name == "" || seen[f.Name] || !validSaveName(f.Name) {
+			return Snapshot{}, fmt.Errorf("invalid snapshot file name: %q", f.Name)
+		}
+		seen[f.Name] = true
+		prepared = append(prepared, preparedFile{name: f.Name, sha: sha256bytes(f.Data), data: f.Data})
+		total += int64(len(f.Data))
+	}
+	if len(prepared) == 0 {
+		return Snapshot{}, errNoSaves
+	}
+	ts := now()
+	var snap Snapshot
+	err := s.withTx(func(tx *sql.Tx) error {
+		if err := s.lockUserTx(tx, userID); err != nil {
+			return err
+		}
+		if limit > 0 {
+			for {
+				var count int
+				if err := tx.QueryRow(`SELECT COUNT(*) FROM save_snapshots WHERE user_id=? AND game_id=?`, userID, gameID).Scan(&count); err != nil {
+					return err
+				}
+				if count < limit {
+					break
+				}
+				res, err := tx.Exec(`DELETE FROM save_snapshots WHERE id = (
+					SELECT id FROM save_snapshots WHERE user_id=? AND game_id=? AND auto=1 AND locked=0 ORDER BY id ASC LIMIT 1)`, userID, gameID)
+				if err != nil {
+					return err
+				}
+				if n, _ := res.RowsAffected(); n == 0 {
+					return errSnapshotLimit
+				}
+			}
+		}
+		var id int64
+		if err := tx.QueryRow(`INSERT INTO save_snapshots(user_id,game_id,name,note,file_count,total_size,auto,created_at)
+			VALUES(?,?,?,?,?,?,0,?) RETURNING id`, userID, gameID, name, note, len(prepared), total, ts).Scan(&id); err != nil {
+			return err
+		}
+		for _, f := range prepared {
+			if err := putBlobTx(tx, f.sha, f.data); err != nil {
+				return err
+			}
+			if _, err := tx.Exec(`INSERT INTO save_snapshot_files(snapshot_id,name,data,size,sha256,version) VALUES(?,?,?,?,?,?)`,
+				id, f.name, emptyBlob, len(f.data), f.sha, 0); err != nil {
+				return err
+			}
+		}
+		snap = Snapshot{ID: id, Name: name, Note: note, FileCount: len(prepared), TotalSize: total, Auto: false, CreatedAt: ts}
 		return nil
 	})
 	if err != nil {
@@ -755,6 +827,14 @@ func (a *App) handleSnapshots(w http.ResponseWriter, r *http.Request, gameID int
 		}
 		return
 	}
+	if parts[0] == "import" && len(parts) == 1 {
+		if r.Method != http.MethodPost {
+			writeError(w, 405, "method not allowed")
+			return
+		}
+		a.importSnapshot(w, r, u, gameID)
+		return
+	}
 	if parts[0] == "batch-delete" && len(parts) == 1 {
 		if r.Method != http.MethodPost {
 			writeError(w, 405, "method not allowed")
@@ -869,6 +949,106 @@ func (a *App) createSnapshot(w http.ResponseWriter, r *http.Request, u User, gam
 		return
 	}
 	a.audit(r, &u, "", "snapshot_create", fmt.Sprintf("游戏 #%d：创建快照 #%d（%s，%d 个文件）", gameID, snap.ID, snap.Name, snap.FileCount))
+	writeJSON(w, 201, map[string]any{"snapshot": snap})
+}
+
+// importSnapshot accepts a multipart upload containing a snapshot zip (the
+// same format as the snapshot download endpoint) and creates a new manual
+// snapshot from its save files.
+func (a *App) importSnapshot(w http.ResponseWriter, r *http.Request, u User, gameID int64) {
+	maxTotal := a.cfg.MaxSaveBytes * 20
+	const maxImportTotalBytes int64 = 128 << 20
+	if maxTotal > maxImportTotalBytes {
+		maxTotal = maxImportTotalBytes
+	}
+	if maxTotal < a.cfg.MaxSaveBytes {
+		maxTotal = a.cfg.MaxSaveBytes
+	}
+	r.Body = http.MaxBytesReader(w, r.Body, maxTotal)
+	mr, err := r.MultipartReader()
+	if err != nil {
+		writeError(w, 400, "请使用 multipart/form-data 上传快照 zip")
+		return
+	}
+	var name, note string
+	var files []zipSaveEntry
+	gotArchive := false
+	for count := 0; count < 20; count++ {
+		part, err := mr.NextPart()
+		if err == io.EOF {
+			break
+		}
+		if err != nil {
+			writeError(w, 413, "上传内容过大或格式错误")
+			return
+		}
+		field := part.FormName()
+		switch field {
+		case "name":
+			b, readErr := io.ReadAll(io.LimitReader(part, 1025))
+			part.Close()
+			if readErr != nil {
+				writeError(w, 400, "读取上传内容失败")
+				return
+			}
+			name = strings.TrimSpace(string(b))
+		case "note":
+			b, readErr := io.ReadAll(io.LimitReader(part, 4097))
+			part.Close()
+			if readErr != nil {
+				writeError(w, 400, "读取上传内容失败")
+				return
+			}
+			note = strings.TrimSpace(string(b))
+		default:
+			if gotArchive {
+				part.Close()
+				writeError(w, 400, "一次只能导入一个快照压缩包")
+				return
+			}
+			var collected []zipSaveEntry
+			_, status, msg := importZipFromReader(part, a.cfg.MaxSaveBytes, maxTotal, func(fileName string, data []byte) error {
+				collected = append(collected, zipSaveEntry{Name: fileName, Data: data})
+				return nil
+			})
+			part.Close()
+			if status != 0 {
+				writeError(w, status, msg)
+				return
+			}
+			if len(collected) == 0 {
+				writeError(w, 400, "快照压缩包中没有有效的存档文件")
+				return
+			}
+			files = collected
+			gotArchive = true
+		}
+	}
+	if !gotArchive || len(files) == 0 {
+		writeError(w, 400, "快照压缩包中没有有效的存档文件")
+		return
+	}
+	if name == "" {
+		name = "导入快照 " + time.Now().Format("2006-01-02 15:04:05")
+	}
+	if utf8.RuneCountInString(name) > 120 {
+		writeError(w, 400, "快照名称不能超过 120 个字符")
+		return
+	}
+	if utf8.RuneCountInString(note) > 500 {
+		writeError(w, 400, "快照备注不能超过 500 个字符")
+		return
+	}
+	snap, err := a.store.ImportSnapshot(u.ID, gameID, name, note, files, a.cfg.SnapshotLimit)
+	if errors.Is(err, errSnapshotLimit) {
+		writeError(w, 409, "快照数量已达上限（"+strconv.Itoa(a.cfg.SnapshotLimit)+" 个），请先删除旧快照")
+		return
+	}
+	if err != nil {
+		writeError(w, 500, "创建快照失败")
+		return
+	}
+	a.audit(r, &u, "", "snapshot_import", fmt.Sprintf("游戏 #%d：导入快照 #%d（%s，%d 个文件）", gameID, snap.ID, snap.Name, snap.FileCount))
 	writeJSON(w, 201, map[string]any{"snapshot": snap})
 }
 

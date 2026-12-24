@@ -36,6 +36,7 @@ const actionLabels: Record<string, string> = {
   save_delete: "删除存档",
   save_restore: "恢复历史版本",
   snapshot_create: "创建快照",
+  snapshot_import: "导入快照",
   snapshot_restore: "回滚快照",
   snapshot_delete: "删除快照",
   admin_save_delete: "管理员删除存档",

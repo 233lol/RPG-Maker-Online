@@ -1008,4 +1008,8 @@ export const en: Record<string, string> = {
   键值同步数据: "Synced key-value data",
   去重内容块: "Deduplicated blobs",
   "{n} 份内容": "{n} blobs",
+  导入快照: "Import snapshot",
+  "从导出的快照 zip 恢复为新的快照": "Restore an exported snapshot zip as a new snapshot",
+  "已导入快照：{name}": "Snapshot imported: {name}",
+  导入快照失败: "Failed to import snapshot",
 };

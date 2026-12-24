@@ -294,7 +294,9 @@ var errorTranslations = map[string]string{
 	`缺少或无效的分块偏移`:       `Missing or invalid chunk offset`,
 	`读取上传会话失败`:         `Failed to load upload session`, `加密数据库备份失败`: `Failed to encrypt database backup`,
 	`备份文件已加密，但服务器未配置备份密钥`:   `Backup file is encrypted, but no backup encryption key is configured on the server`,
-	`备份文件解密失败（密钥不正确或文件已损坏）`: `Failed to decrypt backup file (wrong key or corrupted file)`,
+	`备份文件解密失败（密钥不正确或文件已损坏）`: `Failed to decrypt backup file (wrong key or corrupted file)`, `请使用 multipart/form-data 上传快照 zip`: `Upload snapshot zip using multipart/form-data`,
+	`一次只能导入一个快照压缩包`:   `Only one snapshot archive can be imported at a time`,
+	`快照压缩包中没有有效的存档文件`: `The snapshot archive contains no valid save files`,
 }
 
 type errorPrefix struct{ zh, en string }
