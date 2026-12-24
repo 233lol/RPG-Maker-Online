@@ -455,15 +455,20 @@ func load7zIndexUncached(ctx context.Context, src packSource) (*packIndex, error
 func (p *packGameFS) sevenzipArchive(ctx context.Context, idx *packIndex) (*sevenzipArchive, func() error, error) {
 	meta := idx.Meta
 	version := idx.Version
-	if _, isS3 := p.src.(*s3PackSource); isS3 && p.cache != nil && p.cache.sevenz != nil && version != "" {
+	if p.cache != nil && p.cache.sevenz != nil && version != "" {
 		key := "7z|" + version
 		if archive, ok := p.cache.sevenz.Get(key); ok {
 			return archive, func() error { return nil }, nil
 		}
 		// The cached reader may outlive the request that created it, so it must
-		// not be bound to that request's cancellation/deadline.
+		// not be bound to that request's cancellation/deadline. Local files are
+		// kept open (closed by the runtime's file finalizer once evicted); S3
+		// sources use range reads.
 		readerCtx := context.WithoutCancel(ctx)
-		ra := newPackRangeReaderAt(readerCtx, p.src, version, meta.Size)
+		ra, _, err := openPackSourceReaderAt(readerCtx, p.src, meta, version)
+		if err != nil {
+			return nil, nil, err
+		}
 		zr, err := sevenzip.NewReader(ra, meta.Size)
 		if err != nil {
 			return nil, nil, normalizeIndexError(err)
