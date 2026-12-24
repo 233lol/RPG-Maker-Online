@@ -525,6 +525,7 @@ type ChunkedReader struct {
 	next       int
 	buf        []byte
 	pos        int
+	dec        *zstd.Decoder
 	closed     bool
 }
 
@@ -578,19 +579,28 @@ func (r *ChunkedReader) Read(p []byte) (int, error) {
 		}
 		compLen := int64(r.sizes[r.next])
 		lr := &io.LimitedReader{R: r.r, N: compLen}
-		dec, err := zstd.NewReader(lr, ZstdDecoderOptions(r.dict)...)
+		var err error
+		if r.dec == nil {
+			r.dec, err = zstd.NewReader(lr, ZstdDecoderOptions(r.dict)...)
+		} else {
+			err = r.dec.Reset(lr)
+		}
 		if err != nil {
 			return 0, fmt.Errorf("%w: %v", ErrCorrupt, err)
 		}
 		want := ChunkUncompressedLen(r.uncompSize, r.h.ChunkSize, r.next)
-		data, err := io.ReadAll(io.LimitReader(dec, want+1))
-		dec.Close()
+		data, err := io.ReadAll(io.LimitReader(r.dec, want+1))
 		if err == nil {
 			if _, drainErr := io.Copy(io.Discard, lr); drainErr != nil {
 				err = drainErr
 			}
 		}
+		if err == nil {
+			_ = r.dec.Reset(nil)
+		}
 		if err != nil {
+			r.dec.Close()
+			r.dec = nil
 			return 0, fmt.Errorf("%w: %v", ErrCorrupt, err)
 		}
 		if int64(len(data)) != want {
@@ -608,6 +618,10 @@ func (r *ChunkedReader) Read(p []byte) (int, error) {
 func (r *ChunkedReader) Close() error {
 	r.closed = true
 	r.buf = nil
+	if r.dec != nil {
+		r.dec.Close()
+		r.dec = nil
+	}
 	return nil
 }
 

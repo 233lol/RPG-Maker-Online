@@ -11,6 +11,7 @@ import (
 	"os"
 	"sort"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/klauspost/compress/zstd"
@@ -160,12 +161,16 @@ type packRuntimeCache struct {
 	files       *lruCache[string, []byte]
 	indexFlight flightGroup[*packIndex]
 	fileFlight  flightGroup[[]byte]
+
+	decoderMu sync.Mutex
+	decoders  map[string]*sync.Pool
 }
 
 func newPackRuntimeCache(cfg Config) *packRuntimeCache {
 	return &packRuntimeCache{
-		indexes: newLRUCache[string, *packIndex](128, int64(packMaxIndexBytes), cfg.s3CacheTTL()),
-		files:   newLRUCache[string, []byte](8192, cfg.s3CacheBytes(), cfg.s3CacheTTL()),
+		indexes:  newLRUCache[string, *packIndex](128, int64(packMaxIndexBytes), cfg.s3CacheTTL()),
+		files:    newLRUCache[string, []byte](8192, cfg.s3CacheBytes(), cfg.s3CacheTTL()),
+		decoders: map[string]*sync.Pool{},
 	}
 }
 
@@ -179,6 +184,61 @@ func (c *packRuntimeCache) clear() {
 	if c.files != nil {
 		c.files.Clear()
 	}
+	c.decoderMu.Lock()
+	c.decoders = map[string]*sync.Pool{}
+	c.decoderMu.Unlock()
+}
+
+func (c *packRuntimeCache) getDecoder(dict []byte) (*zstd.Decoder, error) {
+	if c == nil {
+		return nil, nil
+	}
+	key := string(dict)
+	c.decoderMu.Lock()
+	if c.decoders == nil {
+		c.decoders = map[string]*sync.Pool{}
+	}
+	pool := c.decoders[key]
+	if pool == nil {
+		dictCopy := append([]byte(nil), dict...)
+		pool = &sync.Pool{New: func() any {
+			dec, err := zstd.NewReader(nil, packZstdDecoderOptions(dictCopy)...)
+			if err != nil {
+				return err
+			}
+			return dec
+		}}
+		c.decoders[key] = pool
+	}
+	c.decoderMu.Unlock()
+	v := pool.Get()
+	if err, ok := v.(error); ok {
+		return nil, err
+	}
+	return v.(*zstd.Decoder), nil
+}
+
+func (c *packRuntimeCache) putDecoder(dict []byte, dec *zstd.Decoder) {
+	if dec == nil {
+		return
+	}
+	if c == nil {
+		dec.Close()
+		return
+	}
+	_ = dec.Reset(nil)
+	key := string(dict)
+	c.decoderMu.Lock()
+	if c.decoders == nil {
+		c.decoders = map[string]*sync.Pool{}
+	}
+	pool := c.decoders[key]
+	c.decoderMu.Unlock()
+	if pool == nil {
+		dec.Close()
+		return
+	}
+	pool.Put(dec)
 }
 
 func readPackRange(ctx context.Context, src packSource, off, length int64) ([]byte, error) {
@@ -589,6 +649,7 @@ func (p *packGameFS) readChunkedTable(ctx context.Context, e *packEntry) (packCh
 type packChunkedReader struct {
 	body       io.ReadCloser
 	dict       []byte
+	cache      *packRuntimeCache
 	h          packChunkHeader
 	sizes      []uint32
 	uncompSize int64
@@ -598,6 +659,7 @@ type packChunkedReader struct {
 	remaining  int64
 	buf        []byte
 	pos        int
+	dec        *zstd.Decoder
 	closed     bool
 }
 
@@ -614,20 +676,35 @@ func (r *packChunkedReader) Read(p []byte) (int, error) {
 		}
 		compLen := int64(r.sizes[r.next])
 		lr := &io.LimitedReader{R: r.body, N: compLen}
-		dec, err := zstd.NewReader(lr, packZstdDecoderOptions(r.dict)...)
+		var err error
+		if r.dec == nil && r.cache != nil {
+			r.dec, err = r.cache.getDecoder(r.dict)
+		}
+		if err != nil {
+			return 0, fmt.Errorf("%w: %v", errPackCorrupt, err)
+		}
+		if r.dec == nil {
+			r.dec, err = zstd.NewReader(lr, packZstdDecoderOptions(r.dict)...)
+		} else {
+			err = r.dec.Reset(lr)
+		}
 		if err != nil {
 			return 0, fmt.Errorf("%w: %v", errPackCorrupt, err)
 		}
 		chunkIdx := r.startChunk + r.next
 		want := packChunkUncompressedLen(r.uncompSize, r.h.ChunkSize, chunkIdx)
-		data, err := io.ReadAll(io.LimitReader(dec, want+1))
-		dec.Close()
+		data, err := io.ReadAll(io.LimitReader(r.dec, want+1))
 		if err == nil {
 			if _, drainErr := io.Copy(io.Discard, lr); drainErr != nil {
 				err = drainErr
 			}
 		}
+		if err == nil {
+			_ = r.dec.Reset(nil)
+		}
 		if err != nil {
+			r.dec.Close()
+			r.dec = nil
 			return 0, fmt.Errorf("%w: %v", errPackCorrupt, err)
 		}
 		if int64(len(data)) != want {
@@ -659,6 +736,14 @@ func (r *packChunkedReader) Close() error {
 		return nil
 	}
 	r.closed = true
+	if r.dec != nil {
+		if r.cache != nil {
+			r.cache.putDecoder(r.dict, r.dec)
+		} else {
+			r.dec.Close()
+		}
+		r.dec = nil
+	}
 	if r.body != nil {
 		return r.body.Close()
 	}
@@ -713,7 +798,7 @@ func (p *packGameFS) openChunkedEntry(ctx context.Context, idx *packIndex, e *pa
 		dict = idx.Dict
 	}
 	return &packChunkedReader{
-		body: body, dict: dict, h: h,
+		body: body, dict: dict, cache: p.cache, h: h,
 		sizes: sizes[first : last+1], uncompSize: e.Size,
 		startChunk: first, skip: offset - int64(first)*chunkSize,
 		remaining: length,
