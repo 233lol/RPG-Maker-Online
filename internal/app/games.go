@@ -1467,6 +1467,11 @@ func (a *App) RefreshGame(id int64) (Game, error) {
 		if err != nil {
 			return g, errors.New("原目录中已找不到可识别的游戏文件")
 		}
+		if g.BackendID > 0 || isSMBLocalPath(g.RootPath) {
+			if st, statErr := os.Stat(root); statErr != nil || !st.IsDir() {
+				return g, fmt.Errorf("%w: %v", errStorageUnavailable, statErr)
+			}
+		}
 		meta, ok = detectGameFS(context.Background(), newLocalGameFS(root, ""), filepath.Base(root))
 		if !ok {
 			return g, errors.New("原目录中已找不到可识别的游戏文件")

@@ -1106,7 +1106,7 @@ func (a *App) handleAdminCheckStorage(w http.ResponseWriter, r *http.Request, ad
 	if _, err := gfs.Stat(ctx, indexRel); err != nil {
 		if isStorageUnavailable(err) {
 			log.Printf("storage check failed for game #%d: %v", id, err)
-			resp.Error = "存储暂时不可用"
+			resp.Error = "无法访问该存储源"
 			writeJSON(w, 200, resp)
 			return
 		}
@@ -1116,7 +1116,7 @@ func (a *App) handleAdminCheckStorage(w http.ResponseWriter, r *http.Request, ad
 	if _, err := gfs.Stat(ctx, coreRel); err != nil {
 		if isStorageUnavailable(err) {
 			log.Printf("storage check failed for game #%d: %v", id, err)
-			resp.Error = "存储暂时不可用"
+			resp.Error = "无法访问该存储源"
 			writeJSON(w, 200, resp)
 			return
 		}

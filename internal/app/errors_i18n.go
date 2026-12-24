@@ -339,6 +339,7 @@ var errorTranslations = map[string]string{
 	`目录必须位于该本地存储后端根目录内`:                       `Directory must be inside this local storage backend root`,
 	`目录前缀必须位于该存储后端的前缀范围内`:                     `Directory prefix must be inside this storage backend prefix`,
 	`无效的对象存储地址或与配置的桶不一致`:                      `Invalid object storage address or it does not match the configured bucket`,
+	`存储源中找不到游戏首页文件：`:                          `Game index file not found in the storage source: `,
 	`不支持的下载格式（可用 zip / rmopk）`:                `Unsupported download format (use zip or rmopk)`,
 	`游戏目录中没有可下载的运行文件`:                         `The game directory has no runtime files to download`,
 	`游戏文件不存在`:                                 `Game files not found`,

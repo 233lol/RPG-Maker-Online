@@ -94,12 +94,12 @@ func (a *App) listGames(w http.ResponseWriter, u User) {
 			"id": g.ID, "key": g.Key, "name": g.Name, "engine": g.Engine,
 			"title": g.Title, "version": g.Version, "description": g.Description,
 			"tags": g.Tags, "enabled": g.Enabled, "access_mode": g.AccessMode,
-			"storage_kind": normalizeStorageKind(g.StorageKind),
-			"has_icon":     g.IconPath != "" || card.HasCover,
+			"storage_kind":       normalizeStorageKind(g.StorageKind),
+			"has_icon":           g.IconPath != "" || card.HasCover,
 			"storage_backend_id": g.BackendID,
 			"smb": (normalizeStorageKind(g.StorageKind) == storageKindSMB() ||
 				(normalizeStorageKind(g.StorageKind) == storageKindLocal() && isSMBLocalPath(g.RootPath))),
-			"favorite":     card.Favorite, "last_played_at": card.LastPlayedAt, "play_count": card.PlayCount,
+			"favorite": card.Favorite, "last_played_at": card.LastPlayedAt, "play_count": card.PlayCount,
 			"playtime_seconds": card.PlaytimeSeconds,
 			"save_count":       card.SaveCount, "save_bytes": card.SaveBytes,
 			"rating_avg": card.RatingAvg, "rating_count": card.RatingCount,
@@ -279,7 +279,7 @@ func storageStatusMessage(err error) string {
 	case errors.Is(err, errStorageBackendDisabled):
 		return "存储后端已停用"
 	case errors.Is(err, errStorageUnavailable):
-		return "对象存储暂时不可用"
+		return "无法访问该存储源"
 	default:
 		return "游戏存储不可用"
 	}
@@ -295,9 +295,12 @@ func (a *App) gameStorageStatus(g Game) (bool, error) {
 			return st.IsDir(), nil
 		}
 		if errors.Is(err, os.ErrNotExist) {
+			if g.BackendID > 0 || isSMBLocalPath(g.RootPath) {
+				return false, fmt.Errorf("%w: %v", errStorageUnavailable, err)
+			}
 			return false, nil
 		}
-		return false, fmt.Errorf("无法访问游戏目录：%v", err)
+		return false, fmt.Errorf("%w: 无法访问游戏目录：%v", errStorageUnavailable, err)
 	}
 	gfs, err := a.gameStorageFor(g)
 	if err != nil {
@@ -359,7 +362,7 @@ func (a *App) handleGameIcon(w http.ResponseWriter, r *http.Request, id int64) {
 	if err != nil {
 		if isStorageUnavailable(err) {
 			log.Printf("game storage unavailable reading icon for %s: %v", g.Key, err)
-			writeError(w, 503, "对象存储暂时不可用")
+			writeError(w, 503, "无法访问该存储源")
 			return
 		}
 		writeError(w, 404, "icon missing")
@@ -370,7 +373,7 @@ func (a *App) handleGameIcon(w http.ResponseWriter, r *http.Request, id int64) {
 	if err != nil {
 		if isStorageUnavailable(err) {
 			log.Printf("game storage error reading icon for %s: %v", g.Key, err)
-			writeError(w, 503, "对象存储暂时不可用")
+			writeError(w, 503, "无法访问该存储源")
 			return
 		}
 		writeError(w, 404, "icon missing")
@@ -383,7 +386,7 @@ func (a *App) handleGameIcon(w http.ResponseWriter, r *http.Request, id int64) {
 	data, err := gfs.ReadFile(ctx, g.IconPath, 8<<20)
 	if err != nil {
 		if isStorageUnavailable(err) {
-			writeError(w, 503, "对象存储暂时不可用")
+			writeError(w, 503, "无法访问该存储源")
 			return
 		}
 		writeError(w, 404, "icon missing")
@@ -432,10 +435,10 @@ func (a *App) handleLaunch(w http.ResponseWriter, r *http.Request) {
 				if storageErrorIsNotFound(err) {
 					writeError(w, 409, "游戏压缩包不存在："+g.RootPath)
 				} else {
-					writeError(w, 503, "游戏压缩包存储暂时不可用")
+					writeError(w, 503, "无法访问该存储源")
 				}
 			} else {
-				writeError(w, 503, "对象存储暂时不可用")
+				writeError(w, 503, "无法访问该存储源")
 			}
 			return
 		}
@@ -446,20 +449,24 @@ func (a *App) handleLaunch(w http.ResponseWriter, r *http.Request) {
 				if isPack {
 					writeError(w, 409, "游戏压缩包中找不到游戏首页文件："+g.RootPath)
 				} else {
-					writeError(w, 409, "对象存储中找不到游戏首页文件："+g.RootPath)
+					writeError(w, 409, "存储源中找不到游戏首页文件："+g.RootPath)
 				}
 				return
 			}
 			log.Printf("game storage launch check failed for %s: %v", g.Key, err)
 			if isPack {
-				writeError(w, 503, "游戏压缩包存储暂时不可用")
+				writeError(w, 503, "无法访问该存储源")
 			} else {
-				writeError(w, 503, "对象存储暂时不可用")
+				writeError(w, 503, "无法访问该存储源")
 			}
 			return
 		}
 	} else if !dirExists(g.RootPath) {
-		writeError(w, 409, "游戏原目录不存在："+g.RootPath)
+		if g.BackendID > 0 || isSMBLocalPath(g.RootPath) {
+			writeError(w, 503, "无法访问该存储源")
+		} else {
+			writeError(w, 409, "游戏原目录不存在："+g.RootPath)
+		}
 		return
 	}
 	ticket := randomToken(32)

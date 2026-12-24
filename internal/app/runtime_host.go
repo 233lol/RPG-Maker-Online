@@ -181,7 +181,7 @@ func (a *App) serveInjectedIndex(w http.ResponseWriter, r *http.Request, g Game,
 	if err != nil {
 		if isStorageUnavailable(err) {
 			log.Printf("game storage unavailable for %s: %v", g.Key, err)
-			http.Error(w, "对象存储暂时不可用", http.StatusServiceUnavailable)
+			http.Error(w, "无法访问该存储源", http.StatusServiceUnavailable)
 			return
 		}
 		http.Error(w, "游戏目录不可用", http.StatusNotFound)
@@ -197,7 +197,7 @@ func (a *App) serveInjectedIndex(w http.ResponseWriter, r *http.Request, g Game,
 		}
 		if isStorageUnavailable(err) {
 			log.Printf("read index.html failed for %s: %v", g.Key, err)
-			http.Error(w, "对象存储暂时不可用", http.StatusServiceUnavailable)
+			http.Error(w, "无法访问该存储源", http.StatusServiceUnavailable)
 			return
 		}
 		http.Error(w, "读取 index.html 失败", http.StatusInternalServerError)

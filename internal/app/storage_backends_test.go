@@ -182,10 +182,10 @@ func TestMultipleS3BackendsScanRegisterUploadAndServe(t *testing.T) {
 	fake, srv := newFakeS3(t, "custom-bucket")
 	prefix := "games/mzgame"
 	seed := map[string]string{
-		"package.json":    `{"name":"custommz","version":"4.0.0"}`,
-		"index.html":      `<!doctype html><html><head><title>Custom</title></head><body><script src="js/rmmz_core.js"></script></body></html>`,
-		"js/rmmz_core.js": "window.RPGMAKER_NAME='MZ';",
-		"css/style.css":   "body{color:red}",
+		"package.json":     `{"name":"custommz","version":"4.0.0"}`,
+		"index.html":       `<!doctype html><html><head><title>Custom</title></head><body><script src="js/rmmz_core.js"></script></body></html>`,
+		"js/rmmz_core.js":  "window.RPGMAKER_NAME='MZ';",
+		"css/style.css":    "body{color:red}",
 		"data/System.json": `{"gameTitle":"自定义后端游戏"}`,
 		"icon/icon.png":    "\x89PNG\r\n\x1a\ncustom-icon",
 	}

@@ -41,7 +41,7 @@ func writeStorageError(w http.ResponseWriter, r *http.Request, rel string, err e
 	}
 	if isStorageUnavailable(err) {
 		log.Printf("game storage error reading %q: %v", rel, err)
-		http.Error(w, "游戏存储暂时不可用", http.StatusServiceUnavailable)
+		http.Error(w, "无法访问该存储源", http.StatusServiceUnavailable)
 		return
 	}
 	log.Printf("game file read error %q: %v", rel, err)
@@ -250,7 +250,7 @@ func (a *App) serveStaticGameFile(w http.ResponseWriter, r *http.Request, gfs ga
 			}
 			if isStorageUnavailable(readErr) {
 				log.Printf("game storage error reading %q: %v", rootRel, readErr)
-				http.Error(w, "游戏存储暂时不可用", http.StatusServiceUnavailable)
+				http.Error(w, "无法访问该存储源", http.StatusServiceUnavailable)
 				return
 			}
 		}
@@ -397,7 +397,7 @@ func (a *App) serveGameAsset(w http.ResponseWriter, r *http.Request, g Game, u U
 	if err != nil {
 		if isStorageUnavailable(err) {
 			log.Printf("game storage unavailable for %s: %v", g.Key, err)
-			http.Error(w, "对象存储暂时不可用", http.StatusServiceUnavailable)
+			http.Error(w, "无法访问该存储源", http.StatusServiceUnavailable)
 			return
 		}
 		http.NotFound(w, r)

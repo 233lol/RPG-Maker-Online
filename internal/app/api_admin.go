@@ -258,7 +258,7 @@ func (a *App) writeStorageScanError(w http.ResponseWriter, label string, backend
 		writeError(w, 400, "存储后端已停用")
 	case isStorageUnavailable(err):
 		log.Printf("%s scan failed (backend %d): %v", label, backendID, err)
-		writeError(w, 503, "存储后端暂时不可用")
+		writeError(w, 503, "无法访问该存储源")
 	default:
 		writeError(w, 400, err.Error())
 	}
@@ -443,7 +443,7 @@ func (a *App) apiAdminGame(w http.ResponseWriter, r *http.Request, admin User, r
 			}
 			if isStorageUnavailable(err) {
 				log.Printf("refresh game #%d failed: %v", id, err)
-				writeError(w, 503, "对象存储暂时不可用")
+				writeError(w, 503, "无法访问该存储源")
 				return
 			}
 			writeError(w, 400, err.Error())

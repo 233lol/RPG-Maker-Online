@@ -154,7 +154,7 @@ func (a *App) handleRuntimeAPI(w http.ResponseWriter, r *http.Request, g Game) {
 		if err != nil {
 			if isStorageUnavailable(err) {
 				log.Printf("game storage unavailable listing assets for %s: %v", g.Key, err)
-				writeError(w, 503, "对象存储暂时不可用")
+				writeError(w, 503, "无法访问该存储源")
 				return
 			}
 			writeError(w, 404, "游戏目录不可用")
@@ -169,7 +169,7 @@ func (a *App) handleRuntimeAPI(w http.ResponseWriter, r *http.Request, g Game) {
 			}
 			if isStorageUnavailable(err) {
 				log.Printf("game storage list error for %s: %v", g.Key, err)
-				writeError(w, 503, "对象存储暂时不可用")
+				writeError(w, 503, "无法访问该存储源")
 				return
 			}
 			writeError(w, 500, "读取目录失败")

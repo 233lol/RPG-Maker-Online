@@ -289,7 +289,7 @@ func (a *App) writePackStartError(w http.ResponseWriter, err error) {
 		errors.Is(err, errStorageBackendDisabled):
 		a.writeBackendResolveError(w, err)
 	case isStorageUnavailable(err):
-		writeError(w, 503, "存储后端暂时不可用")
+		writeError(w, 503, "无法访问该存储源")
 	default:
 		writeError(w, 400, err.Error())
 	}
@@ -362,7 +362,11 @@ func (a *App) handleAdminPackGame(w http.ResponseWriter, r *http.Request, admin 
 	var gfs gameFS
 	if sourceIsLocalDir {
 		if !dirExists(g.RootPath) {
-			writeError(w, 409, "游戏原目录不存在："+g.RootPath)
+			if g.BackendID > 0 || isSMBLocalPath(g.RootPath) {
+				writeError(w, 503, "无法访问该存储源")
+			} else {
+				writeError(w, 409, "游戏原目录不存在："+g.RootPath)
+			}
 			return
 		}
 	} else {

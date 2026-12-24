@@ -29,7 +29,7 @@ type gameDirEntry struct {
 
 var (
 	errGameFileNotFound           = errors.New("game file not found")
-	errStorageUnavailable         = errors.New("对象存储暂时不可用")
+	errStorageUnavailable         = errors.New("无法访问该存储源")
 	errObjectStorageNotConfigured = errors.New("对象存储未配置")
 )
 
@@ -247,7 +247,10 @@ func (l *localGameFS) openFile(rel string) (*os.File, *os.Root, gameFileInfo, er
 	}
 	root, err := os.OpenRoot(l.rootPath)
 	if err != nil {
-		return nil, nil, gameFileInfo{}, localStorageFileError(err)
+		// Any failure opening the game root itself (missing/unmounted share,
+		// permission problem, ...) is a source availability error, not a
+		// missing file inside the game.
+		return nil, nil, gameFileInfo{}, fmt.Errorf("%w: %v", errStorageUnavailable, err)
 	}
 	f, err := root.Open(filepath.FromSlash(clean))
 	if err != nil {
@@ -346,7 +349,7 @@ func (l *localGameFS) List(ctx context.Context, rel string) ([]gameDirEntry, err
 	}
 	root, err := os.OpenRoot(l.rootPath)
 	if err != nil {
-		return nil, localStorageFileError(err)
+		return nil, fmt.Errorf("%w: %v", errStorageUnavailable, err)
 	}
 	defer root.Close()
 	name := filepath.FromSlash(clean)

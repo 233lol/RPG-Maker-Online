@@ -785,7 +785,7 @@ watch(
       }}
     </p>
     <p v-else-if="detail.storage_error" class="storage-check-line">
-      {{ t("存储状态：{error}", { error: detail.storage_error }) }}
+      {{ t("存储状态：{error}", { error: t(detail.storage_error) }) }}
     </p>
     <p v-if="isS3" class="storage-switch-note">
       {{ t("该游戏当前从对象存储读取文件资源；本地原目录已保留但不再被读取，云端存档仍保存在服务器数据库中。") }}

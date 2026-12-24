@@ -528,7 +528,7 @@ func (a *App) writeBackendResolveError(w http.ResponseWriter, err error) {
 	case errors.Is(err, errStorageBackendDisabled):
 		writeError(w, 400, "存储后端已停用")
 	default:
-		writeError(w, 503, "存储后端暂时不可用")
+		writeError(w, 503, "无法访问该存储源")
 	}
 }
 
