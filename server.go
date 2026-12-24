@@ -430,7 +430,7 @@ func main() {
 	if err := os.MkdirAll(cfg.DataDir, 0o755); err != nil {
 		log.Fatalf("create data dir: %v", err)
 	}
-	store, err := OpenStoreWithOptions(cfg.DataDir, cfg.DatabaseURL, StoreOptions{ReadConns: cfg.DBReadConns})
+	store, err := OpenStoreWithOptions(cfg.DataDir, cfg.DatabaseURL, StoreOptions{ReadConns: cfg.DBReadConns, WriteConns: cfg.DBWriteConns})
 	if err != nil {
 		log.Fatalf("open database: %v", err)
 	}

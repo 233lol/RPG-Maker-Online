@@ -1,6 +1,7 @@
 package main
 
 import (
+	"context"
 	"database/sql"
 	"errors"
 	"fmt"
@@ -42,16 +43,22 @@ func defaultStorageLimits() StorageLimits {
 }
 
 const (
-	defaultDBReadConns = 4
-	maxDBReadConns     = 64
+	defaultDBReadConns  = 4
+	maxDBReadConns      = 64
+	defaultDBWriteConns = 4
+	maxDBWriteConns     = 32
 )
 
-// StoreOptions tunes optional store behavior such as the dedicated read pool.
+// StoreOptions tunes optional store behavior such as the connection pools.
 type StoreOptions struct {
 	// ReadConns is the size of the dedicated read-only connection pool. Values
-	// <= 1 disable the pool and route reads through the serialized write
-	// connection (the historical behavior).
+	// <= 1 disable the pool and route reads through the write connection
+	// (the historical behavior).
 	ReadConns int
+	// WriteConns is the size of the PostgreSQL write connection pool. SQLite
+	// always keeps a single write connection. Values <= 1 serialize all
+	// PostgreSQL write transactions on one connection.
+	WriteConns int
 }
 
 type Store struct {
@@ -60,6 +67,10 @@ type Store struct {
 	dbPath string
 	driver string
 	dbURL  string
+
+	// txGate lets backup restore pause every write transaction while swapping
+	// tables. Normal write transactions only take the read lock.
+	txGate sync.RWMutex
 
 	storageLimits StorageLimits
 
@@ -203,19 +214,26 @@ func OpenStore(dataDir string) (*Store, error) {
 // or a PostgreSQL database when databaseURL begins with postgres:// or
 // postgresql:// using the default read pool configuration.
 func OpenStoreWithURL(dataDir, databaseURL string) (*Store, error) {
-	return OpenStoreWithOptions(dataDir, databaseURL, StoreOptions{ReadConns: defaultDBReadConns})
+	return OpenStoreWithOptions(dataDir, databaseURL, StoreOptions{ReadConns: defaultDBReadConns, WriteConns: defaultDBWriteConns})
 }
 
-// OpenStoreWithOptions opens the store with explicit pool tuning. Writes always
-// use a single serialized connection to preserve optimistic-concurrency,
-// quota and snapshot transaction semantics. Pure reads can use a separate pool
-// so they no longer queue behind each other or behind writes.
+// OpenStoreWithOptions opens the store with explicit pool tuning. SQLite keeps
+// one write connection. PostgreSQL can use a write pool because write
+// transactions take per-scope advisory locks (users, games, access admin) to
+// preserve optimistic-concurrency, quota and snapshot semantics while writes
+// for different users proceed in parallel. Pure reads use a separate pool.
 func OpenStoreWithOptions(dataDir, databaseURL string, opts StoreOptions) (*Store, error) {
 	if opts.ReadConns < 1 {
 		opts.ReadConns = 1
 	}
 	if opts.ReadConns > maxDBReadConns {
 		opts.ReadConns = maxDBReadConns
+	}
+	if opts.WriteConns < 1 {
+		opts.WriteConns = 1
+	}
+	if opts.WriteConns > maxDBWriteConns {
+		opts.WriteConns = maxDBWriteConns
 	}
 	if err := os.MkdirAll(dataDir, 0o755); err != nil {
 		return nil, err
@@ -232,7 +250,7 @@ func OpenStoreWithOptions(dataDir, databaseURL string, opts StoreOptions) (*Stor
 			return nil, fmt.Errorf("unsupported database URL: only postgres:// or postgresql:// URLs are supported")
 		}
 		driver = "postgres"
-		db, err = openPostgresDB(databaseURL)
+		db, err = openPostgresDB(databaseURL, opts.WriteConns)
 		if err != nil {
 			return nil, err
 		}
@@ -289,6 +307,75 @@ func (s *Store) rdb() *sql.DB {
 		return s.readDB
 	}
 	return s.db
+}
+
+// withTx runs fn inside a write transaction and commits it when fn returns
+// nil. On PostgreSQL callers must take the advisory lock for every resource
+// they read-then-write (lockUserTx, lockGameTx, lockAccessTx) at the start of
+// fn so concurrent write transactions preserve the same serialization rules
+// as SQLite's single connection.
+func (s *Store) withTx(fn func(tx *sql.Tx) error) error {
+	s.txGate.RLock()
+	defer s.txGate.RUnlock()
+	tx, err := s.db.Begin()
+	if err != nil {
+		return err
+	}
+	defer tx.Rollback()
+	if err := fn(tx); err != nil {
+		return err
+	}
+	return tx.Commit()
+}
+
+// beginReadTx starts a consistent read transaction. PostgreSQL uses a
+// repeatable-read snapshot so multi-query payloads (boot data, backups) stay
+// internally consistent even while concurrent writes commit.
+func (s *Store) beginReadTx() (*sql.Tx, error) {
+	if s.isPostgres() {
+		return s.rdb().BeginTx(context.Background(), &sql.TxOptions{
+			Isolation: sql.LevelRepeatableRead,
+			ReadOnly:  true,
+		})
+	}
+	return s.rdb().Begin()
+}
+
+const (
+	lockScopeUser   int64 = 1
+	lockScopeGame   int64 = 2
+	lockScopeAccess int64 = 3
+)
+
+// advisoryLockKey packs a scope and a positive resource id into one 64-bit
+// PostgreSQL advisory lock key.
+func advisoryLockKey(scope, id int64) int64 {
+	return (scope << 48) | (id & 0xFFFFFFFFFFFF)
+}
+
+// lockTx takes a transaction-scoped PostgreSQL advisory lock. SQLite already
+// serializes writers through its single write connection, so this is a no-op
+// there. Locks are released automatically at commit or rollback.
+func (s *Store) lockTx(tx *sql.Tx, scope, id int64) error {
+	if !s.isPostgres() {
+		return nil
+	}
+	_, err := tx.Exec(`SELECT pg_advisory_xact_lock(?)`, advisoryLockKey(scope, id))
+	return err
+}
+
+func (s *Store) lockUserTx(tx *sql.Tx, userID int64) error {
+	return s.lockTx(tx, lockScopeUser, userID)
+}
+
+func (s *Store) lockGameTx(tx *sql.Tx, gameID int64) error {
+	return s.lockTx(tx, lockScopeGame, gameID)
+}
+
+// lockAccessTx serializes global access-control mutations such as user group
+// membership and game access policy changes.
+func (s *Store) lockAccessTx(tx *sql.Tx) error {
+	return s.lockTx(tx, lockScopeAccess, 0)
 }
 
 // setBootInvalidator registers the callback used to drop cached boot payloads.
@@ -921,7 +1008,13 @@ func (s *Store) UserUsage() (map[int64][2]int64, error) {
 }
 
 func (s *Store) DeleteUser(id int64) error {
-	_, err := s.db.Exec(`DELETE FROM users WHERE id=?`, id)
+	err := s.withTx(func(tx *sql.Tx) error {
+		if err := s.lockUserTx(tx, id); err != nil {
+			return err
+		}
+		_, err := tx.Exec(`DELETE FROM users WHERE id=?`, id)
+		return err
+	})
 	if err == nil {
 		s.clearRuntimeSessionCache()
 	}

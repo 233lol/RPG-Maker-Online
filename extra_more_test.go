@@ -196,13 +196,21 @@ func TestPostgresDriverWrapper(t *testing.T) {
 }
 
 func TestPostgresOpenHelpers(t *testing.T) {
-	db, err := openPostgresDB("postgres://user:pass@127.0.0.1:1/db?sslmode=disable")
+	db, err := openPostgresDB("postgres://user:pass@127.0.0.1:1/db?sslmode=disable", 1)
 	if err != nil {
 		t.Fatal(err)
 	}
 	if got := db.Stats().MaxOpenConnections; got != 1 {
 		t.Fatalf("write pool max conns = %d", got)
 	}
+	db2, err := openPostgresDB("postgres://user:pass@127.0.0.1:1/db?sslmode=disable", 5)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := db2.Stats().MaxOpenConnections; got != 5 {
+		t.Fatalf("write pool max conns = %d", got)
+	}
+	_ = db2.Close()
 	_ = db.Close()
 	readDB, err := openPostgresReadDB("postgres://user:pass@127.0.0.1:1/db?sslmode=disable", 3)
 	if err != nil {

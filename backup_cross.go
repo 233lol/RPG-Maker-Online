@@ -164,8 +164,7 @@ func (s *Store) backupPostgresToSQLite(path string) error {
 	if _, err := os.Stat(path); err == nil {
 		return fmt.Errorf("backup destination already exists: %s", path)
 	}
-	ctx := context.Background()
-	readTx, err := s.rdb().BeginTx(ctx, nil)
+	readTx, err := s.beginReadTx()
 	if err != nil {
 		return err
 	}

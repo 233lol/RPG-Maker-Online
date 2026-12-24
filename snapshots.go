@@ -140,64 +140,66 @@ func (s *Store) CreateSnapshot(userID, gameID int64, name, note string, limit in
 }
 
 func (s *Store) createSnapshot(userID, gameID int64, name, note string, limit int, auto bool, ts int64) (Snapshot, error) {
-	tx, err := s.db.Begin()
+	var snap Snapshot
+	err := s.withTx(func(tx *sql.Tx) error {
+		if err := s.lockUserTx(tx, userID); err != nil {
+			return err
+		}
+		if limit > 0 {
+			for {
+				var count int
+				if err := tx.QueryRow(`SELECT COUNT(*) FROM save_snapshots WHERE user_id=? AND game_id=?`, userID, gameID).Scan(&count); err != nil {
+					return err
+				}
+				if count < limit {
+					break
+				}
+				res, err := tx.Exec(`DELETE FROM save_snapshots WHERE id = (
+					SELECT id FROM save_snapshots WHERE user_id=? AND game_id=? AND auto=1 AND locked=0 ORDER BY id ASC LIMIT 1)`, userID, gameID)
+				if err != nil {
+					return err
+				}
+				if n, _ := res.RowsAffected(); n == 0 {
+					return errSnapshotLimit
+				}
+			}
+		}
+
+		// Copy legacy inline data (if any) into save_blobs before linking rows.
+		if _, err := tx.Exec(`INSERT INTO save_blobs(sha256,data,size)
+			SELECT sha256,data,size FROM save_files
+			WHERE user_id=? AND game_id=? AND deleted_at IS NULL AND length(data)>0
+			ON CONFLICT(sha256) DO NOTHING`, userID, gameID); err != nil {
+			return err
+		}
+		var fileCount int
+		var total int64
+		if err := tx.QueryRow(`SELECT COUNT(*),COALESCE(SUM(size),0) FROM save_files
+			WHERE user_id=? AND game_id=? AND deleted_at IS NULL`, userID, gameID).Scan(&fileCount, &total); err != nil {
+			return err
+		}
+		if fileCount == 0 {
+			return errNoSaves
+		}
+
+		var id int64
+		if err := tx.QueryRow(`INSERT INTO save_snapshots(user_id,game_id,name,note,file_count,total_size,auto,created_at)
+			VALUES(?,?,?,?,?,?,?,?) RETURNING id`, userID, gameID, name, note, fileCount, total, boolInt(auto), ts).Scan(&id); err != nil {
+			return err
+		}
+		if _, err := tx.Exec(`INSERT INTO save_snapshot_files(snapshot_id,name,data,size,sha256,version)
+			SELECT ?,name,?,size,sha256,version FROM save_files
+			WHERE user_id=? AND game_id=? AND deleted_at IS NULL ORDER BY name`,
+			id, emptyBlob, userID, gameID); err != nil {
+			return err
+		}
+		snap = Snapshot{ID: id, Name: name, Note: note, FileCount: fileCount, TotalSize: total, Auto: auto, CreatedAt: ts}
+		return nil
+	})
 	if err != nil {
 		return Snapshot{}, err
 	}
-	defer tx.Rollback()
-
-	if limit > 0 {
-		for {
-			var count int
-			if err := tx.QueryRow(`SELECT COUNT(*) FROM save_snapshots WHERE user_id=? AND game_id=?`, userID, gameID).Scan(&count); err != nil {
-				return Snapshot{}, err
-			}
-			if count < limit {
-				break
-			}
-			res, err := tx.Exec(`DELETE FROM save_snapshots WHERE id = (
-				SELECT id FROM save_snapshots WHERE user_id=? AND game_id=? AND auto=1 AND locked=0 ORDER BY id ASC LIMIT 1)`, userID, gameID)
-			if err != nil {
-				return Snapshot{}, err
-			}
-			if n, _ := res.RowsAffected(); n == 0 {
-				return Snapshot{}, errSnapshotLimit
-			}
-		}
-	}
-
-	// Copy legacy inline data (if any) into save_blobs before linking rows.
-	if _, err := tx.Exec(`INSERT INTO save_blobs(sha256,data,size)
-		SELECT sha256,data,size FROM save_files
-		WHERE user_id=? AND game_id=? AND deleted_at IS NULL AND length(data)>0
-		ON CONFLICT(sha256) DO NOTHING`, userID, gameID); err != nil {
-		return Snapshot{}, err
-	}
-	var fileCount int
-	var total int64
-	if err := tx.QueryRow(`SELECT COUNT(*),COALESCE(SUM(size),0) FROM save_files
-		WHERE user_id=? AND game_id=? AND deleted_at IS NULL`, userID, gameID).Scan(&fileCount, &total); err != nil {
-		return Snapshot{}, err
-	}
-	if fileCount == 0 {
-		return Snapshot{}, errNoSaves
-	}
-
-	var id int64
-	if err := tx.QueryRow(`INSERT INTO save_snapshots(user_id,game_id,name,note,file_count,total_size,auto,created_at)
-		VALUES(?,?,?,?,?,?,?,?) RETURNING id`, userID, gameID, name, note, fileCount, total, boolInt(auto), ts).Scan(&id); err != nil {
-		return Snapshot{}, err
-	}
-	if _, err := tx.Exec(`INSERT INTO save_snapshot_files(snapshot_id,name,data,size,sha256,version)
-		SELECT ?,name,?,size,sha256,version FROM save_files
-		WHERE user_id=? AND game_id=? AND deleted_at IS NULL ORDER BY name`,
-		id, emptyBlob, userID, gameID); err != nil {
-		return Snapshot{}, err
-	}
-	if err := tx.Commit(); err != nil {
-		return Snapshot{}, err
-	}
-	return Snapshot{ID: id, Name: name, Note: note, FileCount: fileCount, TotalSize: total, Auto: auto, CreatedAt: ts}, nil
+	return snap, nil
 }
 
 // CreateAutoSnapshots creates due automatic snapshots for every user/game pair
@@ -246,122 +248,124 @@ func (s *Store) CreateAutoSnapshots(interval time.Duration, keep, limit int, ts 
 }
 
 func (s *Store) createAutoSnapshot(userID, gameID int64, interval time.Duration, keep, limit int, ts int64) (bool, error) {
-	tx, err := s.db.Begin()
-	if err != nil {
-		return false, err
-	}
-	defer tx.Rollback()
-
-	var lastID, lastCreated int64
-	hasLast := true
-	err = tx.QueryRow(`SELECT id,created_at FROM save_snapshots WHERE user_id=? AND game_id=? AND auto=1 ORDER BY id DESC LIMIT 1`, userID, gameID).Scan(&lastID, &lastCreated)
-	if errors.Is(err, sql.ErrNoRows) {
-		hasLast = false
-	} else if err != nil {
-		return false, err
-	}
-	if hasLast && ts-lastCreated < int64(interval.Seconds()) {
-		return false, nil
-	}
-
-	rows, err := tx.Query(`SELECT name,size,sha256,version FROM save_files
-		WHERE user_id=? AND game_id=? AND deleted_at IS NULL ORDER BY name`, userID, gameID)
-	if err != nil {
-		return false, err
-	}
-	files := []SnapshotEntry{}
-	var total int64
-	for rows.Next() {
-		var f SnapshotEntry
-		if err := rows.Scan(&f.Name, &f.Size, &f.SHA256, &f.Version); err != nil {
-			rows.Close()
-			return false, err
+	created := false
+	err := s.withTx(func(tx *sql.Tx) error {
+		if err := s.lockUserTx(tx, userID); err != nil {
+			return err
 		}
-		total += f.Size
-		files = append(files, f)
-	}
-	if err := rows.Err(); err != nil {
-		rows.Close()
-		return false, err
-	}
-	if err := rows.Close(); err != nil {
-		return false, err
-	}
-	if len(files) == 0 {
-		return false, nil
-	}
+		var lastID, lastCreated int64
+		hasLast := true
+		err := tx.QueryRow(`SELECT id,created_at FROM save_snapshots WHERE user_id=? AND game_id=? AND auto=1 ORDER BY id DESC LIMIT 1`, userID, gameID).Scan(&lastID, &lastCreated)
+		if errors.Is(err, sql.ErrNoRows) {
+			hasLast = false
+		} else if err != nil {
+			return err
+		}
+		if hasLast && ts-lastCreated < int64(interval.Seconds()) {
+			return nil
+		}
 
-	if hasLast {
-		rows, err := tx.Query(`SELECT name,sha256 FROM save_snapshot_files WHERE snapshot_id=? ORDER BY name`, lastID)
+		rows, err := tx.Query(`SELECT name,size,sha256,version FROM save_files
+			WHERE user_id=? AND game_id=? AND deleted_at IS NULL ORDER BY name`, userID, gameID)
 		if err != nil {
-			return false, err
+			return err
 		}
-		same := true
-		i := 0
+		files := []SnapshotEntry{}
+		var total int64
 		for rows.Next() {
-			var name, sha string
-			if err := rows.Scan(&name, &sha); err != nil {
+			var f SnapshotEntry
+			if err := rows.Scan(&f.Name, &f.Size, &f.SHA256, &f.Version); err != nil {
 				rows.Close()
-				return false, err
+				return err
 			}
-			if i >= len(files) || files[i].Name != name || files[i].SHA256 != sha {
-				same = false
-			}
-			i++
+			total += f.Size
+			files = append(files, f)
 		}
 		if err := rows.Err(); err != nil {
 			rows.Close()
-			return false, err
+			return err
 		}
 		if err := rows.Close(); err != nil {
-			return false, err
+			return err
 		}
-		if same && i == len(files) {
-			return false, nil
+		if len(files) == 0 {
+			return nil
 		}
-	}
 
-	if limit > 0 {
-		for {
-			var count int
-			if err := tx.QueryRow(`SELECT COUNT(*) FROM save_snapshots WHERE user_id=? AND game_id=?`, userID, gameID).Scan(&count); err != nil {
-				return false, err
-			}
-			if count < limit {
-				break
-			}
-			res, err := tx.Exec(`DELETE FROM save_snapshots WHERE id = (
-				SELECT id FROM save_snapshots WHERE user_id=? AND game_id=? AND auto=1 AND locked=0 ORDER BY id ASC LIMIT 1)`, userID, gameID)
+		if hasLast {
+			rows, err := tx.Query(`SELECT name,sha256 FROM save_snapshot_files WHERE snapshot_id=? ORDER BY name`, lastID)
 			if err != nil {
-				return false, err
+				return err
 			}
-			if n, _ := res.RowsAffected(); n == 0 {
-				return false, nil
+			same := true
+			i := 0
+			for rows.Next() {
+				var name, sha string
+				if err := rows.Scan(&name, &sha); err != nil {
+					rows.Close()
+					return err
+				}
+				if i >= len(files) || files[i].Name != name || files[i].SHA256 != sha {
+					same = false
+				}
+				i++
+			}
+			if err := rows.Err(); err != nil {
+				rows.Close()
+				return err
+			}
+			if err := rows.Close(); err != nil {
+				return err
+			}
+			if same && i == len(files) {
+				return nil
 			}
 		}
-	}
 
-	name := "自动快照 " + time.Unix(ts, 0).Format("2006-01-02 15:04:05")
-	var id int64
-	if err := tx.QueryRow(`INSERT INTO save_snapshots(user_id,game_id,name,note,file_count,total_size,auto,created_at)
-		VALUES(?,?,?,?,?,?,1,?) RETURNING id`, userID, gameID, name, "", len(files), total, ts).Scan(&id); err != nil {
-		return false, err
-	}
-	for _, f := range files {
-		if _, err := tx.Exec(`INSERT INTO save_snapshot_files(snapshot_id,name,data,size,sha256,version) VALUES(?,?,?,?,?,?)`,
-			id, f.Name, emptyBlob, f.Size, f.SHA256, f.Version); err != nil {
-			return false, err
+		if limit > 0 {
+			for {
+				var count int
+				if err := tx.QueryRow(`SELECT COUNT(*) FROM save_snapshots WHERE user_id=? AND game_id=?`, userID, gameID).Scan(&count); err != nil {
+					return err
+				}
+				if count < limit {
+					break
+				}
+				res, err := tx.Exec(`DELETE FROM save_snapshots WHERE id = (
+					SELECT id FROM save_snapshots WHERE user_id=? AND game_id=? AND auto=1 AND locked=0 ORDER BY id ASC LIMIT 1)`, userID, gameID)
+				if err != nil {
+					return err
+				}
+				if n, _ := res.RowsAffected(); n == 0 {
+					return nil
+				}
+			}
 		}
-	}
-	if _, err := tx.Exec(`DELETE FROM save_snapshots WHERE user_id=? AND game_id=? AND auto=1 AND locked=0 AND id NOT IN (
-		SELECT id FROM save_snapshots WHERE user_id=? AND game_id=? AND auto=1 ORDER BY id DESC LIMIT ?)`,
-		userID, gameID, userID, gameID, keep); err != nil {
+
+		name := "自动快照 " + time.Unix(ts, 0).Format("2006-01-02 15:04:05")
+		var id int64
+		if err := tx.QueryRow(`INSERT INTO save_snapshots(user_id,game_id,name,note,file_count,total_size,auto,created_at)
+			VALUES(?,?,?,?,?,?,1,?) RETURNING id`, userID, gameID, name, "", len(files), total, ts).Scan(&id); err != nil {
+			return err
+		}
+		for _, f := range files {
+			if _, err := tx.Exec(`INSERT INTO save_snapshot_files(snapshot_id,name,data,size,sha256,version) VALUES(?,?,?,?,?,?)`,
+				id, f.Name, emptyBlob, f.Size, f.SHA256, f.Version); err != nil {
+				return err
+			}
+		}
+		if _, err := tx.Exec(`DELETE FROM save_snapshots WHERE user_id=? AND game_id=? AND auto=1 AND locked=0 AND id NOT IN (
+			SELECT id FROM save_snapshots WHERE user_id=? AND game_id=? AND auto=1 ORDER BY id DESC LIMIT ?)`,
+			userID, gameID, userID, gameID, keep); err != nil {
+			return err
+		}
+		created = true
+		return nil
+	})
+	if err != nil {
 		return false, err
 	}
-	if err := tx.Commit(); err != nil {
-		return false, err
-	}
-	return true, nil
+	return created, nil
 }
 
 // RunAutoSnapshots creates due automatic snapshots using the configured interval.
@@ -406,145 +410,149 @@ func (s *Store) UpdateSnapshot(userID, gameID, snapshotID int64, name, note stri
 // file set: snapshot files get new versions (reason "snapshot") and active
 // files created after the snapshot are tombstoned. Existing history is kept.
 func (s *Store) RestoreSnapshot(userID, gameID, snapshotID int64, keep int) ([]string, []string, error) {
-	tx, err := s.db.Begin()
-	if err != nil {
-		return nil, nil, err
-	}
-	defer tx.Rollback()
-
-	var exists int64
-	if err := tx.QueryRow(`SELECT id FROM save_snapshots WHERE id=? AND user_id=? AND game_id=?`, snapshotID, userID, gameID).Scan(&exists); err != nil {
-		if errors.Is(err, sql.ErrNoRows) {
-			return nil, nil, errNotFound
+	var restoredResult, removedResult []string
+	err := s.withTx(func(tx *sql.Tx) error {
+		if err := s.lockUserTx(tx, userID); err != nil {
+			return err
 		}
-		return nil, nil, err
-	}
 
-	// Ensure legacy inline snapshot data is present in save_blobs before rows
-	// are linked; normal saves are already content-addressed.
-	if _, err := tx.Exec(`INSERT INTO save_blobs(sha256,data,size)
-		SELECT sha256,data,size FROM save_snapshot_files
-		WHERE snapshot_id=? AND length(data)>0
-		ON CONFLICT(sha256) DO NOTHING`, snapshotID); err != nil {
-		return nil, nil, err
-	}
-	rows, err := tx.Query(`SELECT f.name,f.size,f.sha256
-		FROM save_snapshot_files f WHERE f.snapshot_id=? ORDER BY f.name`, snapshotID)
-	if err != nil {
-		return nil, nil, err
-	}
-	snapFiles := []SnapshotEntry{}
-	snapSet := map[string]bool{}
-	var snapTotal int64
-	for rows.Next() {
-		var f SnapshotEntry
-		if err := rows.Scan(&f.Name, &f.Size, &f.SHA256); err != nil {
-			rows.Close()
-			return nil, nil, err
+		var exists int64
+		if err := tx.QueryRow(`SELECT id FROM save_snapshots WHERE id=? AND user_id=? AND game_id=?`, snapshotID, userID, gameID).Scan(&exists); err != nil {
+			if errors.Is(err, sql.ErrNoRows) {
+				return errNotFound
+			}
+			return err
 		}
-		snapFiles = append(snapFiles, f)
-		snapSet[f.Name] = true
-		snapTotal += f.Size
-	}
-	if err := rows.Close(); err != nil {
-		return nil, nil, err
-	}
 
-	// Enforce quota against the post-restore total (other games + snapshot size).
-	var quota int64
-	if err := tx.QueryRow(`SELECT quota_bytes FROM users WHERE id=?`, userID).Scan(&quota); err != nil {
-		return nil, nil, err
-	}
-	if quota > 0 {
-		var other int64
-		if err := tx.QueryRow(`SELECT COALESCE(SUM(size),0) FROM save_files
-			WHERE user_id=? AND game_id<>? AND deleted_at IS NULL`, userID, gameID).Scan(&other); err != nil {
-			return nil, nil, err
+		// Ensure legacy inline snapshot data is present in save_blobs before rows
+		// are linked; normal saves are already content-addressed.
+		if _, err := tx.Exec(`INSERT INTO save_blobs(sha256,data,size)
+			SELECT sha256,data,size FROM save_snapshot_files
+			WHERE snapshot_id=? AND length(data)>0
+			ON CONFLICT(sha256) DO NOTHING`, snapshotID); err != nil {
+			return err
 		}
-		if other+snapTotal > quota {
-			return nil, nil, errQuotaExceeded
+		rows, err := tx.Query(`SELECT f.name,f.size,f.sha256
+			FROM save_snapshot_files f WHERE f.snapshot_id=? ORDER BY f.name`, snapshotID)
+		if err != nil {
+			return err
 		}
-	}
+		snapFiles := []SnapshotEntry{}
+		snapSet := map[string]bool{}
+		var snapTotal int64
+		for rows.Next() {
+			var f SnapshotEntry
+			if err := rows.Scan(&f.Name, &f.Size, &f.SHA256); err != nil {
+				rows.Close()
+				return err
+			}
+			snapFiles = append(snapFiles, f)
+			snapSet[f.Name] = true
+			snapTotal += f.Size
+		}
+		if err := rows.Close(); err != nil {
+			return err
+		}
 
-	type curFile struct {
-		id      int64
-		version int64
-		sha256  string
-		deleted bool
-	}
-	cur := map[string]curFile{}
-	rows, err = tx.Query(`SELECT id,name,version,sha256,deleted_at FROM save_files WHERE user_id=? AND game_id=?`, userID, gameID)
-	if err != nil {
-		return nil, nil, err
-	}
-	for rows.Next() {
-		var id, version int64
-		var name, sha string
-		var deleted sql.NullInt64
-		if err := rows.Scan(&id, &name, &version, &sha, &deleted); err != nil {
-			rows.Close()
-			return nil, nil, err
+		// Enforce quota against the post-restore total (other games + snapshot size).
+		var quota int64
+		if err := tx.QueryRow(`SELECT quota_bytes FROM users WHERE id=?`, userID).Scan(&quota); err != nil {
+			return err
 		}
-		cur[name] = curFile{id: id, version: version, sha256: sha, deleted: deleted.Valid}
-	}
-	if err := rows.Close(); err != nil {
-		return nil, nil, err
-	}
+		if quota > 0 {
+			var other int64
+			if err := tx.QueryRow(`SELECT COALESCE(SUM(size),0) FROM save_files
+				WHERE user_id=? AND game_id<>? AND deleted_at IS NULL`, userID, gameID).Scan(&other); err != nil {
+				return err
+			}
+			if other+snapTotal > quota {
+				return errQuotaExceeded
+			}
+		}
 
-	ts := now()
-	restored := []string{}
-	removed := []string{}
-	for _, f := range snapFiles {
-		c, ok := cur[f.Name]
-		if !ok {
-			var id int64
-			if err := tx.QueryRow(`INSERT INTO save_files(user_id,game_id,name,data,size,sha256,version,deleted_at,created_at,updated_at)
-				VALUES(?,?,?,?,?,?,1,NULL,?,?) RETURNING id`, userID, gameID, f.Name, emptyBlob, f.Size, f.SHA256, ts, ts).Scan(&id); err != nil {
-				return nil, nil, err
+		type curFile struct {
+			id      int64
+			version int64
+			sha256  string
+			deleted bool
+		}
+		cur := map[string]curFile{}
+		rows, err = tx.Query(`SELECT id,name,version,sha256,deleted_at FROM save_files WHERE user_id=? AND game_id=?`, userID, gameID)
+		if err != nil {
+			return err
+		}
+		for rows.Next() {
+			var id, version int64
+			var name, sha string
+			var deleted sql.NullInt64
+			if err := rows.Scan(&id, &name, &version, &sha, &deleted); err != nil {
+				rows.Close()
+				return err
+			}
+			cur[name] = curFile{id: id, version: version, sha256: sha, deleted: deleted.Valid}
+		}
+		if err := rows.Close(); err != nil {
+			return err
+		}
+
+		ts := now()
+		restored := []string{}
+		removed := []string{}
+		for _, f := range snapFiles {
+			c, ok := cur[f.Name]
+			if !ok {
+				var id int64
+				if err := tx.QueryRow(`INSERT INTO save_files(user_id,game_id,name,data,size,sha256,version,deleted_at,created_at,updated_at)
+					VALUES(?,?,?,?,?,?,1,NULL,?,?) RETURNING id`, userID, gameID, f.Name, emptyBlob, f.Size, f.SHA256, ts, ts).Scan(&id); err != nil {
+					return err
+				}
+				if _, err := tx.Exec(`INSERT INTO save_revisions(save_file_id,version,data,size,sha256,reason,created_at)
+					VALUES(?,?,?,?,?,?,?)`, id, 1, emptyBlob, f.Size, f.SHA256, "snapshot", ts); err != nil {
+					return err
+				}
+				restored = append(restored, f.Name)
+				continue
+			}
+			if !c.deleted && c.sha256 == f.SHA256 {
+				continue
+			}
+			newVersion := c.version + 1
+			if _, err := tx.Exec(`UPDATE save_files SET data=?, size=?, sha256=?, version=?, deleted_at=NULL, updated_at=? WHERE id=?`,
+				emptyBlob, f.Size, f.SHA256, newVersion, ts, c.id); err != nil {
+				return err
 			}
 			if _, err := tx.Exec(`INSERT INTO save_revisions(save_file_id,version,data,size,sha256,reason,created_at)
-				VALUES(?,?,?,?,?,?,?)`, id, 1, emptyBlob, f.Size, f.SHA256, "snapshot", ts); err != nil {
-				return nil, nil, err
+				VALUES(?,?,?,?,?,?,?)`, c.id, newVersion, emptyBlob, f.Size, f.SHA256, "snapshot", ts); err != nil {
+				return err
+			}
+			if err := trimRevisions(tx, c.id, keep); err != nil {
+				return err
 			}
 			restored = append(restored, f.Name)
-			continue
 		}
-		if !c.deleted && c.sha256 == f.SHA256 {
-			continue
-		}
-		newVersion := c.version + 1
-		if _, err := tx.Exec(`UPDATE save_files SET data=?, size=?, sha256=?, version=?, deleted_at=NULL, updated_at=? WHERE id=?`,
-			emptyBlob, f.Size, f.SHA256, newVersion, ts, c.id); err != nil {
-			return nil, nil, err
-		}
-		if _, err := tx.Exec(`INSERT INTO save_revisions(save_file_id,version,data,size,sha256,reason,created_at)
-			VALUES(?,?,?,?,?,?,?)`, c.id, newVersion, emptyBlob, f.Size, f.SHA256, "snapshot", ts); err != nil {
-			return nil, nil, err
-		}
-		if err := trimRevisions(tx, c.id, keep); err != nil {
-			return nil, nil, err
-		}
-		restored = append(restored, f.Name)
-	}
 
-	for name, c := range cur {
-		if snapSet[name] || c.deleted {
-			continue
+		for name, c := range cur {
+			if snapSet[name] || c.deleted {
+				continue
+			}
+			newVersion := c.version + 1
+			if _, err := tx.Exec(`UPDATE save_files SET version=?, deleted_at=?, updated_at=? WHERE id=?`, newVersion, ts, ts, c.id); err != nil {
+				return err
+			}
+			removed = append(removed, name)
 		}
-		newVersion := c.version + 1
-		if _, err := tx.Exec(`UPDATE save_files SET version=?, deleted_at=?, updated_at=? WHERE id=?`, newVersion, ts, ts, c.id); err != nil {
-			return nil, nil, err
-		}
-		removed = append(removed, name)
-	}
 
-	sort.Strings(restored)
-	sort.Strings(removed)
-	if err := tx.Commit(); err != nil {
+		sort.Strings(restored)
+		sort.Strings(removed)
+		restoredResult = restored
+		removedResult = removed
+		return nil
+	})
+	if err != nil {
 		return nil, nil, err
 	}
 	s.invalidateBoot(userID, gameID)
-	return restored, removed, nil
+	return restoredResult, removedResult, nil
 }
 
 // ---------- API handlers ----------

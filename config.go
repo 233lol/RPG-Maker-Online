@@ -72,6 +72,7 @@ type Config struct {
 	S3CacheTTLMinutes            int
 	DatabaseURL                  string
 	DBReadConns                  int
+	DBWriteConns                 int
 	APITimeoutMinutes            int
 	LongOperationTimeoutMinutes  int
 	ArchiveUploadTimeoutMinutes  int
@@ -319,7 +320,8 @@ func loadConfig() Config {
 	flag.IntVar(&cfg.S3CacheEntryMB, "s3-cache-entry-mb", envInt("RMO_S3_CACHE_ENTRY_MB", s3FileCacheDefaultEntryMB), "maximum cached S3 object size in MiB")
 	flag.IntVar(&cfg.S3CacheTTLMinutes, "s3-cache-ttl-minutes", envInt("RMO_S3_CACHE_TTL_MINUTES", s3FileCacheDefaultTTLMin), "S3 file content cache TTL in minutes")
 	flag.StringVar(&cfg.DatabaseURL, "database-url", env("RMO_DATABASE_URL", ""), "database URL: empty uses SQLite in <data>/rmo.db; postgres://... uses PostgreSQL")
-	flag.IntVar(&cfg.DBReadConns, "db-read-conns", envInt("RMO_DB_READ_CONNS", defaultDBReadConns), "size of the dedicated read connection pool (1 disables the pool and uses the serialized write connection)")
+	flag.IntVar(&cfg.DBReadConns, "db-read-conns", envInt("RMO_DB_READ_CONNS", defaultDBReadConns), "size of the dedicated read connection pool (1 disables the pool and uses the write connection)")
+	flag.IntVar(&cfg.DBWriteConns, "db-write-conns", envInt("RMO_DB_WRITE_CONNS", defaultDBWriteConns), "size of the PostgreSQL write connection pool (1 serializes all writes on one connection; SQLite always uses 1)")
 	flag.IntVar(&cfg.APITimeoutMinutes, "api-timeout-minutes", envInt("RMO_API_TIMEOUT_MINUTES", defaultAPITimeoutMinutes), "read/write timeout in minutes for regular manager and runtime API requests")
 	flag.IntVar(&cfg.LongOperationTimeoutMinutes, "long-op-timeout-minutes", envInt("RMO_LONG_OP_TIMEOUT_MINUTES", defaultLongOperationTimeoutMinutes), "timeout in minutes for long operations such as backup restore/download and pack conversion")
 	flag.IntVar(&cfg.ArchiveUploadTimeoutMinutes, "archive-upload-timeout-minutes", envInt("RMO_ARCHIVE_UPLOAD_TIMEOUT_MINUTES", defaultArchiveUploadTimeoutMinutes), "request body read timeout in minutes for uploading game archives")
@@ -448,6 +450,12 @@ func loadConfig() Config {
 	}
 	if cfg.DBReadConns > maxDBReadConns {
 		cfg.DBReadConns = maxDBReadConns
+	}
+	if cfg.DBWriteConns < 1 {
+		cfg.DBWriteConns = 1
+	}
+	if cfg.DBWriteConns > maxDBWriteConns {
+		cfg.DBWriteConns = maxDBWriteConns
 	}
 	return cfg
 }

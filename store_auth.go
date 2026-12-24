@@ -125,36 +125,35 @@ func (s *Store) CreateLaunchTicket(ticketHash string, userID, gameID int64, ttl 
 }
 
 // ConsumeLaunchTicket atomically validates and consumes a single-use ticket.
+// The conditional UPDATE guarantees concurrent consumers see exactly one
+// success without relying on a serialized write connection.
 func (s *Store) ConsumeLaunchTicket(ticketHash string, gameID int64) (int64, int64, error) {
-	tx, err := s.db.Begin()
-	if err != nil {
-		return 0, 0, err
-	}
-	defer tx.Rollback()
-	var userID, tGameID, expires int64
-	var used sql.NullInt64
-	err = tx.QueryRow(`SELECT user_id, game_id, expires_at, used_at FROM launch_tickets WHERE ticket_hash=?`, ticketHash).Scan(&userID, &tGameID, &expires, &used)
-	if errors.Is(err, sql.ErrNoRows) {
-		return 0, 0, errNotFound
-	}
-	if err != nil {
-		return 0, 0, err
-	}
 	ts := now()
-	if used.Valid || expires < ts || tGameID != gameID {
+	var userID int64
+	err := s.db.QueryRow(`UPDATE launch_tickets SET used_at=?
+		WHERE ticket_hash=? AND game_id=? AND used_at IS NULL AND expires_at>=?
+		RETURNING user_id`, ts, ticketHash, gameID, ts).Scan(&userID)
+	if errors.Is(err, sql.ErrNoRows) {
+		var exists int
+		if qerr := s.rdb().QueryRow(`SELECT COUNT(*) FROM launch_tickets WHERE ticket_hash=?`, ticketHash).Scan(&exists); qerr == nil && exists == 0 {
+			return 0, 0, errNotFound
+		}
 		return 0, 0, errors.New("ticket expired or invalid")
 	}
-	if _, err := tx.Exec(`UPDATE launch_tickets SET used_at=? WHERE ticket_hash=?`, ts, ticketHash); err != nil {
+	if err != nil {
 		return 0, 0, err
 	}
 	var disabled int
-	if err := tx.QueryRow(`SELECT disabled FROM users WHERE id=?`, userID).Scan(&disabled); err != nil {
-		return 0, 0, errNotFound
+	if err := s.rdb().QueryRow(`SELECT disabled FROM users WHERE id=?`, userID).Scan(&disabled); err != nil {
+		if errors.Is(err, sql.ErrNoRows) {
+			return 0, 0, errNotFound
+		}
+		return 0, 0, err
 	}
 	if disabled != 0 {
 		return 0, 0, errors.New("user disabled")
 	}
-	return userID, tGameID, tx.Commit()
+	return userID, gameID, nil
 }
 
 func (s *Store) CreateRuntimeSession(tokenHash string, userID, gameID int64, ttl time.Duration) error {

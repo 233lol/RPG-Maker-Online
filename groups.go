@@ -125,20 +125,21 @@ func insertGroupMembersTx(tx *sql.Tx, groupID int64, ids []int64) error {
 func (s *Store) CreateUserGroup(name, note string, memberIDs []int64) (UserGroup, error) {
 	ts := now()
 	g := UserGroup{Name: name, Note: note, MemberIDs: normalizeMemberIDs(memberIDs), CreatedAt: ts, UpdatedAt: ts}
-	tx, err := s.db.Begin()
-	if err != nil {
-		return g, err
-	}
-	defer tx.Rollback()
-	if err := tx.QueryRow(`INSERT INTO user_groups(name,note,created_at,updated_at) VALUES(?,?,?,?) RETURNING id`, name, note, ts, ts).Scan(&g.ID); err != nil {
-		return g, err
-	}
-	if len(g.MemberIDs) > 0 {
-		if err := insertGroupMembersTx(tx, g.ID, g.MemberIDs); err != nil {
-			return g, err
+	err := s.withTx(func(tx *sql.Tx) error {
+		if err := s.lockAccessTx(tx); err != nil {
+			return err
 		}
-	}
-	if err := tx.Commit(); err != nil {
+		if err := tx.QueryRow(`INSERT INTO user_groups(name,note,created_at,updated_at) VALUES(?,?,?,?) RETURNING id`, name, note, ts, ts).Scan(&g.ID); err != nil {
+			return err
+		}
+		if len(g.MemberIDs) > 0 {
+			if err := insertGroupMembersTx(tx, g.ID, g.MemberIDs); err != nil {
+				return err
+			}
+		}
+		return nil
+	})
+	if err != nil {
 		return g, err
 	}
 	return g, nil
@@ -181,33 +182,34 @@ func (s *Store) SetUserGroupMembers(groupID int64, memberIDs []int64) (UserGroup
 		}
 	}
 	ts := now()
-	tx, err := s.db.Begin()
+	err = s.withTx(func(tx *sql.Tx) error {
+		if err := s.lockAccessTx(tx); err != nil {
+			return err
+		}
+		if _, err := tx.Exec(`UPDATE user_groups SET updated_at=? WHERE id=?`, ts, groupID); err != nil {
+			return err
+		}
+		if _, err := tx.Exec(`DELETE FROM user_group_members WHERE group_id=?`, groupID); err != nil {
+			return err
+		}
+		if len(next) > 0 {
+			if err := insertGroupMembersTx(tx, groupID, next); err != nil {
+				return err
+			}
+		}
+		for _, uid := range removed {
+			if _, err := tx.Exec(`DELETE FROM runtime_sessions
+				WHERE user_id=? AND game_id IN (SELECT game_id FROM game_group_access WHERE group_id=?)`, uid, groupID); err != nil {
+				return err
+			}
+			if _, err := tx.Exec(`DELETE FROM launch_tickets
+				WHERE user_id=? AND game_id IN (SELECT game_id FROM game_group_access WHERE group_id=?)`, uid, groupID); err != nil {
+				return err
+			}
+		}
+		return nil
+	})
 	if err != nil {
-		return g, err
-	}
-	defer tx.Rollback()
-	if _, err := tx.Exec(`UPDATE user_groups SET updated_at=? WHERE id=?`, ts, groupID); err != nil {
-		return g, err
-	}
-	if _, err := tx.Exec(`DELETE FROM user_group_members WHERE group_id=?`, groupID); err != nil {
-		return g, err
-	}
-	if len(next) > 0 {
-		if err := insertGroupMembersTx(tx, groupID, next); err != nil {
-			return g, err
-		}
-	}
-	for _, uid := range removed {
-		if _, err := tx.Exec(`DELETE FROM runtime_sessions
-			WHERE user_id=? AND game_id IN (SELECT game_id FROM game_group_access WHERE group_id=?)`, uid, groupID); err != nil {
-			return g, err
-		}
-		if _, err := tx.Exec(`DELETE FROM launch_tickets
-			WHERE user_id=? AND game_id IN (SELECT game_id FROM game_group_access WHERE group_id=?)`, uid, groupID); err != nil {
-			return g, err
-		}
-	}
-	if err := tx.Commit(); err != nil {
 		return g, err
 	}
 	if len(removed) > 0 {
@@ -219,52 +221,53 @@ func (s *Store) SetUserGroupMembers(groupID int64, memberIDs []int64) (UserGroup
 }
 
 func (s *Store) DeleteUserGroup(id int64) error {
-	tx, err := s.db.Begin()
-	if err != nil {
-		return err
-	}
-	defer tx.Rollback()
-	rows, err := tx.Query(`SELECT DISTINCT game_id FROM game_group_access WHERE group_id=?`, id)
-	if err != nil {
-		return err
-	}
 	gameIDs := []int64{}
-	for rows.Next() {
-		var gid int64
-		if err := rows.Scan(&gid); err != nil {
-			rows.Close()
+	err := s.withTx(func(tx *sql.Tx) error {
+		if err := s.lockAccessTx(tx); err != nil {
 			return err
 		}
-		gameIDs = append(gameIDs, gid)
-	}
-	if err := rows.Close(); err != nil {
-		return err
-	}
-	if err := rows.Err(); err != nil {
-		return err
-	}
-	for _, gid := range gameIDs {
-		if _, err := tx.Exec(`DELETE FROM runtime_sessions WHERE game_id=?`, gid); err != nil {
+		rows, err := tx.Query(`SELECT DISTINCT game_id FROM game_group_access WHERE group_id=?`, id)
+		if err != nil {
 			return err
 		}
-		if _, err := tx.Exec(`DELETE FROM launch_tickets WHERE game_id=?`, gid); err != nil {
+		for rows.Next() {
+			var gid int64
+			if err := rows.Scan(&gid); err != nil {
+				rows.Close()
+				return err
+			}
+			gameIDs = append(gameIDs, gid)
+		}
+		if err := rows.Close(); err != nil {
 			return err
 		}
-	}
-	if _, err := tx.Exec(`DELETE FROM game_group_access WHERE group_id=?`, id); err != nil {
-		return err
-	}
-	if _, err := tx.Exec(`DELETE FROM user_group_members WHERE group_id=?`, id); err != nil {
-		return err
-	}
-	res, err := tx.Exec(`DELETE FROM user_groups WHERE id=?`, id)
+		if err := rows.Err(); err != nil {
+			return err
+		}
+		for _, gid := range gameIDs {
+			if _, err := tx.Exec(`DELETE FROM runtime_sessions WHERE game_id=?`, gid); err != nil {
+				return err
+			}
+			if _, err := tx.Exec(`DELETE FROM launch_tickets WHERE game_id=?`, gid); err != nil {
+				return err
+			}
+		}
+		if _, err := tx.Exec(`DELETE FROM game_group_access WHERE group_id=?`, id); err != nil {
+			return err
+		}
+		if _, err := tx.Exec(`DELETE FROM user_group_members WHERE group_id=?`, id); err != nil {
+			return err
+		}
+		res, err := tx.Exec(`DELETE FROM user_groups WHERE id=?`, id)
+		if err != nil {
+			return err
+		}
+		if n, _ := res.RowsAffected(); n == 0 {
+			return errNotFound
+		}
+		return nil
+	})
 	if err != nil {
-		return err
-	}
-	if n, _ := res.RowsAffected(); n == 0 {
-		return errNotFound
-	}
-	if err := tx.Commit(); err != nil {
 		return err
 	}
 	if len(gameIDs) > 0 {

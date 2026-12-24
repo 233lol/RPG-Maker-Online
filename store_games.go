@@ -299,31 +299,32 @@ func (s *Store) UpdateGameScanMeta(id int64, webRoot, webPrefix, metaJSON string
 func (s *Store) SwitchGameStorage(id int64, bucket, prefix, webPrefix, rootPath, webRoot string) error {
 	prefix = normalizeObjectPrefix(prefix)
 	webPrefix = normalizeObjectPrefix(webPrefix)
-	tx, err := s.db.Begin()
-	if err != nil {
-		return err
-	}
-	defer tx.Rollback()
-	var updatedAt int64
-	if err := tx.QueryRow(`SELECT updated_at FROM games WHERE id=?`, id).Scan(&updatedAt); err != nil {
-		if errors.Is(err, sql.ErrNoRows) {
+	err := s.withTx(func(tx *sql.Tx) error {
+		if err := s.lockGameTx(tx, id); err != nil {
+			return err
+		}
+		var updatedAt int64
+		if err := tx.QueryRow(`SELECT updated_at FROM games WHERE id=?`, id).Scan(&updatedAt); err != nil {
+			if errors.Is(err, sql.ErrNoRows) {
+				return errNotFound
+			}
+			return err
+		}
+		ts := now()
+		if ts <= updatedAt {
+			ts = updatedAt + 1
+		}
+		res, err := tx.Exec(`UPDATE games SET storage_kind=?, s3_bucket=?, s3_prefix=?, web_prefix=?, root_path=?, web_root=?, updated_at=? WHERE id=?`,
+			storageKindS3(), bucket, prefix, webPrefix, rootPath, webRoot, ts, id)
+		if err != nil {
+			return err
+		}
+		if n, _ := res.RowsAffected(); n == 0 {
 			return errNotFound
 		}
-		return err
-	}
-	ts := now()
-	if ts <= updatedAt {
-		ts = updatedAt + 1
-	}
-	res, err := tx.Exec(`UPDATE games SET storage_kind=?, s3_bucket=?, s3_prefix=?, web_prefix=?, root_path=?, web_root=?, updated_at=? WHERE id=?`,
-		storageKindS3(), bucket, prefix, webPrefix, rootPath, webRoot, ts, id)
+		return nil
+	})
 	if err != nil {
-		return err
-	}
-	if n, _ := res.RowsAffected(); n == 0 {
-		return errNotFound
-	}
-	if err := tx.Commit(); err != nil {
 		return err
 	}
 	s.invalidateGameCache()
@@ -349,31 +350,32 @@ func (s *Store) SwitchGameStorageArchive(id int64, kind, rootPath, webRoot, webP
 		return errors.New("invalid archive storage kind")
 	}
 	webPrefix = normalizeObjectPrefix(webPrefix)
-	tx, err := s.db.Begin()
-	if err != nil {
-		return err
-	}
-	defer tx.Rollback()
-	var updatedAt int64
-	if err := tx.QueryRow(`SELECT updated_at FROM games WHERE id=?`, id).Scan(&updatedAt); err != nil {
-		if errors.Is(err, sql.ErrNoRows) {
+	err := s.withTx(func(tx *sql.Tx) error {
+		if err := s.lockGameTx(tx, id); err != nil {
+			return err
+		}
+		var updatedAt int64
+		if err := tx.QueryRow(`SELECT updated_at FROM games WHERE id=?`, id).Scan(&updatedAt); err != nil {
+			if errors.Is(err, sql.ErrNoRows) {
+				return errNotFound
+			}
+			return err
+		}
+		ts := now()
+		if ts <= updatedAt {
+			ts = updatedAt + 1
+		}
+		res, err := tx.Exec(`UPDATE games SET storage_kind=?, s3_bucket=?, s3_prefix=?, web_prefix=?, root_path=?, web_root=?, updated_at=? WHERE id=?`,
+			kind, "", "", webPrefix, rootPath, webRoot, ts, id)
+		if err != nil {
+			return err
+		}
+		if n, _ := res.RowsAffected(); n == 0 {
 			return errNotFound
 		}
-		return err
-	}
-	ts := now()
-	if ts <= updatedAt {
-		ts = updatedAt + 1
-	}
-	res, err := tx.Exec(`UPDATE games SET storage_kind=?, s3_bucket=?, s3_prefix=?, web_prefix=?, root_path=?, web_root=?, updated_at=? WHERE id=?`,
-		kind, "", "", webPrefix, rootPath, webRoot, ts, id)
+		return nil
+	})
 	if err != nil {
-		return err
-	}
-	if n, _ := res.RowsAffected(); n == 0 {
-		return errNotFound
-	}
-	if err := tx.Commit(); err != nil {
 		return err
 	}
 	s.invalidateGameCache()
@@ -497,53 +499,54 @@ func (s *Store) GetGameAccess(gameID int64) (string, []int64, []int64, error) {
 // player cannot keep playing through an old cookie or ticket.
 func (s *Store) SetGameAccess(gameID int64, mode string, userIDs, groupIDs []int64) error {
 	mode = normalizeGameAccessMode(mode)
-	tx, err := s.db.Begin()
-	if err != nil {
-		return err
-	}
-	defer tx.Rollback()
-	res, err := tx.Exec(`UPDATE games SET access_mode=?, updated_at=? WHERE id=?`, mode, now(), gameID)
-	if err != nil {
-		return err
-	}
-	if n, _ := res.RowsAffected(); n == 0 {
-		return errNotFound
-	}
-	if _, err := tx.Exec(`DELETE FROM game_access WHERE game_id=?`, gameID); err != nil {
-		return err
-	}
-	if _, err := tx.Exec(`DELETE FROM game_group_access WHERE game_id=?`, gameID); err != nil {
-		return err
-	}
-	if mode == gameAccessRestricted {
-		seenUsers := map[int64]bool{}
-		for _, uid := range userIDs {
-			if uid <= 0 || seenUsers[uid] {
-				continue
+	err := s.withTx(func(tx *sql.Tx) error {
+		if err := s.lockAccessTx(tx); err != nil {
+			return err
+		}
+		res, err := tx.Exec(`UPDATE games SET access_mode=?, updated_at=? WHERE id=?`, mode, now(), gameID)
+		if err != nil {
+			return err
+		}
+		if n, _ := res.RowsAffected(); n == 0 {
+			return errNotFound
+		}
+		if _, err := tx.Exec(`DELETE FROM game_access WHERE game_id=?`, gameID); err != nil {
+			return err
+		}
+		if _, err := tx.Exec(`DELETE FROM game_group_access WHERE game_id=?`, gameID); err != nil {
+			return err
+		}
+		if mode == gameAccessRestricted {
+			seenUsers := map[int64]bool{}
+			for _, uid := range userIDs {
+				if uid <= 0 || seenUsers[uid] {
+					continue
+				}
+				seenUsers[uid] = true
+				if _, err := tx.Exec(`INSERT INTO game_access(game_id,user_id,created_at) VALUES(?,?,?)`, gameID, uid, now()); err != nil {
+					return err
+				}
 			}
-			seenUsers[uid] = true
-			if _, err := tx.Exec(`INSERT INTO game_access(game_id,user_id,created_at) VALUES(?,?,?)`, gameID, uid, now()); err != nil {
-				return err
+			seenGroups := map[int64]bool{}
+			for _, gid := range groupIDs {
+				if gid <= 0 || seenGroups[gid] {
+					continue
+				}
+				seenGroups[gid] = true
+				if _, err := tx.Exec(`INSERT INTO game_group_access(game_id,group_id,created_at) VALUES(?,?,?)`, gameID, gid, now()); err != nil {
+					return err
+				}
 			}
 		}
-		seenGroups := map[int64]bool{}
-		for _, gid := range groupIDs {
-			if gid <= 0 || seenGroups[gid] {
-				continue
-			}
-			seenGroups[gid] = true
-			if _, err := tx.Exec(`INSERT INTO game_group_access(game_id,group_id,created_at) VALUES(?,?,?)`, gameID, gid, now()); err != nil {
-				return err
-			}
+		if _, err := tx.Exec(`DELETE FROM runtime_sessions WHERE game_id=?`, gameID); err != nil {
+			return err
 		}
-	}
-	if _, err := tx.Exec(`DELETE FROM runtime_sessions WHERE game_id=?`, gameID); err != nil {
-		return err
-	}
-	if _, err := tx.Exec(`DELETE FROM launch_tickets WHERE game_id=?`, gameID); err != nil {
-		return err
-	}
-	if err := tx.Commit(); err != nil {
+		if _, err := tx.Exec(`DELETE FROM launch_tickets WHERE game_id=?`, gameID); err != nil {
+			return err
+		}
+		return nil
+	})
+	if err != nil {
 		return err
 	}
 	s.invalidateGameCache()

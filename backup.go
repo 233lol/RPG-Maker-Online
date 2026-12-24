@@ -225,9 +225,12 @@ func schemaColumns(ctx context.Context, q interface {
 }
 
 // RestoreFromFile copies all application tables from a validated backup file
-// into the live database. It pins the single SQLite connection for the whole
-// swap so concurrent requests either complete before or wait after it.
+// into the live database. It pauses every write transaction through txGate for
+// the whole swap so concurrent requests either complete before or wait after
+// it, even when PostgreSQL uses a multi-connection write pool.
 func (s *Store) RestoreFromFile(path string) error {
+	s.txGate.Lock()
+	defer s.txGate.Unlock()
 	if s.isPostgres() {
 		return s.restorePostgresFromSQLite(path)
 	}
@@ -306,22 +309,20 @@ func (s *Store) RestoreFromFile(path string) error {
 // ClearAllAuthSessions revokes all manager/runtime sessions and pending login
 // challenges, e.g. after restoring a database backup.
 func (s *Store) ClearAllAuthSessions() error {
-	tx, err := s.db.Begin()
-	if err != nil {
-		return err
-	}
-	defer tx.Rollback()
-	for _, q := range []string{
-		`DELETE FROM sessions`,
-		`DELETE FROM runtime_sessions`,
-		`DELETE FROM launch_tickets`,
-		`DELETE FROM login_challenges`,
-	} {
-		if _, err := tx.Exec(q); err != nil {
-			return err
+	err := s.withTx(func(tx *sql.Tx) error {
+		for _, q := range []string{
+			`DELETE FROM sessions`,
+			`DELETE FROM runtime_sessions`,
+			`DELETE FROM launch_tickets`,
+			`DELETE FROM login_challenges`,
+		} {
+			if _, err := tx.Exec(q); err != nil {
+				return err
+			}
 		}
-	}
-	if err := tx.Commit(); err != nil {
+		return nil
+	})
+	if err != nil {
 		return err
 	}
 	s.clearRuntimeSessionCache()

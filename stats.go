@@ -14,67 +14,80 @@ import (
 // idleSeconds is time the page spent hidden/backgrounded and is subtracted
 // from the credited delta.
 func (s *Store) RecordPlayHeartbeat(tokenHash string, gameID int64, ttl time.Duration, maxDelta, idleSeconds int64) (int64, error) {
-	tx, err := s.db.Begin()
-	if err != nil {
-		return 0, err
-	}
-	defer tx.Rollback()
-	var userID, expires, lastHB int64
-	var disabled int
-	err = tx.QueryRow(`SELECT rs.user_id, rs.expires_at, rs.last_heartbeat_at, u.disabled
-		FROM runtime_sessions rs JOIN users u ON u.id=rs.user_id
-		WHERE rs.token_hash=? AND rs.game_id=?`, tokenHash, gameID).Scan(&userID, &expires, &lastHB, &disabled)
+	// Resolve the owning user first so the transaction can take that user's
+	// advisory lock before reading the previous heartbeat timestamp.
+	var sessionUserID int64
+	err := s.rdb().QueryRow(`SELECT user_id FROM runtime_sessions WHERE token_hash=? AND game_id=?`, tokenHash, gameID).Scan(&sessionUserID)
 	if errors.Is(err, sql.ErrNoRows) {
 		return 0, errNotFound
 	}
 	if err != nil {
 		return 0, err
 	}
-	ts := now()
-	if expires < ts || disabled != 0 {
-		return 0, errNotFound
-	}
-	var added int64
-	if lastHB > 0 && ts > lastHB {
-		added = ts - lastHB
-		if added > maxDelta {
-			added = maxDelta
+	var result int64
+	err = s.withTx(func(tx *sql.Tx) error {
+		if err := s.lockUserTx(tx, sessionUserID); err != nil {
+			return err
 		}
-		if idleSeconds > 0 {
-			added -= idleSeconds
-			if added < 0 {
-				added = 0
+		var userID, expires, lastHB int64
+		var disabled int
+		err = tx.QueryRow(`SELECT rs.user_id, rs.expires_at, rs.last_heartbeat_at, u.disabled
+			FROM runtime_sessions rs JOIN users u ON u.id=rs.user_id
+			WHERE rs.token_hash=? AND rs.game_id=?`, tokenHash, gameID).Scan(&userID, &expires, &lastHB, &disabled)
+		if errors.Is(err, sql.ErrNoRows) {
+			return errNotFound
+		}
+		if err != nil {
+			return err
+		}
+		ts := now()
+		if expires < ts || disabled != 0 {
+			return errNotFound
+		}
+		var added int64
+		if lastHB > 0 && ts > lastHB {
+			added = ts - lastHB
+			if added > maxDelta {
+				added = maxDelta
+			}
+			if idleSeconds > 0 {
+				added -= idleSeconds
+				if added < 0 {
+					added = 0
+				}
 			}
 		}
-	}
-	if added > 0 {
-		day := time.Unix(ts, 0).Format("2006-01-02")
-		if _, err := tx.Exec(`INSERT INTO playtime_daily(user_id,game_id,day,seconds) VALUES(?,?,?,?)
-			ON CONFLICT(user_id,game_id,day) DO UPDATE SET seconds=playtime_daily.seconds+excluded.seconds`,
-			userID, gameID, day, added); err != nil {
-			return 0, err
+		if added > 0 {
+			day := time.Unix(ts, 0).Format("2006-01-02")
+			if _, err := tx.Exec(`INSERT INTO playtime_daily(user_id,game_id,day,seconds) VALUES(?,?,?,?)
+				ON CONFLICT(user_id,game_id,day) DO UPDATE SET seconds=playtime_daily.seconds+excluded.seconds`,
+				userID, gameID, day, added); err != nil {
+				return err
+			}
+			if _, err := tx.Exec(`INSERT INTO user_games(user_id,game_id,last_played_at,play_count,playtime_seconds) VALUES(?,?,?,0,?)
+				ON CONFLICT(user_id,game_id) DO UPDATE SET playtime_seconds=user_games.playtime_seconds+excluded.playtime_seconds`,
+				userID, gameID, ts, added); err != nil {
+				return err
+			}
 		}
-		if _, err := tx.Exec(`INSERT INTO user_games(user_id,game_id,last_played_at,play_count,playtime_seconds) VALUES(?,?,?,0,?)
-			ON CONFLICT(user_id,game_id) DO UPDATE SET playtime_seconds=user_games.playtime_seconds+excluded.playtime_seconds`,
-			userID, gameID, ts, added); err != nil {
-			return 0, err
+		if _, err := tx.Exec(`UPDATE runtime_sessions SET expires_at=?, last_seen_at=?, last_heartbeat_at=? WHERE token_hash=?`,
+			ts+int64(ttl.Seconds()), ts, ts, tokenHash); err != nil {
+			return err
 		}
-	}
-	if _, err := tx.Exec(`UPDATE runtime_sessions SET expires_at=?, last_seen_at=?, last_heartbeat_at=? WHERE token_hash=?`,
-		ts+int64(ttl.Seconds()), ts, ts, tokenHash); err != nil {
-		return 0, err
-	}
-	if err := tx.Commit(); err != nil {
+		result = added
+		return nil
+	})
+	if err != nil {
 		return 0, err
 	}
 	s.runtimeMu.Lock()
 	key := runtimeSessionCacheKey{tokenHash: tokenHash, gameID: gameID}
 	if entry, ok := s.runtimeCache[key]; ok {
-		entry.expires = ts + int64(ttl.Seconds())
+		entry.expires = now() + int64(ttl.Seconds())
 		s.runtimeCache[key] = entry
 	}
 	s.runtimeMu.Unlock()
-	return added, nil
+	return result, nil
 }
 
 type PlaytimeDay struct {

@@ -23,7 +23,7 @@ func randomTestSuffix(n int) string {
 	return hex.EncodeToString(buf)
 }
 
-func newPGTestStore(t *testing.T) *Store {
+func pgTestBaseURL(t *testing.T) string {
 	t.Helper()
 	base := strings.TrimSpace(os.Getenv("RMO_TEST_PG_URL"))
 	if base == "" {
@@ -32,6 +32,12 @@ func newPGTestStore(t *testing.T) *Store {
 	if !isPostgresURL(base) {
 		t.Fatalf("RMO_TEST_PG_URL must be a postgres:// URL")
 	}
+	return base
+}
+
+func newPGTestStore(t *testing.T) *Store {
+	t.Helper()
+	base := pgTestBaseURL(t)
 	u, err := url.Parse(base)
 	if err != nil {
 		t.Fatal(err)

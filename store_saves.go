@@ -120,7 +120,7 @@ func (s *Store) SnapshotFiles(userID, gameID int64) ([]SnapshotFile, error) {
 // active save data and plugin storage) inside one read transaction so the
 // resulting payload is internally consistent.
 func (s *Store) LoadBootData(userID, gameID int64) ([]SaveMeta, []SnapshotFile, []StorageEntry, error) {
-	tx, err := s.rdb().Begin()
+	tx, err := s.beginReadTx()
 	if err != nil {
 		return nil, nil, nil, err
 	}
@@ -308,66 +308,69 @@ func checkQuota(tx *sql.Tx, userID, excludeFileID, addBytes int64) error {
 // PutSaveFile writes a save file transactionally with optimistic concurrency.
 // baseVersion == 0 means "must not currently exist (or must be a fresh tombstone/never created)".
 func (s *Store) PutSaveFile(userID, gameID int64, name string, data []byte, sha string, baseVersion int64, reason string, keep int) (SaveMeta, error) {
-	tx, err := s.db.Begin()
+	var meta SaveMeta
+	err := s.withTx(func(tx *sql.Tx) error {
+		if err := s.lockUserTx(tx, userID); err != nil {
+			return err
+		}
+		ts := now()
+		var id, version int64
+		var deleted sql.NullInt64
+		err := tx.QueryRow(`SELECT id,version,deleted_at FROM save_files WHERE user_id=? AND game_id=? AND name=?`, userID, gameID, name).Scan(&id, &version, &deleted)
+		if errors.Is(err, sql.ErrNoRows) {
+			if baseVersion != 0 {
+				return errConflict
+			}
+			if err := checkQuota(tx, userID, 0, int64(len(data))); err != nil {
+				return err
+			}
+			if err := putBlobTx(tx, sha, data); err != nil {
+				return err
+			}
+			newVersion := int64(1)
+			if err := tx.QueryRow(`INSERT INTO save_files(user_id,game_id,name,data,size,sha256,version,deleted_at,created_at,updated_at) VALUES(?,?,?,?,?,?,?,NULL,?,?) RETURNING id`,
+				userID, gameID, name, emptyBlob, len(data), sha, newVersion, ts, ts).Scan(&id); err != nil {
+				return err
+			}
+			version = newVersion
+			if _, err := tx.Exec(`INSERT INTO save_revisions(save_file_id,version,data,size,sha256,reason,created_at) VALUES(?,?,?,?,?,?,?)`,
+				id, version, emptyBlob, len(data), sha, reason, ts); err != nil {
+				return err
+			}
+		} else if err != nil {
+			return err
+		} else {
+			if version != baseVersion {
+				return errConflict
+			}
+			if err := checkQuota(tx, userID, id, int64(len(data))); err != nil {
+				return err
+			}
+			if err := putBlobTx(tx, sha, data); err != nil {
+				return err
+			}
+			newVersion := version + 1
+			if _, err := tx.Exec(`UPDATE save_files SET data=?, size=?, sha256=?, version=?, deleted_at=NULL, updated_at=? WHERE id=?`,
+				emptyBlob, len(data), sha, newVersion, ts, id); err != nil {
+				return err
+			}
+			if _, err := tx.Exec(`INSERT INTO save_revisions(save_file_id,version,data,size,sha256,reason,created_at) VALUES(?,?,?,?,?,?,?)`,
+				id, newVersion, emptyBlob, len(data), sha, reason, ts); err != nil {
+				return err
+			}
+			version = newVersion
+		}
+		if err := trimRevisions(tx, id, keep); err != nil {
+			return err
+		}
+		meta = SaveMeta{ID: id, Name: name, Size: int64(len(data)), SHA256: sha, Version: version, CreatedAt: ts, UpdatedAt: ts}
+		return nil
+	})
 	if err != nil {
 		return SaveMeta{}, err
 	}
-	defer tx.Rollback()
-	ts := now()
-	var id, version int64
-	var deleted sql.NullInt64
-	err = tx.QueryRow(`SELECT id,version,deleted_at FROM save_files WHERE user_id=? AND game_id=? AND name=?`, userID, gameID, name).Scan(&id, &version, &deleted)
-	if errors.Is(err, sql.ErrNoRows) {
-		if baseVersion != 0 {
-			return SaveMeta{}, errConflict
-		}
-		if err := checkQuota(tx, userID, 0, int64(len(data))); err != nil {
-			return SaveMeta{}, err
-		}
-		if err := putBlobTx(tx, sha, data); err != nil {
-			return SaveMeta{}, err
-		}
-		newVersion := int64(1)
-		if err := tx.QueryRow(`INSERT INTO save_files(user_id,game_id,name,data,size,sha256,version,deleted_at,created_at,updated_at) VALUES(?,?,?,?,?,?,?,NULL,?,?) RETURNING id`,
-			userID, gameID, name, emptyBlob, len(data), sha, newVersion, ts, ts).Scan(&id); err != nil {
-			return SaveMeta{}, err
-		}
-		version = newVersion
-		if _, err := tx.Exec(`INSERT INTO save_revisions(save_file_id,version,data,size,sha256,reason,created_at) VALUES(?,?,?,?,?,?,?)`,
-			id, version, emptyBlob, len(data), sha, reason, ts); err != nil {
-			return SaveMeta{}, err
-		}
-	} else if err != nil {
-		return SaveMeta{}, err
-	} else {
-		if version != baseVersion {
-			return SaveMeta{}, errConflict
-		}
-		if err := checkQuota(tx, userID, id, int64(len(data))); err != nil {
-			return SaveMeta{}, err
-		}
-		if err := putBlobTx(tx, sha, data); err != nil {
-			return SaveMeta{}, err
-		}
-		newVersion := version + 1
-		if _, err := tx.Exec(`UPDATE save_files SET data=?, size=?, sha256=?, version=?, deleted_at=NULL, updated_at=? WHERE id=?`,
-			emptyBlob, len(data), sha, newVersion, ts, id); err != nil {
-			return SaveMeta{}, err
-		}
-		if _, err := tx.Exec(`INSERT INTO save_revisions(save_file_id,version,data,size,sha256,reason,created_at) VALUES(?,?,?,?,?,?,?)`,
-			id, newVersion, emptyBlob, len(data), sha, reason, ts); err != nil {
-			return SaveMeta{}, err
-		}
-		version = newVersion
-	}
-	if err := trimRevisions(tx, id, keep); err != nil {
-		return SaveMeta{}, err
-	}
-	if err := tx.Commit(); err != nil {
-		return SaveMeta{}, err
-	}
 	s.invalidateBoot(userID, gameID)
-	return SaveMeta{ID: id, Name: name, Size: int64(len(data)), SHA256: sha, Version: version, CreatedAt: ts, UpdatedAt: ts}, nil
+	return meta, nil
 }
 
 func trimRevisions(tx *sql.Tx, fileID int64, keep int) error {
@@ -397,40 +400,49 @@ func (s *Store) PruneOldRevisions(maxAge time.Duration, ts int64) (int64, error)
 
 // DeleteSaveFile soft-deletes a save file by bumping its version (tombstone).
 func (s *Store) DeleteSaveFile(userID, gameID int64, name string, baseVersion int64) (SaveMeta, error) {
-	tx, err := s.db.Begin()
-	if err != nil {
-		return SaveMeta{}, err
-	}
-	defer tx.Rollback()
-	ts := now()
-	var id, version, size, createdAt int64
-	var sha string
-	var deleted sql.NullInt64
-	err = tx.QueryRow(`SELECT id,version,size,sha256,deleted_at,created_at FROM save_files WHERE user_id=? AND game_id=? AND name=?`, userID, gameID, name).Scan(&id, &version, &size, &sha, &deleted, &createdAt)
-	if errors.Is(err, sql.ErrNoRows) {
-		if baseVersion == 0 {
-			return SaveMeta{Name: name, Deleted: true, Version: 0, UpdatedAt: ts}, nil
+	var meta SaveMeta
+	changed := false
+	err := s.withTx(func(tx *sql.Tx) error {
+		if err := s.lockUserTx(tx, userID); err != nil {
+			return err
 		}
-		return SaveMeta{}, errConflict
-	}
+		ts := now()
+		var id, version, size, createdAt int64
+		var sha string
+		var deleted sql.NullInt64
+		err := tx.QueryRow(`SELECT id,version,size,sha256,deleted_at,created_at FROM save_files WHERE user_id=? AND game_id=? AND name=?`, userID, gameID, name).Scan(&id, &version, &size, &sha, &deleted, &createdAt)
+		if errors.Is(err, sql.ErrNoRows) {
+			if baseVersion == 0 {
+				meta = SaveMeta{Name: name, Deleted: true, Version: 0, UpdatedAt: ts}
+				return nil
+			}
+			return errConflict
+		}
+		if err != nil {
+			return err
+		}
+		if version != baseVersion {
+			return errConflict
+		}
+		if deleted.Valid {
+			meta = SaveMeta{ID: id, Name: name, Size: size, SHA256: sha, Version: version, Deleted: true, CreatedAt: createdAt, UpdatedAt: deleted.Int64}
+			return nil
+		}
+		newVersion := version + 1
+		if _, err := tx.Exec(`UPDATE save_files SET version=?, deleted_at=?, updated_at=? WHERE id=?`, newVersion, ts, ts, id); err != nil {
+			return err
+		}
+		changed = true
+		meta = SaveMeta{ID: id, Name: name, Size: size, SHA256: sha, Version: newVersion, Deleted: true, CreatedAt: createdAt, UpdatedAt: ts}
+		return nil
+	})
 	if err != nil {
 		return SaveMeta{}, err
 	}
-	if version != baseVersion {
-		return SaveMeta{}, errConflict
+	if changed {
+		s.invalidateBoot(userID, gameID)
 	}
-	if deleted.Valid {
-		return SaveMeta{ID: id, Name: name, Size: size, SHA256: sha, Version: version, Deleted: true, CreatedAt: createdAt, UpdatedAt: deleted.Int64}, nil
-	}
-	newVersion := version + 1
-	if _, err := tx.Exec(`UPDATE save_files SET version=?, deleted_at=?, updated_at=? WHERE id=?`, newVersion, ts, ts, id); err != nil {
-		return SaveMeta{}, err
-	}
-	if err := tx.Commit(); err != nil {
-		return SaveMeta{}, err
-	}
-	s.invalidateBoot(userID, gameID)
-	return SaveMeta{ID: id, Name: name, Size: size, SHA256: sha, Version: newVersion, Deleted: true, CreatedAt: createdAt, UpdatedAt: ts}, nil
+	return meta, nil
 }
 
 // CurrentSaveVersion returns current version and deletion state (0,true if absent).
@@ -480,55 +492,64 @@ func (s *Store) GetRevision(fileID, version int64) (Revision, error) {
 // ManagerPutSave overwrites/restores a save file from the manager UI. It ignores
 // optimistic concurrency because the caller is the manager acting on current state.
 func (s *Store) ManagerPutSave(userID, gameID int64, name string, data []byte, sha, reason string, keep int) (SaveMeta, error) {
-	tx, err := s.db.Begin()
+	var meta SaveMeta
+	err := s.withTx(func(tx *sql.Tx) error {
+		if err := s.lockUserTx(tx, userID); err != nil {
+			return err
+		}
+		ts := now()
+		var id, version int64
+		err := tx.QueryRow(`SELECT id,version FROM save_files WHERE user_id=? AND game_id=? AND name=?`, userID, gameID, name).Scan(&id, &version)
+		if errors.Is(err, sql.ErrNoRows) {
+			if err := checkQuota(tx, userID, 0, int64(len(data))); err != nil {
+				return err
+			}
+			if err := putBlobTx(tx, sha, data); err != nil {
+				return err
+			}
+			version = 1
+			if err := tx.QueryRow(`INSERT INTO save_files(user_id,game_id,name,data,size,sha256,version,deleted_at,created_at,updated_at) VALUES(?,?,?,?,?,?,?,NULL,?,?) RETURNING id`,
+				userID, gameID, name, emptyBlob, len(data), sha, version, ts, ts).Scan(&id); err != nil {
+				return err
+			}
+		} else if err != nil {
+			return err
+		} else {
+			if err := checkQuota(tx, userID, id, int64(len(data))); err != nil {
+				return err
+			}
+			if err := putBlobTx(tx, sha, data); err != nil {
+				return err
+			}
+			version++
+			if _, err := tx.Exec(`UPDATE save_files SET data=?, size=?, sha256=?, version=?, deleted_at=NULL, updated_at=? WHERE id=?`, emptyBlob, len(data), sha, version, ts, id); err != nil {
+				return err
+			}
+		}
+		if _, err := tx.Exec(`INSERT INTO save_revisions(save_file_id,version,data,size,sha256,reason,created_at) VALUES(?,?,?,?,?,?,?)`, id, version, emptyBlob, len(data), sha, reason, ts); err != nil {
+			return err
+		}
+		if err := trimRevisions(tx, id, keep); err != nil {
+			return err
+		}
+		meta = SaveMeta{ID: id, Name: name, Size: int64(len(data)), SHA256: sha, Version: version, CreatedAt: ts, UpdatedAt: ts}
+		return nil
+	})
 	if err != nil {
 		return SaveMeta{}, err
 	}
-	defer tx.Rollback()
-	ts := now()
-	var id, version int64
-	err = tx.QueryRow(`SELECT id,version FROM save_files WHERE user_id=? AND game_id=? AND name=?`, userID, gameID, name).Scan(&id, &version)
-	if errors.Is(err, sql.ErrNoRows) {
-		if err := checkQuota(tx, userID, 0, int64(len(data))); err != nil {
-			return SaveMeta{}, err
-		}
-		if err := putBlobTx(tx, sha, data); err != nil {
-			return SaveMeta{}, err
-		}
-		version = 1
-		if err := tx.QueryRow(`INSERT INTO save_files(user_id,game_id,name,data,size,sha256,version,deleted_at,created_at,updated_at) VALUES(?,?,?,?,?,?,?,NULL,?,?) RETURNING id`,
-			userID, gameID, name, emptyBlob, len(data), sha, version, ts, ts).Scan(&id); err != nil {
-			return SaveMeta{}, err
-		}
-	} else if err != nil {
-		return SaveMeta{}, err
-	} else {
-		if err := checkQuota(tx, userID, id, int64(len(data))); err != nil {
-			return SaveMeta{}, err
-		}
-		if err := putBlobTx(tx, sha, data); err != nil {
-			return SaveMeta{}, err
-		}
-		version++
-		if _, err := tx.Exec(`UPDATE save_files SET data=?, size=?, sha256=?, version=?, deleted_at=NULL, updated_at=? WHERE id=?`, emptyBlob, len(data), sha, version, ts, id); err != nil {
-			return SaveMeta{}, err
-		}
-	}
-	if _, err := tx.Exec(`INSERT INTO save_revisions(save_file_id,version,data,size,sha256,reason,created_at) VALUES(?,?,?,?,?,?,?)`, id, version, emptyBlob, len(data), sha, reason, ts); err != nil {
-		return SaveMeta{}, err
-	}
-	if err := trimRevisions(tx, id, keep); err != nil {
-		return SaveMeta{}, err
-	}
-	if err := tx.Commit(); err != nil {
-		return SaveMeta{}, err
-	}
 	s.invalidateBoot(userID, gameID)
-	return SaveMeta{ID: id, Name: name, Size: int64(len(data)), SHA256: sha, Version: version, CreatedAt: ts, UpdatedAt: ts}, nil
+	return meta, nil
 }
 
 func (s *Store) DeleteAllSaves(userID, gameID int64) error {
-	_, err := s.db.Exec(`DELETE FROM save_files WHERE user_id=? AND game_id=?`, userID, gameID)
+	err := s.withTx(func(tx *sql.Tx) error {
+		if err := s.lockUserTx(tx, userID); err != nil {
+			return err
+		}
+		_, err := tx.Exec(`DELETE FROM save_files WHERE user_id=? AND game_id=?`, userID, gameID)
+		return err
+	})
 	if err == nil {
 		s.invalidateBoot(userID, gameID)
 	}

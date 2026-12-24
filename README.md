@@ -77,7 +77,8 @@ $env:RMO_LIBRARY_ROOTS = "C:\Games"
 | `-addr` | `RMO_ADDR` | `127.0.0.1:8080` | 监听地址；局域网访问需改为 `0.0.0.0:8080`（并配置域名，见下文） |
 | `-data` | `RMO_DATA_DIR` | `./data` | 数据目录，包含 SQLite `rmo.db`、备份与临时文件（PostgreSQL 模式下仍用于备份与本地文件） |
 | `-database-url` | `RMO_DATABASE_URL` | 空 | 数据库连接地址；为空使用 `<data>/rmo.db` SQLite，`postgres://` 或 `postgresql://` 切换为 PostgreSQL（见下方数据库后端说明） |
-| `-db-read-conns` | `RMO_DB_READ_CONNS` | `4` | 纯读查询使用的独立连接池大小（1–64）；设为 `1` 关闭读连接池、回退到与写操作共用单连接串行执行 |
+| `-db-read-conns` | `RMO_DB_READ_CONNS` | `4` | 纯读查询使用的独立连接池大小（1–64）；设为 `1` 关闭读连接池、回退到与写操作共用连接 |
+| `-db-write-conns` | `RMO_DB_WRITE_CONNS` | `4` | PostgreSQL 写连接池大小（1–32）；设为 `1` 时所有写事务在单连接上串行执行；SQLite 始终使用单个写连接 |
 | `-game-domain` | `RMO_GAME_BASE_DOMAIN` | `localhost` | 子域模式下游戏地址的域名后缀：`<key>.<domain>` |
 | `-game-routing` | `RMO_GAME_ROUTING` | `host` | 游戏 URL 路由方式：`host`（独立子域）、`path`（路径前缀）、`both`（同时接受子域与路径；启动时优先生成路径地址） |
 | `-game-path-prefix` | `RMO_GAME_PATH_PREFIX` | `/play` | 路径模式前缀，游戏地址为 `<prefix>/<key>/`；非法值回退为 `/play` |
@@ -140,7 +141,7 @@ $env:RMO_LIBRARY_ROOTS = "C:\Games"
 
 ## 数据库后端（SQLite / PostgreSQL）
 
-默认使用 `<data>/rmo.db` SQLite（WAL），适合零依赖单机部署。写操作和读改写事务始终使用单个串行连接以保持版本号/配额/快照语义；纯读查询默认使用独立只读连接池（`-db-read-conns`，默认 4，设为 1 可关闭），因此页面列表、启动数据、统计与游戏静态资源查询不再互相阻塞。设置 `-database-url`（或 `RMO_DATABASE_URL`）为 `postgres://...` / `postgresql://...` 后切换为 PostgreSQL，所有账号、会话、游戏登记、存档/历史/快照、内容块、封面、评价、公告、分组、运行偏好、插件存储、游玩时长与审计日志都存到 PostgreSQL。
+默认使用 `<data>/rmo.db` SQLite（WAL），适合零依赖单机部署。SQLite 写操作和读改写事务使用单个串行连接以保持版本号/配额/快照语义；PostgreSQL 使用可配置写连接池（`-db-write-conns`，默认 4），写事务通过按用户/游戏/权限域的 PostgreSQL advisory lock 串行化相关的读改写操作，不同用户之间的存档、快照、存储与游玩时长写入可并行提交。纯读查询默认使用独立只读连接池（`-db-read-conns`，默认 4，设为 1 可关闭，PostgreSQL 读事务使用可重复读快照），因此页面列表、启动数据、统计与游戏静态资源查询不再互相阻塞。设置 `-database-url`（或 `RMO_DATABASE_URL`）为 `postgres://...` / `postgresql://...` 后切换为 PostgreSQL，所有账号、会话、游戏登记、存档/历史/快照、内容块、封面、评价、公告、分组、运行偏好、插件存储、游玩时长与审计日志都存到 PostgreSQL。
 
 ```bash
 # 准备数据库（需要业务用户拥有该库并可建表/建索引）
@@ -153,7 +154,7 @@ RMO_DATABASE_URL='postgres://rmo:change-me@127.0.0.1:5432/rmo?sslmode=disable' .
 
 说明：
 
-- 首次启动会在目标数据库的当前 schema（默认 `public`，也可通过连接参数 `search_path=...` 指定）自动建表、建索引并做增量列迁移；Playwright/测试可用 `search_path` 隔离数据。PG 模式保留与 SQLite 相同的单写连接事务语义，避免读改写版本号/配额/快照逻辑并发竞争；纯读查询使用独立连接池（`-db-read-conns`，设为 1 回退单连接）。
+- 首次启动会在目标数据库的当前 schema（默认 `public`，也可通过连接参数 `search_path=...` 指定）自动建表、建索引并做增量列迁移；Playwright/测试可用 `search_path` 隔离数据。PG 模式保留与 SQLite 相同的版本号/配额/快照事务语义：写事务按资源域获取事务级 advisory lock（同一用户的写事务串行，不同用户并行），写连接池大小由 `-db-write-conns` 控制（设为 1 可回到单连接完全串行）；纯读查询使用独立连接池（`-db-read-conns`，设为 1 回退单连接）。
 - 管理员 `GET /api/v1/admin/info` 会返回 `"database_driver": "postgres"` 或 `"sqlite"`；管理概览的数据库占用在 PostgreSQL 下取自 `pg_database_size(current_database())`。
 - 内置“下载数据库备份”和“从备份恢复”在 PostgreSQL 下也可用：备份会把全部业务表一致性导出为 SQLite 格式文件供离线保存/迁移，恢复会校验该 SQLite 备份后在单个 PostgreSQL 事务内替换全部业务表并重置自增序列；恢复后同样清除所有会话并要求重新登录。也可继续使用 `pg_dump`/`pg_restore` 做数据库级运维。
 - 测试 PostgreSQL 后端：`RMO_TEST_PG_URL='postgres://user:pass@127.0.0.1:5432/your_test_db?sslmode=disable' go test ./...`（目标库需有创建/删除 schema 权限；测试会为每个用例创建独立 schema 并在结束时清理，建议本地加 `&synchronous_commit=off` 加速）。
@@ -505,7 +506,7 @@ server {
 - 离线 PWA 外壳只保证管理器界面可打开，不提供离线游戏或离线存档编辑。
 - 虚拟手柄默认使用 MV/MZ 键位（Z / X / Esc / Shift / 方向键），可在游戏内“运行设置”中切换左手布局、自定义虚拟按键映射、启用原生手柄，并按需开启 F5/F8 调试键或配置额外按键；如果游戏插件完全重写了按键映射，可能需要进一步调整设置（也可导入其他游戏导出的配置 JSON）。
 - iOS Safari 对非视频元素不提供标准全屏 API；可通过“添加到主屏幕”获得更沉浸的显示效果。横屏或全屏时请保持设备方向解锁。Android Chrome 在普通标签页中通过 Fullscreen API 进入全屏时会显示浏览器自带的底部“退出全屏”提示，网页无法隐藏；可“添加到主屏幕”后从主屏幕图标启动 PWA 全屏模式避开该提示。
-- 默认使用 SQLite（WAL，单写连接 + 可配置只读连接池），单机与中小规模多用户足够；需要外部数据库时可通过 `-database-url` 切换到 PostgreSQL，两种后端支持完整功能与备份恢复，写事务与版本号/配额检查仍使用单连接串行化，纯读查询通过 `-db-read-conns`（默认 4）并发执行。
+- 默认使用 SQLite（WAL，单写连接 + 可配置只读连接池），单机与中小规模多用户足够；需要外部数据库时可通过 `-database-url` 切换到 PostgreSQL，两种后端支持完整功能与备份恢复。SQLite 写事务在单连接上串行化；PostgreSQL 写事务通过按用户/游戏/权限域的事务级 advisory lock 保持版本号/配额/快照检查的原子性，并使用可配置写连接池（`-db-write-conns`，默认 4）让不同用户的写操作并行执行；纯读查询通过 `-db-read-conns`（默认 4）并发执行。
 - 未实现 OIDC / 反向代理单点登录、存档加密存储等高级安全功能；TOTP 两步验证为可选功能（未开启时仅需密码）。登录限流为单进程内存计数（重启后清零）；按账号维度的临时锁定可能被用于短期锁定指定账号（默认 5 分钟），反向代理后需配置 `-trusted-proxies` 才能按真实客户端 IP 计数，公网部署请放在 HTTPS 后并限制不必要的访问。
 
 ## 测试
@@ -641,4 +642,3 @@ BenchmarkImportSavesZip-6          1781464 ns/op     289297 B/op  1366 allocs/op
 
 - OIDC / 反向代理单点登录。
 - 更细粒度的按总占用空间淘汰策略（自动快照目前按数量保留，历史版本按数量与可选天数保留）。
-- PostgreSQL 连接池/多连接并发写入优化（当前默认单连接以保持与 SQLite 一致的事务隔离与版本语义）。

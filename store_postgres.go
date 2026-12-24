@@ -20,20 +20,23 @@ func isPostgresURL(raw string) bool {
 	return strings.HasPrefix(raw, "postgres://") || strings.HasPrefix(raw, "postgresql://")
 }
 
-func openPostgresDB(databaseURL string) (*sql.DB, error) {
+func openPostgresDB(databaseURL string, writeConns int) (*sql.DB, error) {
 	db, err := sql.Open(postgresDriverName, databaseURL)
 	if err != nil {
 		return nil, err
 	}
-	// Keep the same single-connection serialization guarantees as SQLite for
-	// transactions that read-then-write save versions, quota and snapshots.
-	db.SetMaxOpenConns(1)
-	db.SetMaxIdleConns(1)
+	if writeConns < 1 {
+		writeConns = 1
+	}
+	// Write transactions coordinate through per-user/game advisory locks, so
+	// multiple connections can commit unrelated writes in parallel. writeConns=1
+	// retains the historical fully serialized behavior.
+	db.SetMaxOpenConns(writeConns)
+	db.SetMaxIdleConns(writeConns)
 	return db, nil
 }
 
-// openPostgresReadDB opens a separate pool for pure read queries. Writes stay
-// serialized on the single-connection pool from openPostgresDB.
+// openPostgresReadDB opens a separate pool for pure read queries.
 func openPostgresReadDB(databaseURL string, conns int) (*sql.DB, error) {
 	db, err := sql.Open(postgresDriverName, databaseURL)
 	if err != nil {
