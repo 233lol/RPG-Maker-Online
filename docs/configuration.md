@@ -50,7 +50,7 @@
 | `-snapshot-check-minutes` | `RMO_SNAPSHOT_CHECK_MINUTES` | `30` | 自动快照检查周期（分钟）；实际创建间隔由 `-auto-snapshot-hours` 决定，`0` 关闭周期检查 |
 | `-backup-check-minutes` | `RMO_BACKUP_CHECK_MINUTES` | `30` | 定时备份检查周期（分钟）；实际备份间隔由 `-backup-hours` 决定，`0` 关闭周期检查 |
 | `-api-timeout-minutes` | `RMO_API_TIMEOUT_MINUTES` | `5` | 管理器与运行时 API 常规请求的读取/写入超时（分钟）；无效或非正值回退默认 |
-| `-long-op-timeout-minutes` | `RMO_LONG_OP_TIMEOUT_MINUTES` | `30` | 备份上传恢复、备份下载与压缩包上传等长操作的超时（分钟） |
+| `-long-op-timeout-minutes` | `RMO_LONG_OP_TIMEOUT_MINUTES` | `30` | 备份上传恢复、备份下载、压缩包上传、打包转换与 S3/归档上传任务的超时（分钟） |
 | `-archive-upload-timeout-minutes` | `RMO_ARCHIVE_UPLOAD_TIMEOUT_MINUTES` | `60` | 上传游戏压缩包时请求体的读取超时（分钟） |
 | `-game-stream-idle-timeout-minutes` | `RMO_GAME_STREAM_IDLE_TIMEOUT_MINUTES` | `0` | 大型游戏文件流式下载的写入空闲超时（分钟）：每次写入前重置截止时间，`0` 不限制 |
 | `-pack-prefetch-workers` | `RMO_PACK_PREFETCH_WORKERS` | `4` | 转换为 `.rmopk` 时的并发预取/预压缩 worker 数（1–32，适用于本地目录、ZIP 与 S3 目录型游戏） |

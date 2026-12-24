@@ -181,7 +181,7 @@ rmo pack verify /srv/games/MyGame.rmopk -quick -json
 # 查看、列出、解包和重打包
 rmo pack info /srv/games/MyGame.rmopk -json
 rmo pack list /srv/games/MyGame.rmopk
-rmo pack extract /srv/games/MyGame.rmopk /srv/games/extracted
+rmo pack extract /srv/games/MyGame.rmopk /srv/games/extracted -prefix www/data/ -exclude map_test
 rmo pack repack /srv/games/MyGame.rmopk -out /srv/games/MyGame-new.rmopk -compress all -level 9 -chunk-kb 64
 ```
 
@@ -194,7 +194,7 @@ rmo pack repack /srv/games/MyGame.rmopk -out /srv/games/MyGame-new.rmopk -compre
 在 **游戏管理 / 游戏详情 → 管理员信息** 中，本地目录游戏会出现 **“转换为压缩包”**：
 
 1. 服务端异步遍历游戏原目录（跳过规则同上），打包到 `-pack-dir`（默认 `<数据目录>/packs/<游戏 key>.rmopk`）。
-2. 界面每秒轮询 `GET /api/v1/admin/games/{id}/pack` 显示已处理文件数/字节和进度；`POST /api/v1/admin/games/{id}/pack` 启动任务。
+2. 界面每秒轮询 `GET /api/v1/admin/games/{id}/pack` 显示已处理文件数/字节和进度；`POST /api/v1/admin/games/{id}/pack` 启动任务，可选 JSON 参数 `{"compress":"auto|none|all","chunk_kb":0,"level":0}`；`DELETE /api/v1/admin/games/{id}/pack` 可取消运行中的任务。任务受 `-long-op-timeout-minutes` 超时限制，完成的最近任务会记录在任务历史中（`GET /api/v1/admin/pack/jobs`，管理概览返回最近 10 条）。
 3. 成功后在一个数据库事务里把游戏切换为 `storage_kind=pack`，写入 `root_path`（包路径）、`web_prefix`（包内 web 根）和展示用 `web_root`（`<包>!/<web 前缀>`）；记录审计 `game_pack`。
 4. 原目录完整保留但不再被读取；切换后“导入原目录存档”按钮禁用（需要在转换前完成）。运行会话通过现有 `gameFS` 立即从包读取。
 5. `刷新信息` 会重新读取包内元数据；`扫描目录` 也会识别 `.rmopk` 文件并直接登记（重复路径识别为已登记）。
@@ -307,6 +307,8 @@ go test -run '^$' -bench 'BenchmarkPack' -benchmem -benchtime=100ms -count=1 .
 | 分块 zstd 条目 64 KiB Range（4 MiB 条目，自动分块） | 176,176 | 843,024 | 83 |
 
 本地小文件解码缓存（`-s3-cache-entry-mb`/本地 1 MiB 上限）在重复读取时显著减少 zstd 解码和分配；分块条目 Range 只解码目标分块。上述数值为局部微基准，运行间会有波动。
+
+> 说明：4.1.1、4.3、4.4 的真实规模表格为早期格式版本实测，用于展示形态间相对趋势；之后新增的本地解码缓存、S3 预读块预算隔离、并行构建/校验和统一分块 zstd 尚未重跑这些长基准。新增微基准见上方“本地解码缓存与分块 Range 基准”。生产环境本地小文件会启用 1 MiB 解码缓存。
 
 #### 4.1.1 真实游戏规模与磁盘环境基准（约 560 MiB / 3,054 文件）
 
