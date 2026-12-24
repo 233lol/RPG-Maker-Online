@@ -11,6 +11,7 @@ import (
 	"path/filepath"
 	"sort"
 	"strings"
+	"sync"
 	"time"
 	"unicode/utf8"
 
@@ -823,6 +824,8 @@ type Writer struct {
 	Entries   []Entry
 	seen      map[string]bool
 	dedup     map[packDedupKey][]packDedupTarget
+	dedupMu   sync.RWMutex
+	dedupKeys map[packDedupKey]struct{}
 	closed    bool
 	// Progress, when set, is called after each entry with the entry count and
 	// total input bytes written so far.
@@ -865,7 +868,8 @@ func NewWriter(outPath string, opts WriteOptions) (*Writer, error) {
 	w := &Writer{
 		f: tmp, TmpPath: tmp.Name(), outPath: outPath, opts: opts, dict: dict,
 		seen: map[string]bool{}, dedup: map[packDedupKey][]packDedupTarget{},
-		off: int64(HeaderSize) + int64(len(dict)),
+		dedupKeys: map[packDedupKey]struct{}{},
+		off:       int64(HeaderSize) + int64(len(dict)),
 	}
 	hdr := make([]byte, HeaderSize)
 	copy(hdr[0:8], HeaderMagic)
@@ -948,6 +952,12 @@ func (w *Writer) PrepareEntry(enc *zstd.Encoder, name string, modTime time.Time,
 	p := PreparedEntry{
 		Name: name, ModTime: modTime, Size: int64(len(data)),
 		CRC32: crc32.ChecksumIEEE(data), Method: MethodStore, Data: data,
+	}
+	// Skip compression for a likely duplicate of an already committed entry;
+	// AddPrepared still verifies bytes before sharing data and falls back to
+	// storing if it turns out to be only a CRC/size collision.
+	if w.hasCommittedDedupKey(p.Size, p.CRC32) {
+		return p
 	}
 	p.Method, p.Compressed = w.compressData(enc, name, data)
 	return p
@@ -1153,6 +1163,22 @@ func (w *Writer) registerDedupTarget(size int64, crc uint32, t packDedupTarget) 
 	}
 	key := packDedupKey{size: size, crc: crc}
 	w.dedup[key] = append(w.dedup[key], t)
+	w.dedupMu.Lock()
+	if w.dedupKeys == nil {
+		w.dedupKeys = map[packDedupKey]struct{}{}
+	}
+	w.dedupKeys[key] = struct{}{}
+	w.dedupMu.Unlock()
+}
+
+func (w *Writer) hasCommittedDedupKey(size int64, crc uint32) bool {
+	if size <= 0 {
+		return false
+	}
+	w.dedupMu.RLock()
+	_, ok := w.dedupKeys[packDedupKey{size: size, crc: crc}]
+	w.dedupMu.RUnlock()
+	return ok
 }
 
 func (w *Writer) rewindOutput(off int64) error {

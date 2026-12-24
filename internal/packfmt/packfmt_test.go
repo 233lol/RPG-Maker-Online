@@ -418,3 +418,44 @@ func TestWriterCompressionLevel(t *testing.T) {
 		t.Fatalf("entry = %+v ok=%v", e, ok)
 	}
 }
+
+func TestPrepareEntrySkipsCompressionForCommittedDuplicate(t *testing.T) {
+	out := filepath.Join(t.TempDir(), "dedup-prepare.rmopk")
+	w, err := NewWriter(out, WriteOptions{Compress: "auto"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	enc, err := w.NewEntryEncoder()
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer enc.Close()
+	data := []byte(strings.Repeat(`{"id":1,"name":"duplicate","note":"compressible payload"}`, 400))
+	mt := time.Unix(1700000000, 0)
+	first := w.PrepareEntry(enc, "a.json", mt, data)
+	if first.Method != MethodZstd {
+		t.Fatalf("first method = %d, want zstd", first.Method)
+	}
+	if err := w.AddPrepared(first); err != nil {
+		t.Fatal(err)
+	}
+	second := w.PrepareEntry(enc, "b.json", mt, data)
+	if second.Method != MethodStore || second.Compressed != nil {
+		t.Fatalf("duplicate PrepareEntry should skip compression: method=%d comp=%d", second.Method, len(second.Compressed))
+	}
+	if err := w.AddPrepared(second); err != nil {
+		t.Fatal(err)
+	}
+	if err := w.Close(); err != nil {
+		t.Fatal(err)
+	}
+	idx, err := loadTestPackIndex(out)
+	if err != nil {
+		t.Fatal(err)
+	}
+	a, _ := idx.Lookup("a.json")
+	b, _ := idx.Lookup("b.json")
+	if a == nil || b == nil || a.Method != MethodZstd || b.Method != MethodZstd || a.Offset != b.Offset || a.CompSize != b.CompSize {
+		t.Fatalf("dedup entries a=%+v b=%+v", a, b)
+	}
+}
