@@ -9,6 +9,7 @@ import (
 	"log"
 	"net/http"
 	"os"
+	"path"
 	"path/filepath"
 	"strings"
 	"sync"
@@ -140,6 +141,160 @@ func (a *App) cancelPackJob(gameID int64) bool {
 	return job.cancelJob()
 }
 
+// packDelivery describes where the freshly built .rmopk file is stored and how
+// the game row is switched after the build succeeds. Sources are never
+// modified or removed.
+type packDelivery struct {
+	kind        string // "local", "smb" or "s3"
+	backendID   int64
+	backendKind string
+	backendName string
+
+	localPath string // local target path when kind == "local"
+	smb       *smbTarget
+	smbKey    string
+	s3        *s3Target
+	s3Bucket  string
+	s3Key     string
+
+	rootPath    string
+	displayPath string
+}
+
+// resolvePackDelivery picks the configured default storage backend when set,
+// otherwise keeps the historical behavior (S3 sources stay in their S3
+// backend, everything else is stored in the built-in local pack directory).
+func (a *App) resolvePackDelivery(g Game) (*packDelivery, error) {
+	rt, hasDefault, err := a.defaultStorageBackendRuntime()
+	if err != nil {
+		return nil, err
+	}
+	if hasDefault {
+		if !rt.rec.Enabled {
+			return nil, errStorageBackendDisabled
+		}
+		switch rt.rec.Kind {
+		case storageBackendKindLocal:
+			target, err := a.resolveLocalBackendTarget(rt.rec.ID)
+			if err != nil {
+				return nil, err
+			}
+			st, err := os.Stat(target.rootPath)
+			if err != nil {
+				return nil, fmt.Errorf("%w: %v", errStorageUnavailable, err)
+			}
+			if !st.IsDir() {
+				return nil, fmt.Errorf("%w: 本地存储后端根目录不是目录", errStorageUnavailable)
+			}
+			localPath := filepath.Join(target.rootPath, g.Key+".rmopk")
+			return &packDelivery{
+				kind: storageBackendKindLocal, backendID: target.backendID, backendKind: storageBackendKindLocal,
+				backendName: target.backendName, localPath: localPath, rootPath: localPath, displayPath: localPath,
+			}, nil
+		case storageBackendKindSMB:
+			target, err := a.resolveSMBTarget(rt.rec.ID)
+			if err != nil {
+				return nil, err
+			}
+			key := g.Key + ".rmopk"
+			rootURL := canonicalSMBRoot(target.backendID, key)
+			return &packDelivery{
+				kind: storageBackendKindSMB, backendID: target.backendID, backendKind: storageBackendKindSMB,
+				backendName: target.backendName, smb: target, smbKey: key, rootPath: rootURL, displayPath: rootURL,
+			}, nil
+		case storageBackendKindS3:
+			target, err := a.resolveS3Target(rt.rec.ID)
+			if err != nil {
+				return nil, err
+			}
+			key := joinGameRel(target.defaultPrefix, g.Key+".rmopk")
+			rootURL := canonicalS3Root(target.bucket, key)
+			return &packDelivery{
+				kind: storageBackendKindS3, backendID: target.backendID, backendKind: storageBackendKindS3,
+				backendName: target.backendName, s3: target, s3Bucket: target.bucket, s3Key: key,
+				rootPath: rootURL, displayPath: rootURL,
+			}, nil
+		default:
+			return nil, errStorageBackendNotFound
+		}
+	}
+	kind := normalizeStorageKind(g.StorageKind)
+	onS3 := kind == storageKindS3() || (isArchiveStorageKind(kind) && isPackRootPath(g.RootPath))
+	if onS3 {
+		target, err := a.resolveS3Target(g.BackendID)
+		if err != nil {
+			return nil, err
+		}
+		bucket := strings.TrimSpace(g.S3Bucket)
+		if isArchiveStorageKind(kind) {
+			if b, _, ok := parseS3Ref(g.RootPath); ok {
+				bucket = b
+			}
+		}
+		if bucket == "" {
+			bucket = target.bucket
+		}
+		if !strings.EqualFold(bucket, target.bucket) {
+			return nil, fmt.Errorf("%w: bucket mismatch", errStorageUnavailable)
+		}
+		key := joinGameRel(target.defaultPrefix, g.Key+".rmopk")
+		rootURL := canonicalS3Root(bucket, key)
+		return &packDelivery{
+			kind: storageBackendKindS3, backendID: target.backendID, backendKind: storageBackendKindS3,
+			backendName: target.backendName, s3: target, s3Bucket: bucket, s3Key: key,
+			rootPath: rootURL, displayPath: rootURL,
+		}, nil
+	}
+	localPath := filepath.Join(a.cfg.packDir(), g.Key+".rmopk")
+	return &packDelivery{
+		kind: storageBackendKindLocal, backendName: "内置 pack 目录",
+		localPath: localPath, rootPath: localPath, displayPath: localPath,
+	}, nil
+}
+
+func (a *App) validatePackDelivery(g Game, d *packDelivery) error {
+	if other, err := a.store.GetGameByRoot(d.rootPath); err == nil && other.ID != g.ID {
+		return fmt.Errorf("目标压缩包路径已被其他游戏占用：%s", d.rootPath)
+	}
+	if d.kind != storageBackendKindS3 {
+		return nil
+	}
+	games, err := a.store.ListGames(true)
+	if err != nil {
+		return err
+	}
+	for _, other := range games {
+		if other.ID == g.ID || normalizeStorageKind(other.StorageKind) != storageKindS3() || other.BackendID != d.s3.backendID {
+			continue
+		}
+		otherBucket := other.S3Bucket
+		if otherBucket == "" {
+			if b, _, ok := parseS3Ref(other.RootPath); ok {
+				otherBucket = b
+			}
+		}
+		if !strings.EqualFold(otherBucket, d.s3Bucket) {
+			continue
+		}
+		if s3PrefixesOverlap(d.s3Key, normalizeObjectPrefix(other.S3Prefix)) {
+			return fmt.Errorf("目标对象前缀与其他游戏的对象前缀重叠：%s", d.rootPath)
+		}
+	}
+	return nil
+}
+
+func (a *App) writePackStartError(w http.ResponseWriter, err error) {
+	switch {
+	case errors.Is(err, errObjectStorageNotConfigured), errors.Is(err, errStorageBackendNotFound),
+		errors.Is(err, errStorageBackendDisabled):
+		a.writeBackendResolveError(w, err)
+	case isStorageUnavailable(err):
+		writeError(w, 503, "存储后端暂时不可用")
+	default:
+		writeError(w, 400, err.Error())
+	}
+}
+
 func (a *App) handleAdminPackGame(w http.ResponseWriter, r *http.Request, admin User, id int64) {
 	if r.Method == http.MethodGet {
 		job, ok := a.getPackJob(id)
@@ -202,109 +357,53 @@ func (a *App) handleAdminPackGame(w http.ResponseWriter, r *http.Request, admin 
 		writeError(w, 409, "游戏已经是压缩包存储")
 		return
 	}
+
+	sourceIsLocalDir := kind == storageKindLocal()
 	var gfs gameFS
-	var packTarget *s3Target
-	var uploadBucket, uploadKey, targetRoot string
-	switch kind {
-	case storageKindTar(), storageKindZip(), storageKind7z():
-		if isPackRootPath(g.RootPath) {
-			target, resolveErr := a.resolveS3Target(g.BackendID)
-			if resolveErr != nil {
-				a.writeBackendResolveError(w, resolveErr)
-				return
-			}
-			fs, err := a.gameStorageFor(g)
-			if err != nil {
-				writeError(w, 409, storageStatusMessage(err))
-				return
-			}
-			gfs = fs
-			bucket, _, ok := parseS3Ref(g.RootPath)
-			if !ok || bucket == "" {
-				writeError(w, 409, "无效的对象存储地址")
-				return
-			}
-			if !strings.EqualFold(bucket, target.bucket) {
-				writeError(w, 409, "无效的对象存储地址")
-				return
-			}
-			packTarget = target
-			uploadBucket = bucket
-			uploadKey = joinGameRel(target.defaultPrefix, g.Key+".rmopk")
-			targetRoot = canonicalS3Root(bucket, uploadKey)
-		} else if isSMBRootPath(g.RootPath) {
-			fs, err := a.gameStorageFor(g)
-			if err != nil {
-				writeError(w, 409, storageStatusMessage(err))
-				return
-			}
-			gfs = fs
-		} else if st, err := os.Stat(g.RootPath); err != nil || !st.Mode().IsRegular() {
-			writeError(w, 409, "原游戏压缩包已不存在："+g.RootPath)
-			return
-		}
-	case storageKindS3():
-		target, resolveErr := a.resolveS3Target(g.BackendID)
-		if resolveErr != nil {
-			a.writeBackendResolveError(w, resolveErr)
-			return
-		}
-		fs, err := a.gameStorageFor(g)
-		if err != nil {
-			writeError(w, 409, storageStatusMessage(err))
-			return
-		}
-		gfs = fs
-		bucket := strings.TrimSpace(g.S3Bucket)
-		if bucket == "" {
-			if b, _, ok := parseS3Ref(g.RootPath); ok {
-				bucket = b
-			}
-		}
-		if bucket == "" {
-			bucket = target.bucket
-		}
-		packTarget = target
-		uploadBucket = bucket
-		uploadKey = joinGameRel(target.defaultPrefix, g.Key+".rmopk")
-		targetRoot = canonicalS3Root(bucket, uploadKey)
-	case storageKindSMB():
-		fs, err := a.gameStorageFor(g)
-		if err != nil {
-			writeError(w, 409, storageStatusMessage(err))
-			return
-		}
-		gfs = fs
-	default:
+	if sourceIsLocalDir {
 		if !dirExists(g.RootPath) {
 			writeError(w, 409, "游戏原目录不存在："+g.RootPath)
 			return
 		}
-	}
-	outPath := filepath.Join(a.cfg.packDir(), g.Key+".rmopk")
-	displayPath := outPath
-	if targetRoot != "" {
-		displayPath = targetRoot
-		if other, err := a.store.GetGameByRoot(targetRoot); err == nil && other.ID != g.ID {
-			writeError(w, 409, "目标压缩包路径已被其他游戏占用："+targetRoot)
-			return
-		}
-		if games, err := a.store.ListGames(true); err == nil {
-			for _, other := range games {
-				if other.ID == g.ID || normalizeStorageKind(other.StorageKind) != storageKindS3() || other.S3Bucket != uploadBucket ||
-					(packTarget != nil && other.BackendID != packTarget.backendID) {
-					continue
-				}
-				if s3PrefixesOverlap(uploadKey, normalizeObjectPrefix(other.S3Prefix)) {
-					writeError(w, 409, "目标对象路径与其他游戏的对象前缀重叠："+targetRoot)
-					return
-				}
+	} else {
+		if isArchiveStorageKind(kind) && !isPackRootPath(g.RootPath) && !isSMBRootPath(g.RootPath) {
+			if st, statErr := os.Stat(g.RootPath); statErr != nil || !st.Mode().IsRegular() {
+				writeError(w, 409, "原游戏压缩包已不存在："+g.RootPath)
+				return
 			}
 		}
-	} else if other, err := a.store.GetGameByRoot(outPath); err == nil && other.ID != g.ID {
-		writeError(w, 409, "目标压缩包路径已被其他游戏占用："+outPath)
+		fs, storageErr := a.gameStorageFor(g)
+		if storageErr != nil {
+			if isStorageUnavailable(storageErr) {
+				a.writePackStartError(w, storageErr)
+			} else {
+				writeError(w, 409, storageStatusMessage(storageErr))
+			}
+			return
+		}
+		gfs = fs
+	}
+
+	delivery, err := a.resolvePackDelivery(g)
+	if err != nil {
+		a.writePackStartError(w, err)
 		return
 	}
+	if err := a.validatePackDelivery(g, delivery); err != nil {
+		writeError(w, 409, err.Error())
+		return
+	}
+	buildPath := filepath.Join(a.cfg.packDir(), g.Key+".rmopk")
+	if delivery.kind == storageBackendKindLocal {
+		buildPath = delivery.localPath
+	}
+	if delivery.kind == storageBackendKindLocal {
+		if other, err := a.store.GetGameByRoot(delivery.rootPath); err == nil && other.ID != g.ID {
+			writeError(w, 409, "目标压缩包路径已被其他游戏占用："+delivery.rootPath)
+			return
+		}
+	}
+
 	a.packMu.Lock()
 	if existing := a.packJobs[g.ID]; existing != nil {
 		st := existing.snapshot().Status
@@ -316,13 +415,13 @@ func (a *App) handleAdminPackGame(w http.ResponseWriter, r *http.Request, admin 
 	}
 	job := &packJob{p: PackJob{
 		GameID: g.ID, GameName: g.Name, Status: "running",
-		OutputPath: displayPath, StartedAt: now(),
+		OutputPath: delivery.displayPath, StartedAt: now(),
 	}}
 	a.packJobs[g.ID] = job
 	a.packMu.Unlock()
 	adminCopy := admin
 	ip := a.clientIP(r)
-	go a.runPackJob(job, g, adminCopy, ip, outPath, gfs, packTarget, uploadBucket, uploadKey, targetRoot, packWriteOptions{
+	go a.runPackJob(job, g, adminCopy, ip, buildPath, gfs, sourceIsLocalDir, delivery, packWriteOptions{
 		Compress:  compress,
 		ChunkSize: int64(req.ChunkKB) << 10,
 		Level:     req.Level,
@@ -330,11 +429,27 @@ func (a *App) handleAdminPackGame(w http.ResponseWriter, r *http.Request, admin 
 	writeJSON(w, 202, map[string]any{"job": job.snapshot()})
 }
 
-func (a *App) runPackJob(job *packJob, g Game, admin User, ip, outPath string, gfs gameFS, target *s3Target, uploadBucket, uploadKey, targetRoot string, writeOpts packWriteOptions) {
+func (a *App) runPackJob(job *packJob, g Game, admin User, ip, buildPath string, gfs gameFS, sourceIsLocalDir bool, delivery *packDelivery, writeOpts packWriteOptions) {
 	ctx, cancel := context.WithTimeout(context.Background(), a.cfg.longOperationTimeout())
 	job.setCancel(cancel)
 	defer cancel()
+	if delivery.kind != storageBackendKindLocal {
+		defer os.Remove(buildPath)
+	}
+	markCanceled := func() {
+		job.update(func(p *PackJob) {
+			p.Status = "canceled"
+			p.Error = "任务已取消"
+			p.FinishedAt = now()
+		})
+		a.addPackJobHistory(job.snapshot())
+		log.Printf("pack game %d (%s) canceled", g.ID, g.Name)
+	}
 	fail := func(err error) {
+		if errors.Is(ctx.Err(), context.Canceled) {
+			markCanceled()
+			return
+		}
 		msg := truncateUTF8(err.Error(), 500)
 		job.update(func(p *PackJob) {
 			p.Status = "failed"
@@ -358,21 +473,14 @@ func (a *App) runPackJob(job *packJob, g Game, admin User, ip, outPath string, g
 	}
 	var res packBuildResult
 	var err error
-	if gfs != nil {
-		res, err = PackGameFSToFile(ctx, gfs, outPath, opts)
+	if sourceIsLocalDir {
+		res, err = PackToFile(ctx, g.RootPath, buildPath, opts)
 	} else {
-		res, err = PackToFile(ctx, g.RootPath, outPath, opts)
+		res, err = PackGameFSToFile(ctx, gfs, buildPath, opts)
 	}
 	if err != nil {
+		markCanceledIf(ctx, markCanceled)
 		if errors.Is(ctx.Err(), context.Canceled) {
-			job.update(func(p *PackJob) {
-				p.Status = "canceled"
-				p.Error = "任务已取消"
-				p.FinishedAt = now()
-			})
-			a.addPackJobHistory(job.snapshot())
-			_ = os.Remove(outPath)
-			log.Printf("pack game %d (%s) canceled", g.ID, g.Name)
 			return
 		}
 		fail(fmt.Errorf("打包失败：%w", err))
@@ -382,71 +490,32 @@ func (a *App) runPackJob(job *packJob, g Game, admin User, ip, outPath string, g
 		fail(errors.New("游戏目录中没有可打包的运行文件"))
 		return
 	}
-	rootPath, webRoot := res.Output, res.WebRoot
-	if uploadKey != "" {
-		defer os.Remove(outPath)
-		f, err := os.Open(outPath)
-		if err != nil {
-			fail(fmt.Errorf("读取本地压缩包失败：%w", err))
-			return
-		}
-		st, err := f.Stat()
-		if err != nil || !st.Mode().IsRegular() {
-			f.Close()
-			fail(errors.New("压缩包文件不存在或不是普通文件"))
-			return
-		}
-		size := st.Size()
-		uploadErr := target.svc.Upload(ctx, uploadBucket, uploadKey, f, size)
-		f.Close()
-		if uploadErr != nil {
+
+	switch delivery.kind {
+	case storageBackendKindSMB:
+		if err := a.deliverPackToSMB(ctx, g, delivery, buildPath, res); err != nil {
 			if errors.Is(ctx.Err(), context.Canceled) {
-				job.update(func(p *PackJob) {
-					p.Status = "canceled"
-					p.Error = "任务已取消"
-					p.FinishedAt = now()
-				})
-				a.addPackJobHistory(job.snapshot())
+				markCanceled()
 				return
 			}
-			fail(fmt.Errorf("上传压缩包 %s 失败：%w", uploadKey, uploadErr))
+			fail(err)
 			return
 		}
-		verifyCtx, verifyCancel := context.WithTimeout(ctx, 2*time.Minute)
-		meta, verifyErr := target.svc.HeadObject(verifyCtx, uploadBucket, uploadKey)
-		if verifyErr == nil && meta.Size != size {
-			verifyErr = fmt.Errorf("对象大小不一致（本地 %d，远端 %d）", size, meta.Size)
-		}
-		if verifyErr == nil {
-			remoteIdx, idxErr := loadPackIndexUncached(verifyCtx, newS3PackSource(target.svc, uploadBucket, uploadKey))
-			if idxErr != nil {
-				verifyErr = idxErr
-			} else if len(remoteIdx.Entries) != res.Files {
-				verifyErr = fmt.Errorf("远端条目数不一致（本地 %d，远端 %d）", res.Files, len(remoteIdx.Entries))
-			} else {
-				var remoteTotal int64
-				for i := range remoteIdx.Entries {
-					remoteTotal += remoteIdx.Entries[i].Size
-				}
-				if remoteTotal != res.TotalBytes {
-					verifyErr = fmt.Errorf("远端总大小不一致（本地 %d，远端 %d）", res.TotalBytes, remoteTotal)
-				}
+	case storageBackendKindS3:
+		if err := a.deliverPackToS3(ctx, g, delivery, buildPath, res); err != nil {
+			if errors.Is(ctx.Err(), context.Canceled) {
+				markCanceled()
+				return
 			}
-		}
-		verifyCancel()
-		if verifyErr != nil {
-			fail(fmt.Errorf("核对已上传压缩包失败：%w", verifyErr))
+			fail(err)
 			return
 		}
-		rootPath = targetRoot
-		webRoot = packPathDisplay(targetRoot, res.WebPrefix)
-		if err := a.store.SwitchGameStorageArchiveBackend(g.ID, target.backendID, storageKindPack(), rootPath, webRoot, res.WebPrefix); err != nil {
+	default:
+		webRoot := res.WebRoot
+		if err := a.store.SwitchGameStorageArchiveBackend(g.ID, delivery.backendID, storageKindPack(), delivery.localPath, webRoot, res.WebPrefix); err != nil {
 			fail(fmt.Errorf("保存存储切换失败：%w", err))
 			return
 		}
-	} else if err := a.store.SwitchGameStoragePack(g.ID, rootPath, webRoot, res.WebPrefix); err != nil {
-		fail(fmt.Errorf("保存存储切换失败：%w", err))
-		return
 	}
 	a.clearGameCaches()
 	job.update(func(p *PackJob) {
@@ -459,7 +528,110 @@ func (a *App) runPackJob(job *packJob, g Game, admin User, ip, outPath string, g
 	})
 	a.addPackJobHistory(job.snapshot())
 	detail := fmt.Sprintf("%s：打包 %d 个文件（%d 字节，包体 %d 字节）并切换到 %s",
-		g.Name, res.Files, res.TotalBytes, res.StoredBytes, rootPath)
+		g.Name, res.Files, res.TotalBytes, res.StoredBytes, delivery.rootPath)
 	a.store.AddAudit(&admin.ID, admin.Username, "game_pack", detail, ip)
-	log.Printf("game %s (#%d) converted to pack: %s (%d files, %d bytes)", g.Name, g.ID, rootPath, res.Files, res.TotalBytes)
+	log.Printf("game %s (#%d) converted to pack: %s (%d files, %d bytes)", g.Name, g.ID, delivery.rootPath, res.Files, res.TotalBytes)
+}
+
+func markCanceledIf(ctx context.Context, markCanceled func()) {
+	if errors.Is(ctx.Err(), context.Canceled) {
+		markCanceled()
+	}
+}
+
+func (a *App) deliverPackToS3(ctx context.Context, g Game, d *packDelivery, localPath string, res packBuildResult) error {
+	f, err := os.Open(localPath)
+	if err != nil {
+		return fmt.Errorf("读取本地压缩包失败：%w", err)
+	}
+	st, err := f.Stat()
+	if err != nil || !st.Mode().IsRegular() {
+		f.Close()
+		return errors.New("压缩包文件不存在或不是普通文件")
+	}
+	size := st.Size()
+	uploadErr := d.s3.svc.Upload(ctx, d.s3Bucket, d.s3Key, f, size)
+	f.Close()
+	if uploadErr != nil {
+		return fmt.Errorf("上传压缩包 %s 失败：%w", d.s3Key, uploadErr)
+	}
+	verifyCtx, verifyCancel := context.WithTimeout(ctx, 2*time.Minute)
+	defer verifyCancel()
+	meta, verifyErr := d.s3.svc.HeadObject(verifyCtx, d.s3Bucket, d.s3Key)
+	if verifyErr == nil && meta.Size != size {
+		verifyErr = fmt.Errorf("对象大小不一致（本地 %d，远端 %d）", size, meta.Size)
+	}
+	if verifyErr == nil {
+		remoteIdx, idxErr := loadPackIndexUncached(verifyCtx, newS3PackSource(d.s3.svc, d.s3Bucket, d.s3Key))
+		if idxErr != nil {
+			verifyErr = idxErr
+		} else if len(remoteIdx.Entries) != res.Files {
+			verifyErr = fmt.Errorf("远端条目数不一致（本地 %d，远端 %d）", res.Files, len(remoteIdx.Entries))
+		} else {
+			var remoteTotal int64
+			for i := range remoteIdx.Entries {
+				remoteTotal += remoteIdx.Entries[i].Size
+			}
+			if remoteTotal != res.TotalBytes {
+				verifyErr = fmt.Errorf("远端总大小不一致（本地 %d，远端 %d）", res.TotalBytes, remoteTotal)
+			}
+		}
+	}
+	if verifyErr != nil {
+		return fmt.Errorf("核对已上传压缩包失败：%w", verifyErr)
+	}
+	webRoot := packPathDisplay(d.rootPath, res.WebPrefix)
+	if err := a.store.SwitchGameStorageArchiveBackend(g.ID, d.s3.backendID, storageKindPack(), d.rootPath, webRoot, res.WebPrefix); err != nil {
+		return fmt.Errorf("保存存储切换失败：%w", err)
+	}
+	return nil
+}
+
+func (a *App) deliverPackToSMB(ctx context.Context, g Game, d *packDelivery, localPath string, res packBuildResult) error {
+	f, err := os.Open(localPath)
+	if err != nil {
+		return fmt.Errorf("读取本地压缩包失败：%w", err)
+	}
+	st, err := f.Stat()
+	if err != nil || !st.Mode().IsRegular() {
+		f.Close()
+		return errors.New("压缩包文件不存在或不是普通文件")
+	}
+	size := st.Size()
+	uploadErr := d.smb.svc.Upload(ctx, d.smbKey, f, size)
+	f.Close()
+	if uploadErr != nil {
+		return fmt.Errorf("上传压缩包 %s 失败：%w", d.smbKey, uploadErr)
+	}
+	verifyCtx, verifyCancel := context.WithTimeout(ctx, 2*time.Minute)
+	defer verifyCancel()
+	info, err := d.smb.svc.Stat(verifyCtx, d.smbKey)
+	if err != nil {
+		return fmt.Errorf("核对上传压缩包失败：%w", err)
+	}
+	if info.Size != size {
+		return fmt.Errorf("核对上传压缩包失败：压缩包大小不一致（本地 %d，远端 %d）", size, info.Size)
+	}
+	remoteIdx, err := loadPackIndexUncached(verifyCtx, newSMBPackSource(d.smb.svc, d.smbKey))
+	if err != nil {
+		return fmt.Errorf("核对上传压缩包失败：%w", err)
+	}
+	if len(remoteIdx.Entries) != res.Files {
+		return fmt.Errorf("核对上传压缩包失败：远端条目数不一致（本地 %d，远端 %d）", res.Files, len(remoteIdx.Entries))
+	}
+	var remoteTotal int64
+	for i := range remoteIdx.Entries {
+		remoteTotal += remoteIdx.Entries[i].Size
+	}
+	if remoteTotal != res.TotalBytes {
+		return fmt.Errorf("核对上传压缩包失败：远端总大小不一致（本地 %d，远端 %d）", res.TotalBytes, remoteTotal)
+	}
+	if _, ok := detectGameFS(verifyCtx, newPackGameFS(newSMBPackSource(d.smb.svc, d.smbKey), a.packCache, "", int64(localPackCacheFileLimit)), path.Base(d.smbKey)); !ok {
+		return errors.New("核对上传压缩包失败：上传的文件不是可识别的游戏压缩包")
+	}
+	webRoot := packPathDisplay(d.rootPath, res.WebPrefix)
+	if err := a.store.SwitchGameStorageArchiveBackend(g.ID, d.smb.backendID, storageKindPack(), d.rootPath, webRoot, res.WebPrefix); err != nil {
+		return fmt.Errorf("保存存储切换失败：%w", err)
+	}
+	return nil
 }

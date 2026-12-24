@@ -26,6 +26,7 @@ const s3Configured = ref(false);
 const s3Bucket = ref("");
 const s3Prefix = ref("");
 const backends = ref<StorageBackendView[]>([]);
+const defaultStorageBackendId = ref(0);
 const uploadBackendId = ref(0);
 const uploadJob = ref<S3UploadJob | null>(null);
 const uploadStarting = ref(false);
@@ -85,11 +86,13 @@ const uploadBackends = computed<UploadBackendOption[]>(() => {
       name: b.name,
       bucket: b.bucket || "",
       prefix: b.prefix || "",
-      label: `${b.name} · ${b.kind === "smb" ? t("SMB 共享") : t("对象存储")}`,
+      label: `${b.name} · ${b.kind === "smb" ? t("SMB 共享") : b.kind === "local" ? t("本地目录") : t("对象存储")}`,
     });
   }
   return out;
 });
+const defaultPackBackend = computed(() => backends.value.find((b) => b.id === defaultStorageBackendId.value) || null);
+const packTargetText = computed(() => (defaultPackBackend.value ? defaultPackBackend.value.name : t("保留在原存储位置")));
 const selectedUploadBackend = computed(
   () => uploadBackends.value.find((b) => b.id === uploadBackendId.value) || uploadBackends.value[0] || null
 );
@@ -182,6 +185,7 @@ async function loadStorageInfo() {
     s3Configured.value = !!res.s3_configured;
     s3Bucket.value = res.s3_bucket || "";
     s3Prefix.value = res.s3_prefix || "";
+    defaultStorageBackendId.value = res.default_storage_backend_id || 0;
   } catch {
     /* ignore */
   }
@@ -704,6 +708,8 @@ watch(
       <el-input-number v-model="packChunkKB" :min="0" :max="4096" size="small" :disabled="packActive" />
       <span>{{ t("压缩级别") }}</span>
       <el-input-number v-model="packLevel" :min="0" :max="22" size="small" :disabled="packActive" />
+      <span>{{ t("目标存储") }}</span>
+      <strong class="pack-target">{{ packTargetText }}</strong>
     </div>
     <div v-if="canUpload && !isS3 && !isSmb && !packOnRemote" class="pack-options storage-target-options">
       <span>{{ t("上传到") }}</span>
@@ -1236,6 +1242,10 @@ watch(
   margin: 8px 0 12px;
   color: var(--muted);
   font-size: 13px;
+}
+.pack-target {
+  color: var(--text);
+  font-weight: 600;
 }
 @media (max-width: 700px) {
   .admin-panel {

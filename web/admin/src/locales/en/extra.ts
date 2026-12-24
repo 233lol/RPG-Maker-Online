@@ -390,4 +390,6 @@ export const enExtra: Record<string, string> = {
   本地存储后端: "Local storage backend",
   "不指定（直接输入服务器路径）": "Not specified (enter server path directly)",
   "留空扫描该本地存储后端根目录，或输入其子目录": "Leave blank to scan this local backend root, or enter a subdirectory",
+  目标存储: "Target storage",
+  保留在原存储位置: "Keep current storage location",
 };
