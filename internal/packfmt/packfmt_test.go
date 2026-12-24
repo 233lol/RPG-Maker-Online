@@ -3,6 +3,7 @@ package packfmt
 import (
 	"bytes"
 	"errors"
+	"hash/crc32"
 	"io"
 	"os"
 	"path/filepath"
@@ -492,5 +493,53 @@ func TestIndexEntryIndicesByOffset(t *testing.T) {
 	}
 	if got := idx.EntryIndicesByOffset(400, 500); len(got) != 0 {
 		t.Fatalf("empty range = %v", got)
+	}
+}
+
+func TestPrepareEntrySharesInFlightCompression(t *testing.T) {
+	out := filepath.Join(t.TempDir(), "shared-prep.rmopk")
+	w, err := NewWriter(out, WriteOptions{Compress: "auto"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer w.Abort()
+	enc, err := w.NewEntryEncoder()
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer enc.Close()
+	data := []byte(strings.Repeat(`{"name":"shared","text":"in-flight duplicate"}`, 200))
+	crc := crc32.ChecksumIEEE(data)
+	sharedComp := []byte("already-compressed")
+	fut := &prepFuture{
+		done: make(chan struct{}), refs: 1,
+		result: PreparedEntry{
+			Name: "orig", Size: int64(len(data)), CRC32: crc,
+			Method: MethodZstd, Data: data, Compressed: sharedComp,
+			ChunkSize: 64 << 10, Chunks: []uint32{uint32(len(sharedComp))},
+		},
+	}
+	w.prepMu.Lock()
+	w.prepMap = map[packDedupKey]*prepFuture{{size: int64(len(data)), crc: crc}: fut}
+	w.prepMu.Unlock()
+	done := make(chan PreparedEntry, 1)
+	go func() {
+		done <- w.PrepareEntry(enc, "dup", time.Unix(1700000000, 0), data)
+	}()
+	// Give the waiter time to register on the pending future.
+	time.Sleep(10 * time.Millisecond)
+	w.prepMu.Lock()
+	waiting := fut.refs
+	w.prepMu.Unlock()
+	if waiting != 2 {
+		t.Fatalf("pending future refs = %d, want 2", waiting)
+	}
+	close(fut.done)
+	got := <-done
+	if got.Method != MethodZstd || len(got.Compressed) != len(sharedComp) || &got.Compressed[0] != &sharedComp[0] {
+		t.Fatalf("duplicate did not reuse in-flight result: %+v", got)
+	}
+	if !bytes.Equal(got.Data, data) {
+		t.Fatal("duplicate Data mismatch")
 	}
 }

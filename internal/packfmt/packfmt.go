@@ -835,6 +835,8 @@ type Writer struct {
 	dedup     map[packDedupKey][]packDedupTarget
 	dedupMu   sync.RWMutex
 	dedupKeys map[packDedupKey]struct{}
+	prepMu    sync.Mutex
+	prepMap   map[packDedupKey]*prepFuture
 	closed    bool
 	// Progress, when set, is called after each entry with the entry count and
 	// total input bytes written so far.
@@ -952,9 +954,16 @@ func (w *Writer) compressData(enc *zstd.Encoder, name string, data []byte) (byte
 	return MethodStore, nil, 0, nil
 }
 
+type prepFuture struct {
+	done   chan struct{}
+	refs   int
+	result PreparedEntry
+}
+
 // PrepareEntry computes the entry CRC and compression choice for data. It is
 // safe to call from multiple goroutines as long as each goroutine uses its own
 // encoder from NewEntryEncoder and the writer is not finalized concurrently.
+// Concurrent calls with identical content share one compression result.
 func (w *Writer) PrepareEntry(enc *zstd.Encoder, name string, modTime time.Time, data []byte) PreparedEntry {
 	p := PreparedEntry{
 		Name: name, ModTime: modTime, Size: int64(len(data)),
@@ -966,7 +975,44 @@ func (w *Writer) PrepareEntry(enc *zstd.Encoder, name string, modTime time.Time,
 	if w.hasCommittedDedupKey(p.Size, p.CRC32) {
 		return p
 	}
+	key := packDedupKey{size: p.Size, crc: p.CRC32}
+	w.prepMu.Lock()
+	if w.prepMap == nil {
+		w.prepMap = map[packDedupKey]*prepFuture{}
+	}
+	if fut, ok := w.prepMap[key]; ok {
+		fut.refs++
+		w.prepMu.Unlock()
+		<-fut.done
+		shared := fut.result
+		w.prepMu.Lock()
+		fut.refs--
+		if fut.refs == 0 {
+			delete(w.prepMap, key)
+		}
+		w.prepMu.Unlock()
+		if bytes.Equal(shared.Data, data) {
+			p.Method = shared.Method
+			p.Compressed = shared.Compressed
+			p.ChunkSize = shared.ChunkSize
+			p.Chunks = shared.Chunks
+			return p
+		}
+		p.Method, p.Compressed, p.ChunkSize, p.Chunks = w.compressData(enc, name, data)
+		return p
+	}
+	fut := &prepFuture{done: make(chan struct{}), refs: 1}
+	w.prepMap[key] = fut
+	w.prepMu.Unlock()
 	p.Method, p.Compressed, p.ChunkSize, p.Chunks = w.compressData(enc, name, data)
+	fut.result = p
+	close(fut.done)
+	w.prepMu.Lock()
+	fut.refs--
+	if fut.refs == 0 {
+		delete(w.prepMap, key)
+	}
+	w.prepMu.Unlock()
 	return p
 }
 
