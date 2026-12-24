@@ -299,6 +299,10 @@ func (c *packRuntimeCache) getDecoder(dict []byte) (*zstd.Decoder, error) {
 	}
 	pool := c.decoders[key]
 	if pool == nil {
+		if len(c.decoders) >= 128 {
+			c.decoderMu.Unlock()
+			return nil, nil
+		}
 		dictCopy := append([]byte(nil), dict...)
 		pool = &sync.Pool{New: func() any {
 			dec, err := zstd.NewReader(nil, packZstdDecoderOptions(dictCopy)...)
