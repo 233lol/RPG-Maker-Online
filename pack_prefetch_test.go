@@ -1,7 +1,15 @@
 package main
 
 import (
+	"context"
+	"fmt"
+	"io"
+	"path/filepath"
+	"strings"
+	"sync"
+	"sync/atomic"
 	"testing"
+	"time"
 )
 
 func TestPackPrefetchConfig(t *testing.T) {
@@ -23,5 +31,81 @@ func TestPackPrefetchConfig(t *testing.T) {
 	}
 	if got := (Config{PackPrefetchMaxMB: 1000}).packPrefetchMaxFile(); got != 256<<20 {
 		t.Fatalf("clamped max file = %d", got)
+	}
+}
+
+type blockingPrefetchFS struct {
+	opened    atomic.Int32
+	started   chan struct{}
+	release   chan struct{}
+	startOnce sync.Once
+}
+
+func (b *blockingPrefetchFS) Identity() string { return "blocking-prefetch" }
+func (b *blockingPrefetchFS) List(ctx context.Context, rel string) ([]gameDirEntry, error) {
+	return nil, errGameFileNotFound
+}
+func (b *blockingPrefetchFS) Stat(ctx context.Context, rel string) (gameFileInfo, error) {
+	return gameFileInfo{Size: int64(len(rel) + 16)}, nil
+}
+func (b *blockingPrefetchFS) ReadFile(ctx context.Context, rel string, limit int64) ([]byte, error) {
+	return []byte(strings.Repeat("x", len(rel)+16)), nil
+}
+func (b *blockingPrefetchFS) Open(ctx context.Context, rel string, offset, length int64) (io.ReadCloser, gameFileInfo, error) {
+	b.opened.Add(1)
+	if rel == "f000" {
+		b.startOnce.Do(func() { close(b.started) })
+		<-b.release
+	}
+	body := strings.Repeat("x", len(rel)+16)
+	return io.NopCloser(strings.NewReader(body)), gameFileInfo{Size: int64(len(body))}, nil
+}
+
+func TestPackPrefetchMemoryIsBounded(t *testing.T) {
+	const workers = 2
+	const files = 20
+	list := make([]packFSFile, 0, files)
+	for i := 0; i < files; i++ {
+		rel := fmt.Sprintf("f%03d", i)
+		list = append(list, packFSFile{rel: rel, name: rel})
+	}
+	out := filepath.Join(t.TempDir(), "bounded.rmopk")
+	w, err := newPackWriter(out, packWriteOptions{Compress: "none"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer w.Abort()
+	gfs := &blockingPrefetchFS{started: make(chan struct{}), release: make(chan struct{})}
+	done := make(chan error, 1)
+	go func() {
+		done <- addPackFSFilesConcurrent(context.Background(), gfs, w, list, workers, 1<<20)
+	}()
+	select {
+	case <-gfs.started:
+	case <-time.After(3 * time.Second):
+		t.Fatal("first fetch did not start")
+	}
+	// Give workers time to try prefetching everything they can. The window
+	// must keep opened files bounded by the worker count.
+	time.Sleep(100 * time.Millisecond)
+	if got := gfs.opened.Load(); got > workers {
+		close(gfs.release)
+		<-done
+		t.Fatalf("prefetch opened %d files while head blocked, want <= %d", got, workers)
+	}
+	close(gfs.release)
+	select {
+	case err := <-done:
+		if err != nil {
+			t.Fatalf("addPackFSFilesConcurrent: %v", err)
+		}
+	case <-time.After(5 * time.Second):
+		t.Fatal("addPackFSFilesConcurrent did not finish")
+	}
+	if err := w.Close(); err != nil {
+		t.Fatal(err)
+	}
+	if got := len(w.Entries); got != files {
+		t.Fatalf("entries = %d, want %d", got, files)
 	}
 }

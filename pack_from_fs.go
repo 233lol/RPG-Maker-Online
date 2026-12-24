@@ -308,6 +308,10 @@ func addPackFSFilesConcurrent(ctx context.Context, gfs gameFS, w *packWriter, fi
 	defer cancel()
 	jobs := make(chan int)
 	results := make(chan packPrefetchResult, workers)
+	// slots bounds the number of fetched-but-not-yet-written files. Without
+	// this backpressure a slow head file lets workers prefetch every remaining
+	// small file into pending, blowing past the configured memory bound.
+	slots := make(chan struct{}, workers)
 	var wg sync.WaitGroup
 	for i := 0; i < workers; i++ {
 		wg.Add(1)
@@ -326,6 +330,11 @@ func addPackFSFilesConcurrent(ctx context.Context, gfs gameFS, w *packWriter, fi
 	go func() {
 		defer close(jobs)
 		for i := range files {
+			select {
+			case slots <- struct{}{}:
+			case <-ctx.Done():
+				return
+			}
 			select {
 			case jobs <- i:
 			case <-ctx.Done():
@@ -361,6 +370,7 @@ func addPackFSFilesConcurrent(ctx context.Context, gfs gameFS, w *packWriter, fi
 				cancel()
 				break
 			}
+			<-slots
 			next++
 		}
 	}
