@@ -490,43 +490,43 @@ go test -run '^$' -bench '^BenchmarkS3RealGameUpload$' -benchmem -benchtime=1x -
 go test -run '^$' -bench '^BenchmarkS3RealGameRead$' -benchmem -benchtime=1s -count=1 .
 ```
 
-环境：12th Gen Intel Core i5-12500、6 vCPU、7.6 GiB RAM、Linux amd64、Go 1.27.5。读取基准在每个子场景开始前通过该后端预热一遍数据，使 Silo 服务端页缓存为热，再清空 RMO 运行时缓存后计时（下表“冷”均指 RMO 应用缓存冷；避免四份 ~560 MiB 数据因上传顺序导致的本地页缓存偏差）。上传基准不预读。
+环境：12th Gen Intel Core i5-12500、6 vCPU、7.6 GiB RAM、Linux amd64、Go 1.27.5。读取基准在每个子场景开始前通过该后端预热一遍数据，使 Silo 服务端页缓存为热，再清空 RMO 运行时缓存后计时（下表“冷”均指 RMO 应用缓存冷；避免四份 ~560 MiB 数据因上传顺序导致的本地页缓存偏差）。上传基准不预读。以下为当前格式版本（分块表移入索引、按条目大小自动分块、256 KiB 块预读）的复测结果。
 
 #### 上传（`-benchtime=1x`，单线程发起、目录使用 8 worker）
 
 | 上传方式 | 耗时 | 吞吐（上传字节） | S3 请求数 |
 | --- | ---: | ---: | ---: |
-| Directory（3,054 对象，8 worker） | 115.13s | 5.10 MB/s | 3,087 |
-| TarSingleObject | 25.63s | 22.98 MB/s | 73 |
-| PackStoreSingleObject | 27.59s | 21.27 MB/s | 72 |
-| PackZstdAutoSingleObject | 22.95s | 24.24 MB/s | 69 |
+| Directory（3,054 对象，8 worker） | 103.60s | 5.66 MB/s | 3,087 |
+| TarSingleObject | 19.60s | 30.05 MB/s | 73 |
+| PackStoreSingleObject | 19.88s | 29.52 MB/s | 72 |
+| PackZstdAutoSingleObject | 19.73s | 28.19 MB/s | 69 |
 
-本机单盘 Silo 写入受每次落盘同步拖累（绝对吞吐偏低），但相对差距很明确：单对象 tar/pack 把请求数从 3,087 降到约 70，上传时间约为目录型的 1/4.5（`PackZstdAuto` 包体最小、最快）。
+本机单盘 Silo 写入受每次落盘同步拖累（绝对吞吐偏低），但相对差距很明确：单对象 tar/pack 把请求数从 3,087 降到约 70，上传时间约为目录型的 1/5（三者均约 20s，受本机磁盘同步限制，差异在波动范围内）。
 
 #### 冷启动（清空 RMO 缓存；S3 服务端数据已预热）
 
 | 场景 | Directory | TarDirect | PackStore | PackZstdAuto |
 | --- | ---: | ---: | ---: | ---: |
-| 首次 Stat（加载索引） | 0.533ms / 1 req | 191.4ms / 140 req | 2.21ms / 2 req | 2.29ms / 2 req |
-| 首次读取小文件（含冷索引） | 1.13ms / 2 req | 192.2ms / 141 req | 3.20ms / 3 req | 3.49ms / 3 req |
+| 首次 Stat（加载索引） | 0.490ms / 1 req | 178.4ms / 140 req | 2.11ms / 2 req | 2.43ms / 2 req |
+| 首次读取小文件（含冷索引） | 1.05ms / 2 req | 182.1ms / 141 req | 3.11ms / 3 req | 3.48ms / 3 req |
 
-`.rmopk` 索引只需固定头部 + 索引区（2 次 Range GET，约 2.2ms）；`.tar` 需要用 1 MiB 窗口扫描整个 561.7 MiB 归档里的 header，约 140 次 Range GET、190ms，是大量大媒体 tar 的主要短板。目录型首次 Stat 只需 1 次 HEAD，但读取小文件需要 HEAD+GET。
+`.rmopk` 索引只需固定头部 + 索引区（2 次 Range GET，约 2.1–2.4ms）；`.tar` 需要用 1 MiB 窗口扫描整个 561.7 MiB 归档里的 header，约 140 次 Range GET、180ms，是大量大媒体 tar 的主要短板。目录型首次 Stat 只需 1 次 HEAD，但读取小文件需要 HEAD+GET。
 
 #### 读取（`-benchtime=1s`，S3 服务端页缓存热）
 
 | 场景 | Directory | TarDirect | PackStore | PackZstdAuto |
 | --- | ---: | ---: | ---: | ---: |
-| 顺序读取 256 MiB 大文件 | 108.1ms / 2,482 MB/s / 1 req | 104.8ms / 2,562 MB/s / 1 req | 111.1ms / 2,415 MB/s / 1 req | 107.0ms / 2,510 MB/s / 1 req |
-| 全部 3,054 文件冷读（8 worker，559.5 MiB） | 3.89s / 150.7 MB/s / 6,108 req | 0.905s / 648.4 MB/s / 3,194 req | 0.500s / 1,172 MB/s / 629 req | 1.222s / 480.3 MB/s / 397 req |
-| 256 MiB 内随机 64 KiB Range | 0.903ms / 72.6 MB/s / 1 req | 0.852ms / 76.9 MB/s / 1 req | 0.859ms / 76.3 MB/s / 1 req | 0.837ms / 78.3 MB/s / 1 req |
-| 随机 128 个小文件冷读（8 worker） | 29.4ms / 113.9 MB/s / 252 req | 243.6ms / 13.8 MB/s / 266 req | 32.3ms / 103.8 MB/s / 91 req | 13.7ms / 244.5 MB/s / 24 req |
+| 顺序读取 256 MiB 大文件 | 100.2ms / 2,680 MB/s / 1 req | 100.4ms / 2,674 MB/s / 1 req | 98.7ms / 2,719 MB/s / 1 req | 99.5ms / 2,697 MB/s / 1 req |
+| 全部 3,054 文件冷读（8 worker，559.5 MiB） | 4.34s / 135.1 MB/s / 6,108 req | 0.881s / 666.1 MB/s / 3,194 req | 0.441s / 1,332 MB/s / 629 req | 0.289s / 2,032 MB/s / 397 req |
+| 256 MiB 内随机 64 KiB Range | 0.886ms / 74.0 MB/s / 1 req | 0.843ms / 77.8 MB/s / 1 req | 0.848ms / 77.3 MB/s / 1 req | 0.898ms / 73.0 MB/s / 1 req |
+| 随机 128 个小文件冷读（8 worker） | 29.5ms / 113.6 MB/s / 252 req | 210.9ms / 15.9 MB/s / 266 req | 32.7ms / 102.4 MB/s / 91 req | 13.2ms / 253.7 MB/s / 24 req |
 
 结论：
 
-- **上传**：单对象 `.rmopk`/`.tar` 明显优于目录型（请求约 1/44，耗时约 1/4.5），`PackZstdAuto` 因包体更小略快。
-- **大文件与单次 Range**：四种形态都是单次 GET/Range，本机热缓存下吞吐/延迟基本一致（顺序约 2.5 GB/s，64 KiB Range 约 0.85ms）。
-- **全部文件冷启动**：`PackStore` 最快（0.50s / 629 req，约为目录 6,108 req 的 1/10）；`PackZstdAuto` 请求最少（397 req）但需解压约 3,000 个小文本，耗时 1.22s；`TarDirect` 0.905s（3,194 req）；`Directory` 因每个文件 HEAD+GET 达 6,108 req、3.89s，最慢。
-- **随机小文件冷读（128 个）**：`PackZstdAuto` 利用 256 KiB 对齐块预读 + 压缩后相邻小条目更密集，仅 24 req / 13.7ms；`PackStore` 91 req / 32.3ms；`Directory` 252 req / 29.4ms；`TarDirect` 每次冷索引都要 140 次扫描（266 req / 243.6ms）。
+- **上传**：单对象 `.rmopk`/`.tar` 明显优于目录型（请求约 1/44，耗时约 1/5）。
+- **大文件与单次 Range**：四种形态都是单次 GET/Range，本机热缓存下吞吐/延迟基本一致（顺序约 2.7 GB/s，64 KiB Range 约 0.85–0.90ms）。
+- **全部文件冷启动**：`PackZstdAuto` 最快（0.289s / 397 req / 2.03 GB/s），`PackStore` 0.441s / 629 req，`TarDirect` 0.881s / 3,194 req；`Directory` 因每个文件 HEAD+GET 达 6,108 req、4.34s，最慢。当前格式把分块表放进索引并自动选择块大小后，`PackZstdAuto` 冷读全部文件相比旧格式的 1.22s 降至 0.29s。
+- **随机小文件冷读（128 个）**：`PackZstdAuto` 利用 256 KiB 对齐块预读 + 压缩后相邻小条目更密集，仅 24 req / 13.2ms；`PackStore` 91 req / 32.7ms；`Directory` 252 req / 29.5ms；`TarDirect` 每次冷索引都要 140 次扫描（266 req / 210.9ms）。
 - **建议**：真实规模游戏放 S3 时优先单对象 `.rmopk`；追求读取延迟/低 CPU 用 `PackStore`，追求更少请求/更小包体用 `PackZstdAuto`。`.tar` 在索引已热时顺序/随机读取都不错，但冷启动扫描 header 的固定开销随大媒体占比增大；目录型对象适合小游戏或无法打包的已有目录，文件数多时上传和冷读请求数都最高。
 
 ---
