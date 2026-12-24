@@ -3,7 +3,17 @@ import { computed, onMounted, onUnmounted, ref, watch } from "vue";
 import { ElMessage, ElMessageBox } from "element-plus";
 import { Files, FolderOpened, Upload } from "@element-plus/icons-vue";
 import { api } from "../../api";
-import type { AdminInfo, EventItem, GameDetail, PackJob, S3UploadJob, StorageCheck, User, UserGroup } from "../../types";
+import type {
+  AdminInfo,
+  EventItem,
+  GameDetail,
+  PackJob,
+  S3UploadJob,
+  StorageBackendView,
+  StorageCheck,
+  User,
+  UserGroup,
+} from "../../types";
 import { t } from "../../i18n";
 import { formatBytes, formatDateTime } from "../../format";
 import { levelLabel } from "../../save_labels";
@@ -15,6 +25,8 @@ const importingLocal = ref(false);
 const s3Configured = ref(false);
 const s3Bucket = ref("");
 const s3Prefix = ref("");
+const backends = ref<StorageBackendView[]>([]);
+const uploadBackendId = ref(0);
 const uploadJob = ref<S3UploadJob | null>(null);
 const uploadStarting = ref(false);
 const uploadCanceling = ref(false);
@@ -31,6 +43,7 @@ let packTimer: number | undefined;
 
 const storageKind = computed(() => props.detail.game.storage_kind || "local");
 const isS3 = computed(() => storageKind.value === "s3");
+const isSmb = computed(() => storageKind.value === "smb");
 const isPack = computed(() => storageKind.value === "pack");
 const isTar = computed(() => storageKind.value === "tar");
 const isZip = computed(() => storageKind.value === "zip");
@@ -39,9 +52,55 @@ const isZipOr7z = computed(() => isZip.value || is7z.value);
 const isArchive = computed(() => isPack.value || isTar.value || isZipOr7z.value);
 const isSmbLocal = computed(() => {
   const p = props.detail.game.root_path || "";
-  return storageKind.value === "local" && /^[\\/]{2}/.test(p) && !/^[\\/]{2}[?.][\\/]/.test(p);
+  return isSmb.value || (storageKind.value === "local" && /^[\\/]{2}/.test(p) && !/^[\\/]{2}[?.][\\/]/.test(p));
 });
 const packOnS3 = computed(() => isArchive.value && (props.detail.game.root_path || "").toLowerCase().startsWith("s3://"));
+const packOnSMB = computed(() => isArchive.value && (props.detail.game.root_path || "").toLowerCase().startsWith("smb://"));
+const packOnRemote = computed(() => packOnS3.value || packOnSMB.value);
+interface UploadBackendOption {
+  id: number;
+  kind: string;
+  name: string;
+  bucket: string;
+  prefix: string;
+  label: string;
+}
+const uploadBackends = computed<UploadBackendOption[]>(() => {
+  const out: UploadBackendOption[] = [];
+  if (s3Configured.value) {
+    out.push({
+      id: 0,
+      kind: "s3",
+      name: "default-s3",
+      bucket: s3Bucket.value,
+      prefix: s3Prefix.value,
+      label: t("默认对象存储（环境变量）"),
+    });
+  }
+  for (const b of backends.value) {
+    if (!b.enabled) continue;
+    out.push({
+      id: b.id,
+      kind: b.kind,
+      name: b.name,
+      bucket: b.bucket || "",
+      prefix: b.prefix || "",
+      label: `${b.name} · ${b.kind === "smb" ? t("SMB 共享") : t("对象存储")}`,
+    });
+  }
+  return out;
+});
+const selectedUploadBackend = computed(
+  () => uploadBackends.value.find((b) => b.id === uploadBackendId.value) || uploadBackends.value[0] || null
+);
+const canUpload = computed(() => uploadBackends.value.length > 0);
+watch(
+  uploadBackends,
+  (opts) => {
+    if (opts.length && !opts.some((o) => o.id === uploadBackendId.value)) uploadBackendId.value = opts[0].id;
+  },
+  { immediate: true }
+);
 const storageKindLabel = computed(() =>
   isS3.value
     ? t("对象存储")
@@ -78,8 +137,13 @@ const targetUploadURL = computed(() => {
         : is7z.value
           ? `${props.detail.game.key}.7z`
           : props.detail.game.key;
-  const prefix = [s3Prefix.value.replace(/^\/+|\/+$/g, ""), object].filter(Boolean).join("/");
-  return `s3://${s3Bucket.value}/${prefix}`;
+  const backend = selectedUploadBackend.value;
+  if (backend && backend.kind === "smb") return `smb://${backend.name}/${object}`;
+  const isCustomS3 = backend && backend.id > 0 && backend.kind === "s3";
+  const bucket = isCustomS3 ? backend.bucket : s3Bucket.value;
+  const basePrefix = isCustomS3 ? backend.prefix : s3Prefix.value;
+  const prefix = [basePrefix.replace(/^\/+|\/+$/g, ""), object].filter(Boolean).join("/");
+  return `s3://${bucket}/${prefix}`;
 });
 
 function uploadStatusLabel(status: string): string {
@@ -118,6 +182,12 @@ async function loadStorageInfo() {
     s3Configured.value = !!res.s3_configured;
     s3Bucket.value = res.s3_bucket || "";
     s3Prefix.value = res.s3_prefix || "";
+  } catch {
+    /* ignore */
+  }
+  try {
+    const res = await api<{ backends: StorageBackendView[] }>("/admin/storage-backends");
+    backends.value = res.backends || [];
   } catch {
     /* ignore */
   }
@@ -285,10 +355,10 @@ async function pollUploadJob() {
   if (j.status === "running" || j.status === "verifying") return;
   stopUploadPolling();
   if (j.status === "done") {
-    ElMessage.success(t("已上传并切换到对象存储"));
+    ElMessage.success(j.backend_kind === "smb" ? t("已上传并切换到 SMB 共享") : t("已上传并切换到对象存储"));
     emit("changed");
   } else if (j.status === "failed") {
-    ElMessage.error(j.error || t("上传到对象存储失败"));
+    ElMessage.error(j.error || (j.backend_kind === "smb" ? t("上传到 SMB 共享失败") : t("上传到对象存储失败")));
   } else if (j.status === "canceled") {
     ElMessage.info(j.error || t("上传任务已取消"));
   }
@@ -308,18 +378,19 @@ async function loadUploadJob() {
 }
 
 async function startUpload() {
-  if (!s3Configured.value) {
+  const backend = selectedUploadBackend.value;
+  if (!backend) {
     ElMessage.warning(t("对象存储未配置"));
     return;
   }
   try {
     const message = isArchive.value
-      ? t("将把本地压缩包作为单个对象上传到 {target} 并切换到对象存储读取；原压缩包文件会保留。", { target: targetUploadURL.value })
+      ? t("将把本地压缩包作为单个对象上传到 {target} 并切换到远程存储读取；原压缩包文件会保留。", { target: targetUploadURL.value })
       : t(
-          "将把本地游戏运行文件上传到 {target} 并切换到对象存储。本地原目录会完整保留；切换后“导入原目录存档”将不可用，如需导入桌面存档请先完成。",
+          "将把本地游戏运行文件上传到 {target} 并切换到远程存储。本地原目录会完整保留；切换后“导入原目录存档”将不可用，如需导入桌面存档请先完成。",
           { target: targetUploadURL.value }
         );
-    await ElMessageBox.confirm(message, t("上传到对象存储"), {
+    await ElMessageBox.confirm(message, t("上传到远程存储"), {
       type: "warning",
       confirmButtonText: t("开始上传"),
       cancelButtonText: t("取消"),
@@ -329,7 +400,9 @@ async function startUpload() {
   }
   uploadStarting.value = true;
   try {
-    const res = await api<{ job: S3UploadJob }>(`/admin/games/${props.id}/upload-s3`, { method: "POST" });
+    const opts: { method: string; body?: Record<string, unknown> } = { method: "POST" };
+    if (backend.id > 0) opts.body = { backend_id: backend.id };
+    const res = await api<{ job: S3UploadJob }>(`/admin/games/${props.id}/upload-s3`, opts);
     uploadJob.value = res.job;
     if (res.job && (res.job.status === "running" || res.job.status === "verifying")) startUploadPolling();
   } catch (e: any) {
@@ -588,8 +661,8 @@ watch(
           type="primary"
           plain
           :loading="importingLocal"
-          :disabled="detail.root_exists === false || isS3 || isArchive"
-          :title="isS3 || isArchive ? t('已切换到对象存储或压缩包后不能再从本地原目录导入存档') : ''"
+          :disabled="detail.root_exists === false || isS3 || isSmb || isArchive"
+          :title="isS3 || isSmb || isArchive ? t('已切换到对象存储或压缩包后不能再从本地原目录导入存档') : ''"
           @click="importLocalSaves"
         >
           <el-icon><FolderOpened /></el-icon>
@@ -607,11 +680,11 @@ watch(
           <span>{{ t("转换为压缩包") }}</span>
         </el-button>
         <el-button
-          v-if="!isS3 && !packOnS3"
+          v-if="!isS3 && !isSmb && !packOnRemote"
           type="primary"
           plain
           :loading="uploadStarting"
-          :disabled="uploadActive || !s3Configured"
+          :disabled="uploadActive || !canUpload"
           @click="startUpload"
         >
           <el-icon><Upload /></el-icon>
@@ -632,6 +705,12 @@ watch(
       <span>{{ t("压缩级别") }}</span>
       <el-input-number v-model="packLevel" :min="0" :max="22" size="small" :disabled="packActive" />
     </div>
+    <div v-if="canUpload && !isS3 && !isSmb && !packOnRemote" class="pack-options storage-target-options">
+      <span>{{ t("上传到") }}</span>
+      <el-select v-model="uploadBackendId" size="small" :disabled="uploadActive" style="min-width: 220px">
+        <el-option v-for="b in uploadBackends" :key="b.id" :label="b.label" :value="b.id" />
+      </el-select>
+    </div>
     <dl class="kv">
       <div>
         <dt>{{ t("存储类型") }}</dt>
@@ -640,7 +719,9 @@ watch(
         </dd>
       </div>
       <div>
-        <dt>{{ isS3 || packOnS3 ? t("对象存储地址") : isArchive ? t("压缩包路径") : t("原始目录") }}</dt>
+        <dt>
+          {{ isS3 || packOnS3 ? t("对象存储地址") : isSmb || packOnSMB ? t("SMB 地址") : isArchive ? t("压缩包路径") : t("原始目录") }}
+        </dt>
         <dd class="mono">{{ detail.game.root_path }}</dd>
       </div>
       <div>
@@ -669,8 +750,14 @@ watch(
     <p v-if="isS3" class="storage-switch-note">
       {{ t("该游戏当前从对象存储读取文件资源；本地原目录已保留但不再被读取，云端存档仍保存在服务器数据库中。") }}
     </p>
+    <p v-else-if="isSmb" class="storage-switch-note">
+      {{ t("该游戏当前从 SMB 共享读取文件资源；云端存档仍保存在服务器数据库中。") }}
+    </p>
     <p v-else-if="packOnS3" class="storage-switch-note">
       {{ t("该游戏当前从对象存储中的单个压缩包按需读取文件资源；云端存档仍保存在服务器数据库中。") }}
+    </p>
+    <p v-else-if="packOnSMB" class="storage-switch-note">
+      {{ t("该游戏当前从 SMB 共享中的单个压缩包按需读取文件资源；云端存档仍保存在服务器数据库中。") }}
     </p>
     <p v-else-if="isPack" class="storage-switch-note">
       {{ t("该游戏当前从本地 .rmopk 压缩包读取文件资源；原目录已保留但不再被读取，云端存档仍保存在服务器数据库中。") }}
@@ -681,7 +768,7 @@ watch(
     <p v-else-if="isZipOr7z" class="storage-switch-note">
       {{ t("该游戏当前从本地 .zip / .7z 压缩包读取文件资源；云端存档仍保存在服务器数据库中。") }}
     </p>
-    <p v-else-if="!s3Configured" class="storage-switch-note">
+    <p v-else-if="!canUpload" class="storage-switch-note">
       {{ t("对象存储未配置，无法上传或登记 S3 游戏；本地游戏不受影响。") }}
     </p>
     <div v-if="packJob" class="storage-upload-card" :class="packJob.status">
@@ -715,7 +802,9 @@ watch(
     </div>
     <div v-if="uploadJob" class="storage-upload-card" :class="uploadJob.status">
       <div class="upload-head">
-        <span class="upload-title">{{ t("对象存储上传") }} · {{ uploadStatusLabel(uploadJob.status) }}</span>
+        <span class="upload-title"
+          >{{ uploadJob.backend_kind === "smb" ? t("SMB 上传") : t("对象存储上传") }} · {{ uploadStatusLabel(uploadJob.status) }}</span
+        >
         <span class="upload-target mono">{{ uploadJob.target_url }}</span>
         <el-button v-if="uploadActive" size="small" :loading="uploadCanceling" @click="cancelUpload">{{ t("取消上传任务") }}</el-button>
       </div>

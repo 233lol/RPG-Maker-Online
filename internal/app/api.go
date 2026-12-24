@@ -96,7 +96,9 @@ func (a *App) listGames(w http.ResponseWriter, u User) {
 			"tags": g.Tags, "enabled": g.Enabled, "access_mode": g.AccessMode,
 			"storage_kind": normalizeStorageKind(g.StorageKind),
 			"has_icon":     g.IconPath != "" || card.HasCover,
-			"smb":          normalizeStorageKind(g.StorageKind) == storageKindLocal() && isSMBLocalPath(g.RootPath),
+			"storage_backend_id": g.BackendID,
+			"smb": (normalizeStorageKind(g.StorageKind) == storageKindSMB() ||
+				(normalizeStorageKind(g.StorageKind) == storageKindLocal() && isSMBLocalPath(g.RootPath))),
 			"favorite":     card.Favorite, "last_played_at": card.LastPlayedAt, "play_count": card.PlayCount,
 			"playtime_seconds": card.PlaytimeSeconds,
 			"save_count":       card.SaveCount, "save_bytes": card.SaveBytes,
@@ -219,6 +221,7 @@ func (a *App) handleGameRoot(w http.ResponseWriter, r *http.Request, id int64) {
 		gameOut.S3Bucket = ""
 		gameOut.S3Prefix = ""
 		gameOut.WebPrefix = ""
+		gameOut.BackendID = 0
 	}
 	saveViews := a.enrichSaveMetas(u.ID, g, saves)
 	snapshots, err := a.store.ListSnapshots(u.ID, id)
@@ -271,6 +274,10 @@ func storageStatusMessage(err error) string {
 		return ""
 	case errors.Is(err, errObjectStorageNotConfigured):
 		return "对象存储未配置"
+	case errors.Is(err, errStorageBackendNotFound):
+		return "存储后端不存在"
+	case errors.Is(err, errStorageBackendDisabled):
+		return "存储后端已停用"
 	case errors.Is(err, errStorageUnavailable):
 		return "对象存储暂时不可用"
 	default:

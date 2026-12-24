@@ -1,10 +1,18 @@
 <script setup lang="ts">
-import { computed, onMounted, onUnmounted, reactive, ref } from "vue";
+import { computed, onMounted, onUnmounted, reactive, ref, watch } from "vue";
 import { useRouter } from "vue-router";
 import { ElMessage, ElMessageBox } from "element-plus";
 import { Refresh, Search, Plus, Delete, Monitor, FolderOpened, VideoPlay, Download, Upload, Warning } from "@element-plus/icons-vue";
 import { api } from "../api";
-import type { AdminInfo, ArchiveUploadJob, ArchiveUploadSession, Candidate, GameListResponse, GameSummary } from "../types";
+import type {
+  AdminInfo,
+  ArchiveUploadJob,
+  ArchiveUploadSession,
+  Candidate,
+  GameListResponse,
+  GameSummary,
+  StorageBackendView,
+} from "../types";
 import { locale, t } from "../i18n";
 import { formatBytes } from "../format";
 import { sha256Blob } from "../sha256";
@@ -24,6 +32,9 @@ const scanPath = ref("");
 const scanSource = ref<"local" | "smb" | "s3">("local");
 const s3ScanPrefix = ref("");
 const lastScanSource = ref<"local" | "smb" | "s3">("local");
+const backends = ref<StorageBackendView[]>([]);
+const s3BackendId = ref(0);
+const smbBackendId = ref(0);
 const scanning = ref(false);
 const scanningDone = ref(false);
 const candidates = ref<Candidate[]>([]);
@@ -105,9 +116,65 @@ async function loadInfo() {
   }
 }
 
+async function loadBackends() {
+  try {
+    const res = await api<{ backends: StorageBackendView[] }>("/admin/storage-backends");
+    backends.value = res.backends || [];
+  } catch {
+    /* ignore: older servers or tests without backend listing */
+  }
+}
+
+const enabledBackends = computed(() => backends.value.filter((b) => b.enabled));
+interface S3ScanOption {
+  id: number;
+  name: string;
+  bucket: string;
+  prefix: string;
+}
+const s3Options = computed<S3ScanOption[]>(() => {
+  const out: S3ScanOption[] = [];
+  if (info.value?.s3_configured) {
+    out.push({
+      id: 0,
+      name: t("默认对象存储（环境变量）"),
+      bucket: info.value.s3_bucket || "",
+      prefix: info.value.s3_prefix || "",
+    });
+  }
+  for (const b of enabledBackends.value) {
+    if (b.kind === "s3") out.push({ id: b.id, name: b.name, bucket: b.bucket || "", prefix: b.prefix || "" });
+  }
+  return out;
+});
+const smbOptions = computed(() => enabledBackends.value.filter((b) => b.kind === "smb"));
+const currentS3 = computed(() => s3Options.value.find((o) => o.id === s3BackendId.value) || s3Options.value[0] || null);
+const currentSmb = computed(() => smbOptions.value.find((b) => b.id === smbBackendId.value) || smbOptions.value[0] || null);
+
+function onS3BackendChange(id: number) {
+  s3BackendId.value = id;
+  const opt = s3Options.value.find((o) => o.id === id);
+  if (opt) s3ScanPrefix.value = opt.prefix;
+}
+
+function onSmbBackendChange(id: number) {
+  smbBackendId.value = id;
+}
+
+function canRescanLast(): boolean {
+  if (lastScanSource.value === "s3") return !!currentS3.value;
+  if (lastScanSource.value === "smb") return smbOptions.value.length > 0 || !!scanPath.value.trim();
+  return !!scanPath.value.trim();
+}
+
 onMounted(() => {
   void loadInfo();
+  void loadBackends();
   void loadGames();
+});
+
+watch(scanSource, (src) => {
+  if (src === "smb" && currentSmb.value) scanPath.value = "";
 });
 
 const addable = computed(() => candidates.value.filter((c) => !c.already));
@@ -118,7 +185,8 @@ function looksLikeSMBPath(p: string): boolean {
 }
 
 function scanInputPlaceholder(): string {
-  if (scanSource.value === "smb") return t("例如 SMB 共享路径") + " \\\\192.168.1.5\\Disk1\\test";
+  if (scanSource.value === "smb")
+    return currentSmb.value ? t("例如 游戏目录（留空扫描共享根目录）") : t("例如 SMB 共享路径") + " \\\\192.168.1.5\\Disk1\\test";
   return t("例如 D:\\Games 或 /srv/games");
 }
 
@@ -126,8 +194,13 @@ async function scan(showMessage = true, keepNote = false) {
   const source = scanSource.value;
   const p = source === "s3" ? s3ScanPrefix.value.trim() : scanPath.value.trim();
   if (source === "s3") {
-    if (!info.value?.s3_configured) {
+    if (!currentS3.value) {
       ElMessage.warning(t("对象存储未配置"));
+      return;
+    }
+  } else if (source === "smb") {
+    if (!currentSmb.value && !p) {
+      ElMessage.warning(t("请输入服务器上的游戏目录路径"));
       return;
     }
   } else if (!p) {
@@ -138,7 +211,16 @@ async function scan(showMessage = true, keepNote = false) {
   if (!keepNote) resultNote.value = "";
   lastScanSource.value = source;
   try {
-    const body = source === "s3" ? { source: "s3", prefix: p } : { source, path: p };
+    let body: Record<string, unknown>;
+    if (source === "s3") {
+      body = { source: "s3", prefix: p };
+      if (currentS3.value && currentS3.value.id > 0) body.backend_id = currentS3.value.id;
+    } else if (source === "smb") {
+      body = { source: "smb", path: p };
+      if (currentSmb.value) body.backend_id = currentSmb.value.id;
+    } else {
+      body = { source, path: p };
+    }
     const res = await api<{ candidates: Candidate[] }>("/admin/scan", { method: "POST", body });
     candidates.value = res.candidates;
     selected.value = res.candidates.filter((c) => !c.already).map((c) => c.path);
@@ -186,9 +268,14 @@ async function addSelected() {
   }
   adding.value = true;
   try {
+    const chosen = candidates.value.filter((c) => selected.value.includes(c.path));
+    const useItems = chosen.some((c) => (c.storage_backend_id || 0) > 0);
+    const body = useItems
+      ? { items: chosen.map((c) => ({ path: c.path, backend_id: c.storage_backend_id || 0 })) }
+      : { paths: selected.value };
     const res = await api<{ added: { name: string }[]; skipped: string[]; failed: { path: string; error: string }[] }>("/admin/games", {
       method: "POST",
-      body: { paths: selected.value },
+      body,
     });
     const parts = [t("成功登记 {n} 个", { n: res.added.length })];
     if (res.skipped.length) parts.push(t("跳过已登记 {n} 个", { n: res.skipped.length }));
@@ -200,7 +287,7 @@ async function addSelected() {
         : t("。现在可以去游戏库启动了。"));
     ElMessage.success(t("已登记 {n} 个游戏", { n: res.added.length }));
     await loadGames(true);
-    if (lastScanSource.value === "s3" ? info.value?.s3_configured : scanPath.value.trim()) await scan(false, true);
+    if (canRescanLast()) await scan(false, true);
   } catch (e: any) {
     ElMessage.error(e?.message || t("登记失败"));
   } finally {
@@ -282,7 +369,7 @@ async function removeGame(g: GameSummary) {
     await api(`/admin/games/${g.id}`, { method: "DELETE" });
     ElMessage.success(t("已移除游戏登记"));
     await loadGames(true);
-    if (scanningDone.value && (lastScanSource.value === "s3" ? info.value?.s3_configured : scanPath.value.trim())) await scan(false);
+    if (scanningDone.value && canRescanLast()) await scan(false);
   } catch (e: any) {
     ElMessage.error(e?.message || t("移除失败"));
   } finally {
@@ -744,20 +831,36 @@ async function onRestoreFileSelected(ev: Event) {
           <el-radio-button value="s3">{{ t("对象存储") }}</el-radio-button>
         </el-radio-group>
         <span v-if="scanSource === 's3'" class="scan-source-note">
-          <template v-if="info?.s3_configured">
-            {{ t("桶") }} <code>{{ info.s3_bucket }}</code>
-            <template v-if="info.s3_prefix">
-              · {{ t("前缀范围") }} <code>{{ info.s3_prefix }}</code></template
+          <template v-if="currentS3">
+            {{ t("桶") }} <code>{{ currentS3.bucket }}</code>
+            <template v-if="currentS3.prefix">
+              · {{ t("前缀范围") }} <code>{{ currentS3.prefix }}</code></template
             >
           </template>
           <template v-else>{{ t("对象存储未配置，请设置 RMO_S3_* 环境变量或 -s3-* 参数。") }}</template>
         </span>
         <span v-else-if="scanSource === 'smb'" class="scan-source-note">
-          {{ t("SMB 共享由操作系统挂载和认证；Windows 可直接填写 UNC 路径，Linux / macOS 请先挂载共享目录。") }}
+          <template v-if="currentSmb">
+            {{ t("SMB 后端") }} <code>{{ currentSmb.name }}</code> · {{ currentSmb.host }}:/{{ currentSmb.share }}
+          </template>
+          <template v-else>{{ t("SMB 共享由操作系统挂载和认证；Windows 可直接填写 UNC 路径，Linux / macOS 请先挂载共享目录。") }}</template>
         </span>
       </div>
 
-      <div v-if="scanSource !== 's3' && info?.library_roots?.length" class="root-chips">
+      <div v-if="scanSource === 's3' && s3Options.length > 1" class="scan-backend-row">
+        <span class="chips-label">{{ t("存储后端") }}</span>
+        <el-select :model-value="currentS3?.id" size="default" style="min-width: 240px" @change="onS3BackendChange">
+          <el-option v-for="opt in s3Options" :key="opt.id" :label="opt.name" :value="opt.id" />
+        </el-select>
+      </div>
+      <div v-else-if="scanSource === 'smb' && smbOptions.length" class="scan-backend-row">
+        <span class="chips-label">{{ t("SMB 存储后端") }}</span>
+        <el-select :model-value="currentSmb?.id" size="default" style="min-width: 240px" @change="onSmbBackendChange">
+          <el-option v-for="opt in smbOptions" :key="opt.id" :label="opt.name" :value="opt.id" />
+        </el-select>
+      </div>
+
+      <div v-if="(scanSource === 'local' || (scanSource === 'smb' && !currentSmb)) && info?.library_roots?.length" class="root-chips">
         <span class="chips-label">{{ t("已配置根目录") }}</span>
         <button
           v-for="r in info.library_roots"
@@ -789,7 +892,7 @@ async function onRestoreFileSelected(ev: Event) {
             ><el-icon><Search /></el-icon
           ></template>
         </el-input>
-        <el-button type="primary" size="large" :loading="scanning" :disabled="scanSource === 's3' && !info?.s3_configured" @click="scan()">
+        <el-button type="primary" size="large" :loading="scanning" :disabled="scanSource === 's3' && !currentS3" @click="scan()">
           <el-icon><Search /></el-icon>
           <span>{{ scanSource === "s3" ? t("扫描对象存储") : scanSource === "smb" ? t("扫描共享") : t("扫描目录") }}</span>
         </el-button>
@@ -797,10 +900,16 @@ async function onRestoreFileSelected(ev: Event) {
       <p v-if="scanSource === 's3'" class="hint">
         {{ t("配置项") }} <code>RMO_S3_ENDPOINT</code> / <code>RMO_S3_BUCKET</code> / <code>RMO_S3_PREFIX</code>
         {{ t("用于限定对象存储范围；密钥只通过运行时环境变量或启动参数提供，不会返回给管理端。") }}
+        {{ t("也可以在“存储后端”页面在线添加多个对象存储或 SMB 共享。") }}
       </p>
       <p v-else-if="scanSource === 'smb'" class="hint">
-        {{ t("SMB 共享使用系统已挂载的连接，无需在此填写账号密码；扫描只读取少量元数据，不会修改共享中的文件。") }}
-        <code>RMO_LIBRARY_ROOTS</code> / <code>-library-roots</code> {{ t("也可以预设常用的共享根目录。") }}
+        <template v-if="currentSmb">
+          {{ t("使用“存储后端”页面配置的 SMB 共享；扫描只会读取少量元数据，不会修改共享中的文件。") }}
+        </template>
+        <template v-else>
+          {{ t("SMB 共享使用系统已挂载的连接，无需在此填写账号密码；扫描只读取少量元数据，不会修改共享中的文件。") }}
+          <code>RMO_LIBRARY_ROOTS</code> / <code>-library-roots</code> {{ t("也可以预设常用的共享根目录。") }}
+        </template>
       </p>
       <p v-else class="hint">
         {{ t("配置项") }} <code>RMO_LIBRARY_ROOTS</code> {{ t("或") }} <code>-library-roots</code>
@@ -898,7 +1007,7 @@ async function onRestoreFileSelected(ev: Event) {
                   s3: row.storage_kind === 's3',
                   pack:
                     row.storage_kind === 'pack' || row.storage_kind === 'tar' || row.storage_kind === 'zip' || row.storage_kind === '7z',
-                  smb: row.storage_kind === 'local' && looksLikeSMBPath(row.path),
+                  smb: row.storage_kind === 'smb' || (row.storage_kind === 'local' && looksLikeSMBPath(row.path)),
                 }"
                 >{{
                   row.storage_kind === "s3"
@@ -911,7 +1020,7 @@ async function onRestoreFileSelected(ev: Event) {
                           ? t("ZIP 压缩包")
                           : row.storage_kind === "7z"
                             ? t("7Z 压缩包")
-                            : row.storage_kind === "local" && looksLikeSMBPath(row.path)
+                            : row.storage_kind === "smb" || (row.storage_kind === "local" && looksLikeSMBPath(row.path))
                               ? "SMB"
                               : t("本地")
                 }}</span

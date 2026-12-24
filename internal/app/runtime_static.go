@@ -30,7 +30,8 @@ func unsafePath(p string) bool {
 }
 
 func isStorageUnavailable(err error) bool {
-	return errors.Is(err, errStorageUnavailable) || errors.Is(err, errObjectStorageNotConfigured)
+	return errors.Is(err, errStorageUnavailable) || errors.Is(err, errObjectStorageNotConfigured) ||
+		errors.Is(err, errStorageBackendNotFound) || errors.Is(err, errStorageBackendDisabled)
 }
 
 func writeStorageError(w http.ResponseWriter, r *http.Request, rel string, err error) {

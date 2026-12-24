@@ -97,6 +97,16 @@ RMO_DATABASE_URL='postgres://rmo:change-me@127.0.0.1:5432/rmo?sslmode=disable' .
 - 内置“下载数据库备份”和“从备份恢复”在 PostgreSQL 下也可用：备份会把全部业务表一致性导出为 SQLite 格式文件供离线保存/迁移，恢复会校验该 SQLite 备份后在单个 PostgreSQL 事务内替换全部业务表并重置自增序列；恢复后同样清除所有会话并要求重新登录。也可继续使用 `pg_dump`/`pg_restore` 做数据库级运维。
 - 测试 PostgreSQL 后端：`RMO_TEST_PG_URL='postgres://user:pass@127.0.0.1:5432/your_test_db?sslmode=disable' go test ./...`（目标库需有创建/删除 schema 权限；测试会为每个用例创建独立 schema 并在结束时清理，建议本地加 `&synchronous_commit=off` 加速）。
 
+## 在线存储后端（多对象存储 / SMB）
+
+除环境变量配置的默认对象存储和本地/已挂载目录外，管理员还可以在 **存储后端** 页面（`/admin/storage`，API `/api/v1/admin/storage-backends`）在线添加、编辑、停用或删除多个存储后端：
+
+- **对象存储（S3 兼容）**：名称、Endpoint、Region、Bucket、前缀、Access Key、Secret Key、是否使用 path-style。可同时配置多个 Garage / SeaweedFS / MinIO / S3 后端。
+- **SMB/CIFS 共享**：名称、服务器地址、端口、共享名、子目录、用户名、密码、可选域。RMO 使用内置 SMB2 客户端直接访问共享，不依赖操作系统挂载；Linux / Windows 行为一致。
+- 凭据（Secret Key / SMB 密码）使用 `<data>/storage-secrets.key` 进行 AES-256-GCM 加密后存入 `storage_backends` 表，接口只返回“已保存”标记，永不返回明文；迁移或恢复数据时请一并保留该密钥文件。
+- 在 **游戏管理 → 扫描并登记游戏** 的“对象存储 / SMB 网络共享”来源中选择具体后端进行扫描和登记；游戏详情页的“上传到对象存储”可选择目标后端并执行上传与存储切换。每个游戏在 `games.storage_backend_id` 中记录所用在线后端，原有环境变量默认对象存储继续以 id 0 兼容运行。
+- 仍被游戏使用的后端不能删除；可先停用（相关游戏会返回明确的存储不可用提示）。内置“测试连接”按钮会调用 S3 `ListObjectsV2` 或 SMB 登录/挂载检查。
+
 ## SMB / 网络共享（UNC）
 
 SMB 游戏库复用本地目录存储，不需要额外配置或第三方 SMB 客户端：Windows 下只要共享已由系统挂载/认证（资源管理器可访问，或服务账号已建立 SMB 会话），即可在管理端的 **游戏管理 → 扫描并登记游戏** 中选择 **SMB 网络共享**，或直接在本地目录中填入 UNC 路径。`RMO_LIBRARY_ROOTS` / `-library-roots` 也可预设多个共享根目录（用 `;` 分隔），例如：

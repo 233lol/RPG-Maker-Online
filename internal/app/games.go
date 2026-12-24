@@ -30,9 +30,11 @@ type GameCandidate struct {
 	GameID      int64  `json:"game_id,omitempty"`
 	GameKey     string `json:"game_key,omitempty"`
 	Directory   string `json:"directory"`
-	StorageKind string `json:"storage_kind,omitempty"`
-	S3Bucket    string `json:"s3_bucket,omitempty"`
-	S3Prefix    string `json:"s3_prefix,omitempty"`
+	StorageKind        string `json:"storage_kind,omitempty"`
+	S3Bucket           string `json:"s3_bucket,omitempty"`
+	S3Prefix           string `json:"s3_prefix,omitempty"`
+	StorageBackendID   int64  `json:"storage_backend_id,omitempty"`
+	StorageBackendName string `json:"storage_backend_name,omitempty"`
 }
 
 type scannedMeta struct {
@@ -318,33 +320,31 @@ func (a *App) buildDirectArchiveCandidate(root, kind string) (GameCandidate, boo
 	return c, true
 }
 
-func (a *App) buildS3TarCandidateCtx(ctx context.Context, bucket, key string) (GameCandidate, bool) {
-	return a.buildS3DirectArchiveCandidateCtx(ctx, bucket, key, storageKindTar())
-}
-
-func (a *App) buildS3DirectArchiveCandidateCtx(ctx context.Context, bucket, key, kind string) (GameCandidate, bool) {
-	if a.s3 == nil || !a.cfg.s3Configured() {
+func (a *App) buildS3DirectArchiveCandidateTarget(ctx context.Context, target *s3Target, bucket, key, kind string) (GameCandidate, bool) {
+	if target == nil || target.svc == nil {
 		return GameCandidate{}, false
 	}
 	kind = normalizeStorageKind(kind)
 	rootURL := canonicalS3Root(bucket, key)
-	src := newS3PackSource(a.s3, bucket, key)
+	src := newS3PackSource(target.svc, bucket, key)
 	gfs := newArchiveGameFSForKind(kind, src, a.packCache, "", a.cfg.s3CacheEntryLimit())
 	meta, ok, err := detectDirectArchiveGameFS(ctx, gfs, path.Base(key))
 	if err != nil || !ok {
 		return GameCandidate{}, false
 	}
 	c := GameCandidate{
-		Path:        rootURL,
-		Name:        meta.Name,
-		Engine:      meta.Engine,
-		WebRoot:     displayWebRoot(meta.WebPrefix),
-		Title:       meta.Title,
-		Version:     meta.Version,
-		IconPath:    meta.IconPath,
-		HasIcon:     meta.HasIcon,
-		Directory:   meta.Directory,
-		StorageKind: kind,
+		Path:               rootURL,
+		Name:               meta.Name,
+		Engine:             meta.Engine,
+		WebRoot:            displayWebRoot(meta.WebPrefix),
+		Title:              meta.Title,
+		Version:            meta.Version,
+		IconPath:           meta.IconPath,
+		HasIcon:            meta.HasIcon,
+		Directory:          meta.Directory,
+		StorageKind:        kind,
+		StorageBackendID:   target.backendID,
+		StorageBackendName: target.backendName,
 	}
 	if g, err := a.store.GetGameByRoot(rootURL); err == nil {
 		c.Already = true
@@ -354,27 +354,29 @@ func (a *App) buildS3DirectArchiveCandidateCtx(ctx context.Context, bucket, key,
 	return c, true
 }
 
-func (a *App) buildS3PackCandidateCtx(ctx context.Context, bucket, key string) (GameCandidate, bool) {
-	if a.s3 == nil || !a.cfg.s3Configured() {
+func (a *App) buildS3PackCandidateTarget(ctx context.Context, target *s3Target, bucket, key string) (GameCandidate, bool) {
+	if target == nil || target.svc == nil {
 		return GameCandidate{}, false
 	}
 	rootURL := canonicalS3Root(bucket, key)
-	gfs := newPackGameFS(newS3PackSource(a.s3, bucket, key), a.packCache, "", a.cfg.s3CacheEntryLimit())
+	gfs := newPackGameFS(newS3PackSource(target.svc, bucket, key), a.packCache, "", a.cfg.s3CacheEntryLimit())
 	meta, ok := detectGameFS(ctx, gfs, path.Base(key))
 	if !ok {
 		return GameCandidate{}, false
 	}
 	c := GameCandidate{
-		Path:        rootURL,
-		Name:        meta.Name,
-		Engine:      meta.Engine,
-		WebRoot:     displayWebRoot(meta.WebPrefix),
-		Title:       meta.Title,
-		Version:     meta.Version,
-		IconPath:    meta.IconPath,
-		HasIcon:     meta.HasIcon,
-		Directory:   meta.Directory,
-		StorageKind: storageKindPack(),
+		Path:               rootURL,
+		Name:               meta.Name,
+		Engine:             meta.Engine,
+		WebRoot:            displayWebRoot(meta.WebPrefix),
+		Title:              meta.Title,
+		Version:            meta.Version,
+		IconPath:           meta.IconPath,
+		HasIcon:            meta.HasIcon,
+		Directory:          meta.Directory,
+		StorageKind:        storageKindPack(),
+		StorageBackendID:   target.backendID,
+		StorageBackendName: target.backendName,
 	}
 	if g, err := a.store.GetGameByRoot(rootURL); err == nil {
 		c.Already = true
@@ -384,34 +386,123 @@ func (a *App) buildS3PackCandidateCtx(ctx context.Context, bucket, key string) (
 	return c, true
 }
 
-func (a *App) buildS3CandidateCtx(ctx context.Context, prefix string) (GameCandidate, bool) {
-	if a.s3 == nil || !a.cfg.s3Configured() {
+func (a *App) buildS3CandidateTarget(ctx context.Context, target *s3Target, bucket, prefix string) (GameCandidate, bool) {
+	if target == nil || target.svc == nil {
 		return GameCandidate{}, false
 	}
-	bucket := a.cfg.S3Bucket
+	bucket = strings.TrimSpace(bucket)
+	if bucket == "" {
+		bucket = target.bucket
+	}
 	prefix = normalizeObjectPrefix(prefix)
 	rootURL := canonicalS3Root(bucket, prefix)
 	dirName := path.Base(prefix)
 	if prefix == "" {
 		dirName = bucket
 	}
-	meta, ok := detectGameFS(ctx, newS3GameFS(a.s3, bucket, prefix, ""), dirName)
+	meta, ok := detectGameFS(ctx, newS3GameFS(target.svc, bucket, prefix, ""), dirName)
 	if !ok {
 		return GameCandidate{}, false
 	}
 	c := GameCandidate{
-		Path:        rootURL,
-		Name:        meta.Name,
-		Engine:      meta.Engine,
-		WebRoot:     displayWebRoot(meta.WebPrefix),
-		Title:       meta.Title,
-		Version:     meta.Version,
-		IconPath:    meta.IconPath,
-		HasIcon:     meta.HasIcon,
-		Directory:   meta.Directory,
-		StorageKind: storageKindS3(),
-		S3Bucket:    bucket,
-		S3Prefix:    prefix,
+		Path:               rootURL,
+		Name:               meta.Name,
+		Engine:             meta.Engine,
+		WebRoot:            displayWebRoot(meta.WebPrefix),
+		Title:              meta.Title,
+		Version:            meta.Version,
+		IconPath:           meta.IconPath,
+		HasIcon:            meta.HasIcon,
+		Directory:          meta.Directory,
+		StorageKind:        storageKindS3(),
+		S3Bucket:           bucket,
+		S3Prefix:           prefix,
+		StorageBackendID:   target.backendID,
+		StorageBackendName: target.backendName,
+	}
+	if g, err := a.store.GetGameByRoot(rootURL); err == nil {
+		c.Already = true
+		c.GameID = g.ID
+		c.GameKey = g.Key
+	}
+	return c, true
+}
+
+func (a *App) buildSMBGameCandidate(ctx context.Context, target *smbTarget, rel string) (GameCandidate, bool) {
+	if target == nil || target.svc == nil {
+		return GameCandidate{}, false
+	}
+	rel = strings.Trim(normalizeExtensionPath(rel), "/")
+	rootURL := canonicalSMBRoot(target.backendID, rel)
+	dirName := path.Base(rel)
+	if rel == "" {
+		dirName = target.backendName
+	}
+	meta, ok := detectGameFS(ctx, newSMBGameFS(target.svc, rel, ""), dirName)
+	if !ok {
+		return GameCandidate{}, false
+	}
+	c := GameCandidate{
+		Path:               rootURL,
+		Name:               meta.Name,
+		Engine:             meta.Engine,
+		WebRoot:            displayWebRoot(meta.WebPrefix),
+		Title:              meta.Title,
+		Version:            meta.Version,
+		IconPath:           meta.IconPath,
+		HasIcon:            meta.HasIcon,
+		Directory:          meta.Directory,
+		StorageKind:        storageKindSMB(),
+		StorageBackendID:   target.backendID,
+		StorageBackendName: target.backendName,
+	}
+	if g, err := a.store.GetGameByRoot(rootURL); err == nil {
+		c.Already = true
+		c.GameID = g.ID
+		c.GameKey = g.Key
+	}
+	return c, true
+}
+
+func (a *App) buildSMBArchiveCandidate(ctx context.Context, target *smbTarget, rel, kind string) (GameCandidate, bool) {
+	if target == nil || target.svc == nil {
+		return GameCandidate{}, false
+	}
+	kind = normalizeStorageKind(kind)
+	rel = strings.Trim(normalizeExtensionPath(rel), "/")
+	if rel == "" {
+		return GameCandidate{}, false
+	}
+	rootURL := canonicalSMBRoot(target.backendID, rel)
+	src := newSMBPackSource(target.svc, rel)
+	gfs := newArchiveGameFSForKind(kind, src, a.packCache, "", int64(localPackCacheFileLimit))
+	var meta scannedMeta
+	var ok bool
+	var err error
+	if kind == storageKindPack() {
+		meta, ok = detectGameFS(ctx, newPackGameFS(src, a.packCache, "", int64(localPackCacheFileLimit)), path.Base(rel))
+	} else {
+		meta, ok, err = detectDirectArchiveGameFS(ctx, gfs, path.Base(rel))
+		if err != nil {
+			return GameCandidate{}, false
+		}
+	}
+	if !ok {
+		return GameCandidate{}, false
+	}
+	c := GameCandidate{
+		Path:               rootURL,
+		Name:               meta.Name,
+		Engine:             meta.Engine,
+		WebRoot:            displayWebRoot(meta.WebPrefix),
+		Title:              meta.Title,
+		Version:            meta.Version,
+		IconPath:           meta.IconPath,
+		HasIcon:            meta.HasIcon,
+		Directory:          meta.Directory,
+		StorageKind:        kind,
+		StorageBackendID:   target.backendID,
+		StorageBackendName: target.backendName,
 	}
 	if g, err := a.store.GetGameByRoot(rootURL); err == nil {
 		c.Already = true
@@ -502,20 +593,31 @@ func (a *App) ScanGames(rootPath string) ([]GameCandidate, error) {
 
 const s3ScanWorkers = 8
 
-// ScanS3Games scans an object prefix (defaulting to the configured
-// RMO_S3_PREFIX) up to two directory levels deep for MV/MZ games.
+// ScanS3Games scans the environment-configured S3 backend.
 func (a *App) ScanS3Games(prefix string) ([]GameCandidate, error) {
-	if a.s3 == nil || !a.cfg.s3Configured() {
-		return nil, errObjectStorageNotConfigured
+	return a.ScanS3BackendGames(0, prefix)
+}
+
+// ScanS3BackendGames scans an object prefix (defaulting to the backend's
+// configured prefix) up to two directory levels deep for MV/MZ games and
+// archives. backendID 0 selects the environment-configured S3 backend.
+func (a *App) ScanS3BackendGames(backendID int64, prefix string) ([]GameCandidate, error) {
+	target, err := a.resolveS3Target(backendID)
+	if err != nil {
+		return nil, err
 	}
+	return a.scanS3TargetGames(target, prefix)
+}
+
+func (a *App) scanS3TargetGames(target *s3Target, prefix string) ([]GameCandidate, error) {
 	// A read-only scan must not evict hot serving caches for running games.
 	// Clearing negative lookups lets newly added objects be discovered.
-	a.s3.clearMissingCache()
-	cfgPrefix := normalizeObjectPrefix(a.cfg.S3Prefix)
+	target.svc.clearMissingCache()
+	cfgPrefix := target.defaultPrefix
 	raw := strings.TrimSpace(prefix)
 	if strings.HasPrefix(strings.ToLower(raw), "s3://") {
 		bucket, p, ok := parseS3Ref(raw)
-		if !ok || !strings.EqualFold(bucket, a.cfg.S3Bucket) {
+		if !ok || !strings.EqualFold(bucket, target.bucket) {
 			return nil, errors.New("对象存储地址无效或与配置的桶不一致")
 		}
 		raw = p
@@ -528,7 +630,7 @@ func (a *App) ScanS3Games(prefix string) ([]GameCandidate, error) {
 			return nil, errors.New("扫描前缀必须位于 RMO_S3_PREFIX 范围内")
 		}
 	}
-	bucket := a.cfg.S3Bucket
+	bucket := target.bucket
 	ctx, cancel := context.WithTimeout(context.Background(), 60*time.Second)
 	defer cancel()
 	type scanNodeResult struct {
@@ -562,7 +664,7 @@ func (a *App) ScanS3Games(prefix string) ([]GameCandidate, error) {
 						results[idx].err = fmt.Errorf("%w: %v", errStorageUnavailable, err)
 						continue
 					}
-					if c, ok := a.buildS3CandidateCtx(ctx, p); ok {
+					if c, ok := a.buildS3CandidateTarget(ctx, target, bucket, p); ok {
 						results[idx].candidate = c
 						results[idx].ok = true
 						continue
@@ -574,7 +676,7 @@ func (a *App) ScanS3Games(prefix string) ([]GameCandidate, error) {
 					if p != "" {
 						listPrefix = p + "/"
 					}
-					listing, err := a.s3.listChildPrefixesAndArchives(ctx, bucket, listPrefix)
+					listing, err := target.svc.listChildPrefixesAndArchives(ctx, bucket, listPrefix)
 					if err != nil {
 						results[idx].err = err
 						continue
@@ -586,7 +688,7 @@ func (a *App) ScanS3Games(prefix string) ([]GameCandidate, error) {
 							if ctx.Err() != nil {
 								break
 							}
-							if c, ok := a.buildS3PackCandidateCtx(ctx, bucket, key); ok {
+							if c, ok := a.buildS3PackCandidateTarget(ctx, target, bucket, key); ok {
 								packs = append(packs, c)
 							}
 						}
@@ -598,7 +700,7 @@ func (a *App) ScanS3Games(prefix string) ([]GameCandidate, error) {
 							if ctx.Err() != nil {
 								break
 							}
-							if c, ok := a.buildS3DirectArchiveCandidateCtx(ctx, bucket, key, storageKindTar()); ok {
+							if c, ok := a.buildS3DirectArchiveCandidateTarget(ctx, target, bucket, key, storageKindTar()); ok {
 								tars = append(tars, c)
 							}
 						}
@@ -610,7 +712,7 @@ func (a *App) ScanS3Games(prefix string) ([]GameCandidate, error) {
 							if ctx.Err() != nil {
 								break
 							}
-							if c, ok := a.buildS3DirectArchiveCandidateCtx(ctx, bucket, key, storageKindZip()); ok {
+							if c, ok := a.buildS3DirectArchiveCandidateTarget(ctx, target, bucket, key, storageKindZip()); ok {
 								zips = append(zips, c)
 							}
 						}
@@ -622,7 +724,7 @@ func (a *App) ScanS3Games(prefix string) ([]GameCandidate, error) {
 							if ctx.Err() != nil {
 								break
 							}
-							if c, ok := a.buildS3DirectArchiveCandidateCtx(ctx, bucket, key, storageKind7z()); ok {
+							if c, ok := a.buildS3DirectArchiveCandidateTarget(ctx, target, bucket, key, storageKind7z()); ok {
 								sevens = append(sevens, c)
 							}
 						}
@@ -716,6 +818,75 @@ func (a *App) ScanS3Games(prefix string) ([]GameCandidate, error) {
 	return out, nil
 }
 
+// ScanSMBBackendGames scans an SMB backend's base path (and optional
+// subdirectory) up to two directory levels deep for MV/MZ games and archives.
+func (a *App) ScanSMBBackendGames(backendID int64, rel string) ([]GameCandidate, error) {
+	target, err := a.resolveSMBTarget(backendID)
+	if err != nil {
+		return nil, err
+	}
+	raw := strings.TrimSpace(rel)
+	if isSMBRootPath(raw) {
+		refID, p, ok := parseSMBRef(raw)
+		if !ok || refID != backendID {
+			return nil, errors.New("无效的 SMB 地址或与存储后端不匹配")
+		}
+		rel = p
+	} else {
+		rel = strings.Trim(normalizeExtensionPath(raw), "/")
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 60*time.Second)
+	defer cancel()
+	out := []GameCandidate{}
+	seen := map[string]bool{}
+	pending := []string{rel}
+	for depth := 0; depth <= 2 && len(pending) > 0; depth++ {
+		next := []string{}
+		for _, node := range pending {
+			if err := ctx.Err(); err != nil {
+				return nil, fmt.Errorf("%w: %v", errStorageUnavailable, err)
+			}
+			if c, ok := a.buildSMBGameCandidate(ctx, target, node); ok {
+				if !seen[c.Path] {
+					seen[c.Path] = true
+					out = append(out, c)
+				}
+				continue
+			}
+			entries, err := target.svc.List(ctx, node)
+			if err != nil {
+				if storageErrorIsNotFound(err) {
+					continue
+				}
+				return nil, err
+			}
+			for _, entry := range entries {
+				if entry.IsDir {
+					if skipScanDirName(entry.Name) {
+						continue
+					}
+					if depth < 2 {
+						next = append(next, joinGameRel(node, entry.Name))
+					}
+					continue
+				}
+				kind := directArchiveKindForPath(entry.Name)
+				if kind == "" {
+					continue
+				}
+				child := joinGameRel(node, entry.Name)
+				if c, ok := a.buildSMBArchiveCandidate(ctx, target, child, kind); ok && !seen[c.Path] {
+					seen[c.Path] = true
+					out = append(out, c)
+				}
+			}
+		}
+		pending = next
+	}
+	sort.Slice(out, func(i, j int) bool { return out[i].Path < out[j].Path })
+	return out, nil
+}
+
 func randomGameKey() string {
 	const alphabet = "abcdefghjkmnpqrstuvwxyz23456789"
 	b := make([]byte, 7)
@@ -749,15 +920,37 @@ func validSaveName(name string) bool {
 // RegisterGame registers a game directory (or an s3://bucket/prefix object
 // location) without touching any file inside it.
 func (a *App) RegisterGame(dir string) (Game, GameCandidate, error) {
+	return a.RegisterGameWithBackend(dir, 0)
+}
+
+// RegisterGameWithBackend registers a local path, an s3:// reference using
+// backendID (0 = environment-configured S3), or an smb:// reference.
+func (a *App) RegisterGameWithBackend(dir string, backendID int64) (Game, GameCandidate, error) {
 	trimmed := strings.TrimSpace(dir)
-	if strings.HasPrefix(strings.ToLower(trimmed), "s3://") {
-		switch directArchiveKindForPath(trimmed) {
+	low := strings.ToLower(trimmed)
+	if strings.HasPrefix(low, "s3://") {
+		kind := directArchiveKindForPath(trimmed)
+		switch kind {
 		case storageKindPack():
-			return a.registerS3ArchiveGame(trimmed, storageKindPack())
+			return a.registerS3ArchiveGameBackend(trimmed, storageKindPack(), backendID)
 		case storageKindTar(), storageKindZip(), storageKind7z():
-			return a.registerS3ArchiveGame(trimmed, directArchiveKindForPath(trimmed))
+			return a.registerS3ArchiveGameBackend(trimmed, kind, backendID)
+		default:
+			return a.registerS3GameBackend(trimmed, backendID)
 		}
-		return a.registerS3Game(dir)
+	}
+	if strings.HasPrefix(low, "smb://") {
+		refID, rel, ok := parseSMBRef(trimmed)
+		if !ok || rel == "" {
+			return Game{}, GameCandidate{}, errors.New("无效的 SMB 存储地址")
+		}
+		if backendID > 0 && backendID != refID {
+			return Game{}, GameCandidate{}, errors.New("SMB 存储地址与所选存储后端不匹配")
+		}
+		if kind := directArchiveKindForPath(rel); kind != "" {
+			return a.registerSMBArchiveGame(refID, rel, kind)
+		}
+		return a.registerSMBGame(refID, rel)
 	}
 	c, ok := a.buildCandidate(dir)
 	if !ok {
@@ -810,18 +1003,23 @@ func (a *App) RegisterGame(dir string) (Game, GameCandidate, error) {
 }
 
 func (a *App) registerS3ArchiveGame(ref, kind string) (Game, GameCandidate, error) {
+	return a.registerS3ArchiveGameBackend(ref, kind, 0)
+}
+
+func (a *App) registerS3ArchiveGameBackend(ref, kind string, backendID int64) (Game, GameCandidate, error) {
 	kind = normalizeStorageKind(kind)
 	bucket, key, ok := parseS3Ref(ref)
 	if !ok || key == "" {
 		return Game{}, GameCandidate{}, errors.New("无效的对象存储地址")
 	}
-	if a.s3 == nil || !a.cfg.s3Configured() {
-		return Game{}, GameCandidate{}, errObjectStorageNotConfigured
+	target, targetErr := a.resolveS3Target(backendID)
+	if targetErr != nil {
+		return Game{}, GameCandidate{}, targetErr
 	}
-	if !strings.EqualFold(bucket, a.cfg.S3Bucket) {
+	if !strings.EqualFold(bucket, target.bucket) {
 		return Game{}, GameCandidate{}, errors.New("对象存储地址必须使用配置的桶")
 	}
-	cfgPrefix := normalizeObjectPrefix(a.cfg.S3Prefix)
+	cfgPrefix := target.defaultPrefix
 	if cfgPrefix != "" && key != cfgPrefix && !strings.HasPrefix(key, cfgPrefix+"/") {
 		return Game{}, GameCandidate{}, errors.New("对象前缀必须位于 RMO_S3_PREFIX 范围内")
 	}
@@ -830,9 +1028,9 @@ func (a *App) registerS3ArchiveGame(ref, kind string) (Game, GameCandidate, erro
 	var c GameCandidate
 	var found bool
 	if normalizeStorageKind(kind) == storageKindPack() {
-		c, found = a.buildS3PackCandidateCtx(ctx, bucket, key)
+		c, found = a.buildS3PackCandidateTarget(ctx, target, bucket, key)
 	} else {
-		c, found = a.buildS3DirectArchiveCandidateCtx(ctx, bucket, key, kind)
+		c, found = a.buildS3DirectArchiveCandidateTarget(ctx, target, bucket, key, kind)
 	}
 	if !found {
 		return Game{}, c, errors.New("未在该对象检测到 RPG Maker MV / MZ 游戏压缩包")
@@ -861,6 +1059,7 @@ func (a *App) registerS3ArchiveGame(ref, kind string) (Game, GameCandidate, erro
 			IconPath:    c.IconPath,
 			Enabled:     true,
 			StorageKind: kind,
+			BackendID:   target.backendID,
 			WebPrefix:   webPrefix,
 			CreatedAt:   now(),
 			UpdatedAt:   now(),
@@ -877,23 +1076,28 @@ func (a *App) registerS3ArchiveGame(ref, kind string) (Game, GameCandidate, erro
 }
 
 func (a *App) registerS3Game(ref string) (Game, GameCandidate, error) {
+	return a.registerS3GameBackend(ref, 0)
+}
+
+func (a *App) registerS3GameBackend(ref string, backendID int64) (Game, GameCandidate, error) {
 	bucket, prefix, ok := parseS3Ref(ref)
 	if !ok {
 		return Game{}, GameCandidate{}, errors.New("无效的对象存储地址")
 	}
-	if a.s3 == nil || !a.cfg.s3Configured() {
-		return Game{}, GameCandidate{}, errObjectStorageNotConfigured
+	target, targetErr := a.resolveS3Target(backendID)
+	if targetErr != nil {
+		return Game{}, GameCandidate{}, targetErr
 	}
-	if !strings.EqualFold(bucket, a.cfg.S3Bucket) {
+	if !strings.EqualFold(bucket, target.bucket) {
 		return Game{}, GameCandidate{}, errors.New("对象存储地址必须使用配置的桶")
 	}
-	cfgPrefix := normalizeObjectPrefix(a.cfg.S3Prefix)
+	cfgPrefix := target.defaultPrefix
 	if cfgPrefix != "" && prefix != cfgPrefix && !strings.HasPrefix(prefix, cfgPrefix+"/") {
 		return Game{}, GameCandidate{}, errors.New("对象前缀必须位于 RMO_S3_PREFIX 范围内")
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
 	defer cancel()
-	c, ok := a.buildS3CandidateCtx(ctx, prefix)
+	c, ok := a.buildS3CandidateTarget(ctx, target, bucket, prefix)
 	if !ok {
 		return Game{}, c, errors.New("未在该对象前缀检测到 RPG Maker MV / MZ 游戏")
 	}
@@ -920,8 +1124,111 @@ func (a *App) registerS3Game(ref string) (Game, GameCandidate, error) {
 			IconPath:    c.IconPath,
 			Enabled:     true,
 			StorageKind: storageKindS3(),
+			BackendID:   target.backendID,
 			S3Bucket:    bucket,
 			S3Prefix:    prefix,
+			WebPrefix:   webPrefix,
+			CreatedAt:   now(),
+			UpdatedAt:   now(),
+		})
+		break
+	}
+	if err != nil {
+		return g, c, err
+	}
+	c.Already = false
+	c.GameID = g.ID
+	c.GameKey = g.Key
+	return g, c, nil
+}
+
+func (a *App) registerSMBGame(backendID int64, rel string) (Game, GameCandidate, error) {
+	target, err := a.resolveSMBTarget(backendID)
+	if err != nil {
+		return Game{}, GameCandidate{}, err
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+	defer cancel()
+	rel = strings.Trim(normalizeExtensionPath(rel), "/")
+	c, ok := a.buildSMBGameCandidate(ctx, target, rel)
+	if !ok {
+		return Game{}, c, errors.New("未在该 SMB 目录检测到 RPG Maker MV / MZ 游戏")
+	}
+	if c.Already {
+		g, err := a.store.GetGame(c.GameID)
+		return g, c, err
+	}
+	webPrefix := webPrefixFromWebRoot(c.WebRoot)
+	rootPath := canonicalSMBRoot(backendID, rel)
+	var g Game
+	for i := 0; i < 8; i++ {
+		key := randomGameKey()
+		if _, e := a.store.GetGameByKey(key); e == nil {
+			continue
+		}
+		g, err = a.store.CreateGame(Game{
+			Key:         key,
+			Name:        c.Name,
+			Engine:      c.Engine,
+			RootPath:    rootPath,
+			WebRoot:     canonicalSMBWebRoot(backendID, rel, webPrefix),
+			Title:       c.Title,
+			Version:     c.Version,
+			IconPath:    c.IconPath,
+			Enabled:     true,
+			StorageKind: storageKindSMB(),
+			BackendID:   backendID,
+			WebPrefix:   webPrefix,
+			CreatedAt:   now(),
+			UpdatedAt:   now(),
+		})
+		break
+	}
+	if err != nil {
+		return g, c, err
+	}
+	c.Already = false
+	c.GameID = g.ID
+	c.GameKey = g.Key
+	return g, c, nil
+}
+
+func (a *App) registerSMBArchiveGame(backendID int64, rel, kind string) (Game, GameCandidate, error) {
+	target, err := a.resolveSMBTarget(backendID)
+	if err != nil {
+		return Game{}, GameCandidate{}, err
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+	defer cancel()
+	rel = strings.Trim(normalizeExtensionPath(rel), "/")
+	c, ok := a.buildSMBArchiveCandidate(ctx, target, rel, kind)
+	if !ok {
+		return Game{}, c, errors.New("未在该 SMB 文件检测到 RPG Maker MV / MZ 游戏压缩包")
+	}
+	if c.Already {
+		g, err := a.store.GetGame(c.GameID)
+		return g, c, err
+	}
+	webPrefix := webPrefixFromWebRoot(c.WebRoot)
+	rootPath := canonicalSMBRoot(backendID, rel)
+	var g Game
+	for i := 0; i < 8; i++ {
+		key := randomGameKey()
+		if _, e := a.store.GetGameByKey(key); e == nil {
+			continue
+		}
+		g, err = a.store.CreateGame(Game{
+			Key:         key,
+			Name:        c.Name,
+			Engine:      c.Engine,
+			RootPath:    rootPath,
+			WebRoot:     packPathDisplay(rootPath, webPrefix),
+			Title:       c.Title,
+			Version:     c.Version,
+			IconPath:    c.IconPath,
+			Enabled:     true,
+			StorageKind: normalizeStorageKind(kind),
+			BackendID:   backendID,
 			WebPrefix:   webPrefix,
 			CreatedAt:   now(),
 			UpdatedAt:   now(),
@@ -965,16 +1272,20 @@ func (a *App) RefreshGame(id int64) (Game, error) {
 			return found, nil
 		}
 		if isPackRootPath(g.RootPath) {
-			if a.s3 == nil || !a.cfg.s3Configured() {
-				return g, errObjectStorageNotConfigured
+			target, resolveErr := a.resolveS3Target(g.BackendID)
+			if resolveErr != nil {
+				return g, resolveErr
 			}
 			bucket, key, refOK := parseS3Ref(g.RootPath)
 			if !refOK || key == "" {
 				return g, errors.New("对象存储压缩包地址无效")
 			}
+			if !strings.EqualFold(bucket, target.bucket) {
+				return g, fmt.Errorf("%w: bucket mismatch", errStorageUnavailable)
+			}
 			ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
 			defer cancel()
-			found, err := detectArchive(ctx, newS3PackSource(a.s3, bucket, key), path.Base(key))
+			found, err := detectArchive(ctx, newS3PackSource(target.svc, bucket, key), path.Base(key))
 			if err != nil {
 				return g, err
 			}
@@ -983,6 +1294,29 @@ func (a *App) RefreshGame(id int64) (Game, error) {
 			}
 			webPrefix = meta.WebPrefix
 			absWeb = packPathDisplay(canonicalS3Root(bucket, key), webPrefix)
+		} else if isSMBRootPath(g.RootPath) {
+			refID, rel, refOK := parseSMBRef(g.RootPath)
+			if !refOK || rel == "" {
+				return g, errors.New("SMB 压缩包地址无效")
+			}
+			if g.BackendID > 0 && g.BackendID != refID {
+				return g, fmt.Errorf("%w: smb backend mismatch", errStorageUnavailable)
+			}
+			target, resolveErr := a.resolveSMBTarget(refID)
+			if resolveErr != nil {
+				return g, resolveErr
+			}
+			ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+			defer cancel()
+			found, err := detectArchive(ctx, newSMBPackSource(target.svc, rel), path.Base(rel))
+			if err != nil {
+				return g, err
+			}
+			if !found {
+				return g, errors.New("SMB 共享中已找不到可识别的游戏压缩包")
+			}
+			webPrefix = meta.WebPrefix
+			absWeb = packPathDisplay(canonicalSMBRoot(refID, rel), webPrefix)
 		} else {
 			root, err := canonicalPath(g.RootPath)
 			if err != nil {
@@ -1003,12 +1337,13 @@ func (a *App) RefreshGame(id int64) (Game, error) {
 			absWeb = packPathDisplay(root, webPrefix)
 		}
 	} else if normalizeStorageKind(g.StorageKind) == storageKindS3() {
-		if a.s3 == nil || !a.cfg.s3Configured() {
-			return g, errObjectStorageNotConfigured
+		target, resolveErr := a.resolveS3Target(g.BackendID)
+		if resolveErr != nil {
+			return g, resolveErr
 		}
 		ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
 		defer cancel()
-		if err := a.s3.Check(ctx); err != nil {
+		if err := target.svc.Check(ctx); err != nil {
 			return g, fmt.Errorf("%w: %v", errStorageUnavailable, err)
 		}
 		bucket, prefix := g.S3Bucket, normalizeObjectPrefix(g.S3Prefix)
@@ -1022,17 +1357,50 @@ func (a *App) RefreshGame(id int64) (Game, error) {
 				}
 			}
 		}
-		a.s3.invalidatePrefix(bucket, prefix)
+		if !strings.EqualFold(bucket, target.bucket) {
+			return g, fmt.Errorf("%w: bucket mismatch", errStorageUnavailable)
+		}
+		target.svc.invalidatePrefix(bucket, prefix)
 		dirName := path.Base(prefix)
 		if prefix == "" {
 			dirName = bucket
 		}
-		meta, ok = detectGameFS(ctx, newS3GameFS(a.s3, bucket, prefix, ""), dirName)
+		meta, ok = detectGameFS(ctx, newS3GameFS(target.svc, bucket, prefix, ""), dirName)
 		if !ok {
 			return g, errors.New("对象存储中已找不到可识别的游戏文件")
 		}
 		webPrefix = meta.WebPrefix
 		absWeb = canonicalS3WebRoot(bucket, prefix, webPrefix)
+	} else if normalizeStorageKind(g.StorageKind) == storageKindSMB() {
+		refID, rel, refOK := parseSMBRef(g.RootPath)
+		if !refOK {
+			return g, errors.New("SMB 游戏地址无效")
+		}
+		backendID := g.BackendID
+		if backendID <= 0 {
+			backendID = refID
+		} else if backendID != refID {
+			return g, fmt.Errorf("%w: smb backend mismatch", errStorageUnavailable)
+		}
+		target, resolveErr := a.resolveSMBTarget(backendID)
+		if resolveErr != nil {
+			return g, resolveErr
+		}
+		ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+		defer cancel()
+		if err := target.svc.Check(ctx); err != nil {
+			return g, err
+		}
+		dirName := path.Base(rel)
+		if rel == "" {
+			dirName = target.backendName
+		}
+		meta, ok = detectGameFS(ctx, newSMBGameFS(target.svc, rel, ""), dirName)
+		if !ok {
+			return g, errors.New("SMB 共享中已找不到可识别的游戏文件")
+		}
+		webPrefix = meta.WebPrefix
+		absWeb = canonicalSMBWebRoot(backendID, rel, webPrefix)
 	} else {
 		root, err := canonicalPath(g.RootPath)
 		if err != nil {

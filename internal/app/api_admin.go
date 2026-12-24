@@ -44,6 +44,8 @@ func (a *App) apiAdmin(w http.ResponseWriter, r *http.Request) {
 			"max_archive_upload_mb": a.cfg.archiveUploadBytes() >> 20,
 			"database_driver":       a.store.DatabaseDriver(),
 		})
+	case rest == "storage-backends" || strings.HasPrefix(rest, "storage-backends/"):
+		a.handleAdminStorageBackends(w, r, u, strings.Trim(strings.TrimPrefix(rest, "storage-backends"), "/"))
 	case rest == "audit" && r.Method == http.MethodGet:
 		a.handleAdminAudit(w, r)
 	case rest == "overview":
@@ -62,15 +64,35 @@ func (a *App) apiAdmin(w http.ResponseWriter, r *http.Request) {
 		a.handleAdminRestore(w, r, u)
 	case rest == "scan" && r.Method == http.MethodPost:
 		var req struct {
-			Path   string `json:"path"`
-			Prefix string `json:"prefix"`
-			Source string `json:"source"`
+			Path             string `json:"path"`
+			Prefix           string `json:"prefix"`
+			Source           string `json:"source"`
+			BackendID        int64  `json:"backend_id"`
+			StorageBackendID int64  `json:"storage_backend_id"`
 		}
 		if err := readJSON(r, &req); err != nil {
 			writeError(w, 400, "请求格式错误")
 			return
 		}
+		backendID := req.BackendID
+		if backendID == 0 {
+			backendID = req.StorageBackendID
+		}
 		source := strings.ToLower(strings.TrimSpace(req.Source))
+		smbBackendScan := (source == "smb" || source == "cifs" || source == "network") && backendID > 0
+		if smbBackendScan {
+			rel := strings.TrimSpace(req.Path)
+			if rel == "" {
+				rel = strings.TrimSpace(req.Prefix)
+			}
+			cands, err := a.ScanSMBBackendGames(backendID, rel)
+			if err != nil {
+				a.writeStorageScanError(w, "SMB", backendID, err)
+				return
+			}
+			writeJSON(w, 200, map[string]any{"candidates": cands})
+			return
+		}
 		// SMB/UNC shares use the same local filesystem scan path (the OS
 		// handles mounting and authentication), but accept the explicit source
 		// names sent by the admin UI or API clients.
@@ -83,18 +105,9 @@ func (a *App) apiAdmin(w http.ResponseWriter, r *http.Request) {
 			if prefix == "" {
 				prefix = strings.TrimSpace(req.Path)
 			}
-			cands, err := a.ScanS3Games(prefix)
+			cands, err := a.ScanS3BackendGames(backendID, prefix)
 			if err != nil {
-				if errors.Is(err, errObjectStorageNotConfigured) {
-					writeError(w, 400, "对象存储未配置")
-					return
-				}
-				if isStorageUnavailable(err) {
-					log.Printf("S3 scan failed: %v", err)
-					writeError(w, 503, "对象存储暂时不可用")
-					return
-				}
-				writeError(w, 400, err.Error())
+				a.writeStorageScanError(w, "对象存储", backendID, err)
 				return
 			}
 			writeJSON(w, 200, map[string]any{"candidates": cands})
@@ -114,17 +127,46 @@ func (a *App) apiAdmin(w http.ResponseWriter, r *http.Request) {
 		a.handleAdminGroups(w, r, u, strings.Trim(strings.TrimPrefix(rest, "groups"), "/"))
 	case rest == "games" && r.Method == http.MethodPost:
 		var req struct {
-			Paths []string `json:"paths"`
-			Path  string   `json:"path"`
+			Paths            []string `json:"paths"`
+			Path             string   `json:"path"`
+			BackendID        int64    `json:"backend_id"`
+			StorageBackendID int64    `json:"storage_backend_id"`
+			Items            []struct {
+				Path             string `json:"path"`
+				BackendID        int64  `json:"backend_id"`
+				StorageBackendID int64  `json:"storage_backend_id"`
+			} `json:"items"`
 		}
 		if err := readJSON(r, &req); err != nil {
 			writeError(w, 400, "请求格式错误")
 			return
 		}
+		backendID := req.BackendID
+		if backendID == 0 {
+			backendID = req.StorageBackendID
+		}
+		type registerItem struct {
+			path      string
+			backendID int64
+		}
+		items := make([]registerItem, 0, len(req.Paths)+len(req.Items)+1)
 		if req.Path != "" {
 			req.Paths = append(req.Paths, req.Path)
 		}
-		if len(req.Paths) == 0 || len(req.Paths) > 500 {
+		for _, p := range req.Paths {
+			items = append(items, registerItem{path: p, backendID: backendID})
+		}
+		for _, it := range req.Items {
+			bid := it.BackendID
+			if bid == 0 {
+				bid = it.StorageBackendID
+			}
+			if bid == 0 {
+				bid = backendID
+			}
+			items = append(items, registerItem{path: it.Path, backendID: bid})
+		}
+		if len(items) == 0 || len(items) > 500 {
 			writeError(w, 400, "请选择 1-500 个游戏")
 			return
 		}
@@ -132,8 +174,9 @@ func (a *App) apiAdmin(w http.ResponseWriter, r *http.Request) {
 		skipped := []string{}
 		failed := []map[string]string{}
 		names := []string{}
-		for _, p := range req.Paths {
-			g, cand, err := a.RegisterGame(p)
+		for _, item := range items {
+			p := item.path
+			g, cand, err := a.RegisterGameWithBackend(p, item.backendID)
 			if err != nil {
 				failed = append(failed, map[string]string{"path": p, "error": err.Error()})
 				continue
@@ -184,6 +227,22 @@ func (a *App) apiAdmin(w http.ResponseWriter, r *http.Request) {
 		a.apiAdminGame(w, r, u, strings.TrimPrefix(rest, "games/"))
 	default:
 		writeError(w, 404, "not found")
+	}
+}
+
+func (a *App) writeStorageScanError(w http.ResponseWriter, label string, backendID int64, err error) {
+	switch {
+	case errors.Is(err, errObjectStorageNotConfigured):
+		writeError(w, 400, "对象存储未配置")
+	case errors.Is(err, errStorageBackendNotFound):
+		writeError(w, 404, "存储后端不存在")
+	case errors.Is(err, errStorageBackendDisabled):
+		writeError(w, 400, "存储后端已停用")
+	case isStorageUnavailable(err):
+		log.Printf("%s scan failed (backend %d): %v", label, backendID, err)
+		writeError(w, 503, "存储后端暂时不可用")
+	default:
+		writeError(w, 400, err.Error())
 	}
 }
 

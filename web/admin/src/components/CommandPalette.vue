@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch, type Component } from "vue";
 import { useRouter } from "vue-router";
-import { Bell, DataAnalysis, Document, Search, Setting, TrendCharts, User, UserFilled, VideoPlay } from "@element-plus/icons-vue";
+import { Bell, Coin, DataAnalysis, Document, Search, Setting, TrendCharts, User, UserFilled, VideoPlay } from "@element-plus/icons-vue";
 import { api, auth } from "../api";
 import type { GameListResponse, GameSummary } from "../types";
 import { t } from "../i18n";
@@ -41,6 +41,7 @@ const pageItems = computed<PaletteItem[]>(() => {
     items.push(
       { id: "page-admin-overview", label: t("管理概览"), hint: "/admin/overview", icon: DataAnalysis, to: "/admin/overview" },
       { id: "page-admin-games", label: t("游戏管理"), hint: "/admin/games", icon: Setting, to: "/admin/games" },
+      { id: "page-admin-storage", label: t("存储后端"), hint: "/admin/storage", icon: Coin, to: "/admin/storage" },
       { id: "page-admin-announcements", label: t("公告管理"), hint: "/admin/announcements", icon: Bell, to: "/admin/announcements" },
       { id: "page-admin-users", label: t("用户管理"), hint: "/admin/users", icon: User, to: "/admin/users" },
       { id: "page-admin-groups", label: t("用户分组"), hint: "/admin/groups", icon: UserFilled, to: "/admin/groups" },

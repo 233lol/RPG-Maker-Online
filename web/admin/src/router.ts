@@ -15,6 +15,7 @@ const StatsView = () => import("./views/StatsView.vue");
 const AdminUserSavesView = () => import("./views/AdminUserSavesView.vue");
 const AdminOverviewView = () => import("./views/AdminOverviewView.vue");
 const AdminAnnouncementsView = () => import("./views/AdminAnnouncementsView.vue");
+const AdminStorageView = () => import("./views/AdminStorageView.vue");
 
 const router = createRouter({
   history: createWebHistory(),
@@ -27,6 +28,7 @@ const router = createRouter({
     { path: "/games/:id(\\d+)", name: "game", component: GameDetailView, meta: { auth: true, title: "游戏详情" } },
     { path: "/admin/overview", name: "admin-overview", component: AdminOverviewView, meta: { auth: true, admin: true, title: "管理概览" } },
     { path: "/admin/games", name: "admin-games", component: AdminGamesView, meta: { auth: true, admin: true, title: "游戏管理" } },
+    { path: "/admin/storage", name: "admin-storage", component: AdminStorageView, meta: { auth: true, admin: true, title: "存储后端" } },
     {
       path: "/admin/announcements",
       name: "admin-announcements",

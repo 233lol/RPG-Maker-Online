@@ -12,6 +12,7 @@ import (
 // backupTables lists all application tables in dependency order (parents before
 // children) so logical backup/restore can copy them with foreign keys enabled.
 var backupTables = []string{
+	"storage_backends",
 	"users",
 	"login_challenges",
 	"sessions",
@@ -42,6 +43,7 @@ var backupTables = []string{
 }
 
 var sequenceIDTables = []string{
+	"storage_backends",
 	"users",
 	"games",
 	"user_groups",

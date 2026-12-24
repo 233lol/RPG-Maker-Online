@@ -203,12 +203,14 @@ func (a *App) handleAdminPackGame(w http.ResponseWriter, r *http.Request, admin 
 		return
 	}
 	var gfs gameFS
+	var packTarget *s3Target
 	var uploadBucket, uploadKey, targetRoot string
 	switch kind {
 	case storageKindTar(), storageKindZip(), storageKind7z():
 		if isPackRootPath(g.RootPath) {
-			if a.s3 == nil || !a.cfg.s3Configured() {
-				writeError(w, 400, "对象存储未配置")
+			target, resolveErr := a.resolveS3Target(g.BackendID)
+			if resolveErr != nil {
+				a.writeBackendResolveError(w, resolveErr)
 				return
 			}
 			fs, err := a.gameStorageFor(g)
@@ -222,16 +224,29 @@ func (a *App) handleAdminPackGame(w http.ResponseWriter, r *http.Request, admin 
 				writeError(w, 409, "无效的对象存储地址")
 				return
 			}
+			if !strings.EqualFold(bucket, target.bucket) {
+				writeError(w, 409, "无效的对象存储地址")
+				return
+			}
+			packTarget = target
 			uploadBucket = bucket
-			uploadKey = joinGameRel(a.cfg.S3Prefix, g.Key+".rmopk")
+			uploadKey = joinGameRel(target.defaultPrefix, g.Key+".rmopk")
 			targetRoot = canonicalS3Root(bucket, uploadKey)
+		} else if isSMBRootPath(g.RootPath) {
+			fs, err := a.gameStorageFor(g)
+			if err != nil {
+				writeError(w, 409, storageStatusMessage(err))
+				return
+			}
+			gfs = fs
 		} else if st, err := os.Stat(g.RootPath); err != nil || !st.Mode().IsRegular() {
 			writeError(w, 409, "原游戏压缩包已不存在："+g.RootPath)
 			return
 		}
 	case storageKindS3():
-		if a.s3 == nil || !a.cfg.s3Configured() {
-			writeError(w, 400, "对象存储未配置")
+		target, resolveErr := a.resolveS3Target(g.BackendID)
+		if resolveErr != nil {
+			a.writeBackendResolveError(w, resolveErr)
 			return
 		}
 		fs, err := a.gameStorageFor(g)
@@ -247,11 +262,19 @@ func (a *App) handleAdminPackGame(w http.ResponseWriter, r *http.Request, admin 
 			}
 		}
 		if bucket == "" {
-			bucket = a.cfg.S3Bucket
+			bucket = target.bucket
 		}
+		packTarget = target
 		uploadBucket = bucket
-		uploadKey = joinGameRel(a.cfg.S3Prefix, g.Key+".rmopk")
+		uploadKey = joinGameRel(target.defaultPrefix, g.Key+".rmopk")
 		targetRoot = canonicalS3Root(bucket, uploadKey)
+	case storageKindSMB():
+		fs, err := a.gameStorageFor(g)
+		if err != nil {
+			writeError(w, 409, storageStatusMessage(err))
+			return
+		}
+		gfs = fs
 	default:
 		if !dirExists(g.RootPath) {
 			writeError(w, 409, "游戏原目录不存在："+g.RootPath)
@@ -268,7 +291,8 @@ func (a *App) handleAdminPackGame(w http.ResponseWriter, r *http.Request, admin 
 		}
 		if games, err := a.store.ListGames(true); err == nil {
 			for _, other := range games {
-				if other.ID == g.ID || normalizeStorageKind(other.StorageKind) != storageKindS3() || other.S3Bucket != uploadBucket {
+				if other.ID == g.ID || normalizeStorageKind(other.StorageKind) != storageKindS3() || other.S3Bucket != uploadBucket ||
+					(packTarget != nil && other.BackendID != packTarget.backendID) {
 					continue
 				}
 				if s3PrefixesOverlap(uploadKey, normalizeObjectPrefix(other.S3Prefix)) {
@@ -298,7 +322,7 @@ func (a *App) handleAdminPackGame(w http.ResponseWriter, r *http.Request, admin 
 	a.packMu.Unlock()
 	adminCopy := admin
 	ip := a.clientIP(r)
-	go a.runPackJob(job, g, adminCopy, ip, outPath, gfs, uploadBucket, uploadKey, targetRoot, packWriteOptions{
+	go a.runPackJob(job, g, adminCopy, ip, outPath, gfs, packTarget, uploadBucket, uploadKey, targetRoot, packWriteOptions{
 		Compress:  compress,
 		ChunkSize: int64(req.ChunkKB) << 10,
 		Level:     req.Level,
@@ -306,7 +330,7 @@ func (a *App) handleAdminPackGame(w http.ResponseWriter, r *http.Request, admin 
 	writeJSON(w, 202, map[string]any{"job": job.snapshot()})
 }
 
-func (a *App) runPackJob(job *packJob, g Game, admin User, ip, outPath string, gfs gameFS, uploadBucket, uploadKey, targetRoot string, writeOpts packWriteOptions) {
+func (a *App) runPackJob(job *packJob, g Game, admin User, ip, outPath string, gfs gameFS, target *s3Target, uploadBucket, uploadKey, targetRoot string, writeOpts packWriteOptions) {
 	ctx, cancel := context.WithTimeout(context.Background(), a.cfg.longOperationTimeout())
 	job.setCancel(cancel)
 	defer cancel()
@@ -373,7 +397,7 @@ func (a *App) runPackJob(job *packJob, g Game, admin User, ip, outPath string, g
 			return
 		}
 		size := st.Size()
-		uploadErr := a.s3.Upload(ctx, uploadBucket, uploadKey, f, size)
+		uploadErr := target.svc.Upload(ctx, uploadBucket, uploadKey, f, size)
 		f.Close()
 		if uploadErr != nil {
 			if errors.Is(ctx.Err(), context.Canceled) {
@@ -389,12 +413,12 @@ func (a *App) runPackJob(job *packJob, g Game, admin User, ip, outPath string, g
 			return
 		}
 		verifyCtx, verifyCancel := context.WithTimeout(ctx, 2*time.Minute)
-		meta, verifyErr := a.s3.HeadObject(verifyCtx, uploadBucket, uploadKey)
+		meta, verifyErr := target.svc.HeadObject(verifyCtx, uploadBucket, uploadKey)
 		if verifyErr == nil && meta.Size != size {
 			verifyErr = fmt.Errorf("对象大小不一致（本地 %d，远端 %d）", size, meta.Size)
 		}
 		if verifyErr == nil {
-			remoteIdx, idxErr := loadPackIndexUncached(verifyCtx, newS3PackSource(a.s3, uploadBucket, uploadKey))
+			remoteIdx, idxErr := loadPackIndexUncached(verifyCtx, newS3PackSource(target.svc, uploadBucket, uploadKey))
 			if idxErr != nil {
 				verifyErr = idxErr
 			} else if len(remoteIdx.Entries) != res.Files {
@@ -416,7 +440,7 @@ func (a *App) runPackJob(job *packJob, g Game, admin User, ip, outPath string, g
 		}
 		rootPath = targetRoot
 		webRoot = packPathDisplay(targetRoot, res.WebPrefix)
-		if err := a.store.SwitchGameStorageArchive(g.ID, storageKindPack(), rootPath, webRoot, res.WebPrefix); err != nil {
+		if err := a.store.SwitchGameStorageArchiveBackend(g.ID, target.backendID, storageKindPack(), rootPath, webRoot, res.WebPrefix); err != nil {
 			fail(fmt.Errorf("保存存储切换失败：%w", err))
 			return
 		}

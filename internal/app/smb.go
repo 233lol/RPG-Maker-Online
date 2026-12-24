@@ -1,0 +1,550 @@
+package app
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"io"
+	"net"
+	"os"
+	"strconv"
+	"strings"
+	"time"
+
+	"github.com/hirochachacha/go-smb2"
+)
+
+type smbBackendConfig struct {
+	Host     string
+	Port     int
+	Share    string
+	BasePath string
+	Username string
+	Password string
+	Domain   string
+}
+
+func (c smbBackendConfig) port() int {
+	if c.Port > 0 {
+		return c.Port
+	}
+	return 445
+}
+
+func (c smbBackendConfig) validate() error {
+	if strings.TrimSpace(c.Host) == "" {
+		return errors.New("SMB 服务器地址不能为空")
+	}
+	if strings.TrimSpace(c.Share) == "" {
+		return errors.New("SMB 共享名不能为空")
+	}
+	if c.Port < 0 || c.Port > 65535 {
+		return errors.New("SMB 端口无效")
+	}
+	if strings.TrimSpace(c.Username) == "" {
+		return errors.New("SMB 用户名不能为空")
+	}
+	return nil
+}
+
+func (c smbBackendConfig) identity() string {
+	return fmt.Sprintf("smb://%s@%s:%d/%s/%s", c.Username, c.Host, c.port(), c.Share, normalizeExtensionPath(c.BasePath))
+}
+
+type smbConn struct {
+	conn    net.Conn
+	session *smb2.Session
+	share   *smb2.Share
+}
+
+func (c *smbConn) close() {
+	if c == nil {
+		return
+	}
+	if c.share != nil {
+		_ = c.share.Umount()
+	}
+	if c.session != nil {
+		_ = c.session.Logoff()
+	}
+	if c.conn != nil {
+		_ = c.conn.Close()
+	}
+}
+
+// smbService owns a small pool of authenticated SMB2 connections to one share.
+// Each operation borrows one connection exclusively and returns it when done.
+type smbService struct {
+	cfg       smbBackendConfig
+	backendID int64
+	pool      chan *smbConn
+}
+
+const smbPoolSize = 6
+
+func newSMBService(cfg smbBackendConfig, backendID int64) (*smbService, error) {
+	if err := cfg.validate(); err != nil {
+		return nil, err
+	}
+	cfg.BasePath = normalizeExtensionPath(cfg.BasePath)
+	return &smbService{cfg: cfg, backendID: backendID, pool: make(chan *smbConn, smbPoolSize)}, nil
+}
+
+func (s *smbService) close() {
+	if s == nil {
+		return
+	}
+	for {
+		select {
+		case c := <-s.pool:
+			c.close()
+		default:
+			return
+		}
+	}
+}
+
+func (s *smbService) fullPath(rel string) string {
+	rel = strings.Trim(normalizeExtensionPath(rel), "/")
+	base := normalizeExtensionPath(s.cfg.BasePath)
+	switch {
+	case base == "" && rel == "":
+		return "."
+	case base == "":
+		return rel
+	case rel == "":
+		return base
+	default:
+		return base + "/" + rel
+	}
+}
+
+func smbNotStatus(err error, codes ...uint32) bool {
+	var resp *smb2.ResponseError
+	if !errors.As(err, &resp) {
+		return false
+	}
+	for _, code := range codes {
+		if resp.Code == code {
+			return true
+		}
+	}
+	return false
+}
+
+func smbIsNotFound(err error) bool {
+	if err == nil {
+		return false
+	}
+	if errors.Is(err, os.ErrNotExist) || errors.Is(err, errGameFileNotFound) {
+		return true
+	}
+	// STATUS_OBJECT_NAME_NOT_FOUND, STATUS_OBJECT_PATH_NOT_FOUND,
+	// STATUS_NO_SUCH_FILE, STATUS_NOT_FOUND.
+	return smbNotStatus(err, 0xC0000034, 0xC000003A, 0xC000000F, 0xC0000225)
+}
+
+func classifySMBError(err error) error {
+	if err == nil {
+		return nil
+	}
+	if smbIsNotFound(err) {
+		return errGameFileNotFound
+	}
+	return fmt.Errorf("%w: %v", errStorageUnavailable, err)
+}
+
+func (s *smbService) dial(ctx context.Context) (*smbConn, error) {
+	addr := net.JoinHostPort(strings.TrimSpace(s.cfg.Host), strconv.Itoa(s.cfg.port()))
+	dialer := &net.Dialer{Timeout: 10 * time.Second, KeepAlive: 30 * time.Second}
+	conn, err := dialer.DialContext(ctx, "tcp", addr)
+	if err != nil {
+		return nil, classifySMBError(err)
+	}
+	smbDialer := &smb2.Dialer{
+		Initiator: &smb2.NTLMInitiator{
+			User:     s.cfg.Username,
+			Password: s.cfg.Password,
+			Domain:   s.cfg.Domain,
+		},
+	}
+	session, err := smbDialer.DialContext(ctx, conn)
+	if err != nil {
+		_ = conn.Close()
+		return nil, classifySMBError(err)
+	}
+	mountPath := `\\` + strings.TrimSpace(s.cfg.Host) + `\` + strings.TrimSpace(s.cfg.Share)
+	share, err := session.Mount(mountPath)
+	if err != nil {
+		_ = session.Logoff()
+		_ = conn.Close()
+		return nil, classifySMBError(err)
+	}
+	return &smbConn{conn: conn, session: session, share: share}, nil
+}
+
+func (s *smbService) acquire(ctx context.Context) (*smbConn, error) {
+	select {
+	case c := <-s.pool:
+		return c, nil
+	default:
+	}
+	return s.dial(ctx)
+}
+
+func (s *smbService) release(c *smbConn, healthy bool) {
+	if c == nil {
+		return
+	}
+	if !healthy {
+		c.close()
+		return
+	}
+	select {
+	case s.pool <- c:
+	default:
+		c.close()
+	}
+}
+
+func (s *smbService) withShare(ctx context.Context, fn func(share *smb2.Share) error) error {
+	c, err := s.acquire(ctx)
+	if err != nil {
+		return err
+	}
+	err = fn(c.share.WithContext(ctx))
+	s.release(c, err == nil || smbIsNotFound(err))
+	return classifySMBError(err)
+}
+
+// Check verifies TCP connectivity, authentication and share access.
+func (s *smbService) Check(ctx context.Context) error {
+	return s.withShare(ctx, func(share *smb2.Share) error {
+		_, err := share.Stat(".")
+		return err
+	})
+}
+
+func (s *smbService) statRaw(ctx context.Context, rel string) (os.FileInfo, error) {
+	var info os.FileInfo
+	err := s.withShare(ctx, func(share *smb2.Share) error {
+		st, err := share.Stat(s.fullPath(rel))
+		if err != nil {
+			return err
+		}
+		info = st
+		return nil
+	})
+	return info, err
+}
+
+func smbGameFileInfo(st os.FileInfo) gameFileInfo {
+	return gameFileInfo{Size: st.Size(), ModTime: st.ModTime(), ETag: fileETag(st.ModTime(), st.Size())}
+}
+
+func (s *smbService) Stat(ctx context.Context, rel string) (gameFileInfo, error) {
+	st, err := s.statRaw(ctx, rel)
+	if err != nil {
+		return gameFileInfo{}, err
+	}
+	if st.IsDir() {
+		return gameFileInfo{}, errGameFileNotFound
+	}
+	return smbGameFileInfo(st), nil
+}
+
+func (s *smbService) List(ctx context.Context, rel string) ([]gameDirEntry, error) {
+	entries := []gameDirEntry{}
+	err := s.withShare(ctx, func(share *smb2.Share) error {
+		infos, err := share.ReadDir(s.fullPath(rel))
+		if err != nil {
+			return err
+		}
+		for _, info := range infos {
+			entries = append(entries, gameDirEntry{Name: info.Name(), IsDir: info.IsDir()})
+		}
+		return nil
+	})
+	if err != nil {
+		return nil, err
+	}
+	return entries, nil
+}
+
+type smbOpenedReader struct {
+	io.Reader
+	file    *smb2.File
+	release func(bool)
+	closed  bool
+}
+
+func (r *smbOpenedReader) Close() error {
+	if r.closed {
+		return nil
+	}
+	r.closed = true
+	err := r.file.Close()
+	r.release(err == nil)
+	return err
+}
+
+// OpenRange opens a byte range from a file relative to the backend base path.
+func (s *smbService) OpenRange(ctx context.Context, rel string, off, length int64) (io.ReadCloser, error) {
+	c, err := s.acquire(ctx)
+	if err != nil {
+		return nil, err
+	}
+	share := c.share.WithContext(ctx)
+	f, err := share.Open(s.fullPath(rel))
+	if err != nil {
+		s.release(c, smbIsNotFound(err))
+		return nil, classifySMBError(err)
+	}
+	st, err := f.Stat()
+	if err != nil {
+		_ = f.Close()
+		s.release(c, false)
+		return nil, classifySMBError(err)
+	}
+	if st.IsDir() {
+		_ = f.Close()
+		s.release(c, true)
+		return nil, errGameFileNotFound
+	}
+	if off < 0 {
+		off = 0
+	}
+	size := st.Size()
+	if off > size {
+		off = size
+	}
+	if length < 0 {
+		length = size - off
+	} else if off+length > size {
+		length = size - off
+	}
+	if length == 0 {
+		_ = f.Close()
+		s.release(c, true)
+		return io.NopCloser(strings.NewReader("")), nil
+	}
+	if off > 0 {
+		if _, err := f.Seek(off, io.SeekStart); err != nil {
+			_ = f.Close()
+			s.release(c, false)
+			return nil, classifySMBError(err)
+		}
+	}
+	var reader io.Reader = f
+	if length >= 0 {
+		reader = io.LimitReader(f, length)
+	}
+	return &smbOpenedReader{
+		Reader: reader,
+		file:   f,
+		release: func(healthy bool) {
+			s.release(c, healthy)
+		},
+	}, nil
+}
+
+func (s *smbService) ReadFile(ctx context.Context, rel string, limit int64) ([]byte, error) {
+	if limit <= 0 {
+		limit = defaultGameReadLimit
+	}
+	c, err := s.acquire(ctx)
+	if err != nil {
+		return nil, err
+	}
+	share := c.share.WithContext(ctx)
+	f, err := share.Open(s.fullPath(rel))
+	if err != nil {
+		s.release(c, smbIsNotFound(err))
+		return nil, classifySMBError(err)
+	}
+	defer func() {
+		_ = f.Close()
+		s.release(c, true)
+	}()
+	st, err := f.Stat()
+	if err != nil {
+		s.release(c, false)
+		c = nil
+		return nil, classifySMBError(err)
+	}
+	if st.IsDir() {
+		return nil, errGameFileNotFound
+	}
+	data, err := io.ReadAll(io.LimitReader(f, limit))
+	if err != nil {
+		s.release(c, false)
+		c = nil
+		return nil, classifySMBError(err)
+	}
+	return data, nil
+}
+
+// Upload creates parent directories and writes content to rel (backend-relative).
+func (s *smbService) Upload(ctx context.Context, rel string, r io.Reader, size int64) error {
+	c, err := s.acquire(ctx)
+	if err != nil {
+		return err
+	}
+	healthy := true
+	defer func() { s.release(c, healthy) }()
+	share := c.share.WithContext(ctx)
+	full := s.fullPath(rel)
+	if dir := parentSMBPath(full); dir != "" && dir != "." {
+		if err := share.MkdirAll(dir, 0o755); err != nil {
+			healthy = smbIsNotFound(err)
+			return classifySMBError(err)
+		}
+	}
+	f, err := share.OpenFile(full, os.O_CREATE|os.O_WRONLY|os.O_TRUNC, 0o644)
+	if err != nil {
+		healthy = smbIsNotFound(err)
+		return classifySMBError(err)
+	}
+	_, copyErr := io.Copy(f, r)
+	closeErr := f.Close()
+	if copyErr != nil {
+		healthy = false
+		return copyErr
+	}
+	if closeErr != nil {
+		healthy = false
+		return closeErr
+	}
+	_ = size
+	return nil
+}
+
+func parentSMBPath(p string) string {
+	p = strings.Trim(p, "/")
+	if i := strings.LastIndexByte(p, '/'); i >= 0 {
+		return p[:i]
+	}
+	return ""
+}
+
+// smbGameFS exposes a directory/game relative to an SMB backend's base path.
+type smbGameFS struct {
+	svc       *smbService
+	rootRel   string
+	webPrefix string
+	identity  string
+}
+
+func newSMBGameFS(svc *smbService, rootRel, webPrefix string) *smbGameFS {
+	rootRel = strings.Trim(normalizeExtensionPath(rootRel), "/")
+	webPrefix = normalizeObjectPrefix(webPrefix)
+	return &smbGameFS{
+		svc:       svc,
+		rootRel:   rootRel,
+		webPrefix: webPrefix,
+		identity:  fmt.Sprintf("smb|%d|%s|%s|%s", svc.backendID, svc.cfg.identity(), rootRel, webPrefix),
+	}
+}
+
+func (s *smbGameFS) Identity() string { return s.identity }
+
+func (s *smbGameFS) rel(rel string) (string, bool) {
+	clean, ok := cleanGameRel(rel)
+	if !ok {
+		return "", false
+	}
+	return joinGameRel(s.rootRel, clean), true
+}
+
+func (s *smbGameFS) Stat(ctx context.Context, rel string) (gameFileInfo, error) {
+	full, ok := s.rel(rel)
+	if !ok {
+		return gameFileInfo{}, errGameFileNotFound
+	}
+	return s.svc.Stat(ctx, full)
+}
+
+func (s *smbGameFS) ReadFile(ctx context.Context, rel string, limit int64) ([]byte, error) {
+	full, ok := s.rel(rel)
+	if !ok {
+		return nil, errGameFileNotFound
+	}
+	return s.svc.ReadFile(ctx, full, limit)
+}
+
+func (s *smbGameFS) ReadFileForServing(ctx context.Context, rel string, limit int64) ([]byte, gameFileInfo, error) {
+	full, ok := s.rel(rel)
+	if !ok {
+		return nil, gameFileInfo{}, errGameFileNotFound
+	}
+	info, err := s.svc.Stat(ctx, full)
+	if err != nil {
+		return nil, gameFileInfo{}, err
+	}
+	if limit <= 0 || info.Size > limit {
+		return nil, info, nil
+	}
+	data, err := s.svc.ReadFile(ctx, full, limit)
+	if err != nil {
+		return nil, info, err
+	}
+	return data, info, nil
+}
+
+func (s *smbGameFS) Open(ctx context.Context, rel string, offset, length int64) (io.ReadCloser, gameFileInfo, error) {
+	full, ok := s.rel(rel)
+	if !ok {
+		return nil, gameFileInfo{}, errGameFileNotFound
+	}
+	info, err := s.svc.Stat(ctx, full)
+	if err != nil {
+		return nil, gameFileInfo{}, err
+	}
+	body, err := s.svc.OpenRange(ctx, full, offset, length)
+	if err != nil {
+		return nil, gameFileInfo{}, err
+	}
+	return body, info, nil
+}
+
+func (s *smbGameFS) List(ctx context.Context, rel string) ([]gameDirEntry, error) {
+	full, ok := s.rel(rel)
+	if !ok {
+		return nil, errGameFileNotFound
+	}
+	return s.svc.List(ctx, full)
+}
+
+type smbPackSource struct {
+	svc *smbService
+	rel string
+}
+
+func newSMBPackSource(svc *smbService, rel string) *smbPackSource {
+	return &smbPackSource{svc: svc, rel: strings.Trim(normalizeExtensionPath(rel), "/")}
+}
+
+func (s *smbPackSource) Identity() string {
+	return fmt.Sprintf("smbpack|%d|%s|%s", s.svc.backendID, s.svc.cfg.identity(), s.rel)
+}
+func (s *smbPackSource) CacheFiles() bool      { return true }
+func (s *smbPackSource) ReadAheadBlocks() bool { return false }
+
+func (s *smbPackSource) CacheVersion(ctx context.Context) (string, error) {
+	return s.Identity(), nil
+}
+
+func (s *smbPackSource) ReadMeta(ctx context.Context) (packSourceMeta, error) {
+	st, err := s.svc.statRaw(ctx, s.rel)
+	if err != nil {
+		return packSourceMeta{}, err
+	}
+	if st.IsDir() {
+		return packSourceMeta{}, errGameFileNotFound
+	}
+	return packSourceMeta{Size: st.Size(), ModTime: st.ModTime(), ETag: fileETag(st.ModTime(), st.Size())}, nil
+}
+
+func (s *smbPackSource) OpenRange(ctx context.Context, off, length int64) (io.ReadCloser, error) {
+	return s.svc.OpenRange(ctx, s.rel, off, length)
+}

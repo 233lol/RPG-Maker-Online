@@ -1,0 +1,430 @@
+<script setup lang="ts">
+import { computed, onMounted, reactive, ref } from "vue";
+import { ElMessage, ElMessageBox } from "element-plus";
+import { Delete, Edit, Plus, Refresh, Warning } from "@element-plus/icons-vue";
+import { api } from "../api";
+import type { StorageBackendCheck, StorageBackendInput, StorageBackendView } from "../types";
+import { t } from "../i18n";
+
+const items = ref<StorageBackendView[]>([]);
+const loading = ref(true);
+const error = ref("");
+const busyId = ref<number | null>(null);
+const checkResults = reactive<Record<number, { checking: boolean; ok?: boolean; error?: string }>>({});
+
+const dialogVisible = ref(false);
+const editingId = ref<number | null>(null);
+const saving = ref(false);
+const form = reactive({
+  name: "",
+  kind: "s3" as "s3" | "smb",
+  enabled: true,
+  endpoint: "",
+  region: "garage",
+  bucket: "",
+  prefix: "",
+  access_key: "",
+  secret_key: "",
+  path_style: true,
+  host: "",
+  port: 445,
+  share: "",
+  base_path: "",
+  username: "",
+  password: "",
+  domain: "",
+});
+
+const editingBackend = computed(() => items.value.find((b) => b.id === editingId.value) || null);
+const dialogTitle = computed(() => (editingId.value ? t("编辑存储后端") : t("添加存储后端")));
+
+async function load(silent = false) {
+  if (!silent) loading.value = true;
+  error.value = "";
+  try {
+    const res = await api<{ backends: StorageBackendView[] }>("/admin/storage-backends");
+    items.value = res.backends || [];
+  } catch (e: any) {
+    error.value = e?.message || t("读取存储后端失败");
+  } finally {
+    loading.value = false;
+  }
+}
+
+onMounted(() => void load());
+
+function kindLabel(kind: string): string {
+  return kind === "smb" ? t("SMB 共享") : t("对象存储");
+}
+
+function summary(row: StorageBackendView): string {
+  if (row.kind === "smb") {
+    const base = row.base_path ? `/${row.base_path}` : "";
+    return `\\\\${row.host || ""}:${row.port || 445}\\${row.share || ""}${base}`;
+  }
+  const prefix = row.prefix ? `/${row.prefix}` : "";
+  return `${row.endpoint || ""} · ${row.bucket || ""}${prefix}`;
+}
+
+function openCreate() {
+  editingId.value = null;
+  Object.assign(form, {
+    name: "",
+    kind: "s3",
+    enabled: true,
+    endpoint: "",
+    region: "garage",
+    bucket: "",
+    prefix: "",
+    access_key: "",
+    secret_key: "",
+    path_style: true,
+    host: "",
+    port: 445,
+    share: "",
+    base_path: "",
+    username: "",
+    password: "",
+    domain: "",
+  });
+  dialogVisible.value = true;
+}
+
+function openEdit(row: StorageBackendView) {
+  editingId.value = row.id;
+  Object.assign(form, {
+    name: row.name,
+    kind: row.kind === "smb" ? "smb" : "s3",
+    enabled: row.enabled,
+    endpoint: row.endpoint || "",
+    region: row.region || "garage",
+    bucket: row.bucket || "",
+    prefix: row.prefix || "",
+    access_key: row.access_key || "",
+    secret_key: "",
+    path_style: row.path_style !== false,
+    host: row.host || "",
+    port: row.port || 445,
+    share: row.share || "",
+    base_path: row.base_path || "",
+    username: row.username || "",
+    password: "",
+    domain: row.domain || "",
+  });
+  dialogVisible.value = true;
+}
+
+function buildInput(): StorageBackendInput {
+  const body: StorageBackendInput = {
+    name: form.name.trim(),
+    kind: form.kind,
+    enabled: form.enabled,
+  };
+  if (form.kind === "smb") {
+    body.host = form.host.trim();
+    body.port = Number(form.port) || 445;
+    body.share = form.share.trim();
+    body.base_path = form.base_path.trim();
+    body.username = form.username.trim();
+    body.password = form.password;
+    body.domain = form.domain.trim();
+  } else {
+    body.endpoint = form.endpoint.trim();
+    body.region = form.region.trim();
+    body.bucket = form.bucket.trim();
+    body.prefix = form.prefix.trim();
+    body.access_key = form.access_key.trim();
+    body.secret_key = form.secret_key;
+    body.path_style = form.path_style;
+  }
+  return body;
+}
+
+async function saveBackend() {
+  if (!form.name.trim()) {
+    ElMessage.warning(t("请填写存储后端名称"));
+    return;
+  }
+  saving.value = true;
+  try {
+    const body = buildInput();
+    if (editingId.value) {
+      await api(`/admin/storage-backends/${editingId.value}`, { method: "PATCH", body });
+      ElMessage.success(t("存储后端已更新"));
+    } else {
+      await api("/admin/storage-backends", { method: "POST", body });
+      ElMessage.success(t("存储后端已添加"));
+    }
+    dialogVisible.value = false;
+    await load(true);
+  } catch (e: any) {
+    ElMessage.error(e?.message || t("保存存储后端失败"));
+  } finally {
+    saving.value = false;
+  }
+}
+
+async function removeBackend(row: StorageBackendView) {
+  try {
+    await ElMessageBox.confirm(t("确定删除存储后端“{name}”吗？", { name: row.name }), t("删除存储后端"), {
+      type: "warning",
+      confirmButtonText: t("删除存储后端"),
+      cancelButtonText: t("取消"),
+      confirmButtonClass: "el-button--danger",
+    });
+  } catch {
+    return;
+  }
+  busyId.value = row.id;
+  try {
+    await api(`/admin/storage-backends/${row.id}`, { method: "DELETE" });
+    ElMessage.success(t("存储后端已删除"));
+    await load(true);
+  } catch (e: any) {
+    ElMessage.error(e?.message || t("删除存储后端失败"));
+  } finally {
+    busyId.value = null;
+  }
+}
+
+async function checkBackend(row: StorageBackendView) {
+  checkResults[row.id] = { checking: true };
+  try {
+    const res = await api<StorageBackendCheck>(`/admin/storage-backends/${row.id}/check`, { method: "POST" });
+    checkResults[row.id] = { checking: false, ok: res.ok, error: res.error };
+    if (res.ok) ElMessage.success(t("连接测试成功"));
+    else ElMessage.warning(res.error || t("连接测试失败"));
+  } catch (e: any) {
+    checkResults[row.id] = { checking: false, ok: false, error: e?.message };
+    ElMessage.error(e?.message || t("连接测试失败"));
+  }
+}
+</script>
+
+<template>
+  <div class="page storage-page">
+    <div class="page-head">
+      <div>
+        <p class="eyebrow">ADMIN · STORAGE</p>
+        <h1>{{ t("存储后端") }}</h1>
+        <p class="sub">
+          {{
+            t(
+              "在线添加多个对象存储（S3 兼容）或 SMB/CIFS 共享，登记和上传游戏时可以选择任意已启用的存储后端；凭据只保存在服务器端，不会返回到浏览器。"
+            )
+          }}
+        </p>
+      </div>
+      <div class="head-actions">
+        <el-button :loading="loading" circle :title="t('刷新')" :aria-label="t('刷新')" @click="load()">
+          <el-icon><Refresh /></el-icon>
+        </el-button>
+        <el-button type="primary" @click="openCreate">
+          <el-icon><Plus /></el-icon>
+          <span>{{ t("添加存储后端") }}</span>
+        </el-button>
+      </div>
+    </div>
+
+    <div v-if="error" class="panel state-box state-error" role="alert">
+      <span class="state-icon"
+        ><el-icon><Warning /></el-icon
+      ></span>
+      <div class="state-title">{{ t("读取存储后端失败") }}</div>
+      <p class="state-desc">{{ error }}</p>
+      <div class="state-actions">
+        <el-button type="primary" @click="load()">{{ t("重试") }}</el-button>
+      </div>
+    </div>
+
+    <section v-else class="panel list-panel">
+      <el-table v-if="items.length" :data="items" style="width: 100%">
+        <el-table-column :label="t('名称')" min-width="150">
+          <template #default="{ row }">
+            <strong>{{ row.name }}</strong>
+            <div
+              v-if="checkResults[row.id] && checkResults[row.id].ok !== undefined"
+              class="check-line"
+              :class="{ ok: checkResults[row.id].ok }"
+            >
+              {{ checkResults[row.id].ok ? t("连接正常") : checkResults[row.id].error || t("连接测试失败") }}
+            </div>
+          </template>
+        </el-table-column>
+        <el-table-column :label="t('类型')" width="110">
+          <template #default="{ row }">
+            <el-tag :type="row.kind === 'smb' ? 'warning' : 'primary'" size="small" effect="plain">{{ kindLabel(row.kind) }}</el-tag>
+          </template>
+        </el-table-column>
+        <el-table-column :label="t('配置')" min-width="280">
+          <template #default="{ row }">
+            <span class="mono summary-text">{{ summary(row) }}</span>
+          </template>
+        </el-table-column>
+        <el-table-column :label="t('状态')" width="90">
+          <template #default="{ row }">
+            <el-tag :type="row.enabled ? 'success' : 'info'" size="small" effect="plain">
+              {{ row.enabled ? t("已启用") : t("已停用") }}
+            </el-tag>
+          </template>
+        </el-table-column>
+        <el-table-column :label="t('游戏数')" width="86">
+          <template #default="{ row }">{{ row.game_count }}</template>
+        </el-table-column>
+        <el-table-column :label="t('操作')" width="260" fixed="right">
+          <template #default="{ row }">
+            <el-button
+              link
+              type="primary"
+              :loading="!!checkResults[row.id]?.checking"
+              :disabled="!row.enabled"
+              @click="checkBackend(row)"
+              >{{ t("测试连接") }}</el-button
+            >
+            <el-button link type="primary" @click="openEdit(row)">
+              <el-icon><Edit /></el-icon>{{ t("编辑") }}
+            </el-button>
+            <el-button link type="danger" :loading="busyId === row.id" @click="removeBackend(row)">
+              <el-icon><Delete /></el-icon>{{ t("删除") }}
+            </el-button>
+          </template>
+        </el-table-column>
+      </el-table>
+      <div v-else-if="loading" class="state-box compact">
+        <el-icon class="is-loading" :size="24"><Refresh /></el-icon>
+        <div class="muted">{{ t("正在读取…") }}</div>
+      </div>
+      <div v-else class="state-box compact">
+        <span class="state-icon"
+          ><el-icon><Warning /></el-icon
+        ></span>
+        <div class="state-title">{{ t("还没有添加存储后端") }}</div>
+        <p class="state-desc">
+          {{ t("点击“添加存储后端”配置一个或多个 S3 兼容对象存储或 SMB 共享；也可以在启动参数中继续使用原有的环境变量对象存储配置。") }}
+        </p>
+      </div>
+    </section>
+
+    <el-dialog v-model="dialogVisible" :title="dialogTitle" width="min(620px, 94vw)">
+      <el-form label-position="top">
+        <div class="form-grid">
+          <el-form-item :label="t('名称')">
+            <el-input v-model="form.name" :placeholder="t('例如 Garage 主存储、NAS 共享')" />
+          </el-form-item>
+          <el-form-item :label="t('类型')">
+            <el-select v-model="form.kind" :disabled="!!editingId" style="width: 100%">
+              <el-option :label="t('对象存储')" value="s3" />
+              <el-option :label="t('SMB 共享')" value="smb" />
+            </el-select>
+          </el-form-item>
+        </div>
+        <el-form-item :label="t('启用')">
+          <el-switch v-model="form.enabled" />
+        </el-form-item>
+
+        <template v-if="form.kind === 's3'">
+          <el-form-item :label="t('Endpoint')">
+            <el-input v-model="form.endpoint" placeholder="http://192.168.1.5:3900" />
+          </el-form-item>
+          <div class="form-grid">
+            <el-form-item :label="t('区域')">
+              <el-input v-model="form.region" placeholder="garage" />
+            </el-form-item>
+            <el-form-item :label="t('Bucket')">
+              <el-input v-model="form.bucket" />
+            </el-form-item>
+          </div>
+          <el-form-item :label="t('对象前缀（可选）')">
+            <el-input v-model="form.prefix" placeholder="rmo/games" />
+          </el-form-item>
+          <div class="form-grid">
+            <el-form-item :label="t('Access Key')">
+              <el-input v-model="form.access_key" autocomplete="off" :placeholder="editingId ? t('留空表示保持不变') : ''" />
+            </el-form-item>
+            <el-form-item :label="t('Secret Key')">
+              <el-input
+                v-model="form.secret_key"
+                type="password"
+                show-password
+                autocomplete="new-password"
+                :placeholder="editingBackend?.has_secret_key && editingId ? t('已保存，留空表示保持不变') : ''"
+              />
+            </el-form-item>
+          </div>
+          <el-form-item>
+            <el-checkbox v-model="form.path_style">{{ t("使用路径风格寻址（ Garage / SeaweedFS 推荐）") }}</el-checkbox>
+          </el-form-item>
+        </template>
+
+        <template v-else>
+          <div class="form-grid">
+            <el-form-item :label="t('服务器地址')">
+              <el-input v-model="form.host" placeholder="192.168.1.5" />
+            </el-form-item>
+            <el-form-item :label="t('端口')">
+              <el-input-number v-model="form.port" :min="1" :max="65535" controls-position="right" style="width: 100%" />
+            </el-form-item>
+          </div>
+          <div class="form-grid">
+            <el-form-item :label="t('共享名')">
+              <el-input v-model="form.share" placeholder="games" />
+            </el-form-item>
+            <el-form-item :label="t('子目录（可选）')">
+              <el-input v-model="form.base_path" placeholder="rmo/games" />
+            </el-form-item>
+          </div>
+          <div class="form-grid">
+            <el-form-item :label="t('用户名')">
+              <el-input v-model="form.username" autocomplete="off" />
+            </el-form-item>
+            <el-form-item :label="t('密码')">
+              <el-input
+                v-model="form.password"
+                type="password"
+                show-password
+                autocomplete="new-password"
+                :placeholder="editingBackend?.has_password && editingId ? t('已保存，留空表示保持不变') : ''"
+              />
+            </el-form-item>
+          </div>
+          <el-form-item :label="t('域（可选）')">
+            <el-input v-model="form.domain" />
+          </el-form-item>
+        </template>
+      </el-form>
+      <template #footer>
+        <el-button @click="dialogVisible = false">{{ t("取消") }}</el-button>
+        <el-button type="primary" :loading="saving" @click="saveBackend">{{ t("保存") }}</el-button>
+      </template>
+    </el-dialog>
+  </div>
+</template>
+
+<style scoped>
+.list-panel {
+  padding: 8px 8px 4px;
+}
+.form-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 0 14px;
+}
+.summary-text {
+  font-size: 12px;
+  overflow-wrap: anywhere;
+}
+.check-line {
+  margin-top: 4px;
+  color: var(--danger);
+  font-size: 12px;
+  overflow-wrap: anywhere;
+}
+.check-line.ok {
+  color: #6fd49a;
+}
+@media (max-width: 720px) {
+  .form-grid {
+    grid-template-columns: 1fr;
+  }
+}
+</style>

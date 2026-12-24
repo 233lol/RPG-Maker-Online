@@ -119,6 +119,7 @@ func normalizeObjectPrefix(p string) string {
 
 func storageKindLocal() string { return "local" }
 func storageKindS3() string    { return "s3" }
+func storageKindSMB() string   { return "smb" }
 func storageKindPack() string  { return "pack" }
 func storageKindTar() string   { return "tar" }
 func storageKindZip() string   { return "zip" }
@@ -128,6 +129,8 @@ func normalizeStorageKind(kind string) string {
 	switch strings.ToLower(strings.TrimSpace(kind)) {
 	case storageKindS3():
 		return storageKindS3()
+	case storageKindSMB(), "cifs":
+		return storageKindSMB()
 	case storageKindPack(), "archive", "rmopk":
 		return storageKindPack()
 	case storageKindTar():
@@ -375,7 +378,8 @@ func (l *localGameFS) List(ctx context.Context, rel string) ([]gameDirEntry, err
 
 // gameWebPrefix returns the slash-separated web root relative to the game root.
 func gameWebPrefix(g Game) string {
-	if normalizeStorageKind(g.StorageKind) == storageKindS3() || isArchiveStorageKind(g.StorageKind) {
+	kind := normalizeStorageKind(g.StorageKind)
+	if kind == storageKindS3() || kind == storageKindSMB() || isArchiveStorageKind(g.StorageKind) {
 		return normalizeObjectPrefix(g.WebPrefix)
 	}
 	if g.RootPath == "" || g.WebRoot == "" {
@@ -400,11 +404,14 @@ func gameWebPrefix(g Game) string {
 func gameStorageIdentity(g Game) string {
 	kind := normalizeStorageKind(g.StorageKind)
 	if kind == storageKindS3() {
-		return "s3|" + g.S3Bucket + "|" + g.S3Prefix + "|" + g.WebPrefix
+		return fmt.Sprintf("s3|%d|%s|%s|%s", g.BackendID, g.S3Bucket, g.S3Prefix, g.WebPrefix)
+	}
+	if kind == storageKindSMB() {
+		return fmt.Sprintf("smb|%d|%s|%s", g.BackendID, g.RootPath, g.WebPrefix)
 	}
 	if isArchiveStorageKind(kind) {
-		if isPackRootPath(g.RootPath) {
-			return kind + "|" + g.RootPath + "|" + g.WebPrefix
+		if isPackRootPath(g.RootPath) || isSMBRootPath(g.RootPath) {
+			return fmt.Sprintf("%s|%d|%s|%s", kind, g.BackendID, g.RootPath, g.WebPrefix)
 		}
 		if st, err := os.Stat(g.RootPath); err == nil && st.Mode().IsRegular() {
 			return fmt.Sprintf("%s|%s|%d|%d|%s", kind, g.RootPath, st.Size(), st.ModTime().UnixNano(), g.WebPrefix)
@@ -429,16 +436,33 @@ func (a *App) gameStorageFor(g Game) (gameFS, error) {
 			if !ok || key == "" {
 				return nil, errGameFileNotFound
 			}
-			if a.s3 == nil || !a.cfg.s3Configured() {
-				return nil, errObjectStorageNotConfigured
+			target, err := a.resolveS3Target(g.BackendID)
+			if err != nil {
+				return nil, err
 			}
-			if !strings.EqualFold(bucket, a.cfg.S3Bucket) {
+			if !strings.EqualFold(bucket, target.bucket) {
 				return nil, errStorageUnavailable
 			}
 			if a.cfg.s3CacheEntryLimit() > 0 {
 				fileLimit = a.cfg.s3CacheEntryLimit()
 			}
-			src := newS3PackSource(a.s3, bucket, key)
+			src := newS3PackSource(target.svc, bucket, key)
+			return newArchiveGameFSForKind(kind, src, a.packCache, webPrefix, fileLimit), nil
+		}
+		if isSMBRootPath(root) {
+			refID, rel, ok := parseSMBRef(root)
+			if !ok || rel == "" {
+				return nil, errGameFileNotFound
+			}
+			if g.BackendID > 0 && g.BackendID != refID {
+				return nil, errStorageUnavailable
+			}
+			target, err := a.resolveSMBTarget(refID)
+			if err != nil {
+				return nil, err
+			}
+			fileLimit = int64(localPackCacheFileLimit)
+			src := newSMBPackSource(target.svc, rel)
 			return newArchiveGameFSForKind(kind, src, a.packCache, webPrefix, fileLimit), nil
 		}
 		if st, err := os.Stat(root); err != nil || !st.Mode().IsRegular() {
@@ -452,8 +476,9 @@ func (a *App) gameStorageFor(g Game) (gameFS, error) {
 		return newArchiveGameFSForKind(kind, src, a.packCache, webPrefix, fileLimit), nil
 	}
 	if normalizeStorageKind(g.StorageKind) == storageKindS3() {
-		if a.s3 == nil || !a.cfg.s3Configured() {
-			return nil, errObjectStorageNotConfigured
+		target, err := a.resolveS3Target(g.BackendID)
+		if err != nil {
+			return nil, err
 		}
 		bucket := strings.TrimSpace(g.S3Bucket)
 		prefix := normalizeObjectPrefix(g.S3Prefix)
@@ -470,7 +495,30 @@ func (a *App) gameStorageFor(g Game) (gameFS, error) {
 		if bucket == "" {
 			return nil, errStorageUnavailable
 		}
-		return newS3GameFS(a.s3, bucket, prefix, webPrefix), nil
+		if !strings.EqualFold(bucket, target.bucket) {
+			return nil, errStorageUnavailable
+		}
+		return newS3GameFS(target.svc, bucket, prefix, webPrefix), nil
+	}
+	if normalizeStorageKind(g.StorageKind) == storageKindSMB() {
+		refID, rel, ok := parseSMBRef(g.RootPath)
+		if !ok {
+			if g.RootPath == "" {
+				return nil, errGameFileNotFound
+			}
+			return nil, errGameFileNotFound
+		}
+		backendID := g.BackendID
+		if backendID <= 0 {
+			backendID = refID
+		} else if backendID != refID {
+			return nil, errStorageUnavailable
+		}
+		target, err := a.resolveSMBTarget(backendID)
+		if err != nil {
+			return nil, err
+		}
+		return newSMBGameFS(target.svc, rel, webPrefix), nil
 	}
 	if strings.TrimSpace(g.RootPath) == "" {
 		return nil, errGameFileNotFound

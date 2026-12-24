@@ -201,6 +201,10 @@ watch(
               <el-icon><Setting /></el-icon>
               <span>{{ t("游戏管理") }}</span>
             </router-link>
+            <router-link to="/admin/storage" class="nav-link">
+              <el-icon><Coin /></el-icon>
+              <span>{{ t("存储后端") }}</span>
+            </router-link>
             <router-link to="/admin/announcements" class="nav-link">
               <el-icon><Bell /></el-icon>
               <span>{{ t("公告管理") }}</span>

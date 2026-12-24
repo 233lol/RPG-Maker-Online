@@ -9,6 +9,7 @@ import (
 	"log"
 	"net/http"
 	"os"
+	"path"
 	"path/filepath"
 	"strings"
 	"sync"
@@ -22,6 +23,9 @@ type S3UploadProgress struct {
 	Bucket         string `json:"bucket"`
 	Prefix         string `json:"prefix"`
 	TargetURL      string `json:"target_url"`
+	BackendID      int64  `json:"backend_id,omitempty"`
+	BackendKind    string `json:"backend_kind,omitempty"`
+	BackendName    string `json:"backend_name,omitempty"`
 	TotalFiles     int    `json:"total_files"`
 	TotalBytes     int64  `json:"total_bytes"`
 	ProcessedFiles int    `json:"processed_files"`
@@ -142,9 +146,19 @@ func (a *App) handleAdminUploadS3(w http.ResponseWriter, r *http.Request, admin 
 		writeError(w, 405, "method not allowed")
 		return
 	}
-	if !a.cfg.s3Configured() || a.s3 == nil {
-		writeError(w, 400, "对象存储未配置")
-		return
+	var req struct {
+		BackendID        int64 `json:"backend_id"`
+		StorageBackendID int64 `json:"storage_backend_id"`
+	}
+	if r.Body != nil && r.Body != http.NoBody && r.ContentLength != 0 {
+		if err := readJSON(r, &req); err != nil && !errors.Is(err, io.EOF) {
+			writeError(w, 400, "请求格式错误")
+			return
+		}
+	}
+	backendID := req.BackendID
+	if backendID == 0 {
+		backendID = req.StorageBackendID
 	}
 	g, err := a.store.GetGame(id)
 	if err != nil {
@@ -152,14 +166,13 @@ func (a *App) handleAdminUploadS3(w http.ResponseWriter, r *http.Request, admin 
 		return
 	}
 	kind := normalizeStorageKind(g.StorageKind)
-	if kind == storageKindS3() {
-		writeError(w, 409, "游戏已在对象存储中")
+	if kind == storageKindS3() || kind == storageKindSMB() {
+		writeError(w, 409, "游戏已在远程存储中")
 		return
 	}
-	bucket := a.cfg.S3Bucket
 	isArchiveUpload := isArchiveStorageKind(kind)
-	if isArchiveUpload && isPackRootPath(g.RootPath) {
-		writeError(w, 409, "游戏压缩包已在对象存储中")
+	if isArchiveUpload && (isPackRootPath(g.RootPath) || isSMBRootPath(g.RootPath)) {
+		writeError(w, 409, "游戏压缩包已在远程存储中")
 		return
 	}
 	if isArchiveUpload {
@@ -171,30 +184,85 @@ func (a *App) handleAdminUploadS3(w http.ResponseWriter, r *http.Request, admin 
 		writeError(w, 409, "游戏原目录不存在："+g.RootPath)
 		return
 	}
-	var prefix string
-	var rootURL string
-	var objectKey string
-	if isArchiveUpload {
-		ext := archiveStorageExt(kind)
-		objectKey = joinGameRel(a.cfg.S3Prefix, g.Key+ext)
-		prefix = objectKey
-		rootURL = canonicalS3Root(bucket, objectKey)
-	} else {
-		prefix = normalizeObjectPrefix(joinGameRel(a.cfg.S3Prefix, g.Key))
-		if prefix == "" {
-			prefix = g.Key
+	var s3TargetRef *s3Target
+	var smbTargetRef *smbTarget
+	backendName, backendKind := "", ""
+	if backendID > 0 {
+		rt, ok := a.backendRuntimeByID(backendID)
+		if !ok {
+			writeError(w, 404, "存储后端不存在")
+			return
 		}
-		rootURL = canonicalS3Root(bucket, prefix)
-	}
-	if games, err := a.store.ListGames(true); err == nil {
-		for _, other := range games {
-			if other.ID == g.ID || normalizeStorageKind(other.StorageKind) != storageKindS3() || other.S3Bucket != bucket {
-				continue
-			}
-			if s3PrefixesOverlap(prefix, normalizeObjectPrefix(other.S3Prefix)) {
-				writeError(w, 409, "目标对象前缀与其他游戏的对象前缀重叠："+canonicalS3Root(bucket, other.S3Prefix))
+		if !rt.rec.Enabled {
+			writeError(w, 400, "存储后端已停用")
+			return
+		}
+		switch rt.rec.Kind {
+		case storageBackendKindS3:
+			t, e := a.resolveS3Target(backendID)
+			if e != nil {
+				a.writeBackendResolveError(w, e)
 				return
 			}
+			s3TargetRef, backendName, backendKind = t, t.backendName, storageBackendKindS3
+		case storageBackendKindSMB:
+			t, e := a.resolveSMBTarget(backendID)
+			if e != nil {
+				a.writeBackendResolveError(w, e)
+				return
+			}
+			smbTargetRef, backendName, backendKind = t, t.backendName, storageBackendKindSMB
+		default:
+			writeError(w, 400, "不支持的存储后端类型")
+			return
+		}
+	} else {
+		t, e := a.resolveS3Target(0)
+		if e != nil {
+			a.writeBackendResolveError(w, e)
+			return
+		}
+		s3TargetRef, backendName, backendKind = t, "默认对象存储", storageBackendKindS3
+	}
+	var bucket, prefix, rootURL, objectKey string
+	if s3TargetRef != nil {
+		bucket = s3TargetRef.bucket
+		if isArchiveUpload {
+			ext := archiveStorageExt(kind)
+			objectKey = joinGameRel(s3TargetRef.defaultPrefix, g.Key+ext)
+			prefix = objectKey
+			rootURL = canonicalS3Root(bucket, objectKey)
+		} else {
+			prefix = normalizeObjectPrefix(joinGameRel(s3TargetRef.defaultPrefix, g.Key))
+			if prefix == "" {
+				prefix = g.Key
+			}
+			rootURL = canonicalS3Root(bucket, prefix)
+		}
+		if games, err := a.store.ListGames(true); err == nil {
+			for _, other := range games {
+				if other.ID == g.ID || normalizeStorageKind(other.StorageKind) != storageKindS3() ||
+					other.S3Bucket != bucket || other.BackendID != s3TargetRef.backendID {
+					continue
+				}
+				if s3PrefixesOverlap(prefix, normalizeObjectPrefix(other.S3Prefix)) {
+					writeError(w, 409, "目标对象前缀与其他游戏的对象前缀重叠："+canonicalS3Root(bucket, other.S3Prefix))
+					return
+				}
+			}
+		}
+	} else {
+		rel := g.Key
+		if isArchiveUpload {
+			rel = g.Key + archiveStorageExt(kind)
+		}
+		rel = strings.Trim(normalizeExtensionPath(rel), "/")
+		objectKey = rel
+		prefix = rel
+		rootURL = canonicalSMBRoot(smbTargetRef.backendID, rel)
+		if other, err := a.store.GetGameByRoot(rootURL); err == nil && other.ID != g.ID {
+			writeError(w, 409, "目标路径已被其他游戏占用："+rootURL)
+			return
 		}
 	}
 	a.uploadMu.Lock()
@@ -207,23 +275,30 @@ func (a *App) handleAdminUploadS3(w http.ResponseWriter, r *http.Request, admin 
 		}
 	}
 	job := &s3UploadJob{p: S3UploadProgress{
-		GameID:    g.ID,
-		GameName:  g.Name,
-		Status:    "running",
-		Bucket:    bucket,
-		Prefix:    prefix,
-		TargetURL: rootURL,
-		StartedAt: now(),
+		GameID:      g.ID,
+		GameName:    g.Name,
+		Status:      "running",
+		Bucket:      bucket,
+		Prefix:      prefix,
+		TargetURL:   rootURL,
+		BackendID:   backendID,
+		BackendKind: backendKind,
+		BackendName: backendName,
+		StartedAt:   now(),
 	}}
 	a.uploadJobs[g.ID] = job
 	a.uploadMu.Unlock()
 
 	adminCopy := admin
 	ip := a.clientIP(r)
-	if isArchiveUpload {
-		go a.runArchiveS3Upload(job, g, adminCopy, ip, objectKey)
+	if s3TargetRef != nil {
+		if isArchiveUpload {
+			go a.runArchiveS3Upload(job, g, adminCopy, ip, objectKey, s3TargetRef)
+		} else {
+			go a.runS3Upload(job, g, adminCopy, ip, s3TargetRef)
+		}
 	} else {
-		go a.runS3Upload(job, g, adminCopy, ip)
+		go a.runSMBUpload(job, g, adminCopy, ip, smbTargetRef, objectKey, isArchiveUpload)
 	}
 	writeJSON(w, 202, map[string]any{"job": job.snapshot()})
 }
@@ -280,7 +355,309 @@ func skipUploadFileName(name string) bool {
 	return false
 }
 
-func (a *App) runS3Upload(job *s3UploadJob, g Game, admin User, ip string) {
+func collectUploadManifest(rootPath string) ([]uploadManifestFile, int64, error) {
+	manifest := []uploadManifestFile{}
+	var totalBytes int64
+	walkErr := filepath.WalkDir(rootPath, func(p string, d fs.DirEntry, err error) error {
+		if err != nil {
+			return err
+		}
+		if p == rootPath {
+			return nil
+		}
+		name := d.Name()
+		if d.IsDir() {
+			if skipUploadDirName(name) {
+				return filepath.SkipDir
+			}
+			return nil
+		}
+		if skipUploadFileName(name) {
+			return nil
+		}
+		if !d.Type().IsRegular() {
+			return nil
+		}
+		info, err := d.Info()
+		if err != nil {
+			return err
+		}
+		rel, err := filepath.Rel(rootPath, p)
+		if err != nil {
+			return err
+		}
+		rel = filepath.ToSlash(rel)
+		if clean, ok := cleanGameRel(rel); !ok || clean != rel {
+			if !ok {
+				return nil
+			}
+			rel = clean
+		}
+		manifest = append(manifest, uploadManifestFile{rel: rel, abs: p, size: info.Size()})
+		totalBytes += info.Size()
+		return nil
+	})
+	return manifest, totalBytes, walkErr
+}
+
+func uploadManifestHas(manifest []uploadManifestFile, rel string) bool {
+	for _, f := range manifest {
+		if f.rel == rel {
+			return true
+		}
+	}
+	return false
+}
+
+func (a *App) runSMBUpload(job *s3UploadJob, g Game, admin User, ip string, target *smbTarget, targetRel string, isArchive bool) {
+	ctx, cancel := context.WithTimeout(context.Background(), a.cfg.longOperationTimeout())
+	job.setCancel(cancel)
+	defer cancel()
+	fail := func(err error) {
+		if errors.Is(err, context.Canceled) {
+			job.update(func(p *S3UploadProgress) {
+				p.Status = "canceled"
+				p.Error = "上传已取消"
+				p.FinishedAt = now()
+			})
+			a.recordUploadJobHistory(job.snapshot())
+			log.Printf("SMB upload canceled for game %d (%s)", g.ID, g.Name)
+			return
+		}
+		msg := truncateUTF8(err.Error(), 500)
+		job.update(func(p *S3UploadProgress) {
+			p.Status = "failed"
+			p.Error = msg
+			p.FinishedAt = now()
+		})
+		a.recordUploadJobHistory(job.snapshot())
+		log.Printf("SMB upload failed for game %d (%s): %v", g.ID, g.Name, err)
+	}
+	rootURL := canonicalSMBRoot(target.backendID, targetRel)
+	if isArchive {
+		kind := normalizeStorageKind(g.StorageKind)
+		f, err := os.Open(g.RootPath)
+		if err != nil {
+			fail(fmt.Errorf("读取游戏压缩包失败：%w", err))
+			return
+		}
+		defer f.Close()
+		st, err := f.Stat()
+		if err != nil || !st.Mode().IsRegular() {
+			fail(errors.New("游戏压缩包不存在或不是普通文件"))
+			return
+		}
+		size := st.Size()
+		job.update(func(p *S3UploadProgress) {
+			p.TotalFiles = 1
+			p.TotalBytes = size
+		})
+		reader := &uploadProgressReader{r: f, onBytes: func(done int64) {
+			job.update(func(p *S3UploadProgress) { p.ProcessedBytes = done })
+		}}
+		if err := target.svc.Upload(ctx, targetRel, reader, size); err != nil {
+			fail(fmt.Errorf("上传压缩包 %s 失败：%w", targetRel, err))
+			return
+		}
+		job.update(func(p *S3UploadProgress) {
+			p.Status = "verifying"
+			p.ProcessedFiles = 1
+			p.ProcessedBytes = size
+			p.UploadedFiles = 1
+			p.UploadedBytes = size
+		})
+		verifyCtx, verifyCancel := context.WithTimeout(ctx, 2*time.Minute)
+		defer verifyCancel()
+		info, err := target.svc.Stat(verifyCtx, targetRel)
+		if err != nil {
+			fail(fmt.Errorf("核对上传压缩包失败：%w", err))
+			return
+		}
+		if info.Size != size {
+			fail(fmt.Errorf("校验失败：压缩包大小不一致（本地 %d，远端 %d）", size, info.Size))
+			return
+		}
+		cache := newPackRuntimeCache(a.cfg)
+		src := newSMBPackSource(target.svc, targetRel)
+		var metaGame scannedMeta
+		var ok bool
+		if kind == storageKindPack() {
+			metaGame, ok = detectGameFS(verifyCtx, newPackGameFS(src, cache, "", int64(localPackCacheFileLimit)), path.Base(targetRel))
+		} else {
+			metaGame, ok, err = detectDirectArchiveGameFS(verifyCtx, newArchiveGameFSForKind(kind, src, cache, "", int64(localPackCacheFileLimit)), path.Base(targetRel))
+			if err != nil {
+				fail(fmt.Errorf("校验上传压缩包失败：%w", err))
+				return
+			}
+		}
+		if !ok {
+			fail(errors.New("校验失败：上传的对象不是可识别的游戏压缩包"))
+			return
+		}
+		webPrefix := metaGame.WebPrefix
+		if err := a.store.SwitchGameStorageArchiveBackend(g.ID, target.backendID, kind, rootURL, packPathDisplay(rootURL, webPrefix), webPrefix); err != nil {
+			fail(fmt.Errorf("存储切换失败：%w", err))
+			return
+		}
+		a.clearGameCaches()
+		job.update(func(p *S3UploadProgress) {
+			p.Status = "done"
+			p.FinishedAt = now()
+		})
+		a.recordUploadJobHistory(job.snapshot())
+		detail := fmt.Sprintf("%s 上传压缩包到 SMB %s（%d 字节），已切换到 %s", g.Name, targetRel, size, rootURL)
+		a.store.AddAudit(&admin.ID, admin.Username, "game_upload_storage", detail, ip)
+		log.Printf("game %s (#%d) switched to SMB %s: %s", g.Name, g.ID, kind, rootURL)
+		return
+	}
+
+	manifest, totalBytes, err := collectUploadManifest(g.RootPath)
+	if err != nil {
+		fail(fmt.Errorf("遍历游戏目录失败：%w", err))
+		return
+	}
+	if len(manifest) == 0 {
+		fail(errors.New("游戏目录里没有可上传的文件"))
+		return
+	}
+	webPrefix := gameWebPrefix(g)
+	indexRel := joinGameRel(webPrefix, "index.html")
+	coreName := "js/rpg_core.js"
+	if g.Engine == "mz" {
+		coreName = "js/rmmz_core.js"
+	}
+	coreRel := joinGameRel(webPrefix, coreName)
+	if !uploadManifestHas(manifest, indexRel) {
+		fail(fmt.Errorf("游戏目录缺少首页文件：%s", indexRel))
+		return
+	}
+	if !uploadManifestHas(manifest, coreRel) {
+		fail(fmt.Errorf("游戏目录缺少核心脚本：%s", coreRel))
+		return
+	}
+	job.update(func(p *S3UploadProgress) {
+		p.TotalFiles = len(manifest)
+		p.TotalBytes = totalBytes
+	})
+	failErrCh := make(chan error, 1)
+	recordFail := func(err error) {
+		select {
+		case failErrCh <- err:
+		default:
+		}
+		cancel()
+	}
+	jobs := make(chan uploadManifestFile)
+	var wg sync.WaitGroup
+	workers := a.cfg.s3UploadWorkers()
+	for i := 0; i < workers; i++ {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			for f := range jobs {
+				if ctx.Err() != nil {
+					return
+				}
+				remoteRel := joinGameRel(targetRel, f.rel)
+				skipped := false
+				if info, statErr := target.svc.Stat(ctx, remoteRel); statErr == nil {
+					if info.Size == f.size {
+						skipped = true
+					}
+				} else if !storageErrorIsNotFound(statErr) {
+					recordFail(fmt.Errorf("检查远端文件 %s 失败：%w", f.rel, statErr))
+					return
+				}
+				if !skipped {
+					file, openErr := os.Open(f.abs)
+					if openErr != nil {
+						recordFail(fmt.Errorf("读取本地文件 %s 失败：%w", f.rel, openErr))
+						return
+					}
+					upErr := target.svc.Upload(ctx, remoteRel, file, f.size)
+					_ = file.Close()
+					if upErr != nil {
+						recordFail(fmt.Errorf("上传 %s 失败：%w", f.rel, upErr))
+						return
+					}
+				}
+				job.update(func(p *S3UploadProgress) {
+					p.ProcessedFiles++
+					p.ProcessedBytes += f.size
+					if skipped {
+						p.SkippedFiles++
+						p.SkippedBytes += f.size
+					} else {
+						p.UploadedFiles++
+						p.UploadedBytes += f.size
+					}
+				})
+			}
+		}()
+	}
+sendLoop:
+	for _, f := range manifest {
+		select {
+		case <-ctx.Done():
+			break sendLoop
+		case jobs <- f:
+		}
+	}
+	close(jobs)
+	wg.Wait()
+	select {
+	case err := <-failErrCh:
+		fail(err)
+		return
+	default:
+	}
+	if ctx.Err() != nil {
+		fail(ctx.Err())
+		return
+	}
+	job.update(func(p *S3UploadProgress) { p.Status = "verifying" })
+	verifyCtx, verifyCancel := context.WithTimeout(ctx, 2*time.Minute)
+	defer verifyCancel()
+	var verifiedBytes int64
+	for _, f := range manifest {
+		info, err := target.svc.Stat(verifyCtx, joinGameRel(targetRel, f.rel))
+		if err != nil {
+			if storageErrorIsNotFound(err) {
+				fail(fmt.Errorf("校验失败：远端缺失 %s", f.rel))
+			} else {
+				fail(fmt.Errorf("校验远端文件 %s 失败：%w", f.rel, err))
+			}
+			return
+		}
+		if info.Size != f.size {
+			fail(fmt.Errorf("校验失败：远端大小不一致 %s（本地 %d，远端 %d）", f.rel, f.size, info.Size))
+			return
+		}
+		verifiedBytes += info.Size
+	}
+	if verifiedBytes != totalBytes {
+		fail(fmt.Errorf("校验失败：文件总大小不一致（本地 %d 字节，远端 %d 字节）", totalBytes, verifiedBytes))
+		return
+	}
+	webRootURL := canonicalSMBWebRoot(target.backendID, targetRel, webPrefix)
+	if err := a.store.SwitchGameStorageSMB(g.ID, target.backendID, rootURL, webRootURL, webPrefix); err != nil {
+		fail(fmt.Errorf("存储切换失败：%w", err))
+		return
+	}
+	a.clearGameCaches()
+	snap := job.snapshot()
+	detail := fmt.Sprintf("%s 上传 %d 个文件（%d 字节，跳过 %d 个）到 SMB，已切换到 %s",
+		g.Name, snap.UploadedFiles, snap.UploadedBytes, snap.SkippedFiles, rootURL)
+	a.store.AddAudit(&admin.ID, admin.Username, "game_upload_storage", detail, ip)
+	job.update(func(p *S3UploadProgress) {
+		p.Status = "done"
+		p.FinishedAt = now()
+	})
+	a.recordUploadJobHistory(job.snapshot())
+	log.Printf("game %s (#%d) switched to SMB storage: %s", g.Name, g.ID, rootURL)
+}
+
+func (a *App) runS3Upload(job *s3UploadJob, g Game, admin User, ip string, target *s3Target) {
 	ctx, cancel := context.WithTimeout(context.Background(), a.cfg.longOperationTimeout())
 	job.setCancel(cancel)
 	defer cancel()
@@ -397,7 +774,7 @@ func (a *App) runS3Upload(job *s3UploadJob, g Game, admin User, ip string) {
 		listPrefix = targetPrefix + "/"
 	}
 	existing := map[string]int64{}
-	listed, err := a.s3.ListAllObjects(ctx, bucket, listPrefix)
+	listed, err := target.svc.ListAllObjects(ctx, bucket, listPrefix)
 	if err != nil {
 		fail(fmt.Errorf("列举目标前缀下已有对象失败：%w", err))
 		return
@@ -447,7 +824,7 @@ func (a *App) runS3Upload(job *s3UploadJob, g Game, admin User, ip string) {
 						recordFail(fmt.Errorf("读取本地文件 %s 失败：%w", f.rel, openErr))
 						return
 					}
-					upErr := a.s3.Upload(ctx, bucket, key, file, f.size)
+					upErr := target.svc.Upload(ctx, bucket, key, file, f.size)
 					file.Close()
 					if upErr != nil {
 						recordFail(fmt.Errorf("上传 %s 失败：%w", f.rel, upErr))
@@ -493,7 +870,7 @@ sendLoop:
 
 	verifyCtx, verifyCancel := context.WithTimeout(ctx, 5*time.Minute)
 	defer verifyCancel()
-	listed, err = a.s3.ListAllObjects(verifyCtx, bucket, targetPrefix+"/")
+	listed, err = target.svc.ListAllObjects(verifyCtx, bucket, targetPrefix+"/")
 	if err != nil {
 		fail(fmt.Errorf("核对已上传对象失败：%w", err))
 		return
@@ -517,7 +894,7 @@ sendLoop:
 		remote[rel] = obj.Size
 	}
 	if len(extras) > 0 {
-		if err := a.s3.DeleteObjects(verifyCtx, bucket, extras); err != nil {
+		if err := target.svc.DeleteObjects(verifyCtx, bucket, extras); err != nil {
 			fail(fmt.Errorf("清理目标前缀下的多余对象失败：%w", err))
 			return
 		}
@@ -550,7 +927,7 @@ sendLoop:
 	}
 
 	webRootURL := canonicalS3WebRoot(bucket, targetPrefix, webPrefix)
-	if err := a.store.SwitchGameStorage(g.ID, bucket, targetPrefix, webPrefix, rootURL, webRootURL); err != nil {
+	if err := a.store.SwitchGameStorageBackend(g.ID, target.backendID, bucket, targetPrefix, webPrefix, rootURL, webRootURL); err != nil {
 		fail(fmt.Errorf("保存存储切换失败：%w", err))
 		return
 	}
@@ -588,7 +965,7 @@ func (u *uploadProgressReader) Read(p []byte) (int, error) {
 
 // runArchiveS3Upload uploads a local .rmopk/.tar as one S3 object and switches
 // the game to reading that archive via HTTP Range requests.
-func (a *App) runArchiveS3Upload(job *s3UploadJob, g Game, admin User, ip, objectKey string) {
+func (a *App) runArchiveS3Upload(job *s3UploadJob, g Game, admin User, ip, objectKey string, target *s3Target) {
 	kind := normalizeStorageKind(g.StorageKind)
 	ctx, cancel := context.WithTimeout(context.Background(), a.cfg.longOperationTimeout())
 	job.setCancel(cancel)
@@ -634,7 +1011,7 @@ func (a *App) runArchiveS3Upload(job *s3UploadJob, g Game, admin User, ip, objec
 	reader := &uploadProgressReader{r: f, onBytes: func(done int64) {
 		job.update(func(p *S3UploadProgress) { p.ProcessedBytes = done })
 	}}
-	if err := a.s3.Upload(ctx, bucket, objectKey, reader, size); err != nil {
+	if err := target.svc.Upload(ctx, bucket, objectKey, reader, size); err != nil {
 		fail(fmt.Errorf("上传压缩包 %s 失败：%w", objectKey, err))
 		return
 	}
@@ -647,7 +1024,7 @@ func (a *App) runArchiveS3Upload(job *s3UploadJob, g Game, admin User, ip, objec
 	})
 	verifyCtx, verifyCancel := context.WithTimeout(ctx, 2*time.Minute)
 	defer verifyCancel()
-	meta, err := a.s3.HeadObject(verifyCtx, bucket, objectKey)
+	meta, err := target.svc.HeadObject(verifyCtx, bucket, objectKey)
 	if err != nil {
 		fail(fmt.Errorf("核对已上传压缩包失败：%w", err))
 		return
@@ -657,7 +1034,7 @@ func (a *App) runArchiveS3Upload(job *s3UploadJob, g Game, admin User, ip, objec
 		return
 	}
 	cache := newPackRuntimeCache(a.cfg)
-	src := newS3PackSource(a.s3, bucket, objectKey)
+	src := newS3PackSource(target.svc, bucket, objectKey)
 	var metaGame scannedMeta
 	var ok bool
 	if kind == storageKindPack() {
@@ -674,7 +1051,7 @@ func (a *App) runArchiveS3Upload(job *s3UploadJob, g Game, admin User, ip, objec
 		return
 	}
 	webPrefix := metaGame.WebPrefix
-	if err := a.store.SwitchGameStorageArchive(g.ID, kind, rootURL, packPathDisplay(rootURL, webPrefix), webPrefix); err != nil {
+	if err := a.store.SwitchGameStorageArchiveBackend(g.ID, target.backendID, kind, rootURL, packPathDisplay(rootURL, webPrefix), webPrefix); err != nil {
 		fail(fmt.Errorf("保存存储切换失败：%w", err))
 		return
 	}
@@ -706,7 +1083,7 @@ func (a *App) handleAdminCheckStorage(w http.ResponseWriter, r *http.Request, ad
 	}
 	kind := normalizeStorageKind(g.StorageKind)
 	resp := StorageCheck{StorageKind: kind, RootPath: g.RootPath}
-	if kind == storageKindS3() && (!a.cfg.s3Configured() || a.s3 == nil) {
+	if kind == storageKindS3() && g.BackendID == 0 && (!a.cfg.s3Configured() || a.s3 == nil) {
 		resp.Error = "对象存储未配置"
 		writeJSON(w, 200, resp)
 		return

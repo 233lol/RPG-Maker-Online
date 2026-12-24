@@ -5,12 +5,12 @@ import (
 	"errors"
 )
 
-const gameCols = `id,key,name,engine,root_path,web_root,title,version,icon_path,description,tags,enabled,runtime_config,access_mode,created_at,updated_at,storage_kind,s3_bucket,s3_prefix,web_prefix`
+const gameCols = `id,key,name,engine,root_path,web_root,title,version,icon_path,description,tags,enabled,runtime_config,access_mode,created_at,updated_at,storage_kind,s3_bucket,s3_prefix,web_prefix,storage_backend_id`
 
 func scanGame(sc interface{ Scan(...any) error }) (Game, error) {
 	var g Game
 	var enabled int
-	err := sc.Scan(&g.ID, &g.Key, &g.Name, &g.Engine, &g.RootPath, &g.WebRoot, &g.Title, &g.Version, &g.IconPath, &g.Description, &g.Tags, &enabled, &g.RuntimeConfig, &g.AccessMode, &g.CreatedAt, &g.UpdatedAt, &g.StorageKind, &g.S3Bucket, &g.S3Prefix, &g.WebPrefix)
+	err := sc.Scan(&g.ID, &g.Key, &g.Name, &g.Engine, &g.RootPath, &g.WebRoot, &g.Title, &g.Version, &g.IconPath, &g.Description, &g.Tags, &enabled, &g.RuntimeConfig, &g.AccessMode, &g.CreatedAt, &g.UpdatedAt, &g.StorageKind, &g.S3Bucket, &g.S3Prefix, &g.WebPrefix, &g.BackendID)
 	if errors.Is(err, sql.ErrNoRows) {
 		return g, errNotFound
 	}
@@ -60,7 +60,7 @@ func (s *Store) ListGameCards(userID int64, admin bool) ([]GameListEntry, error)
 		)
 		SELECT g.id,g.key,g.name,g.engine,g.root_path,g.web_root,g.title,g.version,g.icon_path,
 		       g.description,g.tags,g.enabled,g.runtime_config,g.access_mode,g.created_at,g.updated_at,
-		       g.storage_kind,g.s3_bucket,g.s3_prefix,g.web_prefix,
+		       g.storage_kind,g.s3_bucket,g.s3_prefix,g.web_prefix,g.storage_backend_id,
 		       COALESCE(ug.favorite,0), ug.last_played_at, COALESCE(ug.play_count,0), COALESCE(ug.playtime_seconds,0),
 		       COALESCE(sc.cnt,0), COALESCE(sc.bytes,0),
 		       CASE WHEN c.game_id IS NULL THEN 0 ELSE 1 END,
@@ -90,7 +90,7 @@ func (s *Store) ListGameCards(userID int64, admin bool) ([]GameListEntry, error)
 		if err := rows.Scan(
 			&e.ID, &e.Key, &e.Name, &e.Engine, &e.RootPath, &e.WebRoot, &e.Title, &e.Version, &e.IconPath,
 			&e.Description, &e.Tags, &enabled, &e.RuntimeConfig, &e.AccessMode, &e.CreatedAt, &e.UpdatedAt,
-			&e.StorageKind, &e.S3Bucket, &e.S3Prefix, &e.WebPrefix,
+			&e.StorageKind, &e.S3Bucket, &e.S3Prefix, &e.WebPrefix, &e.BackendID,
 			&favorite, &lastPlayed, &e.PlayCount, &e.PlaytimeSeconds,
 			&e.SaveCount, &e.SaveBytes, &hasCover, &e.RatingAvg, &e.RatingCount,
 		); err != nil {
@@ -226,17 +226,23 @@ func (s *Store) CreateGame(g Game) (Game, error) {
 	ts := now()
 	g.StorageKind = normalizeStorageKind(g.StorageKind)
 	switch g.StorageKind {
-	case storageKindS3():
-		g.S3Prefix = normalizeObjectPrefix(g.S3Prefix)
+	case storageKindS3(), storageKindSMB():
+		if g.StorageKind == storageKindS3() {
+			g.S3Prefix = normalizeObjectPrefix(g.S3Prefix)
+		}
 		g.WebPrefix = normalizeObjectPrefix(g.WebPrefix)
 	case storageKindPack(), storageKindTar(), storageKindZip(), storageKind7z():
 		g.WebPrefix = normalizeObjectPrefix(g.WebPrefix)
 		g.S3Prefix = normalizeObjectPrefix(g.S3Prefix)
 	default:
 		g.StorageKind = storageKindLocal()
+		g.BackendID = 0
 	}
-	err := s.db.QueryRow(`INSERT INTO games(key,name,engine,root_path,web_root,title,version,icon_path,description,tags,enabled,storage_kind,s3_bucket,s3_prefix,web_prefix,created_at,updated_at)
-		VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?) RETURNING id`, g.Key, g.Name, g.Engine, g.RootPath, g.WebRoot, g.Title, g.Version, g.IconPath, g.Description, g.Tags, boolInt(g.Enabled), g.StorageKind, g.S3Bucket, g.S3Prefix, g.WebPrefix, ts, ts).Scan(&g.ID)
+	if g.StorageKind == storageKindLocal() {
+		g.BackendID = 0
+	}
+	err := s.db.QueryRow(`INSERT INTO games(key,name,engine,root_path,web_root,title,version,icon_path,description,tags,enabled,storage_kind,s3_bucket,s3_prefix,web_prefix,storage_backend_id,created_at,updated_at)
+		VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?) RETURNING id`, g.Key, g.Name, g.Engine, g.RootPath, g.WebRoot, g.Title, g.Version, g.IconPath, g.Description, g.Tags, boolInt(g.Enabled), g.StorageKind, g.S3Bucket, g.S3Prefix, g.WebPrefix, g.BackendID, ts, ts).Scan(&g.ID)
 	if err != nil {
 		return g, err
 	}
@@ -293,12 +299,48 @@ func (s *Store) UpdateGameScanMeta(id int64, webRoot, webPrefix, metaJSON string
 	return err
 }
 
-// SwitchGameStorage atomically switches a game to object storage. Keys, saves,
-// reviews and access policies are untouched; root_path becomes the canonical
-// s3:// URL and updated_at is bumped so caches and clients observe the change.
+// SwitchGameStorage atomically switches a game to the default env S3 backend.
 func (s *Store) SwitchGameStorage(id int64, bucket, prefix, webPrefix, rootPath, webRoot string) error {
+	return s.SwitchGameStorageBackend(id, 0, bucket, prefix, webPrefix, rootPath, webRoot)
+}
+
+// SwitchGameStorageBackend atomically switches a game to object storage. Keys,
+// saves, reviews and access policies are untouched; root_path becomes the
+// canonical s3:// URL and updated_at is bumped so caches and clients observe
+// the change.
+func (s *Store) SwitchGameStorageBackend(id, backendID int64, bucket, prefix, webPrefix, rootPath, webRoot string) error {
 	prefix = normalizeObjectPrefix(prefix)
 	webPrefix = normalizeObjectPrefix(webPrefix)
+	return s.switchGameStorageRow(id, func(ts int64, tx *sql.Tx) error {
+		res, err := tx.Exec(`UPDATE games SET storage_kind=?, storage_backend_id=?, s3_bucket=?, s3_prefix=?, web_prefix=?, root_path=?, web_root=?, updated_at=? WHERE id=?`,
+			storageKindS3(), backendID, bucket, prefix, webPrefix, rootPath, webRoot, ts, id)
+		if err != nil {
+			return err
+		}
+		if n, _ := res.RowsAffected(); n == 0 {
+			return errNotFound
+		}
+		return nil
+	})
+}
+
+// SwitchGameStorageSMB atomically switches a game to a configured SMB share.
+func (s *Store) SwitchGameStorageSMB(id, backendID int64, rootPath, webRoot, webPrefix string) error {
+	webPrefix = normalizeObjectPrefix(webPrefix)
+	return s.switchGameStorageRow(id, func(ts int64, tx *sql.Tx) error {
+		res, err := tx.Exec(`UPDATE games SET storage_kind=?, storage_backend_id=?, s3_bucket=?, s3_prefix=?, web_prefix=?, root_path=?, web_root=?, updated_at=? WHERE id=?`,
+			storageKindSMB(), backendID, "", "", webPrefix, rootPath, webRoot, ts, id)
+		if err != nil {
+			return err
+		}
+		if n, _ := res.RowsAffected(); n == 0 {
+			return errNotFound
+		}
+		return nil
+	})
+}
+
+func (s *Store) switchGameStorageRow(id int64, update func(ts int64, tx *sql.Tx) error) error {
 	err := s.withTx(func(tx *sql.Tx) error {
 		if err := s.lockGameTx(tx, id); err != nil {
 			return err
@@ -314,15 +356,7 @@ func (s *Store) SwitchGameStorage(id int64, bucket, prefix, webPrefix, rootPath,
 		if ts <= updatedAt {
 			ts = updatedAt + 1
 		}
-		res, err := tx.Exec(`UPDATE games SET storage_kind=?, s3_bucket=?, s3_prefix=?, web_prefix=?, root_path=?, web_root=?, updated_at=? WHERE id=?`,
-			storageKindS3(), bucket, prefix, webPrefix, rootPath, webRoot, ts, id)
-		if err != nil {
-			return err
-		}
-		if n, _ := res.RowsAffected(); n == 0 {
-			return errNotFound
-		}
-		return nil
+		return update(ts, tx)
 	})
 	if err != nil {
 		return err
@@ -345,28 +379,18 @@ func (s *Store) SwitchGameStorageTar(id int64, rootPath, webRoot, webPrefix stri
 // SwitchGameStorageArchive atomically switches a game to pack or a directly
 // read archive (tar/zip/7z) storage (local file or a single S3 object).
 func (s *Store) SwitchGameStorageArchive(id int64, kind, rootPath, webRoot, webPrefix string) error {
+	return s.SwitchGameStorageArchiveBackend(id, 0, kind, rootPath, webRoot, webPrefix)
+}
+
+func (s *Store) SwitchGameStorageArchiveBackend(id, backendID int64, kind, rootPath, webRoot, webPrefix string) error {
 	kind = normalizeStorageKind(kind)
 	if !isArchiveStorageKind(kind) {
 		return errors.New("invalid archive storage kind")
 	}
 	webPrefix = normalizeObjectPrefix(webPrefix)
-	err := s.withTx(func(tx *sql.Tx) error {
-		if err := s.lockGameTx(tx, id); err != nil {
-			return err
-		}
-		var updatedAt int64
-		if err := tx.QueryRow(`SELECT updated_at FROM games WHERE id=?`, id).Scan(&updatedAt); err != nil {
-			if errors.Is(err, sql.ErrNoRows) {
-				return errNotFound
-			}
-			return err
-		}
-		ts := now()
-		if ts <= updatedAt {
-			ts = updatedAt + 1
-		}
-		res, err := tx.Exec(`UPDATE games SET storage_kind=?, s3_bucket=?, s3_prefix=?, web_prefix=?, root_path=?, web_root=?, updated_at=? WHERE id=?`,
-			kind, "", "", webPrefix, rootPath, webRoot, ts, id)
+	return s.switchGameStorageRow(id, func(ts int64, tx *sql.Tx) error {
+		res, err := tx.Exec(`UPDATE games SET storage_kind=?, storage_backend_id=?, s3_bucket=?, s3_prefix=?, web_prefix=?, root_path=?, web_root=?, updated_at=? WHERE id=?`,
+			kind, backendID, "", "", webPrefix, rootPath, webRoot, ts, id)
 		if err != nil {
 			return err
 		}
@@ -375,11 +399,6 @@ func (s *Store) SwitchGameStorageArchive(id int64, kind, rootPath, webRoot, webP
 		}
 		return nil
 	})
-	if err != nil {
-		return err
-	}
-	s.invalidateGameCache()
-	return nil
 }
 
 func (s *Store) DeleteGame(id int64) error {

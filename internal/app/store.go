@@ -143,6 +143,7 @@ type Game struct {
 	S3Bucket      string `json:"s3_bucket,omitempty"`
 	S3Prefix      string `json:"s3_prefix,omitempty"`
 	WebPrefix     string `json:"web_prefix,omitempty"`
+	BackendID     int64  `json:"storage_backend_id,omitempty"`
 	CreatedAt     int64  `json:"created_at"`
 	UpdatedAt     int64  `json:"updated_at"`
 }
@@ -566,6 +567,15 @@ func (s *Store) migrateWith(q sqlExecutor, pg bool) error {
 			expires_at INTEGER NOT NULL,
 			created_at INTEGER NOT NULL
 		)`,
+		`CREATE TABLE IF NOT EXISTS storage_backends (
+			id INTEGER PRIMARY KEY AUTOINCREMENT,
+			name TEXT NOT NULL UNIQUE,
+			kind TEXT NOT NULL,
+			enabled INTEGER NOT NULL DEFAULT 1,
+			config TEXT NOT NULL DEFAULT '{}',
+			created_at INTEGER NOT NULL,
+			updated_at INTEGER NOT NULL
+		)`,
 		`CREATE TABLE IF NOT EXISTS games (
 			id INTEGER PRIMARY KEY AUTOINCREMENT,
 			key TEXT NOT NULL UNIQUE,
@@ -782,6 +792,7 @@ func (s *Store) migrateWith(q sqlExecutor, pg bool) error {
 			updated_at INTEGER NOT NULL
 		)`,
 		`CREATE INDEX IF NOT EXISTS idx_archive_upload_sessions_created ON archive_upload_sessions(created_at)`,
+		`CREATE UNIQUE INDEX IF NOT EXISTS idx_storage_backends_name_lower ON storage_backends(LOWER(name))`,
 		`CREATE INDEX IF NOT EXISTS idx_reviews_game ON game_reviews(game_id, updated_at DESC)`,
 		`CREATE INDEX IF NOT EXISTS idx_announcements_active ON announcements(active, updated_at DESC)`,
 		`CREATE INDEX IF NOT EXISTS idx_saves_user_game ON save_files(user_id, game_id)`,
@@ -867,6 +878,7 @@ func (s *Store) migrateWith(q sqlExecutor, pg bool) error {
 		{"s3_bucket", "TEXT NOT NULL DEFAULT ''"},
 		{"s3_prefix", "TEXT NOT NULL DEFAULT ''"},
 		{"web_prefix", "TEXT NOT NULL DEFAULT ''"},
+		{"storage_backend_id", "INTEGER NOT NULL DEFAULT 0"},
 	} {
 		if err := s.ensureColumn(q, pg, "games", col.name, col.ddl); err != nil {
 			return fmt.Errorf("migrate games.%s: %w", col.name, err)

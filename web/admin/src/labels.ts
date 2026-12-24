@@ -23,6 +23,7 @@ const actionLabels: Record<string, string> = {
   game_delete: "移除游戏",
   game_refresh: "刷新游戏信息",
   game_upload_s3: "上传到对象存储",
+  game_upload_storage: "上传到存储后端",
   game_upload_archive: "上传压缩包创建游戏",
   game_pack: "转换为压缩包",
   game_cover_update: "更新游戏封面",
@@ -47,6 +48,10 @@ const actionLabels: Record<string, string> = {
   announcement_create: "发布公告",
   announcement_update: "更新公告",
   announcement_delete: "删除公告",
+  storage_backend_create: "创建存储后端",
+  storage_backend_update: "更新存储后端",
+  storage_backend_delete: "删除存储后端",
+  storage_backend_check: "测试存储后端",
 };
 
 export function auditActionLabel(action: string): string {
@@ -93,6 +98,7 @@ export function auditActionType(action: string): "success" | "warning" | "danger
       "user_create",
       "game_register",
       "game_upload_s3",
+      "game_upload_storage",
       "game_upload_archive",
       "user_group_create",
       "announcement_create",

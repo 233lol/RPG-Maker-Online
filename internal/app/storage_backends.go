@@ -1,0 +1,427 @@
+package app
+
+import (
+	"encoding/json"
+	"errors"
+	"fmt"
+	"log"
+	"net/http"
+	"net/url"
+	"strconv"
+	"strings"
+)
+
+const (
+	storageBackendKindS3  = "s3"
+	storageBackendKindSMB = "smb"
+)
+
+func normalizeStorageBackendKind(kind string) string {
+	switch strings.ToLower(strings.TrimSpace(kind)) {
+	case storageBackendKindSMB, "cifs":
+		return storageBackendKindSMB
+	case storageBackendKindS3, "object", "object_storage":
+		return storageBackendKindS3
+	default:
+		return strings.ToLower(strings.TrimSpace(kind))
+	}
+}
+
+var (
+	errStorageBackendNotFound = errors.New("存储后端不存在")
+	errStorageBackendDisabled = errors.New("存储后端已停用")
+)
+
+// StorageBackendConfig is the persisted configuration of one online-managed
+// storage backend. SecretKey and Password are encrypted before being written to
+// storage_backends.config and decrypted only in memory.
+type StorageBackendConfig struct {
+	// S3-compatible object storage
+	Endpoint  string `json:"endpoint,omitempty"`
+	Region    string `json:"region,omitempty"`
+	Bucket    string `json:"bucket,omitempty"`
+	Prefix    string `json:"prefix,omitempty"`
+	AccessKey string `json:"access_key,omitempty"`
+	SecretKey string `json:"secret_key,omitempty"`
+	PathStyle *bool  `json:"path_style,omitempty"`
+
+	// SMB/CIFS share
+	Host     string `json:"host,omitempty"`
+	Port     int    `json:"port,omitempty"`
+	Share    string `json:"share,omitempty"`
+	BasePath string `json:"base_path,omitempty"`
+	Username string `json:"username,omitempty"`
+	Password string `json:"password,omitempty"`
+	Domain   string `json:"domain,omitempty"`
+}
+
+func (c StorageBackendConfig) usesPathStyle() bool {
+	return c.PathStyle == nil || *c.PathStyle
+}
+
+func (c *StorageBackendConfig) setPathStyle(v bool) {
+	c.PathStyle = &v
+}
+
+// StorageBackendView is the admin-facing view; secrets are never returned.
+type StorageBackendView struct {
+	ID           int64  `json:"id"`
+	Name         string `json:"name"`
+	Kind         string `json:"kind"`
+	Enabled      bool   `json:"enabled"`
+	Endpoint     string `json:"endpoint,omitempty"`
+	Region       string `json:"region,omitempty"`
+	Bucket       string `json:"bucket,omitempty"`
+	Prefix       string `json:"prefix,omitempty"`
+	AccessKey    string `json:"access_key,omitempty"`
+	PathStyle    bool   `json:"path_style"`
+	HasSecretKey bool   `json:"has_secret_key,omitempty"`
+	Host         string `json:"host,omitempty"`
+	Port         int    `json:"port,omitempty"`
+	Share        string `json:"share,omitempty"`
+	BasePath     string `json:"base_path,omitempty"`
+	Username     string `json:"username,omitempty"`
+	Domain       string `json:"domain,omitempty"`
+	HasPassword  bool   `json:"has_password,omitempty"`
+	GameCount    int    `json:"game_count"`
+	CreatedAt    int64  `json:"created_at"`
+	UpdatedAt    int64  `json:"updated_at"`
+}
+
+type s3Target struct {
+	svc           *s3Service
+	backendID     int64
+	backendName   string
+	bucket        string
+	defaultPrefix string
+}
+
+type smbTarget struct {
+	svc         *smbService
+	backendID   int64
+	backendName string
+}
+
+type backendRuntime struct {
+	rec     StorageBackendRecord
+	cfg     StorageBackendConfig
+	s3      *s3Service
+	smb     *smbService
+	initErr error
+}
+
+func (c StorageBackendConfig) normalize(kind string) (StorageBackendConfig, error) {
+	kind = normalizeStorageBackendKind(kind)
+	switch kind {
+	case storageBackendKindS3:
+		c.Endpoint = strings.TrimRight(strings.TrimSpace(c.Endpoint), "/")
+		if c.Endpoint == "" {
+			return c, errors.New("对象存储 Endpoint 不能为空")
+		}
+		u, err := url.Parse(c.Endpoint)
+		if err != nil || (u.Scheme != "http" && u.Scheme != "https") || u.Host == "" {
+			return c, errors.New("对象存储 Endpoint 必须是 http:// 或 https:// 地址")
+		}
+		c.Region = strings.TrimSpace(c.Region)
+		if c.Region == "" {
+			c.Region = "garage"
+		}
+		c.Bucket = strings.TrimSpace(c.Bucket)
+		if c.Bucket == "" {
+			return c, errors.New("对象存储 Bucket 不能为空")
+		}
+		c.Prefix = normalizeObjectPrefix(c.Prefix)
+		c.AccessKey = strings.TrimSpace(c.AccessKey)
+		if c.AccessKey == "" {
+			return c, errors.New("对象存储 Access Key 不能为空")
+		}
+		if c.SecretKey == "" {
+			return c, errors.New("对象存储 Secret Key 不能为空")
+		}
+		if c.PathStyle == nil {
+			c.setPathStyle(true)
+		}
+		c.Host, c.Port, c.Share, c.BasePath, c.Username, c.Password, c.Domain = "", 0, "", "", "", "", ""
+	case storageBackendKindSMB:
+		c.Host = strings.TrimSpace(c.Host)
+		c.Share = strings.Trim(strings.TrimSpace(c.Share), `\/`)
+		c.BasePath = normalizeExtensionPath(c.BasePath)
+		c.Username = strings.TrimSpace(c.Username)
+		c.Domain = strings.TrimSpace(c.Domain)
+		if c.Port == 0 {
+			c.Port = 445
+		}
+		if c.Port < 1 || c.Port > 65535 {
+			return c, errors.New("SMB 端口必须在 1-65535 之间")
+		}
+		if err := (smbBackendConfig{Host: c.Host, Port: c.Port, Share: c.Share, Username: c.Username}).validate(); err != nil {
+			return c, err
+		}
+		c.Endpoint, c.Region, c.Bucket, c.Prefix, c.AccessKey, c.SecretKey, c.PathStyle = "", "", "", "", "", "", nil
+	default:
+		return c, errors.New("不支持的存储后端类型")
+	}
+	return c, nil
+}
+
+func (a *App) encodeBackendConfig(cfg StorageBackendConfig) (string, error) {
+	stored := cfg
+	if stored.SecretKey != "" {
+		enc, err := a.secretCipher.encrypt(stored.SecretKey)
+		if err != nil {
+			return "", err
+		}
+		stored.SecretKey = enc
+	}
+	if stored.Password != "" {
+		enc, err := a.secretCipher.encrypt(stored.Password)
+		if err != nil {
+			return "", err
+		}
+		stored.Password = enc
+	}
+	b, err := json.Marshal(stored)
+	if err != nil {
+		return "", err
+	}
+	return string(b), nil
+}
+
+func (a *App) decodeBackendConfig(rec StorageBackendRecord) (StorageBackendConfig, error) {
+	var cfg StorageBackendConfig
+	if strings.TrimSpace(rec.ConfigJSON) != "" {
+		if err := json.Unmarshal([]byte(rec.ConfigJSON), &cfg); err != nil {
+			return cfg, err
+		}
+	}
+	if cfg.SecretKey != "" {
+		plain, err := a.secretCipher.decrypt(cfg.SecretKey)
+		if err != nil {
+			return cfg, err
+		}
+		cfg.SecretKey = plain
+	}
+	if cfg.Password != "" {
+		plain, err := a.secretCipher.decrypt(cfg.Password)
+		if err != nil {
+			return cfg, err
+		}
+		cfg.Password = plain
+	}
+	return cfg, nil
+}
+
+func (a *App) backendView(rec StorageBackendRecord, cfg StorageBackendConfig, count int) StorageBackendView {
+	v := StorageBackendView{
+		ID: rec.ID, Name: rec.Name, Kind: normalizeStorageBackendKind(rec.Kind), Enabled: rec.Enabled,
+		GameCount: count, CreatedAt: rec.CreatedAt, UpdatedAt: rec.UpdatedAt,
+	}
+	switch rec.Kind {
+	case storageBackendKindS3:
+		v.Endpoint, v.Region, v.Bucket, v.Prefix = cfg.Endpoint, cfg.Region, cfg.Bucket, cfg.Prefix
+		v.AccessKey, v.PathStyle, v.HasSecretKey = cfg.AccessKey, cfg.usesPathStyle(), cfg.SecretKey != ""
+	case storageBackendKindSMB:
+		v.Host, v.Port, v.Share, v.BasePath = cfg.Host, cfg.Port, cfg.Share, cfg.BasePath
+		v.Username, v.Domain, v.HasPassword = cfg.Username, cfg.Domain, cfg.Password != ""
+		if v.Port == 0 {
+			v.Port = 445
+		}
+	}
+	return v
+}
+
+// reloadBackends rebuilds the in-memory backend service map from the database.
+func (a *App) reloadBackends() error {
+	recs, err := a.store.ListStorageBackends()
+	if err != nil {
+		return err
+	}
+	next := make(map[int64]*backendRuntime, len(recs))
+	for _, rec := range recs {
+		rt := &backendRuntime{rec: rec}
+		rec.Kind = normalizeStorageBackendKind(rec.Kind)
+		rt.rec = rec
+		cfg, err := a.decodeBackendConfig(rec)
+		if err != nil {
+			rt.initErr = fmt.Errorf("decode config: %w", err)
+			log.Printf("storage backend #%d (%s) config invalid: %v", rec.ID, rec.Name, err)
+			next[rec.ID] = rt
+			continue
+		}
+		rt.cfg = cfg
+		switch rec.Kind {
+		case storageBackendKindS3:
+			svc, err := a.newS3ServiceForBackend(cfg)
+			if err != nil {
+				rt.initErr = err
+				log.Printf("storage backend #%d (%s) S3 init failed: %v", rec.ID, rec.Name, err)
+			} else {
+				rt.s3 = svc
+			}
+		case storageBackendKindSMB:
+			svc, err := newSMBService(smbBackendConfig{
+				Host: cfg.Host, Port: cfg.Port, Share: cfg.Share, BasePath: cfg.BasePath,
+				Username: cfg.Username, Password: cfg.Password, Domain: cfg.Domain,
+			}, rec.ID)
+			if err != nil {
+				rt.initErr = err
+				log.Printf("storage backend #%d (%s) SMB init failed: %v", rec.ID, rec.Name, err)
+			} else {
+				rt.smb = svc
+			}
+		}
+		next[rec.ID] = rt
+	}
+	a.backendsMu.Lock()
+	old := a.backends
+	a.backends = next
+	a.backendsMu.Unlock()
+	for _, rt := range old {
+		if rt.smb != nil {
+			rt.smb.close()
+		}
+	}
+	return nil
+}
+
+func (a *App) newS3ServiceForBackend(cfg StorageBackendConfig) (*s3Service, error) {
+	scfg := a.cfg
+	scfg.S3Endpoint = cfg.Endpoint
+	scfg.S3Region = cfg.Region
+	scfg.S3Bucket = cfg.Bucket
+	scfg.S3Prefix = normalizeObjectPrefix(cfg.Prefix)
+	scfg.S3AccessKey = cfg.AccessKey
+	scfg.S3SecretKey = cfg.SecretKey
+	scfg.S3PathStyle = cfg.usesPathStyle()
+	return newS3Service(scfg)
+}
+
+func (a *App) backendRuntimeByID(id int64) (*backendRuntime, bool) {
+	a.backendsMu.RLock()
+	rt, ok := a.backends[id]
+	a.backendsMu.RUnlock()
+	return rt, ok
+}
+
+// resolveS3Target resolves backendID 0 (the environment-configured S3 backend)
+// or an online-managed S3 backend record.
+func (a *App) resolveS3Target(backendID int64) (*s3Target, error) {
+	if backendID <= 0 {
+		if a.s3 == nil || !a.cfg.s3Configured() {
+			return nil, errObjectStorageNotConfigured
+		}
+		return &s3Target{
+			svc:           a.s3,
+			backendID:     0,
+			backendName:   "default-s3",
+			bucket:        a.cfg.S3Bucket,
+			defaultPrefix: normalizeObjectPrefix(a.cfg.S3Prefix),
+		}, nil
+	}
+	rt, ok := a.backendRuntimeByID(backendID)
+	if !ok {
+		return nil, errStorageBackendNotFound
+	}
+	if rt.rec.Kind != storageBackendKindS3 {
+		return nil, errStorageBackendNotFound
+	}
+	if !rt.rec.Enabled {
+		return nil, errStorageBackendDisabled
+	}
+	if rt.initErr != nil || rt.s3 == nil {
+		return nil, fmt.Errorf("%w: %v", errStorageUnavailable, rt.initErr)
+	}
+	return &s3Target{
+		svc:           rt.s3,
+		backendID:     rt.rec.ID,
+		backendName:   rt.rec.Name,
+		bucket:        rt.cfg.Bucket,
+		defaultPrefix: normalizeObjectPrefix(rt.cfg.Prefix),
+	}, nil
+}
+
+func (a *App) resolveSMBTarget(backendID int64) (*smbTarget, error) {
+	if backendID <= 0 {
+		return nil, errStorageBackendNotFound
+	}
+	rt, ok := a.backendRuntimeByID(backendID)
+	if !ok {
+		return nil, errStorageBackendNotFound
+	}
+	if rt.rec.Kind != storageBackendKindSMB {
+		return nil, errStorageBackendNotFound
+	}
+	if !rt.rec.Enabled {
+		return nil, errStorageBackendDisabled
+	}
+	if rt.initErr != nil || rt.smb == nil {
+		return nil, fmt.Errorf("%w: %v", errStorageUnavailable, rt.initErr)
+	}
+	return &smbTarget{svc: rt.smb, backendID: rt.rec.ID, backendName: rt.rec.Name}, nil
+}
+
+func canonicalSMBRoot(backendID int64, rel string) string {
+	rel = strings.Trim(normalizeExtensionPath(rel), "/")
+	root := "smb://" + strconv.FormatInt(backendID, 10)
+	if rel == "" {
+		return root
+	}
+	return root + "/" + rel
+}
+
+func canonicalSMBWebRoot(backendID int64, rel, webPrefix string) string {
+	root := canonicalSMBRoot(backendID, rel)
+	webPrefix = normalizeObjectPrefix(webPrefix)
+	if webPrefix == "" {
+		return root
+	}
+	return root + "/" + webPrefix
+}
+
+func parseSMBRef(ref string) (backendID int64, rel string, ok bool) {
+	ref = strings.TrimSpace(ref)
+	if len(ref) < 6 || !strings.EqualFold(ref[:6], "smb://") {
+		return 0, "", false
+	}
+	rest := strings.TrimLeft(ref[6:], "/")
+	if rest == "" {
+		return 0, "", false
+	}
+	idPart := rest
+	if i := strings.IndexByte(rest, '/'); i >= 0 {
+		idPart = rest[:i]
+		rel = normalizeExtensionPath(rest[i+1:])
+	}
+	id, err := strconv.ParseInt(idPart, 10, 64)
+	if err != nil || id <= 0 {
+		return 0, "", false
+	}
+	return id, rel, true
+}
+
+func isSMBRootPath(p string) bool {
+	return strings.HasPrefix(strings.ToLower(strings.TrimSpace(p)), "smb://")
+}
+
+func (a *App) writeBackendResolveError(w http.ResponseWriter, err error) {
+	switch {
+	case errors.Is(err, errObjectStorageNotConfigured):
+		writeError(w, 400, "对象存储未配置")
+	case errors.Is(err, errStorageBackendNotFound):
+		writeError(w, 404, "存储后端不存在")
+	case errors.Is(err, errStorageBackendDisabled):
+		writeError(w, 400, "存储后端已停用")
+	default:
+		writeError(w, 503, "存储后端暂时不可用")
+	}
+}
+
+func (a *App) backendName(id int64) string {
+	if id <= 0 {
+		return "default-s3"
+	}
+	if rt, ok := a.backendRuntimeByID(id); ok {
+		return rt.rec.Name
+	}
+	return ""
+}

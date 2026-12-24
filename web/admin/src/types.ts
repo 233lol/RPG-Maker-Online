@@ -40,7 +40,8 @@ export interface GameSummary {
   tags: string;
   enabled: boolean;
   access_mode?: "public" | "restricted" | string;
-  storage_kind?: "local" | "s3" | "pack" | "tar" | "zip" | "7z" | string;
+  storage_kind?: "local" | "s3" | "smb" | "pack" | "tar" | "zip" | "7z" | string;
+  storage_backend_id?: number;
   smb?: boolean;
   has_icon: boolean;
   favorite: boolean;
@@ -171,10 +172,11 @@ export interface GameFull {
   tags: string;
   enabled: boolean;
   access_mode?: string;
-  storage_kind?: "local" | "s3" | "pack" | "tar" | "zip" | "7z" | string;
+  storage_kind?: "local" | "s3" | "smb" | "pack" | "tar" | "zip" | "7z" | string;
   s3_bucket?: string;
   s3_prefix?: string;
   web_prefix?: string;
+  storage_backend_id?: number;
   created_at: number;
   updated_at: number;
 }
@@ -348,9 +350,11 @@ export interface Candidate {
   game_id?: number;
   game_key?: string;
   directory: string;
-  storage_kind?: "local" | "s3" | "pack" | "tar" | "zip" | "7z" | string;
+  storage_kind?: "local" | "s3" | "smb" | "pack" | "tar" | "zip" | "7z" | string;
   s3_bucket?: string;
   s3_prefix?: string;
+  storage_backend_id?: number;
+  storage_backend_name?: string;
 }
 
 export interface PackJob {
@@ -428,6 +432,9 @@ export interface S3UploadJob {
   bucket: string;
   prefix: string;
   target_url: string;
+  backend_id?: number;
+  backend_kind?: string;
+  backend_name?: string;
   total_files: number;
   total_bytes: number;
   processed_files: number;
@@ -439,6 +446,55 @@ export interface S3UploadJob {
   error?: string;
   started_at: number;
   finished_at?: number;
+}
+
+export interface StorageBackendView {
+  id: number;
+  name: string;
+  kind: "s3" | "smb" | string;
+  enabled: boolean;
+  endpoint?: string;
+  region?: string;
+  bucket?: string;
+  prefix?: string;
+  access_key?: string;
+  path_style?: boolean;
+  has_secret_key?: boolean;
+  host?: string;
+  port?: number;
+  share?: string;
+  base_path?: string;
+  username?: string;
+  domain?: string;
+  has_password?: boolean;
+  game_count: number;
+  created_at: number;
+  updated_at: number;
+}
+
+export interface StorageBackendInput {
+  name: string;
+  kind: "s3" | "smb";
+  enabled: boolean;
+  endpoint?: string;
+  region?: string;
+  bucket?: string;
+  prefix?: string;
+  access_key?: string;
+  secret_key?: string;
+  path_style?: boolean;
+  host?: string;
+  port?: number;
+  share?: string;
+  base_path?: string;
+  username?: string;
+  password?: string;
+  domain?: string;
+}
+
+export interface StorageBackendCheck {
+  ok: boolean;
+  error?: string;
 }
 
 export interface GameListResponse {

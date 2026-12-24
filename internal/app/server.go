@@ -33,6 +33,9 @@ type App struct {
 	registerAttempts      map[string][]time.Time
 	s3                    *s3Service
 	backupS3              *s3Service
+	backendsMu            sync.RWMutex
+	backends              map[int64]*backendRuntime
+	secretCipher          *secretCipher
 	backupMu              sync.Mutex
 	backupState           backupRuntimeState
 	uploadMu              sync.Mutex
@@ -75,6 +78,13 @@ func (a *App) clearGameCaches() {
 	if a.s3 != nil {
 		a.s3.clearCaches()
 	}
+	a.backendsMu.RLock()
+	for _, rt := range a.backends {
+		if rt.s3 != nil {
+			rt.s3.clearCaches()
+		}
+	}
+	a.backendsMu.RUnlock()
 	if a.packCache != nil {
 		a.packCache.clear()
 	}
@@ -148,6 +158,15 @@ func NewApp(cfg Config, store *Store) (*App, error) {
 			return nil, fmt.Errorf("backup S3 service: %w", err)
 		}
 		a.backupS3 = svc
+	}
+	cipher, err := loadSecretCipher(cfg.DataDir)
+	if err != nil {
+		return nil, fmt.Errorf("storage secrets: %w", err)
+	}
+	a.secretCipher = cipher
+	a.backends = map[int64]*backendRuntime{}
+	if err := a.reloadBackends(); err != nil {
+		log.Printf("load storage backends failed: %v", err)
 	}
 	idx, err := fs.ReadFile(a.web, "index.html")
 	if err != nil {
