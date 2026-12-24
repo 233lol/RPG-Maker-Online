@@ -214,6 +214,7 @@ type packRuntimeCache struct {
 	files          *lruCache[string, []byte]
 	blocks         *lruCache[string, []byte]
 	blockSkip      *lruCache[string, struct{}]
+	sevenz         *lruCache[string, *sevenzipArchive]
 	indexFlight    flightGroup[*packIndex]
 	fileFlight     flightGroup[[]byte]
 
@@ -235,6 +236,7 @@ func newPackRuntimeCache(cfg Config) *packRuntimeCache {
 		files:              newLRUCache[string, []byte](8192, totalBytes, cfg.s3CacheTTL()),
 		blocks:             newLRUCache[string, []byte](4096, blockBytes, cfg.s3CacheTTL()),
 		blockSkip:          newLRUCache[string, struct{}](8192, 0, cfg.s3CacheTTL()),
+		sevenz:             newLRUCache[string, *sevenzipArchive](64, 0, cfg.s3CacheTTL()),
 		readAheadBlockSize: cfg.packReadAheadBlockSize(),
 		decoders:           map[string]*sync.Pool{},
 	}
@@ -284,6 +286,9 @@ func (c *packRuntimeCache) clear() {
 	}
 	if c.blockSkip != nil {
 		c.blockSkip.Clear()
+	}
+	if c.sevenz != nil {
+		c.sevenz.Clear()
 	}
 	c.decoderMu.Lock()
 	c.decoders = map[string]*sync.Pool{}
@@ -823,6 +828,7 @@ type packGameFS struct {
 	identity        string
 	cachedFileLimit int64
 	loadIndexFunc   func(context.Context) (*packIndex, error)
+	openEntryFunc   func(context.Context, *packIndex, *packEntry, int64, int64) (io.ReadCloser, error)
 }
 
 func newPackGameFS(src packSource, cache *packRuntimeCache, webPrefix string, cachedFileLimit int64) *packGameFS {
@@ -938,6 +944,9 @@ func (p *packGameFS) openEntry(ctx context.Context, idx *packIndex, e *packEntry
 	}
 	if length < 0 || offset+length > e.Size {
 		length = e.Size - offset
+	}
+	if p.openEntryFunc != nil {
+		return p.openEntryFunc(ctx, idx, e, offset, length)
 	}
 	if e.Method == packMethodStore {
 		return p.openSourceRange(ctx, idx, e.Offset+offset, length)

@@ -33,7 +33,10 @@ const storageKind = computed(() => props.detail.game.storage_kind || "local");
 const isS3 = computed(() => storageKind.value === "s3");
 const isPack = computed(() => storageKind.value === "pack");
 const isTar = computed(() => storageKind.value === "tar");
-const isArchive = computed(() => isPack.value || isTar.value);
+const isZip = computed(() => storageKind.value === "zip");
+const is7z = computed(() => storageKind.value === "7z");
+const isZipOr7z = computed(() => isZip.value || is7z.value);
+const isArchive = computed(() => isPack.value || isTar.value || isZipOr7z.value);
 const isSmbLocal = computed(() => {
   const p = props.detail.game.root_path || "";
   return storageKind.value === "local" && /^[\\/]{2}/.test(p) && !/^[\\/]{2}[?.][\\/]/.test(p);
@@ -46,9 +49,13 @@ const storageKindLabel = computed(() =>
       ? t("压缩包")
       : isTar.value
         ? t("TAR 压缩包")
-        : isSmbLocal.value
-          ? t("SMB 网络共享")
-          : t("本地目录")
+        : isZip.value
+          ? t("ZIP 压缩包")
+          : is7z.value
+            ? t("7Z 压缩包")
+            : isSmbLocal.value
+              ? t("SMB 网络共享")
+              : t("本地目录")
 );
 const packActive = computed(() => packJob.value?.status === "running");
 const packDone = computed(() => packJob.value?.status === "done");
@@ -62,7 +69,15 @@ const uploadPercent = computed(() => {
   return Math.min(100, Math.round((j.processed_files / j.total_files) * 100));
 });
 const targetUploadURL = computed(() => {
-  const object = isPack.value ? `${props.detail.game.key}.rmopk` : isTar.value ? `${props.detail.game.key}.tar` : props.detail.game.key;
+  const object = isPack.value
+    ? `${props.detail.game.key}.rmopk`
+    : isTar.value
+      ? `${props.detail.game.key}.tar`
+      : isZip.value
+        ? `${props.detail.game.key}.zip`
+        : is7z.value
+          ? `${props.detail.game.key}.7z`
+          : props.detail.game.key;
   const prefix = [s3Prefix.value.replace(/^\/+|\/+$/g, ""), object].filter(Boolean).join("/");
   return `s3://${s3Bucket.value}/${prefix}`;
 });
@@ -176,6 +191,12 @@ const packConfirmMessage = computed(() => {
   }
   if (isTar.value) {
     return t("将把本地 .tar 压缩包重新打包为 .rmopk 并切换到压缩包存储；原 .tar 文件会保留。");
+  }
+  if (isZipOr7z.value && packOnS3.value) {
+    return t("将从对象存储中的 .zip / .7z 压缩包重新打包为 .rmopk 单个对象并切换到压缩包读取；原压缩包对象会保留。");
+  }
+  if (isZipOr7z.value) {
+    return t("将把本地 .zip / .7z 压缩包重新打包为 .rmopk 并切换到压缩包存储；原压缩包文件会保留。");
   }
   return t(
     "将把本地游戏目录打包为 .rmopk 文件（跳过 save/、cheat-settings/ 与隐藏/节点模块）并切换到压缩包存储。原目录会完整保留但切换后不再读取；“导入原目录存档”会不可用。"
@@ -656,6 +677,9 @@ watch(
     </p>
     <p v-else-if="isTar" class="storage-switch-note">
       {{ t("该游戏当前从本地 .tar 压缩包读取文件资源；云端存档仍保存在服务器数据库中。") }}
+    </p>
+    <p v-else-if="isZipOr7z" class="storage-switch-note">
+      {{ t("该游戏当前从本地 .zip / .7z 压缩包读取文件资源；云端存档仍保存在服务器数据库中。") }}
     </p>
     <p v-else-if="!s3Configured" class="storage-switch-note">
       {{ t("对象存储未配置，无法上传或登记 S3 游戏；本地游戏不受影响。") }}

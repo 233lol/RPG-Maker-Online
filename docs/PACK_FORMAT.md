@@ -12,6 +12,7 @@
 | `game_pack.go` | `packSource`（本地/S3 Range）、`packGameFS`、索引与解码缓存 |
 | `pack_dict.go` | 按游戏文本采样并训练每游戏 zstd 字典 |
 | `game_tar.go` | 直接读取 `.tar`：按 1MiB 窗口扫描 header/Seek 跳过数据、复用 `packGameFS` 读取 |
+| `game_archive.go` | 直接读取 `.zip` / `.7z`：解析中央目录/7z 头建立索引，本地文件或 S3 范围读取后按条目流式解压 |
 | `pack_build.go` | 目录/zip/7z/tar/tar.gz/tar.zst/tar.bz2 转 `.rmopk`，跳过规则与包装目录剥离 |
 | `pack_convert.go` | 管理端“转换为压缩包”后台任务 |
 | `pack_cli.go` / `pack_verify.go` | `rmo pack` 离线命令与 `verify` 完整性校验 |
@@ -228,6 +229,16 @@ RMO_S3_ENDPOINT=https://s3.example.com RMO_S3_ACCESS_KEY=... RMO_S3_SECRET_KEY=.
 - 管理端可本地扫描 `.tar` 或对象存储扫描前缀中的 `.tar` 对象并登记；本地 tar 也可“上传到对象存储”为单个 `<key>.tar` 对象。详情页显示“TAR 压缩包”，本地 tar 和 S3 tar 都可直接使用“转换为压缩包”转成 `.rmopk`（转换后去掉包装前缀为标准 `.rmopk`）；S3 tar 在线转换会先把对象顺序流式下载到本地临时文件，再本地两遍解析并生成/上传 S3 单对象 `.rmopk`（原 `.tar` 对象保留），无需再下载后使用离线 `rmo pack` 命令；转换前会检查 `-pack-dir` 所在磁盘剩余空间（需要约 tar 大小 + 64 MiB），空间不足时会失败并提示，可通过 `-pack-dir` 更换临时目录。
 - 仅支持未压缩 `.tar`；`.tar.gz`/`.tar.zst` 无法直接随机定位，仍需先转换为 `.rmopk`（`rmo pack` 已支持作为输入格式）。
 - 性能：本地基准中 `TarDirect` 与 `PackStore`/`LocalDir` 同档（小文件 ~18µs、4MiB ~1.95ms、64KB Range ~28µs），而基准内绕过通用层的简化 `Tar` 适配器更快；详见 4.1 节两条 TAR 行。S3 上 tar 直接读取与 pack 相同受单对象 Range GET 延迟影响，且没有 zstd 压缩选项。
+
+### 3.5 直接读取 `.zip` / `.7z`（无需转换）
+
+除转换为 `.rmopk` 外，`.zip` 与 `.7z` 也可直接扫描、登记、刷新和运行（本地文件路径或 S3 单对象 `s3://bucket/key.zip` / `key.7z`）：
+
+- 存储类型分别为 `storage_kind=zip` / `storage_kind=7z`，同样把包装目录前缀并入 `web_prefix`，跳过 `save/`、`cheat-settings/`、隐藏项与 `node_modules/` 等。
+- `.zip` 解析中央目录建立条目索引；`store` 条目直接按压缩数据偏移 Range 读取，`deflate` 条目按需流式解压（支持 `X-Range` 请求：解压并丢弃前缀后只返回所需区间）；不支持加密或非 Store/Deflate 压缩的条目。
+- `.7z` 通过纯 Go `github.com/bodgit/sevenzip` 读取器解析头和条目元数据，按条目流式解压（不支持密码保护的 7z）；S3 上会缓存已解析的 7z 读取器并复用范围读取窗口。
+- 本地 `.zip` / `.7z` 可像 `.tar` 一样“上传到对象存储”为单个 `<key>.zip` / `<key>.7z` 对象，并可一键“转换为压缩包”生成标准 `.rmopk`（去掉包装前缀；S3 对象会先下载到临时文件转换，原对象保留）。
+- `.zip`/`.7z` 直接运行不需要额外磁盘空间，但条目压缩仍在读取时解压；需要更低读取开销或长期运行时建议转换为 `.rmopk`。
 
 ---
 
@@ -535,9 +546,9 @@ go test -run '^$' -bench '^BenchmarkS3RealGameRead$' -benchmem -benchtime=1s -co
 
 - `.rmopk` 为只读不可变容器；更新游戏需要重新打包并替换/重新上传，切换后旧会话会随缓存清理/下一次请求读取新包。
 - 不支持加密包、嵌套 `.rmopk`、加密 7z（纯 Go 7z 读取器不支持密码，转换会报错）以及 `.rar`；其他格式请先用 7-Zip 等工具转为 zip/7z/tar 再执行 `rmo pack`。
-- `.tar` 仅支持未压缩归档直接读取（不能直接随机读 `.tar.gz`/`.tar.zst`）；压缩 tar 请转为 `.rmopk`。
+- `.tar` 仅支持未压缩归档直接读取（不能直接随机读 `.tar.gz`/`.tar.zst`）；压缩 tar 请转为 `.rmopk`。`.zip` 直接读取仅支持 Store/Deflate 且不支持加密条目；加密 7z 无法直接读取。
 - `zstd` 条目 Range 读取只解压目标分块（默认单块最多 256 KiB 原始数据，大条目自动使用 512 KiB 块），分块表在索引中，S3 上也不再有额外的分块头/表前缀请求；大媒体仍建议保持 store（默认策略已保证媒体不压缩）。
 - 运行期不修改原游戏目录；托管在包内的 `save/` 会被忽略，云端存档仍保存在数据库。
 - 从本地目录切换到压缩包后，“导入原目录存档”不可用；需要保留桌面存档时请在转换前导入。
-- 网页端支持直接在“游戏管理”上传外部 zip/7z/tar（含 tar.gz/tgz/tar.zst/tar.bz2 等）压缩包创建游戏，服务端会转换为 `.rmopk` 并登记；上传使用分片断点续传（服务端保存偏移、支持主动取消、默认 24 小时过期），客户端先计算 SHA-256 并在完成时由服务端校验整个归档，支持网络中断/页面刷新/服务重启后继续未完成的上传；大小上限由 `-max-archive-upload-mb` 配置（默认 `4096` MiB），且不支持 `.rar` 与加密 7z。网页端也支持把 S3 目录型游戏与 S3 tar 在线转换为 S3 单对象 `.rmopk`（原对象保留）。
+- 网页端支持直接在“游戏管理”上传外部 zip/7z/tar（含 tar.gz/tgz/tar.zst/tar.bz2 等）压缩包创建游戏，服务端会转换为 `.rmopk` 并登记；上传使用分片断点续传（服务端保存偏移、支持主动取消、默认 24 小时过期），客户端先计算 SHA-256 并在完成时由服务端校验整个归档，支持网络中断/页面刷新/服务重启后继续未完成的上传；大小上限由 `-max-archive-upload-mb` 配置（默认 `4096` MiB），且不支持 `.rar` 与加密 7z。网页端也支持把 S3 目录型游戏与 S3 压缩包（tar/zip/7z）在线转换为 S3 单对象 `.rmopk`（原对象保留）。
 - 分片上传会话与已接收偏移持久化在数据库表 `archive_upload_sessions` 中（临时文件位于 `<data>/archive-uploads/`），服务重启后会自动恢复未过期会话，启动时会清理未关联会话的遗留目录，周期清理任务会回收超过 24 小时的目录与会话；打包/转换任务状态仍保存在进程内存中，服务重启后需重新发起（已完成的存储切换结果保存在数据库）。

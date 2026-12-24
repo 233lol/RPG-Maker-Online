@@ -121,6 +121,8 @@ func storageKindLocal() string { return "local" }
 func storageKindS3() string    { return "s3" }
 func storageKindPack() string  { return "pack" }
 func storageKindTar() string   { return "tar" }
+func storageKindZip() string   { return "zip" }
+func storageKind7z() string    { return "7z" }
 
 func normalizeStorageKind(kind string) string {
 	switch strings.ToLower(strings.TrimSpace(kind)) {
@@ -130,16 +132,20 @@ func normalizeStorageKind(kind string) string {
 		return storageKindPack()
 	case storageKindTar():
 		return storageKindTar()
+	case storageKindZip():
+		return storageKindZip()
+	case storageKind7z():
+		return storageKind7z()
 	default:
 		return storageKindLocal()
 	}
 }
 
 // isArchiveStorageKind reports whether the game is read from a single archive
-// file/object (custom .rmopk pack or directly-read .tar).
+// file/object (custom .rmopk pack or directly-read .tar/.zip/.7z).
 func isArchiveStorageKind(kind string) bool {
 	k := normalizeStorageKind(kind)
-	return k == storageKindPack() || k == storageKindTar()
+	return k == storageKindPack() || k == storageKindTar() || k == storageKindZip() || k == storageKind7z()
 }
 
 func isPackRootPath(root string) bool {
@@ -433,10 +439,7 @@ func (a *App) gameStorageFor(g Game) (gameFS, error) {
 				fileLimit = a.cfg.s3CacheEntryLimit()
 			}
 			src := newS3PackSource(a.s3, bucket, key)
-			if kind == storageKindTar() {
-				return newTarGameFS(src, a.packCache, webPrefix, fileLimit), nil
-			}
-			return newPackGameFS(src, a.packCache, webPrefix, fileLimit), nil
+			return newArchiveGameFSForKind(kind, src, a.packCache, webPrefix, fileLimit), nil
 		}
 		if st, err := os.Stat(root); err != nil || !st.Mode().IsRegular() {
 			return nil, errGameFileNotFound
@@ -446,10 +449,7 @@ func (a *App) gameStorageFor(g Game) (gameFS, error) {
 		if limit := a.cfg.s3CacheEntryLimit(); limit > 0 && limit < fileLimit {
 			fileLimit = limit
 		}
-		if kind == storageKindTar() {
-			return newTarGameFS(src, a.packCache, webPrefix, fileLimit), nil
-		}
-		return newPackGameFS(src, a.packCache, webPrefix, fileLimit), nil
+		return newArchiveGameFSForKind(kind, src, a.packCache, webPrefix, fileLimit), nil
 	}
 	if normalizeStorageKind(g.StorageKind) == storageKindS3() {
 		if a.s3 == nil || !a.cfg.s3Configured() {

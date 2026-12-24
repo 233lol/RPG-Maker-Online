@@ -226,11 +226,11 @@ func (a *App) buildCandidate(dir string) (GameCandidate, bool) {
 		return GameCandidate{}, false
 	}
 	if st.Mode().IsRegular() {
-		switch strings.ToLower(filepath.Ext(root)) {
-		case ".rmopk":
+		switch directArchiveKindForPath(root) {
+		case storageKindPack():
 			return a.buildPackCandidate(root)
-		case ".tar":
-			return a.buildTarCandidate(root)
+		case storageKindTar(), storageKindZip(), storageKind7z():
+			return a.buildDirectArchiveCandidate(root, directArchiveKindForPath(root))
 		}
 		return GameCandidate{}, false
 	}
@@ -288,8 +288,13 @@ func (a *App) buildPackCandidate(root string) (GameCandidate, bool) {
 }
 
 func (a *App) buildTarCandidate(root string) (GameCandidate, bool) {
-	gfs := newTarGameFS(newLocalPackSource(root), a.packCache, "", 0)
-	meta, ok, err := detectTarGameFS(context.Background(), gfs, filepath.Base(root))
+	return a.buildDirectArchiveCandidate(root, storageKindTar())
+}
+
+func (a *App) buildDirectArchiveCandidate(root, kind string) (GameCandidate, bool) {
+	kind = normalizeStorageKind(kind)
+	gfs := newArchiveGameFSForKind(kind, newLocalPackSource(root), a.packCache, "", 0)
+	meta, ok, err := detectDirectArchiveGameFS(context.Background(), gfs, filepath.Base(root))
 	if err != nil || !ok {
 		return GameCandidate{}, false
 	}
@@ -303,7 +308,7 @@ func (a *App) buildTarCandidate(root string) (GameCandidate, bool) {
 		IconPath:    meta.IconPath,
 		HasIcon:     meta.HasIcon,
 		Directory:   meta.Directory,
-		StorageKind: storageKindTar(),
+		StorageKind: kind,
 	}
 	if g, err := a.store.GetGameByRoot(root); err == nil {
 		c.Already = true
@@ -314,13 +319,18 @@ func (a *App) buildTarCandidate(root string) (GameCandidate, bool) {
 }
 
 func (a *App) buildS3TarCandidateCtx(ctx context.Context, bucket, key string) (GameCandidate, bool) {
+	return a.buildS3DirectArchiveCandidateCtx(ctx, bucket, key, storageKindTar())
+}
+
+func (a *App) buildS3DirectArchiveCandidateCtx(ctx context.Context, bucket, key, kind string) (GameCandidate, bool) {
 	if a.s3 == nil || !a.cfg.s3Configured() {
 		return GameCandidate{}, false
 	}
+	kind = normalizeStorageKind(kind)
 	rootURL := canonicalS3Root(bucket, key)
 	src := newS3PackSource(a.s3, bucket, key)
-	gfs := newTarGameFS(src, a.packCache, "", a.cfg.s3CacheEntryLimit())
-	meta, ok, err := detectTarGameFS(ctx, gfs, path.Base(key))
+	gfs := newArchiveGameFSForKind(kind, src, a.packCache, "", a.cfg.s3CacheEntryLimit())
+	meta, ok, err := detectDirectArchiveGameFS(ctx, gfs, path.Base(key))
 	if err != nil || !ok {
 		return GameCandidate{}, false
 	}
@@ -334,7 +344,7 @@ func (a *App) buildS3TarCandidateCtx(ctx context.Context, bucket, key string) (G
 		IconPath:    meta.IconPath,
 		HasIcon:     meta.HasIcon,
 		Directory:   meta.Directory,
-		StorageKind: storageKindTar(),
+		StorageKind: kind,
 	}
 	if g, err := a.store.GetGameByRoot(rootURL); err == nil {
 		c.Already = true
@@ -473,7 +483,7 @@ func (a *App) ScanGames(rootPath string) ([]GameCandidate, error) {
 			return nil
 		}
 		low := strings.ToLower(d.Name())
-		if strings.HasPrefix(low, ".") || (!strings.HasSuffix(low, ".rmopk") && !strings.HasSuffix(low, ".tar")) {
+		if strings.HasPrefix(low, ".") || directArchiveKindForPath(low) == "" {
 			return nil
 		}
 		if !d.Type().IsRegular() {
@@ -527,6 +537,8 @@ func (a *App) ScanS3Games(prefix string) ([]GameCandidate, error) {
 		children  []string
 		packs     []GameCandidate
 		tars      []GameCandidate
+		zips      []GameCandidate
+		sevens    []GameCandidate
 		err       error
 	}
 	runLevel := func(nodes []string, depth int) ([]scanNodeResult, error) {
@@ -562,14 +574,15 @@ func (a *App) ScanS3Games(prefix string) ([]GameCandidate, error) {
 					if p != "" {
 						listPrefix = p + "/"
 					}
-					children, packKeys, tarKeys, err := a.s3.listChildPrefixesAndArchives(ctx, bucket, listPrefix)
+					listing, err := a.s3.listChildPrefixesAndArchives(ctx, bucket, listPrefix)
 					if err != nil {
 						results[idx].err = err
 						continue
 					}
-					if len(packKeys) > 0 {
-						packs := make([]GameCandidate, 0, len(packKeys))
-						for _, key := range packKeys {
+					children := listing.Prefixes
+					if len(listing.Packs) > 0 {
+						packs := make([]GameCandidate, 0, len(listing.Packs))
+						for _, key := range listing.Packs {
 							if ctx.Err() != nil {
 								break
 							}
@@ -579,17 +592,41 @@ func (a *App) ScanS3Games(prefix string) ([]GameCandidate, error) {
 						}
 						results[idx].packs = packs
 					}
-					if len(tarKeys) > 0 {
-						tars := make([]GameCandidate, 0, len(tarKeys))
-						for _, key := range tarKeys {
+					if len(listing.Tars) > 0 {
+						tars := make([]GameCandidate, 0, len(listing.Tars))
+						for _, key := range listing.Tars {
 							if ctx.Err() != nil {
 								break
 							}
-							if c, ok := a.buildS3TarCandidateCtx(ctx, bucket, key); ok {
+							if c, ok := a.buildS3DirectArchiveCandidateCtx(ctx, bucket, key, storageKindTar()); ok {
 								tars = append(tars, c)
 							}
 						}
 						results[idx].tars = tars
+					}
+					if len(listing.Zips) > 0 {
+						zips := make([]GameCandidate, 0, len(listing.Zips))
+						for _, key := range listing.Zips {
+							if ctx.Err() != nil {
+								break
+							}
+							if c, ok := a.buildS3DirectArchiveCandidateCtx(ctx, bucket, key, storageKindZip()); ok {
+								zips = append(zips, c)
+							}
+						}
+						results[idx].zips = zips
+					}
+					if len(listing.Sevens) > 0 {
+						sevens := make([]GameCandidate, 0, len(listing.Sevens))
+						for _, key := range listing.Sevens {
+							if ctx.Err() != nil {
+								break
+							}
+							if c, ok := a.buildS3DirectArchiveCandidateCtx(ctx, bucket, key, storageKind7z()); ok {
+								sevens = append(sevens, c)
+							}
+						}
+						results[idx].sevens = sevens
 					}
 					filtered := make([]string, 0, len(children))
 					for _, child := range children {
@@ -650,6 +687,18 @@ func (a *App) ScanS3Games(prefix string) ([]GameCandidate, error) {
 					out = append(out, tc)
 				}
 			}
+			for _, zc := range res.zips {
+				if !seen[zc.Path] {
+					seen[zc.Path] = true
+					out = append(out, zc)
+				}
+			}
+			for _, sc := range res.sevens {
+				if !seen[sc.Path] {
+					seen[sc.Path] = true
+					out = append(out, sc)
+				}
+			}
 			if res.ok {
 				if !seen[res.candidate.Path] {
 					seen[res.candidate.Path] = true
@@ -702,12 +751,11 @@ func validSaveName(name string) bool {
 func (a *App) RegisterGame(dir string) (Game, GameCandidate, error) {
 	trimmed := strings.TrimSpace(dir)
 	if strings.HasPrefix(strings.ToLower(trimmed), "s3://") {
-		low := strings.ToLower(trimmed)
-		if strings.HasSuffix(low, ".rmopk") {
+		switch directArchiveKindForPath(trimmed) {
+		case storageKindPack():
 			return a.registerS3ArchiveGame(trimmed, storageKindPack())
-		}
-		if strings.HasSuffix(low, ".tar") {
-			return a.registerS3ArchiveGame(trimmed, storageKindTar())
+		case storageKindTar(), storageKindZip(), storageKind7z():
+			return a.registerS3ArchiveGame(trimmed, directArchiveKindForPath(trimmed))
 		}
 		return a.registerS3Game(dir)
 	}
@@ -781,10 +829,10 @@ func (a *App) registerS3ArchiveGame(ref, kind string) (Game, GameCandidate, erro
 	defer cancel()
 	var c GameCandidate
 	var found bool
-	if kind == storageKindTar() {
-		c, found = a.buildS3TarCandidateCtx(ctx, bucket, key)
-	} else {
+	if normalizeStorageKind(kind) == storageKindPack() {
 		c, found = a.buildS3PackCandidateCtx(ctx, bucket, key)
+	} else {
+		c, found = a.buildS3DirectArchiveCandidateCtx(ctx, bucket, key, kind)
 	}
 	if !found {
 		return Game{}, c, errors.New("未在该对象检测到 RPG Maker MV / MZ 游戏压缩包")
@@ -904,16 +952,17 @@ func (a *App) RefreshGame(id int64) (Game, error) {
 			a.packCache.clear()
 		}
 		detectArchive := func(ctx context.Context, src packSource, dirName string) (bool, error) {
-			if kind == storageKindTar() {
-				m, found, err := detectTarGameFS(ctx, newTarGameFS(src, a.packCache, "", a.cfg.s3CacheEntryLimit()), dirName)
-				if err != nil {
-					return false, err
-				}
-				meta, ok = m, found
-				return found, nil
+			gfs := newArchiveGameFSForKind(kind, src, a.packCache, "", a.cfg.s3CacheEntryLimit())
+			if kind == storageKindPack() {
+				meta, ok = detectGameFS(ctx, gfs, dirName)
+				return ok, nil
 			}
-			meta, ok = detectGameFS(ctx, newPackGameFS(src, a.packCache, "", a.cfg.s3CacheEntryLimit()), dirName)
-			return ok, nil
+			m, found, err := detectDirectArchiveGameFS(ctx, gfs, dirName)
+			if err != nil {
+				return false, err
+			}
+			meta, ok = m, found
+			return found, nil
 		}
 		if isPackRootPath(g.RootPath) {
 			if a.s3 == nil || !a.cfg.s3Configured() {

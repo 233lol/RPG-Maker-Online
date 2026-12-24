@@ -222,11 +222,5 @@ func detectTarRootPrefix(idx *packIndex) string {
 }
 
 func detectTarGameFS(ctx context.Context, gfs *packGameFS, directoryName string) (scannedMeta, bool, error) {
-	idx, err := loadTarIndex(ctx, gfs.src, gfs.cache)
-	if err != nil {
-		return scannedMeta{}, false, err
-	}
-	prefix := detectTarRootPrefix(idx)
-	meta, ok := detectGameFSAtRoot(ctx, gfs, directoryName, prefix)
-	return meta, ok, nil
+	return detectDirectArchiveGameFS(ctx, gfs, directoryName)
 }

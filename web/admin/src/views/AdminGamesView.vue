@@ -683,7 +683,7 @@ async function onRestoreFileSelected(ev: Event) {
         <p class="eyebrow">ADMIN · GAMES</p>
         <h1>{{ t("游戏管理") }}</h1>
         <p class="sub">
-          {{ t("扫描服务器上的 RPG Maker MV / MZ 游戏目录或 .rmopk / .tar 压缩包并原地只读登记；原始游戏目录不会被复制或修改。") }}
+          {{ t("扫描服务器上的 RPG Maker MV / MZ 游戏目录或 .rmopk / .tar / .zip / .7z 压缩包并原地只读登记；原始游戏目录不会被复制或修改。") }}
         </p>
       </div>
       <div class="backup-actions">
@@ -894,7 +894,7 @@ async function onRestoreFileSelected(ev: Event) {
                 class="storage-pill"
                 :class="{
                   s3: row.storage_kind === 's3',
-                  pack: row.storage_kind === 'pack' || row.storage_kind === 'tar',
+                  pack: row.storage_kind === 'pack' || row.storage_kind === 'tar' || row.storage_kind === 'zip' || row.storage_kind === '7z',
                   smb: row.storage_kind === 'local' && looksLikeSMBPath(row.path),
                 }"
                 >{{
@@ -904,9 +904,13 @@ async function onRestoreFileSelected(ev: Event) {
                       ? t("压缩包")
                       : row.storage_kind === "tar"
                         ? t("TAR 压缩包")
-                        : row.storage_kind === "local" && looksLikeSMBPath(row.path)
-                          ? "SMB"
-                          : t("本地")
+                        : row.storage_kind === "zip"
+                          ? t("ZIP 压缩包")
+                          : row.storage_kind === "7z"
+                            ? t("7Z 压缩包")
+                            : row.storage_kind === "local" && looksLikeSMBPath(row.path)
+                              ? "SMB"
+                              : t("本地")
                 }}</span
               >
             </template>
@@ -1007,7 +1011,7 @@ async function onRestoreFileSelected(ev: Event) {
                     class="storage-pill inline"
                     :class="{
                       s3: row.storage_kind === 's3',
-                      pack: row.storage_kind === 'pack' || row.storage_kind === 'tar',
+                      pack: row.storage_kind === 'pack' || row.storage_kind === 'tar' || row.storage_kind === 'zip' || row.storage_kind === '7z',
                       smb: row.smb,
                     }"
                     >{{
@@ -1017,9 +1021,13 @@ async function onRestoreFileSelected(ev: Event) {
                           ? t("压缩包")
                           : row.storage_kind === "tar"
                             ? t("TAR 压缩包")
-                            : row.smb
-                              ? "SMB"
-                              : t("本地")
+                            : row.storage_kind === "zip"
+                              ? t("ZIP 压缩包")
+                              : row.storage_kind === "7z"
+                                ? t("7Z 压缩包")
+                                : row.smb
+                                  ? "SMB"
+                                  : t("本地")
                     }}</span
                   ></span
                 >

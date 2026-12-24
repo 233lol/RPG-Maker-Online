@@ -229,7 +229,7 @@ func (s *Store) CreateGame(g Game) (Game, error) {
 	case storageKindS3():
 		g.S3Prefix = normalizeObjectPrefix(g.S3Prefix)
 		g.WebPrefix = normalizeObjectPrefix(g.WebPrefix)
-	case storageKindPack(), storageKindTar():
+	case storageKindPack(), storageKindTar(), storageKindZip(), storageKind7z():
 		g.WebPrefix = normalizeObjectPrefix(g.WebPrefix)
 		g.S3Prefix = normalizeObjectPrefix(g.S3Prefix)
 	default:
@@ -342,11 +342,11 @@ func (s *Store) SwitchGameStorageTar(id int64, rootPath, webRoot, webPrefix stri
 	return s.SwitchGameStorageArchive(id, storageKindTar(), rootPath, webRoot, webPrefix)
 }
 
-// SwitchGameStorageArchive atomically switches a game to pack or tar archive
-// storage (local file or a single S3 object).
+// SwitchGameStorageArchive atomically switches a game to pack or a directly
+// read archive (tar/zip/7z) storage (local file or a single S3 object).
 func (s *Store) SwitchGameStorageArchive(id int64, kind, rootPath, webRoot, webPrefix string) error {
 	kind = normalizeStorageKind(kind)
-	if kind != storageKindPack() && kind != storageKindTar() {
+	if !isArchiveStorageKind(kind) {
 		return errors.New("invalid archive storage kind")
 	}
 	webPrefix = normalizeObjectPrefix(webPrefix)

@@ -54,11 +54,16 @@ func PackGameFSToFile(ctx context.Context, gfs gameFS, outPath string, opts pack
 	if _, err := os.Stat(outAbs); err == nil && !opts.Force {
 		return packBuildResult{}, fmt.Errorf("输出文件已存在：%s（使用 -force 覆盖）", outAbs)
 	}
-	// Archive-backed gameFS (S3/local tar) is converted by streaming the
-	// underlying archive sequentially instead of issuing one range request per
-	// file.
-	if pg, ok := gfs.(*packGameFS); ok && strings.HasPrefix(pg.Identity(), "tar|") {
-		return packTarSourceToFile(ctx, pg, outAbs, opts)
+	// Archive-backed gameFS (S3/local tar/zip/7z) is converted through the
+	// archive-aware two-pass path instead of issuing one range request per
+	// file and losing the wrapper-directory detection.
+	if pg, ok := gfs.(*packGameFS); ok {
+		if strings.HasPrefix(pg.Identity(), "tar|") {
+			return packTarSourceToFile(ctx, pg, outAbs, opts)
+		}
+		if strings.HasPrefix(pg.Identity(), "zip|") || strings.HasPrefix(pg.Identity(), "7z|") {
+			return packZip7zSourceToFile(ctx, pg, outAbs, opts)
+		}
 	}
 	res := packBuildResult{Source: gfs.Identity(), Output: outAbs, InputFormat: "gamefs", CompressMode: mode}
 	files, err := collectPackFSFiles(ctx, gfs)
@@ -170,6 +175,55 @@ func packTarSourceToFile(ctx context.Context, pg *packGameFS, outAbs string, opt
 	}
 	res.ArchivePrefix = prefix
 	return finishPackBuild(ctx, w, outAbs, res)
+}
+
+// packZip7zSourceToFile converts a zip/7z archive from a packSource (local or
+// S3) into a pack. S3 objects are downloaded once to a temp file with the
+// matching extension so the existing archive-aware converter can strip any
+// wrapper directory and train the dictionary.
+func packZip7zSourceToFile(ctx context.Context, pg *packGameFS, outAbs string, opts packBuildOptions) (packBuildResult, error) {
+	kind := storageKindZip()
+	if strings.HasPrefix(pg.Identity(), "7z|") {
+		kind = storageKind7z()
+	}
+	ext := archiveStorageExt(kind)
+	srcPath := ""
+	if ls, ok := pg.src.(*localPackSource); ok {
+		srcPath = ls.path
+	} else {
+		meta, err := pg.src.ReadMeta(ctx)
+		if err != nil {
+			return packBuildResult{}, err
+		}
+		if err := ensureDiskSpace(filepath.Dir(outAbs), meta.Size+packTarDiskMargin); err != nil {
+			return packBuildResult{}, err
+		}
+		tmp, err := os.CreateTemp(filepath.Dir(outAbs), ".rmo-archive-*"+ext)
+		if err != nil {
+			return packBuildResult{}, err
+		}
+		tmpName := tmp.Name()
+		rc, err := pg.src.OpenRange(ctx, 0, -1)
+		if err == nil {
+			_, err = io.Copy(tmp, rc)
+			_ = rc.Close()
+		}
+		if closeErr := tmp.Close(); err == nil {
+			err = closeErr
+		}
+		if err != nil {
+			_ = os.Remove(tmpName)
+			return packBuildResult{}, err
+		}
+		defer os.Remove(tmpName)
+		srcPath = tmpName
+	}
+	res, err := PackToFile(ctx, srcPath, outAbs, opts)
+	if err != nil {
+		return res, err
+	}
+	res.Source = pg.src.Identity()
+	return res, nil
 }
 
 func finishPackBuild(ctx context.Context, w *packWriter, outAbs string, res packBuildResult) (packBuildResult, error) {

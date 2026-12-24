@@ -205,7 +205,7 @@ func (a *App) handleAdminPackGame(w http.ResponseWriter, r *http.Request, admin 
 	var gfs gameFS
 	var uploadBucket, uploadKey, targetRoot string
 	switch kind {
-	case storageKindTar():
+	case storageKindTar(), storageKindZip(), storageKind7z():
 		if isPackRootPath(g.RootPath) {
 			if a.s3 == nil || !a.cfg.s3Configured() {
 				writeError(w, 400, "对象存储未配置")

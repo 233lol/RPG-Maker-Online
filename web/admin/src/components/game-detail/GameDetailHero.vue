@@ -44,14 +44,21 @@ const totalBytes = computed(() => activeSaves.value.reduce((sum, s) => sum + s.s
               ? t("压缩包")
               : detail.game.storage_kind === "tar"
                 ? t("TAR 压缩包")
-                : t("本地目录")
+                : detail.game.storage_kind === "zip"
+                  ? t("ZIP 压缩包")
+                  : detail.game.storage_kind === "7z"
+                    ? t("7Z 压缩包")
+                    : t("本地目录")
         }}</span>
         <span v-if="detail.game.version" class="tag-pill">v{{ detail.game.version }}</span>
         <span v-if="!detail.game.enabled" class="state-badge off">{{ t("已停用") }}</span>
         <span v-else-if="detail.root_exists === false" class="state-badge off">{{
           detail.game.storage_kind === "s3"
             ? t("对象存储资源不可用")
-            : detail.game.storage_kind === "pack" || detail.game.storage_kind === "tar"
+            : detail.game.storage_kind === "pack" ||
+                detail.game.storage_kind === "tar" ||
+                detail.game.storage_kind === "zip" ||
+                detail.game.storage_kind === "7z"
               ? t("压缩包资源不可用")
               : t("原目录丢失")
         }}</span>

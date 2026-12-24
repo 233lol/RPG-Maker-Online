@@ -637,16 +637,27 @@ func (s *s3GameFS) List(ctx context.Context, rel string) ([]gameDirEntry, error)
 // listPrefixes returns immediate child "directories" (CommonPrefixes) under
 // prefix. It is used by the S3 game scanner before deciding to descend.
 func (s *s3Service) listChildPrefixes(ctx context.Context, bucket, prefix string) ([]string, error) {
-	prefixes, _, _, err := s.listChildPrefixesAndArchives(ctx, bucket, prefix)
-	return prefixes, err
+	listing, err := s.listChildPrefixesAndArchives(ctx, bucket, prefix)
+	if err != nil {
+		return nil, err
+	}
+	return listing.Prefixes, nil
+}
+
+// s3PrefixListing groups immediate child prefixes and single-file archive
+// objects under an S3 prefix.
+type s3PrefixListing struct {
+	Prefixes []string
+	Packs    []string
+	Tars     []string
+	Zips     []string
+	Sevens   []string
 }
 
 // listChildPrefixesAndArchives lists immediate child directory prefixes,
-// .rmopk pack objects and .tar objects under prefix.
-func (s *s3Service) listChildPrefixesAndArchives(ctx context.Context, bucket, prefix string) ([]string, []string, []string, error) {
-	var out []string
-	var packs []string
-	var tars []string
+// .rmopk pack objects and directly-run .tar/.zip/.7z objects under prefix.
+func (s *s3Service) listChildPrefixesAndArchives(ctx context.Context, bucket, prefix string) (s3PrefixListing, error) {
+	var out s3PrefixListing
 	var token *string
 	for {
 		input := &s3.ListObjectsV2Input{
@@ -659,12 +670,12 @@ func (s *s3Service) listChildPrefixesAndArchives(ctx context.Context, bucket, pr
 		}
 		res, err := s.client.ListObjectsV2(ctx, input)
 		if err != nil {
-			return nil, nil, nil, classifyS3Error(err)
+			return out, classifyS3Error(err)
 		}
 		for _, cp := range res.CommonPrefixes {
 			p := strings.TrimSuffix(aws.ToString(cp.Prefix), "/")
 			if p != "" {
-				out = append(out, p)
+				out.Prefixes = append(out.Prefixes, p)
 			}
 		}
 		for _, obj := range res.Contents {
@@ -672,12 +683,15 @@ func (s *s3Service) listChildPrefixesAndArchives(ctx context.Context, bucket, pr
 			if key == "" || strings.HasSuffix(key, "/") {
 				continue
 			}
-			low := strings.ToLower(key)
-			switch {
-			case strings.HasSuffix(low, ".rmopk"):
-				packs = append(packs, key)
-			case strings.HasSuffix(low, ".tar"):
-				tars = append(tars, key)
+			switch directArchiveKindForPath(key) {
+			case storageKindPack():
+				out.Packs = append(out.Packs, key)
+			case storageKindTar():
+				out.Tars = append(out.Tars, key)
+			case storageKindZip():
+				out.Zips = append(out.Zips, key)
+			case storageKind7z():
+				out.Sevens = append(out.Sevens, key)
 			}
 		}
 		if !aws.ToBool(res.IsTruncated) || res.NextContinuationToken == nil {
@@ -685,8 +699,10 @@ func (s *s3Service) listChildPrefixesAndArchives(ctx context.Context, bucket, pr
 		}
 		token = res.NextContinuationToken
 	}
-	sort.Strings(out)
-	sort.Strings(packs)
-	sort.Strings(tars)
-	return out, packs, tars, nil
+	sort.Strings(out.Prefixes)
+	sort.Strings(out.Packs)
+	sort.Strings(out.Tars)
+	sort.Strings(out.Zips)
+	sort.Strings(out.Sevens)
+	return out, nil
 }

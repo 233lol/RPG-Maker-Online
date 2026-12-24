@@ -175,10 +175,7 @@ func (a *App) handleAdminUploadS3(w http.ResponseWriter, r *http.Request, admin 
 	var rootURL string
 	var objectKey string
 	if isArchiveUpload {
-		ext := ".rmopk"
-		if kind == storageKindTar() {
-			ext = ".tar"
-		}
+		ext := archiveStorageExt(kind)
 		objectKey = joinGameRel(a.cfg.S3Prefix, g.Key+ext)
 		prefix = objectKey
 		rootURL = canonicalS3Root(bucket, objectKey)
@@ -663,14 +660,14 @@ func (a *App) runArchiveS3Upload(job *s3UploadJob, g Game, admin User, ip, objec
 	src := newS3PackSource(a.s3, bucket, objectKey)
 	var metaGame scannedMeta
 	var ok bool
-	if kind == storageKindTar() {
-		metaGame, ok, err = detectTarGameFS(verifyCtx, newTarGameFS(src, cache, "", a.cfg.s3CacheEntryLimit()), filepath.Base(objectKey))
+	if kind == storageKindPack() {
+		metaGame, ok = detectGameFS(verifyCtx, newPackGameFS(src, cache, "", a.cfg.s3CacheEntryLimit()), filepath.Base(objectKey))
+	} else {
+		metaGame, ok, err = detectDirectArchiveGameFS(verifyCtx, newArchiveGameFSForKind(kind, src, cache, "", a.cfg.s3CacheEntryLimit()), filepath.Base(objectKey))
 		if err != nil {
 			fail(fmt.Errorf("校验已上传压缩包失败：%w", err))
 			return
 		}
-	} else {
-		metaGame, ok = detectGameFS(verifyCtx, newPackGameFS(src, cache, "", a.cfg.s3CacheEntryLimit()), filepath.Base(objectKey))
 	}
 	if !ok {
 		fail(errors.New("校验失败：上传的对象不是可识别的游戏压缩包"))
