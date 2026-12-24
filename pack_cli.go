@@ -5,11 +5,14 @@ import (
 	"encoding/json"
 	"flag"
 	"fmt"
+	"archive/zip"
 	"io"
 	"os"
 	"path/filepath"
 	"strings"
 	"time"
+
+	"github.com/bodgit/sevenzip"
 )
 
 func defaultPackOutput(src string) string {
@@ -63,6 +66,75 @@ Info prints pack summary; list prints index entries; extract unpacks entries; re
 `)
 }
 
+func estimatePackSource(src string) (files int, totalBytes int64) {
+	st, err := os.Stat(src)
+	if err != nil {
+		return 0, 0
+	}
+	if st.IsDir() {
+		_ = filepath.WalkDir(src, func(p string, d os.DirEntry, walkErr error) error {
+			if walkErr != nil {
+				return nil
+			}
+			rel, err := filepath.Rel(src, p)
+			if err != nil || rel == "." {
+				return nil
+			}
+			name := d.Name()
+			if d.IsDir() {
+				if skipPackDirSegment(name) {
+					return filepath.SkipDir
+				}
+				return nil
+			}
+			if skipPackFileSegment(name) || !d.Type().IsRegular() {
+				return nil
+			}
+			if entry, ok := normalizePackEntryName(filepath.ToSlash(rel)); ok && !skipPackArchivePath(entry) {
+				if info, err := d.Info(); err == nil {
+					files++
+					totalBytes += info.Size()
+				}
+			}
+			return nil
+		})
+		return files, totalBytes
+	}
+	low := strings.ToLower(src)
+	switch {
+	case strings.HasSuffix(low, ".zip"):
+		if zr, err := zip.OpenReader(src); err == nil {
+			defer zr.Close()
+			for _, f := range zr.File {
+				if f.FileInfo().IsDir() || strings.HasSuffix(f.Name, "/") {
+					continue
+				}
+				clean, ok := normalizePackEntryName(decodeZipEntryName(f.Name, f.NonUTF8))
+				if ok && !skipPackArchivePath(clean) {
+					files++
+					totalBytes += f.FileInfo().Size()
+				}
+			}
+			return files, totalBytes
+		}
+	case strings.HasSuffix(low, ".7z"):
+		if zr, err := sevenzip.OpenReader(src); err == nil {
+			defer zr.Close()
+			for _, f := range zr.File {
+				if f.FileInfo().IsDir() {
+					continue
+				}
+				if clean, ok := normalizePackEntryName(f.Name); ok && !skipPackArchivePath(clean) {
+					files++
+					totalBytes += f.FileInfo().Size()
+				}
+			}
+			return files, totalBytes
+		}
+	}
+	return 0, 0
+}
+
 func runPackBuildCLI(args []string) int {
 	fs := flag.NewFlagSet("pack", flag.ContinueOnError)
 	fs.SetOutput(os.Stderr)
@@ -99,15 +171,32 @@ func runPackBuildCLI(args []string) int {
 		out = defaultPackOutput(src)
 	}
 	started := time.Now()
+	estFiles, estBytes := estimatePackSource(src)
 	lastPrint := time.Time{}
 	res, err := PackToFile(context.Background(), src, out, packBuildOptions{
 		Write: packWriteOptions{Compress: compress, ChunkSize: int64(chunkKB) << 10, Level: level},
 		Force: force,
 		Progress: func(files int, bytes int64) {
 			now := time.Now()
-			if files%500 == 0 || now.Sub(lastPrint) >= 2*time.Second {
+			if files%200 == 0 || now.Sub(lastPrint) >= 500*time.Millisecond {
 				lastPrint = now
-				fmt.Fprintf(os.Stderr, "\rpacking: %d files, %d bytes", files, bytes)
+				elapsed := now.Sub(started)
+				line := fmt.Sprintf("\rpacking: %d files, %.1f MiB", files, float64(bytes)/(1<<20))
+				if estFiles > 0 {
+					line += fmt.Sprintf(" / %d", estFiles)
+				}
+				if estBytes > 0 {
+					line += fmt.Sprintf(" (%.0f%%)", float64(bytes)*100/float64(estBytes))
+					if bytes > 0 && elapsed > time.Second {
+						remain := time.Duration(float64(elapsed) * float64(estBytes-bytes) / float64(bytes))
+						if remain > 0 {
+							line += fmt.Sprintf(", ETA %s", remain.Round(time.Second))
+						}
+					}
+				} else if elapsed > time.Second && bytes > 0 {
+					line += fmt.Sprintf(", %.1f MiB/s", float64(bytes)/(1<<20)/elapsed.Seconds())
+				}
+				fmt.Fprint(os.Stderr, line)
 			}
 		},
 	})

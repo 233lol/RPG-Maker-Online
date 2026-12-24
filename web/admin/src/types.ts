@@ -153,6 +153,7 @@ export interface AdminOverview {
   recent_audit: AuditLog[];
   backup?: BackupStatus;
   cache?: RuntimeCacheStats;
+  pack_jobs?: PackJob[];
 }
 
 export interface GameFull {

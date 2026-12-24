@@ -48,6 +48,8 @@ func (a *App) apiAdmin(w http.ResponseWriter, r *http.Request) {
 		a.handleAdminAudit(w, r)
 	case rest == "overview":
 		a.handleAdminOverview(w, r)
+	case rest == "pack/jobs" && r.Method == http.MethodGet:
+		writeJSON(w, 200, map[string]any{"jobs": a.recentPackJobs(50)})
 	case rest == "s3/stats" && r.Method == http.MethodGet:
 		writeJSON(w, 200, a.s3Stats())
 	case rest == "announcements" || strings.HasPrefix(rest, "announcements/"):

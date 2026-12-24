@@ -74,6 +74,17 @@ func (a *App) cleanupExpiredPackJobs() {
 			delete(a.packJobs, id)
 		}
 	}
+	kept := a.packJobHistory[:0]
+	for _, snap := range a.packJobHistory {
+		finished := snap.FinishedAt
+		if finished == 0 {
+			finished = snap.StartedAt
+		}
+		if finished >= cutoff {
+			kept = append(kept, snap)
+		}
+	}
+	a.packJobHistory = kept
 	a.packMu.Unlock()
 }
 
@@ -87,6 +98,26 @@ func (j *packJob) snapshot() PackJob {
 	j.mu.Lock()
 	defer j.mu.Unlock()
 	return j.p
+}
+
+func (a *App) addPackJobHistory(p PackJob) {
+	a.packMu.Lock()
+	a.packJobHistory = append([]PackJob{p}, a.packJobHistory...)
+	if len(a.packJobHistory) > 50 {
+		a.packJobHistory = a.packJobHistory[:50]
+	}
+	a.packMu.Unlock()
+}
+
+func (a *App) recentPackJobs(limit int) []PackJob {
+	a.packMu.Lock()
+	defer a.packMu.Unlock()
+	if limit <= 0 || limit > len(a.packJobHistory) {
+		limit = len(a.packJobHistory)
+	}
+	out := make([]PackJob, limit)
+	copy(out, a.packJobHistory[:limit])
+	return out
 }
 
 func (a *App) getPackJob(gameID int64) (PackJob, bool) {
@@ -286,6 +317,7 @@ func (a *App) runPackJob(job *packJob, g Game, admin User, ip, outPath string, g
 			p.Error = msg
 			p.FinishedAt = now()
 		})
+		a.addPackJobHistory(job.snapshot())
 		log.Printf("pack game %d (%s) failed: %v", g.ID, g.Name, err)
 	}
 	opts := packBuildOptions{
@@ -314,6 +346,7 @@ func (a *App) runPackJob(job *packJob, g Game, admin User, ip, outPath string, g
 				p.Error = "任务已取消"
 				p.FinishedAt = now()
 			})
+			a.addPackJobHistory(job.snapshot())
 			_ = os.Remove(outPath)
 			log.Printf("pack game %d (%s) canceled", g.ID, g.Name)
 			return
@@ -349,6 +382,7 @@ func (a *App) runPackJob(job *packJob, g Game, admin User, ip, outPath string, g
 					p.Error = "任务已取消"
 					p.FinishedAt = now()
 				})
+				a.addPackJobHistory(job.snapshot())
 				return
 			}
 			fail(fmt.Errorf("上传压缩包 %s 失败：%w", uploadKey, uploadErr))
@@ -399,6 +433,7 @@ func (a *App) runPackJob(job *packJob, g Game, admin User, ip, outPath string, g
 		p.WebRoot = res.WebRoot
 		p.FinishedAt = now()
 	})
+	a.addPackJobHistory(job.snapshot())
 	detail := fmt.Sprintf("%s：打包 %d 个文件（%d 字节，包体 %d 字节）并切换到 %s",
 		g.Name, res.Files, res.TotalBytes, res.StoredBytes, rootPath)
 	a.store.AddAudit(&admin.ID, admin.Username, "game_pack", detail, ip)

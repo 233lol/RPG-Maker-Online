@@ -45,6 +45,7 @@ type App struct {
 	packCache             *packRuntimeCache
 	packMu                sync.Mutex
 	packJobs              map[int64]*packJob
+	packJobHistory        []PackJob
 	archiveUploadMu       sync.Mutex
 	archiveUploadJobs     map[string]*archiveUploadJob
 	archiveUploadSessions map[string]*archiveUploadSession

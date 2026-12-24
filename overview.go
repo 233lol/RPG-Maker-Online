@@ -34,6 +34,7 @@ type AdminOverview struct {
 	RecentAudit           []AuditLog         `json:"recent_audit"`
 	Cache                 *RuntimeCacheStats `json:"cache,omitempty"`
 	Backup                *BackupStatus      `json:"backup,omitempty"`
+	PackJobs              []PackJob          `json:"pack_jobs,omitempty"`
 }
 
 // OverviewGame is a compact row in the admin dashboard's game ranking.
@@ -147,6 +148,7 @@ func (a *App) handleAdminOverview(w http.ResponseWriter, r *http.Request) {
 	overview.RecentAudit, _ = a.store.ListAudit(8, 0)
 	cacheStats := a.cacheStats()
 	overview.Cache = &cacheStats
+	overview.PackJobs = a.recentPackJobs(10)
 	backupStatus := a.backupStatusView()
 	overview.Backup = &backupStatus
 	writeJSON(w, 200, overview)
