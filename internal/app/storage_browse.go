@@ -171,6 +171,9 @@ func (a *App) browseSMBStorage(ctx context.Context, backendID int64, rel string)
 		if smbIsNotFound(err) {
 			return res, errors.New("目录不存在")
 		}
+		if errors.Is(err, errStorageUnavailable) {
+			return res, err
+		}
 		return res, classifySMBError(err)
 	}
 	res.Path = rel

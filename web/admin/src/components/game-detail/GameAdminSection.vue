@@ -84,14 +84,14 @@ const uploadBackends = computed<UploadBackendOption[]>(() => {
     });
   }
   for (const b of backends.value) {
-    if (!b.enabled) continue;
+    if (!b.enabled || b.kind === "local") continue;
     out.push({
       id: b.id,
       kind: b.kind,
       name: b.name,
       bucket: b.bucket || "",
       prefix: b.prefix || "",
-      label: `${b.name} · ${b.kind === "smb" ? t("SMB 共享") : b.kind === "local" ? t("本地目录") : t("对象存储")}`,
+      label: `${b.name} · ${b.kind === "smb" ? t("SMB 共享") : t("对象存储")}`,
     });
   }
   return out;
