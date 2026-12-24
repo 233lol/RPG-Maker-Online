@@ -86,6 +86,7 @@ type Config struct {
 	GameStreamIdleTimeoutMinutes int
 	PackPrefetchWorkers          int
 	PackPrefetchMaxMB            int
+	PackReadAheadKB              int
 }
 
 func (c Config) s3Configured() bool {
@@ -183,6 +184,20 @@ func (c Config) packPrefetchMaxFile() int64 {
 		mb = 256
 	}
 	return int64(mb) << 20
+}
+
+func (c Config) packReadAheadBlockSize() int64 {
+	kb := c.PackReadAheadKB
+	if kb <= 0 {
+		kb = defaultPackReadAheadKB
+	}
+	if kb < 16 {
+		kb = 16
+	}
+	if kb > 4096 {
+		kb = 4096
+	}
+	return int64(kb) << 10
 }
 
 func (c Config) gameStreamIdleTimeout() time.Duration {
@@ -412,6 +427,7 @@ func registerConfigFlags(cf *configFlags, cfg *Config, roots, trustedProxiesRaw 
 	cf.NonNegIntVar(&cfg.GameStreamIdleTimeoutMinutes, "game-stream-idle-timeout-minutes", "RMO_GAME_STREAM_IDLE_TIMEOUT_MINUTES", 0, "idle write timeout in minutes for large streamed game file downloads; 0 disables the limit")
 	cf.IntVar(&cfg.PackPrefetchWorkers, "pack-prefetch-workers", "RMO_PACK_PREFETCH_WORKERS", defaultPackPrefetchWorkers, "concurrent prefetch workers when packing S3 directory games (1-32)")
 	cf.IntVar(&cfg.PackPrefetchMaxMB, "pack-prefetch-max-mb", "RMO_PACK_PREFETCH_MAX_MB", defaultPackPrefetchMaxFile>>20, "maximum file size in MiB prefetched in parallel when packing S3 directory games; larger files stream sequentially")
+	cf.IntVar(&cfg.PackReadAheadKB, "pack-readahead-kb", "RMO_PACK_READAHEAD_KB", defaultPackReadAheadKB, "S3 pack small-file read-ahead block size in KiB (16-4096)")
 }
 
 func loadConfig() Config {

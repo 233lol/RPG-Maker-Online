@@ -32,6 +32,18 @@ func TestPackPrefetchConfig(t *testing.T) {
 	if got := (Config{PackPrefetchMaxMB: 1000}).packPrefetchMaxFile(); got != 256<<20 {
 		t.Fatalf("clamped max file = %d", got)
 	}
+	if got := (Config{}).packReadAheadBlockSize(); got != 256<<10 {
+		t.Fatalf("default readahead = %d", got)
+	}
+	if got := (Config{PackReadAheadKB: 64}).packReadAheadBlockSize(); got != 64<<10 {
+		t.Fatalf("configured readahead = %d", got)
+	}
+	if got := (Config{PackReadAheadKB: 1}).packReadAheadBlockSize(); got != 16<<10 {
+		t.Fatalf("clamped low readahead = %d", got)
+	}
+	if got := (Config{PackReadAheadKB: 9999}).packReadAheadBlockSize(); got != 4096<<10 {
+		t.Fatalf("clamped high readahead = %d", got)
+	}
 }
 
 type blockingPrefetchFS struct {

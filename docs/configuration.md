@@ -55,6 +55,7 @@
 | `-game-stream-idle-timeout-minutes` | `RMO_GAME_STREAM_IDLE_TIMEOUT_MINUTES` | `0` | 大型游戏文件流式下载的写入空闲超时（分钟）：每次写入前重置截止时间，`0` 不限制 |
 | `-pack-prefetch-workers` | `RMO_PACK_PREFETCH_WORKERS` | `4` | 转换为 `.rmopk` 时的并发预取/预压缩 worker 数（1–32，适用于本地目录、ZIP 与 S3 目录型游戏） |
 | `-pack-prefetch-max-mb` | `RMO_PACK_PREFETCH_MAX_MB` | `8` | 转换 `.rmopk` 时可并发预取/预压缩的单文件大小上限（MiB）；更大的文件保持顺序流式读取 |
+| `-pack-readahead-kb` | `RMO_PACK_READAHEAD_KB` | `256` | S3 单对象 `.rmopk` 小文件预读对齐块大小（KiB，16–4096） |
 | `-backup-hours` | `RMO_BACKUP_HOURS` | `24` | 自动数据库备份间隔小时数，`0` 关闭 |
 | `-backup-keep` | `RMO_BACKUP_KEEP` | `7` | 保留的自动备份份数（超出时删除最旧的自动备份） |
 | `-login-max-fails` | `RMO_LOGIN_MAX_FAILS` | `10` | 同一来源 IP 连续登录失败多少次后临时锁定（`0` 关闭限流） |

@@ -163,16 +163,19 @@ type packRuntimeCache struct {
 	indexFlight flightGroup[*packIndex]
 	fileFlight  flightGroup[[]byte]
 
+	readAheadBlockSize int64
+
 	decoderMu sync.Mutex
 	decoders  map[string]*sync.Pool
 }
 
 func newPackRuntimeCache(cfg Config) *packRuntimeCache {
 	return &packRuntimeCache{
-		indexes:   newLRUCache[string, *packIndex](128, int64(packMaxIndexBytes), cfg.s3CacheTTL()),
-		files:     newLRUCache[string, []byte](8192, cfg.s3CacheBytes(), cfg.s3CacheTTL()),
-		blockSkip: newLRUCache[string, struct{}](8192, 0, cfg.s3CacheTTL()),
-		decoders:  map[string]*sync.Pool{},
+		indexes:            newLRUCache[string, *packIndex](128, int64(packMaxIndexBytes), cfg.s3CacheTTL()),
+		files:              newLRUCache[string, []byte](8192, cfg.s3CacheBytes(), cfg.s3CacheTTL()),
+		blockSkip:          newLRUCache[string, struct{}](8192, 0, cfg.s3CacheTTL()),
+		readAheadBlockSize: cfg.packReadAheadBlockSize(),
+		decoders:           map[string]*sync.Pool{},
 	}
 }
 
@@ -920,23 +923,32 @@ const (
 	// aligned block covering neighboring entries when at least two cacheable
 	// entries fit inside it. This turns the many small Range GETs issued while
 	// an RPG Maker engine loads its data files into a few block requests.
-	packS3ReadAheadBlockSize = 256 << 10
+	defaultPackReadAheadKB   = 256
+	packS3ReadAheadBlockSize = defaultPackReadAheadKB << 10
 	packS3ReadAheadMinFiles  = 2
 )
 
 // readAheadBlock returns the aligned block containing e when e fits inside it.
 // Only .rmopk indexes have dataStart/dataLimit set.
+func (p *packGameFS) readAheadBlockSize() int64 {
+	if p.cache != nil && p.cache.readAheadBlockSize > 0 {
+		return p.cache.readAheadBlockSize
+	}
+	return packS3ReadAheadBlockSize
+}
+
 func (p *packGameFS) readAheadBlock(idx *packIndex, e *packEntry) (int64, int64, bool) {
+	blockSize := p.readAheadBlockSize()
 	if idx == nil || idx.DataStart < packHeaderSize || idx.DataLimit <= idx.DataStart ||
-		e.CompSize <= 0 || e.CompSize > packS3ReadAheadBlockSize {
+		e.CompSize <= 0 || e.CompSize > blockSize {
 		return 0, 0, false
 	}
 	if e.Offset < idx.DataStart || e.Offset+e.CompSize > idx.DataLimit {
 		return 0, 0, false
 	}
 	rel := e.Offset - idx.DataStart
-	blockStart := idx.DataStart + (rel/packS3ReadAheadBlockSize)*packS3ReadAheadBlockSize
-	blockEnd := blockStart + packS3ReadAheadBlockSize
+	blockStart := idx.DataStart + (rel/blockSize)*blockSize
+	blockEnd := blockStart + blockSize
 	if blockEnd > idx.DataLimit {
 		blockEnd = idx.DataLimit
 	}
@@ -948,9 +960,10 @@ func (p *packGameFS) readAheadBlock(idx *packIndex, e *packEntry) (int64, int64,
 
 func (p *packGameFS) countCacheableEntriesInBlock(idx *packIndex, blockStart, blockEnd int64, maxFile int64) int {
 	seenOffsets := make(map[int64]struct{})
+	blockSize := blockEnd - blockStart
 	for i := range idx.Entries {
 		x := &idx.Entries[i]
-		if x.Size <= 0 || x.CompSize <= 0 || x.CompSize > packS3ReadAheadBlockSize {
+		if x.Size <= 0 || x.CompSize <= 0 || x.CompSize > blockSize {
 			continue
 		}
 		if maxFile > 0 && x.Size > maxFile {
