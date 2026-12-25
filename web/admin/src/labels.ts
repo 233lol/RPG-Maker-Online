@@ -47,8 +47,19 @@ const actionLabels: Record<string, string> = {
   snapshot_delete: "删除快照",
   admin_save_delete: "管理员删除存档",
   admin_save_restore: "管理员恢复存档",
+  admin_save_batch_delete: "管理员批量删除存档",
+  admin_save_export: "管理员导出存档",
   admin_snapshot_delete: "管理员删除快照",
   admin_snapshot_restore: "管理员回滚快照",
+  admin_snapshot_batch_delete: "管理员批量删除快照",
+  save_batch_delete: "批量删除存档",
+  snapshot_batch_delete: "批量删除快照",
+  snapshot_update: "更新快照",
+  user_batch_update: "批量更新用户",
+  user_import: "批量导入用户",
+  game_batch_update: "批量更新游戏",
+  game_runtime_config: "更新运行配置",
+  events_clear: "清空运行诊断",
   review_delete: "删除玩家评价",
   announcement_create: "发布公告",
   announcement_update: "更新公告",
@@ -83,6 +94,10 @@ export function auditActionType(action: string): "success" | "warning" | "danger
       "announcement_delete",
       "user_group_delete",
       "backup_restore",
+      "admin_save_batch_delete",
+      "admin_snapshot_batch_delete",
+      "save_batch_delete",
+      "snapshot_batch_delete",
     ].includes(action)
   )
     return "danger";
@@ -101,6 +116,13 @@ export function auditActionType(action: string): "success" | "warning" | "danger
       "game_source_select",
       "game_source_delete",
       "totp_disable",
+      "admin_save_export",
+      "snapshot_update",
+      "user_batch_update",
+      "user_import",
+      "game_batch_update",
+      "game_runtime_config",
+      "events_clear",
     ].includes(action)
   )
     return "warning";

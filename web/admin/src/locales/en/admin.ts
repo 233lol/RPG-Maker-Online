@@ -39,6 +39,13 @@ export const enAdmin: Record<string, string> = {
   管理员恢复存档: "Admin restore save",
   管理员删除快照: "Admin delete snapshot",
   管理员回滚快照: "Admin roll back snapshot",
+  管理员批量删除存档: "Admin bulk delete saves",
+  管理员导出存档: "Admin export saves",
+  管理员批量删除快照: "Admin bulk delete snapshots",
+  批量更新游戏: "Bulk update games",
+  更新运行配置: "Update runtime config",
+  更新快照: "Update snapshot",
+  批量更新用户: "Bulk update users",
   "每个玩家的存档按账号隔离保存在数据库。禁用或删除用户会立即终止其正在进行的游戏会话。":
     "Each player's saves are isolated in the database. Disabling or deleting a user immediately ends their active game sessions.",
   新建用户: "New user",

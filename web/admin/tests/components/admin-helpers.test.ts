@@ -131,8 +131,14 @@ describe("audit labels", () => {
   it("maps known actions and severities", () => {
     expect(auditActionLabel("login")).toBe("登录");
     expect(auditActionLabel("unknown_action")).toBe("unknown_action");
+    expect(auditActionLabel("admin_save_batch_delete")).toBe("管理员批量删除存档");
     expect(auditActionType("user_delete")).toBe("danger");
+    expect(auditActionType("admin_save_batch_delete")).toBe("danger");
+    expect(auditActionType("snapshot_batch_delete")).toBe("danger");
     expect(auditActionType("password_change")).toBe("warning");
+    expect(auditActionType("events_clear")).toBe("warning");
+    expect(auditActionType("game_runtime_config")).toBe("warning");
+    expect(auditActionType("user_import")).toBe("warning");
     expect(auditActionType("game_register")).toBe("success");
     expect(auditActionType("save_export")).toBe("info");
   });
