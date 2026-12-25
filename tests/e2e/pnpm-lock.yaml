@@ -9,7 +9,7 @@ importers:
   .:
     devDependencies:
       playwright-core:
-        specifier: ^1.50.0
+        specifier: ^1.66.1
         version: 1.66.1
 
 packages:
