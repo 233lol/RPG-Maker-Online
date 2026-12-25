@@ -198,7 +198,7 @@ func openPackSourceReaderAt(ctx context.Context, src packSource, meta packSource
 			return nil, nil, errGameFileNotFound
 		}
 		if version != "" {
-			actual := fmt.Sprintf("localpack|%s|%d|%d", ls.path, st.Size(), st.ModTime().UnixNano())
+			actual := localPackCacheVersion(ls.path, st)
 			if actual != version {
 				f.Close()
 				return nil, nil, fmt.Errorf("%w: %w", errPackChanged, errPackCorrupt)
