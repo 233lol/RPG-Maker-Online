@@ -240,7 +240,7 @@ func newPackRuntimeCache(cfg Config) *packRuntimeCache {
 	}
 	sevenz := newLRUCache[string, *sevenzipArchive](64, 0, cfg.s3CacheTTL())
 	sevenz.onRemove = func(a *sevenzipArchive) {
-		_ = a.Close()
+		_ = a.release()
 	}
 	return &packRuntimeCache{
 		indexes:            newLRUCache[string, *packIndex](128, int64(packMaxIndexBytes), cfg.s3CacheTTL()),

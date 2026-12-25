@@ -382,25 +382,58 @@ func newZipGameFS(src packSource, cache *packRuntimeCache, webPrefix string, cac
 }
 
 type sevenzipArchive struct {
-	reader    *sevenzip.Reader
-	files     map[string]*sevenzip.File
-	closer    io.Closer
-	closeOnce sync.Once
-	closeErr  error
+	reader   *sevenzip.Reader
+	files    map[string]*sevenzip.File
+	closer   io.Closer
+	mu       sync.Mutex
+	refs     int
+	closed   bool
+	closeErr error
 }
 
-// Close releases the backing reader of a cached archive (a local *os.File for
-// local archives). Cached archives are closed when evicted or when the runtime
-// cache is cleared.
-func (a *sevenzipArchive) Close() error {
+func newSevenzipArchive(zr *sevenzip.Reader, closer io.Closer) *sevenzipArchive {
+	return &sevenzipArchive{reader: zr, files: buildSevenzipArchiveIndex(zr), closer: closer, refs: 1}
+}
+
+// acquire takes a reference to the archive. It returns false when the archive
+// was already closed after its last reference (e.g. evicted from the cache
+// between Get and acquire), letting callers reopen a fresh one.
+func (a *sevenzipArchive) acquire() bool {
+	if a == nil {
+		return false
+	}
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	if a.closed {
+		return false
+	}
+	a.refs++
+	return true
+}
+
+// release drops a reference and closes the backing reader once the last user
+// (cache owner or in-flight request) is done with it.
+func (a *sevenzipArchive) release() error {
 	if a == nil {
 		return nil
 	}
-	a.closeOnce.Do(func() {
-		if a.closer != nil {
-			a.closeErr = a.closer.Close()
-		}
-	})
+	a.mu.Lock()
+	if a.refs <= 0 {
+		a.mu.Unlock()
+		return nil
+	}
+	a.refs--
+	if a.refs > 0 || a.closed {
+		a.mu.Unlock()
+		return nil
+	}
+	a.closed = true
+	closer := a.closer
+	a.closer = nil
+	a.mu.Unlock()
+	if closer != nil {
+		a.closeErr = closer.Close()
+	}
 	return a.closeErr
 }
 
@@ -476,7 +509,9 @@ func (p *packGameFS) sevenzipArchive(ctx context.Context, idx *packIndex) (*seve
 	if p.cache != nil && p.cache.sevenz != nil && version != "" {
 		key := "7z|" + version
 		if archive, ok := p.cache.sevenz.Get(key); ok {
-			return archive, func() error { return nil }, nil
+			if archive.acquire() {
+				return archive, func() error { return archive.release() }, nil
+			}
 		}
 		// The cached reader may outlive the request that created it, so it must
 		// not be bound to that request's cancellation/deadline. Local files stay
@@ -492,9 +527,10 @@ func (p *packGameFS) sevenzipArchive(ctx context.Context, idx *packIndex) (*seve
 			_ = closer.Close()
 			return nil, nil, normalizeIndexError(err)
 		}
-		archive := &sevenzipArchive{reader: zr, files: buildSevenzipArchiveIndex(zr), closer: closer}
+		archive := newSevenzipArchive(zr, closer)
+		archive.acquire() // cache ownership reference
 		p.cache.sevenz.Put(key, archive, 1)
-		return archive, func() error { return nil }, nil
+		return archive, func() error { return archive.release() }, nil
 	}
 	ra, closer, err := openPackSourceReaderAt(ctx, p.src, meta, version)
 	if err != nil {
@@ -505,8 +541,8 @@ func (p *packGameFS) sevenzipArchive(ctx context.Context, idx *packIndex) (*seve
 		_ = closer.Close()
 		return nil, nil, normalizeIndexError(err)
 	}
-	archive := &sevenzipArchive{reader: zr, files: buildSevenzipArchiveIndex(zr)}
-	return archive, closer.Close, nil
+	archive := newSevenzipArchive(zr, closer)
+	return archive, func() error { return archive.release() }, nil
 }
 
 func open7zArchiveEntry(ctx context.Context, p *packGameFS, idx *packIndex, e *packEntry, offset, length int64) (io.ReadCloser, error) {
