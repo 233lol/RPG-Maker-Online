@@ -35,6 +35,56 @@ func TestNewSMBServiceHonorsConfiguredPoolSize(t *testing.T) {
 	if got := (&Config{}).smbPoolSize(); got != defaultSMBPoolSize {
 		t.Fatalf("default pool size = %d, want %d", got, defaultSMBPoolSize)
 	}
+	if got := (&Config{}).smbStreamIdleTimeout(); got != 0 {
+		t.Fatalf("zero config stream idle timeout = %v, want 0", got)
+	}
+	if got := (&Config{SMBStreamIdleTimeoutMinutes: 3}).smbStreamIdleTimeout(); got != 3*time.Minute {
+		t.Fatalf("stream idle timeout = %v, want 3m", got)
+	}
+}
+
+type slowByteReader struct {
+	delay time.Duration
+}
+
+func (r *slowByteReader) Read(p []byte) (int, error) {
+	time.Sleep(r.delay)
+	p[0] = 'a'
+	return 1, nil
+}
+
+func TestSMBStreamReaderIdleTimeoutResetsWhileProgressing(t *testing.T) {
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	timedOut := &atomic.Bool{}
+	const idle = 70 * time.Millisecond
+	reader := &smbOpenedReader{
+		Reader:      &slowByteReader{delay: 10 * time.Millisecond},
+		cancel:      cancel,
+		idleTimeout: idle,
+		timedOut:    timedOut,
+		release:     func(bool) {},
+	}
+	reader.idle = newSMBStreamIdleTimer(idle, cancel, timedOut)
+	defer reader.idle.Stop()
+	buf := make([]byte, 1)
+	for i := 0; i < 3; i++ {
+		if n, err := reader.Read(buf); err != nil || n != 1 {
+			t.Fatalf("Read #%d = %d, %v", i, n, err)
+		}
+	}
+	// The per-read timeout was reset by progress, so it must not have fired yet.
+	if timedOut.Load() || ctx.Err() != nil {
+		t.Fatal("idle timeout fired while data was still flowing")
+	}
+	select {
+	case <-ctx.Done():
+	case <-time.After(time.Second):
+		t.Fatal("idle timeout did not cancel stalled stream")
+	}
+	if !timedOut.Load() {
+		t.Fatal("idle timeout did not mark the reader as timed out")
+	}
 }
 
 func TestSMBServiceBoundsConcurrentConnections(t *testing.T) {

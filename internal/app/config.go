@@ -85,6 +85,7 @@ type Config struct {
 	ArchiveUploadTimeoutMinutes  int
 	GameStreamIdleTimeoutMinutes int
 	SMBPoolSize                  int
+	SMBStreamIdleTimeoutMinutes  int
 	PackPrefetchWorkers          int
 	PackPrefetchMaxMB            int
 	PackReadAheadKB              int
@@ -96,6 +97,15 @@ func (c Config) s3Configured() bool {
 
 func (c Config) backupS3Configured() bool {
 	return c.BackupS3Bucket != ""
+}
+
+const defaultSMBStreamIdleTimeoutMinutes = 10
+
+func (c Config) smbStreamIdleTimeout() time.Duration {
+	if c.SMBStreamIdleTimeoutMinutes <= 0 {
+		return 0
+	}
+	return time.Duration(c.SMBStreamIdleTimeoutMinutes) * time.Minute
 }
 
 // smbPoolSize returns the bounded number of concurrent SMB2 connections each
@@ -440,6 +450,7 @@ func registerConfigFlags(cf *configFlags, cfg *Config, roots, trustedProxiesRaw 
 	cf.IntVar(&cfg.ArchiveUploadTimeoutMinutes, "archive-upload-timeout-minutes", "RMO_ARCHIVE_UPLOAD_TIMEOUT_MINUTES", defaultArchiveUploadTimeoutMinutes, "request body read timeout in minutes for uploading game archives")
 	cf.NonNegIntVar(&cfg.GameStreamIdleTimeoutMinutes, "game-stream-idle-timeout-minutes", "RMO_GAME_STREAM_IDLE_TIMEOUT_MINUTES", 0, "idle write timeout in minutes for large streamed game file downloads; 0 disables the limit")
 	cf.IntVar(&cfg.SMBPoolSize, "smb-pool-size", "RMO_SMB_POOL_SIZE", defaultSMBPoolSize, "maximum concurrent SMB2 connections per SMB storage backend (1-64)")
+	cf.NonNegIntVar(&cfg.SMBStreamIdleTimeoutMinutes, "smb-stream-idle-timeout-minutes", "RMO_SMB_STREAM_IDLE_TIMEOUT_MINUTES", defaultSMBStreamIdleTimeoutMinutes, "idle read timeout in minutes for streaming SMB game files; 0 disables the timeout")
 	cf.IntVar(&cfg.PackPrefetchWorkers, "pack-prefetch-workers", "RMO_PACK_PREFETCH_WORKERS", defaultPackPrefetchWorkers, "concurrent prefetch workers when packing S3 directory games (1-32)")
 	cf.IntVar(&cfg.PackPrefetchMaxMB, "pack-prefetch-max-mb", "RMO_PACK_PREFETCH_MAX_MB", defaultPackPrefetchMaxFile>>20, "maximum file size in MiB prefetched in parallel when packing S3 directory games; larger files stream sequentially")
 	cf.IntVar(&cfg.PackReadAheadKB, "pack-readahead-kb", "RMO_PACK_READAHEAD_KB", defaultPackReadAheadKB, "S3 pack small-file read-ahead block size in KiB (16-4096)")
@@ -604,6 +615,9 @@ func normalizeConfig(cfg Config, roots, trustedProxiesRaw string) Config {
 		cfg.DBWriteConns = maxDBWriteConns
 	}
 	cfg.SMBPoolSize = cfg.smbPoolSize()
+	if cfg.SMBStreamIdleTimeoutMinutes < 0 {
+		cfg.SMBStreamIdleTimeoutMinutes = 0
+	}
 	return cfg
 }
 

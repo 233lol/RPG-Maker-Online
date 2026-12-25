@@ -302,6 +302,7 @@ func (a *App) reloadBackends() error {
 				rt.initErr = err
 				log.Printf("storage backend #%d (%s) SMB init failed: %v", rec.ID, rec.Name, err)
 			} else {
+				svc.streamIdleTimeout = a.cfg.smbStreamIdleTimeout()
 				rt.smb = svc
 			}
 		}

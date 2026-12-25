@@ -10,6 +10,7 @@ import (
 	"strconv"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/hirochachacha/go-smb2"
@@ -85,6 +86,11 @@ type smbService struct {
 
 	mu     sync.Mutex
 	closed bool
+
+	// streamIdleTimeout cancels long-lived SMB file reads that stop making
+	// progress so a slow or stalled client cannot hold a pooled connection
+	// slot indefinitely. Zero disables the idle timeout.
+	streamIdleTimeout time.Duration
 
 	// dialFn overrides dialing in tests.
 	dialFn func(ctx context.Context) (*smbConn, error)
@@ -362,9 +368,40 @@ func (s *smbService) List(ctx context.Context, rel string) ([]gameDirEntry, erro
 
 type smbOpenedReader struct {
 	io.Reader
-	file    *smb2.File
-	release func(bool)
-	closed  bool
+	file        *smb2.File
+	release     func(bool)
+	closed      bool
+	cancel      context.CancelFunc
+	idle        *time.Timer
+	idleTimeout time.Duration
+	timedOut    *atomic.Bool
+}
+
+func newSMBStreamIdleTimer(timeout time.Duration, cancel context.CancelFunc, timedOut *atomic.Bool) *time.Timer {
+	if timeout <= 0 {
+		return nil
+	}
+	return time.AfterFunc(timeout, func() {
+		timedOut.Store(true)
+		cancel()
+	})
+}
+
+func (r *smbOpenedReader) Read(p []byte) (int, error) {
+	if r.idle != nil && r.idleTimeout > 0 {
+		r.idle.Reset(r.idleTimeout)
+	}
+	n, err := r.Reader.Read(p)
+	if r.idle != nil && r.idleTimeout > 0 {
+		if r.timedOut != nil && r.timedOut.Load() {
+			if err == nil {
+				err = context.DeadlineExceeded
+			}
+		} else {
+			r.idle.Reset(r.idleTimeout)
+		}
+	}
+	return n, err
 }
 
 func (r *smbOpenedReader) Close() error {
@@ -372,8 +409,15 @@ func (r *smbOpenedReader) Close() error {
 		return nil
 	}
 	r.closed = true
+	if r.idle != nil {
+		r.idle.Stop()
+	}
 	err := r.file.Close()
-	r.release(err == nil)
+	if r.cancel != nil {
+		r.cancel()
+	}
+	healthy := err == nil && (r.timedOut == nil || !r.timedOut.Load())
+	r.release(healthy)
 	return err
 }
 
@@ -383,22 +427,25 @@ func (s *smbService) OpenRange(ctx context.Context, rel string, off, length int6
 	if err != nil {
 		return nil, err
 	}
-	share := c.share.WithContext(ctx)
+	streamCtx, cancel := context.WithCancel(ctx)
+	share := c.share.WithContext(streamCtx)
+	fail := func(healthy bool, err error) (io.ReadCloser, error) {
+		cancel()
+		s.release(c, healthy)
+		return nil, err
+	}
 	f, err := share.Open(s.fullPath(rel))
 	if err != nil {
-		s.release(c, smbIsNotFound(err))
-		return nil, classifySMBError(err)
+		return fail(smbIsNotFound(err), classifySMBError(err))
 	}
 	st, err := f.Stat()
 	if err != nil {
 		_ = f.Close()
-		s.release(c, false)
-		return nil, classifySMBError(err)
+		return fail(false, classifySMBError(err))
 	}
 	if st.IsDir() {
 		_ = f.Close()
-		s.release(c, true)
-		return nil, errGameFileNotFound
+		return fail(true, errGameFileNotFound)
 	}
 	if off < 0 {
 		off = 0
@@ -414,23 +461,29 @@ func (s *smbService) OpenRange(ctx context.Context, rel string, off, length int6
 	}
 	if length == 0 {
 		_ = f.Close()
+		cancel()
 		s.release(c, true)
 		return io.NopCloser(strings.NewReader("")), nil
 	}
 	if off > 0 {
 		if _, err := f.Seek(off, io.SeekStart); err != nil {
 			_ = f.Close()
-			s.release(c, false)
-			return nil, classifySMBError(err)
+			return fail(false, classifySMBError(err))
 		}
 	}
 	var reader io.Reader = f
 	if length >= 0 {
 		reader = io.LimitReader(f, length)
 	}
+	timedOut := &atomic.Bool{}
+	idle := newSMBStreamIdleTimer(s.streamIdleTimeout, cancel, timedOut)
 	return &smbOpenedReader{
-		Reader: reader,
-		file:   f,
+		Reader:      reader,
+		file:        f,
+		cancel:      cancel,
+		idle:        idle,
+		idleTimeout: s.streamIdleTimeout,
+		timedOut:    timedOut,
 		release: func(healthy bool) {
 			s.release(c, healthy)
 		},
