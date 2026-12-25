@@ -1036,6 +1036,19 @@ function initialOf(g: GameSummary): string {
   margin-top: 8px;
 }
 
+@media (pointer: coarse) {
+  .fav-btn {
+    width: 44px;
+    height: 44px;
+    font-size: 18px;
+    top: 6px;
+    right: 6px;
+  }
+  .continue-actions .play-btn,
+  .continue-actions .manage-btn {
+    height: 44px;
+  }
+}
 @media (max-width: 640px) {
   .toolbar {
     align-items: stretch;

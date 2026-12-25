@@ -456,6 +456,13 @@ watch(
   color: var(--text);
   background: var(--surface-hover);
 }
+@media (pointer: coarse) {
+  .ann-close {
+    width: 44px;
+    height: 44px;
+    margin: -9px -9px -9px 0;
+  }
+}
 @media (max-width: 720px) {
   .announcement-stack {
     padding: 14px 14px 0;

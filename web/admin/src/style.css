@@ -829,8 +829,14 @@ main:focus {
   }
   .filter-chip,
   .root-chip,
-  .filter-clear {
-    min-height: 40px;
+  .filter-clear,
+  .seg button,
+  .auth-link {
+    min-height: 44px;
+  }
+  .auth-link {
+    padding-left: 6px;
+    padding-right: 6px;
   }
   .auth-card .el-button {
     min-height: 44px;
@@ -845,7 +851,8 @@ main:focus {
   }
   .play-btn,
   .manage-btn {
-    height: 42px !important;
+    height: 44px !important;
+    min-height: 44px;
   }
   .game-card:hover {
     transform: none !important;
