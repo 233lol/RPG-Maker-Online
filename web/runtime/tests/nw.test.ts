@@ -122,6 +122,9 @@ test("node shims cover string_decoder, util, assert, os, process and helper modu
 
     const v8 = require("v8");
     assert.equal(v8.deserialize(v8.serialize({ a: [1, "二"] })).a[1], "二");
+    const sparse: any[] = [1];
+    sparse.length = 3;
+    sparse[2] = 3;
     const complex: any = {
       date: new Date(1700000000000),
       re: /a+b/gi,
@@ -135,7 +138,7 @@ test("node shims cover string_decoder, util, assert, os, process and helper modu
       big: 12345678901234567890n,
       undef: undefined,
       num: [NaN, Infinity, -Infinity, -0],
-      sparse: [1, , 3],
+      sparse,
     };
     complex.self = complex;
     complex.map.set("shared", complex.buf);
