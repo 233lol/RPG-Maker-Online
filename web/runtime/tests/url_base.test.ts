@@ -54,12 +54,20 @@ test("rewritePathModeAssetUrl leaves relative, external and manager URLs alone",
     "/api/v1/status",
     "/launch/1",
     "/_rmo/api/prefs",
-    "/assets/index.js",
   ]) {
     assert.equal(rewritePathModeAssetUrl(url, base), url, url);
   }
+  assert.equal(rewritePathModeAssetUrl("/assets/index.js", base), base + "/assets/index.js");
   assert.equal(rewritePathModeAssetUrl("/cheat/init/import.js", base), base + "/cheat/init/import.js");
   assert.equal(rewritePathModeAssetUrl("/img/a.png", ""), "/img/a.png");
+
+  // Custom -game-path-prefix deployments derive the reserved route prefix
+  // from the configured base instead of hardcoding /play.
+  const customBase = "/games/abc123";
+  assert.equal(rewritePathModeAssetUrl("/play/foo.png", customBase), customBase + "/play/foo.png");
+  assert.equal(rewritePathModeAssetUrl("/games/other/x.png", customBase), "/games/other/x.png");
+  assert.equal(rewritePathModeAssetUrl("/games/abc123/img.png", customBase), customBase + "/img.png");
+  assert.equal(rewritePathModeAssetUrl("/api/v1/status", customBase), "/api/v1/status");
 });
 
 test("rewritePathModeAssetUrl handles same-origin absolute URLs", () => {
@@ -237,7 +245,7 @@ test("installPathModeAssetRewrite wraps DOM src properties", () => {
     img.src = "/play/key1/img/already.png";
     assert.equal(img.src, "/play/key1/img/already.png");
     img.src = "/assets/manager.js";
-    assert.equal(img.src, "/assets/manager.js");
+    assert.equal(img.src, "/play/key1/assets/manager.js");
   } finally {
     if (prevWindow === undefined) delete (globalThis as any).window;
     else (globalThis as any).window = prevWindow;

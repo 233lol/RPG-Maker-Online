@@ -308,4 +308,14 @@ func TestPathModeRewritesStaticRootAbsoluteAssets(t *testing.T) {
 	if rewritten := rewritePathModeResource("/api/v1/status", base); rewritten != "/api/v1/status" {
 		t.Errorf("api path rewritten: %q", rewritten)
 	}
+	if got := rewritePathModeResource("/assets/app.js", base); got != base+"/assets/app.js" {
+		t.Errorf("game assets path = %q, want rewritten under base", got)
+	}
+	customBase := "/games/key1"
+	if got := rewritePathModeResource("/play/img/a.png", customBase); got != customBase+"/play/img/a.png" {
+		t.Errorf("custom prefix /play asset = %q", got)
+	}
+	if got := rewritePathModeResource("/games/other/x.png", customBase); got != "/games/other/x.png" {
+		t.Errorf("custom route prefix path rewritten: %q", got)
+	}
 }

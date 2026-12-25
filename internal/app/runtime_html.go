@@ -142,9 +142,16 @@ func splitURLPathSuffix(u string) (string, string) {
 	return u, ""
 }
 
-func pathModeReservedPath(p string) bool {
-	for _, r := range []string{"/api", "/launch", "/_rmo", "/play", "/assets"} {
+func pathModeReservedPath(p, base string) bool {
+	for _, r := range []string{"/api", "/launch", "/_rmo"} {
 		if p == r || strings.HasPrefix(p, r+"/") {
+			return true
+		}
+	}
+	root := strings.TrimRight(base, "/")
+	if i := strings.LastIndexByte(root, '/'); i > 0 {
+		prefix := root[:i]
+		if p == prefix || strings.HasPrefix(p, prefix+"/") {
 			return true
 		}
 	}
@@ -162,7 +169,7 @@ func rewritePathModeResource(raw, base string) string {
 	if pathPart == base || strings.HasPrefix(pathPart, base+"/") {
 		return raw
 	}
-	if pathModeReservedPath(pathPart) {
+	if pathModeReservedPath(pathPart, base) {
 		return raw
 	}
 	return base + pathPart + suffix

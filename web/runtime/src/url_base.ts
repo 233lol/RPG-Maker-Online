@@ -4,12 +4,23 @@
 // These helpers rewrite such paths into the game's base while leaving manager
 // APIs, runtime endpoints and already-prefixed URLs untouched.
 
-const RESERVED_PREFIXES = ["/api/", "/launch/", "/_rmo/", "/play/", "/assets/"];
+const RESERVED_PREFIXES = ["/api/", "/launch/", "/_rmo/"];
 
-function isReservedPath(path: string): boolean {
+// The configured game route prefix is the parent segment of the game base
+// ("/games/key" -> "/games", "/my/play/key" -> "/my/play"). Paths under it
+// belong to the manager/game router rather than the game's own assets.
+function routePrefixForBase(root: string): string {
+  if (!root) return "";
+  const i = root.lastIndexOf("/");
+  return i > 0 ? root.slice(0, i) : "";
+}
+
+function isReservedPath(path: string, base: string): boolean {
   for (const prefix of RESERVED_PREFIXES) {
     if (path === prefix.slice(0, -1) || path.startsWith(prefix)) return true;
   }
+  const routePrefix = routePrefixForBase(String(base || "").replace(/\/+$/, ""));
+  if (routePrefix && (path === routePrefix || path.startsWith(routePrefix + "/"))) return true;
   return false;
 }
 
@@ -36,7 +47,7 @@ export function rewritePathModeAssetUrl(raw: string, base: string): string {
   const path = cut >= 0 ? url.slice(0, cut) : url;
   const suffix = cut >= 0 ? url.slice(cut) : "";
   if (path === root || path.startsWith(root + "/")) return raw;
-  if (isReservedPath(path)) return raw;
+  if (isReservedPath(path, root)) return raw;
   return originPrefix + root + path + suffix;
 }
 
