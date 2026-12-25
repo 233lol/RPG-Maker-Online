@@ -48,6 +48,9 @@ async function load(silent = false) {
     const res = await api<{ backends: StorageBackendView[]; default_backend_id?: number }>("/admin/storage-backends");
     items.value = res.backends || [];
     defaultBackendId.value = res.default_backend_id || 0;
+    for (const key of Object.keys(checkResults)) {
+      if (!items.value.some((b) => b.id === Number(key))) delete checkResults[Number(key)];
+    }
   } catch (e: any) {
     error.value = e?.message || t("读取存储后端失败");
   } finally {
@@ -117,6 +120,7 @@ function openCreate() {
 
 function openEdit(row: StorageBackendView) {
   editingId.value = row.id;
+  delete checkResults[row.id];
   Object.assign(form, {
     name: row.name,
     kind: row.kind === "smb" ? "smb" : row.kind === "local" ? "local" : "s3",
@@ -176,8 +180,10 @@ async function saveBackend() {
   saving.value = true;
   try {
     const body = buildInput();
-    if (editingId.value) {
-      await api(`/admin/storage-backends/${editingId.value}`, { method: "PATCH", body });
+    const savedId = editingId.value;
+    if (savedId) {
+      await api(`/admin/storage-backends/${savedId}`, { method: "PATCH", body });
+      delete checkResults[savedId];
       ElMessage.success(t("存储后端已更新"));
     } else {
       await api("/admin/storage-backends", { method: "POST", body });
@@ -206,6 +212,7 @@ async function removeBackend(row: StorageBackendView) {
   busyId.value = row.id;
   try {
     await api(`/admin/storage-backends/${row.id}`, { method: "DELETE" });
+    delete checkResults[row.id];
     ElMessage.success(t("存储后端已删除"));
     await load(true);
   } catch (e: any) {
@@ -493,6 +500,12 @@ async function checkBackend(row: StorageBackendView) {
 @media (max-width: 720px) {
   .form-grid {
     grid-template-columns: 1fr;
+  }
+  .list-panel {
+    overflow-x: auto;
+  }
+  .list-panel :deep(.el-table) {
+    min-width: 760px;
   }
 }
 </style>
