@@ -1,0 +1,14 @@
+# Keep text files LF in the repository and working tree on every platform so
+# Prettier's endOfLine=lf checks pass on Windows checkouts.
+* text=auto
+*.ts text eol=lf
+*.vue text eol=lf
+*.css text eol=lf
+*.mjs text eol=lf
+*.js text eol=lf
+*.md text eol=lf
+*.json text eol=lf
+*.yml text eol=lf
+*.yaml text eol=lf
+*.go text eol=lf
+*.sh text eol=lf
