@@ -162,7 +162,7 @@ func NewApp(cfg Config, store *Store) (*App, error) {
 		}
 		a.backupS3 = svc
 	}
-	cipher, err := loadSecretCipher(cfg.DataDir)
+	cipher, err := loadSecretCipher(cfg)
 	if err != nil {
 		return nil, fmt.Errorf("storage secrets: %w", err)
 	}

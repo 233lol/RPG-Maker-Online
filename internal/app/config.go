@@ -54,6 +54,8 @@ type Config struct {
 	AuditRetentionDays           int
 	BackupDir                    string
 	BackupEncryptionKey          string
+	StorageSecretsKey            string
+	StorageSecretsKeyFile        string
 	BackupS3Bucket               string
 	BackupS3Prefix               string
 	PackDir                      string
@@ -422,6 +424,8 @@ func registerConfigFlags(cf *configFlags, cfg *Config, roots, trustedProxiesRaw 
 	cf.NonNegIntVar(&cfg.AuditRetentionDays, "audit-retention-days", "RMO_AUDIT_RETENTION_DAYS", 0, "delete audit log entries older than this many days (0 keeps only the latest 5000 rows)")
 	cf.StringVar(&cfg.BackupDir, "backup-dir", "RMO_BACKUP_DIR", "", "directory for automatic backups (default <data>/backups)")
 	cf.StringVar(&cfg.BackupEncryptionKey, "backup-encryption-key", "RMO_BACKUP_ENCRYPTION_KEY", "", "passphrase used to encrypt automatic and downloaded database backups (AES-256-GCM + Argon2id; empty disables encryption)")
+	cf.StringVar(&cfg.StorageSecretsKey, "storage-secrets-key", "RMO_STORAGE_SECRETS_KEY", "", "32-byte key (base64 or hex) encrypting storage backend credentials; overrides <data>/storage-secrets.key")
+	cf.StringVar(&cfg.StorageSecretsKeyFile, "storage-secrets-key-file", "RMO_STORAGE_SECRETS_KEY_FILE", "", "path to a file containing the storage backend secrets key (raw 32 bytes, base64 or hex)")
 	cf.StringVar(&cfg.BackupS3Bucket, "backup-s3-bucket", "RMO_BACKUP_S3_BUCKET", "", "optional S3 bucket for offsite backup copies (reuses -s3-endpoint/-s3-region/credentials; empty disables offsite upload)")
 	cf.StringVar(&cfg.BackupS3Prefix, "backup-s3-prefix", "RMO_BACKUP_S3_PREFIX", "", "optional object key prefix for offsite backups")
 	cf.StringVar(&cfg.PackDir, "pack-dir", "RMO_PACK_DIR", "", "directory for converted .rmopk game packs (default <data>/packs)")
@@ -587,6 +591,8 @@ func normalizeConfig(cfg Config, roots, trustedProxiesRaw string) Config {
 	cfg.S3Prefix = normalizeObjectPrefix(cfg.S3Prefix)
 	cfg.S3AccessKey = strings.TrimSpace(cfg.S3AccessKey)
 	cfg.S3SecretKey = strings.TrimSpace(cfg.S3SecretKey)
+	cfg.StorageSecretsKey = strings.TrimSpace(cfg.StorageSecretsKey)
+	cfg.StorageSecretsKeyFile = strings.TrimSpace(cfg.StorageSecretsKeyFile)
 	if cfg.S3Region == "" {
 		cfg.S3Region = "garage"
 	}

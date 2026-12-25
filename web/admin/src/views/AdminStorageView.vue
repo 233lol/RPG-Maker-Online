@@ -11,6 +11,8 @@ const loading = ref(true);
 const error = ref("");
 const busyId = ref<number | null>(null);
 const defaultBackendId = ref(0);
+const secretsKeySource = ref("");
+const secretsKeyFingerprint = ref("");
 const defaultSaving = ref(false);
 const checkResults = reactive<Record<number, { checking: boolean; ok?: boolean; error?: string }>>({});
 
@@ -47,9 +49,16 @@ async function load(silent = false) {
   if (!silent) loading.value = true;
   error.value = "";
   try {
-    const res = await api<{ backends: StorageBackendView[]; default_backend_id?: number }>("/admin/storage-backends");
+    const res = await api<{
+      backends: StorageBackendView[];
+      default_backend_id?: number;
+      storage_secrets_key_source?: string;
+      storage_secrets_key_fingerprint?: string;
+    }>("/admin/storage-backends");
     items.value = res.backends || [];
     defaultBackendId.value = res.default_backend_id || 0;
+    secretsKeySource.value = res.storage_secrets_key_source || "";
+    secretsKeyFingerprint.value = res.storage_secrets_key_fingerprint || "";
     for (const key of Object.keys(checkResults)) {
       if (!items.value.some((b) => b.id === Number(key))) delete checkResults[Number(key)];
     }
@@ -61,6 +70,13 @@ async function load(silent = false) {
 }
 
 onMounted(() => void load());
+
+function secretsKeySourceLabel(source: string): string {
+  if (source === "config") return t("启动参数 / 环境变量");
+  if (source === "key-file") return t("指定的密钥文件");
+  if (source === "data-file") return t("数据目录密钥文件");
+  return t("临时测试密钥");
+}
 
 function kindLabel(kind: string): string {
   if (kind === "smb") return t("SMB 共享");
@@ -293,6 +309,14 @@ async function checkBackend(row: StorageBackendView) {
           <el-option v-for="b in items" :key="b.id" :label="`${b.name} · ${kindLabel(b.kind)}`" :value="b.id" :disabled="!b.enabled" />
         </el-select>
       </div>
+      <p v-if="secretsKeyFingerprint" class="key-line">
+        {{
+          t("存储凭据密钥：{source} · 指纹 {fp}。备份数据库时请一并备份密钥，恢复时需使用相同密钥。", {
+            source: secretsKeySourceLabel(secretsKeySource),
+            fp: secretsKeyFingerprint,
+          })
+        }}
+      </p>
       <el-table v-if="items.length" :data="items" style="width: 100%">
         <el-table-column :label="t('名称')" min-width="150">
           <template #default="{ row }">
@@ -510,6 +534,13 @@ async function checkBackend(row: StorageBackendView) {
   font-size: 12px;
   line-height: 1.55;
   max-width: 620px;
+}
+.key-line {
+  margin: -4px 8px 12px;
+  color: var(--faint);
+  font-size: 11.5px;
+  line-height: 1.6;
+  overflow-wrap: anywhere;
 }
 .check-line {
   margin-top: 4px;

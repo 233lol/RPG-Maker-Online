@@ -45,6 +45,8 @@
 | `-audit-retention-days` | `RMO_AUDIT_RETENTION_DAYS` | `0` | 清理超过该天数的审计日志，`0` 不按时间清理（始终保留最近 5000 条） |
 | `-backup-dir` | `RMO_BACKUP_DIR` | `<data>/backups` | 自动备份目录 |
 | `-backup-encryption-key` | `RMO_BACKUP_ENCRYPTION_KEY` | 空 | 可选备份加密口令（AES-256-GCM + Argon2id）；配置后自动备份与下载的在线备份均加密为 `.db.enc`，恢复时自动识别加密/旧明文备份；恢复加密备份需要相同口令 |
+| `-storage-secrets-key` | `RMO_STORAGE_SECRETS_KEY` | 空 | 用于加密在线存储后端凭据（S3 Secret Key / SMB 密码）的 32 字节密钥，支持 base64 或 64 位十六进制；设置后优先于 `<data>/storage-secrets.key`，便于通过环境变量或外部密钥管理注入 |
+| `-storage-secrets-key-file` | `RMO_STORAGE_SECRETS_KEY_FILE` | 空 | 存储后端凭据密钥文件路径（内容为 32 字节原始密钥，或 base64 / 十六进制）；未设置 `-storage-secrets-key` 时生效，默认使用 `<data>/storage-secrets.key`（首次启动自动生成，权限 0600） |
 | `-backup-s3-bucket` | `RMO_BACKUP_S3_BUCKET` | 空 | 可选异地备份 S3 桶；自动备份完成后上传并保留最近 `-backup-keep` 份（复用 `-s3-endpoint`/`-s3-region` 与访问密钥，需同时配置 endpoint/access/secret） |
 | `-backup-s3-prefix` | `RMO_BACKUP_S3_PREFIX` | 空 | 异地备份在 S3 桶中的对象前缀 |
 | `-maintenance-minutes` | `RMO_MAINTENANCE_MINUTES` | `30` | 后台清理周期（分钟）：清理过期会话/上传任务/临时文件/孤立存档块并执行历史版本、诊断、游玩时长与审计日志保留策略；`0` 关闭周期清理 |
@@ -112,7 +114,7 @@ RMO_DATABASE_URL='postgres://rmo:change-me@127.0.0.1:5432/rmo?sslmode=disable' .
 - **默认存储后端**：可在同一页面选择一个已启用的后端作为“默认存储后端”（`PUT /api/v1/admin/storage-backends/default`，设置项保存在 `app_settings` 表并随数据库备份/恢复一起迁移）。后续从其他来源转换为 `.rmopk` 压缩包时将优先写入该默认后端；未设置时沿用原存储位置。删除正在被游戏使用的后端或把它设为默认会被拒绝；删除默认后端会自动清空默认设置。
 - **按后端转换选项**：每个 S3 后端可单独启用“转换压缩包时直接通过 Range 读取（不下载本地临时包）”（`archive_direct`），每个 SMB 后端可单独启用“转换为 `.rmopk` 时先写本地临时包再上传到 SMB”（`pack_local_temp`）；未配置时分别回退到 `-s3-archive-direct` / `-smb-pack-local-temp` 全局默认值。
 - **网页目录浏览器**：`GET /api/v1/admin/storage-browse?source=local|smb|s3&backend_id=&path=` 按来源列出子目录（本地可快捷选择预设根目录/盘符，SMB 相对共享根目录，S3 按桶内前缀并受后端前缀限制），管理端“游戏管理 → 扫描并登记游戏”的“浏览目录”按钮可直接点选扫描目录；来源离线或不可达时返回“无法访问该存储源”，不会抛出异常或影响其他来源。
-- **凭据（Secret Key / SMB 密码）** 使用 `<data>/storage-secrets.key` 进行 AES-256-GCM 加密后存入 `storage_backends` 表，接口只返回“已保存”标记，永不返回明文；迁移或恢复数据时请一并保留该密钥文件。
+- **凭据（Secret Key / SMB 密码）** 使用存储密钥进行 AES-256-GCM 加密后存入 `storage_backends` 表，接口只返回“已保存”标记与密钥指纹，永不返回明文。密钥来源优先级：`-storage-secrets-key`（`RMO_STORAGE_SECRETS_KEY`，base64/hex）→ `-storage-secrets-key-file`（`RMO_STORAGE_SECRETS_KEY_FILE`）→ `<data>/storage-secrets.key`（首次启动自动生成，权限 0600）。备份数据库时请一并备份该密钥；从备份恢复时如果备份中的存储后端凭据无法用当前密钥解密会被拒绝，需要配置原密钥后再恢复。
 - 在 **游戏管理 → 扫描并登记游戏** 的“本地存储后端 / 对象存储 / SMB 网络共享”来源中选择具体后端进行扫描和登记；本地目录后端只允许扫描和登记其根目录（或子目录）内的路径。游戏详情页的“上传到对象存储”可选择目标后端并执行上传与存储切换。每个游戏在 `games.storage_backend_id` 中记录所用在线或本地后端，原有环境变量默认对象存储继续以 id 0 兼容运行。
 - 仍被游戏使用的后端不能删除；可先停用（相关游戏会返回明确的存储不可用提示）。内置“测试连接”按钮会调用 S3 `ListObjectsV2`、SMB 登录/挂载检查或本地目录访问检查。
 

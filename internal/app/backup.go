@@ -442,14 +442,25 @@ func (a *App) handleAdminRestore(w http.ResponseWriter, r *http.Request, admin U
 		return
 	}
 	userCount, err := tmpStore.CountUsers()
-	_ = tmpStore.Checkpoint()
-	closeErr = tmpStore.Close()
-	if err != nil || closeErr != nil {
+	if err != nil {
+		_ = tmpStore.Close()
 		writeError(w, 400, "无法读取备份文件")
 		return
 	}
 	if userCount == 0 {
+		_ = tmpStore.Close()
 		writeError(w, 400, "备份文件中没有任何用户账号")
+		return
+	}
+	if err := a.validateBackupStorageSecrets(tmpStore); err != nil {
+		_ = tmpStore.Close()
+		writeError(w, 409, "备份文件中的存储后端凭据与当前存储密钥不匹配，请配置原存储密钥后再恢复")
+		return
+	}
+	_ = tmpStore.Checkpoint()
+	closeErr = tmpStore.Close()
+	if closeErr != nil {
+		writeError(w, 400, "无法读取备份文件")
 		return
 	}
 	_ = os.Remove(dbPath + "-wal")
@@ -461,6 +472,9 @@ func (a *App) handleAdminRestore(w http.ResponseWriter, r *http.Request, admin U
 	}
 	_ = a.store.ClearAllAuthSessions()
 	a.clearCaches()
+	if err := a.reloadBackends(); err != nil {
+		log.Printf("reload storage backends after restore: %v", err)
+	}
 	detail := "从上传备份恢复数据库"
 	if encrypted {
 		detail = "从上传的加密备份恢复数据库"

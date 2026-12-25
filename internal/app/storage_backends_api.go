@@ -157,7 +157,10 @@ func (a *App) listStorageBackends(w http.ResponseWriter) {
 		v.IsDefault = defaultID > 0 && rec.ID == defaultID
 		views = append(views, v)
 	}
-	writeJSON(w, 200, map[string]any{"backends": views, "default_backend_id": defaultID})
+	writeJSON(w, 200, map[string]any{
+		"backends": views, "default_backend_id": defaultID,
+		"storage_secrets_key_source": a.secretCipher.source, "storage_secrets_key_fingerprint": a.secretCipher.fingerprint,
+	})
 }
 
 func (a *App) setDefaultStorageBackend(w http.ResponseWriter, r *http.Request, admin User) {

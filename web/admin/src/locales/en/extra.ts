@@ -309,6 +309,12 @@ export const enExtra: Record<string, string> = {
   "已导入快照：{name}": "Snapshot imported: {name}",
   导入快照失败: "Failed to import snapshot",
   存储后端: "Storage backends",
+  "启动参数 / 环境变量": "Startup flag / environment variable",
+  指定的密钥文件: "Specified key file",
+  数据目录密钥文件: "Data directory key file",
+  临时测试密钥: "Ephemeral test key",
+  "存储凭据密钥：{source} · 指纹 {fp}。备份数据库时请一并备份密钥，恢复时需使用相同密钥。":
+    "Storage credential key: {source} · fingerprint {fp}. Back up the key together with the database; restoring requires the same key.",
   添加存储后端: "Add storage backend",
   编辑存储后端: "Edit storage backend",
   删除存储后端: "Delete storage backend",

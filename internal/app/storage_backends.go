@@ -295,7 +295,7 @@ func (a *App) reloadBackends() error {
 		cfg, err := a.decodeBackendConfig(rec)
 		if err != nil {
 			rt.initErr = fmt.Errorf("decode config: %w", err)
-			log.Printf("storage backend #%d (%s) config invalid: %v", rec.ID, rec.Name, err)
+			log.Printf("storage backend #%d (%s) config invalid (current storage secrets key fingerprint %s): %v", rec.ID, rec.Name, a.secretCipher.fingerprint, err)
 			next[rec.ID] = rt
 			continue
 		}
