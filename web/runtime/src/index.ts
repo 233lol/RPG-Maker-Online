@@ -15,6 +15,7 @@ import { installPathModeAssetRewrite } from "./url_base";
 import { cheatDiagnostics, isCheatMenuOpen, isCheatMenuReady, openCheatMenu, toggleCheatMenu } from "./cheat_control";
 import { installAudioUnlock } from "./audio_unlock";
 import { installAndroidAudioExtensionFix } from "./audio_compat";
+import { findRuntimeParentWindow, installShimsFromParentWindow } from "./child_shims";
 
 interface Boot {
   game: { id: number; key: string; name: string; engine: string };
@@ -108,37 +109,10 @@ declare global {
     // Child windows (cheat popout / map windows, FOSSIL frames, ...) only get
     // runtime.js injected into their static HTML. Share the NW.js compatibility
     // shims of the game window so fs/nw/process point at the same virtual FS.
-    try {
-      const opener = window.opener as any;
-      const parent = opener && opener.__RMO__;
-      if (parent) {
-        installStorageScope(parent.boot?.game?.key, parent.boot?.base);
-        installPathModeAssetRewrite((parent.boot?.base || "").replace(/\/+$/, ""));
-        const w = window as any;
-        for (const key of ["require", "process", "nw", "Buffer"]) {
-          try {
-            w[key] = opener[key];
-          } catch {
-            /* ignore */
-          }
-        }
-        try {
-          if (typeof (w as any).__dirname === "undefined") w.__dirname = opener.__dirname;
-          if (typeof (w as any).__filename === "undefined") w.__filename = opener.__filename;
-        } catch {
-          /* ignore */
-        }
-        try {
-          w.global = window;
-        } catch {
-          /* ignore */
-        }
-        w.__RMO__ = parent;
-      }
-    } catch {
-      /* cross-origin opener or standalone page without runtime parent */
-    }
-    if (typeof (window as any).__RMO__ === "undefined") {
+    // Check both window.opener (popups) and window.parent (same-origin iframes).
+    const source = findRuntimeParentWindow(window as any);
+    const shared = source ? installShimsFromParentWindow(window as any, source) : false;
+    if (!shared && typeof (window as any).__RMO__ === "undefined") {
       const inferred = inferRouteFromScript();
       if (inferred) {
         installStorageScope(inferred.key, inferred.base);
