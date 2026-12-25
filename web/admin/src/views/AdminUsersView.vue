@@ -101,13 +101,48 @@ const importSaving = ref(false);
 const importText = ref("");
 
 function openImport() {
-  importText.value = "username,password,role,quota_mb\nalice,password123,user,512\nbob,anotherpass,admin,0";
+  importText.value = "";
   importVisible.value = true;
+}
+
+const importExample = "username,password,role,quota_mb\nalice,change-me-now,user,512\nbob,change-me-too,admin,0";
+
+function importPreview(text: string): { names: string[]; admins: string[] } {
+  const names: string[] = [];
+  const admins: string[] = [];
+  const lines = text.replace(/\r\n/g, "\n").split("\n");
+  for (let i = 0; i < lines.length; i++) {
+    const line = lines[i].trim();
+    if (!line || line.startsWith("#")) continue;
+    const fields = line.split(",").map((s) => s.trim());
+    if (i === 0 && fields[0] && fields[0].toLowerCase() === "username") continue;
+    if (!fields[0]) continue;
+    names.push(fields[0]);
+    if ((fields[2] || "user").toLowerCase() === "admin") admins.push(fields[0]);
+  }
+  return { names, admins };
 }
 
 async function submitImport() {
   if (!importText.value.trim()) {
     ElMessage.warning(t("请粘贴要导入的用户数据"));
+    return;
+  }
+  const preview = importPreview(importText.value);
+  if (!preview.names.length) {
+    ElMessage.warning(t("请粘贴要导入的用户数据"));
+    return;
+  }
+  const parts = [t("将创建以下 {n} 个用户：{names}", { n: preview.names.length, names: preview.names.join(", ") })];
+  if (preview.admins.length) parts.push(t("其中管理员账号：{names}", { names: preview.admins.join(", ") }));
+  parts.push(t("确认继续？"));
+  try {
+    await ElMessageBox.confirm(parts.join(" "), t("确认导入用户"), {
+      type: preview.admins.length ? "warning" : "info",
+      confirmButtonText: t("开始导入"),
+      cancelButtonText: t("取消"),
+    });
+  } catch {
     return;
   }
   importSaving.value = true;
@@ -505,7 +540,11 @@ async function forceLogout(u: User) {
       <p class="batch-tip">
         {{ t("每行一个用户：username,password,role,quota_mb。role 可省略（默认 user），quota_mb 为 0 或省略表示不限。首行表头可保留。") }}
       </p>
-      <el-input v-model="importText" type="textarea" :rows="10" spellcheck="false" />
+      <details class="import-example">
+        <summary>{{ t("查看示例") }}</summary>
+        <pre>{{ importExample }}</pre>
+      </details>
+      <el-input v-model="importText" type="textarea" :rows="10" spellcheck="false" placeholder="username,password,role,quota_mb" />
       <template #footer>
         <el-button @click="importVisible = false">{{ t("取消") }}</el-button>
         <el-button type="primary" :loading="importSaving" @click="submitImport">{{ t("开始导入") }}</el-button>
@@ -751,6 +790,26 @@ async function forceLogout(u: User) {
   padding-top: 7px;
   border-top: 1px solid var(--line);
   color: var(--text);
+}
+.import-example {
+  margin-bottom: 10px;
+  color: var(--muted);
+  font-size: 12px;
+}
+.import-example summary {
+  cursor: pointer;
+  user-select: none;
+}
+.import-example pre {
+  margin: 8px 0 0;
+  padding: 10px 12px;
+  overflow-x: auto;
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  background: var(--surface-sunken);
+  color: var(--text);
+  font-size: 12px;
+  line-height: 1.5;
 }
 .empty-box.small {
   padding: 36px 18px;

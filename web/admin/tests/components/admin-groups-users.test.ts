@@ -497,6 +497,7 @@ describe("AdminUsersView", () => {
     expect(wrapper.text()).not.toContain("bob");
 
     // Import users dialog.
+    confirm.mockClear();
     await wrapper
       .findAll("button")
       .find((b) => b.text().includes("批量导入"))!
@@ -507,17 +508,40 @@ describe("AdminUsersView", () => {
       importDialog()
         .findAll("button")
         .find((b) => b.text().includes("开始导入"))!;
+    expect((importDialog().find("textarea").element as HTMLTextAreaElement).value).toBe("");
     await importDialog().find("textarea").setValue("");
     await startImport().trigger("click");
     expect(warning).toHaveBeenCalledWith("请粘贴要导入的用户数据");
+    expect(confirm).not.toHaveBeenCalled();
     await importDialog().find("textarea").setValue("alice,password123,user,0");
     await startImport().trigger("click");
     await flushPromises();
+    expect(confirm).toHaveBeenCalledWith(
+      expect.stringContaining("将创建以下 1 个用户：alice"),
+      "确认导入用户",
+      expect.anything()
+    );
     expect(mockedApi).toHaveBeenCalledWith("/admin/users/import", {
       method: "POST",
       body: { text: "alice,password123,user,0" },
     });
     expect(success).toHaveBeenCalledWith("已导入 2 个用户");
+
+    // Importing an admin account explicitly warns about the admin role.
+    confirm.mockClear();
+    await wrapper
+      .findAll("button")
+      .find((b) => b.text().includes("批量导入"))!
+      .trigger("click");
+    await flushPromises();
+    await importDialog().find("textarea").setValue("bob,password123,admin,0");
+    await startImport().trigger("click");
+    await flushPromises();
+    expect(confirm).toHaveBeenCalledWith(
+      expect.stringContaining("其中管理员账号：bob"),
+      "确认导入用户",
+      expect.anything()
+    );
 
     // Batch operations via table selection.
     const table = wrapper.findComponent({ name: "ElTable" });

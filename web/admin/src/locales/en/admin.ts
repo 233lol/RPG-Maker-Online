@@ -245,6 +245,11 @@ export const enAdmin: Record<string, string> = {
   "每行一个用户：username,password,role,quota_mb。role 可省略（默认 user），quota_mb 为 0 或省略表示不限。首行表头可保留。":
     "One user per line: username,password,role,quota_mb. role is optional (default user); quota_mb 0 or omitted means unlimited. A header row is allowed.",
   开始导入: "Import",
+  查看示例: "Show example",
+  确认导入用户: "Confirm user import",
+  "将创建以下 {n} 个用户：{names}": "The following {n} user(s) will be created: {names}",
+  "其中管理员账号：{names}": "Administrator account(s): {names}",
+  "确认继续？": "Continue?",
   请先勾选要导出的存档: "Select the saves to export first",
   导出所选: "Export selected",
   删除所选: "Delete selected",
