@@ -180,6 +180,48 @@ func (s *Store) clearRuntimeSessionCache() {
 	s.runtimeMu.Unlock()
 }
 
+const maxRuntimeSessionCacheEntries = 4096
+
+// pruneRuntimeSessionCacheLocked removes entries whose runtime session already
+// expired. The caller must hold s.runtimeMu.
+func (s *Store) pruneRuntimeSessionCacheLocked(ts int64) int {
+	removed := 0
+	for k, entry := range s.runtimeCache {
+		if entry.expires < ts {
+			delete(s.runtimeCache, k)
+			removed++
+		}
+	}
+	return removed
+}
+
+// pruneRuntimeSessionCache drops expired runtime-session cache entries without
+// discarding still-valid sessions.
+func (s *Store) pruneRuntimeSessionCache(ts int64) int {
+	s.runtimeMu.Lock()
+	removed := s.pruneRuntimeSessionCacheLocked(ts)
+	s.runtimeMu.Unlock()
+	return removed
+}
+
+// putRuntimeSessionCacheLocked stores an entry and keeps the cache bounded even
+// when periodic maintenance is disabled. The caller must hold s.runtimeMu.
+func (s *Store) putRuntimeSessionCacheLocked(key runtimeSessionCacheKey, entry runtimeSessionCacheEntry, ts int64) {
+	if s.runtimeCache == nil {
+		s.runtimeCache = map[runtimeSessionCacheKey]runtimeSessionCacheEntry{}
+	}
+	if _, exists := s.runtimeCache[key]; !exists && len(s.runtimeCache) >= maxRuntimeSessionCacheEntries {
+		s.pruneRuntimeSessionCacheLocked(ts)
+		for len(s.runtimeCache) >= maxRuntimeSessionCacheEntries {
+			for k := range s.runtimeCache {
+				delete(s.runtimeCache, k)
+				break
+			}
+		}
+	}
+	s.runtimeCache[key] = entry
+}
+
 func (s *Store) removeCachedRuntimeSession(tokenHash string, gameID int64) {
 	s.runtimeMu.Lock()
 	delete(s.runtimeCache, runtimeSessionCacheKey{tokenHash: tokenHash, gameID: gameID})
@@ -247,10 +289,7 @@ func (s *Store) GetRuntimeSession(tokenHash string, gameID int64, ttl time.Durat
 		expires = ts + int64(ttl.Seconds())
 		_, _ = s.db.Exec(`UPDATE runtime_sessions SET expires_at=?, last_seen_at=? WHERE token_hash=?`, expires, ts, tokenHash)
 	}
-	if s.runtimeCache == nil {
-		s.runtimeCache = map[runtimeSessionCacheKey]runtimeSessionCacheEntry{}
-	}
-	s.runtimeCache[key] = runtimeSessionCacheEntry{user: u, expires: expires}
+	s.putRuntimeSessionCacheLocked(key, runtimeSessionCacheEntry{user: u, expires: expires}, now())
 	s.runtimeMu.Unlock()
 	return u, nil
 }

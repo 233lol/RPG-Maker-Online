@@ -444,7 +444,7 @@ func openSQLiteReadDB(dbPath string, conns int) (*sql.DB, error) {
 // sessions. It is called on startup and periodically by the server.
 func (s *Store) CleanupExpired() error {
 	ts := now()
-	s.clearRuntimeSessionCache()
+	s.pruneRuntimeSessionCache(ts)
 	if _, err := s.db.Exec(`DELETE FROM sessions WHERE expires_at < ?`, ts); err != nil {
 		return err
 	}
