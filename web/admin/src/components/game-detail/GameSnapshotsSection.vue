@@ -501,7 +501,7 @@ function compareWith(s: Snapshot) {
 .snap-name {
   font-size: 13.5px;
   font-weight: 700;
-  color: #f1f3fb;
+  color: var(--text-strong);
   word-break: break-word;
 }
 .snap-note {

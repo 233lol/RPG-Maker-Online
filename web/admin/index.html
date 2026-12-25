@@ -3,16 +3,21 @@
   <head>
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
-    <meta name="color-scheme" content="dark" />
+    <meta name="color-scheme" content="dark light" />
     <meta name="theme-color" content="#0b0d15" />
     <script>
       (function () {
         try {
           var theme = localStorage.getItem("rmo_theme") === "light" ? "light" : "dark";
-          document.documentElement.dataset.theme = theme;
-          document.documentElement.classList.toggle("dark", theme === "dark");
-          if (theme === "light") document.documentElement.lang = localStorage.getItem("rmo_locale") === "en" ? "en" : "zh-CN";
-          else if (localStorage.getItem("rmo_locale") === "en") document.documentElement.lang = "en";
+          var root = document.documentElement;
+          root.dataset.theme = theme;
+          root.classList.toggle("dark", theme === "dark");
+          root.style.colorScheme = theme;
+          if (theme === "light") {
+            var meta = document.querySelector('meta[name="theme-color"]');
+            if (meta) meta.setAttribute("content", "#f2f4fb");
+          }
+          if (localStorage.getItem("rmo_locale") === "en") root.lang = "en";
         } catch (e) {}
       })();
     </script>

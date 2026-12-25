@@ -1369,7 +1369,7 @@ section {
 }
 .upload-error {
   margin: 10px 0 0;
-  color: #ff8a8a;
+  color: var(--danger-text);
   font-size: 13px;
   overflow-wrap: anywhere;
 }
@@ -1386,9 +1386,9 @@ section {
   height: 38px;
   flex: none;
   border-radius: 11px;
-  color: #b8c1ff;
-  background: rgba(127, 143, 255, 0.14);
-  border: 1px solid rgba(127, 143, 255, 0.2);
+  color: var(--tag-text);
+  background: var(--accent-soft);
+  border: 1px solid var(--accent-border);
   font-size: 18px;
 }
 .panel-title h2 {
@@ -1416,18 +1416,18 @@ section {
 .scan-source-note code {
   padding: 1px 5px;
   border-radius: 4px;
-  background: rgba(255, 255, 255, 0.07);
+  background: var(--surface-4);
   font-family: ui-monospace, Consolas, monospace;
   font-size: 11.5px;
-  color: #c3cae5;
+  color: var(--muted-strong);
 }
 .storage-pill {
   display: inline-flex;
   align-items: center;
   padding: 1px 6px;
   border-radius: 99px;
-  border: 1px solid rgba(255, 255, 255, 0.14);
-  background: rgba(255, 255, 255, 0.05);
+  border: 1px solid var(--line-strong);
+  background: var(--surface-3);
   color: var(--muted);
   font-size: 10.5px;
   font-weight: 600;
@@ -1435,19 +1435,19 @@ section {
   vertical-align: middle;
 }
 .storage-pill.s3 {
-  color: #9fdcff;
-  border-color: rgba(100, 190, 255, 0.35);
-  background: rgba(80, 160, 255, 0.12);
+  color: var(--info);
+  border-color: var(--accent-border);
+  background: var(--accent-tint);
 }
 .storage-pill.pack {
-  color: #b6e3a1;
-  border-color: rgba(120, 200, 120, 0.35);
-  background: rgba(90, 180, 90, 0.12);
+  color: var(--green-text);
+  border-color: var(--success-border);
+  background: var(--success-soft);
 }
 .storage-pill.smb {
-  color: #ffd59a;
-  border-color: rgba(255, 190, 100, 0.35);
-  background: rgba(255, 170, 60, 0.12);
+  color: var(--warn-text);
+  border-color: var(--warn-border);
+  background: var(--warn-soft);
 }
 .storage-pill.inline {
   margin-left: 5px;
@@ -1469,7 +1469,7 @@ section {
   padding: 5px 10px;
   border-radius: 8px;
   border: 1px solid var(--line);
-  background: rgba(255, 255, 255, 0.04);
+  background: var(--surface-2);
   color: var(--muted);
   font: 500 12px var(--font);
   cursor: pointer;
@@ -1480,9 +1480,9 @@ section {
 }
 .root-chip:hover,
 .root-chip.active {
-  color: #fff;
-  border-color: rgba(140, 155, 255, 0.4);
-  background: rgba(127, 143, 255, 0.13);
+  color: var(--accent-contrast);
+  border-color: var(--accent-border);
+  background: var(--accent-tint);
 }
 .scan-row {
   display: flex;
@@ -1490,7 +1490,7 @@ section {
   align-items: center;
 }
 .scan-row :deep(.el-input__wrapper) {
-  background: rgba(8, 10, 18, 0.42);
+  background: var(--surface-input);
   border-radius: 11px;
 }
 .scan-row .el-button {
@@ -1508,10 +1508,10 @@ section {
 .empty-box code {
   padding: 1px 5px;
   border-radius: 4px;
-  background: rgba(255, 255, 255, 0.07);
+  background: var(--surface-4);
   font-family: ui-monospace, Consolas, monospace;
   font-size: 11.5px;
-  color: #c3cae5;
+  color: var(--muted-strong);
 }
 
 .section-head {
@@ -1531,7 +1531,7 @@ section {
   margin-left: 5px;
   padding: 1px 8px;
   border-radius: 99px;
-  background: rgba(255, 255, 255, 0.07);
+  background: var(--surface-4);
   color: var(--muted);
   font-size: 12px;
   font-weight: 600;
@@ -1572,14 +1572,14 @@ section {
   font-weight: 600;
 }
 .state-tag.added {
-  color: #9ff0df;
-  background: rgba(80, 218, 186, 0.12);
-  border: 1px solid rgba(80, 218, 186, 0.25);
+  color: var(--success-text);
+  background: var(--success-soft);
+  border: 1px solid var(--success-border);
 }
 .state-tag.ready {
-  color: #c5ceff;
-  background: rgba(127, 143, 255, 0.14);
-  border: 1px solid rgba(127, 143, 255, 0.28);
+  color: var(--tag-text);
+  background: var(--accent-soft);
+  border: 1px solid var(--accent-border);
 }
 .game-cell {
   display: flex;
@@ -1633,7 +1633,7 @@ section {
   white-space: nowrap;
 }
 .game-link:hover {
-  color: #b8c1ff;
+  color: var(--tag-text);
 }
 .game-key {
   color: var(--faint);

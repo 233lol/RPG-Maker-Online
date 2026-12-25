@@ -370,8 +370,8 @@ async function openDiff(payload: { title: string; url: string }) {
   transition: all 0.15s ease;
 }
 .back-link:hover {
-  color: #fff;
-  background: rgba(255, 255, 255, 0.05);
+  color: var(--text-strong);
+  background: var(--surface-3);
 }
 .hidden-input {
   display: none;
@@ -417,7 +417,7 @@ async function openDiff(payload: { title: string; url: string }) {
   overflow: hidden;
   display: grid;
   place-items: center;
-  background: rgba(8, 10, 18, 0.4);
+  background: var(--surface-input);
   border: 1px solid var(--line);
   color: var(--muted);
   font-size: 12px;

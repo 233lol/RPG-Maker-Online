@@ -441,7 +441,7 @@ function initialOf(g: GameSummary): string {
   padding: 9px 10px;
   border-radius: 12px;
   border: 1px solid var(--line);
-  background: rgba(255, 255, 255, 0.025);
+  background: var(--surface-1);
   min-width: 0;
 }
 .continue-thumb {
@@ -559,7 +559,7 @@ function initialOf(g: GameSummary): string {
   padding: 4px 9px;
   border-radius: 99px;
   border: 1px solid var(--line);
-  background: rgba(255, 255, 255, 0.035);
+  background: var(--surface-2);
   color: var(--muted);
   font: 500 12px var(--font);
   cursor: pointer;
@@ -572,15 +572,15 @@ function initialOf(g: GameSummary): string {
 }
 .filter-chip:hover {
   color: var(--text);
-  border-color: rgba(140, 155, 255, 0.38);
+  border-color: var(--accent-border);
 }
 .filter-chip.active {
-  color: #fff;
-  border-color: rgba(140, 155, 255, 0.55);
-  background: rgba(127, 143, 255, 0.22);
+  color: var(--accent-contrast);
+  border-color: var(--accent-border-strong);
+  background: var(--accent-soft-strong);
 }
 .filter-chip.active em {
-  color: #cdd4ff;
+  color: var(--accent-text);
 }
 .filter-clear {
   margin-left: 2px;
@@ -598,11 +598,11 @@ function initialOf(g: GameSummary): string {
   display: inline-flex;
   align-items: center;
   gap: 3px;
-  color: #ffd18a;
+  color: var(--rating);
   font-weight: 600;
 }
 .toolbar-search :deep(.el-input__wrapper) {
-  background: rgba(8, 10, 18, 0.4);
+  background: var(--surface-input);
   box-shadow: 0 0 0 1px var(--line) inset;
   border-radius: 11px;
 }
@@ -611,7 +611,7 @@ function initialOf(g: GameSummary): string {
   padding: 3px;
   gap: 2px;
   border-radius: 11px;
-  background: rgba(8, 10, 18, 0.42);
+  background: var(--surface-input);
   border: 1px solid var(--line);
 }
 .seg button {
@@ -637,12 +637,12 @@ function initialOf(g: GameSummary): string {
   color: var(--text);
 }
 .seg button.active {
-  color: #fff;
-  background: rgba(127, 143, 255, 0.22);
-  box-shadow: inset 0 0 0 1px rgba(140, 155, 255, 0.25);
+  color: var(--accent-contrast);
+  background: var(--accent-soft-strong);
+  box-shadow: inset 0 0 0 1px var(--accent-border);
 }
 .seg button.active em {
-  color: #cdd4ff;
+  color: var(--accent-text);
 }
 
 .error-panel {
@@ -652,7 +652,7 @@ function initialOf(g: GameSummary): string {
   gap: 12px;
   padding: 18px 20px;
   margin-bottom: 18px;
-  color: #ffb3ba;
+  color: var(--danger-text);
 }
 
 .game-grid {
@@ -667,9 +667,9 @@ function initialOf(g: GameSummary): string {
   flex-direction: column;
   overflow: hidden;
   border-radius: var(--radius);
-  background: linear-gradient(180deg, rgba(28, 33, 54, 0.92), rgba(18, 22, 36, 0.96));
+  background: var(--card-bg);
   border: 1px solid var(--line);
-  box-shadow: 0 14px 40px rgba(0, 0, 0, 0.24);
+  box-shadow: var(--card-shadow);
   transition:
     transform 0.22s ease,
     border-color 0.22s ease,
@@ -677,8 +677,8 @@ function initialOf(g: GameSummary): string {
 }
 .game-card:hover {
   transform: translateY(-4px);
-  border-color: rgba(140, 155, 255, 0.36);
-  box-shadow: 0 24px 54px rgba(0, 0, 0, 0.38);
+  border-color: var(--accent-border);
+  box-shadow: var(--card-shadow-hover);
 }
 .game-card.disabled {
   opacity: 0.72;
@@ -906,15 +906,15 @@ function initialOf(g: GameSummary): string {
   color: var(--muted);
   font-size: 13px;
   font-weight: 600;
-  background: rgba(255, 255, 255, 0.045);
+  background: var(--surface-2);
   border: 1px solid var(--line);
   transition: all 0.16s ease;
   white-space: nowrap;
 }
 .manage-btn:hover {
-  color: #fff;
-  border-color: rgba(140, 155, 255, 0.35);
-  background: rgba(127, 143, 255, 0.12);
+  color: var(--text-strong);
+  border-color: var(--accent-border);
+  background: var(--accent-tint);
 }
 
 /* skeleton */
@@ -925,7 +925,7 @@ function initialOf(g: GameSummary): string {
   height: 158px;
 }
 .shimmer {
-  background: linear-gradient(90deg, rgba(255, 255, 255, 0.045) 25%, rgba(255, 255, 255, 0.09) 37%, rgba(255, 255, 255, 0.045) 63%);
+  background: linear-gradient(90deg, var(--skeleton-base) 25%, var(--skeleton-shine) 37%, var(--skeleton-base) 63%);
   background-size: 400% 100%;
   animation: shimmer 1.3s infinite linear;
 }

@@ -398,9 +398,9 @@ async function restoreRevision(rev: Revision) {
   padding: 10px 13px;
   margin-bottom: 14px;
   border-radius: 11px;
-  background: rgba(255, 182, 92, 0.075);
-  border: 1px solid rgba(255, 182, 92, 0.2);
-  color: #e7c695;
+  background: var(--warn-soft);
+  border: 1px solid var(--warn-border);
+  color: var(--warn-text);
   font-size: 12.5px;
   line-height: 1.65;
 }
@@ -423,11 +423,11 @@ async function restoreRevision(rev: Revision) {
 .save-slot {
   font-size: 13.5px;
   font-weight: 700;
-  color: #f1f3fb;
+  color: var(--text-strong);
 }
 .save-summary {
   margin-top: 3px;
-  color: #b8c0da;
+  color: var(--muted-strong);
   font-size: 12px;
   line-height: 1.5;
   word-break: break-word;
@@ -438,9 +438,9 @@ async function restoreRevision(rev: Revision) {
   padding: 1px 7px;
   border-radius: 99px;
   font-size: 10.5px;
-  color: #ffb3ba;
-  background: rgba(255, 110, 122, 0.14);
-  border: 1px solid rgba(255, 110, 122, 0.25);
+  color: var(--danger-text);
+  background: var(--danger-soft);
+  border: 1px solid var(--danger-border);
 }
 .table-pager {
   display: flex;

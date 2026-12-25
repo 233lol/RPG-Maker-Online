@@ -210,19 +210,19 @@ const totalBytes = computed(() => activeSaves.value.reduce((sum, s) => sum + s.s
   font-weight: 600;
 }
 .state-badge.on {
-  color: #8ff0d8;
-  background: rgba(80, 218, 186, 0.13);
-  border: 1px solid rgba(80, 218, 186, 0.28);
+  color: var(--success-text);
+  background: var(--success-soft);
+  border: 1px solid var(--success-border);
 }
 .state-badge.off {
-  color: #ffc1c6;
-  background: rgba(255, 110, 122, 0.13);
-  border: 1px solid rgba(255, 110, 122, 0.28);
+  color: var(--danger-text);
+  background: var(--danger-soft);
+  border: 1px solid var(--danger-border);
 }
 .state-badge.fav {
-  color: #ffdd9b;
-  background: rgba(255, 200, 100, 0.12);
-  border: 1px solid rgba(255, 200, 100, 0.28);
+  color: var(--rating);
+  background: var(--warn-soft);
+  border: 1px solid var(--warn-border);
 }
 .hero h1 {
   margin: 0;
@@ -299,24 +299,24 @@ const totalBytes = computed(() => activeSaves.value.reduce((sum, s) => sum + s.s
   flex: none;
   border-radius: 12px;
   font-size: 18px;
-  color: #b8c1ff;
-  background: rgba(127, 143, 255, 0.14);
-  border: 1px solid rgba(127, 143, 255, 0.2);
+  color: var(--tag-text);
+  background: var(--accent-soft);
+  border: 1px solid var(--accent-border);
 }
 .stat-icon.green {
-  color: #8ff0d8;
-  background: rgba(80, 218, 186, 0.12);
-  border-color: rgba(80, 218, 186, 0.2);
+  color: var(--success-text);
+  background: var(--success-soft);
+  border-color: var(--success-border);
 }
 .stat-icon.amber {
-  color: #ffd18a;
-  background: rgba(255, 180, 80, 0.12);
-  border-color: rgba(255, 180, 80, 0.2);
+  color: var(--rating);
+  background: var(--warn-soft);
+  border-color: var(--warn-border);
 }
 .stat-icon.purple {
-  color: #e1b8ff;
-  background: rgba(200, 130, 255, 0.12);
-  border-color: rgba(200, 130, 255, 0.2);
+  color: var(--purple);
+  background: var(--purple-soft);
+  border-color: var(--purple-border);
 }
 .stat-value {
   font-size: 21px;

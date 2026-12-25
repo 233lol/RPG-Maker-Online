@@ -625,7 +625,7 @@ onMounted(() => void loadGames(true));
   justify-content: space-between;
   gap: 12px;
   padding: 14px 18px;
-  color: #ffb4b4;
+  color: var(--danger-text);
 }
 .toolbar-panel {
   padding: 14px 18px;
@@ -726,8 +726,8 @@ onMounted(() => void loadGames(true));
   padding: 1px 6px;
   border-radius: 5px;
   font-size: 10.5px;
-  color: #ff9aa2;
-  background: rgba(255, 123, 134, 0.13);
+  color: var(--danger-text);
+  background: var(--danger-soft);
 }
 .file-name {
   display: block;
@@ -739,7 +739,7 @@ onMounted(() => void loadGames(true));
 .save-summary {
   margin-top: 4px;
   font-size: 12px;
-  color: var(--mint, #8fe6d0);
+  color: var(--success);
 }
 .snap-note {
   margin-top: 3px;

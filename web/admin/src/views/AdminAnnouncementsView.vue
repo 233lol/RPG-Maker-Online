@@ -274,7 +274,7 @@ async function removeAnnouncement(a: Announcement) {
   justify-content: space-between;
   gap: 12px;
   padding: 16px 20px;
-  color: #ffb4b4;
+  color: var(--danger-text);
 }
 .list-panel {
   padding: 14px 18px 18px;

@@ -232,7 +232,7 @@ watch(
   overflow: auto;
   border: 1px solid var(--line);
   border-radius: 12px;
-  background: rgba(8, 10, 18, 0.28);
+  background: var(--surface-sunken);
   padding: 6px;
   display: flex;
   flex-direction: column;
@@ -251,7 +251,7 @@ watch(
   text-align: center;
 }
 .browser-error {
-  color: #ffb3ba;
+  color: var(--danger-text);
 }
 .browser-error-msg {
   max-width: 460px;
@@ -274,12 +274,12 @@ watch(
 }
 .browser-entry:hover,
 .browser-entry:focus-visible {
-  background: rgba(127, 143, 255, 0.12);
-  border-color: rgba(127, 143, 255, 0.28);
+  background: var(--accent-tint);
+  border-color: var(--accent-border);
   outline: none;
 }
 .browser-entry-icon {
-  color: #ffd59a;
+  color: var(--warn-text);
 }
 .browser-entry-name {
   font-size: 13.5px;

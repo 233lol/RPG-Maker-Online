@@ -103,10 +103,10 @@ async function revokeSession(s: ManagerSession) {
   padding: 12px 14px;
   border: 1px solid var(--line);
   border-radius: 12px;
-  background: rgba(8, 10, 18, 0.28);
+  background: var(--surface-sunken);
 }
 .session-item.current {
-  border-color: rgba(143, 162, 255, 0.45);
+  border-color: var(--accent-border-strong);
 }
 .session-main {
   min-width: 0;
@@ -131,9 +131,9 @@ async function revokeSession(s: ManagerSession) {
   border-radius: 99px;
   font-size: 10.5px;
   font-weight: 700;
-  color: #b8c4ff;
-  background: rgba(143, 162, 255, 0.16);
-  border: 1px solid rgba(143, 162, 255, 0.3);
+  color: var(--tag-text);
+  background: var(--accent-soft);
+  border: 1px solid var(--accent-border);
 }
 .session-meta {
   display: flex;

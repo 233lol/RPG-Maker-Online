@@ -69,7 +69,7 @@ watch(visible, async (open) => {
   padding: 13px 14px;
   border: 1px solid var(--line);
   border-radius: 12px;
-  background: rgba(8, 10, 18, 0.28);
+  background: var(--surface-sunken);
 }
 .storage-rows > div {
   display: flex;

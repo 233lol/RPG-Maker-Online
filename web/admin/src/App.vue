@@ -350,21 +350,21 @@ watch(
   gap: 10px;
   padding: 11px 13px;
   border-radius: 13px;
-  border: 1px solid rgba(127, 143, 255, 0.28);
-  background: rgba(127, 143, 255, 0.1);
+  border: 1px solid var(--accent-border);
+  background: var(--accent-tint);
   color: var(--text);
 }
 .announcement-banner.success {
-  border-color: rgba(92, 201, 142, 0.32);
-  background: rgba(92, 201, 142, 0.1);
+  border-color: var(--success-border);
+  background: var(--success-soft);
 }
 .announcement-banner.warning {
-  border-color: rgba(255, 182, 92, 0.34);
-  background: rgba(255, 182, 92, 0.1);
+  border-color: var(--warn-border);
+  background: var(--warn-soft);
 }
 .announcement-banner.error {
-  border-color: rgba(255, 123, 134, 0.36);
-  background: rgba(255, 123, 134, 0.11);
+  border-color: var(--danger-border);
+  background: var(--danger-soft);
 }
 .ann-icon {
   flex: none;
@@ -373,7 +373,7 @@ watch(
   font-size: 16px;
 }
 .announcement-banner.success .ann-icon {
-  color: #6fd49a;
+  color: var(--success);
 }
 .announcement-banner.warning .ann-icon {
   color: var(--warn);
@@ -413,7 +413,7 @@ watch(
 }
 .ann-close:hover {
   color: var(--text);
-  background: rgba(255, 255, 255, 0.08);
+  background: var(--surface-hover);
 }
 @media (max-width: 720px) {
   .announcement-stack {

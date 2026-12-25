@@ -19,9 +19,10 @@ export function applyTheme(mode: ThemeMode = theme.value) {
     const root = document.documentElement;
     root.dataset.theme = mode;
     root.classList.toggle("dark", mode === "dark");
+    root.style.colorScheme = mode;
     localStorage.setItem(THEME_KEY, mode);
     const meta = document.querySelector('meta[name="theme-color"]');
-    if (meta) meta.setAttribute("content", mode === "light" ? "#f3f5fb" : "#0b0d15");
+    if (meta) meta.setAttribute("content", mode === "light" ? "#f2f4fb" : "#0b0d15");
   } catch {
     /* ignore */
   }

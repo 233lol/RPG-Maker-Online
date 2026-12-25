@@ -197,7 +197,7 @@ async function deleteReview(rev: GameReview) {
 .rating-score {
   font-size: 18px;
   font-weight: 700;
-  color: #ffd18a;
+  color: var(--rating);
   font-variant-numeric: tabular-nums;
 }
 .rating-count {
@@ -208,7 +208,7 @@ async function deleteReview(rev: GameReview) {
   padding: 14px 16px;
   border: 1px solid var(--line);
   border-radius: 13px;
-  background: rgba(8, 10, 18, 0.28);
+  background: var(--surface-sunken);
   margin-bottom: 18px;
 }
 .review-editor-head {
@@ -230,7 +230,7 @@ async function deleteReview(rev: GameReview) {
   gap: 10px;
 }
 .review-form-grid :deep(.el-textarea__inner) {
-  background: rgba(8, 10, 18, 0.42);
+  background: var(--surface-input);
   border-radius: 10px;
 }
 .review-editor-actions {
@@ -249,7 +249,7 @@ async function deleteReview(rev: GameReview) {
   padding: 12px 14px;
   border: 1px solid var(--line);
   border-radius: 12px;
-  background: rgba(255, 255, 255, 0.022);
+  background: var(--surface-1);
 }
 .review-item-head {
   display: flex;

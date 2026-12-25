@@ -1063,26 +1063,26 @@ watch(
   align-items: center;
   padding: 2px 8px;
   border-radius: 99px;
-  border: 1px solid rgba(255, 255, 255, 0.14);
-  background: rgba(255, 255, 255, 0.05);
+  border: 1px solid var(--line-strong);
+  background: var(--surface-3);
   color: var(--muted);
   font-size: 11.5px;
   font-weight: 600;
 }
 .storage-pill.s3 {
-  color: #9fdcff;
-  border-color: rgba(100, 190, 255, 0.35);
-  background: rgba(80, 160, 255, 0.12);
+  color: var(--info);
+  border-color: var(--accent-border);
+  background: var(--accent-tint);
 }
 .storage-pill.pack {
-  color: #b6e3a1;
-  border-color: rgba(120, 200, 120, 0.35);
-  background: rgba(90, 180, 90, 0.12);
+  color: var(--green-text);
+  border-color: var(--success-border);
+  background: var(--success-soft);
 }
 .storage-pill.smb {
-  color: #ffd59a;
-  border-color: rgba(255, 190, 100, 0.35);
-  background: rgba(255, 170, 60, 0.12);
+  color: var(--warn-text);
+  border-color: var(--warn-border);
+  background: var(--warn-soft);
 }
 .storage-switch-note {
   margin: 12px 0 0;
@@ -1092,19 +1092,19 @@ watch(
 }
 .storage-check-line {
   margin: 10px 0 0;
-  color: #ffc1c6;
+  color: var(--danger-text);
   font-size: 12.5px;
   line-height: 1.6;
 }
 .storage-check-line.ok {
-  color: #8ff0d8;
+  color: var(--success);
 }
 .storage-upload-card {
   margin-top: 14px;
   padding: 14px 16px;
   border-radius: 12px;
   border: 1px solid var(--line);
-  background: rgba(255, 255, 255, 0.025);
+  background: var(--surface-1);
 }
 .upload-head {
   display: flex;
@@ -1140,7 +1140,7 @@ watch(
 }
 .upload-error {
   margin: 8px 0 0;
-  color: #ffb3ba;
+  color: var(--danger-text);
   font-size: 12.5px;
   line-height: 1.6;
 }
@@ -1155,7 +1155,7 @@ watch(
   padding: 14px 16px;
   border-radius: 12px;
   border: 1px solid var(--line);
-  background: rgba(255, 255, 255, 0.025);
+  background: var(--surface-1);
 }
 .access-head {
   display: flex;
@@ -1213,7 +1213,7 @@ watch(
   padding: 14px 16px;
   border-radius: 12px;
   border: 1px solid var(--line);
-  background: rgba(255, 255, 255, 0.025);
+  background: var(--surface-1);
 }
 .compat-head {
   display: flex;
@@ -1287,22 +1287,22 @@ watch(
   align-items: start;
   padding: 8px 10px;
   border-radius: 9px;
-  background: rgba(255, 255, 255, 0.03);
+  background: var(--surface-2);
   font-size: 12px;
   line-height: 1.55;
 }
 .event-level {
   font-weight: 700;
-  color: #ffb3ba;
+  color: var(--danger-text);
 }
 .event-row.warn .event-level {
-  color: #ffd18a;
+  color: var(--rating);
 }
 .event-row.info .event-level {
-  color: #9fb0ff;
+  color: var(--tag-text);
 }
 .event-msg {
-  color: #ccd1e3;
+  color: var(--muted-strong);
   word-break: break-word;
 }
 .event-time {

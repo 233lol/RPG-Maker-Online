@@ -383,7 +383,7 @@ function downloadBackup() {
   justify-content: space-between;
   gap: 12px;
   padding: 16px 20px;
-  color: #ffb4b4;
+  color: var(--danger-text);
 }
 .stat-grid {
   display: grid;
@@ -405,25 +405,25 @@ function downloadBackup() {
   display: grid;
   place-items: center;
   font-size: 19px;
-  color: #aab7ff;
-  background: rgba(127, 143, 255, 0.14);
-  border: 1px solid rgba(127, 143, 255, 0.22);
+  color: var(--tag-text);
+  background: var(--accent-soft);
+  border: 1px solid var(--accent-border);
   flex: none;
 }
 .stat-icon.green {
-  color: #7ef0d2;
-  background: rgba(95, 227, 192, 0.12);
-  border-color: rgba(95, 227, 192, 0.22);
+  color: var(--success-text);
+  background: var(--success-soft);
+  border-color: var(--success-border);
 }
 .stat-icon.purple {
-  color: #d5b3ff;
-  background: rgba(186, 140, 255, 0.13);
-  border-color: rgba(186, 140, 255, 0.22);
+  color: var(--purple);
+  background: var(--purple-soft);
+  border-color: var(--purple-border);
 }
 .stat-icon.amber {
-  color: #ffd18a;
-  background: rgba(255, 182, 92, 0.12);
-  border-color: rgba(255, 182, 92, 0.22);
+  color: var(--rating);
+  background: var(--warn-soft);
+  border-color: var(--warn-border);
 }
 .stat-body {
   min-width: 0;
@@ -464,20 +464,20 @@ function downloadBackup() {
   gap: 8px;
   padding: 10px 14px;
   border-radius: 12px;
-  border: 1px solid rgba(127, 143, 255, 0.28);
-  background: rgba(127, 143, 255, 0.09);
-  color: #c5ceff;
+  border: 1px solid var(--accent-border);
+  background: var(--accent-tint);
+  color: var(--tag-text);
   font-size: 12.5px;
   text-decoration: none;
   transition: background 0.15s ease;
 }
 .notice-item:hover {
-  background: rgba(127, 143, 255, 0.15);
+  background: var(--accent-soft-strong);
 }
 .notice-item.danger {
-  border-color: rgba(255, 123, 134, 0.32);
-  background: rgba(255, 123, 134, 0.09);
-  color: #ffb7bd;
+  border-color: var(--danger-border);
+  background: var(--danger-soft);
+  color: var(--danger-text);
 }
 .overview-grid {
   display: grid;
@@ -508,7 +508,7 @@ function downloadBackup() {
   display: inline-flex;
   align-items: center;
   gap: 5px;
-  color: #aab7ff;
+  color: var(--tag-text);
 }
 .engine-pill {
   display: inline-block;
@@ -516,12 +516,12 @@ function downloadBackup() {
   border-radius: 6px;
   font-size: 11px;
   font-weight: 700;
-  background: rgba(127, 143, 255, 0.14);
-  color: #aab7ff;
+  background: var(--accent-soft);
+  color: var(--tag-text);
 }
 .engine-pill.mz {
-  background: rgba(95, 227, 192, 0.12);
-  color: #7ef0d2;
+  background: var(--success-soft);
+  color: var(--success-text);
 }
 .audit-list {
   display: flex;
@@ -532,7 +532,7 @@ function downloadBackup() {
   padding: 10px 12px;
   border: 1px solid var(--line);
   border-radius: 11px;
-  background: rgba(8, 10, 18, 0.26);
+  background: var(--surface-sunken);
 }
 .audit-row-head {
   display: flex;
@@ -575,7 +575,7 @@ function downloadBackup() {
   padding: 10px 12px;
   border-radius: 11px;
   border: 1px solid var(--line);
-  background: rgba(255, 255, 255, 0.025);
+  background: var(--surface-1);
   min-width: 0;
 }
 .capacity-grid span {
@@ -606,8 +606,8 @@ function downloadBackup() {
   margin-bottom: 16px;
 }
 .backup-card.warn {
-  border-color: rgba(255, 182, 92, 0.35);
-  background: rgba(255, 182, 92, 0.06);
+  border-color: var(--warn-border);
+  background: var(--warn-soft);
 }
 .backup-head {
   display: flex;
@@ -635,18 +635,18 @@ function downloadBackup() {
   padding: 3px 9px;
   border-radius: 999px;
   border: 1px solid var(--line);
-  background: rgba(255, 255, 255, 0.04);
+  background: var(--surface-2);
   color: var(--muted);
   font-size: 11.5px;
 }
 .backup-tag.ok {
-  border-color: rgba(95, 227, 192, 0.3);
-  background: rgba(95, 227, 192, 0.1);
-  color: #8fe9d2;
+  border-color: var(--success-border);
+  background: var(--success-soft);
+  color: var(--success-text);
 }
 .backup-warn {
   margin: 9px 0 0;
-  color: #ffc37a;
+  color: var(--warn-text);
   font-size: 12.5px;
   overflow-wrap: anywhere;
 }

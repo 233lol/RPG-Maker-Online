@@ -488,7 +488,7 @@ async function checkBackend(row: StorageBackendView) {
   overflow-wrap: anywhere;
 }
 .check-line.ok {
-  color: #6fd49a;
+  color: var(--success);
 }
 @media (max-width: 720px) {
   .form-grid {

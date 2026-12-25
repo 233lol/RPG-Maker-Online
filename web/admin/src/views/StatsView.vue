@@ -246,25 +246,25 @@ onMounted(() => void load());
   display: grid;
   place-items: center;
   font-size: 20px;
-  color: #aab7ff;
-  background: rgba(127, 143, 255, 0.14);
-  border: 1px solid rgba(127, 143, 255, 0.22);
+  color: var(--tag-text);
+  background: var(--accent-soft);
+  border: 1px solid var(--accent-border);
   flex: none;
 }
 .stat-icon.green {
-  color: #7ef0d2;
-  background: rgba(95, 227, 192, 0.12);
-  border-color: rgba(95, 227, 192, 0.22);
+  color: var(--success-text);
+  background: var(--success-soft);
+  border-color: var(--success-border);
 }
 .stat-icon.purple {
-  color: #d5b3ff;
-  background: rgba(186, 140, 255, 0.13);
-  border-color: rgba(186, 140, 255, 0.22);
+  color: var(--purple);
+  background: var(--purple-soft);
+  border-color: var(--purple-border);
 }
 .stat-icon.amber {
-  color: #ffd18a;
-  background: rgba(255, 182, 92, 0.12);
-  border-color: rgba(255, 182, 92, 0.22);
+  color: var(--rating);
+  background: var(--warn-soft);
+  border-color: var(--warn-border);
 }
 .stat-value {
   font-size: 21px;
@@ -322,13 +322,13 @@ onMounted(() => void load());
   display: flex;
   align-items: flex-end;
   border-radius: 6px;
-  background: rgba(255, 255, 255, 0.035);
+  background: var(--surface-2);
   overflow: hidden;
 }
 .bar-fill {
   width: 100%;
   border-radius: 6px 6px 0 0;
-  background: linear-gradient(180deg, #8fa2ff, #5fe3c0);
+  background: var(--chart-bar);
   transition: height 0.25s ease;
 }
 .bar-label {
@@ -344,7 +344,7 @@ onMounted(() => void load());
   font-size: 13px;
 }
 .game-link {
-  color: #aab7ff;
+  color: var(--tag-text);
 }
 .engine-pill {
   display: inline-block;
@@ -352,12 +352,12 @@ onMounted(() => void load());
   border-radius: 6px;
   font-size: 11px;
   font-weight: 700;
-  background: rgba(127, 143, 255, 0.14);
-  color: #aab7ff;
+  background: var(--accent-soft);
+  color: var(--tag-text);
 }
 .engine-pill.mz {
-  background: rgba(95, 227, 192, 0.12);
-  color: #7ef0d2;
+  background: var(--success-soft);
+  color: var(--success-text);
 }
 @media (max-width: 960px) {
   .stat-grid {

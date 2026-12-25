@@ -159,7 +159,7 @@ async function copyText(text: string) {
   padding: 12px;
   border: 1px solid var(--line);
   border-radius: 12px;
-  background: rgba(8, 10, 18, 0.28);
+  background: var(--surface-sunken);
 }
 .recovery-codes code {
   font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
@@ -176,7 +176,7 @@ async function copyText(text: string) {
   padding: 12px 14px;
   border: 1px solid var(--line);
   border-radius: 12px;
-  background: rgba(8, 10, 18, 0.28);
+  background: var(--surface-sunken);
 }
 .totp-secret > div {
   display: flex;

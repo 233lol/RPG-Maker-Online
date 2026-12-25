@@ -145,7 +145,7 @@ onMounted(() => void load());
   justify-content: space-between;
   gap: 12px;
   padding: 14px 18px;
-  color: #ffb4b4;
+  color: var(--danger-text);
 }
 .load-more {
   display: flex;

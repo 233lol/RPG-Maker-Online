@@ -149,7 +149,7 @@ describe("theme helpers", () => {
     expect(document.documentElement.dataset.theme).toBe("light");
     expect(document.documentElement.classList.contains("dark")).toBe(false);
     expect(localStorage.getItem("rmo_theme")).toBe("light");
-    expect(meta.getAttribute("content")).toBe("#f3f5fb");
+    expect(meta.getAttribute("content")).toBe("#f2f4fb");
 
     toggleTheme();
     expect(theme.value).toBe("dark");

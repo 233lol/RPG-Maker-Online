@@ -302,7 +302,7 @@ kbd {
   padding: 0 6px;
   border-radius: 6px;
   border: 1px solid var(--line);
-  background: rgba(255, 255, 255, 0.04);
+  background: var(--surface-2);
   color: var(--faint);
   font:
     600 11px ui-monospace,
@@ -339,7 +339,7 @@ kbd {
   cursor: pointer;
 }
 .palette-item.active {
-  background: rgba(127, 143, 255, 0.14);
+  background: var(--accent-soft);
 }
 .palette-item-icon {
   flex: none;
@@ -348,12 +348,12 @@ kbd {
   width: 32px;
   height: 32px;
   border-radius: 9px;
-  color: #b3beff;
-  background: rgba(127, 143, 255, 0.14);
+  color: var(--tag-text);
+  background: var(--accent-soft);
 }
 .palette-item-icon.game {
-  color: #8bead6;
-  background: rgba(95, 227, 192, 0.12);
+  color: var(--success-text);
+  background: var(--success-soft);
 }
 .palette-item-main {
   display: flex;

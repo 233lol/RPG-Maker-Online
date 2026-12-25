@@ -674,18 +674,18 @@ async function forceLogout(u: User) {
 .self-tag {
   padding: 1px 6px;
   border-radius: 99px;
-  background: rgba(127, 143, 255, 0.14);
-  border: 1px solid rgba(127, 143, 255, 0.25);
-  color: #c0c9ff;
+  background: var(--accent-soft);
+  border: 1px solid var(--accent-border);
+  color: var(--tag-text);
   font-size: 10.5px;
   font-weight: 600;
 }
 .totp-tag {
   padding: 1px 6px;
   border-radius: 99px;
-  background: rgba(80, 218, 186, 0.12);
-  border: 1px solid rgba(80, 218, 186, 0.25);
-  color: #9ff0df;
+  background: var(--success-soft);
+  border: 1px solid var(--success-border);
+  color: var(--success-text);
   font-size: 10.5px;
   font-weight: 700;
 }
@@ -697,14 +697,14 @@ async function forceLogout(u: User) {
   font-weight: 600;
 }
 .status-tag.on {
-  color: #9ff0df;
-  background: rgba(80, 218, 186, 0.12);
-  border: 1px solid rgba(80, 218, 186, 0.25);
+  color: var(--success-text);
+  background: var(--success-soft);
+  border: 1px solid var(--success-border);
 }
 .status-tag.off {
-  color: #ffb3ba;
-  background: rgba(255, 110, 122, 0.13);
-  border: 1px solid rgba(255, 110, 122, 0.28);
+  color: var(--danger-text);
+  background: var(--danger-soft);
+  border: 1px solid var(--danger-border);
 }
 .dialog-hint {
   margin: 2px 0 0;
@@ -719,7 +719,7 @@ async function forceLogout(u: User) {
   white-space: nowrap;
 }
 .quota-used.over {
-  color: #ffb3ba;
+  color: var(--danger-text);
 }
 .quota-sub {
   margin-top: 2px;
@@ -734,7 +734,7 @@ async function forceLogout(u: User) {
   padding: 11px 12px;
   border: 1px solid var(--line);
   border-radius: 10px;
-  background: rgba(8, 10, 18, 0.25);
+  background: var(--surface-sunken);
 }
 .usage-breakdown > div {
   display: flex;
