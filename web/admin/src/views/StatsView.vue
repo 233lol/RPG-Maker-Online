@@ -13,25 +13,35 @@ const report = ref<PlaytimeReport | null>(null);
 const globalReport = ref<PlaytimeReport | null>(null);
 const scope = ref<"me" | "all">("me");
 const isAdmin = computed(() => auth.user?.role === "admin");
+let loadSeq = 0;
 
 async function load() {
+  const seq = ++loadSeq;
+  const requestDays = days.value;
+  const requestScope = scope.value;
   loading.value = true;
   error.value = "";
   try {
-    if (scope.value === "all" && isAdmin.value) {
-      globalReport.value = await api<PlaytimeReport>(`/admin/stats/playtime?days=${days.value}`);
+    if (requestScope === "all" && isAdmin.value) {
+      const res = await api<PlaytimeReport>(`/admin/stats/playtime?days=${requestDays}`);
+      if (seq !== loadSeq) return;
+      globalReport.value = res;
     } else {
-      scope.value = "me";
-      report.value = await api<PlaytimeReport>(`/stats/playtime?days=${days.value}`);
+      if (scope.value !== "me") scope.value = "me";
+      const res = await api<PlaytimeReport>(`/stats/playtime?days=${requestDays}`);
+      if (seq !== loadSeq) return;
+      report.value = res;
     }
   } catch (e: any) {
+    if (seq !== loadSeq) return;
     error.value = e?.message || t("读取游玩统计失败");
   } finally {
-    loading.value = false;
+    if (seq === loadSeq) loading.value = false;
   }
 }
 
 const current = computed<PlaytimeReport | null>(() => (scope.value === "all" && isAdmin.value ? globalReport.value : report.value));
+const showStale = computed(() => loading.value && !!current.value);
 const maxDaily = computed(() => Math.max(1, ...(current.value?.daily || []).map((d) => d.seconds)));
 const avgDaily = computed(() => {
   const c = current.value;
@@ -55,7 +65,7 @@ onMounted(() => void load());
 </script>
 
 <template>
-  <div class="page stats-page">
+  <div class="page stats-page" :class="{ refreshing: showStale }">
     <div class="page-head">
       <div>
         <p class="eyebrow">STATS</p>
@@ -80,7 +90,7 @@ onMounted(() => void load());
       <button :class="{ active: scope === 'all' }" :aria-pressed="scope === 'all'" @click="scope = 'all'">{{ t("全站统计") }}</button>
     </div>
 
-    <div v-if="error" class="panel state-box state-error" role="alert">
+    <div v-if="error && !current" class="panel state-box state-error" role="alert">
       <span class="state-icon"
         ><el-icon><Warning /></el-icon
       ></span>
@@ -97,6 +107,14 @@ onMounted(() => void load());
     </div>
 
     <template v-else>
+      <div v-if="error" class="panel refresh-error" role="alert">
+        <span>{{ t("刷新失败：{error}", { error }) }}</span>
+        <el-button size="small" type="primary" plain @click="load()">{{ t("重试") }}</el-button>
+      </div>
+      <div v-if="showStale" class="refresh-status" role="status">
+        <el-icon class="is-loading"><Refresh /></el-icon>
+        <span>{{ t("正在刷新…") }}</span>
+      </div>
       <section class="stat-grid">
         <div class="panel stat-card">
           <span class="stat-icon"
@@ -226,6 +244,29 @@ onMounted(() => void load());
 }
 .scope-seg {
   margin-bottom: 16px;
+}
+.refresh-error {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 12px 16px;
+  margin-bottom: 14px;
+  color: var(--danger-text);
+  font-size: 13px;
+}
+.refresh-status {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  margin-bottom: 10px;
+  color: var(--muted);
+  font-size: 12px;
+}
+.stats-page.refreshing .stat-grid,
+.stats-page.refreshing .chart-panel,
+.stats-page.refreshing .table-panel {
+  opacity: 0.62;
 }
 .stat-grid {
   display: grid;

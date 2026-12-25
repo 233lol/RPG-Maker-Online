@@ -21,6 +21,9 @@ export const enExtra: Record<string, string> = {
   删除快照失败: "Failed to delete snapshot",
   删除用户存档: "Delete user's save",
   刷新失败: "Refresh failed",
+  "刷新失败：{error}": "Refresh failed: {error}",
+  "正在刷新…": "Refreshing…",
+  当前显示上次加载的结果: "Showing the previously loaded results",
   "原目录存档处理完成：{summary}": "Local save import finished: {summary}",
   "可下载整包 zip、回滚到快照时间点或删除快照。": "Download a full zip, roll back to a snapshot point in time, or delete snapshots.",
   "可以预设常用根目录（用分号分隔）。扫描只读取少量元数据，不会哈希或遍历全部资源文件。":

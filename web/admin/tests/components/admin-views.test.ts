@@ -37,6 +37,14 @@ beforeEach(() => {
   vi.restoreAllMocks();
 });
 
+function deferred<T>() {
+  let resolve!: (value: T) => void;
+  const promise = new Promise<T>((r) => {
+    resolve = r;
+  });
+  return { promise, resolve };
+}
+
 function statsReport(days = 30) {
   return {
     days,
@@ -92,6 +100,60 @@ describe("StatsView", () => {
     await meButton.trigger("click");
     await flushPromises();
     expect(calls.filter((c) => c.startsWith("/stats/playtime")).length).toBeGreaterThanOrEqual(2);
+  });
+
+  it("ignores stale stats responses and keeps old results on refresh failure", async () => {
+    const first = deferred<any>();
+    const second = deferred<any>();
+    mockedApi.mockImplementationOnce(() => first.promise as any).mockImplementationOnce(() => second.promise as any);
+    const SelectStub = {
+      name: "ElSelect",
+      props: ["modelValue"],
+      emits: ["update:modelValue"],
+      template: '<div class="el-select-stub"><slot /></div>',
+    };
+    const wrapper = mount(StatsView, {
+      global: { ...globalConfig, stubs: { ...globalConfig.stubs, ElSelect: SelectStub } },
+    });
+    await flushPromises();
+    const select = wrapper.findComponent({ name: "ElSelect" });
+    select.vm.$emit("update:modelValue", 7);
+    await flushPromises();
+    second.resolve({
+      ...statsReport(7),
+      total_seconds: 7200,
+      games: [{ game_id: 1, name: "Seven Day Game", engine: "mv", seconds: 7200, last_played_at: 1700000000, play_count: 1 }],
+    });
+    await flushPromises();
+    expect(wrapper.text()).toContain("2 小时");
+    expect(wrapper.text()).toContain("最近 7 天");
+    expect(wrapper.text()).toContain("Seven Day Game");
+    first.resolve({
+      ...statsReport(30),
+      total_seconds: 10800,
+      games: [{ game_id: 2, name: "Stale Thirty Day", engine: "mv", seconds: 10800, last_played_at: 1700000000, play_count: 1 }],
+    });
+    await flushPromises();
+    expect(wrapper.text()).toContain("2 小时");
+    expect(wrapper.text()).not.toContain("Stale Thirty Day");
+    expect(wrapper.text()).toContain("最近 7 天");
+
+    // Refresh failure keeps the previous report with an inline error banner.
+    mockedApi.mockRejectedValueOnce(new Error("refresh down"));
+    await wrapper.find(".head-actions button").trigger("click");
+    await flushPromises();
+    expect(wrapper.text()).toContain("刷新失败：refresh down");
+    expect(wrapper.find(".refresh-error").exists()).toBe(true);
+    expect(wrapper.text()).toContain("2 小时");
+    expect(wrapper.text()).not.toContain("读取游玩统计失败");
+    mockedApi.mockResolvedValueOnce({ ...statsReport(7), total_seconds: 180 } as never);
+    await wrapper
+      .findAll(".refresh-error button")
+      .find((b) => b.text().includes("重试"))!
+      .trigger("click");
+    await flushPromises();
+    expect(wrapper.find(".refresh-error").exists()).toBe(false);
+    expect(wrapper.text()).toContain("3 分钟");
   });
 
   it("shows an error state and retries", async () => {

@@ -231,6 +231,58 @@ describe("LibraryView", () => {
     expect(wrapper.find(".monogram").exists()).toBe(true);
   });
 
+  it("ignores stale library responses and shows refresh errors over cached data", async () => {
+    function deferred<T>() {
+      let resolve!: (value: T) => void;
+      const promise = new Promise<T>((r) => {
+        resolve = r;
+      });
+      return { promise, resolve };
+    }
+    const stale = deferred<any>();
+    const oldGame = game({ id: 1, name: "Cached Game", favorite: true });
+    const freshGame = game({ id: 2, name: "Fresh Game" });
+    mockedApi
+      .mockResolvedValueOnce({ games: [oldGame] } as never)
+      .mockImplementationOnce(() => stale.promise as any)
+      .mockResolvedValueOnce({ games: [freshGame] } as never);
+    const wrapper = mount(LibraryView, { global: globalConfig });
+    await flushPromises();
+    expect(wrapper.text()).toContain("Cached Game");
+
+    // Trigger a pending refresh, then a silent launch refresh that finishes first.
+    await wrapper.find('.head-actions button[aria-label="刷新"]').trigger("click");
+    await wrapper.find(".launch-form").trigger("submit");
+    await new Promise((r) => setTimeout(r, 1450));
+    await flushPromises();
+    expect(wrapper.text()).toContain("Fresh Game");
+    expect(wrapper.text()).not.toContain("Cached Game");
+
+    // The older refresh response must not overwrite the newer result.
+    stale.resolve({ games: [oldGame] } as any);
+    await flushPromises();
+    expect(wrapper.text()).toContain("Fresh Game");
+    expect(wrapper.text()).not.toContain("Cached Game");
+
+    // A failed refresh keeps the old grid and shows an inline banner with retry.
+    mockedApi.mockRejectedValueOnce(new Error("library refresh down"));
+    await wrapper.find('.head-actions button[aria-label="刷新"]').trigger("click");
+    await flushPromises();
+    expect(wrapper.find(".refresh-error").text()).toContain("刷新失败：library refresh down");
+    expect(wrapper.find(".refresh-error").text()).toContain("当前显示上次加载的结果");
+    expect(wrapper.find(".state-error").exists()).toBe(false);
+    expect(wrapper.text()).toContain("Fresh Game");
+    mockedApi.mockResolvedValueOnce({ games: [game({ id: 3, name: "Recovered Game" })] } as never);
+    await wrapper
+      .findAll(".refresh-error button")
+      .find((b) => b.text().includes("重试"))!
+      .trigger("click");
+    await flushPromises();
+    expect(wrapper.find(".refresh-error").exists()).toBe(false);
+    expect(wrapper.text()).toContain("Recovered Game");
+    expect(wrapper.text()).not.toContain("Fresh Game");
+  });
+
   it("applies initial query state and sorts games", async () => {
     routeState.query = { filter: "favorite", sort: "name", tag: "fantasy", q: "a" };
     const games = [

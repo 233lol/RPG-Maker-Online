@@ -22,6 +22,7 @@ const sort = ref<LibrarySort>(initialQueryState.sort);
 const selectedTag = ref(initialQueryState.tag);
 const launchingId = ref<number | null>(null);
 const failedIcons = ref<Record<number, boolean>>({});
+let loadSeq = 0;
 
 function currentQueryState() {
   return {
@@ -53,19 +54,24 @@ watch(
 );
 
 async function load(silent = false) {
+  const seq = ++loadSeq;
   if (!silent) loading.value = true;
   error.value = "";
   try {
     const res = await api<GameListResponse>("/games");
+    if (seq !== loadSeq) return;
     games.value = res.games;
   } catch (e: any) {
+    if (seq !== loadSeq) return;
     error.value = e?.message || t("读取游戏库失败");
   } finally {
-    loading.value = false;
+    if (seq === loadSeq) loading.value = false;
   }
 }
 
 onMounted(() => void load());
+
+const refreshing = computed(() => loading.value && games.value.length > 0);
 
 const filtered = computed(() => {
   const q = search.value.trim().toLowerCase();
@@ -174,7 +180,7 @@ function initialOf(g: GameSummary): string {
 </script>
 
 <template>
-  <div class="page library-page">
+  <div class="page library-page" :class="{ refreshing }">
     <div class="page-head">
       <div>
         <p class="eyebrow">LIBRARY</p>
@@ -243,7 +249,7 @@ function initialOf(g: GameSummary): string {
       </div>
     </div>
 
-    <section v-if="!loading && !error && continueGames.length" class="continue-panel panel">
+    <section v-if="continueGames.length && games.length" class="continue-panel panel">
       <div class="continue-head">
         <span class="continue-title">{{ t("继续游玩") }}</span>
         <span class="continue-sub">{{ t("从上次的进度接着玩") }}</span>
@@ -284,7 +290,7 @@ function initialOf(g: GameSummary): string {
       </div>
     </section>
 
-    <div v-if="error" class="panel state-box state-error" role="alert">
+    <div v-if="error && !games.length" class="panel state-box state-error" role="alert">
       <span class="state-icon"
         ><el-icon><Warning /></el-icon
       ></span>
@@ -295,7 +301,19 @@ function initialOf(g: GameSummary): string {
       </div>
     </div>
 
-    <div v-if="loading" class="game-grid" aria-hidden="true">
+    <div v-if="error && games.length" class="panel refresh-error" role="alert">
+      <div class="refresh-error-text">
+        <strong>{{ t("刷新失败：{error}", { error }) }}</strong>
+        <small>{{ t("当前显示上次加载的结果") }}</small>
+      </div>
+      <el-button size="small" type="primary" plain @click="load()">{{ t("重试") }}</el-button>
+    </div>
+    <div v-if="refreshing" class="refresh-status" role="status">
+      <el-icon class="is-loading"><Refresh /></el-icon>
+      <span>{{ t("正在刷新…") }}</span>
+    </div>
+
+    <div v-if="loading && games.length === 0" class="game-grid" aria-hidden="true">
       <div v-for="i in 8" :key="i" class="game-card skeleton">
         <div class="cover shimmer"></div>
         <div class="card-body">
@@ -306,7 +324,7 @@ function initialOf(g: GameSummary): string {
       </div>
     </div>
 
-    <template v-else-if="!error && games.length === 0">
+    <template v-else-if="games.length === 0 && !error">
       <div class="panel state-box">
         <span class="state-icon"
           ><el-icon><VideoPlay /></el-icon
@@ -322,7 +340,7 @@ function initialOf(g: GameSummary): string {
       </div>
     </template>
 
-    <template v-else-if="!error && filtered.length === 0">
+    <template v-else-if="games.length > 0 && filtered.length === 0">
       <div class="panel state-box">
         <span class="state-icon muted"
           ><el-icon><Search /></el-icon
@@ -335,7 +353,7 @@ function initialOf(g: GameSummary): string {
       </div>
     </template>
 
-    <div v-else class="game-grid">
+    <div v-else-if="games.length > 0" class="game-grid">
       <article v-for="g in filtered" :key="g.id" class="game-card" :class="{ disabled: !g.enabled }">
         <div class="cover" :class="`v${g.id % 5}`">
           <img
@@ -676,6 +694,39 @@ function initialOf(g: GameSummary): string {
   padding: 18px 20px;
   margin-bottom: 18px;
   color: var(--danger-text);
+}
+.refresh-error {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  flex-wrap: wrap;
+  padding: 12px 16px;
+  margin-bottom: 14px;
+  color: var(--danger-text);
+  font-size: 13px;
+}
+.refresh-error-text {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
+}
+.refresh-error-text small {
+  color: var(--muted);
+  font-size: 11.5px;
+}
+.refresh-status {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  margin-bottom: 10px;
+  color: var(--muted);
+  font-size: 12px;
+}
+.library-page.refreshing .continue-panel,
+.library-page.refreshing .game-grid {
+  opacity: 0.62;
 }
 
 .game-grid {
