@@ -353,9 +353,12 @@ function initialOf(g: GameSummary): string {
           <div class="cover-shade"></div>
           <span class="engine-badge cover-engine" :class="g.engine">{{ g.engine.toUpperCase() }}</span>
           <button
+            type="button"
             class="fav-btn"
             :class="{ active: g.favorite }"
             :title="g.favorite ? t('取消收藏') : t('收藏')"
+            :aria-label="g.favorite ? t('取消收藏') : t('收藏')"
+            :aria-pressed="g.favorite"
             @click="toggleFavorite(g)"
           >
             <el-icon><StarFilled v-if="g.favorite" /><Star v-else /></el-icon>
