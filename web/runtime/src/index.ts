@@ -258,6 +258,7 @@ declare global {
     /* ignore */
   }
   const syncer = new Syncer(boot, vfs, initial, boot.tombstones || []);
+  const storageSyncer = new StorageSyncer(boot);
   vfs.onLocalChange = (name) => syncer.markDirty(name);
   vfs.onSaveLoaded = (name, bytes, version) => syncer.setLoadedFromServer(name, bytes, version);
 
@@ -311,9 +312,9 @@ declare global {
     if (quitting) return;
     quitting = true;
     void (async () => {
-      // Give pending saves a short window to reach the server; the journal
-      // keeps anything that still has not been acknowledged.
-      await syncer.waitIdle(2000);
+      // Give pending saves and plugin storage a short window to reach the
+      // server; the journal keeps anything that still has not been acknowledged.
+      await Promise.all([syncer.waitIdle(2000), storageSyncer.flush(1800)]);
       vfs.clearScratch();
       try {
         nativeClose?.();
@@ -345,7 +346,6 @@ declare global {
   installAndroidAudioExtensionFix(window, document);
 
   // ---------- plugin localStorage / IndexedDB cloud sync ----------
-  const storageSyncer = new StorageSyncer(boot);
   storageSyncer.onWarn = (message) => {
     warn(message);
     ui?.notify(message);

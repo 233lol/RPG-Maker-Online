@@ -582,6 +582,141 @@ test("installLocalStorageHook dispatches storage events once", () => {
   }
 });
 
+test("dirty local changes survive boot restore and push with recorded base version", async () => {
+  const { store } = installLocalStorage();
+  const bodies: any[] = [];
+  let applied: any[] = [];
+  (globalThis as any).fetch = async (_url: string, init: any) => {
+    bodies.push(JSON.parse(init.body));
+    return { ok: true, status: 200, json: async () => ({ applied, conflicts: [] }) };
+  };
+  store.set("__rmo_storage_dirty_v1__", JSON.stringify({ "ls:settings": 1, "ls:gone": 1 }));
+  store.set("settings", "local-edit");
+  const syncer = new StorageSyncer({
+    apiBase: "/_rmo/api",
+    storage: [
+      { key: "ls:settings", value: "cloud", version: 2 },
+      { key: "ls:gone", value: "cloud-gone", version: 1 },
+    ],
+  });
+  (syncer as any).applyBootLocalStorage();
+  assert.equal(store.get("settings"), "local-edit");
+  assert.equal(store.has("gone"), false);
+  assert.deepEqual(JSON.parse(store.get("__rmo_storage_versions_v1__")!), {
+    "ls:settings": 2,
+    "ls:gone": 1,
+  });
+
+  applied = [
+    { key: "ls:settings", value: "local-edit", version: 3 },
+    { key: "ls:gone", value: "", version: 2, deleted: true },
+  ];
+  assert.equal(await (syncer as any).pollLocalStorage(), true);
+  const changes = bodies[0].changes;
+  assert.ok(changes.some((c: any) => c.key === "ls:settings" && c.value === "local-edit" && c.base_version === 1));
+  assert.ok(changes.some((c: any) => c.key === "ls:gone" && c.value === null && c.base_version === 1));
+  assert.equal(store.has("__rmo_storage_dirty_v1__"), false);
+});
+
+test("dirty IndexedDB changes are preserved on boot and pushed with recorded base version", async () => {
+  const idb = installFakeIDB();
+  const { store } = installLocalStorage();
+  const prevFetch = (globalThis as any).fetch;
+  try {
+    const db = idb.createDB("app", 1);
+    const st = db.createObjectStore("kv", {});
+    st.put("local", "k");
+    const dataKey = "idb:app/kv/%22k%22";
+    store.set("__rmo_storage_dirty_v1__", JSON.stringify({ [dataKey]: 1 }));
+    const bodies: any[] = [];
+    (globalThis as any).fetch = async (_url: string, init: any) => {
+      const body = JSON.parse(init.body);
+      bodies.push(body);
+      return {
+        ok: true,
+        status: 200,
+        json: async () => ({
+          applied: body.changes.map((c: any) => ({ key: c.key, value: c.value ?? "", version: c.base_version + 1, deleted: c.value === null })),
+          conflicts: [],
+        }),
+      };
+    };
+    const syncer = new StorageSyncer({
+      apiBase: "/_rmo/api",
+      storage: [
+        { key: "idbmeta:app/kv", value: JSON.stringify({ keyPath: null, autoIncrement: false }), version: 1 },
+        { key: dataKey, value: JSON.stringify(encodeValue("cloud")), version: 2 },
+      ],
+    });
+    await (syncer as any).restoreIDB();
+    assert.equal(st.records.get("k"), "local");
+    (syncer as any).idbReady = true;
+    assert.equal(await (syncer as any).pollIDB(), true);
+    const change = bodies[0].changes.find((c: any) => c.key === dataKey);
+    assert.ok(change);
+    assert.equal(change.value, JSON.stringify(encodeValue("local")));
+    assert.equal(change.base_version, 1);
+    assert.equal(store.has("__rmo_storage_dirty_v1__"), false);
+  } finally {
+    if (prevFetch === undefined) delete (globalThis as any).fetch;
+    else (globalThis as any).fetch = prevFetch;
+    idb.uninstall();
+  }
+});
+
+test("flush pushes pending localStorage changes when the page hides", async () => {
+  const idb = installFakeIDB();
+  const { store } = installLocalStorage();
+  const env = installFakeEnv();
+  const prevWindow = (globalThis as any).window;
+  const prevDoc = (globalThis as any).document;
+  const prevFetch = (globalThis as any).fetch;
+  try {
+    (globalThis as any).window = env.win;
+    (globalThis as any).document = env.doc;
+    const calls: any[] = [];
+    (globalThis as any).fetch = async (_url: string, init: any) => {
+      const body = JSON.parse(init.body);
+      calls.push({ body, keepalive: !!init.keepalive });
+      return {
+        ok: true,
+        status: 200,
+        json: async () => ({
+          applied: body.changes.map((c: any) => ({ key: c.key, value: c.value ?? "", version: c.base_version + 1, deleted: c.value === null })),
+          conflicts: [],
+        }),
+      };
+    };
+    const syncer = new StorageSyncer({ apiBase: "/_rmo/api", storage: [] });
+    syncer.start();
+    store.set("x", "1");
+    env.doc.visibilityState = "hidden";
+    env.doc.hidden = true;
+    env.fireDoc("visibilitychange");
+    await new Promise((resolve) => setTimeout(resolve, 30));
+    const hiddenCall = calls.find((c) => c.body.changes.some((ch: any) => ch.key === "ls:x" && ch.value === "1"));
+    assert.ok(hiddenCall);
+    assert.equal(hiddenCall.keepalive, true);
+
+    env.doc.visibilityState = "visible";
+    env.doc.hidden = false;
+    store.set("y", "2");
+    env.doc.visibilityState = "hidden";
+    env.doc.hidden = true;
+    env.fire("pagehide");
+    await new Promise((resolve) => setTimeout(resolve, 30));
+    assert.ok(calls.some((c) => c.body.changes.some((ch: any) => ch.key === "ls:y" && ch.value === "2")));
+  } finally {
+    if (prevWindow === undefined) delete (globalThis as any).window;
+    else (globalThis as any).window = prevWindow;
+    if (prevDoc === undefined) delete (globalThis as any).document;
+    else (globalThis as any).document = prevDoc;
+    if (prevFetch === undefined) delete (globalThis as any).fetch;
+    else (globalThis as any).fetch = prevFetch;
+    idb.uninstall();
+  }
+});
+
 // ---------- extended coverage ----------
 
 function installFakeEnv() {

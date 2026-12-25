@@ -53,6 +53,7 @@ interface IDBStoreMeta {
 }
 
 const META_KEY = "__rmo_storage_versions_v1__";
+const DIRTY_KEY = "__rmo_storage_dirty_v1__";
 const LS_PREFIX = "ls:";
 const IDB_PREFIX = "idb:";
 const IDB_META_PREFIX = "idbmeta:";
@@ -579,6 +580,10 @@ export class StorageSyncer {
   private maxEntries = 500;
   private meta: Record<string, number> = {};
   private priorMeta: Record<string, number> = {};
+  // Pending local edits (sync key -> base version they were made against).
+  // Persisted so a boot-time cloud restore cannot silently overwrite unsynced
+  // localStorage/IndexedDB changes after a failed or interrupted push.
+  private dirty: Record<string, number> = {};
   // Cloud entries whose initial restore into localStorage/IndexedDB failed.
   // Never treat their absence locally as a deletion until they are restored.
   private unrestoredLS = new Set<string>();
@@ -617,11 +622,19 @@ export class StorageSyncer {
   private lsDelay = LS_POLL_MIN;
   private idbDelay = IDB_POLL_MIN;
   private onVisibilityChange = () => {
-    if (!this.started || this.isHidden()) return;
+    if (!this.started) return;
+    if (this.isHidden()) {
+      void this.flush(1500);
+      return;
+    }
     this.lsDelay = LS_POLL_MIN;
     this.idbDelay = IDB_POLL_MIN;
     this.scheduleLocalStorage(100);
     if (this.idbReady) this.scheduleIDBPoll(150);
+  };
+  private onPageHide = () => {
+    if (!this.started) return;
+    void this.flush(1200);
   };
   private onLocalStorageEvent = () => {
     if (!this.started || this.isHidden()) return;
@@ -679,6 +692,7 @@ export class StorageSyncer {
     }
     this.meta = this.readMeta();
     this.priorMeta = { ...this.meta };
+    this.dirty = this.readDirty();
     try {
       const gameKey = boot.game && boot.game.key;
       if (gameKey && typeof BroadcastChannel !== "undefined") {
@@ -718,11 +732,57 @@ export class StorageSyncer {
     }
   }
 
+  private readDirty(): Record<string, number> {
+    try {
+      const raw = localStorage.getItem(DIRTY_KEY);
+      const obj = raw ? JSON.parse(raw) : {};
+      const out: Record<string, number> = {};
+      if (obj && typeof obj === "object" && !Array.isArray(obj)) {
+        for (const [key, value] of Object.entries(obj)) {
+          if (typeof key === "string" && typeof value === "number" && Number.isFinite(value) && value >= 0) {
+            out[key] = Math.floor(value);
+          }
+        }
+      }
+      return out;
+    } catch {
+      return {};
+    }
+  }
+
+  private persistDirty() {
+    try {
+      if (Object.keys(this.dirty).length) localStorage.setItem(DIRTY_KEY, JSON.stringify(this.dirty));
+      else localStorage.removeItem(DIRTY_KEY);
+    } catch {
+      /* ignore */
+    }
+  }
+
+  private markDirty(key: string, baseVersion: number) {
+    const base = Math.max(0, Math.floor(baseVersion));
+    if (this.dirty[key] === base) return;
+    this.dirty[key] = base;
+    this.persistDirty();
+  }
+
+  private clearDirty(key: string) {
+    if (!(key in this.dirty)) return;
+    delete this.dirty[key];
+    this.persistDirty();
+  }
+
+  private dirtyBase(key: string, fallback: number): number {
+    const base = this.dirty[key];
+    return typeof base === "number" ? base : fallback;
+  }
+
   // Applies cloud localStorage entries synchronously before game scripts run.
   private applyBootLocalStorage() {
     try {
       for (const key of Object.keys(this.priorMeta)) {
         if (key.startsWith(LS_PREFIX) && !this.server.has(key)) {
+          if (key in this.dirty) continue;
           localStorage.removeItem(key.slice(LS_PREFIX.length));
         }
       }
@@ -731,21 +791,44 @@ export class StorageSyncer {
     }
     const nextMeta: Record<string, number> = {};
     for (const [key, val] of this.server) {
-      if (key.startsWith(LS_PREFIX)) {
-        const lk = key.slice(LS_PREFIX.length);
-        let restored = false;
-        if (utf8ByteLength(val.value) <= this.maxValueBytes) {
-          try {
-            if (localStorage.getItem(lk) !== val.value) localStorage.setItem(lk, val.value);
-            restored = localStorage.getItem(lk) === val.value;
-          } catch {
-            /* quota or unavailable */
-          }
-        }
-        if (restored) this.unrestoredLS.delete(key);
-        else this.unrestoredLS.add(key);
-      }
       nextMeta[key] = val.version;
+      if (!key.startsWith(LS_PREFIX)) continue;
+      const lk = key.slice(LS_PREFIX.length);
+      if (key in this.dirty) {
+        // A pending local edit or deletion exists. Preserve local state and
+        // let the next poll push it with the recorded base version so the
+        // server can detect a real conflict instead of losing local changes.
+        let readable = false;
+        let localVal: string | null = null;
+        try {
+          localVal = localStorage.getItem(lk);
+          readable = true;
+        } catch {
+          /* storage blocked */
+        }
+        if (!readable) {
+          this.unrestoredLS.add(key);
+          continue;
+        }
+        if (localVal === val.value) {
+          this.unrestoredLS.delete(key);
+          this.clearDirty(key);
+        } else {
+          this.unrestoredLS.delete(key);
+          continue;
+        }
+      }
+      let restored = false;
+      if (utf8ByteLength(val.value) <= this.maxValueBytes) {
+        try {
+          if (localStorage.getItem(lk) !== val.value) localStorage.setItem(lk, val.value);
+          restored = localStorage.getItem(lk) === val.value;
+        } catch {
+          /* quota or unavailable */
+        }
+      }
+      if (restored) this.unrestoredLS.delete(key);
+      else this.unrestoredLS.add(key);
     }
     this.meta = nextMeta;
     this.persistMeta();
@@ -760,6 +843,7 @@ export class StorageSyncer {
     }
     if (typeof window !== "undefined") {
       window.addEventListener("storage", this.onLocalStorageEvent);
+      window.addEventListener("pagehide", this.onPageHide);
       window.addEventListener("online", this.onOnline);
       window.addEventListener("__rmo-storage-changed", this.onLocalChanged);
       window.addEventListener("__rmo-idb-changed", this.onIDBChanged);
@@ -775,6 +859,31 @@ export class StorageSyncer {
     }
     this.scheduleLocalStorage(400);
     void this.initIDB();
+  }
+
+  async flush(timeoutMs = 2000): Promise<void> {
+    if (!this.started) return;
+    const deadline = Date.now() + Math.max(0, timeoutMs);
+    const waitIdle = async () => {
+      while ((this.pushing || this.idbScanning) && Date.now() < deadline) {
+        await new Promise((resolve) => setTimeout(resolve, 20));
+      }
+    };
+    await waitIdle();
+    try {
+      await this.pollLocalStorage();
+    } catch {
+      /* best effort during hide/unload */
+    }
+    await waitIdle();
+    if (this.idbReady && Date.now() < deadline) {
+      try {
+        await this.pollIDB();
+      } catch {
+        /* best effort during hide/unload */
+      }
+      await waitIdle();
+    }
   }
 
   private installIDBHook() {
@@ -939,6 +1048,12 @@ export class StorageSyncer {
       else if (key.startsWith(IDB_PREFIX)) data.push(entry);
     }
     const apply = async (e: StorageEntry) => {
+      if (e.key in this.dirty) {
+        // Preserve unsynced local IndexedDB data; pollIDB will push it with
+        // its recorded base version for conflict detection.
+        this.unrestoredIDB.delete(e.key);
+        return;
+      }
       const ok = await applyIDBEntry(e, this.server);
       if (e.deleted) this.unrestoredIDB.delete(e.key);
       else if (ok) this.unrestoredIDB.delete(e.key);
@@ -947,7 +1062,7 @@ export class StorageSyncer {
     for (const e of metas) await apply(e);
     for (const e of data) await apply(e);
     for (const key of Object.keys(this.priorMeta)) {
-      if (key.startsWith(IDB_PREFIX) && !this.server.has(key)) {
+      if (key.startsWith(IDB_PREFIX) && !this.server.has(key) && !(key in this.dirty)) {
         await applyIDBEntry({ key, value: "", version: 0, deleted: true }, this.server);
       }
     }
@@ -997,7 +1112,8 @@ export class StorageSyncer {
         } catch {
           ok = false;
         }
-        if (!ok) this.unrestoredLS.add(key);
+        if (ok) this.clearDirty(key);
+        else this.unrestoredLS.add(key);
       }
       if (missingCloud > 0) {
         this.warn("检测到本地浏览器存储被清空，已恢复云端插件数据并暂停删除以避免误删");
@@ -1013,19 +1129,23 @@ export class StorageSyncer {
       present.add(skey);
       this.unrestoredLS.delete(skey);
       const sv = this.server.get(skey);
+      if (sv && sv.value === value) {
+        this.clearDirty(skey);
+        continue;
+      }
       if (!sv || sv.value !== value) {
         if (utf8ByteLength(value) > this.maxValueBytes) {
           oversized.push(key);
           continue;
         }
-        changes.push({ key: skey, value, base_version: sv ? sv.version : 0 });
+        changes.push({ key: skey, value, base_version: this.dirtyBase(skey, sv ? sv.version : 0) });
       }
     }
     if (oversized.length) this.warnOversized("localStorage", oversized);
     for (const [key, sv] of Array.from(this.server)) {
       if (key.startsWith(LS_PREFIX) && !present.has(key)) {
         if (this.unrestoredLS.has(key)) continue;
-        changes.push({ key, value: null, base_version: sv.version });
+        changes.push({ key, value: null, base_version: this.dirtyBase(key, sv.version) });
       }
     }
     const hadChanges = changes.length > 0;
@@ -1051,6 +1171,10 @@ export class StorageSyncer {
         onlyStores = undefined;
         const hadCloud = Array.from(this.server.keys()).some((k) => k.startsWith(IDB_PREFIX) || k.startsWith(IDB_META_PREFIX));
         if (hadCloud) {
+          for (const key of Object.keys(this.dirty)) {
+            if (key.startsWith(IDB_PREFIX) || key.startsWith(IDB_META_PREFIX)) delete this.dirty[key];
+          }
+          this.persistDirty();
           await this.restoreIDB();
           const scanned = await scanLocalIDB(undefined, this.maxValueBytes);
           values = scanned.values;
@@ -1065,8 +1189,12 @@ export class StorageSyncer {
       for (const [key, value] of values) {
         this.unrestoredIDB.delete(key);
         const sv = this.server.get(key);
+        if (sv && sv.value === value) {
+          this.clearDirty(key);
+          continue;
+        }
         if (!sv || sv.value !== value) {
-          changes.push({ key, value, base_version: sv ? sv.version : 0 });
+          changes.push({ key, value, base_version: this.dirtyBase(key, sv ? sv.version : 0) });
         }
       }
       // Never infer deletions from an incomplete local scan; a missing store/DB
@@ -1079,7 +1207,7 @@ export class StorageSyncer {
             const token = storeTokenOfKey(key);
             if (!token || !onlyStores.has(token)) continue;
           }
-          changes.push({ key, value: null, base_version: sv.version });
+          changes.push({ key, value: null, base_version: this.dirtyBase(key, sv.version) });
         }
       }
       const hadChanges = changes.length > 0;
@@ -1093,6 +1221,7 @@ export class StorageSyncer {
   private applyServerState(e: StorageEntry) {
     this.unrestoredLS.delete(e.key);
     this.unrestoredIDB.delete(e.key);
+    this.clearDirty(e.key);
     const prev = this.server.get(e.key);
     if (prev) this.serverBytes -= utf8ByteLength(prev.value);
     if (e.deleted) {
@@ -1110,14 +1239,18 @@ export class StorageSyncer {
   private async push(changes: Change[]) {
     if (!changes.length || this.pushing) return;
     const batch = changes.slice(0, MAX_CHANGES_PER_PUSH);
+    for (const change of batch) this.markDirty(change.key, change.base_version);
     this.pushing = true;
     try {
-      const res = await fetch(this.boot.apiBase + "/storage", {
+      const body = JSON.stringify({ changes: batch });
+      const init: RequestInit = {
         method: "POST",
         credentials: "same-origin",
         headers: { "Content-Type": "application/json", "Accept-Language": runtimeAcceptLanguage() },
-        body: JSON.stringify({ changes: batch }),
-      });
+        body,
+      };
+      if (this.isHidden() && body.length < 60000) (init as any).keepalive = true;
+      const res = await fetch(this.boot.apiBase + "/storage", init);
       if (!res.ok) {
         this.lastError = `HTTP ${res.status}`;
         if (res.status === 413) {
@@ -1161,6 +1294,7 @@ export class StorageSyncer {
           overrideCount++;
           if (!retryChanges) retryChanges = [];
           retryChanges.push({ key: e.key, value: localChange.value, base_version: e.version });
+          this.markDirty(e.key, e.version);
           continue;
         }
         this.applyServerState(e);
@@ -1232,5 +1366,7 @@ export class StorageSyncer {
       await this.push(changes.slice(i, i + MAX_CHANGES_PER_PUSH));
     }
     await waitPush();
+    this.dirty = {};
+    this.persistDirty();
   }
 }
