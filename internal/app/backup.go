@@ -523,6 +523,20 @@ func (s *Store) RestoreFromFile(path string) error {
 	s.txGate.Lock()
 	defer s.txGate.Unlock()
 	if s.isPostgres() {
+		// withTx callers are already excluded by txGate, but direct SQL writes
+		// (EXEC/QueryRow outside withTx) do not take txGate. Reserve all but one
+		// connection of the write pool so queued direct writes wait until the
+		// restore transaction has finished, while restore itself still has its
+		// own connection to run on.
+		held, err := s.reserveWritePoolConnections(context.Background())
+		if err != nil {
+			return err
+		}
+		defer func() {
+			for _, conn := range held {
+				_ = conn.Close()
+			}
+		}()
 		return s.restorePostgresFromSQLite(path)
 	}
 	ctx := context.Background()

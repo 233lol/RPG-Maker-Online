@@ -1,6 +1,7 @@
 package app
 
 import (
+	"context"
 	"database/sql"
 	"errors"
 	"net/url"
@@ -48,6 +49,45 @@ func TestSQLiteIgnoresWriteConns(t *testing.T) {
 	defer st.Close()
 	if got := st.db.Stats().MaxOpenConnections; got != 1 {
 		t.Fatalf("SQLite write pool max conns = %d, want 1", got)
+	}
+}
+
+func TestPGRestoreReservesWritePoolConnections(t *testing.T) {
+	st := openPGTestStoreWithOptions(t, 4)
+	held, err := st.reserveWritePoolConnections(context.Background())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(held) != 3 {
+		_ = st.Close()
+		t.Fatalf("held conns = %d, want 3", len(held))
+	}
+	blocked := make(chan error, 1)
+	go func() {
+		_, err := st.db.Exec(`INSERT INTO app_settings(key,value) VALUES(?,?)`, "restore_block_test", "1")
+		blocked <- err
+	}()
+	select {
+	case err := <-blocked:
+		t.Fatalf("direct write was not blocked by reserved write pool: %v", err)
+	case <-time.After(150 * time.Millisecond):
+	}
+	// The restore transaction itself can still acquire the last connection.
+	tx, err := st.db.Begin()
+	if err != nil {
+		t.Fatal(err)
+	}
+	_ = tx.Rollback()
+	for _, conn := range held {
+		_ = conn.Close()
+	}
+	select {
+	case err := <-blocked:
+		if err != nil {
+			t.Fatalf("blocked direct write failed after release: %v", err)
+		}
+	case <-time.After(5 * time.Second):
+		t.Fatal("direct write did not resume after restore released the write pool")
 	}
 }
 

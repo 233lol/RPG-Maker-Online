@@ -229,6 +229,29 @@ func (s *Store) backupPostgresToSQLite(path string) error {
 	return dstFile.Close()
 }
 
+// reserveWritePoolConnections checks out all but one connection of the write
+// pool. While the returned connections stay open, any other code that tries to
+// use the write pool blocks; restorePostgresFromSQLite can still acquire the
+// single remaining connection for its transaction.
+func (s *Store) reserveWritePoolConnections(ctx context.Context) ([]*sql.Conn, error) {
+	maxConns := s.db.Stats().MaxOpenConnections
+	if maxConns <= 1 {
+		return nil, nil
+	}
+	held := make([]*sql.Conn, 0, maxConns-1)
+	for len(held) < maxConns-1 {
+		conn, err := s.db.Conn(ctx)
+		if err != nil {
+			for _, c := range held {
+				_ = c.Close()
+			}
+			return nil, err
+		}
+		held = append(held, conn)
+	}
+	return held, nil
+}
+
 // restorePostgresFromSQLite replaces all application rows in PostgreSQL with
 // the contents of a validated SQLite backup file.
 func (s *Store) restorePostgresFromSQLite(path string) error {
