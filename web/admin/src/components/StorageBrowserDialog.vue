@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, ref, watch } from "vue";
+import { computed, nextTick, ref, watch } from "vue";
 import { ArrowUp, Folder, Refresh, Warning } from "@element-plus/icons-vue";
 import { api } from "../api";
 import type { StorageBrowseResult } from "../types";
@@ -21,6 +21,9 @@ const loading = ref(false);
 const error = ref("");
 const browse = ref<StorageBrowseResult | null>(null);
 const pathInput = ref("");
+const listEl = ref<HTMLElement | null>(null);
+const activeIndex = ref(-1);
+const entries = computed(() => browse.value?.entries || []);
 
 const title = computed(() => {
   if (props.source === "s3") return t("浏览对象存储目录");
@@ -45,9 +48,56 @@ const canSelect = computed(() => {
   return true;
 });
 
+function optionId(index: number): string {
+  return `rmo-browser-option-${index}`;
+}
+
+function scrollActiveIntoView() {
+  void nextTick(() => {
+    if (activeIndex.value < 0) return;
+    const el = listEl.value?.querySelectorAll<HTMLElement>(".browser-entry")[activeIndex.value];
+    el?.scrollIntoView({ block: "nearest" });
+  });
+}
+
+function onListKeydown(event: KeyboardEvent) {
+  const count = entries.value.length;
+  if (loading.value || error.value || count === 0) return;
+  switch (event.key) {
+    case "ArrowDown":
+      event.preventDefault();
+      activeIndex.value = activeIndex.value < 0 ? 0 : Math.min(count - 1, activeIndex.value + 1);
+      scrollActiveIntoView();
+      break;
+    case "ArrowUp":
+      event.preventDefault();
+      activeIndex.value = activeIndex.value < 0 ? count - 1 : Math.max(0, activeIndex.value - 1);
+      scrollActiveIntoView();
+      break;
+    case "Home":
+      event.preventDefault();
+      activeIndex.value = 0;
+      scrollActiveIntoView();
+      break;
+    case "End":
+      event.preventDefault();
+      activeIndex.value = count - 1;
+      scrollActiveIntoView();
+      break;
+    case "Enter":
+    case " ":
+      if (activeIndex.value >= 0 && entries.value[activeIndex.value]) {
+        event.preventDefault();
+        enter(entries.value[activeIndex.value].path);
+      }
+      break;
+  }
+}
+
 async function load(targetPath: string) {
   loading.value = true;
   error.value = "";
+  activeIndex.value = -1;
   const params = new URLSearchParams();
   params.set("source", props.source);
   params.set("path", targetPath || "");
@@ -147,7 +197,16 @@ watch(
         <code>{{ browse?.path || "/" }}</code>
       </div>
 
-      <div class="browser-list" role="listbox" :aria-busy="loading">
+      <div
+        ref="listEl"
+        class="browser-list"
+        role="listbox"
+        tabindex="0"
+        :aria-label="title"
+        :aria-busy="loading"
+        :aria-activedescendant="activeIndex >= 0 ? optionId(activeIndex) : undefined"
+        @keydown="onListKeydown"
+      >
         <div v-if="loading" class="browser-state">
           <el-icon class="is-loading" :size="22"><Refresh /></el-icon>
           <span>{{ t("正在读取目录…") }}</span>
@@ -163,11 +222,15 @@ watch(
         </div>
         <template v-else>
           <button
-            v-for="entry in browse.entries"
+            v-for="(entry, index) in browse.entries"
+            :id="optionId(index)"
             :key="entry.path"
             type="button"
             class="browser-entry"
+            :class="{ active: index === activeIndex }"
             role="option"
+            :aria-selected="index === activeIndex"
+            :tabindex="-1"
             :title="entry.path"
             @click="enter(entry.path)"
           >
@@ -273,7 +336,8 @@ watch(
   cursor: pointer;
 }
 .browser-entry:hover,
-.browser-entry:focus-visible {
+.browser-entry:focus-visible,
+.browser-entry.active {
   background: var(--accent-tint);
   border-color: var(--accent-border);
   outline: none;
