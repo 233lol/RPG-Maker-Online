@@ -39,7 +39,7 @@ function goUp() {
 }
 
 async function moveEntry(entry: PrimaryStorageEntry) {
-  let target = "";
+  let target: string;
   try {
     const res = await ElMessageBox.prompt(t("输入新的路径（相对主存储根目录）"), t("重命名 / 移动"), {
       inputValue: entry.path,

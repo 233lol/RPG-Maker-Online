@@ -72,13 +72,13 @@ function isEditableTarget(target: EventTarget | null): boolean {
 }
 
 function hasOpenOverlay(): boolean {
-  let overlays: NodeListOf<HTMLElement>;
+  let overlays: HTMLElement[];
   try {
-    overlays = document.querySelectorAll<HTMLElement>('.el-overlay, .el-message-box, [role="dialog"][aria-modal="true"]');
+    overlays = Array.from(document.querySelectorAll<HTMLElement>('.el-overlay, .el-message-box, [role="dialog"][aria-modal="true"]'));
   } catch {
     return false;
   }
-  for (const el of Array.from(overlays)) {
+  for (const el of overlays) {
     if (el.hasAttribute("hidden") || el.getAttribute("aria-hidden") === "true") continue;
     if (el.style.display === "none") continue;
     try {
