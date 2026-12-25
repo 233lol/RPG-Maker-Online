@@ -373,6 +373,23 @@ var errorTranslations = map[string]string{
 	`SMB 共享中已找不到可识别的游戏文件`:                     `No recognizable game files found in the SMB share`,
 	`SMB 游戏地址无效`:                              `Invalid SMB game address`,
 	`游戏已切换到远程存储，不能从原目录导入存档；请在切换前完成导入`: `This game uses remote storage; import local saves before switching`,
+	`请填写存储源路径`:                              `Please enter a storage source path`,
+	`无效的压缩包路径`:                              `Invalid archive path`,
+	`压缩包文件不存在`:                              `Archive file does not exist`,
+	`无效的本地目录路径`:                             `Invalid local directory path`,
+	`本地目录不存在`:                               `Local directory does not exist`,
+	`未在该存储源中检测到 RPG Maker MV / MZ 游戏`:        `No RPG Maker MV / MZ game detected in this storage source`,
+	`该存储源的游戏引擎与当前游戏不一致`:                     `The storage source game engine does not match this game`,
+	`无法读取该压缩包存储源`:                           `Cannot read this archive storage source`,
+	`该存储源已存在`:                               `This storage source already exists`,
+	`保存存储源失败`:                               `Failed to save the storage source`,
+	`读取存储源失败`:                               `Failed to load the storage sources`,
+	`无效的存储源 ID`:                              `Invalid storage source ID`,
+	`存储源不存在`:                                `Storage source not found`,
+	`该存储位置已被其他游戏使用`:                         `This storage location is already used by another game`,
+	`切换存储源失败`:                               `Failed to switch storage source`,
+	`不能删除当前正在使用的存储源`:                        `The active storage source cannot be deleted`,
+	`删除存储源失败`:                               `Failed to delete storage source`,
 }
 
 type errorPrefix struct{ zh, en string }
@@ -407,6 +424,7 @@ var errorPrefixes = []errorPrefix{
 	{`标签太长：`, `Tags are too long: `},
 	{`目标对象路径与其他游戏的对象前缀重叠：`, `Target object path overlaps another game's object prefix: `},
 	{`目标路径已被其他游戏占用：`, `Target path is already used by another game: `},
+	{`无法切换到该存储源：`, `Cannot switch to this storage source: `},
 }
 
 type errorPattern struct {

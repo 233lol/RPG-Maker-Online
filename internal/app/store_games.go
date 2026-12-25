@@ -239,8 +239,13 @@ func (s *Store) CreateGame(g Game) (Game, error) {
 	default:
 		g.StorageKind = storageKindLocal()
 	}
-	err := s.db.QueryRow(`INSERT INTO games(key,name,engine,root_path,web_root,title,version,icon_path,description,tags,developer,publisher,release_date,source_url,enabled,storage_kind,s3_bucket,s3_prefix,web_prefix,storage_backend_id,created_at,updated_at)
-		VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?) RETURNING id`, g.Key, g.Name, g.Engine, g.RootPath, g.WebRoot, g.Title, g.Version, g.IconPath, g.Description, g.Tags, g.Developer, g.Publisher, g.ReleaseDate, g.SourceURL, boolInt(g.Enabled), g.StorageKind, g.S3Bucket, g.S3Prefix, g.WebPrefix, g.BackendID, ts, ts).Scan(&g.ID)
+	err := s.withTx(func(tx *sql.Tx) error {
+		if err := tx.QueryRow(`INSERT INTO games(key,name,engine,root_path,web_root,title,version,icon_path,description,tags,developer,publisher,release_date,source_url,enabled,storage_kind,s3_bucket,s3_prefix,web_prefix,storage_backend_id,created_at,updated_at)
+			VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?) RETURNING id`, g.Key, g.Name, g.Engine, g.RootPath, g.WebRoot, g.Title, g.Version, g.IconPath, g.Description, g.Tags, g.Developer, g.Publisher, g.ReleaseDate, g.SourceURL, boolInt(g.Enabled), g.StorageKind, g.S3Bucket, g.S3Prefix, g.WebPrefix, g.BackendID, ts, ts).Scan(&g.ID); err != nil {
+			return err
+		}
+		return insertGameSourceTx(tx, g.ID, gameSourceFromFields(g.ID, g.StorageKind, g.BackendID, g.RootPath, g.WebRoot, g.S3Bucket, g.S3Prefix, g.WebPrefix, ""), ts)
+	})
 	if err != nil {
 		return g, err
 	}
@@ -367,18 +372,30 @@ func (s *Store) switchGameStorageRow(id int64, update func(ts int64, tx *sql.Tx)
 		if err := s.lockGameTx(tx, id); err != nil {
 			return err
 		}
-		var updatedAt int64
-		if err := tx.QueryRow(`SELECT updated_at FROM games WHERE id=?`, id).Scan(&updatedAt); err != nil {
+		old, err := scanGame(tx.QueryRow(`SELECT `+gameCols+` FROM games WHERE id=?`, id))
+		if err != nil {
 			if errors.Is(err, sql.ErrNoRows) {
 				return errNotFound
 			}
 			return err
 		}
 		ts := now()
-		if ts <= updatedAt {
-			ts = updatedAt + 1
+		if ts <= old.UpdatedAt {
+			ts = old.UpdatedAt + 1
 		}
-		return update(ts, tx)
+		// Preserve the previous active location as a switchable source before
+		// overwriting the game's storage columns.
+		if err := insertGameSourceTx(tx, id, gameSourceFromGame(old), ts); err != nil {
+			return err
+		}
+		if err := update(ts, tx); err != nil {
+			return err
+		}
+		cur, err := scanGame(tx.QueryRow(`SELECT `+gameCols+` FROM games WHERE id=?`, id))
+		if err != nil {
+			return err
+		}
+		return insertGameSourceTx(tx, id, gameSourceFromGame(cur), ts)
 	})
 	if err != nil {
 		return err
@@ -424,7 +441,13 @@ func (s *Store) SwitchGameStorageArchiveBackend(id, backendID int64, kind, rootP
 }
 
 func (s *Store) DeleteGame(id int64) error {
-	_, err := s.db.Exec(`DELETE FROM games WHERE id=?`, id)
+	err := s.withTx(func(tx *sql.Tx) error {
+		if _, err := tx.Exec(`DELETE FROM game_sources WHERE game_id=?`, id); err != nil {
+			return err
+		}
+		_, err := tx.Exec(`DELETE FROM games WHERE id=?`, id)
+		return err
+	})
 	if err == nil {
 		s.invalidateGameCache()
 	}

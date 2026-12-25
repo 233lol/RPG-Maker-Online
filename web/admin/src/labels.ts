@@ -22,6 +22,9 @@ const actionLabels: Record<string, string> = {
   user_group_delete: "删除用户分组",
   game_delete: "移除游戏",
   game_refresh: "刷新游戏信息",
+  game_source_add: "添加游戏存储源",
+  game_source_select: "切换游戏存储源",
+  game_source_delete: "删除游戏存储源",
   game_upload_s3: "上传到对象存储",
   game_upload_storage: "上传到存储后端",
   game_upload_archive: "上传压缩包创建游戏",
@@ -88,6 +91,8 @@ export function auditActionType(action: string): "success" | "warning" | "danger
       "user_group_update",
       "user_group_members",
       "announcement_update",
+      "game_source_select",
+      "game_source_delete",
       "totp_disable",
     ].includes(action)
   )
@@ -102,6 +107,7 @@ export function auditActionType(action: string): "success" | "warning" | "danger
       "game_upload_s3",
       "game_upload_storage",
       "game_upload_archive",
+      "game_source_add",
       "user_group_create",
       "announcement_create",
       "totp_enable",

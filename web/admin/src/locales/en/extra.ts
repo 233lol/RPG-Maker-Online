@@ -440,4 +440,59 @@ export const enExtra: Record<string, string> = {
   "直接下载原始压缩包（不重新打包）": "Download the original archive directly (no repack)",
   "将直接流式发送当前压缩包/归档文件，忽略格式、压缩模式、分块大小与压缩级别选项。":
     "The current archive file is streamed as-is; format, compression mode, chunk size and compression level are ignored.",
+  存储源: "Storage sources",
+  "这个游戏可以保留多个存储源，并选择其中一个作为当前读取位置；切换不会影响云端存档。":
+    "This game can keep multiple storage sources and use one of them as the active read location. Switching does not affect cloud saves.",
+  添加存储源: "Add storage source",
+  当前使用: "Active",
+  设为当前: "Use this source",
+  当前正在使用的存储源不能删除: "The active storage source cannot be deleted",
+  "正在读取存储源…": "Loading storage sources…",
+  存储源类型: "Storage source type",
+  对象存储目录: "Object storage folder",
+  "SMB 共享目录": "SMB share folder",
+  ".rmopk 压缩包": ".rmopk package",
+  ".tar 压缩包": ".tar archive",
+  ".zip 压缩包": ".zip archive",
+  ".7z 压缩包": ".7z archive",
+  存储源路径: "Storage source path",
+  "备注名称（可选）": "Display name (optional)",
+  "例如：NAS 备份、压缩包版本": "e.g. NAS backup, pack version",
+  添加: "Add",
+  "例如 s3://bucket/prefix": "e.g. s3://bucket/prefix",
+  "例如 smb://1/游戏目录": "e.g. smb://1/game-folder",
+  "例如 /data/game.rmopk 或 s3://bucket/game.rmopk": "e.g. /data/game.rmopk or s3://bucket/game.rmopk",
+  "例如 /data/game.tar 或 s3://bucket/game.tar": "e.g. /data/game.tar or s3://bucket/game.tar",
+  "例如 /data/game.zip 或 s3://bucket/game.zip": "e.g. /data/game.zip or s3://bucket/game.zip",
+  "例如 /data/game.7z 或 s3://bucket/game.7z": "e.g. /data/game.7z or s3://bucket/game.7z",
+  "例如 D:/Games 或 /srv/games": "e.g. D:/Games or /srv/games",
+  "填写 s3://桶/前缀；如使用非默认对象存储后端请先选择对应后端。":
+    "Enter s3://bucket/prefix; select the matching backend first when using a non-default object storage backend.",
+  "填写 smb://后端 ID/共享内目录；或选择 SMB 后端后点击浏览目录。":
+    "Enter smb://backend-id/share-folder, or select an SMB backend and browse folders.",
+  "支持本地压缩包路径，或 s3:// / smb:// 开头的远程压缩包地址。":
+    "Supports a local archive path, or a remote archive address starting with s3:// or smb://.",
+  "填写服务器上的游戏目录；如选择了本地存储后端，目录必须位于该后端根目录内。":
+    "Enter a game folder on the server; when a local storage backend is selected, the folder must be inside its root.",
+  请填写存储源路径: "Please enter a storage source path",
+  已添加存储源: "Storage source added",
+  添加存储源失败: "Failed to add storage source",
+  "确定切换到这个存储源吗？游戏将从新的位置读取文件，云端存档不受影响。":
+    "Switch to this storage source? The game will read files from the new location; cloud saves are unaffected.",
+  设为当前存储源: "Use as active storage source",
+  切换: "Switch",
+  已切换存储源: "Storage source switched",
+  切换存储源失败: "Failed to switch storage source",
+  "确定删除这个存储源吗？只会移除记录，不会删除实际文件。":
+    "Delete this storage source? Only the record is removed; actual files are not deleted.",
+  删除存储源: "Delete storage source",
+  已删除存储源: "Storage source deleted",
+  删除存储源失败: "Failed to delete storage source",
+  添加游戏存储源: "Add game storage source",
+  切换游戏存储源: "Switch game storage source",
+  删除游戏存储源: "Delete game storage source",
+  "将把本地游戏目录打包为 .rmopk 文件（跳过 save/、cheat-settings/ 与隐藏/节点模块）并切换到压缩包存储。原目录会完整保留并作为可切换的存储源；“导入原目录存档”在切换后不可用。":
+    "The local game folder will be packed into a .rmopk file (skipping save/, cheat-settings/, hidden entries and node_modules) and the game will switch to pack storage. The original folder is kept as a switchable storage source; importing local saves is unavailable after switching.",
+  "将把本地游戏运行文件上传到 {target} 并切换到远程存储。本地原目录会完整保留并作为可切换的存储源；切换后“导入原目录存档”将不可用，如需导入桌面存档请先完成。":
+    "The local game runtime files will be uploaded to {target} and the game will switch to remote storage. The original local folder is kept as a switchable storage source; importing local saves is unavailable after switching, so import desktop saves first if needed.",
 };

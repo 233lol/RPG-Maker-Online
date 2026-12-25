@@ -94,6 +94,34 @@ func (s *Store) DeleteStorageBackend(id int64) error {
 
 func (s *Store) GameBackendInUse(id int64) (int, error) {
 	var n int
-	err := s.rdb().QueryRow(`SELECT COUNT(*) FROM games WHERE storage_backend_id=?`, id).Scan(&n)
+	err := s.rdb().QueryRow(`SELECT COUNT(DISTINCT game_id) FROM (
+		SELECT id AS game_id FROM games WHERE storage_backend_id=?
+		UNION ALL
+		SELECT game_id FROM game_sources WHERE storage_backend_id=?) AS used`, id, id).Scan(&n)
 	return n, err
+}
+
+// StorageBackendUsageCounts returns the number of distinct games that
+// reference each backend through either the active storage or a saved
+// alternative source.
+func (s *Store) StorageBackendUsageCounts() (map[int64]int, error) {
+	rows, err := s.rdb().Query(`SELECT backend_id, COUNT(DISTINCT game_id) FROM (
+		SELECT storage_backend_id AS backend_id, id AS game_id FROM games WHERE storage_backend_id>0
+		UNION ALL
+		SELECT storage_backend_id AS backend_id, game_id FROM game_sources WHERE storage_backend_id>0
+	) AS combined GROUP BY backend_id`)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	out := map[int64]int{}
+	for rows.Next() {
+		var id int64
+		var n int
+		if err := rows.Scan(&id, &n); err != nil {
+			return nil, err
+		}
+		out[id] = n
+	}
+	return out, rows.Err()
 }

@@ -453,6 +453,23 @@ export interface StorageCheck {
   error?: string;
 }
 
+export interface GameSourceView {
+  id: number;
+  game_id: number;
+  label: string;
+  storage_kind: string;
+  storage_backend_id?: number;
+  backend_name?: string;
+  root_path: string;
+  web_root: string;
+  s3_bucket?: string;
+  s3_prefix?: string;
+  web_prefix?: string;
+  active: boolean;
+  created_at: number;
+  updated_at: number;
+}
+
 export interface S3UploadJob {
   game_id: number;
   game_name: string;

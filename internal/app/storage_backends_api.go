@@ -80,15 +80,9 @@ func (in storageBackendInput) applyTo(base StorageBackendConfig, kind string) St
 }
 
 func (a *App) backendGameCounts() map[int64]int {
-	counts := map[int64]int{}
-	games, err := a.store.ListGames(true)
+	counts, err := a.store.StorageBackendUsageCounts()
 	if err != nil {
-		return counts
-	}
-	for _, g := range games {
-		if g.BackendID > 0 {
-			counts[g.BackendID]++
-		}
+		return map[int64]int{}
 	}
 	return counts
 }

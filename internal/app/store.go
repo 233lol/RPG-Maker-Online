@@ -611,6 +611,22 @@ func (s *Store) migrateWith(q sqlExecutor, pg bool) error {
 			created_at INTEGER NOT NULL,
 			updated_at INTEGER NOT NULL
 		)`,
+		`CREATE TABLE IF NOT EXISTS game_sources (
+			id INTEGER PRIMARY KEY AUTOINCREMENT,
+			game_id INTEGER NOT NULL REFERENCES games(id) ON DELETE CASCADE,
+			label TEXT NOT NULL DEFAULT '',
+			source_key TEXT NOT NULL,
+			storage_kind TEXT NOT NULL DEFAULT 'local',
+			storage_backend_id INTEGER NOT NULL DEFAULT 0,
+			root_path TEXT NOT NULL DEFAULT '',
+			web_root TEXT NOT NULL DEFAULT '',
+			s3_bucket TEXT NOT NULL DEFAULT '',
+			s3_prefix TEXT NOT NULL DEFAULT '',
+			web_prefix TEXT NOT NULL DEFAULT '',
+			created_at INTEGER NOT NULL,
+			updated_at INTEGER NOT NULL,
+			UNIQUE(game_id, source_key)
+		)`,
 		`CREATE TABLE IF NOT EXISTS user_games (
 			user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
 			game_id INTEGER NOT NULL REFERENCES games(id) ON DELETE CASCADE,

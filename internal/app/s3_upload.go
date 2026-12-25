@@ -1081,21 +1081,25 @@ func (a *App) handleAdminCheckStorage(w http.ResponseWriter, r *http.Request, ad
 		writeError(w, 404, "游戏不存在")
 		return
 	}
+	ctx, cancel := context.WithTimeout(r.Context(), 10*time.Second)
+	defer cancel()
+	writeJSON(w, 200, a.checkGameStorage(ctx, g))
+}
+
+// checkGameStorage validates that the configured storage for g is reachable
+// and contains the engine's index and core script.
+func (a *App) checkGameStorage(ctx context.Context, g Game) StorageCheck {
 	kind := normalizeStorageKind(g.StorageKind)
 	resp := StorageCheck{StorageKind: kind, RootPath: g.RootPath}
 	if kind == storageKindS3() && g.BackendID == 0 && (!a.cfg.s3Configured() || a.s3 == nil) {
 		resp.Error = "对象存储未配置"
-		writeJSON(w, 200, resp)
-		return
+		return resp
 	}
 	gfs, err := a.gameStorageFor(g)
 	if err != nil {
 		resp.Error = storageStatusMessage(err)
-		writeJSON(w, 200, resp)
-		return
+		return resp
 	}
-	ctx, cancel := context.WithTimeout(r.Context(), 10*time.Second)
-	defer cancel()
 	webRel := gameWebPrefix(g)
 	indexRel := joinGameRel(webRel, "index.html")
 	coreRel := joinGameRel(webRel, "js/rpg_core.js")
@@ -1105,20 +1109,18 @@ func (a *App) handleAdminCheckStorage(w http.ResponseWriter, r *http.Request, ad
 	indexExists := true
 	if _, err := gfs.Stat(ctx, indexRel); err != nil {
 		if isStorageUnavailable(err) {
-			log.Printf("storage check failed for game #%d: %v", id, err)
+			log.Printf("storage check failed for game #%d: %v", g.ID, err)
 			resp.Error = "无法访问该存储源"
-			writeJSON(w, 200, resp)
-			return
+			return resp
 		}
 		indexExists = false
 	}
 	coreExists := true
 	if _, err := gfs.Stat(ctx, coreRel); err != nil {
 		if isStorageUnavailable(err) {
-			log.Printf("storage check failed for game #%d: %v", id, err)
+			log.Printf("storage check failed for game #%d: %v", g.ID, err)
 			resp.Error = "无法访问该存储源"
-			writeJSON(w, 200, resp)
-			return
+			return resp
 		}
 		coreExists = false
 	}
@@ -1131,5 +1133,5 @@ func (a *App) handleAdminCheckStorage(w http.ResponseWriter, r *http.Request, ad
 	} else {
 		resp.Error = "找不到核心脚本 " + coreRel
 	}
-	writeJSON(w, 200, resp)
+	return resp
 }

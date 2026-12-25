@@ -7,6 +7,7 @@ import type {
   AdminInfo,
   EventItem,
   GameDetail,
+  GameSourceView,
   PackJob,
   S3UploadJob,
   StorageBackendView,
@@ -17,6 +18,7 @@ import type {
 import { t } from "../../i18n";
 import { formatBytes, formatDateTime } from "../../format";
 import { levelLabel } from "../../save_labels";
+import StorageBrowserDialog from "../StorageBrowserDialog.vue";
 
 const props = defineProps<{ id: number; detail: GameDetail }>();
 const emit = defineEmits<{ (e: "changed"): void }>();
@@ -45,6 +47,16 @@ const downloadChunkKB = ref(0);
 const downloadLevel = ref(0);
 const storageChecking = ref(false);
 const storageCheck = ref<StorageCheck | null>(null);
+const sources = ref<GameSourceView[]>([]);
+const sourcesLoading = ref(false);
+const sourceSaving = ref(false);
+const addSourceVisible = ref(false);
+const addSourceKind = ref("local");
+const addSourceBackendId = ref(0);
+const addSourcePath = ref("");
+const addSourceLabel = ref("");
+const sourceBrowserVisible = ref(false);
+const sourceBrowserInitialPath = ref("");
 let uploadTimer: number | undefined;
 let packTimer: number | undefined;
 
@@ -125,6 +137,126 @@ const storageKindLabel = computed(() =>
               ? t("SMB 网络共享")
               : t("本地目录")
 );
+const enabledBackends = computed(() => backends.value.filter((b) => b.enabled));
+interface SourceBackendOption {
+  id: number;
+  kind: string;
+  name: string;
+  bucket: string;
+  prefix: string;
+  label: string;
+}
+const addSourceBackendOptions = computed<SourceBackendOption[]>(() => {
+  const kind = addSourceKind.value;
+  const out: SourceBackendOption[] = [];
+  if (kind === "s3") {
+    if (s3Configured.value) {
+      out.push({
+        id: 0,
+        kind: "s3",
+        name: "default-s3",
+        bucket: s3Bucket.value,
+        prefix: s3Prefix.value,
+        label: t("默认对象存储（环境变量）"),
+      });
+    }
+    for (const b of enabledBackends.value) {
+      if (b.kind === "s3") out.push({ id: b.id, kind: "s3", name: b.name, bucket: b.bucket || "", prefix: b.prefix || "", label: b.name });
+    }
+    return out;
+  }
+  if (kind === "smb") {
+    for (const b of enabledBackends.value) {
+      if (b.kind === "smb") out.push({ id: b.id, kind: "smb", name: b.name, bucket: "", prefix: "", label: b.name });
+    }
+    return out;
+  }
+  if (kind === "local") {
+    out.push({ id: 0, kind: "local", name: "", bucket: "", prefix: "", label: t("不指定（直接输入服务器路径）") });
+    for (const b of enabledBackends.value) {
+      if (b.kind === "local") {
+        out.push({
+          id: b.id,
+          kind: "local",
+          name: b.name,
+          bucket: "",
+          prefix: "",
+          label: `${b.name} · ${b.root_path || ""}`,
+        });
+      }
+    }
+    return out;
+  }
+  out.push({ id: 0, kind: "", name: "", bucket: "", prefix: "", label: t("不指定（直接输入服务器路径）") });
+  for (const b of enabledBackends.value) {
+    const kindText = b.kind === "smb" ? t("SMB 共享") : b.kind === "s3" ? t("对象存储") : t("本地目录");
+    out.push({ id: b.id, kind: b.kind, name: b.name, bucket: b.bucket || "", prefix: b.prefix || "", label: `${b.name} · ${kindText}` });
+  }
+  return out;
+});
+const selectedAddSourceBackend = computed(
+  () => addSourceBackendOptions.value.find((o) => o.id === addSourceBackendId.value) || addSourceBackendOptions.value[0] || null
+);
+watch(
+  addSourceBackendOptions,
+  (opts) => {
+    if (!opts.some((o) => o.id === addSourceBackendId.value)) addSourceBackendId.value = opts[0]?.id ?? 0;
+  },
+  { immediate: true }
+);
+watch(addSourceKind, () => {
+  addSourcePath.value = "";
+  addSourceBackendId.value = addSourceBackendOptions.value[0]?.id ?? 0;
+});
+const canBrowseAddSource = computed(() => {
+  if (addSourceKind.value === "local") return true;
+  if (addSourceKind.value === "s3") return !!selectedAddSourceBackend.value;
+  if (addSourceKind.value === "smb") return (selectedAddSourceBackend.value?.id || 0) > 0;
+  return false;
+});
+const sourceBrowserBackendId = computed(() => selectedAddSourceBackend.value?.id || 0);
+const addSourcePlaceholder = computed(() => {
+  switch (addSourceKind.value) {
+    case "s3":
+      return t("例如 s3://bucket/prefix");
+    case "smb":
+      return t("例如 smb://1/游戏目录");
+    case "pack":
+      return t("例如 /data/game.rmopk 或 s3://bucket/game.rmopk");
+    case "tar":
+      return t("例如 /data/game.tar 或 s3://bucket/game.tar");
+    case "zip":
+      return t("例如 /data/game.zip 或 s3://bucket/game.zip");
+    case "7z":
+      return t("例如 /data/game.7z 或 s3://bucket/game.7z");
+    default:
+      return t("例如 D:/Games 或 /srv/games");
+  }
+});
+const addSourcePathHint = computed(() => {
+  if (addSourceKind.value === "s3") return t("填写 s3://桶/前缀；如使用非默认对象存储后端请先选择对应后端。");
+  if (addSourceKind.value === "smb") return t("填写 smb://后端 ID/共享内目录；或选择 SMB 后端后点击浏览目录。");
+  if (["pack", "tar", "zip", "7z"].includes(addSourceKind.value)) return t("支持本地压缩包路径，或 s3:// / smb:// 开头的远程压缩包地址。");
+  return t("填写服务器上的游戏目录；如选择了本地存储后端，目录必须位于该后端根目录内。");
+});
+function sourceKindLabel(kind: string): string {
+  switch (kind) {
+    case "s3":
+      return t("对象存储");
+    case "smb":
+      return t("SMB 网络共享");
+    case "pack":
+      return t("压缩包");
+    case "tar":
+      return t("TAR 压缩包");
+    case "zip":
+      return t("ZIP 压缩包");
+    case "7z":
+      return t("7Z 压缩包");
+    default:
+      return t("本地目录");
+  }
+}
 const packActive = computed(() => packJob.value?.status === "running");
 const packDone = computed(() => packJob.value?.status === "done");
 const packFailed = computed(() => packJob.value?.status === "failed");
@@ -279,7 +411,7 @@ const packConfirmMessage = computed(() => {
     return t("将把本地 .zip / .7z 压缩包重新打包为 .rmopk 并切换到压缩包存储；原压缩包文件会保留。");
   }
   return t(
-    "将把本地游戏目录打包为 .rmopk 文件（跳过 save/、cheat-settings/ 与隐藏/节点模块）并切换到压缩包存储。原目录会完整保留但切换后不再读取；“导入原目录存档”会不可用。"
+    "将把本地游戏目录打包为 .rmopk 文件（跳过 save/、cheat-settings/ 与隐藏/节点模块）并切换到压缩包存储。原目录会完整保留并作为可切换的存储源；“导入原目录存档”在切换后不可用。"
   );
 });
 
@@ -397,7 +529,7 @@ async function startUpload() {
     const message = isArchive.value
       ? t("将把本地压缩包作为单个对象上传到 {target} 并切换到远程存储读取；原压缩包文件会保留。", { target: targetUploadURL.value })
       : t(
-          "将把本地游戏运行文件上传到 {target} 并切换到远程存储。本地原目录会完整保留；切换后“导入原目录存档”将不可用，如需导入桌面存档请先完成。",
+          "将把本地游戏运行文件上传到 {target} 并切换到远程存储。本地原目录会完整保留并作为可切换的存储源；切换后“导入原目录存档”将不可用，如需导入桌面存档请先完成。",
           { target: targetUploadURL.value }
         );
     await ElMessageBox.confirm(message, t("上传到远程存储"), {
@@ -465,10 +597,137 @@ async function checkStorage() {
   }
 }
 
+async function loadSources() {
+  if (!props.detail.is_admin) return;
+  sourcesLoading.value = true;
+  try {
+    const res = await api<{ sources: GameSourceView[] }>(`/admin/games/${props.id}/sources`);
+    sources.value = res.sources || [];
+  } catch {
+    /* older servers may not expose sources */
+  } finally {
+    sourcesLoading.value = false;
+  }
+}
+
+function openAddSource() {
+  addSourceKind.value = "local";
+  addSourceBackendId.value = addSourceBackendOptions.value[0]?.id ?? 0;
+  addSourcePath.value = "";
+  addSourceLabel.value = "";
+  addSourceVisible.value = true;
+}
+
+function openSourceBrowser() {
+  if (!canBrowseAddSource.value) return;
+  if (addSourceKind.value === "local") {
+    sourceBrowserInitialPath.value = addSourcePath.value.trim();
+  } else if (addSourceKind.value === "s3") {
+    sourceBrowserInitialPath.value = addSourcePath.value.trim().toLowerCase().startsWith("s3://")
+      ? addSourcePath.value.trim().replace(/^s3:\/\/[^/]+\/?/i, "")
+      : selectedAddSourceBackend.value?.prefix || "";
+  } else {
+    sourceBrowserInitialPath.value = "";
+  }
+  sourceBrowserVisible.value = true;
+}
+
+function onSourceBrowserSelect(path: string) {
+  const kind = addSourceKind.value;
+  if (kind === "local") {
+    addSourcePath.value = path;
+    return;
+  }
+  if (kind === "s3") {
+    const bucket = selectedAddSourceBackend.value?.bucket || s3Bucket.value;
+    addSourcePath.value = path ? `s3://${bucket}/${path}` : `s3://${bucket}`;
+    return;
+  }
+  if (kind === "smb") {
+    const id = selectedAddSourceBackend.value?.id || addSourceBackendId.value;
+    addSourcePath.value = path ? `smb://${id}/${path}` : `smb://${id}`;
+  }
+}
+
+async function submitAddSource() {
+  if (!addSourcePath.value.trim()) {
+    ElMessage.warning(t("请填写存储源路径"));
+    return;
+  }
+  sourceSaving.value = true;
+  try {
+    const res = await api<{ sources: GameSourceView[] }>(`/admin/games/${props.id}/sources`, {
+      method: "POST",
+      body: {
+        label: addSourceLabel.value.trim(),
+        storage_kind: addSourceKind.value,
+        storage_backend_id: addSourceBackendId.value,
+        root_path: addSourcePath.value.trim(),
+      },
+    });
+    sources.value = res.sources || [];
+    addSourceVisible.value = false;
+    ElMessage.success(t("已添加存储源"));
+  } catch (e: any) {
+    ElMessage.error(e?.message || t("添加存储源失败"));
+  } finally {
+    sourceSaving.value = false;
+  }
+}
+
+async function selectSource(src: GameSourceView) {
+  if (src.active || sourceSaving.value) return;
+  try {
+    await ElMessageBox.confirm(t("确定切换到这个存储源吗？游戏将从新的位置读取文件，云端存档不受影响。"), t("设为当前存储源"), {
+      type: "warning",
+      confirmButtonText: t("切换"),
+      cancelButtonText: t("取消"),
+    });
+  } catch {
+    return;
+  }
+  sourceSaving.value = true;
+  try {
+    const res = await api<{ sources: GameSourceView[] }>(`/admin/games/${props.id}/sources/${src.id}/select`, { method: "POST" });
+    sources.value = res.sources || [];
+    storageCheck.value = null;
+    ElMessage.success(t("已切换存储源"));
+    emit("changed");
+  } catch (e: any) {
+    ElMessage.error(e?.message || t("切换存储源失败"));
+  } finally {
+    sourceSaving.value = false;
+  }
+}
+
+async function deleteSource(src: GameSourceView) {
+  if (src.active || sourceSaving.value) return;
+  try {
+    await ElMessageBox.confirm(t("确定删除这个存储源吗？只会移除记录，不会删除实际文件。"), t("删除存储源"), {
+      type: "warning",
+      confirmButtonText: t("删除"),
+      cancelButtonText: t("取消"),
+    });
+  } catch {
+    return;
+  }
+  sourceSaving.value = true;
+  try {
+    const res = await api<{ sources: GameSourceView[] }>(`/admin/games/${props.id}/sources/${src.id}`, { method: "DELETE" });
+    sources.value = res.sources || [];
+    ElMessage.success(t("已删除存储源"));
+  } catch (e: any) {
+    ElMessage.error(e?.message || t("删除存储源失败"));
+  } finally {
+    sourceSaving.value = false;
+  }
+}
+
 onMounted(() => {
   void loadStorageInfo();
   void loadUploadJob();
   void loadPackJob();
+  void loadSources();
 });
 onUnmounted(() => {
   stopUploadPolling();
@@ -682,6 +941,7 @@ watch(
     eventLevel.value = "all";
     void loadCompat();
     void loadAccess();
+    void loadSources();
   },
   { immediate: true }
 );
@@ -781,6 +1041,55 @@ watch(
         <dd>{{ Math.round(detail.max_save_bytes / 1024 / 1024) }} MB</dd>
       </div>
     </dl>
+    <div class="source-section">
+      <div class="source-head">
+        <div>
+          <h3 class="source-title">{{ t("存储源") }}</h3>
+          <p class="source-sub">
+            {{ t("这个游戏可以保留多个存储源，并选择其中一个作为当前读取位置；切换不会影响云端存档。") }}
+          </p>
+        </div>
+        <el-button size="small" type="primary" plain :loading="sourcesLoading" @click="openAddSource">
+          {{ t("添加存储源") }}
+        </el-button>
+      </div>
+      <div v-if="sources.length" class="source-list">
+        <div v-for="s in sources" :key="s.id" class="source-row" :class="{ active: s.active }">
+          <div class="source-main">
+            <div class="source-line">
+              <span
+                class="storage-pill"
+                :class="{
+                  s3: s.storage_kind === 's3',
+                  pack: ['pack', 'tar', 'zip', '7z'].includes(s.storage_kind),
+                  smb: s.storage_kind === 'smb',
+                }"
+                >{{ sourceKindLabel(s.storage_kind) }}</span
+              >
+              <span v-if="s.label" class="source-label">{{ s.label }}</span>
+              <span v-if="s.backend_name" class="source-backend">{{ s.backend_name }}</span>
+              <span v-if="s.active" class="source-active">{{ t("当前使用") }}</span>
+            </div>
+            <div class="source-path mono">{{ s.root_path }}</div>
+            <div class="source-web mono">{{ t("Web 根目录") }}: {{ s.web_root }}/</div>
+          </div>
+          <div class="source-actions">
+            <el-button size="small" :disabled="s.active || sourceSaving" @click="selectSource(s)">{{ t("设为当前") }}</el-button>
+            <el-button
+              size="small"
+              type="danger"
+              plain
+              :disabled="s.active || sourceSaving"
+              :title="s.active ? t('当前正在使用的存储源不能删除') : ''"
+              @click="deleteSource(s)"
+            >
+              {{ t("删除") }}
+            </el-button>
+          </div>
+        </div>
+      </div>
+      <p v-else class="storage-switch-note">{{ t("正在读取存储源…") }}</p>
+    </div>
     <p v-if="storageCheck" class="storage-check-line" :class="{ ok: storageCheck.ok }">
       {{
         storageCheck.ok
@@ -1014,6 +1323,47 @@ watch(
         </el-button>
       </template>
     </el-dialog>
+    <el-dialog v-model="addSourceVisible" :title="t('添加存储源')" width="580px" append-to-body>
+      <el-form label-position="top">
+        <el-form-item :label="t('存储源类型')">
+          <el-select v-model="addSourceKind" style="width: 100%">
+            <el-option value="local" :label="t('本地目录')" />
+            <el-option value="s3" :label="t('对象存储目录')" />
+            <el-option value="smb" :label="t('SMB 共享目录')" />
+            <el-option value="pack" :label="t('.rmopk 压缩包')" />
+            <el-option value="tar" :label="t('.tar 压缩包')" />
+            <el-option value="zip" :label="t('.zip 压缩包')" />
+            <el-option value="7z" :label="t('.7z 压缩包')" />
+          </el-select>
+        </el-form-item>
+        <el-form-item v-if="addSourceBackendOptions.length > 1 || addSourceKind !== 'local'" :label="t('存储后端')">
+          <el-select v-model="addSourceBackendId" style="width: 100%">
+            <el-option v-for="o in addSourceBackendOptions" :key="`${o.kind}:${o.id}`" :label="o.label" :value="o.id" />
+          </el-select>
+        </el-form-item>
+        <el-form-item :label="t('存储源路径')">
+          <div class="source-path-row">
+            <el-input v-model="addSourcePath" :placeholder="addSourcePlaceholder" clearable @keyup.enter="submitAddSource" />
+            <el-button v-if="canBrowseAddSource" @click="openSourceBrowser">{{ t("浏览目录") }}</el-button>
+          </div>
+          <p class="source-form-hint">{{ addSourcePathHint }}</p>
+        </el-form-item>
+        <el-form-item :label="t('备注名称（可选）')">
+          <el-input v-model="addSourceLabel" maxlength="60" clearable :placeholder="t('例如：NAS 备份、压缩包版本')" />
+        </el-form-item>
+      </el-form>
+      <template #footer>
+        <el-button @click="addSourceVisible = false">{{ t("取消") }}</el-button>
+        <el-button type="primary" :loading="sourceSaving" @click="submitAddSource">{{ t("添加") }}</el-button>
+      </template>
+    </el-dialog>
+    <StorageBrowserDialog
+      v-model="sourceBrowserVisible"
+      :source="addSourceKind === 's3' ? 's3' : addSourceKind === 'smb' ? 'smb' : 'local'"
+      :backend-id="sourceBrowserBackendId"
+      :initial-path="sourceBrowserInitialPath"
+      @select="onSourceBrowserSelect"
+    />
   </section>
 </template>
 
@@ -1108,6 +1458,101 @@ watch(
 }
 .storage-check-line.ok {
   color: var(--success);
+}
+.source-section {
+  margin-top: 18px;
+  padding-top: 16px;
+  border-top: 1px solid var(--line);
+}
+.source-head {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 12px;
+  flex-wrap: wrap;
+  margin-bottom: 10px;
+}
+.source-title {
+  margin: 0;
+  font-size: 14px;
+}
+.source-sub {
+  margin: 5px 0 0;
+  color: var(--faint);
+  font-size: 12px;
+  line-height: 1.6;
+}
+.source-list {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+.source-row {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 12px;
+  flex-wrap: wrap;
+  padding: 10px 12px;
+  border-radius: 10px;
+  border: 1px solid var(--line);
+  background: var(--surface-1);
+}
+.source-row.active {
+  border-color: var(--accent-border);
+  background: var(--accent-tint);
+}
+.source-main {
+  min-width: 0;
+  flex: 1;
+}
+.source-line {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+.source-label {
+  font-size: 12.5px;
+  font-weight: 600;
+  color: var(--text);
+}
+.source-backend {
+  font-size: 11.5px;
+  color: var(--muted);
+}
+.source-active {
+  font-size: 11px;
+  font-weight: 600;
+  color: var(--success);
+}
+.source-path {
+  margin-top: 5px;
+  font-size: 12px;
+  color: var(--muted-strong);
+  word-break: break-all;
+}
+.source-web {
+  margin-top: 2px;
+  font-size: 11.5px;
+  color: var(--faint);
+  word-break: break-all;
+}
+.source-actions {
+  display: flex;
+  gap: 6px;
+  flex-wrap: wrap;
+}
+.source-path-row {
+  display: flex;
+  gap: 8px;
+  width: 100%;
+}
+.source-form-hint {
+  margin: 6px 0 0;
+  color: var(--faint);
+  font-size: 12px;
+  line-height: 1.55;
 }
 .storage-upload-card {
   margin-top: 14px;
