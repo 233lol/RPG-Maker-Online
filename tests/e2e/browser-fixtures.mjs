@@ -231,6 +231,8 @@ async function main() {
   await page.waitForFunction(() => !new URL(location.href).searchParams.has("q"));
 
   // Command palette jumps to a game even if it opens before the game list request finishes.
+  // Blur the search field first: Ctrl/Cmd+K must not hijack editing inputs.
+  await page.locator(".toolbar-search input").evaluate((el) => el.blur());
   await page.keyboard.press("Control+k");
   await page.waitForSelector(".palette-panel");
   await page.locator(".palette-search input").fill("Fixture MZ");
