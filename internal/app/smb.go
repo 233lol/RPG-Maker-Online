@@ -712,11 +712,9 @@ func (s *smbService) Remove(ctx context.Context, rel string) error {
 
 func (s *smbService) Rename(ctx context.Context, oldRel, newRel string) error {
 	return s.withShare(ctx, func(share *smb2.Share) error {
-		// SMB2 rename may reject an existing destination; remove the old final
-		// object first just like the previous Upload/O_TRUNC behavior.
-		if err := share.Remove(s.fullPath(newRel)); err != nil && !smbIsNotFound(err) && !errors.Is(err, os.ErrNotExist) {
-			return err
-		}
+		// go-smb2 uses SMB2 FileRenameInformation with ReplaceIfExists, which
+		// atomically replaces the destination on the server. Never remove the
+		// destination first: a failed rename would otherwise lose its content.
 		return share.Rename(s.fullPath(oldRel), s.fullPath(newRel))
 	})
 }

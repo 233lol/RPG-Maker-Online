@@ -207,17 +207,19 @@ func (a *App) handleAdminReplaceGameContent(w http.ResponseWriter, r *http.Reque
 }
 
 func (a *App) chooseReplaceTargetRel(ctx context.Context, ps *primaryStorage, g Game, oldRel string) (string, error) {
-	if oldRel != "" && isArchiveStorageKind(g.StorageKind) {
-		if strings.EqualFold(path.Ext(oldRel), ".rmopk") {
-			return oldRel, nil
-		}
+	// Never reuse the existing pack path: the old content must stay intact
+	// until the new archive has been delivered, validated and committed to the
+	// database. A fresh target also makes cleanup on failure a simple delete.
+	if oldRel != "" && isArchiveStorageKind(g.StorageKind) && !strings.EqualFold(path.Ext(oldRel), ".rmopk") {
 		cand := strings.TrimSuffix(oldRel, path.Ext(oldRel)) + ".rmopk"
-		exists, err := ps.exists(ctx, cand)
-		if err != nil {
-			return "", err
-		}
-		if !exists {
-			return cand, nil
+		if cand != oldRel {
+			exists, err := ps.exists(ctx, cand)
+			if err != nil {
+				return "", err
+			}
+			if !exists {
+				return cand, nil
+			}
 		}
 	}
 	base := g.Key + ".rmopk"
@@ -225,6 +227,9 @@ func (a *App) chooseReplaceTargetRel(ctx context.Context, ps *primaryStorage, g 
 		cand := base
 		if i > 0 {
 			cand = g.Key + "-" + randomToken(4) + ".rmopk"
+		}
+		if cand == oldRel {
+			continue
 		}
 		exists, err := ps.exists(ctx, cand)
 		if err != nil {
@@ -273,11 +278,6 @@ func (a *App) deliverReplacePack(ctx context.Context, ps *primaryStorage, localF
 		}
 		if copyErr == nil {
 			copyErr = os.Rename(tmpName, abs)
-			if copyErr != nil {
-				if os.Remove(abs) == nil {
-					copyErr = os.Rename(tmpName, abs)
-				}
-			}
 		}
 		if copyErr != nil {
 			_ = os.Remove(tmpName)
