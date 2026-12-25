@@ -164,6 +164,27 @@ func TestPrimaryStorageManageMoveReplaceAndDeleteFiles(t *testing.T) {
 		t.Fatalf("runtime after move status=%d body=%s", res.StatusCode, runtimeBody)
 	}
 
+	// A database read failure before the update plan is built must not move the
+	// directory out from under the game rows.
+	if _, err := env.store.db.Exec(`ALTER TABLE game_sources RENAME TO game_sources_tmp`); err != nil {
+		t.Fatal(err)
+	}
+	res = env.request(http.MethodPost, "localhost", "/api/v1/admin/primary-storage/move",
+		jsonBody(t, map[string]any{"from": "Renamed/NewGame", "to": "Renamed/FailedMove"}), cookie, headers)
+	readBody(t, res)
+	if res.StatusCode != 500 {
+		t.Fatalf("move with broken source table status=%d, want 500", res.StatusCode)
+	}
+	if _, err := os.Stat(newDir); err != nil {
+		t.Fatalf("directory moved despite read failure: %v", err)
+	}
+	if _, err := os.Stat(filepath.Join(root, "Renamed", "FailedMove")); !os.IsNotExist(err) {
+		t.Fatalf("unexpected moved destination after read failure: %v", err)
+	}
+	if _, err := env.store.db.Exec(`ALTER TABLE game_sources_tmp RENAME TO game_sources`); err != nil {
+		t.Fatal(err)
+	}
+
 	// Referenced paths cannot be deleted through the file manager; unreferenced
 	// ones can.
 	res = env.request(http.MethodDelete, "localhost", "/api/v1/admin/primary-storage?path="+url.QueryEscape("Renamed"), nil, cookie, headers)

@@ -733,13 +733,6 @@ func (a *App) handlePrimaryMove(w http.ResponseWriter, r *http.Request, admin Us
 		writeError(w, 400, "不能移动到自身或其子目录")
 		return
 	}
-	ctx, cancel := context.WithTimeout(r.Context(), a.cfg.longOperationTimeout())
-	defer cancel()
-	if err := ps.movePath(ctx, from, to); err != nil {
-		writePrimaryStorageError(w, err)
-		return
-	}
-
 	games, err := a.store.ListGames(true)
 	if err != nil {
 		writeError(w, 500, "读取游戏列表失败")
@@ -795,6 +788,15 @@ func (a *App) handlePrimaryMove(w http.ResponseWriter, r *http.Request, admin Us
 				staleCacheKeys = append(staleCacheKeys, key)
 			}
 		}
+	}
+	// Move only after all affected rows were read and the update plan is known;
+	// database read failures must not leave the storage tree moved with stale
+	// game/source paths.
+	ctx, cancel := context.WithTimeout(r.Context(), a.cfg.longOperationTimeout())
+	defer cancel()
+	if err := ps.movePath(ctx, from, to); err != nil {
+		writePrimaryStorageError(w, err)
+		return
 	}
 	if len(gameUpdates) > 0 || len(sourceUpdates) > 0 {
 		if err := a.store.ApplyStorageLocationChanges(gameUpdates, sourceUpdates); err != nil {
