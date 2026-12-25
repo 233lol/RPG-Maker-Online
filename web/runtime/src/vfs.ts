@@ -649,6 +649,9 @@ export class VirtualFS {
       if (!this.existsRaw(a) && this.symlinks.get(a) === undefined) throw fsError("ENOENT", `ENOENT: no such file, rename '${oldP}'`);
       return;
     }
+    if (this.isDirectory(a) && b.startsWith(a + "/")) {
+      throw fsError("EINVAL", `EINVAL: cannot move directory into itself, rename '${oldP}'`);
+    }
     const linkA = this.symlinks.get(a);
     if (linkA !== undefined) {
       if (this.symlinks.has(b) || this.scratch.has(b) || this.saveNameOf(b)) {
@@ -697,18 +700,83 @@ export class VirtualFS {
     const data = this.readFileBytes(a);
     if (data === null) {
       if (this.isDirectory(a)) {
-        if (!this.isDirectory(b)) {
-          this.scratchDirs.add(b);
-          this.ensureScratchParent(b + "/x");
-          this.onPathChange(a, "rename");
-          this.onPathChange(b, "rename");
+        if (a === "/" || a === this.root || a === this.webroot || a === this.saveDir || a === this.settingsDir) {
+          throw fsError("EPERM", `EPERM: cannot rename protected directory '${oldP}'`);
         }
+        if (this.existsRaw(b) || this.symlinks.has(b)) {
+          const replaceableEmpty =
+            this.scratchDirs.has(b) && !this.saveNameOf(b) && !this.scratchDirHasEntries(b);
+          if (!replaceableEmpty) {
+            throw fsError("ENOTEMPTY", `ENOTEMPTY: directory not empty, rename '${oldP}' -> '${newP}'`);
+          }
+          this.scratchDirs.delete(b);
+          this.mtimes.delete(b);
+          this.modes.delete(b);
+        }
+        const aPrefix = a + "/";
+        const movedFiles = Array.from(this.scratch.entries()).filter(([key]) => key.startsWith(aPrefix));
+        for (const [oldPath, bytes] of movedFiles) {
+          const newPath = b + oldPath.slice(a.length);
+          const mtime = this.mtimes.get(oldPath);
+          const mode = this.modes.get(oldPath);
+          this.scratch.delete(oldPath);
+          this.mtimes.delete(oldPath);
+          this.modes.delete(oldPath);
+          this.scratch.set(newPath, bytes);
+          this.mtimes.set(newPath, mtime ?? Date.now());
+          if (mode !== undefined) this.modes.set(newPath, mode);
+          this.removeSetting(oldPath);
+          this.persistSetting(newPath, bytes);
+          this.onPathChange(oldPath, "rename");
+          this.onPathChange(newPath, "rename");
+        }
+        const movedLinks = Array.from(this.symlinks.keys()).filter((key) => key.startsWith(aPrefix));
+        for (const oldPath of movedLinks) {
+          const target = this.symlinks.get(oldPath)!;
+          const newPath = b + oldPath.slice(a.length);
+          const mtime = this.mtimes.get(oldPath);
+          const mode = this.modes.get(oldPath);
+          this.symlinks.delete(oldPath);
+          this.mtimes.delete(oldPath);
+          this.modes.delete(oldPath);
+          this.symlinks.set(newPath, target);
+          this.mtimes.set(newPath, mtime ?? Date.now());
+          if (mode !== undefined) this.modes.set(newPath, mode);
+          this.onPathChange(oldPath, "rename");
+          this.onPathChange(newPath, "rename");
+        }
+        const oldDirs = Array.from(this.scratchDirs).filter((dir) => dir === a || dir.startsWith(aPrefix));
+        for (const dir of oldDirs) this.scratchDirs.delete(dir);
+        this.scratchDirs.add(b);
+        for (const dir of oldDirs) {
+          if (dir !== a) this.scratchDirs.add(b + dir.slice(a.length));
+        }
+        this.ensureScratchParent(b + "/x");
+        const dirMtime = this.mtimes.get(a);
+        const dirMode = this.modes.get(a);
+        this.mtimes.delete(a);
+        this.modes.delete(a);
+        this.mtimes.set(b, dirMtime ?? Date.now());
+        if (dirMode !== undefined) this.modes.set(b, dirMode);
+        this.onPathChange(a, "rename");
+        this.onPathChange(b, "rename");
         return;
       }
       throw fsError("ENOENT", `ENOENT: no such file, rename '${oldP}'`);
     }
     this.writeFileBytes(b, data);
     this.unlink(a);
+  }
+
+  private scratchDirHasEntries(dir: string): boolean {
+    const prefix = dir.endsWith("/") ? dir : dir + "/";
+    for (const key of this.scratch.keys()) if (key.startsWith(prefix)) return true;
+    for (const key of this.symlinks.keys()) if (key.startsWith(prefix)) return true;
+    for (const d of this.scratchDirs) if (d !== dir && d.startsWith(prefix)) return true;
+    for (const key of this.files.keys()) {
+      if ((this.saveDir + "/" + key).startsWith(prefix)) return true;
+    }
+    return false;
   }
 
   copyFile(src: string, dst: string): void {

@@ -746,6 +746,54 @@ test("VirtualFS symlinks, renames, metadata and error paths", () => {
   assert.ok(warned.some((w) => /Blocked unlink/.test(w)));
 });
 
+test("VirtualFS renames non-empty scratch directories and persists moved settings", () => {
+  const prevLocal = (globalThis as any).localStorage;
+  const store = new Map<string, string>();
+  const fakeLocal = {
+    get length() {
+      return store.size;
+    },
+    key: (i: number) => Array.from(store.keys())[i] ?? null,
+    getItem: (k: string) => store.get(k) ?? null,
+    setItem: (k: string, v: string) => void store.set(k, String(v)),
+    removeItem: (k: string) => void store.delete(k),
+    clear: () => store.clear(),
+  };
+  (globalThis as any).localStorage = fakeLocal;
+  try {
+    const vfs = new VirtualFS("/rpg", "/rpg/www", [], () => null);
+    vfs.writeFileBytes("/rpg/www/scratch/src/a.txt", new Uint8Array([1, 2]));
+    vfs.writeFileBytes("/rpg/www/scratch/src/sub/b.txt", new Uint8Array([3]));
+    vfs.symlink("a.txt", "/rpg/www/scratch/src/link");
+    vfs.rename("/rpg/www/scratch/src", "/rpg/www/scratch/dst");
+    assert.equal(vfs.readFileBytes("/rpg/www/scratch/src/a.txt"), null);
+    assert.equal(vfs.exists("/rpg/www/scratch/src"), false);
+    assert.deepEqual(Array.from(vfs.readFileBytes("/rpg/www/scratch/dst/a.txt") || []), [1, 2]);
+    assert.deepEqual(Array.from(vfs.readFileBytes("/rpg/www/scratch/dst/sub/b.txt") || []), [3]);
+    assert.equal(vfs.readlink("/rpg/www/scratch/dst/link"), "a.txt");
+    assert.deepEqual(vfs.readdir("/rpg/www/scratch/dst").sort(), ["a.txt", "sub"]);
+    // Renaming a directory onto a non-empty destination is rejected.
+    vfs.mkdir("/rpg/www/scratch/other");
+    vfs.writeFileBytes("/rpg/www/scratch/other/x.txt", new Uint8Array([9]));
+    assert.throws(() => vfs.rename("/rpg/www/scratch/dst", "/rpg/www/scratch/other"), /ENOTEMPTY/);
+
+    // Files under cheat-settings keep their persisted mirror after a move.
+    vfs.writeFileBytes("/rpg/www/cheat-settings/profile/settings.json", new Uint8Array([7]));
+    const beforeKeys = Array.from(store.keys());
+    assert.equal(beforeKeys.length, 1);
+    vfs.rename("/rpg/www/cheat-settings/profile", "/rpg/www/cheat-settings/profile2");
+    assert.equal(vfs.readFileBytes("/rpg/www/cheat-settings/profile/settings.json"), null);
+    assert.deepEqual(Array.from(vfs.readFileBytes("/rpg/www/cheat-settings/profile2/settings.json") || []), [7]);
+    const afterKeys = Array.from(store.keys());
+    assert.equal(afterKeys.length, 1);
+    assert.notEqual(afterKeys[0], beforeKeys[0]);
+    assert.ok(afterKeys[0].includes(encodeURIComponent("profile2/settings.json")));
+  } finally {
+    if (prevLocal === undefined) delete (globalThis as any).localStorage;
+    else (globalThis as any).localStorage = prevLocal;
+  }
+});
+
 test("GamepadController polls buttons, sticks, triggers, visibility and vibration", () => {
   const prevWindow = (globalThis as any).window;
   const prevDoc = (globalThis as any).document;
