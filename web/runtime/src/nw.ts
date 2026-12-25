@@ -2183,10 +2183,11 @@ export function installShims(boot: any, fsModule: any, hooks: ShimHooks): { nw: 
     vmContexts.add(obj);
     return obj;
   };
-  const makeVmProxy = (sandbox: any) =>
+  const makeVmProxy = (sandbox: any, hidden?: Set<string>) =>
     new Proxy(sandbox, {
       has(_target, prop) {
         if (prop === Symbol.unscopables) return false;
+        if (hidden && typeof prop === "string" && hidden.has(prop)) return false;
         // Keep the helper parameters (and direct eval lookup) outside `with`.
         return prop !== "__code" && prop !== "__sandbox";
       },
@@ -2223,23 +2224,25 @@ export function installShims(boot: any, fsModule: any, hooks: ShimHooks): { nw: 
   class VmScript {
     code: string;
     filename?: string;
+    source: string;
     constructor(code: any, options: any = {}) {
       if (options && options.importModuleDynamically) {
         throw new Error("vm.Script importModuleDynamically is not supported in RMO");
       }
       this.code = String(code);
       this.filename = options && options.filename ? String(options.filename) : undefined;
+      this.source = this.filename ? `${this.code}\n//# sourceURL=${this.filename}` : this.code;
     }
     runInContext(contextifiedObject: any) {
-      return runVmInContext(this.code, contextifiedObject);
+      return runVmInContext(this.source, contextifiedObject);
     }
     runInNewContext(contextObject?: any) {
       const sandbox = contextObject && typeof contextObject === "object" ? contextObject : {};
       vmContexts.add(sandbox);
-      return runVmInContext(this.code, sandbox);
+      return runVmInContext(this.source, sandbox);
     }
     runInThisContext() {
-      return (0, eval)(this.code);
+      return (0, eval)(this.source);
     }
     createCachedData() {
       return Buffer.alloc(0);
@@ -2257,11 +2260,20 @@ export function installShims(boot: any, fsModule: any, hooks: ShimHooks): { nw: 
     },
     runInThisContext: (code: any) => (0, eval)(String(code)),
     compileFunction: (code: any, params: any = [], options: any = {}) => {
-      let actualParams = params;
-      if (!Array.isArray(params)) actualParams = [];
-      const fn = new Function(...actualParams.map(String), String(code));
-      void options;
-      return fn;
+      if (!Array.isArray(params)) {
+        options = params && typeof params === "object" ? params : {};
+        params = [];
+      }
+      const actualParams: string[] = params.map(String);
+      const filename = options && options.filename ? String(options.filename) : undefined;
+      const source = String(code) + (filename ? `\n//# sourceURL=${filename}` : "");
+      const sandbox = options && options.parsingContext && typeof options.parsingContext === "object" ? options.parsingContext : null;
+      if (sandbox) {
+        const hidden = new Set<string>(["arguments", ...actualParams]);
+        const factory = new Function("__sandbox", `return function(${actualParams.join(", ")}) { with (__sandbox) { ${source}\n } };`);
+        return factory(makeVmProxy(sandbox, hidden));
+      }
+      return new Function(...actualParams, source);
     },
     constants: {},
   };
@@ -2297,6 +2309,202 @@ export function installShims(boot: any, fsModule: any, hooks: ShimHooks): { nw: 
   };
   clusterModule.removeListener = clusterModule.off;
   clusterModule.emit = (event: string, ...args: any[]) => clusterEmitter.emit(event, ...args);
+  const inspectorModule = {
+    Session: class InspectorSession extends SimpleEmitter {
+      connect() {
+        queueMicrotask(() => this.emit("connect"));
+      }
+      disconnect() {
+        queueMicrotask(() => this.emit("disconnect"));
+      }
+      connectToMainThread() {}
+      post(method: string, params?: any, callback?: Function) {
+        const cb = typeof params === "function" ? params : callback;
+        void method;
+        if (typeof cb === "function") queueMicrotask(() => cb(null, {}));
+      }
+    },
+    open(port?: any, host?: any, callback?: any) {
+      const cb = typeof port === "function" ? port : typeof host === "function" ? host : callback;
+      if (typeof cb === "function") queueMicrotask(() => cb());
+    },
+    close() {},
+    url() {
+      return undefined;
+    },
+    waitForDebugger() {},
+    console: (globalThis as any).console,
+  };
+  const http2ChunkBytes = (chunk: any, encoding?: string): Uint8Array => {
+    if (typeof chunk === "string") {
+      const b = Buffer.from(chunk, (encoding || "utf8") as any);
+      return new Uint8Array(b.buffer, b.byteOffset, b.byteLength).slice();
+    }
+    if (chunk instanceof ArrayBuffer) return new Uint8Array(chunk.slice(0));
+    if (ArrayBuffer.isView(chunk)) return new Uint8Array(chunk.buffer.slice(chunk.byteOffset, chunk.byteOffset + chunk.byteLength));
+    const b = Buffer.from(String(chunk), (encoding || "utf8") as any);
+    return new Uint8Array(b.buffer, b.byteOffset, b.byteLength).slice();
+  };
+  const http2Connect = (authority: any) => {
+    let base = String(authority && typeof authority === "object" && authority.href ? authority.href : authority);
+    if (!/^[a-z][a-z0-9+.-]*:\/\//i.test(base)) base = "https://" + base;
+    const session: any = new SimpleEmitter();
+    session.authority = base;
+    session.destroyed = false;
+    session.closed = false;
+    session.ref = () => session;
+    session.unref = () => session;
+    session.setTimeout = (ms: number, cb?: any) => {
+      void ms;
+      if (typeof cb === "function") session.on("timeout", cb);
+      return session;
+    };
+    session.ping = (cb?: any) => {
+      if (typeof cb === "function") queueMicrotask(() => cb(null, 0));
+    };
+    session.close = (cb?: any) => {
+      if (!session.closed) {
+        session.closed = true;
+        queueMicrotask(() => session.emit("close"));
+      }
+      if (typeof cb === "function") queueMicrotask(() => cb());
+      return session;
+    };
+    session.destroy = (err?: any) => {
+      if (err) session.emit("error", err);
+      session.closed = true;
+      session.destroyed = true;
+      session.emit("close");
+      return session;
+    };
+    session.request = (headers: any = {}, _options?: any) => {
+      const stream: any = new SimpleEmitter();
+      const chunks: Uint8Array[] = [];
+      let controller: any = null;
+      let ended = false;
+      stream.headers = headers;
+      stream.pending = true;
+      stream.closed = false;
+      stream.destroyed = false;
+      stream.aborted = false;
+      stream.encoding = "";
+      stream.setEncoding = (enc: string) => {
+        stream.encoding = String(enc || "utf8");
+        return stream;
+      };
+      stream.write = (chunk: any, encoding?: any, cb?: any) => {
+        const enc = typeof encoding === "string" ? encoding : undefined;
+        const done = typeof encoding === "function" ? encoding : cb;
+        chunks.push(http2ChunkBytes(chunk, enc));
+        if (typeof done === "function") queueMicrotask(() => done());
+        return true;
+      };
+      stream.end = (chunk?: any, encoding?: any, cb?: any) => {
+        if (ended) return stream;
+        if (chunk !== undefined && typeof chunk !== "function") stream.write(chunk, encoding, cb);
+        else if (typeof chunk === "function") queueMicrotask(() => chunk());
+        else if (typeof cb === "function") queueMicrotask(() => cb());
+        ended = true;
+        stream.pending = false;
+        const h: any = headers || {};
+        const method = String(h[":method"] || "GET").toUpperCase();
+        const reqPath = String(h[":path"] || "/");
+        const reqHeaders: Record<string, string> = {};
+        for (const key of Object.keys(h)) {
+          if (key.startsWith(":")) continue;
+          reqHeaders[key] = String(h[key]);
+        }
+        let body: Uint8Array | undefined;
+        if (chunks.length) {
+          let total = 0;
+          for (const c of chunks) total += c.length;
+          body = new Uint8Array(total);
+          let off = 0;
+          for (const c of chunks) {
+            body.set(c, off);
+            off += c.length;
+          }
+        }
+        controller = typeof AbortController !== "undefined" ? new AbortController() : null;
+        const init: RequestInit = { method, headers: reqHeaders, signal: controller?.signal };
+        if (body && method !== "GET" && method !== "HEAD") (init as any).body = body as unknown as BodyInit;
+        fetch(new URL(reqPath, base).toString(), init)
+          .then(async (res: any) => {
+            if (stream.destroyed) return;
+            const responseHeaders: Record<string, any> = { ":status": res.status };
+            try {
+              res.headers.forEach((v: string, k: string) => {
+                responseHeaders[k] = v;
+              });
+            } catch {
+              /* ignore */
+            }
+            stream.emit("response", responseHeaders);
+            const raw =
+              method === "HEAD" || res.status === 204 || res.status === 304 ? new Uint8Array(0) : new Uint8Array(await res.arrayBuffer());
+            if (stream.destroyed) return;
+            if (raw.length) {
+              if (stream.encoding) stream.emit("data", Buffer.from(raw).toString(stream.encoding as any));
+              else stream.emit("data", Buffer.from(raw));
+            }
+            stream.emit("end");
+            stream.closed = true;
+            stream.emit("close");
+          })
+          .catch((e: any) => {
+            if (stream.destroyed) return;
+            const err = e instanceof Error ? e : new Error(String(e));
+            stream.emit("error", err);
+            stream.closed = true;
+            stream.emit("close");
+          });
+        return stream;
+      };
+      stream.close = (cb?: any) => {
+        stream.destroyed = true;
+        stream.aborted = true;
+        try {
+          controller?.abort();
+        } catch {
+          /* ignore */
+        }
+        stream.closed = true;
+        stream.emit("close");
+        if (typeof cb === "function") queueMicrotask(() => cb());
+      };
+      stream.destroy = (err?: any) => {
+        if (err) stream.emit("error", err);
+        stream.close();
+      };
+      return stream;
+    };
+    queueMicrotask(() => {
+      if (!session.closed) session.emit("connect");
+    });
+    return session;
+  };
+  const http2Module = {
+    connect: http2Connect,
+    constants: {
+      HTTP2_HEADER_STATUS: ":status",
+      HTTP2_HEADER_METHOD: ":method",
+      HTTP2_HEADER_PATH: ":path",
+      HTTP2_HEADER_SCHEME: ":scheme",
+      HTTP2_HEADER_AUTHORITY: ":authority",
+    },
+    createServer: (_options?: any, listener?: any) => {
+      const server: any = new SimpleEmitter();
+      server.on("request", () => {});
+      if (typeof listener === "function") server.on("request", listener);
+      server.listen = () => server;
+      server.close = (cb?: any) => {
+        if (typeof cb === "function") queueMicrotask(() => cb());
+        return server;
+      };
+      server.address = () => ({ address: "127.0.0.1", port: 0 });
+      return server;
+    },
+  };
   const constantsModule = {
     F_OK: 0,
     R_OK: 4,
@@ -2477,6 +2685,8 @@ export function installShims(boot: any, fsModule: any, hooks: ShimHooks): { nw: 
     vm: vmModule,
     cluster: clusterModule,
     worker_threads: workerThreadsModule,
+    http2: http2Module,
+    inspector: inspectorModule,
     module: moduleShim,
   };
 

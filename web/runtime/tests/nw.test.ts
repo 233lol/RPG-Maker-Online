@@ -372,6 +372,73 @@ test("nw shims provide clipboard text, process stdio and EventEmitter helpers", 
   }
 });
 
+test("http2 client shim bridges requests through fetch and inspector shim is a no-op", async () => {
+  const prevWindow = (globalThis as any).window;
+  const prevFetch = (globalThis as any).fetch;
+  (globalThis as any).window = { innerWidth: 640, innerHeight: 480 };
+  try {
+    const vfs = new VirtualFS("/rpg", "/rpg/www", [], () => null);
+    const fs = createFS(vfs, () => {});
+    const { require } = installShims({ game: { name: "G" }, virtual: { root: "/rpg", webroot: "/rpg/www" } }, fs, {
+      quit() {},
+      warn: () => {},
+    });
+    const calls: any[] = [];
+    (globalThis as any).fetch = async (url: any, init: any) => {
+      calls.push({ url: String(url), init });
+      const body = new TextEncoder().encode("pong");
+      return {
+        status: 200,
+        headers: new Map([["content-type", "text/plain"]]),
+        arrayBuffer: async () => body.buffer,
+      } as any;
+    };
+    const inspector = require("inspector");
+    assert.equal(inspector.url(), undefined);
+    const session = new inspector.Session();
+    let connected = 0;
+    session.on("connect", () => connected++);
+    session.connect();
+    const posted: any = await new Promise((resolve) =>
+      session.post("Runtime.evaluate", { expression: "1" }, (err: any, res: any) => resolve([err, res]))
+    );
+    assert.equal(posted[0], null);
+    assert.deepEqual(posted[1], {});
+
+    const http2 = require("http2");
+    const client = http2.connect("https://example.test");
+    assert.equal(client.authority, "https://example.test");
+    const req = client.request({ ":method": "POST", ":path": "/echo", "x-test": "1" });
+    req.setEncoding("utf8");
+    let responseHeaders: any = null;
+    const chunks: string[] = [];
+    req.on("response", (h: any) => {
+      responseHeaders = h;
+    });
+    req.on("data", (chunk: string) => chunks.push(chunk));
+    const ended = new Promise((resolve) => req.on("end", resolve));
+    req.end("hello");
+    await ended;
+    assert.equal(calls[0].url, "https://example.test/echo");
+    assert.equal(calls[0].init.method, "POST");
+    assert.equal(calls[0].init.headers["x-test"], "1");
+    assert.equal(responseHeaders[":status"], 200);
+    assert.equal(chunks.join(""), "pong");
+    await new Promise((resolve) => setTimeout(resolve, 0));
+    assert.equal(connected, 1);
+    client.close();
+
+    const vm = require("vm");
+    const ctx = vm.createContext({ base: 10 });
+    const fn = vm.compileFunction("return base + x;", ["x"], { parsingContext: ctx, filename: "ctx.js" });
+    assert.equal(fn(5), 15);
+  } finally {
+    (globalThis as any).fetch = prevFetch;
+    if (prevWindow === undefined) delete (globalThis as any).window;
+    else (globalThis as any).window = prevWindow;
+  }
+});
+
 test("worker_threads.Worker runs worker modules with workerData and messages", async () => {
   const prevWindow = (globalThis as any).window;
   (globalThis as any).window = { innerWidth: 640, innerHeight: 480 };
