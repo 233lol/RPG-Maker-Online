@@ -577,6 +577,150 @@ func parentSMBPath(p string) string {
 	return ""
 }
 
+// smbOutputFile is a seekable remote file used as a direct pack writer output.
+// It holds one SMB connection until Close so Write/WriteAt/Seek/Truncate can
+// be used in any order without reopening the share.
+type smbOutputFile struct {
+	svc    *smbService
+	c      *smbConn
+	f      *smb2.File
+	closed bool
+	failed bool
+}
+
+func (f *smbOutputFile) noteErr(err error) error {
+	if err != nil {
+		f.failed = true
+		return classifySMBError(err)
+	}
+	return nil
+}
+
+func (f *smbOutputFile) Write(p []byte) (int, error) {
+	if f.closed {
+		return 0, os.ErrClosed
+	}
+	n, err := f.f.Write(p)
+	if err != nil {
+		return n, f.noteErr(err)
+	}
+	return n, nil
+}
+
+func (f *smbOutputFile) ReadAt(p []byte, off int64) (int, error) {
+	if f.closed {
+		return 0, os.ErrClosed
+	}
+	n, err := f.f.ReadAt(p, off)
+	if err != nil && !errors.Is(err, io.EOF) {
+		return n, f.noteErr(err)
+	}
+	return n, nil
+}
+
+func (f *smbOutputFile) WriteAt(p []byte, off int64) (int, error) {
+	if f.closed {
+		return 0, os.ErrClosed
+	}
+	n, err := f.f.WriteAt(p, off)
+	if err != nil {
+		return n, f.noteErr(err)
+	}
+	return n, nil
+}
+
+func (f *smbOutputFile) Seek(offset int64, whence int) (int64, error) {
+	if f.closed {
+		return 0, os.ErrClosed
+	}
+	pos, err := f.f.Seek(offset, whence)
+	if err != nil {
+		return pos, f.noteErr(err)
+	}
+	return pos, nil
+}
+
+func (f *smbOutputFile) Truncate(size int64) error {
+	if f.closed {
+		return os.ErrClosed
+	}
+	if err := f.f.Truncate(size); err != nil {
+		return f.noteErr(err)
+	}
+	return nil
+}
+
+func (f *smbOutputFile) Sync() error {
+	if f.closed {
+		return os.ErrClosed
+	}
+	if err := f.f.Sync(); err != nil {
+		return f.noteErr(err)
+	}
+	return nil
+}
+
+func (f *smbOutputFile) Close() error {
+	if f.closed {
+		return nil
+	}
+	f.closed = true
+	err := f.f.Close()
+	if err != nil {
+		f.failed = true
+		err = classifySMBError(err)
+	}
+	f.svc.release(f.c, !f.failed && err == nil)
+	f.c = nil
+	f.f = nil
+	return err
+}
+
+// OpenOutput opens or creates rel for random-access writing. The returned
+// file owns its SMB connection until Close.
+func (s *smbService) OpenOutput(ctx context.Context, rel string) (*smbOutputFile, error) {
+	c, err := s.acquire(ctx)
+	if err != nil {
+		return nil, err
+	}
+	share := c.share.WithContext(ctx)
+	full := s.fullPath(rel)
+	if dir := parentSMBPath(full); dir != "" && dir != "." {
+		if err := share.MkdirAll(dir, 0o755); err != nil {
+			s.release(c, smbIsNotFound(err))
+			return nil, classifySMBError(err)
+		}
+	}
+	f, err := share.OpenFile(full, os.O_CREATE|os.O_RDWR|os.O_TRUNC, 0o644)
+	if err != nil {
+		s.release(c, smbIsNotFound(err))
+		return nil, classifySMBError(err)
+	}
+	return &smbOutputFile{svc: s, c: c, f: f}, nil
+}
+
+func (s *smbService) Remove(ctx context.Context, rel string) error {
+	err := s.withShare(ctx, func(share *smb2.Share) error {
+		err := share.Remove(s.fullPath(rel))
+		if smbIsNotFound(err) {
+			return nil
+		}
+		return err
+	})
+	return err
+}
+
+func (s *smbService) Rename(ctx context.Context, oldRel, newRel string) error {
+	return s.withShare(ctx, func(share *smb2.Share) error {
+		// SMB2 rename may reject an existing destination; remove the old final
+		// object first just like the previous Upload/O_TRUNC behavior.
+		if err := share.Remove(s.fullPath(newRel)); err != nil && !smbIsNotFound(err) && !errors.Is(err, os.ErrNotExist) {
+			return err
+		}
+		return share.Rename(s.fullPath(oldRel), s.fullPath(newRel))
+	})
+}
+
 // smbGameFS exposes a directory/game relative to an SMB backend's base path.
 type smbGameFS struct {
 	svc       *smbService

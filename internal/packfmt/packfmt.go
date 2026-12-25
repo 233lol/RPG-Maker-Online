@@ -829,10 +829,23 @@ type packDedupTarget struct {
 	chunks    []uint32
 }
 
+// OutputFile is the seekable output contract used by Writer. *os.File
+// implements it, as do remote files such as SMB-backed writers.
+type OutputFile interface {
+	io.Writer
+	io.ReaderAt
+	io.WriterAt
+	io.Seeker
+	Truncate(size int64) error
+	Sync() error
+	Close() error
+}
+
 type Writer struct {
-	f         *os.File
+	f         OutputFile
 	TmpPath   string
 	outPath   string
+	direct    bool
 	off       int64
 	opts      WriteOptions
 	dict      []byte
@@ -861,16 +874,50 @@ func ZstdDecoderOptions(dict []byte) []zstd.DOption {
 	return opts
 }
 
-func NewWriter(outPath string, opts WriteOptions) (*Writer, error) {
+func normalizeWriterOptions(opts WriteOptions) (WriteOptions, error) {
 	mode := NormalizeCompress(opts.Compress)
 	if mode == "" {
-		return nil, fmt.Errorf("不支持的压缩模式：%s（可用 auto / none / all）", opts.Compress)
+		return opts, fmt.Errorf("不支持的压缩模式：%s（可用 auto / none / all）", opts.Compress)
 	}
 	opts.Compress = mode
 	opts.ChunkSize = NormalizeChunkSize(opts.ChunkSize)
 	opts.Level = NormalizeLevel(opts.Level)
 	if len(opts.Dict) > MaxDictionaryBytes {
-		return nil, fmt.Errorf("压缩字典过大：%d 字节（上限 %d）", len(opts.Dict), MaxDictionaryBytes)
+		return opts, fmt.Errorf("压缩字典过大：%d 字节（上限 %d）", len(opts.Dict), MaxDictionaryBytes)
+	}
+	return opts, nil
+}
+
+func newWriterOnFile(f OutputFile, opts WriteOptions, outPath, tmpPath string, direct bool) (*Writer, error) {
+	dict := append([]byte(nil), opts.Dict...)
+	w := &Writer{
+		f: f, TmpPath: tmpPath, outPath: outPath, direct: direct, opts: opts, dict: dict,
+		seen: map[string]bool{}, dedup: map[packDedupKey][]packDedupTarget{},
+		dedupKeys: map[packDedupKey]struct{}{},
+		off:       int64(HeaderSize) + int64(len(dict)),
+	}
+	hdr := make([]byte, HeaderSize)
+	copy(hdr[0:8], HeaderMagic)
+	if _, err := f.Write(hdr); err != nil {
+		return nil, err
+	}
+	if len(dict) > 0 {
+		if _, err := f.Write(dict); err != nil {
+			return nil, err
+		}
+	}
+	enc, err := zstd.NewWriter(io.Discard, w.encoderOptions()...)
+	if err != nil {
+		return nil, fmt.Errorf("无效的压缩字典：%w", err)
+	}
+	w.enc = enc
+	return w, nil
+}
+
+func NewWriter(outPath string, opts WriteOptions) (*Writer, error) {
+	opts, err := normalizeWriterOptions(opts)
+	if err != nil {
+		return nil, err
 	}
 	if strings.TrimSpace(outPath) == "" {
 		return nil, errors.New("输出路径不能为空")
@@ -884,34 +931,36 @@ func NewWriter(outPath string, opts WriteOptions) (*Writer, error) {
 		return nil, err
 	}
 	_ = tmp.Chmod(0o644)
-	dict := append([]byte(nil), opts.Dict...)
-	w := &Writer{
-		f: tmp, TmpPath: tmp.Name(), outPath: outPath, opts: opts, dict: dict,
-		seen: map[string]bool{}, dedup: map[packDedupKey][]packDedupTarget{},
-		dedupKeys: map[packDedupKey]struct{}{},
-		off:       int64(HeaderSize) + int64(len(dict)),
-	}
-	hdr := make([]byte, HeaderSize)
-	copy(hdr[0:8], HeaderMagic)
-	if _, err := tmp.Write(hdr); err != nil {
+	w, err := newWriterOnFile(tmp, opts, outPath, tmp.Name(), false)
+	if err != nil {
 		tmp.Close()
 		os.Remove(tmp.Name())
 		return nil, err
 	}
-	if len(dict) > 0 {
-		if _, err := tmp.Write(dict); err != nil {
-			tmp.Close()
-			os.Remove(tmp.Name())
-			return nil, err
-		}
-	}
-	enc, err := zstd.NewWriter(io.Discard, w.encoderOptions()...)
+	return w, nil
+}
+
+// NewWriterToFile writes directly to a caller-provided seekable file. It is
+// used for remote storage targets (such as SMB) so no local temporary pack
+// file is created. The caller owns cleanup of the underlying file on errors.
+func NewWriterToFile(f OutputFile, opts WriteOptions) (*Writer, error) {
+	opts, err := normalizeWriterOptions(opts)
 	if err != nil {
-		tmp.Close()
-		os.Remove(tmp.Name())
-		return nil, fmt.Errorf("无效的压缩字典：%w", err)
+		return nil, err
 	}
-	w.enc = enc
+	if f == nil {
+		return nil, errors.New("输出文件不能为空")
+	}
+	if err := f.Truncate(0); err != nil {
+		return nil, err
+	}
+	if _, err := f.Seek(0, io.SeekStart); err != nil {
+		return nil, err
+	}
+	w, err := newWriterOnFile(f, opts, "", "", true)
+	if err != nil {
+		return nil, err
+	}
 	return w, nil
 }
 
@@ -1330,6 +1379,76 @@ func (w *Writer) Add(name string, modTime time.Time, size int64, r io.Reader) er
 		}
 	}
 	crc := crc32.NewIEEE()
+	if w.direct {
+		// Direct/remote output cannot use a local spool file for a second
+		// compression decision pass. The head sample already decided whether
+		// compression is worthwhile; stream the final representation once.
+		if compress && size >= 0 {
+			chunkSize := w.chunkSizeForEntry(size)
+			chunkCount := int((size + chunkSize - 1) / chunkSize)
+			if chunkCount <= 0 || chunkCount > maxChunkCount {
+				return fmt.Errorf("条目过大无法分块压缩：%s", name)
+			}
+			sizes := make([]uint32, chunkCount)
+			buf := make([]byte, chunkSize)
+			var copied int64
+			var totalComp int64
+			for i := 0; i < chunkCount; i++ {
+				want := chunkSize
+				if remain := size - copied; remain < want {
+					want = remain
+				}
+				if _, err := io.ReadFull(src, buf[:want]); err != nil {
+					if errors.Is(err, io.EOF) || errors.Is(err, io.ErrUnexpectedEOF) {
+						return fmt.Errorf("条目大小不一致：%s（声明 %d，实际 %d）", name, size, copied)
+					}
+					return err
+				}
+				chunk := buf[:want]
+				crc.Write(chunk)
+				copied += want
+				comp := w.enc.EncodeAll(chunk, nil)
+				if len(comp) == 0 || uint64(len(comp)) > 0xffffffff {
+					return fmt.Errorf("压缩条目失败：%s", name)
+				}
+				sizes[i] = uint32(len(comp))
+				n, err := w.f.Write(comp)
+				if err != nil {
+					return err
+				}
+				if n != len(comp) {
+					return io.ErrShortWrite
+				}
+				w.off += int64(n)
+				totalComp += int64(n)
+			}
+			var extra [1]byte
+			if n, extraErr := src.Read(extra[:]); n > 0 {
+				return fmt.Errorf("条目大小不一致：%s（声明 %d，实际超过）", name, size)
+			} else if extraErr != nil && extraErr != io.EOF {
+				return extraErr
+			}
+			w.registerDedupTarget(copied, crc.Sum32(), packDedupTarget{
+				offset: start, method: MethodZstd, compSize: totalComp, chunkSize: uint32(chunkSize), chunks: sizes,
+			})
+			w.recordEntry(name, modTime, MethodZstd, start, totalComp, copied, crc.Sum32(), uint32(chunkSize), sizes)
+			return nil
+		}
+		crcReader := io.TeeReader(src, crc)
+		cw := countingWriter{w: w.f, n: &w.off}
+		n, err := io.Copy(cw, crcReader)
+		if err != nil {
+			return err
+		}
+		if size >= 0 && n != size {
+			return fmt.Errorf("条目大小不一致：%s（声明 %d，实际 %d）", name, size, n)
+		}
+		w.registerDedupTarget(n, crc.Sum32(), packDedupTarget{
+			offset: start, method: MethodStore, compSize: n,
+		})
+		w.recordEntry(name, modTime, MethodStore, start, n, n, crc.Sum32(), 0, nil)
+		return nil
+	}
 	method := MethodStore
 	var copied int64
 	var compSize int64
@@ -1518,6 +1637,9 @@ func (w *Writer) CommitTemp() error {
 		return err
 	}
 	if w.TmpPath == "" {
+		if w.direct {
+			return errors.New("直接输出模式没有可提交的临时文件")
+		}
 		return nil
 	}
 	if err := os.Rename(w.TmpPath, w.outPath); err != nil {
