@@ -206,6 +206,63 @@ func TestPathRoutingServesGameUnderPlayPrefix(t *testing.T) {
 	}
 }
 
+func TestPathRoutingWithCustomPrefix(t *testing.T) {
+	env := newTestEnv(t)
+	env.app.cfg.GameRouting = "path"
+	env.app.cfg.GamePathPrefix = "/arcade/v2"
+	env.setupAndRegister()
+	base := "/arcade/v2/" + env.game.Key
+
+	res := env.request(http.MethodPost, "localhost", "/launch/"+jsonNumber(env.game.ID), nil, []*http.Cookie{env.cookie},
+		map[string]string{"Origin": "http://localhost"})
+	if res.StatusCode != 303 {
+		t.Fatalf("launch status = %d body=%s", res.StatusCode, readBody(t, res))
+	}
+	loc, err := url.Parse(res.Header.Get("Location"))
+	res.Body.Close()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if loc.Path != base+"/_rmo/enter" || loc.Query().Get("ticket") == "" {
+		t.Fatalf("custom-prefix launch location = %s, want %s/_rmo/enter?ticket=...", loc.String(), base)
+	}
+	res = env.request(http.MethodGet, "localhost", loc.RequestURI(), nil, nil, nil)
+	if res.StatusCode != 303 {
+		t.Fatalf("enter status = %d body=%s", res.StatusCode, readBody(t, res))
+	}
+	location := res.Header.Get("Location")
+	rt := findCookie(res.Cookies(), runtimeCookie)
+	res.Body.Close()
+	if location != base+"/" {
+		t.Fatalf("custom-prefix enter redirect = %q, want %q", location, base+"/")
+	}
+	if rt == nil || rt.Path != base+"/" {
+		t.Fatalf("custom-prefix runtime cookie = %+v, want path %q", rt, base+"/")
+	}
+
+	res = env.request(http.MethodGet, "localhost", base+"/_rmo/boot.js", nil, []*http.Cookie{rt}, nil)
+	boot := decodeBootPayload(t, readBody(t, res))
+	if boot["base"] != base || boot["apiBase"] != base+"/_rmo/api" {
+		t.Fatalf("custom-prefix boot payload base=%v apiBase=%v", boot["base"], boot["apiBase"])
+	}
+	res = env.request(http.MethodGet, "localhost", base+"/", nil, []*http.Cookie{rt}, nil)
+	html := readBody(t, res)
+	if res.StatusCode != 200 || !strings.Contains(html, `src="`+base+`/_rmo/runtime.js?v=`) || !strings.Contains(html, `src="`+base+`/_rmo/boot.js?v=`) {
+		t.Fatalf("custom-prefix index status=%d missing prefixed scripts", res.StatusCode)
+	}
+	res = env.request(http.MethodGet, "localhost", "/arcade/v2/unknown/", nil, nil, nil)
+	res.Body.Close()
+	if res.StatusCode != 404 {
+		t.Fatalf("unknown game under custom prefix status = %d, want 404", res.StatusCode)
+	}
+	// Manager API remains on the unprefixed root.
+	res = env.request(http.MethodGet, "localhost", "/api/v1/admin/info", nil, []*http.Cookie{env.cookie}, nil)
+	infoBody := readBody(t, res)
+	if res.StatusCode != 200 || !strings.Contains(infoBody, `"game_path_prefix":"/arcade/v2"`) {
+		t.Fatalf("custom-prefix admin info status=%d body=%s", res.StatusCode, infoBody)
+	}
+}
+
 func TestBothRoutingKeepsHostAndPathBootSeparate(t *testing.T) {
 	env := newTestEnv(t)
 	env.app.cfg.GameRouting = "both"
