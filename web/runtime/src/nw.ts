@@ -1792,16 +1792,203 @@ export function installShims(boot: any, fsModule: any, hooks: ShimHooks): { nw: 
     },
     constants: { NODE_ASYNC_ID_INDEX: 0, NODE_ASYNC_TRIGGER_ID_SYMBOL: Symbol("triggerAsyncId") },
   };
+  const v8Encode = (root: any): string => {
+    const seen = new Map<object, number>();
+    let nextId = 0;
+    const register = (obj: object): number => {
+      const id = nextId++;
+      seen.set(obj, id);
+      return id;
+    };
+    const encode = (value: any): any => {
+      if (value === undefined) return ["u"];
+      if (value === null) return null;
+      const kind = typeof value;
+      if (kind === "boolean" || kind === "string") return value;
+      if (kind === "number") {
+        if (Number.isFinite(value) && !Object.is(value, -0)) return value;
+        return ["d", Object.is(value, -0) ? "-0" : String(value)];
+      }
+      if (kind === "bigint") return ["g", value.toString()];
+      if (kind !== "object") throw new Error(`unsupported type ${kind}`);
+      const obj = value as any;
+      const existing = seen.get(obj);
+      if (existing !== undefined) return ["r", existing];
+      if (obj instanceof Date) return ["D", register(obj), obj.getTime()];
+      if (obj instanceof RegExp) return ["R", register(obj), obj.source, obj.flags];
+      if (typeof Buffer !== "undefined" && typeof Buffer.isBuffer === "function" && Buffer.isBuffer(obj)) {
+        const bytes = new Uint8Array(obj.buffer, obj.byteOffset, obj.byteLength);
+        return ["U", register(obj), "Buffer", Buffer.from(bytes).toString("base64")];
+      }
+      if (obj instanceof ArrayBuffer) {
+        return ["B", register(obj), Buffer.from(new Uint8Array(obj)).toString("base64")];
+      }
+      if (ArrayBuffer.isView(obj)) {
+        const bytes = new Uint8Array(obj.buffer, obj.byteOffset, obj.byteLength);
+        const b64 = Buffer.from(bytes).toString("base64");
+        if (obj instanceof DataView) return ["V", register(obj), b64];
+        const ctor = obj.constructor && obj.constructor.name ? String(obj.constructor.name) : "Uint8Array";
+        return ["U", register(obj), ctor, b64];
+      }
+      if (obj instanceof Map) {
+        const id = register(obj);
+        const entries: any[] = [];
+        obj.forEach((v: any, k: any) => entries.push([encode(k), encode(v)]));
+        return ["M", id, entries];
+      }
+      if (obj instanceof Set) {
+        const id = register(obj);
+        const items: any[] = [];
+        obj.forEach((v: any) => items.push(encode(v)));
+        return ["S", id, items];
+      }
+      if (obj instanceof Error) {
+        return ["E", register(obj), obj.name || "Error", obj.message || "", typeof obj.stack === "string" ? obj.stack : ""];
+      }
+      if (typeof URL !== "undefined" && obj instanceof URL) {
+        return ["L", register(obj), obj.href];
+      }
+      if (Array.isArray(obj)) {
+        const id = register(obj);
+        const items: any[] = ["a", id];
+        for (let i = 0; i < obj.length; i++) items.push(i in obj ? encode(obj[i]) : ["h"]);
+        return items;
+      }
+      const id = register(obj);
+      const entries: any[] = [];
+      for (const key of Object.keys(obj)) entries.push([key, encode(obj[key])]);
+      return ["o", id, entries];
+    };
+    return JSON.stringify(encode(root));
+  };
+  const v8Decode = (text: string): any => {
+    const raw = JSON.parse(text);
+    const refs: any[] = [];
+    const decode = (node: any): any => {
+      if (node === null || typeof node !== "object") return node;
+      const tag = node[0];
+      switch (tag) {
+        case "u":
+          return undefined;
+        case "d":
+          if (node[1] === "-0") return -0;
+          if (node[1] === "NaN") return NaN;
+          if (node[1] === "Infinity") return Infinity;
+          if (node[1] === "-Infinity") return -Infinity;
+          return Number(node[1]);
+        case "g":
+          return BigInt(node[1]);
+        case "r":
+          return refs[node[1]];
+        case "D": {
+          const out = new Date(node[2]);
+          refs[node[1]] = out;
+          return out;
+        }
+        case "R": {
+          const out = new RegExp(node[2], node[3]);
+          refs[node[1]] = out;
+          return out;
+        }
+        case "B": {
+          const src = new Uint8Array(Buffer.from(node[2], "base64"));
+          const out = src.buffer.slice(src.byteOffset, src.byteOffset + src.byteLength);
+          refs[node[1]] = out;
+          return out;
+        }
+        case "U": {
+          const src = new Uint8Array(Buffer.from(node[3], "base64"));
+          const name = String(node[2] || "Uint8Array");
+          let out: any;
+          if (name === "Buffer") {
+            out = Buffer.from(src);
+          } else {
+            const ctors: Record<string, any> = {
+              Uint8Array,
+              Uint8ClampedArray,
+              Int8Array,
+              Uint16Array,
+              Int16Array,
+              Uint32Array,
+              Int32Array,
+              Float32Array,
+              Float64Array,
+              BigInt64Array: (globalThis as any).BigInt64Array,
+              BigUint64Array: (globalThis as any).BigUint64Array,
+            };
+            const Ctor = ctors[name] || Uint8Array;
+            const bytesPer = Ctor.BYTES_PER_ELEMENT || 1;
+            out = new Ctor(src.buffer, src.byteOffset, Math.floor(src.byteLength / bytesPer));
+          }
+          refs[node[1]] = out;
+          return out;
+        }
+        case "V": {
+          const src = new Uint8Array(Buffer.from(node[2], "base64"));
+          const out = new DataView(src.buffer, src.byteOffset, src.byteLength);
+          refs[node[1]] = out;
+          return out;
+        }
+        case "M": {
+          const out = new Map();
+          refs[node[1]] = out;
+          for (const pair of node[2]) out.set(decode(pair[0]), decode(pair[1]));
+          return out;
+        }
+        case "S": {
+          const out = new Set();
+          refs[node[1]] = out;
+          for (const item of node[2]) out.add(decode(item));
+          return out;
+        }
+        case "E": {
+          const err: any = new Error(node[3]);
+          err.name = node[2];
+          if (node[4]) err.stack = node[4];
+          refs[node[1]] = err;
+          return err;
+        }
+        case "L": {
+          const out = new URL(node[2]);
+          refs[node[1]] = out;
+          return out;
+        }
+        case "a": {
+          const out: any[] = [];
+          refs[node[1]] = out;
+          for (let i = 2; i < node.length; i++) {
+            const item = node[i];
+            if (!(Array.isArray(item) && item[0] === "h")) out[i - 2] = decode(item);
+          }
+          out.length = node.length - 2;
+          return out;
+        }
+        case "o": {
+          const out: any = {};
+          refs[node[1]] = out;
+          for (const pair of node[2]) {
+            Object.defineProperty(out, String(pair[0]), {
+              value: decode(pair[1]),
+              enumerable: true,
+              configurable: true,
+              writable: true,
+            });
+          }
+          return out;
+        }
+        default:
+          throw new Error(`unknown serialized tag ${String(tag)}`);
+      }
+    };
+    return decode(raw);
+  };
   const v8Module = {
     serialize(value: any) {
-      let text: string;
       try {
-        text = JSON.stringify(value);
+        return Buffer.from(v8Encode(value), "utf8");
       } catch (e) {
         throw new Error(`Failed to serialize value: ${e}`);
       }
-      if (text === undefined) text = "null";
-      return Buffer.from(text, "utf8");
     },
     deserialize(buffer: any) {
       const bytes =
@@ -1810,7 +1997,11 @@ export function installShims(boot: any, fsModule: any, hooks: ShimHooks): { nw: 
           : ArrayBuffer.isView(buffer)
             ? new Uint8Array(buffer.buffer, buffer.byteOffset, buffer.byteLength)
             : new Uint8Array(buffer);
-      return JSON.parse(Buffer.from(bytes as any).toString("utf8"));
+      try {
+        return v8Decode(Buffer.from(bytes as any).toString("utf8"));
+      } catch (e) {
+        throw new Error(`Failed to deserialize value: ${e}`);
+      }
     },
     getHeapStatistics() {
       const mem = (globalThis as any).performance && (globalThis as any).performance.memory;

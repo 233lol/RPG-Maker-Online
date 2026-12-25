@@ -120,7 +120,49 @@ test("node shims cover string_decoder, util, assert, os, process and helper modu
     channel.unsubscribe(sub);
     assert.equal(dc.hasSubscribers("test-channel"), false);
 
-    assert.equal(require("v8").deserialize(require("v8").serialize({ a: [1, "二"] })).a[1], "二");
+    const v8 = require("v8");
+    assert.equal(v8.deserialize(v8.serialize({ a: [1, "二"] })).a[1], "二");
+    const complex: any = {
+      date: new Date(1700000000000),
+      re: /a+b/gi,
+      map: new Map<any, any>([
+        ["k", 1],
+        [{ nested: true }, new Set([1, "2"])],
+      ]),
+      buf: Buffer.from([1, 2, 255]),
+      u16: new Uint16Array([7, 8, 9]),
+      view: new DataView(new Uint8Array([4, 5, 6]).buffer),
+      big: 12345678901234567890n,
+      undef: undefined,
+      num: [NaN, Infinity, -Infinity, -0],
+      sparse: [1, , 3],
+    };
+    complex.self = complex;
+    complex.map.set("shared", complex.buf);
+    const restored = v8.deserialize(v8.serialize(complex));
+    assert.equal(restored.date.getTime(), 1700000000000);
+    assert.equal(restored.re.source, "a+b");
+    assert.equal(restored.re.flags, "gi");
+    assert.equal(restored.map.get("k"), 1);
+    assert.equal(restored.map.get("shared"), restored.buf);
+    assert.ok(Buffer.isBuffer(restored.buf));
+    assert.deepEqual(Array.from(restored.buf as any), [1, 2, 255]);
+    assert.equal(restored.u16 instanceof Uint16Array, true);
+    assert.deepEqual(Array.from(restored.u16 as any), [7, 8, 9]);
+    assert.equal(restored.view instanceof DataView, true);
+    assert.deepEqual(Array.from(new Uint8Array(restored.view.buffer)), [4, 5, 6]);
+    assert.equal(restored.big, 12345678901234567890n);
+    assert.equal("undef" in restored, true);
+    assert.equal(restored.undef, undefined);
+    assert.equal(Number.isNaN(restored.num[0]), true);
+    assert.equal(restored.num[1], Infinity);
+    assert.equal(restored.num[2], -Infinity);
+    assert.equal(Object.is(restored.num[3], -0), true);
+    assert.equal(0 in restored.sparse, true);
+    assert.equal(1 in restored.sparse, false);
+    assert.equal(restored.sparse.length, 3);
+    assert.equal(restored.self, restored);
+    assert.throws(() => v8.serialize(() => {}), /Failed to serialize/);
     assert.equal(require("worker_threads").isMainThread, true);
     assert.equal(typeof require("timers").setTimeout, "function");
     assert.equal(await require("timers/promises").setTimeout(1, "tick"), "tick");
