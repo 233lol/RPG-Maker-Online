@@ -18,6 +18,51 @@ import {
 import { KEY_OPTIONS } from "./input";
 import { tr } from "./util";
 
+const FOCUSABLE_SELECTOR =
+  'button:not([disabled]), select:not([disabled]), input:not([disabled]), textarea:not([disabled]), a[href], [tabindex]:not([tabindex="-1"])';
+
+export function handlePrefsModalKeydown(
+  event: KeyboardEvent,
+  modal: HTMLElement,
+  active: Element | null,
+  onClose: () => void
+): void {
+  if (event.key === "Escape") {
+    event.preventDefault();
+    event.stopPropagation();
+    onClose();
+    return;
+  }
+  if (event.key !== "Tab") return;
+  const focusables = Array.from(modal.querySelectorAll<HTMLElement>(FOCUSABLE_SELECTOR)).filter(
+    (el) => !el.closest("[hidden]") && el.getAttribute("aria-hidden") !== "true"
+  );
+  if (!focusables.length) {
+    event.preventDefault();
+    try {
+      modal.focus({ preventScroll: true });
+    } catch {
+      /* ignore */
+    }
+    return;
+  }
+  const first = focusables[0];
+  const last = focusables[focusables.length - 1];
+  const inside = !!active && modal.contains(active);
+  if (!inside) {
+    event.preventDefault();
+    (event.shiftKey ? last : first).focus();
+    return;
+  }
+  if (event.shiftKey && active === first) {
+    event.preventDefault();
+    last.focus();
+  } else if (!event.shiftKey && active === last) {
+    event.preventDefault();
+    first.focus();
+  }
+}
+
 function isDisplayFullscreen(): boolean {
   try {
     return (
@@ -145,6 +190,18 @@ button.btn {
 button.btn.ghost { background: rgba(255,255,255,.1); color: #e9ecf5; }
 button:focus-visible, select:focus-visible, input:focus-visible, textarea:focus-visible {
   outline: 2px solid #aab4ff; outline-offset: 2px;
+}
+@media (pointer: coarse) {
+  .gear { width: 44px; height: 44px; }
+  .gear svg { width: 20px; height: 20px; }
+  .cheat-fab { min-height: 44px; padding: 0 14px; }
+  .modal-close { width: 44px; height: 44px; }
+  .tab { min-height: 44px; padding: 8px 14px; display: inline-flex; align-items: center; }
+  .quick button.btn, .preset-actions button.btn, .actions button.btn, .pending button {
+    min-height: 44px; padding: 10px 14px; display: inline-flex; align-items: center; justify-content: center;
+  }
+  select, input[type=text] { min-height: 44px; }
+  input[type=checkbox] { width: 22px; height: 22px; }
 }
 @media (prefers-reduced-motion: reduce) {
   *, *::before, *::after {
@@ -538,7 +595,16 @@ export class PrefsPanel {
       /* ignore */
     }
 
+    let keyTarget: EventTarget | null = null;
+    let onModalKeydown: ((e: Event) => void) | null = null;
     const close = () => {
+      if (keyTarget && onModalKeydown) {
+        try {
+          keyTarget.removeEventListener("keydown", onModalKeydown, true);
+        } catch {
+          /* ignore */
+        }
+      }
       if (this.statusTimer !== null) {
         clearInterval(this.statusTimer);
         this.statusTimer = null;
@@ -551,6 +617,18 @@ export class PrefsPanel {
         /* ignore */
       }
     };
+    keyTarget = typeof window !== "undefined" ? window : typeof document !== "undefined" ? document : null;
+    onModalKeydown = (e: Event) => {
+      const active = (this.root.activeElement as Element | null) || null;
+      handlePrefsModalKeydown(e as KeyboardEvent, modal, active, close);
+    };
+    if (keyTarget && onModalKeydown) {
+      try {
+        keyTarget.addEventListener("keydown", onModalKeydown, true);
+      } catch {
+        /* ignore */
+      }
+    }
     const statusEl = modal.querySelector<HTMLElement>('[data-field="status"]');
     const pendingEl = modal.querySelector<HTMLElement>('[data-field="pending"]');
     const renderStatus = () => {

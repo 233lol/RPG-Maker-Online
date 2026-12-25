@@ -135,6 +135,11 @@ const CSS = `
 .rmo-touch .tbtn:focus-visible, .rmo-touch .edit-done:focus-visible, .rmo-touch-toggle:focus-visible {
   outline: 2px solid #aab4ff; outline-offset: 2px;
 }
+@media (pointer: coarse) {
+  .rmo-touch-toggle { min-height: 44px; padding: 10px 16px; }
+  .rmo-touch .edit-done { min-height: 44px; padding: 10px 18px; }
+  .rmo-touch .debug .tbtn { min-height: 44px; }
+}
 @media (prefers-reduced-motion: reduce) {
   .rmo-touch *, .rmo-touch *::before, .rmo-touch *::after {
     animation-duration: .01ms !important;
