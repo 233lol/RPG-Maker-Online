@@ -10,7 +10,7 @@ RUN pnpm --dir web/runtime install --frozen-lockfile \
  && pnpm run build \
  && rm -rf web/runtime/node_modules web/admin/node_modules third_party/cheat-ui/node_modules
 
-FROM golang:1.26-bookworm AS build
+FROM golang:1.27-bookworm AS build
 WORKDIR /src
 COPY --from=web /src /src
 RUN go test ./... -count=1 \
