@@ -16,7 +16,7 @@ COPY --from=web /src /src
 RUN go test ./... -count=1 \
  && CGO_ENABLED=0 GOOS=linux go build -trimpath -ldflags="-s -w" -o /out/rmo .
 
-FROM alpine:3.20
+FROM alpine:3.25
 RUN apk add --no-cache ca-certificates tzdata \
  && adduser -D -H -u 10001 -s /sbin/nologin rmo \
  && mkdir -p /data && chown rmo:rmo /data
