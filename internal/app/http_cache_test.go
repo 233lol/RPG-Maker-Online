@@ -4,6 +4,8 @@ import (
 	"bytes"
 	"compress/gzip"
 	"io"
+	"net/http"
+	"net/http/httptest"
 	"strings"
 	"testing"
 )
@@ -33,6 +35,37 @@ func TestGzipCacheBoundsAndEviction(t *testing.T) {
 	}
 	if got, ok := c.get("c"); !ok || string(got) != "ABC" {
 		t.Fatalf("new entry missing: %q, %v", got, ok)
+	}
+}
+
+func TestServeBytesCachedGzipDoesNotCollideOnSameETag(t *testing.T) {
+	// Two different game files can share the same mtime+size ETag. The gzip
+	// cache must still keep their compressed bodies separate.
+	a := bytes.Repeat([]byte("game-a-file-content;"), 32)
+	b := bytes.Repeat([]byte("game-b-file-content;"), 32)
+	if len(a) != len(b) {
+		t.Fatalf("test bodies must have equal length: %d vs %d", len(a), len(b))
+	}
+	etag := `W/"same-mtime-size"`
+	for i, want := range [][]byte{a, b} {
+		rec := httptest.NewRecorder()
+		req := httptest.NewRequest(http.MethodGet, "/asset", nil)
+		req.Header.Set("Accept-Encoding", "gzip")
+		serveBytesCached(rec, req, "asset.js", want, "application/javascript", "private, max-age=300", etag)
+		if got := rec.Header().Get("Content-Encoding"); got != "gzip" {
+			t.Fatalf("request %d: Content-Encoding = %q, want gzip", i, got)
+		}
+		zr, err := gzip.NewReader(rec.Body)
+		if err != nil {
+			t.Fatalf("request %d: open gzip: %v", i, err)
+		}
+		got, err := io.ReadAll(zr)
+		if err != nil {
+			t.Fatalf("request %d: read gzip: %v", i, err)
+		}
+		if !bytes.Equal(got, want) {
+			t.Fatalf("request %d: decoded body mismatch (got %d bytes, want %d)", i, len(got), len(want))
+		}
 	}
 }
 

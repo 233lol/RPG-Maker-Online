@@ -4,6 +4,8 @@ import (
 	"bytes"
 	"compress/gzip"
 	"container/list"
+	"crypto/sha256"
+	"encoding/hex"
 	"fmt"
 	"hash/fnv"
 	"io"
@@ -92,6 +94,18 @@ const (
 
 var responseGzipCache = newGzipCache(gzipCacheMaxBytes, gzipCacheMaxEntry)
 
+// responseGzipFlight coalesces concurrent gzip cache misses for the same
+// content so a burst of requests does not compress the same asset repeatedly.
+var responseGzipFlight flightGroup[[]byte]
+
+// gzipContentCacheKey derives a cache key from the actual bytes rather than
+// from an ETag. File ETags are often only mtime+size, which can collide across
+// different games/files; keying by content keeps compressed responses correct.
+func gzipContentCacheKey(prefix, ct string, data []byte) string {
+	sum := sha256.Sum256(data)
+	return prefix + "|" + ct + "|" + strconv.Itoa(len(data)) + "|" + hex.EncodeToString(sum[:])
+}
+
 // acceptsGzip reports whether the client explicitly accepts gzip (honoring q=0
 // and wildcard encodings).
 func acceptsGzip(r *http.Request) bool {
@@ -169,8 +183,13 @@ func gzipBytesCached(key string, data []byte) []byte {
 	if gz, ok := responseGzipCache.get(key); ok {
 		return gz
 	}
-	gz := gzipBytes(data)
-	return responseGzipCache.put(key, gz)
+	gz, _ := responseGzipFlight.Do(key, func() ([]byte, error) {
+		if cached, ok := responseGzipCache.get(key); ok {
+			return cached, nil
+		}
+		return responseGzipCache.put(key, gzipBytes(data)), nil
+	})
+	return gz
 }
 
 // serveBytesCached serves an in-memory response with ETag revalidation and
@@ -189,7 +208,7 @@ func serveBytesCached(w http.ResponseWriter, r *http.Request, name string, data 
 	}
 	body := data
 	if compressible && len(data) >= smallGzipThreshold && acceptsGzip(r) && r.Header.Get("Range") == "" {
-		cacheKey := etag + "|" + ct + "|" + strconv.Itoa(len(data))
+		cacheKey := gzipContentCacheKey("bytes", ct, data)
 		body = gzipBytesCached(cacheKey, data)
 		h.Set("Content-Encoding", "gzip")
 	}
