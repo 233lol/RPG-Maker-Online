@@ -1096,7 +1096,7 @@ export class Syncer {
     const base = this.synced.get(name);
     const localBytes = this.vfs.files.get(name);
     if (!base || base.deleted || !base.bytes || !localBytes || !base.bytes.length) return null;
-    let fetched: { bytes: Uint8Array; version: number | null } | null = null;
+    let fetched: { bytes: Uint8Array; version: number | null } | null;
     try {
       fetched = await this.fetchRemoteFileWithTimeout(name);
     } catch {

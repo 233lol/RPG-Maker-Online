@@ -25,10 +25,6 @@ async function main() {
 
   for (const gameId of GAMES) {
     console.log(`\n=== game ${gameId} ===`);
-    const detail = await page
-      .evaluate(async (id) => (await fetch(`/api/v1/games/${id}`, { credentials: "same-origin" })).json(), gameId)
-      .catch(() => null);
-    const gameName = detail?.game?.name || `#${gameId}`;
     const [gamePage] = await Promise.all([
       context.waitForEvent("page", { timeout: 15000 }),
       page.evaluate((id) => {

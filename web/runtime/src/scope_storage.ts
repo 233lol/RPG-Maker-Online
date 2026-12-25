@@ -104,7 +104,7 @@ function createScopedStorage(native: Storage, prefix: string, isLocal: boolean):
       if (typeof prop === "string" && !(prop in t)) return api.getItem(prop) !== null;
       return Reflect.has(t, prop);
     },
-    ownKeys(t) {
+    ownKeys(_t) {
       // Proxy invariants require every non-configurable own key to be listed;
       // all helper methods on api are configurable.
       return prefixedKeys() as unknown as ArrayLike<string | symbol>;

@@ -553,7 +553,7 @@ function xhrRequest<T>(
     }
     xhr.onerror = () => reject(new Error(t("无法连接服务器，请检查网络或服务是否运行")));
     xhr.onload = () => {
-      let data: T | null = null;
+      let data: T | null;
       try {
         data = xhr.responseText ? (JSON.parse(xhr.responseText) as T) : null;
       } catch {

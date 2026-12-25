@@ -227,7 +227,7 @@ export class VirtualFS {
 
   private loadLazySave(name: string): Uint8Array | null {
     if (!this.lazySaves.has(name)) return null;
-    let loaded: LoadedSaveFile | null = null;
+    let loaded: LoadedSaveFile | null;
     try {
       loaded = this.saveLoader ? this.saveLoader(name) : null;
     } catch {
@@ -306,7 +306,7 @@ export class VirtualFS {
   }
 
   private loadPersistedSettings(): void {
-    let storage: Storage | null = null;
+    let storage: Storage | null;
     try {
       storage = typeof localStorage !== "undefined" ? localStorage : null;
     } catch {
@@ -463,7 +463,7 @@ export class VirtualFS {
       return cached;
     }
     if (this.missingAssets.has(rel)) return null;
-    let data: Uint8Array | null = null;
+    let data: Uint8Array | null;
     try {
       data = this.loader(rel);
     } catch {
@@ -482,7 +482,7 @@ export class VirtualFS {
       return cached;
     }
     if (this.missingDirs.has(rel)) return null;
-    let data: AssetDirEntry[] | null = null;
+    let data: AssetDirEntry[] | null;
     try {
       data = this.dirLoader(rel);
     } catch {

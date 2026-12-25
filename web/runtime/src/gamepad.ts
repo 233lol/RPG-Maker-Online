@@ -140,7 +140,7 @@ export class GamepadController {
 
   private poll() {
     if (!this.enabled) return;
-    let pads: (Gamepad | null)[] = [];
+    let pads: (Gamepad | null)[];
     try {
       pads = navigator.getGamepads ? Array.from(navigator.getGamepads()) : [];
     } catch {

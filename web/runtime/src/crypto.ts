@@ -93,8 +93,8 @@ function md5(data: Uint8Array): Uint8Array {
     let c = c0;
     let d = d0;
     for (let i = 0; i < 64; i++) {
-      let f = 0;
-      let g = 0;
+      let f: number;
+      let g: number;
       if (i < 16) {
         f = (b & c) | (~b & d);
         g = i;
@@ -151,8 +151,8 @@ function sha1(data: Uint8Array): Uint8Array {
     let d = h3;
     let e = h4;
     for (let i = 0; i < 80; i++) {
-      let f = 0;
-      let k = 0;
+      let f: number;
+      let k: number;
       if (i < 20) {
         f = (b & c) | (~b & d);
         k = 0x5a827999;

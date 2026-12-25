@@ -1,9 +1,7 @@
 // Extended save-sync regression: persistence across relaunch, real engine saves,
 // conflict detection/resolution, history restore and manager import/export.
-import path from "node:path";
-import os from "node:os";
 import assert from "node:assert/strict";
-import { baseUrl, launchBrowser, apiLogin, sleep, USER, PASS } from "./common.mjs";
+import { baseUrl, launchBrowser, apiLogin, USER, PASS } from "./common.mjs";
 
 const BASE = baseUrl("http://localhost:8080");
 // Unique names per run keep the regression idempotent against an existing DB.

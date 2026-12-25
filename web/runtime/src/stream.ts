@@ -66,7 +66,7 @@ class Emitter {
   }
 }
 
-function toChunk(chunk: any, encoding?: string): any {
+function toChunk(chunk: any, _encoding?: string): any {
   if (chunk === null || chunk === undefined) return null;
   if (typeof chunk === "string") return chunk;
   return chunk;

@@ -627,7 +627,7 @@ export function installShims(boot: any, fsModule: any, hooks: ShimHooks): { nw: 
     isFullscreen() {
       return !!document.fullscreenElement;
     },
-    close(force?: boolean) {
+    close(_force?: boolean) {
       if (closeHandlers.length) {
         const ev: any = { type: "close" };
         for (const fn of [...closeHandlers]) {
@@ -783,7 +783,7 @@ export function installShims(boot: any, fsModule: any, hooks: ShimHooks): { nw: 
       if (typeof opts.height === "number") features.push(`height=${opts.height}`);
       if (typeof opts.x === "number") features.push(`left=${opts.x}`);
       if (typeof opts.y === "number") features.push(`top=${opts.y}`);
-      let child: any = null;
+      let child: any;
       try {
         child = window.open(String(url), opts.id || "_blank", features.join(","));
       } catch {
@@ -1440,7 +1440,7 @@ export function installShims(boot: any, fsModule: any, hooks: ShimHooks): { nw: 
     cpuUsage: () => ({ user: 0, system: 0 }),
     resourceUsage: () => ({ maxRSS: 0, userCPUTime: 0, systemCPUTime: 0 }),
     hrtime: Object.assign(
-      (prev?: [number, number]) => {
+      (_prev?: [number, number]) => {
         const t = performance.now() / 1000;
         return [Math.floor(t), Math.floor((t % 1) * 1e9)];
       },

@@ -129,7 +129,6 @@ async function main() {
     assert.equal(hitOpen.idle, "", "idle marker removed while cheat UI is open");
     const opened = await page.evaluate(() => {
       const root = document.querySelector(".v-application");
-      const all = [...document.querySelectorAll("body *")];
       const visibleText = (document.body.innerText || "").replace(/\s+/g, " ").trim();
       const overlay = [...document.querySelectorAll(".v-overlay, .v-navigation-drawer, .v-card, .v-window")].filter((e) => {
         const r = e.getBoundingClientRect();

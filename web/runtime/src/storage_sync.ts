@@ -385,7 +385,7 @@ async function applyIDBEntry(entry: StorageEntry, server: Map<string, ServerEntr
   if (!parsed) return false;
   if (parsed.meta) {
     if (entry.deleted) return true;
-    let meta: IDBStoreMeta | null = null;
+    let meta: IDBStoreMeta | null;
     try {
       meta = JSON.parse(entry.value);
     } catch {
@@ -489,7 +489,7 @@ async function scanLocalIDB(
   const present = new Set<string>();
   const oversized: string[] = [];
   if (typeof indexedDB === "undefined") return { values, present, complete: false, oversized };
-  let names: string[] = [];
+  let names: string[];
   try {
     const anyIDB: any = indexedDB;
     if (typeof anyIDB.databases === "function") {
@@ -983,17 +983,15 @@ export class StorageSyncer {
     if (!available) return false;
     if (this.sawClear) {
       this.sawClear = false;
-      let restored = 0;
       let missingCloud = 0;
       for (const [key, val] of this.server) {
         if (!key.startsWith(LS_PREFIX)) continue;
         missingCloud++;
         const lk = key.slice(LS_PREFIX.length);
-        let ok = false;
+        let ok: boolean;
         try {
           if (localStorage.getItem(lk) !== val.value) {
             localStorage.setItem(lk, val.value);
-            restored++;
           }
           ok = localStorage.getItem(lk) === val.value;
         } catch {

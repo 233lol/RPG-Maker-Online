@@ -11,7 +11,6 @@ await apiLogin(req, { base: BASE });
 const games = (await (await req.get(BASE + "/api/v1/games")).json()).games;
 const mz = games.find((g) => g.engine === "mz");
 assert.ok(mz, "MZ game required");
-const NAME = `journal${Math.floor(1000 + Math.random() * 8000)}`;
 const FILE = `journal${Math.floor(1000 + Math.random() * 8000)}`.slice(0, -1) + Math.floor(Math.random() * 10);
 const saveName = FILE;
 

@@ -91,7 +91,7 @@ function makeStats(vfs: VirtualFS, p: string, opts?: { lstat?: boolean; bigint?:
   return stats;
 }
 
-export function createFS(vfs: VirtualFS, warn: (msg: string) => void) {
+export function createFS(vfs: VirtualFS, _warn: (msg: string) => void) {
   let nextFd = 100;
   interface OpenFile {
     path: string;
@@ -711,7 +711,7 @@ export function createFS(vfs: VirtualFS, warn: (msg: string) => void) {
     watch(p: any, optionsOrListener?: any, maybeListener?: any): any {
       const watchPath = pathModule.normalize(String(p));
       let options: any = {};
-      let listener: any = null;
+      let listener: any;
       if (typeof optionsOrListener === "function") listener = optionsOrListener;
       else {
         options = optionsOrListener || {};
@@ -919,7 +919,7 @@ export function createFS(vfs: VirtualFS, warn: (msg: string) => void) {
     }
     async read(buffer: any, offsetOrOptions?: any, length?: number, position: number | null = null) {
       this.check();
-      let offset = 0;
+      let offset: number;
       let len: number | undefined;
       let pos: number | null = position;
       if (offsetOrOptions && typeof offsetOrOptions === "object") {
