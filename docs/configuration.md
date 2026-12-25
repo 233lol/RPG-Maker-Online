@@ -53,6 +53,7 @@
 | `-long-op-timeout-minutes` | `RMO_LONG_OP_TIMEOUT_MINUTES` | `30` | 备份上传恢复、备份下载、压缩包上传、打包转换与 S3/归档上传任务的超时（分钟） |
 | `-archive-upload-timeout-minutes` | `RMO_ARCHIVE_UPLOAD_TIMEOUT_MINUTES` | `60` | 上传游戏压缩包时请求体的读取超时（分钟） |
 | `-game-stream-idle-timeout-minutes` | `RMO_GAME_STREAM_IDLE_TIMEOUT_MINUTES` | `0` | 大型游戏文件流式下载的写入空闲超时（分钟）：每次写入前重置截止时间，`0` 不限制 |
+| `-smb-pool-size` | `RMO_SMB_POOL_SIZE` | `6` | 每个 SMB 存储后端允许的最大并发 SMB2 连接数（空闲 + 使用中，1–64）；流式读取会占用连接直到下载完成，慢速客户端较多时可适当调大 |
 | `-pack-prefetch-workers` | `RMO_PACK_PREFETCH_WORKERS` | `4` | 转换为 `.rmopk` 时的并发预取/预压缩 worker 数（1–32，适用于本地目录、ZIP 与 S3 目录型游戏） |
 | `-pack-prefetch-max-mb` | `RMO_PACK_PREFETCH_MAX_MB` | `8` | 转换 `.rmopk` 时可并发预取/预压缩的单文件大小上限（MiB）；更大的文件保持顺序流式读取 |
 | `-pack-readahead-kb` | `RMO_PACK_READAHEAD_KB` | `256` | S3 单对象 `.rmopk` 小文件预读对齐块大小（KiB，16–4096） |

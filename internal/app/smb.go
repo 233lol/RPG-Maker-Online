@@ -90,20 +90,30 @@ type smbService struct {
 	dialFn func(ctx context.Context) (*smbConn, error)
 }
 
-const smbPoolSize = 6
+const (
+	defaultSMBPoolSize = 6
+	maxSMBPoolSize     = 64
+)
 
 var errSMBServiceClosed = fmt.Errorf("%w: SMB 存储后端已关闭", errStorageUnavailable)
 
-func newSMBService(cfg smbBackendConfig, backendID int64) (*smbService, error) {
+func newSMBService(cfg smbBackendConfig, backendID int64, poolSize ...int) (*smbService, error) {
 	if err := cfg.validate(); err != nil {
 		return nil, err
 	}
 	cfg.BasePath = normalizeExtensionPath(cfg.BasePath)
+	limit := defaultSMBPoolSize
+	if len(poolSize) > 0 && poolSize[0] > 0 {
+		limit = poolSize[0]
+	}
+	if limit > maxSMBPoolSize {
+		limit = maxSMBPoolSize
+	}
 	return &smbService{
 		cfg:       cfg,
 		backendID: backendID,
-		pool:      make(chan *smbConn, smbPoolSize),
-		slots:     make(chan struct{}, smbPoolSize),
+		pool:      make(chan *smbConn, limit),
+		slots:     make(chan struct{}, limit),
 	}, nil
 }
 

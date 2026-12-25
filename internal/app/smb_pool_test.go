@@ -20,6 +20,23 @@ func newTestSMBSvc(t *testing.T, max int) *smbService {
 	return svc
 }
 
+func TestNewSMBServiceHonorsConfiguredPoolSize(t *testing.T) {
+	svc, err := newSMBService(smbBackendConfig{Host: "127.0.0.1", Share: "games", Username: "u"}, 1, 3)
+	if err != nil {
+		t.Fatalf("newSMBService: %v", err)
+	}
+	defer svc.close()
+	if cap(svc.pool) != 3 || cap(svc.slots) != 3 {
+		t.Fatalf("pool sizes = %d/%d, want 3/3", cap(svc.pool), cap(svc.slots))
+	}
+	if got := (&Config{SMBPoolSize: 1000}).smbPoolSize(); got != maxSMBPoolSize {
+		t.Fatalf("clamped pool size = %d, want %d", got, maxSMBPoolSize)
+	}
+	if got := (&Config{}).smbPoolSize(); got != defaultSMBPoolSize {
+		t.Fatalf("default pool size = %d, want %d", got, defaultSMBPoolSize)
+	}
+}
+
 func TestSMBServiceBoundsConcurrentConnections(t *testing.T) {
 	svc := newTestSMBSvc(t, 2)
 	started := make(chan struct{}, 4)

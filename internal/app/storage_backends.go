@@ -297,7 +297,7 @@ func (a *App) reloadBackends() error {
 			svc, err := newSMBService(smbBackendConfig{
 				Host: cfg.Host, Port: cfg.Port, Share: cfg.Share, BasePath: cfg.BasePath,
 				Username: cfg.Username, Password: cfg.Password, Domain: cfg.Domain,
-			}, rec.ID)
+			}, rec.ID, a.cfg.smbPoolSize())
 			if err != nil {
 				rt.initErr = err
 				log.Printf("storage backend #%d (%s) SMB init failed: %v", rec.ID, rec.Name, err)
