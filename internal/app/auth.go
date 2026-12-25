@@ -253,7 +253,11 @@ func (a *App) handleSetup(w http.ResponseWriter, r *http.Request) {
 		writeError(w, 500, "密码处理失败")
 		return
 	}
-	u, err := a.store.CreateUser(req.Username, hash, "admin")
+	u, err := a.store.CreateFirstAdmin(req.Username, hash)
+	if errors.Is(err, errSetupAlreadyCompleted) {
+		writeError(w, 409, "已完成初始化")
+		return
+	}
 	if err != nil {
 		writeError(w, 500, "创建账号失败")
 		return

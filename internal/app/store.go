@@ -1000,6 +1000,35 @@ func (s *Store) CreateUser(username, hash, role string) (User, error) {
 	return u, nil
 }
 
+var errSetupAlreadyCompleted = errors.New("setup already completed")
+
+// CreateFirstAdmin atomically verifies that no user exists and creates the
+// initial administrator. Concurrent setup requests serialize on the access
+// lock (PostgreSQL) or the single write connection (SQLite), so only one can
+// succeed and every other caller receives errSetupAlreadyCompleted.
+func (s *Store) CreateFirstAdmin(username, hash string) (User, error) {
+	var u User
+	err := s.withTx(func(tx *sql.Tx) error {
+		if err := s.lockAccessTx(tx); err != nil {
+			return err
+		}
+		var n int
+		if err := tx.QueryRow(`SELECT COUNT(*) FROM users`).Scan(&n); err != nil {
+			return err
+		}
+		if n > 0 {
+			return errSetupAlreadyCompleted
+		}
+		u = User{Username: username, PasswordHash: hash, Role: "admin", CreatedAt: now()}
+		return tx.QueryRow(`INSERT INTO users(username,password_hash,role,created_at) VALUES(?,?,?,?) RETURNING id`,
+			username, hash, "admin", u.CreatedAt).Scan(&u.ID)
+	})
+	if err != nil {
+		return User{}, err
+	}
+	return u, nil
+}
+
 const userCols = `id,username,password_hash,role,disabled,quota_bytes,totp_enabled,created_at`
 
 func (s *Store) GetUserByUsername(username string) (User, error) {
