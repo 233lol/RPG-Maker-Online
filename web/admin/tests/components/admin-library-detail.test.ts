@@ -565,9 +565,17 @@ describe("GameDetailView", () => {
     });
     await flushPromises();
     expect(errorToast).toHaveBeenCalledWith("diff failed");
+    expect(wrapper.find(".diff-error").text()).toContain("diff failed");
+    expect(wrapper.text()).not.toContain("两个版本的内容完全一致");
+
+    // Retry the failed comparison in place.
+    failDiff = false;
+    await wrapper.find(".diff-error button").trigger("click");
+    await flushPromises();
+    expect(wrapper.find(".diff-error").exists()).toBe(false);
+    expect(wrapper.text()).toContain("file1.rpgsave");
 
     // Identical snapshots message.
-    failDiff = false;
     mockedApi.mockImplementation(async (path: string) => {
       if (path === "/games/5") return detailData() as any;
       if (path.includes("/diff")) {

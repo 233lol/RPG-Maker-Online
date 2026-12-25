@@ -185,6 +185,9 @@ const diffTitle = ref("");
 const diffFiles = ref<SaveDiffEntry[]>([]);
 const diffStats = reactive({ added: 0, removed: 0, changed: 0, unchanged: 0 });
 const diffShowUnchanged = ref(false);
+const diffError = ref("");
+const diffRequest = ref<{ title: string; url: string } | null>(null);
+let diffSeq = 0;
 
 const visibleDiffFiles = computed(() =>
   diffShowUnchanged.value ? diffFiles.value : diffFiles.value.filter((f) => f.status !== "unchanged")
@@ -230,21 +233,31 @@ function changedSummary(e: SaveDiffEntry): string {
 }
 
 async function openDiff(payload: { title: string; url: string }) {
+  const seq = ++diffSeq;
+  diffRequest.value = payload;
   diffVisible.value = true;
   diffLoading.value = true;
+  diffError.value = "";
   diffFiles.value = [];
   diffShowUnchanged.value = false;
   diffTitle.value = payload.title;
   Object.assign(diffStats, { added: 0, removed: 0, changed: 0, unchanged: 0 });
   try {
     const res = await api<SaveDiffResponse>(payload.url);
+    if (seq !== diffSeq) return;
     diffFiles.value = res.files;
     Object.assign(diffStats, res.stats);
   } catch (e: any) {
-    ElMessage.error(e?.message || t("对比失败"));
+    if (seq !== diffSeq) return;
+    diffError.value = e?.message || t("对比失败");
+    ElMessage.error(diffError.value);
   } finally {
-    diffLoading.value = false;
+    if (seq === diffSeq) diffLoading.value = false;
   }
+}
+
+function retryDiff() {
+  if (diffRequest.value) void openDiff(diffRequest.value);
 }
 </script>
 
@@ -302,7 +315,11 @@ async function openDiff(payload: { title: string; url: string }) {
           <el-tag type="info" effect="plain">{{ t("未变化") }} {{ diffStats.unchanged }}</el-tag>
           <el-checkbox v-model="diffShowUnchanged" style="margin-left: auto">{{ t("显示未变化的文件") }}</el-checkbox>
         </div>
-        <el-table v-if="visibleDiffFiles.length" :data="visibleDiffFiles" max-height="460">
+        <div v-if="diffError && !diffLoading" class="diff-error" role="alert">
+          <span>{{ diffError }}</span>
+          <el-button size="small" :disabled="!diffRequest" @click="retryDiff">{{ t("重试") }}</el-button>
+        </div>
+        <el-table v-else-if="visibleDiffFiles.length" :data="visibleDiffFiles" max-height="460">
           <el-table-column :label="t('文件')" min-width="170">
             <template #default="{ row }">
               <div class="mono diff-name">{{ row.name }}</div>
@@ -474,6 +491,15 @@ async function openDiff(payload: { title: string; url: string }) {
 }
 .diff-body {
   min-height: 120px;
+}
+.diff-error {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 24px 4px;
+  color: var(--danger-text);
+  font-size: 13px;
 }
 .meta-fetch-row {
   display: flex;

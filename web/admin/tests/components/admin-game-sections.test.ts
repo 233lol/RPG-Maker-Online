@@ -337,6 +337,24 @@ describe("GameSavesSection", () => {
       expect(dialogAfter.text()).not.toContain("global.rpgsave");
       expect(dialogAfter.text()).not.toContain("v4");
     }
+
+    // History failure renders an inline error with retry rather than an empty state.
+    mockedApi.mockRejectedValueOnce(new Error("history failed"));
+    const otherRow = wrapper
+      .findAll(".el-table__row")
+      .find((r) => r.text().includes("other.rpgsave"))!;
+    await otherRow
+      .findAll("button")
+      .find((b) => b.text().includes("历史"))!
+      .trigger("click");
+    await flushPromises();
+    expect(wrapper.find(".history-error").text()).toContain("history failed");
+    expect(wrapper.find(".el-dialog").text()).not.toContain("暂无历史版本");
+    mockedApi.mockResolvedValueOnce({ revisions: [revision({ version: 7, reason: "snapshot", size: 256 })] } as never);
+    await wrapper.find(".history-error button").trigger("click");
+    await flushPromises();
+    expect(wrapper.find(".history-error").exists()).toBe(false);
+    expect(wrapper.find(".el-dialog").text()).toContain("v7");
   });
 
   it("shows empty state and handles empty history and unreadable files", async () => {
