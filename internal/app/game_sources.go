@@ -749,5 +749,3 @@ func (a *App) mustGameSourceViews(g Game) []GameSourceView {
 	}
 	return views
 }
-
-

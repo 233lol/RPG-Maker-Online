@@ -32,30 +32,30 @@ type primaryCacheFileMeta struct {
 }
 
 type primaryCacheMeta struct {
-	GameID      int64                          `json:"game_id"`
-	GameKey     string                         `json:"game_key"`
-	GameName    string                         `json:"game_name"`
-	Identity    string                         `json:"identity"`
-	StorageKind string                         `json:"storage_kind"`
-	RootPath    string                         `json:"root_path"`
-	WebPrefix   string                         `json:"web_prefix,omitempty"`
-	Pinned      bool                           `json:"pinned"`
-	Complete    bool                           `json:"complete"`
-	Archive     bool                           `json:"archive,omitempty"`
-	ArchiveMeta *primaryCacheFileMeta          `json:"archive_meta,omitempty"`
+	GameID      int64                           `json:"game_id"`
+	GameKey     string                          `json:"game_key"`
+	GameName    string                          `json:"game_name"`
+	Identity    string                          `json:"identity"`
+	StorageKind string                          `json:"storage_kind"`
+	RootPath    string                          `json:"root_path"`
+	WebPrefix   string                          `json:"web_prefix,omitempty"`
+	Pinned      bool                            `json:"pinned"`
+	Complete    bool                            `json:"complete"`
+	Archive     bool                            `json:"archive,omitempty"`
+	ArchiveMeta *primaryCacheFileMeta           `json:"archive_meta,omitempty"`
 	Files       map[string]primaryCacheFileMeta `json:"files,omitempty"`
-	TotalBytes  int64                          `json:"total_bytes"`
-	UpdatedAt   int64                          `json:"updated_at"`
-	LastAccess  int64                          `json:"last_access"`
+	TotalBytes  int64                           `json:"total_bytes"`
+	UpdatedAt   int64                           `json:"updated_at"`
+	LastAccess  int64                           `json:"last_access"`
 }
 
 // primaryCacheStore keeps a content-addressed local mirror of primary SMB/S3
 // game files under <data>/primary-cache/<key>/.
 type primaryCacheStore struct {
-	mu      sync.Mutex
-	root    string
-	metas   map[string]*primaryCacheMeta
-	loaded  map[string]bool
+	mu         sync.Mutex
+	root       string
+	metas      map[string]*primaryCacheMeta
+	loaded     map[string]bool
 	prefetchMu sync.Mutex
 }
 
@@ -534,7 +534,7 @@ func (c *primaryCacheStore) commitArchive(g Game, key, tmpPath string, info game
 	}
 	ts := now()
 	m := &primaryCacheMeta{
-		Files: map[string]primaryCacheFileMeta{},
+		Files:  map[string]primaryCacheFileMeta{},
 		Pinned: pinned, Complete: true, Archive: true,
 		ArchiveMeta: &primaryCacheFileMeta{Size: info.Size, ModTime: info.ModTime.Unix(), ETag: info.ETag, CachedAt: ts, LastAccess: ts},
 	}
@@ -648,13 +648,13 @@ type PrimaryCacheEntryView struct {
 }
 
 type PrimaryCacheState struct {
-	AutoCache  bool                    `json:"auto_cache"`
-	MaxMB      int                     `json:"max_mb"`
-	CacheDir   string                  `json:"cache_dir"`
-	TotalBytes int64                   `json:"total_bytes"`
-	AutoBytes  int64                   `json:"auto_bytes"`
-	PinnedBytes int64                  `json:"pinned_bytes"`
-	Entries    []PrimaryCacheEntryView `json:"entries"`
+	AutoCache   bool                    `json:"auto_cache"`
+	MaxMB       int                     `json:"max_mb"`
+	CacheDir    string                  `json:"cache_dir"`
+	TotalBytes  int64                   `json:"total_bytes"`
+	AutoBytes   int64                   `json:"auto_bytes"`
+	PinnedBytes int64                   `json:"pinned_bytes"`
+	Entries     []PrimaryCacheEntryView `json:"entries"`
 }
 
 func cacheEntryView(m *primaryCacheMeta) PrimaryCacheEntryView {
