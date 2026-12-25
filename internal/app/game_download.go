@@ -49,21 +49,23 @@ func (a *App) handleAdminDownloadGame(w http.ResponseWriter, r *http.Request, ad
 	if format == "" {
 		format = "zip"
 	}
+	if format != "zip" && format != "rmopk" && format != "pack" {
+		writeError(w, 400, "不支持的下载格式（可用 zip / rmopk）")
+		return
+	}
+	if rawArchiveRequested(r) {
+		a.streamGameRawArchiveDownload(w, r, g, admin)
+		return
+	}
 	switch format {
 	case "zip":
 		a.streamGameZipDownload(w, r, g, admin)
 	case "rmopk", "pack":
-		if rawPackRequested(r) {
-			a.streamGameRawPackDownload(w, r, g, admin)
-			return
-		}
 		a.streamGamePackDownload(w, r, g, admin)
-	default:
-		writeError(w, 400, "不支持的下载格式（可用 zip / rmopk）")
 	}
 }
 
-func rawPackRequested(r *http.Request) bool {
+func rawArchiveRequested(r *http.Request) bool {
 	switch strings.ToLower(strings.TrimSpace(r.URL.Query().Get("raw"))) {
 	case "1", "true", "yes":
 		return true
@@ -71,11 +73,12 @@ func rawPackRequested(r *http.Request) bool {
 	return false
 }
 
-// packSourceForGame resolves the underlying .rmopk file for a pack-stored game
-// so it can be streamed directly without re-packing.
-func (a *App) packSourceForGame(g Game) (packSource, error) {
-	if normalizeStorageKind(g.StorageKind) != storageKindPack() {
-		return nil, fmt.Errorf("游戏不是 .rmopk 压缩包")
+// archiveSourceForGame resolves the underlying archive file for an
+// archive-stored game (.rmopk / .tar / .zip / .7z) so it can be streamed
+// directly without re-packing.
+func (a *App) archiveSourceForGame(g Game) (packSource, error) {
+	if !isArchiveStorageKind(g.StorageKind) {
+		return nil, fmt.Errorf("游戏不是压缩包/归档存储，无法直接下载原始文件")
 	}
 	root := strings.TrimSpace(g.RootPath)
 	if root == "" {
@@ -122,8 +125,8 @@ func (a *App) packSourceForGame(g Game) (packSource, error) {
 	return newLocalPackSource(root), nil
 }
 
-func (a *App) streamGameRawPackDownload(w http.ResponseWriter, r *http.Request, g Game, admin User) {
-	src, err := a.packSourceForGame(g)
+func (a *App) streamGameRawArchiveDownload(w http.ResponseWriter, r *http.Request, g Game, admin User) {
+	src, err := a.archiveSourceForGame(g)
 	if err != nil {
 		if isStorageUnavailable(err) || errors.Is(err, errGameFileNotFound) || errors.Is(err, errStorageBackendNotFound) || errors.Is(err, errStorageBackendDisabled) {
 			a.writeGameDownloadError(w, err)
@@ -144,8 +147,10 @@ func (a *App) streamGameRawPackDownload(w http.ResponseWriter, r *http.Request, 
 		return
 	}
 	defer body.Close()
+	ext := archiveStorageExt(g.StorageKind)
+	filename := g.Key + ext
 	w.Header().Set("Content-Type", "application/octet-stream")
-	w.Header().Set("Content-Disposition", fmt.Sprintf(`attachment; filename="%s.rmopk"`, g.Key))
+	w.Header().Set("Content-Disposition", fmt.Sprintf(`attachment; filename="%s"`, filename))
 	w.Header().Set("Content-Length", strconv.FormatInt(meta.Size, 10))
 	w.Header().Set("Cache-Control", "no-store")
 	w.Header().Set("X-Content-Type-Options", "nosniff")
@@ -156,10 +161,10 @@ func (a *App) streamGameRawPackDownload(w http.ResponseWriter, r *http.Request, 
 	writer := a.streamingGameWriter(w)
 	w.WriteHeader(200)
 	if _, err := io.Copy(writer, body); err != nil {
-		log.Printf("raw game pack download stream failed for %s: %v", g.Key, err)
+		log.Printf("raw game archive download stream failed for %s: %v", g.Key, err)
 		return
 	}
-	a.audit(r, &admin, "", "game_download", fmt.Sprintf("%s（原始 .rmopk）", g.Name))
+	a.audit(r, &admin, "", "game_download", fmt.Sprintf("%s（原始 %s）", g.Name, ext))
 }
 
 func (a *App) writeGameDownloadError(w http.ResponseWriter, err error) {

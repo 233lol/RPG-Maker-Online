@@ -64,15 +64,35 @@ func TestAdminDownloadExistingPackDirectly(t *testing.T) {
 	if res.StatusCode != 200 || !bytes.Equal(got, raw) {
 		t.Fatalf("raw pack status=%d body len=%d want %d", res.StatusCode, len(got), len(raw))
 	}
-	// Requesting raw download for a non-pack game is rejected cleanly.
+	// Other archive kinds (zip/tar/7z) can also stream their original file.
+	zipPath := filepath.Join(t.TempDir(), "existing.zip")
+	zipRaw := []byte("PK\x03\x04raw-zip-archive-bytes")
+	if err := os.WriteFile(zipPath, zipRaw, 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := env.store.db.Exec(`UPDATE games SET storage_kind='zip', root_path=? WHERE id=?`, zipPath, env.game.ID); err != nil {
+		t.Fatal(err)
+	}
+	env.store.invalidateGameCache()
+	res = env.request(http.MethodGet, "localhost", base, nil, cookie, nil)
+	got, err = io.ReadAll(res.Body)
+	res.Body.Close()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if res.StatusCode != 200 || !bytes.Equal(got, zipRaw) ||
+		!strings.Contains(res.Header.Get("Content-Disposition"), env.game.Key+".zip") {
+		t.Fatalf("raw zip archive status=%d headers=%v body=%q", res.StatusCode, res.Header, got)
+	}
+	// Requesting raw download for a non-archive game is rejected cleanly.
 	if _, err := env.store.db.Exec(`UPDATE games SET storage_kind='local' WHERE id=?`, env.game.ID); err != nil {
 		t.Fatal(err)
 	}
 	env.store.invalidateGameCache()
 	res = env.request(http.MethodGet, "localhost", base, nil, cookie, nil)
 	body := readBody(t, res)
-	if res.StatusCode != 400 || !strings.Contains(body, ".rmopk") {
-		t.Fatalf("raw download non-pack status=%d body=%s", res.StatusCode, body)
+	if res.StatusCode != 400 || !strings.Contains(body, "归档") {
+		t.Fatalf("raw download non-archive status=%d body=%s", res.StatusCode, body)
 	}
 }
 

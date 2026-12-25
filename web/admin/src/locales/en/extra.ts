@@ -421,7 +421,7 @@ export const enExtra: Record<string, string> = {
   "按下方选项重新打包为自定义 .rmopk 单文件包下载，不会修改原文件。":
     "Repack the game using the options below into a single custom .rmopk package download without modifying the original files.",
   开始下载: "Start download",
-  "直接下载现有 .rmopk（不重新打包）": "Download the existing .rmopk directly (no repack)",
-  "将直接流式发送当前 .rmopk 文件，忽略压缩模式、分块大小与压缩级别选项。":
-    "The existing .rmopk file is streamed as-is; compression mode, chunk size and compression level are ignored.",
+  "直接下载原始压缩包（不重新打包）": "Download the original archive directly (no repack)",
+  "将直接流式发送当前压缩包/归档文件，忽略格式、压缩模式、分块大小与压缩级别选项。":
+    "The current archive file is streamed as-is; format, compression mode, chunk size and compression level are ignored.",
 };
