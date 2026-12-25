@@ -290,6 +290,65 @@ func TestPrimaryCacheLimitSkipsOversizeAndEvictsOldest(t *testing.T) {
 	}
 }
 
+func TestPrimaryCacheRevalidatesSourceAndRefreshClearsCache(t *testing.T) {
+	env := newTestEnv(t)
+	env.setupAndRegister()
+	backend, fake := setupS3PrimaryBackendForTest(t, env)
+	indexOld := `<!doctype html><html><head><title>OLD-CONTENT-AA</title></head><body><script src="js/rpg_core.js"></script></body></html>`
+	seed := map[string]string{
+		"package.json":     `{"name":"revalidate","version":"1.0.0"}`,
+		"index.html":       indexOld,
+		"js/rpg_core.js":   "window.RPGMAKER_NAME='MV';",
+		"js/plugin.js":     "console.log('plugin');",
+		"data/System.json": `{"gameTitle":"Revalidate Game"}`,
+	}
+	for rel, content := range seed {
+		fake.put("rmo/RevalidateGame/"+rel, []byte(content))
+	}
+	g, _, err := env.app.RegisterGameWithBackend("s3://cache-bucket/rmo/RevalidateGame", backend.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	setPrimaryCacheSettingsForTest(t, env, true, 64)
+	rt := issueRuntimeCookieForTest(t, env, g)
+	getIndex := func() string {
+		t.Helper()
+		res := env.request(http.MethodGet, g.Key+".localhost", "/", nil, []*http.Cookie{rt}, nil)
+		body := readBody(t, res)
+		if res.StatusCode != 200 {
+			t.Fatalf("index status=%d body=%s", res.StatusCode, body)
+		}
+		return body
+	}
+	if body := getIndex(); !strings.Contains(body, "OLD-CONTENT-AA") {
+		t.Fatalf("initial index body = %s", body)
+	}
+	if status := gameCacheStatusForTest(t, env, g.ID); status["cached"] != true {
+		t.Fatalf("expected cached entry, got %+v", status)
+	}
+
+	// Update the remote file (same size) and expire the validation window.
+	indexNew := strings.Replace(indexOld, "OLD-CONTENT-AA", "NEW-CONTENT-BB", 1)
+	fake.put("rmo/RevalidateGame/index.html", []byte(indexNew))
+	key := primaryCacheKeyForGame(g)
+	env.app.primaryCache.mu.Lock()
+	env.app.primaryCache.validated[key] = 0
+	env.app.primaryCache.mu.Unlock()
+	env.app.clearGameCaches()
+	if body := getIndex(); !strings.Contains(body, "NEW-CONTENT-BB") {
+		t.Fatalf("stale cached index still served: %s", body)
+	}
+
+	// RefreshGame drops the primary cache for the game so it is rebuilt only
+	// from the current source content.
+	if _, err := env.app.RefreshGame(g.ID); err != nil {
+		t.Fatal(err)
+	}
+	if status := gameCacheStatusForTest(t, env, g.ID); status["cached"] != false {
+		t.Fatalf("RefreshGame did not clear primary cache: %+v", status)
+	}
+}
+
 func TestPrimaryCacheSettingsPersistAndClear(t *testing.T) {
 	env := newTestEnv(t)
 	env.setupAndRegister()

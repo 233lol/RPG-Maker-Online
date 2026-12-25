@@ -1299,6 +1299,9 @@ func (a *App) RefreshGame(id int64) (Game, error) {
 	if err != nil {
 		return g, err
 	}
+	if a.primaryCache != nil {
+		a.primaryCache.removeForGame(id)
+	}
 	var meta scannedMeta
 	var ok bool
 	var absWeb, webPrefix string

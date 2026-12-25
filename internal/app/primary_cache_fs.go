@@ -8,6 +8,7 @@ import (
 	"os"
 	"strings"
 	"sync"
+	"time"
 )
 
 // primaryCachedStorageFor returns a cache-aware filesystem when g lives on the
@@ -22,9 +23,12 @@ func (a *App) primaryCachedStorageFor(g Game) (gameFS, bool, error) {
 	kind := normalizeStorageKind(g.StorageKind)
 	webPrefix := gameWebPrefix(g)
 	if isArchiveStorageKind(kind) {
-		if path, found := a.primaryCache.cachedArchivePath(key); found {
+		ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+		cachedPath, found := a.cachedValidArchivePath(ctx, key, g)
+		cancel()
+		if found {
 			fileLimit := int64(localPackCacheFileLimit)
-			return newArchiveGameFSForKind(kind, newLocalPackSource(path), a.packCache, webPrefix, fileLimit), true, nil
+			return newArchiveGameFSForKind(kind, newLocalPackSource(cachedPath), a.packCache, webPrefix, fileLimit), true, nil
 		}
 		if a.primaryCacheAuto() {
 			src := &cachedPackSource{app: a, g: g, key: key}
@@ -61,6 +65,71 @@ func (p *primaryCachedGameFS) cachedFile(rel string) (string, gameFileInfo, bool
 		return "", gameFileInfo{}, false
 	}
 	return path, cacheFileInfo(fm), true
+}
+
+// cachedFileValid returns a cached file only after periodically checking its
+// size/ETag against the origin backend. If the origin is offline the cached
+// copy is still served so pinned/automatic caches keep working offline.
+func (p *primaryCachedGameFS) cachedFileValid(ctx context.Context, rel string) (string, gameFileInfo, bool) {
+	path, info, ok := p.cachedFile(rel)
+	if !ok {
+		return "", gameFileInfo{}, false
+	}
+	c := p.app.primaryCache
+	if c == nil || !c.beginValidation(p.key) {
+		return path, info, true
+	}
+	origin, err := p.origin()
+	if err != nil {
+		return path, info, true
+	}
+	originInfo, err := origin.Stat(ctx, rel)
+	if err != nil {
+		if errors.Is(err, errGameFileNotFound) {
+			c.removeKey(p.key)
+			return "", gameFileInfo{}, false
+		}
+		return path, info, true
+	}
+	if originInfo.Size != info.Size || (info.ETag != "" && originInfo.ETag != "" && originInfo.ETag != info.ETag) {
+		c.removeKey(p.key)
+		return "", gameFileInfo{}, false
+	}
+	c.markValidated(p.key)
+
+	return path, info, true
+}
+
+func (a *App) cachedValidArchivePath(ctx context.Context, key string, g Game) (string, bool) {
+	if a.primaryCache == nil {
+		return "", false
+	}
+	path, ok := a.primaryCache.cachedArchivePath(key)
+	if !ok {
+		return "", false
+	}
+	if !a.primaryCache.beginValidation(key) {
+		return path, true
+	}
+	meta, ok := a.primaryCache.archiveMetaInfo(key)
+	if !ok {
+		a.primaryCache.removeKey(key)
+		return "", false
+	}
+	origin, err := a.originArchivePackSource(g)
+	if err != nil {
+		return path, true
+	}
+	srcMeta, err := origin.ReadMeta(ctx)
+	if err != nil {
+		return path, true
+	}
+	if srcMeta.Size != meta.Size || (meta.ETag != "" && srcMeta.ETag != "" && srcMeta.ETag != meta.ETag) {
+		a.primaryCache.removeKey(key)
+		return "", false
+	}
+	a.primaryCache.markValidated(key)
+	return path, true
 }
 
 func openCachedRange(path string, info gameFileInfo, offset, length int64) (io.ReadCloser, gameFileInfo, error) {
@@ -117,7 +186,7 @@ func (p *primaryCachedGameFS) Stat(ctx context.Context, rel string) (gameFileInf
 	if _, ok := cleanGameRel(rel); !ok {
 		return gameFileInfo{}, errGameFileNotFound
 	}
-	if _, info, ok := p.cachedFile(rel); ok {
+	if _, info, ok := p.cachedFileValid(ctx, rel); ok {
 		return info, nil
 	}
 	origin, err := p.origin()
@@ -131,7 +200,7 @@ func (p *primaryCachedGameFS) Open(ctx context.Context, rel string, offset, leng
 	if _, ok := cleanGameRel(rel); !ok {
 		return nil, gameFileInfo{}, errGameFileNotFound
 	}
-	if path, info, ok := p.cachedFile(rel); ok {
+	if path, info, ok := p.cachedFileValid(ctx, rel); ok {
 		if rc, info, err := openCachedRange(path, info, offset, length); err == nil {
 			return rc, info, nil
 		}
@@ -159,7 +228,7 @@ func (p *primaryCachedGameFS) ReadFile(ctx context.Context, rel string, limit in
 	if _, ok := cleanGameRel(rel); !ok {
 		return nil, errGameFileNotFound
 	}
-	if path, _, ok := p.cachedFile(rel); ok {
+	if path, _, ok := p.cachedFileValid(ctx, rel); ok {
 		if data, err := readCachedFileBytes(path, limit); err == nil {
 			return data, nil
 		}
@@ -191,7 +260,7 @@ func (p *primaryCachedGameFS) ReadFileForServing(ctx context.Context, rel string
 	if _, ok := cleanGameRel(rel); !ok {
 		return nil, gameFileInfo{}, errGameFileNotFound
 	}
-	if path, info, ok := p.cachedFile(rel); ok {
+	if path, info, ok := p.cachedFileValid(ctx, rel); ok {
 		if limit <= 0 || info.Size > limit {
 			return nil, info, nil
 		}
@@ -354,7 +423,7 @@ func (s *cachedPackSource) CacheFiles() bool      { return true }
 func (s *cachedPackSource) ReadAheadBlocks() bool { return false }
 
 func (s *cachedPackSource) ensure(ctx context.Context) (packSource, error) {
-	if path, ok := s.app.primaryCache.cachedArchivePath(s.key); ok {
+	if path, ok := s.app.cachedValidArchivePath(ctx, s.key, s.g); ok {
 		return newLocalPackSource(path), nil
 	}
 	origin, err := s.app.originArchivePackSource(s.g)
@@ -374,7 +443,7 @@ func (s *cachedPackSource) ensure(ctx context.Context) (packSource, error) {
 	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	if path, ok := s.app.primaryCache.cachedArchivePath(s.key); ok {
+	if path, ok := s.app.cachedValidArchivePath(ctx, s.key, s.g); ok {
 		return newLocalPackSource(path), nil
 	}
 	if err := os.MkdirAll(s.app.primaryCache.root, 0o755); err != nil {

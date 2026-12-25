@@ -21,6 +21,9 @@ const (
 	settingPrimaryCacheAuto  = "primary_cache_auto"
 	settingPrimaryCacheMaxMB = "primary_cache_max_mb"
 	defaultPrimaryCacheMaxMB = 1024
+	// primaryCacheRevalidateTTL bounds how long a cached file/archive may be
+	// served without comparing its metadata against the origin backend.
+	primaryCacheRevalidateTTL = 60
 )
 
 type primaryCacheFileMeta struct {
@@ -56,15 +59,48 @@ type primaryCacheStore struct {
 	root       string
 	metas      map[string]*primaryCacheMeta
 	loaded     map[string]bool
+	validated  map[string]int64
 	prefetchMu sync.Mutex
 }
 
 func newPrimaryCacheStore(root string) *primaryCacheStore {
 	return &primaryCacheStore{
-		root:   root,
-		metas:  map[string]*primaryCacheMeta{},
-		loaded: map[string]bool{},
+		root:      root,
+		metas:     map[string]*primaryCacheMeta{},
+		loaded:    map[string]bool{},
+		validated: map[string]int64{},
 	}
+}
+
+// beginValidation returns true when the cached source metadata should be
+// rechecked against the origin backend for key.
+func (c *primaryCacheStore) beginValidation(key string) bool {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	ts, ok := c.validated[key]
+	if ok && now()-ts < primaryCacheRevalidateTTL {
+		return false
+	}
+	return true
+}
+
+func (c *primaryCacheStore) markValidated(key string) {
+	c.mu.Lock()
+	if c.validated == nil {
+		c.validated = map[string]int64{}
+	}
+	c.validated[key] = now()
+	c.mu.Unlock()
+}
+
+func (c *primaryCacheStore) archiveMetaInfo(key string) (primaryCacheFileMeta, bool) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	m := c.loadMetaLocked(key)
+	if m == nil || !m.Archive || m.ArchiveMeta == nil {
+		return primaryCacheFileMeta{}, false
+	}
+	return *m.ArchiveMeta, true
 }
 
 func (c *primaryCacheStore) dir(key string) string {
@@ -197,6 +233,7 @@ func (c *primaryCacheStore) removeDirLocked(key string) {
 	_ = os.RemoveAll(c.dir(key))
 	delete(c.metas, key)
 	delete(c.loaded, key)
+	delete(c.validated, key)
 }
 
 // enforceLimitLocked evicts unpinned cache entries (or, for the entry currently
@@ -439,6 +476,10 @@ func (a *App) primaryCachePutFile(g Game, key, rel string, data []byte, info gam
 	}
 	c.touchMetaLocked(m, key, g)
 	c.recalcMetaLocked(m)
+	if c.validated == nil {
+		c.validated = map[string]int64{}
+	}
+	c.validated[key] = ts
 	if err := c.saveMetaLocked(key, m); err != nil {
 		log.Printf("primary cache save meta %s: %v", key, err)
 	}
@@ -511,6 +552,10 @@ func (c *primaryCacheStore) commitFileTemp(key string, g Game, rel, tmpPath stri
 	}
 	c.touchMetaLocked(m, key, g)
 	c.recalcMetaLocked(m)
+	if c.validated == nil {
+		c.validated = map[string]int64{}
+	}
+	c.validated[key] = ts
 	if err := c.saveMetaLocked(key, m); err != nil {
 		return err
 	}
@@ -540,6 +585,10 @@ func (c *primaryCacheStore) commitArchive(g Game, key, tmpPath string, info game
 	}
 	c.touchMetaLocked(m, key, g)
 	c.recalcMetaLocked(m)
+	if c.validated == nil {
+		c.validated = map[string]int64{}
+	}
+	c.validated[key] = ts
 	if err := c.saveMetaLocked(key, m); err != nil {
 		return err
 	}
@@ -552,6 +601,7 @@ func (c *primaryCacheStore) commitArchive(g Game, key, tmpPath string, info game
 func (c *primaryCacheStore) removeKey(key string) {
 	c.mu.Lock()
 	c.removeDirLocked(key)
+	delete(c.validated, key)
 	c.mu.Unlock()
 }
 
