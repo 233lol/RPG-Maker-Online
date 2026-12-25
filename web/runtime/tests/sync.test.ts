@@ -1105,6 +1105,21 @@ test("auto merge rejects incompatible inputs and merges CRLF and one-sided edits
     );
     assert.equal(insertInReplace, null);
 
+    // Boundary insertions sharing the start of a replaced/deleted block must be
+    // preserved when splice applies the block change first.
+    const insertAtReplaceStart = await base(enc("a\nb\nc\n"), enc("X\na\nb\nc\n"), () =>
+      fakeResponse(200, enc("C2\nb\nc\n"), { "X-RMO-Version": "2" })
+    );
+    assert.equal(new TextDecoder().decode(insertAtReplaceStart.mergedBytes), "X\nC2\nb\nc\n");
+    const replaceAtInsertStart = await base(enc("a\nb\nc\n"), enc("L\nb\nc\n"), () =>
+      fakeResponse(200, enc("S\na\nb\nc\n"), { "X-RMO-Version": "2" })
+    );
+    assert.equal(new TextDecoder().decode(replaceAtInsertStart.mergedBytes), "S\nL\nb\nc\n");
+    const insertAtDeleteStart = await base(enc("a\nb\nc\n"), enc("X\na\nb\nc\n"), () =>
+      fakeResponse(200, enc("b\nc\n"), { "X-RMO-Version": "2" })
+    );
+    assert.equal(new TextDecoder().decode(insertAtDeleteStart.mergedBytes), "X\nb\nc\n");
+
     // Non-conflicting edge cases: missing local/base inputs.
     const onlyBaseSyncer = new Syncer({ apiBase: "/_rmo/api" }, new VirtualFS("/rpg", "/rpg/www", [], () => null), [], []);
     assert.equal(await (onlyBaseSyncer as any).tryAutoMergeWithServer("none.rpgsave", 1), null);

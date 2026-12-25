@@ -1168,7 +1168,10 @@ export class Syncer {
       else overlap = lh.start < sh.end && sh.start < lh.end;
       if (overlap) return null;
     }
-    changes.sort((a, b) => b.start - a.start);
+    // Apply changes from bottom to top so earlier offsets stay valid. At the
+    // same start index, apply replacements/deletions before insertions so a
+    // boundary insertion is not swallowed by splice(start, end-start, ...).
+    changes.sort((a, b) => b.start - a.start || b.end - b.start - (a.end - a.start));
     const merged = baseLines.slice();
     for (const h of changes) merged.splice(h.start, h.end - h.start, ...h.lines);
     const mergedText = merged.join(newline);
