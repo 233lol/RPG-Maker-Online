@@ -30,6 +30,19 @@ export function installAudioUnlock(win: any, doc: any, getHint: () => AudioHintT
   const pendingMedia: any[] = [];
   let gestureSeen = false;
 
+  const pruneContexts = () => {
+    for (let i = contexts.length - 1; i >= 0; i--) {
+      const ctx = contexts[i];
+      if (!ctx || ctx.state !== "closed") continue;
+      try {
+        if (typeof ctx.removeEventListener === "function") ctx.removeEventListener("statechange", pruneContexts);
+      } catch {
+        /* ignore */
+      }
+      contexts.splice(i, 1);
+    }
+  };
+
   const swallow = (p: any) => {
     if (p && typeof p.then === "function") {
       try {
@@ -108,7 +121,13 @@ export function installAudioUnlock(win: any, doc: any, getHint: () => AudioHintT
       const WrappedAudioContext: any = function (this: any, ...args: any[]) {
         const ctx = new OrigAudioContext(...args);
         try {
+          pruneContexts();
           contexts.push(ctx);
+          try {
+            if (typeof ctx.addEventListener === "function") ctx.addEventListener("statechange", pruneContexts);
+          } catch {
+            /* ignore */
+          }
           // If activation already happened, lazily-created contexts should not
           // stay suspended forever waiting for another gesture.
           if (gestureSeen) tryResume(ctx);
@@ -130,7 +149,10 @@ export function installAudioUnlock(win: any, doc: any, getHint: () => AudioHintT
     /* ignore */
   }
 
-  const isLocked = () => pendingMedia.length > 0 || contexts.some((ctx) => !!ctx && ctx.state !== "running" && ctx.state !== "closed");
+  const isLocked = () => {
+    pruneContexts();
+    return pendingMedia.length > 0 || contexts.some((ctx) => !!ctx && ctx.state !== "running" && ctx.state !== "closed");
+  };
 
   const hideIfRunning = () => {
     if (!isLocked()) {
@@ -144,6 +166,7 @@ export function installAudioUnlock(win: any, doc: any, getHint: () => AudioHintT
 
   const unlock = () => {
     gestureSeen = true;
+    pruneContexts();
     for (const ctx of contexts) {
       tryResume(ctx);
       kick(ctx);

@@ -110,6 +110,42 @@ test("audio unlock keeps retrying on later gestures and newly created contexts",
   assert.equal((second as any).state, "running");
 });
 
+test("audio unlock drops closed AudioContexts instead of leaking them", () => {
+  const { doc, win, hint } = makeEnv();
+  class FakeAudioContext {
+    state = "suspended";
+    listeners = new Set<Function>();
+    addEventListener(type: string, fn: Function) {
+      if (type === "statechange") this.listeners.add(fn);
+    }
+    removeEventListener(type: string, fn: Function) {
+      if (type === "statechange") this.listeners.delete(fn);
+    }
+    close() {
+      this.state = "closed";
+      for (const fn of this.listeners) fn();
+    }
+    resume() {
+      this.state = "running";
+      return Promise.resolve();
+    }
+  }
+  win.AudioContext = FakeAudioContext;
+  const handle = installAudioUnlock(win, doc, () => hint);
+  const first = new win.AudioContext();
+  const second = new win.AudioContext();
+  assert.equal(handle.contexts.length, 2);
+  first.close();
+  assert.equal(handle.contexts.length, 1, "closed context removed on statechange");
+  assert.equal(handle.contexts[0], second);
+  // A context that closed without emitting statechange is pruned lazily.
+  second.state = "closed";
+  assert.equal(handle.isLocked(), false);
+  assert.equal(handle.contexts.length, 0);
+  doc.fire("touchend");
+  assert.equal(handle.contexts.length, 0);
+});
+
 test("blocked HTMLMediaElement.play is retried after a gesture and hint tracks state", async () => {
   const { doc, win, timeouts, intervals, hint, flush } = makeEnv();
   class FakeMedia {
