@@ -6,6 +6,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 )
@@ -270,6 +271,109 @@ func TestTOTPEnrollmentAndLoginFlow(t *testing.T) {
 	decode(res, &direct)
 	if direct.TOTPRequired || direct.User["username"] != "admin" {
 		t.Fatalf("unexpected login after disable: %+v", direct)
+	}
+}
+
+func TestTOTPConcurrentChallengeAndRecoveryAreSingleUse(t *testing.T) {
+	env := newTestEnv(t)
+	env.setupAndRegister()
+	admin, err := env.store.GetUserByUsername("admin")
+	if err != nil {
+		t.Fatal(err)
+	}
+	secret := "GEZDGNBVGY3TQOJQGEZDGNBVGY3TQOJQ"
+	codes, hashes, err := generateRecoveryCodes()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := env.store.SetUserTOTPSecret(admin.ID, secret); err != nil {
+		t.Fatal(err)
+	}
+	if err := env.store.EnableUserTOTP(admin.ID, hashes, 0); err != nil {
+		t.Fatal(err)
+	}
+	headers := map[string]string{"Content-Type": "application/json", "Origin": "http://localhost"}
+	concurrentLogin := func(challenges []string, code string) (statuses []int, sessionCookies int) {
+		t.Helper()
+		start := make(chan struct{})
+		var wg sync.WaitGroup
+		results := make([]*http.Response, len(challenges))
+		bodies := make([][]byte, len(challenges))
+		for i, ch := range challenges {
+			bodies[i] = jsonBody(t, map[string]string{"challenge": ch, "code": code})
+		}
+		for i := range challenges {
+			wg.Add(1)
+			go func(i int) {
+				defer wg.Done()
+				<-start
+				results[i] = env.request(http.MethodPost, "localhost", "/api/v1/login/totp", bodies[i], nil, headers)
+			}(i)
+		}
+		close(start)
+		wg.Wait()
+		for _, res := range results {
+			statuses = append(statuses, res.StatusCode)
+			if findCookie(res.Cookies(), sessionCookie) != nil {
+				sessionCookies++
+			}
+			res.Body.Close()
+		}
+		return statuses, sessionCookies
+	}
+
+	// One recovery code cannot be consumed twice across two concurrent challenges.
+	recoveryChallenges := []string{"recovery-a", "recovery-b"}
+	for _, ch := range recoveryChallenges {
+		if err := env.store.CreateLoginChallenge(sha256hex(ch), admin.ID, 5*time.Minute); err != nil {
+			t.Fatal(err)
+		}
+	}
+	statuses, sessions := concurrentLogin(recoveryChallenges, strings.ToLower(codes[0]))
+	if sessions != 1 {
+		t.Fatalf("concurrent recovery statuses=%v sessions=%d, want 1", statuses, sessions)
+	}
+	okCount := 0
+	for _, s := range statuses {
+		if s == http.StatusOK {
+			okCount++
+		}
+	}
+	if okCount != 1 {
+		t.Fatalf("concurrent recovery statuses=%v, want exactly one 200", statuses)
+	}
+	totpState, err := env.store.GetUserTOTP(admin.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := len(strings.Split(totpState.Recovery, ",")); got != len(codes)-1 {
+		t.Fatalf("recovery hashes remaining=%d, want %d", got, len(codes)-1)
+	}
+
+	// The same challenge cannot be completed twice concurrently.
+	if err := env.store.CreateLoginChallenge(sha256hex("totp-shared"), admin.ID, 5*time.Minute); err != nil {
+		t.Fatal(err)
+	}
+	code, err := totpCodeAt(secret, time.Now())
+	if err != nil {
+		t.Fatal(err)
+	}
+	statuses, sessions = concurrentLogin([]string{"totp-shared", "totp-shared"}, code)
+	if sessions != 1 {
+		t.Fatalf("concurrent challenge statuses=%v sessions=%d, want 1", statuses, sessions)
+	}
+	okCount = 0
+	for _, s := range statuses {
+		if s == http.StatusOK {
+			okCount++
+		}
+	}
+	if okCount != 1 {
+		t.Fatalf("concurrent challenge statuses=%v, want exactly one 200", statuses)
+	}
+	// The challenge row is consumed.
+	if _, err := env.store.GetLoginChallenge(sha256hex("totp-shared")); err != errNotFound {
+		t.Fatalf("challenge after concurrent login err=%v, want errNotFound", err)
 	}
 }
 

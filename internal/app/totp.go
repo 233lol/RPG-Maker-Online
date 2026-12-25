@@ -74,9 +74,136 @@ func (s *Store) EnableUserTOTP(userID int64, recovery string, counter int64) err
 	return err
 }
 
-func (s *Store) UpdateUserTOTPRecovery(userID int64, recovery string) error {
-	_, err := s.db.Exec(`UPDATE users SET totp_recovery=? WHERE id=?`, recovery, userID)
-	return err
+func (s *Store) ConsumeUserTOTPRecovery(userID int64, code string) (bool, error) {
+	consumed := false
+	err := s.withTx(func(tx *sql.Tx) error {
+		if err := s.lockUserTx(tx, userID); err != nil {
+			return err
+		}
+		var stored string
+		var enabled int
+		err := tx.QueryRow(`SELECT totp_enabled,totp_recovery FROM users WHERE id=?`, userID).Scan(&enabled, &stored)
+		if errors.Is(err, sql.ErrNoRows) {
+			return nil
+		}
+		if err != nil {
+			return err
+		}
+		if enabled == 0 {
+			return nil
+		}
+		remaining, ok := consumeRecoveryCode(stored, code)
+		if !ok {
+			return nil
+		}
+		res, err := tx.Exec(`UPDATE users SET totp_recovery=? WHERE id=? AND totp_recovery=?`, remaining, userID, stored)
+		if err != nil {
+			return err
+		}
+		n, err := res.RowsAffected()
+		if err != nil {
+			return err
+		}
+		consumed = n > 0
+		return nil
+	})
+	if err != nil {
+		return false, err
+	}
+	return consumed, nil
+}
+
+var (
+	errTOTPChallengeInvalid = errors.New("login challenge invalid or consumed")
+	errTOTPCodeInvalid      = errors.New("totp or recovery code invalid")
+	errTOTPAccountDisabled  = errors.New("account disabled")
+	errTOTPNotEnabled       = errors.New("totp not enabled")
+)
+
+// ConsumeTOTPLogin verifies a login challenge and its TOTP/recovery code in a
+// single transaction: only one concurrent request can consume the challenge
+// and a recovery code, and any failure rolls back both.
+func (s *Store) ConsumeTOTPLogin(challengeHash, code string) (userID int64, usedRecovery bool, err error) {
+	err = s.withTx(func(tx *sql.Tx) error {
+		var uid, expires int64
+		err := tx.QueryRow(`SELECT user_id,expires_at FROM login_challenges WHERE token_hash=?`, challengeHash).Scan(&uid, &expires)
+		if errors.Is(err, sql.ErrNoRows) {
+			return errTOTPChallengeInvalid
+		}
+		if err != nil {
+			return err
+		}
+		if expires < now() {
+			return errTOTPChallengeInvalid
+		}
+		if err := s.lockUserTx(tx, uid); err != nil {
+			return err
+		}
+		var secret, recovery string
+		var enabled, disabled int
+		var lastCounter int64
+		err = tx.QueryRow(`SELECT totp_secret,totp_enabled,totp_recovery,totp_last_counter,disabled FROM users WHERE id=?`, uid).
+			Scan(&secret, &enabled, &recovery, &lastCounter, &disabled)
+		if errors.Is(err, sql.ErrNoRows) {
+			return errTOTPChallengeInvalid
+		}
+		if err != nil {
+			return err
+		}
+		if disabled != 0 {
+			return errTOTPAccountDisabled
+		}
+		if enabled == 0 || secret == "" {
+			return errTOTPNotEnabled
+		}
+		matched := false
+		if len(code) == totpDigits && isAllDigits(code) {
+			if counter, ok := verifyTOTPCounter(secret, code, time.Now()); ok && counter > lastCounter {
+				res, err := tx.Exec(`UPDATE users SET totp_last_counter=? WHERE id=? AND totp_last_counter < ?`, counter, uid, counter)
+				if err != nil {
+					return err
+				}
+				n, err := res.RowsAffected()
+				if err != nil {
+					return err
+				}
+				matched = n > 0
+			}
+		} else if remaining, ok := consumeRecoveryCode(recovery, code); ok {
+			res, err := tx.Exec(`UPDATE users SET totp_recovery=? WHERE id=? AND totp_recovery=?`, remaining, uid, recovery)
+			if err != nil {
+				return err
+			}
+			n, err := res.RowsAffected()
+			if err != nil {
+				return err
+			}
+			if n > 0 {
+				matched = true
+				usedRecovery = true
+			}
+		}
+		if !matched {
+			return errTOTPCodeInvalid
+		}
+		res, err := tx.Exec(`DELETE FROM login_challenges WHERE token_hash=?`, challengeHash)
+		if err != nil {
+			return err
+		}
+		n, err := res.RowsAffected()
+		if err != nil {
+			return err
+		}
+		if n == 0 {
+			return errTOTPChallengeInvalid
+		}
+		userID = uid
+		return nil
+	})
+	if err != nil {
+		return 0, false, err
+	}
+	return userID, usedRecovery, nil
 }
 
 func (s *Store) DisableUserTOTP(userID int64) error {
@@ -322,34 +449,27 @@ func (a *App) handleLoginTOTP(w http.ResponseWriter, r *http.Request) {
 		writeError(w, 401, "该账号未启用两步验证")
 		return
 	}
-	usedRecovery := false
-	valid := false
-	if len(req.Code) == totpDigits && isAllDigits(req.Code) {
-		if counter, ok := verifyTOTPCounter(totp.Secret, req.Code, time.Now()); ok {
-			consumed, err := a.store.ConsumeUserTOTPCounter(u.ID, counter)
-			if err != nil {
-				writeError(w, 500, "数据库错误")
-				return
-			}
-			valid = consumed
+	userID, usedRecovery, err := a.store.ConsumeTOTPLogin(challengeHash, req.Code)
+	if err != nil {
+		switch {
+		case errors.Is(err, errTOTPCodeInvalid):
+			a.recordLoginFailures(ipKey, accountKey)
+			a.audit(r, &u, u.Username, "login_failed", "两步验证码错误")
+			writeError(w, 401, "两步验证码不正确")
+		case errors.Is(err, errTOTPChallengeInvalid):
+			writeError(w, 401, "登录验证已过期，请重新登录")
+		case errors.Is(err, errTOTPAccountDisabled):
+			a.audit(r, &u, u.Username, "login_failed", "账号已被禁用")
+			writeError(w, 403, "账号已被禁用")
+		case errors.Is(err, errTOTPNotEnabled):
+			writeError(w, 401, "该账号未启用两步验证")
+		default:
+			writeError(w, 500, "数据库错误")
 		}
-	} else if remaining, ok := consumeRecoveryCode(totp.Recovery, req.Code); ok {
-		if err := a.store.UpdateUserTOTPRecovery(u.ID, remaining); err != nil {
-			writeError(w, 500, "更新恢复码失败")
-			return
-		}
-		valid = true
-		usedRecovery = true
-	}
-	if !valid {
-		a.recordLoginFailures(ipKey, accountKey)
-		a.audit(r, &u, u.Username, "login_failed", "两步验证码错误")
-		writeError(w, 401, "两步验证码不正确")
 		return
 	}
-	_ = a.store.DeleteLoginChallenge(challengeHash)
 	a.clearLoginKeys(ipKey, accountKey)
-	a.startManagerSession(w, r, u.ID)
+	a.startManagerSession(w, r, userID)
 	detail := requestUserAgent(r) + "（两步验证）"
 	if usedRecovery {
 		detail = requestUserAgent(r) + "（恢复码）"
