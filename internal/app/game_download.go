@@ -9,8 +9,27 @@ import (
 	"log"
 	"net/http"
 	"os"
+	"path"
 	"strings"
 )
+
+// storedZipExts lists extensions whose content is already compressed or
+// encrypted, so deflating them again wastes CPU and rarely shrinks the output.
+var storedZipExts = map[string]struct{}{
+	".png": {}, ".jpg": {}, ".jpeg": {}, ".gif": {}, ".webp": {}, ".avif": {}, ".ico": {},
+	".rpgmvp": {}, ".rpgmvo": {}, ".rpgmvm": {}, ".png_": {}, ".ogg_": {}, ".m4a_": {}, ".webp_": {},
+	".mp3": {}, ".ogg": {}, ".oga": {}, ".m4a": {}, ".aac": {}, ".opus": {}, ".flac": {},
+	".mp4": {}, ".m4v": {}, ".webm": {}, ".mov": {}, ".mkv": {},
+	".zip": {}, ".7z": {}, ".rar": {}, ".gz": {}, ".tgz": {}, ".bz2": {}, ".xz": {}, ".zst": {}, ".br": {},
+	".woff": {}, ".woff2": {},
+}
+
+func zipMethodForName(name string) uint16 {
+	if _, ok := storedZipExts[strings.ToLower(path.Ext(name))]; ok {
+		return zip.Store
+	}
+	return zip.Deflate
+}
 
 // handleAdminDownloadGame streams a game either as a standard runtime-file zip
 // archive or repacked into the custom .rmopk package format with caller-chosen
@@ -104,7 +123,7 @@ func (a *App) streamGameZipDownload(w http.ResponseWriter, r *http.Request, g Ga
 			failErr = true
 			break
 		}
-		hdr := &zip.FileHeader{Name: f.name, Method: zip.Deflate}
+		hdr := &zip.FileHeader{Name: f.name, Method: zipMethodForName(f.name)}
 		hdr.Modified = info.ModTime
 		hdr.SetMode(0o644)
 		dst, err := zw.CreateHeader(hdr)

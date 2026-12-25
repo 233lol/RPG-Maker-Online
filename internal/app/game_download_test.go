@@ -12,6 +12,28 @@ import (
 	"testing"
 )
 
+func TestZipMethodForNameStoresAlreadyCompressedAssets(t *testing.T) {
+	cases := map[string]uint16{
+		"img/pictures/Title.PNG":      zip.Store,
+		"audio/bgm/theme.ogg":         zip.Store,
+		"movies/intro.mp4":            zip.Store,
+		"img/faces/Hero.rpgmvp":       zip.Store,
+		"audio/se/click.m4a_":         zip.Store,
+		"fonts/game.woff2":            zip.Store,
+		"js/rpg_core.js":              zip.Deflate,
+		"data/System.json":            zip.Deflate,
+		"maps/Map001.json":            zip.Deflate,
+		"js/plugins/plugin.js":        zip.Deflate,
+		"README.md":                   zip.Deflate,
+		"img/pictures/unknown.custom": zip.Deflate,
+	}
+	for name, want := range cases {
+		if got := zipMethodForName(name); got != want {
+			t.Errorf("zipMethodForName(%q) = %d, want %d", name, got, want)
+		}
+	}
+}
+
 func TestAdminDownloadGameZipAndPack(t *testing.T) {
 	env := newTestEnv(t)
 	env.setupAndRegister()
