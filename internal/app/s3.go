@@ -354,8 +354,10 @@ func (s *s3Service) ListAllObjects(ctx context.Context, bucket, prefix string) (
 	return out, nil
 }
 
-// DeleteObjects deletes the given keys in batches of 1000.
+// DeleteObjects deletes the given keys in batches of 1000. Per-key errors
+// returned by S3 (which still uses HTTP 200) are surfaced to the caller.
 func (s *s3Service) DeleteObjects(ctx context.Context, bucket string, keys []string) error {
+	var failed []string
 	for len(keys) > 0 {
 		n := len(keys)
 		if n > 1000 {
@@ -367,15 +369,46 @@ func (s *s3Service) DeleteObjects(ctx context.Context, bucket string, keys []str
 		for _, k := range batch {
 			ids = append(ids, types.ObjectIdentifier{Key: aws.String(k)})
 		}
-		_, err := s.client.DeleteObjects(ctx, &s3.DeleteObjectsInput{
+		out, err := s.client.DeleteObjects(ctx, &s3.DeleteObjectsInput{
 			Bucket: aws.String(bucket),
 			Delete: &types.Delete{Objects: ids, Quiet: aws.Bool(true)},
 		})
 		if err != nil {
 			return classifyS3Error(err)
 		}
+		for _, item := range out.Errors {
+			key := aws.ToString(item.Key)
+			code := aws.ToString(item.Code)
+			msg := aws.ToString(item.Message)
+			entry := key
+			if code != "" {
+				entry += " (" + code + ")"
+			}
+			if msg != "" {
+				entry += ": " + msg
+			}
+			failed = append(failed, entry)
+		}
+	}
+	if len(failed) > 0 {
+		shown := failed
+		if len(shown) > 5 {
+			shown = append(append([]string{}, shown[:5]...), fmt.Sprintf("... and %d more", len(failed)-5))
+		}
+		return fmt.Errorf("S3 delete failed for %d object(s): %s", len(failed), strings.Join(shown, "; "))
 	}
 	return nil
+}
+
+// deleteObjectsBestEffort is used for cleanup after an operation has already
+// failed; it keeps the error path bounded by its own timeout.
+func (s *s3Service) deleteObjectsBestEffort(bucket string, keys []string) {
+	if s == nil || len(keys) == 0 {
+		return
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+	defer cancel()
+	_ = s.DeleteObjects(ctx, bucket, keys)
 }
 
 // s3GameFS maps slash-separated game-relative paths to object keys under the

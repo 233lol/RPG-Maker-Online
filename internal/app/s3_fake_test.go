@@ -29,28 +29,30 @@ type fakeS3Upload struct {
 }
 
 type fakeS3 struct {
-	mu          sync.Mutex
-	bucket      string
-	objects     map[string]fakeS3Object
-	uploads     map[string]*fakeS3Upload
-	nextUpload  int
-	failPutKeys map[string]int
-	failAll     bool
-	requests    int
-	keyRequests map[string]int
-	keyMethods  map[string]map[string]int
-	multiparts  int
+	mu           sync.Mutex
+	bucket       string
+	objects      map[string]fakeS3Object
+	uploads      map[string]*fakeS3Upload
+	nextUpload   int
+	failPutKeys  map[string]int
+	deleteErrors map[string]string
+	failAll      bool
+	requests     int
+	keyRequests  map[string]int
+	keyMethods   map[string]map[string]int
+	multiparts   int
 }
 
 func newFakeS3(t *testing.T, bucket string) (*fakeS3, *httptest.Server) {
 	t.Helper()
 	f := &fakeS3{
-		bucket:      bucket,
-		objects:     map[string]fakeS3Object{},
-		uploads:     map[string]*fakeS3Upload{},
-		failPutKeys: map[string]int{},
-		keyRequests: map[string]int{},
-		keyMethods:  map[string]map[string]int{},
+		bucket:       bucket,
+		objects:      map[string]fakeS3Object{},
+		uploads:      map[string]*fakeS3Upload{},
+		failPutKeys:  map[string]int{},
+		deleteErrors: map[string]string{},
+		keyRequests:  map[string]int{},
+		keyMethods:   map[string]map[string]int{},
 	}
 	srv := httptest.NewServer(f)
 	t.Cleanup(srv.Close)
@@ -359,14 +361,19 @@ func (f *fakeS3) deleteObjects(w http.ResponseWriter, r *http.Request) {
 		} `xml:"Object"`
 	}
 	_ = xml.Unmarshal(body, &req)
+	var errXML strings.Builder
 	f.mu.Lock()
 	for _, obj := range req.Objects {
+		if code, fail := f.deleteErrors[obj.Key]; fail {
+			fmt.Fprintf(&errXML, `<Error><Key>%s</Key><Code>%s</Code><Message>injected delete failure</Message></Error>`, xmlEscape(obj.Key), xmlEscape(code))
+			continue
+		}
 		delete(f.objects, obj.Key)
 	}
 	f.mu.Unlock()
 	w.Header().Set("Content-Type", "application/xml")
 	w.WriteHeader(http.StatusOK)
-	_, _ = w.Write([]byte(`<?xml version="1.0" encoding="UTF-8"?><DeleteResult xmlns="http://s3.amazonaws.com/doc/2006-03-01/"></DeleteResult>`))
+	fmt.Fprintf(w, `<?xml version="1.0" encoding="UTF-8"?><DeleteResult xmlns="http://s3.amazonaws.com/doc/2006-03-01/">%s</DeleteResult>`, errXML.String())
 }
 
 func (f *fakeS3) createMultipart(w http.ResponseWriter, key string) {

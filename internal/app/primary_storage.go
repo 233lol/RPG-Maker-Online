@@ -377,7 +377,7 @@ func (ps *primaryStorage) movePath(ctx context.Context, from, to string) error {
 			rc.Close()
 			if upErr != nil {
 				if len(copied) > 0 {
-					_ = ps.s3.svc.DeleteObjects(context.Background(), ps.bucket, copied)
+					ps.s3.svc.deleteObjectsBestEffort(ps.bucket, copied)
 				}
 				return upErr
 			}
@@ -388,7 +388,7 @@ func (ps *primaryStorage) movePath(ctx context.Context, from, to string) error {
 			oldKeys = append(oldKeys, o.Key)
 		}
 		if err := ps.s3.svc.DeleteObjects(ctx, ps.bucket, oldKeys); err != nil {
-			_ = ps.s3.svc.DeleteObjects(context.Background(), ps.bucket, copied)
+			ps.s3.svc.deleteObjectsBestEffort(ps.bucket, copied)
 			return err
 		}
 		ps.s3.svc.invalidatePrefix(ps.bucket, fullFrom)
