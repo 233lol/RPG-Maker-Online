@@ -996,19 +996,33 @@ func (a *App) RegisterGameWithBackend(dir string, backendID int64) (Game, GameCa
 	}
 	var localBackendID int64
 	var localBackendName string
+	var localBackendRoot string
 	if backendID > 0 {
-		if target, err := a.resolveLocalBackendTarget(backendID); err == nil {
-			if _, ok := relativeWithinRoot(target.rootPath, trimmed); !ok {
-				return Game{}, GameCandidate{}, errors.New("游戏目录必须位于该本地存储后端根目录内")
-			}
-			localBackendID, localBackendName = target.backendID, target.backendName
+		target, err := a.resolveLocalBackendTarget(backendID)
+		if err != nil {
+			return Game{}, GameCandidate{}, err
 		}
+		root, err := canonicalPath(target.rootPath)
+		if err != nil {
+			return Game{}, GameCandidate{}, err
+		}
+		input, err := canonicalPath(trimmed)
+		if err != nil {
+			return Game{}, GameCandidate{}, err
+		}
+		if _, ok := relativeWithinRoot(root, input); !ok {
+			return Game{}, GameCandidate{}, errors.New("游戏目录必须位于该本地存储后端根目录内")
+		}
+		localBackendID, localBackendName, localBackendRoot = target.backendID, target.backendName, root
 	}
 	c, ok := a.buildCandidate(dir)
 	if !ok {
 		return Game{}, c, errors.New("未在该目录或压缩包中检测到 RPG Maker MV / MZ 游戏")
 	}
 	if localBackendID > 0 {
+		if _, ok := relativeWithinRoot(localBackendRoot, c.Path); !ok {
+			return Game{}, c, errors.New("游戏目录必须位于该本地存储后端根目录内")
+		}
 		c.StorageBackendID = localBackendID
 		c.StorageBackendName = localBackendName
 	}
