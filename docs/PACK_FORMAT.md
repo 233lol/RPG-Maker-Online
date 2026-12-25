@@ -195,7 +195,7 @@ RMO_S3_ENDPOINT=https://s3.example.com RMO_S3_ACCESS_KEY=... RMO_S3_SECRET_KEY=.
 
 在 **游戏管理 / 游戏详情 → 管理员信息** 中，本地目录游戏会出现 **“转换为压缩包”**：
 
-1. 服务端异步遍历游戏原目录（跳过规则同上），打包并写入目标存储：若在 **存储后端** 页配置了默认存储后端，则按默认后端类型保存到 S3 单对象 `.rmopk`、SMB 共享单文件 `.rmopk` 或本地目录后端的 `<根目录>/<游戏 key>.rmopk`；未配置默认后端时保持原有位置（本地/SMB 源存到 `-pack-dir`（默认 `<数据目录>/packs/<游戏 key>.rmopk`），S3 源上传到其当前 S3 后端前缀）。**目标为 SMB 时直接通过 SMB 随机读写把 `.rmopk` 写入远端临时文件 `<key>.rmopk.tmp`，校验通过后重命名为最终 `<key>.rmopk`，不在本地磁盘生成打包结果临时文件**；失败或取消会删除远端临时文件，残留的 `.tmp` 会在下次转换时被覆盖。无论目标是哪种存储，原目录/原压缩包/原 S3 对象/原 SMB 文件都不会被修改或删除。
+1. 服务端异步遍历游戏原目录（跳过规则同上），打包并写入目标存储：若在 **存储后端** 页配置了默认存储后端，则按默认后端类型保存到 S3 单对象 `.rmopk`、SMB 共享单文件 `.rmopk` 或本地目录后端的 `<根目录>/<游戏 key>.rmopk`；未配置默认后端时保持原有位置（本地/SMB 源存到 `-pack-dir`（默认 `<数据目录>/packs/<游戏 key>.rmopk`），S3 源上传到其当前 S3 后端前缀）。**目标为 SMB 时默认直接通过 SMB 随机读写把 `.rmopk` 写入远端临时文件 `<key>.rmopk.tmp`，校验通过后重命名为最终 `<key>.rmopk`，不在本地磁盘生成打包结果临时文件**；失败或取消会删除远端临时文件，残留的 `.tmp` 会在下次转换时被覆盖。若 SMB 实现不支持可靠的随机读写，可设置 `-smb-pack-local-temp=true`（`RMO_SMB_PACK_LOCAL_TEMP=true`）回退为先写本地临时 `.rmopk` 再上传。无论目标是哪种存储，原目录/原压缩包/原 S3 对象/原 SMB 文件都不会被修改或删除。
 2. 界面每秒轮询 `GET /api/v1/admin/games/{id}/pack` 显示已处理文件数/字节和进度；`POST /api/v1/admin/games/{id}/pack` 启动任务，可选 JSON 参数 `{"compress":"auto|none|all","chunk_kb":0,"level":0}`；`DELETE /api/v1/admin/games/{id}/pack` 可取消运行中的任务。上传到 S3 / SMB 前会核对远端包体大小、条目数与总大小（SMB 还会验证可识别的游戏目录）。任务受 `-long-op-timeout-minutes` 超时限制，完成的最近任务会记录在任务历史中（`GET /api/v1/admin/pack/jobs`，管理概览返回最近 10 条）。
 3. 成功后在一个数据库事务里把游戏切换为 `storage_kind=pack`，写入 `root_path`（本地路径、`smb://<后端 id>/...` 或 `s3://<bucket>/<key>`）、`web_prefix`（包内 web 根）和展示用 `web_root`（`<包>!/<web 前缀>`）；记录审计 `game_pack`。
 4. 原目录完整保留但不再被读取；切换后“导入原目录存档”按钮禁用（需要在转换前完成）。运行会话通过现有 `gameFS` 立即从包读取。

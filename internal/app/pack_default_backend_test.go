@@ -255,6 +255,9 @@ func TestPackDeliveryResolvesDefaultSMBBackend(t *testing.T) {
 	if d.kind != storageBackendKindSMB || d.backendID != backend.ID || d.smbKey != wantKey || d.rootPath != wantRoot {
 		t.Fatalf("SMB delivery = %+v (want root %s)", d, wantRoot)
 	}
+	if env.app.cfg.SMBPackLocalTemp {
+		t.Fatal("SMB pack conversion should default to direct writes")
+	}
 }
 
 func TestPackConversionRejectsOfflineDefaultLocalBackend(t *testing.T) {

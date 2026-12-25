@@ -86,6 +86,7 @@ type Config struct {
 	GameStreamIdleTimeoutMinutes int
 	SMBPoolSize                  int
 	SMBStreamIdleTimeoutMinutes  int
+	SMBPackLocalTemp             bool
 	PackPrefetchWorkers          int
 	PackPrefetchMaxMB            int
 	PackReadAheadKB              int
@@ -451,6 +452,7 @@ func registerConfigFlags(cf *configFlags, cfg *Config, roots, trustedProxiesRaw 
 	cf.NonNegIntVar(&cfg.GameStreamIdleTimeoutMinutes, "game-stream-idle-timeout-minutes", "RMO_GAME_STREAM_IDLE_TIMEOUT_MINUTES", 0, "idle write timeout in minutes for large streamed game file downloads; 0 disables the limit")
 	cf.IntVar(&cfg.SMBPoolSize, "smb-pool-size", "RMO_SMB_POOL_SIZE", defaultSMBPoolSize, "maximum concurrent SMB2 connections per SMB storage backend (1-64)")
 	cf.NonNegIntVar(&cfg.SMBStreamIdleTimeoutMinutes, "smb-stream-idle-timeout-minutes", "RMO_SMB_STREAM_IDLE_TIMEOUT_MINUTES", defaultSMBStreamIdleTimeoutMinutes, "idle read timeout in minutes for streaming SMB game files; 0 disables the timeout")
+	cf.BoolVar(&cfg.SMBPackLocalTemp, "smb-pack-local-temp", "RMO_SMB_PACK_LOCAL_TEMP", false, "build pack conversions for SMB targets in a local temp file then upload (fallback for SMB servers that do not support reliable random-access writes)")
 	cf.IntVar(&cfg.PackPrefetchWorkers, "pack-prefetch-workers", "RMO_PACK_PREFETCH_WORKERS", defaultPackPrefetchWorkers, "concurrent prefetch workers when packing S3 directory games (1-32)")
 	cf.IntVar(&cfg.PackPrefetchMaxMB, "pack-prefetch-max-mb", "RMO_PACK_PREFETCH_MAX_MB", defaultPackPrefetchMaxFile>>20, "maximum file size in MiB prefetched in parallel when packing S3 directory games; larger files stream sequentially")
 	cf.IntVar(&cfg.PackReadAheadKB, "pack-readahead-kb", "RMO_PACK_READAHEAD_KB", defaultPackReadAheadKB, "S3 pack small-file read-ahead block size in KiB (16-4096)")

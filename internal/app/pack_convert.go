@@ -437,7 +437,8 @@ func (a *App) runPackJob(job *packJob, g Game, admin User, ip, buildPath string,
 	ctx, cancel := context.WithTimeout(context.Background(), a.cfg.longOperationTimeout())
 	job.setCancel(cancel)
 	defer cancel()
-	if delivery.kind != storageBackendKindLocal && delivery.kind != storageBackendKindSMB {
+	smbLocalTemp := delivery.kind == storageBackendKindSMB && a.cfg.SMBPackLocalTemp
+	if delivery.kind != storageBackendKindLocal && (delivery.kind != storageBackendKindSMB || smbLocalTemp) {
 		defer os.Remove(buildPath)
 	}
 	var target *packOutputTarget
@@ -453,8 +454,10 @@ func (a *App) runPackJob(job *packJob, g Game, admin User, ip, buildPath string,
 			log.Printf("pack game %d (%s) failed: %s", g.ID, g.Name, msg)
 			return
 		}
-		target = a.newSMBPackOutputTarget(ctx, delivery)
-		defer target.Abort()
+		if !smbLocalTemp {
+			target = a.newSMBPackOutputTarget(ctx, delivery)
+			defer target.Abort()
+		}
 	}
 	markCanceled := func() {
 		job.update(func(p *PackJob) {
@@ -514,12 +517,18 @@ func (a *App) runPackJob(job *packJob, g Game, admin User, ip, buildPath string,
 
 	switch delivery.kind {
 	case storageBackendKindSMB:
-		if err := a.finishSMBPackDelivery(ctx, g, delivery, res, 0); err != nil {
+		var deliverErr error
+		if smbLocalTemp {
+			deliverErr = a.deliverPackToSMB(ctx, g, delivery, buildPath, res)
+		} else {
+			deliverErr = a.finishSMBPackDelivery(ctx, g, delivery, res, 0)
+		}
+		if deliverErr != nil {
 			if errors.Is(ctx.Err(), context.Canceled) {
 				markCanceled()
 				return
 			}
-			fail(err)
+			fail(deliverErr)
 			return
 		}
 	case storageBackendKindS3:
@@ -606,6 +615,25 @@ func (a *App) deliverPackToS3(ctx context.Context, g Game, d *packDelivery, loca
 		return fmt.Errorf("保存存储切换失败：%w", err)
 	}
 	return nil
+}
+
+func (a *App) deliverPackToSMB(ctx context.Context, g Game, d *packDelivery, localPath string, res packBuildResult) error {
+	f, err := os.Open(localPath)
+	if err != nil {
+		return fmt.Errorf("读取本地压缩包失败：%w", err)
+	}
+	st, err := f.Stat()
+	if err != nil || !st.Mode().IsRegular() {
+		f.Close()
+		return errors.New("压缩包文件不存在或不是普通文件")
+	}
+	size := st.Size()
+	uploadErr := d.smb.svc.Upload(ctx, d.smbKey, f, size)
+	f.Close()
+	if uploadErr != nil {
+		return fmt.Errorf("上传压缩包 %s 失败：%w", d.smbKey, uploadErr)
+	}
+	return a.finishSMBPackDelivery(ctx, g, d, res, size)
 }
 
 func (a *App) verifySMBPackDelivery(ctx context.Context, d *packDelivery, res packBuildResult, expectedSize int64) error {
