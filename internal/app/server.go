@@ -11,6 +11,8 @@ import (
 	"strings"
 	"sync"
 	"time"
+
+	"rpgmaker-online/internal/gamemeta"
 )
 
 type App struct {
@@ -49,6 +51,7 @@ type App struct {
 	archiveUploadHistory  []ArchiveUploadJob
 	archiveUploadSessions map[string]*archiveUploadSession
 	maintenanceMu         sync.Mutex
+	metadataFetcher       *gamemeta.Fetcher
 }
 
 func (a *App) getCachedSummary(key string) (SaveSummary, bool) {
@@ -122,6 +125,7 @@ func NewApp(cfg Config, store *Store) (*App, error) {
 	ttl := time.Duration(cfg.CacheTTLMinutes) * time.Minute
 	a := &App{
 		cfg: cfg, store: store, web: adminDistFS(),
+		metadataFetcher:       gamemeta.NewFetcher(cfg.MetadataProxy),
 		summaryCache:          newLRUCache[string, SaveSummary](2000, 0, ttl),
 		gameDataCache:         newLRUCache[gameDataCacheKey, *gameData](256, 0, 0),
 		bootCache:             newLRUCache[bootCacheKey, bootCacheEntry](0, bootCacheMaxTotal, ttl),

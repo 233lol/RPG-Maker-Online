@@ -4,7 +4,7 @@ import { useRoute, useRouter } from "vue-router";
 import { ElMessage } from "element-plus";
 import { ArrowLeft, Refresh, Warning } from "@element-plus/icons-vue";
 import { api } from "../api";
-import type { GameDetail, SaveDiffEntry, SaveDiffResponse, SaveSummary } from "../types";
+import type { GameDetail, GameMetadata, SaveDiffEntry, SaveDiffResponse, SaveSummary } from "../types";
 import { t } from "../i18n";
 import { formatBytes } from "../format";
 import { kindLabel } from "../save_labels";
@@ -94,7 +94,17 @@ async function removeCover() {
 /* ---------- edit game metadata ---------- */
 const editVisible = ref(false);
 const editSaving = ref(false);
-const editForm = reactive({ name: "", description: "", tags: "", enabled: true });
+const metaFetching = ref(false);
+const editForm = reactive({
+  name: "",
+  description: "",
+  tags: "",
+  developer: "",
+  publisher: "",
+  releaseDate: "",
+  sourceUrl: "",
+  enabled: true,
+});
 
 function openEdit() {
   if (!detail.value) return;
@@ -102,8 +112,40 @@ function openEdit() {
   editForm.name = g.name;
   editForm.description = g.description;
   editForm.tags = g.tags;
+  editForm.developer = g.developer || "";
+  editForm.publisher = g.publisher || "";
+  editForm.releaseDate = g.release_date || "";
+  editForm.sourceUrl = g.source_url || "";
   editForm.enabled = g.enabled;
   editVisible.value = true;
+}
+
+async function fetchMetadata() {
+  const url = editForm.sourceUrl.trim();
+  if (!url) {
+    ElMessage.warning(t("请输入元数据链接"));
+    return;
+  }
+  metaFetching.value = true;
+  try {
+    const res = await api<{ metadata: GameMetadata }>("/admin/metadata/fetch", {
+      method: "POST",
+      body: { url },
+    });
+    const m = res.metadata;
+    if (m.title) editForm.name = m.title;
+    editForm.description = m.description || "";
+    editForm.tags = (m.tags || []).join(" ");
+    editForm.developer = m.developer || "";
+    editForm.publisher = m.publisher || "";
+    editForm.releaseDate = m.release_date || "";
+    if (m.source_url) editForm.sourceUrl = m.source_url;
+    ElMessage.success(t("已获取元数据，请确认后保存"));
+  } catch (e: any) {
+    ElMessage.error(e?.message || t("获取元数据失败"));
+  } finally {
+    metaFetching.value = false;
+  }
 }
 
 async function saveEdit() {
@@ -113,7 +155,19 @@ async function saveEdit() {
   }
   editSaving.value = true;
   try {
-    await api(`/games/${id}`, { method: "PATCH", body: { ...editForm, name: editForm.name.trim() } });
+    await api(`/games/${id}`, {
+      method: "PATCH",
+      body: {
+        name: editForm.name.trim(),
+        description: editForm.description,
+        tags: editForm.tags,
+        developer: editForm.developer,
+        publisher: editForm.publisher,
+        release_date: editForm.releaseDate,
+        source_url: editForm.sourceUrl,
+        enabled: editForm.enabled,
+      },
+    });
     ElMessage.success(t("已保存"));
     editVisible.value = false;
     await load(true);
@@ -318,8 +372,26 @@ async function openDiff(payload: { title: string; url: string }) {
             </div>
           </div>
         </el-form-item>
+        <el-form-item :label="t('元数据链接（bgm.tv / DLsite）')">
+          <div class="meta-fetch-row">
+            <el-input v-model="editForm.sourceUrl" clearable placeholder="https://bgm.tv/subject/12345" @keyup.enter="fetchMetadata" />
+            <el-button :loading="metaFetching" @click="fetchMetadata">{{ t("自动获取") }}</el-button>
+          </div>
+          <span class="meta-fetch-hint">{{ t("填入 bgm.tv 或 DLsite 作品页链接自动获取信息，获取后可继续修改再保存") }}</span>
+        </el-form-item>
         <el-form-item :label="t('显示名称')">
           <el-input v-model="editForm.name" maxlength="120" show-word-limit />
+        </el-form-item>
+        <div class="meta-two-col">
+          <el-form-item :label="t('制作厂商')">
+            <el-input v-model="editForm.developer" maxlength="200" :placeholder="t('例如：某社团 / 某工作室')" />
+          </el-form-item>
+          <el-form-item :label="t('发行商')">
+            <el-input v-model="editForm.publisher" maxlength="200" :placeholder="t('例如：某社团 / 某工作室')" />
+          </el-form-item>
+        </div>
+        <el-form-item :label="t('发行日期')">
+          <el-input v-model="editForm.releaseDate" maxlength="40" :placeholder="t('例如：2024-05-01')" />
         </el-form-item>
         <el-form-item :label="t('简介')">
           <el-input
@@ -402,6 +474,34 @@ async function openDiff(payload: { title: string; url: string }) {
 }
 .diff-body {
   min-height: 120px;
+}
+.meta-fetch-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  width: 100%;
+}
+.meta-fetch-row .el-input {
+  flex: 1;
+  min-width: 0;
+}
+.meta-fetch-hint {
+  display: block;
+  margin-top: 6px;
+  color: var(--muted);
+  font-size: 12px;
+  line-height: 1.5;
+}
+.meta-two-col {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 12px;
+}
+@media (max-width: 560px) {
+  .meta-two-col {
+    grid-template-columns: 1fr;
+    gap: 0;
+  }
 }
 .cover-edit-row {
   display: flex;

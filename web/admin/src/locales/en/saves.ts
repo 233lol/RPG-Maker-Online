@@ -142,5 +142,18 @@ export const enSaves: Record<string, string> = {
   "例如：RPG 奇幻 剧情": "e.g. RPG Fantasy Story",
   "原始目录只读挂载，原文件不会被修改": "Original folders mounted read-only; original files are never modified",
   "{n} 个存档": "{n} saves",
+  "元数据链接（bgm.tv / DLsite）": "Metadata URL (bgm.tv / DLsite)",
+  自动获取: "Auto-fetch",
+  "填入 bgm.tv 或 DLsite 作品页链接自动获取信息，获取后可继续修改再保存":
+    "Paste a bgm.tv or DLsite product page URL to auto-fill the fields; edit them as needed before saving.",
+  请输入元数据链接: "Please enter a metadata URL",
+  "已获取元数据，请确认后保存": "Metadata fetched; review and save",
+  获取元数据失败: "Failed to fetch metadata",
+  制作厂商: "Developer",
+  发行商: "Publisher",
+  发行日期: "Release date",
+  "例如：某社团 / 某工作室": "e.g. Circle / Studio",
+  "例如：2024-05-01": "e.g. 2024-05-01",
+  来源页面: "Source page",
   "覆盖或恢复会保留历史版本（每文件最近 {n} 个）。": "Overwriting or restoring keeps revisions (latest {n} per file).",
 };

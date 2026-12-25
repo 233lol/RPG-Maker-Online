@@ -70,6 +70,21 @@ const totalBytes = computed(() => activeSaves.value.reduce((sum, s) => sum + s.s
       </div>
       <h1>{{ detail.game.name }}</h1>
       <p class="hero-desc">{{ detail.game.description || t("这个游戏还没有简介。管理员可以在游戏详情中补充介绍和标签。") }}</p>
+      <div v-if="detail.game.developer || detail.game.publisher || detail.game.release_date || detail.game.source_url" class="hero-meta">
+        <span v-if="detail.game.developer"
+          ><em>{{ t("制作厂商") }}</em
+          >{{ detail.game.developer }}</span
+        >
+        <span v-if="detail.game.publisher"
+          ><em>{{ t("发行商") }}</em
+          >{{ detail.game.publisher }}</span
+        >
+        <span v-if="detail.game.release_date"
+          ><em>{{ t("发行日期") }}</em
+          >{{ detail.game.release_date }}</span
+        >
+        <a v-if="detail.game.source_url" :href="detail.game.source_url" target="_blank" rel="noopener noreferrer">{{ t("来源页面") }}</a>
+      </div>
       <div v-if="tagList(detail.game.tags).length" class="tag-row">
         <span v-for="tag in tagList(detail.game.tags)" :key="tag" class="tag-pill">{{ tag }}</span>
       </div>
@@ -237,6 +252,35 @@ const totalBytes = computed(() => activeSaves.value.reduce((sum, s) => sum + s.s
   line-height: 1.75;
   max-width: 780px;
   white-space: pre-line;
+}
+.hero-meta {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px 16px;
+  margin-top: 10px;
+  color: var(--muted);
+  font-size: 13px;
+  line-height: 1.6;
+}
+.hero-meta span,
+.hero-meta a {
+  display: inline-flex;
+  align-items: baseline;
+  gap: 5px;
+  min-width: 0;
+  word-break: break-word;
+}
+.hero-meta em {
+  color: var(--faint);
+  font-style: normal;
+  font-size: 11.5px;
+}
+.hero-meta a {
+  color: var(--accent-2);
+  text-decoration: none;
+}
+.hero-meta a:hover {
+  text-decoration: underline;
 }
 .tag-row {
   display: flex;

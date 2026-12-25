@@ -5,12 +5,12 @@ import (
 	"errors"
 )
 
-const gameCols = `id,key,name,engine,root_path,web_root,title,version,icon_path,description,tags,enabled,runtime_config,access_mode,created_at,updated_at,storage_kind,s3_bucket,s3_prefix,web_prefix,storage_backend_id`
+const gameCols = `id,key,name,engine,root_path,web_root,title,version,icon_path,description,tags,developer,publisher,release_date,source_url,enabled,runtime_config,access_mode,created_at,updated_at,storage_kind,s3_bucket,s3_prefix,web_prefix,storage_backend_id`
 
 func scanGame(sc interface{ Scan(...any) error }) (Game, error) {
 	var g Game
 	var enabled int
-	err := sc.Scan(&g.ID, &g.Key, &g.Name, &g.Engine, &g.RootPath, &g.WebRoot, &g.Title, &g.Version, &g.IconPath, &g.Description, &g.Tags, &enabled, &g.RuntimeConfig, &g.AccessMode, &g.CreatedAt, &g.UpdatedAt, &g.StorageKind, &g.S3Bucket, &g.S3Prefix, &g.WebPrefix, &g.BackendID)
+	err := sc.Scan(&g.ID, &g.Key, &g.Name, &g.Engine, &g.RootPath, &g.WebRoot, &g.Title, &g.Version, &g.IconPath, &g.Description, &g.Tags, &g.Developer, &g.Publisher, &g.ReleaseDate, &g.SourceURL, &enabled, &g.RuntimeConfig, &g.AccessMode, &g.CreatedAt, &g.UpdatedAt, &g.StorageKind, &g.S3Bucket, &g.S3Prefix, &g.WebPrefix, &g.BackendID)
 	if errors.Is(err, sql.ErrNoRows) {
 		return g, errNotFound
 	}
@@ -59,7 +59,8 @@ func (s *Store) ListGameCards(userID int64, admin bool) ([]GameListEntry, error)
 			GROUP BY game_id
 		)
 		SELECT g.id,g.key,g.name,g.engine,g.root_path,g.web_root,g.title,g.version,g.icon_path,
-		       g.description,g.tags,g.enabled,g.runtime_config,g.access_mode,g.created_at,g.updated_at,
+		       g.description,g.tags,g.developer,g.publisher,g.release_date,g.source_url,
+		       g.enabled,g.runtime_config,g.access_mode,g.created_at,g.updated_at,
 		       g.storage_kind,g.s3_bucket,g.s3_prefix,g.web_prefix,g.storage_backend_id,
 		       COALESCE(ug.favorite,0), ug.last_played_at, COALESCE(ug.play_count,0), COALESCE(ug.playtime_seconds,0),
 		       COALESCE(sc.cnt,0), COALESCE(sc.bytes,0),
@@ -89,7 +90,8 @@ func (s *Store) ListGameCards(userID int64, admin bool) ([]GameListEntry, error)
 		var lastPlayed sql.NullInt64
 		if err := rows.Scan(
 			&e.ID, &e.Key, &e.Name, &e.Engine, &e.RootPath, &e.WebRoot, &e.Title, &e.Version, &e.IconPath,
-			&e.Description, &e.Tags, &enabled, &e.RuntimeConfig, &e.AccessMode, &e.CreatedAt, &e.UpdatedAt,
+			&e.Description, &e.Tags, &e.Developer, &e.Publisher, &e.ReleaseDate, &e.SourceURL,
+			&enabled, &e.RuntimeConfig, &e.AccessMode, &e.CreatedAt, &e.UpdatedAt,
 			&e.StorageKind, &e.S3Bucket, &e.S3Prefix, &e.WebPrefix, &e.BackendID,
 			&favorite, &lastPlayed, &e.PlayCount, &e.PlaytimeSeconds,
 			&e.SaveCount, &e.SaveBytes, &hasCover, &e.RatingAvg, &e.RatingCount,
@@ -237,8 +239,8 @@ func (s *Store) CreateGame(g Game) (Game, error) {
 	default:
 		g.StorageKind = storageKindLocal()
 	}
-	err := s.db.QueryRow(`INSERT INTO games(key,name,engine,root_path,web_root,title,version,icon_path,description,tags,enabled,storage_kind,s3_bucket,s3_prefix,web_prefix,storage_backend_id,created_at,updated_at)
-		VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?) RETURNING id`, g.Key, g.Name, g.Engine, g.RootPath, g.WebRoot, g.Title, g.Version, g.IconPath, g.Description, g.Tags, boolInt(g.Enabled), g.StorageKind, g.S3Bucket, g.S3Prefix, g.WebPrefix, g.BackendID, ts, ts).Scan(&g.ID)
+	err := s.db.QueryRow(`INSERT INTO games(key,name,engine,root_path,web_root,title,version,icon_path,description,tags,developer,publisher,release_date,source_url,enabled,storage_kind,s3_bucket,s3_prefix,web_prefix,storage_backend_id,created_at,updated_at)
+		VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?) RETURNING id`, g.Key, g.Name, g.Engine, g.RootPath, g.WebRoot, g.Title, g.Version, g.IconPath, g.Description, g.Tags, g.Developer, g.Publisher, g.ReleaseDate, g.SourceURL, boolInt(g.Enabled), g.StorageKind, g.S3Bucket, g.S3Prefix, g.WebPrefix, g.BackendID, ts, ts).Scan(&g.ID)
 	if err != nil {
 		return g, err
 	}
@@ -251,6 +253,30 @@ func (s *Store) CreateGame(g Game) (Game, error) {
 func (s *Store) UpdateGameMeta(id int64, name, title, version, iconPath, description, tags string, enabled bool) error {
 	_, err := s.db.Exec(`UPDATE games SET name=?, title=?, version=?, icon_path=?, description=?, tags=?, enabled=?, updated_at=? WHERE id=?`,
 		name, title, version, iconPath, description, tags, boolInt(enabled), now(), id)
+	if err == nil {
+		s.invalidateGameCache()
+	}
+	return err
+}
+
+// GameMetadataUpdate holds the admin-editable game catalog metadata.
+type GameMetadataUpdate struct {
+	Name        string
+	Description string
+	Tags        string
+	Developer   string
+	Publisher   string
+	ReleaseDate string
+	SourceURL   string
+	Enabled     bool
+}
+
+// UpdateGameMetadata updates all editable metadata while preserving scanned
+// engine fields (title, version, icon). It invalidates the game cache. Later
+// admin edits must go through this method.
+func (s *Store) UpdateGameMetadata(id int64, u GameMetadataUpdate) error {
+	_, err := s.db.Exec(`UPDATE games SET name=?, description=?, tags=?, developer=?, publisher=?, release_date=?, source_url=?, enabled=?, updated_at=? WHERE id=?`,
+		u.Name, u.Description, u.Tags, u.Developer, u.Publisher, u.ReleaseDate, u.SourceURL, boolInt(u.Enabled), now(), id)
 	if err == nil {
 		s.invalidateGameCache()
 	}

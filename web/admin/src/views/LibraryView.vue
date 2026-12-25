@@ -74,7 +74,7 @@ const filtered = computed(() => {
     if (filter.value === "played" && !g.last_played_at) return false;
     if (selectedTag.value && !splitTags(g.tags).includes(selectedTag.value)) return false;
     if (!q) return true;
-    return [g.name, g.title, g.description, g.tags, g.engine, g.version].join(" ").toLowerCase().includes(q);
+    return [g.name, g.title, g.description, g.tags, g.developer, g.publisher, g.engine, g.version].join(" ").toLowerCase().includes(q);
   });
   list = [...list];
   const byName = (a: GameSummary, b: GameSummary) => a.name.localeCompare(b.name, "zh-Hans-CN");
@@ -369,6 +369,9 @@ function initialOf(g: GameSummary): string {
 
         <div class="card-body">
           <h3 :title="g.name">{{ g.name }}</h3>
+          <div v-if="g.developer || g.publisher" class="card-dev" :title="[g.developer, g.publisher].filter(Boolean).join(' / ')">
+            {{ [g.developer, g.publisher].filter(Boolean).join(" / ") }}
+          </div>
           <div class="meta-row">
             <template v-if="g.rating_count">
               <span class="rating-inline"
@@ -822,6 +825,14 @@ function initialOf(g: GameSummary): string {
   -webkit-line-clamp: 2;
   -webkit-box-orient: vertical;
   min-height: 22px;
+}
+.card-dev {
+  margin-top: 3px;
+  color: var(--muted);
+  font-size: 12px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }
 .meta-row {
   display: flex;

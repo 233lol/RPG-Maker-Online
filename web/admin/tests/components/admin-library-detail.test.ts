@@ -413,7 +413,7 @@ describe("GameDetailView", () => {
     await nameInput.setValue("Updated Quest");
     const desc = wrapper.find(".el-dialog textarea");
     await desc.setValue("New description");
-    const tagsInput = wrapper.find('.el-dialog input[maxlength="200"]');
+    const tagsInput = wrapper.find('.el-dialog input[placeholder="例如：RPG 奇幻 剧情"]');
     await tagsInput.setValue("new tag");
     await wrapper.find(".enable-switch .el-switch").trigger("click");
     await wrapper
@@ -423,7 +423,16 @@ describe("GameDetailView", () => {
     await flushPromises();
     expect(mockedApi).toHaveBeenCalledWith("/games/5", {
       method: "PATCH",
-      body: { name: "Updated Quest", description: "New description", tags: "new tag", enabled: false },
+      body: {
+        name: "Updated Quest",
+        description: "New description",
+        tags: "new tag",
+        developer: "",
+        publisher: "",
+        release_date: "",
+        source_url: "",
+        enabled: false,
+      },
     });
     expect(success).toHaveBeenCalledWith("已保存");
     expect(mockedApi.mock.calls.filter(([p]) => p === "/games/5").length).toBeGreaterThanOrEqual(2);

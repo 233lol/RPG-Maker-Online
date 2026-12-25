@@ -38,6 +38,10 @@ export interface GameSummary {
   version: string;
   description: string;
   tags: string;
+  developer?: string;
+  publisher?: string;
+  release_date?: string;
+  source_url?: string;
   enabled: boolean;
   access_mode?: "public" | "restricted" | string;
   storage_kind?: "local" | "s3" | "smb" | "pack" | "tar" | "zip" | "7z" | string;
@@ -170,6 +174,10 @@ export interface GameFull {
   version: string;
   description: string;
   tags: string;
+  developer?: string;
+  publisher?: string;
+  release_date?: string;
+  source_url?: string;
   enabled: boolean;
   access_mode?: string;
   storage_kind?: "local" | "s3" | "smb" | "pack" | "tar" | "zip" | "7z" | string;
@@ -306,6 +314,17 @@ export interface PlaytimeReport {
   daily: PlaytimeDay[];
   games: GamePlaytime[];
   users?: UserPlaytime[];
+}
+
+export interface GameMetadata {
+  source: string;
+  source_url: string;
+  title: string;
+  description: string;
+  tags: string[];
+  developer: string;
+  publisher: string;
+  release_date: string;
 }
 
 export interface GameDetail {

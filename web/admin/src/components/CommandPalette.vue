@@ -58,7 +58,7 @@ const gameItems = computed<PaletteItem[]>(() =>
     hint: `${g.engine.toUpperCase()} · ${t("游戏详情")}`,
     icon: VideoPlay,
     to: `/games/${g.id}`,
-    keywords: [g.title, g.tags, g.description, g.engine, g.version].join(" ").toLowerCase(),
+    keywords: [g.title, g.tags, g.description, g.developer, g.publisher, g.release_date, g.engine, g.version].join(" ").toLowerCase(),
   }))
 );
 

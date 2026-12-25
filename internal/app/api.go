@@ -93,7 +93,9 @@ func (a *App) listGames(w http.ResponseWriter, u User) {
 		out = append(out, map[string]any{
 			"id": g.ID, "key": g.Key, "name": g.Name, "engine": g.Engine,
 			"title": g.Title, "version": g.Version, "description": g.Description,
-			"tags": g.Tags, "enabled": g.Enabled, "access_mode": g.AccessMode,
+			"tags": g.Tags, "developer": g.Developer, "publisher": g.Publisher,
+			"release_date": g.ReleaseDate, "source_url": g.SourceURL,
+			"enabled": g.Enabled, "access_mode": g.AccessMode,
 			"storage_kind":       normalizeStorageKind(g.StorageKind),
 			"has_icon":           g.IconPath != "" || card.HasCover,
 			"storage_backend_id": g.BackendID,
@@ -160,6 +162,10 @@ func (a *App) handleGameRoot(w http.ResponseWriter, r *http.Request, id int64) {
 			Name        *string `json:"name"`
 			Description *string `json:"description"`
 			Tags        *string `json:"tags"`
+			Developer   *string `json:"developer"`
+			Publisher   *string `json:"publisher"`
+			ReleaseDate *string `json:"release_date"`
+			SourceURL   *string `json:"source_url"`
 			Enabled     *bool   `json:"enabled"`
 		}
 		if err := readJSON(r, &req); err != nil {
@@ -187,10 +193,47 @@ func (a *App) handleGameRoot(w http.ResponseWriter, r *http.Request, id int64) {
 				return
 			}
 		}
+		if req.Developer != nil {
+			g.Developer = strings.TrimSpace(*req.Developer)
+			if len(g.Developer) > 200 {
+				writeError(w, 400, "制作厂商信息太长")
+				return
+			}
+		}
+		if req.Publisher != nil {
+			g.Publisher = strings.TrimSpace(*req.Publisher)
+			if len(g.Publisher) > 200 {
+				writeError(w, 400, "发行商信息太长")
+				return
+			}
+		}
+		if req.ReleaseDate != nil {
+			g.ReleaseDate = strings.TrimSpace(*req.ReleaseDate)
+			if len(g.ReleaseDate) > 40 {
+				writeError(w, 400, "发行日期太长")
+				return
+			}
+		}
+		if req.SourceURL != nil {
+			g.SourceURL = strings.TrimSpace(*req.SourceURL)
+			if len(g.SourceURL) > 500 {
+				writeError(w, 400, "来源链接太长")
+				return
+			}
+			if g.SourceURL != "" && !validHTTPURL(g.SourceURL) {
+				writeError(w, 400, "来源链接需为 http/https 链接")
+				return
+			}
+		}
 		if req.Enabled != nil {
 			g.Enabled = *req.Enabled
 		}
-		if err := a.store.UpdateGameFields(id, g.Name, g.Description, g.Tags, g.Enabled); err != nil {
+		if err := a.store.UpdateGameMetadata(id, GameMetadataUpdate{
+			Name: g.Name, Description: g.Description, Tags: g.Tags,
+			Developer: g.Developer, Publisher: g.Publisher,
+			ReleaseDate: g.ReleaseDate, SourceURL: g.SourceURL,
+			Enabled: g.Enabled,
+		}); err != nil {
 			writeError(w, 500, "保存失败")
 			return
 		}

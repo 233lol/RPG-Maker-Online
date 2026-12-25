@@ -1182,6 +1182,9 @@ async function onRestoreFileSelected(ev: Event) {
               </div>
               <div class="game-cell-text">
                 <router-link :to="`/games/${row.id}`" class="game-link">{{ row.name }}</router-link>
+                <span v-if="row.developer || row.publisher" class="game-dev">{{
+                  [row.developer, row.publisher].filter(Boolean).join(" / ")
+                }}</span>
                 <span class="game-key mono"
                   >{{ row.key }}
                   <span
@@ -1634,6 +1637,13 @@ section {
 }
 .game-link:hover {
   color: var(--tag-text);
+}
+.game-dev {
+  color: var(--muted);
+  font-size: 12px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }
 .game-key {
   color: var(--faint);

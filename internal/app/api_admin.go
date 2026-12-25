@@ -210,6 +210,8 @@ func (a *App) apiAdmin(w http.ResponseWriter, r *http.Request) {
 			a.audit(r, &u, "", "game_register", "登记游戏："+strings.Join(names, "、"))
 		}
 		writeJSON(w, 200, map[string]any{"added": added, "skipped": skipped, "failed": failed})
+	case rest == "metadata/fetch" && r.Method == http.MethodPost:
+		a.handleAdminMetadataFetch(w, r, u)
 	case rest == "games/batch" && r.Method == http.MethodPost:
 		a.handleAdminBatchGames(w, r, u)
 	case rest == "games/upload" && r.Method == http.MethodPost:

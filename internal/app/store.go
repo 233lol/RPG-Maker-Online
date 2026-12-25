@@ -136,6 +136,10 @@ type Game struct {
 	IconPath      string `json:"-"`
 	Description   string `json:"description"`
 	Tags          string `json:"tags"`
+	Developer     string `json:"developer"`
+	Publisher     string `json:"publisher"`
+	ReleaseDate   string `json:"release_date"`
+	SourceURL     string `json:"source_url"`
 	Enabled       bool   `json:"enabled"`
 	RuntimeConfig string `json:"runtime_config,omitempty"`
 	AccessMode    string `json:"access_mode"`
@@ -592,6 +596,10 @@ func (s *Store) migrateWith(q sqlExecutor, pg bool) error {
 			icon_path TEXT NOT NULL DEFAULT '',
 			description TEXT NOT NULL DEFAULT '',
 			tags TEXT NOT NULL DEFAULT '',
+			developer TEXT NOT NULL DEFAULT '',
+			publisher TEXT NOT NULL DEFAULT '',
+			release_date TEXT NOT NULL DEFAULT '',
+			source_url TEXT NOT NULL DEFAULT '',
 			enabled INTEGER NOT NULL DEFAULT 1,
 			meta_json TEXT NOT NULL DEFAULT '{}',
 			runtime_config TEXT NOT NULL DEFAULT '',
@@ -883,6 +891,10 @@ func (s *Store) migrateWith(q sqlExecutor, pg bool) error {
 		{"s3_prefix", "TEXT NOT NULL DEFAULT ''"},
 		{"web_prefix", "TEXT NOT NULL DEFAULT ''"},
 		{"storage_backend_id", "INTEGER NOT NULL DEFAULT 0"},
+		{"developer", "TEXT NOT NULL DEFAULT ''"},
+		{"publisher", "TEXT NOT NULL DEFAULT ''"},
+		{"release_date", "TEXT NOT NULL DEFAULT ''"},
+		{"source_url", "TEXT NOT NULL DEFAULT ''"},
 	} {
 		if err := s.ensureColumn(q, pg, "games", col.name, col.ddl); err != nil {
 			return fmt.Errorf("migrate games.%s: %w", col.name, err)
