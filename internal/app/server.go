@@ -19,8 +19,7 @@ type App struct {
 	web                   fs.FS
 	index                 []byte
 	summaryCache          *lruCache[string, SaveSummary]
-	gameDataMu            sync.RWMutex
-	gameDataCache         map[gameDataCacheKey]*gameData
+	gameDataCache         *lruCache[gameDataCacheKey, *gameData]
 	bootCache             *lruCache[bootCacheKey, bootCacheEntry]
 	cheatFS               fs.FS
 	cheatEmbedded         bool
@@ -69,9 +68,9 @@ func (a *App) clearGameCaches() {
 	if a.summaryCache != nil {
 		a.summaryCache.Clear()
 	}
-	a.gameDataMu.Lock()
-	a.gameDataCache = map[gameDataCacheKey]*gameData{}
-	a.gameDataMu.Unlock()
+	if a.gameDataCache != nil {
+		a.gameDataCache.Clear()
+	}
 	if a.bootCache != nil {
 		a.bootCache.Clear()
 	}
@@ -124,7 +123,7 @@ func NewApp(cfg Config, store *Store) (*App, error) {
 	a := &App{
 		cfg: cfg, store: store, web: adminDistFS(),
 		summaryCache:          newLRUCache[string, SaveSummary](2000, 0, ttl),
-		gameDataCache:         map[gameDataCacheKey]*gameData{},
+		gameDataCache:         newLRUCache[gameDataCacheKey, *gameData](256, 0, 0),
 		bootCache:             newLRUCache[bootCacheKey, bootCacheEntry](0, bootCacheMaxTotal, ttl),
 		cheatFS:               cheatFS,
 		cheatEmbedded:         cheatEmbedded,

@@ -102,17 +102,17 @@ type gameDataCacheKey struct {
 // The returned struct is a shallow copy; callers may replace gd.Global safely.
 func (a *App) gameDataFor(g Game) *gameData {
 	key := gameDataCacheKey{id: g.ID, updatedAt: g.UpdatedAt, engine: g.Engine, webRoot: g.WebRoot, storageID: gameStorageIdentity(g)}
-	a.gameDataMu.RLock()
-	base, ok := a.gameDataCache[key]
-	a.gameDataMu.RUnlock()
-	if !ok {
-		base = a.newGameData(g)
-		a.gameDataMu.Lock()
-		if len(a.gameDataCache) >= 256 {
-			a.gameDataCache = map[gameDataCacheKey]*gameData{}
+	var base *gameData
+	if a.gameDataCache != nil {
+		if cached, ok := a.gameDataCache.Get(key); ok {
+			base = cached
 		}
-		a.gameDataCache[key] = base
-		a.gameDataMu.Unlock()
+	}
+	if base == nil {
+		base = a.newGameData(g)
+		if a.gameDataCache != nil {
+			a.gameDataCache.Put(key, base, 1)
+		}
 	}
 	return &gameData{Engine: base.Engine, Actors: base.Actors, Maps: base.Maps}
 }
