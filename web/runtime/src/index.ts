@@ -482,7 +482,9 @@ declare global {
   };
   ui.touch.onOffsetsChange = (pad, actions) => {
     prefsStore.update({ touchPadOffset: pad, touchActionsOffset: actions });
-    applyPrefs(prefsStore.prefs);
+    // Only apply the dragged offsets; re-running full applyPrefs would
+    // re-evaluate the touch visibility preference and hide the edit toolbar.
+    ui?.touch.applyOffsets(pad, actions);
   };
   applyPrefs(prefsStore.prefs);
   prefsStore.subscribe((prefs) => applyPrefs(prefs));

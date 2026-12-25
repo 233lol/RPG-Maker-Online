@@ -290,6 +290,11 @@ export class TouchControls {
   applyPreference(mode: TouchVisibility) {
     this.preference = mode;
     if (!this.supported) return;
+    if (this.editMode) {
+      // Keep the controls and the Done button visible until editing ends.
+      if (!this.visible) this.setVisible(true, false, true);
+      return;
+    }
     if (mode === "on") this.setVisible(true, false, true);
     else if (mode === "off") this.setVisible(false, false, true);
     else this.setVisible(this.defaultVisible, false, true);
@@ -429,13 +434,14 @@ export class TouchControls {
   }
 
   setEditMode(editing: boolean) {
-    if (!this.supported) return;
+    if (!this.supported || this.editMode === editing) return;
     this.editMode = editing;
     if (editing) {
       this.releaseAll();
       if (!this.visible) this.setVisible(true, false);
     }
     this.layer.classList.toggle("editing", editing);
+    if (!editing) this.applyPreference(this.preference);
   }
 
   beginEdit() {
@@ -455,6 +461,7 @@ export class TouchControls {
   }
 
   private setVisible(visible: boolean, persist: boolean, fromPrefs = false) {
+    if (!visible && this.editMode) return;
     if (this.visible === visible) return;
     this.visible = visible;
     if (!visible) this.releaseAll();
