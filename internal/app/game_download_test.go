@@ -157,6 +157,17 @@ func TestAdminDownloadGameFromS3SourceAndValidation(t *testing.T) {
 		t.Fatalf("s3 pack download status=%d len=%d body=%s", res.StatusCode, len(packBody), packBody)
 	}
 
+	// HEAD for a pack download returns metadata without building a temp pack.
+	res = env.request(http.MethodHead, "localhost", base+"?format=rmopk&compress=auto", nil, cookie, nil)
+	readBody(t, res)
+	if res.StatusCode != 200 || !strings.HasSuffix(res.Header.Get("Content-Disposition"), ".rmopk") ||
+		res.Header.Get("Content-Length") != "" {
+		t.Fatalf("head pack download status=%d headers=%v", res.StatusCode, res.Header)
+	}
+	if matches, _ := filepath.Glob(filepath.Join(env.app.cfg.packDir(), ".rmo-download-*")); len(matches) != 0 {
+		t.Fatalf("HEAD pack download left temporary files: %v", matches)
+	}
+
 	// Validation and missing game.
 	for _, q := range []string{"?format=bogus", "?format=rmopk&compress=bogus", "?format=rmopk&chunk_kb=4", "?format=rmopk&level=99"} {
 		r := env.request(http.MethodGet, "localhost", base+q, nil, cookie, nil)

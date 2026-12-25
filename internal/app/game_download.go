@@ -166,6 +166,28 @@ func (a *App) streamGamePackDownload(w http.ResponseWriter, r *http.Request, g G
 		writeError(w, 400, "压缩级别无效（0 表示默认，或 1–22）")
 		return
 	}
+	// HEAD only reports download metadata. Building the pack here would waste
+	// the full repack effort and temporary disk space for a request with no
+	// body; Content-Length is omitted because the packed size is only known
+	// after conversion.
+	if r.Method == http.MethodHead {
+		kind := normalizeStorageKind(g.StorageKind)
+		if kind == storageKindLocal() {
+			if !dirExists(g.RootPath) {
+				writeError(w, 503, "无法访问该存储源")
+				return
+			}
+		} else if _, fsErr := a.gameStorageFor(g); fsErr != nil {
+			a.writeGameDownloadError(w, fsErr)
+			return
+		}
+		w.Header().Set("Content-Type", "application/octet-stream")
+		w.Header().Set("Content-Disposition", fmt.Sprintf(`attachment; filename="%s.rmopk"`, g.Key))
+		w.Header().Set("Cache-Control", "no-store")
+		w.Header().Set("X-Content-Type-Options", "nosniff")
+		w.WriteHeader(200)
+		return
+	}
 	if err := os.MkdirAll(a.cfg.packDir(), 0o755); err != nil {
 		writeError(w, 500, "创建下载临时目录失败")
 		return
@@ -245,10 +267,6 @@ func (a *App) streamGamePackDownload(w http.ResponseWriter, r *http.Request, g G
 	w.Header().Set("Content-Length", fmt.Sprintf("%d", st.Size()))
 	w.Header().Set("Cache-Control", "no-store")
 	w.Header().Set("X-Content-Type-Options", "nosniff")
-	if r.Method == http.MethodHead {
-		w.WriteHeader(200)
-		return
-	}
 	writer := a.streamingGameWriter(w)
 	w.WriteHeader(200)
 	if _, err := io.Copy(writer, f); err != nil {
