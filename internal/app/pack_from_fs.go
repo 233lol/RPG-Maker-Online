@@ -57,9 +57,16 @@ func PackGameFSToFile(ctx context.Context, gfs gameFS, outPath string, opts pack
 		}
 	}
 	// Archive-backed gameFS (S3/local tar/zip/7z) is converted through the
-	// archive-aware two-pass path instead of issuing one range request per
-	// file and losing the wrapper-directory detection.
+	// archive-aware path instead of issuing one range request per file and
+	// losing the wrapper-directory detection.
 	if pg, ok := gfs.(*packGameFS); ok {
+		if opts.ArchiveDirect {
+			if _, isS3 := pg.src.(*s3PackSource); isS3 {
+				if strings.HasPrefix(pg.Identity(), "tar|") || strings.HasPrefix(pg.Identity(), "zip|") || strings.HasPrefix(pg.Identity(), "7z|") {
+					return packArchiveSourceDirect(ctx, pg, outAbs, opts)
+				}
+			}
+		}
 		if strings.HasPrefix(pg.Identity(), "tar|") {
 			return packTarSourceToFile(ctx, pg, outAbs, opts)
 		}

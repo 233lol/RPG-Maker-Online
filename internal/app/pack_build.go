@@ -48,6 +48,7 @@ type packBuildOptions struct {
 	PrefetchWorkers   int
 	PrefetchMaxFile   int64
 	DisableDictionary bool
+	ArchiveDirect     bool
 	Target            *packOutputTarget
 }
 

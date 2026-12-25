@@ -104,6 +104,73 @@ func TestPackS3DirectoryGameToS3Pack(t *testing.T) {
 	}
 }
 
+func TestPackS3ArchiveDirectWithoutLocalTemp(t *testing.T) {
+	for _, kind := range []string{"tar", "zip"} {
+		t.Run(kind, func(t *testing.T) {
+			env := newTestEnv(t)
+			fake, srv := newFakeS3(t, "test-bucket")
+			attachTestS3(t, env, srv, "test-bucket", "rmo/games")
+			env.setupAndRegister()
+			env.app.cfg.S3ArchiveDirect = true
+
+			key := "rmo/games/fixture." + kind
+			archivePath := filepath.Join(t.TempDir(), "FixtureGame."+kind)
+			if kind == "tar" {
+				writeTarFromDir(t, env.gameDir, "Wrapper", archivePath)
+			} else {
+				writeZipFromDir(t, env.gameDir, "Wrapper", archivePath, false)
+			}
+			raw, err := os.ReadFile(archivePath)
+			if err != nil {
+				t.Fatal(err)
+			}
+			fake.put(key, raw)
+			g, _, err := env.app.RegisterGame("s3://test-bucket/" + key)
+			if err != nil {
+				t.Fatalf("register S3 %s: %v", kind, err)
+			}
+			res := env.request(http.MethodPost, "localhost", "/api/v1/admin/games/"+jsonNumber(g.ID)+"/pack", nil, []*http.Cookie{env.cookie},
+				map[string]string{"Origin": "http://localhost"})
+			if res.StatusCode != 202 {
+				t.Fatalf("start pack status=%d body=%s", res.StatusCode, readBody(t, res))
+			}
+			res.Body.Close()
+			job := waitPackJob(t, env, g.ID)
+			if job.Status != "done" {
+				t.Fatalf("pack job = %+v", job)
+			}
+			stored, err := env.store.GetGame(g.ID)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if stored.StorageKind != storageKindPack() || !strings.HasSuffix(stored.RootPath, ".rmopk") {
+				t.Fatalf("stored game after convert: %+v", stored)
+			}
+			_, outKey, _ := parseS3Ref(stored.RootPath)
+			if data, ok := fake.get(outKey); !ok || !strings.HasPrefix(string(data), packHeaderMagic) {
+				t.Fatalf("uploaded pack object missing or invalid (ok=%v)", ok)
+			}
+			if _, ok := fake.get(key); !ok {
+				t.Fatalf("source %s object should be kept", kind)
+			}
+			gfs, err := env.app.gameStorageFor(stored)
+			if err != nil {
+				t.Fatal(err)
+			}
+			data, err := gfs.ReadFile(context.Background(), "www/data/System.json", 0)
+			if err != nil || !strings.Contains(string(data), "gameTitle") {
+				t.Fatalf("read from converted pack = %q, %v", data, err)
+			}
+			for _, pat := range []string{".rmo-tar-*.src", ".rmo-archive-*"} {
+				matches, _ := filepath.Glob(filepath.Join(env.app.cfg.packDir(), pat))
+				if len(matches) != 0 {
+					t.Fatalf("direct S3 %s conversion left local source temps: %v", kind, matches)
+				}
+			}
+		})
+	}
+}
+
 func TestPackS3TarGameToS3Pack(t *testing.T) {
 	env := newTestEnv(t)
 	fake, srv := newFakeS3(t, "test-bucket")

@@ -487,6 +487,7 @@ func (a *App) runPackJob(job *packJob, g Game, admin User, ip, buildPath string,
 		Force:           true,
 		PrefetchWorkers: a.cfg.packPrefetchWorkers(),
 		PrefetchMaxFile: a.cfg.packPrefetchMaxFile(),
+		ArchiveDirect:   a.cfg.S3ArchiveDirect,
 		Target:          target,
 		Progress: func(files int, bytes int64) {
 			job.update(func(p *PackJob) {
