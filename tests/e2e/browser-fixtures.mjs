@@ -463,11 +463,15 @@ async function main() {
   });
   await gp.locator("#rmo-sync-host .gear").click();
   await gp.waitForSelector("#rmo-sync-host .backdrop.show .modal", { timeout: 5000 });
+  await gp.locator('#rmo-sync-host button[data-tab="sync"]').click();
+  await gp.waitForSelector('#rmo-sync-host .panel[data-panel="sync"]:not([hidden])', { timeout: 5000 });
   const statusText = await gp.locator("#rmo-sync-host .modal .status").innerText();
   assert.match(statusText, /存档同步|Save sync/);
   assert.match(statusText, /插件存储|Plugin storage/);
   assert.match(statusText, /\d+\/\d+ (项|entries)/, `storage count/limit: ${statusText}`);
   assert.match(statusText, /\/\s*\d+(\.\d+)?\s*(B|KB|MB)/, `storage bytes/limit: ${statusText}`);
+  await gp.locator('#rmo-sync-host button[data-tab="general"]').click();
+  await gp.waitForSelector('#rmo-sync-host .panel[data-panel="general"]:not([hidden])', { timeout: 5000 });
   await gp.locator('#rmo-sync-host input[data-field="showDebugKeys"]').check();
   await gp.locator('#rmo-sync-host input[data-field="saveGlobal"]').check();
   await gp.locator('#rmo-sync-host button[data-action="save"]').click();
@@ -483,6 +487,8 @@ async function main() {
   // Preset export fills the textarea with versioned JSON.
   await gp.locator("#rmo-sync-host .gear").click();
   await gp.waitForSelector("#rmo-sync-host .backdrop.show .modal", { timeout: 5000 });
+  await gp.locator('#rmo-sync-host button[data-tab="sync"]').click();
+  await gp.waitForSelector('#rmo-sync-host .panel[data-panel="sync"]:not([hidden])', { timeout: 5000 });
   await gp.locator('#rmo-sync-host button[data-action="export-preset"]').click();
   const presetText = await gp.locator('#rmo-sync-host textarea[data-field="preset"]').inputValue();
   const preset = JSON.parse(presetText);

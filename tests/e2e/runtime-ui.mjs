@@ -19,6 +19,11 @@ async function openSettings(gp) {
   await gp.waitForSelector(MODAL, { state: "visible", timeout: 5000 });
 }
 
+async function selectTab(gp, name) {
+  await gp.locator(`${HOST} button[data-tab="${name}"]`).click();
+  await gp.waitForSelector(`${HOST} .panel[data-panel="${name}"]:not([hidden])`, { timeout: 5000 });
+}
+
 async function main() {
   const browser = await launchBrowser();
   const context = await browser.newContext({
@@ -55,6 +60,7 @@ async function main() {
 
   // ---------- 2. Settings panel live status ----------
   await openSettings(gp);
+  await selectTab(gp, "sync");
   const statusText = await gp.locator(`${HOST} .status`).innerText();
   console.log("[status]", JSON.stringify(statusText));
   assert.match(statusText, /存档同步|Save sync/);
@@ -76,6 +82,7 @@ async function main() {
 
   // ---------- 4. Touch layout edit / drag offsets ----------
   await openSettings(gp);
+  await selectTab(gp, "sync");
   await gp.locator(`${HOST} button[data-action="edit-layout"]`).click();
   await gp.waitForFunction(
     () => document.querySelector("#rmo-sync-host").shadowRoot.querySelector(".rmo-touch").classList.contains("editing"),
@@ -101,6 +108,7 @@ async function main() {
 
   // ---------- 5. Pause / resume sync from settings + status pill ----------
   await openSettings(gp);
+  await selectTab(gp, "sync");
   await gp.locator(`${HOST} button[data-action="pause"]`).click();
   await gp.waitForFunction(() => window.__RMO__.status().state === "paused", null, { timeout: 5000 });
   await gp.locator(`${HOST} button[data-action="cancel"]`).click();
@@ -130,6 +138,7 @@ async function main() {
 
   // ---------- 7. Reset defaults ----------
   await openSettings(gp);
+  await selectTab(gp, "sync");
   await gp.locator(`${HOST} button[data-action="reset"]`).click();
   await gp.waitForFunction(() => window.__RMO__.prefs.prefs.showDebugKeys !== true && !window.__RMO__.prefs.prefs.touchPadOffset?.x, null, {
     timeout: 5000,

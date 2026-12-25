@@ -71,7 +71,7 @@ const CSS = `
 }
 .backdrop.show { display: flex; }
 .modal {
-  width: min(520px, 100%); max-height: min(86vh, 720px); overflow: auto; padding: 22px 24px 18px; border-radius: 16px;
+  width: min(560px, 100%); max-height: min(86vh, 720px); overflow: auto; padding: 22px 24px 18px; border-radius: 16px;
   background: linear-gradient(180deg, #23263a, #1a1c2b); border: 1px solid rgba(255,255,255,.12);
   box-shadow: 0 24px 70px rgba(0,0,0,.5);
 }
@@ -80,15 +80,28 @@ const CSS = `
   top: -22px;
   z-index: 2;
   display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 12px;
+  flex-direction: column;
+  gap: 10px;
   margin: -22px -24px 14px;
-  padding: 18px 18px 12px 24px;
+  padding: 16px 18px 0 24px;
   background: #23263a;
   border-bottom: 1px solid rgba(255,255,255,.08);
 }
+.modal-title-row { display: flex; align-items: center; justify-content: space-between; gap: 12px; }
 .modal-head h3 { margin: 0; font-size: 17px; font-weight: 700; color: #fff; }
+.tabs {
+  display: flex; gap: 4px; overflow-x: auto; scrollbar-width: none; margin: 0 -2px; padding: 0 2px 9px;
+}
+.tabs::-webkit-scrollbar { display: none; }
+.tab {
+  flex: none; padding: 7px 12px; border-radius: 8px; border: 1px solid transparent;
+  background: transparent; color: #a9b0c9; font: 600 12.5px/1 "Microsoft YaHei", system-ui, sans-serif;
+  cursor: pointer; white-space: nowrap;
+}
+.tab:hover { color: #fff; background: rgba(255,255,255,.06); }
+.tab.active { color: #fff; background: rgba(143,155,255,.18); border-color: rgba(143,155,255,.5); }
+.panel[hidden] { display: none; }
+.panel > .section-title:first-child { margin-top: 0; padding-top: 0; border-top: 0; }
 .modal-close {
   flex: none; width: 30px; height: 30px; padding: 0; border-radius: 8px;
   border: 1px solid rgba(255,255,255,.14); background: rgba(255,255,255,.06);
@@ -122,7 +135,7 @@ textarea[data-field=preset] {
 .pending { margin-top: 8px; display: flex; flex-direction: column; gap: 6px; }
 .pending .pending-row { display: flex; align-items: center; justify-content: space-between; gap: 10px; font-size: 12px; color: #c3c8dc; }
 .pending button { font: 600 11px/1 inherit; padding: 5px 9px; border-radius: 7px; border: 1px solid rgba(255,255,255,.16); background: rgba(255,255,255,.08); color: #e9ecf5; cursor: pointer; }
-.quick { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 14px; padding-top: 12px; border-top: 1px solid rgba(255,255,255,.08); }
+.quick { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 10px; }
 .quick button.btn { padding: 8px 12px; font-size: 12px; }
 .actions { display: flex; justify-content: flex-end; gap: 9px; margin-top: 16px; }
 button.btn {
@@ -356,9 +369,18 @@ export class PrefsPanel {
       KEY_OPTIONS.map((o) => `<option value="${o.code}"${o.code === selected ? " selected" : ""}>${o.label}</option>`).join("");
     modal.innerHTML = `
       <div class="modal-head">
-        <h3>${tr("运行设置", "Runtime settings")}</h3>
-        <button type="button" class="modal-close" data-action="close-top" aria-label="${tr("关闭", "Close")}" title="${tr("关闭", "Close")}">×</button>
+        <div class="modal-title-row">
+          <h3>${tr("运行设置", "Runtime settings")}</h3>
+          <button type="button" class="modal-close" data-action="close-top" aria-label="${tr("关闭", "Close")}" title="${tr("关闭", "Close")}">×</button>
+        </div>
+        <div class="tabs" role="tablist" aria-label="${tr("设置分类", "Settings categories")}">
+          <button type="button" class="tab active" role="tab" data-tab="general" aria-controls="tab-panel-general" aria-selected="true">${tr("常规", "General")}</button>
+          <button type="button" class="tab" role="tab" data-tab="touch" aria-controls="tab-panel-touch" aria-selected="false" tabindex="-1">${tr("触屏按键", "Touch keys")}</button>
+          <button type="button" class="tab" role="tab" data-tab="gamepad" aria-controls="tab-panel-gamepad" aria-selected="false" tabindex="-1">${tr("手柄", "Gamepad")}</button>
+          <button type="button" class="tab" role="tab" data-tab="sync" aria-controls="tab-panel-sync" aria-selected="false" tabindex="-1">${tr("同步与配置", "Sync & config")}</button>
+        </div>
       </div>
+      <div class="panel" id="tab-panel-general" data-panel="general" role="tabpanel">
       <div class="row"><label>${tr("触屏手柄", "Touch controls")}</label>
         <select data-field="touch">
           <option value="auto"${touchVal === "auto" ? " selected" : ""}>${tr("自动", "Auto")}</option>
@@ -398,22 +420,8 @@ export class PrefsPanel {
       <div class="row"><label>${tr("保存时同时设为所有游戏默认", "Also save as default for all games")}</label>
         <input type="checkbox" data-field="saveGlobal" />
       </div>
-      <div class="row"><label>${tr("自定义额外按键（键码:标签，逗号分隔）", "Custom extra keys (code:label, comma separated)")}</label>
-        <input type="text" data-field="extraKeys" value="${extraKeysText.replace(/"/g, "&quot;")}" placeholder="117:F6, 118:F7" />
       </div>
-      <div class="row"><label>${tr("原生手柄（Gamepad API）", "Native gamepad (Gamepad API)")}</label>
-        <input type="checkbox" data-field="gamepad"${gamepadVal ? " checked" : ""} />
-      </div>
-      <div class="row"><label>${tr("手柄摇杆死区", "Gamepad stick deadzone")}</label>
-        <select data-field="gamepadDeadzone">
-          <option value="low"${deadzoneVal === "low" ? " selected" : ""}>${tr("小（更灵敏）", "Small (more sensitive)")}</option>
-          <option value="medium"${deadzoneVal === "medium" ? " selected" : ""}>${tr("中", "Medium")}</option>
-          <option value="high"${deadzoneVal === "high" ? " selected" : ""}>${tr("大（防漂移）", "Large (less drift)")}</option>
-        </select>
-      </div>
-      <div class="row"><label>${tr("手柄震动反馈", "Gamepad vibration")}</label>
-        <input type="checkbox" data-field="gamepadVibration"${vibrationVal ? " checked" : ""} />
-      </div>
+      <div class="panel" id="tab-panel-touch" data-panel="touch" role="tabpanel" hidden>
       <div class="section-title">${tr("触屏按键映射", "Touch key mapping")}</div>
       <div class="keys">
         ${BUTTON_LABELS.map(
@@ -433,11 +441,42 @@ export class PrefsPanel {
           </select></div>`;
         }).join("")}
       </div>
+      <div class="row"><label>${tr("自定义额外按键（键码:标签，逗号分隔）", "Custom extra keys (code:label, comma separated)")}</label>
+        <input type="text" data-field="extraKeys" value="${extraKeysText.replace(/"/g, "&quot;")}" placeholder="117:F6, 118:F7" />
+      </div>
+      </div>
+      <div class="panel" id="tab-panel-gamepad" data-panel="gamepad" role="tabpanel" hidden>
+      <div class="row"><label>${tr("原生手柄（Gamepad API）", "Native gamepad (Gamepad API)")}</label>
+        <input type="checkbox" data-field="gamepad"${gamepadVal ? " checked" : ""} />
+      </div>
+      <div class="row"><label>${tr("手柄摇杆死区", "Gamepad stick deadzone")}</label>
+        <select data-field="gamepadDeadzone">
+          <option value="low"${deadzoneVal === "low" ? " selected" : ""}>${tr("小（更灵敏）", "Small (more sensitive)")}</option>
+          <option value="medium"${deadzoneVal === "medium" ? " selected" : ""}>${tr("中", "Medium")}</option>
+          <option value="high"${deadzoneVal === "high" ? " selected" : ""}>${tr("大（防漂移）", "Large (less drift)")}</option>
+        </select>
+      </div>
+      <div class="row"><label>${tr("手柄震动反馈", "Gamepad vibration")}</label>
+        <input type="checkbox" data-field="gamepadVibration"${vibrationVal ? " checked" : ""} />
+      </div>
       <div class="section-title">${tr("原生手柄映射（可覆盖触屏键位）", "Native gamepad mapping (overrides touch keys)")}</div>
       <div class="keys">
         ${GAMEPAD_KEY_LABELS.map(
           (b) => `<div class="row"><label>${tr(b.zh, b.en)}</label><select data-gkey="${b.id}">${keyOptions(gkeys[b.id])}</select></div>`
         ).join("")}
+      </div>
+      </div>
+      <div class="panel" id="tab-panel-sync" data-panel="sync" role="tabpanel" hidden>
+      <div class="status" data-field="status">${tr("正在读取运行状态…", "Loading runtime status…")}</div>
+      <div class="pending" data-field="pending"></div>
+      <div class="section-title">${tr("同步与画面", "Sync and display")}</div>
+      <div class="quick">
+        <button type="button" class="btn ghost" data-action="sync">${tr("立即同步", "Sync now")}</button>
+        <button type="button" class="btn ghost" data-action="pause">${this.actions.isSyncPaused?.() ? tr("继续同步", "Resume sync") : tr("暂停同步", "Pause sync")}</button>
+        <button type="button" class="btn ghost" data-action="edit-layout">${tr("调整触屏布局", "Move touch controls")}</button>
+        <button type="button" class="btn ghost" data-action="orientation">${tr("锁定横屏", "Lock landscape")}</button>
+        ${displayFullscreen ? "" : `<button type="button" class="btn ghost" data-action="fullscreen">${document.fullscreenElement ? tr("退出全屏", "Exit fullscreen") : tr("进入全屏", "Enter fullscreen")}</button>`}
+        <button type="button" class="btn ghost" data-action="manager">${tr("返回管理器", "Return to manager")}</button>
       </div>
       <div class="section-title">${tr("配置导入/导出", "Import / export settings")}</div>
       <textarea data-field="preset" rows="3" placeholder="${tr(
@@ -448,22 +487,16 @@ export class PrefsPanel {
         <button type="button" class="btn ghost" data-action="export-preset">${tr("导出已保存配置", "Export saved settings")}</button>
         <button type="button" class="btn ghost" data-action="apply-preset">${tr("应用粘贴的配置", "Apply pasted settings")}</button>
       </div>
-      <div class="status" data-field="status">${tr("正在读取运行状态…", "Loading runtime status…")}</div>
-      <div class="pending" data-field="pending"></div>
+      <div class="section-title">${tr("默认与清理", "Defaults and cleanup")}</div>
+      <div class="quick">
+        <button type="button" class="btn ghost" data-action="global-defaults">${tr("载入全局默认", "Load global defaults")}</button>
+        <button type="button" class="btn ghost" data-action="reset">${tr("恢复默认设置", "Reset defaults")}</button>
+        <button type="button" class="btn ghost" data-action="clear-storage">${tr("清除插件存储", "Clear plugin storage")}</button>
+      </div>
       <div class="tip">${tr(
         "设置会按账号与游戏保存到云端，换设备后自动恢复。按键映射仅影响运行时虚拟手柄与原生手柄，不修改游戏文件。",
         "Settings are saved per account and game in the cloud and restored on other devices. Key mappings only affect the runtime pads and never modify game files."
       )}</div>
-      <div class="quick">
-        <button type="button" class="btn ghost" data-action="sync">${tr("立即同步", "Sync now")}</button>
-        <button type="button" class="btn ghost" data-action="pause">${this.actions.isSyncPaused?.() ? tr("继续同步", "Resume sync") : tr("暂停同步", "Pause sync")}</button>
-        <button type="button" class="btn ghost" data-action="edit-layout">${tr("调整触屏布局", "Move touch controls")}</button>
-        <button type="button" class="btn ghost" data-action="orientation">${tr("锁定横屏", "Lock landscape")}</button>
-        ${displayFullscreen ? "" : `<button type="button" class="btn ghost" data-action="fullscreen">${document.fullscreenElement ? tr("退出全屏", "Exit fullscreen") : tr("进入全屏", "Enter fullscreen")}</button>`}
-        <button type="button" class="btn ghost" data-action="manager">${tr("返回管理器", "Return to manager")}</button>
-        <button type="button" class="btn ghost" data-action="global-defaults">${tr("载入全局默认", "Load global defaults")}</button>
-        <button type="button" class="btn ghost" data-action="clear-storage">${tr("清除插件存储", "Clear plugin storage")}</button>
-        <button type="button" class="btn ghost" data-action="reset">${tr("恢复默认设置", "Reset defaults")}</button>
       </div>
       <div class="actions">
         <button type="button" class="btn ghost" data-action="cancel">${tr("取消", "Cancel")}</button>
@@ -472,6 +505,33 @@ export class PrefsPanel {
     this.backdrop.innerHTML = "";
     this.backdrop.appendChild(modal);
     this.backdrop.classList.add("show");
+    const tabs = Array.from(modal.querySelectorAll<HTMLButtonElement>("[data-tab]"));
+    const panels = Array.from(modal.querySelectorAll<HTMLElement>("[data-panel]"));
+    const selectTab = (name: string) => {
+      let matched = false;
+      for (const tab of tabs) {
+        const active = tab.dataset.tab === name;
+        if (active) matched = true;
+        tab.classList.toggle("active", active);
+        tab.setAttribute("aria-selected", active ? "true" : "false");
+        tab.tabIndex = active ? 0 : -1;
+      }
+      if (!matched) return;
+      for (const panel of panels) panel.hidden = panel.dataset.panel !== name;
+      modal.scrollTop = 0;
+    };
+    for (const tab of tabs) {
+      tab.addEventListener("click", () => selectTab(tab.dataset.tab || "general"));
+      tab.addEventListener("keydown", (e) => {
+        if (e.key !== "ArrowLeft" && e.key !== "ArrowRight") return;
+        e.preventDefault();
+        const idx = tabs.indexOf(tab);
+        if (idx < 0) return;
+        const next = tabs[(idx + (e.key === "ArrowRight" ? 1 : tabs.length - 1)) % tabs.length];
+        selectTab(next.dataset.tab || "general");
+        next.focus();
+      });
+    }
     try {
       modal.querySelector<HTMLButtonElement>('[data-action="close-top"]')?.focus({ preventScroll: true });
     } catch {
