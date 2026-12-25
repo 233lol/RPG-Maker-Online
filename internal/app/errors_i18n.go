@@ -410,6 +410,9 @@ var errorTranslations = map[string]string{
 	`源路径和目标路径相同`:                            `Source and target paths are the same`,
 	`目标路径已存在`:                               `Target path already exists`,
 	`源文件或目录不存在`:                             `Source file or folder not found`,
+	`自动缓存上限无效`:                              `Invalid automatic cache size limit`,
+	`保存主存储缓存设置失败`:                           `Failed to save primary storage cache settings`,
+	`主存储后端不是 SMB 或对象存储，无需缓存`:                 `The primary storage backend is not SMB or object storage; caching is not needed`,
 }
 
 type errorPrefix struct{ zh, en string }

@@ -60,6 +60,10 @@ const actionLabels: Record<string, string> = {
   storage_backend_default: "设置主存储后端",
   primary_storage_move: "移动主存储文件",
   primary_storage_delete: "删除主存储文件",
+  primary_cache_settings: "更新主存储缓存设置",
+  primary_cache_clear: "清理主存储缓存",
+  game_primary_cache: "缓存游戏到本地",
+  game_primary_cache_remove: "移除游戏本地缓存",
 };
 
 export function auditActionLabel(action: string): string {

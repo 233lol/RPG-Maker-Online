@@ -1,0 +1,450 @@
+package app
+
+import (
+	"context"
+	"errors"
+	"io"
+	"log"
+	"os"
+	"strings"
+	"sync"
+)
+
+// primaryCachedStorageFor returns a cache-aware filesystem when g lives on the
+// primary SMB/S3 backend and either automatic caching is enabled or a local
+// cache entry exists. handled=false means the normal storage path should be
+// used unchanged.
+func (a *App) primaryCachedStorageFor(g Game) (gameFS, bool, error) {
+	key, bkind, ok := a.primaryCacheApplies(g)
+	if !ok || a.primaryCache == nil {
+		return nil, false, nil
+	}
+	kind := normalizeStorageKind(g.StorageKind)
+	webPrefix := gameWebPrefix(g)
+	if isArchiveStorageKind(kind) {
+		if path, found := a.primaryCache.cachedArchivePath(key); found {
+			fileLimit := int64(localPackCacheFileLimit)
+			return newArchiveGameFSForKind(kind, newLocalPackSource(path), a.packCache, webPrefix, fileLimit), true, nil
+		}
+		if a.primaryCacheAuto() {
+			src := &cachedPackSource{app: a, g: g, key: key}
+			fileLimit := int64(localPackCacheFileLimit)
+			if bkind == storageBackendKindS3 && a.cfg.s3CacheEntryLimit() > 0 {
+				fileLimit = a.cfg.s3CacheEntryLimit()
+			}
+			return newArchiveGameFSForKind(kind, src, a.packCache, webPrefix, fileLimit), true, nil
+		}
+		return nil, false, nil
+	}
+	if a.primaryCacheAuto() || a.primaryCache.hasRenderableContent(key) {
+		return &primaryCachedGameFS{app: a, g: g, key: key, identity: "pcache|" + key}, true, nil
+	}
+	return nil, false, nil
+}
+
+type primaryCachedGameFS struct {
+	app      *App
+	g        Game
+	key      string
+	identity string
+}
+
+func (p *primaryCachedGameFS) Identity() string { return p.identity }
+
+func (p *primaryCachedGameFS) origin() (gameFS, error) {
+	return p.app.originDirectoryGameFS(p.g)
+}
+
+func (p *primaryCachedGameFS) cachedFile(rel string) (string, gameFileInfo, bool) {
+	path, fm, ok := p.app.primaryCache.cachedFile(p.key, rel)
+	if !ok {
+		return "", gameFileInfo{}, false
+	}
+	return path, cacheFileInfo(fm), true
+}
+
+func openCachedRange(path string, info gameFileInfo, offset, length int64) (io.ReadCloser, gameFileInfo, error) {
+	f, err := os.Open(path)
+	if err != nil {
+		return nil, gameFileInfo{}, err
+	}
+	st, err := f.Stat()
+	if err != nil || !st.Mode().IsRegular() {
+		f.Close()
+		return nil, gameFileInfo{}, errGameFileNotFound
+	}
+	size := info.Size
+	if size <= 0 {
+		size = st.Size()
+		info.Size = size
+	}
+	if offset < 0 {
+		offset = 0
+	}
+	if offset > size {
+		offset = size
+	}
+	if length < 0 || offset+length > size {
+		length = size - offset
+	}
+	if length <= 0 {
+		f.Close()
+		return io.NopCloser(strings.NewReader("")), info, nil
+	}
+	return &cacheFileReader{Reader: io.NewSectionReader(f, offset, length), f: f}, info, nil
+}
+
+type cacheFileReader struct {
+	io.Reader
+	f *os.File
+}
+
+func (r *cacheFileReader) Close() error { return r.f.Close() }
+
+func readCachedFileBytes(path string, limit int64) ([]byte, error) {
+	f, err := os.Open(path)
+	if err != nil {
+		return nil, err
+	}
+	defer f.Close()
+	if limit <= 0 {
+		limit = defaultGameReadLimit
+	}
+	return io.ReadAll(io.LimitReader(f, limit))
+}
+
+func (p *primaryCachedGameFS) Stat(ctx context.Context, rel string) (gameFileInfo, error) {
+	if _, ok := cleanGameRel(rel); !ok {
+		return gameFileInfo{}, errGameFileNotFound
+	}
+	if _, info, ok := p.cachedFile(rel); ok {
+		return info, nil
+	}
+	origin, err := p.origin()
+	if err != nil {
+		return gameFileInfo{}, err
+	}
+	return origin.Stat(ctx, rel)
+}
+
+func (p *primaryCachedGameFS) Open(ctx context.Context, rel string, offset, length int64) (io.ReadCloser, gameFileInfo, error) {
+	if _, ok := cleanGameRel(rel); !ok {
+		return nil, gameFileInfo{}, errGameFileNotFound
+	}
+	if path, info, ok := p.cachedFile(rel); ok {
+		if rc, info, err := openCachedRange(path, info, offset, length); err == nil {
+			return rc, info, nil
+		}
+	}
+	origin, err := p.origin()
+	if err != nil {
+		return nil, gameFileInfo{}, err
+	}
+	rc, info, err := origin.Open(ctx, rel, offset, length)
+	if err != nil {
+		return nil, gameFileInfo{}, err
+	}
+	if p.app.primaryCacheAuto() && offset == 0 && length < 0 {
+		max := p.app.primaryCacheMaxBytes()
+		if max <= 0 || info.Size <= max {
+			if tee := newPrimaryCacheTee(p.app, p.g, p.key, rel, info, rc); tee != nil {
+				return tee, info, nil
+			}
+		}
+	}
+	return rc, info, nil
+}
+
+func (p *primaryCachedGameFS) ReadFile(ctx context.Context, rel string, limit int64) ([]byte, error) {
+	if _, ok := cleanGameRel(rel); !ok {
+		return nil, errGameFileNotFound
+	}
+	if path, _, ok := p.cachedFile(rel); ok {
+		if data, err := readCachedFileBytes(path, limit); err == nil {
+			return data, nil
+		}
+	}
+	origin, err := p.origin()
+	if err != nil {
+		return nil, err
+	}
+	data, err := origin.ReadFile(ctx, rel, limit)
+	if err != nil {
+		return nil, err
+	}
+	effectiveLimit := limit
+	if effectiveLimit <= 0 {
+		effectiveLimit = defaultGameReadLimit
+	}
+	if p.app.primaryCacheAuto() && int64(len(data)) < effectiveLimit {
+		if info, statErr := origin.Stat(ctx, rel); statErr == nil && (info.Size == 0 || int64(len(data)) == info.Size) {
+			max := p.app.primaryCacheMaxBytes()
+			if max <= 0 || info.Size <= max {
+				p.app.primaryCachePutFile(p.g, p.key, rel, data, info)
+			}
+		}
+	}
+	return data, nil
+}
+
+func (p *primaryCachedGameFS) ReadFileForServing(ctx context.Context, rel string, limit int64) ([]byte, gameFileInfo, error) {
+	if _, ok := cleanGameRel(rel); !ok {
+		return nil, gameFileInfo{}, errGameFileNotFound
+	}
+	if path, info, ok := p.cachedFile(rel); ok {
+		if limit <= 0 || info.Size > limit {
+			return nil, info, nil
+		}
+		data, err := readCachedFileBytes(path, -1)
+		if err == nil && int64(len(data)) == info.Size {
+			return data, info, nil
+		}
+	}
+	origin, err := p.origin()
+	if err != nil {
+		return nil, gameFileInfo{}, err
+	}
+	var data []byte
+	var info gameFileInfo
+	if sr, ok := origin.(gameFSServingReader); ok {
+		data, info, err = sr.ReadFileForServing(ctx, rel, limit)
+	} else {
+		info, err = origin.Stat(ctx, rel)
+		if err == nil && limit > 0 && info.Size <= limit {
+			data, err = origin.ReadFile(ctx, rel, info.Size)
+		}
+	}
+	if err != nil {
+		return nil, gameFileInfo{}, err
+	}
+	if p.app.primaryCacheAuto() && data != nil && limit > 0 && info.Size <= limit && int64(len(data)) == info.Size {
+		max := p.app.primaryCacheMaxBytes()
+		if max <= 0 || info.Size <= max {
+			p.app.primaryCachePutFile(p.g, p.key, rel, data, info)
+		}
+	}
+	return data, info, nil
+}
+
+func (p *primaryCachedGameFS) List(ctx context.Context, rel string) ([]gameDirEntry, error) {
+	if _, ok := cleanGameRel(rel); !ok {
+		return nil, errGameFileNotFound
+	}
+	origin, err := p.origin()
+	if err == nil {
+		entries, listErr := origin.List(ctx, rel)
+		if listErr == nil {
+			return entries, nil
+		}
+		err = listErr
+	}
+	if errors.Is(err, context.Canceled) || errors.Is(err, context.DeadlineExceeded) {
+		return nil, err
+	}
+	if entries, ok := p.app.primaryCache.cachedList(p.key, rel); ok {
+		return entries, nil
+	}
+	return nil, err
+}
+
+// primaryCacheTee streams an origin file to the caller while writing a temp
+// copy that is committed to the local cache only if the full file is read.
+type primaryCacheTee struct {
+	rc      io.ReadCloser
+	app     *App
+	g       Game
+	key     string
+	rel     string
+	info    gameFileInfo
+	tmp     *os.File
+	tmpPath string
+	written int64
+	done    bool
+}
+
+func newPrimaryCacheTee(app *App, g Game, key, rel string, info gameFileInfo, rc io.ReadCloser) *primaryCacheTee {
+	if err := os.MkdirAll(app.primaryCache.root, 0o755); err != nil {
+		return nil
+	}
+	tmp, err := os.CreateTemp(app.primaryCache.root, ".auto-file-*")
+	if err != nil {
+		return nil
+	}
+	return &primaryCacheTee{rc: rc, app: app, g: g, key: key, rel: rel, info: info, tmp: tmp, tmpPath: tmp.Name()}
+}
+
+func (t *primaryCacheTee) discard() {
+	if t.tmp != nil {
+		_ = t.tmp.Close()
+		t.tmp = nil
+	}
+	if t.tmpPath != "" {
+		_ = os.Remove(t.tmpPath)
+	}
+}
+
+func (t *primaryCacheTee) finish() {
+	if t.done {
+		return
+	}
+	t.done = true
+	if t.tmp == nil {
+		return
+	}
+	path := t.tmpPath
+	closeErr := t.tmp.Close()
+	t.tmp = nil
+	if closeErr != nil {
+		_ = os.Remove(path)
+		return
+	}
+	max := t.app.primaryCacheMaxBytes()
+	if max > 0 && t.written > max {
+		_ = os.Remove(path)
+		return
+	}
+	if t.info.Size > 0 && t.written != t.info.Size {
+		_ = os.Remove(path)
+		return
+	}
+	info := t.info
+	info.Size = t.written
+	if err := t.app.primaryCache.commitFileTemp(t.key, t.g, t.rel, path, t.written, info, max, false); err != nil {
+		_ = os.Remove(path)
+	}
+}
+
+func (t *primaryCacheTee) Read(buf []byte) (int, error) {
+	n, err := t.rc.Read(buf)
+	if n > 0 && t.tmp != nil {
+		written, wErr := t.tmp.Write(buf[:n])
+		t.written += int64(written)
+		if wErr != nil {
+			t.discard()
+		}
+	}
+	if err == io.EOF {
+		t.finish()
+	} else if err != nil {
+		t.discard()
+	}
+	return n, err
+}
+
+func (t *primaryCacheTee) Close() error {
+	if !t.done {
+		t.done = true
+		t.discard()
+	}
+	return t.rc.Close()
+}
+
+// cachedPackSource lazily materialises an S3/SMB archive into the local cache
+// when automatic caching is enabled and falls back to the local copy once it
+// exists (including when the primary backend is offline).
+type cachedPackSource struct {
+	app *App
+	g   Game
+	key string
+	mu  sync.Mutex
+}
+
+func (s *cachedPackSource) Identity() string      { return "pcachepack|" + s.key }
+func (s *cachedPackSource) CacheFiles() bool      { return true }
+func (s *cachedPackSource) ReadAheadBlocks() bool { return false }
+
+func (s *cachedPackSource) ensure(ctx context.Context) (packSource, error) {
+	if path, ok := s.app.primaryCache.cachedArchivePath(s.key); ok {
+		return newLocalPackSource(path), nil
+	}
+	origin, err := s.app.originArchivePackSource(s.g)
+	if err != nil {
+		return nil, err
+	}
+	if !s.app.primaryCacheAuto() {
+		return origin, nil
+	}
+	meta, err := origin.ReadMeta(ctx)
+	if err != nil {
+		return nil, err
+	}
+	max := s.app.primaryCacheMaxBytes()
+	if max > 0 && meta.Size > max {
+		return origin, nil
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if path, ok := s.app.primaryCache.cachedArchivePath(s.key); ok {
+		return newLocalPackSource(path), nil
+	}
+	if err := os.MkdirAll(s.app.primaryCache.root, 0o755); err != nil {
+		return origin, nil
+	}
+	tmp, err := os.CreateTemp(s.app.primaryCache.root, ".auto-archive-*")
+	if err != nil {
+		return origin, nil
+	}
+	tmpPath := tmp.Name()
+	rc, err := origin.OpenRange(ctx, 0, -1)
+	if err != nil {
+		_ = tmp.Close()
+		_ = os.Remove(tmpPath)
+		return nil, err
+	}
+	written, copyErr := io.Copy(tmp, rc)
+	rc.Close()
+	closeErr := tmp.Close()
+	if copyErr == nil {
+		copyErr = closeErr
+	}
+	if copyErr != nil {
+		_ = os.Remove(tmpPath)
+		log.Printf("primary archive cache download %s failed: %v", s.key, copyErr)
+		return origin, nil
+	}
+	info := gameFileInfo{Size: written, ModTime: meta.ModTime, ETag: meta.ETag}
+	if err := s.app.primaryCache.commitArchive(s.g, s.key, tmpPath, info, false, max); err != nil {
+		_ = os.Remove(tmpPath)
+		log.Printf("primary archive cache commit %s failed: %v", s.key, err)
+		return origin, nil
+	}
+	if path, ok := s.app.primaryCache.cachedArchivePath(s.key); ok {
+		return newLocalPackSource(path), nil
+	}
+	return origin, nil
+}
+
+func (s *cachedPackSource) CacheVersion(ctx context.Context) (string, error) {
+	src, err := s.ensure(ctx)
+	if err != nil {
+		return "", err
+	}
+	return src.CacheVersion(ctx)
+}
+
+func (s *cachedPackSource) ReadMeta(ctx context.Context) (packSourceMeta, error) {
+	src, err := s.ensure(ctx)
+	if err != nil {
+		return packSourceMeta{}, err
+	}
+	return src.ReadMeta(ctx)
+}
+
+func (s *cachedPackSource) OpenRange(ctx context.Context, off, length int64) (io.ReadCloser, error) {
+	src, err := s.ensure(ctx)
+	if err != nil {
+		return nil, err
+	}
+	return src.OpenRange(ctx, off, length)
+}
+
+func (s *cachedPackSource) OpenRangeVersion(ctx context.Context, off, length int64, version string) (io.ReadCloser, error) {
+	src, err := s.ensure(ctx)
+	if err != nil {
+		return nil, err
+	}
+	if vs, ok := src.(packVersionedSource); ok {
+		return vs.OpenRangeVersion(ctx, off, length, version)
+	}
+	return src.OpenRange(ctx, off, length)
+}

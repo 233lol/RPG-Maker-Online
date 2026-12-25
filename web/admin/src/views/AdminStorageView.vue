@@ -6,6 +6,7 @@ import { api } from "../api";
 import type { StorageBackendCheck, StorageBackendInput, StorageBackendView } from "../types";
 import { t } from "../i18n";
 import PrimaryStoragePanel from "../components/PrimaryStoragePanel.vue";
+import PrimaryCachePanel from "../components/PrimaryCachePanel.vue";
 
 const items = ref<StorageBackendView[]>([]);
 const loading = ref(true);
@@ -44,6 +45,7 @@ const form = reactive({
 });
 
 const editingBackend = computed(() => items.value.find((b) => b.id === editingId.value) || null);
+const primaryBackend = computed(() => items.value.find((b) => b.id === defaultBackendId.value) || null);
 const dialogTitle = computed(() => (editingId.value ? t("编辑存储后端") : t("添加存储后端")));
 
 async function load(silent = false) {
@@ -396,6 +398,13 @@ async function checkBackend(row: StorageBackendView) {
     </section>
 
     <PrimaryStoragePanel v-if="defaultBackendId > 0" :key="defaultBackendId" :backend-id="defaultBackendId" @changed="load(true)" />
+
+    <PrimaryCachePanel
+      v-if="primaryBackend && (primaryBackend.kind === 's3' || primaryBackend.kind === 'smb')"
+      :key="`cache-${defaultBackendId}`"
+      :backend-id="defaultBackendId"
+      @changed="load(true)"
+    />
 
     <el-dialog v-model="dialogVisible" :title="dialogTitle" width="min(620px, 94vw)">
       <el-form label-position="top">

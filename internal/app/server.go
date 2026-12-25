@@ -8,6 +8,7 @@ import (
 	"net"
 	"net/http"
 	"path"
+	"path/filepath"
 	"strings"
 	"sync"
 	"time"
@@ -43,6 +44,7 @@ type App struct {
 	uploadJobs            map[int64]*s3UploadJob
 	uploadJobHistory      []S3UploadProgress
 	packCache             *packRuntimeCache
+	primaryCache          *primaryCacheStore
 	packMu                sync.Mutex
 	packJobs              map[int64]*packJob
 	packJobHistory        []PackJob
@@ -135,6 +137,7 @@ func NewApp(cfg Config, store *Store) (*App, error) {
 		registerAttempts:      map[string][]time.Time{},
 		uploadJobs:            map[int64]*s3UploadJob{},
 		packCache:             newPackRuntimeCache(cfg),
+		primaryCache:          newPrimaryCacheStore(filepath.Join(cfg.DataDir, "primary-cache")),
 		packJobs:              map[int64]*packJob{},
 		archiveUploadJobs:     map[string]*archiveUploadJob{},
 		archiveUploadSessions: map[string]*archiveUploadSession{},

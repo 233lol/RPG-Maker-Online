@@ -454,6 +454,43 @@ export interface StorageCheck {
   error?: string;
 }
 
+export interface PrimaryCacheEntry {
+  game_id: number;
+  game_key: string;
+  game_name: string;
+  storage_kind: string;
+  root_path: string;
+  pinned: boolean;
+  complete: boolean;
+  archive: boolean;
+  bytes: number;
+  files: number;
+  updated_at: number;
+  last_access: number;
+}
+
+export interface PrimaryCacheState {
+  auto_cache: boolean;
+  max_mb: number;
+  cache_dir: string;
+  total_bytes: number;
+  auto_bytes: number;
+  pinned_bytes: number;
+  entries: PrimaryCacheEntry[];
+}
+
+export interface GamePrimaryCacheStatus {
+  eligible: boolean;
+  cached: boolean;
+  pinned?: boolean;
+  complete?: boolean;
+  archive?: boolean;
+  bytes?: number;
+  files?: number;
+  updated_at?: number;
+  last_access?: number;
+}
+
 export interface PrimaryStorageEntry {
   name: string;
   path: string;

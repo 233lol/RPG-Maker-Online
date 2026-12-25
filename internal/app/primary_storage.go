@@ -781,6 +781,21 @@ func (a *App) handlePrimaryMove(w http.ResponseWriter, r *http.Request, admin Us
 			sourceUpdates = append(sourceUpdates, moved)
 		}
 	}
+	staleCacheKeys := []string{}
+	if len(gameUpdates) > 0 {
+		updatedIDs := map[int64]bool{}
+		for _, u := range gameUpdates {
+			updatedIDs[u.GameID] = true
+		}
+		for _, g := range games {
+			if !updatedIDs[g.ID] {
+				continue
+			}
+			if key, _, ok := a.primaryCacheApplies(g); ok {
+				staleCacheKeys = append(staleCacheKeys, key)
+			}
+		}
+	}
 	if len(gameUpdates) > 0 || len(sourceUpdates) > 0 {
 		if err := a.store.ApplyStorageLocationChanges(gameUpdates, sourceUpdates); err != nil {
 			log.Printf("update game paths after primary move %s -> %s failed: %v", from, to, err)
@@ -791,6 +806,11 @@ func (a *App) handlePrimaryMove(w http.ResponseWriter, r *http.Request, admin Us
 			rollbackCancel()
 			writeError(w, 500, "更新游戏路径失败")
 			return
+		}
+	}
+	if a.primaryCache != nil {
+		for _, key := range staleCacheKeys {
+			a.primaryCache.removeKey(key)
 		}
 	}
 	a.clearGameCaches()

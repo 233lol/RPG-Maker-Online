@@ -176,6 +176,7 @@ func (a *App) handleAdminReplaceGameContent(w http.ResponseWriter, r *http.Reque
 		writeError(w, 400, "新内容校验失败："+msg)
 		return
 	}
+	oldCacheKey := primaryCacheKeyForGame(g)
 	if err := a.store.ApplyStorageLocationChanges([]GameStorageLocationUpdate{{
 		GameID: g.ID, OldSourceKey: oldSrc.SourceKey, NewSource: newSrc,
 	}}, nil); err != nil {
@@ -184,6 +185,9 @@ func (a *App) handleAdminReplaceGameContent(w http.ResponseWriter, r *http.Reque
 		}
 		writeError(w, 500, "保存存储切换失败")
 		return
+	}
+	if a.primaryCache != nil {
+		a.primaryCache.removeKey(oldCacheKey)
 	}
 	if oldRel != "" && oldRel != targetRel {
 		if refs, refErr := a.primaryPathReferences(ps, oldRel, 0); refErr == nil && len(refs) == 0 {

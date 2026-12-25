@@ -7,6 +7,7 @@ import type {
   AdminInfo,
   EventItem,
   GameDetail,
+  GamePrimaryCacheStatus,
   GameSourceView,
   PackJob,
   S3UploadJob,
@@ -59,6 +60,8 @@ const sourceBrowserVisible = ref(false);
 const sourceBrowserInitialPath = ref("");
 const replacingContent = ref(false);
 const replaceInput = ref<HTMLInputElement | null>(null);
+const cacheStatus = ref<GamePrimaryCacheStatus | null>(null);
+const cacheBusy = ref(false);
 let uploadTimer: number | undefined;
 let packTimer: number | undefined;
 
@@ -649,6 +652,61 @@ async function loadSources() {
   }
 }
 
+async function loadCacheStatus() {
+  if (!props.detail.is_admin) return;
+  try {
+    cacheStatus.value = await api<GamePrimaryCacheStatus>(`/admin/games/${props.id}/primary-cache`);
+  } catch {
+    cacheStatus.value = null;
+  }
+}
+
+async function pinGameCache() {
+  if (cacheBusy.value) return;
+  try {
+    await ElMessageBox.confirm(
+      t("将把该游戏的完整文件下载到服务器本地缓存并标记为手动指定，主存储不可访问时仍可游玩；不会修改主存储文件。"),
+      t("手动缓存到本地"),
+      { type: "warning", confirmButtonText: t("开始缓存"), cancelButtonText: t("取消") }
+    );
+  } catch {
+    return;
+  }
+  cacheBusy.value = true;
+  try {
+    const res = await api<{ cache: GamePrimaryCacheStatus }>(`/admin/games/${props.id}/primary-cache`, { method: "POST" });
+    cacheStatus.value = res.cache;
+    ElMessage.success(t("已缓存到本地"));
+  } catch (e: any) {
+    ElMessage.error(e?.message || t("缓存到本地失败"));
+  } finally {
+    cacheBusy.value = false;
+  }
+}
+
+async function removeGameCache() {
+  if (cacheBusy.value) return;
+  try {
+    await ElMessageBox.confirm(t("确定移除该游戏的本地缓存吗？"), t("移除本地缓存"), {
+      type: "warning",
+      confirmButtonText: t("移除"),
+      cancelButtonText: t("取消"),
+    });
+  } catch {
+    return;
+  }
+  cacheBusy.value = true;
+  try {
+    const res = await api<{ cache: GamePrimaryCacheStatus }>(`/admin/games/${props.id}/primary-cache`, { method: "DELETE" });
+    cacheStatus.value = res.cache;
+    ElMessage.success(t("本地缓存已移除"));
+  } catch (e: any) {
+    ElMessage.error(e?.message || t("移除本地缓存失败"));
+  } finally {
+    cacheBusy.value = false;
+  }
+}
+
 function openAddSource() {
   addSourceKind.value = "local";
   addSourceBackendId.value = addSourceBackendOptions.value[0]?.id ?? 0;
@@ -767,6 +825,7 @@ onMounted(() => {
   void loadUploadJob();
   void loadPackJob();
   void loadSources();
+  void loadCacheStatus();
 });
 onUnmounted(() => {
   stopUploadPolling();
@@ -981,6 +1040,7 @@ watch(
     void loadCompat();
     void loadAccess();
     void loadSources();
+    void loadCacheStatus();
   },
   { immediate: true }
 );
@@ -1146,6 +1206,36 @@ watch(
         </div>
       </div>
       <p v-else class="storage-switch-note">{{ t("正在读取存储源…") }}</p>
+    </div>
+    <div v-if="cacheStatus?.eligible" class="source-section cache-inline-section">
+      <div class="source-head">
+        <div>
+          <h3 class="source-title">{{ t("本地缓存") }}</h3>
+          <p class="source-sub">
+            {{ t("主存储为 SMB 或对象存储时可以缓存到本地，降低延迟并在主存储不可访问时继续游玩。") }}
+          </p>
+        </div>
+        <div class="source-actions">
+          <el-button v-if="!cacheStatus.cached" size="small" type="primary" plain :loading="cacheBusy" @click="pinGameCache">{{
+            t("手动缓存到本地")
+          }}</el-button>
+          <template v-else>
+            <el-button size="small" :loading="cacheBusy" @click="pinGameCache">{{
+              cacheStatus.pinned ? t("刷新手动缓存") : t("手动指定并固定到本地")
+            }}</el-button>
+            <el-button size="small" type="danger" plain :disabled="cacheBusy" @click="removeGameCache">{{ t("移除本地缓存") }}</el-button>
+          </template>
+        </div>
+      </div>
+      <div class="cache-inline-status">
+        <span v-if="cacheStatus.cached" class="cache-inline-pill" :class="{ pinned: cacheStatus.pinned }">{{
+          cacheStatus.pinned ? t("手动指定") : t("自动缓存")
+        }}</span>
+        <span v-if="cacheStatus.cached">{{
+          t("已缓存 {n} 个文件（{size}）", { n: cacheStatus.files || 0, size: formatBytes(cacheStatus.bytes || 0) })
+        }}</span>
+        <span v-else>{{ t("尚未缓存到本地") }}</span>
+      </div>
     </div>
     <p v-if="storageCheck" class="storage-check-line" :class="{ ok: storageCheck.ok }">
       {{
@@ -1610,6 +1700,28 @@ watch(
   color: var(--faint);
   font-size: 12px;
   line-height: 1.55;
+}
+.cache-inline-status {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 6px 10px;
+  color: var(--muted);
+  font-size: 12.5px;
+}
+.cache-inline-pill {
+  font-size: 11px;
+  font-weight: 600;
+  padding: 1px 7px;
+  border-radius: 99px;
+  border: 1px solid var(--line-strong);
+  background: var(--surface-3);
+  color: var(--muted);
+}
+.cache-inline-pill.pinned {
+  color: var(--success);
+  border-color: var(--success-border);
+  background: var(--success-soft);
 }
 .storage-upload-card {
   margin-top: 14px;

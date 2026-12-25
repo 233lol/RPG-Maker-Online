@@ -430,6 +430,9 @@ func gameStorageIdentity(g Game) string {
 
 // gameStorageFor returns the storage implementation for g.
 func (a *App) gameStorageFor(g Game) (gameFS, error) {
+	if cached, handled, err := a.primaryCachedStorageFor(g); handled {
+		return cached, err
+	}
 	webPrefix := gameWebPrefix(g)
 	if isArchiveStorageKind(g.StorageKind) {
 		kind := normalizeStorageKind(g.StorageKind)
@@ -482,6 +485,19 @@ func (a *App) gameStorageFor(g Game) (gameFS, error) {
 		}
 		return newArchiveGameFSForKind(kind, src, a.packCache, webPrefix, fileLimit), nil
 	}
+	if normalizeStorageKind(g.StorageKind) == storageKindS3() || normalizeStorageKind(g.StorageKind) == storageKindSMB() {
+		return a.originDirectoryGameFS(g)
+	}
+	if strings.TrimSpace(g.RootPath) == "" {
+		return nil, errGameFileNotFound
+	}
+	return newLocalGameFS(g.RootPath, webPrefix), nil
+}
+
+// originDirectoryGameFS builds the direct S3/SMB directory filesystem for g
+// without any local cache layer.
+func (a *App) originDirectoryGameFS(g Game) (gameFS, error) {
+	webPrefix := gameWebPrefix(g)
 	if normalizeStorageKind(g.StorageKind) == storageKindS3() {
 		target, err := a.resolveS3Target(g.BackendID)
 		if err != nil {
@@ -510,9 +526,6 @@ func (a *App) gameStorageFor(g Game) (gameFS, error) {
 	if normalizeStorageKind(g.StorageKind) == storageKindSMB() {
 		refID, rel, ok := parseSMBRef(g.RootPath)
 		if !ok {
-			if g.RootPath == "" {
-				return nil, errGameFileNotFound
-			}
 			return nil, errGameFileNotFound
 		}
 		backendID := g.BackendID
@@ -527,10 +540,7 @@ func (a *App) gameStorageFor(g Game) (gameFS, error) {
 		}
 		return newSMBGameFS(target.svc, rel, webPrefix), nil
 	}
-	if strings.TrimSpace(g.RootPath) == "" {
-		return nil, errGameFileNotFound
-	}
-	return newLocalGameFS(g.RootPath, webPrefix), nil
+	return nil, errGameFileNotFound
 }
 
 // storageErrorStatus maps storage errors to HTTP status codes: missing files

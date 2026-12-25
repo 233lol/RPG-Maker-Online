@@ -688,6 +688,10 @@ func (a *App) selectAdminGameSource(w http.ResponseWriter, r *http.Request, admi
 		writeError(w, 400, "无法切换到该存储源："+msg)
 		return
 	}
+	oldCacheKey := ""
+	if _, _, cacheOK := a.primaryCacheApplies(g); cacheOK {
+		oldCacheKey = primaryCacheKeyForGame(g)
+	}
 	updated, err := a.store.SelectGameSource(g.ID, sourceID)
 	if err != nil {
 		if isUniqueConstraintError(err) {
@@ -696,6 +700,9 @@ func (a *App) selectAdminGameSource(w http.ResponseWriter, r *http.Request, admi
 		}
 		writeError(w, 500, "切换存储源失败")
 		return
+	}
+	if oldCacheKey != "" && a.primaryCache != nil {
+		a.primaryCache.removeKey(oldCacheKey)
 	}
 	a.clearGameCaches()
 	a.invalidateBootCache(0, g.ID)

@@ -51,6 +51,8 @@ func (a *App) apiAdmin(w http.ResponseWriter, r *http.Request) {
 		a.handleAdminStorageBrowse(w, r)
 	case rest == "primary-storage" || strings.HasPrefix(rest, "primary-storage/"):
 		a.handleAdminPrimaryStorage(w, r, u, strings.TrimPrefix(rest, "primary-storage"))
+	case rest == "primary-cache" || strings.HasPrefix(rest, "primary-cache/"):
+		a.handleAdminPrimaryCache(w, r, u, strings.TrimPrefix(rest, "primary-cache"))
 	case rest == "storage-backends" || strings.HasPrefix(rest, "storage-backends/"):
 		a.handleAdminStorageBackends(w, r, u, strings.Trim(strings.TrimPrefix(rest, "storage-backends"), "/"))
 	case rest == "audit" && r.Method == http.MethodGet:
@@ -415,6 +417,10 @@ func (a *App) apiAdminGame(w http.ResponseWriter, r *http.Request, admin User, r
 		a.handleAdminReplaceGameContent(w, r, admin, id)
 		return
 	}
+	if len(parts) == 2 && parts[1] == "primary-cache" {
+		a.handleAdminGamePrimaryCache(w, r, admin, id)
+		return
+	}
 	if len(parts) == 2 && parts[1] == "pack" {
 		a.handleAdminPackGame(w, r, admin, id)
 		return
@@ -482,6 +488,9 @@ func (a *App) apiAdminGame(w http.ResponseWriter, r *http.Request, admin User, r
 		if err := a.store.DeleteGame(id); err != nil {
 			writeError(w, 500, "删除失败")
 			return
+		}
+		if a.primaryCache != nil {
+			a.primaryCache.removeForGame(g.ID)
 		}
 		if deleteFiles {
 			a.clearGameCaches()
