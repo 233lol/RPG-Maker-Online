@@ -326,6 +326,7 @@ func (a *App) handleAdminPackGame(w http.ResponseWriter, r *http.Request, admin 
 		writeError(w, 405, "method not allowed")
 		return
 	}
+	restoreEpoch := a.restoreEpoch.Load()
 	var req struct {
 		Compress string `json:"compress"`
 		ChunkKB  int    `json:"chunk_kb"`
@@ -415,11 +416,18 @@ func (a *App) handleAdminPackGame(w http.ResponseWriter, r *http.Request, admin 
 		return
 	}
 
+	a.maintenanceMu.Lock()
+	if a.restoreEpoch.Load() != restoreEpoch {
+		a.maintenanceMu.Unlock()
+		writeError(w, 409, "服务器数据已恢复，请重新发起操作")
+		return
+	}
 	a.packMu.Lock()
 	if existing := a.packJobs[g.ID]; existing != nil {
 		st := existing.snapshot().Status
 		if st == "running" {
 			a.packMu.Unlock()
+			a.maintenanceMu.Unlock()
 			writeError(w, 409, "该游戏已有打包任务正在进行")
 			return
 		}
@@ -432,11 +440,14 @@ func (a *App) handleAdminPackGame(w http.ResponseWriter, r *http.Request, admin 
 	a.packMu.Unlock()
 	adminCopy := admin
 	ip := a.clientIP(r)
-	go a.runPackJob(job, g, adminCopy, ip, buildPath, gfs, sourceIsLocalDir, delivery, packWriteOptions{
-		Compress:  compress,
-		ChunkSize: int64(req.ChunkKB) << 10,
-		Level:     req.Level,
+	a.startBackgroundJob(func() {
+		a.runPackJob(job, g, adminCopy, ip, buildPath, gfs, sourceIsLocalDir, delivery, packWriteOptions{
+			Compress:  compress,
+			ChunkSize: int64(req.ChunkKB) << 10,
+			Level:     req.Level,
+		})
 	})
+	a.maintenanceMu.Unlock()
 	writeJSON(w, 202, map[string]any{"job": job.snapshot()})
 }
 

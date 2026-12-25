@@ -11,6 +11,7 @@ import (
 	"path/filepath"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"rpgmaker-online/internal/gamemeta"
@@ -53,7 +54,19 @@ type App struct {
 	archiveUploadHistory  []ArchiveUploadJob
 	archiveUploadSessions map[string]*archiveUploadSession
 	maintenanceMu         sync.Mutex
+	jobWG                 sync.WaitGroup
+	restoreEpoch          atomic.Uint64
 	metadataFetcher       *gamemeta.Fetcher
+}
+
+// startBackgroundJob tracks a long-running upload/pack job so restores can wait
+// for it to stop before swapping the database.
+func (a *App) startBackgroundJob(fn func()) {
+	a.jobWG.Add(1)
+	go func() {
+		defer a.jobWG.Done()
+		fn()
+	}()
 }
 
 func (a *App) getCachedSummary(key string) (SaveSummary, bool) {

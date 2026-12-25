@@ -330,6 +330,7 @@ func (a *App) dropArchiveUploadSession(session *archiveUploadSession) bool {
 }
 
 func (a *App) handleArchiveUploadComplete(w http.ResponseWriter, r *http.Request, admin User, session *archiveUploadSession) {
+	restoreEpoch := a.restoreEpoch.Load()
 	session.mu.Lock()
 	if session.info.Received != session.info.Size {
 		session.mu.Unlock()
@@ -357,14 +358,22 @@ func (a *App) handleArchiveUploadComplete(w http.ResponseWriter, r *http.Request
 	if !a.checkDiskSpace(w, a.cfg.DataDir, info.Size) {
 		return
 	}
+	a.maintenanceMu.Lock()
+	if a.restoreEpoch.Load() != restoreEpoch {
+		a.maintenanceMu.Unlock()
+		writeError(w, 409, "服务器数据已恢复，请重新发起操作")
+		return
+	}
 	outPath := a.newArchiveOutPath()
 	if outPath == "" {
+		a.maintenanceMu.Unlock()
 		writeError(w, 500, "无法分配压缩包路径")
 		return
 	}
 	a.archiveUploadMu.Lock()
 	if existing := a.archiveUploadSessions[info.ID]; existing != session {
 		a.archiveUploadMu.Unlock()
+		a.maintenanceMu.Unlock()
 		writeError(w, 404, "上传会话不存在或已过期")
 		return
 	}
@@ -386,7 +395,10 @@ func (a *App) handleArchiveUploadComplete(w http.ResponseWriter, r *http.Request
 	a.archiveUploadMu.Unlock()
 	adminCopy := admin
 	ip := a.clientIP(r)
-	go a.runArchiveUploadJob(job, tmpDir, tmpPath, info.Filename, outPath, info.Size, adminCopy, ip)
+	a.startBackgroundJob(func() {
+		a.runArchiveUploadJob(job, tmpDir, tmpPath, info.Filename, outPath, info.Size, adminCopy, ip)
+	})
+	a.maintenanceMu.Unlock()
 	writeJSON(w, 202, map[string]any{"job": job.snapshot()})
 }
 

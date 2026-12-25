@@ -191,6 +191,7 @@ func (a *App) handleAdminUploadGameArchive(w http.ResponseWriter, r *http.Reques
 		writeError(w, 405, "method not allowed")
 		return
 	}
+	restoreEpoch := a.restoreEpoch.Load()
 	if !a.checkDiskSpace(w, a.cfg.DataDir, requestContentLengthNeed(r)) {
 		return
 	}
@@ -280,8 +281,15 @@ func (a *App) handleAdminUploadGameArchive(w http.ResponseWriter, r *http.Reques
 		return
 	}
 
+	a.maintenanceMu.Lock()
+	if a.restoreEpoch.Load() != restoreEpoch {
+		a.maintenanceMu.Unlock()
+		writeError(w, 409, "服务器数据已恢复，请重新发起操作")
+		return
+	}
 	outPath := a.newArchiveOutPath()
 	if outPath == "" {
+		a.maintenanceMu.Unlock()
 		writeError(w, 500, "无法分配压缩包路径")
 		return
 	}
@@ -303,7 +311,10 @@ func (a *App) handleAdminUploadGameArchive(w http.ResponseWriter, r *http.Reques
 	keepTmpDir = true
 	adminCopy := admin
 	ip := a.clientIP(r)
-	go a.runArchiveUploadJob(job, tmpDir, tmpPath, filename, outPath, written, adminCopy, ip)
+	a.startBackgroundJob(func() {
+		a.runArchiveUploadJob(job, tmpDir, tmpPath, filename, outPath, written, adminCopy, ip)
+	})
+	a.maintenanceMu.Unlock()
 	writeJSON(w, 202, map[string]any{"job": job.snapshot()})
 }
 

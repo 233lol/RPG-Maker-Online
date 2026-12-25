@@ -477,12 +477,27 @@ func (a *App) handleAdminRestore(w http.ResponseWriter, r *http.Request, admin U
 	_ = os.Remove(dbPath + "-wal")
 	_ = os.Remove(dbPath + "-shm")
 
+	// Freeze maintenance/reporting jobs and prevent new uploads/packs from
+	// starting while the database is replaced. Active jobs are canceled and we
+	// wait for their goroutines before touching the live database.
+	a.maintenanceMu.Lock()
+	defer a.maintenanceMu.Unlock()
+	a.cancelActiveJobsForRestore()
+	if !a.waitBackgroundJobsForRestore(30 * time.Second) {
+		writeError(w, 500, "后台任务未能及时停止，请稍后重试")
+		return
+	}
 	if err := a.store.RestoreFromFile(dbPath); err != nil {
 		writeError(w, 500, "恢复备份失败")
 		return
 	}
+	a.restoreEpoch.Add(1)
 	_ = a.store.ClearAllAuthSessions()
 	a.clearCaches()
+	if a.primaryCache != nil {
+		a.primaryCache.clear(true)
+	}
+	a.clearRuntimeJobsAfterRestore()
 	if err := a.reloadBackends(); err != nil {
 		log.Printf("reload storage backends after restore: %v", err)
 	}
@@ -492,6 +507,77 @@ func (a *App) handleAdminRestore(w http.ResponseWriter, r *http.Request, admin U
 	}
 	a.audit(r, nil, admin.Username, "backup_restore", detail)
 	writeJSON(w, 200, map[string]any{"ok": true, "relogin_required": true})
+}
+
+func (a *App) cancelActiveJobsForRestore() {
+	a.uploadMu.Lock()
+	uploadJobs := make([]*s3UploadJob, 0, len(a.uploadJobs))
+	for _, job := range a.uploadJobs {
+		uploadJobs = append(uploadJobs, job)
+	}
+	a.uploadMu.Unlock()
+	for _, job := range uploadJobs {
+		job.cancelJob()
+	}
+
+	a.packMu.Lock()
+	packJobs := make([]*packJob, 0, len(a.packJobs))
+	for _, job := range a.packJobs {
+		packJobs = append(packJobs, job)
+	}
+	a.packMu.Unlock()
+	for _, job := range packJobs {
+		job.cancelJob()
+	}
+
+	a.archiveUploadMu.Lock()
+	archiveJobs := make([]*archiveUploadJob, 0, len(a.archiveUploadJobs))
+	for _, job := range a.archiveUploadJobs {
+		archiveJobs = append(archiveJobs, job)
+	}
+	a.archiveUploadMu.Unlock()
+	for _, job := range archiveJobs {
+		job.cancelJob()
+	}
+}
+
+func (a *App) waitBackgroundJobsForRestore(timeout time.Duration) bool {
+	done := make(chan struct{})
+	go func() {
+		a.jobWG.Wait()
+		close(done)
+	}()
+	timer := time.NewTimer(timeout)
+	defer timer.Stop()
+	select {
+	case <-done:
+		return true
+	case <-timer.C:
+		return false
+	}
+}
+
+func (a *App) clearRuntimeJobsAfterRestore() {
+	a.uploadMu.Lock()
+	a.uploadJobs = map[int64]*s3UploadJob{}
+	a.uploadJobHistory = nil
+	a.uploadMu.Unlock()
+
+	a.packMu.Lock()
+	a.packJobs = map[int64]*packJob{}
+	a.packJobHistory = nil
+	a.packMu.Unlock()
+
+	a.archiveUploadMu.Lock()
+	for _, session := range a.archiveUploadSessions {
+		if session.tmpDir != "" {
+			_ = os.RemoveAll(session.tmpDir)
+		}
+	}
+	a.archiveUploadSessions = map[string]*archiveUploadSession{}
+	a.archiveUploadJobs = map[string]*archiveUploadJob{}
+	a.archiveUploadHistory = nil
+	a.archiveUploadMu.Unlock()
 }
 
 func schemaColumns(ctx context.Context, q interface {

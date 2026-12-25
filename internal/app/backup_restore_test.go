@@ -89,10 +89,41 @@ func TestAdminRestoreBackupUpload(t *testing.T) {
 	}
 	res.Body.Close()
 
+	// In-memory jobs must be canceled/waited for and cleared by a restore.
+	canceled := make(chan struct{})
+	job := &s3UploadJob{}
+	job.setCancel(func() { close(canceled) })
+	env.app.uploadMu.Lock()
+	env.app.uploadJobs[env.game.ID] = job
+	env.app.uploadJobHistory = []S3UploadProgress{{GameID: env.game.ID}}
+	env.app.uploadMu.Unlock()
+	env.app.packMu.Lock()
+	env.app.packJobs[env.game.ID] = &packJob{p: PackJob{GameID: env.game.ID}}
+	env.app.packJobHistory = []PackJob{{GameID: env.game.ID}}
+	env.app.packMu.Unlock()
+	env.app.archiveUploadMu.Lock()
+	env.app.archiveUploadJobs["archive-job"] = &archiveUploadJob{p: ArchiveUploadJob{ID: "archive-job"}}
+	env.app.archiveUploadHistory = []ArchiveUploadJob{{ID: "archive-job"}}
+	env.app.archiveUploadMu.Unlock()
+	env.app.startBackgroundJob(func() { <-canceled })
+
 	res = env.request(http.MethodPost, "localhost", "/api/v1/admin/restore", backup, []*http.Cookie{env.cookie},
 		map[string]string{"Content-Type": "application/octet-stream", "Origin": "http://localhost"})
 	if res.StatusCode != 200 {
 		t.Fatalf("restore status=%d body=%s", res.StatusCode, readBody(t, res))
+	}
+	env.app.uploadMu.Lock()
+	uploadJobs, uploadHistory := len(env.app.uploadJobs), len(env.app.uploadJobHistory)
+	env.app.uploadMu.Unlock()
+	env.app.packMu.Lock()
+	packJobs, packHistory := len(env.app.packJobs), len(env.app.packJobHistory)
+	env.app.packMu.Unlock()
+	env.app.archiveUploadMu.Lock()
+	archiveJobs, archiveHistory := len(env.app.archiveUploadJobs), len(env.app.archiveUploadHistory)
+	env.app.archiveUploadMu.Unlock()
+	if uploadJobs != 0 || uploadHistory != 0 || packJobs != 0 || packHistory != 0 || archiveJobs != 0 || archiveHistory != 0 {
+		t.Fatalf("restore did not clear runtime jobs: upload=%d/%d pack=%d/%d archive=%d/%d",
+			uploadJobs, uploadHistory, packJobs, packHistory, archiveJobs, archiveHistory)
 	}
 	var restored struct {
 		OK              bool `json:"ok"`

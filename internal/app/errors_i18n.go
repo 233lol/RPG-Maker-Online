@@ -139,6 +139,8 @@ var errorTranslations = map[string]string{
 	`公告不存在`:                                 `Announcement not found`,
 	`关闭两步验证失败`:                              `Failed to disable two-factor authentication`,
 	`恢复备份失败`:                                `Failed to restore backup`,
+	`后台任务未能及时停止，请稍后重试`:                      `Background jobs did not stop in time; please try again`,
+	`服务器数据已恢复，请重新发起操作`:                      `Server data was restored; please start the operation again`,
 	`恢复失败`:                                  `Restore failed`,
 	`回滚快照失败`:                                `Failed to restore snapshot`,
 	`记录游玩时间失败`:                              `Failed to record playtime`,

@@ -150,6 +150,7 @@ func (a *App) handleAdminUploadS3(w http.ResponseWriter, r *http.Request, admin 
 		writeError(w, 405, "method not allowed")
 		return
 	}
+	restoreEpoch := a.restoreEpoch.Load()
 	var req struct {
 		BackendID        int64 `json:"backend_id"`
 		StorageBackendID int64 `json:"storage_backend_id"`
@@ -269,11 +270,18 @@ func (a *App) handleAdminUploadS3(w http.ResponseWriter, r *http.Request, admin 
 			return
 		}
 	}
+	a.maintenanceMu.Lock()
+	if a.restoreEpoch.Load() != restoreEpoch {
+		a.maintenanceMu.Unlock()
+		writeError(w, 409, "服务器数据已恢复，请重新发起操作")
+		return
+	}
 	a.uploadMu.Lock()
 	if existing := a.uploadJobs[g.ID]; existing != nil {
 		st := existing.snapshot().Status
 		if st == "running" || st == "verifying" {
 			a.uploadMu.Unlock()
+			a.maintenanceMu.Unlock()
 			writeError(w, 409, "该游戏已有上传任务正在进行")
 			return
 		}
@@ -297,13 +305,14 @@ func (a *App) handleAdminUploadS3(w http.ResponseWriter, r *http.Request, admin 
 	ip := a.clientIP(r)
 	if s3TargetRef != nil {
 		if isArchiveUpload {
-			go a.runArchiveS3Upload(job, g, adminCopy, ip, objectKey, s3TargetRef)
+			a.startBackgroundJob(func() { a.runArchiveS3Upload(job, g, adminCopy, ip, objectKey, s3TargetRef) })
 		} else {
-			go a.runS3Upload(job, g, adminCopy, ip, s3TargetRef)
+			a.startBackgroundJob(func() { a.runS3Upload(job, g, adminCopy, ip, s3TargetRef) })
 		}
 	} else {
-		go a.runSMBUpload(job, g, adminCopy, ip, smbTargetRef, objectKey, isArchiveUpload)
+		a.startBackgroundJob(func() { a.runSMBUpload(job, g, adminCopy, ip, smbTargetRef, objectKey, isArchiveUpload) })
 	}
+	a.maintenanceMu.Unlock()
 	writeJSON(w, 202, map[string]any{"job": job.snapshot()})
 }
 
