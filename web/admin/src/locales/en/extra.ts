@@ -309,6 +309,9 @@ export const enExtra: Record<string, string> = {
   "已导入快照：{name}": "Snapshot imported: {name}",
   导入快照失败: "Failed to import snapshot",
   存储后端: "Storage backends",
+  "数据目录剩余 {free}": "Data directory free: {free}",
+  "数据目录磁盘空间不足：剩余 {free}，保护阈值 {min}。新的存档写入、导入与上传将被拒绝，请尽快清理空间。":
+    "Data directory disk space is low: {free} free, reserve threshold {min}. New save writes, imports and uploads will be rejected; free some space soon.",
   "启动参数 / 环境变量": "Startup flag / environment variable",
   指定的密钥文件: "Specified key file",
   数据目录密钥文件: "Data directory key file",

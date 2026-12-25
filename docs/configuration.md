@@ -47,6 +47,7 @@
 | `-backup-encryption-key` | `RMO_BACKUP_ENCRYPTION_KEY` | 空 | 可选备份加密口令（AES-256-GCM + Argon2id）；配置后自动备份与下载的在线备份均加密为 `.db.enc`，恢复时自动识别加密/旧明文备份；恢复加密备份需要相同口令 |
 | `-storage-secrets-key` | `RMO_STORAGE_SECRETS_KEY` | 空 | 用于加密在线存储后端凭据（S3 Secret Key / SMB 密码）的 32 字节密钥，支持 base64 或 64 位十六进制；设置后优先于 `<data>/storage-secrets.key`，便于通过环境变量或外部密钥管理注入 |
 | `-storage-secrets-key-file` | `RMO_STORAGE_SECRETS_KEY_FILE` | 空 | 存储后端凭据密钥文件路径（内容为 32 字节原始密钥，或 base64 / 十六进制）；未设置 `-storage-secrets-key` 时生效，默认使用 `<data>/storage-secrets.key`（首次启动自动生成，权限 0600） |
+| `-min-free-disk-mb` | `RMO_MIN_FREE_DISK_MB` | `256` | 数据目录最小保留磁盘空间（MiB）：可用空间低于该值时拒绝新的存档写入、导入、压缩包上传、快照恢复/导入与打包转换等占用空间的写操作（返回 507），并在管理概览中告警；`0` 关闭保护 |
 | `-backup-s3-bucket` | `RMO_BACKUP_S3_BUCKET` | 空 | 可选异地备份 S3 桶；自动备份完成后上传并保留最近 `-backup-keep` 份（复用 `-s3-endpoint`/`-s3-region` 与访问密钥，需同时配置 endpoint/access/secret） |
 | `-backup-s3-prefix` | `RMO_BACKUP_S3_PREFIX` | 空 | 异地备份在 S3 桶中的对象前缀 |
 | `-maintenance-minutes` | `RMO_MAINTENANCE_MINUTES` | `30` | 后台清理周期（分钟）：清理过期会话/上传任务/临时文件/孤立存档块并执行历史版本、诊断、游玩时长与审计日志保留策略；`0` 关闭周期清理 |

@@ -37,6 +37,7 @@ type AdminOverview struct {
 	PackJobs              []PackJob          `json:"pack_jobs,omitempty"`
 	UploadJobs            []S3UploadProgress `json:"upload_jobs,omitempty"`
 	ArchiveUploadJobs     []ArchiveUploadJob `json:"archive_upload_jobs,omitempty"`
+	Disk                  *DiskStatus        `json:"disk,omitempty"`
 }
 
 // OverviewGame is a compact row in the admin dashboard's game ranking.
@@ -155,5 +156,7 @@ func (a *App) handleAdminOverview(w http.ResponseWriter, r *http.Request) {
 	overview.ArchiveUploadJobs = a.recentArchiveUploadJobs(10)
 	backupStatus := a.backupStatusView()
 	overview.Backup = &backupStatus
+	diskStatus := a.diskStatus()
+	overview.Disk = &diskStatus
 	writeJSON(w, 200, overview)
 }

@@ -276,6 +276,10 @@ func (a *App) handleAdminBackup(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	defer os.RemoveAll(dir)
+	if err := a.ensureDiskSpaceAt(dir, a.databaseBytes()); err != nil {
+		writeError(w, 507, "服务器磁盘空间不足，请清理空间后重试")
+		return
+	}
 	path := filepath.Join(dir, "rmo.db")
 	if err := a.store.BackupTo(path); err != nil {
 		writeError(w, 500, "生成数据库备份失败")

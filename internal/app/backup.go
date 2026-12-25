@@ -150,6 +150,9 @@ func (a *App) runScheduledBackup(at time.Time) (string, error) {
 	if err := os.MkdirAll(dir, 0o755); err != nil {
 		return "", err
 	}
+	if err := a.ensureDiskSpaceAt(dir, a.databaseBytes()); err != nil {
+		return "", fmt.Errorf("insufficient disk space for backup: %w", err)
+	}
 	backups, err := listAutoBackups(dir)
 	if err != nil {
 		return "", err
@@ -379,6 +382,14 @@ func (a *App) handleAdminRestore(w http.ResponseWriter, r *http.Request, admin U
 		return
 	}
 	defer os.RemoveAll(tmpDir)
+	need := requestContentLengthNeed(r)
+	if err := a.ensureDiskSpaceAt(tmpDir, need); err != nil {
+		writeError(w, 507, "服务器磁盘空间不足，请清理空间后重试")
+		return
+	}
+	if !a.checkDiskSpace(w, a.cfg.DataDir, need) {
+		return
+	}
 	dbPath := filepath.Join(tmpDir, "rmo.db")
 	f, err := os.OpenFile(dbPath, os.O_CREATE|os.O_WRONLY|os.O_TRUNC, 0o600)
 	if err != nil {

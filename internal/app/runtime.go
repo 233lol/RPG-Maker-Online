@@ -305,6 +305,9 @@ func (a *App) handleRuntimeAPI(w http.ResponseWriter, r *http.Request, g Game) {
 			writeError(w, 413, "存档文件超过大小限制")
 			return
 		}
+		if !a.checkDiskSpace(w, a.cfg.DataDir, int64(len(body))) {
+			return
+		}
 		reason := r.Header.Get("X-RMO-Reason")
 		if reason == "" {
 			reason = "game"

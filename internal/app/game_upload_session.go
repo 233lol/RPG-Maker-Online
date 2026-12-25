@@ -150,6 +150,9 @@ func (a *App) handleInitArchiveUpload(w http.ResponseWriter, r *http.Request, ad
 		writeError(w, 413, "上传文件过大")
 		return
 	}
+	if !a.checkDiskSpace(w, a.cfg.DataDir, req.Size) {
+		return
+	}
 	checksum := strings.ToLower(strings.TrimSpace(req.SHA256))
 	if checksum != "" {
 		if len(checksum) != 64 {
@@ -277,6 +280,9 @@ func (a *App) handleArchiveUploadChunk(w http.ResponseWriter, r *http.Request, s
 		writeError(w, 400, "读取上传文件失败")
 		return
 	}
+	if !a.checkDiskSpace(w, a.cfg.DataDir, int64(len(data))) {
+		return
+	}
 	f, err := os.OpenFile(session.tmpPath, os.O_WRONLY, 0o600)
 	if err != nil {
 		writeError(w, 500, "写入上传文件失败")
@@ -348,6 +354,9 @@ func (a *App) handleArchiveUploadComplete(w http.ResponseWriter, r *http.Request
 	tmpDir, tmpPath := session.tmpDir, session.tmpPath
 	session.mu.Unlock()
 
+	if !a.checkDiskSpace(w, a.cfg.DataDir, info.Size) {
+		return
+	}
 	outPath := a.newArchiveOutPath()
 	if outPath == "" {
 		writeError(w, 500, "无法分配压缩包路径")

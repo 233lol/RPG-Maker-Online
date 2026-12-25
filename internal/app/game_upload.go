@@ -191,6 +191,9 @@ func (a *App) handleAdminUploadGameArchive(w http.ResponseWriter, r *http.Reques
 		writeError(w, 405, "method not allowed")
 		return
 	}
+	if !a.checkDiskSpace(w, a.cfg.DataDir, requestContentLengthNeed(r)) {
+		return
+	}
 	maxBytes := a.cfg.archiveUploadBytes()
 	r.Body = http.MaxBytesReader(w, r.Body, maxBytes+(1<<20))
 	mr, err := r.MultipartReader()

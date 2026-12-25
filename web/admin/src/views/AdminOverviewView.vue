@@ -171,11 +171,23 @@ function downloadBackup() {
             <div class="stat-value small">{{ formatBytes(overview.db_bytes) }}</div>
             <div class="stat-label">{{ t("数据库占用") }}</div>
             <div class="stat-meta">{{ t("去重内容 {c} 份 · {b}", { c: overview.blob_count, b: formatBytes(overview.blob_bytes) }) }}</div>
+            <div v-if="overview.disk?.checked" class="stat-meta">
+              {{ t("数据目录剩余 {free}", { free: formatBytes(overview.disk.free_bytes) }) }}
+            </div>
           </div>
         </div>
       </section>
 
-      <div v-if="overview.error_events > 0 || overview.active_announcements > 0" class="notice-row">
+      <div v-if="overview.error_events > 0 || overview.active_announcements > 0 || overview.disk?.low" class="notice-row">
+        <div v-if="overview.disk?.low" class="notice-item danger">
+          <el-icon><Warning /></el-icon>
+          <span>{{
+            t("数据目录磁盘空间不足：剩余 {free}，保护阈值 {min}。新的存档写入、导入与上传将被拒绝，请尽快清理空间。", {
+              free: formatBytes(overview.disk.free_bytes),
+              min: formatBytes(overview.disk.min_free_bytes),
+            })
+          }}</span>
+        </div>
         <router-link v-if="overview.error_events > 0" to="/admin/games" class="notice-item danger">
           <el-icon><Warning /></el-icon>
           <span>{{ t("运行诊断中有 {n} 条错误记录，前往游戏详情查看。", { n: overview.error_events }) }}</span>

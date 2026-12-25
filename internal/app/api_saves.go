@@ -113,6 +113,9 @@ func (a *App) handleSaves(w http.ResponseWriter, r *http.Request, gameID int64, 
 			writeError(w, 500, "读取历史版本失败")
 			return
 		}
+		if !a.checkDiskSpace(w, a.cfg.DataDir, int64(len(rev.Data))) {
+			return
+		}
 		meta, err := a.store.ManagerPutSave(u.ID, gameID, f.Name, rev.Data, rev.SHA256, "restore", a.cfg.HistoryKeep)
 		if errors.Is(err, errQuotaExceeded) {
 			writeError(w, 413, "超出账号存储配额，无法恢复该版本")
@@ -173,6 +176,9 @@ func safeASCIIFilename(name string) string {
 }
 
 func (a *App) importSaves(w http.ResponseWriter, r *http.Request, u User, gameID int64) {
+	if !a.checkDiskSpace(w, a.cfg.DataDir, requestContentLengthNeed(r)) {
+		return
+	}
 	maxTotal := a.cfg.MaxSaveBytes * 20
 	// Cap uploads at 128 MiB by default (while always allowing at least one
 	// max-size save). Zip uploads are spooled to a temp file and imported one

@@ -874,6 +874,9 @@ func (a *App) handleSnapshots(w http.ResponseWriter, r *http.Request, gameID int
 		a.audit(r, &u, "", "snapshot_delete", fmt.Sprintf("游戏 #%d：删除快照 #%d", gameID, sid))
 		writeJSON(w, 200, map[string]any{"ok": true})
 	case len(parts) == 2 && parts[1] == "restore" && r.Method == http.MethodPost:
+		if !a.checkDiskSpace(w, a.cfg.DataDir, 0) {
+			return
+		}
 		restored, removed, err := a.store.RestoreSnapshot(u.ID, gameID, sid, a.cfg.HistoryKeep)
 		if errors.Is(err, errNotFound) {
 			writeError(w, 404, "快照不存在")
@@ -914,6 +917,9 @@ func (a *App) handleSnapshots(w http.ResponseWriter, r *http.Request, gameID int
 }
 
 func (a *App) createSnapshot(w http.ResponseWriter, r *http.Request, u User, gameID int64) {
+	if !a.checkDiskSpace(w, a.cfg.DataDir, 0) {
+		return
+	}
 	var req struct {
 		Name string `json:"name"`
 		Note string `json:"note"`
@@ -956,6 +962,9 @@ func (a *App) createSnapshot(w http.ResponseWriter, r *http.Request, u User, gam
 // same format as the snapshot download endpoint) and creates a new manual
 // snapshot from its save files.
 func (a *App) importSnapshot(w http.ResponseWriter, r *http.Request, u User, gameID int64) {
+	if !a.checkDiskSpace(w, a.cfg.DataDir, requestContentLengthNeed(r)) {
+		return
+	}
 	maxTotal := a.cfg.MaxSaveBytes * 20
 	const maxImportTotalBytes int64 = 128 << 20
 	if maxTotal > maxImportTotalBytes {

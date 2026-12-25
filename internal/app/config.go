@@ -56,6 +56,7 @@ type Config struct {
 	BackupEncryptionKey          string
 	StorageSecretsKey            string
 	StorageSecretsKeyFile        string
+	MinFreeDiskMB                int
 	BackupS3Bucket               string
 	BackupS3Prefix               string
 	PackDir                      string
@@ -426,6 +427,7 @@ func registerConfigFlags(cf *configFlags, cfg *Config, roots, trustedProxiesRaw 
 	cf.StringVar(&cfg.BackupEncryptionKey, "backup-encryption-key", "RMO_BACKUP_ENCRYPTION_KEY", "", "passphrase used to encrypt automatic and downloaded database backups (AES-256-GCM + Argon2id; empty disables encryption)")
 	cf.StringVar(&cfg.StorageSecretsKey, "storage-secrets-key", "RMO_STORAGE_SECRETS_KEY", "", "32-byte key (base64 or hex) encrypting storage backend credentials; overrides <data>/storage-secrets.key")
 	cf.StringVar(&cfg.StorageSecretsKeyFile, "storage-secrets-key-file", "RMO_STORAGE_SECRETS_KEY_FILE", "", "path to a file containing the storage backend secrets key (raw 32 bytes, base64 or hex)")
+	cf.NonNegIntVar(&cfg.MinFreeDiskMB, "min-free-disk-mb", "RMO_MIN_FREE_DISK_MB", 256, "reject new uploads/saves and warn when free space in the data directory drops below this many MiB (0 disables the protection)")
 	cf.StringVar(&cfg.BackupS3Bucket, "backup-s3-bucket", "RMO_BACKUP_S3_BUCKET", "", "optional S3 bucket for offsite backup copies (reuses -s3-endpoint/-s3-region/credentials; empty disables offsite upload)")
 	cf.StringVar(&cfg.BackupS3Prefix, "backup-s3-prefix", "RMO_BACKUP_S3_PREFIX", "", "optional object key prefix for offsite backups")
 	cf.StringVar(&cfg.PackDir, "pack-dir", "RMO_PACK_DIR", "", "directory for converted .rmopk game packs (default <data>/packs)")
@@ -520,6 +522,12 @@ func normalizeConfig(cfg Config, roots, trustedProxiesRaw string) Config {
 	}
 	if cfg.LoginLockMinutes < 1 {
 		cfg.LoginLockMinutes = 1
+	}
+	if cfg.MinFreeDiskMB < 0 {
+		cfg.MinFreeDiskMB = 0
+	}
+	if cfg.MinFreeDiskMB > 1<<30 {
+		cfg.MinFreeDiskMB = 1 << 30
 	}
 	if cfg.PasswordMinLength < 0 {
 		cfg.PasswordMinLength = 0

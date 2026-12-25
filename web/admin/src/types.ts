@@ -129,6 +129,13 @@ export interface RuntimeCacheStats {
   pack?: PackCacheStats;
 }
 
+export interface DiskStatus {
+  checked: boolean;
+  free_bytes: number;
+  min_free_bytes: number;
+  low: boolean;
+}
+
 export interface AdminOverview {
   users: number;
   admins: number;
@@ -161,6 +168,7 @@ export interface AdminOverview {
   pack_jobs?: PackJob[];
   upload_jobs?: S3UploadJob[];
   archive_upload_jobs?: ArchiveUploadJob[];
+  disk?: DiskStatus;
 }
 
 export interface GameFull {

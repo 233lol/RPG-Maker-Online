@@ -204,6 +204,9 @@ func (a *App) handleAdminUserSaves(w http.ResponseWriter, r *http.Request, uid, 
 			writeError(w, 500, "读取历史版本失败")
 			return
 		}
+		if !a.checkDiskSpace(w, a.cfg.DataDir, int64(len(rev.Data))) {
+			return
+		}
 		meta, err := a.store.ManagerPutSave(uid, gid, f.Name, rev.Data, rev.SHA256, "restore", a.cfg.HistoryKeep)
 		if errors.Is(err, errQuotaExceeded) {
 			writeError(w, 413, "目标用户超出账号存储配额，无法恢复该版本")
@@ -299,6 +302,9 @@ func (a *App) handleAdminUserSnapshots(w http.ResponseWriter, r *http.Request, u
 		a.audit(r, &admin, "", "admin_snapshot_delete", fmt.Sprintf("%s / 快照 #%d", detailPrefix, sid))
 		writeJSON(w, 200, map[string]any{"ok": true})
 	case len(parts) == 2 && parts[1] == "restore" && r.Method == http.MethodPost:
+		if !a.checkDiskSpace(w, a.cfg.DataDir, 0) {
+			return
+		}
 		restored, removed, err := a.store.RestoreSnapshot(uid, gid, sid, a.cfg.HistoryKeep)
 		if errors.Is(err, errNotFound) {
 			writeError(w, 404, "快照不存在")

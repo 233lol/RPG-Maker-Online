@@ -410,6 +410,10 @@ func (a *App) handleAdminPackGame(w http.ResponseWriter, r *http.Request, admin 
 			return
 		}
 	}
+	if err := a.ensureDiskSpaceAt(filepath.Dir(buildPath), 0); err != nil {
+		writeError(w, 507, "服务器磁盘空间不足，请清理空间后重试")
+		return
+	}
 
 	a.packMu.Lock()
 	if existing := a.packJobs[g.ID]; existing != nil {

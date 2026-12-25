@@ -22,6 +22,7 @@ var errorTranslations = map[string]string{
 	`备份文件为空`:               `Backup file is empty`,
 	`备份文件中没有任何用户账号`:        `Backup file contains no user accounts`,
 	`备份文件中的存储后端凭据与当前存储密钥不匹配，请配置原存储密钥后再恢复`: `Storage backend credentials in this backup cannot be decrypted with the current storage secrets key; configure the original key before restoring`,
+	`服务器磁盘空间不足，请清理空间后重试`:                  `Insufficient server disk space; free some space and try again`,
 	`标签太长`:                 `Tags are too long`,
 	`制作厂商信息太长`:             `Developer is too long`,
 	`发行商信息太长`:              `Publisher is too long`,

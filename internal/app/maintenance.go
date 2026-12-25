@@ -9,6 +9,9 @@ import (
 func (a *App) runCleanupMaintenance() {
 	a.maintenanceMu.Lock()
 	defer a.maintenanceMu.Unlock()
+	if st := a.diskStatus(); st.Checked && st.Low {
+		log.Printf("low disk space in data directory: %d MiB free, reserve threshold %d MiB", st.FreeBytes>>20, st.MinFreeBytes>>20)
+	}
 	if err := a.store.CleanupExpired(); err != nil {
 		log.Printf("cleanup expired auth artifacts: %v", err)
 	}
