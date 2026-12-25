@@ -129,6 +129,17 @@ func TestServeStaticGameFileBranches(t *testing.T) {
 	if rec.Code != http.StatusRequestedRangeNotSatisfiable {
 		t.Fatalf("unsat range code=%d", rec.Code)
 	}
+	// Conditional GET for a large compressible asset should return 304 before
+	// reading/compressing it.
+	gzipETagRec := serve(http.MethodHead, "gzip.txt", nil)
+	gzipETag := gzipETagRec.Header().Get("ETag")
+	if gzipETag == "" {
+		t.Fatal("large gzip asset missing ETag")
+	}
+	rec = serve(http.MethodGet, "gzip.txt", map[string]string{"Accept-Encoding": "gzip", "If-None-Match": gzipETag})
+	if rec.Code != http.StatusNotModified || rec.Header().Get("Content-Encoding") != "" {
+		t.Fatalf("large conditional gzip code=%d encoding=%q", rec.Code, rec.Header().Get("Content-Encoding"))
+	}
 	for i := 0; i < 2; i++ {
 		rec = serve(http.MethodGet, "gzip.txt", map[string]string{"Accept-Encoding": "gzip"})
 		if rec.Code != 200 || rec.Header().Get("Content-Encoding") != "gzip" {

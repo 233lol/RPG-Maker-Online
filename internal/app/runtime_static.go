@@ -265,8 +265,17 @@ func (a *App) serveStaticGameFile(w http.ResponseWriter, r *http.Request, gfs ga
 	if compressible {
 		h.Add("Vary", "Accept-Encoding")
 	}
+	// Answer conditional requests before reading or (re)compressing the file.
+	// This also avoids needless storage reads for cached game assets that the
+	// browser already has.
+	if etagMatches(r.Header.Get("If-None-Match"), etag) {
+		w.WriteHeader(http.StatusNotModified)
+		return
+	}
 	if compressible && info.Size >= smallGzipThreshold && info.Size <= 32<<20 &&
 		acceptsGzip(r) && rangeHeader == "" && r.Method == http.MethodGet {
+		// The key includes the storage identity, path and stat ETag so two
+		// different files never share a cached stream.
 		cacheKey := "static|" + cacheNS + "|" + rootRel + "|" + etag
 		if gz, ok := responseGzipCache.get(cacheKey); ok {
 			h.Set("Content-Encoding", "gzip")
@@ -289,10 +298,6 @@ func (a *App) serveStaticGameFile(w http.ResponseWriter, r *http.Request, gfs ga
 			writeStorageError(w, r, rootRel, readErr)
 			return
 		}
-	}
-	if etagMatches(r.Header.Get("If-None-Match"), etag) {
-		w.WriteHeader(http.StatusNotModified)
-		return
 	}
 	start, end, hasRange, unsat := parseSingleRange(rangeHeader, info.Size)
 	if unsat {
