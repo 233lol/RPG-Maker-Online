@@ -12,7 +12,10 @@ server {
     server_name rmo.example.com *.games.example.com;
     # ssl_certificate ...; ssl_certificate_key ...;
 
-    client_max_body_size 64m;
+    # Database restores can upload up to 1 GiB (plus multipart overhead) and
+    # save imports up to 128 MiB. Keep this above those limits so Nginx does
+    # not reject large restores with 413 before RMO sees them.
+    client_max_body_size 1100m;
 
     location / {
         proxy_pass http://127.0.0.1:8080;

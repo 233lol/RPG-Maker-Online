@@ -43,7 +43,7 @@ server {
         proxy_set_header Host $host;
         proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;
         proxy_set_header X-Forwarded-Proto $scheme;
-        client_max_body_size 64m;
+        client_max_body_size 1100m; # 需超过 1 GiB 数据库恢复上传（含 multipart 开销）与 128 MiB 存档导入上限
     }
 }
 ```
