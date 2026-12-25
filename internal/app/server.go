@@ -53,6 +53,8 @@ type App struct {
 	archiveUploadJobs     map[string]*archiveUploadJob
 	archiveUploadHistory  []ArchiveUploadJob
 	archiveUploadSessions map[string]*archiveUploadSession
+	uploadSessionMu       sync.Mutex
+	uploadSessionLocks    map[string]*sync.Mutex
 	maintenanceMu         sync.Mutex
 	jobWG                 sync.WaitGroup
 	restoreEpoch          atomic.Uint64

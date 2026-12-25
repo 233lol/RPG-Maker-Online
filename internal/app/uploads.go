@@ -12,6 +12,7 @@ import (
 	"regexp"
 	"strconv"
 	"strings"
+	"sync"
 )
 
 const uploadSessionTTL = int64(24 * 3600)
@@ -79,9 +80,31 @@ func (s *Store) GetUploadSession(id string) (*UploadSession, error) {
 	return u, err
 }
 
-func (s *Store) UpdateUploadSessionReceived(id string, received int64) error {
-	_, err := s.db.Exec(`UPDATE upload_sessions SET received=? WHERE id=?`, received, id)
-	return err
+func (s *Store) AdvanceUploadSessionReceived(id string, expected, received int64) (bool, error) {
+	res, err := s.db.Exec(`UPDATE upload_sessions SET received=? WHERE id=? AND received=?`, received, id, expected)
+	if err != nil {
+		return false, err
+	}
+	n, err := res.RowsAffected()
+	if err != nil {
+		return false, err
+	}
+	return n > 0, nil
+}
+
+func (a *App) lockUploadSession(id string) func() {
+	a.uploadSessionMu.Lock()
+	if a.uploadSessionLocks == nil {
+		a.uploadSessionLocks = map[string]*sync.Mutex{}
+	}
+	mu := a.uploadSessionLocks[id]
+	if mu == nil {
+		mu = &sync.Mutex{}
+		a.uploadSessionLocks[id] = mu
+	}
+	a.uploadSessionMu.Unlock()
+	mu.Lock()
+	return mu.Unlock
 }
 
 func (s *Store) DeleteUploadSession(id string) error {
@@ -200,6 +223,8 @@ func (a *App) handleRuntimeUploads(w http.ResponseWriter, r *http.Request, g Gam
 		writeError(w, 405, "method not allowed")
 		return
 	}
+	unlockSession := a.lockUploadSession(id)
+	defer unlockSession()
 	session, err := a.store.GetUploadSession(id)
 	if errors.Is(err, errNotFound) || (session != nil && (session.UserID != u.ID || session.GameID != g.ID)) {
 		writeError(w, 404, "上传会话不存在或已过期")
@@ -256,8 +281,18 @@ func (a *App) handleRuntimeUploads(w http.ResponseWriter, r *http.Request, g Gam
 	_ = f.Close()
 	newReceived := offset + int64(len(chunk))
 	if newReceived < session.TotalSize {
-		if err := a.store.UpdateUploadSessionReceived(id, newReceived); err != nil {
+		advanced, err := a.store.AdvanceUploadSessionReceived(id, offset, newReceived)
+		if err != nil {
 			writeError(w, 500, "更新上传进度失败")
+			return
+		}
+		if !advanced {
+			current, _ := a.store.GetUploadSession(id)
+			received := int64(0)
+			if current != nil {
+				received = current.Received
+			}
+			writeJSON(w, 409, map[string]any{"error": "offset mismatch", "received": received})
 			return
 		}
 		writeJSON(w, 200, map[string]any{"received": newReceived, "completed": false})
