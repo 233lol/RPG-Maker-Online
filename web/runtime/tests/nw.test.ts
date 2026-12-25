@@ -366,3 +366,51 @@ test("nw shims provide clipboard text, process stdio and EventEmitter helpers", 
     else (globalThis as any).window = prevWindow;
   }
 });
+
+test("worker_threads.Worker runs worker modules with workerData and messages", async () => {
+  const prevWindow = (globalThis as any).window;
+  (globalThis as any).window = { innerWidth: 640, innerHeight: 480 };
+  try {
+    const files: Record<string, Uint8Array> = {
+      "js/worker.js": new TextEncoder().encode(`
+        const { Worker, isMainThread, parentPort, workerData, threadId } = require("worker_threads");
+        if (isMainThread) {
+          module.exports = { worker: new Worker(__filename, { workerData: { n: 21 } }) };
+        } else {
+          parentPort.on("message", (msg) => parentPort.postMessage({ echoed: msg, data: workerData }));
+          parentPort.postMessage({ doubled: workerData.n * 2, threadId, isMain: isMainThread });
+        }
+      `),
+    };
+    const vfs = new VirtualFS("/rpg", "/rpg/www", [], (rel) => files[rel] ?? null);
+    const fs = createFS(vfs, () => {});
+    const { require } = installShims({ game: { name: "G" }, virtual: { root: "/rpg", webroot: "/rpg/www" } }, fs, {
+      quit() {},
+      warn: () => {},
+    });
+    const mod = require("/rpg/www/js/worker.js");
+    const messages: any[] = [];
+    const exits: any[] = [];
+    mod.worker.on("message", (m: any) => messages.push(m));
+    mod.worker.on("exit", (code: number) => exits.push(code));
+    mod.worker.postMessage("ping");
+    const wts = require("worker_threads");
+    const evalWorker = new wts.Worker(
+      `const { parentPort, workerData, isMainThread } = require("worker_threads"); parentPort.postMessage({ x: workerData.x, main: isMainThread });`,
+      { eval: true, workerData: { x: 7 } }
+    );
+    const evalMessages: any[] = [];
+    const evalExits: number[] = [];
+    evalWorker.on("message", (m: any) => evalMessages.push(m));
+    evalWorker.on("exit", (code: number) => evalExits.push(code));
+    await new Promise((resolve) => setTimeout(resolve, 20));
+    assert.deepEqual(messages[0], { doubled: 42, threadId: 1, isMain: false });
+    assert.deepEqual(messages[1], { echoed: "ping", data: { n: 21 } });
+    assert.deepEqual(exits, [0]);
+    assert.deepEqual(evalMessages, [{ x: 7, main: false }]);
+    assert.deepEqual(evalExits, [0]);
+  } finally {
+    if (prevWindow === undefined) delete (globalThis as any).window;
+    else (globalThis as any).window = prevWindow;
+  }
+});

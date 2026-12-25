@@ -2026,18 +2026,151 @@ export function installShims(boot: any, fsModule: any, hooks: ShimHooks): { nw: 
     cachedDataVersionTag: () => 0,
     setFlagsFromString() {},
   };
+  let nextWorkerThreadId = 1;
+  const cloneWorkerMessage = (value: any) => {
+    if (typeof structuredClone !== "function") return value;
+    try {
+      return structuredClone(value);
+    } catch {
+      return value;
+    }
+  };
+  class Worker extends SimpleEmitter {
+    threadId: number;
+    workerData: any;
+    private _terminated = false;
+    private _exited = false;
+    private _parentPort: any;
+    private _threadsModule: any;
+    private _workerCache: Record<string, any> = {};
+    constructor(filename: any, options: any = {}) {
+      super();
+      const opts = options && typeof options === "object" ? options : {};
+      this.threadId = nextWorkerThreadId++;
+      this.workerData = "workerData" in opts ? cloneWorkerMessage(opts.workerData) : null;
+      this._parentPort = Object.assign(new SimpleEmitter(), {
+        postMessage: (value: any) => {
+          const copy = cloneWorkerMessage(value);
+          queueMicrotask(() => {
+            if (!this._terminated) this.emit("message", copy);
+          });
+        },
+        close: () => {},
+        ref: () => this._parentPort,
+        unref: () => this._parentPort,
+        start: () => {},
+      });
+      this._threadsModule = {
+        isMainThread: false,
+        threadId: this.threadId,
+        workerData: this.workerData,
+        parentPort: this._parentPort,
+        resourceLimits: opts.resourceLimits || {},
+        MessageChannel: (globalThis as any).MessageChannel,
+        MessagePort: (globalThis as any).MessagePort,
+        receiveMessageOnPort: () => undefined,
+        Worker,
+      };
+      const begin = () => this._run(filename, opts);
+      if (typeof queueMicrotask === "function") queueMicrotask(begin);
+      else setTimeout(begin, 0);
+    }
+    postMessage(value: any) {
+      const copy = cloneWorkerMessage(value);
+      const port = this._parentPort;
+      queueMicrotask(() => {
+        if (!this._terminated) port.emit("message", copy);
+      });
+    }
+    terminate(): Promise<number> {
+      if (this._terminated) return Promise.resolve(0);
+      this._terminated = true;
+      if (!this._exited) {
+        this._exited = true;
+        queueMicrotask(() => this.emit("exit", 0));
+      }
+      return Promise.resolve(0);
+    }
+    ref() {
+      return this;
+    }
+    unref() {
+      return this;
+    }
+    private _execSource(code: string, filename: string, dir: string, ctx: any) {
+      const mod: any = { id: filename, filename, exports: {}, loaded: false, paths: [] };
+      const localImport = (spec: any) => Promise.resolve().then(() => requireFrom(String(spec), dir, ctx));
+      const localResolve = (spec: any) => {
+        const resolved = resolveModuleFile(String(spec), dir);
+        return resolved ? "file://" + resolved : String(spec);
+      };
+      const localMeta = { url: "file://" + filename, dirname: dir, filename, resolve: localResolve, env: {} };
+      const localRequire: any = (name: string) => requireFrom(name, dir, ctx);
+      localRequire.resolve = Object.assign((name: string) => resolveModuleFile(String(name), dir) ?? String(name), {
+        paths: () => [],
+      });
+      localRequire.cache = ctx.cache;
+      const fn = new Function(
+        "exports",
+        "require",
+        "module",
+        "__filename",
+        "__dirname",
+        "global",
+        "process",
+        "Buffer",
+        "__rmoImport",
+        "__rmoResolve",
+        "__rmoMeta",
+        code + "\n//# sourceURL=" + filename
+      );
+      fn.call(mod.exports, mod.exports, localRequire, mod, filename, dir, w, processObj, Buffer, localImport, localResolve, localMeta);
+      mod.loaded = true;
+      return mod.exports;
+    }
+    private _run(filename: any, opts: any) {
+      if (this._terminated || this._exited) return;
+      this.emit("online");
+      try {
+        const ctx = { threadsModule: this._threadsModule, cache: this._workerCache };
+        if (opts.eval) {
+          const dir = boot.virtual.webroot;
+          const label = `worker-eval-${this.threadId}.js`;
+          this._execSource(String(filename), label, dir, ctx);
+        } else {
+          let req = filename;
+          if (req && typeof req === "object" && typeof req.href === "string") req = req.href;
+          req = String(req);
+          if (req.startsWith("file://")) {
+            try {
+              req = decodeURIComponent(new URL(req).pathname);
+            } catch {
+              req = req.slice(7);
+            }
+          }
+          const resolved = resolveModuleFile(req, boot.virtual.webroot);
+          if (!resolved) throw new Error(`Cannot find module '${req}'`);
+          loadLocalModule(resolved, ctx);
+        }
+        if (!this._terminated) queueMicrotask(() => this._finish(0));
+      } catch (e) {
+        queueMicrotask(() => this._finish(1, e));
+      }
+    }
+    private _finish(code: number, error?: any) {
+      if (this._exited) return;
+      this._exited = true;
+      if (error !== undefined) this.emit("error", error);
+      this.emit("exit", code);
+    }
+  }
   const workerThreadsModule = {
     isMainThread: true,
     threadId: 0,
     workerData: null,
     parentPort: null,
     resourceLimits: {},
-    Worker: class Worker extends SimpleEmitter {
-      constructor() {
-        super();
-        throw new Error("worker_threads.Worker is not supported in RMO");
-      }
-    },
+    Worker,
     MessageChannel: (globalThis as any).MessageChannel,
     MessagePort: (globalThis as any).MessagePort,
     receiveMessageOnPort: () => undefined,
@@ -2450,10 +2583,12 @@ export function installShims(boot: any, fsModule: any, hooks: ShimHooks): { nw: 
     }
     return null;
   };
-  const loadLocalModule = (filename: string): any => {
-    if (Object.prototype.hasOwnProperty.call(moduleCache, filename)) return moduleCache[filename].exports;
+  type ModuleLoadContext = { threadsModule?: any; cache?: Record<string, any> };
+  const loadLocalModule = (filename: string, ctx?: ModuleLoadContext): any => {
+    const cache = (ctx && ctx.cache) || moduleCache;
+    if (Object.prototype.hasOwnProperty.call(cache, filename)) return cache[filename].exports;
     const mod: any = { id: filename, filename, exports: {}, loaded: false, paths: [] };
-    moduleCache[filename] = mod;
+    cache[filename] = mod;
     try {
       if (/\.json$/i.test(filename)) {
         mod.exports = JSON.parse(String(fsModule.readFileSync(filename, "utf8")));
@@ -2547,7 +2682,7 @@ export function installShims(boot: any, fsModule: any, hooks: ShimHooks): { nw: 
                 .join("\n");
           }
         }
-        const localImport = (spec: any) => Promise.resolve().then(() => requireFrom(String(spec), dir));
+        const localImport = (spec: any) => Promise.resolve().then(() => requireFrom(String(spec), dir, ctx));
         const localResolve = (spec: any) => {
           const resolved = resolveModuleFile(String(spec), dir);
           return resolved ? "file://" + resolved : String(spec);
@@ -2559,9 +2694,9 @@ export function installShims(boot: any, fsModule: any, hooks: ShimHooks): { nw: 
           resolve: localResolve,
           env: {},
         };
-        const localRequire: any = (name: string) => requireFrom(name, dir);
+        const localRequire: any = (name: string) => requireFrom(name, dir, ctx);
         localRequire.resolve = Object.assign((name: string) => resolveModuleFile(String(name), dir) ?? String(name), { paths: () => [] });
-        localRequire.cache = moduleCache;
+        localRequire.cache = cache;
         const fn = new Function(
           "exports",
           "require",
@@ -2581,20 +2716,21 @@ export function installShims(boot: any, fsModule: any, hooks: ShimHooks): { nw: 
       mod.loaded = true;
       return mod.exports;
     } catch (e) {
-      delete moduleCache[filename];
+      delete cache[filename];
       throw e;
     }
   };
 
   const warnedModules = new Set<string>();
-  const requireFrom = (name: string, baseDir?: string): any => {
+  const requireFrom = (name: string, baseDir?: string, ctx?: ModuleLoadContext): any => {
     const original = String(name);
     const key = original.replace(/^node:/, "");
+    if (key === "worker_threads" && ctx && ctx.threadsModule) return ctx.threadsModule;
     if (key in directModules) return directModules[key];
     const resolved = resolveModuleFile(key, baseDir);
     if (resolved) {
       try {
-        return loadLocalModule(resolved);
+        return loadLocalModule(resolved, ctx);
       } catch (e: any) {
         const message = e && e.message ? String(e.message) : String(e);
         if (!warnedModules.has("local:" + original)) {
