@@ -97,6 +97,53 @@ export function createFS(vfs: VirtualFS, _warn: (msg: string) => void) {
     path: string;
     append: boolean;
     pos: number;
+    read: boolean;
+    write: boolean;
+  }
+  interface OpenFlags {
+    read: boolean;
+    write: boolean;
+    append: boolean;
+    create: boolean;
+    truncate: boolean;
+    exclusive: boolean;
+  }
+  // Node fs.constants values (Linux layout, also used by nw.ts constants).
+  const O_ACCMODE = 3;
+  const O_WRONLY = 1;
+  const O_RDWR = 2;
+  const O_CREAT = 64;
+  const O_EXCL = 128;
+  const O_TRUNC = 512;
+  const O_APPEND = 1024;
+  function parseOpenFlags(flags: any): OpenFlags {
+    if (typeof flags === "number") {
+      const access = flags & O_ACCMODE;
+      if (access === 3) throw fsError("EINVAL", `EINVAL: invalid flags '${flags}'`);
+      const read = access === 0 || access === O_RDWR;
+      const write = access === O_WRONLY || access === O_RDWR;
+      return {
+        read,
+        write,
+        append: (flags & O_APPEND) !== 0,
+        create: (flags & O_CREAT) !== 0,
+        truncate: (flags & O_TRUNC) !== 0,
+        exclusive: (flags & O_EXCL) !== 0,
+      };
+    }
+    const flag = String(flags === undefined || flags === null || flags === "" ? "r" : flags);
+    const plus = flag.includes("+");
+    const exclusive = flag.includes("x");
+    if (flag.startsWith("r")) {
+      return { read: true, write: plus, append: false, create: false, truncate: false, exclusive };
+    }
+    if (flag.startsWith("w")) {
+      return { read: plus, write: true, append: false, create: true, truncate: true, exclusive };
+    }
+    if (flag.startsWith("a")) {
+      return { read: plus, write: true, append: true, create: true, truncate: false, exclusive };
+    }
+    throw fsError("EINVAL", `EINVAL: invalid flags '${flag}'`);
   }
   const openFiles = new Map<number, OpenFile>();
 
@@ -505,26 +552,25 @@ export function createFS(vfs: VirtualFS, _warn: (msg: string) => void) {
     },
     openSync(p: any, flags: any = "r", _mode?: any): number {
       const filePath = String(p);
-      const flag = typeof flags === "number" ? ((flags & 3) === 0 ? "r" : (flags & 3) === 1 ? "w" : "r+") : String(flags || "r");
+      const spec = parseOpenFlags(flags);
       const exists = vfs.exists(filePath);
       const isDir = exists && vfs.isDirectory(filePath);
-      if (flag.includes("x") && exists) {
+      if (spec.exclusive && exists) {
         throw fsError("EEXIST", `EEXIST: file already exists, open '${filePath}'`);
       }
-      if (flag.startsWith("r") && !flag.includes("+") && !exists) {
+      if (!exists && !spec.create) {
         throw fsError("ENOENT", `ENOENT: no such file or directory, open '${filePath}'`);
       }
-      if (isDir && !flag.startsWith("r")) {
+      if (isDir && (spec.write || spec.truncate)) {
         throw fsError("EISDIR", `EISDIR: illegal operation on a directory, open '${filePath}'`);
       }
-      if (!exists && (flag.includes("w") || flag.includes("a"))) {
+      if (!exists) {
         vfs.writeFileBytes(filePath, new Uint8Array(0));
-      }
-      if (exists && !isDir && (flag === "w" || flag === "w+")) {
+      } else if (!isDir && spec.truncate && spec.write) {
         vfs.writeFileBytes(filePath, new Uint8Array(0));
       }
       const fd = nextFd++;
-      openFiles.set(fd, { path: filePath, append: flag.startsWith("a"), pos: 0 });
+      openFiles.set(fd, { path: filePath, append: spec.append, pos: 0, read: spec.read, write: spec.write });
       return fd;
     },
     closeSync(fd: any): void {
@@ -540,6 +586,7 @@ export function createFS(vfs: VirtualFS, _warn: (msg: string) => void) {
     },
     readSync(fd: any, buffer: any, offset = 0, length?: number, position: number | null = null): number {
       const entry = entryOf(fd);
+      if (!entry.read) throw fsError("EBADF", `EBADF: bad file descriptor, read '${entry.path}'`);
       const view = asBytesView(buffer);
       const off = Number(offset) || 0;
       const len = length === undefined ? view.byteLength - off : Number(length);
@@ -556,6 +603,7 @@ export function createFS(vfs: VirtualFS, _warn: (msg: string) => void) {
     },
     writeSync(fd: any, data: any, ...args: any[]): number {
       const entry = entryOf(fd);
+      if (!entry.write) throw fsError("EBADF", `EBADF: bad file descriptor, write '${entry.path}'`);
       let bytes: Uint8Array;
       let position: number | null = null;
       if (typeof data === "string") {
@@ -606,6 +654,7 @@ export function createFS(vfs: VirtualFS, _warn: (msg: string) => void) {
     writeFileSync(p: any, data: any, options?: Options): void {
       if (typeof p === "number") {
         const entry = entryOf(p);
+        if (!entry.write) throw fsError("EBADF", `EBADF: bad file descriptor, write '${entry.path}'`);
         const bytes = toBytes(data, options);
         if (entry.append) vfs.appendFileBytes(entry.path, bytes);
         else vfs.writeFileBytes(entry.path, bytes);

@@ -358,3 +358,39 @@ test("scoped storage handles property access, deletion and key edge cases", () =
   assert.doesNotThrow(() => installStorageScope("g2", "/play/g2"));
   delete (globalThis as any).window;
 });
+
+test("fs.openSync honors numeric Node flags and file access modes", () => {
+  const O_WRONLY = 1;
+  const O_RDWR = 2;
+  const O_CREAT = 64;
+  const O_EXCL = 128;
+  const O_TRUNC = 512;
+  const O_APPEND = 1024;
+  const { fs } = makeFS();
+  const p = "/rpg/www/save/flags.txt";
+  fs.writeFileSync(p, "hello");
+  // O_WRONLY without O_TRUNC must not clear the file.
+  const wfd = fs.openSync(p, O_WRONLY);
+  assert.throws(() => fs.readSync(wfd, Buffer.alloc(1), 0, 1, 0), /EBADF/);
+  fs.closeSync(wfd);
+  assert.equal(fs.readFileSync(p, "utf8"), "hello");
+  // O_RDWR on a missing file fails; O_CREAT creates it.
+  const missing = "/rpg/www/save/created.txt";
+  assert.throws(() => fs.openSync(missing, O_RDWR), /ENOENT/);
+  const cfd = fs.openSync(missing, O_RDWR | O_CREAT | O_EXCL);
+  fs.writeSync(cfd, "hi", 0);
+  fs.closeSync(cfd);
+  assert.equal(fs.readFileSync(missing, "utf8"), "hi");
+  assert.throws(() => fs.openSync(missing, O_WRONLY | O_CREAT | O_EXCL), /EEXIST/);
+  // O_APPEND appends at EOF and O_TRUNC clears only when write+truncate.
+  const afd = fs.openSync(missing, O_WRONLY | O_APPEND);
+  fs.writeSync(afd, "!");
+  fs.closeSync(afd);
+  assert.equal(fs.readFileSync(missing, "utf8"), "hi!");
+  const rfd = fs.openSync(missing, 0);
+  assert.throws(() => fs.writeSync(rfd, "x"), /EBADF/);
+  fs.closeSync(rfd);
+  const tfd = fs.openSync(missing, O_WRONLY | O_TRUNC);
+  fs.closeSync(tfd);
+  assert.equal(fs.readFileSync(missing, "utf8"), "");
+});
