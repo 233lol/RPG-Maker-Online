@@ -36,6 +36,7 @@ var (
 	errPackCorrupt         = packfmt.ErrCorrupt
 	errPackFormat          = packfmt.ErrFormat
 	newPackWriter          = packfmt.NewWriter
+	newPackWriterToFile    = packfmt.NewWriterToFile
 	parsePackHeader        = packfmt.ParseHeader
 	encodePackHeader       = packfmt.EncodeHeader
 	parsePackFooter        = packfmt.ParseFooter

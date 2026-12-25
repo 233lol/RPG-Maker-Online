@@ -437,8 +437,24 @@ func (a *App) runPackJob(job *packJob, g Game, admin User, ip, buildPath string,
 	ctx, cancel := context.WithTimeout(context.Background(), a.cfg.longOperationTimeout())
 	job.setCancel(cancel)
 	defer cancel()
-	if delivery.kind != storageBackendKindLocal {
+	if delivery.kind != storageBackendKindLocal && delivery.kind != storageBackendKindSMB {
 		defer os.Remove(buildPath)
+	}
+	var target *packOutputTarget
+	if delivery.kind == storageBackendKindSMB {
+		if err := os.MkdirAll(filepath.Dir(buildPath), 0o755); err != nil {
+			msg := "创建临时目录失败：" + err.Error()
+			job.update(func(p *PackJob) {
+				p.Status = "failed"
+				p.Error = msg
+				p.FinishedAt = now()
+			})
+			a.addPackJobHistory(job.snapshot())
+			log.Printf("pack game %d (%s) failed: %s", g.ID, g.Name, msg)
+			return
+		}
+		target = a.newSMBPackOutputTarget(ctx, delivery)
+		defer target.Abort()
 	}
 	markCanceled := func() {
 		job.update(func(p *PackJob) {
@@ -468,6 +484,7 @@ func (a *App) runPackJob(job *packJob, g Game, admin User, ip, buildPath string,
 		Force:           true,
 		PrefetchWorkers: a.cfg.packPrefetchWorkers(),
 		PrefetchMaxFile: a.cfg.packPrefetchMaxFile(),
+		Target:          target,
 		Progress: func(files int, bytes int64) {
 			job.update(func(p *PackJob) {
 				p.ProcessedFiles = files
@@ -497,7 +514,7 @@ func (a *App) runPackJob(job *packJob, g Game, admin User, ip, buildPath string,
 
 	switch delivery.kind {
 	case storageBackendKindSMB:
-		if err := a.deliverPackToSMB(ctx, g, delivery, buildPath, res); err != nil {
+		if err := a.finishSMBPackDelivery(ctx, g, delivery, res, 0); err != nil {
 			if errors.Is(ctx.Err(), context.Canceled) {
 				markCanceled()
 				return
@@ -591,32 +608,15 @@ func (a *App) deliverPackToS3(ctx context.Context, g Game, d *packDelivery, loca
 	return nil
 }
 
-func (a *App) deliverPackToSMB(ctx context.Context, g Game, d *packDelivery, localPath string, res packBuildResult) error {
-	f, err := os.Open(localPath)
-	if err != nil {
-		return fmt.Errorf("读取本地压缩包失败：%w", err)
-	}
-	st, err := f.Stat()
-	if err != nil || !st.Mode().IsRegular() {
-		f.Close()
-		return errors.New("压缩包文件不存在或不是普通文件")
-	}
-	size := st.Size()
-	uploadErr := d.smb.svc.Upload(ctx, d.smbKey, f, size)
-	f.Close()
-	if uploadErr != nil {
-		return fmt.Errorf("上传压缩包 %s 失败：%w", d.smbKey, uploadErr)
-	}
-	verifyCtx, verifyCancel := context.WithTimeout(ctx, 2*time.Minute)
-	defer verifyCancel()
-	info, err := d.smb.svc.Stat(verifyCtx, d.smbKey)
+func (a *App) verifySMBPackDelivery(ctx context.Context, d *packDelivery, res packBuildResult, expectedSize int64) error {
+	info, err := d.smb.svc.Stat(ctx, d.smbKey)
 	if err != nil {
 		return fmt.Errorf("核对上传压缩包失败：%w", err)
 	}
-	if info.Size != size {
-		return fmt.Errorf("核对上传压缩包失败：压缩包大小不一致（本地 %d，远端 %d）", size, info.Size)
+	if expectedSize > 0 && info.Size != expectedSize {
+		return fmt.Errorf("核对上传压缩包失败：压缩包大小不一致（本地 %d，远端 %d）", expectedSize, info.Size)
 	}
-	remoteIdx, err := loadPackIndexUncached(verifyCtx, newSMBPackSource(d.smb.svc, d.smbKey))
+	remoteIdx, err := loadPackIndexUncached(ctx, newSMBPackSource(d.smb.svc, d.smbKey))
 	if err != nil {
 		return fmt.Errorf("核对上传压缩包失败：%w", err)
 	}
@@ -630,12 +630,74 @@ func (a *App) deliverPackToSMB(ctx context.Context, g Game, d *packDelivery, loc
 	if remoteTotal != res.TotalBytes {
 		return fmt.Errorf("核对上传压缩包失败：远端总大小不一致（本地 %d，远端 %d）", res.TotalBytes, remoteTotal)
 	}
-	if _, ok := detectGameFS(verifyCtx, newPackGameFS(newSMBPackSource(d.smb.svc, d.smbKey), a.packCache, "", int64(localPackCacheFileLimit)), path.Base(d.smbKey)); !ok {
+	if _, ok := detectGameFS(ctx, newPackGameFS(newSMBPackSource(d.smb.svc, d.smbKey), a.packCache, "", int64(localPackCacheFileLimit)), path.Base(d.smbKey)); !ok {
 		return errors.New("核对上传压缩包失败：上传的文件不是可识别的游戏压缩包")
+	}
+	return nil
+}
+
+func (a *App) finishSMBPackDelivery(ctx context.Context, g Game, d *packDelivery, res packBuildResult, expectedSize int64) error {
+	verifyCtx, verifyCancel := context.WithTimeout(ctx, 2*time.Minute)
+	defer verifyCancel()
+	if err := a.verifySMBPackDelivery(verifyCtx, d, res, expectedSize); err != nil {
+		return err
 	}
 	webRoot := packPathDisplay(d.rootPath, res.WebPrefix)
 	if err := a.store.SwitchGameStorageArchiveBackend(g.ID, d.smb.backendID, storageKindPack(), d.rootPath, webRoot, res.WebPrefix); err != nil {
 		return fmt.Errorf("保存存储切换失败：%w", err)
 	}
 	return nil
+}
+
+// newSMBPackOutputTarget writes the .rmopk directly into an SMB staging file
+// and atomically renames it over the final object after verification, so no
+// local temporary pack file is created.
+func (a *App) newSMBPackOutputTarget(ctx context.Context, d *packDelivery) *packOutputTarget {
+	// Deterministic staging name so a temp file left by a crashed previous
+	// conversion is overwritten/cleaned by the next attempt instead of piling up.
+	tmpKey := d.smbKey + ".tmp"
+	aborted := false
+	abort := func() {
+		if aborted {
+			return
+		}
+		aborted = true
+		rmCtx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+		defer cancel()
+		if err := d.smb.svc.Remove(rmCtx, tmpKey); err != nil {
+			log.Printf("remove SMB pack temp %s failed: %v", tmpKey, err)
+		}
+	}
+	return &packOutputTarget{
+		Output: d.rootPath,
+		OpenWriter: func(opts packWriteOptions) (*packWriter, error) {
+			f, err := d.smb.svc.OpenOutput(ctx, tmpKey)
+			if err != nil {
+				return nil, err
+			}
+			w, err := newPackWriterToFile(f, opts)
+			if err != nil {
+				_ = f.Close()
+				abort()
+				return nil, err
+			}
+			return w, nil
+		},
+		Validate: func(vctx context.Context) (packSource, *packIndex, error) {
+			src := newSMBPackSource(d.smb.svc, tmpKey)
+			idx, err := loadPackIndexUncached(vctx, src)
+			if err != nil {
+				return nil, nil, err
+			}
+			return src, idx, nil
+		},
+		Commit: func(cctx context.Context) error {
+			if err := d.smb.svc.Rename(cctx, tmpKey, d.smbKey); err != nil {
+				return fmt.Errorf("提交压缩包到 SMB 失败：%w", err)
+			}
+			aborted = true
+			return nil
+		},
+		Abort: abort,
+	}
 }

@@ -48,6 +48,7 @@ type packBuildOptions struct {
 	PrefetchWorkers   int
 	PrefetchMaxFile   int64
 	DisableDictionary bool
+	Target            *packOutputTarget
 }
 
 func skipPackDirSegment(name string) bool {
@@ -198,22 +199,28 @@ func PackToFile(ctx context.Context, srcPath, outPath string, opts packBuildOpti
 	if err != nil {
 		return packBuildResult{}, err
 	}
-	if outAbs == srcAbs {
-		return packBuildResult{}, errors.New("输出路径不能与源文件相同")
-	}
-	if _, err := os.Stat(outAbs); err == nil && !opts.Force {
-		return packBuildResult{}, fmt.Errorf("输出文件已存在：%s（使用 -force 覆盖）", outAbs)
+	if opts.Target == nil {
+		if outAbs == srcAbs {
+			return packBuildResult{}, errors.New("输出路径不能与源文件相同")
+		}
+		if _, err := os.Stat(outAbs); err == nil && !opts.Force {
+			return packBuildResult{}, fmt.Errorf("输出文件已存在：%s（使用 -force 覆盖）", outAbs)
+		}
 	}
 	st, err := os.Stat(srcAbs)
 	if err != nil {
 		return packBuildResult{}, err
 	}
-	res := packBuildResult{Source: srcAbs, Output: outAbs, CompressMode: mode}
+	output := outAbs
+	if opts.Target != nil && opts.Target.Output != "" {
+		output = opts.Target.Output
+	}
+	res := packBuildResult{Source: srcAbs, Output: output, CompressMode: mode}
 	writeOpts := opts.Write
 	if !opts.DisableDictionary && mode != "none" && len(writeOpts.Dict) == 0 {
 		writeOpts.Dict = packSampleDictionaryPath(ctx, srcAbs, outAbs, st)
 	}
-	w, err := newPackWriter(outAbs, writeOpts)
+	w, err := openPackBuildWriter(outAbs, writeOpts, opts)
 	if err != nil {
 		return res, err
 	}
@@ -260,39 +267,8 @@ func PackToFile(ctx context.Context, srcPath, outPath string, opts packBuildOpti
 		w.Abort()
 		return res, err
 	}
-	if err := w.Finalize(); err != nil {
-		w.Abort()
-		return res, err
-	}
-	tmpPath := w.TmpPath
-	src := newLocalPackSource(tmpPath)
-	idx, err := loadPackIndex(ctx, src, nil)
-	if err != nil {
-		w.Abort()
-		return res, err
-	}
-	gfs := newPackGameFS(src, nil, "", 0)
-	gfs.loadIndexFunc = func(context.Context) (*packIndex, error) { return idx, nil }
-	meta, ok := detectGameFS(ctx, gfs, strings.TrimSuffix(filepath.Base(srcAbs), filepath.Ext(srcAbs)))
-	if !ok {
-		w.Abort()
-		return res, errPackNoGame
-	}
-	files, total, stored := packIndexStats(idx)
-	if err := w.CommitTemp(); err != nil {
-		w.Abort()
-		return res, err
-	}
 	res.ArchivePrefix = prefix
-	res.WebPrefix = meta.WebPrefix
-	res.WebRoot = packPathDisplay(outAbs, meta.WebPrefix)
-	res.Engine = meta.Engine
-	res.Name = meta.Name
-	res.Files = files
-	res.TotalBytes = total
-	res.StoredBytes = stored
-	res.Compressed = stored < total
-	return res, nil
+	return completePackBuild(ctx, w, outAbs, opts, res)
 }
 
 func packDirectory(ctx context.Context, w *packWriter, srcAbs, outAbs string, opts packBuildOptions) error {

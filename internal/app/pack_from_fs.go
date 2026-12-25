@@ -51,8 +51,10 @@ func PackGameFSToFile(ctx context.Context, gfs gameFS, outPath string, opts pack
 	if err != nil {
 		return packBuildResult{}, err
 	}
-	if _, err := os.Stat(outAbs); err == nil && !opts.Force {
-		return packBuildResult{}, fmt.Errorf("输出文件已存在：%s（使用 -force 覆盖）", outAbs)
+	if opts.Target == nil {
+		if _, err := os.Stat(outAbs); err == nil && !opts.Force {
+			return packBuildResult{}, fmt.Errorf("输出文件已存在：%s（使用 -force 覆盖）", outAbs)
+		}
 	}
 	// Archive-backed gameFS (S3/local tar/zip/7z) is converted through the
 	// archive-aware two-pass path instead of issuing one range request per
@@ -65,7 +67,11 @@ func PackGameFSToFile(ctx context.Context, gfs gameFS, outPath string, opts pack
 			return packZip7zSourceToFile(ctx, pg, outAbs, opts)
 		}
 	}
-	res := packBuildResult{Source: gfs.Identity(), Output: outAbs, InputFormat: "gamefs", CompressMode: mode}
+	output := outAbs
+	if opts.Target != nil && opts.Target.Output != "" {
+		output = opts.Target.Output
+	}
+	res := packBuildResult{Source: gfs.Identity(), Output: output, InputFormat: "gamefs", CompressMode: mode}
 	files, err := collectPackFSFiles(ctx, gfs)
 	if err != nil {
 		return res, err
@@ -77,7 +83,7 @@ func PackGameFSToFile(ctx context.Context, gfs gameFS, outPath string, opts pack
 	if !opts.DisableDictionary && mode != "none" && len(writeOpts.Dict) == 0 {
 		writeOpts.Dict = samplePackDictionaryFS(ctx, gfs, files)
 	}
-	w, err := newPackWriter(outAbs, writeOpts)
+	w, err := openPackBuildWriter(outAbs, writeOpts, opts)
 	if err != nil {
 		return res, err
 	}
@@ -97,7 +103,7 @@ func PackGameFSToFile(ctx context.Context, gfs gameFS, outPath string, opts pack
 		w.Abort()
 		return res, err
 	}
-	return finishPackBuild(ctx, w, outAbs, res)
+	return finishPackBuild(ctx, w, outAbs, opts, res)
 }
 
 const packTarDiskMargin int64 = 64 << 20
@@ -125,8 +131,12 @@ func ensureDiskSpace(dir string, need int64) error {
 // the two sequential tar passes only transfer the object over the network
 // once.
 func packTarSourceToFile(ctx context.Context, pg *packGameFS, outAbs string, opts packBuildOptions) (packBuildResult, error) {
-	res := packBuildResult{Source: pg.src.Identity(), Output: outAbs, InputFormat: "tar", CompressMode: opts.Write.Compress}
-	w, err := newPackWriter(outAbs, opts.Write)
+	output := outAbs
+	if opts.Target != nil && opts.Target.Output != "" {
+		output = opts.Target.Output
+	}
+	res := packBuildResult{Source: pg.src.Identity(), Output: output, InputFormat: "tar", CompressMode: opts.Write.Compress}
+	w, err := openPackBuildWriter(outAbs, opts.Write, opts)
 	if err != nil {
 		return res, err
 	}
@@ -174,7 +184,7 @@ func packTarSourceToFile(ctx context.Context, pg *packGameFS, outAbs string, opt
 		return res, err
 	}
 	res.ArchivePrefix = prefix
-	return finishPackBuild(ctx, w, outAbs, res)
+	return finishPackBuild(ctx, w, outAbs, opts, res)
 }
 
 // packZip7zSourceToFile converts a zip/7z archive from a packSource (local or
@@ -226,44 +236,8 @@ func packZip7zSourceToFile(ctx context.Context, pg *packGameFS, outAbs string, o
 	return res, nil
 }
 
-func finishPackBuild(ctx context.Context, w *packWriter, outAbs string, res packBuildResult) (packBuildResult, error) {
-	files := len(w.Entries)
-	if files == 0 {
-		w.Abort()
-		return res, errPackNoGame
-	}
-	if err := w.Finalize(); err != nil {
-		w.Abort()
-		return res, err
-	}
-	tmpPath := w.TmpPath
-	src := newLocalPackSource(tmpPath)
-	idx, err := loadPackIndex(ctx, src, nil)
-	if err != nil {
-		w.Abort()
-		return res, err
-	}
-	packFS := newPackGameFS(src, nil, "", 0)
-	packFS.loadIndexFunc = func(context.Context) (*packIndex, error) { return idx, nil }
-	meta, ok := detectGameFS(ctx, packFS, strings.TrimSuffix(filepath.Base(outAbs), filepath.Ext(outAbs)))
-	if !ok {
-		w.Abort()
-		return res, errPackNoGame
-	}
-	_, totalBytes, storedBytes := packIndexStats(idx)
-	if err := w.CommitTemp(); err != nil {
-		w.Abort()
-		return res, err
-	}
-	res.WebPrefix = meta.WebPrefix
-	res.WebRoot = packPathDisplay(outAbs, meta.WebPrefix)
-	res.Engine = meta.Engine
-	res.Name = meta.Name
-	res.Files = files
-	res.TotalBytes = totalBytes
-	res.StoredBytes = storedBytes
-	res.Compressed = storedBytes < totalBytes
-	return res, nil
+func finishPackBuild(ctx context.Context, w *packWriter, outAbs string, opts packBuildOptions, res packBuildResult) (packBuildResult, error) {
+	return completePackBuild(ctx, w, outAbs, opts, res)
 }
 
 func collectPackFSFiles(ctx context.Context, gfs gameFS) ([]packFSFile, error) {
