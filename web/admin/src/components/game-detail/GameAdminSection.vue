@@ -824,8 +824,6 @@ onMounted(() => {
   void loadStorageInfo();
   void loadUploadJob();
   void loadPackJob();
-  void loadSources();
-  void loadCacheStatus();
 });
 onUnmounted(() => {
   stopUploadPolling();
@@ -1030,15 +1028,27 @@ async function clearEvents() {
   }
 }
 
+let loadedAdminGameId: number | null = null;
 watch(
   () => props.detail,
   (d) => {
     if (!d.is_admin) return;
-    events.value = d.events || [];
-    eventsHasMore.value = (d.events?.length || 0) >= 20;
-    eventLevel.value = "all";
-    void loadCompat();
-    void loadAccess();
+    const gameId = d.game?.id ?? props.id;
+    if (loadedAdminGameId !== gameId) {
+      loadedAdminGameId = gameId;
+      events.value = d.events || [];
+      eventsHasMore.value = (d.events?.length || 0) >= 20;
+      eventLevel.value = "all";
+      void loadCompat();
+      void loadAccess();
+      void loadSources();
+      void loadCacheStatus();
+      return;
+    }
+    // Parent refreshes happen after saves/uploads/pack/source changes. Keep
+    // unsaved access selections and loaded diagnostics intact; only refresh
+    // server-derived lists and the access baseline when no local edits exist.
+    if (!accessDirty.value && !accessLoading.value && !accessSaving.value) void loadAccess();
     void loadSources();
     void loadCacheStatus();
   },

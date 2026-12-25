@@ -290,6 +290,75 @@ describe("GameAdminSection", () => {
     expect(wrapper.text()).toContain("暂无运行诊断记录");
   });
 
+  it("preserves unsaved access edits and diagnostic filters across parent refreshes", async () => {
+    const calls: string[] = [];
+    mockedApi.mockImplementation(async (path: string, opts?: any) => {
+      const method = opts?.method || "GET";
+      calls.push(`${method} ${path}`);
+      if (path === "/admin/info") return baseInfo as any;
+      if (path === "/admin/games/5/upload-s3" && method === "GET") return { job: null } as any;
+      if (path === "/admin/games/5/pack" && method === "GET") return { job: null } as any;
+      if (path === "/admin/games/5/compat" && method === "GET") {
+        return { missing_modules: [], runtime_config: {}, has_embedded_cheat: false } as any;
+      }
+      if (path === "/admin/games/5/access" && method === "GET") {
+        return { access_mode: "public", user_ids: [], group_ids: [] } as any;
+      }
+      if (path === "/admin/users" || path === "/admin/groups") return { users: [], groups: [] } as any;
+      if (path === "/admin/games/5/sources" && method === "GET") return { sources: [] } as any;
+      if (path === "/admin/games/5/primary-cache" && method === "GET") {
+        return { eligible: false, cached: false, pinned: false, files: 0, bytes: 0 } as any;
+      }
+      if (path.startsWith("/admin/games/5/events") && method === "GET") {
+        return { events: [{ id: 100, level: "error", message: "filtered event", created_at: 1700000000 }] } as any;
+      }
+      throw new Error("unexpected " + method + " " + path);
+    });
+    const SelectStub = {
+      name: "ElSelect",
+      props: ["modelValue"],
+      emits: ["update:modelValue", "change"],
+      template: '<div class="el-select-stub"><slot /></div>',
+    };
+    const detail = detailData({ events: [event(1, "info")] } as any);
+    const wrapper = mount(GameAdminSection, {
+      props: { id: 5, detail },
+      global: { ...globalConfig, stubs: { ...globalConfig.stubs, ElSelect: SelectStub } },
+    });
+    await flushPromises();
+    // Initial load requests each resource exactly once despite onMounted hooks.
+    expect(calls.filter((c) => c === "GET /admin/games/5/access")).toHaveLength(1);
+    expect(calls.filter((c) => c === "GET /admin/games/5/compat")).toHaveLength(1);
+    expect(calls.filter((c) => c === "GET /admin/games/5/sources")).toHaveLength(1);
+    expect(calls.filter((c) => c === "GET /admin/games/5/primary-cache")).toHaveLength(1);
+
+    // Make unsaved access edits and change diagnostic level/filter.
+    const accessRadios = wrapper.findAll(".access-card .el-radio-button input");
+    await accessRadios[1].setValue(true);
+    await flushPromises();
+    const eventSelect = wrapper.findAllComponents({ name: "ElSelect" }).find((c: any) => c.element.closest(".events-tools"));
+    expect(eventSelect).toBeTruthy();
+    eventSelect!.vm.$emit("update:modelValue", "error");
+    eventSelect!.vm.$emit("change", "error");
+    await flushPromises();
+    expect(wrapper.text()).toContain("filtered event");
+    expect(wrapper.text()).not.toContain("event 1");
+
+    // Parent refresh produces a new detail object for the same game.
+    await wrapper.setProps({
+      detail: detailData({ events: [event(999, "warn")], description: "refreshed" } as any),
+    });
+    await flushPromises();
+    // Local selections and diagnostics stay; dirty access is not reloaded.
+    const radiosAfter = wrapper.findAll(".access-card .el-radio-button input");
+    expect((radiosAfter[1].element as HTMLInputElement).checked).toBe(true);
+    expect(wrapper.text()).toContain("filtered event");
+    expect(wrapper.text()).not.toContain("event 999");
+    expect(calls.filter((c) => c === "GET /admin/games/5/access")).toHaveLength(1);
+    expect(calls.filter((c) => c === "GET /admin/games/5/compat")).toHaveLength(1);
+    expect(calls.filter((c) => c === "GET /admin/games/5/events?limit=20&level=error")).toHaveLength(1);
+  });
+
   it("handles compat/access/events load errors and cancelled confirmations", async () => {
     const errorToast = vi.spyOn(ElMessage, "error").mockImplementation(msg);
     vi.spyOn(ElMessageBox, "confirm").mockRejectedValue("cancel" as any);
