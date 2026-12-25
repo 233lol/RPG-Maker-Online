@@ -93,7 +93,7 @@ func TestEnrichSaveMetasMVAndMZ(t *testing.T) {
 	}
 
 	// --- MZ: zlib-deflated binary-string saves + global info ---
-	mzDir := t.TempDir()
+	mzDir := testTempDir(t)
 	for rel, content := range map[string]string{
 		"data/Actors.json":   `[null,{"name":"Rex"},{"name":"Mina"}]`,
 		"data/MapInfos.json": `[null,{"id":1,"name":"Village"}]`,

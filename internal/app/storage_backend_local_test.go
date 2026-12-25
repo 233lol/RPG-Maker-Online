@@ -16,7 +16,7 @@ func TestLocalStorageBackendScanRegisterDefaultAndServe(t *testing.T) {
 	cookie := []*http.Cookie{env.cookie}
 	headers := jsonHeaders()
 
-	root := filepath.Join(t.TempDir(), "nas-games")
+	root := filepath.Join(testTempDir(t), "nas-games")
 	gameDir := filepath.Join(root, "NASGame")
 	copyTestTree(t, env.gameDir, gameDir)
 
@@ -81,7 +81,7 @@ func TestLocalStorageBackendScanRegisterDefaultAndServe(t *testing.T) {
 	}
 
 	// Paths outside the configured backend root are rejected.
-	outside := filepath.Join(t.TempDir(), "outside")
+	outside := filepath.Join(testTempDir(t), "outside")
 	if err := os.MkdirAll(outside, 0o755); err != nil {
 		t.Fatal(err)
 	}
@@ -177,7 +177,7 @@ func TestLocalStorageBackendValidation(t *testing.T) {
 	}
 	// A missing directory is still a valid configured backend (offline NAS),
 	// but the health check reports it as inaccessible rather than crashing.
-	missing := filepath.Join(t.TempDir(), "offline-nas")
+	missing := filepath.Join(testTempDir(t), "offline-nas")
 	res = env.request(http.MethodPost, "localhost", "/api/v1/admin/storage-backends",
 		jsonBody(t, map[string]any{"name": "离线目录", "kind": "local", "enabled": true, "root_path": missing}),
 		cookie, headers)

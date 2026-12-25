@@ -64,7 +64,7 @@ func TestPrimaryStorageManageMoveReplaceAndDeleteFiles(t *testing.T) {
 	cookie := []*http.Cookie{env.cookie}
 	headers := jsonHeaders()
 
-	root := filepath.Join(t.TempDir(), "primary-store")
+	root := filepath.Join(testTempDir(t), "primary-store")
 	if err := os.MkdirAll(root, 0o755); err != nil {
 		t.Fatal(err)
 	}
@@ -413,7 +413,7 @@ func TestPrimaryStorageMoveRejectsInvalidTargets(t *testing.T) {
 	env.setupAndRegister()
 	cookie := []*http.Cookie{env.cookie}
 	headers := jsonHeaders()
-	root := filepath.Join(t.TempDir(), "primary")
+	root := filepath.Join(testTempDir(t), "primary")
 	if err := os.MkdirAll(root, 0o755); err != nil {
 		t.Fatal(err)
 	}

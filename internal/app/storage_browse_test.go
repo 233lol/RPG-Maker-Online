@@ -33,7 +33,7 @@ func TestStorageBrowseLocalAndLocalBackend(t *testing.T) {
 	cookie := []*http.Cookie{env.cookie}
 	headers := jsonHeaders()
 
-	root := filepath.Join(t.TempDir(), "browse-root")
+	root := filepath.Join(testTempDir(t), "browse-root")
 	if err := os.MkdirAll(filepath.Join(root, "alpha", "nested"), 0o755); err != nil {
 		t.Fatal(err)
 	}
@@ -81,7 +81,7 @@ func TestStorageBrowseLocalAndLocalBackend(t *testing.T) {
 	if status != 200 || browse.Parent != root || len(browse.Entries) != 1 {
 		t.Fatalf("local backend child browse status=%d result=%+v body=%s", status, browse, body)
 	}
-	_, status, body = decodeBrowse(t, env, "source=local&backend_id="+jsonNumber(backend.ID)+"&path="+urlQueryEscape(t.TempDir()))
+	_, status, body = decodeBrowse(t, env, "source=local&backend_id="+jsonNumber(backend.ID)+"&path="+urlQueryEscape(testTempDir(t)))
 	if status != 400 || !strings.Contains(body, "目录必须位于") {
 		t.Fatalf("outside local backend status=%d body=%s", status, body)
 	}

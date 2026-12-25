@@ -39,9 +39,22 @@ func newTestEnv(t *testing.T) *testEnv {
 	})
 }
 
+// testTempDir returns a canonical temporary directory path. On Windows,
+// t.TempDir() may return an 8.3 short path (for example RUNNER~1) while the
+// server canonicalizes paths to their long form; using the resolved path keeps
+// tests aligned with stored values on GitHub-hosted runners.
+func testTempDir(t *testing.T) string {
+	t.Helper()
+	dir := t.TempDir()
+	if resolved, err := filepath.EvalSymlinks(dir); err == nil {
+		return resolved
+	}
+	return dir
+}
+
 func newTestEnvWithStore(t *testing.T, open func(dataDir string) (*Store, error)) *testEnv {
 	t.Helper()
-	base := t.TempDir()
+	base := testTempDir(t)
 	dataDir := filepath.Join(base, "data")
 	gameDir := filepath.Join(base, "games", "FixtureGame")
 	mustWrite := func(rel, content string) {

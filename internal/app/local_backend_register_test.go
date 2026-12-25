@@ -13,7 +13,7 @@ func TestRegisterGameWithBackendRejectsInvalidOrDisabledBackend(t *testing.T) {
 	env.setupAndRegister()
 	cookie := []*http.Cookie{env.cookie}
 	headers := jsonHeaders()
-	root := filepath.Join(t.TempDir(), "nas")
+	root := filepath.Join(testTempDir(t), "nas")
 	if err := os.MkdirAll(root, 0o755); err != nil {
 		t.Fatal(err)
 	}
@@ -40,7 +40,7 @@ func TestRegisterGameWithBackendRejectsInvalidOrDisabledBackend(t *testing.T) {
 
 	// A symlink inside the backend root pointing outside must not be accepted.
 	gameRoot := filepath.Join(root, "Games")
-	outside := filepath.Join(t.TempDir(), "OutsideGame")
+	outside := filepath.Join(testTempDir(t), "OutsideGame")
 	copyTestTree(t, env.gameDir, outside)
 	if err := os.MkdirAll(gameRoot, 0o755); err != nil {
 		t.Fatal(err)

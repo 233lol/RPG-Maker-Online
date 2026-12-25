@@ -47,7 +47,7 @@ func TestGameSourcesAutoRetainAddSelectAndDelete(t *testing.T) {
 	originalSourceID := out.Sources[0].ID
 
 	// Prepare an alternative copy of the game with distinguishable content.
-	altDir := filepath.Join(t.TempDir(), "AltGame")
+	altDir := filepath.Join(testTempDir(t), "AltGame")
 	copyTestTree(t, env.gameDir, altDir)
 	altIndex := filepath.Join(altDir, "www", "index.html")
 	if err := os.WriteFile(altIndex, []byte(`<!doctype html><html><head><title>ALT-SOURCE</title></head><body><script src="js/rpg_core.js"></script></body></html>`), 0o644); err != nil {
@@ -137,7 +137,7 @@ func TestGameSourcesAutoRetainAddSelectAndDelete(t *testing.T) {
 	}
 
 	// An offline source is rejected without changing the active source.
-	missingDir := filepath.Join(t.TempDir(), "MissingGame")
+	missingDir := filepath.Join(testTempDir(t), "MissingGame")
 	copyTestTree(t, env.gameDir, missingDir)
 	res = env.request(http.MethodPost, "localhost", "/api/v1/admin/games/"+jsonNumber(g.ID)+"/sources",
 		jsonBody(t, map[string]any{"storage_kind": "local", "root_path": missingDir}), cookie, headers)
@@ -173,7 +173,7 @@ func TestGameSourcesRetainedOnStorageSwitch(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	packPath := filepath.Join(t.TempDir(), "FixtureGame.rmopk")
+	packPath := filepath.Join(testTempDir(t), "FixtureGame.rmopk")
 	if err := env.store.SwitchGameStoragePack(g.ID, packPath, packPath+"!/", ""); err != nil {
 		t.Fatal(err)
 	}
@@ -232,7 +232,7 @@ func TestGameSourceKeepsBackendInUse(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	root := filepath.Join(t.TempDir(), "nas")
+	root := filepath.Join(testTempDir(t), "nas")
 	altDir := filepath.Join(root, "NASGame")
 	copyTestTree(t, env.gameDir, altDir)
 	res := env.request(http.MethodPost, "localhost", "/api/v1/admin/storage-backends",

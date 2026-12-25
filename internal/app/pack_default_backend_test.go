@@ -63,7 +63,7 @@ func setDefaultBackendViaAPI(t *testing.T, env *testEnv, id int64) {
 func TestPackConversionTargetsDefaultLocalBackend(t *testing.T) {
 	env := newTestEnv(t)
 	env.setupAndRegister()
-	root := filepath.Join(t.TempDir(), "local-pack-root")
+	root := filepath.Join(testTempDir(t), "local-pack-root")
 	if err := os.MkdirAll(root, 0o755); err != nil {
 		t.Fatal(err)
 	}
@@ -144,7 +144,7 @@ func TestPackConversionFromS3DirectoryToDefaultLocalBackendKeepsSource(t *testin
 	if err != nil {
 		t.Fatal(err)
 	}
-	root := filepath.Join(t.TempDir(), "local-target")
+	root := filepath.Join(testTempDir(t), "local-target")
 	if err := os.MkdirAll(root, 0o755); err != nil {
 		t.Fatal(err)
 	}
@@ -279,7 +279,7 @@ func TestPackDeliveryResolvesDefaultSMBBackend(t *testing.T) {
 func TestPackConversionRejectsOfflineDefaultLocalBackend(t *testing.T) {
 	env := newTestEnv(t)
 	env.setupAndRegister()
-	root := filepath.Join(t.TempDir(), "offline-root")
+	root := filepath.Join(testTempDir(t), "offline-root")
 	if err := os.MkdirAll(root, 0o755); err != nil {
 		t.Fatal(err)
 	}
