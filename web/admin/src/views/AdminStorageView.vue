@@ -28,6 +28,7 @@ const form = reactive({
   access_key: "",
   secret_key: "",
   path_style: true,
+  archive_direct: false,
   host: "",
   port: 445,
   share: "",
@@ -35,6 +36,7 @@ const form = reactive({
   username: "",
   password: "",
   domain: "",
+  pack_local_temp: false,
   root_path: "",
 });
 
@@ -106,6 +108,7 @@ function openCreate() {
     access_key: "",
     secret_key: "",
     path_style: true,
+    archive_direct: false,
     host: "",
     port: 445,
     share: "",
@@ -113,6 +116,7 @@ function openCreate() {
     username: "",
     password: "",
     domain: "",
+    pack_local_temp: false,
     root_path: "",
   });
   dialogVisible.value = true;
@@ -132,6 +136,7 @@ function openEdit(row: StorageBackendView) {
     access_key: row.access_key || "",
     secret_key: "",
     path_style: row.path_style !== false,
+    archive_direct: row.archive_direct === true,
     host: row.host || "",
     port: row.port || 445,
     share: row.share || "",
@@ -139,6 +144,7 @@ function openEdit(row: StorageBackendView) {
     username: row.username || "",
     password: "",
     domain: row.domain || "",
+    pack_local_temp: row.pack_local_temp === true,
     root_path: row.root_path || "",
   });
   dialogVisible.value = true;
@@ -160,6 +166,7 @@ function buildInput(): StorageBackendInput {
     body.username = form.username.trim();
     body.password = form.password;
     body.domain = form.domain.trim();
+    body.pack_local_temp = form.pack_local_temp;
   } else {
     body.endpoint = form.endpoint.trim();
     body.region = form.region.trim();
@@ -168,6 +175,7 @@ function buildInput(): StorageBackendInput {
     body.access_key = form.access_key.trim();
     body.secret_key = form.secret_key;
     body.path_style = form.path_style;
+    body.archive_direct = form.archive_direct;
   }
   return body;
 }
@@ -405,6 +413,10 @@ async function checkBackend(row: StorageBackendView) {
           <el-form-item>
             <el-checkbox v-model="form.path_style">{{ t("使用路径风格寻址（ Garage / SeaweedFS 推荐）") }}</el-checkbox>
           </el-form-item>
+          <el-form-item>
+            <el-checkbox v-model="form.archive_direct">{{ t("转换压缩包时直接通过 Range 读取（不下载本地临时包）") }}</el-checkbox>
+            <p class="form-hint">{{ t("仅影响该对象存储上的 .tar / .zip / .7z 转换为 .rmopk；请求数会增加但不需要本地临时归档。") }}</p>
+          </el-form-item>
         </template>
 
         <template v-else-if="form.kind === 'local'">
@@ -447,6 +459,10 @@ async function checkBackend(row: StorageBackendView) {
           <el-form-item :label="t('域（可选）')">
             <el-input v-model="form.domain" />
           </el-form-item>
+          <el-form-item>
+            <el-checkbox v-model="form.pack_local_temp">{{ t("转换为 .rmopk 时先写本地临时包再上传到 SMB") }}</el-checkbox>
+            <p class="form-hint">{{ t("仅影响写入该 SMB 后端的转换任务；当 SMB 实现不支持可靠随机写入时启用。") }}</p>
+          </el-form-item>
         </template>
       </el-form>
       <template #footer>
@@ -469,6 +485,13 @@ async function checkBackend(row: StorageBackendView) {
 .summary-text {
   font-size: 12px;
   overflow-wrap: anywhere;
+}
+.form-hint {
+  width: 100%;
+  margin: 4px 0 0;
+  color: var(--faint);
+  font-size: 11.5px;
+  line-height: 1.5;
 }
 .default-row {
   display: flex;

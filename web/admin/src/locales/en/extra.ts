@@ -344,6 +344,13 @@ export const enExtra: Record<string, string> = {
   留空表示保持不变: "Leave blank to keep unchanged",
   "已保存，留空表示保持不变": "Saved; leave blank to keep unchanged",
   "使用路径风格寻址（ Garage / SeaweedFS 推荐）": "Use path-style addressing (recommended for Garage / SeaweedFS)",
+  "转换压缩包时直接通过 Range 读取（不下载本地临时包）":
+    "Read archives directly through Range requests during conversion (no local temp download)",
+  "仅影响该对象存储上的 .tar / .zip / .7z 转换为 .rmopk；请求数会增加但不需要本地临时归档。":
+    "Only affects converting .tar / .zip / .7z stored in this object storage to .rmopk; more requests are needed but no local temp archive is written.",
+  "转换为 .rmopk 时先写本地临时包再上传到 SMB": "When converting to .rmopk, build a local temp pack then upload it to SMB",
+  "仅影响写入该 SMB 后端的转换任务；当 SMB 实现不支持可靠随机写入时启用。":
+    "Only affects conversions written to this SMB backend; enable it when the SMB implementation does not support reliable random-access writes.",
   服务器地址: "Server address",
   端口: "Port",
   共享名: "Share name",

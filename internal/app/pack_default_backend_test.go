@@ -258,6 +258,22 @@ func TestPackDeliveryResolvesDefaultSMBBackend(t *testing.T) {
 	if env.app.cfg.SMBPackLocalTemp {
 		t.Fatal("SMB pack conversion should default to direct writes")
 	}
+	if d.smbLocalTemp {
+		t.Fatal("SMB delivery should default to direct writes")
+	}
+	backendLocal := createBackendViaAPI(t, env, map[string]any{
+		"name": "SMB 本地临时", "kind": "smb", "enabled": true,
+		"host": "127.0.0.1", "port": 445, "share": "games", "base_path": "packs", "username": "u", "password": "p",
+		"pack_local_temp": true,
+	})
+	setDefaultBackendViaAPI(t, env, backendLocal.ID)
+	d2, err := env.app.resolvePackDelivery(env.game)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !d2.smbLocalTemp {
+		t.Fatal("per-backend pack_local_temp setting was not applied")
+	}
 }
 
 func TestPackConversionRejectsOfflineDefaultLocalBackend(t *testing.T) {

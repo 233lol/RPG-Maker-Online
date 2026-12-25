@@ -55,8 +55,8 @@
 | `-game-stream-idle-timeout-minutes` | `RMO_GAME_STREAM_IDLE_TIMEOUT_MINUTES` | `0` | 大型游戏文件流式下载的写入空闲超时（分钟）：每次写入前重置截止时间，`0` 不限制 |
 | `-smb-pool-size` | `RMO_SMB_POOL_SIZE` | `6` | 每个 SMB 存储后端允许的最大并发 SMB2 连接数（空闲 + 使用中，1–64）；流式读取会占用连接直到下载完成，慢速客户端较多时可适当调大 |
 | `-smb-stream-idle-timeout-minutes` | `RMO_SMB_STREAM_IDLE_TIMEOUT_MINUTES` | `10` | SMB 流式文件读取的空闲读超时（分钟）：持续无进展超时后取消读取并关闭连接，避免慢速/停滞客户端长期占用连接槽；`0` 关闭该超时 |
-| `-smb-pack-local-temp` | `RMO_SMB_PACK_LOCAL_TEMP` | `false` | 转换为 `.rmopk` 且目标为 SMB 时，默认直接通过 SMB 随机读写写入远端临时文件并重命名；设为 `true` 改为先写本地临时包再上传，适用于不支持可靠随机写入的 SMB 实现 |
-| `-s3-archive-direct` | `RMO_S3_ARCHIVE_DIRECT` | `false` | 转换 S3 上的 `.tar` / `.zip` / `.7z` 压缩包时直接通过 Range 读取索引和条目并流式打包，不下载整包到本地临时文件（网络请求数可能增加）；默认 `false` 保持先顺序下载一次再转换 |
+| `-smb-pack-local-temp` | `RMO_SMB_PACK_LOCAL_TEMP` | `false` | 全局默认值：转换为 `.rmopk` 且目标为 SMB 时默认直接通过 SMB 随机读写写入远端临时文件并重命名；设为 `true` 改为先写本地临时包再上传。可在“存储后端”页面按每个 SMB 后端单独覆盖 |
+| `-s3-archive-direct` | `RMO_S3_ARCHIVE_DIRECT` | `false` | 全局默认值：转换 S3 上的 `.tar` / `.zip` / `.7z` 压缩包时直接通过 Range 读取索引和条目并流式打包，不下载整包到本地临时文件（网络请求数可能增加）；可在“存储后端”页面按每个 S3 后端单独覆盖 |
 | `-pack-prefetch-workers` | `RMO_PACK_PREFETCH_WORKERS` | `4` | 转换为 `.rmopk` 时的并发预取/预压缩 worker 数（1–32，适用于本地目录、ZIP 与 S3 目录型游戏） |
 | `-pack-prefetch-max-mb` | `RMO_PACK_PREFETCH_MAX_MB` | `8` | 转换 `.rmopk` 时可并发预取/预压缩的单文件大小上限（MiB）；更大的文件保持顺序流式读取 |
 | `-pack-readahead-kb` | `RMO_PACK_READAHEAD_KB` | `256` | S3 单对象 `.rmopk` 小文件预读对齐块大小（KiB，16–4096） |
@@ -109,6 +109,7 @@ RMO_DATABASE_URL='postgres://rmo:change-me@127.0.0.1:5432/rmo?sslmode=disable' .
 - **SMB/CIFS 共享**：名称、服务器地址、端口、共享名、子目录、用户名、密码、可选域。RMO 使用内置 SMB2 客户端直接访问共享，不依赖操作系统挂载；Linux / Windows 行为一致。
 - **本地目录**：名称与服务器本机目录路径（例如 `D:\Games` 或挂载后的 NAS 路径 `/mnt/nas/games`）。该目录不可访问时（例如 NAS 离线）只会在扫描、检查与运行时提示“无法访问/暂时不可用”，不会影响其他存储源与游戏。
 - **默认存储后端**：可在同一页面选择一个已启用的后端作为“默认存储后端”（`PUT /api/v1/admin/storage-backends/default`，设置项保存在 `app_settings` 表并随数据库备份/恢复一起迁移）。后续从其他来源转换为 `.rmopk` 压缩包时将优先写入该默认后端；未设置时沿用原存储位置。删除正在被游戏使用的后端或把它设为默认会被拒绝；删除默认后端会自动清空默认设置。
+- **按后端转换选项**：每个 S3 后端可单独启用“转换压缩包时直接通过 Range 读取（不下载本地临时包）”（`archive_direct`），每个 SMB 后端可单独启用“转换为 `.rmopk` 时先写本地临时包再上传到 SMB”（`pack_local_temp`）；未配置时分别回退到 `-s3-archive-direct` / `-smb-pack-local-temp` 全局默认值。
 - **网页目录浏览器**：`GET /api/v1/admin/storage-browse?source=local|smb|s3&backend_id=&path=` 按来源列出子目录（本地可快捷选择预设根目录/盘符，SMB 相对共享根目录，S3 按桶内前缀并受后端前缀限制），管理端“游戏管理 → 扫描并登记游戏”的“浏览目录”按钮可直接点选扫描目录；来源离线或不可达时返回“无法访问该存储源”，不会抛出异常或影响其他来源。
 - **凭据（Secret Key / SMB 密码）** 使用 `<data>/storage-secrets.key` 进行 AES-256-GCM 加密后存入 `storage_backends` 表，接口只返回“已保存”标记，永不返回明文；迁移或恢复数据时请一并保留该密钥文件。
 - 在 **游戏管理 → 扫描并登记游戏** 的“本地存储后端 / 对象存储 / SMB 网络共享”来源中选择具体后端进行扫描和登记；本地目录后端只允许扫描和登记其根目录（或子目录）内的路径。游戏详情页的“上传到对象存储”可选择目标后端并执行上传与存储切换。每个游戏在 `games.storage_backend_id` 中记录所用在线或本地后端，原有环境变量默认对象存储继续以 id 0 兼容运行。

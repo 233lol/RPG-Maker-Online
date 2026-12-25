@@ -29,6 +29,7 @@ func TestStorageBackendCRUDAndSecrets(t *testing.T) {
 			"name": "NAS SMB", "kind": "smb", "enabled": true,
 			"host": "192.168.1.9", "port": 445, "share": "games", "base_path": "rmo",
 			"username": "reader", "password": "smb-secret-pass", "domain": "WORKGROUP",
+			"pack_local_temp": true,
 		}), cookie, jsonHeaders())
 	body := readBody(t, res)
 	if res.StatusCode != 200 {
@@ -39,7 +40,7 @@ func TestStorageBackendCRUDAndSecrets(t *testing.T) {
 	}
 	smb := decodeBackendResponse(t, []byte(body))
 	if smb.Name != "NAS SMB" || smb.Kind != "smb" || !smb.Enabled || smb.Host != "192.168.1.9" ||
-		smb.Share != "games" || smb.BasePath != "rmo" || !smb.HasPassword {
+		smb.Share != "games" || smb.BasePath != "rmo" || !smb.HasPassword || !smb.PackLocalTemp {
 		t.Fatalf("unexpected SMB backend view: %+v", smb)
 	}
 	rec, err := env.store.GetStorageBackend(smb.ID)
@@ -65,7 +66,7 @@ func TestStorageBackendCRUDAndSecrets(t *testing.T) {
 		t.Fatalf("update SMB backend status=%d body=%s", res.StatusCode, body)
 	}
 	updated := decodeBackendResponse(t, []byte(body))
-	if updated.Name != "NAS SMB 2" || updated.Enabled || updated.BasePath != "rmo2" || !updated.HasPassword {
+	if updated.Name != "NAS SMB 2" || updated.Enabled || updated.BasePath != "rmo2" || !updated.HasPassword || !updated.PackLocalTemp {
 		t.Fatalf("unexpected updated SMB backend: %+v", updated)
 	}
 	rec, _ = env.store.GetStorageBackend(smb.ID)
@@ -103,7 +104,7 @@ func TestStorageBackendCRUDAndSecrets(t *testing.T) {
 		jsonBody(t, map[string]any{
 			"name": "Local S3", "kind": "s3", "enabled": true,
 			"endpoint": "http://127.0.0.1:9000", "region": "garage", "bucket": "b1", "prefix": "/p/",
-			"access_key": "ak", "secret_key": "s3-secret-key", "path_style": true,
+			"access_key": "ak", "secret_key": "s3-secret-key", "path_style": true, "archive_direct": true,
 		}), cookie, jsonHeaders())
 	body = readBody(t, res)
 	if res.StatusCode != 200 {
@@ -113,8 +114,14 @@ func TestStorageBackendCRUDAndSecrets(t *testing.T) {
 		t.Fatalf("create response leaked S3 secret: %s", body)
 	}
 	s3b := decodeBackendResponse(t, []byte(body))
-	if s3b.Kind != "s3" || s3b.Prefix != "p" || !s3b.HasSecretKey || !s3b.PathStyle {
+	if s3b.Kind != "s3" || s3b.Prefix != "p" || !s3b.HasSecretKey || !s3b.PathStyle || !s3b.ArchiveDirect {
 		t.Fatalf("unexpected S3 backend view: %+v", s3b)
+	}
+	if !env.app.s3ArchiveDirectForGame(Game{BackendID: s3b.ID}) {
+		t.Fatal("per-backend archive_direct setting was not applied to game conversion")
+	}
+	if env.app.s3ArchiveDirectForGame(Game{}) {
+		t.Fatal("default archive_direct should remain false")
 	}
 	rec, _ = env.store.GetStorageBackend(s3b.ID)
 	if strings.Contains(rec.ConfigJSON, "s3-secret-key") || !strings.Contains(rec.ConfigJSON, "enc:v1:") {

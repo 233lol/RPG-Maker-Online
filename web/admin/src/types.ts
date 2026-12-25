@@ -461,6 +461,7 @@ export interface StorageBackendView {
   prefix?: string;
   access_key?: string;
   path_style?: boolean;
+  archive_direct?: boolean;
   has_secret_key?: boolean;
   host?: string;
   port?: number;
@@ -468,6 +469,7 @@ export interface StorageBackendView {
   base_path?: string;
   username?: string;
   domain?: string;
+  pack_local_temp?: boolean;
   has_password?: boolean;
   root_path?: string;
   game_count: number;
@@ -486,6 +488,7 @@ export interface StorageBackendInput {
   access_key?: string;
   secret_key?: string;
   path_style?: boolean;
+  archive_direct?: boolean;
   host?: string;
   port?: number;
   share?: string;
@@ -493,6 +496,7 @@ export interface StorageBackendInput {
   username?: string;
   password?: string;
   domain?: string;
+  pack_local_temp?: boolean;
   root_path?: string;
 }
 

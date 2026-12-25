@@ -12,24 +12,26 @@ import (
 )
 
 type storageBackendInput struct {
-	Name      string `json:"name"`
-	Kind      string `json:"kind"`
-	Enabled   *bool  `json:"enabled"`
-	Endpoint  string `json:"endpoint"`
-	Region    string `json:"region"`
-	Bucket    string `json:"bucket"`
-	Prefix    string `json:"prefix"`
-	AccessKey string `json:"access_key"`
-	SecretKey string `json:"secret_key"`
-	PathStyle *bool  `json:"path_style"`
-	Host      string `json:"host"`
-	Port      int    `json:"port"`
-	Share     string `json:"share"`
-	BasePath  string `json:"base_path"`
-	Username  string `json:"username"`
-	Password  string `json:"password"`
-	Domain    string `json:"domain"`
-	RootPath  string `json:"root_path"`
+	Name          string `json:"name"`
+	Kind          string `json:"kind"`
+	Enabled       *bool  `json:"enabled"`
+	Endpoint      string `json:"endpoint"`
+	Region        string `json:"region"`
+	Bucket        string `json:"bucket"`
+	Prefix        string `json:"prefix"`
+	AccessKey     string `json:"access_key"`
+	SecretKey     string `json:"secret_key"`
+	PathStyle     *bool  `json:"path_style"`
+	ArchiveDirect *bool  `json:"archive_direct"`
+	Host          string `json:"host"`
+	Port          int    `json:"port"`
+	Share         string `json:"share"`
+	BasePath      string `json:"base_path"`
+	Username      string `json:"username"`
+	Password      string `json:"password"`
+	Domain        string `json:"domain"`
+	PackLocalTemp *bool  `json:"pack_local_temp"`
+	RootPath      string `json:"root_path"`
 }
 
 func (in storageBackendInput) applyTo(base StorageBackendConfig, kind string) StorageBackendConfig {
@@ -49,6 +51,10 @@ func (in storageBackendInput) applyTo(base StorageBackendConfig, kind string) St
 		if in.PathStyle != nil {
 			cfg.setPathStyle(*in.PathStyle)
 		}
+		if in.ArchiveDirect != nil {
+			v := *in.ArchiveDirect
+			cfg.ArchiveDirect = &v
+		}
 	case storageBackendKindSMB:
 		cfg.Host = in.Host
 		cfg.Port = in.Port
@@ -61,6 +67,10 @@ func (in storageBackendInput) applyTo(base StorageBackendConfig, kind string) St
 			cfg.Password = in.Password
 		}
 		cfg.Domain = in.Domain
+		if in.PackLocalTemp != nil {
+			v := *in.PackLocalTemp
+			cfg.PackLocalTemp = &v
+		}
 	case storageBackendKindLocal:
 		if strings.TrimSpace(in.RootPath) != "" {
 			cfg.RootPath = in.RootPath

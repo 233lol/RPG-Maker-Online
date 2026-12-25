@@ -150,12 +150,13 @@ type packDelivery struct {
 	backendKind string
 	backendName string
 
-	localPath string // local target path when kind == "local"
-	smb       *smbTarget
-	smbKey    string
-	s3        *s3Target
-	s3Bucket  string
-	s3Key     string
+	localPath    string // local target path when kind == "local"
+	smb          *smbTarget
+	smbKey       string
+	smbLocalTemp bool // build locally then upload instead of SMB random-write
+	s3           *s3Target
+	s3Bucket     string
+	s3Key        string
 
 	rootPath    string
 	displayPath string
@@ -200,7 +201,9 @@ func (a *App) resolvePackDelivery(g Game) (*packDelivery, error) {
 			rootURL := canonicalSMBRoot(target.backendID, key)
 			return &packDelivery{
 				kind: storageBackendKindSMB, backendID: target.backendID, backendKind: storageBackendKindSMB,
-				backendName: target.backendName, smb: target, smbKey: key, rootPath: rootURL, displayPath: rootURL,
+				backendName: target.backendName, smb: target, smbKey: key,
+				smbLocalTemp: effectiveBackendBool(rt.cfg.PackLocalTemp, a.cfg.SMBPackLocalTemp),
+				rootPath:     rootURL, displayPath: rootURL,
 			}, nil
 		case storageBackendKindS3:
 			target, err := a.resolveS3Target(rt.rec.ID)
@@ -433,11 +436,22 @@ func (a *App) handleAdminPackGame(w http.ResponseWriter, r *http.Request, admin 
 	writeJSON(w, 202, map[string]any{"job": job.snapshot()})
 }
 
+// s3ArchiveDirectForGame returns the effective direct-archive-conversion
+// setting for the source game's S3 backend, falling back to the global default.
+func (a *App) s3ArchiveDirectForGame(g Game) bool {
+	if g.BackendID > 0 {
+		if rt, ok := a.backendRuntimeByID(g.BackendID); ok && normalizeStorageKind(rt.rec.Kind) == storageBackendKindS3 {
+			return effectiveBackendBool(rt.cfg.ArchiveDirect, a.cfg.S3ArchiveDirect)
+		}
+	}
+	return a.cfg.S3ArchiveDirect
+}
+
 func (a *App) runPackJob(job *packJob, g Game, admin User, ip, buildPath string, gfs gameFS, sourceIsLocalDir bool, delivery *packDelivery, writeOpts packWriteOptions) {
 	ctx, cancel := context.WithTimeout(context.Background(), a.cfg.longOperationTimeout())
 	job.setCancel(cancel)
 	defer cancel()
-	smbLocalTemp := delivery.kind == storageBackendKindSMB && a.cfg.SMBPackLocalTemp
+	smbLocalTemp := delivery.kind == storageBackendKindSMB && delivery.smbLocalTemp
 	if delivery.kind != storageBackendKindLocal && (delivery.kind != storageBackendKindSMB || smbLocalTemp) {
 		defer os.Remove(buildPath)
 	}
@@ -487,7 +501,7 @@ func (a *App) runPackJob(job *packJob, g Game, admin User, ip, buildPath string,
 		Force:           true,
 		PrefetchWorkers: a.cfg.packPrefetchWorkers(),
 		PrefetchMaxFile: a.cfg.packPrefetchMaxFile(),
-		ArchiveDirect:   a.cfg.S3ArchiveDirect,
+		ArchiveDirect:   a.s3ArchiveDirectForGame(g),
 		Target:          target,
 		Progress: func(files int, bytes int64) {
 			job.update(func(p *PackJob) {

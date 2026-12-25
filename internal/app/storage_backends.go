@@ -42,22 +42,24 @@ var (
 // storage_backends.config and decrypted only in memory.
 type StorageBackendConfig struct {
 	// S3-compatible object storage
-	Endpoint  string `json:"endpoint,omitempty"`
-	Region    string `json:"region,omitempty"`
-	Bucket    string `json:"bucket,omitempty"`
-	Prefix    string `json:"prefix,omitempty"`
-	AccessKey string `json:"access_key,omitempty"`
-	SecretKey string `json:"secret_key,omitempty"`
-	PathStyle *bool  `json:"path_style,omitempty"`
+	Endpoint      string `json:"endpoint,omitempty"`
+	Region        string `json:"region,omitempty"`
+	Bucket        string `json:"bucket,omitempty"`
+	Prefix        string `json:"prefix,omitempty"`
+	AccessKey     string `json:"access_key,omitempty"`
+	SecretKey     string `json:"secret_key,omitempty"`
+	PathStyle     *bool  `json:"path_style,omitempty"`
+	ArchiveDirect *bool  `json:"archive_direct,omitempty"`
 
 	// SMB/CIFS share
-	Host     string `json:"host,omitempty"`
-	Port     int    `json:"port,omitempty"`
-	Share    string `json:"share,omitempty"`
-	BasePath string `json:"base_path,omitempty"`
-	Username string `json:"username,omitempty"`
-	Password string `json:"password,omitempty"`
-	Domain   string `json:"domain,omitempty"`
+	Host          string `json:"host,omitempty"`
+	Port          int    `json:"port,omitempty"`
+	Share         string `json:"share,omitempty"`
+	BasePath      string `json:"base_path,omitempty"`
+	Username      string `json:"username,omitempty"`
+	Password      string `json:"password,omitempty"`
+	Domain        string `json:"domain,omitempty"`
+	PackLocalTemp *bool  `json:"pack_local_temp,omitempty"`
 
 	// Local directory (for example a mounted NAS share or dedicated disk)
 	RootPath string `json:"root_path,omitempty"`
@@ -71,31 +73,40 @@ func (c *StorageBackendConfig) setPathStyle(v bool) {
 	c.PathStyle = &v
 }
 
+func effectiveBackendBool(v *bool, fallback bool) bool {
+	if v != nil {
+		return *v
+	}
+	return fallback
+}
+
 // StorageBackendView is the admin-facing view; secrets are never returned.
 type StorageBackendView struct {
-	ID           int64  `json:"id"`
-	Name         string `json:"name"`
-	Kind         string `json:"kind"`
-	Enabled      bool   `json:"enabled"`
-	Endpoint     string `json:"endpoint,omitempty"`
-	Region       string `json:"region,omitempty"`
-	Bucket       string `json:"bucket,omitempty"`
-	Prefix       string `json:"prefix,omitempty"`
-	AccessKey    string `json:"access_key,omitempty"`
-	PathStyle    bool   `json:"path_style"`
-	HasSecretKey bool   `json:"has_secret_key,omitempty"`
-	Host         string `json:"host,omitempty"`
-	Port         int    `json:"port,omitempty"`
-	Share        string `json:"share,omitempty"`
-	BasePath     string `json:"base_path,omitempty"`
-	Username     string `json:"username,omitempty"`
-	Domain       string `json:"domain,omitempty"`
-	HasPassword  bool   `json:"has_password,omitempty"`
-	RootPath     string `json:"root_path,omitempty"`
-	IsDefault    bool   `json:"is_default,omitempty"`
-	GameCount    int    `json:"game_count"`
-	CreatedAt    int64  `json:"created_at"`
-	UpdatedAt    int64  `json:"updated_at"`
+	ID            int64  `json:"id"`
+	Name          string `json:"name"`
+	Kind          string `json:"kind"`
+	Enabled       bool   `json:"enabled"`
+	Endpoint      string `json:"endpoint,omitempty"`
+	Region        string `json:"region,omitempty"`
+	Bucket        string `json:"bucket,omitempty"`
+	Prefix        string `json:"prefix,omitempty"`
+	AccessKey     string `json:"access_key,omitempty"`
+	PathStyle     bool   `json:"path_style"`
+	ArchiveDirect bool   `json:"archive_direct"`
+	HasSecretKey  bool   `json:"has_secret_key,omitempty"`
+	Host          string `json:"host,omitempty"`
+	Port          int    `json:"port,omitempty"`
+	Share         string `json:"share,omitempty"`
+	BasePath      string `json:"base_path,omitempty"`
+	Username      string `json:"username,omitempty"`
+	Domain        string `json:"domain,omitempty"`
+	PackLocalTemp bool   `json:"pack_local_temp"`
+	HasPassword   bool   `json:"has_password,omitempty"`
+	RootPath      string `json:"root_path,omitempty"`
+	IsDefault     bool   `json:"is_default,omitempty"`
+	GameCount     int    `json:"game_count"`
+	CreatedAt     int64  `json:"created_at"`
+	UpdatedAt     int64  `json:"updated_at"`
 }
 
 type s3Target struct {
@@ -157,6 +168,7 @@ func (c StorageBackendConfig) normalize(kind string) (StorageBackendConfig, erro
 		if c.PathStyle == nil {
 			c.setPathStyle(true)
 		}
+		c.PackLocalTemp = nil
 		c.Host, c.Port, c.Share, c.BasePath, c.Username, c.Password, c.Domain, c.RootPath = "", 0, "", "", "", "", "", ""
 	case storageBackendKindSMB:
 		c.Host = strings.TrimSpace(c.Host)
@@ -174,6 +186,7 @@ func (c StorageBackendConfig) normalize(kind string) (StorageBackendConfig, erro
 			return c, err
 		}
 		c.Endpoint, c.Region, c.Bucket, c.Prefix, c.AccessKey, c.SecretKey, c.PathStyle = "", "", "", "", "", "", nil
+		c.ArchiveDirect = nil
 		c.RootPath = ""
 	case storageBackendKindLocal:
 		c.RootPath = strings.TrimSpace(c.RootPath)
@@ -186,6 +199,7 @@ func (c StorageBackendConfig) normalize(kind string) (StorageBackendConfig, erro
 		}
 		c.RootPath = root
 		c.Endpoint, c.Region, c.Bucket, c.Prefix, c.AccessKey, c.SecretKey, c.PathStyle = "", "", "", "", "", "", nil
+		c.ArchiveDirect, c.PackLocalTemp = nil, nil
 		c.Host, c.Port, c.Share, c.BasePath, c.Username, c.Password, c.Domain = "", 0, "", "", "", "", ""
 	default:
 		return c, errors.New("不支持的存储后端类型")
@@ -253,9 +267,11 @@ func (a *App) backendView(rec StorageBackendRecord, cfg StorageBackendConfig, co
 	case storageBackendKindS3:
 		v.Endpoint, v.Region, v.Bucket, v.Prefix = cfg.Endpoint, cfg.Region, cfg.Bucket, cfg.Prefix
 		v.AccessKey, v.PathStyle, v.HasSecretKey = cfg.AccessKey, cfg.usesPathStyle(), cfg.SecretKey != ""
+		v.ArchiveDirect = effectiveBackendBool(cfg.ArchiveDirect, a.cfg.S3ArchiveDirect)
 	case storageBackendKindSMB:
 		v.Host, v.Port, v.Share, v.BasePath = cfg.Host, cfg.Port, cfg.Share, cfg.BasePath
 		v.Username, v.Domain, v.HasPassword = cfg.Username, cfg.Domain, cfg.Password != ""
+		v.PackLocalTemp = effectiveBackendBool(cfg.PackLocalTemp, a.cfg.SMBPackLocalTemp)
 		if v.Port == 0 {
 			v.Port = 445
 		}
