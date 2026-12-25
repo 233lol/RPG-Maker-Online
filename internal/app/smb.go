@@ -333,8 +333,16 @@ func (s *smbService) statRaw(ctx context.Context, rel string) (os.FileInfo, erro
 	return info, err
 }
 
+func smbFileETag(st os.FileInfo) string {
+	var change time.Time
+	if fs, ok := st.Sys().(*smb2.FileStat); ok && fs != nil {
+		change = fs.ChangeTime
+	}
+	return fileETagWithChange(st.ModTime(), st.Size(), change)
+}
+
 func smbGameFileInfo(st os.FileInfo) gameFileInfo {
-	return gameFileInfo{Size: st.Size(), ModTime: st.ModTime(), ETag: fileETag(st.ModTime(), st.Size())}
+	return gameFileInfo{Size: st.Size(), ModTime: st.ModTime(), ETag: smbFileETag(st)}
 }
 
 func (s *smbService) Stat(ctx context.Context, rel string) (gameFileInfo, error) {
@@ -684,7 +692,7 @@ func (s *smbPackSource) ReadMeta(ctx context.Context) (packSourceMeta, error) {
 	if st.IsDir() {
 		return packSourceMeta{}, errGameFileNotFound
 	}
-	return packSourceMeta{Size: st.Size(), ModTime: st.ModTime(), ETag: fileETag(st.ModTime(), st.Size())}, nil
+	return packSourceMeta{Size: st.Size(), ModTime: st.ModTime(), ETag: smbFileETag(st)}, nil
 }
 
 func (s *smbPackSource) OpenRange(ctx context.Context, off, length int64) (io.ReadCloser, error) {

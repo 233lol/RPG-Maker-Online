@@ -268,8 +268,12 @@ func (l *localGameFS) openFile(rel string) (*os.File, *os.Root, gameFileInfo, er
 		root.Close()
 		return nil, nil, gameFileInfo{}, errGameFileNotFound
 	}
-	info := gameFileInfo{Size: st.Size(), ModTime: st.ModTime(), ETag: fileETag(st.ModTime(), st.Size())}
+	info := gameFileInfo{Size: st.Size(), ModTime: st.ModTime(), ETag: localFileETag(st)}
 	return f, root, info, nil
+}
+
+func localFileETag(st os.FileInfo) string {
+	return fileETagWithChange(st.ModTime(), st.Size(), fileChangeTime(st))
 }
 
 func (l *localGameFS) Stat(ctx context.Context, rel string) (gameFileInfo, error) {

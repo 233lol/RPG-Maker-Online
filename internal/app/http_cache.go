@@ -17,7 +17,17 @@ import (
 )
 
 func fileETag(mod time.Time, size int64) string {
-	return fmt.Sprintf(`W/"%x-%x"`, mod.UnixNano(), size)
+	return fileETagWithChange(mod, size, time.Time{})
+}
+
+// fileETagWithChange includes the platform change time when available so a
+// file whose content was replaced while preserving size and mtime still gets a
+// new ETag and does not reuse stale cached data.
+func fileETagWithChange(mod time.Time, size int64, change time.Time) string {
+	if change.IsZero() {
+		return fmt.Sprintf(`W/"%x-%x"`, mod.UnixNano(), size)
+	}
+	return fmt.Sprintf(`W/"%x-%x-%x"`, mod.UnixNano(), size, change.UnixNano())
 }
 
 // smallGzipThreshold avoids compressing tiny payloads where gzip overhead wins.

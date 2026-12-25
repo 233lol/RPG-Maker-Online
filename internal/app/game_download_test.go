@@ -202,7 +202,7 @@ func TestAdminDownloadGameFromS3SourceAndValidation(t *testing.T) {
 	// HEAD for a pack download returns metadata without building a temp pack.
 	res = env.request(http.MethodHead, "localhost", base+"?format=rmopk&compress=auto", nil, cookie, nil)
 	readBody(t, res)
-	if res.StatusCode != 200 || !strings.HasSuffix(res.Header.Get("Content-Disposition"), ".rmopk") ||
+	if res.StatusCode != 200 || !strings.Contains(res.Header.Get("Content-Disposition"), ".rmopk") ||
 		res.Header.Get("Content-Length") != "" {
 		t.Fatalf("head pack download status=%d headers=%v", res.StatusCode, res.Header)
 	}

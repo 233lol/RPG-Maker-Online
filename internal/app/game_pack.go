@@ -65,12 +65,20 @@ func (s *localPackSource) stat() (os.FileInfo, error) {
 	return st, nil
 }
 
+func localPackCacheVersion(path string, st os.FileInfo) string {
+	v := fmt.Sprintf("localpack|%s|%d|%d", path, st.Size(), st.ModTime().UnixNano())
+	if change := fileChangeTime(st); !change.IsZero() {
+		v += fmt.Sprintf("|%d", change.UnixNano())
+	}
+	return v
+}
+
 func (s *localPackSource) CacheVersion(ctx context.Context) (string, error) {
 	st, err := s.stat()
 	if err != nil {
 		return "", err
 	}
-	return fmt.Sprintf("localpack|%s|%d|%d", s.path, st.Size(), st.ModTime().UnixNano()), nil
+	return localPackCacheVersion(s.path, st), nil
 }
 
 func (s *localPackSource) ReadMeta(ctx context.Context) (packSourceMeta, error) {
@@ -78,7 +86,7 @@ func (s *localPackSource) ReadMeta(ctx context.Context) (packSourceMeta, error) 
 	if err != nil {
 		return packSourceMeta{}, err
 	}
-	return packSourceMeta{Size: st.Size(), ModTime: st.ModTime(), ETag: fileETag(st.ModTime(), st.Size())}, nil
+	return packSourceMeta{Size: st.Size(), ModTime: st.ModTime(), ETag: localFileETag(st)}, nil
 }
 
 type packFileReader struct {
@@ -122,7 +130,7 @@ func (s *localPackSource) OpenRangeVersion(ctx context.Context, off, length int6
 		return nil, errGameFileNotFound
 	}
 	if version != "" {
-		actual := fmt.Sprintf("localpack|%s|%d|%d", s.path, st.Size(), st.ModTime().UnixNano())
+		actual := localPackCacheVersion(s.path, st)
 		if actual != version {
 			f.Close()
 			return nil, fmt.Errorf("%w: %w", errPackChanged, errPackCorrupt)
