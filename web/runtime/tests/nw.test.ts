@@ -189,6 +189,8 @@ test("node shims cover string_decoder, util, assert, os, process and helper modu
     assert.ok(mod.builtinModules.includes("async_hooks"));
     assert.ok(mod.builtinModules.includes("stream/web"));
     assert.equal(mod.isBuiltin("node:fs"), true);
+    assert.equal(mod.isBuiltin("node:http2"), true);
+    assert.equal(mod.isBuiltin("node:wasi"), true);
     assert.equal(mod.isBuiltin("not-a-real-module"), false);
     assert.deepEqual(require.resolve.paths("x"), []);
     assert.equal(typeof require("perf_hooks").performance.now(), "number");

@@ -91,7 +91,7 @@ server {
 
 ## 已知限制
 
-- 不模拟完整 NW.js / Node.js：Steamworks/Greenworks、`child_process`、原生模块、系统级文件访问、写任意目录等功能不可用；`worker_threads` 仅提供主线程标识与基础常量，`new Worker` 会报错；`cluster` 只提供主进程标识并对 `fork` 报错；`vm` 为基于 `with` + `eval` 的轻量实现（不支持超时中断、动态 import 限制与完整上下文隔离语义）；`v8.serialize` 为 JSON 兼容格式而非 Node 二进制格式；`http2`、`dgram`、`repl`、`inspector`、`wasi` 等未实现的内置模块仍以空实现兜底并记录到运行诊断，依赖这些功能的插件功能会退化，但核心游戏与存档通常可运行。
+- 不模拟完整 NW.js / Node.js：Steamworks/Greenworks、`child_process`、原生模块、系统级文件访问、写任意目录等功能不可用；`worker_threads.Worker` 为主线程内协作式模拟（支持文件/`eval`、`workerData`、消息、`terminate` 与常用事件），不提供真正并行或独立事件循环，重计算仍会阻塞主线程，异步计时器过长时可能在 `exit` 之后才投递消息；`cluster` 只提供主进程标识并对 `fork` 报错；`vm` 为基于 `with` + `eval` 的轻量实现（不支持超时中断、动态 import 限制与完整上下文隔离语义）；`v8.serialize`/`deserialize` 支持常见结构化类型与循环引用，但使用自定义格式而非 Node 二进制格式，不能与真实 Node 进程互相读取；`http2`、`dgram`、`repl`、`inspector`、`wasi` 等未实现的内置模块仍以空实现兜底并记录到运行诊断，依赖这些功能的插件功能会退化，但核心游戏与存档通常可运行。
 - 目前只镜像引擎经虚拟文件系统写入的存档与配置；插件写入 `localStorage` 与 IndexedDB（含 localforage）的数据会通过插件存储同步进入云端（默认上限 500 条 / 4 MB / 单条 256 KB，可通过 `-storage-max-entries`、`-storage-max-total-kb`、`-storage-max-value-kb` 调整；支持 Map/Set/RegExp/Date/TypedArray/BigInt/Blob/File 等常见值；超限条目会在游戏内解析出键名并跳过，不再阻塞其余条目同步；运行设置面板会显示当前条数与字节占用上限），但通过网络服务或仅在内存中保存的数据不会同步。
 - 运行时没有拦截 `localforage` 等浏览器存储；MZ 在 NW 兼容模式下核心存档走的是虚拟文件系统。
 - 同步 XHR 仍用于首次读取未缓存的游戏资源（同步 `fs` API 的固有约束）；常用目录列表与已读取/丢失的资源会缓存，存档较大时启动数据会延迟到首次读取再拉取。
