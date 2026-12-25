@@ -1,7 +1,10 @@
 package app
 
 import (
+	"bytes"
 	"context"
+	"crypto/md5"
+	"encoding/hex"
 	"errors"
 	"fmt"
 	"io"
@@ -11,6 +14,7 @@ import (
 	"os"
 	"path"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"sync"
 	"time"
@@ -314,9 +318,120 @@ func (a *App) getUploadJob(gameID int64) (S3UploadProgress, bool) {
 }
 
 type uploadManifestFile struct {
-	rel  string
-	abs  string
-	size int64
+	rel   string
+	abs   string
+	size  int64
+	md5   string
+	etags []string
+}
+
+// localFileHashes computes the whole-file MD5 and the S3 ETag variants the
+// uploader may produce (single-part MD5, and the AWS multipart ETag shape).
+func localFileHashes(path string, size int64) (string, []string, error) {
+	f, err := os.Open(path)
+	if err != nil {
+		return "", nil, err
+	}
+	defer f.Close()
+	whole := md5.New()
+	part := md5.New()
+	var concat bytes.Buffer
+	partRemaining := int64(s3UploadPartSize)
+	parts := 0
+	buf := make([]byte, 64<<10)
+	for {
+		n, readErr := f.Read(buf)
+		if n > 0 {
+			whole.Write(buf[:n])
+			chunk := buf[:n]
+			for len(chunk) > 0 {
+				take := int64(len(chunk))
+				if take > partRemaining {
+					take = partRemaining
+				}
+				part.Write(chunk[:take])
+				partRemaining -= take
+				chunk = chunk[take:]
+				if partRemaining == 0 {
+					concat.Write(part.Sum(nil))
+					part.Reset()
+					parts++
+					partRemaining = s3UploadPartSize
+				}
+			}
+		}
+		if readErr == io.EOF {
+			break
+		}
+		if readErr != nil {
+			return "", nil, readErr
+		}
+	}
+	if partRemaining != s3UploadPartSize {
+		concat.Write(part.Sum(nil))
+		parts++
+	}
+	wholeHex := hex.EncodeToString(whole.Sum(nil))
+	etags := []string{`"` + wholeHex + `"`}
+	if parts > 1 {
+		final := md5.Sum(concat.Bytes())
+		etags = append(etags, `"`+hex.EncodeToString(final[:])+"-"+strconv.Itoa(parts)+`"`)
+	}
+	_ = size
+	return wholeHex, etags, nil
+}
+
+func s3ETagMatches(remote string, candidates []string) bool {
+	r := strings.ToLower(strings.TrimSpace(remote))
+	if r == "" {
+		return false
+	}
+	for _, c := range candidates {
+		if r == strings.ToLower(c) {
+			return true
+		}
+	}
+	return false
+}
+
+func etagLooksLikeMD5(remote string) bool {
+	r := strings.Trim(strings.ToLower(strings.TrimSpace(remote)), `"`)
+	if r == "" {
+		return false
+	}
+	if i := strings.IndexByte(r, '-'); i >= 0 {
+		if i != 32 {
+			return false
+		}
+		for _, ch := range r[i+1:] {
+			if ch < '0' || ch > '9' {
+				return false
+			}
+		}
+		r = r[:i]
+	}
+	if len(r) != 32 {
+		return false
+	}
+	_, err := hex.DecodeString(r)
+	return err == nil
+}
+
+func remoteSMBMD5(ctx context.Context, svc *smbService, rel string, size int64) (string, error) {
+	rc, err := svc.OpenRange(ctx, rel, 0, -1)
+	if err != nil {
+		return "", err
+	}
+	defer rc.Close()
+	h := md5.New()
+	n, err := io.Copy(h, io.LimitReader(rc, size+1))
+	if err != nil {
+		return "", err
+	}
+	if n != size {
+		return "", fmt.Errorf("大小不一致（预期 %d，实际 %d）", size, n)
+	}
+	return hex.EncodeToString(h.Sum(nil)), nil
 }
 
 func s3PrefixesOverlap(a, b string) bool {
@@ -393,7 +508,11 @@ func collectUploadManifest(rootPath string) ([]uploadManifestFile, int64, error)
 			}
 			rel = clean
 		}
-		manifest = append(manifest, uploadManifestFile{rel: rel, abs: p, size: info.Size()})
+		md5Hex, etags, hashErr := localFileHashes(p, info.Size())
+		if hashErr != nil {
+			return hashErr
+		}
+		manifest = append(manifest, uploadManifestFile{rel: rel, abs: p, size: info.Size(), md5: md5Hex, etags: etags})
 		totalBytes += info.Size()
 		return nil
 	})
@@ -448,6 +567,11 @@ func (a *App) runSMBUpload(job *s3UploadJob, g Game, admin User, ip string, targ
 			return
 		}
 		size := st.Size()
+		localMD5, _, hashErr := localFileHashes(g.RootPath, size)
+		if hashErr != nil {
+			fail(fmt.Errorf("读取游戏压缩包失败：%w", hashErr))
+			return
+		}
 		job.update(func(p *S3UploadProgress) {
 			p.TotalFiles = 1
 			p.TotalBytes = size
@@ -475,6 +599,15 @@ func (a *App) runSMBUpload(job *s3UploadJob, g Game, admin User, ip string, targ
 		}
 		if info.Size != size {
 			fail(fmt.Errorf("校验失败：压缩包大小不一致（本地 %d，远端 %d）", size, info.Size))
+			return
+		}
+		remoteMD5, md5Err := remoteSMBMD5(verifyCtx, target.svc, targetRel, size)
+		if md5Err != nil {
+			fail(fmt.Errorf("核对已上传压缩包失败：%w", md5Err))
+			return
+		}
+		if remoteMD5 != localMD5 {
+			fail(errors.New("校验失败：压缩包内容哈希不一致"))
 			return
 		}
 		cache := newPackRuntimeCache(a.cfg)
@@ -562,7 +695,14 @@ func (a *App) runSMBUpload(job *s3UploadJob, g Game, admin User, ip string, targ
 				skipped := false
 				if info, statErr := target.svc.Stat(ctx, remoteRel); statErr == nil {
 					if info.Size == f.size {
-						skipped = true
+						remoteMD5, md5Err := remoteSMBMD5(ctx, target.svc, remoteRel, f.size)
+						if md5Err != nil {
+							recordFail(fmt.Errorf("检查远端文件 %s 失败：%w", f.rel, md5Err))
+							return
+						}
+						if remoteMD5 == f.md5 {
+							skipped = true
+						}
 					}
 				} else if !storageErrorIsNotFound(statErr) {
 					recordFail(fmt.Errorf("检查远端文件 %s 失败：%w", f.rel, statErr))
@@ -631,6 +771,15 @@ sendLoop:
 		}
 		if info.Size != f.size {
 			fail(fmt.Errorf("校验失败：远端大小不一致 %s（本地 %d，远端 %d）", f.rel, f.size, info.Size))
+			return
+		}
+		remoteMD5, md5Err := remoteSMBMD5(verifyCtx, target.svc, joinGameRel(targetRel, f.rel), f.size)
+		if md5Err != nil {
+			fail(fmt.Errorf("校验远端文件 %s 失败：%w", f.rel, md5Err))
+			return
+		}
+		if remoteMD5 != f.md5 {
+			fail(fmt.Errorf("校验失败：远端文件内容哈希不一致 %s", f.rel))
 			return
 		}
 		verifiedBytes += info.Size
@@ -724,7 +873,11 @@ func (a *App) runS3Upload(job *s3UploadJob, g Game, admin User, ip string, targe
 			}
 			rel = clean
 		}
-		manifest = append(manifest, uploadManifestFile{rel: rel, abs: p, size: info.Size()})
+		md5Hex, etags, hashErr := localFileHashes(p, info.Size())
+		if hashErr != nil {
+			return hashErr
+		}
+		manifest = append(manifest, uploadManifestFile{rel: rel, abs: p, size: info.Size(), md5: md5Hex, etags: etags})
 		totalBytes += info.Size()
 		return nil
 	})
@@ -774,6 +927,7 @@ func (a *App) runS3Upload(job *s3UploadJob, g Game, admin User, ip string, targe
 		listPrefix = targetPrefix + "/"
 	}
 	existing := map[string]int64{}
+	existingETags := map[string]string{}
 	listed, err := target.svc.ListAllObjects(ctx, bucket, listPrefix)
 	if err != nil {
 		fail(fmt.Errorf("列举目标前缀下已有对象失败：%w", err))
@@ -788,6 +942,7 @@ func (a *App) runS3Upload(job *s3UploadJob, g Game, admin User, ip string, targe
 			continue
 		}
 		existing[rel] = obj.Size
+		existingETags[rel] = obj.ETag
 	}
 
 	failErrCh := make(chan error, 1)
@@ -815,7 +970,7 @@ func (a *App) runS3Upload(job *s3UploadJob, g Game, admin User, ip string, targe
 					key = f.rel
 				}
 				skipped := false
-				if size, ok := existing[f.rel]; ok && size == f.size {
+				if size, ok := existing[f.rel]; ok && size == f.size && s3ETagMatches(existingETags[f.rel], f.etags) {
 					skipped = true
 				}
 				if !skipped {
@@ -880,6 +1035,7 @@ sendLoop:
 		expected[f.rel] = f.size
 	}
 	remote := make(map[string]int64, len(manifest))
+	remoteETags := make(map[string]string, len(manifest))
 	var extras []string
 	for _, obj := range listed {
 		rel := strings.TrimPrefix(obj.Key, targetPrefix+"/")
@@ -892,6 +1048,7 @@ sendLoop:
 			continue
 		}
 		remote[rel] = obj.Size
+		remoteETags[rel] = obj.ETag
 	}
 	if len(extras) > 0 {
 		if err := target.svc.DeleteObjects(verifyCtx, bucket, extras); err != nil {
@@ -908,6 +1065,10 @@ sendLoop:
 		}
 		if sz != f.size {
 			fail(fmt.Errorf("校验失败：对象大小不一致 %s（本地 %d，远端 %d）", f.rel, f.size, sz))
+			return
+		}
+		if etag := remoteETags[f.rel]; etagLooksLikeMD5(etag) && !s3ETagMatches(etag, f.etags) {
+			fail(fmt.Errorf("校验失败：对象内容哈希不一致 %s", f.rel))
 			return
 		}
 		verifiedBytes += sz
@@ -1004,6 +1165,11 @@ func (a *App) runArchiveS3Upload(job *s3UploadJob, g Game, admin User, ip, objec
 		return
 	}
 	size := st.Size()
+	_, localETags, hashErr := localFileHashes(g.RootPath, size)
+	if hashErr != nil {
+		fail(fmt.Errorf("读取本地压缩包失败：%w", hashErr))
+		return
+	}
 	job.update(func(p *S3UploadProgress) {
 		p.TotalFiles = 1
 		p.TotalBytes = size
@@ -1031,6 +1197,10 @@ func (a *App) runArchiveS3Upload(job *s3UploadJob, g Game, admin User, ip, objec
 	}
 	if meta.Size != size {
 		fail(fmt.Errorf("校验失败：对象大小不一致（本地 %d，远端 %d）", size, meta.Size))
+		return
+	}
+	if etagLooksLikeMD5(meta.ETag) && !s3ETagMatches(meta.ETag, localETags) {
+		fail(errors.New("校验失败：对象内容哈希不一致"))
 		return
 	}
 	cache := newPackRuntimeCache(a.cfg)

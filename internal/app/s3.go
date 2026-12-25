@@ -319,6 +319,7 @@ func (s *s3Service) ListDelimited(ctx context.Context, bucket, prefix string) ([
 type s3ListedObject struct {
 	Key  string
 	Size int64
+	ETag string
 }
 
 // ListAllObjects lists every object below prefix (no delimiter).
@@ -343,7 +344,7 @@ func (s *s3Service) ListAllObjects(ctx context.Context, bucket, prefix string) (
 			if key == "" {
 				continue
 			}
-			out = append(out, s3ListedObject{Key: key, Size: aws.ToInt64(obj.Size)})
+			out = append(out, s3ListedObject{Key: key, Size: aws.ToInt64(obj.Size), ETag: normalizeETag(aws.ToString(obj.ETag))})
 		}
 		if !aws.ToBool(res.IsTruncated) || res.NextContinuationToken == nil {
 			break
