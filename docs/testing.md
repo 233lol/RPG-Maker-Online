@@ -2,7 +2,7 @@
 
 ## 测试
 
-CI（`.github/workflows/ci.yml`）除运行 Go 测试（带 `-race` 与覆盖率输出）、前端类型检查/构建与单测（输出覆盖率）、合成夹具 API/浏览器回归外，还会执行 `gofmt` 检查、`go vet ./...`、ESLint/Prettier 检查以及 i18n 完整性单测；管理端构建完成后还会通过 `web/admin/scripts/check-bundle.mjs` 检查入口包/启动 gzip/总 JS 与 CSS 预算，并确认每个路由视图都独立分块。提交前可先在本地运行 `gofmt -l *.go`、`go vet ./...`、`pnpm run lint`、`pnpm run format:check`、`pnpm --dir web/admin test` 与 `pnpm --dir web/runtime test`。
+CI（`.github/workflows/ci.yml`）除运行 Go 测试（带 `-race` 与覆盖率输出）、前端类型检查/构建与单测（输出覆盖率）、合成夹具 API/浏览器回归外，还会执行 `gofmt` 检查、`go vet ./...`、`go mod tidy -diff`、`staticcheck ./...`、`govulncheck ./...`、Go 覆盖率门禁（`RMO_GO_COVERAGE_MIN`，默认 70%）、ESLint/Prettier 检查以及 i18n 完整性单测；管理端构建完成后还会通过 `web/admin/scripts/check-bundle.mjs` 检查入口包/启动 gzip/总 JS 与 CSS 预算，并确认每个路由视图都独立分块。依赖更新由 `.github/dependabot.yml` 每周检查（Go、根/管理端/运行时/E2E 的 npm、GitHub Actions 与 Docker）。提交前可先在本地运行 `gofmt -l *.go`、`go vet ./...`、`go mod tidy -diff`、`go run honnef.co/go/tools/cmd/staticcheck@latest ./...`、`go run golang.org/x/vuln/cmd/govulncheck@latest ./...`、`pnpm run lint`、`pnpm run format:check`、`pnpm --dir web/admin test` 与 `pnpm --dir web/runtime test`。
 
 ```powershell
 go test ./...                       # Go 单元/集成测试（无需真实游戏）
@@ -10,6 +10,7 @@ RMO_TEST_PG_URL='postgres://user:pass@127.0.0.1:5432/rmo_test?sslmode=disable' g
 go test -race ./...                 # Go 竞态检测（CI 同款，耗时较长）
 go test ./... -count=1 -covermode=atomic -coverprofile=coverage.out
 go tool cover -func=coverage.out | tail -1   # Go 覆盖率摘要（当前约 77%）
+RMO_GO_COVERAGE_MIN=70 node scripts/check-go-coverage.mjs coverage.out  # 覆盖率门禁（CI 同款阈值）
 pnpm run test:runtime:coverage      # 运行时单测 + Node 覆盖率与阈值（当前基线 58%/48%/64%，行/函数/分支）
 pnpm run test:admin:coverage        # 管理端单测 + Vitest V8 覆盖率（当前基线阈值 26%/22%/24%/25%，行/函数/分支/语句）
 node tests/e2e/smoke.mjs            # 真实 MV/MZ 冒烟 + 截图（需先启动服务并登记游戏）
@@ -23,8 +24,8 @@ node tests/e2e/cheat.mjs            # 内置作弊 UI：自动注入、Ctrl+C �
 node tests/e2e/snapshots.mjs        # 存档快照、用户配额、自助修改密码 UI 回归（默认 8090，建议独立测试库）
 node tests/e2e/reviews-announcements.mjs  # 评价提交/修改/管理员删除、游戏库标签筛选与评分、公告发布/关闭/编辑重显/停用/删除、管理概览（默认 8090）
 node tests/e2e/ui-shots.mjs         # 可选：截取管理器各页面用于目视检查
-node tests/e2e/api-fixtures.mjs     # 自包含 API 回归：用 tests/fixtures/games.mjs 生成合成 MV/MZ 夹具并自启服务，无需真实游戏或浏览器
-node tests/e2e/browser-fixtures.mjs # 自包含浏览器 E2E：用合成夹具验证初始化、扫描登记、详情页分页/跨页勾选、路径模式游戏运行、设置/全局默认/预设导出与插件存储同步（CI 使用）
+node tests/e2e/api-fixtures.mjs     # 自包含 API 回归：用 tests/fixtures/games.mjs 生成合成 MV/MZ 夹具并自启服务，无需真实游戏或浏览器（含管理概览磁盘状态与存储密钥指纹）
+node tests/e2e/browser-fixtures.mjs # 自包含浏览器 E2E：用合成夹具验证初始化、扫描登记、详情页分页/跨页勾选、游戏管理/概览/存储页、路径模式游戏运行、设置/全局默认/预设导出与插件存储同步（CI 使用）
 pnpm --dir web/runtime test        # 运行时纯逻辑单测（偏好规范化、虚拟文件系统、合成按键事件、路径模式 URL/CSS 重写）
 pnpm --dir web/admin test          # 管理端单测（i18n 完整性、存档/快照表格分页与页码收敛、Vue 组件交互）
 ```

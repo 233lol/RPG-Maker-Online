@@ -346,7 +346,7 @@ func samplePackDictionaryTar(ctx context.Context, srcAbs string, open func() (io
 		if err != nil {
 			break
 		}
-		if hdr.Typeflag != tar.TypeReg && hdr.Typeflag != tar.TypeRegA {
+		if hdr.Typeflag != tar.TypeReg {
 			continue
 		}
 		clean, ok := normalizePackEntryName(hdr.Name)

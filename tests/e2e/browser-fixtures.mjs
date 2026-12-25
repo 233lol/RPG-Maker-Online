@@ -356,6 +356,18 @@ async function main() {
   });
   console.log("  admin game access actions OK");
 
+  // Admin overview shows data-directory disk status and the storage page shows
+  // the active credential-encryption key fingerprint.
+  await page.goto(`${BASE}/admin/overview`, { waitUntil: "networkidle" });
+  await page.waitForSelector(".overview-page .stat-card");
+  const overviewText = await page.locator(".overview-page").innerText();
+  assert.match(overviewText, /数据目录剩余/);
+  await page.goto(`${BASE}/admin/storage`, { waitUntil: "networkidle" });
+  await page.waitForSelector(".storage-page .key-line");
+  const keyLine = await page.locator(".storage-page .key-line").innerText();
+  assert.match(keyLine, /指纹 [0-9a-f]{16}/, `storage key line: ${keyLine}`);
+  console.log("  admin overview disk + storage key UI OK");
+
   // ---------- 4. Path-mode game runtime + settings/storage ----------
   console.log("[4] path-mode game runtime UI");
   const gameContext = await browser.newContext({

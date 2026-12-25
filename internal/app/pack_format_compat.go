@@ -12,7 +12,6 @@ type (
 	packPreparedEntry = packfmt.PreparedEntry
 	packIndex         = packfmt.Index
 	packHeader        = packfmt.Header
-	packFooter        = packfmt.Footer
 	packWriteOptions  = packfmt.WriteOptions
 	packWriter        = packfmt.Writer
 )
@@ -38,9 +37,7 @@ var (
 	newPackWriter          = packfmt.NewWriter
 	newPackWriterToFile    = packfmt.NewWriterToFile
 	parsePackHeader        = packfmt.ParseHeader
-	encodePackHeader       = packfmt.EncodeHeader
 	parsePackFooter        = packfmt.ParseFooter
-	encodePackFooter       = packfmt.EncodeFooter
 	encodePackIndex        = packfmt.EncodeIndex
 	parsePackIndex         = packfmt.ParseIndex
 	parsePackIndexStream   = packfmt.ParseIndexStream
@@ -51,10 +48,5 @@ var (
 	packChunkUncompressedLen = packfmt.ChunkUncompressedLen
 	newPackChunkedReader     = packfmt.NewChunkedReader
 
-	packEntryETag             = packfmt.EntryETag
-	validPackName             = packfmt.ValidName
-	packPrecompressedExt      = packfmt.PrecompressedExt
-	packPrecompressedMagic    = packfmt.PrecompressedMagic
-	packCompressionWorthwhile = packfmt.CompressionWorthwhile
-	packCompressLimit         = packfmt.CompressLimit
+	packEntryETag = packfmt.EntryETag
 )

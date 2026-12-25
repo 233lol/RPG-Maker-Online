@@ -13,7 +13,7 @@ import (
 	"sync/atomic"
 	"time"
 
-	"github.com/hirochachacha/go-smb2"
+	"github.com/cloudsoda/go-smb2"
 )
 
 type smbBackendConfig struct {
@@ -225,7 +225,7 @@ func (s *smbService) dial(ctx context.Context) (*smbConn, error) {
 			Domain:   s.cfg.Domain,
 		},
 	}
-	session, err := smbDialer.DialContext(ctx, conn)
+	session, err := smbDialer.DialConn(ctx, conn, addr)
 	if err != nil {
 		_ = conn.Close()
 		return nil, classifySMBError(err)

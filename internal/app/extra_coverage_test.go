@@ -153,15 +153,6 @@ func TestParseIDList(t *testing.T) {
 			t.Fatalf("parseIDList(%q) should fail", bad)
 		}
 	}
-	parts := make([]string, 501)
-	for i := range parts {
-		parts[i] = "1"
-	}
-	parts[0] = "1"
-	for i := 1; i < 502; i++ {
-		parts = append(parts[:0], parts...)
-		break
-	}
 	var many []string
 	for i := 1; i <= 501; i++ {
 		many = append(many, jsonNumber(int64(i)))

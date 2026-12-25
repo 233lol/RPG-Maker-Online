@@ -106,6 +106,22 @@ async function main() {
   assert.equal(admin.save_count, 1, "admin list reports saves");
   assert.equal(admin.total_bytes, usage.total_bytes, "admin list reports lifecycle usage");
 
+  // Admin overview reports data-directory disk status and storage secrets key metadata.
+  res = await api("/admin/overview");
+  assert.equal(res.status, 200, "admin overview");
+  const overview = await res.json();
+  assert.ok(overview.disk && overview.disk.min_free_bytes === 256 * 1024 * 1024, "overview disk status");
+  assert.equal(typeof overview.disk.checked, "boolean", "disk check availability flag");
+  if (overview.disk.checked) {
+    assert.ok(overview.disk.free_bytes > 0, "overview disk free bytes");
+    assert.equal(typeof overview.disk.low, "boolean", "overview disk low flag");
+  }
+  res = await api("/admin/storage-backends");
+  assert.equal(res.status, 200, "storage backend list");
+  const backends = await res.json();
+  assert.match(backends.storage_secrets_key_fingerprint, /^[0-9a-f]{16}$/, "storage secrets key fingerprint");
+  assert.equal(typeof backends.storage_secrets_key_source, "string", "storage secrets key source");
+
   // Backup download must be a SQLite database.
   res = await api("/admin/backup");
   assert.equal(res.status, 200, "download backup");

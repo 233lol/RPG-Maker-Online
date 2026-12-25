@@ -156,7 +156,7 @@ func loadTarIndexUncached(ctx context.Context, src packSource) (*packIndex, erro
 			return nil, normalizeIndexError(err)
 		}
 		dataOff := window.pos
-		if hdr.Typeflag != tar.TypeReg && hdr.Typeflag != tar.TypeRegA {
+		if hdr.Typeflag != tar.TypeReg {
 			continue
 		}
 		clean, ok := normalizePackEntryName(hdr.Name)
@@ -208,19 +208,4 @@ func newTarGameFS(src packSource, cache *packRuntimeCache, webPrefix string, cac
 		return loadTarIndex(ctx, src, cache)
 	}
 	return gfs
-}
-
-func detectTarRootPrefix(idx *packIndex) string {
-	if idx == nil || len(idx.Entries) == 0 {
-		return ""
-	}
-	names := make([]string, len(idx.Entries))
-	for i := range idx.Entries {
-		names[i] = idx.Entries[i].Name
-	}
-	return detectPackRootPrefix(names)
-}
-
-func detectTarGameFS(ctx context.Context, gfs *packGameFS, directoryName string) (scannedMeta, bool, error) {
-	return detectDirectArchiveGameFS(ctx, gfs, directoryName)
 }

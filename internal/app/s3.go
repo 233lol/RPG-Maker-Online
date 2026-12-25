@@ -47,8 +47,9 @@ type s3CachedFile struct {
 }
 
 type s3Service struct {
-	cfg        Config
-	client     *s3.Client
+	cfg    Config
+	client *s3.Client
+	//lint:ignore SA1019 aws-sdk-go-v2 still ships feature/s3/manager; migrate to transfermanager separately.
 	uploader   *manager.Uploader
 	files      *lruCache[string, s3CachedFile]
 	dirs       *lruCache[string, []gameDirEntry]
@@ -100,6 +101,7 @@ func newS3Service(cfg Config) (*s3Service, error) {
 		o.RequestChecksumCalculation = aws.RequestChecksumCalculationWhenRequired
 		o.ResponseChecksumValidation = aws.ResponseChecksumValidationWhenRequired
 	})
+	//lint:ignore SA1019 aws-sdk-go-v2 still ships feature/s3/manager; migrate to transfermanager separately.
 	uploader := manager.NewUploader(client, func(u *manager.Uploader) {
 		u.PartSize = s3UploadPartSize
 		u.Concurrency = s3UploadConcurrency
@@ -258,6 +260,7 @@ func (s *s3Service) Upload(ctx context.Context, bucket, key string, body io.Read
 	if size >= 0 {
 		input.ContentLength = aws.Int64(size)
 	}
+	//lint:ignore SA1019 aws-sdk-go-v2 still ships feature/s3/manager; migrate to transfermanager separately.
 	if _, err := s.uploader.Upload(ctx, input); err != nil {
 		return classifyS3Error(err)
 	}
@@ -632,16 +635,6 @@ func (s *s3GameFS) List(ctx context.Context, rel string) ([]gameDirEntry, error)
 	out := make([]gameDirEntry, len(entries))
 	copy(out, entries)
 	return out, nil
-}
-
-// listPrefixes returns immediate child "directories" (CommonPrefixes) under
-// prefix. It is used by the S3 game scanner before deciding to descend.
-func (s *s3Service) listChildPrefixes(ctx context.Context, bucket, prefix string) ([]string, error) {
-	listing, err := s.listChildPrefixesAndArchives(ctx, bucket, prefix)
-	if err != nil {
-		return nil, err
-	}
-	return listing.Prefixes, nil
 }
 
 // s3PrefixListing groups immediate child prefixes and single-file archive

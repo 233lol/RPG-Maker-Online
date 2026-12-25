@@ -349,12 +349,11 @@ func (c *packRuntimeCache) putDecoder(dict []byte, dec *zstd.Decoder) {
 		return
 	}
 	_ = dec.Reset(nil)
-	key := string(dict)
 	c.decoderMu.Lock()
 	if c.decoders == nil {
 		c.decoders = map[string]*sync.Pool{}
 	}
-	pool := c.decoders[key]
+	pool := c.decoders[string(dict)]
 	c.decoderMu.Unlock()
 	if pool == nil {
 		dec.Close()
@@ -926,25 +925,6 @@ func (p *packGameFS) openSourceRange(ctx context.Context, idx *packIndex, off, l
 		}
 	}
 	return p.src.OpenRange(ctx, off, length)
-}
-
-func (p *packGameFS) readPackRangeForIndex(ctx context.Context, idx *packIndex, off, length int64) ([]byte, error) {
-	if length < 0 || length > packMaxIndexBytes*2 {
-		return nil, errPackCorrupt
-	}
-	rc, err := p.openSourceRange(ctx, idx, off, length)
-	if err != nil {
-		return nil, err
-	}
-	defer rc.Close()
-	data, err := io.ReadAll(io.LimitReader(rc, length+1))
-	if err != nil {
-		return nil, err
-	}
-	if int64(len(data)) != length {
-		return nil, errPackCorrupt
-	}
-	return data, nil
 }
 
 func (p *packGameFS) openEntry(ctx context.Context, idx *packIndex, e *packEntry, offset, length int64) (io.ReadCloser, error) {

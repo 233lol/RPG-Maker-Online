@@ -20,21 +20,15 @@ type SaveMetaView struct {
 
 type (
 	SaveSummary     = savemeta.SaveSummary
-	actorInfo       = savemeta.ActorInfo
 	globalSaveEntry = savemeta.GlobalSaveEntry
 	gameData        = savemeta.GameData
 )
 
 var (
-	classifySaveName         = savemeta.ClassifySaveName
-	lzDecompressBase64       = savemeta.LZDecompressBase64
-	inflateMZSave            = savemeta.InflateMZSave
-	decodeSaveJSON           = savemeta.DecodeSaveJSON
-	formatPlaytime           = savemeta.FormatPlaytime
-	extractJSONArray         = savemeta.ExtractJSONArray
-	extractDynamicActorNames = savemeta.ExtractDynamicActorNames
-	unparsedSaveKind         = savemeta.UnparsedSaveKind
-	summarizeSaveJSON        = savemeta.SummarizeSaveJSON
+	classifySaveName  = savemeta.ClassifySaveName
+	decodeSaveJSON    = savemeta.DecodeSaveJSON
+	unparsedSaveKind  = savemeta.UnparsedSaveKind
+	summarizeSaveJSON = savemeta.SummarizeSaveJSON
 )
 
 func (a *App) newGameData(g Game) *gameData {

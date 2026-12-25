@@ -91,10 +91,6 @@ func (a *App) ensureDiskSpaceAt(dir string, need int64) error {
 	return nil
 }
 
-func (a *App) ensureDiskSpace(need int64) error {
-	return a.ensureDiskSpaceAt(a.cfg.DataDir, need)
-}
-
 // checkDiskSpace rejects a write when the data directory would fall below the
 // configured reserve plus the expected size of the incoming data.
 func (a *App) checkDiskSpace(w http.ResponseWriter, dir string, need int64) bool {

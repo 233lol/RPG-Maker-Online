@@ -114,12 +114,6 @@ func (f *fakeS3) multipartCount() int {
 	return f.multiparts
 }
 
-func (f *fakeS3) requestCount() int {
-	f.mu.Lock()
-	defer f.mu.Unlock()
-	return f.requests
-}
-
 func (f *fakeS3) keyRequestCount(key string) int {
 	f.mu.Lock()
 	defer f.mu.Unlock()

@@ -198,6 +198,7 @@ func (c *pgRebindConn) BeginTx(ctx context.Context, opts driver.TxOptions) (driv
 	if b, ok := c.Conn.(driver.ConnBeginTx); ok {
 		return b.BeginTx(ctx, opts)
 	}
+	//lint:ignore SA1019 fallback for drivers that do not implement ConnBeginTx.
 	return c.Conn.Begin()
 }
 

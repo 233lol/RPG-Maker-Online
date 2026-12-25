@@ -289,10 +289,6 @@ func (a *App) buildPackCandidate(root string) (GameCandidate, bool) {
 	return c, true
 }
 
-func (a *App) buildTarCandidate(root string) (GameCandidate, bool) {
-	return a.buildDirectArchiveCandidate(root, storageKindTar())
-}
-
 func (a *App) buildDirectArchiveCandidate(root, kind string) (GameCandidate, bool) {
 	kind = normalizeStorageKind(kind)
 	gfs := newArchiveGameFSForKind(kind, newLocalPackSource(root), a.packCache, "", 0)
@@ -1063,10 +1059,6 @@ func (a *App) RegisterGameWithBackend(dir string, backendID int64) (Game, GameCa
 	return g, c, nil
 }
 
-func (a *App) registerS3ArchiveGame(ref, kind string) (Game, GameCandidate, error) {
-	return a.registerS3ArchiveGameBackend(ref, kind, 0)
-}
-
 func (a *App) registerS3ArchiveGameBackend(ref, kind string, backendID int64) (Game, GameCandidate, error) {
 	kind = normalizeStorageKind(kind)
 	bucket, key, ok := parseS3Ref(ref)
@@ -1134,10 +1126,6 @@ func (a *App) registerS3ArchiveGameBackend(ref, kind string, backendID int64) (G
 	c.GameID = g.ID
 	c.GameKey = g.Key
 	return g, c, nil
-}
-
-func (a *App) registerS3Game(ref string) (Game, GameCandidate, error) {
-	return a.registerS3GameBackend(ref, 0)
 }
 
 func (a *App) registerS3GameBackend(ref string, backendID int64) (Game, GameCandidate, error) {

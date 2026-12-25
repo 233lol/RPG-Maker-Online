@@ -549,7 +549,6 @@ func packZip(ctx context.Context, w *packWriter, srcAbs string, opts packBuildOp
 	type item struct {
 		file *zip.File
 		name string
-		rel  string
 	}
 	items := make([]item, 0, len(zr.File))
 	rawNames := make([]string, 0, len(zr.File))
@@ -598,7 +597,6 @@ func pack7z(ctx context.Context, w *packWriter, srcAbs string, opts packBuildOpt
 	type item struct {
 		file *sevenzip.File
 		name string
-		rel  string
 	}
 	items := make([]item, 0, len(zr.File))
 	rawNames := make([]string, 0, len(zr.File))
@@ -663,7 +661,7 @@ func packTarStream(ctx context.Context, w *packWriter, srcAbs string, open func(
 			rc.Close()
 			return "", err
 		}
-		if hdr.Typeflag != tar.TypeReg && hdr.Typeflag != tar.TypeRegA {
+		if hdr.Typeflag != tar.TypeReg {
 			continue
 		}
 		clean, ok := normalizePackEntryName(hdr.Name)
@@ -708,7 +706,7 @@ func packTarStream(ctx context.Context, w *packWriter, srcAbs string, open func(
 		if err != nil {
 			return prefix, err
 		}
-		if hdr.Typeflag != tar.TypeReg && hdr.Typeflag != tar.TypeRegA {
+		if hdr.Typeflag != tar.TypeReg {
 			continue
 		}
 		clean, ok := normalizePackEntryName(hdr.Name)

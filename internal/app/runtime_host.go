@@ -2,7 +2,6 @@ package app
 
 import (
 	"context"
-	"encoding/json"
 	"fmt"
 	"html"
 	"log"
@@ -19,33 +18,6 @@ type runtimeStorageLimits struct {
 type runtimeStorageUsage struct {
 	Count int   `json:"count"`
 	Bytes int64 `json:"bytes"`
-}
-
-type runtimeBoot struct {
-	Game           map[string]any        `json:"game"`
-	User           map[string]any        `json:"user"`
-	Virtual        map[string]any        `json:"virtual"`
-	Base           string                `json:"base,omitempty"`
-	Cheat          bool                  `json:"cheat,omitempty"`
-	APIBase        string                `json:"apiBase"`
-	Files          []bootFile            `json:"files"`
-	Tombstones     []SnapshotTombstone   `json:"tombstones"`
-	Storage        []StorageEntry        `json:"storage,omitempty"`
-	StorageLimits  *runtimeStorageLimits `json:"storageLimits,omitempty"`
-	StorageUsage   *runtimeStorageUsage  `json:"storageUsage,omitempty"`
-	Prefs          json.RawMessage       `json:"prefs,omitempty"`
-	PrefsVer       int64                 `json:"prefsVersion,omitempty"`
-	GlobalPrefs    json.RawMessage       `json:"globalPrefs,omitempty"`
-	GlobalPrefsVer int64                 `json:"globalPrefsVersion,omitempty"`
-	Manager        string                `json:"managerUrl"`
-	MaxSave        int64                 `json:"maxSaveBytes"`
-	Revision       string                `json:"runtimeVersion"`
-}
-
-type bootFile struct {
-	Name    string `json:"name"`
-	Version int64  `json:"version"`
-	Data    string `json:"data,omitempty"`
 }
 
 const bootLazyBytesThreshold = 2 << 20

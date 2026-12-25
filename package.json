@@ -32,7 +32,8 @@
     "format:check": "prettier --check \"web/admin/src/**/*.{ts,vue,css}\" \"web/admin/tests/**/*.ts\" \"web/admin/*.ts\" \"web/runtime/src/**/*.ts\" \"web/runtime/tests/**/*.ts\" \"tests/e2e/*.mjs\" \"eslint.config.mjs\"",
     "test:go": "go test ./... -count=1",
     "test:race": "go test -race ./... -count=1",
-    "test:coverage": "go test ./... -count=1 -covermode=atomic -coverprofile=coverage.out && go tool cover -func=coverage.out | tail -n 1",
+    "test:coverage": "go test ./... -count=1 -covermode=atomic -coverprofile=coverage.out && go tool cover -func=coverage.out | tail -n 1 && node scripts/check-go-coverage.mjs coverage.out",
+    "test:coverage:check": "node scripts/check-go-coverage.mjs coverage.out",
     "test:runtime:coverage": "pnpm --dir web/runtime test:coverage",
     "test:admin:coverage": "pnpm --dir web/admin test:coverage"
   },

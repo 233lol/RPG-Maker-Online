@@ -329,7 +329,7 @@ func infoboxValues(infobox []bgmInfobox, keys ...string) []string {
 	seen := map[string]bool{}
 	for _, key := range keys {
 		for _, item := range infobox {
-			if strings.ToLower(strings.TrimSpace(item.Key)) != strings.ToLower(strings.TrimSpace(key)) {
+			if !strings.EqualFold(strings.TrimSpace(item.Key), strings.TrimSpace(key)) {
 				continue
 			}
 			for _, raw := range decodeInfoboxValues(item.Value) {
