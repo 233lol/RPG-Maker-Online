@@ -62,11 +62,49 @@ watch(
   }
 );
 
-function onGlobalKeydown(event: KeyboardEvent) {
-  if ((event.ctrlKey || event.metaKey) && event.key.toLowerCase() === "k") {
-    event.preventDefault();
-    commandPaletteOpen.value = !commandPaletteOpen.value;
+function isEditableTarget(target: EventTarget | null): boolean {
+  if (!(target instanceof Element)) return false;
+  const el = target as HTMLElement;
+  if (el.isContentEditable) return true;
+  const tag = el.tagName;
+  if (tag === "INPUT" || tag === "TEXTAREA" || tag === "SELECT") return true;
+  return !!el.closest('[contenteditable="true"], [role="textbox"]');
+}
+
+function hasOpenOverlay(): boolean {
+  let overlays: NodeListOf<HTMLElement>;
+  try {
+    overlays = document.querySelectorAll<HTMLElement>('.el-overlay, .el-message-box, [role="dialog"][aria-modal="true"]');
+  } catch {
+    return false;
   }
+  for (const el of Array.from(overlays)) {
+    if (el.hasAttribute("hidden") || el.getAttribute("aria-hidden") === "true") continue;
+    if (el.style.display === "none") continue;
+    try {
+      const style = window.getComputedStyle?.(el);
+      if (style && (style.display === "none" || style.visibility === "hidden")) continue;
+    } catch {
+      /* ignore */
+    }
+    return true;
+  }
+  return false;
+}
+
+function onGlobalKeydown(event: KeyboardEvent) {
+  if (!(event.ctrlKey || event.metaKey) || event.altKey || event.shiftKey) return;
+  if (event.isComposing || event.keyCode === 229) return;
+  if (event.key.toLowerCase() !== "k") return;
+  if (commandPaletteOpen.value) {
+    event.preventDefault();
+    commandPaletteOpen.value = false;
+    return;
+  }
+  // Do not hijack Ctrl/Cmd+K from form fields or while another modal is open.
+  if (isEditableTarget(event.target) || hasOpenOverlay()) return;
+  event.preventDefault();
+  commandPaletteOpen.value = true;
 }
 onMounted(() => window.addEventListener("keydown", onGlobalKeydown));
 onBeforeUnmount(() => window.removeEventListener("keydown", onGlobalKeydown));
@@ -231,6 +269,9 @@ watch(
             class="topbar-icon-btn"
             :title="t('快速跳转（Ctrl/⌘ + K）')"
             :aria-label="t('快速跳转')"
+            aria-haspopup="dialog"
+            aria-controls="rmo-command-palette"
+            :aria-expanded="commandPaletteOpen"
             @click="commandPaletteOpen = true"
           >
             <el-icon :size="17"><Search /></el-icon>

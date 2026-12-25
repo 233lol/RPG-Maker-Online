@@ -27,6 +27,7 @@ interface PaletteItem {
 const query = ref("");
 const active = ref(0);
 const inputEl = ref<HTMLInputElement | null>(null);
+const panelEl = ref<HTMLElement | null>(null);
 const games = ref<GameSummary[]>([]);
 let gamesLoadedAt = 0;
 let previousOverflow = "";
@@ -149,6 +150,37 @@ onBeforeUnmount(() => {
   if (open.value) setBodyLocked(false);
 });
 
+function onPanelKeydown(event: KeyboardEvent) {
+  if (event.key !== "Tab") return;
+  const panel = panelEl.value;
+  if (!panel) return;
+  const focusable = Array.from(
+    panel.querySelectorAll<HTMLElement>(
+      'input:not([disabled]), button:not([disabled]), a[href], [tabindex]:not([tabindex="-1"])'
+    )
+  ).filter((el) => !el.hasAttribute("hidden") && el.getAttribute("aria-hidden") !== "true");
+  if (!focusable.length) {
+    event.preventDefault();
+    inputEl.value?.focus();
+    return;
+  }
+  const first = focusable[0];
+  const last = focusable[focusable.length - 1];
+  const activeEl = document.activeElement as HTMLElement | null;
+  if (!activeEl || !panel.contains(activeEl)) {
+    event.preventDefault();
+    (event.shiftKey ? last : first).focus();
+    return;
+  }
+  if (event.shiftKey && activeEl === first) {
+    event.preventDefault();
+    last.focus();
+  } else if (!event.shiftKey && activeEl === last) {
+    event.preventDefault();
+    first.focus();
+  }
+}
+
 function onInputKeydown(event: KeyboardEvent) {
   if (event.key === "ArrowDown") {
     event.preventDefault();
@@ -167,7 +199,15 @@ function onInputKeydown(event: KeyboardEvent) {
   <Teleport to="body">
     <Transition name="palette">
       <div v-if="open" class="palette-backdrop" role="presentation" @mousedown.self="close">
-        <section class="palette-panel" role="dialog" aria-modal="true" :aria-label="t('快速跳转')">
+        <section
+          id="rmo-command-palette"
+          ref="panelEl"
+          class="palette-panel"
+          role="dialog"
+          aria-modal="true"
+          :aria-label="t('快速跳转')"
+          @keydown="onPanelKeydown"
+        >
           <div class="palette-search">
             <el-icon :size="18"><Search /></el-icon>
             <input
@@ -175,8 +215,9 @@ function onInputKeydown(event: KeyboardEvent) {
               v-model="query"
               type="text"
               role="combobox"
-              aria-expanded="true"
+              :aria-expanded="flat.length > 0"
               aria-controls="rmo-palette-results"
+              aria-autocomplete="list"
               :aria-activedescendant="flat[active] ? `rmo-palette-${flat[active].id}` : undefined"
               autocomplete="off"
               spellcheck="false"
@@ -257,7 +298,7 @@ function onInputKeydown(event: KeyboardEvent) {
 .palette-backdrop {
   position: fixed;
   inset: 0;
-  z-index: 2000;
+  z-index: 2147483000;
   display: flex;
   align-items: flex-start;
   justify-content: center;

@@ -77,6 +77,7 @@ describe("CommandPalette extended interactions", () => {
     expect(wrapper.text()).not.toContain("管理概览");
 
     const input = wrapper.find("input");
+    expect(input.attributes("aria-expanded")).toBe("true");
     expect(input.attributes("aria-activedescendant")).toBe("rmo-palette-page-library");
     await input.trigger("keydown", { key: "ArrowDown" });
     expect(input.attributes("aria-activedescendant")).toBe("rmo-palette-page-stats");
@@ -107,6 +108,7 @@ describe("CommandPalette extended interactions", () => {
     await flushPromises();
     expect(wrapper.text()).toContain("没有匹配结果");
     expect(wrapper.find("input").attributes("aria-activedescendant")).toBeUndefined();
+    expect(wrapper.find("input").attributes("aria-expanded")).toBe("false");
 
     // Enter opens the active item and closes the palette.
     await input.setValue("Beta");
@@ -146,6 +148,46 @@ describe("CommandPalette extended interactions", () => {
     await flushPromises();
     await wrapper.find(".palette-backdrop").trigger("mousedown");
     expect(wrapper.emitted("update:modelValue")?.at(-1)).toEqual([false]);
+  });
+
+  it("traps Tab focus inside the palette and restores focus after closing", async () => {
+    mockedApi.mockRejectedValue(new Error("games unavailable"));
+    const wrapper = mount(CommandPalette, {
+      props: { modelValue: false },
+      global: globalConfig,
+      attachTo: document.body,
+    });
+    const outside = document.createElement("button");
+    document.body.appendChild(outside);
+    await wrapper.setProps({ modelValue: true });
+    await flushPromises();
+    const input = wrapper.find("input");
+    const items = wrapper.findAll(".palette-item");
+    const last = items[items.length - 1];
+    expect(document.activeElement).toBe(input.element);
+
+    last.element.focus();
+    const forward = new KeyboardEvent("keydown", { key: "Tab", bubbles: true, cancelable: true });
+    last.element.dispatchEvent(forward);
+    expect(forward.defaultPrevented).toBe(true);
+    expect(document.activeElement).toBe(input.element);
+
+    const backward = new KeyboardEvent("keydown", { key: "Tab", shiftKey: true, bubbles: true, cancelable: true });
+    input.element.dispatchEvent(backward);
+    expect(backward.defaultPrevented).toBe(true);
+    expect(document.activeElement).toBe(last.element);
+
+    // Focus that somehow escaped is pulled back into the panel.
+    outside.focus();
+    const escaped = new KeyboardEvent("keydown", { key: "Tab", bubbles: true, cancelable: true });
+    last.element.dispatchEvent(escaped);
+    expect(escaped.defaultPrevented).toBe(true);
+    expect(document.activeElement).toBe(input.element);
+
+    await wrapper.setProps({ modelValue: false });
+    await flushPromises();
+    wrapper.unmount();
+    outside.remove();
   });
 
   it("shows admin destinations, handles game load failures and closes when unmounted open", async () => {

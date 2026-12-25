@@ -167,6 +167,33 @@ describe("App", () => {
     expect(wrapper.find(".sr-only").text()).toContain("游玩统计");
     expect(wrapper.find("#rmo-main").attributes("tabindex")).toBe("-1");
 
+    // Ctrl/Cmd+K does not hijack inputs, composition, or open dialogs.
+    const paletteButton = () => wrapper.find('button[aria-label="快速跳转"]');
+    expect(paletteButton().attributes("aria-expanded")).toBe("true");
+    window.dispatchEvent(new KeyboardEvent("keydown", { key: "k", ctrlKey: true }));
+    await nextTick();
+    expect(palette().props("modelValue")).toBe(false);
+    expect(paletteButton().attributes("aria-expanded")).toBe("false");
+    const input = document.createElement("input");
+    document.body.appendChild(input);
+    input.focus();
+    const typed = new KeyboardEvent("keydown", { key: "k", ctrlKey: true, bubbles: true, cancelable: true });
+    input.dispatchEvent(typed);
+    expect(typed.defaultPrevented).toBe(false);
+    expect(palette().props("modelValue")).toBe(false);
+    const composing = new KeyboardEvent("keydown", { key: "k", ctrlKey: true, isComposing: true, cancelable: true });
+    window.dispatchEvent(composing);
+    expect(palette().props("modelValue")).toBe(false);
+    const overlay = document.createElement("div");
+    overlay.className = "el-overlay";
+    document.body.appendChild(overlay);
+    const blocked = new KeyboardEvent("keydown", { key: "k", metaKey: true, cancelable: true });
+    window.dispatchEvent(blocked);
+    expect(blocked.defaultPrevented).toBe(false);
+    expect(palette().props("modelValue")).toBe(false);
+    overlay.remove();
+    input.remove();
+
     // Skip link focuses main without navigation.
     const skip = wrapper.find(".skip-link");
     expect(skip.text()).toContain("跳到主要内容");
