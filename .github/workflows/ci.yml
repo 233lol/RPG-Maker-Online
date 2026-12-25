@@ -67,6 +67,28 @@ jobs:
           RMO_HEADLESS: "1"
         run: node tests/e2e/browser-fixtures.mjs
 
+  windows:
+    runs-on: windows-latest
+    defaults:
+      run:
+        shell: pwsh
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          submodules: recursive
+      - uses: actions/setup-go@v7
+        with:
+          go-version-file: go.mod
+          cache: true
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 22
+      - uses: pnpm/action-setup@v6
+        with:
+          version: 10
+      - name: Build and test with build.ps1
+        run: ./build.ps1
+
   web:
     runs-on: ubuntu-latest
     steps:
