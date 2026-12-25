@@ -9,6 +9,7 @@ import (
 	"os"
 	"strconv"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/hirochachacha/go-smb2"
@@ -74,31 +75,71 @@ func (c *smbConn) close() {
 
 // smbService owns a small pool of authenticated SMB2 connections to one share.
 // Each operation borrows one connection exclusively and returns it when done.
+// slots bounds the total number of concurrent connections (idle + in-flight)
+// so bursts of asset requests cannot exhaust sessions on the SMB server.
 type smbService struct {
 	cfg       smbBackendConfig
 	backendID int64
 	pool      chan *smbConn
+	slots     chan struct{}
+
+	mu     sync.Mutex
+	closed bool
+
+	// dialFn overrides dialing in tests.
+	dialFn func(ctx context.Context) (*smbConn, error)
 }
 
 const smbPoolSize = 6
+
+var errSMBServiceClosed = fmt.Errorf("%w: SMB 存储后端已关闭", errStorageUnavailable)
 
 func newSMBService(cfg smbBackendConfig, backendID int64) (*smbService, error) {
 	if err := cfg.validate(); err != nil {
 		return nil, err
 	}
 	cfg.BasePath = normalizeExtensionPath(cfg.BasePath)
-	return &smbService{cfg: cfg, backendID: backendID, pool: make(chan *smbConn, smbPoolSize)}, nil
+	return &smbService{
+		cfg:       cfg,
+		backendID: backendID,
+		pool:      make(chan *smbConn, smbPoolSize),
+		slots:     make(chan struct{}, smbPoolSize),
+	}, nil
 }
 
+func (s *smbService) isClosed() bool {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.closed
+}
+
+// close stops new acquisitions and closes every idle connection. Connections
+// that are still checked out are closed when they are released, so reloading a
+// backend cannot leak file descriptors.
 func (s *smbService) close() {
 	if s == nil {
 		return
 	}
+	s.mu.Lock()
+	if s.closed {
+		s.mu.Unlock()
+		return
+	}
+	s.closed = true
+	if s.pool == nil {
+		s.mu.Unlock()
+		return
+	}
+	var idle []*smbConn
 	for {
 		select {
 		case c := <-s.pool:
-			c.close()
+			idle = append(idle, c)
 		default:
+			s.mu.Unlock()
+			for _, c := range idle {
+				c.close()
+			}
 			return
 		}
 	}
@@ -185,18 +226,55 @@ func (s *smbService) dial(ctx context.Context) (*smbConn, error) {
 
 func (s *smbService) acquire(ctx context.Context) (*smbConn, error) {
 	select {
+	case s.slots <- struct{}{}:
+	case <-ctx.Done():
+		return nil, ctx.Err()
+	}
+	if s.isClosed() {
+		<-s.slots
+		return nil, errSMBServiceClosed
+	}
+	select {
 	case c := <-s.pool:
+		if s.isClosed() {
+			c.close()
+			<-s.slots
+			return nil, errSMBServiceClosed
+		}
 		return c, nil
 	default:
 	}
-	return s.dial(ctx)
+	dial := s.dial
+	if s.dialFn != nil {
+		dial = s.dialFn
+	}
+	c, err := dial(ctx)
+	if err != nil {
+		<-s.slots
+		return nil, err
+	}
+	if s.isClosed() {
+		c.close()
+		<-s.slots
+		return nil, errSMBServiceClosed
+	}
+	return c, nil
 }
 
 func (s *smbService) release(c *smbConn, healthy bool) {
 	if c == nil {
 		return
 	}
+	if s.slots != nil {
+		<-s.slots
+	}
 	if !healthy {
+		c.close()
+		return
+	}
+	s.mu.Lock()
+	if s.closed {
+		s.mu.Unlock()
 		c.close()
 		return
 	}
@@ -205,6 +283,7 @@ func (s *smbService) release(c *smbConn, healthy bool) {
 	default:
 		c.close()
 	}
+	s.mu.Unlock()
 }
 
 func (s *smbService) withShare(ctx context.Context, fn func(share *smb2.Share) error) error {
