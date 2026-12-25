@@ -704,8 +704,7 @@ export class VirtualFS {
           throw fsError("EPERM", `EPERM: cannot rename protected directory '${oldP}'`);
         }
         if (this.existsRaw(b) || this.symlinks.has(b)) {
-          const replaceableEmpty =
-            this.scratchDirs.has(b) && !this.saveNameOf(b) && !this.scratchDirHasEntries(b);
+          const replaceableEmpty = this.scratchDirs.has(b) && !this.saveNameOf(b) && !this.scratchDirHasEntries(b);
           if (!replaceableEmpty) {
             throw fsError("ENOTEMPTY", `ENOTEMPTY: directory not empty, rename '${oldP}' -> '${newP}'`);
           }

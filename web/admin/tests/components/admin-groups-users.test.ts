@@ -516,11 +516,7 @@ describe("AdminUsersView", () => {
     await importDialog().find("textarea").setValue("alice,password123,user,0");
     await startImport().trigger("click");
     await flushPromises();
-    expect(confirm).toHaveBeenCalledWith(
-      expect.stringContaining("将创建以下 1 个用户：alice"),
-      "确认导入用户",
-      expect.anything()
-    );
+    expect(confirm).toHaveBeenCalledWith(expect.stringContaining("将创建以下 1 个用户：alice"), "确认导入用户", expect.anything());
     expect(mockedApi).toHaveBeenCalledWith("/admin/users/import", {
       method: "POST",
       body: { text: "alice,password123,user,0" },
@@ -537,11 +533,7 @@ describe("AdminUsersView", () => {
     await importDialog().find("textarea").setValue("bob,password123,admin,0");
     await startImport().trigger("click");
     await flushPromises();
-    expect(confirm).toHaveBeenCalledWith(
-      expect.stringContaining("其中管理员账号：bob"),
-      "确认导入用户",
-      expect.anything()
-    );
+    expect(confirm).toHaveBeenCalledWith(expect.stringContaining("其中管理员账号：bob"), "确认导入用户", expect.anything());
 
     // Batch operations via table selection.
     const table = wrapper.findComponent({ name: "ElTable" });

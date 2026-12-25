@@ -695,7 +695,12 @@ test("dirty IndexedDB changes are preserved on boot and pushed with recorded bas
         ok: true,
         status: 200,
         json: async () => ({
-          applied: body.changes.map((c: any) => ({ key: c.key, value: c.value ?? "", version: c.base_version + 1, deleted: c.value === null })),
+          applied: body.changes.map((c: any) => ({
+            key: c.key,
+            value: c.value ?? "",
+            version: c.base_version + 1,
+            deleted: c.value === null,
+          })),
           conflicts: [],
         }),
       };
@@ -741,7 +746,12 @@ test("flush pushes pending localStorage changes when the page hides", async () =
         ok: true,
         status: 200,
         json: async () => ({
-          applied: body.changes.map((c: any) => ({ key: c.key, value: c.value ?? "", version: c.base_version + 1, deleted: c.value === null })),
+          applied: body.changes.map((c: any) => ({
+            key: c.key,
+            value: c.value ?? "",
+            version: c.base_version + 1,
+            deleted: c.value === null,
+          })),
           conflicts: [],
         }),
       };
@@ -1013,10 +1023,7 @@ test("pollIDB syncs dirty keys individually without reading whole stores", async
     st2.put("v", "k");
     syncer.onIDBChanged({ detail: { db: "newdb", store: "s", keys: ["k"] } } as any);
     assert.equal(await (syncer as any).pollIDB(), true);
-    assert.deepEqual(
-      calls[3].body.changes.map((c: any) => c.key).sort(),
-      ["idb:newdb/s/%22k%22", "idbmeta:newdb/s"]
-    );
+    assert.deepEqual(calls[3].body.changes.map((c: any) => c.key).sort(), ["idb:newdb/s/%22k%22", "idbmeta:newdb/s"]);
     assert.equal(st2.getCalls, 1);
     assert.equal(st2.getAllCalls, 0);
     assert.equal(st2.getAllKeysCalls, 0);

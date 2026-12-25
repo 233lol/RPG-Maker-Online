@@ -21,12 +21,7 @@ import { tr } from "./util";
 const FOCUSABLE_SELECTOR =
   'button:not([disabled]), select:not([disabled]), input:not([disabled]), textarea:not([disabled]), a[href], [tabindex]:not([tabindex="-1"])';
 
-export function handlePrefsModalKeydown(
-  event: KeyboardEvent,
-  modal: HTMLElement,
-  active: Element | null,
-  onClose: () => void
-): void {
+export function handlePrefsModalKeydown(event: KeyboardEvent, modal: HTMLElement, active: Element | null, onClose: () => void): void {
   if (event.key === "Escape") {
     event.preventDefault();
     event.stopPropagation();

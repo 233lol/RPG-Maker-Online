@@ -155,9 +155,7 @@ function onPanelKeydown(event: KeyboardEvent) {
   const panel = panelEl.value;
   if (!panel) return;
   const focusable = Array.from(
-    panel.querySelectorAll<HTMLElement>(
-      'input:not([disabled]), button:not([disabled]), a[href], [tabindex]:not([tabindex="-1"])'
-    )
+    panel.querySelectorAll<HTMLElement>('input:not([disabled]), button:not([disabled]), a[href], [tabindex]:not([tabindex="-1"])')
   ).filter((el) => !el.hasAttribute("hidden") && el.getAttribute("aria-hidden") !== "true");
   if (!focusable.length) {
     event.preventDefault();

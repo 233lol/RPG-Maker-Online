@@ -32,7 +32,7 @@ watch(
   () => props.id,
   () => {
     descExpanded.value = false;
-  },
+  }
 );
 </script>
 
@@ -85,13 +85,7 @@ watch(
       <p class="hero-desc" :class="{ collapsed: descLong && !descExpanded }">
         {{ descriptionText || t("这个游戏还没有简介。管理员可以在游戏详情中补充介绍和标签。") }}
       </p>
-      <button
-        v-if="descLong"
-        type="button"
-        class="desc-toggle"
-        :aria-expanded="descExpanded"
-        @click="descExpanded = !descExpanded"
-      >
+      <button v-if="descLong" type="button" class="desc-toggle" :aria-expanded="descExpanded" @click="descExpanded = !descExpanded">
         <span>{{ descExpanded ? t("收起") : t("展开全部") }}</span>
         <el-icon><ArrowUp v-if="descExpanded" /><ArrowDown v-else /></el-icon>
       </button>

@@ -505,10 +505,7 @@ describe("AdminUserSavesView", () => {
     const wrapper = mount(AdminUserSavesView, { global: globalConfig });
     await flushPromises();
     const table = wrapper.findAll(".panel-pad .el-table")[0];
-    const row = (name: string) =>
-      table
-        .findAll(".el-table__row")
-        .find((r) => r.text().includes(name))!;
+    const row = (name: string) => table.findAll(".el-table__row").find((r) => r.text().includes(name))!;
     await row("file1.rpgsave")
       .findAll("button")
       .find((b) => b.text().includes("历史"))!

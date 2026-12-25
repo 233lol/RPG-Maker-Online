@@ -307,10 +307,7 @@ describe("GameSavesSection", () => {
       global: globalConfig,
     });
     await flushPromises();
-    const row = (name: string) =>
-      wrapper
-        .findAll(".el-table__row")
-        .find((r) => r.text().includes(name))!;
+    const row = (name: string) => wrapper.findAll(".el-table__row").find((r) => r.text().includes(name))!;
     await row("file1.rpgsave")
       .findAll("button")
       .find((b) => b.text().includes("历史"))!
@@ -340,9 +337,7 @@ describe("GameSavesSection", () => {
 
     // History failure renders an inline error with retry rather than an empty state.
     mockedApi.mockRejectedValueOnce(new Error("history failed"));
-    const otherRow = wrapper
-      .findAll(".el-table__row")
-      .find((r) => r.text().includes("other.rpgsave"))!;
+    const otherRow = wrapper.findAll(".el-table__row").find((r) => r.text().includes("other.rpgsave"))!;
     await otherRow
       .findAll("button")
       .find((b) => b.text().includes("历史"))!

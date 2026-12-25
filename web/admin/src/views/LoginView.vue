@@ -169,12 +169,10 @@ async function submit() {
     </div>
     <div v-else-if="showRegister" class="auth-switch">
       <template v-if="mode === 'login'">
-        {{ t("还没有账号？")
-        }}<button type="button" class="auth-link" @click="switchMode('register')">{{ t("立即注册") }}</button>
+        {{ t("还没有账号？") }}<button type="button" class="auth-link" @click="switchMode('register')">{{ t("立即注册") }}</button>
       </template>
       <template v-else>
-        {{ t("已有账号？")
-        }}<button type="button" class="auth-link" @click="switchMode('login')">{{ t("返回登录") }}</button>
+        {{ t("已有账号？") }}<button type="button" class="auth-link" @click="switchMode('login')">{{ t("返回登录") }}</button>
       </template>
     </div>
     <div class="auth-foot">{{ t("存档自动保存到服务端数据库，换浏览器也能继续游玩。") }}</div>

@@ -489,10 +489,7 @@ interface IDBScanResult {
   oversized: string[];
 }
 
-async function scanLocalIDB(
-  onlyStores?: Set<string>,
-  maxValueBytes: number = MAX_VALUE_BYTES
-): Promise<IDBScanResult> {
+async function scanLocalIDB(onlyStores?: Set<string>, maxValueBytes: number = MAX_VALUE_BYTES): Promise<IDBScanResult> {
   const effectiveValueLimit = maxValueBytes > 0 ? maxValueBytes : MAX_VALUE_BYTES;
   const values = new Map<string, string>();
   const present = new Set<string>();
