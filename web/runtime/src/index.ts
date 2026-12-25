@@ -271,6 +271,7 @@ declare global {
     reportEvent("warn", message);
   };
   vfs.onWarn = (message) => warn(message);
+  syncer.onWarn = warn;
   const fpsMeter = new FpsMeter();
   let pageLoadMs: number | null = null;
   try {

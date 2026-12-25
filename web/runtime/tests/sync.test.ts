@@ -631,6 +631,42 @@ test("large local journal writes fall back to IndexedDB on quota errors", async 
   }
 });
 
+test("failed large journal write preserves the previous local record and warns", async () => {
+  const prevIDB = (globalThis as any).indexedDB;
+  const store = installLocalStorage();
+  const idb = installFakeIndexedDB();
+  try {
+    const vfs = new VirtualFS("/rpg", "/rpg/www", [], () => null);
+    const syncer = new Syncer({ apiBase: "/_rmo/api" }, vfs, [], []);
+    vfs.writeFileBytes("/rpg/www/save/big.rpgsave", new Uint8Array([1]));
+    await (syncer as any).writeJournal("big.rpgsave");
+    await tick();
+    const key = "__rmo_journal_v1__:big.rpgsave";
+    const original = store.get(key);
+    assert.ok(original);
+
+    idb.uninstall();
+    (globalThis as any).indexedDB = {
+      open() {
+        throw new Error("blocked");
+      },
+    };
+    const warnings: string[] = [];
+    syncer.onWarn = (message) => warnings.push(message);
+    vfs.writeFileBytes("/rpg/www/save/big.rpgsave", new Uint8Array(1_100_000));
+    await (syncer as any).writeJournal("big.rpgsave");
+    await tick();
+    assert.equal(store.get(key), original);
+    assert.equal(warnings.length, 1);
+    assert.match(warnings[0], /本地日志/);
+  } finally {
+    await tick();
+    idb.uninstall();
+    if (prevIDB === undefined) delete (globalThis as any).indexedDB;
+    else (globalThis as any).indexedDB = prevIDB;
+  }
+});
+
 test("discardPending clears localStorage and IndexedDB journal records", async () => {
   const idb = installFakeIndexedDB();
   const store = installLocalStorage();

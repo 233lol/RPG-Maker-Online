@@ -106,19 +106,19 @@ function journalDB(): Promise<IDBDatabase | null> {
   return journalDBPromise;
 }
 
-async function idbPut(rec: JournalRecord): Promise<void> {
+async function idbPut(rec: JournalRecord): Promise<boolean> {
   const db = await journalDB();
-  if (!db) return;
-  await new Promise<void>((resolve) => {
+  if (!db) return false;
+  return await new Promise<boolean>((resolve) => {
     try {
       const tx = db.transaction(IDB_STORE, "readwrite");
       tx.objectStore(IDB_STORE).put(rec);
-      tx.oncomplete = () => resolve();
-      tx.onerror = () => resolve();
-      tx.onabort = () => resolve();
+      tx.oncomplete = () => resolve(true);
+      tx.onerror = () => resolve(false);
+      tx.onabort = () => resolve(false);
     } catch {
       journalDBPromise = null;
-      resolve();
+      resolve(false);
     }
   });
 }
@@ -184,6 +184,7 @@ export class Syncer {
   private lockName = "";
   onRemoteFilesChanged?: (names: string[]) => void;
   onAutoMerged?: (name: string) => void;
+  onWarn?: (message: string) => void;
 
   constructor(
     boot: BootLike,
@@ -632,27 +633,52 @@ export class Syncer {
 
   // ---------- journal ----------
 
-  private writeJournal(name: string) {
+  private journalQueue: Promise<void> = Promise.resolve();
+
+  private enqueueJournal(task: () => Promise<void>): Promise<void> {
+    const run = this.journalQueue.then(task, task).catch(() => {});
+    this.journalQueue = run;
+    return run;
+  }
+
+  private warnJournal(message: string) {
+    try {
+      this.onWarn?.(message);
+    } catch {
+      /* ignore listener errors */
+    }
+  }
+
+  private writeJournal(name: string): Promise<void> {
     const local = this.vfs.files.get(name);
     const baseVersion = this.synced.get(name)?.version ?? 0;
     const rec: JournalRecord = { name, deleted: !local, baseVersion };
-    try {
-      localStorage.removeItem(LS_PREFIX + name);
-    } catch {
-      /* ignore */
-    }
     if (local && local.length <= LOCAL_JOURNAL_LIMIT) {
       rec.data = bytesToBase64(local);
       try {
         localStorage.setItem(LS_PREFIX + name, JSON.stringify(rec));
-        void idbDelete(name);
-        return;
+        return this.enqueueJournal(async () => {
+          await idbDelete(name);
+        });
       } catch {
-        // Quota exceeded or storage blocked: fall through to IndexedDB.
+        // Quota exceeded or storage blocked: fall through to IndexedDB and
+        // keep any previous localStorage record until IndexedDB succeeds.
+        delete rec.data;
       }
     }
     if (local) rec.bytes = local.buffer.slice(local.byteOffset, local.byteOffset + local.byteLength) as ArrayBuffer;
-    void idbPut(rec);
+    return this.enqueueJournal(async () => {
+      const ok = await idbPut(rec);
+      if (ok) {
+        try {
+          localStorage.removeItem(LS_PREFIX + name);
+        } catch {
+          /* ignore */
+        }
+      } else {
+        this.warnJournal("无法将待同步存档写入浏览器本地日志，请保持页面打开直到同步完成");
+      }
+    });
   }
 
   private removeJournal(name: string) {
@@ -661,7 +687,9 @@ export class Syncer {
     } catch {
       /* ignore */
     }
-    void idbDelete(name);
+    void this.enqueueJournal(async () => {
+      await idbDelete(name);
+    });
   }
 
   private applyRecovered(rec: JournalRecord, bytes: Uint8Array | null): boolean {
@@ -755,6 +783,7 @@ export class Syncer {
         // applyRecovered already removed the journal when stale.
       }
     }
+    await this.journalQueue;
   }
 
   // ---------- sync loop ----------
