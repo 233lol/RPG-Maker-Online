@@ -5,6 +5,7 @@ import (
 	"errors"
 	"io"
 	"net/http"
+	"net/url"
 	"strings"
 	"testing"
 )
@@ -142,6 +143,72 @@ func TestParseDLsiteChineseLabels(t *testing.T) {
 	}
 	if strings.Join(meta.Tags, ",") != "亲热/甜蜜,处女,漫画" {
 		t.Fatalf("tags = %v", meta.Tags)
+	}
+}
+
+func TestFetcherRestrictsRedirectTargets(t *testing.T) {
+	for _, tc := range []struct {
+		raw  string
+		want bool
+	}{
+		{"https://bgm.tv/subject/1", true},
+		{"https://api.bgm.tv/v0/subjects/1", true},
+		{"http://www.dlsite.com/maniax/work/=/product_id/RJ123456.html", true},
+		{"http://127.0.0.1/secret", false},
+		{"http://localhost:8080/", false},
+		{"http://169.254.169.254/latest/meta-data/", false},
+		{"ftp://bgm.tv/file", false},
+		{"https://example.com/", false},
+	} {
+		u, err := url.Parse(tc.raw)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if got := validRedirectTarget(u); got != tc.want {
+			t.Errorf("validRedirectTarget(%q) = %v, want %v", tc.raw, got, tc.want)
+		}
+	}
+
+	// A redirect to a private address must be rejected before the second hop.
+	f := NewFetcher("")
+	calls := 0
+	f.Client.Transport = roundTripFunc(func(r *http.Request) (*http.Response, error) {
+		calls++
+		return &http.Response{
+			StatusCode: http.StatusFound,
+			Header:     http.Header{"Location": []string{"http://127.0.0.1/secret"}},
+			Body:       io.NopCloser(strings.NewReader("")),
+			Request:    r,
+		}, nil
+	})
+	if _, err := f.Fetch(context.Background(), "https://bgm.tv/subject/1"); err == nil {
+		t.Fatal("redirect to loopback succeeded")
+	}
+	if calls != 1 {
+		t.Fatalf("unexpected redirect hop count = %d, want 1", calls)
+	}
+
+	// Redirects within the supported metadata hosts still work.
+	f2 := NewFetcher("")
+	f2.Client.Transport = roundTripFunc(func(r *http.Request) (*http.Response, error) {
+		if r.URL.Host == "bgm.tv" {
+			return &http.Response{
+				StatusCode: http.StatusFound,
+				Header:     http.Header{"Location": []string{"https://api.bgm.tv/v0/subjects/1"}},
+				Body:       io.NopCloser(strings.NewReader("")),
+				Request:    r,
+			}, nil
+		}
+		return &http.Response{
+			StatusCode: http.StatusOK,
+			Header:     http.Header{"Content-Type": []string{"application/json"}},
+			Body:       io.NopCloser(strings.NewReader(`{"id":1,"name":"Redirected"}`)),
+			Request:    r,
+		}, nil
+	})
+	meta, err := f2.Fetch(context.Background(), "https://bgm.tv/subject/1")
+	if err != nil || meta.Title != "Redirected" {
+		t.Fatalf("allowed redirect metadata = %+v, err=%v", meta, err)
 	}
 }
 

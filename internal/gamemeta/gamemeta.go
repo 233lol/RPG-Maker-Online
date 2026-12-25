@@ -10,6 +10,7 @@ import (
 	"fmt"
 	"html"
 	"io"
+	"net"
 	"net/http"
 	"net/url"
 	"regexp"
@@ -73,11 +74,28 @@ func NewFetcher(proxyRaw string) *Fetcher {
 				if len(via) >= 5 {
 					return errors.New("too many redirects")
 				}
+				if !validRedirectTarget(req.URL) {
+					return fmt.Errorf("%w: redirect to unsupported host %q", ErrUnsupportedSource, req.URL.Host)
+				}
 				return nil
 			},
 		},
 		BangumiAPIBase: "https://api.bgm.tv",
 	}
+}
+
+func validRedirectTarget(u *url.URL) bool {
+	if u == nil {
+		return false
+	}
+	if u.Scheme != "https" && u.Scheme != "http" {
+		return false
+	}
+	host := strings.ToLower(strings.TrimSuffix(u.Hostname(), "."))
+	if host == "" || net.ParseIP(host) != nil {
+		return false
+	}
+	return isBangumiHost(host) || isDLsiteHost(host)
 }
 
 func newTransport(proxyRaw string) (*http.Transport, error) {
