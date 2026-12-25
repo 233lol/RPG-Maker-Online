@@ -222,6 +222,47 @@ test("scoped IndexedDB wraps requests, connections, transactions and databases",
   }
 });
 
+test("path-mode storage events expose logical keys and ignore other games", () => {
+  const prevWindow = (globalThis as any).window;
+  const listeners = new Map<string, Function[]>();
+  const win: any = {
+    localStorage: fakeStorage(),
+    addEventListener(type: string, fn: Function) {
+      listeners.set(type, [...(listeners.get(type) || []), fn]);
+    },
+    removeEventListener(type: string, fn: Function) {
+      listeners.set(
+        type,
+        (listeners.get(type) || []).filter((f) => f !== fn)
+      );
+    },
+  };
+  (globalThis as any).window = win;
+  try {
+    installStorageScope("g1", "/play/g1");
+    const seen: any[] = [];
+    const listener = (ev: any) => seen.push(ev);
+    win.addEventListener("storage", listener);
+    const nativeListeners = listeners.get("storage") || [];
+    assert.equal(nativeListeners.length, 1);
+    nativeListeners[0]({ key: "rmo:g:g1:prefs", oldValue: "a", newValue: "b", url: "http://x/play/g1/" });
+    nativeListeners[0]({ key: "rmo:g:g2:prefs", newValue: "other-game" });
+    nativeListeners[0]({ key: "managerKey", newValue: "m" });
+    assert.equal(seen.length, 1);
+    assert.equal(seen[0].key, "prefs");
+    assert.equal(seen[0].newValue, "b");
+    assert.equal(seen[0].storageArea, win.localStorage);
+
+    win.removeEventListener("storage", listener);
+    assert.equal((listeners.get("storage") || []).length, 0);
+    win.addEventListener("storage", listener, { once: true } as any);
+    assert.equal((listeners.get("storage") || []).length, 1);
+  } finally {
+    if (prevWindow === undefined) delete (globalThis as any).window;
+    else (globalThis as any).window = prevWindow;
+  }
+});
+
 test("installStorageScope falls back to prototype patching and property getters", async () => {
   const idb = installFakeIDB();
   const prevWindow = (globalThis as any).window;

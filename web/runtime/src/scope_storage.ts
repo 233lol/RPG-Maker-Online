@@ -260,6 +260,82 @@ function createScopedIDB(native: IDBFactory, prefix: string): IDBFactory {
   });
 }
 
+function scopedStorageEvent(ev: any, prefix: string): any | null {
+  let key: any;
+  try {
+    key = ev && ev.key;
+  } catch {
+    return ev;
+  }
+  if (key === null || key === undefined) return ev;
+  if (typeof key !== "string" || !prefix || !key.startsWith(prefix)) return null;
+  const logicalKey = key.slice(prefix.length);
+  try {
+    const Ctor = typeof StorageEvent !== "undefined" ? StorageEvent : (globalThis as any).StorageEvent;
+    if (typeof Ctor === "function") {
+      return new Ctor("storage", {
+        key: logicalKey,
+        oldValue: ev.oldValue,
+        newValue: ev.newValue,
+        url: ev.url,
+        storageArea: (window as any).localStorage,
+      });
+    }
+  } catch {
+    /* fall through to a proxy event */
+  }
+  try {
+    const proxy = Object.create(ev);
+    Object.defineProperty(proxy, "key", { value: logicalKey, enumerable: true, configurable: true });
+    try {
+      Object.defineProperty(proxy, "storageArea", { value: (window as any).localStorage, enumerable: true, configurable: true });
+    } catch {
+      /* ignore */
+    }
+    return proxy;
+  } catch {
+    return null;
+  }
+}
+
+function installScopedStorageEventBridge(win: any): void {
+  if (!win || win.__rmoStorageEventBridgeInstalled) return;
+  if (typeof win.addEventListener !== "function" || typeof win.removeEventListener !== "function") return;
+  const origAdd = win.addEventListener.bind(win);
+  const origRemove = win.removeEventListener.bind(win);
+  const storageWrappers = new Map<Function, Function>();
+  win.addEventListener = function (type: string, listener: any, options?: any) {
+    if (type === "storage" && typeof listener === "function") {
+      let wrapped = storageWrappers.get(listener);
+      if (!wrapped) {
+        wrapped = function (this: any, ev: any) {
+          const rewritten = scopedStorageEvent(ev, activePrefix || "");
+          if (rewritten) return listener.call(this, rewritten);
+          return undefined;
+        };
+        storageWrappers.set(listener, wrapped);
+      }
+      return origAdd(type, wrapped, options);
+    }
+    return origAdd(type, listener, options);
+  };
+  win.removeEventListener = function (type: string, listener: any, options?: any) {
+    if (type === "storage" && typeof listener === "function") {
+      const wrapped = storageWrappers.get(listener);
+      if (wrapped) {
+        storageWrappers.delete(listener);
+        return origRemove(type, wrapped, options);
+      }
+    }
+    return origRemove(type, listener, options);
+  };
+  try {
+    win.__rmoStorageEventBridgeInstalled = true;
+  } catch {
+    /* ignore */
+  }
+}
+
 function installWindowProperty(name: string, value: unknown): boolean {
   try {
     Object.defineProperty(window, name, { value, configurable: true });
@@ -280,6 +356,11 @@ export function installStorageScope(gameKey: string, base?: string): void {
   if (!base || !gameKey) return;
   const prefix = "rmo:g:" + gameKey + ":";
   activePrefix = prefix;
+  try {
+    installScopedStorageEventBridge(window as any);
+  } catch {
+    /* storage event bridge is best-effort */
+  }
 
   try {
     const nativeLocal = window.localStorage;
