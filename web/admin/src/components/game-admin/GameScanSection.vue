@@ -1,0 +1,735 @@
+<script setup lang="ts">
+import { computed, onMounted, ref, watch } from "vue";
+import { ElMessage } from "element-plus";
+import { Search, Plus, FolderOpened } from "@element-plus/icons-vue";
+import { api } from "../../api";
+import type { AdminInfo, Candidate, StorageBackendView } from "../../types";
+import { t } from "../../i18n";
+import StorageBrowserDialog from "../StorageBrowserDialog.vue";
+
+const props = defineProps<{ info: AdminInfo | null }>();
+const emit = defineEmits<{ (e: "registered"): void }>();
+
+const scanPath = ref("");
+const scanSource = ref<"local" | "smb" | "s3">("local");
+const s3ScanPrefix = ref("");
+const lastScanSource = ref<"local" | "smb" | "s3">("local");
+const backends = ref<StorageBackendView[]>([]);
+const s3BackendId = ref(0);
+const smbBackendId = ref(0);
+const localBackendId = ref(0);
+const browserVisible = ref(false);
+const browserInitialPath = ref("");
+const scanning = ref(false);
+const scanningDone = ref(false);
+const candidates = ref<Candidate[]>([]);
+const selected = ref<string[]>([]);
+const adding = ref(false);
+const resultNote = ref("");
+watch(
+  () => props.info,
+  (value) => {
+    if (!value) return;
+    if (!scanPath.value && value.library_roots?.length) scanPath.value = value.library_roots[0];
+    if (!s3ScanPrefix.value && value.s3_prefix) s3ScanPrefix.value = value.s3_prefix;
+  },
+  { immediate: true }
+);
+
+async function loadBackends() {
+  try {
+    const res = await api<{ backends: StorageBackendView[] }>("/admin/storage-backends");
+    backends.value = res.backends || [];
+  } catch {
+    /* ignore: older servers or tests without backend listing */
+  }
+}
+
+const enabledBackends = computed(() => backends.value.filter((b) => b.enabled));
+interface S3ScanOption {
+  id: number;
+  name: string;
+  bucket: string;
+  prefix: string;
+}
+const s3Options = computed<S3ScanOption[]>(() => {
+  const out: S3ScanOption[] = [];
+  if (props.info?.s3_configured) {
+    out.push({
+      id: 0,
+      name: t("默认对象存储（环境变量）"),
+      bucket: props.info.s3_bucket || "",
+      prefix: props.info.s3_prefix || "",
+    });
+  }
+  for (const b of enabledBackends.value) {
+    if (b.kind === "s3") out.push({ id: b.id, name: b.name, bucket: b.bucket || "", prefix: b.prefix || "" });
+  }
+  return out;
+});
+const smbOptions = computed(() => enabledBackends.value.filter((b) => b.kind === "smb"));
+const localOptions = computed(() => enabledBackends.value.filter((b) => b.kind === "local"));
+const currentS3 = computed(() => s3Options.value.find((o) => o.id === s3BackendId.value) || s3Options.value[0] || null);
+const currentSmb = computed(() => smbOptions.value.find((b) => b.id === smbBackendId.value) || smbOptions.value[0] || null);
+const currentLocal = computed(() => localOptions.value.find((b) => b.id === localBackendId.value) || null);
+const browserBackendId = computed(() => {
+  if (scanSource.value === "s3") return currentS3.value?.id || 0;
+  if (scanSource.value === "smb") return currentSmb.value?.id || 0;
+  return currentLocal.value?.id || 0;
+});
+const canBrowse = computed(() => {
+  if (scanSource.value === "s3") return !!currentS3.value;
+  if (scanSource.value === "smb") return !!currentSmb.value || !!scanPath.value.trim();
+  return true;
+});
+const browseHint = computed(() => {
+  if (scanSource.value === "s3") return currentS3.value ? t("打开对象存储前缀浏览器") : t("对象存储未配置，无法浏览");
+  if (scanSource.value === "smb" && !currentSmb.value) return t("指定 SMB 存储后端后可浏览共享目录，或直接输入路径");
+  return t("像文件浏览器一样选择扫描目录");
+});
+
+function openBrowser() {
+  if (!canBrowse.value) {
+    ElMessage.warning(browseHint.value);
+    return;
+  }
+  if (scanSource.value === "s3") {
+    browserInitialPath.value = s3ScanPrefix.value.trim() || currentS3.value?.prefix || "";
+  } else {
+    browserInitialPath.value = scanPath.value.trim();
+  }
+  browserVisible.value = true;
+}
+
+function onBrowserSelect(path: string) {
+  if (scanSource.value === "s3") s3ScanPrefix.value = path;
+  else scanPath.value = path;
+}
+
+function onS3BackendChange(id: number) {
+  s3BackendId.value = id;
+  const opt = s3Options.value.find((o) => o.id === id);
+  if (opt) s3ScanPrefix.value = opt.prefix;
+}
+
+function onSmbBackendChange(id: number) {
+  smbBackendId.value = id;
+}
+
+function onLocalBackendChange(id: number) {
+  localBackendId.value = id;
+}
+
+function canRescanLast(): boolean {
+  if (lastScanSource.value === "s3") return !!currentS3.value;
+  if (lastScanSource.value === "smb") return smbOptions.value.length > 0 || !!scanPath.value.trim();
+  if (lastScanSource.value === "local" && currentLocal.value && !scanPath.value.trim()) return true;
+  return !!scanPath.value.trim();
+}
+
+watch(scanSource, (src) => {
+  if (src === "smb" && currentSmb.value) scanPath.value = "";
+});
+
+const addable = computed(() => candidates.value.filter((c) => !c.already));
+const allSelected = computed(() => addable.value.length > 0 && addable.value.every((c) => selected.value.includes(c.path)));
+
+function looksLikeSMBPath(p: string): boolean {
+  return /^[\\/]{2}/.test(p || "") && !/^[\\/]{2}[?.][\\/]/.test(p || "");
+}
+
+function scanInputPlaceholder(): string {
+  if (scanSource.value === "smb")
+    return currentSmb.value ? t("例如 游戏目录（留空扫描共享根目录）") : t("例如 SMB 共享路径") + " \\\\192.168.1.5\\Disk1\\test";
+  if (scanSource.value === "local" && currentLocal.value) return t("留空扫描该本地存储后端根目录，或输入其子目录");
+  return t("例如 D:\\Games 或 /srv/games");
+}
+
+async function scan(showMessage = true, keepNote = false) {
+  const source = scanSource.value;
+  const p = source === "s3" ? s3ScanPrefix.value.trim() : scanPath.value.trim();
+  if (source === "s3") {
+    if (!currentS3.value) {
+      ElMessage.warning(t("对象存储未配置"));
+      return;
+    }
+  } else if (source === "smb") {
+    if (!currentSmb.value && !p) {
+      ElMessage.warning(t("请输入服务器上的游戏目录路径"));
+      return;
+    }
+  } else if (!p && !currentLocal.value) {
+    ElMessage.warning(t("请输入服务器上的游戏目录路径"));
+    return;
+  }
+  scanning.value = true;
+  if (!keepNote) resultNote.value = "";
+  lastScanSource.value = source;
+  try {
+    let body: Record<string, unknown>;
+    if (source === "s3") {
+      body = { source: "s3", prefix: p };
+      if (currentS3.value && currentS3.value.id > 0) body.backend_id = currentS3.value.id;
+    } else if (source === "smb") {
+      body = { source: "smb", path: p };
+      if (currentSmb.value) body.backend_id = currentSmb.value.id;
+    } else {
+      body = { source, path: p };
+      if (currentLocal.value) body.backend_id = currentLocal.value.id;
+    }
+    const res = await api<{ candidates: Candidate[] }>("/admin/scan", { method: "POST", body });
+    candidates.value = res.candidates;
+    selected.value = res.candidates.filter((c) => !c.already).map((c) => c.path);
+    scanningDone.value = true;
+    if (showMessage) {
+      if (res.candidates.length === 0)
+        ElMessage.warning(
+          source === "s3" ? t("该前缀下没有检测到 RPG Maker MV / MZ 游戏") : t("该目录下没有检测到 RPG Maker MV / MZ 游戏")
+        );
+      else
+        ElMessage.success(
+          t("找到 {total} 个游戏，其中 {addable} 个可以登记", {
+            total: res.candidates.length,
+            addable: res.candidates.filter((c) => !c.already).length,
+          })
+        );
+    }
+  } catch (e: any) {
+    ElMessage.error(e?.message || t("扫描失败"));
+  } finally {
+    scanning.value = false;
+  }
+}
+
+function useRoot(root: string) {
+  scanPath.value = root;
+  void scan();
+}
+
+function toggleSelect(path: string) {
+  const i = selected.value.indexOf(path);
+  if (i >= 0) selected.value.splice(i, 1);
+  else selected.value.push(path);
+}
+
+function toggleAll() {
+  if (allSelected.value) selected.value = [];
+  else selected.value = addable.value.map((c) => c.path);
+}
+
+async function addSelected() {
+  if (!selected.value.length) {
+    ElMessage.warning(t("请先勾选要登记的游戏"));
+    return;
+  }
+  adding.value = true;
+  try {
+    const chosen = candidates.value.filter((c) => selected.value.includes(c.path));
+    const useItems = chosen.some((c) => (c.storage_backend_id || 0) > 0);
+    const body = useItems
+      ? { items: chosen.map((c) => ({ path: c.path, backend_id: c.storage_backend_id || 0 })) }
+      : { paths: selected.value };
+    const res = await api<{ added: { name: string }[]; skipped: string[]; failed: { path: string; error: string }[] }>("/admin/games", {
+      method: "POST",
+      body,
+    });
+    const parts = [t("成功登记 {n} 个", { n: res.added.length })];
+    if (res.skipped.length) parts.push(t("跳过已登记 {n} 个", { n: res.skipped.length }));
+    if (res.failed.length) parts.push(t("失败 {n} 个", { n: res.failed.length }));
+    resultNote.value =
+      parts.join(t("，")) +
+      (res.failed.length
+        ? t("。失败示例：{path}（{error}）", { path: res.failed[0].path, error: res.failed[0].error })
+        : t("。现在可以去游戏库启动了。"));
+    ElMessage.success(t("已登记 {n} 个游戏", { n: res.added.length }));
+    emit("registered");
+    if (canRescanLast()) await scan(false, true);
+  } catch (e: any) {
+    ElMessage.error(e?.message || t("登记失败"));
+  } finally {
+    adding.value = false;
+  }
+}
+
+onMounted(() => {
+  void loadBackends();
+});
+
+defineExpose({
+  async rescanAfterRemove() {
+    if (scanningDone.value && canRescanLast()) await scan(false);
+  },
+});
+</script>
+
+<template>
+  <section class="panel scan-panel">
+    <div class="panel-title">
+      <span class="title-icon"
+        ><el-icon><FolderOpened /></el-icon
+      ></span>
+      <div>
+        <h2>{{ t("扫描并登记游戏") }}</h2>
+        <p>
+          {{
+            scanSource === "s3"
+              ? t("输入桶内前缀（最多向下查找两层）；只登记对象位置，不复制对象。")
+              : scanSource === "smb"
+                ? t("输入 SMB / UNC 共享路径或已挂载的共享目录（最多向下查找两层）。")
+                : t("输入服务器上的目录路径（最多向下查找两层）。也可以直接点击已配置的游戏库根目录。")
+          }}
+        </p>
+      </div>
+    </div>
+
+    <div class="scan-source-row">
+      <el-radio-group v-model="scanSource" size="default">
+        <el-radio-button value="local">{{ t("本地目录") }}</el-radio-button>
+        <el-radio-button value="smb">{{ t("SMB 网络共享") }}</el-radio-button>
+        <el-radio-button value="s3">{{ t("对象存储") }}</el-radio-button>
+      </el-radio-group>
+      <span v-if="scanSource === 's3'" class="scan-source-note">
+        <template v-if="currentS3">
+          {{ t("桶") }} <code>{{ currentS3.bucket }}</code>
+          <template v-if="currentS3.prefix">
+            · {{ t("前缀范围") }} <code>{{ currentS3.prefix }}</code></template
+          >
+        </template>
+        <template v-else>{{ t("对象存储未配置，请设置 RMO_S3_* 环境变量或 -s3-* 参数。") }}</template>
+      </span>
+      <span v-else-if="scanSource === 'smb'" class="scan-source-note">
+        <template v-if="currentSmb">
+          {{ t("SMB 后端") }} <code>{{ currentSmb.name }}</code> · {{ currentSmb.host }}:/{{ currentSmb.share }}
+        </template>
+        <template v-else>{{ t("SMB 共享由操作系统挂载和认证；Windows 可直接填写 UNC 路径，Linux / macOS 请先挂载共享目录。") }}</template>
+      </span>
+    </div>
+
+    <div v-if="scanSource === 's3' && s3Options.length > 1" class="scan-backend-row">
+      <span class="chips-label">{{ t("存储后端") }}</span>
+      <el-select :model-value="currentS3?.id" size="default" style="min-width: 240px" @change="onS3BackendChange">
+        <el-option v-for="opt in s3Options" :key="opt.id" :label="opt.name" :value="opt.id" />
+      </el-select>
+    </div>
+    <div v-else-if="scanSource === 'smb' && smbOptions.length" class="scan-backend-row">
+      <span class="chips-label">{{ t("SMB 存储后端") }}</span>
+      <el-select :model-value="currentSmb?.id" size="default" style="min-width: 240px" @change="onSmbBackendChange">
+        <el-option v-for="opt in smbOptions" :key="opt.id" :label="opt.name" :value="opt.id" />
+      </el-select>
+    </div>
+    <div v-else-if="scanSource === 'local' && localOptions.length" class="scan-backend-row">
+      <span class="chips-label">{{ t("本地存储后端") }}</span>
+      <el-select :model-value="currentLocal?.id || 0" size="default" style="min-width: 240px" @change="onLocalBackendChange">
+        <el-option :label="t('不指定（直接输入服务器路径）')" :value="0" />
+        <el-option v-for="opt in localOptions" :key="opt.id" :label="`${opt.name} · ${opt.root_path || ''}`" :value="opt.id" />
+      </el-select>
+    </div>
+
+    <div v-if="(scanSource === 'local' || (scanSource === 'smb' && !currentSmb)) && info?.library_roots?.length" class="root-chips">
+      <span class="chips-label">{{ t("已配置根目录") }}</span>
+      <button
+        v-for="r in info.library_roots"
+        :key="r"
+        class="root-chip"
+        :class="{ active: scanPath === r }"
+        :aria-pressed="scanPath === r"
+        @click="useRoot(r)"
+      >
+        {{ r }}
+      </button>
+    </div>
+
+    <div class="scan-row">
+      <el-input
+        v-if="scanSource === 's3'"
+        v-model="s3ScanPrefix"
+        size="large"
+        clearable
+        :placeholder="t('例如 rmo/games（留空使用配置前缀）')"
+        @keyup.enter="scan()"
+      >
+        <template #prefix
+          ><el-icon><Search /></el-icon
+        ></template>
+      </el-input>
+      <el-input v-else v-model="scanPath" size="large" clearable :placeholder="scanInputPlaceholder()" @keyup.enter="scan()">
+        <template #prefix
+          ><el-icon><Search /></el-icon
+        ></template>
+      </el-input>
+      <el-button size="large" :disabled="!canBrowse" :title="browseHint" :aria-label="t('浏览目录')" @click="openBrowser">
+        <el-icon><FolderOpened /></el-icon>
+        <span>{{ t("浏览目录") }}</span>
+      </el-button>
+      <el-button type="primary" size="large" :loading="scanning" :disabled="scanSource === 's3' && !currentS3" @click="scan()">
+        <el-icon><Search /></el-icon>
+        <span>{{ scanSource === "s3" ? t("扫描对象存储") : scanSource === "smb" ? t("扫描共享") : t("扫描目录") }}</span>
+      </el-button>
+    </div>
+    <p v-if="scanSource === 's3'" class="hint">
+      {{ t("配置项") }} <code>RMO_S3_ENDPOINT</code> / <code>RMO_S3_BUCKET</code> / <code>RMO_S3_PREFIX</code>
+      {{ t("用于限定对象存储范围；密钥只通过运行时环境变量或启动参数提供，不会返回给管理端。") }}
+      {{ t("也可以在“存储后端”页面在线添加多个对象存储或 SMB 共享。") }}
+    </p>
+    <p v-else-if="scanSource === 'smb'" class="hint">
+      <template v-if="currentSmb">
+        {{ t("使用“存储后端”页面配置的 SMB 共享；扫描只会读取少量元数据，不会修改共享中的文件。") }}
+      </template>
+      <template v-else>
+        {{ t("SMB 共享使用系统已挂载的连接，无需在此填写账号密码；扫描只读取少量元数据，不会修改共享中的文件。") }}
+        <code>RMO_LIBRARY_ROOTS</code> / <code>-library-roots</code> {{ t("也可以预设常用的共享根目录。") }}
+      </template>
+    </p>
+    <p v-else class="hint">
+      {{ t("配置项") }} <code>RMO_LIBRARY_ROOTS</code> {{ t("或") }} <code>-library-roots</code>
+      {{ t("可以预设常用根目录（用分号分隔）。扫描只读取少量元数据，不会哈希或遍历全部资源文件。") }}
+      <template v-if="info">
+        {{ t("当前游戏路由：") }}
+        <template v-if="info.game_routing !== 'path'"
+          >{{ t("子域") }} <code>.{{ info.game_domain }}</code></template
+        >
+        <template v-if="info.game_routing === 'both'"> / </template>
+        <template v-if="info.game_routing !== 'host'"
+          >{{ t("路径") }} <code>{{ info.game_path_prefix || "/play" }}/&lt;key&gt;/</code></template
+        >
+        {{ t("，单存档上限：") }}<code>{{ info.max_save_mb }} MB</code>。
+      </template>
+    </p>
+  </section>
+  <transition name="page">
+    <section v-if="scanningDone" class="panel candidates-panel">
+      <div class="section-head">
+        <div>
+          <h2>
+            {{ t("扫描结果") }} <em>{{ candidates.length }}</em>
+          </h2>
+          <p>{{ t("检测到的游戏如下。已登记的游戏会自动跳过；取消勾选即可不添加。") }}</p>
+        </div>
+        <div class="section-actions" v-if="candidates.length">
+          <el-button size="small" @click="toggleAll" :disabled="!addable.length">{{
+            allSelected ? t("取消全选") : t("全选可添加")
+          }}</el-button>
+          <el-button type="primary" :loading="adding" :disabled="!selected.length" @click="addSelected">
+            <el-icon><Plus /></el-icon>
+            <span>{{ t("登记所选") }}（{{ selected.length }}）</span>
+          </el-button>
+        </div>
+      </div>
+
+      <el-alert v-if="resultNote" :title="resultNote" type="success" :closable="false" show-icon class="result-note" />
+
+      <el-table v-if="candidates.length" :data="candidates" style="width: 100%">
+        <el-table-column width="50">
+          <template #default="{ row }">
+            <el-checkbox :model-value="selected.includes(row.path)" :disabled="row.already" @change="toggleSelect(row.path)" />
+          </template>
+        </el-table-column>
+        <el-table-column :label="t('游戏')" min-width="230">
+          <template #default="{ row }">
+            <div class="cand-name">{{ row.name }}</div>
+            <div class="cand-dir">{{ row.directory }}</div>
+          </template>
+        </el-table-column>
+        <el-table-column :label="t('引擎')" width="86">
+          <template #default="{ row }"
+            ><span class="engine-badge" :class="row.engine">{{ row.engine.toUpperCase() }}</span></template
+          >
+        </el-table-column>
+        <el-table-column :label="t('来源')" width="92">
+          <template #default="{ row }">
+            <span
+              class="storage-pill"
+              :class="{
+                s3: row.storage_kind === 's3',
+                pack: row.storage_kind === 'pack' || row.storage_kind === 'tar' || row.storage_kind === 'zip' || row.storage_kind === '7z',
+                smb: row.storage_kind === 'smb' || (row.storage_kind === 'local' && looksLikeSMBPath(row.path)),
+              }"
+              >{{
+                row.storage_kind === "s3"
+                  ? "S3"
+                  : row.storage_kind === "pack"
+                    ? t("压缩包")
+                    : row.storage_kind === "tar"
+                      ? t("TAR 压缩包")
+                      : row.storage_kind === "zip"
+                        ? t("ZIP 压缩包")
+                        : row.storage_kind === "7z"
+                          ? t("7Z 压缩包")
+                          : row.storage_kind === "smb" || (row.storage_kind === "local" && looksLikeSMBPath(row.path))
+                            ? "SMB"
+                            : t("本地")
+              }}</span
+            >
+          </template>
+        </el-table-column>
+        <el-table-column :label="t('版本')" width="90">
+          <template #default="{ row }">v{{ row.version }}</template>
+        </el-table-column>
+        <el-table-column :label="lastScanSource === 's3' ? t('对象路径') : t('服务器路径')" min-width="260">
+          <template #default="{ row }"
+            ><span class="mono path-text">{{ row.path }}</span></template
+          >
+        </el-table-column>
+        <el-table-column :label="t('状态')" width="100">
+          <template #default="{ row }">
+            <span v-if="row.already" class="state-tag added">{{ t("已登记") }}</span>
+            <span v-else class="state-tag ready">{{ t("可添加") }}</span>
+          </template>
+        </el-table-column>
+      </el-table>
+      <div v-else class="state-box compact">
+        <span class="state-icon"
+          ><el-icon><FolderOpened /></el-icon
+        ></span>
+        <div class="state-title">{{ t("没有检测到 RPG Maker MV / MZ 游戏") }}</div>
+        <p class="state-desc">
+          {{
+            t("请确认目录中包含 {mv}（MV）或 {mz}（MZ），且存在 {index}。", {
+              mv: "www/js/rpg_core.js",
+              mz: "js/rmmz_core.js",
+              index: "index.html",
+            })
+          }}
+        </p>
+      </div>
+    </section>
+  </transition>
+
+  <StorageBrowserDialog
+    v-model="browserVisible"
+    :source="scanSource"
+    :backend-id="browserBackendId"
+    :initial-path="browserInitialPath"
+    @select="onBrowserSelect"
+  />
+</template>
+
+<style scoped>
+section {
+  margin-bottom: 18px;
+}
+.scan-panel,
+.candidates-panel {
+  padding: 22px 24px 24px;
+}
+.panel-title {
+  display: flex;
+  align-items: flex-start;
+  gap: 12px;
+  margin-bottom: 16px;
+}
+.title-icon {
+  display: grid;
+  place-items: center;
+  width: 38px;
+  height: 38px;
+  flex: none;
+  border-radius: 11px;
+  color: var(--tag-text);
+  background: var(--accent-soft);
+  border: 1px solid var(--accent-border);
+  font-size: 18px;
+}
+.panel-title h2 {
+  margin: 0;
+  font-size: 17px;
+}
+.panel-title p {
+  margin: 5px 0 0;
+  color: var(--muted);
+  font-size: 12.5px;
+  line-height: 1.6;
+}
+.scan-source-row {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 10px;
+  margin-bottom: 12px;
+}
+.scan-source-note {
+  color: var(--faint);
+  font-size: 12px;
+  line-height: 1.6;
+}
+.scan-source-note code {
+  padding: 1px 5px;
+  border-radius: 4px;
+  background: var(--surface-4);
+  font-family: ui-monospace, Consolas, monospace;
+  font-size: 11.5px;
+  color: var(--muted-strong);
+}
+.scan-backend-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+  margin-bottom: 10px;
+}
+.storage-pill {
+  display: inline-flex;
+  align-items: center;
+  padding: 1px 6px;
+  border-radius: 99px;
+  border: 1px solid var(--line-strong);
+  background: var(--surface-3);
+  color: var(--muted);
+  font-size: 10.5px;
+  font-weight: 600;
+  line-height: 1.55;
+  vertical-align: middle;
+}
+.storage-pill.s3 {
+  color: var(--info);
+  border-color: var(--accent-border);
+  background: var(--accent-tint);
+}
+.storage-pill.pack {
+  color: var(--green-text);
+  border-color: var(--success-border);
+  background: var(--success-soft);
+}
+.storage-pill.smb {
+  color: var(--warn-text);
+  border-color: var(--warn-border);
+  background: var(--warn-soft);
+}
+.root-chips {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 7px;
+  margin-bottom: 12px;
+}
+.chips-label {
+  color: var(--faint);
+  font-size: 12px;
+  margin-right: 2px;
+}
+.root-chip {
+  max-width: 100%;
+  padding: 5px 10px;
+  border-radius: 8px;
+  border: 1px solid var(--line);
+  background: var(--surface-2);
+  color: var(--muted);
+  font: 500 12px var(--font);
+  cursor: pointer;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  transition: all 0.15s ease;
+}
+.root-chip:hover,
+.root-chip.active {
+  color: var(--accent-contrast);
+  border-color: var(--accent-border);
+  background: var(--accent-tint);
+}
+.scan-row {
+  display: flex;
+  gap: 10px;
+  align-items: center;
+}
+.scan-row :deep(.el-input__wrapper) {
+  background: var(--surface-input);
+  border-radius: 11px;
+}
+.scan-row .el-button {
+  height: 40px;
+  border-radius: 11px;
+  padding: 0 18px;
+}
+.hint {
+  margin: 12px 0 0;
+  color: var(--faint);
+  font-size: 12px;
+  line-height: 1.7;
+}
+.hint code {
+  padding: 1px 5px;
+  border-radius: 4px;
+  background: var(--surface-4);
+  font-family: ui-monospace, Consolas, monospace;
+  font-size: 11.5px;
+  color: var(--muted-strong);
+}
+.section-head {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 14px;
+  flex-wrap: wrap;
+  margin-bottom: 14px;
+}
+.section-head h2 {
+  margin: 0;
+  font-size: 17px;
+}
+.section-head h2 em {
+  font-style: normal;
+  margin-left: 5px;
+  padding: 1px 8px;
+  border-radius: 99px;
+  background: var(--surface-4);
+  color: var(--muted);
+  font-size: 12px;
+  font-weight: 600;
+}
+.section-head p {
+  margin: 5px 0 0;
+  color: var(--muted);
+  font-size: 12.5px;
+  line-height: 1.6;
+}
+.section-actions {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+.result-note {
+  margin-bottom: 12px;
+}
+.cand-name {
+  font-weight: 600;
+}
+.cand-dir {
+  color: var(--faint);
+  font-size: 11.5px;
+  margin-top: 2px;
+}
+.path-text {
+  color: var(--muted);
+  font-size: 12px;
+  word-break: break-all;
+}
+.state-tag {
+  display: inline-flex;
+  padding: 2px 8px;
+  border-radius: 99px;
+  font-size: 11.5px;
+  font-weight: 600;
+}
+.state-tag.added {
+  color: var(--success-text);
+  background: var(--success-soft);
+  border: 1px solid var(--success-border);
+}
+.state-tag.ready {
+  color: var(--tag-text);
+  background: var(--accent-soft);
+  border: 1px solid var(--accent-border);
+}
+@media (max-width: 620px) {
+  .scan-row {
+    flex-direction: column;
+    align-items: stretch;
+  }
+  .scan-panel,
+  .candidates-panel {
+    padding: 18px 16px;
+  }
+}
+</style>

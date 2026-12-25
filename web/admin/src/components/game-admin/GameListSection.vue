@@ -1,0 +1,509 @@
+<script setup lang="ts">
+import { computed, onMounted, reactive, ref } from "vue";
+import { useRouter } from "vue-router";
+import { ElMessage, ElMessageBox } from "element-plus";
+import { Refresh, Delete, Monitor, VideoPlay, Warning } from "@element-plus/icons-vue";
+import { api } from "../../api";
+import type { GameListResponse, GameSummary } from "../../types";
+import { t } from "../../i18n";
+import { formatBytes } from "../../format";
+
+const emit = defineEmits<{ (e: "removed"): void }>();
+const router = useRouter();
+const games = ref<GameSummary[]>([]);
+const loadingGames = ref(true);
+const gamesError = ref("");
+const accessFilter = ref<"all" | "public" | "restricted">("all");
+const publicCount = computed(() => games.value.filter((g) => (g.access_mode || "public") !== "restricted").length);
+const restrictedCount = computed(() => games.value.length - publicCount.value);
+const filteredGames = computed(() =>
+  games.value.filter((g) => accessFilter.value === "all" || (g.access_mode || "public") === accessFilter.value)
+);
+const busyId = ref<number | null>(null);
+const failedIcons = ref<Record<number, boolean>>({});
+const selectedGameIds = ref<number[]>([]);
+const batchVisible = ref(false);
+const batchSaving = ref(false);
+const batchForm = reactive({ enabledMode: "keep" as "keep" | "enable" | "disable", tagsAdd: "", tagsRemove: "", clearTags: false });
+
+function onGameSelectionChange(rows: GameSummary[]) {
+  selectedGameIds.value = rows.map((r) => r.id);
+}
+
+function openBatchDialog(rows: GameSummary[]) {
+  if (!rows.length) {
+    ElMessage.warning(t("请先勾选要操作的游戏"));
+    return;
+  }
+  batchForm.enabledMode = "keep";
+  batchForm.tagsAdd = "";
+  batchForm.tagsRemove = "";
+  batchForm.clearTags = false;
+  batchVisible.value = true;
+}
+
+async function submitBatch() {
+  if (batchForm.enabledMode === "keep" && !batchForm.tagsAdd.trim() && !batchForm.tagsRemove.trim() && !batchForm.clearTags) {
+    ElMessage.warning(t("没有需要修改的内容"));
+    return;
+  }
+  batchSaving.value = true;
+  try {
+    const res = await api<{ updated: number }>("/admin/games/batch", {
+      method: "POST",
+      body: {
+        ids: selectedGameIds.value,
+        enabled: batchForm.enabledMode === "keep" ? null : batchForm.enabledMode === "enable",
+        tags_add: batchForm.tagsAdd.trim(),
+        tags_remove: batchForm.tagsRemove.trim(),
+        clear_tags: batchForm.clearTags,
+      },
+    });
+    ElMessage.success(t("已更新 {n} 个游戏", { n: res.updated }));
+    batchVisible.value = false;
+    selectedGameIds.value = [];
+    await loadGames(true);
+  } catch (e: any) {
+    ElMessage.error(e?.message || t("批量更新失败"));
+  } finally {
+    batchSaving.value = false;
+  }
+}
+
+async function loadGames(silent = false) {
+  if (!silent) loadingGames.value = true;
+  gamesError.value = "";
+  try {
+    const res = await api<GameListResponse>("/games");
+    games.value = res.games;
+  } catch (e: any) {
+    gamesError.value = e?.message || t("读取游戏列表失败");
+  } finally {
+    loadingGames.value = false;
+  }
+}
+
+async function toggleEnabled(g: GameSummary, enabled: boolean) {
+  busyId.value = g.id;
+  try {
+    await api(`/games/${g.id}`, { method: "PATCH", body: { enabled } });
+    g.enabled = enabled;
+    ElMessage.success(enabled ? t("已启用") : t("已停用"));
+  } catch (e: any) {
+    ElMessage.error(e?.message || t("操作失败"));
+  } finally {
+    busyId.value = null;
+  }
+}
+
+async function toggleAccess(g: GameSummary) {
+  const currentlyRestricted = g.access_mode === "restricted";
+  const nextMode = currentlyRestricted ? "public" : "restricted";
+  try {
+    await ElMessageBox.confirm(
+      currentlyRestricted
+        ? t("设为所有玩家后，该游戏当前单独配置的玩家与分组访问授权会被清空，所有玩家均可访问。")
+        : t("设为指定玩家后，普通玩家将无法在游戏库看到或启动该游戏，直到在游戏详情中为指定玩家或用户分组授权；管理员始终可以访问。"),
+      currentlyRestricted ? t("设为所有玩家") : t("设为指定玩家"),
+      {
+        type: "warning",
+        confirmButtonText: t("继续"),
+        cancelButtonText: t("取消"),
+      }
+    );
+  } catch {
+    return;
+  }
+  busyId.value = g.id;
+  try {
+    const res = await api<{ access_mode: string }>(`/admin/games/${g.id}/access`, {
+      method: "PUT",
+      body: { access_mode: nextMode, user_ids: [], group_ids: [] },
+    });
+    g.access_mode = res.access_mode === "restricted" ? "restricted" : "public";
+    ElMessage.success(g.access_mode === "restricted" ? t("已将访问权限设为指定玩家") : t("已将访问权限设为所有玩家"));
+  } catch (e: any) {
+    ElMessage.error(e?.message || t("操作失败"));
+  } finally {
+    busyId.value = null;
+  }
+}
+
+async function refreshGame(g: GameSummary) {
+  busyId.value = g.id;
+  try {
+    await api(`/admin/games/${g.id}/refresh`, { method: "POST" });
+    ElMessage.success(t("已重新读取游戏元数据"));
+    await loadGames(true);
+  } catch (e: any) {
+    ElMessage.error(e?.message || t("刷新失败"));
+  } finally {
+    busyId.value = null;
+  }
+}
+
+async function removeGame(g: GameSummary) {
+  try {
+    await ElMessageBox.confirm(
+      t("确定移除“{name}”的登记吗？这会同时删除所有玩家在该游戏下的云端存档，但不会删除或修改磁盘上的原始游戏目录。", { name: g.name }),
+      t("移除游戏登记"),
+      { type: "warning", confirmButtonText: t("移除登记"), cancelButtonText: t("取消"), confirmButtonClass: "el-button--danger" }
+    );
+  } catch {
+    return;
+  }
+  busyId.value = g.id;
+  try {
+    await api(`/admin/games/${g.id}`, { method: "DELETE" });
+    ElMessage.success(t("已移除游戏登记"));
+    await loadGames(true);
+    emit("removed");
+  } catch (e: any) {
+    ElMessage.error(e?.message || t("移除失败"));
+  } finally {
+    busyId.value = null;
+  }
+}
+
+onMounted(() => {
+  void loadGames();
+});
+
+defineExpose({ reload: loadGames });
+</script>
+
+<template>
+  <section class="panel games-panel">
+    <div class="section-head">
+      <div>
+        <h2>
+          {{ t("已登记游戏") }} <em>{{ games.length }}</em>
+        </h2>
+        <p>
+          {{
+            t(
+              "停用后普通玩家看不到该游戏，管理员仍可在游戏库中看到；启动次数与存档数据保持不变。可在列表中切换“所有玩家 / 指定玩家”并筛选。"
+            )
+          }}
+        </p>
+      </div>
+      <div class="head-actions games-head-actions">
+        <el-radio-group v-model="accessFilter" size="small">
+          <el-radio-button value="all">{{ t("全部") }} ({{ games.length }})</el-radio-button>
+          <el-radio-button value="public">{{ t("所有玩家") }} ({{ publicCount }})</el-radio-button>
+          <el-radio-button value="restricted">{{ t("指定玩家") }} ({{ restrictedCount }})</el-radio-button>
+        </el-radio-group>
+        <el-button
+          v-if="selectedGameIds.length"
+          type="primary"
+          plain
+          @click="openBatchDialog(games.filter((g) => selectedGameIds.includes(g.id)))"
+        >
+          {{ t("批量操作") }} ({{ selectedGameIds.length }})
+        </el-button>
+        <el-button :loading="loadingGames" @click="loadGames()">
+          <el-icon><Refresh /></el-icon>
+          <span>{{ t("刷新") }}</span>
+        </el-button>
+      </div>
+    </div>
+
+    <el-table v-if="filteredGames.length" :data="filteredGames" row-key="id" style="width: 100%" @selection-change="onGameSelectionChange">
+      <el-table-column type="selection" width="46" />
+      <el-table-column :label="t('游戏')" min-width="250">
+        <template #default="{ row }">
+          <div class="game-cell">
+            <div class="mini-cover" :class="`v${row.id % 5}`">
+              <img
+                v-if="row.has_icon && !failedIcons[row.id]"
+                :src="`/api/v1/games/${row.id}/icon`"
+                alt=""
+                @error="failedIcons[row.id] = true"
+              />
+              <span v-else>{{ row.name.slice(0, 1).toUpperCase() }}</span>
+            </div>
+            <div class="game-cell-text">
+              <router-link :to="`/games/${row.id}`" class="game-link">{{ row.name }}</router-link>
+              <span v-if="row.developer || row.publisher" class="game-dev">{{
+                [row.developer, row.publisher].filter(Boolean).join(" / ")
+              }}</span>
+              <span class="game-key mono"
+                >{{ row.key }}
+                <span
+                  class="storage-pill inline"
+                  :class="{
+                    s3: row.storage_kind === 's3',
+                    pack:
+                      row.storage_kind === 'pack' || row.storage_kind === 'tar' || row.storage_kind === 'zip' || row.storage_kind === '7z',
+                    smb: row.smb,
+                  }"
+                  >{{
+                    row.storage_kind === "s3"
+                      ? "S3"
+                      : row.storage_kind === "pack"
+                        ? t("压缩包")
+                        : row.storage_kind === "tar"
+                          ? t("TAR 压缩包")
+                          : row.storage_kind === "zip"
+                            ? t("ZIP 压缩包")
+                            : row.storage_kind === "7z"
+                              ? t("7Z 压缩包")
+                              : row.smb
+                                ? "SMB"
+                                : t("本地")
+                  }}</span
+                ></span
+              >
+            </div>
+          </div>
+        </template>
+      </el-table-column>
+      <el-table-column :label="t('引擎')" width="80">
+        <template #default="{ row }"
+          ><span class="engine-badge" :class="row.engine">{{ row.engine.toUpperCase() }}</span></template
+        >
+      </el-table-column>
+      <el-table-column :label="t('存档')" width="130">
+        <template #default="{ row }">{{ t("{n} 个", { n: row.save_count }) }} · {{ formatBytes(row.save_bytes) }}</template>
+      </el-table-column>
+      <el-table-column :label="t('访问权限')" width="112">
+        <template #default="{ row }">
+          <el-tag size="small" :type="row.access_mode === 'restricted' ? 'warning' : 'info'" effect="plain">
+            {{ row.access_mode === "restricted" ? t("指定玩家") : t("所有玩家") }}
+          </el-tag>
+        </template>
+      </el-table-column>
+      <el-table-column :label="t('启用')" width="86">
+        <template #default="{ row }">
+          <el-switch
+            :model-value="row.enabled"
+            :loading="busyId === row.id"
+            @change="(v: string | number | boolean) => toggleEnabled(row, Boolean(v))"
+          />
+        </template>
+      </el-table-column>
+      <el-table-column :label="t('操作')" width="340" fixed="right">
+        <template #default="{ row }">
+          <el-button link type="primary" @click="router.push(`/games/${row.id}`)">
+            <el-icon><VideoPlay /></el-icon>{{ t("详情") }}
+          </el-button>
+          <el-button
+            link
+            :type="row.access_mode === 'restricted' ? 'success' : 'warning'"
+            :loading="busyId === row.id"
+            @click="toggleAccess(row)"
+          >
+            {{ row.access_mode === "restricted" ? t("设为公开") : t("设为受限") }}
+          </el-button>
+          <el-button link type="primary" :loading="busyId === row.id" @click="refreshGame(row)">{{ t("刷新信息") }}</el-button>
+          <el-button link type="danger" :loading="busyId === row.id" @click="removeGame(row)">
+            <el-icon><Delete /></el-icon>{{ t("移除") }}
+          </el-button>
+        </template>
+      </el-table-column>
+    </el-table>
+    <div v-else-if="gamesError" class="state-box compact state-error" role="alert">
+      <span class="state-icon"
+        ><el-icon><Warning /></el-icon
+      ></span>
+      <div class="state-title">{{ t("读取游戏列表失败") }}</div>
+      <p class="state-desc">{{ gamesError }}</p>
+      <div class="state-actions">
+        <el-button type="primary" @click="loadGames()">{{ t("重试") }}</el-button>
+      </div>
+    </div>
+    <div v-else-if="loadingGames" class="state-box compact">
+      <el-icon class="is-loading" :size="24"><Refresh /></el-icon>
+      <div class="muted">{{ t("正在读取…") }}</div>
+    </div>
+    <div v-else-if="games.length" class="state-box compact">
+      <span class="state-icon"
+        ><el-icon><Monitor /></el-icon
+      ></span>
+      <div class="state-title">{{ t("没有符合筛选条件的游戏") }}</div>
+      <p class="state-desc">{{ t("试试切换访问权限筛选。") }}</p>
+      <div class="state-actions">
+        <el-button @click="accessFilter = 'all'">{{ t("显示全部") }}</el-button>
+      </div>
+    </div>
+    <div v-else class="state-box compact">
+      <span class="state-icon"
+        ><el-icon><Monitor /></el-icon
+      ></span>
+      <div class="state-title">{{ t("还没有登记任何游戏") }}</div>
+      <p class="state-desc">{{ t("在上方输入游戏所在目录并扫描，勾选检测到的游戏后点击“登记所选”。") }}</p>
+    </div>
+  </section>
+
+  <el-dialog v-model="batchVisible" :title="t('批量编辑游戏')" width="min(520px, 94vw)">
+    <p class="batch-tip">{{ t("将对选中的 {n} 个游戏应用以下修改。", { n: selectedGameIds.length }) }}</p>
+    <el-form label-position="top">
+      <el-form-item :label="t('启用状态')">
+        <el-radio-group v-model="batchForm.enabledMode">
+          <el-radio-button value="keep">{{ t("不修改") }}</el-radio-button>
+          <el-radio-button value="enable">{{ t("启用") }}</el-radio-button>
+          <el-radio-button value="disable">{{ t("停用") }}</el-radio-button>
+        </el-radio-group>
+      </el-form-item>
+      <el-form-item :label="t('添加标签')">
+        <el-input v-model="batchForm.tagsAdd" :placeholder="t('用逗号或空格分隔多个标签')" />
+      </el-form-item>
+      <el-form-item :label="t('移除标签')">
+        <el-input v-model="batchForm.tagsRemove" :placeholder="t('用逗号或空格分隔多个标签')" />
+      </el-form-item>
+      <el-form-item>
+        <el-checkbox v-model="batchForm.clearTags">{{ t("清空原有标签后再应用上面的变更") }}</el-checkbox>
+      </el-form-item>
+    </el-form>
+    <template #footer>
+      <el-button @click="batchVisible = false">{{ t("取消") }}</el-button>
+      <el-button type="primary" :loading="batchSaving" @click="submitBatch">{{ t("应用修改") }}</el-button>
+    </template>
+  </el-dialog>
+</template>
+
+<style scoped>
+section {
+  margin-bottom: 18px;
+}
+.games-panel {
+  padding: 22px 24px 24px;
+}
+.games-head-actions {
+  justify-content: flex-end;
+}
+.batch-tip {
+  margin: 0 0 12px;
+  color: var(--muted);
+}
+.section-head {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 14px;
+  flex-wrap: wrap;
+  margin-bottom: 14px;
+}
+.section-head h2 {
+  margin: 0;
+  font-size: 17px;
+}
+.section-head h2 em {
+  font-style: normal;
+  margin-left: 5px;
+  padding: 1px 8px;
+  border-radius: 99px;
+  background: var(--surface-4);
+  color: var(--muted);
+  font-size: 12px;
+  font-weight: 600;
+}
+.section-head p {
+  margin: 5px 0 0;
+  color: var(--muted);
+  font-size: 12.5px;
+  line-height: 1.6;
+}
+.game-cell {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
+.mini-cover {
+  width: 36px;
+  height: 36px;
+  flex: none;
+  border-radius: 9px;
+  overflow: hidden;
+  display: grid;
+  place-items: center;
+  background: linear-gradient(135deg, #4b3f8f, #22274d);
+  color: rgba(255, 255, 255, 0.9);
+  font-weight: 800;
+  font-size: 15px;
+}
+.mini-cover.v0 {
+  background: linear-gradient(135deg, #4b3f8f, #22274d);
+}
+.mini-cover.v1 {
+  background: linear-gradient(135deg, #215c5c, #182b3c);
+}
+.mini-cover.v2 {
+  background: linear-gradient(135deg, #7a4532, #2e2230);
+}
+.mini-cover.v3 {
+  background: linear-gradient(135deg, #3c4f86, #1c2546);
+}
+.mini-cover.v4 {
+  background: linear-gradient(135deg, #6b3466, #251d40);
+}
+.mini-cover img {
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+}
+.game-cell-text {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+  line-height: 1.35;
+}
+.game-link {
+  font-weight: 600;
+  color: var(--text);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.game-link:hover {
+  color: var(--tag-text);
+}
+.game-dev {
+  color: var(--muted);
+  font-size: 12px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.game-key {
+  color: var(--faint);
+  font-size: 11px;
+  margin-top: 2px;
+}
+.storage-pill {
+  display: inline-flex;
+  align-items: center;
+  padding: 1px 6px;
+  border-radius: 99px;
+  border: 1px solid var(--line-strong);
+  background: var(--surface-3);
+  color: var(--muted);
+  font-size: 10.5px;
+  font-weight: 600;
+  line-height: 1.55;
+  vertical-align: middle;
+}
+.storage-pill.s3 {
+  color: var(--info);
+  border-color: var(--accent-border);
+  background: var(--accent-tint);
+}
+.storage-pill.pack {
+  color: var(--green-text);
+  border-color: var(--success-border);
+  background: var(--success-soft);
+}
+.storage-pill.smb {
+  color: var(--warn-text);
+  border-color: var(--warn-border);
+  background: var(--warn-soft);
+}
+.storage-pill.inline {
+  margin-left: 5px;
+}
+@media (max-width: 620px) {
+  .games-panel {
+    padding: 18px 16px;
+  }
+}
+</style>
