@@ -8,6 +8,7 @@ import (
 	"net/http"
 	"os"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"testing"
 )
@@ -31,6 +32,47 @@ func TestZipMethodForNameStoresAlreadyCompressedAssets(t *testing.T) {
 		if got := zipMethodForName(name); got != want {
 			t.Errorf("zipMethodForName(%q) = %d, want %d", name, got, want)
 		}
+	}
+}
+
+func TestAdminDownloadExistingPackDirectly(t *testing.T) {
+	env := newTestEnv(t)
+	env.setupAndRegister()
+	packPath := filepath.Join(t.TempDir(), "existing.rmopk")
+	raw := bytes.Repeat([]byte("RMOPACK1-direct-stream-"), 128)
+	if err := os.WriteFile(packPath, raw, 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := env.store.db.Exec(`UPDATE games SET storage_kind='pack', root_path=? WHERE id=?`, packPath, env.game.ID); err != nil {
+		t.Fatal(err)
+	}
+	env.store.invalidateGameCache()
+	cookie := []*http.Cookie{env.cookie}
+	base := "/api/v1/admin/games/" + jsonNumber(env.game.ID) + "/download?format=rmopk&raw=1"
+	res := env.request(http.MethodHead, "localhost", base, nil, cookie, nil)
+	readBody(t, res)
+	if res.StatusCode != 200 || res.Header.Get("Content-Length") != strconv.Itoa(len(raw)) ||
+		!strings.Contains(res.Header.Get("Content-Disposition"), env.game.Key+".rmopk") {
+		t.Fatalf("head raw pack status=%d headers=%v", res.StatusCode, res.Header)
+	}
+	res = env.request(http.MethodGet, "localhost", base, nil, cookie, nil)
+	got, err := io.ReadAll(res.Body)
+	res.Body.Close()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if res.StatusCode != 200 || !bytes.Equal(got, raw) {
+		t.Fatalf("raw pack status=%d body len=%d want %d", res.StatusCode, len(got), len(raw))
+	}
+	// Requesting raw download for a non-pack game is rejected cleanly.
+	if _, err := env.store.db.Exec(`UPDATE games SET storage_kind='local' WHERE id=?`, env.game.ID); err != nil {
+		t.Fatal(err)
+	}
+	env.store.invalidateGameCache()
+	res = env.request(http.MethodGet, "localhost", base, nil, cookie, nil)
+	body := readBody(t, res)
+	if res.StatusCode != 400 || !strings.Contains(body, ".rmopk") {
+		t.Fatalf("raw download non-pack status=%d body=%s", res.StatusCode, body)
 	}
 }
 

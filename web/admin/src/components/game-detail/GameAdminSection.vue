@@ -39,6 +39,7 @@ const packChunkKB = ref(0);
 const packLevel = ref(0);
 const downloadVisible = ref(false);
 const downloadFormat = ref<"zip" | "rmopk">("zip");
+const downloadRawPack = ref(false);
 const downloadCompress = ref<"auto" | "none" | "all">("auto");
 const downloadChunkKB = ref(0);
 const downloadLevel = ref(0);
@@ -423,6 +424,7 @@ async function startUpload() {
 
 function openDownload() {
   downloadFormat.value = "zip";
+  downloadRawPack.value = false;
   downloadCompress.value = "auto";
   downloadChunkKB.value = 0;
   downloadLevel.value = 0;
@@ -433,9 +435,13 @@ function startDownload() {
   const params = new URLSearchParams();
   params.set("format", downloadFormat.value);
   if (downloadFormat.value === "rmopk") {
-    params.set("compress", downloadCompress.value);
-    params.set("chunk_kb", String(downloadChunkKB.value));
-    params.set("level", String(downloadLevel.value));
+    if (isPack.value && downloadRawPack.value) {
+      params.set("raw", "1");
+    } else {
+      params.set("compress", downloadCompress.value);
+      params.set("chunk_kb", String(downloadChunkKB.value));
+      params.set("level", String(downloadLevel.value));
+    }
   }
   const link = document.createElement("a");
   link.href = `/api/v1/admin/games/${props.id}/download?${params.toString()}`;
@@ -979,7 +985,13 @@ watch(
           }}
         </p>
         <template v-if="downloadFormat === 'rmopk'">
-          <div class="download-pack-grid">
+          <template v-if="isPack">
+            <el-checkbox v-model="downloadRawPack">{{ t("直接下载现有 .rmopk（不重新打包）") }}</el-checkbox>
+            <p v-if="downloadRawPack" class="download-hint">
+              {{ t("将直接流式发送当前 .rmopk 文件，忽略压缩模式、分块大小与压缩级别选项。") }}
+            </p>
+          </template>
+          <div v-if="!downloadRawPack || !isPack" class="download-pack-grid">
             <el-form-item :label="t('压缩模式')">
               <el-select v-model="downloadCompress" style="width: 100%">
                 <el-option value="auto" :label="t('自动')" />
