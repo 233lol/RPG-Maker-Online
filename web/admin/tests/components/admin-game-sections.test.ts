@@ -291,6 +291,54 @@ describe("GameSavesSection", () => {
     expect(errorToast).toHaveBeenCalledWith("restore failed");
   });
 
+  it("ignores stale history responses and resets state when the game changes", async () => {
+    vi.spyOn(ElMessage, "error").mockImplementation(msg);
+    let resolveFirst!: (value: any) => void;
+    const firstHistory = new Promise<any>((r) => {
+      resolveFirst = r;
+    });
+    mockedApi.mockImplementation(async (path: string) => {
+      if (path === "/games/5/saves/1/revisions") return firstHistory as any;
+      if (path === "/games/5/saves/3/revisions") return { revisions: [revision({ version: 4, reason: "restore", size: 512 })] } as any;
+      throw new Error("unexpected " + path);
+    });
+    const wrapper = mount(GameSavesSection, {
+      props: { id: 5, detail },
+      global: globalConfig,
+    });
+    await flushPromises();
+    const row = (name: string) =>
+      wrapper
+        .findAll(".el-table__row")
+        .find((r) => r.text().includes(name))!;
+    await row("file1.rpgsave")
+      .findAll("button")
+      .find((b) => b.text().includes("历史"))!
+      .trigger("click");
+    await row("global.rpgsave")
+      .findAll("button")
+      .find((b) => b.text().includes("历史"))!
+      .trigger("click");
+    await flushPromises();
+    expect(wrapper.text()).toContain("v4");
+    resolveFirst({ revisions: [revision({ version: 1, reason: "game", size: 100 })] });
+    await flushPromises();
+    expect(wrapper.find(".el-dialog").text()).toContain("global.rpgsave");
+    expect(wrapper.find(".el-dialog").text()).toContain("v4");
+
+    // Switching props resets the open history dialog and selections.
+    await wrapper.setProps({
+      id: 6,
+      detail: detailData({ game: { id: 6, key: "other", name: "Other", engine: "mv" }, saves: [save({ id: 1, name: "other.rpgsave" })] }),
+    });
+    await flushPromises();
+    const dialogAfter = wrapper.find(".el-dialog");
+    if (dialogAfter.exists()) {
+      expect(dialogAfter.text()).not.toContain("global.rpgsave");
+      expect(dialogAfter.text()).not.toContain("v4");
+    }
+  });
+
   it("shows empty state and handles empty history and unreadable files", async () => {
     vi.spyOn(ElMessage, "error").mockImplementation(msg);
     const wrapper = mount(GameSavesSection, {

@@ -57,44 +57,104 @@ const games = ref<AdminUserGame[]>([]);
 const gameId = ref<number | null>(null);
 const detail = ref<SaveListView | null>(null);
 const detailLoading = ref(false);
+const detailError = ref("");
 const deletingId = ref<number | null>(null);
 const restoringSnapId = ref<number | null>(null);
 const deletingSnapId = ref<number | null>(null);
+let gamesSeq = 0;
+let detailSeq = 0;
+let historySeq = 0;
 
 const saves = computed(() => detail.value?.saves || []);
 const { page: savePage, pageSize: savePageSize, total: saveTotal, paged: pagedSaves } = usePagination(saves, 50);
 const allSnapshots = computed(() => detail.value?.snapshots || []);
 const { page: snapPage, pageSize: snapPageSize, total: snapTotal, paged: pagedSnapshots } = usePagination(allSnapshots, 50);
 
+const historyVisible = ref(false);
+const historyLoading = ref(false);
+const historyFile = ref<SaveMeta | null>(null);
+const revisions = ref<Revision[]>([]);
+const historyError = ref("");
+
+const selectedSaveIds = ref<number[]>([]);
+const selectedSnapIds = ref<number[]>([]);
+const selectedLockedSnaps = ref(0);
+const batchSaving = ref(false);
+const saveTable = ref<{ clearSelection: () => void } | null>(null);
+const snapTable = ref<{ clearSelection: () => void } | null>(null);
+
+function resetHistory() {
+  historySeq++;
+  historyVisible.value = false;
+  historyLoading.value = false;
+  historyFile.value = null;
+  revisions.value = [];
+  historyError.value = "";
+}
+
+function resetGameState() {
+  detailSeq++;
+  detail.value = null;
+  detailLoading.value = false;
+  detailError.value = "";
+  selectedSaveIds.value = [];
+  selectedSnapIds.value = [];
+  selectedLockedSnaps.value = 0;
+  savePage.value = 1;
+  snapPage.value = 1;
+  saveTable.value?.clearSelection();
+  snapTable.value?.clearSelection();
+  resetHistory();
+}
+
 async function loadGames(first = false) {
+  const seq = ++gamesSeq;
   loading.value = true;
   error.value = "";
   try {
     const res = await api<{ user: AdminUserInfo; games: AdminUserGame[] }>(`/admin/users/${uid}/games`);
+    if (seq !== gamesSeq) return;
     user.value = res.user;
     games.value = res.games;
     if (first || gameId.value === null || !res.games.some((g) => g.id === gameId.value)) {
       const withSaves = res.games.find((g) => g.save_count > 0);
-      gameId.value = (withSaves || res.games[0])?.id ?? null;
+      const nextId = (withSaves || res.games[0])?.id ?? null;
+      if (first || nextId !== gameId.value) {
+        gameId.value = nextId;
+        resetGameState();
+      }
     }
     if (gameId.value !== null) await loadDetail();
   } catch (e: any) {
+    if (seq !== gamesSeq) return;
     error.value = e?.message || t("读取用户存档失败");
   } finally {
-    loading.value = false;
+    if (seq === gamesSeq) loading.value = false;
   }
 }
 
 async function loadDetail() {
-  if (gameId.value === null) return;
+  const id = gameId.value;
+  if (id === null) return;
+  const seq = ++detailSeq;
   detailLoading.value = true;
+  detailError.value = "";
   try {
-    detail.value = await api<SaveListView>(`/admin/users/${uid}/games/${gameId.value}/saves`);
+    const res = await api<SaveListView>(`/admin/users/${uid}/games/${id}/saves`);
+    if (seq !== detailSeq || gameId.value !== id) return;
+    detail.value = res;
   } catch (e: any) {
-    ElMessage.error(e?.message || t("读取存档列表失败"));
+    if (seq !== detailSeq || gameId.value !== id) return;
+    detailError.value = e?.message || t("读取存档列表失败");
+    ElMessage.error(detailError.value);
   } finally {
-    detailLoading.value = false;
+    if (seq === detailSeq) detailLoading.value = false;
   }
+}
+
+function onGameChange() {
+  resetGameState();
+  void loadDetail();
 }
 
 function basePath(): string {
@@ -147,23 +207,24 @@ async function deleteSave(s: SaveMeta) {
 }
 
 // ---------- history ----------
-const historyVisible = ref(false);
-const historyLoading = ref(false);
-const historyFile = ref<SaveMeta | null>(null);
-const revisions = ref<Revision[]>([]);
-
 async function openHistory(s: SaveMeta) {
+  const seq = ++historySeq;
+  const game = gameId.value;
   historyFile.value = s;
   historyVisible.value = true;
   historyLoading.value = true;
+  historyError.value = "";
   revisions.value = [];
   try {
-    const res = await api<{ revisions: Revision[] }>(`${basePath()}/saves/${s.id}/revisions`);
+    const res = await api<{ revisions: Revision[] }>(`/admin/users/${uid}/games/${game}/saves/${s.id}/revisions`);
+    if (seq !== historySeq || game !== gameId.value) return;
     revisions.value = res.revisions;
   } catch (e: any) {
-    ElMessage.error(e?.message || t("读取历史版本失败"));
+    if (seq !== historySeq || game !== gameId.value) return;
+    historyError.value = e?.message || t("读取历史版本失败");
+    ElMessage.error(historyError.value);
   } finally {
-    historyLoading.value = false;
+    if (seq === historySeq) historyLoading.value = false;
   }
 }
 
@@ -262,13 +323,6 @@ async function deleteSnapshot(snap: Snapshot) {
     deletingSnapId.value = null;
   }
 }
-
-const selectedSaveIds = ref<number[]>([]);
-const selectedSnapIds = ref<number[]>([]);
-const selectedLockedSnaps = ref(0);
-const batchSaving = ref(false);
-const saveTable = ref<{ clearSelection: () => void } | null>(null);
-const snapTable = ref<{ clearSelection: () => void } | null>(null);
 
 function onSavesSelection(rows: SaveMeta[]) {
   selectedSaveIds.value = rows.filter((r) => !r.deleted).map((r) => r.id);
@@ -387,7 +441,7 @@ onMounted(() => void loadGames(true));
       <section class="panel toolbar-panel">
         <div class="toolbar-row">
           <label>{{ t("选择游戏") }}</label>
-          <el-select v-model="gameId" class="game-select" :disabled="!games.length" @change="loadDetail()">
+          <el-select v-model="gameId" class="game-select" :disabled="!games.length" @change="onGameChange">
             <el-option
               v-for="g in games"
               :key="g.id"
@@ -564,7 +618,17 @@ onMounted(() => void loadGames(true));
           <div v-if="!detail.snapshots.length" class="empty-inline">{{ t("该用户在这个游戏下还没有快照。") }}</div>
         </section>
       </template>
-      <div v-else-if="loading" class="panel state-box">
+      <div v-else-if="detailError" class="panel state-box state-error" role="alert">
+        <span class="state-icon"
+          ><el-icon><Warning /></el-icon
+        ></span>
+        <div class="state-title">{{ t("读取存档列表失败") }}</div>
+        <p class="state-desc">{{ detailError }}</p>
+        <div class="state-actions">
+          <el-button type="primary" :loading="detailLoading" @click="loadDetail()">{{ t("重试") }}</el-button>
+        </div>
+      </div>
+      <div v-else-if="loading || detailLoading" class="panel state-box">
         <el-icon class="is-loading" :size="26"><Refresh /></el-icon>
         <div class="muted">{{ t("正在读取…") }}</div>
       </div>
@@ -579,7 +643,11 @@ onMounted(() => void loadGames(true));
     <el-dialog v-model="historyVisible" :title="`${t('历史版本')} · ${historyFile?.name || ''}`" width="min(760px, 94vw)">
       <div v-loading="historyLoading" class="history-body">
         <p class="history-tip">{{ t("恢复历史版本会把该版本内容写回目标用户的当前存档，并生成一个新的版本号；当前内容不会被丢弃。") }}</p>
-        <el-table v-if="revisions.length" :data="revisions" max-height="420">
+        <div v-if="historyError && !historyLoading" class="history-error" role="alert">
+          <span>{{ historyError }}</span>
+          <el-button size="small" :disabled="!historyFile" @click="historyFile && openHistory(historyFile)">{{ t("重试") }}</el-button>
+        </div>
+        <el-table v-else-if="revisions.length" :data="revisions" max-height="420">
           <el-table-column :label="t('版本')" width="82">
             <template #default="{ row }"
               ><span class="mono">v{{ row.version }}</span></template
@@ -758,6 +826,15 @@ onMounted(() => void loadGames(true));
 }
 .history-body {
   min-height: 120px;
+}
+.history-error {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 18px 4px;
+  color: var(--danger-text);
+  font-size: 13px;
 }
 .history-tip {
   margin: 0 0 13px;

@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, ref } from "vue";
+import { computed, ref, watch } from "vue";
 import { ElMessage, ElMessageBox } from "element-plus";
 import { Clock, Delete, Download, Files, Refresh, Upload, Warning } from "@element-plus/icons-vue";
 import { api } from "../../api";
@@ -146,19 +146,42 @@ const historyVisible = ref(false);
 const historyLoading = ref(false);
 const historyFile = ref<SaveMeta | null>(null);
 const revisions = ref<Revision[]>([]);
+let historySeq = 0;
+
+function resetHistory() {
+  historySeq++;
+  historyVisible.value = false;
+  historyLoading.value = false;
+  historyFile.value = null;
+  revisions.value = [];
+}
+
+watch(
+  () => [props.id, props.detail.game?.id],
+  () => {
+    selectedSaveIds.value = [];
+    savePage.value = 1;
+    saveTable.value?.clearSelection();
+    resetHistory();
+  }
+);
 
 async function openHistory(s: SaveMeta) {
+  const seq = ++historySeq;
+  const gameId = props.id;
   historyFile.value = s;
   revisions.value = [];
   historyVisible.value = true;
   historyLoading.value = true;
   try {
-    const res = await api<{ revisions: Revision[] }>(`/games/${props.id}/saves/${s.id}/revisions`);
+    const res = await api<{ revisions: Revision[] }>(`/games/${gameId}/saves/${s.id}/revisions`);
+    if (seq !== historySeq || gameId !== props.id) return;
     revisions.value = res.revisions;
   } catch (e: any) {
+    if (seq !== historySeq || gameId !== props.id) return;
     ElMessage.error(e?.message || t("读取历史版本失败"));
   } finally {
-    historyLoading.value = false;
+    if (seq === historySeq) historyLoading.value = false;
   }
 }
 

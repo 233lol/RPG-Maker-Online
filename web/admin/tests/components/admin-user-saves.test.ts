@@ -153,6 +153,14 @@ const revisions = [
   revision({ id: 1, version: 1, reason: "snapshot", size: 1000 }),
 ];
 
+function deferred<T>() {
+  let resolve!: (value: T) => void;
+  const promise = new Promise<T>((r) => {
+    resolve = r;
+  });
+  return { promise, resolve };
+}
+
 beforeEach(() => {
   setLocale("zh");
   mockedApi.mockReset();
@@ -416,6 +424,124 @@ describe("AdminUserSavesView", () => {
     await flushPromises();
     expect(errorToast).toHaveBeenCalledWith("detail broken");
     expect(detailFail.text()).toContain("用户存档 · player1");
+  });
+
+  it("ignores stale responses when switching games and retries detail errors inline", async () => {
+    vi.spyOn(ElMessage, "error").mockImplementation(msg);
+    const game2 = deferred<any>();
+    const game1Detail = detailData({
+      game: { id: 1, key: "no-saves", name: "No Saves", engine: "mv" },
+      saves: [save({ id: 31, name: "fresh-game1.rpgsave" })],
+      snapshots: [snapshot({ id: 41, name: "Game1 Snap" })],
+    });
+    mockedApi.mockImplementation(async (path: string) => {
+      if (path === "/admin/users/7/games") return { user: adminUser, games: adminGames } as any;
+      if (path === "/admin/users/7/games/2/saves") return game2.promise as any;
+      if (path === "/admin/users/7/games/1/saves") return game1Detail as any;
+      throw new Error("unexpected " + path);
+    });
+    const SelectStub = {
+      name: "ElSelect",
+      props: ["modelValue"],
+      emits: ["update:modelValue", "change"],
+      template: '<div class="game-select-stub"><slot /></div>',
+    };
+    const wrapper = mount(AdminUserSavesView, {
+      global: {
+        ...globalConfig,
+        stubs: { ...globalConfig.stubs, ElSelect: SelectStub },
+      },
+    });
+    await flushPromises();
+    expect(wrapper.text()).toContain("正在读取");
+    const select = wrapper.findComponent({ name: "ElSelect" });
+    select.vm.$emit("update:modelValue", 1);
+    select.vm.$emit("change", 1);
+    await flushPromises();
+    expect(wrapper.text()).toContain("fresh-game1.rpgsave");
+    expect(wrapper.text()).toContain("Game1 Snap");
+    game2.resolve(detailData({ saves: [save({ id: 99, name: "stale-game2.rpgsave" })], snapshots: [] }));
+    await flushPromises();
+    expect(wrapper.text()).not.toContain("stale-game2.rpgsave");
+    expect(wrapper.text()).toContain("fresh-game1.rpgsave");
+
+    // Detail failure shows an inline error panel with retry instead of a blank page.
+    const retryDetail = deferred<any>();
+    let detailCalls = 0;
+    mockedApi.mockImplementation(async (path: string) => {
+      if (path === "/admin/users/7/games") return { user: adminUser, games: adminGames } as any;
+      if (path === "/admin/users/7/games/2/saves") {
+        detailCalls++;
+        if (detailCalls === 1) throw new Error("detail down");
+        return retryDetail.promise as any;
+      }
+      throw new Error("unexpected " + path);
+    });
+    const failing = mount(AdminUserSavesView, { global: globalConfig });
+    await flushPromises();
+    expect(failing.text()).toContain("读取存档列表失败");
+    expect(failing.text()).toContain("detail down");
+    await failing
+      .findAll("button")
+      .find((b) => b.text().includes("重试"))!
+      .trigger("click");
+    retryDetail.resolve(detailData({ saves: [save({ id: 77, name: "retried.rpgsave" })] }));
+    await flushPromises();
+    expect(failing.text()).not.toContain("detail down");
+    expect(failing.text()).toContain("retried.rpgsave");
+  });
+
+  it("ignores stale history responses and renders history errors with retry", async () => {
+    vi.spyOn(ElMessage, "error").mockImplementation(msg);
+    const slowHistory = deferred<any>();
+    const gameHistory = deferred<any>();
+    mockedApi.mockImplementation(async (path: string) => {
+      if (path === "/admin/users/7/games") return { user: adminUser, games: adminGames } as any;
+      if (path === "/admin/users/7/games/2/saves") return detailData() as any;
+      if (path === "/admin/users/7/games/2/saves/11/revisions") return slowHistory.promise as any;
+      if (path === "/admin/users/7/games/2/saves/13/revisions") return gameHistory.promise as any;
+      throw new Error("unexpected " + path);
+    });
+    const wrapper = mount(AdminUserSavesView, { global: globalConfig });
+    await flushPromises();
+    const table = wrapper.findAll(".panel-pad .el-table")[0];
+    const row = (name: string) =>
+      table
+        .findAll(".el-table__row")
+        .find((r) => r.text().includes(name))!;
+    await row("file1.rpgsave")
+      .findAll("button")
+      .find((b) => b.text().includes("历史"))!
+      .trigger("click");
+    await row("config.rpgsave")
+      .findAll("button")
+      .find((b) => b.text().includes("历史"))!
+      .trigger("click");
+    await flushPromises();
+    gameHistory.resolve({ revisions: [revision({ version: 9, reason: "restore" })] });
+    await flushPromises();
+    const dialog = () => wrapper.findAll(".el-dialog").find((d) => d.text().includes("历史版本 · config.rpgsave"))!;
+    expect(dialog().text()).toContain("v9");
+    slowHistory.resolve({ revisions: [revision({ version: 1, reason: "game" })] });
+    await flushPromises();
+    expect(dialog().text()).toContain("v9");
+    expect(dialog().text()).not.toContain("v1");
+
+    // History load error shows inline error and retry succeeds.
+    mockedApi.mockRejectedValueOnce(new Error("history down"));
+    await row("file1.rpgsave")
+      .findAll("button")
+      .find((b) => b.text().includes("历史"))!
+      .trigger("click");
+    await flushPromises();
+    expect(wrapper.text()).toContain("history down");
+    mockedApi.mockResolvedValueOnce({ revisions: [revision({ version: 5, reason: "snapshot" })] } as never);
+    await wrapper
+      .findAll(".history-error button")
+      .find((b) => b.text().includes("重试"))!
+      .trigger("click");
+    await flushPromises();
+    expect(wrapper.text()).toContain("v5");
   });
 
   it("handles batch delete failures and empty batch selection", async () => {
