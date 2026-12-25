@@ -44,6 +44,9 @@ export class FakeObjectStore {
   autoIncrement: boolean;
   records = new Map<any, any>();
   transaction: FakeTransaction | null = null;
+  getCalls = 0;
+  getAllCalls = 0;
+  getAllKeysCalls = 0;
   private nextKey = 1;
 
   constructor(name: string, opts: { keyPath?: string | string[] | null; autoIncrement?: boolean } = {}) {
@@ -111,7 +114,20 @@ export class FakeObjectStore {
     return req;
   }
 
+  get(key: any): any {
+    this.getCalls++;
+    const req = makeRequest();
+    queueMicrotask(() => {
+      req.result = this.records.get(key);
+      req.readyState = "done";
+      req.onsuccess?.({ target: req });
+    });
+    this.transaction?._opDone();
+    return req;
+  }
+
   getAllKeys(): any {
+    this.getAllKeysCalls++;
     const req = makeRequest();
     queueMicrotask(() => {
       req.result = Array.from(this.records.keys());
@@ -123,6 +139,7 @@ export class FakeObjectStore {
   }
 
   getAll(): any {
+    this.getAllCalls++;
     const req = makeRequest();
     queueMicrotask(() => {
       req.result = Array.from(this.records.values());

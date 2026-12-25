@@ -116,6 +116,65 @@ test("IndexedDB hook notifies the storage syncer on writes", () => {
   }
 });
 
+test("IndexedDB hook reports the concrete changed keys for targeted sync", () => {
+  const prevWindow = (globalThis as any).window;
+  const prevStore = (globalThis as any).IDBObjectStore;
+  const changed: any[] = [];
+  const cleared: string[] = [];
+  class FakeStore {
+    name = "items";
+    keyPath: string | null = "id";
+    transaction = { db: { name: "app" } };
+    put() {
+      return 1;
+    }
+    add() {
+      return 1;
+    }
+    delete() {
+      return 1;
+    }
+    clear() {
+      return 1;
+    }
+  }
+  (globalThis as any).window = {
+    dispatchEvent(ev: any) {
+      if (ev.type === "__rmo-idb-cleared") cleared.push(ev.type);
+      if (ev.type === "__rmo-idb-changed") changed.push(ev.detail);
+      return true;
+    },
+  };
+  (globalThis as any).IDBObjectStore = FakeStore;
+  try {
+    const syncer = new StorageSyncer({ apiBase: "/_rmo/api", storage: [] });
+    (syncer as any).installIDBHook();
+    const inline = new FakeStore();
+    inline.put({ id: "a" }, undefined);
+    inline.delete("gone");
+    const outOfLine = new FakeStore();
+    outOfLine.name = "kv";
+    outOfLine.keyPath = null;
+    outOfLine.put("value", "explicit");
+    inline.clear();
+    assert.deepEqual(
+      changed.map((d) => ({ store: d.store, keys: d.keys, clear: d.clear })),
+      [
+        { store: "items", keys: ["a"], clear: false },
+        { store: "items", keys: ["gone"], clear: false },
+        { store: "kv", keys: ["explicit"], clear: false },
+        { store: "items", keys: undefined, clear: true },
+      ]
+    );
+    assert.equal(cleared.length, 1);
+  } finally {
+    if (prevWindow === undefined) delete (globalThis as any).window;
+    else (globalThis as any).window = prevWindow;
+    if (prevStore === undefined) delete (globalThis as any).IDBObjectStore;
+    else (globalThis as any).IDBObjectStore = prevStore;
+  }
+});
+
 test("storage value codec round-trips Blob values asynchronously", async () => {
   const blob = new Blob([new Uint8Array([1, 2, 3])], { type: "application/x-test" });
   const encoded = JSON.parse(JSON.stringify(await encodeValueAsync({ blob, list: [blob] })));
@@ -880,6 +939,103 @@ test("pollIDB scans stores, pushes changes incrementally and suppresses incomple
     await (syncer as any).pollIDB();
     assert.equal(calls.length, callsBefore);
     assert.ok(warnings.some((w) => /IndexedDB/.test(w) && /k4/.test(w)));
+  } finally {
+    if (prevFetch === undefined) delete (globalThis as any).fetch;
+    else (globalThis as any).fetch = prevFetch;
+    idb.uninstall();
+  }
+});
+
+test("pollIDB syncs dirty keys individually without reading whole stores", async () => {
+  const idb = installFakeIDB();
+  installLocalStorage();
+  const calls: any[] = [];
+  const prevFetch = (globalThis as any).fetch;
+  try {
+    const db = idb.createDB("localforage", 1);
+    const st = db.createObjectStore("keyvalue", {});
+    st.put("one", "k1");
+    st.put("two", "k2");
+    st.put("three", "k3");
+    (globalThis as any).fetch = async (_url: string, init: any) => {
+      const body = JSON.parse(init.body);
+      calls.push({ body });
+      return {
+        ok: true,
+        status: 200,
+        json: async () => ({
+          applied: body.changes.map((c: any) => ({
+            key: c.key,
+            value: c.value ?? "",
+            version: c.base_version + 1,
+            deleted: c.value === null,
+          })),
+          conflicts: [],
+        }),
+      };
+    };
+    const syncer = new StorageSyncer({ apiBase: "/_rmo/api", storage: [] });
+    await (syncer as any).restoreIDB();
+    (syncer as any).idbReady = true;
+    assert.equal(await (syncer as any).pollIDB(), true);
+    assert.equal(calls.length, 1);
+
+    st.getCalls = 0;
+    st.getAllCalls = 0;
+    st.getAllKeysCalls = 0;
+    st.put("two-updated", "k2");
+    syncer.onIDBChanged({ detail: { db: "localforage", store: "keyvalue", keys: ["k2"] } } as any);
+    assert.equal((syncer as any).dirtyIDBKeys.get("localforage/keyvalue").has('"k2"'), true);
+    assert.equal((syncer as any).dirtyIDBStores.size, 0);
+    assert.equal(await (syncer as any).pollIDB(), true);
+    assert.deepEqual(
+      calls[1].body.changes.map((c: any) => c.key),
+      ["idb:localforage/keyvalue/%22k2%22"]
+    );
+    assert.equal(JSON.parse(calls[1].body.changes[0].value), "two-updated");
+    assert.equal(st.getCalls, 1);
+    assert.equal(st.getAllCalls, 0);
+    assert.equal(st.getAllKeysCalls, 0);
+
+    // Deleting a tracked key reports only that deletion.
+    st.delete("k1");
+    st.getCalls = 0;
+    syncer.onIDBChanged({ detail: { db: "localforage", store: "keyvalue", keys: ["k1"] } } as any);
+    assert.equal(await (syncer as any).pollIDB(), true);
+    const deletion = calls[2].body.changes.find((c: any) => c.key === "idb:localforage/keyvalue/%22k1%22");
+    assert.equal(deletion.value, null);
+    assert.equal(st.getCalls, 1);
+    assert.equal(st.getAllCalls, 0);
+
+    // A new store still syncs its metadata alongside the targeted key.
+    const db2 = idb.createDB("newdb", 1);
+    const st2 = db2.createObjectStore("s", {});
+    st2.put("v", "k");
+    syncer.onIDBChanged({ detail: { db: "newdb", store: "s", keys: ["k"] } } as any);
+    assert.equal(await (syncer as any).pollIDB(), true);
+    assert.deepEqual(
+      calls[3].body.changes.map((c: any) => c.key).sort(),
+      ["idb:newdb/s/%22k%22", "idbmeta:newdb/s"]
+    );
+    assert.equal(st2.getCalls, 1);
+    assert.equal(st2.getAllCalls, 0);
+    assert.equal(st2.getAllKeysCalls, 0);
+
+    // Scheduled polls skip full-store serialization while the hook is active
+    // and fall back only after the idle safety interval.
+    const callsBefore = calls.length;
+    (syncer as any).idbHookInstalled = true;
+    (syncer as any).lastIDBFullScanAt = Date.now();
+    st.getAllCalls = 0;
+    st.getAllKeysCalls = 0;
+    assert.equal(await (syncer as any).pollIDB(true), false);
+    assert.equal(st.getAllCalls, 0);
+    assert.equal(st.getAllKeysCalls, 0);
+    assert.equal(calls.length, callsBefore);
+    (syncer as any).lastIDBFullScanAt = Date.now() - 120000;
+    assert.equal(await (syncer as any).pollIDB(true), false);
+    assert.equal(st.getAllCalls, 1);
+    assert.equal(st.getAllKeysCalls, 1);
   } finally {
     if (prevFetch === undefined) delete (globalThis as any).fetch;
     else (globalThis as any).fetch = prevFetch;

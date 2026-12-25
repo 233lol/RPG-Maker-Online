@@ -86,6 +86,7 @@ const LS_POLL_MIN = 2000;
 const LS_POLL_MAX = 10000;
 const IDB_POLL_MIN = 8000;
 const IDB_POLL_MAX = 30000;
+const IDB_IDLE_FULL_SCAN_MS = 60000;
 
 function isInternalKey(key: string): boolean {
   return key.startsWith("__rmo_");
@@ -481,10 +482,17 @@ async function applyIDBEntry(entry: StorageEntry, server: Map<string, ServerEntr
   }
 }
 
+interface IDBScanResult {
+  values: Map<string, string>;
+  present: Set<string>;
+  complete: boolean;
+  oversized: string[];
+}
+
 async function scanLocalIDB(
   onlyStores?: Set<string>,
   maxValueBytes: number = MAX_VALUE_BYTES
-): Promise<{ values: Map<string, string>; present: Set<string>; complete: boolean; oversized: string[] }> {
+): Promise<IDBScanResult> {
   const effectiveValueLimit = maxValueBytes > 0 ? maxValueBytes : MAX_VALUE_BYTES;
   const values = new Map<string, string>();
   const present = new Set<string>();
@@ -571,6 +579,129 @@ async function scanLocalIDB(
   return { values, present, complete, oversized };
 }
 
+// Fetch only the modified IndexedDB records reported by the write hook (and
+// their store metadata) instead of reading and serializing every record in the
+// database. `checked` limits deletion inference to the keys actually inspected.
+async function scanLocalIDBKeys(
+  keysByStore: Map<string, Map<string, any>>,
+  maxValueBytes: number = MAX_VALUE_BYTES
+): Promise<IDBScanResult & { checked: Set<string> }> {
+  const effectiveValueLimit = maxValueBytes > 0 ? maxValueBytes : MAX_VALUE_BYTES;
+  const values = new Map<string, string>();
+  const present = new Set<string>();
+  const checked = new Set<string>();
+  const oversized: string[] = [];
+  if (typeof indexedDB === "undefined") return { values, present, complete: false, oversized, checked };
+
+  const byDb = new Map<string, Array<{ token: string; storeName: string; keys: Map<string, any> }>>();
+  let complete = true;
+  for (const [token, keys] of keysByStore) {
+    const slash = token.indexOf("/");
+    if (slash < 0) {
+      complete = false;
+      continue;
+    }
+    let dbName: string;
+    let storeName: string;
+    try {
+      dbName = decodeURIComponent(token.slice(0, slash));
+      storeName = decodeURIComponent(token.slice(slash + 1));
+    } catch {
+      complete = false;
+      continue;
+    }
+    if (dbName === "rmo-journal" || dbName.startsWith("__rmo")) continue;
+    let group = byDb.get(dbName);
+    if (!group) {
+      group = [];
+      byDb.set(dbName, group);
+    }
+    group.push({ token, storeName, keys });
+  }
+
+  for (const [dbName, groups] of byDb) {
+    const db = await openExistingDB(dbName);
+    if (!db) {
+      complete = false;
+      continue;
+    }
+    try {
+      for (const { token, storeName, keys } of groups) {
+        let hasStore = false;
+        try {
+          hasStore = !!db.objectStoreNames && db.objectStoreNames.contains(storeName);
+        } catch {
+          hasStore = false;
+        }
+        if (!hasStore) {
+          complete = false;
+          continue;
+        }
+        try {
+          const tx = db.transaction(storeName, "readonly");
+          const store = tx.objectStore(storeName);
+          const metaKey = `${IDB_META_PREFIX}${token}`;
+          if (metaKey.length <= MAX_KEY_LEN) {
+            const meta = JSON.stringify({ keyPath: store.keyPath ?? null, autoIncrement: !!store.autoIncrement });
+            values.set(metaKey, meta);
+            present.add(metaKey);
+            checked.add(metaKey);
+          }
+          const entries: Array<{ skey: string; req: IDBRequest }> = [];
+          for (const [signature, rawKey] of keys) {
+            const skey = `${IDB_PREFIX}${token}/${encodeURIComponent(signature)}`;
+            if (skey.length > MAX_KEY_LEN) continue;
+            checked.add(skey);
+            try {
+              entries.push({ skey, req: store.get(rawKey) });
+            } catch {
+              complete = false;
+            }
+          }
+          const results = await Promise.all(
+            entries.map(async (entry) => {
+              try {
+                return { skey: entry.skey, value: await reqAll<any>(entry.req), ok: true };
+              } catch {
+                return { skey: entry.skey, value: undefined, ok: false };
+              }
+            })
+          );
+          for (const { skey, value, ok } of results) {
+            if (!ok) {
+              complete = false;
+              continue;
+            }
+            if (value === undefined) continue;
+            present.add(skey);
+            let serialized: string | undefined;
+            try {
+              serialized = JSON.stringify(await encodeValueAsync(value));
+            } catch {
+              serialized = undefined;
+            }
+            if (serialized !== undefined && utf8ByteLength(serialized) <= effectiveValueLimit) {
+              values.set(skey, serialized);
+            } else {
+              complete = false;
+              if (serialized !== undefined) oversized.push(skey);
+            }
+          }
+        } catch {
+          complete = false;
+        }
+      }
+    } finally {
+      try {
+        db.close();
+      } catch {
+        /* ignore */
+      }
+    }
+  }
+  return { values, present, complete, oversized, checked };
+}
+
 export class StorageSyncer {
   private boot: BootStorage;
   private server = new Map<string, ServerEntry>();
@@ -595,7 +726,11 @@ export class StorageSyncer {
   private sawClear = false;
   private sawIDBClear = false;
   private dirtyIDBStores = new Set<string>();
+  // Store token -> (JSON key signature -> raw IndexedDB key) for keyed writes.
+  private dirtyIDBKeys = new Map<string, Map<string, any>>();
   private idbFullScanNeeded = false;
+  private idbHookInstalled = false;
+  private lastIDBFullScanAt = 0;
   private started = false;
   private channel: BroadcastChannel | null = null;
   private tabId = Math.random().toString(36).slice(2);
@@ -630,7 +765,11 @@ export class StorageSyncer {
     this.lsDelay = LS_POLL_MIN;
     this.idbDelay = IDB_POLL_MIN;
     this.scheduleLocalStorage(100);
-    if (this.idbReady) this.scheduleIDBPoll(150);
+    if (this.idbReady) {
+      // Changes made in another tab while hidden must be picked up when visible.
+      this.idbFullScanNeeded = true;
+      this.scheduleIDBPoll(150);
+    }
   };
   private onPageHide = () => {
     if (!this.started) return;
@@ -643,25 +782,46 @@ export class StorageSyncer {
   };
   private onLocalChanged = () => {
     this.onLocalStorageEvent();
-    this.notifyPeers();
+    this.notifyPeers("ls");
   };
   private onIDBChanged = (ev?: Event) => {
     const detail = ev && (ev as CustomEvent).detail;
     if (detail && detail.db && detail.store) {
-      this.dirtyIDBStores.add(`${enc(String(detail.db))}/${enc(String(detail.store))}`);
+      const token = `${enc(String(detail.db))}/${enc(String(detail.store))}`;
+      if (!detail.clear && Array.isArray(detail.keys) && detail.keys.length) {
+        let keys = this.dirtyIDBKeys.get(token);
+        if (!keys) {
+          keys = new Map();
+          this.dirtyIDBKeys.set(token, keys);
+        }
+        for (const key of detail.keys) {
+          try {
+            const signature = JSON.stringify(key);
+            if (typeof signature !== "string") {
+              this.dirtyIDBStores.add(token);
+              continue;
+            }
+            if (!keys.has(signature)) keys.set(signature, key);
+          } catch {
+            this.dirtyIDBStores.add(token);
+          }
+        }
+      } else {
+        this.dirtyIDBStores.add(token);
+      }
     } else {
       this.idbFullScanNeeded = true;
     }
     this.onIDBEvent();
-    this.notifyPeers();
+    this.notifyPeers("idb");
   };
-  private notifyPeers() {
+  private notifyPeers(kind?: "ls" | "idb") {
     if (!this.channel) return;
     if (this.notifyTimer !== null) window.clearTimeout(this.notifyTimer);
     this.notifyTimer = window.setTimeout(() => {
       this.notifyTimer = null;
       try {
-        this.channel?.postMessage({ type: "changed", tab: this.tabId });
+        this.channel?.postMessage({ type: "changed", tab: this.tabId, kind });
       } catch {
         /* ignore */
       }
@@ -672,7 +832,10 @@ export class StorageSyncer {
     this.lsDelay = LS_POLL_MIN;
     this.idbDelay = IDB_POLL_MIN;
     this.scheduleLocalStorage(100);
-    if (this.idbReady) this.scheduleIDBPoll(150);
+    if (this.idbReady) {
+      this.idbFullScanNeeded = true;
+      this.scheduleIDBPoll(150);
+    }
   };
   private onIDBEvent = () => {
     if (!this.started || !this.idbReady || this.isHidden()) return;
@@ -701,9 +864,14 @@ export class StorageSyncer {
           const data = ev && ev.data;
           if (!data || data.type !== "changed" || data.tab === this.tabId) return;
           if (!this.started || this.isHidden()) return;
-          this.lsDelay = LS_POLL_MIN;
-          this.scheduleLocalStorage(120);
-          if (this.idbReady) {
+          if (data.kind !== "idb") {
+            this.lsDelay = LS_POLL_MIN;
+            this.scheduleLocalStorage(120);
+          }
+          if (data.kind !== "ls" && this.idbReady) {
+            // Another tab changed IndexedDB (or an older peer did not say
+            // which storage changed); force a full scan on the next poll.
+            this.idbFullScanNeeded = true;
             this.idbDelay = IDB_POLL_MIN;
             this.scheduleIDBPoll(200);
           }
@@ -890,7 +1058,11 @@ export class StorageSyncer {
     try {
       if (typeof IDBObjectStore === "undefined") return;
       const proto = (IDBObjectStore as any).prototype;
-      if (!proto || proto.__rmoHooked) return;
+      if (!proto) return;
+      if (proto.__rmoHooked) {
+        this.idbHookInstalled = true;
+        return;
+      }
       const notify = () => {
         try {
           if (typeof window !== "undefined") window.dispatchEvent(new Event("__rmo-idb-changed"));
@@ -921,9 +1093,41 @@ export class StorageSyncer {
             }
             if (typeof window !== "undefined") {
               if (dbName && storeName) {
-                window.dispatchEvent(
-                  new CustomEvent("__rmo-idb-changed", { detail: { db: dbName, store: storeName, clear: method === "clear" } })
-                );
+                const detail: { db: string; store: string; clear: boolean; keys?: any[] } = {
+                  db: dbName,
+                  store: storeName,
+                  clear: method === "clear",
+                };
+                if (method !== "clear") {
+                  let key: any;
+                  let hasKey = false;
+                  try {
+                    if (method === "delete") {
+                      key = args[0];
+                      hasKey = args.length > 0 && key !== undefined;
+                    } else if (args.length > 1 && args[1] !== undefined) {
+                      key = args[1];
+                      hasKey = true;
+                    } else {
+                      const value = args[0];
+                      const keyPath = this.keyPath;
+                      if (typeof keyPath === "string" && value && typeof value === "object") {
+                        key = value[keyPath];
+                        hasKey = key !== undefined;
+                      } else if (Array.isArray(keyPath) && value && typeof value === "object") {
+                        const parts = keyPath.map((part: any) => value[part]);
+                        if (parts.every((part: any) => part !== undefined)) {
+                          key = parts;
+                          hasKey = true;
+                        }
+                      }
+                    }
+                  } catch {
+                    hasKey = false;
+                  }
+                  if (hasKey) detail.keys = [key];
+                }
+                window.dispatchEvent(new CustomEvent("__rmo-idb-changed", { detail }));
               } else {
                 notify();
               }
@@ -935,6 +1139,7 @@ export class StorageSyncer {
         };
       }
       proto.__rmoHooked = true;
+      this.idbHookInstalled = true;
     } catch {
       /* patching IndexedDB is best-effort; polling still works */
     }
@@ -1021,7 +1226,7 @@ export class StorageSyncer {
     this.idbTimer = window.setTimeout(() => {
       this.idbTimer = null;
       if (this.isHidden()) return;
-      void this.pollIDB()
+      void this.pollIDB(true)
         .then((active) => {
           this.idbDelay = active ? IDB_POLL_MIN : Math.min(this.idbDelay * 2, IDB_POLL_MAX);
           if (!this.isHidden()) this.scheduleIDBPoll(this.idbDelay);
@@ -1036,6 +1241,9 @@ export class StorageSyncer {
   private async initIDB() {
     await this.restoreIDB();
     this.idbReady = true;
+    // Sync any local-only records created before restore, then fall back to
+    // slower idle full scans (dirty writes are synced by key).
+    this.idbFullScanNeeded = true;
     this.scheduleIDBPoll(800);
   }
 
@@ -1153,22 +1361,18 @@ export class StorageSyncer {
     return hadChanges;
   }
 
-  private async pollIDB(): Promise<boolean> {
+  private async pollIDB(scheduled = false): Promise<boolean> {
     if (!this.idbReady || this.idbScanning || this.pushing) return true;
     this.idbScanning = true;
     try {
       let onlyStores: Set<string> | undefined;
-      if (this.idbFullScanNeeded) {
-        this.idbFullScanNeeded = false;
-        this.dirtyIDBStores.clear();
-      } else if (this.dirtyIDBStores.size) {
-        onlyStores = new Set(this.dirtyIDBStores);
-        this.dirtyIDBStores.clear();
-      }
-      let { values, present, complete, oversized } = await scanLocalIDB(onlyStores, this.maxValueBytes);
+      let checkedKeys: Set<string> | undefined;
+      let scan: IDBScanResult;
       if (this.sawIDBClear) {
         this.sawIDBClear = false;
-        onlyStores = undefined;
+        this.idbFullScanNeeded = false;
+        this.dirtyIDBStores.clear();
+        this.dirtyIDBKeys.clear();
         const hadCloud = Array.from(this.server.keys()).some((k) => k.startsWith(IDB_PREFIX) || k.startsWith(IDB_META_PREFIX));
         if (hadCloud) {
           for (const key of Object.keys(this.dirty)) {
@@ -1176,14 +1380,45 @@ export class StorageSyncer {
           }
           this.persistDirty();
           await this.restoreIDB();
-          const scanned = await scanLocalIDB(undefined, this.maxValueBytes);
-          values = scanned.values;
-          present = scanned.present;
-          complete = scanned.complete;
-          oversized = scanned.oversized;
           this.warn("检测到 IndexedDB 插件数据被清空，已恢复云端数据并暂停删除以避免误删");
         }
+        scan = await scanLocalIDB(undefined, this.maxValueBytes);
+        this.lastIDBFullScanAt = Date.now();
+      } else if (this.idbFullScanNeeded) {
+        this.idbFullScanNeeded = false;
+        this.dirtyIDBStores.clear();
+        this.dirtyIDBKeys.clear();
+        scan = await scanLocalIDB(undefined, this.maxValueBytes);
+        this.lastIDBFullScanAt = Date.now();
+      } else if (this.dirtyIDBStores.size || this.dirtyIDBKeys.size) {
+        onlyStores = this.dirtyIDBStores.size ? new Set(this.dirtyIDBStores) : undefined;
+        const keyGroups = new Map(this.dirtyIDBKeys);
+        this.dirtyIDBStores.clear();
+        this.dirtyIDBKeys.clear();
+        const storeScan = onlyStores ? await scanLocalIDB(onlyStores, this.maxValueBytes) : null;
+        const keyScan = keyGroups.size ? await scanLocalIDBKeys(keyGroups, this.maxValueBytes) : null;
+        scan = {
+          values: new Map([...(storeScan?.values || []), ...(keyScan?.values || [])]),
+          present: new Set([...(storeScan?.present || []), ...(keyScan?.present || [])]),
+          complete: (storeScan?.complete ?? true) && (keyScan?.complete ?? true),
+          oversized: [...(storeScan?.oversized || []), ...(keyScan?.oversized || [])],
+        };
+        checkedKeys = keyScan?.checked;
+      } else if (
+        scheduled &&
+        this.idbHookInstalled &&
+        this.lastIDBFullScanAt > 0 &&
+        Date.now() - this.lastIDBFullScanAt < IDB_IDLE_FULL_SCAN_MS
+      ) {
+        // Same-window writes are captured by the hook and synced per key.
+        // Avoid re-reading and serializing every IndexedDB record on each
+        // scheduled poll; keep a slow idle safety scan for unhooked writers.
+        return false;
+      } else {
+        scan = await scanLocalIDB(undefined, this.maxValueBytes);
+        this.lastIDBFullScanAt = Date.now();
       }
+      const { values, present, complete, oversized } = scan;
       if (oversized.length) this.warnOversized("IndexedDB", oversized);
       const changes: Change[] = [];
       for (const [key, value] of values) {
@@ -1203,9 +1438,11 @@ export class StorageSyncer {
         if ((key.startsWith(IDB_PREFIX) || key.startsWith(IDB_META_PREFIX)) && !present.has(key)) {
           if (this.unrestoredIDB.has(key)) continue;
           if (!complete) continue;
-          if (onlyStores) {
+          if (onlyStores || checkedKeys) {
             const token = storeTokenOfKey(key);
-            if (!token || !onlyStores.has(token)) continue;
+            const storeScanned = !!token && !!onlyStores && onlyStores.has(token);
+            const keyScanned = !!checkedKeys && checkedKeys.has(key);
+            if (!storeScanned && !keyScanned) continue;
           }
           changes.push({ key, value: null, base_version: this.dirtyBase(key, sv.version) });
         }
@@ -1360,6 +1597,7 @@ export class StorageSyncer {
       }
     }
     this.dirtyIDBStores.clear();
+    this.dirtyIDBKeys.clear();
     this.idbFullScanNeeded = true;
     for (let i = 0; i < changes.length; i += MAX_CHANGES_PER_PUSH) {
       await waitPush();
