@@ -189,6 +189,7 @@ export const enAdmin: Record<string, string> = {
   新增: "Added",
   已修改: "Changed",
   配额不能为负数: "Quota cannot be negative",
+  请输入有效的配额: "Enter a valid quota",
   未变化: "Unchanged",
   未识别存档格式: "Unrecognized save format",
   对比失败: "Comparison failed",

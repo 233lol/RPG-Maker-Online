@@ -6,6 +6,7 @@ import { api } from "../api";
 import type { PrimaryCacheEntry, PrimaryCacheState } from "../types";
 import { t } from "../i18n";
 import { formatBytes, formatDateTime } from "../format";
+import { numberInputValue } from "../numeric_input";
 
 const props = defineProps<{ backendId: number }>();
 const emit = defineEmits<{ (e: "changed"): void }>();
@@ -40,11 +41,16 @@ async function load() {
 }
 
 async function saveSettings() {
+  const limitMb = numberInputValue(maxMB.value);
+  if (limitMb === null || limitMb < 0) {
+    ElMessage.warning(t("请输入有效的缓存上限"));
+    return;
+  }
   saving.value = true;
   try {
     const res = await api<PrimaryCacheState>("/admin/primary-cache/settings", {
       method: "PUT",
-      body: { auto_cache: autoCache.value, max_mb: Math.max(0, Math.floor(Number(maxMB.value) || 0)) },
+      body: { auto_cache: autoCache.value, max_mb: Math.floor(limitMb) },
     });
     applyState(res);
     ElMessage.success(t("缓存设置已保存"));

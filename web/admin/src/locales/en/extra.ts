@@ -568,6 +568,7 @@ export const enExtra: Record<string, string> = {
   读取主存储缓存失败: "Failed to load primary storage cache",
   缓存设置已保存: "Cache settings saved",
   保存缓存设置失败: "Failed to save cache settings",
+  请输入有效的缓存上限: "Enter a valid cache limit",
   "确定清理所有自动缓存吗？手动指定的缓存不会被删除。": "Clear all automatic cache entries? Manually pinned cache entries are kept.",
   清理: "Clear",
   自动缓存已清理: "Automatic cache cleared",

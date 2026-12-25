@@ -7,6 +7,7 @@ import { api, auth } from "../api";
 import type { User } from "../types";
 import { t } from "../i18n";
 import { formatBytes, formatDate } from "../format";
+import { numberInputValue } from "../numeric_input";
 
 const users = ref<User[]>([]);
 const router = useRouter();
@@ -62,9 +63,18 @@ async function submitBatch() {
     ElMessage.warning(t("没有需要修改的内容"));
     return;
   }
-  if (batchForm.quotaMode === "set" && (batchForm.quotaMb < 0 || Number.isNaN(batchForm.quotaMb))) {
-    ElMessage.warning(t("配额不能为负数"));
-    return;
+  let batchQuotaBytes: number | null = null;
+  if (batchForm.quotaMode === "set") {
+    const mb = numberInputValue(batchForm.quotaMb);
+    if (mb === null) {
+      ElMessage.warning(t("请输入有效的配额"));
+      return;
+    }
+    if (mb < 0) {
+      ElMessage.warning(t("配额不能为负数"));
+      return;
+    }
+    batchQuotaBytes = Math.round(mb * 1024 * 1024);
   }
   if ((batchForm.disabledMode === "disable" || batchForm.roleMode === "user") && selectedUserIds.value.includes(auth.user?.id || -1)) {
     try {
@@ -83,7 +93,7 @@ async function submitBatch() {
     if (batchForm.disabledMode !== "keep") body.disabled = batchForm.disabledMode === "disable";
     if (batchForm.roleMode !== "keep") body.role = batchForm.roleMode;
     if (batchForm.quotaMode === "clear") body.quota_bytes = 0;
-    else if (batchForm.quotaMode === "set") body.quota_bytes = Math.round(batchForm.quotaMb * 1024 * 1024);
+    else if (batchForm.quotaMode === "set" && batchQuotaBytes !== null) body.quota_bytes = batchQuotaBytes;
     const res = await api<{ updated: number }>("/admin/users/batch", { method: "POST", body });
     ElMessage.success(t("已更新 {n} 个用户", { n: res.updated }));
     batchVisible.value = false;
@@ -166,13 +176,18 @@ function openQuota(u: User) {
 
 async function saveQuota() {
   if (!quotaTarget.value) return;
-  if (quotaMb.value < 0 || Number.isNaN(quotaMb.value)) {
+  const mb = numberInputValue(quotaMb.value);
+  if (mb === null) {
+    ElMessage.warning(t("请输入有效的配额"));
+    return;
+  }
+  if (mb < 0) {
     ElMessage.warning(t("配额不能为负数"));
     return;
   }
   quotaSaving.value = true;
   try {
-    const quotaBytes = Math.round(quotaMb.value * 1024 * 1024);
+    const quotaBytes = Math.round(mb * 1024 * 1024);
     await api(`/admin/users/${quotaTarget.value.id}`, { method: "PATCH", body: { quota_bytes: quotaBytes } });
     ElMessage.success(quotaBytes > 0 ? t("配额已设为 {size}", { size: formatBytes(quotaBytes) }) : t("已取消该用户的存储配额限制"));
     quotaVisible.value = false;

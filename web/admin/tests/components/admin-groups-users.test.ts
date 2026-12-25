@@ -720,4 +720,60 @@ describe("AdminUsersView", () => {
     await flushPromises();
     expect(errorToast).toHaveBeenCalledWith("logout failed");
   });
+
+  it("validates cleared quota and batch quota inputs instead of treating them as zero", async () => {
+    const warning = vi.spyOn(ElMessage, "warning").mockImplementation(msg);
+    const target = user({ id: 2, username: "other", role: "user" });
+    mockedApi.mockImplementation(async (path: string) => {
+      if (path === "/admin/users") return { users: [target] } as any;
+      throw new Error("unexpected " + path);
+    });
+    const wrapper = mount(AdminUsersView, { global: globalConfig });
+    await flushPromises();
+
+    await wrapper
+      .findAll(".el-table__row")[0]
+      .findAll("button")
+      .find((b) => b.text().includes("配额"))!
+      .trigger("click");
+    await flushPromises();
+    const quotaInput = wrapper.find(".el-dialog .el-input-number input");
+    await quotaInput.setValue("");
+    await quotaInput.trigger("change");
+    await wrapper
+      .findAll(".el-dialog button")
+      .find((b) => b.text().includes("保存配额"))!
+      .trigger("click");
+    await flushPromises();
+    expect(warning).toHaveBeenCalledWith("请输入有效的配额");
+    expect(mockedApi.mock.calls.some(([p, o]) => p === "/admin/users/2" && o?.method === "PATCH")).toBe(false);
+
+    await wrapper
+      .findAll(".el-dialog button")
+      .find((b) => b.text().trim() === "取消")!
+      .trigger("click");
+    await flushPromises();
+    const table = wrapper.findComponent({ name: "ElTable" });
+    table.vm.$emit("selection-change", [target]);
+    await flushPromises();
+    await wrapper
+      .findAll("button")
+      .find((b) => b.text().includes("批量操作"))!
+      .trigger("click");
+    await flushPromises();
+    const batchDialog = wrapper.findAll(".el-dialog").find((d) => d.text().includes("批量编辑用户"))!;
+    const groups = batchDialog.findAll(".el-radio-group");
+    await groups[2].findAll("input")[1].setValue(true);
+    await flushPromises();
+    const batchInput = batchDialog.find(".el-input-number input");
+    await batchInput.setValue("");
+    await batchInput.trigger("change");
+    await batchDialog
+      .findAll("button")
+      .find((b) => b.text().trim() === "应用修改")!
+      .trigger("click");
+    await flushPromises();
+    expect(warning).toHaveBeenCalledWith("请输入有效的配额");
+    expect(mockedApi.mock.calls.some(([p]) => p === "/admin/users/batch")).toBe(false);
+  });
 });
