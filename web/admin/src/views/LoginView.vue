@@ -35,6 +35,11 @@ function backToPassword() {
   error.value = "";
 }
 
+function switchMode(next: "login" | "register") {
+  mode.value = next;
+  error.value = "";
+}
+
 async function submit() {
   error.value = "";
   if (totpRequired.value) {
@@ -128,7 +133,7 @@ async function submit() {
       }}
     </p>
 
-    <div v-if="error" class="auth-error">{{ error }}</div>
+    <div v-if="error" class="auth-error" role="alert">{{ error }}</div>
     <el-form v-if="totpRequired" label-position="top" @submit.prevent="submit">
       <el-form-item :label="t('验证码或恢复码')">
         <el-input v-model="code" size="large" :placeholder="t('验证码或恢复码')" autocomplete="one-time-code" inputmode="text" autofocus />
@@ -160,28 +165,16 @@ async function submit() {
     </el-form>
 
     <div v-if="totpRequired" class="auth-switch">
-      <a @click="backToPassword">{{ t("返回上一步") }}</a>
+      <button type="button" class="auth-link" @click="backToPassword">{{ t("返回上一步") }}</button>
     </div>
     <div v-else-if="showRegister" class="auth-switch">
       <template v-if="mode === 'login'">
         {{ t("还没有账号？")
-        }}<a
-          @click="
-            mode = 'register';
-            error = '';
-          "
-          >{{ t("立即注册") }}</a
-        >
+        }}<button type="button" class="auth-link" @click="switchMode('register')">{{ t("立即注册") }}</button>
       </template>
       <template v-else>
         {{ t("已有账号？")
-        }}<a
-          @click="
-            mode = 'login';
-            error = '';
-          "
-          >{{ t("返回登录") }}</a
-        >
+        }}<button type="button" class="auth-link" @click="switchMode('login')">{{ t("返回登录") }}</button>
       </template>
     </div>
     <div class="auth-foot">{{ t("存档自动保存到服务端数据库，换浏览器也能继续游玩。") }}</div>

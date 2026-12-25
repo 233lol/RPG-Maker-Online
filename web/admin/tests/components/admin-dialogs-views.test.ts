@@ -201,6 +201,7 @@ describe("LoginView", () => {
     });
     await wrapper.find("form").trigger("submit");
     expect(wrapper.text()).toContain("请填写用户名和密码");
+    expect(wrapper.find(".auth-error").attributes("role")).toBe("alert");
     const inputs = wrapper.findAll("input");
     await inputs[0].setValue("admin");
     await inputs[1].setValue("password123");
@@ -234,7 +235,9 @@ describe("LoginView", () => {
       props: {},
       global: { plugins: [ElementPlus] },
     });
-    const registerLink = wrapper.findAll("a").find((a) => a.text().includes("立即注册"))!;
+    const registerLink = wrapper.findAll("button").find((a) => a.text().includes("立即注册"))!;
+    expect(registerLink.attributes("type")).toBe("button");
+    expect(wrapper.findAll("a").some((a) => a.text().includes("立即注册"))).toBe(false);
     await registerLink.trigger("click");
     expect(wrapper.text()).toContain("注册新账号");
     const inputs = () => wrapper.findAll("input");
@@ -253,7 +256,7 @@ describe("LoginView", () => {
       body: { username: "newuser", password: "password123", invite_code: "INVITE" },
     });
     expect(wrapper.text()).toContain("name taken");
-    const back = wrapper.findAll("a").find((a) => a.text().includes("返回登录"))!;
+    const back = wrapper.findAll("button").find((a) => a.text().includes("返回登录"))!;
     await back.trigger("click");
     expect(wrapper.text()).toContain("欢迎回来");
   });
@@ -272,7 +275,7 @@ describe("LoginView", () => {
     await wrapper.find("form").trigger("submit");
     await flushPromises();
     expect(wrapper.text()).toContain("bad code");
-    const back = wrapper.findAll("a").find((a) => a.text().includes("返回上一步"))!;
+    const back = wrapper.findAll("button").find((a) => a.text().includes("返回上一步"))!;
     await back.trigger("click");
     expect(wrapper.text()).toContain("欢迎回来");
     // Login error path and password-min-length placeholder.
