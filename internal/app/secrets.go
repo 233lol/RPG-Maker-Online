@@ -11,8 +11,10 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"log"
 	"os"
 	"path/filepath"
+	"runtime"
 	"strings"
 )
 
@@ -92,6 +94,7 @@ func loadSecretCipher(cfg Config) (*secretCipher, error) {
 		if err != nil {
 			return nil, fmt.Errorf("read storage secrets key file: %w", err)
 		}
+		ensurePrivateKeyFile(cfg.StorageSecretsKeyFile)
 		key, err := parseSecretKeyBytes(raw)
 		if err != nil {
 			return nil, fmt.Errorf("invalid -storage-secrets-key-file: %w", err)
@@ -108,6 +111,7 @@ func loadSecretCipher(cfg Config) (*secretCipher, error) {
 	keyPath := filepath.Join(dataDir, "storage-secrets.key")
 	raw, err := os.ReadFile(keyPath)
 	if err == nil {
+		ensurePrivateKeyFile(keyPath)
 		key, parseErr := parseSecretKeyBytes(raw)
 		if parseErr != nil {
 			return nil, fmt.Errorf("%s: %w", keyPath, parseErr)
@@ -128,6 +132,26 @@ func loadSecretCipher(cfg Config) (*secretCipher, error) {
 		return nil, err
 	}
 	return newSecretCipher(key, "data-file")
+}
+
+// ensurePrivateKeyFile tightens permissions on Unix-like systems when an
+// existing secrets key file is group/world readable. Windows ignores POSIX
+// file modes, so access must be restricted with directory ACLs there.
+func ensurePrivateKeyFile(path string) {
+	if runtime.GOOS == "windows" {
+		return
+	}
+	info, err := os.Stat(path)
+	if err != nil || info.IsDir() {
+		return
+	}
+	if perm := info.Mode().Perm(); perm&0o077 != 0 {
+		if err := os.Chmod(path, 0o600); err != nil {
+			log.Printf("storage secrets key file %s has insecure permissions %o; chmod 0600 failed: %v", path, perm, err)
+			return
+		}
+		log.Printf("tightened storage secrets key file permissions: %s (%o -> 0600)", path, perm)
+	}
 }
 
 func (c *secretCipher) encrypt(plain string) (string, error) {

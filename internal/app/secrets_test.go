@@ -9,6 +9,7 @@ import (
 	"net/http"
 	"os"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"testing"
 	"time"
@@ -49,7 +50,7 @@ func TestLoadSecretCipherSourcesAndPrecedence(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if info.Mode().Perm() != 0o600 {
+	if runtime.GOOS != "windows" && info.Mode().Perm() != 0o600 {
 		t.Fatalf("key file mode = %v, want 0600", info.Mode().Perm())
 	}
 	enc, err := c.encrypt("secret-value")
@@ -105,6 +106,27 @@ func TestLoadSecretCipherSourcesAndPrecedence(t *testing.T) {
 	}
 	if _, err := loadSecretCipher(Config{DataDir: dataDir, StorageSecretsKey: "not-a-key"}); err == nil {
 		t.Fatal("invalid explicit key should fail")
+	}
+}
+
+func TestLoadSecretCipherTightensLooseKeyFilePermissions(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("Windows ignores POSIX file modes")
+	}
+	dataDir := t.TempDir()
+	keyPath := filepath.Join(dataDir, "storage-secrets.key")
+	if err := os.WriteFile(keyPath, bytes.Repeat([]byte{1}, 32), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := loadSecretCipher(Config{DataDir: dataDir}); err != nil {
+		t.Fatal(err)
+	}
+	info, err := os.Stat(keyPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if perm := info.Mode().Perm(); perm != 0o600 {
+		t.Fatalf("key file mode after load = %o, want 0600", perm)
 	}
 }
 
