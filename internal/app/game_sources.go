@@ -115,6 +115,118 @@ func (s *Store) GetGameSource(gameID, sourceID int64) (GameSource, error) {
 	return scanGameSource(s.rdb().QueryRow(`SELECT `+gameSourceCols+` FROM game_sources WHERE game_id=? AND id=?`, gameID, sourceID))
 }
 
+func (s *Store) ListAllGameSources() ([]GameSource, error) {
+	rows, err := s.rdb().Query(`SELECT ` + gameSourceCols + ` FROM game_sources ORDER BY game_id, id`)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	out := []GameSource{}
+	for rows.Next() {
+		src, err := scanGameSource(rows)
+		if err != nil {
+			return nil, err
+		}
+		out = append(out, src)
+	}
+	return out, rows.Err()
+}
+
+// GameStorageLocationUpdate describes an in-place location change for a game's
+// active storage (used after moving/renaming files on the primary backend or
+// replacing a game's content). OldSourceKey identifies the existing active
+// game_sources row that should be updated alongside the games row.
+type GameStorageLocationUpdate struct {
+	GameID       int64
+	OldSourceKey string
+	NewSource    GameSource
+}
+
+// ApplyStorageLocationChanges atomically updates active game locations and
+// saved alternative sources after files were moved, renamed or replaced.
+func (s *Store) ApplyStorageLocationChanges(gameUpdates []GameStorageLocationUpdate, sourceUpdates []GameSource) error {
+	err := s.withTx(func(tx *sql.Tx) error {
+		locked := map[int64]bool{}
+		lock := func(gameID int64) error {
+			if locked[gameID] {
+				return nil
+			}
+			if err := s.lockGameTx(tx, gameID); err != nil {
+				return err
+			}
+			locked[gameID] = true
+			return nil
+		}
+		for _, u := range gameUpdates {
+			if err := lock(u.GameID); err != nil {
+				return err
+			}
+			var updatedAt int64
+			if err := tx.QueryRow(`SELECT updated_at FROM games WHERE id=?`, u.GameID).Scan(&updatedAt); err != nil {
+				if errors.Is(err, sql.ErrNoRows) {
+					return errNotFound
+				}
+				return err
+			}
+			ts := now()
+			if ts <= updatedAt {
+				ts = updatedAt + 1
+			}
+			ns := u.NewSource
+			ns.GameID = u.GameID
+			ns.StorageKind = normalizeStorageKind(ns.StorageKind)
+			res, err := tx.Exec(`UPDATE games SET storage_kind=?, storage_backend_id=?, s3_bucket=?, s3_prefix=?, web_prefix=?, root_path=?, web_root=?, updated_at=? WHERE id=?`,
+				ns.StorageKind, ns.BackendID, ns.S3Bucket, normalizeObjectPrefix(ns.S3Prefix), normalizeObjectPrefix(ns.WebPrefix), ns.RootPath, ns.WebRoot, ts, u.GameID)
+			if err != nil {
+				return err
+			}
+			if n, _ := res.RowsAffected(); n == 0 {
+				return errNotFound
+			}
+			if u.OldSourceKey != "" {
+				var sourceID int64
+				err := tx.QueryRow(`SELECT id FROM game_sources WHERE game_id=? AND source_key=?`, u.GameID, u.OldSourceKey).Scan(&sourceID)
+				if err == nil {
+					if _, err := tx.Exec(`DELETE FROM game_sources WHERE game_id=? AND source_key=? AND id<>?`, u.GameID, ns.SourceKey, sourceID); err != nil {
+						return err
+					}
+					if _, err := tx.Exec(`UPDATE game_sources SET label=?, source_key=?, storage_kind=?, storage_backend_id=?, root_path=?, web_root=?, s3_bucket=?, s3_prefix=?, web_prefix=?, updated_at=? WHERE id=? AND game_id=?`,
+						ns.Label, ns.SourceKey, ns.StorageKind, ns.BackendID, ns.RootPath, ns.WebRoot, ns.S3Bucket, normalizeObjectPrefix(ns.S3Prefix), normalizeObjectPrefix(ns.WebPrefix), ts, sourceID, u.GameID); err != nil {
+						return err
+					}
+				} else if errors.Is(err, sql.ErrNoRows) {
+					if err := insertGameSourceTx(tx, u.GameID, ns, ts); err != nil {
+						return err
+					}
+				} else {
+					return err
+				}
+			}
+		}
+		for _, src := range sourceUpdates {
+			if src.ID <= 0 {
+				continue
+			}
+			if err := lock(src.GameID); err != nil {
+				return err
+			}
+			src.StorageKind = normalizeStorageKind(src.StorageKind)
+			if _, err := tx.Exec(`DELETE FROM game_sources WHERE game_id=? AND source_key=? AND id<>?`, src.GameID, src.SourceKey, src.ID); err != nil {
+				return err
+			}
+			if _, err := tx.Exec(`UPDATE game_sources SET label=?, source_key=?, storage_kind=?, storage_backend_id=?, root_path=?, web_root=?, s3_bucket=?, s3_prefix=?, web_prefix=?, updated_at=? WHERE id=? AND game_id=?`,
+				src.Label, src.SourceKey, src.StorageKind, src.BackendID, src.RootPath, src.WebRoot, src.S3Bucket, normalizeObjectPrefix(src.S3Prefix), normalizeObjectPrefix(src.WebPrefix), now(), src.ID, src.GameID); err != nil {
+				return err
+			}
+		}
+		return nil
+	})
+	if err == nil {
+		s.invalidateGameCache()
+	}
+	return err
+}
+
 // EnsureGameSource records the game's current active configuration as a source
 // when it is missing (for example for games registered before sources existed).
 func (s *Store) EnsureGameSource(g Game) error {

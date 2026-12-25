@@ -25,6 +25,23 @@ const selectedGameIds = ref<number[]>([]);
 const batchVisible = ref(false);
 const batchSaving = ref(false);
 const batchForm = reactive({ enabledMode: "keep" as "keep" | "enable" | "disable", tagsAdd: "", tagsRemove: "", clearTags: false });
+const primaryBackendId = ref(0);
+const removeDialogVisible = ref(false);
+const removeTarget = ref<GameSummary | null>(null);
+const deletePrimaryFiles = ref(false);
+const removing = ref(false);
+const removeOnPrimary = computed(
+  () => !!removeTarget.value && primaryBackendId.value > 0 && (removeTarget.value.storage_backend_id || 0) === primaryBackendId.value
+);
+
+async function loadPrimaryBackend() {
+  try {
+    const res = await api<{ primary_backend_id?: number; default_backend_id?: number }>("/admin/storage-backends");
+    primaryBackendId.value = res.primary_backend_id ?? res.default_backend_id ?? 0;
+  } catch {
+    /* ignore: older servers may not expose primary backend info */
+  }
+}
 
 function onGameSelectionChange(rows: GameSummary[]) {
   selectedGameIds.value = rows.map((r) => r.id);
@@ -142,31 +159,34 @@ async function refreshGame(g: GameSummary) {
   }
 }
 
-async function removeGame(g: GameSummary) {
+function removeGame(g: GameSummary) {
+  removeTarget.value = g;
+  deletePrimaryFiles.value = false;
+  removeDialogVisible.value = true;
+}
+
+async function confirmRemoveGame() {
+  const g = removeTarget.value;
+  if (!g || removing.value) return;
+  removing.value = true;
   try {
-    await ElMessageBox.confirm(
-      t("确定移除“{name}”的登记吗？这会同时删除所有玩家在该游戏下的云端存档，但不会删除或修改磁盘上的原始游戏目录。", { name: g.name }),
-      t("移除游戏登记"),
-      { type: "warning", confirmButtonText: t("移除登记"), cancelButtonText: t("取消"), confirmButtonClass: "el-button--danger" }
-    );
-  } catch {
-    return;
-  }
-  busyId.value = g.id;
-  try {
-    await api(`/admin/games/${g.id}`, { method: "DELETE" });
-    ElMessage.success(t("已移除游戏登记"));
+    const suffix = removeOnPrimary.value && deletePrimaryFiles.value ? "?delete_files=1" : "";
+    await api(`/admin/games/${g.id}${suffix}`, { method: "DELETE" });
+    ElMessage.success(deletePrimaryFiles.value && removeOnPrimary.value ? t("已移除游戏并删除主存储文件") : t("已移除游戏登记"));
+    removeDialogVisible.value = false;
+    removeTarget.value = null;
     await loadGames(true);
     emit("removed");
   } catch (e: any) {
     ElMessage.error(e?.message || t("移除失败"));
   } finally {
-    busyId.value = null;
+    removing.value = false;
   }
 }
 
 onMounted(() => {
   void loadGames();
+  void loadPrimaryBackend();
 });
 
 defineExpose({ reload: loadGames });
@@ -360,6 +380,28 @@ defineExpose({ reload: loadGames });
       <el-button type="primary" :loading="batchSaving" @click="submitBatch">{{ t("应用修改") }}</el-button>
     </template>
   </el-dialog>
+
+  <el-dialog v-model="removeDialogVisible" :title="t('移除游戏登记')" width="min(520px, 94vw)">
+    <p class="remove-tip">
+      {{
+        t("确定移除“{name}”的登记吗？这会同时删除所有玩家在该游戏下的云端存档，但不会删除或修改磁盘上的原始游戏目录。", {
+          name: removeTarget?.name || "",
+        })
+      }}
+    </p>
+    <div v-if="removeOnPrimary" class="remove-primary">
+      <el-checkbox v-model="deletePrimaryFiles">{{ t("同时删除主存储后端上的游戏文件") }}</el-checkbox>
+      <p class="remove-hint">
+        {{ t("勾选后会删除该游戏在主存储后端中的当前存储文件或目录，且无法恢复；其他存储源的文件不受影响。") }}
+      </p>
+    </div>
+    <template #footer>
+      <el-button @click="removeDialogVisible = false">{{ t("取消") }}</el-button>
+      <el-button type="danger" :loading="removing" @click="confirmRemoveGame">
+        {{ removeOnPrimary && deletePrimaryFiles ? t("移除并删除文件") : t("移除登记") }}
+      </el-button>
+    </template>
+  </el-dialog>
 </template>
 
 <style scoped>
@@ -375,6 +417,23 @@ section {
 .batch-tip {
   margin: 0 0 12px;
   color: var(--muted);
+}
+.remove-tip {
+  margin: 0 0 12px;
+  color: var(--muted);
+  line-height: 1.65;
+}
+.remove-primary {
+  padding: 10px 12px;
+  border-radius: 10px;
+  border: 1px solid var(--warn-border);
+  background: var(--warn-soft);
+}
+.remove-hint {
+  margin: 4px 0 0;
+  color: var(--warn-text);
+  font-size: 12px;
+  line-height: 1.55;
 }
 .section-head {
   display: flex;

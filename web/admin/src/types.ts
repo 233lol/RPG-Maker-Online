@@ -442,6 +442,7 @@ export interface AdminInfo {
   s3_path_style?: boolean;
   pack_dir?: string;
   default_storage_backend_id?: number;
+  primary_storage_backend_id?: number;
 }
 
 export interface StorageCheck {
@@ -451,6 +452,26 @@ export interface StorageCheck {
   index_exists?: boolean;
   core_exists?: boolean;
   error?: string;
+}
+
+export interface PrimaryStorageEntry {
+  name: string;
+  path: string;
+  is_dir: boolean;
+  size?: number;
+  mod_time?: number;
+  game_id?: number;
+  game_name?: string;
+}
+
+export interface PrimaryStorageListing {
+  backend_id: number;
+  backend_name: string;
+  backend_kind: string;
+  path: string;
+  parent?: string;
+  has_parent: boolean;
+  entries: PrimaryStorageEntry[];
 }
 
 export interface GameSourceView {
@@ -499,6 +520,7 @@ export interface StorageBackendView {
   kind: "s3" | "smb" | "local" | string;
   enabled: boolean;
   is_default?: boolean;
+  is_primary?: boolean;
   endpoint?: string;
   region?: string;
   bucket?: string;

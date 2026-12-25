@@ -104,6 +104,7 @@ type StorageBackendView struct {
 	HasPassword   bool   `json:"has_password,omitempty"`
 	RootPath      string `json:"root_path,omitempty"`
 	IsDefault     bool   `json:"is_default,omitempty"`
+	IsPrimary     bool   `json:"is_primary,omitempty"`
 	GameCount     int    `json:"game_count"`
 	CreatedAt     int64  `json:"created_at"`
 	UpdatedAt     int64  `json:"updated_at"`

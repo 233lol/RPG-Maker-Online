@@ -1,6 +1,7 @@
 package app
 
 import (
+	"context"
 	"errors"
 	"fmt"
 	"io"
@@ -44,9 +45,12 @@ func (a *App) apiAdmin(w http.ResponseWriter, r *http.Request) {
 			"max_archive_upload_mb":      a.cfg.archiveUploadBytes() >> 20,
 			"database_driver":            a.store.DatabaseDriver(),
 			"default_storage_backend_id": a.defaultStorageBackendID(),
+			"primary_storage_backend_id": a.defaultStorageBackendID(),
 		})
 	case rest == "storage-browse" && r.Method == http.MethodGet:
 		a.handleAdminStorageBrowse(w, r)
+	case rest == "primary-storage" || strings.HasPrefix(rest, "primary-storage/"):
+		a.handleAdminPrimaryStorage(w, r, u, strings.TrimPrefix(rest, "primary-storage"))
 	case rest == "storage-backends" || strings.HasPrefix(rest, "storage-backends/"):
 		a.handleAdminStorageBackends(w, r, u, strings.Trim(strings.TrimPrefix(rest, "storage-backends"), "/"))
 	case rest == "audit" && r.Method == http.MethodGet:
@@ -407,6 +411,10 @@ func (a *App) apiAdminGame(w http.ResponseWriter, r *http.Request, admin User, r
 		a.handleAdminGameSources(w, r, admin, id, parts[2:])
 		return
 	}
+	if len(parts) == 2 && parts[1] == "replace-content" && r.Method == http.MethodPost {
+		a.handleAdminReplaceGameContent(w, r, admin, id)
+		return
+	}
 	if len(parts) == 2 && parts[1] == "pack" {
 		a.handleAdminPackGame(w, r, admin, id)
 		return
@@ -436,11 +444,53 @@ func (a *App) apiAdminGame(w http.ResponseWriter, r *http.Request, admin User, r
 			writeError(w, 404, "游戏不存在")
 			return
 		}
+		deleteFiles := r.URL.Query().Get("delete_files") == "1" || r.URL.Query().Get("delete_files") == "true"
+		deletedPrimaryRel := ""
+		if deleteFiles {
+			ps, err := a.resolvePrimaryStorage()
+			if err != nil {
+				writePrimaryStorageError(w, err)
+				return
+			}
+			rel, ok := ps.storedRel(g.StorageKind, g.BackendID, g.RootPath)
+			if !ok {
+				writeError(w, 400, "该游戏不在主存储后端上")
+				return
+			}
+			if rel == "" {
+				writeError(w, 400, "无法确定主存储路径")
+				return
+			}
+			refs, err := a.primaryPathReferences(ps, rel, g.ID)
+			if err != nil {
+				writeError(w, 500, "读取游戏引用失败")
+				return
+			}
+			if len(refs) > 0 {
+				writeError(w, 409, "该存储位置仍被其他游戏引用，无法删除文件："+strings.Join(refs, "、"))
+				return
+			}
+			ctx, cancel := context.WithTimeout(r.Context(), a.cfg.longOperationTimeout())
+			err = ps.deletePath(ctx, rel)
+			cancel()
+			if err != nil {
+				writePrimaryStorageError(w, err)
+				return
+			}
+			deletedPrimaryRel = rel
+		}
 		if err := a.store.DeleteGame(id); err != nil {
 			writeError(w, 500, "删除失败")
 			return
 		}
-		a.audit(r, &admin, "", "game_delete", "移除游戏登记："+g.Name)
+		if deleteFiles {
+			a.clearGameCaches()
+		}
+		detail := "移除游戏登记：" + g.Name
+		if deletedPrimaryRel != "" {
+			detail += "，并删除主存储文件：" + deletedPrimaryRel
+		}
+		a.audit(r, &admin, "", "game_delete", detail)
 		writeJSON(w, 200, map[string]any{"ok": true})
 		return
 	}

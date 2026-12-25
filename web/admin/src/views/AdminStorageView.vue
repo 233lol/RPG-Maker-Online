@@ -5,6 +5,7 @@ import { Delete, Edit, Plus, Refresh, Warning } from "@element-plus/icons-vue";
 import { api } from "../api";
 import type { StorageBackendCheck, StorageBackendInput, StorageBackendView } from "../types";
 import { t } from "../i18n";
+import PrimaryStoragePanel from "../components/PrimaryStoragePanel.vue";
 
 const items = ref<StorageBackendView[]>([]);
 const loading = ref(true);
@@ -52,11 +53,12 @@ async function load(silent = false) {
     const res = await api<{
       backends: StorageBackendView[];
       default_backend_id?: number;
+      primary_backend_id?: number;
       storage_secrets_key_source?: string;
       storage_secrets_key_fingerprint?: string;
     }>("/admin/storage-backends");
     items.value = res.backends || [];
-    defaultBackendId.value = res.default_backend_id || 0;
+    defaultBackendId.value = res.primary_backend_id ?? res.default_backend_id ?? 0;
     secretsKeySource.value = res.storage_secrets_key_source || "";
     secretsKeyFingerprint.value = res.storage_secrets_key_fingerprint || "";
     for (const key of Object.keys(checkResults)) {
@@ -99,12 +101,12 @@ function summary(row: StorageBackendView): string {
 async function setDefaultBackend(id: number) {
   defaultSaving.value = true;
   try {
-    await api("/admin/storage-backends/default", { method: "PUT", body: { backend_id: id } });
+    await api("/admin/storage-backends/primary", { method: "PUT", body: { backend_id: id } });
     defaultBackendId.value = id;
-    items.value = items.value.map((b) => ({ ...b, is_default: id > 0 && b.id === id }));
-    ElMessage.success(id > 0 ? t("已设为默认存储后端") : t("已清除默认存储后端"));
+    items.value = items.value.map((b) => ({ ...b, is_default: id > 0 && b.id === id, is_primary: id > 0 && b.id === id }));
+    ElMessage.success(id > 0 ? t("已设为主存储后端") : t("已清除主存储后端"));
   } catch (e: any) {
-    ElMessage.error(e?.message || t("保存默认存储后端失败"));
+    ElMessage.error(e?.message || t("保存主存储后端失败"));
     await load(true);
   } finally {
     defaultSaving.value = false;
@@ -299,9 +301,13 @@ async function checkBackend(row: StorageBackendView) {
     <section v-else class="panel list-panel">
       <div class="default-row">
         <div>
-          <strong>{{ t("默认存储后端") }}</strong>
+          <strong>{{ t("主存储后端") }}</strong>
           <p>
-            {{ t("转换压缩包与迁移时使用的目标后端；未设置时保留原存储位置（本地目录仍用内置 pack 目录，S3 / SMB 仍上传到当前后端）。") }}
+            {{
+              t(
+                "系统自有的主存储位置：转换压缩包时优先写入该后端，也可在下方管理其上的游戏文件（重命名/移动/删除），删除游戏时可选择一并清理文件。未设置时保留原存储位置（本地目录仍用内置 pack 目录，S3 / SMB 仍上传到当前后端）。"
+              )
+            }}
           </p>
         </div>
         <el-select :model-value="defaultBackendId" :loading="defaultSaving" style="min-width: 240px" @change="setDefaultBackend">
@@ -321,7 +327,9 @@ async function checkBackend(row: StorageBackendView) {
         <el-table-column :label="t('名称')" min-width="150">
           <template #default="{ row }">
             <strong>{{ row.name }}</strong>
-            <el-tag v-if="row.is_default" size="small" type="success" effect="plain" style="margin-left: 6px">{{ t("默认") }}</el-tag>
+            <el-tag v-if="row.is_default || row.is_primary" size="small" type="success" effect="plain" style="margin-left: 6px">{{
+              t("主存储")
+            }}</el-tag>
             <div
               v-if="checkResults[row.id] && checkResults[row.id].ok !== undefined"
               class="check-line"
@@ -386,6 +394,8 @@ async function checkBackend(row: StorageBackendView) {
         </p>
       </div>
     </section>
+
+    <PrimaryStoragePanel v-if="defaultBackendId > 0" :key="defaultBackendId" :backend-id="defaultBackendId" @changed="load(true)" />
 
     <el-dialog v-model="dialogVisible" :title="dialogTitle" width="min(620px, 94vw)">
       <el-form label-position="top">

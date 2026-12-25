@@ -57,6 +57,8 @@ const addSourcePath = ref("");
 const addSourceLabel = ref("");
 const sourceBrowserVisible = ref(false);
 const sourceBrowserInitialPath = ref("");
+const replacingContent = ref(false);
+const replaceInput = ref<HTMLInputElement | null>(null);
 let uploadTimer: number | undefined;
 let packTimer: number | undefined;
 
@@ -69,6 +71,9 @@ const isZip = computed(() => storageKind.value === "zip");
 const is7z = computed(() => storageKind.value === "7z");
 const isZipOr7z = computed(() => isZip.value || is7z.value);
 const isArchive = computed(() => isPack.value || isTar.value || isZipOr7z.value);
+const isOnPrimary = computed(
+  () => defaultStorageBackendId.value > 0 && (props.detail.game.storage_backend_id || 0) === defaultStorageBackendId.value
+);
 const isSmbLocal = computed(() => {
   const p = props.detail.game.root_path || "";
   return isSmb.value || (storageKind.value === "local" && /^[\\/]{2}/.test(p) && !/^[\\/]{2}[?.][\\/]/.test(p));
@@ -323,7 +328,7 @@ async function loadStorageInfo() {
     s3Configured.value = !!res.s3_configured;
     s3Bucket.value = res.s3_bucket || "";
     s3Prefix.value = res.s3_prefix || "";
-    defaultStorageBackendId.value = res.default_storage_backend_id || 0;
+    defaultStorageBackendId.value = res.primary_storage_backend_id ?? res.default_storage_backend_id ?? 0;
   } catch {
     /* ignore */
   }
@@ -594,6 +599,40 @@ async function checkStorage() {
     ElMessage.error(e?.message || t("检查存储失败"));
   } finally {
     storageChecking.value = false;
+  }
+}
+
+function pickReplaceContent() {
+  replaceInput.value?.click();
+}
+
+async function onReplaceArchiveSelected(ev: Event) {
+  const input = ev.target as HTMLInputElement;
+  const files = Array.from(input.files || []);
+  input.value = "";
+  if (!files.length) return;
+  const file = files[0];
+  try {
+    await ElMessageBox.confirm(
+      t("将用上传的压缩包重新生成 .rmopk 并替换当前主存储上的游戏文件，旧文件会被删除；云端存档、快照、评价和访问权限不受影响。"),
+      t("替换游戏内容"),
+      { type: "warning", confirmButtonText: t("开始替换"), cancelButtonText: t("取消"), confirmButtonClass: "el-button--danger" }
+    );
+  } catch {
+    return;
+  }
+  const fd = new FormData();
+  fd.append("file", file, file.name);
+  replacingContent.value = true;
+  try {
+    await api(`/admin/games/${props.id}/replace-content`, { method: "POST", body: fd });
+    storageCheck.value = null;
+    ElMessage.success(t("游戏内容已替换"));
+    emit("changed");
+  } catch (e: any) {
+    ElMessage.error(e?.message || t("替换游戏内容失败"));
+  } finally {
+    replacingContent.value = false;
   }
 }
 
@@ -988,6 +1027,24 @@ watch(
           <el-icon><Upload /></el-icon>
           <span>{{ t("上传到对象存储") }}</span>
         </el-button>
+        <el-button
+          v-if="isOnPrimary"
+          type="primary"
+          plain
+          :loading="replacingContent"
+          :disabled="packActive || uploadActive"
+          @click="pickReplaceContent"
+        >
+          <el-icon><Upload /></el-icon>
+          <span>{{ t("替换游戏内容") }}</span>
+        </el-button>
+        <input
+          ref="replaceInput"
+          type="file"
+          accept=".zip,.7z,.tar,.tar.gz,.tgz,.tar.zst,.tzst,.tar.bz2,.tbz2"
+          style="display: none"
+          @change="onReplaceArchiveSelected"
+        />
         <el-button type="primary" plain @click="openDownload">
           <el-icon><Download /></el-icon>
           <span>{{ t("下载游戏") }}</span>

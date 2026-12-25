@@ -721,6 +721,26 @@ func (s *smbService) Rename(ctx context.Context, oldRel, newRel string) error {
 	})
 }
 
+// RemoveAll recursively removes a file or directory relative to the share root
+// (respecting the backend base path).
+func (s *smbService) RemoveAll(ctx context.Context, rel string) error {
+	return s.withShare(ctx, func(share *smb2.Share) error {
+		err := share.RemoveAll(s.fullPath(rel))
+		if smbIsNotFound(err) {
+			return nil
+		}
+		return err
+	})
+}
+
+// MkdirAll creates a directory tree relative to the share root (respecting the
+// backend base path).
+func (s *smbService) MkdirAll(ctx context.Context, rel string) error {
+	return s.withShare(ctx, func(share *smb2.Share) error {
+		return share.MkdirAll(s.fullPath(rel), 0o755)
+	})
+}
+
 // smbGameFS exposes a directory/game relative to an SMB backend's base path.
 type smbGameFS struct {
 	svc       *smbService

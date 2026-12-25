@@ -31,6 +31,7 @@ const actionLabels: Record<string, string> = {
   game_pack: "转换为压缩包",
   game_download: "下载游戏",
   game_cover_update: "更新游戏封面",
+  game_replace_content: "替换游戏内容",
   game_cover_delete: "移除游戏封面",
   import_local_saves: "导入原目录存档",
   backup_download: "下载数据库备份",
@@ -56,7 +57,9 @@ const actionLabels: Record<string, string> = {
   storage_backend_update: "更新存储后端",
   storage_backend_delete: "删除存储后端",
   storage_backend_check: "测试存储后端",
-  storage_backend_default: "设置默认存储后端",
+  storage_backend_default: "设置主存储后端",
+  primary_storage_move: "移动主存储文件",
+  primary_storage_delete: "删除主存储文件",
 };
 
 export function auditActionLabel(action: string): string {

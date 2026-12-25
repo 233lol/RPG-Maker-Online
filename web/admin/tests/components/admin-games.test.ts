@@ -121,6 +121,7 @@ describe("AdminGamesView", () => {
     mockedApi.mockImplementation(async (path: string, opts?: any) => {
       const method = opts?.method || "GET";
       if (path === "/admin/info") return info() as any;
+      if (path === "/admin/storage-backends") return { backends: [], primary_backend_id: 0 } as any;
       if (path === "/games") return { games } as any;
       if (path === "/games/1" && method === "PATCH") {
         games = games.map((g) => (g.id === 1 ? { ...g, ...opts.body } : g));
@@ -220,23 +221,34 @@ describe("AdminGamesView", () => {
       .trigger("click");
     expect(routerMock.push).toHaveBeenCalledWith("/games/1");
 
-    // Remove with confirmation.
+    // Remove with confirmation dialog.
+    const removeDialog = () => wrapper.findAll(".el-dialog").find((d) => d.text().includes("移除游戏登记"))!;
     await rowFor("Alpha")
       .findAll("button")
       .find((b) => b.text().trim() === "移除")!
+      .trigger("click");
+    await flushPromises();
+    await removeDialog()
+      .findAll("button")
+      .find((b) => b.text().trim() === "移除登记")!
       .trigger("click");
     await flushPromises();
     expect(mockedApi).toHaveBeenCalledWith("/admin/games/1", { method: "DELETE" });
     expect(success).toHaveBeenCalledWith("已移除游戏登记");
     expect(gameRows().every((r) => !r.text().includes("Alpha"))).toBe(true);
 
-    // Cancelled confirm does not call API.
-    confirm.mockRejectedValueOnce("cancel" as any);
+    // Cancelled remove dialog does not call API.
     await rowFor("Beta")
       .findAll("button")
       .find((b) => b.text().trim() === "移除")!
       .trigger("click");
     await flushPromises();
+    await removeDialog()
+      .findAll("button")
+      .find((b) => b.text().trim() === "取消")!
+      .trigger("click");
+    await flushPromises();
+    expect(mockedApi).not.toHaveBeenCalledWith("/admin/games/2", { method: "DELETE" });
 
     // Failure paths.
     mockedApi.mockRejectedValueOnce(new Error("toggle failed"));
@@ -264,6 +276,11 @@ describe("AdminGamesView", () => {
     await rowFor("Pack Game")
       .findAll("button")
       .find((b) => b.text().trim() === "移除")!
+      .trigger("click");
+    await flushPromises();
+    await removeDialog()
+      .findAll("button")
+      .find((b) => b.text().trim() === "移除登记")!
       .trigger("click");
     await flushPromises();
     expect(errorToast).toHaveBeenCalledWith("remove failed");

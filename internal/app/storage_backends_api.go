@@ -89,7 +89,7 @@ func (a *App) backendGameCounts() map[int64]int {
 
 func (a *App) handleAdminStorageBackends(w http.ResponseWriter, r *http.Request, admin User, rest string) {
 	rest = strings.Trim(rest, "/")
-	if rest == "default" {
+	if rest == "default" || rest == "primary" {
 		if r.Method == http.MethodPut || r.Method == http.MethodPost {
 			a.setDefaultStorageBackend(w, r, admin)
 			return
@@ -149,10 +149,11 @@ func (a *App) listStorageBackends(w http.ResponseWriter) {
 		}
 		v := a.backendView(rec, cfg, counts[rec.ID])
 		v.IsDefault = defaultID > 0 && rec.ID == defaultID
+		v.IsPrimary = v.IsDefault
 		views = append(views, v)
 	}
 	writeJSON(w, 200, map[string]any{
-		"backends": views, "default_backend_id": defaultID,
+		"backends": views, "default_backend_id": defaultID, "primary_backend_id": defaultID,
 		"storage_secrets_key_source": a.secretCipher.source, "storage_secrets_key_fingerprint": a.secretCipher.fingerprint,
 	})
 }
@@ -186,15 +187,15 @@ func (a *App) setDefaultStorageBackend(w http.ResponseWriter, r *http.Request, a
 		}
 	}
 	if err := a.setDefaultStorageBackendID(id); err != nil {
-		writeError(w, 500, "保存默认存储后端失败")
+		writeError(w, 500, "保存主存储后端失败")
 		return
 	}
-	detail := "清除默认存储后端"
+	detail := "清除主存储后端"
 	if id > 0 {
-		detail = "设置默认存储后端：" + a.backendName(id)
+		detail = "设置主存储后端：" + a.backendName(id)
 	}
 	a.audit(r, &admin, "", "storage_backend_default", detail)
-	writeJSON(w, 200, map[string]any{"default_backend_id": id})
+	writeJSON(w, 200, map[string]any{"default_backend_id": id, "primary_backend_id": id})
 }
 
 func (a *App) backendNameTaken(name string, exceptID int64) (bool, error) {

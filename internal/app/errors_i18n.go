@@ -390,6 +390,26 @@ var errorTranslations = map[string]string{
 	`切换存储源失败`:                               `Failed to switch storage source`,
 	`不能删除当前正在使用的存储源`:                        `The active storage source cannot be deleted`,
 	`删除存储源失败`:                               `Failed to delete storage source`,
+	`保存主存储后端失败`:                             `Failed to save the primary storage backend`,
+	`未设置主存储后端`:                              `No primary storage backend is configured`,
+	`不能删除主存储根目录`:                            `The primary storage root cannot be deleted`,
+	`读取游戏引用失败`:                              `Failed to load game references`,
+	`源路径不能为空`:                               `Source path is required`,
+	`目标路径不能为空`:                              `Target path is required`,
+	`不能移动到自身或其子目录`:                          `Cannot move into itself or its own subdirectory`,
+	`读取游戏存储源失败`:                             `Failed to load game storage sources`,
+	`保存存储切换失败`:                              `Failed to save the storage switch`,
+	`更新游戏路径失败`:                              `Failed to update game paths`,
+	`该游戏不在主存储后端上`:                           `This game is not on the primary storage backend`,
+	`无法确定主存储路径`:                             `Cannot determine the primary storage path`,
+	`上传的游戏引擎与当前游戏不一致`:                       `The uploaded game engine does not match this game`,
+	`无法分配压缩包目标路径`:                           `Failed to allocate a pack target path`,
+	`文件或目录不存在`:                              `File or folder not found`,
+	`路径必须位于主存储后端根目录内`:                       `Path must be inside the primary storage backend root`,
+	`不是本地主存储后端`:                             `Not a local primary storage backend`,
+	`源路径和目标路径相同`:                            `Source and target paths are the same`,
+	`目标路径已存在`:                               `Target path already exists`,
+	`源文件或目录不存在`:                             `Source file or folder not found`,
 }
 
 type errorPrefix struct{ zh, en string }
@@ -425,6 +445,9 @@ var errorPrefixes = []errorPrefix{
 	{`目标对象路径与其他游戏的对象前缀重叠：`, `Target object path overlaps another game's object prefix: `},
 	{`目标路径已被其他游戏占用：`, `Target path is already used by another game: `},
 	{`无法切换到该存储源：`, `Cannot switch to this storage source: `},
+	{`该路径仍被游戏使用，无法删除：`, `This path is still used by games and cannot be deleted: `},
+	{`该存储位置仍被其他游戏引用，无法删除文件：`, `This storage location is still referenced by other games; files cannot be deleted: `},
+	{`新内容校验失败：`, `New content verification failed: `},
 }
 
 type errorPattern struct {
