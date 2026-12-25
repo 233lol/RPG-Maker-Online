@@ -123,6 +123,56 @@ func TestParseDLsite(t *testing.T) {
 	}
 }
 
+func TestParseDLsiteChineseLabels(t *testing.T) {
+	body := []byte(`<html><head>
+	<script type="application/ld+json">{"@context":"https://schema.org","@type":"Product","name":"中文作品","description":"中文简介","sku":"RJ123456","brand":{"@type":"Brand","name":""}}</script>
+	</head><body>
+	<dt class="c-productInfo__key">社团名</dt><dd class="c-productInfo__value">测试社团</dd>
+	<dt class="c-productInfo__key">发售日</dt><dd class="c-productInfo__value">2013年10月15日</dd>
+	<dt class="c-productInfo__key">作品形式</dt><dd class="c-productInfo__value"><a class="tag">漫画</a></dd>
+	<dt class="c-productInfo__key">分类</dt><dd class="c-productInfo__value"><a class="tag">亲热/甜蜜</a><a class="tag">处女</a></dd>
+	</body></html>`)
+	target := "https://www.dlsite.com/maniax/work/=/product_id/RJ123456.html?locale=zh_CN"
+	meta, err := parseDLsite(body, "RJ123456", target)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if meta.Title != "中文作品" || meta.Developer != "测试社团" || meta.ReleaseDate != "2013-10-15" {
+		t.Fatalf("metadata = %+v", meta)
+	}
+	if strings.Join(meta.Tags, ",") != "亲热/甜蜜,处女,漫画" {
+		t.Fatalf("tags = %v", meta.Tags)
+	}
+}
+
+func TestFetchDLsiteForcesChineseLocale(t *testing.T) {
+	var gotURL string
+	f := &Fetcher{
+		Client: &http.Client{Transport: roundTripFunc(func(r *http.Request) (*http.Response, error) {
+			gotURL = r.URL.String()
+			return &http.Response{
+				StatusCode: 200,
+				Header:     http.Header{"Content-Type": []string{"text/html"}},
+				Body: io.NopCloser(strings.NewReader(
+					`<script type="application/ld+json">{"@type":"Product","name":"中文作品","brand":{"name":"社团"}}</script>`,
+				)),
+				Request: r,
+			}, nil
+		})},
+	}
+	for _, raw := range []string{
+		"https://www.dlsite.com/maniax/work/=/product_id/RJ123456.html",
+		"https://www.dlsite.com/maniax/work/=/product_id/RJ123456.html?locale=ja",
+	} {
+		if _, err := f.Fetch(context.Background(), raw); err != nil {
+			t.Fatalf("fetch %q: %v", raw, err)
+		}
+		if !strings.Contains(gotURL, "locale=zh_CN") || strings.Contains(gotURL, "locale=ja") {
+			t.Fatalf("fetch %q requested %q, want locale=zh_CN", raw, gotURL)
+		}
+	}
+}
+
 func TestFetcherUsesConfiguredClientAndValidatesProxy(t *testing.T) {
 	var gotURL, gotUA string
 	f := &Fetcher{

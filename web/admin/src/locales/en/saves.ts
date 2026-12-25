@@ -155,5 +155,7 @@ export const enSaves: Record<string, string> = {
   "例如：某社团 / 某工作室": "e.g. Circle / Studio",
   "例如：2024-05-01": "e.g. 2024-05-01",
   来源页面: "Source page",
+  展开全部: "Show more",
+  收起: "Show less",
   "覆盖或恢复会保留历史版本（每文件最近 {n} 个）。": "Overwriting or restoring keeps revisions (latest {n} per file).",
 };

@@ -436,15 +436,17 @@ function initialOf(g: GameSummary): string {
   font-size: 12px;
 }
 .continue-row {
-  display: grid;
-  grid-template-columns: repeat(auto-fit, minmax(260px, 1fr));
+  display: flex;
+  flex-wrap: wrap;
   gap: 10px;
 }
 .continue-card {
   display: flex;
   align-items: center;
   gap: 10px;
-  padding: 9px 10px;
+  flex: 1 1 320px;
+  max-width: 480px;
+  padding: 9px 12px;
   border-radius: 12px;
   border: 1px solid var(--line);
   background: var(--surface-1);
@@ -511,17 +513,32 @@ function initialOf(g: GameSummary): string {
   align-items: center;
   gap: 6px;
 }
+.continue-actions .launch-form {
+  flex: none;
+  width: 100%;
+}
+.continue-actions .play-btn {
+  flex: none;
+  width: 100%;
+  height: 36px;
+  font-size: 13px;
+  white-space: nowrap;
+}
 .continue-actions .manage-btn {
   display: none;
+  width: 100%;
+  height: 36px;
+  padding: 0 10px;
+  font-size: 12.5px;
 }
 @media (min-width: 640px) {
   .continue-actions {
+    width: 112px;
     flex-direction: column;
     align-items: stretch;
   }
   .continue-actions .manage-btn {
-    display: block;
-    text-align: center;
+    display: inline-flex;
   }
 }
 .head-actions {

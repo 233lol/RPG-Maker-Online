@@ -379,7 +379,17 @@ func decodeInfoboxValues(raw json.RawMessage) []string {
 }
 
 func (f *Fetcher) fetchDLsite(ctx context.Context, client *http.Client, id, target string) (Result, error) {
-	req, err := http.NewRequestWithContext(ctx, http.MethodGet, target, nil)
+	// DLsite chooses the page language from the locale query parameter rather
+	// than Accept-Language; force Simplified Chinese so metadata and tags come
+	// back localized even when the pasted URL has no locale or a different one.
+	reqURL := target
+	if u, err := url.Parse(target); err == nil {
+		q := u.Query()
+		q.Set("locale", "zh_CN")
+		u.RawQuery = q.Encode()
+		reqURL = u.String()
+	}
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, reqURL, nil)
 	if err != nil {
 		return Result{}, err
 	}
@@ -454,15 +464,15 @@ func parseDLsite(body []byte, id, target string) (Result, error) {
 	}
 	brand := cleanInline(product.Brand.Name)
 	if brand == "" {
-		brand = dlsiteInfoText(body, "サークル名", "ブランド", "サークル")
+		brand = dlsiteInfoText(body, "サークル名", "ブランド", "サークル", "社团名", "社團名")
 	}
-	release := normalizeDate(dlsiteInfoText(body, "販売日", "配信開始日", "発売日", "販売開始日"))
+	release := normalizeDate(dlsiteInfoText(body, "販売日", "配信開始日", "発売日", "販売開始日", "发售日", "發售日"))
 	var tagNames []string
-	for _, key := range []string{"ジャンル", "作品形式"} {
+	for _, key := range []string{"ジャンル", "分类", "分類", "作品形式"} {
 		tagNames = append(tagNames, dlsiteInfoLinks(body, key)...)
 	}
 	if len(tagNames) == 0 {
-		if genres := strings.TrimSpace(dlsiteInfoText(body, "ジャンル")); genres != "" {
+		if genres := strings.TrimSpace(dlsiteInfoText(body, "ジャンル", "分类", "分類")); genres != "" {
 			tagNames = strings.Fields(genres)
 		}
 	}

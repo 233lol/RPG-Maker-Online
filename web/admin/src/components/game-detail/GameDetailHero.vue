@@ -1,6 +1,6 @@
 <script setup lang="ts">
-import { computed } from "vue";
-import { Clock, Download, Edit, Files, Star, StarFilled, VideoPlay } from "@element-plus/icons-vue";
+import { computed, ref, watch } from "vue";
+import { ArrowDown, ArrowUp, Clock, Download, Edit, Files, Star, StarFilled, VideoPlay } from "@element-plus/icons-vue";
 import type { GameDetail } from "../../types";
 import { t } from "../../i18n";
 import { formatBytes, formatDateTime, formatDuration } from "../../format";
@@ -21,6 +21,19 @@ const emit = defineEmits<{
 
 const activeSaves = computed(() => (props.detail.saves || []).filter((s) => !s.deleted));
 const totalBytes = computed(() => activeSaves.value.reduce((sum, s) => sum + s.size, 0));
+
+const descExpanded = ref(false);
+const descriptionText = computed(() => props.detail.game.description || "");
+const descLong = computed(() => {
+  const text = descriptionText.value;
+  return text.length > 240 || text.split("\n").length > 5;
+});
+watch(
+  () => props.id,
+  () => {
+    descExpanded.value = false;
+  },
+);
 </script>
 
 <template>
@@ -69,7 +82,19 @@ const totalBytes = computed(() => activeSaves.value.reduce((sum, s) => sum + s.s
         >
       </div>
       <h1>{{ detail.game.name }}</h1>
-      <p class="hero-desc">{{ detail.game.description || t("这个游戏还没有简介。管理员可以在游戏详情中补充介绍和标签。") }}</p>
+      <p class="hero-desc" :class="{ collapsed: descLong && !descExpanded }">
+        {{ descriptionText || t("这个游戏还没有简介。管理员可以在游戏详情中补充介绍和标签。") }}
+      </p>
+      <button
+        v-if="descLong"
+        type="button"
+        class="desc-toggle"
+        :aria-expanded="descExpanded"
+        @click="descExpanded = !descExpanded"
+      >
+        <span>{{ descExpanded ? t("收起") : t("展开全部") }}</span>
+        <el-icon><ArrowUp v-if="descExpanded" /><ArrowDown v-else /></el-icon>
+      </button>
       <div v-if="detail.game.developer || detail.game.publisher || detail.game.release_date || detail.game.source_url" class="hero-meta">
         <span v-if="detail.game.developer"
           ><em>{{ t("制作厂商") }}</em
@@ -252,6 +277,28 @@ const totalBytes = computed(() => activeSaves.value.reduce((sum, s) => sum + s.s
   line-height: 1.75;
   max-width: 780px;
   white-space: pre-line;
+  word-break: break-word;
+}
+.hero-desc.collapsed {
+  display: -webkit-box;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 4;
+  overflow: hidden;
+}
+.desc-toggle {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  margin-top: 4px;
+  padding: 2px 0;
+  border: 0;
+  background: transparent;
+  color: var(--accent-2);
+  font: 500 12.5px var(--font);
+  cursor: pointer;
+}
+.desc-toggle:hover {
+  text-decoration: underline;
 }
 .hero-meta {
   display: flex;
