@@ -8,7 +8,8 @@
 ├─ internal/
 │  ├─ app/                             主应用包（业务源码与测试）
 │  │  ├─ server.go / config.go / client_ip.go     入口、配置、Host 路由、SPA 服务与客户端 IP 解析
-│  │  ├─ store.go                                 核心存储、SQLite/PostgreSQL 架构与迁移、用户与内容块
+│  │  ├─ store.go                                 核心存储、SQLite/PostgreSQL 连接、用户与内容块
+│  │  ├─ migrations.go                            版本化数据库迁移（schema_migrations 表与有序迁移列表）
 │  │  ├─ store_postgres.go                        PostgreSQL 驱动、? 占位符转换与 DDL 适配
 │  │  ├─ backup.go                                在线备份/恢复、自动备份、S3 异地备份与状态
 │  │  ├─ backup_crypto.go                         加密备份容器（Argon2id + 分块 AES-256-GCM）
