@@ -65,6 +65,7 @@ type gameCatalogImportResult struct {
 	Updated int      `json:"updated"`
 	Skipped int      `json:"skipped"`
 	Failed  int      `json:"failed"`
+	DryRun  bool     `json:"dry_run,omitempty"`
 	Errors  []string `json:"errors"`
 }
 
@@ -141,6 +142,7 @@ func (a *App) handleGameCatalogImport(w http.ResponseWriter, r *http.Request, ad
 	var raw struct {
 		Format  string                   `json:"format"`
 		Version int                      `json:"version"`
+		DryRun  bool                     `json:"dry_run"`
 		Games   []gameCatalogImportEntry `json:"games"`
 	}
 	if err := json.Unmarshal(body, &raw); err != nil {
@@ -159,7 +161,7 @@ func (a *App) handleGameCatalogImport(w http.ResponseWriter, r *http.Request, ad
 		writeError(w, 400, "请提供 1-1000 个游戏条目")
 		return
 	}
-	result := gameCatalogImportResult{Errors: []string{}}
+	result := gameCatalogImportResult{Errors: []string{}, DryRun: raw.DryRun}
 	updatedNames := []string{}
 	for i, entry := range raw.Games {
 		key := strings.TrimSpace(entry.Key)
@@ -263,6 +265,10 @@ func (a *App) handleGameCatalogImport(w http.ResponseWriter, r *http.Request, ad
 			}
 			b, _ := json.Marshal(entry.RuntimeConfig)
 			runtimeRaw = string(b)
+		}
+		if raw.DryRun {
+			result.Updated++
+			continue
 		}
 		existingTags, _ := a.store.GameTagsFor(g)
 		newLocalized := existingTags

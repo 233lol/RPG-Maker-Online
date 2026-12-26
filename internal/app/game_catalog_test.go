@@ -102,6 +102,28 @@ func TestGameCatalogExportImport(t *testing.T) {
 	}
 	res.Body.Close()
 
+	// Dry-run import validates and reports counts without modifying data.
+	dryDoc := map[string]any{
+		"format": gameCatalogFormat, "version": gameCatalogVersion, "dry_run": true,
+		"games": []any{
+			map[string]any{"key": g.Key, "name": "Should Not Apply"},
+			map[string]any{"key": "missing-key", "name": "Nope"},
+		},
+	}
+	res = env.request(http.MethodPost, "localhost", "/api/v1/admin/games/catalog/import", jsonBody(t, dryDoc), []*http.Cookie{env.cookie}, extraJSONHeaders)
+	if res.StatusCode != 200 {
+		t.Fatalf("dry-run import status=%d body=%s", res.StatusCode, readBody(t, res))
+	}
+	var dryResult gameCatalogImportResult
+	mustJSON(t, res, &dryResult)
+	if !dryResult.DryRun || dryResult.Updated != 1 || dryResult.Failed != 1 {
+		t.Fatalf("dry-run result = %+v", dryResult)
+	}
+	afterDry, _ := env.store.GetGame(g.ID)
+	if afterDry.Name != "Renamed Game" {
+		t.Fatalf("dry-run modified game name: %s", afterDry.Name)
+	}
+
 	// Re-export reflects the imported metadata.
 	res = env.request(http.MethodGet, "localhost", "/api/v1/admin/games/catalog/export", nil, []*http.Cookie{env.cookie}, nil)
 	if res.StatusCode != 200 {
