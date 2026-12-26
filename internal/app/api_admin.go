@@ -164,6 +164,8 @@ func (a *App) apiAdmin(w http.ResponseWriter, r *http.Request) {
 		a.handleGameCatalogImport(w, r, u)
 	case rest == "games/trash" && r.Method == http.MethodGet:
 		a.handleAdminGameTrash(w, r)
+	case rest == "games/trash/batch" && r.Method == http.MethodPost:
+		a.handleAdminGameTrashBatch(w, r, u)
 	case rest == "groups" || strings.HasPrefix(rest, "groups/"):
 		a.handleAdminGroups(w, r, u, strings.Trim(strings.TrimPrefix(rest, "groups"), "/"))
 	case rest == "games" && r.Method == http.MethodPost:

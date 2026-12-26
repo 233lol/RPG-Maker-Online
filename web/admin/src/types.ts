@@ -232,6 +232,8 @@ export interface TrashGame {
   name: string;
   engine: string;
   storage_kind: string;
+  root_path?: string;
+  root_exists?: boolean | null;
   deleted_at: number;
   save_count: number;
   save_bytes: number;

@@ -4,7 +4,9 @@ import (
 	"database/sql"
 	"errors"
 	"net/http"
+	"os"
 	"strconv"
+	"strings"
 	"time"
 )
 
@@ -15,6 +17,8 @@ type TrashGame struct {
 	Name        string `json:"name"`
 	Engine      string `json:"engine"`
 	StorageKind string `json:"storage_kind"`
+	RootPath    string `json:"root_path,omitempty"`
+	RootExists  *bool  `json:"root_exists,omitempty"`
 	DeletedAt   int64  `json:"deleted_at"`
 	SaveCount   int64  `json:"save_count"`
 	SaveBytes   int64  `json:"save_bytes"`
@@ -83,7 +87,7 @@ func (s *Store) PurgeTrashedGame(id int64) error {
 // ListTrashedGames returns soft-deleted games, newest deletion first.
 func (s *Store) ListTrashedGames() ([]TrashGame, error) {
 	rows, err := s.rdb().Query(`
-		SELECT g.id, g.key, g.name, g.engine, g.storage_kind, g.deleted_at,
+		SELECT g.id, g.key, g.name, g.engine, g.storage_kind, g.root_path, g.deleted_at,
 		       (SELECT COUNT(*) FROM save_files sf WHERE sf.game_id=g.id AND sf.deleted_at IS NULL),
 		       (SELECT COALESCE(SUM(size),0) FROM save_files sf WHERE sf.game_id=g.id AND sf.deleted_at IS NULL)
 		FROM games g WHERE g.deleted_at>0 ORDER BY g.deleted_at DESC, g.id DESC`)
@@ -94,7 +98,7 @@ func (s *Store) ListTrashedGames() ([]TrashGame, error) {
 	out := []TrashGame{}
 	for rows.Next() {
 		var t TrashGame
-		if err := rows.Scan(&t.ID, &t.Key, &t.Name, &t.Engine, &t.StorageKind, &t.DeletedAt, &t.SaveCount, &t.SaveBytes); err != nil {
+		if err := rows.Scan(&t.ID, &t.Key, &t.Name, &t.Engine, &t.StorageKind, &t.RootPath, &t.DeletedAt, &t.SaveCount, &t.SaveBytes); err != nil {
 			return nil, err
 		}
 		t.StorageKind = normalizeStorageKind(t.StorageKind)
@@ -136,6 +140,56 @@ func (a *App) PurgeExpiredTrash(at time.Time) (int, error) {
 	return purged, nil
 }
 
+// handleAdminGameTrashBatch restores or permanently purges multiple trashed
+// games in one request.
+func (a *App) handleAdminGameTrashBatch(w http.ResponseWriter, r *http.Request, admin User) {
+	if r.Method != http.MethodPost {
+		writeError(w, 405, "method not allowed")
+		return
+	}
+	var req struct {
+		IDs    []int64 `json:"ids"`
+		Action string  `json:"action"`
+	}
+	if err := readJSON(r, &req); err != nil {
+		writeError(w, 400, "请求格式错误")
+		return
+	}
+	if len(req.IDs) == 0 || len(req.IDs) > 500 {
+		writeError(w, 400, "请选择 1-500 个游戏")
+		return
+	}
+	done := 0
+	failed := []int64{}
+	switch req.Action {
+	case "restore":
+		for _, id := range req.IDs {
+			if err := a.store.RestoreGame(id); err != nil {
+				failed = append(failed, id)
+				continue
+			}
+			done++
+		}
+		a.clearGameCaches()
+		a.audit(r, &admin, "", "game_restore", "批量从回收站恢复游戏 "+strconv.Itoa(done)+" 个")
+	case "purge":
+		for _, id := range req.IDs {
+			if err := a.store.PurgeTrashedGame(id); err != nil {
+				failed = append(failed, id)
+				continue
+			}
+			a.DeleteGameContentBackupFiles(id)
+			done++
+		}
+		a.clearGameCaches()
+		a.audit(r, &admin, "", "game_purge", "批量彻底删除回收站游戏 "+strconv.Itoa(done)+" 个")
+	default:
+		writeError(w, 400, "无效的批量操作")
+		return
+	}
+	writeJSON(w, 200, map[string]any{"updated": done, "failed": failed})
+}
+
 func (a *App) handleAdminGameTrash(w http.ResponseWriter, r *http.Request) {
 	if r.Method != http.MethodGet {
 		writeError(w, 405, "method not allowed")
@@ -145,6 +199,16 @@ func (a *App) handleAdminGameTrash(w http.ResponseWriter, r *http.Request) {
 	if err != nil {
 		writeError(w, 500, "读取回收站失败")
 		return
+	}
+	for i := range games {
+		root := strings.TrimSpace(games[i].RootPath)
+		lower := strings.ToLower(root)
+		if root == "" || strings.HasPrefix(lower, "s3://") || strings.HasPrefix(lower, "smb://") || isSMBRootPath(root) {
+			continue
+		}
+		_, statErr := os.Stat(root)
+		exists := statErr == nil
+		games[i].RootExists = &exists
 	}
 	writeJSON(w, 200, map[string]any{"games": games})
 }

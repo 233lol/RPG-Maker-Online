@@ -417,6 +417,11 @@ export const enAdmin: Record<string, string> = {
   "开放开始时间（留空不限制）": "Availability start (empty = no limit)",
   "开放结束时间（留空不限制）": "Availability end (empty = no limit)",
   重复内容: "Duplicate content",
+  清空回收站: "Empty recycle bin",
+  "确定彻底删除回收站中的全部 {n} 个游戏吗？此操作无法恢复。":
+    "Permanently delete all {n} games in the recycle bin? This cannot be undone.",
+  已清空回收站: "Recycle bin emptied",
+  源文件可能已丢失: "Source files may be missing",
   最近扫描任务: "Recent scan jobs",
   "找到 {n} 个": "{n} found",
   与最新对比: "Compare with latest",

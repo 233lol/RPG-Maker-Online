@@ -451,6 +451,29 @@ async function purgeTrashed(g: TrashGame) {
   }
 }
 
+async function emptyTrash() {
+  if (!trashGames.value.length) return;
+  try {
+    await ElMessageBox.confirm(
+      t("确定彻底删除回收站中的全部 {n} 个游戏吗？此操作无法恢复。", { n: trashGames.value.length }),
+      t("清空回收站"),
+      { type: "warning", confirmButtonText: t("清空回收站"), cancelButtonText: t("取消"), confirmButtonClass: "el-button--danger" }
+    );
+  } catch {
+    return;
+  }
+  try {
+    await api("/admin/games/trash/batch", {
+      method: "POST",
+      body: { ids: trashGames.value.map((g) => g.id), action: "purge" },
+    });
+    ElMessage.success(t("已清空回收站"));
+    await loadTrash();
+  } catch (e: any) {
+    ElMessage.error(e?.message || t("删除失败"));
+  }
+}
+
 onMounted(() => {
   void loadGames();
   void loadPrimaryBackend();
@@ -778,6 +801,7 @@ defineExpose({ reload: loadGames });
           <template #default="{ row }">
             <div class="game-link">{{ row.name }}</div>
             <div class="game-key mono">{{ row.key }}</div>
+            <div v-if="row.root_exists === false" class="trash-missing">{{ t("源文件可能已丢失") }}</div>
           </template>
         </el-table-column>
         <el-table-column :label="t('存档')" width="120">
@@ -801,6 +825,10 @@ defineExpose({ reload: loadGames });
         <div class="state-title">{{ t("回收站是空的") }}</div>
       </div>
     </div>
+    <template #footer>
+      <el-button v-if="trashGames.length" type="danger" plain @click="emptyTrash">{{ t("清空回收站") }}</el-button>
+      <el-button @click="trashVisible = false">{{ t("关闭") }}</el-button>
+    </template>
   </el-dialog>
 
   <el-dialog v-model="removeDialogVisible" :title="t('移除游戏登记')" width="min(520px, 94vw)">
@@ -866,6 +894,10 @@ section {
   grid-template-columns: repeat(2, minmax(0, 1fr));
   gap: 8px;
   width: 100%;
+}
+.trash-missing {
+  color: var(--warn-text);
+  font-size: 11px;
 }
 .health-cell {
   display: flex;
