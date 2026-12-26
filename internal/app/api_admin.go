@@ -659,6 +659,7 @@ func (a *App) handleAdminBatchGames(w http.ResponseWriter, r *http.Request, admi
 		ContentCheckFiles *[]string `json:"content_check_files"`
 		FetchMetadata     bool      `json:"fetch_metadata"`
 		CoverAction       string    `json:"cover_action"`
+		CoverAspect       string    `json:"cover_aspect"`
 	}
 	if err := readJSON(r, &req); err != nil {
 		writeError(w, 400, "请求格式错误")
@@ -702,12 +703,22 @@ func (a *App) handleAdminBatchGames(w http.ResponseWriter, r *http.Request, admi
 		return
 	}
 	coverAction := strings.ToLower(strings.TrimSpace(req.CoverAction))
-	if coverAction != "" && coverAction != "clear" {
+	if coverAction != "" && coverAction != "clear" && coverAction != "fill" && coverAction != "crop" {
 		writeError(w, 400, "无效的封面操作")
 		return
 	}
+	coverAspect := strings.TrimSpace(req.CoverAspect)
+	if coverAction == "crop" {
+		if coverAspect == "" {
+			coverAspect = "3:4"
+		}
+		if _, err := parseCoverAspect(coverAspect); err != nil {
+			writeError(w, 400, "无效的封面裁剪比例")
+			return
+		}
+	}
 	hasFieldUpdate := req.Enabled != nil || strings.TrimSpace(req.TagsAdd) != "" || strings.TrimSpace(req.TagsRem) != "" ||
-		req.ClearTags || accessMode != "" || hasRuntimeUpdate || coverAction == "clear"
+		req.ClearTags || accessMode != "" || hasRuntimeUpdate || coverAction != ""
 	if !hasFieldUpdate && !req.Refresh && !req.HealthCheck && !req.FetchMetadata {
 		writeError(w, 400, "没有需要修改的内容")
 		return
@@ -732,6 +743,7 @@ func (a *App) handleAdminBatchGames(w http.ResponseWriter, r *http.Request, admi
 			continue
 		}
 		found++
+		itemErr := ""
 		if hasFieldUpdate {
 			existingTags, _ := a.store.GameTagsFor(g)
 			enabled := g.Enabled
@@ -767,6 +779,19 @@ func (a *App) handleAdminBatchGames(w http.ResponseWriter, r *http.Request, admi
 					return
 				}
 				a.clearGameCaches()
+			}
+			if coverAction == "fill" {
+				ctx, cancel := context.WithTimeout(r.Context(), 45*time.Second)
+				err := a.fillGameCover(ctx, g)
+				cancel()
+				if err != nil {
+					itemErr = err.Error()
+				}
+			}
+			if coverAction == "crop" {
+				if err := a.cropGameCover(g, coverAspect); err != nil {
+					itemErr = err.Error()
+				}
 			}
 			if hasRuntimeUpdate {
 				cfg := parseRuntimeConfig(g.RuntimeConfig)
@@ -805,7 +830,6 @@ func (a *App) handleAdminBatchGames(w http.ResponseWriter, r *http.Request, admi
 				}
 			}
 		}
-		itemErr := ""
 		if req.Refresh {
 			if _, err := a.RefreshGame(g.ID); err != nil {
 				itemErr = a.batchGameOpError(err)

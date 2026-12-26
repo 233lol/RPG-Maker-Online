@@ -60,7 +60,8 @@ const batchForm = reactive({
   refresh: false,
   healthCheck: false,
   fetchMetadata: false,
-  clearCover: false,
+  coverAction: "" as "" | "clear" | "fill" | "crop",
+  coverAspect: "3:4",
   availableFrom: null as number | null,
   availableUntil: null as number | null,
   saveQuotaMB: 0,
@@ -113,7 +114,8 @@ function openBatchDialog(rows: GameSummary[]) {
   batchForm.refresh = false;
   batchForm.healthCheck = false;
   batchForm.fetchMetadata = false;
-  batchForm.clearCover = false;
+  batchForm.coverAction = "";
+  batchForm.coverAspect = "3:4";
   batchForm.availableFrom = null;
   batchForm.availableUntil = null;
   batchForm.saveQuotaMB = 0;
@@ -136,7 +138,7 @@ async function submitBatch() {
     !batchForm.refresh &&
     !batchForm.healthCheck &&
     !batchForm.fetchMetadata &&
-    !batchForm.clearCover &&
+    !batchForm.coverAction &&
     !batchForm.availableFrom &&
     !batchForm.availableUntil &&
     !batchForm.saveQuotaMB &&
@@ -163,7 +165,10 @@ async function submitBatch() {
     if (batchForm.refresh) body.refresh = true;
     if (batchForm.healthCheck) body.health_check = true;
     if (batchForm.fetchMetadata) body.fetch_metadata = true;
-    if (batchForm.clearCover) body.cover_action = "clear";
+    if (batchForm.coverAction) {
+      body.cover_action = batchForm.coverAction;
+      if (batchForm.coverAction === "crop") body.cover_aspect = batchForm.coverAspect;
+    }
     if (batchForm.availableFrom) body.available_from = Math.floor(Number(batchForm.availableFrom) / 1000);
     if (batchForm.availableUntil) body.available_until = Math.floor(Number(batchForm.availableUntil) / 1000);
     if (batchForm.saveQuotaMB) body.save_quota_mb = batchForm.saveQuotaMB;
@@ -890,7 +895,20 @@ defineExpose({ reload: loadGames });
         <el-checkbox v-model="batchForm.refresh">{{ t("刷新游戏信息") }}</el-checkbox>
         <el-checkbox v-model="batchForm.healthCheck">{{ t("执行健康检查") }}</el-checkbox>
         <el-checkbox v-model="batchForm.fetchMetadata">{{ t("抓取元数据（按来源链接）") }}</el-checkbox>
-        <el-checkbox v-model="batchForm.clearCover">{{ t("清除封面") }}</el-checkbox>
+      </el-form-item>
+      <el-form-item :label="t('封面处理')">
+        <el-radio-group v-model="batchForm.coverAction" size="small">
+          <el-radio-button value="">{{ t("不修改") }}</el-radio-button>
+          <el-radio-button value="clear">{{ t("清除") }}</el-radio-button>
+          <el-radio-button value="fill">{{ t("补全") }}</el-radio-button>
+          <el-radio-button value="crop">{{ t("裁剪") }}</el-radio-button>
+        </el-radio-group>
+        <el-select v-if="batchForm.coverAction === 'crop'" v-model="batchForm.coverAspect" size="small" style="width: 96px; margin-left: 8px">
+          <el-option value="3:4" label="3:4" />
+          <el-option value="1:1" label="1:1" />
+          <el-option value="4:3" label="4:3" />
+          <el-option value="16:9" label="16:9" />
+        </el-select>
       </el-form-item>
     </el-form>
     <template #footer>

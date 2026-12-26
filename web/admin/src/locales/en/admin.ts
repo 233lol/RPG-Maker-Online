@@ -491,6 +491,10 @@ export const enAdmin: Record<string, string> = {
   "游戏级默认运行偏好 JSON 对象，例如设置 touch、layout、touchScale；留空清除":
     "Game-level default runtime preferences JSON object, e.g. touch, layout, touchScale; leave empty to clear",
   "默认运行偏好必须是 JSON 对象": "Default runtime preferences must be a JSON object",
+  封面处理: "Cover action",
+  清除: "Clear",
+  补全: "Auto-fill",
+  裁剪: "Crop",
   任意两版本对比: "Compare any two versions",
   基准版本: "Base version",
   目标版本: "Target version",
