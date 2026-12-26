@@ -472,4 +472,20 @@ export const enAdmin: Record<string, string> = {
   "禁用内置作弊 UI": "Disable built-in cheat UI",
   允许: "Allow",
   "清空自定义内容检查文件": "Clear custom content check files",
+  "勾选要导入的游戏条目，失败或未匹配的条目不可选择。":
+    "Select the entries to import; failed or unmatched entries cannot be selected.",
+  匹配方式: "Match method",
+  导入所选: "Import selected",
+  "将把所选 {n} 个条目的元数据写入匹配到的游戏，不会修改游戏文件与存档。":
+    "Metadata from the {n} selected entries will be written to the matched games. Game files and saves are untouched.",
+  "将更新 {n} 个游戏的元数据（名称、简介、标签、访问权限、运行配置等），不会修改游戏文件与存档。优先按 Key 匹配，失败时按目录名、游戏名或内容指纹兜底匹配。":
+    "Update metadata (name, description, tags, access, runtime config, etc.) for {n} games without touching game files or saves. Matching tries Key first, then falls back to directory name, game name, or content fingerprint.",
+  差异: "Differences",
+  "按 Key": "By Key",
+  按内容指纹: "By content fingerprint",
+  按游戏名: "By game name",
+  按目录名: "By directory name",
+  无变化: "No changes",
+  未匹配: "Not matched",
+  请勾选要导入的游戏: "Select games to import",
 };

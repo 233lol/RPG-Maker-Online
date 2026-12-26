@@ -62,6 +62,29 @@ const restoring = ref(false);
 const catalogInput = ref<HTMLInputElement | null>(null);
 const importingCatalog = ref(false);
 const catalogDryRun = ref(false);
+interface CatalogImportItem {
+  index: number;
+  key: string;
+  name: string;
+  matched_game_id?: number;
+  matched_game_name?: string;
+  matched_by?: string;
+  ok: boolean;
+  error?: string;
+  fields?: { field: string; old: string; new: string }[];
+}
+interface CatalogImportResponse {
+  updated: number;
+  skipped: number;
+  failed: number;
+  dry_run?: boolean;
+  errors: string[];
+  items?: CatalogImportItem[];
+}
+const catalogPreviewVisible = ref(false);
+const catalogPreviewSource = ref<any>(null);
+const catalogPreviewItems = ref<CatalogImportItem[]>([]);
+const catalogSelectedIndexes = ref<number[]>([]);
 
 function exportCatalog() {
   window.location.href = "/api/v1/admin/games/catalog/export";
@@ -70,6 +93,38 @@ function exportCatalog() {
 function pickCatalog(dryRun = false) {
   catalogDryRun.value = dryRun;
   catalogInput.value?.click();
+}
+
+function catalogMatchLabel(by?: string): string {
+  if (by === "key") return t("按 Key");
+  if (by === "directory") return t("按目录名");
+  if (by === "name") return t("按游戏名");
+  if (by === "fingerprint") return t("按内容指纹");
+  return by || "";
+}
+
+function toggleCatalogPreviewIndex(index: number, checked: boolean) {
+  if (checked) {
+    if (!catalogSelectedIndexes.value.includes(index)) catalogSelectedIndexes.value.push(index);
+  } else {
+    catalogSelectedIndexes.value = catalogSelectedIndexes.value.filter((i) => i !== index);
+  }
+}
+
+function showCatalogResultToast(res: CatalogImportResponse, preview: boolean) {
+  const prefix = preview ? t("预览：") : "";
+  if (res.failed > 0) {
+    ElMessage.warning(
+      prefix +
+        t("已更新 {u} 个游戏，{f} 个失败：{error}", {
+          u: res.updated,
+          f: res.failed,
+          error: res.errors?.[0] || "",
+        })
+    );
+  } else {
+    ElMessage.success(prefix + t("已更新 {u} 个游戏", { u: res.updated }));
+  }
 }
 
 async function onCatalogSelected(ev: Event) {
@@ -98,9 +153,10 @@ async function onCatalogSelected(ev: Event) {
   if (!dryRun) {
     try {
       await ElMessageBox.confirm(
-        t("将按游戏 Key 更新 {n} 个游戏的元数据（名称、简介、标签、访问权限、运行配置等），不会修改游戏文件与存档。", {
-          n: entries.length,
-        }),
+        t(
+          "将更新 {n} 个游戏的元数据（名称、简介、标签、访问权限、运行配置等），不会修改游戏文件与存档。优先按 Key 匹配，失败时按目录名、游戏名或内容指纹兜底匹配。",
+          { n: entries.length }
+        ),
         t("导入游戏目录"),
         { type: "warning", confirmButtonText: t("导入"), cancelButtonText: t("取消") }
       );
@@ -111,40 +167,50 @@ async function onCatalogSelected(ev: Event) {
   importingCatalog.value = true;
   try {
     const body = dryRun ? { ...catalog, dry_run: true } : catalog;
-    const res = await api<{
-      updated: number;
-      skipped: number;
-      failed: number;
-      dry_run?: boolean;
-      errors: string[];
-      changes?: { key: string; name: string; fields: { field: string; old: string; new: string }[] }[];
-    }>("/admin/games/catalog/import", { method: "POST", body });
-    if (res.dry_run && res.changes?.length) {
-      const lines = res.changes.slice(0, 10).map((c) => {
-        const diffs = c.fields.map((f) => `${f.field}: ${f.old || "∅"} → ${f.new || "∅"}`).join("; ");
-        return `${c.name || c.key} — ${diffs}`;
-      });
-      if (res.changes.length > 10) lines.push(`… +${res.changes.length - 10}`);
-      try {
-        await ElMessageBox.alert(lines.join("\n"), t("导入预览"), { confirmButtonText: t("关闭") });
-      } catch {
-        /* ignore */
-      }
+    const res = await api<CatalogImportResponse>("/admin/games/catalog/import", { method: "POST", body });
+    if (res.dry_run) {
+      catalogPreviewSource.value = catalog;
+      catalogPreviewItems.value = res.items || [];
+      catalogSelectedIndexes.value = (res.items || []).filter((i) => i.ok).map((i) => i.index - 1);
+      catalogPreviewVisible.value = true;
+      showCatalogResultToast(res, true);
+      return;
     }
-    const prefix = res.dry_run ? t("预览：") : "";
-    if (res.failed > 0) {
-      ElMessage.warning(
-        prefix +
-          t("已更新 {u} 个游戏，{f} 个失败：{error}", {
-            u: res.updated,
-            f: res.failed,
-            error: res.errors?.[0] || "",
-          })
-      );
-    } else {
-      ElMessage.success(prefix + t("已更新 {u} 个游戏", { u: res.updated }));
-    }
-    if (!res.dry_run) await gameListRef.value?.reload(true);
+    showCatalogResultToast(res, false);
+    await gameListRef.value?.reload(true);
+  } catch (e: any) {
+    ElMessage.error(e?.message || t("导入游戏目录失败"));
+  } finally {
+    importingCatalog.value = false;
+  }
+}
+
+async function importSelectedCatalog() {
+  const catalog = catalogPreviewSource.value;
+  const entries = Array.isArray(catalog?.games) ? catalog.games : [];
+  const chosen = catalogSelectedIndexes.value.map((i) => entries[i]).filter(Boolean);
+  if (!chosen.length) {
+    ElMessage.warning(t("请勾选要导入的游戏"));
+    return;
+  }
+  try {
+    await ElMessageBox.confirm(
+      t("将把所选 {n} 个条目的元数据写入匹配到的游戏，不会修改游戏文件与存档。", { n: chosen.length }),
+      t("导入所选"),
+      { type: "warning", confirmButtonText: t("导入所选"), cancelButtonText: t("取消") }
+    );
+  } catch {
+    return;
+  }
+  importingCatalog.value = true;
+  try {
+    const res = await api<CatalogImportResponse>("/admin/games/catalog/import", {
+      method: "POST",
+      body: { ...catalog, dry_run: false, games: chosen },
+    });
+    showCatalogResultToast(res, false);
+    catalogPreviewVisible.value = false;
+    await gameListRef.value?.reload(true);
   } catch (e: any) {
     ElMessage.error(e?.message || t("导入游戏目录失败"));
   } finally {
@@ -293,10 +359,75 @@ async function onRestoreFileSelected(ev: Event) {
     </section>
 
     <GameListSection ref="gameListRef" @removed="onGameRemoved" />
+
+    <el-dialog v-model="catalogPreviewVisible" :title="t('导入预览')" width="min(780px, 96vw)">
+      <p class="catalog-preview-tip">{{ t("勾选要导入的游戏条目，失败或未匹配的条目不可选择。") }}</p>
+      <el-table :data="catalogPreviewItems" size="small" max-height="420" style="width: 100%">
+        <el-table-column width="42">
+          <template #default="{ row }">
+            <el-checkbox
+              :model-value="catalogSelectedIndexes.includes(row.index - 1)"
+              :disabled="!row.ok"
+              @change="(v: string | number | boolean) => toggleCatalogPreviewIndex(row.index - 1, Boolean(v))"
+            />
+          </template>
+        </el-table-column>
+        <el-table-column :label="t('游戏')" min-width="160">
+          <template #default="{ row }">
+            <div>{{ row.name || row.key }}</div>
+            <div class="mono catalog-key">{{ row.key }}</div>
+          </template>
+        </el-table-column>
+        <el-table-column :label="t('匹配方式')" width="130">
+          <template #default="{ row }">
+            <span v-if="row.ok">{{ catalogMatchLabel(row.matched_by) }}</span>
+            <span v-else class="catalog-error">{{ row.error || t("未匹配") }}</span>
+          </template>
+        </el-table-column>
+        <el-table-column :label="t('差异')" min-width="260">
+          <template #default="{ row }">
+            <div v-for="f in row.fields || []" :key="f.field" class="catalog-diff">
+              <span class="mono">{{ f.field }}</span
+              >: {{ f.old || "∅" }} → {{ f.new || "∅" }}
+            </div>
+            <span v-if="row.ok && !(row.fields || []).length" class="muted">{{ t("无变化") }}</span>
+          </template>
+        </el-table-column>
+      </el-table>
+      <template #footer>
+        <el-button @click="catalogPreviewVisible = false">{{ t("取消") }}</el-button>
+        <el-button
+          type="primary"
+          :loading="importingCatalog"
+          :disabled="!catalogSelectedIndexes.length"
+          @click="importSelectedCatalog"
+        >
+          {{ t("导入所选") }} ({{ catalogSelectedIndexes.length }})
+        </el-button>
+      </template>
+    </el-dialog>
   </div>
 </template>
 
 <style scoped>
+.catalog-preview-tip {
+  margin: 0 0 10px;
+  color: var(--muted);
+  font-size: 12.5px;
+}
+.catalog-key {
+  color: var(--faint);
+  font-size: 11.5px;
+}
+.catalog-error {
+  color: var(--danger-text, #d9534f);
+  font-size: 12px;
+}
+.catalog-diff {
+  font-size: 12px;
+  line-height: 1.6;
+  word-break: break-word;
+}
 .head-actions {
   display: flex;
   align-items: center;

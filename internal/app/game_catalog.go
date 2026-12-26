@@ -19,20 +19,22 @@ const (
 // runtime-only fields are intentionally excluded so catalogs can be moved
 // between servers.
 type GameCatalogEntry struct {
-	Key           string         `json:"key"`
-	Name          string         `json:"name"`
-	Engine        string         `json:"engine"`
-	Version       string         `json:"version,omitempty"`
-	Description   string         `json:"description,omitempty"`
-	Tags          string         `json:"tags,omitempty"`
-	Developer     string         `json:"developer,omitempty"`
-	Publisher     string         `json:"publisher,omitempty"`
-	ReleaseDate   string         `json:"release_date,omitempty"`
-	SourceURL     string         `json:"source_url,omitempty"`
-	Enabled       bool           `json:"enabled"`
-	AccessMode    string         `json:"access_mode,omitempty"`
-	RuntimeConfig *RuntimeConfig `json:"runtime_config,omitempty"`
-	LocalizedTags []LocalizedTag `json:"localized_tags,omitempty"`
+	Key                string         `json:"key"`
+	Name               string         `json:"name"`
+	Engine             string         `json:"engine"`
+	Version            string         `json:"version,omitempty"`
+	Description        string         `json:"description,omitempty"`
+	Tags               string         `json:"tags,omitempty"`
+	Developer          string         `json:"developer,omitempty"`
+	Publisher          string         `json:"publisher,omitempty"`
+	ReleaseDate        string         `json:"release_date,omitempty"`
+	SourceURL          string         `json:"source_url,omitempty"`
+	Enabled            bool           `json:"enabled"`
+	AccessMode         string         `json:"access_mode,omitempty"`
+	RuntimeConfig      *RuntimeConfig `json:"runtime_config,omitempty"`
+	LocalizedTags      []LocalizedTag `json:"localized_tags,omitempty"`
+	Directory          string         `json:"directory,omitempty"`
+	ContentFingerprint string         `json:"content_fingerprint,omitempty"`
 }
 
 // GameCatalogFile is the JSON document exchanged by catalog export/import.
@@ -59,6 +61,8 @@ type gameCatalogImportEntry struct {
 	AccessMode    *string         `json:"access_mode"`
 	RuntimeConfig *RuntimeConfig  `json:"runtime_config"`
 	LocalizedTags *[]LocalizedTag `json:"localized_tags"`
+	Directory     string          `json:"directory"`
+	Fingerprint   string          `json:"content_fingerprint"`
 }
 
 type gameCatalogFieldChange struct {
@@ -73,6 +77,18 @@ type gameCatalogGameChange struct {
 	Fields []gameCatalogFieldChange `json:"fields"`
 }
 
+type gameCatalogImportItem struct {
+	Index         int                      `json:"index"`
+	Key           string                   `json:"key"`
+	Name          string                   `json:"name"`
+	MatchedGameID int64                    `json:"matched_game_id,omitempty"`
+	MatchedName   string                   `json:"matched_game_name,omitempty"`
+	MatchedBy     string                   `json:"matched_by,omitempty"`
+	OK            bool                     `json:"ok"`
+	Error         string                   `json:"error,omitempty"`
+	Fields        []gameCatalogFieldChange `json:"fields,omitempty"`
+}
+
 type gameCatalogImportResult struct {
 	Updated int                     `json:"updated"`
 	Skipped int                     `json:"skipped"`
@@ -80,6 +96,95 @@ type gameCatalogImportResult struct {
 	DryRun  bool                    `json:"dry_run,omitempty"`
 	Errors  []string                `json:"errors"`
 	Changes []gameCatalogGameChange `json:"changes,omitempty"`
+	Items   []gameCatalogImportItem `json:"items,omitempty"`
+}
+
+func catalogDirName(raw string) string {
+	s := strings.TrimSpace(raw)
+	if s == "" {
+		return ""
+	}
+	s = strings.ReplaceAll(s, "\\", "/")
+	s = strings.TrimRight(s, "/")
+	if idx := strings.LastIndex(s, "/"); idx >= 0 {
+		s = s[idx+1:]
+	}
+	return strings.TrimSpace(s)
+}
+
+func (s *Store) contentFingerprintsByGame() map[int64]string {
+	out := map[int64]string{}
+	rows, err := s.rdb().Query(`SELECT game_id, fingerprint FROM game_content_versions WHERE id IN (SELECT MAX(id) FROM game_content_versions GROUP BY game_id)`)
+	if err != nil {
+		return out
+	}
+	defer rows.Close()
+	for rows.Next() {
+		var id int64
+		var fp string
+		if err := rows.Scan(&id, &fp); err == nil && fp != "" {
+			out[id] = fp
+		}
+	}
+	return out
+}
+
+// resolveCatalogGame matches an import entry by Key first, then falls back to
+// the source directory name, exact game name, or current content fingerprint.
+func (a *App) resolveCatalogGame(entry gameCatalogImportEntry, key string, allGames []Game, fpByID map[int64]string) (Game, string, error) {
+	if g, err := a.store.GetGameByKey(key); err == nil {
+		return g, "key", nil
+	}
+	if dir := catalogDirName(entry.Directory); dir != "" {
+		var matches []Game
+		for _, g := range allGames {
+			if strings.EqualFold(catalogDirName(g.RootPath), dir) || strings.EqualFold(g.Key, dir) {
+				matches = append(matches, g)
+			}
+		}
+		if len(matches) == 1 {
+			return matches[0], "directory", nil
+		}
+		if len(matches) > 1 {
+			return Game{}, "", fmt.Errorf("按目录名匹配到多个游戏")
+		}
+	}
+	if entry.Name != nil {
+		name := strings.ToLower(strings.TrimSpace(*entry.Name))
+		if name != "" {
+			var matches []Game
+			for _, g := range allGames {
+				if strings.ToLower(strings.TrimSpace(g.Name)) == name {
+					matches = append(matches, g)
+				}
+			}
+			if len(matches) == 1 {
+				return matches[0], "name", nil
+			}
+		}
+	}
+	if fp := strings.TrimSpace(entry.Fingerprint); fp != "" {
+		var matches []Game
+		for _, g := range allGames {
+			cur := fpByID[g.ID]
+			if cur == "" {
+				if info, err := a.inspectGameContent(g); err == nil {
+					cur = info.Fingerprint
+					fpByID[g.ID] = cur
+				}
+			}
+			if cur != "" && cur == fp {
+				matches = append(matches, g)
+			}
+		}
+		if len(matches) == 1 {
+			return matches[0], "fingerprint", nil
+		}
+		if len(matches) > 1 {
+			return Game{}, "", fmt.Errorf("按内容指纹匹配到多个游戏")
+		}
+	}
+	return Game{}, "", fmt.Errorf("未找到游戏")
 }
 
 func (a *App) handleGameCatalogExport(w http.ResponseWriter, r *http.Request, admin User) {
@@ -119,6 +224,9 @@ func (a *App) handleGameCatalogExport(w http.ResponseWriter, r *http.Request, ad
 			Enabled:       g.Enabled,
 			AccessMode:    normalizeGameAccessMode(g.AccessMode),
 			LocalizedTags: locTags,
+		}
+		if info, err := a.inspectGameContent(g); err == nil {
+			entry.ContentFingerprint = info.Fingerprint
 		}
 		if cfg.DisableCheat || cfg.DisableSaves || cfg.MaxSaveMB != 0 {
 			c := cfg
@@ -175,20 +283,35 @@ func (a *App) handleGameCatalogImport(w http.ResponseWriter, r *http.Request, ad
 		return
 	}
 	result := gameCatalogImportResult{Errors: []string{}, DryRun: raw.DryRun}
+	result.Items = make([]gameCatalogImportItem, len(raw.Games))
+	allGames, _ := a.store.ListGames(true)
+	fpByID := a.store.contentFingerprintsByGame()
 	updatedNames := []string{}
 	for i, entry := range raw.Games {
 		key := strings.TrimSpace(entry.Key)
+		item := gameCatalogImportItem{Index: i + 1, Key: key}
+		if entry.Name != nil {
+			item.Name = strings.TrimSpace(*entry.Name)
+		}
+		fail := func(msg string) {
+			result.Failed++
+			result.Errors = append(result.Errors, msg)
+			item.OK = false
+			item.Error = msg
+			result.Items[i] = item
+		}
 		if key == "" {
-			result.Failed++
-			result.Errors = append(result.Errors, fmt.Sprintf("第 %d 项缺少游戏 Key", i+1))
+			fail(fmt.Sprintf("第 %d 项缺少游戏 Key", i+1))
 			continue
 		}
-		g, err := a.store.GetGameByKey(key)
+		g, matchedBy, err := a.resolveCatalogGame(entry, key, allGames, fpByID)
 		if err != nil {
-			result.Failed++
-			result.Errors = append(result.Errors, fmt.Sprintf("%s：未找到游戏", key))
+			fail(fmt.Sprintf("%s：%s", key, err.Error()))
 			continue
 		}
+		item.MatchedGameID = g.ID
+		item.MatchedName = g.Name
+		item.MatchedBy = matchedBy
 		u := GameMetadataUpdate{
 			Name: g.Name, Description: g.Description, Tags: g.Tags,
 			Developer: g.Developer, Publisher: g.Publisher, ReleaseDate: g.ReleaseDate,
@@ -200,25 +323,23 @@ func (a *App) handleGameCatalogImport(w http.ResponseWriter, r *http.Request, ad
 		if entry.Name != nil {
 			u.Name = strings.TrimSpace(*entry.Name)
 		}
+		item.Name = u.Name
 		if u.Name == "" || len(u.Name) > 120 {
-			result.Failed++
-			result.Errors = append(result.Errors, key+"：游戏名称需为 1-120 个字符")
+			fail(key + "：游戏名称需为 1-120 个字符")
 			continue
 		}
 		if entry.Description != nil {
 			u.Description = strings.TrimSpace(*entry.Description)
 		}
 		if len(u.Description) > 2000 {
-			result.Failed++
-			result.Errors = append(result.Errors, key+"：简介太长")
+			fail(key + "：简介太长")
 			continue
 		}
 		if entry.Tags != nil {
 			u.Tags = strings.TrimSpace(*entry.Tags)
 		}
 		if len(u.Tags) > 200 {
-			result.Failed++
-			result.Errors = append(result.Errors, key+"：标签太长")
+			fail(key + "：标签太长")
 			continue
 		}
 		if entry.Developer != nil {
@@ -228,24 +349,21 @@ func (a *App) handleGameCatalogImport(w http.ResponseWriter, r *http.Request, ad
 			u.Publisher = strings.TrimSpace(*entry.Publisher)
 		}
 		if len(u.Developer) > 200 || len(u.Publisher) > 200 {
-			result.Failed++
-			result.Errors = append(result.Errors, key+"：制作厂商信息太长")
+			fail(key + "：制作厂商信息太长")
 			continue
 		}
 		if entry.ReleaseDate != nil {
 			u.ReleaseDate = strings.TrimSpace(*entry.ReleaseDate)
 		}
 		if len(u.ReleaseDate) > 40 {
-			result.Failed++
-			result.Errors = append(result.Errors, key+"：发行日期太长")
+			fail(key + "：发行日期太长")
 			continue
 		}
 		if entry.SourceURL != nil {
 			u.SourceURL = strings.TrimSpace(*entry.SourceURL)
 		}
 		if len(u.SourceURL) > 500 {
-			result.Failed++
-			result.Errors = append(result.Errors, key+"：来源链接太长")
+			fail(key + "：来源链接太长")
 			continue
 		}
 		if entry.Enabled != nil {
@@ -254,8 +372,7 @@ func (a *App) handleGameCatalogImport(w http.ResponseWriter, r *http.Request, ad
 		if entry.AccessMode != nil {
 			mode := strings.ToLower(strings.TrimSpace(*entry.AccessMode))
 			if mode != "" && mode != gameAccessPublic && mode != gameAccessRestricted {
-				result.Failed++
-				result.Errors = append(result.Errors, key+"：无效的访问权限模式")
+				fail(key + "：无效的访问权限模式")
 				continue
 			}
 			if mode != "" {
@@ -265,39 +382,40 @@ func (a *App) handleGameCatalogImport(w http.ResponseWriter, r *http.Request, ad
 		if entry.Version != nil {
 			version = strings.TrimSpace(*entry.Version)
 			if len(version) > 64 {
-				result.Failed++
-				result.Errors = append(result.Errors, key+"：版本号太长")
+				fail(key + "：版本号太长")
 				continue
 			}
 		}
 		if entry.RuntimeConfig != nil {
 			if entry.RuntimeConfig.MaxSaveMB < 0 {
-				result.Failed++
-				result.Errors = append(result.Errors, key+"：无效的存档上限")
+				fail(key + "：无效的存档上限")
 				continue
 			}
 			b, _ := json.Marshal(entry.RuntimeConfig)
 			runtimeRaw = string(b)
 		}
+		changes := gameCatalogGameChange{Key: g.Key, Name: u.Name, Fields: []gameCatalogFieldChange{}}
+		add := func(field, oldVal, newVal string) {
+			if oldVal != newVal {
+				changes.Fields = append(changes.Fields, gameCatalogFieldChange{Field: field, Old: oldVal, New: newVal})
+			}
+		}
+		add("name", g.Name, u.Name)
+		add("description", g.Description, u.Description)
+		add("tags", g.Tags, u.Tags)
+		add("developer", g.Developer, u.Developer)
+		add("publisher", g.Publisher, u.Publisher)
+		add("release_date", g.ReleaseDate, u.ReleaseDate)
+		add("source_url", g.SourceURL, u.SourceURL)
+		add("enabled", fmt.Sprintf("%t", g.Enabled), fmt.Sprintf("%t", u.Enabled))
+		add("access_mode", normalizeGameAccessMode(g.AccessMode), accessMode)
+		add("version", g.Version, version)
+		add("runtime_config", strings.TrimSpace(g.RuntimeConfig), strings.TrimSpace(runtimeRaw))
 		if raw.DryRun {
 			result.Updated++
-			changes := gameCatalogGameChange{Key: g.Key, Name: u.Name, Fields: []gameCatalogFieldChange{}}
-			add := func(field, oldVal, newVal string) {
-				if oldVal != newVal {
-					changes.Fields = append(changes.Fields, gameCatalogFieldChange{Field: field, Old: oldVal, New: newVal})
-				}
-			}
-			add("name", g.Name, u.Name)
-			add("description", g.Description, u.Description)
-			add("tags", g.Tags, u.Tags)
-			add("developer", g.Developer, u.Developer)
-			add("publisher", g.Publisher, u.Publisher)
-			add("release_date", g.ReleaseDate, u.ReleaseDate)
-			add("source_url", g.SourceURL, u.SourceURL)
-			add("enabled", fmt.Sprintf("%t", g.Enabled), fmt.Sprintf("%t", u.Enabled))
-			add("access_mode", normalizeGameAccessMode(g.AccessMode), accessMode)
-			add("version", g.Version, version)
-			add("runtime_config", strings.TrimSpace(g.RuntimeConfig), strings.TrimSpace(runtimeRaw))
+			item.OK = true
+			item.Fields = changes.Fields
+			result.Items[i] = item
 			if len(changes.Fields) > 0 {
 				result.Changes = append(result.Changes, changes)
 			}
@@ -311,37 +429,35 @@ func (a *App) handleGameCatalogImport(w http.ResponseWriter, r *http.Request, ad
 			newLocalized = mergeLocalizedTagsWithLegacy(existingTags, u.Tags)
 		}
 		if err := a.store.UpdateGameMetadata(g.ID, u); err != nil {
-			result.Failed++
-			result.Errors = append(result.Errors, key+"：保存失败")
+			fail(key + "：保存失败")
 			continue
 		}
 		if err := a.store.ReplaceGameTags(g.ID, newLocalized); err != nil {
-			result.Failed++
-			result.Errors = append(result.Errors, key+"：保存标签失败")
+			fail(key + "：保存标签失败")
 			continue
 		}
 		if version != g.Version {
 			if err := a.store.UpdateGameVersion(g.ID, version); err != nil {
-				result.Failed++
-				result.Errors = append(result.Errors, key+"：保存版本失败")
+				fail(key + "：保存版本失败")
 				continue
 			}
 		}
 		if accessMode != normalizeGameAccessMode(g.AccessMode) {
 			if err := a.store.UpdateGameAccessMode(g.ID, accessMode); err != nil {
-				result.Failed++
-				result.Errors = append(result.Errors, key+"：保存访问权限失败")
+				fail(key + "：保存访问权限失败")
 				continue
 			}
 		}
 		if runtimeRaw != g.RuntimeConfig {
 			if err := a.store.UpdateGameRuntimeConfig(g.ID, runtimeRaw); err != nil {
-				result.Failed++
-				result.Errors = append(result.Errors, key+"：保存运行配置失败")
+				fail(key + "：保存运行配置失败")
 				continue
 			}
 		}
 		result.Updated++
+		item.OK = true
+		item.Fields = changes.Fields
+		result.Items[i] = item
 		updatedNames = append(updatedNames, u.Name)
 	}
 	if result.Updated > 0 {
