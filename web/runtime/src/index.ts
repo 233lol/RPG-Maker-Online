@@ -36,6 +36,7 @@ interface Boot {
   globalPrefsVersion?: number;
   managerUrl: string;
   maxSaveBytes: number;
+  savesDisabled?: boolean;
   runtimeVersion?: string;
 }
 
@@ -126,6 +127,33 @@ declare global {
   installStorageScope(boot.game.key, boot.base);
   const assetBase = (boot.base || "").replace(/\/+$/, "");
   installPathModeAssetRewrite(assetBase);
+
+  if (boot.savesDisabled) {
+    const showBanner = () => {
+      if (!document.body || document.getElementById("rmo-saves-disabled-banner")) return;
+      const banner = document.createElement("div");
+      banner.id = "rmo-saves-disabled-banner";
+      banner.setAttribute("role", "status");
+      banner.textContent = "存档已被管理员禁用 / Saving is disabled by the administrator";
+      Object.assign(banner.style, {
+        position: "fixed",
+        top: "8px",
+        left: "50%",
+        transform: "translateX(-50%)",
+        zIndex: "2147483646",
+        pointerEvents: "none",
+        padding: "4px 10px",
+        borderRadius: "6px",
+        background: "rgba(127, 29, 29, 0.92)",
+        color: "#fff",
+        fontSize: "12px",
+        fontFamily: "system-ui, sans-serif",
+      } as CSSStyleDeclaration);
+      document.body.appendChild(banner);
+    };
+    if (document.body) showBanner();
+    else document.addEventListener("DOMContentLoaded", showBanner, { once: true });
+  }
 
   // ---------- initial files from the server snapshot ----------
   // Keep inline save payloads as base64 and let VirtualFS decode them on first
