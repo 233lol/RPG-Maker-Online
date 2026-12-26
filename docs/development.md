@@ -63,7 +63,7 @@
 ├─ tests/e2e/                          Playwright-core 回归脚本（common.mjs 公共浏览器/登录/截图辅助，process.mjs 服务等待辅助）
 ├─ build.ps1                           Windows 一键构建脚本（子模块、依赖、构建、测试、exe）
 ├─ build.sh                            POSIX 构建脚本（Linux / macOS / WSL / Git Bash，可交叉编译）
-├─ docs/                              按主题拆分的文档（配置/存储、运行时、部署安全、测试、开发）
+├─ docs/                              按主题拆分的文档（功能详情、配置/存储、运行时、部署安全、测试、开发）
 ├─ Dockerfile / .dockerignore          多阶段构建镜像（前端/运行时/作弊 UI + Go 二进制，非 root 运行）
 ├─ deploy/                             systemd 单元与 Caddy / Nginx 反向代理示例
 └─ package.json                        根构建脚本（pnpm）

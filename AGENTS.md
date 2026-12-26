@@ -1,6 +1,6 @@
 # AGENTS.md
 
-RPG Maker Online (RMO): a Go single binary that serves a browser game manager and runs RPG Maker MV/MZ games on per-game subdomains with database-backed cloud saves. `README.md` is the entry point; user-facing docs are split under `docs/` (`configuration.md` for flags/storage, `runtime.md`, `operations.md`, `testing.md`, `development.md`, `PACK_FORMAT.md`); this file covers how to work on the code safely.
+RPG Maker Online (RMO): a Go single binary that serves a browser game manager and runs RPG Maker MV/MZ games on per-game subdomains with database-backed cloud saves. `README.md` is the entry point; user-facing docs are split under `docs/` (`features.md` for the detailed feature list, `configuration.md` for flags/storage, `runtime.md`, `operations.md`, `testing.md`, `development.md`, `PACK_FORMAT.md`); this file covers how to work on the code safely.
 
 ## Build and verify
 
