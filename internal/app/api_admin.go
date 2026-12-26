@@ -149,6 +149,10 @@ func (a *App) apiAdmin(w http.ResponseWriter, r *http.Request) {
 		a.handleAdminGameQuery(w, r, u)
 	case rest == "games/health/check" && r.Method == http.MethodPost:
 		a.handleAdminGamesHealthCheck(w, r, u)
+	case rest == "games/catalog/export" && r.Method == http.MethodGet:
+		a.handleGameCatalogExport(w, r, u)
+	case rest == "games/catalog/import" && r.Method == http.MethodPost:
+		a.handleGameCatalogImport(w, r, u)
 	case rest == "groups" || strings.HasPrefix(rest, "groups/"):
 		a.handleAdminGroups(w, r, u, strings.Trim(strings.TrimPrefix(rest, "groups"), "/"))
 	case rest == "games" && r.Method == http.MethodPost:

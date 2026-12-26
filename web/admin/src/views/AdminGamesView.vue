@@ -59,6 +59,74 @@ onMounted(() => {
 
 const restoreInput = ref<HTMLInputElement | null>(null);
 const restoring = ref(false);
+const catalogInput = ref<HTMLInputElement | null>(null);
+const importingCatalog = ref(false);
+
+function exportCatalog() {
+  window.location.href = "/api/v1/admin/games/catalog/export";
+}
+
+function pickCatalog() {
+  catalogInput.value?.click();
+}
+
+async function onCatalogSelected(ev: Event) {
+  const input = ev.target as HTMLInputElement;
+  const files = Array.from(input.files || []);
+  input.value = "";
+  if (!files.length) return;
+  const file = files[0];
+  if (file.size > 4 * 1024 * 1024) {
+    ElMessage.error(t("导入文件过大"));
+    return;
+  }
+  let catalog: any;
+  try {
+    catalog = JSON.parse(await file.text());
+  } catch {
+    ElMessage.error(t("导入文件格式错误"));
+    return;
+  }
+  const entries = Array.isArray(catalog?.games) ? catalog.games : [];
+  if (!entries.length) {
+    ElMessage.error(t("请提供 1-1000 个游戏条目"));
+    return;
+  }
+  try {
+    await ElMessageBox.confirm(
+      t("将按游戏 Key 更新 {n} 个游戏的元数据（名称、简介、标签、访问权限、运行配置等），不会修改游戏文件与存档。", {
+        n: entries.length,
+      }),
+      t("导入游戏目录"),
+      { type: "warning", confirmButtonText: t("导入"), cancelButtonText: t("取消") }
+    );
+  } catch {
+    return;
+  }
+  importingCatalog.value = true;
+  try {
+    const res = await api<{ updated: number; skipped: number; failed: number; errors: string[] }>(
+      "/admin/games/catalog/import",
+      { method: "POST", body: catalog }
+    );
+    if (res.failed > 0) {
+      ElMessage.warning(
+        t("已更新 {u} 个游戏，{f} 个失败：{error}", {
+          u: res.updated,
+          f: res.failed,
+          error: res.errors?.[0] || "",
+        })
+      );
+    } else {
+      ElMessage.success(t("已更新 {u} 个游戏", { u: res.updated }));
+    }
+    await gameListRef.value?.reload(true);
+  } catch (e: any) {
+    ElMessage.error(e?.message || t("导入游戏目录失败"));
+  } finally {
+    importingCatalog.value = false;
+  }
+}
 
 function pickRestoreBackup() {
   restoreInput.value?.click();
@@ -124,6 +192,25 @@ async function onRestoreFileSelected(ev: Event) {
           accept=".db,.enc,application/octet-stream"
           style="display: none"
           @change="onRestoreFileSelected"
+        />
+        <el-button :title="t('导出全部游戏的元数据为 JSON 目录文件')" @click="exportCatalog">
+          <el-icon><Download /></el-icon>
+          <span>{{ t("导出游戏目录") }}</span>
+        </el-button>
+        <el-button
+          :loading="importingCatalog"
+          :title="t('从 JSON 目录文件按 Key 更新游戏元数据')"
+          @click="pickCatalog"
+        >
+          <el-icon><Upload /></el-icon>
+          <span>{{ t("导入游戏目录") }}</span>
+        </el-button>
+        <input
+          ref="catalogInput"
+          type="file"
+          accept=".json,application/json"
+          style="display: none"
+          @change="onCatalogSelected"
         />
         <el-button :loading="archiveBusy" :title="t('上传 zip / 7z 等游戏压缩包，转换为 .rmopk 并登记为游戏')" @click="pickGameArchive">
           <el-icon><Upload /></el-icon>
