@@ -7,7 +7,7 @@ import { RuntimeUI } from "./ui";
 import { GamepadController } from "./gamepad";
 import { PrefsStore, type RuntimePrefs } from "./prefs";
 import { PrefsPanel } from "./prefs_panel";
-import { base64ToBytes, utf8Decode, utf8Encode } from "./util";
+import { utf8Decode, utf8Encode } from "./util";
 import { t } from "./i18n";
 import { DiagnosticsReporter, FpsMeter, installConsoleCapture } from "./diagnostics";
 import { VirtualFS } from "./vfs";
@@ -128,10 +128,12 @@ declare global {
   installPathModeAssetRewrite(assetBase);
 
   // ---------- initial files from the server snapshot ----------
+  // Keep inline save payloads as base64 and let VirtualFS decode them on first
+  // read, so boot does not synchronously decode every save file up front.
   const initial = (boot.files || []).map((f) => ({
     name: f.name,
     version: f.version,
-    bytes: typeof f.data === "string" ? base64ToBytes(f.data) : undefined,
+    data: typeof f.data === "string" && f.data ? f.data : undefined,
   }));
 
   // ---------- read-only access to original game assets for fake fs ----------

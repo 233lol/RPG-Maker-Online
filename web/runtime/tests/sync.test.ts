@@ -258,6 +258,44 @@ test("lazy boot save files stay clean until loaded and then sync edits", async (
   assert.equal(loadedVersion, 2);
 });
 
+test("lazy boot inline base64 saves decode on first read", async () => {
+  const initial = [{ name: "inline.rpgsave", version: 5, data: Buffer.from([7, 8, 9]).toString("base64") }];
+  let loaderCalls = 0;
+  const vfs = new VirtualFS(
+    "/rpg",
+    "/rpg/www",
+    initial,
+    () => null,
+    undefined,
+    () => {
+      loaderCalls++;
+      return null;
+    }
+  );
+  const syncer = new Syncer({ apiBase: "/_rmo/api" }, vfs, initial, []);
+  vfs.onLocalChange = (name) => syncer.markDirty(name);
+  vfs.onSaveLoaded = (name, bytes, version) => syncer.setLoadedFromServer(name, bytes, version);
+  assert.equal(vfs.memoryStats().saves, 0);
+  assert.equal(vfs.memoryStats().lazySaves, 1);
+  assert.equal(vfs.exists("/rpg/www/save/inline.rpgsave"), true);
+  assert.equal(syncer.snapshot().pending, 0);
+  assert.deepEqual(Array.from(vfs.readFileBytes("/rpg/www/save/inline.rpgsave") || []), [7, 8, 9]);
+  assert.equal(loaderCalls, 0);
+  assert.equal(vfs.memoryStats().saves, 1);
+  assert.equal(vfs.memoryStats().lazySaves, 0);
+  assert.equal(syncer.snapshot().pending, 0);
+  vfs.writeFileBytes("/rpg/www/save/inline.rpgsave", new Uint8Array([1]));
+  assert.equal(syncer.snapshot().pending, 1);
+  const calls: any[] = [];
+  (globalThis as any).fetch = async (url: string, init: any) => {
+    calls.push({ url, headers: init?.headers || {} });
+    return fakeResponse(200, { version: 6 });
+  };
+  await (syncer as any).run();
+  assert.equal(calls.length, 1);
+  assert.equal(calls[0].headers["X-RMO-Base-Version"], "5");
+});
+
 test("large save files upload in resumable chunks", async () => {
   const calls: any[] = [];
   let startCount = 0;

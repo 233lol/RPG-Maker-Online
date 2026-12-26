@@ -4,6 +4,8 @@ import { base64ToBytes, bytesToBase64 } from "./util";
 export interface InitialFile {
   name: string;
   bytes?: Uint8Array;
+  /** Base64 save payload (boot snapshot); decoded on first read instead of at boot. */
+  data?: string;
   version: number;
 }
 
@@ -85,6 +87,7 @@ export class VirtualFS {
   readonly settingsDir: string;
   readonly files = new Map<string, Uint8Array>();
   private lazySaves = new Map<string, number>();
+  private lazyBase64 = new Map<string, string>();
   private scratch = new Map<string, Uint8Array>();
   private scratchDirs = new Set<string>();
   private assetCache = new Map<string, Uint8Array>();
@@ -131,7 +134,10 @@ export class VirtualFS {
     const now = Date.now();
     for (const f of initial) {
       if (f.bytes) this.files.set(f.name, f.bytes);
-      else this.lazySaves.set(f.name, f.version);
+      else {
+        this.lazySaves.set(f.name, f.version);
+        if (typeof f.data === "string" && f.data) this.lazyBase64.set(f.name, f.data);
+      }
       this.mtimes.set(this.saveDir + "/" + f.name, now);
     }
     this.scratchDirs.add("/");
@@ -227,14 +233,27 @@ export class VirtualFS {
 
   private loadLazySave(name: string): Uint8Array | null {
     if (!this.lazySaves.has(name)) return null;
-    let loaded: LoadedSaveFile | null;
-    try {
-      loaded = this.saveLoader ? this.saveLoader(name) : null;
-    } catch {
-      loaded = null;
+    const version = this.lazySaves.get(name) ?? 0;
+    let loaded: LoadedSaveFile | null = null;
+    const inline = this.lazyBase64.get(name);
+    if (inline !== undefined) {
+      this.lazyBase64.delete(name);
+      try {
+        loaded = { bytes: base64ToBytes(inline), version };
+      } catch {
+        loaded = null;
+      }
+    }
+    if (!loaded) {
+      try {
+        loaded = this.saveLoader ? this.saveLoader(name) : null;
+      } catch {
+        loaded = null;
+      }
     }
     if (!loaded) return null;
     this.lazySaves.delete(name);
+    this.lazyBase64.delete(name);
     this.files.set(name, loaded.bytes);
     const full = this.saveDir + "/" + name;
     this.mtimes.set(full, Date.now());
@@ -554,6 +573,7 @@ export class VirtualFS {
     const name = this.saveNameOf(n);
     if (name) {
       this.lazySaves.delete(name);
+      this.lazyBase64.delete(name);
       this.files.set(name, bytes);
       this.mtimes.set(n, Date.now());
       this.onLocalChange(name);
@@ -583,6 +603,7 @@ export class VirtualFS {
   /** Used by journal recovery / remote pull; does not fire sync change notifications. */
   setLocalFile(name: string, bytes: Uint8Array): void {
     this.lazySaves.delete(name);
+    this.lazyBase64.delete(name);
     this.files.set(name, bytes);
     const full = this.saveDir + "/" + name;
     this.mtimes.set(full, Date.now());
@@ -591,6 +612,7 @@ export class VirtualFS {
 
   deleteLocalFile(name: string): void {
     this.lazySaves.delete(name);
+    this.lazyBase64.delete(name);
     this.files.delete(name);
     const full = this.saveDir + "/" + name;
     this.mtimes.delete(full);
@@ -600,6 +622,7 @@ export class VirtualFS {
   /** Restores a lazy-boot placeholder for a save file without loading its data. */
   restoreLazySave(name: string, version: number): void {
     this.files.delete(name);
+    this.lazyBase64.delete(name);
     this.lazySaves.set(name, version);
     const full = this.saveDir + "/" + name;
     this.mtimes.set(full, Date.now());
@@ -621,6 +644,7 @@ export class VirtualFS {
         throw fsError("ENOENT", `ENOENT: no such file, unlink '${p}'`);
       }
       this.lazySaves.delete(name);
+      this.lazyBase64.delete(name);
       this.files.delete(name);
       this.mtimes.delete(n);
       this.onLocalChange(name);
