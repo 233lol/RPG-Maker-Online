@@ -15,6 +15,7 @@ import (
 	"time"
 
 	"rpgmaker-online/internal/backupcrypto"
+	"rpgmaker-online/internal/gamemeta"
 )
 
 func (a *App) apiAdmin(w http.ResponseWriter, r *http.Request) {
@@ -652,6 +653,7 @@ func (a *App) handleAdminBatchGames(w http.ResponseWriter, r *http.Request, admi
 		AvailableUntil *int64  `json:"available_until"`
 		SaveQuotaMB    *int64  `json:"save_quota_mb"`
 		HistoryKeep    *int    `json:"history_keep"`
+		FetchMetadata  bool    `json:"fetch_metadata"`
 	}
 	if err := readJSON(r, &req); err != nil {
 		writeError(w, 400, "请求格式错误")
@@ -681,7 +683,7 @@ func (a *App) handleAdminBatchGames(w http.ResponseWriter, r *http.Request, admi
 	}
 	hasFieldUpdate := req.Enabled != nil || strings.TrimSpace(req.TagsAdd) != "" || strings.TrimSpace(req.TagsRem) != "" ||
 		req.ClearTags || accessMode != "" || hasRuntimeUpdate
-	if !hasFieldUpdate && !req.Refresh && !req.HealthCheck {
+	if !hasFieldUpdate && !req.Refresh && !req.HealthCheck && !req.FetchMetadata {
 		writeError(w, 400, "没有需要修改的内容")
 		return
 	}
@@ -773,6 +775,13 @@ func (a *App) handleAdminBatchGames(w http.ResponseWriter, r *http.Request, admi
 				itemErr = h.Message
 			}
 		}
+		if req.FetchMetadata {
+			if err := a.batchFetchGameMetadata(r.Context(), g); err != nil {
+				if itemErr == "" {
+					itemErr = err.Error()
+				}
+			}
+		}
 		updated++
 		names = append(names, g.Name)
 		entry := map[string]any{"id": g.ID, "name": g.Name, "ok": itemErr == ""}
@@ -787,6 +796,57 @@ func (a *App) handleAdminBatchGames(w http.ResponseWriter, r *http.Request, admi
 	}
 	a.audit(r, &admin, "", "game_batch_update", fmt.Sprintf("批量操作 %d 个游戏：%s", updated, strings.Join(names, "、")))
 	writeJSON(w, 200, map[string]any{"updated": updated, "results": results})
+}
+
+func (a *App) batchFetchGameMetadata(parent context.Context, g Game) error {
+	url := strings.TrimSpace(g.SourceURL)
+	if url == "" {
+		return errors.New("未设置来源链接")
+	}
+	fetcher := a.metadataFetcher
+	if fetcher == nil {
+		fetcher = gamemeta.NewFetcher(a.cfg.MetadataProxy)
+	}
+	ctx, cancel := context.WithTimeout(parent, 25*time.Second)
+	defer cancel()
+	meta, err := fetcher.Fetch(ctx, url)
+	if err != nil {
+		return errors.New("获取元数据失败：" + err.Error())
+	}
+	name := strings.TrimSpace(meta.Title)
+	if name == "" {
+		name = g.Name
+	}
+	if len(name) > 120 {
+		name = truncateGameBytes(name, 120)
+	}
+	description := strings.TrimSpace(meta.Description)
+	if len(description) > 2000 {
+		description = truncateGameBytes(description, 2000)
+	}
+	tags := strings.Join(meta.Tags, ", ")
+	tags = truncateGameBytes(strings.TrimSpace(tags), 200)
+	developer := truncateGameBytes(strings.TrimSpace(meta.Developer), 200)
+	publisher := truncateGameBytes(strings.TrimSpace(meta.Publisher), 200)
+	releaseDate := truncateGameBytes(strings.TrimSpace(meta.ReleaseDate), 40)
+	sourceURL := strings.TrimSpace(meta.SourceURL)
+	if sourceURL == "" {
+		sourceURL = url
+	}
+	if err := a.store.UpdateGameMetadata(g.ID, GameMetadataUpdate{
+		Name: name, Description: description, Tags: tags, Developer: developer, Publisher: publisher,
+		ReleaseDate: releaseDate, SourceURL: sourceURL, Enabled: g.Enabled,
+	}); err != nil {
+		return err
+	}
+	existingTags, _ := a.store.GameTagsFor(g)
+	if err := a.store.ReplaceGameTags(g.ID, mergeLocalizedTagsWithLegacy(existingTags, tags)); err != nil {
+		return err
+	}
+	if meta.Page != nil {
+		_ = a.store.SaveGameSourcePage(g.ID, *meta.Page)
+	}
+	return nil
 }
 
 func (a *App) batchGameOpError(err error) string {

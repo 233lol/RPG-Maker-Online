@@ -349,6 +349,7 @@ export const enAdmin: Record<string, string> = {
   "等 {n} 个": "and {n} total",
   其他操作: "Other actions",
   执行健康检查: "Run health check",
+  "抓取元数据（按来源链接）": "Fetch metadata (from source URL)",
   "已处理 {n} 个游戏，{failed} 个失败：{error}": "Processed {n} games, {failed} failed: {error}",
   禁用该游戏的存档功能: "Disable saving for this game",
   "单文件存档上限（MB，0 使用服务器默认）": "Per-file save size limit (MB, 0 uses the server default)",
