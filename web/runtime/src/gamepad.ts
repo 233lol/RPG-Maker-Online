@@ -88,7 +88,12 @@ export class GamepadController {
   private lastVibrationAt = 0;
   private activePads: Gamepad[] = [];
   private connectedIds: string[] = [];
+  private connectedKey = "";
   private connectedStatus: GamepadStatusEntry[] = [];
+  private nowDown = new Set<number>();
+  private seenIds = new Set<string>();
+  private connectedIdsScratch: string[] = [];
+  private statusScratch: GamepadStatusEntry[] = [];
   onGamepadChange?: (count: number, status: GamepadStatusEntry[]) => void;
 
   setDeadzone(level?: GamepadDeadzone) {
@@ -133,8 +138,9 @@ export class GamepadController {
       window.removeEventListener("gamepaddisconnected", this.onGamepadDisconnected);
       document.removeEventListener("visibilitychange", this.onVisibility);
       this.releaseAll();
-      if (this.connectedIds.length) {
+      if (this.connectedIds.length || this.connectedKey) {
         this.connectedIds = [];
+        this.connectedKey = "";
         this.connectedStatus = [];
         try {
           this.onGamepadChange?.(0, []);
@@ -209,75 +215,84 @@ export class GamepadController {
       // Idle path: no pads, no held keys, no stale status to report.
       return false;
     }
-    const nowDown = new Set<number>();
-    const seen = new Set<string>();
-    const statusList: GamepadStatusEntry[] = [];
-    const connectedIds: string[] = [];
+    const nowDown = this.nowDown;
+    nowDown.clear();
+    const seen = this.seenIds;
+    seen.clear();
+    const statusList = this.statusScratch;
+    statusList.length = 0;
+    const connectedIds = this.connectedIdsScratch;
+    connectedIds.length = 0;
+    this.activePads.length = 0;
+    let statusCount = 0;
     for (let idx = 0; idx < pads.length; idx++) {
       const pad = pads[idx];
       if (!pad || !pad.connected) continue;
       const id = `${idx}:${pad.index}`;
       seen.add(id);
       connectedIds.push(id + ":" + String(pad.id || ""));
+      this.activePads.push(pad);
       const battery: any = (pad as any).battery;
-      statusList.push({
-        index: pad.index,
-        id: String(pad.id || ""),
-        mapping: String((pad as any).mapping || ""),
-        battery: battery && typeof battery.level === "number" ? battery.level : null,
-        charging: battery && typeof battery.charging === "boolean" ? battery.charging : null,
-      });
+      const padId = String(pad.id || "");
+      const mapping = String((pad as any).mapping || "");
+      const batteryLevel = battery && typeof battery.level === "number" ? battery.level : null;
+      const charging = battery && typeof battery.charging === "boolean" ? battery.charging : null;
+      const prevStatus = this.connectedStatus[statusCount++];
+      statusList.push(
+        prevStatus &&
+          prevStatus.index === pad.index &&
+          prevStatus.id === padId &&
+          prevStatus.mapping === mapping &&
+          prevStatus.battery === batteryLevel &&
+          prevStatus.charging === charging
+          ? prevStatus
+          : { index: pad.index, id: padId, mapping, battery: batteryLevel, charging }
+      );
       // Buttons (standard mapping; fallback to direct indices).
       for (const [buttonIndex, action] of GAMEPAD_BUTTON_LIST) {
         if (pad.buttons[buttonIndex] && pad.buttons[buttonIndex].pressed) nowDown.add(this.keys[action]);
       }
-      // Analog sticks: left stick for navigation; triggers on either buttons
-      // or legacy axes 4/5.
-      const states: StickState = { left: false, right: false, up: false, down: false };
-      const applyAxis = (x: number, y: number) => {
-        const dead = this.deadzone;
-        if (x <= -dead) states.left = true;
-        if (x >= dead) states.right = true;
-        if (y <= -dead) states.up = true;
-        if (y >= dead) states.down = true;
-      };
-      applyAxis(pad.axes[0] || 0, pad.axes[1] || 0);
-      const rightStates: StickState = { left: false, right: false, up: false, down: false };
-      const applyAxisTo = (target: StickState, x: number, y: number) => {
-        const dead = this.deadzone;
-        if (x <= -dead) target.left = true;
-        if (x >= dead) target.right = true;
-        if (y <= -dead) target.up = true;
-        if (y >= dead) target.down = true;
-      };
-      applyAxisTo(rightStates, pad.axes[2] || 0, pad.axes[3] || 0);
-      if (states.left || rightStates.left) nowDown.add(this.keys.left);
-      if (states.right || rightStates.right) nowDown.add(this.keys.right);
-      if (states.up || rightStates.up) nowDown.add(this.keys.up);
-      if (states.down || rightStates.down) nowDown.add(this.keys.down);
+      // Analog sticks: both sticks navigate; triggers on either buttons or
+      // legacy axes 4/5.
+      let states = this.sticks[id];
+      if (!states) {
+        states = { left: false, right: false, up: false, down: false };
+        this.sticks[id] = states;
+      }
+      const dead = this.deadzone;
+      const lx = pad.axes[0] || 0;
+      const ly = pad.axes[1] || 0;
+      const rx = pad.axes[2] || 0;
+      const ry = pad.axes[3] || 0;
+      states.left = lx <= -dead || rx <= -dead;
+      states.right = lx >= dead || rx >= dead;
+      states.up = ly <= -dead || ry <= -dead;
+      states.down = ly >= dead || ry >= dead;
+      if (states.left) nowDown.add(this.keys.left);
+      if (states.right) nowDown.add(this.keys.right);
+      if (states.up) nowDown.add(this.keys.up);
+      if (states.down) nowDown.add(this.keys.down);
       const trigL = Math.max(Number(pad.buttons[6]?.value) || 0, Number(pad.axes[4]) || 0);
       const trigR = Math.max(Number(pad.buttons[7]?.value) || 0, Number(pad.axes[5]) || 0);
       if (trigL > 0.5) nowDown.add(this.keys.triggerL);
       if (trigR > 0.5) nowDown.add(this.keys.triggerR);
-      this.sticks[id] = states;
     }
     const connectedKey = connectedIds.join("|");
-    if (connectedKey !== this.connectedIds.join("|")) {
-      this.connectedIds = connectedIds;
-      this.connectedStatus = statusList;
+    this.connectedStatus = statusList.slice();
+    if (connectedKey !== this.connectedKey) {
+      this.connectedKey = connectedKey;
+      this.connectedIds = connectedIds.slice();
       try {
         this.onGamepadChange?.(statusList.length, statusList.slice());
       } catch {
         /* ignore listener errors */
       }
-    } else {
-      this.connectedStatus = statusList;
     }
-    for (const id of Object.keys(this.sticks)) {
+    for (const id in this.sticks) {
       if (!seen.has(id)) delete this.sticks[id];
     }
     // Key state transitions.
-    for (const code of Array.from(this.pressed)) {
+    for (const code of this.pressed) {
       if (!nowDown.has(code)) {
         this.pressed.delete(code);
         dispatchKey("keyup", code);
@@ -291,7 +306,6 @@ export class GamepadController {
         dispatchKey("keydown", code);
       }
     }
-    this.activePads = pads.filter((p): p is Gamepad => !!p && p.connected);
     if (newlyPressed) this.vibrate();
     return anyConnected;
   }
@@ -322,11 +336,11 @@ export class GamepadController {
   }
 
   private releaseAll = () => {
-    for (const code of Array.from(this.pressed)) {
+    for (const code of this.pressed) {
       this.pressed.delete(code);
       dispatchKey("keyup", code);
     }
     this.sticks = {};
-    this.activePads = [];
+    this.activePads.length = 0;
   };
 }
