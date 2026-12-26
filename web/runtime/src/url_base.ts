@@ -416,7 +416,10 @@ export function installPathModeAssetRewrite(base: string): void {
     const doc: any = typeof document !== "undefined" ? document : null;
     const MO: any = (window as any).MutationObserver || (typeof MutationObserver !== "undefined" ? MutationObserver : null);
     if (doc && MO && !(window as any).__rmoPathBaseStyleObserver) {
-      const observeOptions = { childList: true, subtree: true, characterData: true, attributes: true };
+      // Style content changes arrive as childList/characterData; observing
+      // attributes on the whole document would fire for every game style
+      // tweak and CSS animation, so keep the observer content-only.
+      const observeOptions = { childList: true, subtree: true, characterData: true };
       const rewriteStyleEl = (el: any) => {
         if (!el || el.nodeType !== 1 || String(el.tagName || "").toUpperCase() !== "STYLE") return;
         if (el.__rmoPathBaseRewriting) return;
@@ -446,8 +449,6 @@ export function installPathModeAssetRewrite(base: string): void {
             if (record.addedNodes) record.addedNodes.forEach(scanNode);
           } else if (record.type === "characterData") {
             scanNode(record.target);
-          } else if (record.type === "attributes") {
-            rewriteStyleEl(record.target);
           }
         }
       });
