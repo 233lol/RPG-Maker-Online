@@ -61,12 +61,14 @@ const restoreInput = ref<HTMLInputElement | null>(null);
 const restoring = ref(false);
 const catalogInput = ref<HTMLInputElement | null>(null);
 const importingCatalog = ref(false);
+const catalogDryRun = ref(false);
 
 function exportCatalog() {
   window.location.href = "/api/v1/admin/games/catalog/export";
 }
 
-function pickCatalog() {
+function pickCatalog(dryRun = false) {
+  catalogDryRun.value = dryRun;
   catalogInput.value?.click();
 }
 
@@ -92,35 +94,41 @@ async function onCatalogSelected(ev: Event) {
     ElMessage.error(t("请提供 1-1000 个游戏条目"));
     return;
   }
-  try {
-    await ElMessageBox.confirm(
-      t("将按游戏 Key 更新 {n} 个游戏的元数据（名称、简介、标签、访问权限、运行配置等），不会修改游戏文件与存档。", {
-        n: entries.length,
-      }),
-      t("导入游戏目录"),
-      { type: "warning", confirmButtonText: t("导入"), cancelButtonText: t("取消") }
-    );
-  } catch {
-    return;
+  const dryRun = catalogDryRun.value;
+  if (!dryRun) {
+    try {
+      await ElMessageBox.confirm(
+        t("将按游戏 Key 更新 {n} 个游戏的元数据（名称、简介、标签、访问权限、运行配置等），不会修改游戏文件与存档。", {
+          n: entries.length,
+        }),
+        t("导入游戏目录"),
+        { type: "warning", confirmButtonText: t("导入"), cancelButtonText: t("取消") }
+      );
+    } catch {
+      return;
+    }
   }
   importingCatalog.value = true;
   try {
-    const res = await api<{ updated: number; skipped: number; failed: number; errors: string[] }>(
+    const body = dryRun ? { ...catalog, dry_run: true } : catalog;
+    const res = await api<{ updated: number; skipped: number; failed: number; dry_run?: boolean; errors: string[] }>(
       "/admin/games/catalog/import",
-      { method: "POST", body: catalog }
+      { method: "POST", body }
     );
+    const prefix = res.dry_run ? t("预览：") : "";
     if (res.failed > 0) {
       ElMessage.warning(
-        t("已更新 {u} 个游戏，{f} 个失败：{error}", {
-          u: res.updated,
-          f: res.failed,
-          error: res.errors?.[0] || "",
-        })
+        prefix +
+          t("已更新 {u} 个游戏，{f} 个失败：{error}", {
+            u: res.updated,
+            f: res.failed,
+            error: res.errors?.[0] || "",
+          })
       );
     } else {
-      ElMessage.success(t("已更新 {u} 个游戏", { u: res.updated }));
+      ElMessage.success(prefix + t("已更新 {u} 个游戏", { u: res.updated }));
     }
-    await gameListRef.value?.reload(true);
+    if (!res.dry_run) await gameListRef.value?.reload(true);
   } catch (e: any) {
     ElMessage.error(e?.message || t("导入游戏目录失败"));
   } finally {
@@ -200,10 +208,18 @@ async function onRestoreFileSelected(ev: Event) {
         <el-button
           :loading="importingCatalog"
           :title="t('从 JSON 目录文件按 Key 更新游戏元数据')"
-          @click="pickCatalog"
+          @click="pickCatalog(false)"
         >
           <el-icon><Upload /></el-icon>
           <span>{{ t("导入游戏目录") }}</span>
+        </el-button>
+        <el-button
+          :loading="importingCatalog"
+          :title="t('校验目录文件并显示将更新的游戏数量，不写入数据')"
+          @click="pickCatalog(true)"
+        >
+          <el-icon><Upload /></el-icon>
+          <span>{{ t("预览导入目录") }}</span>
         </el-button>
         <input
           ref="catalogInput"

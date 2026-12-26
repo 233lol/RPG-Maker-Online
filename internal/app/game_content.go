@@ -155,7 +155,37 @@ func (s *Store) UpdateGameVersion(id int64, version string) error {
 
 // gameContentKeyFiles lists the small set of files that reliably identify a
 // game build without hashing every asset.
-func gameContentKeyFiles(webPrefix string) []string {
+// normalizeGameContentCheckFiles validates extra content-check paths relative
+// to the game root. Returns false on traversal or excessive length/count.
+func normalizeGameContentCheckFiles(raw []string) ([]string, bool) {
+	out := []string{}
+	seen := map[string]bool{}
+	for _, p := range raw {
+		p = strings.TrimSpace(strings.ReplaceAll(p, "\\", "/"))
+		p = strings.Trim(p, "/")
+		if p == "" {
+			continue
+		}
+		if len(p) > 200 || strings.Contains(p, "..") {
+			return nil, false
+		}
+		clean, ok := cleanGameRel(p)
+		if !ok || clean == "" {
+			return nil, false
+		}
+		if seen[clean] {
+			continue
+		}
+		seen[clean] = true
+		out = append(out, clean)
+		if len(out) > 50 {
+			return nil, false
+		}
+	}
+	return out, true
+}
+
+func gameContentKeyFiles(webPrefix string, extra ...string) []string {
 	candidates := []string{
 		joinGameRel(webPrefix, "index.html"),
 		"package.json",
@@ -166,6 +196,7 @@ func gameContentKeyFiles(webPrefix string) []string {
 		joinGameRel(webPrefix, "data/System.json"),
 		joinGameRel(webPrefix, "data/MapInfos.json"),
 	}
+	candidates = append(candidates, extra...)
 	out := make([]string, 0, len(candidates))
 	seen := map[string]bool{}
 	for _, rel := range candidates {
@@ -190,7 +221,7 @@ func (a *App) inspectGameContent(g Game) (GameContentVersion, error) {
 	webPrefix := gameWebPrefix(g)
 	files := []GameContentFile{}
 	detectedVersion := ""
-	for _, rel := range gameContentKeyFiles(webPrefix) {
+	for _, rel := range gameContentKeyFiles(webPrefix, parseRuntimeConfig(g.RuntimeConfig).ContentCheckFiles...) {
 		info, err := gfs.Stat(ctx, rel)
 		if err != nil {
 			if errors.Is(err, errGameFileNotFound) {

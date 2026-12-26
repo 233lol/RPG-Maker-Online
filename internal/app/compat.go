@@ -130,6 +130,7 @@ func (a *App) handleAdminGameCompat(w http.ResponseWriter, r *http.Request, admi
 			MaxSaveMB    *int64 `json:"max_save_mb"`
 			SaveQuotaMB  *int64 `json:"save_quota_mb"`
 			HistoryKeep  *int   `json:"history_keep"`
+			ContentCheckFiles *[]string `json:"content_check_files"`
 		}
 		if err := readJSON(r, &req); err != nil {
 			writeError(w, 400, "请求格式错误")
@@ -162,6 +163,14 @@ func (a *App) handleAdminGameCompat(w http.ResponseWriter, r *http.Request, admi
 				return
 			}
 			cfg.HistoryKeep = *req.HistoryKeep
+		}
+		if req.ContentCheckFiles != nil {
+			files, ok := normalizeGameContentCheckFiles(*req.ContentCheckFiles)
+			if !ok {
+				writeError(w, 400, "无效的内容检查文件")
+				return
+			}
+			cfg.ContentCheckFiles = files
 		}
 		b, _ := json.Marshal(cfg)
 		if err := a.store.UpdateGameRuntimeConfig(id, string(b)); err != nil {
