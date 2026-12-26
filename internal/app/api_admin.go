@@ -2,6 +2,7 @@ package app
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
@@ -637,14 +638,18 @@ func mergeGameTags(existing string, add, remove string) string {
 
 func (a *App) handleAdminBatchGames(w http.ResponseWriter, r *http.Request, admin User) {
 	var req struct {
-		IDs         []int64 `json:"ids"`
-		Enabled     *bool   `json:"enabled"`
-		TagsAdd     string  `json:"tags_add"`
-		TagsRem     string  `json:"tags_remove"`
-		ClearTags   bool    `json:"clear_tags"`
-		AccessMode  string  `json:"access_mode"`
-		Refresh     bool    `json:"refresh"`
-		HealthCheck bool    `json:"health_check"`
+		IDs            []int64 `json:"ids"`
+		Enabled        *bool   `json:"enabled"`
+		TagsAdd        string  `json:"tags_add"`
+		TagsRem        string  `json:"tags_remove"`
+		ClearTags      bool    `json:"clear_tags"`
+		AccessMode     string  `json:"access_mode"`
+		Refresh        bool    `json:"refresh"`
+		HealthCheck    bool    `json:"health_check"`
+		AvailableFrom  *int64  `json:"available_from"`
+		AvailableUntil *int64  `json:"available_until"`
+		SaveQuotaMB    *int64  `json:"save_quota_mb"`
+		HistoryKeep    *int    `json:"history_keep"`
 	}
 	if err := readJSON(r, &req); err != nil {
 		writeError(w, 400, "请求格式错误")
@@ -659,8 +664,21 @@ func (a *App) handleAdminBatchGames(w http.ResponseWriter, r *http.Request, admi
 		writeError(w, 400, "无效的访问权限模式")
 		return
 	}
+	hasRuntimeUpdate := req.AvailableFrom != nil || req.AvailableUntil != nil || req.SaveQuotaMB != nil || req.HistoryKeep != nil
+	if req.SaveQuotaMB != nil && *req.SaveQuotaMB < 0 {
+		writeError(w, 400, "无效的存档配额")
+		return
+	}
+	if req.HistoryKeep != nil && (*req.HistoryKeep < 0 || *req.HistoryKeep > 1000) {
+		writeError(w, 400, "无效的历史版本保留数")
+		return
+	}
+	if req.AvailableFrom != nil && *req.AvailableFrom < 0 || req.AvailableUntil != nil && *req.AvailableUntil < 0 {
+		writeError(w, 400, "无效的开放时间范围")
+		return
+	}
 	hasFieldUpdate := req.Enabled != nil || strings.TrimSpace(req.TagsAdd) != "" || strings.TrimSpace(req.TagsRem) != "" ||
-		req.ClearTags || accessMode != ""
+		req.ClearTags || accessMode != "" || hasRuntimeUpdate
 	if !hasFieldUpdate && !req.Refresh && !req.HealthCheck {
 		writeError(w, 400, "没有需要修改的内容")
 		return
@@ -710,6 +728,30 @@ func (a *App) handleAdminBatchGames(w http.ResponseWriter, r *http.Request, admi
 			}
 			if accessMode != "" {
 				if err := a.store.UpdateGameAccessMode(g.ID, accessMode); err != nil {
+					writeError(w, 500, "保存失败："+g.Name)
+					return
+				}
+			}
+			if hasRuntimeUpdate {
+				cfg := parseRuntimeConfig(g.RuntimeConfig)
+				if req.AvailableFrom != nil {
+					cfg.AvailableFrom = *req.AvailableFrom
+				}
+				if req.AvailableUntil != nil {
+					cfg.AvailableUntil = *req.AvailableUntil
+				}
+				if cfg.AvailableFrom > 0 && cfg.AvailableUntil > 0 && cfg.AvailableUntil <= cfg.AvailableFrom {
+					writeError(w, 400, "无效的开放时间范围")
+					return
+				}
+				if req.SaveQuotaMB != nil {
+					cfg.SaveQuotaMB = *req.SaveQuotaMB
+				}
+				if req.HistoryKeep != nil {
+					cfg.HistoryKeep = *req.HistoryKeep
+				}
+				raw, _ := json.Marshal(cfg)
+				if err := a.store.UpdateGameRuntimeConfig(g.ID, string(raw)); err != nil {
 					writeError(w, 500, "保存失败："+g.Name)
 					return
 				}

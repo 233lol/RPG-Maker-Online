@@ -421,6 +421,9 @@ export const enAdmin: Record<string, string> = {
   与最新对比: "Compare with latest",
   "与最新版本 {v} 的差异": "Differences from latest version {v}",
   关键文件完全一致: "Key files are identical",
+  "开放时间与运行策略（留空/0 不修改）": "Availability and runtime policy (empty/0 = unchanged)",
+  开放开始时间: "Availability start",
+  开放结束时间: "Availability end",
   按健康状态筛选: "Filter by health status",
   全部健康状态: "All health statuses",
 };

@@ -59,6 +59,10 @@ const batchForm = reactive({
   clearTags: false,
   refresh: false,
   healthCheck: false,
+  availableFrom: null as number | null,
+  availableUntil: null as number | null,
+  saveQuotaMB: 0,
+  historyKeep: 0,
 });
 const primaryBackendId = ref(0);
 const removeDialogVisible = ref(false);
@@ -98,6 +102,10 @@ function openBatchDialog(rows: GameSummary[]) {
   batchForm.clearTags = false;
   batchForm.refresh = false;
   batchForm.healthCheck = false;
+  batchForm.availableFrom = null;
+  batchForm.availableUntil = null;
+  batchForm.saveQuotaMB = 0;
+  batchForm.historyKeep = 0;
   batchVisible.value = true;
 }
 
@@ -109,7 +117,11 @@ async function submitBatch() {
     !batchForm.tagsRemove.trim() &&
     !batchForm.clearTags &&
     !batchForm.refresh &&
-    !batchForm.healthCheck
+    !batchForm.healthCheck &&
+    !batchForm.availableFrom &&
+    !batchForm.availableUntil &&
+    !batchForm.saveQuotaMB &&
+    !batchForm.historyKeep
   ) {
     ElMessage.warning(t("没有需要修改的内容"));
     return;
@@ -126,6 +138,10 @@ async function submitBatch() {
     if (batchForm.accessMode !== "keep") body.access_mode = batchForm.accessMode;
     if (batchForm.refresh) body.refresh = true;
     if (batchForm.healthCheck) body.health_check = true;
+    if (batchForm.availableFrom) body.available_from = Math.floor(Number(batchForm.availableFrom) / 1000);
+    if (batchForm.availableUntil) body.available_until = Math.floor(Number(batchForm.availableUntil) / 1000);
+    if (batchForm.saveQuotaMB) body.save_quota_mb = batchForm.saveQuotaMB;
+    if (batchForm.historyKeep) body.history_keep = batchForm.historyKeep;
     const res = await api<{ updated: number; results?: { id: number; name?: string; ok: boolean; error?: string }[] }>(
       "/admin/games/batch",
       { method: "POST", body }
@@ -736,6 +752,14 @@ defineExpose({ reload: loadGames });
       <el-form-item>
         <el-checkbox v-model="batchForm.clearTags">{{ t("清空原有标签后再应用上面的变更") }}</el-checkbox>
       </el-form-item>
+      <el-form-item :label="t('开放时间与运行策略（留空/0 不修改）')">
+        <div class="batch-runtime-grid">
+          <el-date-picker v-model="batchForm.availableFrom" type="datetime" size="small" value-format="x" :placeholder="t('开放开始时间')" />
+          <el-date-picker v-model="batchForm.availableUntil" type="datetime" size="small" value-format="x" :placeholder="t('开放结束时间')" />
+          <el-input-number v-model="batchForm.saveQuotaMB" :min="0" :max="1048576" size="small" controls-position="right" />
+          <el-input-number v-model="batchForm.historyKeep" :min="0" :max="1000" size="small" controls-position="right" />
+        </div>
+      </el-form-item>
       <el-form-item :label="t('其他操作')">
         <el-checkbox v-model="batchForm.refresh">{{ t("刷新游戏信息") }}</el-checkbox>
         <el-checkbox v-model="batchForm.healthCheck">{{ t("执行健康检查") }}</el-checkbox>
@@ -836,6 +860,12 @@ section {
   color: var(--warn-text);
   font-size: 12px;
   line-height: 1.55;
+}
+.batch-runtime-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 8px;
+  width: 100%;
 }
 .health-cell {
   display: flex;
