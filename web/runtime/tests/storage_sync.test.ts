@@ -627,6 +627,7 @@ test("installLocalStorageHook dispatches storage events once", () => {
     const syncer = new StorageSyncer({ apiBase: "/_rmo/api", storage: [] });
     (syncer as any).installLocalStorageHook();
     (syncer as any).installLocalStorageHook();
+    assert.equal((syncer as any).lsHookInstalled, true);
     fakeLocal.setItem("a", "1");
     fakeLocal.removeItem("a");
     fakeLocal.clear();
@@ -1425,6 +1426,54 @@ test("storage pollIDB recovers cleared IndexedDB and clearAll batches deletions"
     if (prevFetch === undefined) delete (globalThis as any).fetch;
     else (globalThis as any).fetch = prevFetch;
     idb.uninstall();
+  }
+});
+
+test("storage sync with Storage hook uses idle safety scans instead of 2s polls", async () => {
+  installLocalStorage();
+  const env = installFakeEnv();
+  const prevWindow = (globalThis as any).window;
+  const prevDoc = (globalThis as any).document;
+  try {
+    (globalThis as any).window = env.win;
+    (globalThis as any).document = env.doc;
+    const syncer = new StorageSyncer({ apiBase: "/_rmo/api", storage: [] });
+    (syncer as any).started = true;
+    (syncer as any).lsHookInstalled = true;
+    (syncer as any).lsDelay = 2000;
+    let polls = 0;
+    (syncer as any).pollLocalStorage = async () => {
+      polls++;
+      return false;
+    };
+    env.timers.clear();
+    (syncer as any).scheduleLocalStorage(5);
+    const timer = [...env.timers.values()].find((t) => t.ms === 5)!;
+    timer.fn();
+    await microtask();
+    await microtask();
+    assert.equal(polls, 1);
+    assert.ok(
+      [...env.timers.values()].some((t) => t.ms === 60000),
+      "idle scans every 60s with the hook installed"
+    );
+
+    // A storage event still schedules an immediate full scan.
+    env.timers.clear();
+    (syncer as any).lsTimer = null;
+    (syncer as any).onLocalStorageEvent();
+    const eventTimer = [...env.timers.values()].find((t) => t.ms === 120);
+    assert.ok(eventTimer, "storage event scans promptly");
+    eventTimer.fn();
+    await microtask();
+    await microtask();
+    assert.equal(polls, 2);
+    assert.ok([...env.timers.values()].some((t) => t.ms === 60000));
+  } finally {
+    if (prevWindow === undefined) delete (globalThis as any).window;
+    else (globalThis as any).window = prevWindow;
+    if (prevDoc === undefined) delete (globalThis as any).document;
+    else (globalThis as any).document = prevDoc;
   }
 });
 

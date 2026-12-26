@@ -66,6 +66,7 @@ const MAX_VALUE_BYTES = 256 * 1024;
 const MAX_CHANGES_PER_PUSH = 100;
 const LS_POLL_MIN = 2000;
 const LS_POLL_MAX = 10000;
+const LS_IDLE_FULL_SCAN_MS = 60000;
 const IDB_POLL_MIN = 8000;
 const IDB_POLL_MAX = 30000;
 const IDB_IDLE_FULL_SCAN_MS = 60000;
@@ -564,6 +565,8 @@ export class StorageSyncer {
   private idbTimer: number | null = null;
   private lsDelay = LS_POLL_MIN;
   private idbDelay = IDB_POLL_MIN;
+  private lsHookInstalled = false;
+  private lsScanRequested = false;
   private onVisibilityChange = () => {
     if (!this.started) return;
     if (this.isHidden()) {
@@ -572,6 +575,7 @@ export class StorageSyncer {
     }
     this.lsDelay = LS_POLL_MIN;
     this.idbDelay = IDB_POLL_MIN;
+    this.lsScanRequested = true;
     this.scheduleLocalStorage(100);
     if (this.idbReady) {
       // Changes made in another tab while hidden must be picked up when visible.
@@ -586,6 +590,7 @@ export class StorageSyncer {
   private onLocalStorageEvent = () => {
     if (!this.started || this.isHidden()) return;
     this.lsDelay = LS_POLL_MIN;
+    this.lsScanRequested = true;
     this.scheduleLocalStorage(120);
   };
   private onLocalChanged = () => {
@@ -639,6 +644,7 @@ export class StorageSyncer {
     if (!this.started) return;
     this.lsDelay = LS_POLL_MIN;
     this.idbDelay = IDB_POLL_MIN;
+    this.lsScanRequested = true;
     this.scheduleLocalStorage(100);
     if (this.idbReady) {
       this.idbFullScanNeeded = true;
@@ -674,6 +680,7 @@ export class StorageSyncer {
           if (!this.started || this.isHidden()) return;
           if (data.kind !== "idb") {
             this.lsDelay = LS_POLL_MIN;
+            this.lsScanRequested = true;
             this.scheduleLocalStorage(120);
           }
           if (data.kind !== "ls" && this.idbReady) {
@@ -968,7 +975,10 @@ export class StorageSyncer {
     try {
       if (typeof Storage === "undefined" || typeof localStorage === "undefined") return;
       const proto = (Storage as any).prototype;
-      if (!proto || proto.__rmoHooked) return;
+      if (!proto || proto.__rmoHooked) {
+        this.lsHookInstalled = true;
+        return;
+      }
       const notify = () => {
         try {
           window.dispatchEvent(new Event("__rmo-storage-changed"));
@@ -1001,6 +1011,7 @@ export class StorageSyncer {
         };
       }
       proto.__rmoHooked = true;
+      this.lsHookInstalled = true;
     } catch {
       /* patching Storage is best-effort; polling still works */
     }
@@ -1016,10 +1027,17 @@ export class StorageSyncer {
     this.lsTimer = window.setTimeout(() => {
       this.lsTimer = null;
       if (this.isHidden()) return;
+      this.lsScanRequested = false;
       void this.pollLocalStorage()
         .then((active) => {
           this.lsDelay = active ? LS_POLL_MIN : Math.min(this.lsDelay * 2, LS_POLL_MAX);
-          if (!this.isHidden()) this.scheduleLocalStorage(this.lsDelay);
+          // With the Storage prototype hook installed, same-window writes and
+          // cross-tab storage events trigger an immediate scan; keep only a
+          // slow idle safety net for writers that bypass both.
+          let next = this.lsDelay;
+          if (this.lsScanRequested) next = 120;
+          else if (this.lsHookInstalled) next = Math.max(this.lsDelay, LS_IDLE_FULL_SCAN_MS);
+          if (!this.isHidden()) this.scheduleLocalStorage(next);
         })
         .catch(() => {
           this.lsDelay = LS_POLL_MIN;
