@@ -13,13 +13,21 @@ export function logicalIDBName(name: string): string {
   return name;
 }
 
-function notifyLocalStorage(cleared: boolean): void {
+function notifyLocalStorage(cleared: boolean, key?: string): void {
   try {
     if (typeof window === "undefined") return;
     if (cleared) {
       window.dispatchEvent(new CustomEvent("__rmo-localstorage-cleared"));
     }
-    window.dispatchEvent(new Event("__rmo-storage-changed"));
+    if (typeof key === "string" && key) {
+      window.dispatchEvent(
+        typeof CustomEvent === "function"
+          ? new CustomEvent("__rmo-storage-changed", { detail: { key } })
+          : new Event("__rmo-storage-changed")
+      );
+    } else {
+      window.dispatchEvent(new Event("__rmo-storage-changed"));
+    }
   } catch {
     /* ignore */
   }
@@ -54,11 +62,11 @@ function createScopedStorage(native: Storage, prefix: string, isLocal: boolean):
     },
     setItem(key: string, value: string): void {
       native.setItem(prefix + String(key), String(value));
-      if (isLocal) notifyLocalStorage(false);
+      if (isLocal) notifyLocalStorage(false, String(key));
     },
     removeItem(key: string): void {
       native.removeItem(prefix + String(key));
-      if (isLocal) notifyLocalStorage(false);
+      if (isLocal) notifyLocalStorage(false, String(key));
     },
     clear(): void {
       for (const k of prefixedKeys()) {

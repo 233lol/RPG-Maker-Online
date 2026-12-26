@@ -567,6 +567,8 @@ export class StorageSyncer {
   private idbDelay = IDB_POLL_MIN;
   private lsHookInstalled = false;
   private lsScanRequested = false;
+  private pendingLSKeys = new Set<string>();
+  private lsFullScanRequested = false;
   private onVisibilityChange = () => {
     if (!this.started) return;
     if (this.isHidden()) {
@@ -576,6 +578,7 @@ export class StorageSyncer {
     this.lsDelay = LS_POLL_MIN;
     this.idbDelay = IDB_POLL_MIN;
     this.lsScanRequested = true;
+    this.lsFullScanRequested = true;
     this.scheduleLocalStorage(100);
     if (this.idbReady) {
       // Changes made in another tab while hidden must be picked up when visible.
@@ -587,14 +590,27 @@ export class StorageSyncer {
     if (!this.started) return;
     void this.flush(1200);
   };
-  private onLocalStorageEvent = () => {
-    if (!this.started || this.isHidden()) return;
+  private requestLocalStorageScan(key?: string | null) {
+    if (typeof key === "string" && key) {
+      if (isInternalKey(key)) return;
+      this.pendingLSKeys.add(key);
+    } else {
+      this.lsFullScanRequested = true;
+    }
     this.lsDelay = LS_POLL_MIN;
     this.lsScanRequested = true;
     this.scheduleLocalStorage(120);
+  }
+  private onLocalStorageEvent = (ev?: Event) => {
+    if (!this.started || this.isHidden()) return;
+    const rawKey = ev && typeof (ev as StorageEvent).key === "string" ? (ev as StorageEvent).key : null;
+    this.requestLocalStorageScan(rawKey);
   };
-  private onLocalChanged = () => {
-    this.onLocalStorageEvent();
+  private onLocalChanged = (ev?: Event) => {
+    const detail = ev && (ev as CustomEvent).detail;
+    const key = detail && typeof detail.key === "string" && detail.key ? detail.key : null;
+    if (key && isInternalKey(key)) return;
+    if (this.started && !this.isHidden()) this.requestLocalStorageScan(key);
     this.notifyPeers("ls");
   };
   private onIDBChanged = (ev?: Event) => {
@@ -645,6 +661,7 @@ export class StorageSyncer {
     this.lsDelay = LS_POLL_MIN;
     this.idbDelay = IDB_POLL_MIN;
     this.lsScanRequested = true;
+    this.lsFullScanRequested = true;
     this.scheduleLocalStorage(100);
     if (this.idbReady) {
       this.idbFullScanNeeded = true;
@@ -681,6 +698,7 @@ export class StorageSyncer {
           if (data.kind !== "idb") {
             this.lsDelay = LS_POLL_MIN;
             this.lsScanRequested = true;
+            this.lsFullScanRequested = true;
             this.scheduleLocalStorage(120);
           }
           if (data.kind !== "ls" && this.idbReady) {
@@ -979,9 +997,17 @@ export class StorageSyncer {
         this.lsHookInstalled = true;
         return;
       }
-      const notify = () => {
+      const notify = (key?: string) => {
         try {
-          window.dispatchEvent(new Event("__rmo-storage-changed"));
+          if (typeof key === "string" && key) {
+            window.dispatchEvent(
+              typeof CustomEvent === "function"
+                ? new CustomEvent("__rmo-storage-changed", { detail: { key } })
+                : new Event("__rmo-storage-changed")
+            );
+          } else {
+            window.dispatchEvent(new Event("__rmo-storage-changed"));
+          }
         } catch {
           /* ignore */
         }
@@ -1001,8 +1027,10 @@ export class StorageSyncer {
                 } catch {
                   /* ignore */
                 }
+                notify();
+              } else {
+                notify(typeof args[0] === "string" ? args[0] : undefined);
               }
-              notify();
             }
           } catch {
             /* ignore */
@@ -1028,7 +1056,11 @@ export class StorageSyncer {
       this.lsTimer = null;
       if (this.isHidden()) return;
       this.lsScanRequested = false;
-      void this.pollLocalStorage()
+      const fullScan = this.lsFullScanRequested || this.sawClear || this.pendingLSKeys.size === 0;
+      const keys = fullScan ? null : Array.from(this.pendingLSKeys);
+      this.pendingLSKeys.clear();
+      this.lsFullScanRequested = false;
+      void (keys ? this.pollLocalStorageKeys(keys) : this.pollLocalStorage())
         .then((active) => {
           this.lsDelay = active ? LS_POLL_MIN : Math.min(this.lsDelay * 2, LS_POLL_MAX);
           // With the Storage prototype hook installed, same-window writes and
@@ -1123,6 +1155,64 @@ export class StorageSyncer {
       .join(", ");
     const extra = unique.length > 3 ? ` 等 ${unique.length} 条` : "";
     this.warn(`部分 ${source} 插件数据超过单条 ${this.limitKB(this.maxValueBytes)} KB 上限，未同步到云端：${sample}${extra}`);
+  }
+
+  // Targeted diff for hook/storage events that identify the changed key.
+  // Falls back to the full poll when local storage is unavailable or a clear
+  // happened, mirroring pollLocalStorage semantics for just those keys.
+  private async pollLocalStorageKeys(keys: string[]): Promise<boolean> {
+    if (this.sawClear) {
+      for (const k of keys) this.pendingLSKeys.add(k);
+      this.lsScanRequested = true;
+      this.lsFullScanRequested = true;
+      return await this.pollLocalStorage();
+    }
+    if (this.pushing) {
+      for (const k of keys) this.pendingLSKeys.add(k);
+      this.lsScanRequested = true;
+      return true;
+    }
+    const changes: Change[] = [];
+    const oversized: string[] = [];
+    let available = true;
+    try {
+      for (const key of keys) {
+        if (isInternalKey(key)) continue;
+        const skey = LS_PREFIX + key;
+        if (skey.length > MAX_KEY_LEN) continue;
+        let value: string | null;
+        try {
+          value = localStorage.getItem(key);
+        } catch {
+          available = false;
+          break;
+        }
+        const sv = this.server.get(skey);
+        if (value === null) {
+          if (!sv) continue;
+          if (this.unrestoredLS.has(skey)) continue;
+          changes.push({ key: skey, value: null, base_version: this.dirtyBase(skey, sv.version) });
+          continue;
+        }
+        this.unrestoredLS.delete(skey);
+        if (sv && sv.value === value) {
+          this.clearDirty(skey);
+          continue;
+        }
+        if (utf8ByteLength(value) > this.maxValueBytes) {
+          oversized.push(key);
+          continue;
+        }
+        changes.push({ key: skey, value, base_version: this.dirtyBase(skey, sv ? sv.version : 0) });
+      }
+    } catch {
+      available = false;
+    }
+    if (!available) return false;
+    if (oversized.length) this.warnOversized("localStorage", oversized);
+    const hadChanges = changes.length > 0;
+    await this.push(changes);
+    return hadChanges;
   }
 
   private async pollLocalStorage(): Promise<boolean> {

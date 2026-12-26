@@ -591,6 +591,7 @@ test("installLocalStorageHook dispatches storage events once", () => {
   const prevLocal = (globalThis as any).localStorage;
   const prevStorage = (globalThis as any).Storage;
   const events: string[] = [];
+  const details: any[] = [];
   class FakeStorage {
     map = new Map<string, string>();
     get length() {
@@ -618,6 +619,7 @@ test("installLocalStorageHook dispatches storage events once", () => {
   (globalThis as any).window = {
     dispatchEvent(ev: any) {
       events.push(ev.type);
+      details.push(ev.detail && ev.detail.key);
       return true;
     },
     setTimeout,
@@ -632,6 +634,7 @@ test("installLocalStorageHook dispatches storage events once", () => {
     fakeLocal.removeItem("a");
     fakeLocal.clear();
     assert.deepEqual(events, ["__rmo-storage-changed", "__rmo-storage-changed", "__rmo-localstorage-cleared", "__rmo-storage-changed"]);
+    assert.deepEqual(details, ["a", "a", null, undefined]);
   } finally {
     if (prevWindow === undefined) delete (globalThis as any).window;
     else (globalThis as any).window = prevWindow;
@@ -1429,6 +1432,46 @@ test("storage pollIDB recovers cleared IndexedDB and clearAll batches deletions"
   }
 });
 
+test("targeted localStorage scan pushes only the changed key", async () => {
+  const { store } = installLocalStorage();
+  const calls = installFetchSpy();
+  const syncer = new StorageSyncer({
+    apiBase: "/_rmo/api",
+    storage: [
+      { key: "ls:a", value: "1", version: 1 },
+      { key: "ls:b", value: "2", version: 1 },
+    ],
+  });
+  (syncer as any).applyBootLocalStorage();
+  const mock = (globalThis as any).localStorage;
+  const realGet = mock.getItem.bind(mock);
+  let reads: string[] = [];
+  mock.getItem = (k: string) => {
+    reads.push(k);
+    return realGet(k);
+  };
+  store.set("b", "changed");
+  assert.equal(await (syncer as any).pollLocalStorageKeys(["b"]), true);
+  assert.deepEqual(reads, ["b"]);
+  assert.equal(calls.length, 1);
+  assert.deepEqual(JSON.parse(calls[0].init.body).changes, [{ key: "ls:b", value: "changed", base_version: 1 }]);
+
+  // Unchanged values clear dirty state without pushing.
+  reads = [];
+  calls.length = 0;
+  store.set("a", "1");
+  assert.equal(await (syncer as any).pollLocalStorageKeys(["a"]), false);
+  assert.deepEqual(reads, ["a"]);
+  assert.equal(calls.length, 0);
+
+  // Deleting a key sends a tombstone using the known base version.
+  reads = [];
+  calls.length = 0;
+  store.delete("a");
+  assert.equal(await (syncer as any).pollLocalStorageKeys(["a"]), true);
+  assert.deepEqual(JSON.parse(calls[0].init.body).changes, [{ key: "ls:a", value: null, base_version: 1 }]);
+});
+
 test("storage sync with Storage hook uses idle safety scans instead of 2s polls", async () => {
   installLocalStorage();
   const env = installFakeEnv();
@@ -1446,6 +1489,11 @@ test("storage sync with Storage hook uses idle safety scans instead of 2s polls"
       polls++;
       return false;
     };
+    const keyScans: string[][] = [];
+    (syncer as any).pollLocalStorageKeys = async (keys: string[]) => {
+      keyScans.push(keys);
+      return false;
+    };
     env.timers.clear();
     (syncer as any).scheduleLocalStorage(5);
     const timer = [...env.timers.values()].find((t) => t.ms === 5)!;
@@ -1458,10 +1506,30 @@ test("storage sync with Storage hook uses idle safety scans instead of 2s polls"
       "idle scans every 60s with the hook installed"
     );
 
+    // Hook events with a key detail scan only that key.
+    env.timers.clear();
+    (syncer as any).lsTimer = null;
+    (syncer as any).onLocalChanged({ detail: { key: "zeta" } } as any);
+    const keyTimer = [...env.timers.values()].find((t) => t.ms === 120);
+    assert.ok(keyTimer, "keyed hook event schedules prompt scan");
+    env.timers.clear();
+    keyTimer.fn();
+    await microtask();
+    await microtask();
+    assert.deepEqual(keyScans, [["zeta"]]);
+    assert.equal(polls, 1);
+    assert.ok([...env.timers.values()].some((t) => t.ms === 60000));
+
+    // Internal RMO writes are ignored without notifying peers or rescanning.
+    env.timers.clear();
+    (syncer as any).lsTimer = null;
+    (syncer as any).onLocalChanged({ detail: { key: "__rmo_storage_versions_v1__" } } as any);
+    assert.equal((syncer as any).lsTimer, null);
+
     // A storage event still schedules an immediate full scan.
     env.timers.clear();
     (syncer as any).lsTimer = null;
-    (syncer as any).onLocalStorageEvent();
+    (syncer as any).onLocalStorageEvent({ key: null } as any);
     const eventTimer = [...env.timers.values()].find((t) => t.ms === 120);
     assert.ok(eventTimer, "storage event scans promptly");
     eventTimer.fn();
