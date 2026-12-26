@@ -1,6 +1,7 @@
 package app
 
 import (
+	"errors"
 	"flag"
 	"fmt"
 	"log"
@@ -8,15 +9,20 @@ import (
 	"os"
 	"path"
 	"path/filepath"
+	"sort"
 	"strconv"
 	"strings"
 	"time"
 
+	"github.com/BurntSushi/toml"
+
 	"rpgmaker-online/internal/clientip"
 )
 
-// Config holds all runtime configuration. Values come from flags or env vars.
+// Config holds all runtime configuration. Values come from flags, env vars or
+// an optional TOML config file.
 type Config struct {
+	ConfigFile                   string
 	Addr                         string
 	DataDir                      string
 	GameBaseDomain               string
@@ -349,9 +355,14 @@ type configFlagInfo struct {
 
 // configFlags wraps a FlagSet and keeps the flag/env mapping in one place so
 // flag definitions, environment defaults and the README table stay in sync.
+// Optional TOML values supply defaults between environment variables and
+// built-in defaults.
 type configFlags struct {
-	fs    *flag.FlagSet
-	infos []configFlagInfo
+	fs       *flag.FlagSet
+	infos    []configFlagInfo
+	toml     map[string]any
+	tomlUsed map[string]bool
+	tomlErrs []error
 }
 
 func newConfigFlags(name string) *configFlags {
@@ -362,35 +373,209 @@ func (cf *configFlags) record(name, envKey string) {
 	cf.infos = append(cf.infos, configFlagInfo{Name: name, Env: envKey})
 }
 
+func (cf *configFlags) tomlValue(name string) (any, bool) {
+	if cf.toml == nil {
+		return nil, false
+	}
+	v, ok := cf.toml[name]
+	if !ok {
+		return nil, false
+	}
+	if cf.tomlUsed == nil {
+		cf.tomlUsed = map[string]bool{}
+	}
+	cf.tomlUsed[name] = true
+	return v, true
+}
+
+func tomlTypeName(v any) string {
+	switch v.(type) {
+	case string:
+		return "string"
+	case bool:
+		return "boolean"
+	case int64:
+		return "integer"
+	case float64:
+		return "float"
+	case []any:
+		return "array"
+	case map[string]any:
+		return "table"
+	case time.Time:
+		return "datetime"
+	default:
+		return fmt.Sprintf("%T", v)
+	}
+}
+
+func (cf *configFlags) tomlTypeError(name, want string, v any) {
+	cf.tomlErrs = append(cf.tomlErrs, fmt.Errorf("key %q must be %s (got %s)", name, want, tomlTypeName(v)))
+}
+
+func (cf *configFlags) tomlStringValue(name, def string) string {
+	v, ok := cf.tomlValue(name)
+	if !ok {
+		return def
+	}
+	s, ok := v.(string)
+	if !ok {
+		cf.tomlTypeError(name, "a string", v)
+		return def
+	}
+	return s
+}
+
+func (cf *configFlags) tomlStringListValue(name, def, sep string) string {
+	v, ok := cf.tomlValue(name)
+	if !ok {
+		return def
+	}
+	switch x := v.(type) {
+	case string:
+		return x
+	case []any:
+		parts := make([]string, 0, len(x))
+		for i, item := range x {
+			s, ok := item.(string)
+			if !ok {
+				cf.tomlErrs = append(cf.tomlErrs, fmt.Errorf("key %q element %d must be a string (got %s)", name, i, tomlTypeName(item)))
+				return def
+			}
+			parts = append(parts, s)
+		}
+		return strings.Join(parts, sep)
+	default:
+		cf.tomlTypeError(name, "a string or an array of strings", v)
+		return def
+	}
+}
+
+func (cf *configFlags) tomlBoolValue(name string, def bool) bool {
+	v, ok := cf.tomlValue(name)
+	if !ok {
+		return def
+	}
+	b, ok := v.(bool)
+	if !ok {
+		cf.tomlTypeError(name, "a boolean", v)
+		return def
+	}
+	return b
+}
+
+func (cf *configFlags) tomlIntValue(name string, def int) int {
+	v, ok := cf.tomlValue(name)
+	if !ok {
+		return def
+	}
+	n, ok := v.(int64)
+	if !ok {
+		cf.tomlTypeError(name, "an integer", v)
+		return def
+	}
+	if int64(int(n)) != n {
+		cf.tomlErrs = append(cf.tomlErrs, fmt.Errorf("key %q is out of range for an integer", name))
+		return def
+	}
+	return int(n)
+}
+
+func (cf *configFlags) tomlErr() error {
+	if len(cf.tomlErrs) > 0 {
+		return errors.Join(cf.tomlErrs...)
+	}
+	if len(cf.toml) == 0 {
+		return nil
+	}
+	var unknown []string
+	for key := range cf.toml {
+		if !cf.tomlUsed[key] {
+			unknown = append(unknown, key)
+		}
+	}
+	if len(unknown) == 0 {
+		return nil
+	}
+	sort.Strings(unknown)
+	return fmt.Errorf("unknown config key(s): %s (keys must match command-line flag names without '-', e.g. addr, game-routing)", strings.Join(unknown, ", "))
+}
+
 func (cf *configFlags) StringVar(dst *string, name, envKey, def, usage string) {
+	def = cf.tomlStringValue(name, def)
+	cf.fs.StringVar(dst, name, env(envKey, def), usage)
+	cf.record(name, envKey)
+}
+
+func (cf *configFlags) StringListVar(dst *string, name, envKey, def, sep, usage string) {
+	def = cf.tomlStringListValue(name, def, sep)
 	cf.fs.StringVar(dst, name, env(envKey, def), usage)
 	cf.record(name, envKey)
 }
 
 func (cf *configFlags) BoolVar(dst *bool, name, envKey string, def bool, usage string) {
+	def = cf.tomlBoolValue(name, def)
 	cf.fs.BoolVar(dst, name, envBool(envKey, def), usage)
 	cf.record(name, envKey)
 }
 
 func (cf *configFlags) IntVar(dst *int, name, envKey string, def int, usage string) {
+	def = cf.tomlIntValue(name, def)
 	cf.fs.IntVar(dst, name, envInt(envKey, def), usage)
 	cf.record(name, envKey)
 }
 
 func (cf *configFlags) NonNegIntVar(dst *int, name, envKey string, def int, usage string) {
+	def = cf.tomlIntValue(name, def)
 	cf.fs.IntVar(dst, name, envNonNegInt(envKey, def), usage)
 	cf.record(name, envKey)
 }
 
 func (cf *configFlags) Int64Var(dst *int64, name, envKey string, def int, usage string) {
+	def = cf.tomlIntValue(name, def)
 	cf.fs.Int64Var(dst, name, int64(envInt(envKey, def)), usage)
 	cf.record(name, envKey)
+}
+
+// parseTOMLConfigFile decodes a flat TOML config file keyed by flag name.
+func parseTOMLConfigFile(path string) (map[string]any, error) {
+	data, err := os.ReadFile(path)
+	if err != nil {
+		return nil, err
+	}
+	return parseTOMLConfig(data)
+}
+
+func parseTOMLConfig(data []byte) (map[string]any, error) {
+	var raw map[string]any
+	if _, err := toml.Decode(string(data), &raw); err != nil {
+		return nil, err
+	}
+	out := make(map[string]any, len(raw))
+	for key, value := range raw {
+		name := strings.ToLower(strings.ReplaceAll(strings.TrimSpace(key), "_", "-"))
+		if name == "" {
+			return nil, fmt.Errorf("invalid empty config key")
+		}
+		if name == "config" {
+			return nil, fmt.Errorf("key %q cannot be set inside a config file; use -config or RMO_CONFIG", key)
+		}
+		if _, dup := out[name]; dup {
+			return nil, fmt.Errorf("duplicate config key %q (keys differ only by case or '_' vs '-')", key)
+		}
+		if _, nested := value.(map[string]any); nested {
+			return nil, fmt.Errorf("key %q: TOML tables are not supported; use flat keys matching flag names", key)
+		}
+		out[name] = value
+	}
+	return out, nil
 }
 
 // registerConfigFlags defines every CLI flag (with environment variable
 // defaults) on cf. roots and trustedProxiesRaw point to caller-owned strings so
 // parsed values survive after registration.
 func registerConfigFlags(cf *configFlags, cfg *Config, roots, trustedProxiesRaw *string) {
+	cf.StringVar(&cfg.ConfigFile, "config", "RMO_CONFIG", "", "path to an optional TOML configuration file (flags and RMO_* environment variables override its values)")
 	cf.StringVar(&cfg.Addr, "addr", "RMO_ADDR", "127.0.0.1:8080", "listen address")
 	cf.StringVar(&cfg.DataDir, "data", "RMO_DATA_DIR", "./data", "data directory")
 	cf.StringVar(&cfg.GameBaseDomain, "game-domain", "RMO_GAME_BASE_DOMAIN", "localhost", "base domain for per-game subdomains")
@@ -404,7 +589,7 @@ func registerConfigFlags(cf *configFlags, cfg *Config, roots, trustedProxiesRaw 
 	cf.StringVar(&cfg.MetricsAddr, "metrics-addr", "RMO_METRICS_ADDR", "", "optional separate listen address for Prometheus /metrics, /healthz and /readyz, e.g. 127.0.0.1:6061 (empty disables)")
 	cf.StringVar(&cfg.LogFormat, "log-format", "RMO_LOG_FORMAT", "text", "log output format: text or json")
 	cf.StringVar(&cfg.LogLevel, "log-level", "RMO_LOG_LEVEL", "info", "minimum log level: debug, info, warn or error")
-	cf.StringVar(roots, "library-roots", "RMO_LIBRARY_ROOTS", "", "semicolon separated directories that can be scanned")
+	cf.StringListVar(roots, "library-roots", "RMO_LIBRARY_ROOTS", "", ";", "semicolon separated directories that can be scanned")
 	cf.StringVar(&cfg.CheatDir, "cheat-dir", "RMO_CHEAT_DIR", "", "override the bundled cheat UI with a directory containing init/import.js (served at /cheat/)")
 	cf.BoolVar(&cfg.DisableCheat, "no-cheat", "RMO_NO_CHEAT", false, "disable the bundled cheat UI (game-local cheat folders still work)")
 	cf.BoolVar(&cfg.CookieSecure, "cookie-secure", "RMO_COOKIE_SECURE", false, "set Secure on cookies (use with HTTPS)")
@@ -417,7 +602,7 @@ func registerConfigFlags(cf *configFlags, cfg *Config, roots, trustedProxiesRaw 
 	cf.IntVar(&cfg.SnapshotLimit, "snapshot-limit", "RMO_SNAPSHOT_LIMIT", 20, "maximum save snapshots kept per user and game")
 	cf.NonNegIntVar(&cfg.LoginMaxFails, "login-max-fails", "RMO_LOGIN_MAX_FAILS", 10, "failed login attempts per IP before temporary lock (0 disables)")
 	cf.IntVar(&cfg.LoginLockMinutes, "login-lock-minutes", "RMO_LOGIN_LOCK_MINUTES", 5, "login lock duration in minutes")
-	cf.StringVar(trustedProxiesRaw, "trusted-proxies", "RMO_TRUSTED_PROXIES", "", "comma-separated trusted reverse proxy IPs/CIDRs for X-Forwarded-For")
+	cf.StringListVar(trustedProxiesRaw, "trusted-proxies", "RMO_TRUSTED_PROXIES", "", ",", "comma-separated trusted reverse proxy IPs/CIDRs for X-Forwarded-For")
 	cf.NonNegIntVar(&cfg.PasswordMinLength, "password-min-length", "RMO_PASSWORD_MIN_LENGTH", 8, "minimum password length in characters (0 disables the minimum)")
 	cf.NonNegIntVar(&cfg.RegisterMaxPerHour, "register-max-per-hour", "RMO_REGISTER_MAX_PER_HOUR", 5, "maximum self-registrations per client IP per hour (0 disables the limit)")
 	cf.StringVar(&cfg.RegisterInviteCode, "register-invite-code", "RMO_REGISTER_INVITE_CODE", "", "optional invite code required for self-registration")
@@ -475,22 +660,66 @@ func registerConfigFlags(cf *configFlags, cfg *Config, roots, trustedProxiesRaw 
 }
 
 func loadConfig() Config {
-	cfg := Config{}
-	cf := newConfigFlags(os.Args[0])
-	var roots, trustedProxiesRaw string
-	registerConfigFlags(cf, &cfg, &roots, &trustedProxiesRaw)
-	_ = cf.fs.Parse(os.Args[1:])
-	return normalizeConfig(cfg, roots, trustedProxiesRaw)
+	cfg, err := loadConfigArgs(os.Args[1:])
+	if err != nil {
+		log.Fatalf("load config: %v", err)
+	}
+	return cfg
 }
 
-// loadEnvConfig loads configuration from RMO_* environment variables only,
-// used by offline CLI commands that may need S3 access.
-func loadEnvConfig() Config {
+// loadConfigArgs resolves configuration with precedence:
+// command-line flags > RMO_* environment variables > TOML config file > defaults.
+func loadConfigArgs(args []string) (Config, error) {
+	return buildConfig(args, probeConfigPath(args))
+}
+
+// probeConfigPath parses args with built-in/env defaults to find the -config
+// flag (or RMO_CONFIG) before loading the TOML file that supplies defaults.
+func probeConfigPath(args []string) string {
 	cfg := Config{}
 	cf := newConfigFlags("rmo")
 	var roots, trustedProxiesRaw string
 	registerConfigFlags(cf, &cfg, &roots, &trustedProxiesRaw)
-	return normalizeConfig(cfg, roots, trustedProxiesRaw)
+	_ = cf.fs.Parse(args)
+	return strings.TrimSpace(cfg.ConfigFile)
+}
+
+func buildConfig(args []string, configPath string) (Config, error) {
+	configPath = strings.TrimSpace(configPath)
+	var tomlValues map[string]any
+	if configPath != "" {
+		values, err := parseTOMLConfigFile(configPath)
+		if err != nil {
+			return Config{}, fmt.Errorf("config file %s: %w", configPath, err)
+		}
+		tomlValues = values
+	}
+	cfg := Config{}
+	cf := newConfigFlags("rmo")
+	cf.toml = tomlValues
+	var roots, trustedProxiesRaw string
+	registerConfigFlags(cf, &cfg, &roots, &trustedProxiesRaw)
+	if err := cf.fs.Parse(args); err != nil {
+		return Config{}, err
+	}
+	if err := cf.tomlErr(); err != nil {
+		if configPath != "" {
+			return Config{}, fmt.Errorf("config file %s: %w", configPath, err)
+		}
+		return Config{}, err
+	}
+	return normalizeConfig(cfg, roots, trustedProxiesRaw), nil
+}
+
+// loadEnvConfig loads configuration from RMO_* environment variables and an
+// optional RMO_CONFIG TOML file (no CLI flags), used by offline CLI commands
+// that may need S3 access.
+func loadEnvConfig() Config {
+	cfg, err := buildConfig(nil, os.Getenv("RMO_CONFIG"))
+	if err != nil {
+		log.Fatalf("load config: %v", err)
+	}
+	return cfg
 }
 
 // normalizeConfig clamps flag values and resolves derived paths/settings.

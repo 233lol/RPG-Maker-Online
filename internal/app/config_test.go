@@ -4,6 +4,7 @@ import (
 	"os"
 	"path/filepath"
 	"regexp"
+	"strings"
 	"testing"
 )
 
@@ -102,6 +103,212 @@ func TestConfigFlagDefaultsAndOverrides(t *testing.T) {
 	limits := got.retentionLimits()
 	if limits.AutoSnapshotMaxBytes != 16<<20 || limits.HistoryFileMaxBytes != 4<<20 {
 		t.Errorf("retention bytes = %+v", limits)
+	}
+}
+
+func TestConfigTOMLFileLoadsValuesAndLists(t *testing.T) {
+	t.Setenv("RMO_CONFIG", "")
+	dir := t.TempDir()
+	path := filepath.Join(dir, "rmo.toml")
+	content := `
+addr = "0.0.0.0:9100"
+data = "./data-from-toml"
+game_routing = "both"
+game-path-prefix = "/games"
+no-cheat = true
+cookie-secure = true
+max-save-mb = 12
+snapshot-limit = 9
+login-max-fails = 0
+cache-ttl-minutes = 0
+library-roots = ['C:\Games', '/mnt/nas/games']
+trusted_proxies = ["127.0.0.1", "10.0.0.0/8"]
+s3-bucket = "bucket"
+s3-upload-workers = 3
+s3-path-style = false
+log-level = "warn"
+`
+	if err := os.WriteFile(path, []byte(content), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	cfg, err := loadConfigArgs([]string{"-config", path})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if cfg.ConfigFile != path {
+		t.Errorf("ConfigFile = %q, want %q", cfg.ConfigFile, path)
+	}
+	if cfg.Addr != "0.0.0.0:9100" {
+		t.Errorf("Addr = %q", cfg.Addr)
+	}
+	wantData, _ := filepath.Abs("./data-from-toml")
+	if cfg.DataDir != wantData {
+		t.Errorf("DataDir = %q, want %q", cfg.DataDir, wantData)
+	}
+	if cfg.GameRouting != "both" || cfg.GamePathPrefix != "/games" {
+		t.Errorf("routing = %q / %q", cfg.GameRouting, cfg.GamePathPrefix)
+	}
+	if !cfg.DisableCheat || !cfg.CookieSecure {
+		t.Errorf("bools = no-cheat %v cookie-secure %v", cfg.DisableCheat, cfg.CookieSecure)
+	}
+	if cfg.MaxSaveBytes != 12<<20 || cfg.SnapshotLimit != 9 || cfg.LoginMaxFails != 0 || cfg.CacheTTLMinutes != 0 {
+		t.Errorf("ints = max-save %d snapshot %d login-fails %d cache-ttl %d", cfg.MaxSaveBytes, cfg.SnapshotLimit, cfg.LoginMaxFails, cfg.CacheTTLMinutes)
+	}
+	if len(cfg.LibraryRoots) != 2 || cfg.LibraryRoots[0] != `C:\Games` || cfg.LibraryRoots[1] != "/mnt/nas/games" {
+		t.Errorf("LibraryRoots = %v", cfg.LibraryRoots)
+	}
+	if len(cfg.TrustedProxies) != 2 || cfg.TrustedProxies[0].String() != "127.0.0.1/32" || cfg.TrustedProxies[1].String() != "10.0.0.0/8" {
+		t.Errorf("TrustedProxies = %v", cfg.TrustedProxies)
+	}
+	if cfg.S3Bucket != "bucket" || cfg.S3UploadWorkers != 3 || cfg.S3PathStyle {
+		t.Errorf("s3 = bucket %q workers %d path-style %v", cfg.S3Bucket, cfg.S3UploadWorkers, cfg.S3PathStyle)
+	}
+	if cfg.LogLevel != "warn" {
+		t.Errorf("LogLevel = %q", cfg.LogLevel)
+	}
+}
+
+func TestConfigTOMLPrecedenceAndEnvConfigPath(t *testing.T) {
+	dir := t.TempDir()
+	path := filepath.Join(dir, "rmo.toml")
+	content := `
+addr = "0.0.0.0:7000"
+data = "` + filepath.ToSlash(filepath.Join(dir, "toml-data")) + `"
+log-level = "warn"
+cookie-secure = false
+max-save-mb = 9
+library-roots = ["/toml/a"]
+s3-region = "toml-region"
+trusted-proxies = ["10.0.0.0/8"]
+`
+	if err := os.WriteFile(path, []byte(content), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	envData := filepath.Join(dir, "env-data")
+	t.Setenv("RMO_CONFIG", path)
+	t.Setenv("RMO_DATA_DIR", envData)
+	t.Setenv("RMO_LOG_LEVEL", "debug")
+	t.Setenv("RMO_MAX_SAVE_MB", "17")
+	t.Setenv("RMO_LIBRARY_ROOTS", "/env/a;/env/b")
+
+	if got := probeConfigPath(nil); got != path {
+		t.Errorf("probeConfigPath env = %q, want %q", got, path)
+	}
+	cliPath := filepath.Join(dir, "cli.toml")
+	if got := probeConfigPath([]string{"-addr", "x", "-config", cliPath}); got != cliPath {
+		t.Errorf("probeConfigPath flag = %q, want %q", got, cliPath)
+	}
+
+	cfg, err := loadConfigArgs([]string{
+		"-addr", "127.0.0.1:7100",
+		"-max-save-mb", "5",
+		"-trusted-proxies", "192.168.0.0/16",
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if cfg.Addr != "127.0.0.1:7100" {
+		t.Errorf("flag should override config file, Addr = %q", cfg.Addr)
+	}
+	if want, _ := filepath.Abs(envData); cfg.DataDir != want {
+		t.Errorf("env should override config file, DataDir = %q want %q", cfg.DataDir, want)
+	}
+	if cfg.LogLevel != "debug" {
+		t.Errorf("env LogLevel = %q, want debug", cfg.LogLevel)
+	}
+	if cfg.MaxSaveBytes != 5<<20 {
+		t.Errorf("flag MaxSaveBytes = %d, want %d", cfg.MaxSaveBytes, 5<<20)
+	}
+	if len(cfg.LibraryRoots) != 2 || cfg.LibraryRoots[0] != "/env/a" || cfg.LibraryRoots[1] != "/env/b" {
+		t.Errorf("env LibraryRoots = %v", cfg.LibraryRoots)
+	}
+	if cfg.CookieSecure {
+		t.Errorf("TOML cookie-secure should apply when env/flag absent")
+	}
+	if cfg.S3Region != "toml-region" {
+		t.Errorf("TOML S3Region = %q, want toml-region", cfg.S3Region)
+	}
+	if len(cfg.TrustedProxies) != 1 || cfg.TrustedProxies[0].String() != "192.168.0.0/16" {
+		t.Errorf("flag TrustedProxies = %v", cfg.TrustedProxies)
+	}
+}
+
+func TestConfigTOMLStringListStringForm(t *testing.T) {
+	t.Setenv("RMO_CONFIG", "")
+	t.Setenv("RMO_LIBRARY_ROOTS", "")
+	t.Setenv("RMO_TRUSTED_PROXIES", "")
+	path := filepath.Join(t.TempDir(), "rmo.toml")
+	content := `
+library-roots = "/a;/b"
+trusted-proxies = "10.0.0.0/8, 192.168.1.0/24"
+`
+	if err := os.WriteFile(path, []byte(content), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	cfg, err := buildConfig(nil, path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(cfg.LibraryRoots) != 2 || cfg.LibraryRoots[0] != "/a" || cfg.LibraryRoots[1] != "/b" {
+		t.Errorf("LibraryRoots = %v", cfg.LibraryRoots)
+	}
+	if len(cfg.TrustedProxies) != 2 || cfg.TrustedProxies[0].String() != "10.0.0.0/8" || cfg.TrustedProxies[1].String() != "192.168.1.0/24" {
+		t.Errorf("TrustedProxies = %v", cfg.TrustedProxies)
+	}
+}
+
+func TestConfigExampleTOMLFileLoads(t *testing.T) {
+	t.Setenv("RMO_CONFIG", "")
+	path := filepath.Join("..", "..", "rmo.example.toml")
+	cfg, err := buildConfig(nil, path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if cfg.Addr != "127.0.0.1:8080" || len(cfg.LibraryRoots) != 1 || cfg.LibraryRoots[0] != `C:\Games` {
+		t.Errorf("example config = addr %q roots %v", cfg.Addr, cfg.LibraryRoots)
+	}
+}
+
+func TestConfigTOMLErrors(t *testing.T) {
+	t.Setenv("RMO_CONFIG", "")
+	cases := []struct {
+		name    string
+		content string
+		want    string
+	}{
+		{"unknown key", "addr = \"127.0.0.1:8080\"\nnot-a-flag = 1\n", "unknown config key"},
+		{"nested table", "[server]\naddr = \"127.0.0.1:8080\"\n", "tables are not supported"},
+		{"string type", "addr = 123\n", "must be a string"},
+		{"bool type", "no-cheat = \"yes\"\n", "must be a boolean"},
+		{"int type", "max-save-mb = \"32\"\n", "must be an integer"},
+		{"float type", "max-save-mb = 1.5\n", "must be an integer"},
+		{"list element type", "library-roots = [1]\n", "must be a string"},
+		{"list type", "trusted-proxies = 5\n", "must be a string or an array of strings"},
+		{"config key inside file", "config = \"other.toml\"\n", "cannot be set inside a config file"},
+		{"duplicate normalized keys", "max_save_mb = 1\nmax-save-mb = 2\n", "duplicate config key"},
+		{"invalid toml", "addr =\n", "expected value"},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			path := filepath.Join(t.TempDir(), "rmo.toml")
+			if err := os.WriteFile(path, []byte(tc.content), 0o600); err != nil {
+				t.Fatal(err)
+			}
+			_, err := buildConfig(nil, path)
+			if err == nil {
+				t.Fatal("expected error")
+			}
+			if !strings.Contains(err.Error(), tc.want) {
+				t.Errorf("error = %q, want substring %q", err.Error(), tc.want)
+			}
+			if !strings.Contains(err.Error(), "config file") {
+				t.Errorf("error should mention config file: %q", err.Error())
+			}
+		})
+	}
+
+	if _, err := buildConfig(nil, filepath.Join(t.TempDir(), "missing.toml")); err == nil || !strings.Contains(err.Error(), "config file") {
+		t.Errorf("missing config file error = %v", err)
 	}
 }
 

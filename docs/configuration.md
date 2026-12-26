@@ -2,10 +2,11 @@
 
 ## 配置
 
-所有配置都可通过命令行参数或同名环境变量（`RMO_*`）设置：
+所有配置都可通过命令行参数、同名环境变量（`RMO_*`）或可选的 TOML 配置文件设置。优先级从高到低为：命令行参数 > 环境变量 > 配置文件 > 内置默认值：
 
 | 参数 | 环境变量 | 默认值 | 说明 |
 |---|---|---|---|
+| `-config` | `RMO_CONFIG` | 空 | 可选的 TOML 配置文件路径；未设置时不加载配置文件（格式见下方“TOML 配置文件”） |
 | `-addr` | `RMO_ADDR` | `127.0.0.1:8080` | 监听地址；局域网访问需改为 `0.0.0.0:8080`（并配置域名，见下文） |
 | `-data` | `RMO_DATA_DIR` | `./data` | 数据目录，包含 SQLite `rmo.db`、备份与临时文件（PostgreSQL 模式下仍用于备份与本地文件） |
 | `-database-url` | `RMO_DATABASE_URL` | 空 | 数据库连接地址；为空使用 `<data>/rmo.db` SQLite，`postgres://` 或 `postgresql://` 切换为 PostgreSQL（见下方数据库后端说明） |
@@ -87,6 +88,47 @@
 | `-s3-cache-entry-mb` | `RMO_S3_CACHE_ENTRY_MB` | `8` | 单个 S3 对象可进入内容缓存的最大大小（MiB，同时受总容量限制） |
 | `-s3-cache-ttl-minutes` | `RMO_S3_CACHE_TTL_MINUTES` | `5` | S3 文件内容缓存 TTL（分钟） |
 | `-pack-dir` | `RMO_PACK_DIR` | `<data>/packs` | 管理端“转换为压缩包”生成的 `.rmopk` 存放目录 |
+
+### TOML 配置文件
+
+通过 `-config <文件>` 或 `RMO_CONFIG=<文件>` 指定一个 TOML 文件，即可把配置写进文件而不是命令行或环境变量。未指定时不会自动读取配置文件。命令行参数与环境变量始终覆盖配置文件中的同名项，例如配置文件写 `addr = "0.0.0.0:8080"` 时仍可用 `-addr` 临时覆盖。
+
+- 配置键与命令行参数同名（去掉开头的 `-`），采用 kebab-case；也接受下划线写法（如 `max_save_mb` 等价于 `max-save-mb`）。
+- 值类型与参数类型一致：字符串用 `"..."`（Windows 路径建议用单引号字面量 `'C:\Games'` 避免转义）、整数直接写数字、布尔值写 `true`/`false`。
+- `library-roots` 与 `trusted-proxies` 支持 TOML 字符串数组（如 `['C:\Games', '/mnt/nas/games']`），也兼容原来的分隔字符串写法。
+- 只支持扁平键（与参数一一对应）；未知键、类型不符、重复键（仅大小写或 `_`/`-` 不同）或嵌套表会拒绝启动并给出明确错误，避免拼写错误被静默忽略。`config` 键不能写在配置文件内部，请用 `-config` 或 `RMO_CONFIG`。
+- 配置文件中的相对路径按启动时的工作目录解析（与命令行参数一致），与配置文件所在目录无关。
+- 含 Secret Key、加密口令等敏感信息时请限制配置文件权限（如 `chmod 600`）；也可以继续通过环境变量注入这些值（环境变量优先于配置文件）。
+
+仓库根目录的 [`rmo.example.toml`](../rmo.example.toml) 提供了可直接修改的示例：
+
+```toml
+# 启动示例：rmo -config rmo.toml（或设置 RMO_CONFIG=rmo.toml）
+addr = "0.0.0.0:8080"
+data = "./data"
+public-url = "https://rmo.example.com"
+game-routing = "path"            # host / path / both
+game-path-prefix = "/play"
+game-scheme = "https"
+cookie-secure = true
+
+# 数组写法（也支持字符串 + 分隔符）
+library-roots = ['C:\Games', '/mnt/nas/games']
+trusted-proxies = ["127.0.0.1", "10.0.0.0/8"]
+
+# 存档、快照与备份
+max-save-mb = 32
+history-keep = 10
+snapshot-limit = 20
+auto-snapshot-hours = 24
+backup-hours = 24
+backup-keep = 7
+backup-dir = "./backups"
+
+# 其余参数（S3、数据库、日志、超时等）同样可直接写成同名键
+log-level = "info"
+log-format = "text"
+```
 
 ## 数据库后端（SQLite / PostgreSQL）
 

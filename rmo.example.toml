@@ -1,0 +1,67 @@
+# RPG Maker Online (RMO) TOML 配置示例
+# 使用方式：rmo -config rmo.toml  或  RMO_CONFIG=rmo.toml rmo
+# 按键与命令行参数同名（去掉开头的 '-'），也支持下划线写法（max_save_mb）。
+# 优先级：命令行参数 > RMO_* 环境变量 > 本配置文件 > 内置默认值。
+# 未在本文件中出现的键保持内置默认值；未知键或类型错误会拒绝启动。
+
+# 服务与访问地址
+addr = "127.0.0.1:8080"
+data = "./data"
+# public-url = "https://rmo.example.com"
+# game-routing = "host"          # host / path / both
+# game-path-prefix = "/play"
+# game-scheme = "http"
+# game-port = "8080"
+# cookie-secure = false
+
+# 游戏库目录（TOML 数组，Windows 路径用单引号避免转义）
+library-roots = ['C:\Games']
+# trusted-proxies = ["127.0.0.1", "10.0.0.0/8"]
+
+# 存档、历史版本与快照
+max-save-mb = 32
+history-keep = 10
+snapshot-limit = 20
+auto-snapshot-hours = 24
+auto-snapshot-keep = 5
+
+# 账号与会话
+session-days = 30
+runtime-hours = 24
+open-registration = false
+# register-invite-code = "change-me"
+# password-min-length = 8
+
+# 日志与可观测性
+log-format = "text"              # text / json
+log-level = "info"               # debug / info / warn / error
+# pprof-addr = "127.0.0.1:6060"
+# metrics-addr = "127.0.0.1:6061"
+
+# 自动备份与后台维护
+backup-hours = 24
+backup-keep = 7
+# backup-dir = "./data/backups"
+# backup-encryption-key = "change-me"
+maintenance-minutes = 30
+# backup-check-minutes = 30
+# snapshot-check-minutes = 30
+
+# 数据库（为空使用 <data>/rmo.db SQLite；postgres://... 使用 PostgreSQL）
+# database-url = "postgres://rmo:change-me@127.0.0.1:5432/rmo?sslmode=disable"
+# db-read-conns = 4
+# db-write-conns = 4
+
+# 对象存储（S3 兼容 / Garage / SeaweedFS）
+# s3-endpoint = "http://127.0.0.1:3900"
+# s3-region = "garage"
+# s3-bucket = "rmo"
+# s3-prefix = "rmo/games"
+# s3-access-key = "CHANGE_ME"
+# s3-secret-key = "CHANGE_ME"
+# s3-path-style = true
+# 敏感值也可仅通过环境变量（如 RMO_S3_SECRET_KEY）提供，环境变量优先于本文件。
+
+# 作弊 UI
+# no-cheat = false
+# cheat-dir = "./cheat-ui"
