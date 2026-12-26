@@ -862,14 +862,43 @@ export class StorageSyncer {
     void this.initIDB();
   }
 
+  private idleWaiters: Array<() => void> = [];
+  private wakeIdleWaiters() {
+    if (!this.idleWaiters.length) return;
+    const waiters = this.idleWaiters.splice(0);
+    for (const wake of waiters) {
+      try {
+        wake();
+      } catch {
+        /* ignore */
+      }
+    }
+  }
+  private async waitIdleFlags(deadline: number, includeIDB: boolean): Promise<void> {
+    const busy = () => this.pushing || (includeIDB && this.idbScanning);
+    while (busy() && Date.now() < deadline) {
+      await new Promise<void>((resolve) => {
+        let settled = false;
+        let timer: any = null;
+        const done = () => {
+          if (settled) return;
+          settled = true;
+          if (timer !== null) clearTimeout(timer);
+          const idx = this.idleWaiters.indexOf(done);
+          if (idx >= 0) this.idleWaiters.splice(idx, 1);
+          resolve();
+        };
+        timer = setTimeout(done, Math.max(1, deadline - Date.now()));
+        this.idleWaiters.push(done);
+        if (!busy()) done();
+      });
+    }
+  }
+
   async flush(timeoutMs = 2000): Promise<void> {
     if (!this.started) return;
     const deadline = Date.now() + Math.max(0, timeoutMs);
-    const waitIdle = async () => {
-      while ((this.pushing || this.idbScanning) && Date.now() < deadline) {
-        await new Promise((resolve) => setTimeout(resolve, 20));
-      }
-    };
+    const waitIdle = () => this.waitIdleFlags(deadline, true);
     await waitIdle();
     try {
       await this.pollLocalStorage();
@@ -1368,6 +1397,7 @@ export class StorageSyncer {
       return hadChanges;
     } finally {
       this.idbScanning = false;
+      this.wakeIdleWaiters();
     }
   }
 
@@ -1480,13 +1510,12 @@ export class StorageSyncer {
       /* retry on next poll */
     } finally {
       this.pushing = false;
+      this.wakeIdleWaiters();
     }
   }
 
   async clearAll(): Promise<void> {
-    const waitPush = async () => {
-      for (let i = 0; i < 40 && this.pushing; i++) await new Promise((r) => setTimeout(r, 50));
-    };
+    const waitPush = () => this.waitIdleFlags(Date.now() + 2000, false);
     const local = readLocalUserStorage();
     if (local.available) {
       for (const key of local.values.keys()) {
