@@ -2,7 +2,7 @@
 import { computed, onBeforeUnmount, onMounted, reactive, ref } from "vue";
 import { useRouter } from "vue-router";
 import { ElMessage, ElMessageBox } from "element-plus";
-import { Refresh, Delete, Monitor, VideoPlay, Warning, Search } from "@element-plus/icons-vue";
+import { Refresh, Delete, Monitor, Warning, Search, ArrowDown } from "@element-plus/icons-vue";
 import { api } from "../../api";
 import type { AdminGameQueryResponse, GameSummary, TrashGame } from "../../types";
 import { t } from "../../i18n";
@@ -678,7 +678,7 @@ defineExpose({ reload: loadGames });
           />
         </template>
       </el-table-column>
-      <el-table-column :label="t('健康')" width="128">
+      <el-table-column :label="t('健康')" width="104">
         <template #default="{ row }">
           <div class="health-cell">
             <el-tooltip v-if="row.health && row.health.status !== 'ok'" :content="row.health.message || ''" placement="top">
@@ -688,24 +688,29 @@ defineExpose({ reload: loadGames });
               <el-tag size="small" type="success" effect="plain">{{ t("正常") }}</el-tag>
             </el-tooltip>
             <el-tag v-else size="small" type="info" effect="plain">{{ t("未检查") }}</el-tag>
-            <el-button link type="primary" :loading="healthBusyId === row.id" @click="checkHealth(row)">{{ t("检查") }}</el-button>
           </div>
         </template>
       </el-table-column>
-      <el-table-column :label="t('操作')" width="340" fixed="right">
+      <el-table-column :label="t('操作')" width="200" fixed="right">
         <template #default="{ row }">
-          <el-button link type="primary" @click="router.push(`/games/${row.id}`)">
-            <el-icon><VideoPlay /></el-icon>{{ t("详情") }}
-          </el-button>
-          <el-button
-            link
-            :type="row.access_mode === 'restricted' ? 'success' : 'warning'"
-            :loading="busyId === row.id"
-            @click="toggleAccess(row)"
-          >
-            {{ row.access_mode === "restricted" ? t("设为公开") : t("设为受限") }}
-          </el-button>
-          <el-button link type="primary" :loading="busyId === row.id" @click="refreshGame(row)">{{ t("刷新信息") }}</el-button>
+          <el-button link type="primary" @click="router.push(`/games/${row.id}`)">{{ t("详情") }}</el-button>
+          <el-popover trigger="click" placement="bottom-end" :width="140" popper-class="row-more-popover">
+            <template #reference>
+              <el-button link type="primary">{{ t("更多") }}<el-icon class="el-icon--right"><ArrowDown /></el-icon></el-button>
+            </template>
+            <div class="row-more-menu">
+              <el-button link type="primary" :loading="busyId === row.id" @click="refreshGame(row)">{{ t("刷新信息") }}</el-button>
+              <el-button link type="primary" :loading="healthBusyId === row.id" @click="checkHealth(row)">{{ t("健康检查") }}</el-button>
+              <el-button
+                link
+                type="primary"
+                :loading="busyId === row.id"
+                @click="toggleAccess(row)"
+              >
+                {{ row.access_mode === "restricted" ? t("设为公开") : t("设为受限") }}
+              </el-button>
+            </div>
+          </el-popover>
           <el-button link type="danger" :loading="busyId === row.id" @click="removeGame(row)">
             <el-icon><Delete /></el-icon>{{ t("移除") }}
           </el-button>
@@ -908,6 +913,15 @@ section {
 .trash-missing {
   color: var(--warn-text);
   font-size: 11px;
+}
+.row-more-menu {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 2px;
+}
+.row-more-menu .el-button {
+  margin-left: 0;
 }
 .health-cell {
   display: flex;

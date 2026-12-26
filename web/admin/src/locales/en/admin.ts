@@ -435,4 +435,6 @@ export const enAdmin: Record<string, string> = {
   开放结束时间: "Availability end",
   按健康状态筛选: "Filter by health status",
   全部健康状态: "All health statuses",
+  更多: "More",
+  健康检查: "Health check",
 };
