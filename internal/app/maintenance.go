@@ -62,6 +62,7 @@ func (a *App) runCleanupMaintenance() {
 			log.Printf("pruned %d old audit log(s)", n)
 		}
 	}
+	a.lastMaintenanceSuccess.Store(now())
 }
 
 // runAutoSnapshotMaintenance checks whether automatic save snapshots are due.

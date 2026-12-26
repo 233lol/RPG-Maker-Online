@@ -195,7 +195,7 @@ func (a *App) handleStatus(w http.ResponseWriter, r *http.Request) {
 		writeError(w, 500, "数据库错误")
 		return
 	}
-	resp := map[string]any{"needs_setup": n == 0, "user": nil, "allow_registration": a.cfg.AllowOpenRegistr, "register_invite_required": a.cfg.RegisterInviteCode != "", "password_min_length": a.cfg.PasswordMinLength}
+	resp := map[string]any{"needs_setup": n == 0, "user": nil, "allow_registration": a.cfg.AllowOpenRegistr, "register_invite_required": a.cfg.RegisterInviteCode != "", "password_min_length": a.cfg.PasswordMinLength, "version": currentBuildInfo().Version}
 	if u, ok := a.currentManagerUser(r); ok {
 		resp["user"] = u
 	}

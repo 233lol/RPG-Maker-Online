@@ -27,6 +27,9 @@ type Config struct {
 	PublicURL                    string
 	MetadataProxy                string
 	PprofAddr                    string
+	MetricsAddr                  string
+	LogFormat                    string
+	LogLevel                     string
 	LibraryRoots                 []string
 	CheatDir                     string
 	DisableCheat                 bool
@@ -398,6 +401,9 @@ func registerConfigFlags(cf *configFlags, cfg *Config, roots, trustedProxiesRaw 
 	cf.StringVar(&cfg.PublicURL, "public-url", "RMO_PUBLIC_URL", "", "public manager URL, e.g. https://rmo.example.com")
 	cf.StringVar(&cfg.MetadataProxy, "metadata-proxy", "RMO_METADATA_PROXY", "", "optional HTTP(S)/SOCKS proxy URL for fetching bgm.tv / DLsite metadata, e.g. http://127.0.0.1:7890")
 	cf.StringVar(&cfg.PprofAddr, "pprof-addr", "RMO_PPROF_ADDR", "", "optional separate listen address for net/http/pprof, e.g. 127.0.0.1:6060 (empty disables)")
+	cf.StringVar(&cfg.MetricsAddr, "metrics-addr", "RMO_METRICS_ADDR", "", "optional separate listen address for Prometheus /metrics, /healthz and /readyz, e.g. 127.0.0.1:6061 (empty disables)")
+	cf.StringVar(&cfg.LogFormat, "log-format", "RMO_LOG_FORMAT", "text", "log output format: text or json")
+	cf.StringVar(&cfg.LogLevel, "log-level", "RMO_LOG_LEVEL", "info", "minimum log level: debug, info, warn or error")
 	cf.StringVar(roots, "library-roots", "RMO_LIBRARY_ROOTS", "", "semicolon separated directories that can be scanned")
 	cf.StringVar(&cfg.CheatDir, "cheat-dir", "RMO_CHEAT_DIR", "", "override the bundled cheat UI with a directory containing init/import.js (served at /cheat/)")
 	cf.BoolVar(&cfg.DisableCheat, "no-cheat", "RMO_NO_CHEAT", false, "disable the bundled cheat UI (game-local cheat folders still work)")
@@ -490,6 +496,9 @@ func loadEnvConfig() Config {
 // normalizeConfig clamps flag values and resolves derived paths/settings.
 func normalizeConfig(cfg Config, roots, trustedProxiesRaw string) Config {
 	cfg.MetadataProxy = strings.TrimSpace(cfg.MetadataProxy)
+	cfg.MetricsAddr = strings.TrimSpace(cfg.MetricsAddr)
+	cfg.LogFormat = normalizeLogFormat(cfg.LogFormat)
+	cfg.LogLevel = normalizeLogLevel(cfg.LogLevel)
 	if cfg.SnapshotLimit < 1 {
 		cfg.SnapshotLimit = 1
 	}

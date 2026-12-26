@@ -490,6 +490,14 @@ func (s *Store) DatabaseBytes() int64 {
 	return total
 }
 
+// Ping verifies the database connection is usable (readiness checks).
+func (s *Store) Ping(ctx context.Context) error {
+	if s == nil || s.db == nil {
+		return errors.New("database not initialized")
+	}
+	return s.rdb().PingContext(ctx)
+}
+
 // Close closes the underlying database handles.
 func (s *Store) Close() error {
 	var err error

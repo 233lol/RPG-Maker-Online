@@ -68,6 +68,7 @@ server {
   ```
   容器内以非 root 用户运行，数据卷挂载到 `/data`；`/api/v1/status` 用作健康检查。
 - **systemd / 反向代理**：`deploy/rmo.service` 提供 systemd 单元示例（含 `ProtectSystem=strict` 与数据目录可写权限），`deploy/Caddyfile.example` 与 `deploy/nginx.conf.example` 提供路径模式/子域模式的 Caddy / Nginx 反向代理示例；按实际域名、证书与游戏目录修改即可。
+- **日志与监控**：使用 `-log-format json` 输出结构化日志（`-log-level` 控制级别），API/页面/游戏启动请求默认记录 `request_id`、`surface`、`method`、`path`、`status`、`bytes`、`duration_ms`、`client_ip`，静态资源仅在出错或慢请求（≥2s）时记录；响应头带 `X-Request-ID`。配置 `-metrics-addr` 后，独立监听端口提供 Prometheus 文本格式的 `/metrics`（HTTP 请求计数/耗时/在途请求/5xx、构建信息、运行时间、goroutine/堆、数据库大小与用户数、最近备份与维护时间戳）以及 `/healthz`（存活）与 `/readyz`（数据库连通性）。`/metrics` 与 `pprof` 默认仅绑定本机地址，公网部署请勿直接暴露。
 - **反向代理提示**：位于 Nginx / Caddy 等反向代理后时，请通过 `-trusted-proxies`（或 `RMO_TRUSTED_PROXIES`）填写代理的 IP 或 CIDR（例如 `127.0.0.1,::1` 或 Docker 网段 `172.16.0.0/12`），并确保代理会设置/保留 `X-Forwarded-For`。程序只信任直连来源命中列表的代理头，并从右向左取第一个不可信地址用于登录限流、TOTP 校验、审计日志和登录设备 IP；未配置时所有请求仍按代理地址计数并共享限流额度。公网部署请保证 HTTPS，并限制管理端访问。
 
 部署提示：

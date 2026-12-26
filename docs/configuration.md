@@ -18,6 +18,9 @@
 | `-game-port` | `RMO_GAME_PORT` | 空 | 子域模式下游戏地址的端口；为空时沿用管理器请求的端口 |
 | `-public-url` | `RMO_PUBLIC_URL` | 空 | 管理器对外地址，如 `https://rmo.example.com`；公网部署必填 |
 | `-pprof-addr` | `RMO_PPROF_ADDR` | 空 | 可选：在独立端口启动 `net/http/pprof`（如 `127.0.0.1:6060`）；为空关闭，建议仅监听本机或加访问控制 |
+| `-metrics-addr` | `RMO_METRICS_ADDR` | 空 | 可选：在独立端口提供 Prometheus `/metrics` 与 `/healthz`、`/readyz`（如 `127.0.0.1:6061`）；为空关闭，建议仅监听本机或加访问控制 |
+| `-log-format` | `RMO_LOG_FORMAT` | `text` | 日志输出格式：`text`（key=value 结构化文本）或 `json`；非法值回退为 `text` |
+| `-log-level` | `RMO_LOG_LEVEL` | `info` | 最低日志级别：`debug`、`info`、`warn` 或 `error`；非法值回退为 `info` |
 | `-metadata-proxy` | `RMO_METADATA_PROXY` | 空 | 自动获取 bgm.tv / DLsite 游戏元数据时使用的 HTTP(S) / SOCKS 代理地址（如 `http://127.0.0.1:7890`）；为空时使用环境变量代理或直连 |
 | `-library-roots` | `RMO_LIBRARY_ROOTS` | 空 | 预设的游戏库根目录，多个用分号 `;` 分隔；支持挂载后的共享路径与 Windows SMB/UNC 路径（如 `\\192.168.1.5\Disk1\test`） |
 | `-cheat-dir` | `RMO_CHEAT_DIR` | 空 | 可选：用磁盘目录覆盖内置作弊 UI（目录需含 `init/import.js`）；默认直接使用打包进二进制内的作弊 UI |

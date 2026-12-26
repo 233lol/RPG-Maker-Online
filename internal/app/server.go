@@ -18,47 +18,49 @@ import (
 )
 
 type App struct {
-	cfg                   Config
-	store                 *Store
-	web                   fs.FS
-	index                 []byte
-	summaryCache          *lruCache[string, SaveSummary]
-	gameDataCache         *lruCache[gameDataCacheKey, *gameData]
-	bootCache             *lruCache[bootCacheKey, bootCacheEntry]
-	cheatFS               fs.FS
-	cheatEmbedded         bool
-	spaMu                 sync.RWMutex
-	spaAssets             map[string]spaAsset
-	indexAsset            spaAsset
-	loginMu               sync.Mutex
-	loginAttempts         map[string]*loginAttempt
-	registerMu            sync.Mutex
-	registerAttempts      map[string][]time.Time
-	s3                    *s3Service
-	backupS3              *s3Service
-	backendsMu            sync.RWMutex
-	backends              map[int64]*backendRuntime
-	secretCipher          *secretCipher
-	backupMu              sync.Mutex
-	backupState           backupRuntimeState
-	uploadMu              sync.Mutex
-	uploadJobs            map[int64]*s3UploadJob
-	uploadJobHistory      []S3UploadProgress
-	packCache             *packRuntimeCache
-	primaryCache          *primaryCacheStore
-	packMu                sync.Mutex
-	packJobs              map[int64]*packJob
-	packJobHistory        []PackJob
-	archiveUploadMu       sync.Mutex
-	archiveUploadJobs     map[string]*archiveUploadJob
-	archiveUploadHistory  []ArchiveUploadJob
-	archiveUploadSessions map[string]*archiveUploadSession
-	uploadSessionMu       sync.Mutex
-	uploadSessionLocks    map[string]*sync.Mutex
-	maintenanceMu         sync.Mutex
-	jobWG                 sync.WaitGroup
-	restoreEpoch          atomic.Uint64
-	metadataFetcher       *gamemeta.Fetcher
+	cfg                    Config
+	store                  *Store
+	web                    fs.FS
+	index                  []byte
+	summaryCache           *lruCache[string, SaveSummary]
+	gameDataCache          *lruCache[gameDataCacheKey, *gameData]
+	bootCache              *lruCache[bootCacheKey, bootCacheEntry]
+	cheatFS                fs.FS
+	cheatEmbedded          bool
+	spaMu                  sync.RWMutex
+	spaAssets              map[string]spaAsset
+	indexAsset             spaAsset
+	loginMu                sync.Mutex
+	loginAttempts          map[string]*loginAttempt
+	registerMu             sync.Mutex
+	registerAttempts       map[string][]time.Time
+	s3                     *s3Service
+	backupS3               *s3Service
+	backendsMu             sync.RWMutex
+	backends               map[int64]*backendRuntime
+	secretCipher           *secretCipher
+	backupMu               sync.Mutex
+	backupState            backupRuntimeState
+	uploadMu               sync.Mutex
+	uploadJobs             map[int64]*s3UploadJob
+	uploadJobHistory       []S3UploadProgress
+	packCache              *packRuntimeCache
+	primaryCache           *primaryCacheStore
+	packMu                 sync.Mutex
+	packJobs               map[int64]*packJob
+	packJobHistory         []PackJob
+	archiveUploadMu        sync.Mutex
+	archiveUploadJobs      map[string]*archiveUploadJob
+	archiveUploadHistory   []ArchiveUploadJob
+	archiveUploadSessions  map[string]*archiveUploadSession
+	uploadSessionMu        sync.Mutex
+	uploadSessionLocks     map[string]*sync.Mutex
+	maintenanceMu          sync.Mutex
+	jobWG                  sync.WaitGroup
+	restoreEpoch           atomic.Uint64
+	metadataFetcher        *gamemeta.Fetcher
+	metrics                *metricsRegistry
+	lastMaintenanceSuccess atomic.Int64
 }
 
 // startBackgroundJob tracks a long-running upload/pack job so restores can wait
@@ -156,6 +158,7 @@ func NewApp(cfg Config, store *Store) (*App, error) {
 		packJobs:              map[int64]*packJob{},
 		archiveUploadJobs:     map[string]*archiveUploadJob{},
 		archiveUploadSessions: map[string]*archiveUploadSession{},
+		metrics:               newMetricsRegistry(),
 	}
 	if cfg.s3Configured() {
 		svc, err := newS3Service(cfg)
@@ -260,11 +263,29 @@ func (a *App) gameRouteFromPath(p string) (key, base, rest string, ok bool) {
 type localizedResponseWriter struct {
 	http.ResponseWriter
 	locale string
+	status int
+	bytes  int64
 }
 
 func (w *localizedResponseWriter) Locale() string { return w.locale }
 
 func (w *localizedResponseWriter) Unwrap() http.ResponseWriter { return w.ResponseWriter }
+
+func (w *localizedResponseWriter) WriteHeader(status int) {
+	if w.status == 0 {
+		w.status = status
+	}
+	w.ResponseWriter.WriteHeader(status)
+}
+
+func (w *localizedResponseWriter) Write(b []byte) (int, error) {
+	if w.status == 0 {
+		w.status = http.StatusOK
+	}
+	n, err := w.ResponseWriter.Write(b)
+	w.bytes += int64(n)
+	return n, err
+}
 
 // applyAPIResponseTimeouts bounds how long an API request may take to read its
 // body and write its response, preventing slow clients from holding
@@ -307,7 +328,26 @@ func requestLocale(r *http.Request) string {
 }
 
 func (a *App) ServeHTTP(w http.ResponseWriter, r *http.Request) {
-	w = &localizedResponseWriter{ResponseWriter: w, locale: requestLocale(r)}
+	start := time.Now()
+	surface := a.requestSurface(r)
+	requestID := randomToken(9)
+	w.Header().Set("X-Request-ID", requestID)
+	lw := &localizedResponseWriter{ResponseWriter: w, locale: requestLocale(r)}
+	if a.metrics != nil {
+		a.metrics.requestStarted(surface)
+	}
+	defer func() {
+		status := lw.status
+		if status == 0 {
+			status = http.StatusOK
+		}
+		dur := time.Since(start)
+		if a.metrics != nil {
+			a.metrics.requestFinished(surface, r.Method, status, dur)
+		}
+		a.logRequest(r, surface, requestID, status, lw.bytes, dur)
+	}()
+	w = lw
 	if a.cfg.hostRoutingEnabled() {
 		if key, ok := a.gameKeyFromHost(r.Host); ok {
 			a.serveGameHost(w, r, key, "", false)

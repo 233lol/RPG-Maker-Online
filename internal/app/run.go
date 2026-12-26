@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"log"
+	"log/slog"
 	"net"
 	"net/http"
 	"net/http/pprof"
@@ -20,6 +21,7 @@ func Main() {
 		os.Exit(runPackCLI(os.Args[2:]))
 	}
 	cfg := loadConfig()
+	configureLogging(cfg)
 	if err := os.MkdirAll(cfg.DataDir, 0o755); err != nil {
 		log.Fatalf("create data dir: %v", err)
 	}
@@ -38,6 +40,7 @@ func Main() {
 	if app.s3 != nil {
 		go app.runStartupS3Check()
 	}
+	var extraServers []*http.Server
 	if cfg.PprofAddr != "" {
 		pprofMux := http.NewServeMux()
 		pprofMux.HandleFunc("/debug/pprof/", pprof.Index)
@@ -45,10 +48,22 @@ func Main() {
 		pprofMux.HandleFunc("/debug/pprof/profile", pprof.Profile)
 		pprofMux.HandleFunc("/debug/pprof/symbol", pprof.Symbol)
 		pprofMux.HandleFunc("/debug/pprof/trace", pprof.Trace)
+		pprofSrv := &http.Server{Addr: cfg.PprofAddr, Handler: pprofMux, ReadHeaderTimeout: 10 * time.Second}
+		extraServers = append(extraServers, pprofSrv)
 		go func() {
-			log.Printf("pprof listening on http://%s/debug/pprof/", cfg.PprofAddr)
-			if err := http.ListenAndServe(cfg.PprofAddr, pprofMux); err != nil {
-				log.Printf("pprof server: %v", err)
+			slog.Info("pprof listening", "url", "http://"+cfg.PprofAddr+"/debug/pprof/")
+			if err := pprofSrv.ListenAndServe(); err != nil && !errors.Is(err, http.ErrServerClosed) {
+				slog.Error("pprof server failed", "error", err)
+			}
+		}()
+	}
+	if cfg.MetricsAddr != "" {
+		metricsSrv := &http.Server{Addr: cfg.MetricsAddr, Handler: app.MetricsHandler(), ReadHeaderTimeout: 10 * time.Second, IdleTimeout: 60 * time.Second}
+		extraServers = append(extraServers, metricsSrv)
+		go func() {
+			slog.Info("metrics and health endpoints listening", "addr", cfg.MetricsAddr, "metrics", "/metrics", "healthz", "/healthz", "readyz", "/readyz")
+			if err := metricsSrv.ListenAndServe(); err != nil && !errors.Is(err, http.ErrServerClosed) {
+				slog.Error("metrics server failed", "error", err)
 			}
 		}()
 	}
@@ -114,6 +129,11 @@ func Main() {
 	if err := srv.Shutdown(ctx); err != nil {
 		log.Printf("graceful HTTP shutdown: %v", err)
 		_ = srv.Close()
+	}
+	for _, extra := range extraServers {
+		if err := extra.Shutdown(ctx); err != nil {
+			_ = extra.Close()
+		}
 	}
 	select {
 	case <-janitorDone:
