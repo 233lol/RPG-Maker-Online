@@ -53,6 +53,8 @@ type Config struct {
 	PasswordMinLength            int
 	RegisterMaxPerHour           int
 	RegisterInviteCode           string
+	HealthCheckHours             int
+	HealthWebhookURL             string
 	AutoSnapshotHours            int
 	AutoSnapshotKeep             int
 	AutoSnapshotMaxMB            int
@@ -606,6 +608,8 @@ func registerConfigFlags(cf *configFlags, cfg *Config, roots, trustedProxiesRaw 
 	cf.NonNegIntVar(&cfg.PasswordMinLength, "password-min-length", "RMO_PASSWORD_MIN_LENGTH", 8, "minimum password length in characters (0 disables the minimum)")
 	cf.NonNegIntVar(&cfg.RegisterMaxPerHour, "register-max-per-hour", "RMO_REGISTER_MAX_PER_HOUR", 5, "maximum self-registrations per client IP per hour (0 disables the limit)")
 	cf.StringVar(&cfg.RegisterInviteCode, "register-invite-code", "RMO_REGISTER_INVITE_CODE", "", "optional invite code required for self-registration")
+	cf.NonNegIntVar(&cfg.HealthCheckHours, "health-check-hours", "RMO_HEALTH_CHECK_HOURS", 0, "automatic game health check interval in hours (0 disables)")
+	cf.StringVar(&cfg.HealthWebhookURL, "health-webhook-url", "RMO_HEALTH_WEBHOOK_URL", "", "optional webhook URL notified when a health check finds unhealthy games")
 	cf.NonNegIntVar(&cfg.AutoSnapshotHours, "auto-snapshot-hours", "RMO_AUTO_SNAPSHOT_HOURS", 24, "automatic snapshot interval in hours (0 disables)")
 	cf.IntVar(&cfg.AutoSnapshotKeep, "auto-snapshot-keep", "RMO_AUTO_SNAPSHOT_KEEP", 5, "automatic snapshots kept per user and game")
 	cf.NonNegIntVar(&cfg.AutoSnapshotMaxMB, "auto-snapshot-max-mb", "RMO_AUTO_SNAPSHOT_MAX_MB", 0, "maximum total size in MiB of automatic snapshots per user and game; 0 disables the size cap")

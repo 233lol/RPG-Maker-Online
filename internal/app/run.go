@@ -117,6 +117,9 @@ func Main() {
 	if cfg.BackupHours > 0 {
 		startTask("backup", cfg.backupCheckInterval(), app.runBackupMaintenance)
 	}
+	if cfg.HealthCheckHours > 0 {
+		startTask("health-check", cfg.maintenanceInterval(), app.runHealthCheckMaintenance)
+	}
 	janitorDone := make(chan struct{})
 	go func() {
 		janitorWG.Wait()
