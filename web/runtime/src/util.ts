@@ -36,18 +36,14 @@ export function bytesToArrayBuffer(b: Uint8Array): ArrayBuffer {
   return b.buffer.slice(b.byteOffset, b.byteOffset + b.byteLength) as ArrayBuffer;
 }
 
-export function browserIsEnglish(): boolean {
-  try {
-    return (navigator.language || "").toLowerCase().startsWith("en");
-  } catch {
-    return false;
-  }
-}
+import { detectRuntimeLocale } from "./i18n";
+export { t, registerMessageCatalog, setRuntimeLocale, currentRuntimeLocale, type MessageKey } from "./i18n";
 
-export function tr(zh: string, en: string): string {
-  return browserIsEnglish() ? en : zh;
+export function browserIsEnglish(): boolean {
+  return detectRuntimeLocale() === "en";
 }
 
 export function runtimeAcceptLanguage(): string {
-  return browserIsEnglish() ? "en" : "zh-CN";
+  const locale = detectRuntimeLocale();
+  return locale === "zh" ? "zh-CN" : locale;
 }

@@ -1,4 +1,4 @@
-import { browserIsEnglish } from "./util";
+import { t } from "./i18n";
 import { dispatchKey } from "./input";
 import {
   DEFAULT_KEYS,
@@ -203,38 +203,36 @@ export class TouchControls {
     style.textContent = CSS;
     root.appendChild(style);
 
-    const en = browserIsEnglish();
-    const label = (zh: string, text: string) => (en ? text : zh);
     this.layer = document.createElement("div");
     this.layer.className = "rmo-touch hidden";
-    this.layer.setAttribute("aria-label", label("触屏游戏控制", "Touch game controls"));
+    this.layer.setAttribute("aria-label", t("Touch game controls"));
     this.layer.innerHTML = `
-      <div class="pad" role="group" aria-label="${label("方向键", "D-pad")}">
-        <button type="button" tabindex="-1" class="tbtn up" data-btn="up" data-key="38" aria-label="${label("上", "Up")}">
+      <div class="pad" role="group" aria-label="${t("D-pad")}">
+        <button type="button" tabindex="-1" class="tbtn up" data-btn="up" data-key="38" aria-label="${t("Up")}">
           <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 6l7 8h-4v4H9v-4H5l7-8Z" fill="currentColor"/></svg>
         </button>
-        <button type="button" tabindex="-1" class="tbtn left" data-btn="left" data-key="37" aria-label="${label("左", "Left")}">
+        <button type="button" tabindex="-1" class="tbtn left" data-btn="left" data-key="37" aria-label="${t("Left")}">
           <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 12l8-7v4h4v6h-4v4l-8-7Z" fill="currentColor"/></svg>
         </button>
-        <button type="button" tabindex="-1" class="tbtn right" data-btn="right" data-key="39" aria-label="${label("右", "Right")}">
+        <button type="button" tabindex="-1" class="tbtn right" data-btn="right" data-key="39" aria-label="${t("Right")}">
           <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M18 12l-8 7v-4H6V9h4V5l8 7Z" fill="currentColor"/></svg>
         </button>
-        <button type="button" tabindex="-1" class="tbtn down" data-btn="down" data-key="40" aria-label="${label("下", "Down")}">
+        <button type="button" tabindex="-1" class="tbtn down" data-btn="down" data-key="40" aria-label="${t("Down")}">
           <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 18l-7-8h4V6h6v4h4l-7 8Z" fill="currentColor"/></svg>
         </button>
       </div>
-      <div class="actions" role="group" aria-label="${label("动作键", "Action buttons")}">
-        <button type="button" tabindex="-1" class="tbtn menu" data-btn="menu" data-key="27" aria-label="${label("菜单", "Menu")}">≡<small>${label("菜单", "Menu")}</small></button>
-        <button type="button" tabindex="-1" class="tbtn shift" data-btn="fast" data-key="16" aria-label="${label("加速", "Fast")}">${label("加速", "Fast")}<small>${label("按住", "Hold")}</small></button>
-        <button type="button" tabindex="-1" class="tbtn b" data-btn="b" data-key="88" aria-label="${label("取消", "Cancel")}">B<small>${label("取消", "Cancel")}</small></button>
-        <button type="button" tabindex="-1" class="tbtn a" data-btn="a" data-key="90" aria-label="${label("确认", "Confirm")}">A<small>${label("确认", "Confirm")}</small></button>
+      <div class="actions" role="group" aria-label="${t("Action buttons")}">
+        <button type="button" tabindex="-1" class="tbtn menu" data-btn="menu" data-key="27" aria-label="${t("Menu")}">≡<small>${t("Menu")}</small></button>
+        <button type="button" tabindex="-1" class="tbtn shift" data-btn="fast" data-key="16" aria-label="${t("Fast")}">${t("Fast")}<small>${t("Hold")}</small></button>
+        <button type="button" tabindex="-1" class="tbtn b" data-btn="b" data-key="88" aria-label="${t("Cancel")}">B<small>${t("Cancel")}</small></button>
+        <button type="button" tabindex="-1" class="tbtn a" data-btn="a" data-key="90" aria-label="${t("Confirm")}">A<small>${t("Confirm")}</small></button>
       </div>
       <div class="debug hidden">
         <button type="button" tabindex="-1" class="tbtn debug-key" data-btn="f5" data-key="116" aria-label="F5">F5</button>
         <button type="button" tabindex="-1" class="tbtn debug-key" data-btn="f8" data-key="119" aria-label="F8">F8</button>
       </div>
-      <button type="button" tabindex="-1" class="edit-done" aria-label="${label("完成布局调整", "Done editing layout")}">${label("完成", "Done")}</button>
-      <div class="rotate-hint">${label("横屏游玩体验更佳", "Landscape mode works best")}</div>
+      <button type="button" tabindex="-1" class="edit-done" aria-label="${t("Done editing layout")}">${t("Done")}</button>
+      <div class="rotate-hint">${t("Landscape mode works best")}</div>
     `;
     root.appendChild(this.layer);
     this.padEl = this.layer.querySelector(".pad") as HTMLElement;
@@ -255,8 +253,8 @@ export class TouchControls {
     this.toggleBtn = document.createElement("button");
     this.toggleBtn.type = "button";
     this.toggleBtn.className = "rmo-touch-toggle";
-    this.toggleBtn.setAttribute("aria-label", label("显示或隐藏触屏按键", "Show or hide touch controls"));
-    this.toggleBtn.innerHTML = `<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M7.2 7.5h9.6a4.2 4.2 0 0 1 4.1 3.4l.7 4.1a2.8 2.8 0 0 1-4.9 2.2l-1.1-1.2H8.4l-1.1 1.2a2.8 2.8 0 0 1-4.9-2.2l.7-4.1a4.2 4.2 0 0 1 4.1-3.4Zm.3 3v1.6H5.9v1.7h1.6v1.6h1.7v-1.6h1.6v-1.7H9.2V10.5H7.5Zm8.5.2a1 1 0 1 0 0 2 1 1 0 0 0 0-2Zm-2.2 2.4a1 1 0 1 0 0 2 1 1 0 0 0 0-2Z" fill="currentColor"/></svg><span>${label("手柄", "Pad")}</span>`;
+    this.toggleBtn.setAttribute("aria-label", t("Show or hide touch controls"));
+    this.toggleBtn.innerHTML = `<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M7.2 7.5h9.6a4.2 4.2 0 0 1 4.1 3.4l.7 4.1a2.8 2.8 0 0 1-4.9 2.2l-1.1-1.2H8.4l-1.1 1.2a2.8 2.8 0 0 1-4.9-2.2l.7-4.1a4.2 4.2 0 0 1 4.1-3.4Zm.3 3v1.6H5.9v1.7h1.6v1.6h1.7v-1.6h1.6v-1.7H9.2V10.5H7.5Zm8.5.2a1 1 0 1 0 0 2 1 1 0 0 0 0-2Zm-2.2 2.4a1 1 0 1 0 0 2 1 1 0 0 0 0-2Z" fill="currentColor"/></svg><span>${t("Pad")}</span>`;
     root.appendChild(this.toggleBtn);
 
     if (!this.supported) {

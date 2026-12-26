@@ -7,7 +7,8 @@ import { RuntimeUI } from "./ui";
 import { GamepadController } from "./gamepad";
 import { PrefsStore, type RuntimePrefs } from "./prefs";
 import { PrefsPanel } from "./prefs_panel";
-import { base64ToBytes, tr, utf8Decode, utf8Encode } from "./util";
+import { base64ToBytes, utf8Decode, utf8Encode } from "./util";
+import { t } from "./i18n";
 import { DiagnosticsReporter, FpsMeter, installConsoleCapture } from "./diagnostics";
 import { VirtualFS } from "./vfs";
 import { installStorageScope } from "./scope_storage";
@@ -326,16 +327,17 @@ declare global {
   };
   storageSyncer.onConflict = ({ key, local, server }) => {
     const label = key.startsWith("ls:") ? key.slice(3) : key;
-    const short = (v: string | null) => (v === null ? tr("<删除>", "<deleted>") : v.length > 120 ? v.slice(0, 120) + "…" : v);
+    const short = (v: string | null) => (v === null ? t("<deleted>") : v.length > 120 ? v.slice(0, 120) + "…" : v);
     if (!ui) return Promise.resolve(false);
     return ui.confirmChoice(
-      tr("插件存储冲突", "Plugin storage conflict"),
-      tr(
-        `插件存储键 "${label}" 在云端已被修改。\n\n本地：${short(local)}\n云端：${short(server.deleted ? null : server.value)}`,
-        `Plugin storage key "${label}" changed in the cloud.\n\nLocal: ${short(local)}\nCloud: ${short(server.deleted ? null : server.value)}`
-      ),
-      tr("用本地版本覆盖云端", "Overwrite cloud with local"),
-      tr("采用云端版本", "Use cloud version"),
+      t("Plugin storage conflict"),
+      t('Plugin storage key "{label}" changed in the cloud.\n\nLocal: {local}\nCloud: {cloud}', {
+        label,
+        local: short(local),
+        cloud: short(server.deleted ? null : server.value),
+      }),
+      t("Overwrite cloud with local"),
+      t("Use cloud version"),
       true
     );
   };
@@ -346,8 +348,8 @@ declare global {
   let prefsPanel: PrefsPanel | null = null;
   let lastGamepadCount = 0;
   gamepad.onGamepadChange = (count) => {
-    if (count > lastGamepadCount) ui?.notify(tr("已连接游戏手柄", "Gamepad connected"));
-    else if (count < lastGamepadCount) ui?.notify(tr("游戏手柄已断开", "Gamepad disconnected"));
+    if (count > lastGamepadCount) ui?.notify(t("Gamepad connected"));
+    else if (count < lastGamepadCount) ui?.notify(t("Gamepad disconnected"));
     lastGamepadCount = count;
   };
   const applyPrefs = (prefs: RuntimePrefs) => {
@@ -382,12 +384,12 @@ declare global {
     return n + " B";
   };
   const formatStateText = (state: string): string => {
-    if (state === "synced") return tr("已同步", "Synced");
-    if (state === "syncing") return tr("同步中", "Syncing");
-    if (state === "error") return tr("同步失败", "Sync error");
-    if (state === "conflict") return tr("存档冲突", "Conflict");
-    if (state === "auth") return tr("会话已过期", "Session expired");
-    if (state === "paused") return tr("已暂停", "Paused");
+    if (state === "synced") return t("Synced");
+    if (state === "syncing") return t("Syncing");
+    if (state === "error") return t("Sync error");
+    if (state === "conflict") return t("Conflict");
+    if (state === "auth") return t("Session expired");
+    if (state === "paused") return t("Paused");
     return state;
   };
   const initPrefsPanel = () => {
@@ -401,9 +403,7 @@ declare global {
           const ok = openCheatMenu(window as any);
           if (!ok) {
             reportEvent("warn", "cheat open failed: " + cheatDiagnostics(window));
-            ui?.notify(
-              tr("未检测到内置作弊菜单，可能已被管理员禁用。", "Built-in cheat menu is unavailable; it may be disabled for this game.")
-            );
+            ui?.notify(t("Built-in cheat menu is unavailable; it may be disabled for this game."));
           } else {
             window.setTimeout(() => {
               if (!isCheatMenuOpen(window as any)) {
@@ -415,14 +415,12 @@ declare global {
         onReturnToManager: () => quit(),
         onEditTouchLayout: () => {
           ui?.touch.beginEdit();
-          ui?.notify(
-            tr("拖动方向键/动作键区域调整位置，完成后点击顶部“完成”", "Drag the D-pad/action groups to reposition, then tap Done")
-          );
+          ui?.notify(t("Drag the D-pad/action groups to reposition, then tap Done"));
         },
         onClearPluginStorage: () => {
           void storageSyncer.clearAll().then(
-            () => ui?.notify(tr("已清除插件存储数据", "Plugin storage cleared")),
-            () => ui?.notify(tr("清除插件存储失败", "Failed to clear plugin storage"))
+            () => ui?.notify(t("Plugin storage cleared")),
+            () => ui?.notify(t("Failed to clear plugin storage"))
           );
         },
         onToggleSyncPause: () => {
@@ -450,22 +448,22 @@ declare global {
           if (snap.state === "error" && snap.message) syncText += ` · ${snap.message}`;
           const st = storageSyncer.status();
           let storageText = st.lastError
-            ? tr("同步失败", "Sync error") + ` (${st.lastError})`
+            ? t("Sync error") + ` (${st.lastError})`
             : st.lastSyncedAt > 0
-              ? tr("已同步", "Synced") + ` · ${new Date(st.lastSyncedAt).toLocaleTimeString()}`
-              : tr("暂无变化", "No changes yet");
-          storageText += ` · ${st.entries}/${st.maxEntries} ${tr("项", "entries")} · ${formatStorageSize(st.bytes)} / ${formatStorageSize(st.maxTotalBytes)}`;
+              ? t("Synced") + ` · ${new Date(st.lastSyncedAt).toLocaleTimeString()}`
+              : t("No changes yet");
+          storageText += ` · ${st.entries}/${st.maxEntries} ${t("entries")} · ${formatStorageSize(st.bytes)} / ${formatStorageSize(st.maxTotalBytes)}`;
           if (st.lastWarning) storageText += ` · ${st.lastWarning}`;
           const gp = gamepad.getStatus();
           const gpText = !gp.enabled
-            ? tr("已禁用", "Disabled")
+            ? t("Disabled")
             : gp.connected.length
               ? gp.connected
                   .map(
                     (p) => `${p.id || "Gamepad"}${p.battery !== null ? ` · ${Math.round(p.battery * 100)}%${p.charging ? "⚡" : ""}` : ""}`
                   )
                   .join("; ")
-              : tr("未连接", "None");
+              : t("None");
           return { sync: syncText, storage: storageText, gamepads: gpText, pendingFiles: snap.pendingNames.slice(0, 20) };
         },
       },
@@ -492,7 +490,7 @@ declare global {
   // ---------- start recovery + sync ----------
   syncer.start();
   syncer.onAutoMerged = (name) => {
-    ui?.notify(tr("已自动合并云端与本地修改：", "Auto-merged cloud and local changes: ") + name);
+    ui?.notify(t("Auto-merged cloud and local changes: ") + name);
   };
   syncer.onRemoteFilesChanged = (names) => {
     try {
@@ -517,7 +515,7 @@ declare global {
       /* ignore */
     }
     const shown = names.slice(0, 3).join(", ") + (names.length > 3 ? ` +${names.length - 3}` : "");
-    ui?.notify(tr("检测到云端存档更新：", "Cloud saves updated: ") + shown);
+    ui?.notify(t("Cloud saves updated: ") + shown);
   };
 
   // Pull save changes made on other devices/pages when the game regains focus.

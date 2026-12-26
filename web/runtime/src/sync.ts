@@ -1,5 +1,6 @@
 import { VirtualFS } from "./vfs";
-import { base64ToBytes, bytesEqual, bytesToBase64, runtimeAcceptLanguage, tr } from "./util";
+import { base64ToBytes, bytesEqual, bytesToBase64, runtimeAcceptLanguage } from "./util";
+import { t } from "./i18n";
 import { gzipSync } from "./zlib";
 
 export type SyncState = "synced" | "syncing" | "error" | "conflict" | "auth" | "paused";
@@ -278,7 +279,7 @@ export class Syncer {
   }
 
   private conflictMessage(c: ConflictInfo): string {
-    return tr("存档 ", "Save ") + c.name + tr(" 在云端已被其他页面或设备修改", " was modified in the cloud by another page or device");
+    return t("Save ") + c.name + t(" was modified in the cloud by another page or device");
   }
 
   private syncConflictState() {
@@ -341,7 +342,7 @@ export class Syncer {
         clearTimeout(this.timer);
         this.timer = null;
       }
-      this.setState("paused", tr("同步已暂停", "Sync paused"));
+      this.setState("paused", t("Sync paused"));
     } else {
       this.retryDelay = 1000;
       if (this.conflicts.length) this.syncConflictState();
@@ -499,7 +500,7 @@ export class Syncer {
       });
       if (res.status === 404) return null;
       if (res.status === 401) {
-        this.setState("auth", tr("运行会话已过期，请回到管理器重新启动游戏", "Runtime session expired; restart the game from the manager"));
+        this.setState("auth", t("Runtime session expired; restart the game from the manager"));
         return null;
       }
       if (!res.ok) throw new Error(`HTTP ${res.status}`);
@@ -548,7 +549,7 @@ export class Syncer {
       });
       if (timeout !== null) clearTimeout(timeout);
       if (res.status === 401) {
-        this.setState("auth", tr("运行会话已过期，请回到管理器重新启动游戏", "Runtime session expired; restart the game from the manager"));
+        this.setState("auth", t("Runtime session expired; restart the game from the manager"));
         return;
       }
       if (!res.ok) return;
@@ -918,7 +919,7 @@ export class Syncer {
         res = await fetch(url, { method: "DELETE", credentials: "same-origin", headers, signal: controller?.signal });
       }
     } catch (err: any) {
-      if (controller?.signal.aborted) throw new Error(tr("请求超时", "Request timed out"));
+      if (controller?.signal.aborted) throw new Error(t("Request timed out"));
       throw err;
     } finally {
       if (timeout !== null) clearTimeout(timeout);
@@ -957,7 +958,7 @@ export class Syncer {
     if (res.status === 401) {
       this.forceOps.delete(op.name);
       this.invalidateOps();
-      this.setState("auth", tr("运行会话已过期，请回到管理器重新启动游戏", "Runtime session expired; restart the game from the manager"));
+      this.setState("auth", t("Runtime session expired; restart the game from the manager"));
       return false;
     }
     if (res.status >= 400 && res.status < 500 && res.status !== 408 && res.status !== 429) {
@@ -970,7 +971,7 @@ export class Syncer {
       }
       this.forceOps.delete(op.name);
       this.invalidateOps();
-      this.setState("error", tr("同步失败：", "Sync failed: ") + msg);
+      this.setState("error", t("Sync failed: ") + msg);
       return false;
     }
     if (!res.ok) {
@@ -1019,7 +1020,7 @@ export class Syncer {
     try {
       return await fetch(url, { ...init, signal: controller?.signal });
     } catch (err: any) {
-      if (controller?.signal.aborted) throw new Error(tr("请求超时", "Request timed out"));
+      if (controller?.signal.aborted) throw new Error(t("Request timed out"));
       throw err;
     } finally {
       if (timeout !== null) clearTimeout(timeout);
@@ -1218,6 +1219,6 @@ export class Syncer {
 }
 
 function networkMessage(err: any): string {
-  const m = err && err.message ? String(err.message) : tr("网络错误", "Network error");
-  return tr("同步失败：", "Sync failed: ") + m;
+  const m = err && err.message ? String(err.message) : t("Network error");
+  return t("Sync failed: ") + m;
 }
