@@ -32,19 +32,29 @@ function gfInv(a: number): number {
   return r;
 }
 
-const SBOX = new Uint8Array(256);
-for (let x = 0; x < 256; x++) {
-  const inv = gfInv(x);
-  SBOX[x] = inv ^ rotl8(inv, 1) ^ rotl8(inv, 2) ^ rotl8(inv, 3) ^ rotl8(inv, 4) ^ 0x63;
+// Tables are built on first cipher use so booting the runtime does not pay
+// for AES unless a game/plugin actually requires crypto.
+let SBOX = new Uint8Array(0);
+let INV_SBOX = new Uint8Array(0);
+function ensureAesTables(): void {
+  if (SBOX.length) return;
+  const sbox = new Uint8Array(256);
+  for (let x = 0; x < 256; x++) {
+    const inv = gfInv(x);
+    sbox[x] = inv ^ rotl8(inv, 1) ^ rotl8(inv, 2) ^ rotl8(inv, 3) ^ rotl8(inv, 4) ^ 0x63;
+  }
+  const invSbox = new Uint8Array(256);
+  for (let x = 0; x < 256; x++) invSbox[sbox[x]] = x;
+  SBOX = sbox;
+  INV_SBOX = invSbox;
 }
-const INV_SBOX = new Uint8Array(256);
-for (let x = 0; x < 256; x++) INV_SBOX[SBOX[x]] = x;
 
 function xtime(x: number): number {
   return ((x << 1) ^ (x & 0x80 ? 0x1b : 0)) & 0xff;
 }
 
 function expandKey(key: Uint8Array): Uint32Array {
+  ensureAesTables();
   const nk = key.length / 4;
   const nr = nk + 6;
   const words = new Uint32Array(4 * (nr + 1));
@@ -82,6 +92,7 @@ function addRoundKey(state: Uint8Array, words: Uint32Array, round: number) {
 }
 
 function encryptBlock(words: Uint32Array, block: Uint8Array): Uint8Array {
+  ensureAesTables();
   const state = new Uint8Array(block);
   const nr = words.length / 4 - 1;
   addRoundKey(state, words, 0);
@@ -111,6 +122,7 @@ function encryptBlock(words: Uint32Array, block: Uint8Array): Uint8Array {
 }
 
 function decryptBlock(words: Uint32Array, block: Uint8Array): Uint8Array {
+  ensureAesTables();
   const state = new Uint8Array(block);
   const nr = words.length / 4 - 1;
   addRoundKey(state, words, nr);

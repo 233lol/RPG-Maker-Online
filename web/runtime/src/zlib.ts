@@ -29,17 +29,22 @@ function concat(chunks: Uint8Array[]): Uint8Array {
   return out;
 }
 
-const CRC_TABLE = (() => {
+// Lazily built so runtime boot (which usually uploads with native
+// CompressionStream) does not pay for CRC/Huffman tables unless zlib is used.
+let CRC_TABLE = new Uint32Array(0);
+function ensureCrcTable(): void {
+  if (CRC_TABLE.length) return;
   const table = new Uint32Array(256);
   for (let n = 0; n < 256; n++) {
     let c = n;
     for (let k = 0; k < 8; k++) c = c & 1 ? 0xedb88320 ^ (c >>> 1) : c >>> 1;
     table[n] = c >>> 0;
   }
-  return table;
-})();
+  CRC_TABLE = table;
+}
 
 export function crc32(bytes: Uint8Array, prev = 0): number {
+  ensureCrcTable();
   let c = (prev ^ 0xffffffff) >>> 0;
   for (let i = 0; i < bytes.length; i++) c = CRC_TABLE[(c ^ bytes[i]) & 0xff] ^ (c >>> 8);
   return (c ^ 0xffffffff) >>> 0;
@@ -283,8 +288,13 @@ function fixedDistanceHuffman(): Huffman {
   return new Huffman(lengths);
 }
 
-const FIXED_LIT = fixedLiteralHuffman();
-const FIXED_DIST = fixedDistanceHuffman();
+let FIXED_LIT: Huffman | null = null;
+let FIXED_DIST: Huffman | null = null;
+function ensureFixedHuffman(): void {
+  if (FIXED_LIT && FIXED_DIST) return;
+  FIXED_LIT = fixedLiteralHuffman();
+  FIXED_DIST = fixedDistanceHuffman();
+}
 const LENGTH_BASE = [3, 4, 5, 6, 7, 8, 9, 10, 11, 13, 15, 17, 19, 23, 27, 31, 35, 43, 51, 59, 67, 83, 99, 115, 131, 163, 195, 227, 258];
 const LENGTH_EXTRA = [0, 0, 0, 0, 0, 0, 0, 0, 1, 1, 1, 1, 2, 2, 2, 2, 3, 3, 3, 3, 4, 4, 4, 4, 5, 5, 5, 5, 0];
 const DIST_BASE = [
@@ -341,8 +351,8 @@ function inflateRaw(data: Uint8Array, start = 0, end = data.length): Uint8Array 
       if ((~len & 0xffff) !== nlen) throw new Error("invalid stored block lengths");
       for (let i = 0; i < len; i++) out.push(br.readByteAligned());
     } else if (type === 1 || type === 2) {
-      let litTable = FIXED_LIT;
-      let distTable = FIXED_DIST;
+      let litTable: Huffman;
+      let distTable: Huffman;
       if (type === 2) {
         const hlit = br.readBits(5) + 257;
         const hdist = br.readBits(5) + 1;
@@ -374,7 +384,9 @@ function inflateRaw(data: Uint8Array, start = 0, end = data.length): Uint8Array 
         litTable = new Huffman(lengths.subarray(0, hlit));
         distTable = new Huffman(lengths.subarray(hlit));
       } else {
-        // fixed tables already initialized
+        ensureFixedHuffman();
+        litTable = FIXED_LIT!;
+        distTable = FIXED_DIST!;
       }
       for (;;) {
         const sym = litTable.decode(br);
