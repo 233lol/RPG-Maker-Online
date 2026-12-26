@@ -34,17 +34,46 @@ function notifyLocalStorage(cleared: boolean, key?: string): void {
 }
 
 function createScopedStorage(native: Storage, prefix: string, isLocal: boolean): Storage {
+  let cachedKeys: string[] | null = null;
+  let cachedNativeLength = -1;
   const prefixedKeys = (): string[] => {
+    let len = 0;
+    try {
+      len = native.length;
+    } catch {
+      return [];
+    }
+    if (cachedKeys !== null && len === cachedNativeLength) return cachedKeys;
     const out: string[] = [];
     try {
-      for (let i = 0; i < native.length; i++) {
+      for (let i = 0; i < len; i++) {
         const k = native.key(i);
         if (k !== null && k.startsWith(prefix)) out.push(k.slice(prefix.length));
       }
     } catch {
-      /* ignore */
+      return out;
     }
+    cachedKeys = out;
+    cachedNativeLength = len;
     return out;
+  };
+  const syncCacheLength = () => {
+    if (cachedKeys === null) return;
+    try {
+      cachedNativeLength = native.length;
+    } catch {
+      cachedKeys = null;
+    }
+  };
+  const noteKeyChange = (key: string, present: boolean) => {
+    if (cachedKeys === null) return;
+    const idx = cachedKeys.indexOf(key);
+    if (present) {
+      if (idx < 0) cachedKeys.push(key);
+    } else if (idx >= 0) {
+      cachedKeys.splice(idx, 1);
+    }
+    syncCacheLength();
   };
 
   const api = {
@@ -61,12 +90,16 @@ function createScopedStorage(native: Storage, prefix: string, isLocal: boolean):
       return native.getItem(prefix + String(key));
     },
     setItem(key: string, value: string): void {
-      native.setItem(prefix + String(key), String(value));
-      if (isLocal) notifyLocalStorage(false, String(key));
+      const logical = String(key);
+      native.setItem(prefix + logical, String(value));
+      noteKeyChange(logical, true);
+      if (isLocal) notifyLocalStorage(false, logical);
     },
     removeItem(key: string): void {
-      native.removeItem(prefix + String(key));
-      if (isLocal) notifyLocalStorage(false, String(key));
+      const logical = String(key);
+      native.removeItem(prefix + logical);
+      noteKeyChange(logical, false);
+      if (isLocal) notifyLocalStorage(false, logical);
     },
     clear(): void {
       for (const k of prefixedKeys()) {
@@ -76,6 +109,10 @@ function createScopedStorage(native: Storage, prefix: string, isLocal: boolean):
           /* ignore */
         }
       }
+      // Some removals may have failed; rescan next time instead of assuming
+      // the namespace is empty.
+      cachedKeys = null;
+      cachedNativeLength = -1;
       if (isLocal) notifyLocalStorage(true);
     },
   };

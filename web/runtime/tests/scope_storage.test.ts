@@ -138,6 +138,65 @@ test("path-mode storage scope prefixes localStorage and sessionStorage per game"
   });
 });
 
+test("scoped storage caches key enumeration and keeps it fresh across mutations", () => {
+  const prevWindow = (globalThis as any).window;
+  const map = new Map<string, string>();
+  let keyScans = 0;
+  const raw: any = {
+    get length() {
+      return map.size;
+    },
+    key(i: number) {
+      keyScans++;
+      return Array.from(map.keys())[i] ?? null;
+    },
+    getItem(k: string) {
+      return map.has(k) ? map.get(k)! : null;
+    },
+    setItem(k: string, v: string) {
+      map.set(k, String(v));
+    },
+    removeItem(k: string) {
+      map.delete(k);
+    },
+    clear() {
+      map.clear();
+    },
+  };
+  const win: any = { dispatchEvent: () => true, localStorage: raw, sessionStorage: raw };
+  (globalThis as any).window = win;
+  try {
+    installStorageScope("gc", "/play/gc");
+    const local: any = win.localStorage;
+    local.setItem("a", "1");
+    local.setItem("b", "2");
+    assert.equal(local.length, 2);
+    const scansAfterFirst = keyScans;
+    assert.ok(scansAfterFirst >= 2);
+    assert.equal(local.key(0), "a");
+    assert.equal(local.key(1), "b");
+    assert.deepEqual(Object.keys(local), ["a", "b"]);
+    assert.equal(keyScans, scansAfterFirst, "repeated enumeration reuses cache");
+
+    // In-facade mutations update the cache without rescanning.
+    local.setItem("c", "3");
+    assert.equal(local.length, 3);
+    local.removeItem("a");
+    assert.deepEqual(Object.keys(local), ["b", "c"]);
+    assert.equal(keyScans, scansAfterFirst);
+
+    // External raw changes are picked up when native length changes.
+    map.set("rmo:g:gc:external", "x");
+    assert.equal(local.length, 3);
+    assert.ok(keyScans > scansAfterFirst);
+    map.set("managerKey", "m");
+    assert.deepEqual(Object.keys(local).sort(), ["b", "c", "external"]);
+  } finally {
+    if (prevWindow === undefined) delete (globalThis as any).window;
+    else (globalThis as any).window = prevWindow;
+  }
+});
+
 function settledRequest(req: any): Promise<any> {
   return new Promise((resolve, reject) => {
     req.onsuccess = () => resolve(req);
