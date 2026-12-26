@@ -207,7 +207,11 @@ func (a *App) handleAdminUserSaves(w http.ResponseWriter, r *http.Request, uid, 
 		if !a.checkDiskSpace(w, a.cfg.DataDir, int64(len(rev.Data))) {
 			return
 		}
-		meta, err := a.store.ManagerPutSave(uid, gid, f.Name, rev.Data, rev.SHA256, "restore", a.cfg.HistoryKeep)
+		if a.gameSavesDisabled(game) {
+			writeError(w, 403, "该游戏已禁用存档")
+			return
+		}
+		meta, err := a.store.ManagerPutSave(uid, gid, f.Name, rev.Data, rev.SHA256, "restore", a.gameHistoryKeep(game))
 		if errors.Is(err, errQuotaExceeded) {
 			writeError(w, 413, "目标用户超出账号存储配额，无法恢复该版本")
 			return
@@ -305,7 +309,11 @@ func (a *App) handleAdminUserSnapshots(w http.ResponseWriter, r *http.Request, u
 		if !a.checkDiskSpace(w, a.cfg.DataDir, 0) {
 			return
 		}
-		restored, removed, err := a.store.RestoreSnapshot(uid, gid, sid, a.cfg.HistoryKeep)
+		if a.gameSavesDisabled(game) {
+			writeError(w, 403, "该游戏已禁用存档")
+			return
+		}
+		restored, removed, err := a.store.RestoreSnapshot(uid, gid, sid, a.gameHistoryKeep(game))
 		if errors.Is(err, errNotFound) {
 			writeError(w, 404, "快照不存在")
 			return

@@ -877,6 +877,10 @@ func (a *App) handleSnapshots(w http.ResponseWriter, r *http.Request, gameID int
 		if !a.checkDiskSpace(w, a.cfg.DataDir, 0) {
 			return
 		}
+		if a.gameSavesDisabled(game) {
+			writeError(w, 403, "该游戏已禁用存档")
+			return
+		}
 		restored, removed, err := a.store.RestoreSnapshot(u.ID, gameID, sid, a.cfg.HistoryKeep)
 		if errors.Is(err, errNotFound) {
 			writeError(w, 404, "快照不存在")
