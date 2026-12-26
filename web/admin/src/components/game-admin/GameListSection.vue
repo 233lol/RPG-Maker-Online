@@ -6,7 +6,7 @@ import { Refresh, Delete, Monitor, VideoPlay, Warning, Search } from "@element-p
 import { api } from "../../api";
 import type { AdminGameQueryResponse, GameSummary } from "../../types";
 import { t } from "../../i18n";
-import { formatBytes } from "../../format";
+import { formatBytes, formatDateTime } from "../../format";
 
 const emit = defineEmits<{ (e: "removed"): void }>();
 const router = useRouter();
@@ -43,6 +43,8 @@ const restrictedCount = computed(() => counts.value.restricted);
 let searchTimer: ReturnType<typeof setTimeout> | null = null;
 let loadSeq = 0;
 const busyId = ref<number | null>(null);
+const healthBusyId = ref<number | null>(null);
+const healthChecking = ref(false);
 const failedIcons = ref<Record<number, boolean>>({});
 const selectedGameIds = ref<number[]>([]);
 const batchVisible = ref(false);
@@ -253,6 +255,41 @@ async function toggleAccess(g: GameSummary) {
   }
 }
 
+async function checkHealth(g: GameSummary) {
+  healthBusyId.value = g.id;
+  try {
+    const res = await api<{ health: GameSummary["health"] }>(`/admin/games/${g.id}/health`, { method: "POST" });
+    g.health = res.health || null;
+    if (res.health?.status === "ok") {
+      ElMessage.success(t("健康检查通过"));
+    } else {
+      ElMessage.warning(t("健康检查发现异常：{message}", { message: res.health?.message || "" }));
+    }
+  } catch (e: any) {
+    ElMessage.error(e?.message || t("健康检查失败"));
+  } finally {
+    healthBusyId.value = null;
+  }
+}
+
+async function checkAllHealth() {
+  if (healthChecking.value) return;
+  healthChecking.value = true;
+  try {
+    const res = await api<{ checked: number; failed: number }>("/admin/games/health/check", { method: "POST" });
+    if (res.failed > 0) {
+      ElMessage.warning(t("已检查 {checked} 个游戏，其中 {failed} 个异常", { checked: res.checked, failed: res.failed }));
+    } else {
+      ElMessage.success(t("已检查 {checked} 个游戏，全部正常", { checked: res.checked }));
+    }
+    await loadGames(true);
+  } catch (e: any) {
+    ElMessage.error(e?.message || t("健康检查失败"));
+  } finally {
+    healthChecking.value = false;
+  }
+}
+
 async function refreshGame(g: GameSummary) {
   busyId.value = g.id;
   try {
@@ -331,6 +368,10 @@ defineExpose({ reload: loadGames });
           @click="openBatchDialog(games.filter((g) => selectedGameIds.includes(g.id)))"
         >
           {{ t("批量操作") }} ({{ selectedGameIds.length }})
+        </el-button>
+        <el-button :loading="healthChecking" :title="t('检查全部游戏的存储可用性')" @click="checkAllHealth">
+          <el-icon><Monitor /></el-icon>
+          <span>{{ t("全部健康检查") }}</span>
         </el-button>
         <el-button :loading="loadingGames" @click="loadGames()">
           <el-icon><Refresh /></el-icon>
@@ -474,6 +515,20 @@ defineExpose({ reload: loadGames });
             :loading="busyId === row.id"
             @change="(v: string | number | boolean) => toggleEnabled(row, Boolean(v))"
           />
+        </template>
+      </el-table-column>
+      <el-table-column :label="t('健康')" width="128">
+        <template #default="{ row }">
+          <div class="health-cell">
+            <el-tooltip v-if="row.health && row.health.status !== 'ok'" :content="row.health.message || ''" placement="top">
+              <el-tag size="small" type="danger" effect="plain">{{ t("异常") }}</el-tag>
+            </el-tooltip>
+            <el-tooltip v-else-if="row.health" :content="formatDateTime(row.health.checked_at)" placement="top">
+              <el-tag size="small" type="success" effect="plain">{{ t("正常") }}</el-tag>
+            </el-tooltip>
+            <el-tag v-else size="small" type="info" effect="plain">{{ t("未检查") }}</el-tag>
+            <el-button link type="primary" :loading="healthBusyId === row.id" @click="checkHealth(row)">{{ t("检查") }}</el-button>
+          </div>
         </template>
       </el-table-column>
       <el-table-column :label="t('操作')" width="340" fixed="right">
@@ -620,6 +675,11 @@ section {
   color: var(--warn-text);
   font-size: 12px;
   line-height: 1.55;
+}
+.health-cell {
+  display: flex;
+  align-items: center;
+  gap: 6px;
 }
 .game-filters {
   display: flex;

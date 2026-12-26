@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { onMounted, ref } from "vue";
+import { computed, onMounted, ref } from "vue";
 import { useRouter } from "vue-router";
 import {
   Refresh,
@@ -26,6 +26,12 @@ const router = useRouter();
 const overview = ref<AdminOverview | null>(null);
 const loading = ref(true);
 const error = ref("");
+const healthProblemNames = computed(() => {
+  const problems = overview.value?.health?.problems || [];
+  const names = problems.slice(0, 3).map((p) => p.name);
+  if (problems.length > names.length) names.push(t("等 {n} 个", { n: problems.length }));
+  return names.join("、");
+});
 
 async function load(silent = false) {
   if (!silent) loading.value = true;
@@ -178,7 +184,14 @@ function downloadBackup() {
         </div>
       </section>
 
-      <div v-if="overview.error_events > 0 || overview.active_announcements > 0 || overview.disk?.low" class="notice-row">
+      <div
+        v-if="overview.error_events > 0 || overview.active_announcements > 0 || overview.disk?.low || (overview.health?.failed || 0) > 0"
+        class="notice-row"
+      >
+        <router-link v-if="(overview.health?.failed || 0) > 0" to="/admin/games" class="notice-item danger">
+          <el-icon><Warning /></el-icon>
+          <span>{{ t("健康检查发现 {n} 个异常游戏：{names}", { n: overview.health?.failed || 0, names: healthProblemNames }) }}</span>
+        </router-link>
         <div v-if="overview.disk?.low" class="notice-item danger">
           <el-icon><Warning /></el-icon>
           <span>{{

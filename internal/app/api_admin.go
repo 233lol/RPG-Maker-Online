@@ -147,6 +147,8 @@ func (a *App) apiAdmin(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, 200, map[string]any{"candidates": cands})
 	case rest == "games/query" && r.Method == http.MethodGet:
 		a.handleAdminGameQuery(w, r, u)
+	case rest == "games/health/check" && r.Method == http.MethodPost:
+		a.handleAdminGamesHealthCheck(w, r, u)
 	case rest == "groups" || strings.HasPrefix(rest, "groups/"):
 		a.handleAdminGroups(w, r, u, strings.Trim(strings.TrimPrefix(rest, "groups"), "/"))
 	case rest == "games" && r.Method == http.MethodPost:
@@ -417,6 +419,10 @@ func (a *App) apiAdminGame(w http.ResponseWriter, r *http.Request, admin User, r
 	}
 	if len(parts) >= 2 && parts[1] == "content" {
 		a.handleAdminGameContent(w, r, admin, id, parts[2:])
+		return
+	}
+	if len(parts) == 2 && parts[1] == "health" {
+		a.handleAdminGameHealthCheck(w, r, admin, id)
 		return
 	}
 	if len(parts) == 2 && parts[1] == "replace-content" && r.Method == http.MethodPost {

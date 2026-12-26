@@ -109,6 +109,7 @@ export interface GameSummary {
   rating_count?: number;
   created_at?: number;
   updated_at?: number;
+  health?: GameHealth | null;
 }
 
 export interface GameReview {
@@ -222,6 +223,32 @@ export interface AdminOverview {
   upload_jobs?: S3UploadJob[];
   archive_upload_jobs?: ArchiveUploadJob[];
   disk?: DiskStatus;
+  health?: OverviewHealth;
+}
+
+export interface GameHealth {
+  game_id: number;
+  status: "ok" | "error" | string;
+  message?: string;
+  checked_at: number;
+}
+
+export interface OverviewHealthProblem {
+  game_id: number;
+  name: string;
+  message: string;
+  storage_kind?: string;
+  storage_backend_id?: number;
+  checked_at: number;
+}
+
+export interface OverviewHealth {
+  checked: number;
+  ok: number;
+  failed: number;
+  unchecked: number;
+  last_checked_at: number;
+  problems: OverviewHealthProblem[];
 }
 
 export interface GameFull {

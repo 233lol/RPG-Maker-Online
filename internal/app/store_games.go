@@ -448,6 +448,9 @@ func (s *Store) DeleteGame(id int64) error {
 		if _, err := tx.Exec(`DELETE FROM game_content_versions WHERE game_id=?`, id); err != nil {
 			return err
 		}
+		if _, err := tx.Exec(`DELETE FROM game_health WHERE game_id=?`, id); err != nil {
+			return err
+		}
 		_, err := tx.Exec(`DELETE FROM games WHERE id=?`, id)
 		return err
 	})

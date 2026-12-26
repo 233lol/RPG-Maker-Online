@@ -21,6 +21,29 @@ var schemaMigrations = []schemaMigration{
 	{Version: 2, Name: "audit log created_at index", Apply: applyAuditLogIndexMigration},
 	{Version: 3, Name: "game localization tags and source pages", Apply: applyGameLocalizationMigration},
 	{Version: 4, Name: "game content versions", Apply: applyGameContentVersionsMigration},
+	{Version: 5, Name: "game health", Apply: applyGameHealthMigration},
+}
+
+func applyGameHealthMigration(_ *Store, q sqlExecutor, pg bool) error {
+	stmts := []string{
+		`CREATE TABLE IF NOT EXISTS game_health (
+			game_id INTEGER PRIMARY KEY REFERENCES games(id) ON DELETE CASCADE,
+			status TEXT NOT NULL DEFAULT '',
+			message TEXT NOT NULL DEFAULT '',
+			checked_at INTEGER NOT NULL DEFAULT 0
+		)`,
+	}
+	if pg {
+		for i := range stmts {
+			stmts[i] = postgresDDL(stmts[i])
+		}
+	}
+	for _, stmt := range stmts {
+		if _, err := q.Exec(stmt); err != nil {
+			return err
+		}
+	}
+	return nil
 }
 
 func applyGameContentVersionsMigration(_ *Store, q sqlExecutor, pg bool) error {

@@ -249,9 +249,16 @@ func (a *App) handleAdminGameQuery(w http.ResponseWriter, r *http.Request, admin
 		end = total
 	}
 	page := visible[start:end]
+	healthByGame, _ := a.store.ListGameHealth()
 	out := make([]map[string]any, 0, len(page))
 	for _, card := range page {
-		out = append(out, gameCardItem(card, tagsByGame[card.ID]))
+		item := gameCardItem(card, tagsByGame[card.ID])
+		if h, ok := healthByGame[card.ID]; ok {
+			item["health"] = h
+		} else {
+			item["health"] = nil
+		}
+		out = append(out, item)
 	}
 	writeJSON(w, 200, adminGameQueryResult{
 		Games:     out,

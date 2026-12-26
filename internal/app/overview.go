@@ -38,6 +38,59 @@ type AdminOverview struct {
 	UploadJobs            []S3UploadProgress `json:"upload_jobs,omitempty"`
 	ArchiveUploadJobs     []ArchiveUploadJob `json:"archive_upload_jobs,omitempty"`
 	Disk                  *DiskStatus        `json:"disk,omitempty"`
+	Health                *OverviewHealth    `json:"health,omitempty"`
+}
+
+// OverviewHealth summarizes the latest recorded storage health checks.
+type OverviewHealth struct {
+	Checked       int                     `json:"checked"`
+	OK            int                     `json:"ok"`
+	Failed        int                     `json:"failed"`
+	Unchecked     int                     `json:"unchecked"`
+	LastCheckedAt int64                   `json:"last_checked_at"`
+	Problems      []OverviewHealthProblem `json:"problems"`
+}
+
+// OverviewHealthProblem is one failed game in the overview health summary.
+type OverviewHealthProblem struct {
+	GameID      int64  `json:"game_id"`
+	Name        string `json:"name"`
+	Message     string `json:"message"`
+	StorageKind string `json:"storage_kind"`
+	BackendID   int64  `json:"storage_backend_id,omitempty"`
+	CheckedAt   int64  `json:"checked_at"`
+}
+
+func (s *Store) AdminHealthOverview(totalGames int) OverviewHealth {
+	out := OverviewHealth{Problems: []OverviewHealthProblem{}}
+	rows, err := s.rdb().Query(`SELECT h.game_id, g.name, h.status, h.message, g.storage_kind, g.storage_backend_id, h.checked_at
+		FROM game_health h JOIN games g ON g.id=h.game_id ORDER BY h.checked_at DESC`)
+	if err != nil {
+		return out
+	}
+	defer rows.Close()
+	for rows.Next() {
+		var p OverviewHealthProblem
+		var status string
+		if err := rows.Scan(&p.GameID, &p.Name, &status, &p.Message, &p.StorageKind, &p.BackendID, &p.CheckedAt); err != nil {
+			continue
+		}
+		out.Checked++
+		if p.CheckedAt > out.LastCheckedAt {
+			out.LastCheckedAt = p.CheckedAt
+		}
+		if status == "ok" {
+			out.OK++
+			continue
+		}
+		out.Failed++
+		p.StorageKind = normalizeStorageKind(p.StorageKind)
+		out.Problems = append(out.Problems, p)
+	}
+	if unchecked := totalGames - out.Checked; unchecked > 0 {
+		out.Unchecked = unchecked
+	}
+	return out
 }
 
 // OverviewGame is a compact row in the admin dashboard's game ranking.
@@ -149,6 +202,8 @@ func (a *App) handleAdminOverview(w http.ResponseWriter, r *http.Request) {
 	}
 	overview.DBBytes = a.databaseBytes()
 	overview.RecentAudit, _ = a.store.ListAudit(8, 0)
+	health := a.store.AdminHealthOverview(overview.Games)
+	overview.Health = &health
 	cacheStats := a.cacheStats()
 	overview.Cache = &cacheStats
 	overview.PackJobs = a.recentPackJobs(10)
