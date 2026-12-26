@@ -111,7 +111,7 @@ test("prefs modal traps Tab focus and closes on Escape", () => {
 
 test("prefs and touch panels declare 44px coarse-pointer targets", () => {
   const dir = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "../src");
-  const prefs = fs.readFileSync(path.join(dir, "prefs_panel.ts"), "utf8");
+  const prefs = fs.readFileSync(path.join(dir, "prefs_panel_assets.ts"), "utf8");
   assert.match(prefs, /@media \(pointer: coarse\)[\s\S]*?\.gear\s*\{\s*width:\s*44px;\s*height:\s*44px;/);
   assert.match(prefs, /@media \(pointer: coarse\)[\s\S]*?\.modal-close\s*\{\s*width:\s*44px;\s*height:\s*44px;/);
   assert.match(prefs, /@media \(pointer: coarse\)[\s\S]*?\.tab\s*\{[^}]*min-height:\s*44px/);

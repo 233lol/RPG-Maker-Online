@@ -1,0 +1,219 @@
+import { computed, ref } from "vue";
+import { ElMessage, ElMessageBox } from "element-plus";
+import { api } from "../api";
+import type { EventItem, User, UserGroup } from "../types";
+import { t } from "../i18n";
+
+// Pure access-selection comparison helpers used by the admin access editor.
+export function normalizeIds(ids: number[]): number[] {
+  return [...new Set(ids)].sort((a, b) => a - b);
+}
+
+export function sameIds(a: number[], b: number[]): boolean {
+  const left = normalizeIds(a);
+  const right = normalizeIds(b);
+  return left.length === right.length && left.every((id, index) => id === right[index]);
+}
+
+export interface GameAdminAccessOptions {
+  onAccessChanged?: () => void;
+}
+
+export function useGameAdminAccess(gameId: () => number, options: GameAdminAccessOptions = {}) {
+  const events = ref<EventItem[]>([]);
+  const eventLevel = ref("all");
+  const eventsHasMore = ref(false);
+  const eventsLoading = ref(false);
+
+  const compatModules = ref<{ module: string; count: number; last_at: number }[]>([]);
+  const compatLoading = ref(false);
+  const compatSaving = ref(false);
+  const compatDisableCheat = ref(false);
+  const compatHasEmbeddedCheat = ref(false);
+
+  const accessMode = ref<"public" | "restricted">("public");
+  const accessUserIds = ref<number[]>([]);
+  const accessGroupIds = ref<number[]>([]);
+  const accessLoadedMode = ref<"public" | "restricted">("public");
+  const accessLoadedIds = ref<number[]>([]);
+  const accessLoadedGroupIds = ref<number[]>([]);
+  const accessUsers = ref<User[]>([]);
+  const accessGroups = ref<UserGroup[]>([]);
+  const accessLoading = ref(false);
+  const accessSaving = ref(false);
+  const assignableUsers = computed(() => accessUsers.value.filter((u) => u.role !== "admin"));
+  const assignableGroups = computed(() => [...accessGroups.value].sort((a, b) => a.name.localeCompare(b.name, "zh-Hans-CN")));
+  const accessDirty = computed(
+    () =>
+      accessMode.value !== accessLoadedMode.value ||
+      (accessMode.value === "restricted" &&
+        (!sameIds(accessUserIds.value, accessLoadedIds.value) || !sameIds(accessGroupIds.value, accessLoadedGroupIds.value)))
+  );
+
+  async function loadAccess() {
+    accessLoading.value = true;
+    try {
+      const [access, userRes, groupRes] = await Promise.all([
+        api<{ access_mode: string; user_ids: number[]; group_ids: number[] }>(`/admin/games/${gameId()}/access`),
+        api<{ users: User[] }>("/admin/users"),
+        api<{ groups: UserGroup[] }>("/admin/groups"),
+      ]);
+      accessUsers.value = userRes.users || [];
+      accessGroups.value = groupRes.groups || [];
+      const mode = access.access_mode === "restricted" ? "restricted" : "public";
+      const eligibleUsers = new Set(assignableUsers.value.map((u) => u.id));
+      const eligibleGroups = new Set(accessGroups.value.map((g) => g.id));
+      const ids = normalizeIds((access.user_ids || []).filter((id) => eligibleUsers.has(id)));
+      const groupIds = normalizeIds((access.group_ids || []).filter((id) => eligibleGroups.has(id)));
+      accessMode.value = mode;
+      accessUserIds.value = [...ids];
+      accessGroupIds.value = [...groupIds];
+      accessLoadedMode.value = mode;
+      accessLoadedIds.value = [...ids];
+      accessLoadedGroupIds.value = [...groupIds];
+    } catch (e: any) {
+      ElMessage.error(e?.message || t("读取访问权限失败"));
+    } finally {
+      accessLoading.value = false;
+    }
+  }
+
+  async function saveAccess() {
+    accessSaving.value = true;
+    try {
+      const userIds = accessMode.value === "restricted" ? normalizeIds(accessUserIds.value) : [];
+      const groupIds = accessMode.value === "restricted" ? normalizeIds(accessGroupIds.value) : [];
+      const res = await api<{ access_mode: string; user_ids: number[]; group_ids: number[] }>(`/admin/games/${gameId()}/access`, {
+        method: "PUT",
+        body: { access_mode: accessMode.value, user_ids: userIds, group_ids: groupIds },
+      });
+      const mode = res.access_mode === "restricted" ? "restricted" : "public";
+      const eligibleUsers = new Set(assignableUsers.value.map((u) => u.id));
+      const eligibleGroups = new Set(accessGroups.value.map((g) => g.id));
+      const ids = normalizeIds((res.user_ids || []).filter((id) => eligibleUsers.has(id)));
+      const nextGroupIds = normalizeIds((res.group_ids || []).filter((id) => eligibleGroups.has(id)));
+      accessMode.value = mode;
+      accessUserIds.value = [...ids];
+      accessGroupIds.value = [...nextGroupIds];
+      accessLoadedMode.value = mode;
+      accessLoadedIds.value = [...ids];
+      accessLoadedGroupIds.value = [...nextGroupIds];
+      ElMessage.success(t("访问权限已更新"));
+      options.onAccessChanged?.();
+    } catch (e: any) {
+      ElMessage.error(e?.message || t("保存访问权限失败"));
+    } finally {
+      accessSaving.value = false;
+    }
+  }
+
+  async function loadCompat() {
+    compatLoading.value = true;
+    try {
+      const res = await api<{
+        missing_modules: { module: string; count: number; last_at: number }[];
+        runtime_config: { disable_cheat?: boolean };
+        has_embedded_cheat?: boolean;
+      }>(`/admin/games/${gameId()}/compat`);
+      compatModules.value = res.missing_modules || [];
+      compatDisableCheat.value = !!res.runtime_config?.disable_cheat;
+      compatHasEmbeddedCheat.value = !!res.has_embedded_cheat;
+    } catch (e: any) {
+      ElMessage.error(e?.message || t("读取兼容性诊断失败"));
+    } finally {
+      compatLoading.value = false;
+    }
+  }
+
+  async function saveCompatConfig() {
+    compatSaving.value = true;
+    try {
+      await api(`/admin/games/${gameId()}/compat`, {
+        method: "PATCH",
+        body: { disable_cheat: compatDisableCheat.value },
+      });
+      ElMessage.success(t("运行配置已保存"));
+    } catch (e: any) {
+      ElMessage.error(e?.message || t("保存失败"));
+    } finally {
+      compatSaving.value = false;
+    }
+  }
+
+  async function loadEvents(more = false) {
+    eventsLoading.value = true;
+    try {
+      const level = eventLevel.value;
+      const params = new URLSearchParams({ limit: "20" });
+      if (level !== "all") params.set("level", level);
+      if (more && events.value.length) params.set("before_id", String(events.value[events.value.length - 1].id));
+      const res = await api<{ events: EventItem[] }>(`/admin/games/${gameId()}/events?${params.toString()}`);
+      const list = res.events || [];
+      if (more) events.value = [...events.value, ...list];
+      else events.value = list;
+      eventsHasMore.value = list.length >= 20;
+    } catch (e: any) {
+      ElMessage.error(e?.message || t("读取运行诊断失败"));
+    } finally {
+      eventsLoading.value = false;
+    }
+  }
+
+  async function clearEvents() {
+    try {
+      await ElMessageBox.confirm(t("确定清空这个游戏的全部运行诊断记录吗？"), t("清空运行诊断"), {
+        type: "warning",
+        confirmButtonText: t("清空"),
+        cancelButtonText: t("取消"),
+      });
+    } catch {
+      return;
+    }
+    try {
+      await api(`/admin/games/${gameId()}/events`, { method: "DELETE" });
+      events.value = [];
+      eventsHasMore.value = false;
+      ElMessage.success(t("运行诊断已清空"));
+    } catch (e: any) {
+      ElMessage.error(e?.message || t("清空失败"));
+    }
+  }
+
+  function setDetailEvents(list: EventItem[] | undefined) {
+    events.value = list || [];
+    eventsHasMore.value = (list?.length || 0) >= 20;
+    eventLevel.value = "all";
+  }
+
+  function refreshAccessIfClean() {
+    if (!accessDirty.value && !accessLoading.value && !accessSaving.value) void loadAccess();
+  }
+
+  return {
+    events,
+    eventLevel,
+    eventsHasMore,
+    eventsLoading,
+    compatModules,
+    compatLoading,
+    compatSaving,
+    compatDisableCheat,
+    compatHasEmbeddedCheat,
+    accessMode,
+    accessUserIds,
+    accessGroupIds,
+    accessLoading,
+    accessSaving,
+    assignableUsers,
+    assignableGroups,
+    accessDirty,
+    loadAccess,
+    saveAccess,
+    loadCompat,
+    saveCompatConfig,
+    loadEvents,
+    clearEvents,
+    setDetailEvents,
+    refreshAccessIfClean,
+  };
+}
