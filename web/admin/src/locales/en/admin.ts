@@ -417,6 +417,9 @@ export const enAdmin: Record<string, string> = {
   "开放结束时间（留空不限制）": "Availability end (empty = no limit)",
   最近扫描任务: "Recent scan jobs",
   "找到 {n} 个": "{n} found",
+  与最新对比: "Compare with latest",
+  "与最新版本 {v} 的差异": "Differences from latest version {v}",
+  关键文件完全一致: "Key files are identical",
   按健康状态筛选: "Filter by health status",
   全部健康状态: "All health statuses",
 };

@@ -11,6 +11,24 @@ const emit = defineEmits<{ (e: "changed"): void }>();
 
 const versions = ref<GameContentVersion[]>([]);
 const backups = ref<GameContentBackup[]>([]);
+const compare = ref<{ version: string; entries: { path: string; status: string }[] } | null>(null);
+
+function compareWithLatest(v: GameContentVersion) {
+  const latest = versions.value[0];
+  if (!latest) return;
+  const oldMap = new Map((v.files || []).map((f) => [f.path, f.sha256]));
+  const newMap = new Map((latest.files || []).map((f) => [f.path, f.sha256]));
+  const paths = new Set<string>([...oldMap.keys(), ...newMap.keys()]);
+  const entries: { path: string; status: string }[] = [];
+  for (const p of [...paths].sort()) {
+    const oldHash = oldMap.get(p);
+    const newHash = newMap.get(p);
+    if (oldHash === undefined) entries.push({ path: p, status: "added" });
+    else if (newHash === undefined) entries.push({ path: p, status: "removed" });
+    else if (oldHash !== newHash) entries.push({ path: p, status: "changed" });
+  }
+  compare.value = { version: v.version || `#${v.id}`, entries };
+}
 const rollingBackId = ref<number | null>(null);
 const gameVersion = ref("");
 const loading = ref(true);
@@ -194,7 +212,32 @@ watch(
       <el-table-column :label="t('记录时间')" width="170">
         <template #default="{ row }">{{ formatDateTime(row.created_at) }}</template>
       </el-table-column>
+      <el-table-column :label="t('操作')" width="130">
+        <template #default="{ row, $index }">
+          <el-button v-if="$index > 0" link type="primary" @click="compareWithLatest(row)">{{
+            t("与最新对比")
+          }}</el-button>
+        </template>
+      </el-table-column>
     </el-table>
+    <div v-if="compare" class="compare-block">
+      <div class="compare-head">
+        <strong>{{ t("与最新版本 {v} 的差异", { v: compare.version }) }}</strong>
+        <el-button link type="primary" @click="compare = null">{{ t("关闭") }}</el-button>
+      </div>
+      <div v-if="!compare.entries.length" class="content-desc">{{ t("关键文件完全一致") }}</div>
+      <ul v-else class="diff-list">
+        <li v-for="d in compare.entries" :key="d.path">
+          <el-tag
+            size="small"
+            :type="d.status === 'added' ? 'success' : d.status === 'removed' ? 'danger' : 'warning'"
+            effect="plain"
+            >{{ diffLabel(d.status) }}</el-tag
+          >
+          <span class="mono">{{ d.path }}</span>
+        </li>
+      </ul>
+    </div>
     <div v-else-if="error" class="content-state error">{{ error }}</div>
     <div v-else-if="loading" class="content-state">{{ t("正在读取…") }}</div>
     <div v-else class="content-state">{{ t("还没有记录过内容版本，点击“检查更新”创建基线。") }}</div>
@@ -285,6 +328,21 @@ watch(
 }
 .content-state.error {
   color: var(--danger-text);
+}
+.compare-block {
+  margin-top: 10px;
+  padding: 10px 12px;
+  border-radius: 10px;
+  border: 1px solid var(--line);
+  background: var(--surface-2);
+}
+.compare-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  margin-bottom: 6px;
+  font-size: 12.5px;
 }
 .backup-block {
   margin-top: 16px;
