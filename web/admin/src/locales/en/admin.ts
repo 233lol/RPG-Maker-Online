@@ -491,4 +491,26 @@ export const enAdmin: Record<string, string> = {
   "游戏级默认运行偏好 JSON 对象，例如设置 touch、layout、touchScale；留空清除":
     "Game-level default runtime preferences JSON object, e.g. touch, layout, touchScale; leave empty to clear",
   "默认运行偏好必须是 JSON 对象": "Default runtime preferences must be a JSON object",
+  任意两版本对比: "Compare any two versions",
+  基准版本: "Base version",
+  目标版本: "Target version",
+  对比所选版本: "Compare selected versions",
+  "版本 {from} → {to} 的差异": "Differences from {from} to {to}",
+  编辑版本备注: "Edit version note",
+  "输入版本备注（最多 500 字），留空可清除备注。":
+    "Enter a version note (up to 500 characters); leave empty to clear it.",
+  已保存版本备注: "Version note saved",
+  已锁定内容版本: "Content version locked",
+  已解锁内容版本: "Content version unlocked",
+  已删除内容版本: "Content version deleted",
+  删除内容版本: "Delete content version",
+  "确定删除内容版本“{v}”吗？删除后不可恢复。":
+    "Delete content version “{v}”? This cannot be undone.",
+  "请选择两个不同的版本": "Select two different versions",
+  来源版本: "Source version",
+  删除内容备份: "Delete content backup",
+  "确定删除 {time} 的压缩包备份吗？删除后无法再回滚到该备份。":
+    "Delete the archive backup from {time}? You will no longer be able to roll back to it.",
+  已删除内容备份: "Content backup deleted",
+  更新内容版本备注或锁定: "Update content version note or lock",
 };

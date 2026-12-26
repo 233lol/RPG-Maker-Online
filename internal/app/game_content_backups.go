@@ -19,16 +19,19 @@ const gameContentBackupKeep = 10
 // GameContentBackup is a stored copy of a game's previous archive content,
 // created before an admin replaces the primary content.
 type GameContentBackup struct {
-	ID          int64  `json:"id"`
-	GameID      int64  `json:"game_id"`
-	StorageKind string `json:"storage_kind"`
-	RootPath    string `json:"root_path,omitempty"`
-	WebRoot     string `json:"web_root,omitempty"`
-	WebPrefix   string `json:"web_prefix,omitempty"`
-	BackendID   int64  `json:"storage_backend_id,omitempty"`
-	File        string `json:"-"`
-	Size        int64  `json:"size"`
-	CreatedAt   int64  `json:"created_at"`
+	ID                int64  `json:"id"`
+	GameID            int64  `json:"game_id"`
+	StorageKind       string `json:"storage_kind"`
+	RootPath          string `json:"root_path,omitempty"`
+	WebRoot           string `json:"web_root,omitempty"`
+	WebPrefix         string `json:"web_prefix,omitempty"`
+	BackendID         int64  `json:"storage_backend_id,omitempty"`
+	File              string `json:"-"`
+	Size              int64  `json:"size"`
+	SourceVersion     string `json:"source_version,omitempty"`
+	SourceFingerprint string `json:"source_fingerprint,omitempty"`
+	Note              string `json:"note,omitempty"`
+	CreatedAt         int64  `json:"created_at"`
 }
 
 func gameContentBackupDir(dataDir string, gameID int64) string {
@@ -91,6 +94,10 @@ func (a *App) backupReplacedArchive(g Game, oldRel string) {
 		RootPath: g.RootPath, WebRoot: g.WebRoot, WebPrefix: g.WebPrefix, BackendID: g.BackendID,
 		File: name, Size: st.Size(), CreatedAt: now(),
 	}
+	if latest, ok, err := a.store.LatestGameContentVersion(g.ID); err == nil && ok {
+		backup.SourceVersion = latest.Version
+		backup.SourceFingerprint = latest.Fingerprint
+	}
 	if _, err := a.store.InsertGameContentBackup(backup); err != nil {
 		_ = os.Remove(dest)
 		log.Printf("backup replaced archive for game #%d failed to record: %v", g.ID, err)
@@ -105,9 +112,9 @@ func (s *Store) InsertGameContentBackup(b GameContentBackup) (GameContentBackup,
 	}
 	err := s.withTx(func(tx *sql.Tx) error {
 		return tx.QueryRow(`INSERT INTO game_content_backups
-			(game_id,storage_kind,root_path,web_root,web_prefix,backend_id,backup_file,size,created_at)
-			VALUES (?,?,?,?,?,?,?,?,?) RETURNING id`,
-			b.GameID, b.StorageKind, b.RootPath, b.WebRoot, b.WebPrefix, b.BackendID, b.File, b.Size, b.CreatedAt,
+			(game_id,storage_kind,root_path,web_root,web_prefix,backend_id,backup_file,size,source_version,source_fingerprint,note,created_at)
+			VALUES (?,?,?,?,?,?,?,?,?,?,?,?) RETURNING id`,
+			b.GameID, b.StorageKind, b.RootPath, b.WebRoot, b.WebPrefix, b.BackendID, b.File, b.Size, b.SourceVersion, b.SourceFingerprint, b.Note, b.CreatedAt,
 		).Scan(&b.ID)
 	})
 	return b, err
@@ -115,7 +122,7 @@ func (s *Store) InsertGameContentBackup(b GameContentBackup) (GameContentBackup,
 
 func scanGameContentBackup(sc interface{ Scan(...any) error }) (GameContentBackup, error) {
 	var b GameContentBackup
-	err := sc.Scan(&b.ID, &b.GameID, &b.StorageKind, &b.RootPath, &b.WebRoot, &b.WebPrefix, &b.BackendID, &b.File, &b.Size, &b.CreatedAt)
+	err := sc.Scan(&b.ID, &b.GameID, &b.StorageKind, &b.RootPath, &b.WebRoot, &b.WebPrefix, &b.BackendID, &b.File, &b.Size, &b.SourceVersion, &b.SourceFingerprint, &b.Note, &b.CreatedAt)
 	if err == nil {
 		b.StorageKind = normalizeStorageKind(b.StorageKind)
 	}
@@ -123,7 +130,7 @@ func scanGameContentBackup(sc interface{ Scan(...any) error }) (GameContentBacku
 }
 
 func (s *Store) ListGameContentBackups(gameID int64) ([]GameContentBackup, error) {
-	rows, err := s.rdb().Query(`SELECT id,game_id,storage_kind,root_path,web_root,web_prefix,backend_id,backup_file,size,created_at
+	rows, err := s.rdb().Query(`SELECT id,game_id,storage_kind,root_path,web_root,web_prefix,backend_id,backup_file,size,source_version,source_fingerprint,note,created_at
 		FROM game_content_backups WHERE game_id=? ORDER BY id DESC`, gameID)
 	if err != nil {
 		return nil, err
@@ -141,7 +148,7 @@ func (s *Store) ListGameContentBackups(gameID int64) ([]GameContentBackup, error
 }
 
 func (s *Store) GetGameContentBackup(gameID, id int64) (GameContentBackup, bool, error) {
-	b, err := scanGameContentBackup(s.rdb().QueryRow(`SELECT id,game_id,storage_kind,root_path,web_root,web_prefix,backend_id,backup_file,size,created_at
+	b, err := scanGameContentBackup(s.rdb().QueryRow(`SELECT id,game_id,storage_kind,root_path,web_root,web_prefix,backend_id,backup_file,size,source_version,source_fingerprint,note,created_at
 		FROM game_content_backups WHERE game_id=? AND id=?`, gameID, id))
 	if errors.Is(err, sql.ErrNoRows) {
 		return GameContentBackup{}, false, nil
@@ -194,6 +201,16 @@ func (a *App) cleanupOrphanGameBackupDirs() {
 			_ = os.RemoveAll(filepath.Join(root, e.Name()))
 		}
 	}
+}
+
+// DeleteGameContentBackup removes one content backup record.
+func (s *Store) DeleteGameContentBackup(gameID, id int64) (bool, error) {
+	res, err := s.db.Exec(`DELETE FROM game_content_backups WHERE game_id=? AND id=?`, gameID, id)
+	if err != nil {
+		return false, err
+	}
+	n, _ := res.RowsAffected()
+	return n > 0, nil
 }
 
 // DeleteGameContentBackupFiles removes all stored backup files for a game.

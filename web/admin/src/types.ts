@@ -776,6 +776,8 @@ export interface GameContentVersion {
   total_bytes: number;
   files: GameContentFile[];
   reason: "baseline" | "update" | string;
+  note?: string;
+  locked?: boolean;
   created_at: number;
 }
 
@@ -793,6 +795,9 @@ export interface GameContentBackup {
   game_id: number;
   storage_kind: string;
   size: number;
+  source_version?: string;
+  source_fingerprint?: string;
+  note?: string;
   created_at: number;
 }
 

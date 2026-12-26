@@ -24,6 +24,27 @@ var schemaMigrations = []schemaMigration{
 	{Version: 5, Name: "game health", Apply: applyGameHealthMigration},
 	{Version: 6, Name: "game soft delete", Apply: applyGameSoftDeleteMigration},
 	{Version: 7, Name: "game content backups", Apply: applyGameContentBackupsMigration},
+	{Version: 8, Name: "content version notes and backup metadata", Apply: applyGameContentMetadataMigration},
+}
+
+func applyGameContentMetadataMigration(s *Store, q sqlExecutor, pg bool) error {
+	cols := []struct {
+		table string
+		name  string
+		ddl   string
+	}{
+		{"game_content_versions", "note", "TEXT NOT NULL DEFAULT ''"},
+		{"game_content_versions", "locked", "INTEGER NOT NULL DEFAULT 0"},
+		{"game_content_backups", "source_version", "TEXT NOT NULL DEFAULT ''"},
+		{"game_content_backups", "source_fingerprint", "TEXT NOT NULL DEFAULT ''"},
+		{"game_content_backups", "note", "TEXT NOT NULL DEFAULT ''"},
+	}
+	for _, c := range cols {
+		if err := s.ensureColumn(q, pg, c.table, c.name, c.ddl); err != nil {
+			return err
+		}
+	}
+	return nil
 }
 
 func applyGameContentBackupsMigration(_ *Store, q sqlExecutor, pg bool) error {

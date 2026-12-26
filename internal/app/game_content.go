@@ -10,7 +10,10 @@ import (
 	"fmt"
 	"io"
 	"net/http"
+	"os"
+	"path/filepath"
 	"sort"
+	"strconv"
 	"strings"
 	"time"
 )
@@ -39,6 +42,8 @@ type GameContentVersion struct {
 	TotalBytes  int64             `json:"total_bytes"`
 	Files       []GameContentFile `json:"files"`
 	Reason      string            `json:"reason"`
+	Note        string            `json:"note,omitempty"`
+	Locked      bool              `json:"locked,omitempty"`
 	CreatedAt   int64             `json:"created_at"`
 }
 
@@ -66,10 +71,12 @@ type GameContentCheck struct {
 func scanGameContentVersion(sc interface{ Scan(...any) error }) (GameContentVersion, error) {
 	var v GameContentVersion
 	var filesJSON string
-	err := sc.Scan(&v.ID, &v.GameID, &v.Fingerprint, &v.Engine, &v.Version, &v.FileCount, &v.TotalBytes, &filesJSON, &v.Reason, &v.CreatedAt)
+	var locked int
+	err := sc.Scan(&v.ID, &v.GameID, &v.Fingerprint, &v.Engine, &v.Version, &v.FileCount, &v.TotalBytes, &filesJSON, &v.Reason, &v.Note, &locked, &v.CreatedAt)
 	if err != nil {
 		return v, err
 	}
+	v.Locked = locked != 0
 	if filesJSON != "" {
 		_ = json.Unmarshal([]byte(filesJSON), &v.Files)
 	}
@@ -92,15 +99,19 @@ func (s *Store) InsertGameContentVersion(v GameContentVersion) (GameContentVersi
 	if v.CreatedAt == 0 {
 		v.CreatedAt = now()
 	}
+	locked := 0
+	if v.Locked {
+		locked = 1
+	}
 	err = s.withTx(func(tx *sql.Tx) error {
 		if err := tx.QueryRow(`INSERT INTO game_content_versions
-			(game_id,fingerprint,engine,version,file_count,total_bytes,files_json,reason,created_at)
-			VALUES (?,?,?,?,?,?,?,?,?) RETURNING id`,
-			v.GameID, v.Fingerprint, v.Engine, v.Version, v.FileCount, v.TotalBytes, string(filesJSON), v.Reason, v.CreatedAt,
+			(game_id,fingerprint,engine,version,file_count,total_bytes,files_json,reason,note,locked,created_at)
+			VALUES (?,?,?,?,?,?,?,?,?,?,?) RETURNING id`,
+			v.GameID, v.Fingerprint, v.Engine, v.Version, v.FileCount, v.TotalBytes, string(filesJSON), v.Reason, v.Note, locked, v.CreatedAt,
 		).Scan(&v.ID); err != nil {
 			return err
 		}
-		_, err := tx.Exec(`DELETE FROM game_content_versions WHERE game_id=? AND id NOT IN (
+		_, err := tx.Exec(`DELETE FROM game_content_versions WHERE game_id=? AND locked=0 AND id NOT IN (
 			SELECT id FROM game_content_versions WHERE game_id=? ORDER BY id DESC LIMIT ?
 		)`, v.GameID, v.GameID, gameContentVersionKeep)
 		return err
@@ -113,7 +124,7 @@ func (s *Store) ListGameContentVersions(gameID int64, limit int) ([]GameContentV
 	if limit <= 0 || limit > 100 {
 		limit = gameContentVersionKeep
 	}
-	rows, err := s.rdb().Query(`SELECT id,game_id,fingerprint,engine,version,file_count,total_bytes,files_json,reason,created_at
+	rows, err := s.rdb().Query(`SELECT id,game_id,fingerprint,engine,version,file_count,total_bytes,files_json,reason,note,locked,created_at
 		FROM game_content_versions WHERE game_id=? ORDER BY id DESC LIMIT ?`, gameID, limit)
 	if err != nil {
 		return nil, err
@@ -132,7 +143,7 @@ func (s *Store) ListGameContentVersions(gameID int64, limit int) ([]GameContentV
 
 // LatestGameContentVersion returns the newest recorded version for a game.
 func (s *Store) LatestGameContentVersion(gameID int64) (GameContentVersion, bool, error) {
-	row := s.rdb().QueryRow(`SELECT id,game_id,fingerprint,engine,version,file_count,total_bytes,files_json,reason,created_at
+	row := s.rdb().QueryRow(`SELECT id,game_id,fingerprint,engine,version,file_count,total_bytes,files_json,reason,note,locked,created_at
 		FROM game_content_versions WHERE game_id=? ORDER BY id DESC LIMIT 1`, gameID)
 	v, err := scanGameContentVersion(row)
 	if errors.Is(err, sql.ErrNoRows) {
@@ -142,6 +153,50 @@ func (s *Store) LatestGameContentVersion(gameID int64) (GameContentVersion, bool
 		return GameContentVersion{}, false, err
 	}
 	return v, true, nil
+}
+
+// GetGameContentVersion returns one recorded version belonging to gameID.
+func (s *Store) GetGameContentVersion(gameID, id int64) (GameContentVersion, bool, error) {
+	row := s.rdb().QueryRow(`SELECT id,game_id,fingerprint,engine,version,file_count,total_bytes,files_json,reason,note,locked,created_at
+		FROM game_content_versions WHERE game_id=? AND id=?`, gameID, id)
+	v, err := scanGameContentVersion(row)
+	if errors.Is(err, sql.ErrNoRows) {
+		return GameContentVersion{}, false, nil
+	}
+	if err != nil {
+		return GameContentVersion{}, false, err
+	}
+	return v, true, nil
+}
+
+// UpdateGameContentVersionMeta updates a version's note and/or lock flag.
+func (s *Store) UpdateGameContentVersionMeta(gameID, id int64, note *string, locked *bool) (GameContentVersion, bool, error) {
+	v, ok, err := s.GetGameContentVersion(gameID, id)
+	if err != nil || !ok {
+		return v, ok, err
+	}
+	if note != nil {
+		v.Note = *note
+	}
+	if locked != nil {
+		v.Locked = *locked
+	}
+	lockInt := 0
+	if v.Locked {
+		lockInt = 1
+	}
+	_, err = s.db.Exec(`UPDATE game_content_versions SET note=?, locked=? WHERE game_id=? AND id=?`, v.Note, lockInt, gameID, id)
+	return v, true, err
+}
+
+// DeleteGameContentVersion deletes one unlocked version from a game's history.
+func (s *Store) DeleteGameContentVersion(gameID, id int64) (bool, error) {
+	res, err := s.db.Exec(`DELETE FROM game_content_versions WHERE game_id=? AND id=? AND locked=0`, gameID, id)
+	if err != nil {
+		return false, err
+	}
+	n, _ := res.RowsAffected()
+	return n > 0, nil
 }
 
 // UpdateGameVersion updates only the game's version metadata field.
@@ -398,6 +453,104 @@ func (a *App) handleAdminGameContent(w http.ResponseWriter, r *http.Request, adm
 	}
 	if len(rest) == 1 && rest[0] == "rollback" {
 		a.handleAdminGameContentRollback(w, r, admin, g)
+		return
+	}
+	if len(rest) == 2 && rest[0] == "versions" {
+		vid, err := strconv.ParseInt(rest[1], 10, 64)
+		if err != nil || vid <= 0 {
+			writeError(w, 400, "无效的内容版本")
+			return
+		}
+		switch r.Method {
+		case http.MethodPatch:
+			var req struct {
+				Note   *string `json:"note"`
+				Locked *bool   `json:"locked"`
+			}
+			if err := readJSON(r, &req); err != nil {
+				writeError(w, 400, "请求格式错误")
+				return
+			}
+			if req.Note != nil {
+				trimmed := strings.TrimSpace(*req.Note)
+				if len(trimmed) > 500 {
+					writeError(w, 400, "内容版本备注太长")
+					return
+				}
+				req.Note = &trimmed
+			}
+			v, ok, err := a.store.UpdateGameContentVersionMeta(id, vid, req.Note, req.Locked)
+			if err != nil {
+				writeError(w, 500, "保存内容版本失败")
+				return
+			}
+			if !ok {
+				writeError(w, 404, "内容版本不存在")
+				return
+			}
+			a.audit(r, &admin, "", "game_content_version_meta", fmt.Sprintf("%s：更新内容版本 #%d 备注/锁定", g.Name, vid))
+			writeJSON(w, 200, map[string]any{"version": v})
+			return
+		case http.MethodDelete:
+			v, ok, err := a.store.GetGameContentVersion(id, vid)
+			if err != nil {
+				writeError(w, 500, "读取内容版本失败")
+				return
+			}
+			if !ok {
+				writeError(w, 404, "内容版本不存在")
+				return
+			}
+			if v.Locked {
+				writeError(w, 400, "已锁定的内容版本不能删除（请先解锁）")
+				return
+			}
+			deleted, err := a.store.DeleteGameContentVersion(id, vid)
+			if err != nil {
+				writeError(w, 500, "删除内容版本失败")
+				return
+			}
+			if !deleted {
+				writeError(w, 400, "已锁定的内容版本不能删除（请先解锁）")
+				return
+			}
+			a.audit(r, &admin, "", "game_content_version_delete", fmt.Sprintf("%s：删除内容版本 #%d（%s）", g.Name, vid, shortHash(v.Fingerprint)))
+			writeJSON(w, 200, map[string]any{"ok": true})
+			return
+		default:
+			writeError(w, 405, "method not allowed")
+			return
+		}
+	}
+	if len(rest) == 2 && rest[0] == "backups" {
+		bid, err := strconv.ParseInt(rest[1], 10, 64)
+		if err != nil || bid <= 0 {
+			writeError(w, 400, "无效的内容备份")
+			return
+		}
+		if r.Method != http.MethodDelete {
+			writeError(w, 405, "method not allowed")
+			return
+		}
+		backup, ok, err := a.store.GetGameContentBackup(id, bid)
+		if err != nil {
+			writeError(w, 500, "读取内容备份失败")
+			return
+		}
+		if !ok {
+			writeError(w, 404, "内容备份不存在")
+			return
+		}
+		deleted, err := a.store.DeleteGameContentBackup(id, bid)
+		if err != nil {
+			writeError(w, 500, "删除内容备份失败")
+			return
+		}
+		if deleted && backup.File != "" {
+			_ = os.Remove(filepath.Join(gameContentBackupDir(a.cfg.DataDir, id), filepath.Base(backup.File)))
+		}
+		a.audit(r, &admin, "", "game_content_backup_delete", fmt.Sprintf("%s：删除内容备份 #%d", g.Name, bid))
+		writeJSON(w, 200, map[string]any{"ok": true})
 		return
 	}
 	if len(rest) != 1 || r.Method != http.MethodPost {

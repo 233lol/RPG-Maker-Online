@@ -24,6 +24,9 @@ const actionLabels: Record<string, string> = {
   game_refresh: "刷新游戏信息",
   game_content_update: "更新游戏内容版本",
   game_content_rollback: "回滚游戏内容",
+  game_content_version_meta: "更新内容版本备注或锁定",
+  game_content_version_delete: "删除内容版本",
+  game_content_backup_delete: "删除内容备份",
   game_update: "修改游戏信息",
   game_restore: "从回收站恢复游戏",
   game_purge: "彻底删除游戏",
@@ -95,6 +98,8 @@ export function auditActionType(action: string): "success" | "warning" | "danger
       "user_delete",
       "user_force_logout",
       "game_delete",
+      "game_content_version_delete",
+      "game_content_backup_delete",
       "save_delete",
       "snapshot_delete",
       "review_delete",
@@ -129,6 +134,7 @@ export function auditActionType(action: string): "success" | "warning" | "danger
       "user_import",
       "game_batch_update",
       "game_runtime_config",
+      "game_content_version_meta",
       "events_clear",
     ].includes(action)
   )

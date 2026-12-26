@@ -11,13 +11,19 @@ const emit = defineEmits<{ (e: "changed"): void }>();
 
 const versions = ref<GameContentVersion[]>([]);
 const backups = ref<GameContentBackup[]>([]);
-const compare = ref<{ version: string; entries: { path: string; status: string }[] } | null>(null);
+const compare = ref<{ fromLabel: string; toLabel: string; entries: { path: string; status: string }[] } | null>(null);
+const compareFromId = ref<number | null>(null);
+const compareToId = ref<number | null>(null);
+const versionActionId = ref<number | null>(null);
+const backupActionId = ref<number | null>(null);
 
-function compareWithLatest(v: GameContentVersion) {
-  const latest = versions.value[0];
-  if (!latest) return;
-  const oldMap = new Map((v.files || []).map((f) => [f.path, f.sha256]));
-  const newMap = new Map((latest.files || []).map((f) => [f.path, f.sha256]));
+function versionLabel(v: GameContentVersion): string {
+  return `${v.version || "—"} · #${v.id} · ${formatDateTime(v.created_at)}`;
+}
+
+function buildContentDiff(oldFiles: GameContentVersion["files"], newFiles: GameContentVersion["files"]) {
+  const oldMap = new Map((oldFiles || []).map((f) => [f.path, f.sha256]));
+  const newMap = new Map((newFiles || []).map((f) => [f.path, f.sha256]));
   const paths = new Set<string>([...oldMap.keys(), ...newMap.keys()]);
   const entries: { path: string; status: string }[] = [];
   for (const p of [...paths].sort()) {
@@ -27,7 +33,113 @@ function compareWithLatest(v: GameContentVersion) {
     else if (newHash === undefined) entries.push({ path: p, status: "removed" });
     else if (oldHash !== newHash) entries.push({ path: p, status: "changed" });
   }
-  compare.value = { version: v.version || `#${v.id}`, entries };
+  return entries;
+}
+
+function compareVersions(fromId: number | null, toId: number | null) {
+  const oldV = versions.value.find((v) => v.id === fromId);
+  const newV = versions.value.find((v) => v.id === toId);
+  if (!oldV || !newV) return;
+  if (oldV.id === newV.id) {
+    ElMessage.warning(t("请选择两个不同的版本"));
+    return;
+  }
+  compare.value = {
+    fromLabel: versionLabel(oldV),
+    toLabel: versionLabel(newV),
+    entries: buildContentDiff(oldV.files, newV.files),
+  };
+}
+
+function compareWithLatest(v: GameContentVersion) {
+  const latest = versions.value[0];
+  if (!latest) return;
+  compareFromId.value = v.id;
+  compareToId.value = latest.id;
+  compareVersions(v.id, latest.id);
+}
+
+async function editVersionNote(v: GameContentVersion) {
+  let note = "";
+  try {
+    const res = await ElMessageBox.prompt(t("输入版本备注（最多 500 字），留空可清除备注。"), t("编辑版本备注"), {
+      inputValue: v.note || "",
+      confirmButtonText: t("保存"),
+      cancelButtonText: t("取消"),
+    });
+    note = String(res.value || "").trim();
+  } catch {
+    return;
+  }
+  versionActionId.value = v.id;
+  try {
+    await api(`/admin/games/${props.id}/content/versions/${v.id}`, { method: "PATCH", body: { note } });
+    ElMessage.success(t("已保存版本备注"));
+    await load();
+  } catch (e: any) {
+    ElMessage.error(e?.message || t("保存失败"));
+  } finally {
+    versionActionId.value = null;
+  }
+}
+
+async function toggleVersionLock(v: GameContentVersion) {
+  versionActionId.value = v.id;
+  try {
+    await api(`/admin/games/${props.id}/content/versions/${v.id}`, { method: "PATCH", body: { locked: !v.locked } });
+    ElMessage.success(v.locked ? t("已解锁内容版本") : t("已锁定内容版本"));
+    await load();
+  } catch (e: any) {
+    ElMessage.error(e?.message || t("保存失败"));
+  } finally {
+    versionActionId.value = null;
+  }
+}
+
+async function deleteVersion(v: GameContentVersion) {
+  if (v.locked) return;
+  try {
+    await ElMessageBox.confirm(
+      t("确定删除内容版本“{v}”吗？删除后不可恢复。", { v: versionLabel(v) }),
+      t("删除内容版本"),
+      { type: "warning", confirmButtonText: t("删除"), cancelButtonText: t("取消"), confirmButtonClass: "el-button--danger" }
+    );
+  } catch {
+    return;
+  }
+  versionActionId.value = v.id;
+  try {
+    await api(`/admin/games/${props.id}/content/versions/${v.id}`, { method: "DELETE" });
+    ElMessage.success(t("已删除内容版本"));
+    compare.value = null;
+    await load();
+  } catch (e: any) {
+    ElMessage.error(e?.message || t("删除失败"));
+  } finally {
+    versionActionId.value = null;
+  }
+}
+
+async function deleteBackup(b: GameContentBackup) {
+  try {
+    await ElMessageBox.confirm(
+      t("确定删除 {time} 的压缩包备份吗？删除后无法再回滚到该备份。", { time: formatDateTime(b.created_at) }),
+      t("删除内容备份"),
+      { type: "warning", confirmButtonText: t("删除"), cancelButtonText: t("取消"), confirmButtonClass: "el-button--danger" }
+    );
+  } catch {
+    return;
+  }
+  backupActionId.value = b.id;
+  try {
+    await api(`/admin/games/${props.id}/content/backups/${b.id}`, { method: "DELETE" });
+    ElMessage.success(t("已删除内容备份"));
+    await load();
+  } catch (e: any) {
+    ElMessage.error(e?.message || t("删除失败"));
+  } finally {
+    backupActionId.value = null;
+  }
 }
 const rollingBackId = ref<number | null>(null);
 const gameVersion = ref("");
@@ -64,6 +176,10 @@ async function load() {
     versions.value = res.versions || [];
     backups.value = res.backups || [];
     gameVersion.value = res.game_version || "";
+    if (!versions.value.some((v) => v.id === compareFromId.value) || !versions.value.some((v) => v.id === compareToId.value)) {
+      compareFromId.value = versions.value.length >= 2 ? versions.value[1].id : versions.value[0]?.id ?? null;
+      compareToId.value = versions.value[0]?.id ?? null;
+    }
   } catch (e: any) {
     error.value = e?.message || t("读取内容版本失败");
   } finally {
@@ -195,12 +311,14 @@ watch(
     </el-alert>
 
     <el-table v-if="versions.length" :data="versions" size="small" style="width: 100%">
-      <el-table-column :label="t('版本')" min-width="150">
+      <el-table-column :label="t('版本')" min-width="180">
         <template #default="{ row }">
           <span class="version-value">{{ row.version || "—" }}</span>
           <el-tag size="small" :type="row.reason === 'update' ? 'success' : 'info'" effect="plain" class="reason-tag">{{
             reasonLabel(row.reason)
           }}</el-tag>
+          <el-tag v-if="row.locked" size="small" type="warning" effect="plain" class="reason-tag">{{ t("已锁定") }}</el-tag>
+          <div v-if="row.note" class="version-note">{{ row.note }}</div>
         </template>
       </el-table-column>
       <el-table-column :label="t('指纹')" min-width="130">
@@ -212,17 +330,37 @@ watch(
       <el-table-column :label="t('记录时间')" width="170">
         <template #default="{ row }">{{ formatDateTime(row.created_at) }}</template>
       </el-table-column>
-      <el-table-column :label="t('操作')" width="130">
+      <el-table-column :label="t('操作')" width="260">
         <template #default="{ row, $index }">
           <el-button v-if="$index > 0" link type="primary" @click="compareWithLatest(row)">{{
             t("与最新对比")
           }}</el-button>
+          <el-button link type="primary" :loading="versionActionId === row.id" @click="editVersionNote(row)">{{
+            t("备注")
+          }}</el-button>
+          <el-button link type="warning" :loading="versionActionId === row.id" @click="toggleVersionLock(row)">{{
+            row.locked ? t("解锁") : t("锁定")
+          }}</el-button>
+          <el-button link type="danger" :disabled="row.locked" :loading="versionActionId === row.id" @click="deleteVersion(row)">{{
+            t("删除")
+          }}</el-button>
         </template>
       </el-table-column>
     </el-table>
+    <div v-if="versions.length >= 2" class="compare-picker">
+      <span class="content-desc">{{ t("任意两版本对比") }}</span>
+      <select v-model="compareFromId" class="compare-select" :aria-label="t('基准版本')">
+        <option v-for="v in versions" :key="v.id" :value="v.id">{{ versionLabel(v) }}</option>
+      </select>
+      <span>→</span>
+      <select v-model="compareToId" class="compare-select" :aria-label="t('目标版本')">
+        <option v-for="v in versions" :key="v.id" :value="v.id">{{ versionLabel(v) }}</option>
+      </select>
+      <el-button size="small" @click="compareVersions(compareFromId, compareToId)">{{ t("对比所选版本") }}</el-button>
+    </div>
     <div v-if="compare" class="compare-block">
       <div class="compare-head">
-        <strong>{{ t("与最新版本 {v} 的差异", { v: compare.version }) }}</strong>
+        <strong>{{ t("版本 {from} → {to} 的差异", { from: compare.fromLabel, to: compare.toLabel }) }}</strong>
         <el-button link type="primary" @click="compare = null">{{ t("关闭") }}</el-button>
       </div>
       <div v-if="!compare.entries.length" class="content-desc">{{ t("关键文件完全一致") }}</div>
@@ -249,13 +387,22 @@ watch(
         <el-table-column :label="t('备份时间')" width="170">
           <template #default="{ row }">{{ formatDateTime(row.created_at) }}</template>
         </el-table-column>
-        <el-table-column :label="t('大小')" width="110">
+        <el-table-column :label="t('来源版本')" min-width="140">
+          <template #default="{ row }">
+            <div>{{ row.source_version || "—" }}</div>
+            <div v-if="row.source_fingerprint" class="mono content-desc">{{ shortFingerprint(row.source_fingerprint) }}</div>
+          </template>
+        </el-table-column>
+        <el-table-column :label="t('大小')" width="100">
           <template #default="{ row }">{{ formatBytes(row.size) }}</template>
         </el-table-column>
-        <el-table-column :label="t('操作')" width="120">
+        <el-table-column :label="t('操作')" width="180">
           <template #default="{ row }">
             <el-button link type="primary" :loading="rollingBackId === row.id" @click="rollback(row)">{{
               t("回滚到该备份")
+            }}</el-button>
+            <el-button link type="danger" :loading="backupActionId === row.id" @click="deleteBackup(row)">{{
+              t("删除")
             }}</el-button>
           </template>
         </el-table-column>
@@ -320,6 +467,32 @@ watch(
 }
 .reason-tag {
   margin-left: 6px;
+}
+.version-note {
+  margin-top: 4px;
+  color: var(--muted);
+  font-size: 11.5px;
+  line-height: 1.5;
+  white-space: pre-wrap;
+  word-break: break-word;
+}
+.compare-picker {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 6px;
+  margin-top: 10px;
+  font-size: 12px;
+}
+.compare-select {
+  max-width: 220px;
+  height: 28px;
+  border-radius: 7px;
+  border: 1px solid var(--line);
+  background: var(--surface-input, var(--surface-2));
+  color: var(--text);
+  font-size: 12px;
+  padding: 0 6px;
 }
 .content-state {
   padding: 14px 0;
