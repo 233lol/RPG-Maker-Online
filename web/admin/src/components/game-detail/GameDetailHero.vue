@@ -2,9 +2,9 @@
 import { computed, ref, watch } from "vue";
 import { ArrowDown, ArrowUp, Clock, Download, Edit, Files, Star, StarFilled, VideoPlay } from "@element-plus/icons-vue";
 import type { GameDetail } from "../../types";
-import { t } from "../../i18n";
+import { locale, t } from "../../i18n";
 import { formatBytes, formatDateTime, formatDuration } from "../../format";
-import { tagList } from "../../save_labels";
+import { gameLocalizedTags, localizedTagName } from "../../tags";
 
 const props = defineProps<{
   id: number;
@@ -17,7 +17,14 @@ const emit = defineEmits<{
   (e: "icon-error"): void;
   (e: "toggle-favorite"): void;
   (e: "edit"): void;
+  (e: "tag-click", key: string): void;
 }>();
+
+const heroTags = computed(() => {
+  const tags = props.detail.localized_tags || props.detail.game.localized_tags || [];
+  if (tags.length) return tags.slice(0, 6);
+  return gameLocalizedTags(props.detail.game).slice(0, 6);
+});
 
 const activeSaves = computed(() => (props.detail.saves || []).filter((s) => !s.deleted));
 const totalBytes = computed(() => activeSaves.value.reduce((sum, s) => sum + s.size, 0));
@@ -104,8 +111,17 @@ watch(
         >
         <a v-if="detail.game.source_url" :href="detail.game.source_url" target="_blank" rel="noopener noreferrer">{{ t("来源页面") }}</a>
       </div>
-      <div v-if="tagList(detail.game.tags).length" class="tag-row">
-        <span v-for="tag in tagList(detail.game.tags)" :key="tag" class="tag-pill">{{ tag }}</span>
+      <div v-if="heroTags.length" class="tag-row">
+        <button
+          v-for="tag in heroTags"
+          :key="tag.key"
+          type="button"
+          class="tag-pill tag-button"
+          :title="t('按标签筛选')"
+          @click="emit('tag-click', tag.key)"
+        >
+          {{ localizedTagName(tag, locale) }}
+        </button>
       </div>
       <div class="hero-actions">
         <form :action="`/launch/${id}`" method="post" target="_blank">
@@ -328,6 +344,15 @@ watch(
   flex-wrap: wrap;
   gap: 6px;
   margin-top: 12px;
+}
+.tag-row .tag-button {
+  cursor: pointer;
+  font-family: var(--font);
+  transition: all 0.15s ease;
+}
+.tag-row .tag-button:hover {
+  color: var(--text);
+  border-color: var(--accent-border);
 }
 .hero-actions {
   display: flex;

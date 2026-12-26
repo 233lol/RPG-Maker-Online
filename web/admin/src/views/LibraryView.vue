@@ -4,10 +4,11 @@ import { useRoute, useRouter } from "vue-router";
 import { ElMessage } from "element-plus";
 import { Refresh, Search, Star, StarFilled, Setting, VideoPlay, Warning } from "@element-plus/icons-vue";
 import { api, auth } from "../api";
-import type { GameListResponse, GameSummary } from "../types";
-import { t } from "../i18n";
+import type { GameListResponse, GameSummary, LocalizedTag } from "../types";
+import { locale, t } from "../i18n";
 import { formatBytes, formatDuration, formatTimeAgo } from "../format";
 import { libraryStateFromQuery, queryFromLibraryState, sameLibraryQuery, type LibraryFilter, type LibrarySort } from "../library_query";
+import { gameLocalizedTags, localizedTagName, localizedTagSearchText, normalizeTagKey, parseTagFilterValue, tagAliases } from "../tags";
 
 const route = useRoute();
 const router = useRouter();
@@ -19,7 +20,9 @@ const error = ref("");
 const search = ref(initialQueryState.search);
 const filter = ref<LibraryFilter>(initialQueryState.filter);
 const sort = ref<LibrarySort>(initialQueryState.sort);
-const selectedTag = ref(initialQueryState.tag);
+const selectedTags = ref<string[]>(parseTagFilterValue(initialQueryState.tag));
+const tagsExpanded = ref(false);
+const TAG_COLLAPSED_LIMIT = 12;
 const launchingId = ref<number | null>(null);
 const failedIcons = ref<Record<number, boolean>>({});
 let loadSeq = 0;
@@ -29,7 +32,7 @@ function currentQueryState() {
     search: search.value,
     filter: filter.value,
     sort: sort.value,
-    tag: selectedTag.value,
+    tag: selectedTags.value.join(","),
   };
 }
 
@@ -38,10 +41,11 @@ function applyQueryState() {
   if (next.search !== search.value) search.value = next.search;
   if (next.filter !== filter.value) filter.value = next.filter;
   if (next.sort !== sort.value) sort.value = next.sort;
-  if (next.tag !== selectedTag.value) selectedTag.value = next.tag;
+  const nextTags = parseTagFilterValue(next.tag);
+  if (nextTags.join(",") !== selectedTags.value.join(",")) selectedTags.value = nextTags;
 }
 
-watch([search, filter, sort, selectedTag], () => {
+watch([search, filter, sort, selectedTags], () => {
   const next = queryFromLibraryState(route.query, currentQueryState());
   if (!sameLibraryQuery(next, route.query)) void router.replace({ path: route.path, query: next });
 });
@@ -73,14 +77,32 @@ onMounted(() => void load());
 
 const refreshing = computed(() => loading.value && games.value.length > 0);
 
+function gameHasSelectedTag(g: GameSummary, selected: string): boolean {
+  return gameLocalizedTags(g).some((tag) => tagAliases(tag).has(selected));
+}
+
 const filtered = computed(() => {
   const q = search.value.trim().toLowerCase();
+  const selected = selectedTags.value;
   let list = games.value.filter((g) => {
     if (filter.value === "favorite" && !g.favorite) return false;
     if (filter.value === "played" && !g.last_played_at) return false;
-    if (selectedTag.value && !splitTags(g.tags).includes(selectedTag.value)) return false;
+    if (selected.length && !selected.every((tag) => gameHasSelectedTag(g, tag))) return false;
     if (!q) return true;
-    return [g.name, g.title, g.description, g.tags, g.developer, g.publisher, g.engine, g.version].join(" ").toLowerCase().includes(q);
+    return [
+      g.name,
+      g.title,
+      g.description,
+      g.tags,
+      localizedTagSearchText(gameLocalizedTags(g)),
+      g.developer,
+      g.publisher,
+      g.engine,
+      g.version,
+    ]
+      .join(" ")
+      .toLowerCase()
+      .includes(q);
   });
   list = [...list];
   const byName = (a: GameSummary, b: GameSummary) => a.name.localeCompare(b.name, "zh-Hans-CN");
@@ -110,25 +132,55 @@ const filtered = computed(() => {
   return list;
 });
 
-const tagOptions = computed(() => {
-  const counts = new Map<string, number>();
+interface TagOption {
+  key: string;
+  names: Record<string, string>;
+  label: string;
+  count: number;
+}
+
+const tagOptions = computed<TagOption[]>(() => {
+  const groups = new Map<string, { names: Record<string, string>; games: Set<number> }>();
   for (const g of games.value) {
-    for (const tag of splitTags(g.tags)) counts.set(tag, (counts.get(tag) || 0) + 1);
+    for (const tag of gameLocalizedTags(g)) {
+      const key = normalizeTagKey(tag.key) || normalizeTagKey(localizedTagName(tag, "zh"));
+      if (!key) continue;
+      let group = groups.get(key);
+      if (!group) {
+        group = { names: {}, games: new Set<number>() };
+        groups.set(key, group);
+      }
+      group.games.add(g.id);
+      for (const [lang, name] of Object.entries(tag.names || {})) {
+        if (name && !group.names[lang]) group.names[lang] = name;
+      }
+    }
   }
-  return [...counts.entries()]
-    .sort((a, b) => b[1] - a[1] || a[0].localeCompare(b[0], "zh-Hans-CN"))
-    .slice(0, 12)
-    .map(([name, count]) => ({ name, count }));
+  return [...groups.entries()]
+    .map(([key, group]) => {
+      const tag: LocalizedTag = { key, names: group.names };
+      return { key, names: group.names, label: localizedTagName(tag, locale.value), count: group.games.size };
+    })
+    .sort((a, b) => b.count - a.count || a.label.localeCompare(b.label, "zh-Hans-CN"));
+});
+
+const visibleTagOptions = computed<TagOption[]>(() => {
+  if (tagsExpanded.value || tagOptions.value.length <= TAG_COLLAPSED_LIMIT) return tagOptions.value;
+  return tagOptions.value.filter((tag, index) => index < TAG_COLLAPSED_LIMIT || selectedTags.value.includes(tag.key));
 });
 
 function toggleTag(tag: string) {
-  selectedTag.value = selectedTag.value === tag ? "" : tag;
+  const key = normalizeTagKey(tag);
+  if (!key) return;
+  const next = selectedTags.value.includes(key) ? selectedTags.value.filter((item) => item !== key) : [...selectedTags.value, key];
+  selectedTags.value = next;
 }
 
 function resetFilters() {
   search.value = "";
   filter.value = "all";
-  selectedTag.value = "";
+  selectedTags.value = [];
+  tagsExpanded.value = false;
 }
 
 const favoriteCount = computed(() => games.value.filter((g) => g.favorite).length);
@@ -140,15 +192,8 @@ const continueGames = computed(() =>
     .slice(0, 3)
 );
 
-function splitTags(tags: string): string[] {
-  return tags
-    .split(/[,，\s]+/)
-    .map((s) => s.trim())
-    .filter(Boolean);
-}
-
-function tagList(tags: string): string[] {
-  return splitTags(tags).slice(0, 3);
+function gameTagList(g: GameSummary): LocalizedTag[] {
+  return gameLocalizedTags(g).slice(0, 3);
 }
 
 async function toggleFavorite(g: GameSummary) {
@@ -233,19 +278,31 @@ function initialOf(g: GameSummary): string {
         <el-option :label="t('存档最多')" value="saves" />
         <el-option :label="t('按名称')" value="name" />
       </el-select>
-      <div v-if="tagOptions.length" class="tag-filter">
+      <div v-if="tagOptions.length" class="tag-filter" :class="{ expanded: tagsExpanded }">
         <span class="filter-label">{{ t("标签") }}</span>
-        <button
-          v-for="tag in tagOptions"
-          :key="tag.name"
-          class="filter-chip"
-          :class="{ active: selectedTag === tag.name }"
-          :aria-pressed="selectedTag === tag.name"
-          @click="toggleTag(tag.name)"
-        >
-          {{ tag.name }} <em>{{ tag.count }}</em>
-        </button>
-        <button v-if="selectedTag" class="filter-clear" @click="selectedTag = ''">{{ t("清除标签") }}</button>
+        <div class="tag-chips">
+          <button
+            v-for="tag in visibleTagOptions"
+            :key="tag.key"
+            class="filter-chip"
+            :class="{ active: selectedTags.includes(tag.key) }"
+            :aria-pressed="selectedTags.includes(tag.key)"
+            :title="t('按标签筛选，可多选')"
+            @click="toggleTag(tag.key)"
+          >
+            {{ tag.label }} <em>{{ tag.count }}</em>
+          </button>
+          <button v-if="selectedTags.length" class="filter-clear" @click="selectedTags = []">{{ t("清除标签") }}</button>
+          <button
+            v-if="tagOptions.length > TAG_COLLAPSED_LIMIT"
+            type="button"
+            class="filter-toggle"
+            :aria-expanded="tagsExpanded"
+            @click="tagsExpanded = !tagsExpanded"
+          >
+            {{ tagsExpanded ? t("收起标签") : t("全部标签（{n}）", { n: tagOptions.length }) }}
+          </button>
+        </div>
       </div>
     </div>
 
@@ -414,7 +471,18 @@ function initialOf(g: GameSummary): string {
           <p class="desc">{{ g.description || t("在浏览器中直接运行，存档自动保存到云端数据库。") }}</p>
           <div class="tag-row">
             <span v-if="g.version" class="tag-pill">v{{ g.version }}</span>
-            <span v-for="t in tagList(g.tags)" :key="t" class="tag-pill">{{ t }}</span>
+            <button
+              v-for="tag in gameTagList(g)"
+              :key="tag.key"
+              type="button"
+              class="tag-pill tag-button"
+              :class="{ active: selectedTags.includes(normalizeTagKey(tag.key)) }"
+              :title="t('按标签筛选')"
+              :aria-pressed="selectedTags.includes(normalizeTagKey(tag.key))"
+              @click="toggleTag(tag.key)"
+            >
+              {{ localizedTagName(tag, locale) }}
+            </button>
           </div>
           <div class="card-actions">
             <form :action="`/launch/${g.id}`" method="post" target="_blank" class="launch-form" @submit="onLaunch(g)">
@@ -580,13 +648,25 @@ function initialOf(g: GameSummary): string {
 }
 .tag-filter {
   display: flex;
-  align-items: center;
-  flex-wrap: wrap;
+  align-items: flex-start;
   gap: 6px;
   width: 100%;
   padding-top: 10px;
   margin-top: 2px;
   border-top: 1px solid var(--line);
+}
+.tag-chips {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 6px;
+  flex: 1;
+  min-width: 0;
+}
+.tag-filter.expanded .tag-chips {
+  max-height: 132px;
+  overflow-y: auto;
+  padding-right: 4px;
 }
 .filter-label {
   color: var(--faint);
@@ -632,8 +712,19 @@ function initialOf(g: GameSummary): string {
   cursor: pointer;
   padding: 4px 6px;
 }
-.filter-clear:hover {
+.filter-clear:hover,
+.filter-toggle:hover {
   text-decoration: underline;
+}
+.filter-toggle {
+  margin-left: 2px;
+  border: 0;
+  background: transparent;
+  color: var(--accent);
+  font: 500 12px var(--font);
+  cursor: pointer;
+  padding: 4px 6px;
+  white-space: nowrap;
 }
 .rating-inline {
   display: inline-flex;
@@ -940,6 +1031,22 @@ function initialOf(g: GameSummary): string {
 .tag-row .tag-pill {
   font-size: 11px;
   padding: 2px 8px;
+}
+.tag-row .tag-button {
+  cursor: pointer;
+  font-family: var(--font);
+  transition: all 0.15s ease;
+}
+.tag-row .tag-button:hover,
+.tag-pill.tag-button:hover {
+  color: var(--text);
+  border-color: var(--accent-border);
+}
+.tag-row .tag-button.active,
+.tag-pill.tag-button.active {
+  color: var(--accent-contrast);
+  border-color: var(--accent-border-strong);
+  background: var(--accent-soft-strong);
 }
 .card-actions {
   display: flex;

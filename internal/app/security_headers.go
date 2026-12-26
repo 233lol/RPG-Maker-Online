@@ -18,7 +18,7 @@ const (
 	// bootstrap lives in /theme-init.js so script-src can stay strict.
 	// Element Plus/Vue set inline style attributes, hence style-src unsafe-inline.
 	managerCSP = "default-src 'self'; base-uri 'self'; object-src 'none'; frame-ancestors 'none'; form-action 'self'; " +
-		"script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; font-src 'self' data:; " +
+		"script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob: https://*.dlsite.jp https://*.dlsite.com; font-src 'self' data:; " +
 		"connect-src 'self'; media-src 'self' blob:; worker-src 'self'; manifest-src 'self'"
 
 	managerPermissionsPolicy = "camera=(), microphone=(), geolocation=(), payment=(), usb=()"

@@ -16,6 +16,8 @@ const defaultBackendId = ref(0);
 const secretsKeySource = ref("");
 const secretsKeyFingerprint = ref("");
 const defaultSaving = ref(false);
+const dlsiteImageMode = ref<"remote" | "primary">("remote");
+const dlsiteSaving = ref(false);
 const checkResults = reactive<Record<number, { checking: boolean; ok?: boolean; error?: string }>>({});
 
 const dialogVisible = ref(false);
@@ -58,9 +60,11 @@ async function load(silent = false) {
       primary_backend_id?: number;
       storage_secrets_key_source?: string;
       storage_secrets_key_fingerprint?: string;
+      dlsite_image_mode?: string;
     }>("/admin/storage-backends");
     items.value = res.backends || [];
     defaultBackendId.value = res.primary_backend_id ?? res.default_backend_id ?? 0;
+    dlsiteImageMode.value = res.dlsite_image_mode === "primary" ? "primary" : "remote";
     secretsKeySource.value = res.storage_secrets_key_source || "";
     secretsKeyFingerprint.value = res.storage_secrets_key_fingerprint || "";
     for (const key of Object.keys(checkResults)) {
@@ -98,6 +102,27 @@ function summary(row: StorageBackendView): string {
   }
   const prefix = row.prefix ? `/${row.prefix}` : "";
   return `${row.endpoint || ""} · ${row.bucket || ""}${prefix}`;
+}
+
+async function saveDlsiteSettings() {
+  if (dlsiteImageMode.value === "primary" && defaultBackendId.value <= 0) {
+    ElMessage.warning(t("请先设置主存储后端"));
+    return;
+  }
+  dlsiteSaving.value = true;
+  try {
+    const res = await api<{ image_mode?: string }>("/admin/dlsite-settings", {
+      method: "PUT",
+      body: { image_mode: dlsiteImageMode.value },
+    });
+    dlsiteImageMode.value = res.image_mode === "primary" ? "primary" : "remote";
+    ElMessage.success(t("图片设置已保存"));
+  } catch (e: any) {
+    ElMessage.error(e?.message || t("保存图片设置失败"));
+    await load(true);
+  } finally {
+    dlsiteSaving.value = false;
+  }
 }
 
 async function setDefaultBackend(id: number) {
@@ -406,6 +431,27 @@ async function checkBackend(row: StorageBackendView) {
       @changed="load(true)"
     />
 
+    <section class="panel dlsite-image-panel">
+      <h2>{{ t("DLsite 页面图片") }}</h2>
+      <p class="dlsite-image-desc">
+        {{ t("选择游戏详情中 DLsite 页面图片的加载方式：直接使用 DLsite 图片链接，或下载并保存到主存储后端。") }}
+      </p>
+      <div class="dlsite-image-row">
+        <el-radio-group v-model="dlsiteImageMode">
+          <el-radio value="remote">{{ t("使用 DLsite 原始链接") }}</el-radio>
+          <el-radio value="primary" :disabled="defaultBackendId <= 0">{{ t("保存到主存储后端") }}</el-radio>
+        </el-radio-group>
+        <el-button type="primary" :loading="dlsiteSaving" @click="saveDlsiteSettings">{{ t("保存图片设置") }}</el-button>
+      </div>
+      <p class="dlsite-image-hint">
+        {{
+          dlsiteImageMode === "primary"
+            ? t("图片会在保存 DLsite 页面后下载到主存储后端，并通过本站接口读取，不再依赖 DLsite 图片地址。")
+            : t("图片直接使用 DLsite 原始地址加载，不占用主存储空间。")
+        }}
+      </p>
+    </section>
+
     <el-dialog v-model="dialogVisible" :title="dialogTitle" width="min(620px, 94vw)">
       <el-form label-position="top">
         <div class="form-grid">
@@ -553,6 +599,29 @@ async function checkBackend(row: StorageBackendView) {
   font-size: 12px;
   line-height: 1.55;
   max-width: 620px;
+}
+.dlsite-image-panel {
+  padding: 18px 22px 20px;
+  margin-top: 18px;
+}
+.dlsite-image-panel h2 {
+  margin: 0;
+  font-size: 17px;
+}
+.dlsite-image-desc,
+.dlsite-image-hint {
+  margin: 8px 0 0;
+  color: var(--muted);
+  font-size: 12.5px;
+  line-height: 1.65;
+}
+.dlsite-image-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 12px;
+  margin-top: 14px;
 }
 .key-line {
   margin: -4px 8px 12px;

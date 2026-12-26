@@ -155,6 +155,7 @@ func (a *App) listStorageBackends(w http.ResponseWriter) {
 	writeJSON(w, 200, map[string]any{
 		"backends": views, "default_backend_id": defaultID, "primary_backend_id": defaultID,
 		"storage_secrets_key_source": a.secretCipher.source, "storage_secrets_key_fingerprint": a.secretCipher.fingerprint,
+		"dlsite_image_mode": a.dlsiteImageMode(),
 	})
 }
 

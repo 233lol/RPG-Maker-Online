@@ -42,14 +42,16 @@ var (
 
 // Result is the normalized metadata returned by a supported source.
 type Result struct {
-	Source      string   `json:"source"`
-	SourceURL   string   `json:"source_url"`
-	Title       string   `json:"title"`
-	Description string   `json:"description"`
-	Tags        []string `json:"tags"`
-	Developer   string   `json:"developer"`
-	Publisher   string   `json:"publisher"`
-	ReleaseDate string   `json:"release_date"`
+	Source        string   `json:"source"`
+	SourceURL     string   `json:"source_url"`
+	Title         string   `json:"title"`
+	Description   string   `json:"description"`
+	Tags          []string `json:"tags"`
+	Developer     string   `json:"developer"`
+	Publisher     string   `json:"publisher"`
+	ReleaseDate   string   `json:"release_date"`
+	LocalizedTags []Tag    `json:"localized_tags,omitempty"`
+	Page          *Page    `json:"page,omitempty"`
 }
 
 // Fetcher performs outbound metadata requests with an optional proxy.
@@ -148,7 +150,7 @@ func (f *Fetcher) Fetch(ctx context.Context, rawURL string) (Result, error) {
 	case "bangumi":
 		return f.fetchBangumi(ctx, client, id)
 	case "dlsite":
-		return f.fetchDLsite(ctx, client, id, target)
+		return f.fetchDLsiteLocalized(ctx, client, id, target)
 	default:
 		return Result{}, ErrUnsupportedSource
 	}
@@ -396,43 +398,8 @@ func decodeInfoboxValues(raw json.RawMessage) []string {
 	return nil
 }
 
-func (f *Fetcher) fetchDLsite(ctx context.Context, client *http.Client, id, target string) (Result, error) {
-	// DLsite chooses the page language from the locale query parameter rather
-	// than Accept-Language; force Simplified Chinese so metadata and tags come
-	// back localized even when the pasted URL has no locale or a different one.
-	reqURL := target
-	if u, err := url.Parse(target); err == nil {
-		q := u.Query()
-		q.Set("locale", "zh_CN")
-		u.RawQuery = q.Encode()
-		reqURL = u.String()
-	}
-	req, err := http.NewRequestWithContext(ctx, http.MethodGet, reqURL, nil)
-	if err != nil {
-		return Result{}, err
-	}
-	req.Header.Set("User-Agent", dlsiteUserAgent)
-	req.Header.Set("Accept", "text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8")
-	req.Header.Set("Accept-Language", "zh-CN,zh;q=0.9,ja;q=0.8,en;q=0.7")
-	resp, err := client.Do(req)
-	if err != nil {
-		return Result{}, err
-	}
-	defer resp.Body.Close()
-	body, err := readLimited(resp.Body)
-	if err != nil {
-		return Result{}, err
-	}
-	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
-		return Result{}, fmt.Errorf("dlsite returned HTTP %d", resp.StatusCode)
-	}
-	return parseDLsite(body, id, target)
-}
-
 var (
 	ldJSONRe           = regexp.MustCompile(`(?is)<script[^>]*type=["']application/ld\+json["'][^>]*>(.*?)</script>`)
-	dlsiteContentRe    = regexp.MustCompile(`(?is)<div[^>]*class=["'][^"']*c-productContent__text[^"']*["'][^>]*>(.*?)</div>`)
-	dlsiteAnchorRe     = regexp.MustCompile(`(?is)<a[^>]*>(.*?)</a>`)
 	htmlTagRe          = regexp.MustCompile(`(?s)<[^>]*>`)
 	htmlBrRe           = regexp.MustCompile(`(?i)<br\s*/?>[ \t\r\n]*`)
 	multipleNewlinesRe = regexp.MustCompile(`\n{3,}`)
@@ -452,97 +419,7 @@ type dlsiteProductLD struct {
 	Offers struct {
 		URL string `json:"url"`
 	} `json:"offers"`
-}
-
-func parseDLsite(body []byte, id, target string) (Result, error) {
-	var product dlsiteProductLD
-	for _, m := range ldJSONRe.FindAllSubmatch(body, -1) {
-		if len(m) < 2 {
-			continue
-		}
-		var ld dlsiteProductLD
-		if err := json.Unmarshal(m[1], &ld); err != nil {
-			continue
-		}
-		if strings.Contains(string(ld.Type), "Product") && strings.TrimSpace(ld.Name) != "" {
-			product = ld
-			break
-		}
-	}
-	title := cleanInline(product.Name)
-	if title == "" {
-		return Result{}, ErrParseFailed
-	}
-	description := ""
-	if m := dlsiteContentRe.FindSubmatch(body); len(m) >= 2 {
-		description = cleanHTMLFragment(string(m[1]))
-	}
-	if description == "" {
-		description = normalizeText(product.Description)
-	}
-	brand := cleanInline(product.Brand.Name)
-	if brand == "" {
-		brand = dlsiteInfoText(body, "サークル名", "ブランド", "サークル", "社团名", "社團名")
-	}
-	release := normalizeDate(dlsiteInfoText(body, "販売日", "配信開始日", "発売日", "販売開始日", "发售日", "發售日"))
-	var tagNames []string
-	for _, key := range []string{"ジャンル", "分类", "分類", "作品形式"} {
-		tagNames = append(tagNames, dlsiteInfoLinks(body, key)...)
-	}
-	if len(tagNames) == 0 {
-		if genres := strings.TrimSpace(dlsiteInfoText(body, "ジャンル", "分类", "分類")); genres != "" {
-			tagNames = strings.Fields(genres)
-		}
-	}
-	return Result{
-		Source:      "dlsite",
-		SourceURL:   truncateBytes(target, maxSourceURLBytes),
-		Title:       truncateBytes(title, maxTitleBytes),
-		Description: truncateBytes(description, maxDescriptionBytes),
-		Tags:        sanitizeTags(tagNames),
-		Developer:   truncateBytes(brand, maxPersonBytes),
-		Publisher:   "",
-		ReleaseDate: truncateBytes(release, maxDateBytes),
-	}, nil
-}
-
-func dlsiteInfoRaw(body []byte, keys ...string) string {
-	for _, key := range keys {
-		re := regexp.MustCompile(`(?is)<dt[^>]*>\s*` + regexp.QuoteMeta(key) + `\s*</dt>\s*<dd[^>]*>(.*?)</dd>`)
-		if m := re.FindSubmatch(body); len(m) >= 2 {
-			return string(m[1])
-		}
-	}
-	return ""
-}
-
-func dlsiteInfoText(body []byte, keys ...string) string {
-	raw := dlsiteInfoRaw(body, keys...)
-	if raw == "" {
-		return ""
-	}
-	return cleanHTMLInline(raw)
-}
-
-func dlsiteInfoLinks(body []byte, keys ...string) []string {
-	raw := dlsiteInfoRaw(body, keys...)
-	if raw == "" {
-		return nil
-	}
-	var out []string
-	for _, m := range dlsiteAnchorRe.FindAllStringSubmatch(raw, -1) {
-		if len(m) >= 2 {
-			if text := cleanHTMLInline(m[1]); text != "" {
-				out = append(out, text)
-			}
-		}
-	}
-	if len(out) == 0 {
-		if text := cleanHTMLInline(raw); text != "" {
-			out = append(out, strings.Fields(text)...)
-		}
-	}
-	return out
+	Image json.RawMessage `json:"image"`
 }
 
 func cleanHTMLInline(s string) string {

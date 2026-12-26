@@ -19,6 +19,7 @@ type schemaMigration struct {
 var schemaMigrations = []schemaMigration{
 	{Version: 1, Name: "baseline schema", Apply: (*Store).migrateBaseline},
 	{Version: 2, Name: "audit log created_at index", Apply: applyAuditLogIndexMigration},
+	{Version: 3, Name: "game localization tags and source pages", Apply: applyGameLocalizationMigration},
 }
 
 const schemaMigrationsDDL = `CREATE TABLE IF NOT EXISTS schema_migrations (
@@ -113,6 +114,40 @@ func applyAuditLogIndexMigration(_ *Store, q sqlExecutor, pg bool) error {
 	}
 	if _, err := q.Exec(stmt); err != nil {
 		return err
+	}
+	return nil
+}
+
+func applyGameLocalizationMigration(_ *Store, q sqlExecutor, pg bool) error {
+	stmts := []string{
+		`CREATE TABLE IF NOT EXISTS game_tags (
+			game_id INTEGER NOT NULL REFERENCES games(id) ON DELETE CASCADE,
+			tag_key TEXT NOT NULL,
+			lang TEXT NOT NULL,
+			name TEXT NOT NULL,
+			position INTEGER NOT NULL DEFAULT 0,
+			PRIMARY KEY (game_id, tag_key, lang)
+		)`,
+		`CREATE INDEX IF NOT EXISTS idx_game_tags_key ON game_tags(tag_key)`,
+		`CREATE TABLE IF NOT EXISTS game_source_pages (
+			game_id INTEGER PRIMARY KEY REFERENCES games(id) ON DELETE CASCADE,
+			source TEXT NOT NULL DEFAULT '',
+			source_key TEXT NOT NULL DEFAULT '',
+			source_url TEXT NOT NULL DEFAULT '',
+			content TEXT NOT NULL DEFAULT '{}',
+			fetched_at INTEGER NOT NULL DEFAULT 0,
+			updated_at INTEGER NOT NULL DEFAULT 0
+		)`,
+	}
+	if pg {
+		for i := range stmts {
+			stmts[i] = postgresDDL(stmts[i])
+		}
+	}
+	for _, stmt := range stmts {
+		if _, err := q.Exec(stmt); err != nil {
+			return err
+		}
 	}
 	return nil
 }

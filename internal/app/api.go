@@ -2,6 +2,7 @@ package app
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"log"
@@ -12,6 +13,8 @@ import (
 	"strconv"
 	"strings"
 	"time"
+
+	"rpgmaker-online/internal/gamemeta"
 )
 
 func parseID(s string) (int64, bool) {
@@ -87,13 +90,19 @@ func (a *App) listGames(w http.ResponseWriter, u User) {
 		writeError(w, 500, "读取游戏列表失败")
 		return
 	}
+	tagsByGame, _ := a.store.ListAllGameTags()
 	out := make([]map[string]any, 0, len(games))
 	for _, card := range games {
 		g := card.Game
+		locTags := tagsByGame[g.ID]
+		if len(locTags) == 0 {
+			locTags = legacyLocalizedTags(g.Tags)
+		}
 		out = append(out, map[string]any{
 			"id": g.ID, "key": g.Key, "name": g.Name, "engine": g.Engine,
 			"title": g.Title, "version": g.Version, "description": g.Description,
-			"tags": g.Tags, "developer": g.Developer, "publisher": g.Publisher,
+			"tags": g.Tags, "localized_tags": locTags,
+			"developer": g.Developer, "publisher": g.Publisher,
 			"release_date": g.ReleaseDate, "source_url": g.SourceURL,
 			"enabled": g.Enabled, "access_mode": g.AccessMode,
 			"storage_kind":       normalizeStorageKind(g.StorageKind),
@@ -135,6 +144,8 @@ func (a *App) apiGame(w http.ResponseWriter, r *http.Request) {
 		a.handleSaves(w, r, id, parts[2:])
 	case "snapshots":
 		a.handleSnapshots(w, r, id, parts[2:])
+	case "dlsite":
+		a.handleGameDlsite(w, r, id, parts[2:])
 	default:
 		writeError(w, 404, "not found")
 	}
@@ -157,20 +168,59 @@ func (a *App) handleGameRoot(w http.ResponseWriter, r *http.Request, id int64) {
 		if !ok {
 			return
 		}
-		_ = g
+		existingTags, _ := a.store.GameTagsFor(g)
 		var req struct {
-			Name        *string `json:"name"`
-			Description *string `json:"description"`
-			Tags        *string `json:"tags"`
-			Developer   *string `json:"developer"`
-			Publisher   *string `json:"publisher"`
-			ReleaseDate *string `json:"release_date"`
-			SourceURL   *string `json:"source_url"`
-			Enabled     *bool   `json:"enabled"`
+			Name          *string         `json:"name"`
+			Description   *string         `json:"description"`
+			Tags          *string         `json:"tags"`
+			Developer     *string         `json:"developer"`
+			Publisher     *string         `json:"publisher"`
+			ReleaseDate   *string         `json:"release_date"`
+			SourceURL     *string         `json:"source_url"`
+			Enabled       *bool           `json:"enabled"`
+			LocalizedTags *[]LocalizedTag `json:"localized_tags"`
+			SourcePage    json.RawMessage `json:"source_page"`
 		}
 		if err := readJSON(r, &req); err != nil {
 			writeError(w, 400, "请求格式错误")
 			return
+		}
+		var newLocalizedTags []LocalizedTag
+		if req.LocalizedTags != nil {
+			newLocalizedTags = sanitizeGameLocalizedTags(*req.LocalizedTags)
+			if req.Tags == nil {
+				names := make([]string, 0, len(newLocalizedTags))
+				for _, tag := range newLocalizedTags {
+					if name := firstGameTagName(tag); name != "" {
+						names = append(names, name)
+					}
+				}
+				g.Tags = truncateGameBytes(strings.Join(names, " "), 200)
+			}
+		}
+		var sourcePage *gamemeta.Page
+		clearSourcePage := false
+		if len(req.SourcePage) > 0 {
+			rawPage := strings.TrimSpace(string(req.SourcePage))
+			if rawPage == "null" {
+				clearSourcePage = true
+			} else {
+				if len(req.SourcePage) > 512*1024 {
+					writeError(w, 400, "页面内容太大")
+					return
+				}
+				var page gamemeta.Page
+				if err := json.Unmarshal(req.SourcePage, &page); err != nil {
+					writeError(w, 400, "页面内容格式错误")
+					return
+				}
+				page = gamemeta.SanitizePage(page)
+				if page.Source != "dlsite" || (page.SourceKey == "" && page.SourceURL == "") || len(page.Languages) == 0 {
+					writeError(w, 400, "页面内容格式错误")
+					return
+				}
+				sourcePage = &page
+			}
 		}
 		if req.Name != nil {
 			g.Name = strings.TrimSpace(*req.Name)
@@ -237,8 +287,41 @@ func (a *App) handleGameRoot(w http.ResponseWriter, r *http.Request, id int64) {
 			writeError(w, 500, "保存失败")
 			return
 		}
+		if req.LocalizedTags != nil {
+			if err := a.store.ReplaceGameTags(id, newLocalizedTags); err != nil {
+				writeError(w, 500, "保存失败")
+				return
+			}
+		} else if req.Tags != nil {
+			merged := mergeLocalizedTagsWithLegacy(existingTags, g.Tags)
+			if err := a.store.ReplaceGameTags(id, merged); err != nil {
+				writeError(w, 500, "保存失败")
+				return
+			}
+		}
+		if clearSourcePage {
+			if err := a.store.ClearGameSourcePage(id); err != nil {
+				writeError(w, 500, "保存失败")
+				return
+			}
+		} else if sourcePage != nil {
+			if err := a.store.SaveGameSourcePage(id, *sourcePage); err != nil {
+				writeError(w, 500, "保存失败")
+				return
+			}
+			if a.dlsiteImageMode() == dlsiteImageModePrimary {
+				pageCopy := *sourcePage
+				go func() {
+					ctx, cancel := context.WithTimeout(context.Background(), 3*time.Minute)
+					defer cancel()
+					a.cacheDlsiteImagesToPrimary(ctx, id, pageCopy)
+				}()
+			}
+		}
 		g, _ = a.store.GetGame(id)
-		writeJSON(w, 200, map[string]any{"game": g})
+		tagsOut, _ := a.store.GameTagsFor(g)
+		pageOut, _, _ := a.store.GetGameSourcePage(id)
+		writeJSON(w, 200, map[string]any{"game": g, "localized_tags": tagsOut, "source_page": pageOut})
 		return
 	}
 	if r.Method != http.MethodGet {
@@ -279,6 +362,11 @@ func (a *App) handleGameRoot(w http.ResponseWriter, r *http.Request, id int64) {
 	if reviews == nil {
 		reviews = []GameReview{}
 	}
+	localizedTags, _ := a.store.GameTagsFor(g)
+	if localizedTags == nil {
+		localizedTags = []LocalizedTag{}
+	}
+	sourcePage, _, _ := a.store.GetGameSourcePage(id)
 	resp := map[string]any{
 		"game": gameOut, "favorite": st.Favorite, "last_played_at": st.LastPlayedAt, "play_count": st.PlayCount,
 		"playtime_seconds": st.PlaytimeSeconds,
@@ -288,6 +376,8 @@ func (a *App) handleGameRoot(w http.ResponseWriter, r *http.Request, id int64) {
 		"auto_snapshot_max_bytes": a.cfg.autoSnapshotMaxBytes(), "history_file_max_bytes": a.cfg.historyFileMaxBytes(),
 		"rating_avg": ratingStats.Average, "rating_count": ratingStats.Count,
 		"my_review": myReview, "reviews": reviews,
+		"localized_tags": localizedTags, "source_page": sourcePage,
+		"dlsite_image_mode": a.dlsiteImageMode(),
 	}
 	if isAdmin {
 		exists, statusErr := a.gameStorageStatus(g)

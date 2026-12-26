@@ -220,6 +220,8 @@ func (a *App) apiAdmin(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, 200, map[string]any{"added": added, "skipped": skipped, "failed": failed})
 	case rest == "metadata/fetch" && r.Method == http.MethodPost:
 		a.handleAdminMetadataFetch(w, r, u)
+	case rest == "dlsite-settings":
+		a.handleAdminDlsiteSettings(w, r, u)
 	case rest == "games/batch" && r.Method == http.MethodPost:
 		a.handleAdminBatchGames(w, r, u)
 	case rest == "games/upload" && r.Method == http.MethodPost:
@@ -624,6 +626,7 @@ func (a *App) handleAdminBatchGames(w http.ResponseWriter, r *http.Request, admi
 		if err != nil {
 			continue
 		}
+		existingTags, _ := a.store.GameTagsFor(g)
 		enabled := g.Enabled
 		if req.Enabled != nil {
 			enabled = *req.Enabled
@@ -638,6 +641,10 @@ func (a *App) handleAdminBatchGames(w http.ResponseWriter, r *http.Request, admi
 			return
 		}
 		if err := a.store.UpdateGameFields(g.ID, g.Name, g.Description, tags, enabled); err != nil {
+			writeError(w, 500, "保存失败："+g.Name)
+			return
+		}
+		if err := a.store.ReplaceGameTags(g.ID, mergeLocalizedTagsWithLegacy(existingTags, tags)); err != nil {
 			writeError(w, 500, "保存失败："+g.Name)
 			return
 		}

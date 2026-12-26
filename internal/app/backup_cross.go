@@ -20,6 +20,8 @@ var backupTables = []string{
 	"sessions",
 	"games",
 	"game_sources",
+	"game_tags",
+	"game_source_pages",
 	"user_games",
 	"game_access",
 	"user_groups",

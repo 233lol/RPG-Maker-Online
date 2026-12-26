@@ -29,6 +29,56 @@ export interface UserGroup {
   updated_at: number;
 }
 
+export interface LocalizedTag {
+  key: string;
+  names: Record<string, string>;
+}
+
+export interface GameInfoField {
+  key: string;
+  value: string;
+}
+
+export interface GameContentLink {
+  text: string;
+  url: string;
+}
+
+export interface GameContentBlock {
+  type: "text" | "image" | string;
+  text?: string;
+  url?: string;
+}
+
+export interface GameContentSection {
+  heading?: string;
+  text?: string;
+  images?: string[];
+  links?: GameContentLink[];
+  blocks?: GameContentBlock[];
+}
+
+export interface GamePageLanguage {
+  title: string;
+  description: string;
+  developer: string;
+  publisher?: string;
+  release_date: string;
+  tags?: string[];
+  info?: GameInfoField[];
+  images?: string[];
+  sections?: GameContentSection[];
+}
+
+export interface GameSourcePage {
+  source: string;
+  source_key?: string;
+  source_url: string;
+  fetched_at?: number;
+  tags?: LocalizedTag[];
+  languages: Record<string, GamePageLanguage>;
+}
+
 export interface GameSummary {
   id: number;
   key: string;
@@ -38,6 +88,7 @@ export interface GameSummary {
   version: string;
   description: string;
   tags: string;
+  localized_tags?: LocalizedTag[];
   developer?: string;
   publisher?: string;
   release_date?: string;
@@ -182,6 +233,7 @@ export interface GameFull {
   version: string;
   description: string;
   tags: string;
+  localized_tags?: LocalizedTag[];
   developer?: string;
   publisher?: string;
   release_date?: string;
@@ -333,10 +385,15 @@ export interface GameMetadata {
   developer: string;
   publisher: string;
   release_date: string;
+  localized_tags?: LocalizedTag[];
+  page?: GameSourcePage;
 }
 
 export interface GameDetail {
   game: GameFull;
+  localized_tags?: LocalizedTag[];
+  source_page?: GameSourcePage | null;
+  dlsite_image_mode?: "remote" | "primary" | string;
   favorite: boolean;
   last_played_at: number | null;
   play_count: number;

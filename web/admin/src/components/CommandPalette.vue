@@ -5,6 +5,7 @@ import { Bell, Coin, DataAnalysis, Document, Search, Setting, TrendCharts, User,
 import { api, auth } from "../api";
 import type { GameListResponse, GameSummary } from "../types";
 import { t } from "../i18n";
+import { gameLocalizedTags, localizedTagSearchText } from "../tags";
 
 const props = defineProps<{ modelValue: boolean }>();
 const emit = defineEmits<{ (e: "update:modelValue", value: boolean): void }>();
@@ -59,7 +60,19 @@ const gameItems = computed<PaletteItem[]>(() =>
     hint: `${g.engine.toUpperCase()} · ${t("游戏详情")}`,
     icon: VideoPlay,
     to: `/games/${g.id}`,
-    keywords: [g.title, g.tags, g.description, g.developer, g.publisher, g.release_date, g.engine, g.version].join(" ").toLowerCase(),
+    keywords: [
+      g.title,
+      g.tags,
+      localizedTagSearchText(gameLocalizedTags(g)),
+      g.description,
+      g.developer,
+      g.publisher,
+      g.release_date,
+      g.engine,
+      g.version,
+    ]
+      .join(" ")
+      .toLowerCase(),
   }))
 );
 

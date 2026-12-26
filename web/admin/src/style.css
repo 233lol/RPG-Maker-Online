@@ -779,6 +779,78 @@ main:focus {
   background: var(--dialog-bg) !important;
   box-shadow: var(--dialog-shadow) !important;
 }
+.edit-modal-overlay {
+  position: fixed;
+  inset: 0;
+  z-index: 3000;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: max(16px, env(safe-area-inset-top)) 12px max(16px, env(safe-area-inset-bottom));
+  box-sizing: border-box;
+  background: rgba(4, 6, 12, 0.66);
+  backdrop-filter: blur(4px);
+}
+.edit-modal.el-dialog {
+  display: flex !important;
+  flex-direction: column;
+  width: min(560px, 94vw) !important;
+  max-width: 94vw !important;
+  max-height: calc(100vh - 32px) !important;
+  max-height: calc(100dvh - 32px) !important;
+  margin: 0 !important;
+  padding: 0 !important;
+  overflow: hidden !important;
+  border-radius: 18px !important;
+  border: 1px solid var(--line-strong);
+  background: var(--dialog-bg) !important;
+  box-shadow: var(--dialog-shadow) !important;
+}
+.edit-modal-header {
+  flex: none;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 18px 20px 12px;
+}
+.edit-modal-close {
+  display: grid;
+  place-items: center;
+  width: 32px;
+  height: 32px;
+  border: 0;
+  border-radius: 9px;
+  background: transparent;
+  color: var(--muted);
+  font-size: 22px;
+  line-height: 1;
+  cursor: pointer;
+}
+.edit-modal-close:hover {
+  color: var(--text);
+  background: var(--surface-3);
+}
+.edit-modal-body {
+  flex: 1 1 auto;
+  min-height: 0;
+  max-height: none !important;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  padding: 4px 20px 8px;
+}
+.edit-modal-footer {
+  flex: none;
+  display: flex;
+  justify-content: flex-end;
+  gap: 8px;
+  padding: 12px 20px 16px;
+  border-top: 1px solid var(--line);
+  background: var(--dialog-bg);
+}
+.edit-modal-footer .el-button + .el-button {
+  margin-left: 0;
+}
 .el-dialog__title {
   font-weight: 700;
   letter-spacing: 0.2px;

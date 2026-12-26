@@ -75,6 +75,7 @@ const actionLabels: Record<string, string> = {
   primary_cache_clear: "清理主存储缓存",
   game_primary_cache: "缓存游戏到本地",
   game_primary_cache_remove: "移除游戏本地缓存",
+  dlsite_settings: "修改 DLsite 图片设置",
 };
 
 export function auditActionLabel(action: string): string {

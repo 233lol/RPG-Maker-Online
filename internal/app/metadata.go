@@ -65,3 +65,107 @@ func (a *App) handleAdminMetadataFetch(w http.ResponseWriter, r *http.Request, a
 	}
 	writeJSON(w, 200, map[string]any{"metadata": meta})
 }
+
+func (a *App) handleGameDlsite(w http.ResponseWriter, r *http.Request, id int64, rest []string) {
+	u, ok := a.requireUser(w, r)
+	if !ok {
+		return
+	}
+	if r.Method != http.MethodGet {
+		writeError(w, 405, "method not allowed")
+		return
+	}
+	if _, ok := a.gameAccess(w, r, u, id); !ok {
+		return
+	}
+	if len(rest) == 0 {
+		page, exists, err := a.store.GetGameSourcePage(id)
+		if err != nil {
+			writeError(w, 500, "读取游戏页面失败")
+			return
+		}
+		if !exists || page == nil || page.Source != "dlsite" {
+			writeError(w, 404, "游戏页面不存在")
+			return
+		}
+		writeJSON(w, 200, map[string]any{"page": page})
+		return
+	}
+	if len(rest) == 1 && rest[0] == "image" {
+		a.handleGameDlsiteImage(w, r, id)
+		return
+	}
+	writeError(w, 404, "not found")
+}
+
+func isDLsiteImageHost(raw string) bool {
+	u, err := url.Parse(raw)
+	if err != nil {
+		return false
+	}
+	host := strings.ToLower(strings.TrimSuffix(u.Hostname(), "."))
+	if host == "" {
+		return false
+	}
+	for _, suffix := range []string{"dlsite.com", "dlsite.jp"} {
+		if host == suffix || strings.HasSuffix(host, "."+suffix) {
+			return true
+		}
+	}
+	return false
+}
+
+func (a *App) handleGameDlsiteImage(w http.ResponseWriter, r *http.Request, id int64) {
+	raw := strings.TrimSpace(r.URL.Query().Get("url"))
+	if raw == "" || len(raw) > 1000 || !gamemeta.ValidHTTPURL(raw) || !isDLsiteImageHost(raw) {
+		writeError(w, 400, "无效的图片链接")
+		return
+	}
+	page, exists, err := a.store.GetGameSourcePage(id)
+	if err != nil {
+		writeError(w, 500, "读取游戏页面失败")
+		return
+	}
+	if !exists || page == nil {
+		writeError(w, 404, "游戏页面不存在")
+		return
+	}
+	allowed := false
+	for _, content := range page.Languages {
+		for _, img := range content.Images {
+			if img == raw {
+				allowed = true
+				break
+			}
+		}
+		if !allowed {
+			for _, section := range content.Sections {
+				for _, img := range section.Images {
+					if img == raw {
+						allowed = true
+						break
+					}
+				}
+				if !allowed {
+					for _, block := range section.Blocks {
+						if block.Type == "image" && block.URL == raw {
+							allowed = true
+							break
+						}
+					}
+				}
+				if allowed {
+					break
+				}
+			}
+		}
+		if allowed {
+			break
+		}
+	}
+	if !allowed {
+		writeError(w, 400, "无效的图片链接")
+		return
+	}
+	a.serveDlsiteImage(w, r, id, raw)
+}

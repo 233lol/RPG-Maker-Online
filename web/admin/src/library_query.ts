@@ -28,12 +28,21 @@ export function parseLibrarySort(value: string): LibrarySort {
   return (SORTS as string[]).includes(value) ? (value as LibrarySort) : "recent";
 }
 
+function libraryTagsQueryText(query: LocationQuery): string {
+  const value = query.tag;
+  if (typeof value === "string") return value;
+  if (Array.isArray(value)) {
+    return value.filter((item): item is string => typeof item === "string" && item !== "").join(",");
+  }
+  return "";
+}
+
 export function libraryStateFromQuery(query: LocationQuery): LibraryQueryState {
   return {
     search: libraryQueryText(query, "q"),
     filter: parseLibraryFilter(libraryQueryText(query, "filter")),
     sort: parseLibrarySort(libraryQueryText(query, "sort")),
-    tag: libraryQueryText(query, "tag"),
+    tag: libraryTagsQueryText(query),
   };
 }
 

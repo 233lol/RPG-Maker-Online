@@ -1,14 +1,16 @@
 <script setup lang="ts">
-import { computed, onMounted, reactive, ref } from "vue";
+import { computed, onMounted, reactive, ref, watch } from "vue";
 import { useRoute, useRouter } from "vue-router";
 import { ElMessage } from "element-plus";
 import { ArrowLeft, Refresh, Warning } from "@element-plus/icons-vue";
 import { api } from "../api";
-import type { GameDetail, GameMetadata, SaveDiffEntry, SaveDiffResponse, SaveSummary } from "../types";
+import type { GameDetail, GameMetadata, GameSourcePage, LocalizedTag, SaveDiffEntry, SaveDiffResponse, SaveSummary } from "../types";
 import { t } from "../i18n";
 import { formatBytes } from "../format";
 import { kindLabel } from "../save_labels";
+import { mergeLocalizedTags } from "../tags";
 import GameDetailHero from "../components/game-detail/GameDetailHero.vue";
+import GameDlsiteSection from "../components/game-detail/GameDlsiteSection.vue";
 import GameSavesSection from "../components/game-detail/GameSavesSection.vue";
 import GameSnapshotsSection from "../components/game-detail/GameSnapshotsSection.vue";
 import GameDetailReviews from "../components/game-detail/GameDetailReviews.vue";
@@ -21,6 +23,7 @@ const id = Number(route.params.id);
 const detail = ref<GameDetail | null>(null);
 const loading = ref(true);
 const error = ref("");
+const activeTab = ref<"overview" | "dlsite">("overview");
 const iconFailed = ref(false);
 const coverInput = ref<HTMLInputElement | null>(null);
 const coverUploading = ref(false);
@@ -39,6 +42,16 @@ async function load(silent = false) {
 }
 
 onMounted(() => void load());
+watch(
+  () => detail.value?.source_page,
+  (page) => {
+    if (!page && activeTab.value === "dlsite") activeTab.value = "overview";
+  }
+);
+
+function openTagFilter(key: string) {
+  void router.push({ path: "/library", query: { tag: key } });
+}
 
 async function toggleFavorite() {
   if (!detail.value) return;
@@ -95,6 +108,9 @@ async function removeCover() {
 const editVisible = ref(false);
 const editSaving = ref(false);
 const metaFetching = ref(false);
+const fetchedLocalizedTags = ref<LocalizedTag[] | null>(null);
+const fetchedSourcePage = ref<GameSourcePage | null>(null);
+const fetchedTagsText = ref("");
 const editForm = reactive({
   name: "",
   description: "",
@@ -117,6 +133,9 @@ function openEdit() {
   editForm.releaseDate = g.release_date || "";
   editForm.sourceUrl = g.source_url || "";
   editForm.enabled = g.enabled;
+  fetchedLocalizedTags.value = null;
+  fetchedSourcePage.value = null;
+  fetchedTagsText.value = "";
   editVisible.value = true;
 }
 
@@ -135,11 +154,14 @@ async function fetchMetadata() {
     const m = res.metadata;
     if (m.title) editForm.name = m.title;
     editForm.description = m.description || "";
-    editForm.tags = (m.tags || []).join(" ");
+    fetchedTagsText.value = (m.tags || []).join(" ");
+    editForm.tags = fetchedTagsText.value;
     editForm.developer = m.developer || "";
     editForm.publisher = m.publisher || "";
     editForm.releaseDate = m.release_date || "";
     if (m.source_url) editForm.sourceUrl = m.source_url;
+    fetchedLocalizedTags.value = m.localized_tags && m.localized_tags.length ? m.localized_tags : null;
+    fetchedSourcePage.value = m.page || null;
     ElMessage.success(t("已获取元数据，请确认后保存"));
   } catch (e: any) {
     ElMessage.error(e?.message || t("获取元数据失败"));
@@ -155,21 +177,34 @@ async function saveEdit() {
   }
   editSaving.value = true;
   try {
+    const body: Record<string, unknown> = {
+      name: editForm.name.trim(),
+      description: editForm.description,
+      tags: editForm.tags,
+      developer: editForm.developer,
+      publisher: editForm.publisher,
+      release_date: editForm.releaseDate,
+      source_url: editForm.sourceUrl,
+      enabled: editForm.enabled,
+    };
+    if (fetchedLocalizedTags.value) {
+      body.localized_tags =
+        editForm.tags.trim() === fetchedTagsText.value.trim()
+          ? fetchedLocalizedTags.value
+          : mergeLocalizedTags(fetchedLocalizedTags.value, editForm.tags);
+    }
+    if (fetchedSourcePage.value && editForm.sourceUrl.trim() === fetchedSourcePage.value.source_url) {
+      body.source_page = fetchedSourcePage.value;
+    }
     await api(`/games/${id}`, {
       method: "PATCH",
-      body: {
-        name: editForm.name.trim(),
-        description: editForm.description,
-        tags: editForm.tags,
-        developer: editForm.developer,
-        publisher: editForm.publisher,
-        release_date: editForm.releaseDate,
-        source_url: editForm.sourceUrl,
-        enabled: editForm.enabled,
-      },
+      body,
     });
     ElMessage.success(t("已保存"));
     editVisible.value = false;
+    fetchedLocalizedTags.value = null;
+    fetchedSourcePage.value = null;
+    fetchedTagsText.value = "";
     await load(true);
   } catch (e: any) {
     ElMessage.error(e?.message || t("保存失败"));
@@ -295,15 +330,43 @@ function retryDiff() {
         @icon-error="iconFailed = true"
         @toggle-favorite="toggleFavorite"
         @edit="openEdit"
+        @tag-click="openTagFilter"
       />
 
-      <GameSavesSection :id="id" :detail="detail" @changed="load(true)" @compare="openDiff" />
+      <div v-if="detail.source_page" class="detail-tabs panel" role="tablist" :aria-label="t('页面切换')">
+        <button
+          type="button"
+          class="detail-tab"
+          role="tab"
+          :class="{ active: activeTab === 'overview' }"
+          :aria-selected="activeTab === 'overview'"
+          @click="activeTab = 'overview'"
+        >
+          {{ t("游戏详情") }}
+        </button>
+        <button
+          type="button"
+          class="detail-tab"
+          role="tab"
+          :class="{ active: activeTab === 'dlsite' }"
+          :aria-selected="activeTab === 'dlsite'"
+          @click="activeTab = 'dlsite'"
+        >
+          {{ t("DLsite 页面") }}
+        </button>
+      </div>
 
-      <GameSnapshotsSection :id="id" :detail="detail" @changed="load(true)" @compare="openDiff" />
+      <GameDlsiteSection v-if="activeTab === 'dlsite' && detail.source_page" :detail="detail" @tag-click="openTagFilter" />
 
-      <GameDetailReviews :detail="detail" :game-id="id" @changed="load(true)" />
+      <template v-if="activeTab === 'overview'">
+        <GameSavesSection :id="id" :detail="detail" @changed="load(true)" @compare="openDiff" />
 
-      <GameAdminSection :id="id" :detail="detail" @changed="load(true)" />
+        <GameSnapshotsSection :id="id" :detail="detail" @changed="load(true)" @compare="openDiff" />
+
+        <GameDetailReviews :detail="detail" :game-id="id" @changed="load(true)" />
+
+        <GameAdminSection :id="id" :detail="detail" @changed="load(true)" />
+      </template>
     </template>
 
     <el-dialog v-model="diffVisible" :title="`${t('存档对比')} · ${diffTitle}`" width="min(860px, 96vw)">
@@ -356,87 +419,108 @@ function retryDiff() {
       </template>
     </el-dialog>
 
-    <el-dialog v-model="editVisible" :title="t('编辑游戏信息')" width="min(560px, 94vw)">
-      <el-form label-position="top">
-        <el-form-item :label="t('游戏封面（PNG / JPEG / GIF / WebP，最大 2 MB）')">
-          <div class="cover-edit-row">
-            <div class="cover-edit-preview">
-              <img
-                v-if="detail?.has_icon && !iconFailed"
-                :src="`/api/v1/games/${id}/icon?v=${coverStamp}`"
-                alt=""
-                @error="iconFailed = true"
-              />
-              <span v-else>{{ t("暂无封面") }}</span>
-            </div>
-            <div class="cover-edit-actions">
-              <input
-                ref="coverInput"
-                type="file"
-                accept="image/png,image/jpeg,image/gif,image/webp"
-                class="hidden-input"
-                @change="onCoverSelected"
-              />
-              <div class="cover-edit-buttons">
-                <el-button size="small" :loading="coverUploading" @click="pickCover">{{ t("上传封面") }}</el-button>
-                <el-button v-if="detail?.custom_cover" size="small" type="danger" plain :loading="coverUploading" @click="removeCover">{{
-                  t("移除自定义封面")
-                }}</el-button>
+    <Teleport to="body">
+      <div v-if="editVisible" class="edit-modal-overlay" @mousedown.self="editVisible = false">
+        <div class="edit-modal el-dialog" role="dialog" aria-modal="true" :aria-label="t('编辑游戏信息')">
+          <div class="edit-modal-header el-dialog__header">
+            <span class="el-dialog__title">{{ t("编辑游戏信息") }}</span>
+            <button type="button" class="edit-modal-close" :aria-label="t('关闭')" @click="editVisible = false">×</button>
+          </div>
+          <div class="edit-modal-body el-dialog__body">
+            <el-form label-position="top">
+              <el-form-item :label="t('游戏封面（PNG / JPEG / GIF / WebP，最大 2 MB）')">
+                <div class="cover-edit-row">
+                  <div class="cover-edit-preview">
+                    <img
+                      v-if="detail?.has_icon && !iconFailed"
+                      :src="`/api/v1/games/${id}/icon?v=${coverStamp}`"
+                      alt=""
+                      @error="iconFailed = true"
+                    />
+                    <span v-else>{{ t("暂无封面") }}</span>
+                  </div>
+                  <div class="cover-edit-actions">
+                    <input
+                      ref="coverInput"
+                      type="file"
+                      accept="image/png,image/jpeg,image/gif,image/webp"
+                      class="hidden-input"
+                      @change="onCoverSelected"
+                    />
+                    <div class="cover-edit-buttons">
+                      <el-button size="small" :loading="coverUploading" @click="pickCover">{{ t("上传封面") }}</el-button>
+                      <el-button
+                        v-if="detail?.custom_cover"
+                        size="small"
+                        type="danger"
+                        plain
+                        :loading="coverUploading"
+                        @click="removeCover"
+                        >{{ t("移除自定义封面") }}</el-button
+                      >
+                    </div>
+                    <span class="cover-edit-hint">{{
+                      detail?.custom_cover ? t("当前使用上传的自定义封面") : t("当前使用游戏原目录图标（如有）")
+                    }}</span>
+                  </div>
+                </div>
+              </el-form-item>
+              <el-form-item :label="t('元数据链接（bgm.tv / DLsite）')">
+                <div class="meta-fetch-row">
+                  <el-input
+                    v-model="editForm.sourceUrl"
+                    clearable
+                    placeholder="https://bgm.tv/subject/12345"
+                    @keyup.enter="fetchMetadata"
+                  />
+                  <el-button :loading="metaFetching" @click="fetchMetadata">{{ t("自动获取") }}</el-button>
+                </div>
+                <span class="meta-fetch-hint">{{ t("填入 bgm.tv 或 DLsite 作品页链接自动获取信息，获取后可继续修改再保存") }}</span>
+              </el-form-item>
+              <el-form-item :label="t('显示名称')">
+                <el-input v-model="editForm.name" maxlength="120" show-word-limit />
+              </el-form-item>
+              <div class="meta-two-col">
+                <el-form-item :label="t('制作厂商')">
+                  <el-input v-model="editForm.developer" maxlength="200" :placeholder="t('例如：某社团 / 某工作室')" />
+                </el-form-item>
+                <el-form-item :label="t('发行商')">
+                  <el-input v-model="editForm.publisher" maxlength="200" :placeholder="t('例如：某社团 / 某工作室')" />
+                </el-form-item>
               </div>
-              <span class="cover-edit-hint">{{
-                detail?.custom_cover ? t("当前使用上传的自定义封面") : t("当前使用游戏原目录图标（如有）")
-              }}</span>
-            </div>
+              <el-form-item :label="t('发行日期')">
+                <el-input v-model="editForm.releaseDate" maxlength="40" :placeholder="t('例如：2024-05-01')" />
+              </el-form-item>
+              <el-form-item :label="t('简介')">
+                <el-input
+                  v-model="editForm.description"
+                  type="textarea"
+                  :rows="4"
+                  maxlength="2000"
+                  show-word-limit
+                  :placeholder="t('展示在游戏库卡片和详情页上的介绍')"
+                />
+              </el-form-item>
+              <el-form-item :label="t('标签（空格或逗号分隔）')">
+                <el-input v-model="editForm.tags" maxlength="200" :placeholder="t('例如：RPG 奇幻 剧情')" />
+              </el-form-item>
+              <el-form-item :label="t('启用状态')">
+                <div class="enable-switch">
+                  <el-switch v-model="editForm.enabled" />
+                  <span class="enable-switch-text" :class="{ off: !editForm.enabled }">
+                    {{ editForm.enabled ? t("已启用，玩家可以启动") : t("已停用，玩家无法启动") }}
+                  </span>
+                </div>
+              </el-form-item>
+            </el-form>
           </div>
-        </el-form-item>
-        <el-form-item :label="t('元数据链接（bgm.tv / DLsite）')">
-          <div class="meta-fetch-row">
-            <el-input v-model="editForm.sourceUrl" clearable placeholder="https://bgm.tv/subject/12345" @keyup.enter="fetchMetadata" />
-            <el-button :loading="metaFetching" @click="fetchMetadata">{{ t("自动获取") }}</el-button>
+          <div class="edit-modal-footer el-dialog__footer">
+            <el-button @click="editVisible = false">{{ t("取消") }}</el-button>
+            <el-button type="primary" :loading="editSaving" @click="saveEdit">{{ t("保存") }}</el-button>
           </div>
-          <span class="meta-fetch-hint">{{ t("填入 bgm.tv 或 DLsite 作品页链接自动获取信息，获取后可继续修改再保存") }}</span>
-        </el-form-item>
-        <el-form-item :label="t('显示名称')">
-          <el-input v-model="editForm.name" maxlength="120" show-word-limit />
-        </el-form-item>
-        <div class="meta-two-col">
-          <el-form-item :label="t('制作厂商')">
-            <el-input v-model="editForm.developer" maxlength="200" :placeholder="t('例如：某社团 / 某工作室')" />
-          </el-form-item>
-          <el-form-item :label="t('发行商')">
-            <el-input v-model="editForm.publisher" maxlength="200" :placeholder="t('例如：某社团 / 某工作室')" />
-          </el-form-item>
         </div>
-        <el-form-item :label="t('发行日期')">
-          <el-input v-model="editForm.releaseDate" maxlength="40" :placeholder="t('例如：2024-05-01')" />
-        </el-form-item>
-        <el-form-item :label="t('简介')">
-          <el-input
-            v-model="editForm.description"
-            type="textarea"
-            :rows="4"
-            maxlength="2000"
-            show-word-limit
-            :placeholder="t('展示在游戏库卡片和详情页上的介绍')"
-          />
-        </el-form-item>
-        <el-form-item :label="t('标签（空格或逗号分隔）')">
-          <el-input v-model="editForm.tags" maxlength="200" :placeholder="t('例如：RPG 奇幻 剧情')" />
-        </el-form-item>
-        <el-form-item :label="t('启用状态')">
-          <div class="enable-switch">
-            <el-switch v-model="editForm.enabled" />
-            <span class="enable-switch-text" :class="{ off: !editForm.enabled }">
-              {{ editForm.enabled ? t("已启用，玩家可以启动") : t("已停用，玩家无法启动") }}
-            </span>
-          </div>
-        </el-form-item>
-      </el-form>
-      <template #footer>
-        <el-button @click="editVisible = false">{{ t("取消") }}</el-button>
-        <el-button type="primary" :loading="editSaving" @click="saveEdit">{{ t("保存") }}</el-button>
-      </template>
-    </el-dialog>
+      </div>
+    </Teleport>
   </div>
 </template>
 
@@ -464,6 +548,31 @@ function retryDiff() {
 }
 .hidden-input {
   display: none;
+}
+.detail-tabs {
+  display: inline-flex;
+  gap: 4px;
+  padding: 4px;
+  margin-bottom: 18px;
+  border-radius: 12px;
+}
+.detail-tab {
+  padding: 8px 14px;
+  border: 0;
+  border-radius: 9px;
+  background: transparent;
+  color: var(--muted);
+  font: 500 13px var(--font);
+  cursor: pointer;
+  transition: all 0.15s ease;
+}
+.detail-tab:hover {
+  color: var(--text);
+}
+.detail-tab.active {
+  color: var(--accent-contrast);
+  background: var(--accent-soft-strong);
+  box-shadow: inset 0 0 0 1px var(--accent-border);
 }
 .diff-stats {
   display: flex;

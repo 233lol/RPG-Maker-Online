@@ -7,6 +7,7 @@ import (
 	"net/http"
 	"net/url"
 	"strings"
+	"sync"
 	"testing"
 )
 
@@ -146,6 +147,57 @@ func TestParseDLsiteChineseLabels(t *testing.T) {
 	}
 }
 
+func TestParseDLsiteExtractsAllContentSections(t *testing.T) {
+	body := []byte(`<html><head><script type="application/ld+json">{"@type":"Product","name":"Section Game"}</script></head><body>
+<section class="c-productContent"><div class="headline"><h3 class="headline__title">First heading</h3></div><div class="c-productContent__text">First <a href="https://example.com/info">link text</a><br />line</div></section>
+<section class="c-productContent"><div class="headline"><h3 class="headline__title">Bonus scenes</h3></div>
+<ul class="c-productContent__imageList"><li><div class="c-productContent__file"><a href="//img.dlsite.jp/parts/one.jpg"><picture><source srcset="//img.dlsite.jp/parts/one.webp 1x"><img src="//img.dlsite.jp/parts/one.jpg" /></picture></a></div><div class="c-productContent__text">Scene description one</div></li>
+<li><div class="c-productContent__file"><img data-src="https://img.dlsite.jp/parts/two.jpg" /></div><div class="c-productContent__text">Scene description two</div></li></ul></section>
+</body></html>`)
+	target := "https://www.dlsite.com/maniax/work/=/product_id/RJ265004.html"
+	meta, err := parseDLsite(body, "RJ265004", target)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if meta.Description != "First link text\nline" {
+		t.Fatalf("description = %q", meta.Description)
+	}
+	if meta.Page == nil || len(meta.Page.Languages[LangJaJP].Sections) != 2 {
+		t.Fatalf("sections = %+v", meta.Page)
+	}
+	sections := meta.Page.Languages[LangJaJP].Sections
+	if sections[0].Heading != "First heading" || len(sections[0].Links) != 1 || sections[0].Links[0].URL != "https://example.com/info" {
+		t.Fatalf("first section = %+v", sections[0])
+	}
+	if sections[1].Heading != "Bonus scenes" || sections[1].Text != "Scene description one\nScene description two" {
+		t.Fatalf("second section = %+v", sections[1])
+	}
+	if len(sections[1].Images) != 3 {
+		t.Fatalf("second section images = %v", sections[1].Images)
+	}
+	for _, img := range sections[1].Images {
+		if !strings.HasPrefix(img, "https://img.dlsite.jp/parts/") {
+			t.Fatalf("unexpected resolved image URL: %q", img)
+		}
+	}
+	if len(meta.Page.Languages[LangJaJP].Images) < 3 {
+		t.Fatalf("aggregated images = %v", meta.Page.Languages[LangJaJP].Images)
+	}
+	blocks := sections[1].Blocks
+	if len(blocks) != 4 {
+		t.Fatalf("ordered blocks = %+v", blocks)
+	}
+	wantTypes := []string{"image", "text", "image", "text"}
+	for i, want := range wantTypes {
+		if blocks[i].Type != want {
+			t.Fatalf("block[%d] = %+v, want %s", i, blocks[i], want)
+		}
+	}
+	if blocks[0].URL != "https://img.dlsite.jp/parts/one.jpg" || blocks[2].URL != "https://img.dlsite.jp/parts/two.jpg" {
+		t.Fatalf("block image URLs = %+v", blocks)
+	}
+}
+
 func TestFetcherRestrictsRedirectTargets(t *testing.T) {
 	for _, tc := range []struct {
 		raw  string
@@ -212,31 +264,98 @@ func TestFetcherRestrictsRedirectTargets(t *testing.T) {
 	}
 }
 
-func TestFetchDLsiteForcesChineseLocale(t *testing.T) {
-	var gotURL string
+func TestFetchDLsiteRequestsAllLocalesAndMergesTags(t *testing.T) {
+	var mu sync.Mutex
+	seen := map[string]bool{}
 	f := &Fetcher{
 		Client: &http.Client{Transport: roundTripFunc(func(r *http.Request) (*http.Response, error) {
-			gotURL = r.URL.String()
+			locale := r.URL.Query().Get("locale")
+			mu.Lock()
+			seen[locale] = true
+			mu.Unlock()
+			status := 200
+			body := ""
+			switch locale {
+			case "zh_CN":
+				body = `<html><head><script type="application/ld+json">{"@type":"Product","name":"中文作品","brand":{"name":""}}</script></head><body>
+<dt>社团名</dt><dd>测试社团</dd><dt>发售日</dt><dd>2024年5月6日</dd>
+<dt>分类</dt><dd><a href="https://www.dlsite.com/maniax/genre/=/genre/001.html">亲热/甜蜜</a><a href="https://www.dlsite.com/maniax/genre/=/genre/002.html">处女</a></dd>
+<dt>作品形式</dt><dd><a href="https://www.dlsite.com/maniax/works/type/=/work_type/comic.html">漫画</a></dd>
+<div class="c-productContent__text">中文简介<br />第二行</div></body></html>`
+			case "ja_JP":
+				body = `<html><head><script type="application/ld+json">{"@type":"Product","name":"日本語作品","brand":{"name":"サークル"}}</script></head><body>
+<dt>販売日</dt><dd>2024年5月6日</dd>
+<dt>ジャンル</dt><dd><a href="https://www.dlsite.com/maniax/genre/=/genre/001.html">ラブラブ/あまあま</a><a href="https://www.dlsite.com/maniax/genre/=/genre/002.html">処女</a></dd>
+<dt>作品形式</dt><dd><a href="https://www.dlsite.com/maniax/works/type/=/work_type/comic.html">同人ゲーム</a></dd>
+<div class="c-productContent__text">日本語简介</div></body></html>`
+			case "en_US":
+				body = `<html><head><script type="application/ld+json">{"@type":"Product","name":"English Work","brand":{"name":"Circle"}}</script></head><body>
+<dt>Release date</dt><dd>2024-05-06</dd>
+<dt>Genre</dt><dd><a href="https://www.dlsite.com/maniax/genre/=/genre/001.html">Lovey-Dovey/Sweet</a><a href="https://www.dlsite.com/maniax/genre/=/genre/002.html">Virgin</a></dd>
+<dt>Work type</dt><dd><a href="https://www.dlsite.com/maniax/works/type/=/work_type/comic.html">Comic</a></dd>
+<div class="c-productContent__text">English description</div>
+<meta property="og:image" content="https://img.dlsite.jp/resize/images2/work/example.jpg"></body></html>`
+			default:
+				status = 404
+				body = "not found"
+			}
 			return &http.Response{
-				StatusCode: 200,
+				StatusCode: status,
 				Header:     http.Header{"Content-Type": []string{"text/html"}},
-				Body: io.NopCloser(strings.NewReader(
-					`<script type="application/ld+json">{"@type":"Product","name":"中文作品","brand":{"name":"社团"}}</script>`,
-				)),
-				Request: r,
+				Body:       io.NopCloser(strings.NewReader(body)),
+				Request:    r,
 			}, nil
 		})},
 	}
-	for _, raw := range []string{
-		"https://www.dlsite.com/maniax/work/=/product_id/RJ123456.html",
-		"https://www.dlsite.com/maniax/work/=/product_id/RJ123456.html?locale=ja",
-	} {
-		if _, err := f.Fetch(context.Background(), raw); err != nil {
-			t.Fatalf("fetch %q: %v", raw, err)
+	raw := "https://www.dlsite.com/maniax/work/=/product_id/RJ123456.html?locale=ja"
+	meta, err := f.Fetch(context.Background(), raw)
+	if err != nil {
+		t.Fatalf("fetch: %v", err)
+	}
+	for _, locale := range []string{"zh_CN", "ja_JP", "en_US", "zh_TW", "ko_KR"} {
+		mu.Lock()
+		ok := seen[locale]
+		mu.Unlock()
+		if !ok {
+			t.Fatalf("locale %s was not requested (seen=%v)", locale, seen)
 		}
-		if !strings.Contains(gotURL, "locale=zh_CN") || strings.Contains(gotURL, "locale=ja") {
-			t.Fatalf("fetch %q requested %q, want locale=zh_CN", raw, gotURL)
+	}
+	if meta.Title != "中文作品" || meta.Developer != "测试社团" || meta.ReleaseDate != "2024-05-06" {
+		t.Fatalf("primary metadata = %+v", meta)
+	}
+	if meta.Description != "中文简介\n第二行" {
+		t.Fatalf("description = %q", meta.Description)
+	}
+	if strings.Join(meta.Tags, ",") != "亲热/甜蜜,处女,漫画" {
+		t.Fatalf("primary tags = %v", meta.Tags)
+	}
+	if len(meta.LocalizedTags) != 3 {
+		t.Fatalf("localized tags = %+v", meta.LocalizedTags)
+	}
+	keys := map[string]bool{}
+	for _, tag := range meta.LocalizedTags {
+		keys[tag.Key] = true
+		if tag.Names[LangZhCN] == "" || tag.Names[LangJaJP] == "" || tag.Names[LangEnUS] == "" {
+			t.Fatalf("tag missing translations: %+v", tag)
 		}
+	}
+	if !keys["ラブラブ/あまあま"] || !keys["処女"] || !keys["同人ゲーム"] {
+		t.Fatalf("localized tag keys = %v", keys)
+	}
+	if meta.Page == nil || meta.Page.Source != "dlsite" || meta.Page.SourceKey != "RJ123456" {
+		t.Fatalf("page = %+v", meta.Page)
+	}
+	if len(meta.Page.Languages) != 3 {
+		t.Fatalf("page languages = %v", meta.Page.Languages)
+	}
+	if _, ok := meta.Page.Languages[LangZhTW]; ok {
+		t.Fatal("failed locale should not be stored")
+	}
+	if got := meta.Page.Languages[LangEnUS].Description; got != "English description" {
+		t.Fatalf("en description = %q", got)
+	}
+	if len(meta.Page.Languages[LangEnUS].Images) != 1 {
+		t.Fatalf("en images = %v", meta.Page.Languages[LangEnUS].Images)
 	}
 }
 

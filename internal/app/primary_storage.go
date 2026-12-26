@@ -1,9 +1,11 @@
 package app
 
 import (
+	"bytes"
 	"context"
 	"errors"
 	"fmt"
+	"io"
 	"log"
 	"net/http"
 	"os"
@@ -135,6 +137,135 @@ func (ps *primaryStorage) s3ObjectsAt(ctx context.Context, rel string) ([]s3List
 		}
 	}
 	return objs, nil
+}
+
+// readFile reads a regular file from the primary storage backend, enforcing
+// limit > 0.
+func (ps *primaryStorage) readFile(ctx context.Context, rel string, limit int64) ([]byte, error) {
+	clean, err := ps.cleanRel(rel)
+	if err != nil {
+		return nil, err
+	}
+	if clean == "" {
+		return nil, errors.New("路径无效")
+	}
+	switch ps.kind {
+	case storageBackendKindLocal:
+		abs, err := ps.localAbs(clean)
+		if err != nil {
+			return nil, err
+		}
+		st, err := os.Stat(abs)
+		if err != nil {
+			if errors.Is(err, os.ErrNotExist) {
+				return nil, errGameFileNotFound
+			}
+			return nil, fmt.Errorf("%w: %v", errStorageUnavailable, err)
+		}
+		if st.IsDir() {
+			return nil, errors.New("不是文件")
+		}
+		if limit > 0 && st.Size() > limit {
+			return nil, errors.New("文件过大")
+		}
+		data, err := os.ReadFile(abs)
+		if err != nil {
+			return nil, fmt.Errorf("%w: %v", errStorageUnavailable, err)
+		}
+		return data, nil
+	case storageBackendKindSMB:
+		data, err := ps.smb.svc.ReadFile(ctx, clean, limit)
+		if err != nil {
+			if smbIsNotFound(err) {
+				return nil, errGameFileNotFound
+			}
+			return nil, classifySMBError(err)
+		}
+		return data, nil
+	default:
+		key := ps.s3FullKey(clean)
+		rc, err := ps.s3.svc.GetObject(ctx, ps.bucket, key, 0, -1)
+		if err != nil {
+			return nil, classifyS3Error(err)
+		}
+		defer rc.Close()
+		var reader io.Reader = rc
+		if limit > 0 {
+			reader = io.LimitReader(rc, limit+1)
+		}
+		data, err := io.ReadAll(reader)
+		if err != nil {
+			return nil, err
+		}
+		if limit > 0 && int64(len(data)) > limit {
+			return nil, errors.New("文件过大")
+		}
+		return data, nil
+	}
+}
+
+// writeFile atomically writes a regular file to the primary storage backend.
+func (ps *primaryStorage) writeFile(ctx context.Context, rel string, data []byte) error {
+	clean, err := ps.cleanRel(rel)
+	if err != nil {
+		return err
+	}
+	if clean == "" {
+		return errors.New("路径无效")
+	}
+	switch ps.kind {
+	case storageBackendKindLocal:
+		abs, err := ps.localAbs(clean)
+		if err != nil {
+			return err
+		}
+		dir := filepath.Dir(abs)
+		if err := os.MkdirAll(dir, 0o755); err != nil {
+			return fmt.Errorf("%w: %v", errStorageUnavailable, err)
+		}
+		tmp, err := os.CreateTemp(dir, ".rmo-image-*")
+		if err != nil {
+			return fmt.Errorf("%w: %v", errStorageUnavailable, err)
+		}
+		tmpName := tmp.Name()
+		_, writeErr := tmp.Write(data)
+		closeErr := tmp.Close()
+		if writeErr != nil || closeErr != nil {
+			_ = os.Remove(tmpName)
+			if writeErr != nil {
+				return fmt.Errorf("%w: %v", errStorageUnavailable, writeErr)
+			}
+			return fmt.Errorf("%w: %v", errStorageUnavailable, closeErr)
+		}
+		if err := os.Rename(tmpName, abs); err != nil {
+			_ = os.Remove(tmpName)
+			return fmt.Errorf("%w: %v", errStorageUnavailable, err)
+		}
+		return nil
+	case storageBackendKindSMB:
+		if parent := path.Dir(clean); parent != "." && parent != "/" && parent != "" {
+			if err := ps.smb.svc.MkdirAll(ctx, parent); err != nil {
+				return classifySMBError(err)
+			}
+		}
+		tmpRel := clean + ".rmo-image-" + randomToken(6) + ".tmp"
+		if err := ps.smb.svc.Upload(ctx, tmpRel, bytes.NewReader(data), int64(len(data))); err != nil {
+			_ = ps.smb.svc.Remove(context.Background(), tmpRel)
+			return classifySMBError(err)
+		}
+		if err := ps.smb.svc.Rename(ctx, tmpRel, clean); err != nil {
+			_ = ps.smb.svc.Remove(context.Background(), tmpRel)
+			return classifySMBError(err)
+		}
+		return nil
+	default:
+		key := ps.s3FullKey(clean)
+		if err := ps.s3.svc.Upload(ctx, ps.bucket, key, bytes.NewReader(data), int64(len(data))); err != nil {
+			return err
+		}
+		ps.s3.svc.invalidatePrefix(ps.bucket, key)
+		return nil
+	}
 }
 
 func (ps *primaryStorage) exists(ctx context.Context, rel string) (bool, error) {
