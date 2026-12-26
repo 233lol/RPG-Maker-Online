@@ -73,14 +73,10 @@ func (a *App) apiAdmin(w http.ResponseWriter, r *http.Request) {
 		a.handleAdminBackup(w, r)
 	case rest == "restore" && r.Method == http.MethodPost:
 		a.handleAdminRestore(w, r, u)
+	case rest == "scan/jobs" || strings.HasPrefix(rest, "scan/jobs/"):
+		a.handleGameScanJobs(w, r, strings.TrimPrefix(rest, "scan/jobs"))
 	case rest == "scan" && r.Method == http.MethodPost:
-		var req struct {
-			Path             string `json:"path"`
-			Prefix           string `json:"prefix"`
-			Source           string `json:"source"`
-			BackendID        int64  `json:"backend_id"`
-			StorageBackendID int64  `json:"storage_backend_id"`
-		}
+		var req gameScanRequest
 		if err := readJSON(r, &req); err != nil {
 			writeError(w, 400, "请求格式错误")
 			return

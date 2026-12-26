@@ -1,9 +1,9 @@
 <script setup lang="ts">
-import { computed, onMounted, ref, watch } from "vue";
+import { computed, onBeforeUnmount, onMounted, ref, watch } from "vue";
 import { ElMessage } from "element-plus";
 import { Search, Plus, FolderOpened } from "@element-plus/icons-vue";
 import { api } from "../../api";
-import type { AdminInfo, Candidate, StorageBackendView } from "../../types";
+import type { AdminInfo, Candidate, GameScanJob, GameScanMissing, StorageBackendView } from "../../types";
 import { t } from "../../i18n";
 import StorageBrowserDialog from "../StorageBrowserDialog.vue";
 
@@ -23,9 +23,16 @@ const browserInitialPath = ref("");
 const scanning = ref(false);
 const scanningDone = ref(false);
 const candidates = ref<Candidate[]>([]);
+const missingGames = ref<GameScanMissing[]>([]);
+const scanProgress = ref<{ scanned: number; found: number } | null>(null);
+const activeScanId = ref<string | null>(null);
+const cancelingScan = ref(false);
 const selected = ref<string[]>([]);
 const adding = ref(false);
 const resultNote = ref("");
+// Incremented whenever a scan starts, finishes or is cancelled so stale
+// polling responses are ignored.
+let scanSeq = 0;
 watch(
   () => props.info,
   (value) => {
@@ -165,6 +172,7 @@ async function scan(showMessage = true, keepNote = false) {
   scanning.value = true;
   if (!keepNote) resultNote.value = "";
   lastScanSource.value = source;
+  const mySeq = ++scanSeq;
   try {
     let body: Record<string, unknown>;
     if (source === "s3") {
@@ -177,27 +185,73 @@ async function scan(showMessage = true, keepNote = false) {
       body = { source, path: p };
       if (currentLocal.value) body.backend_id = currentLocal.value.id;
     }
-    const res = await api<{ candidates: Candidate[] }>("/admin/scan", { method: "POST", body });
-    candidates.value = res.candidates;
-    selected.value = res.candidates.filter((c) => !c.already).map((c) => c.path);
+    scanProgress.value = { scanned: 0, found: 0 };
+    const started = await api<{ job: GameScanJob }>("/admin/scan/jobs", { method: "POST", body });
+    let job = started.job;
+    activeScanId.value = job.id;
+    while (job.status === "running") {
+      if (mySeq !== scanSeq) return;
+      scanProgress.value = { scanned: job.scanned || 0, found: job.found || 0 };
+      await new Promise((resolve) => setTimeout(resolve, 350));
+      if (mySeq !== scanSeq) return;
+      const polled = await api<{ job: GameScanJob }>(`/admin/scan/jobs/${encodeURIComponent(job.id)}`);
+      job = polled.job;
+    }
+    if (mySeq !== scanSeq) return;
+    activeScanId.value = null;
+    scanProgress.value = null;
+    if (job.status === "canceled") {
+      ElMessage.warning(t("已取消扫描"));
+      return;
+    }
+    if (job.status === "failed") {
+      ElMessage.error(job.error || t("扫描失败"));
+      return;
+    }
+    const found = job.candidates || [];
+    candidates.value = found;
+    missingGames.value = job.missing || [];
+    selected.value = found.filter((c) => !c.already).map((c) => c.path);
     scanningDone.value = true;
     if (showMessage) {
-      if (res.candidates.length === 0)
+      if (found.length === 0)
         ElMessage.warning(
           source === "s3" ? t("该前缀下没有检测到 RPG Maker MV / MZ 游戏") : t("该目录下没有检测到 RPG Maker MV / MZ 游戏")
         );
       else
         ElMessage.success(
           t("找到 {total} 个游戏，其中 {addable} 个可以登记", {
-            total: res.candidates.length,
-            addable: res.candidates.filter((c) => !c.already).length,
+            total: found.length,
+            addable: found.filter((c) => !c.already).length,
           })
         );
     }
   } catch (e: any) {
-    ElMessage.error(e?.message || t("扫描失败"));
+    if (mySeq === scanSeq) {
+      activeScanId.value = null;
+      scanProgress.value = null;
+      ElMessage.error(e?.message || t("扫描失败"));
+    }
   } finally {
+    if (mySeq === scanSeq) scanning.value = false;
+  }
+}
+
+async function cancelScan() {
+  const id = activeScanId.value;
+  if (!id || cancelingScan.value) return;
+  cancelingScan.value = true;
+  scanSeq++;
+  try {
+    await api(`/admin/scan/jobs/${encodeURIComponent(id)}`, { method: "DELETE" });
+    activeScanId.value = null;
+    scanProgress.value = null;
     scanning.value = false;
+    ElMessage.warning(t("已取消扫描"));
+  } catch (e: any) {
+    ElMessage.error(e?.message || t("取消扫描失败"));
+  } finally {
+    cancelingScan.value = false;
   }
 }
 
@@ -253,6 +307,10 @@ async function addSelected() {
 
 onMounted(() => {
   void loadBackends();
+});
+
+onBeforeUnmount(() => {
+  scanSeq++;
 });
 
 defineExpose({
@@ -366,6 +424,19 @@ defineExpose({
         <span>{{ scanSource === "s3" ? t("扫描对象存储") : scanSource === "smb" ? t("扫描共享") : t("扫描目录") }}</span>
       </el-button>
     </div>
+    <div v-if="scanning" class="scan-progress" role="status" aria-live="polite">
+      <span class="scan-progress-text">
+        {{
+          t("正在扫描… 已检查 {scanned} 项，发现 {found} 个游戏", {
+            scanned: scanProgress?.scanned || 0,
+            found: scanProgress?.found || 0,
+          })
+        }}
+      </span>
+      <el-button v-if="activeScanId" link type="danger" :loading="cancelingScan" @click="cancelScan">{{
+        t("取消扫描")
+      }}</el-button>
+    </div>
     <p v-if="scanSource === 's3'" class="hint">
       {{ t("配置项") }} <code>RMO_S3_ENDPOINT</code> / <code>RMO_S3_BUCKET</code> / <code>RMO_S3_PREFIX</code>
       {{ t("用于限定对象存储范围；密钥只通过运行时环境变量或启动参数提供，不会返回给管理端。") }}
@@ -417,6 +488,22 @@ defineExpose({
       </div>
 
       <el-alert v-if="resultNote" :title="resultNote" type="success" :closable="false" show-icon class="result-note" />
+
+      <el-alert
+        v-if="missingGames.length"
+        type="warning"
+        :closable="false"
+        show-icon
+        class="missing-alert"
+        :title="t('以下 {n} 个已登记游戏的源在本次扫描范围内未找到，可能已被移动或删除：', { n: missingGames.length })"
+      >
+        <ul class="missing-list">
+          <li v-for="m in missingGames" :key="m.id">
+            <router-link :to="`/games/${m.id}`">{{ m.name }}</router-link>
+            <span class="mono">{{ m.root_path || m.key }}</span>
+          </li>
+        </ul>
+      </el-alert>
 
       <el-table v-if="candidates.length" :data="candidates" style="width: 100%">
         <el-table-column width="50">
@@ -472,7 +559,8 @@ defineExpose({
         </el-table-column>
         <el-table-column :label="t('状态')" width="100">
           <template #default="{ row }">
-            <span v-if="row.already" class="state-tag added">{{ t("已登记") }}</span>
+            <span v-if="row.already && row.changed" class="state-tag changed">{{ t("源已变化") }}</span>
+            <span v-else-if="row.already" class="state-tag added">{{ t("已登记") }}</span>
             <span v-else class="state-tag ready">{{ t("可添加") }}</span>
           </template>
         </el-table-column>
@@ -539,6 +627,36 @@ section {
   color: var(--muted);
   font-size: 12.5px;
   line-height: 1.6;
+}
+.scan-progress {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  flex-wrap: wrap;
+  margin-top: 10px;
+  color: var(--muted);
+  font-size: 12.5px;
+}
+.missing-alert {
+  margin-bottom: 12px;
+}
+.missing-list {
+  margin: 6px 0 0;
+  padding-left: 18px;
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+  font-size: 12px;
+  word-break: break-all;
+}
+.missing-list .mono {
+  margin-left: 6px;
+  color: var(--faint);
+}
+.state-tag.changed {
+  color: var(--warn-text);
+  background: var(--warn-soft);
+  border-color: var(--warn-border);
 }
 .scan-source-row {
   display: flex;

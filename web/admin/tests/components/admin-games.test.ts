@@ -92,6 +92,21 @@ function adminQuery(path: string, games: GameSummary[]) {
   };
 }
 
+function scanJob(candidates: Candidate[], missing: any[] = []) {
+  return {
+    job: {
+      id: "scan1",
+      status: "done",
+      candidates,
+      missing,
+      scanned: 1,
+      found: candidates.length,
+      started_at: 0,
+      finished_at: 1,
+    },
+  };
+}
+
 function candidate(overrides: Partial<Candidate> = {}): Candidate {
   return {
     path: "/games/alpha",
@@ -339,9 +354,9 @@ describe("AdminGamesView", () => {
       const method = opts?.method || "GET";
       if (path === "/admin/info") return info() as any;
       if (path.startsWith("/admin/games/query")) return adminQuery(path, games) as any;
-      if (path === "/admin/scan" && method === "POST") {
+      if (path === "/admin/scan/jobs" && method === "POST") {
         lastScanBody = opts.body;
-        return { candidates } as any;
+        return scanJob(candidates) as any;
       }
       if (path === "/admin/games" && method === "POST") {
         games = [...games, game({ id: 2, key: "new", name: "New Game", engine: "mz" })];
@@ -364,7 +379,7 @@ describe("AdminGamesView", () => {
       .find((b) => b.text().includes("扫描目录"))!
       .trigger("click");
     expect(warning).toHaveBeenCalledWith("请输入服务器上的游戏目录路径");
-    expect(mockedApi.mock.calls.some(([p]) => p === "/admin/scan")).toBe(false);
+    expect(mockedApi.mock.calls.some(([p]) => p === "/admin/scan/jobs")).toBe(false);
 
     // Clicking a configured root triggers scan immediately.
     await wrapper
@@ -408,7 +423,7 @@ describe("AdminGamesView", () => {
     expect(success).toHaveBeenCalledWith("已登记 1 个游戏");
     expect(wrapper.text()).toContain("成功登记 1 个，跳过已登记 1 个，失败 1 个。失败示例：/games/bad（boom）");
     // Re-scan after registering keeps the previous note.
-    expect(mockedApi.mock.calls.filter(([p]) => p === "/admin/scan").length).toBe(2);
+    expect(mockedApi.mock.calls.filter(([p]) => p === "/admin/scan/jobs").length).toBe(2);
 
     // Empty scan result warning and empty state.
     candidates = [];
@@ -461,11 +476,11 @@ describe("AdminGamesView", () => {
         return info({ s3_configured: true, s3_bucket: "game-bucket", s3_prefix: "prefix" }) as any;
       }
       if (path.startsWith("/admin/games/query")) return adminQuery(path, []) as any;
-      if (path === "/admin/scan" && opts?.method === "POST") {
-        if (opts.body.prefix === "empty") return { candidates: [] } as any;
-        return {
-          candidates: [candidate({ path: "s3://game-bucket/prefix/a", name: "S3 Game", engine: "mz", already: false, storage_kind: "s3" })],
-        } as any;
+      if (path === "/admin/scan/jobs" && opts?.method === "POST") {
+        if (opts.body.prefix === "empty") return scanJob([]) as any;
+        return scanJob([
+          candidate({ path: "s3://game-bucket/prefix/a", name: "S3 Game", engine: "mz", already: false, storage_kind: "s3" }),
+        ]) as any;
       }
       throw new Error("unexpected " + path);
     });
@@ -489,7 +504,7 @@ describe("AdminGamesView", () => {
       .find((b) => b.text().includes("扫描对象存储"))!
       .trigger("click");
     await flushPromises();
-    expect(mockedApi).toHaveBeenCalledWith("/admin/scan", { method: "POST", body: { source: "s3", prefix: "other" } });
+    expect(mockedApi).toHaveBeenCalledWith("/admin/scan/jobs", { method: "POST", body: { source: "s3", prefix: "other" } });
     expect(success).toHaveBeenCalledWith("找到 1 个游戏，其中 1 个可以登记");
     expect(wrapper.text()).toContain("对象路径");
     expect(wrapper.text()).toContain("S3");
@@ -722,6 +737,54 @@ describe("AdminGamesView", () => {
     await flushPromises();
     expect(errorToast).toHaveBeenCalledWith("无法连接服务器，请检查网络或服务是否运行");
     expect(wrapper.text()).toContain("game2.zip");
+  });
+
+  it("polls background scan jobs and reports missing registered games", async () => {
+    const success = vi.spyOn(ElMessage, "success").mockImplementation(msg);
+    const games = [game({ id: 1, name: "Alpha" })];
+    let polls = 0;
+    mockedApi.mockImplementation(async (path: string, opts?: any) => {
+      if (path === "/admin/info") return info() as any;
+      if (path === "/admin/storage-backends") return { backends: [], primary_backend_id: 0 } as any;
+      if (path.startsWith("/admin/games/query")) return adminQuery(path, games) as any;
+      if (path === "/admin/scan/jobs" && opts?.method === "POST") {
+        return {
+          job: {
+            id: "job1",
+            status: "running",
+            scanned: 2,
+            found: 0,
+            started_at: 0,
+            candidates: [],
+            missing: [],
+          },
+        } as any;
+      }
+      if (path === "/admin/scan/jobs/job1") {
+        polls++;
+        return scanJob(
+          [candidate({ path: "/games/alpha", name: "Alpha", already: true })],
+          [{ id: 1, name: "Alpha", key: "alpha", root_path: "/games/alpha" }]
+        ) as any;
+      }
+      throw new Error("unexpected " + path);
+    });
+    const wrapper = mount(AdminGamesView, { global: globalConfig });
+    await flushPromises();
+    await wrapper
+      .findAll(".root-chip")
+      .find((c) => c.text().includes("/games"))!
+      .trigger("click");
+    await flushPromises();
+    expect(wrapper.text()).toContain("正在扫描");
+    expect(wrapper.text()).toContain("已检查 2 项");
+    await new Promise((resolve) => setTimeout(resolve, 420));
+    await flushPromises();
+    expect(polls).toBe(1);
+    expect(success).toHaveBeenCalledWith("找到 1 个游戏，其中 0 个可以登记");
+    expect(wrapper.text()).toContain("以下 1 个已登记游戏的源在本次扫描范围内未找到");
+    expect(wrapper.text()).toContain("Alpha");
+    expect(wrapper.text()).toContain("已登记");
   });
 
   it("shows empty and error states for games list", async () => {

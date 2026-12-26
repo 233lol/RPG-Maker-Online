@@ -433,6 +433,7 @@ export interface Candidate {
   icon_path: string;
   has_icon: boolean;
   already: boolean;
+  changed?: boolean;
   game_id?: number;
   game_key?: string;
   directory: string;
@@ -690,6 +691,30 @@ export interface StorageBrowseResult {
 
 export interface GameListResponse {
   games: GameSummary[];
+}
+
+export interface GameScanMissing {
+  id: number;
+  name: string;
+  key: string;
+  storage_kind?: string;
+  root_path?: string;
+}
+
+export interface GameScanJob {
+  id: string;
+  status: "running" | "done" | "failed" | "canceled" | string;
+  source?: string;
+  path?: string;
+  prefix?: string;
+  backend_id?: number;
+  scanned: number;
+  found: number;
+  started_at: number;
+  finished_at?: number;
+  candidates: Candidate[];
+  missing: GameScanMissing[];
+  error?: string;
 }
 
 export interface AdminGameQueryResponse extends GameListResponse {

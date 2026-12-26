@@ -580,6 +580,8 @@ func (a *App) clearRuntimeJobsAfterRestore() {
 	a.archiveUploadJobs = map[string]*archiveUploadJob{}
 	a.archiveUploadHistory = nil
 	a.archiveUploadMu.Unlock()
+
+	a.cancelAllGameScanJobs()
 }
 
 func schemaColumns(ctx context.Context, q interface {

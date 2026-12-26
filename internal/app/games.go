@@ -27,6 +27,7 @@ type GameCandidate struct {
 	IconPath           string `json:"icon_path"`
 	HasIcon            bool   `json:"has_icon"`
 	Already            bool   `json:"already"`
+	Changed            bool   `json:"changed,omitempty"`
 	GameID             int64  `json:"game_id,omitempty"`
 	GameKey            string `json:"game_key,omitempty"`
 	Directory          string `json:"directory"`
@@ -522,6 +523,13 @@ func skipScanDirName(name string) bool {
 
 // ScanGames looks for MV/MZ games in a directory tree, at most two levels deep.
 func (a *App) ScanGames(rootPath string) ([]GameCandidate, error) {
+	return a.scanGamesContext(context.Background(), rootPath, nil)
+}
+
+// scanGamesContext scans a directory tree for games. The optional progress
+// callback receives the number of visited entries and detected candidates so
+// background jobs can report progress; ctx cancels the walk.
+func (a *App) scanGamesContext(ctx context.Context, rootPath string, progress func(scanned, found int)) ([]GameCandidate, error) {
 	root, err := canonicalPath(rootPath)
 	if err != nil {
 		return nil, errors.New("目录不存在")
@@ -538,7 +546,16 @@ func (a *App) ScanGames(rootPath string) ([]GameCandidate, error) {
 	}
 	out := []GameCandidate{}
 	seen := map[string]bool{}
+	scanned := 0
+	found := 0
 	err = filepath.WalkDir(root, func(p string, d fs.DirEntry, walkErr error) error {
+		if err := ctx.Err(); err != nil {
+			return err
+		}
+		scanned++
+		if progress != nil && scanned%16 == 0 {
+			progress(scanned, found)
+		}
 		if walkErr != nil {
 			return nil
 		}
@@ -564,6 +581,7 @@ func (a *App) ScanGames(rootPath string) ([]GameCandidate, error) {
 				if !seen[c.Path] {
 					seen[c.Path] = true
 					out = append(out, c)
+					found++
 				}
 				return filepath.SkipDir
 			}
@@ -580,11 +598,59 @@ func (a *App) ScanGames(rootPath string) ([]GameCandidate, error) {
 			if !seen[c.Path] {
 				seen[c.Path] = true
 				out = append(out, c)
+				found++
 			}
 		}
 		return nil
 	})
-	return out, err
+	if progress != nil {
+		progress(scanned, found)
+	}
+	if err != nil {
+		if ctxErr := ctx.Err(); ctxErr != nil {
+			return nil, ctxErr
+		}
+		return nil, err
+	}
+	return out, nil
+}
+
+// resolveLocalBackendScanTarget validates a local backend scan target and
+// returns the resolved directory to scan.
+func (a *App) resolveLocalBackendScanTarget(backendID int64, targetPath string) (string, *localBackendTarget, error) {
+	target, err := a.resolveLocalBackendTarget(backendID)
+	if err != nil {
+		return "", nil, err
+	}
+	search := target.rootPath
+	if raw := strings.TrimSpace(targetPath); raw != "" {
+		if filepath.IsAbs(normalizeLocalPathInput(raw)) {
+			search = raw
+		} else {
+			search = filepath.Join(target.rootPath, filepath.FromSlash(normalizeExtensionPath(raw)))
+		}
+		if _, ok := relativeWithinRoot(target.rootPath, search); !ok {
+			return "", nil, errors.New("扫描目录必须位于该本地存储后端根目录内")
+		}
+	}
+	resolved, err := canonicalPath(search)
+	if err != nil {
+		return "", nil, fmt.Errorf("无法访问目录：%v", err)
+	}
+	st, err := os.Stat(resolved)
+	if err != nil {
+		if _, rootErr := os.Stat(target.rootPath); rootErr != nil {
+			return "", nil, fmt.Errorf("%w: %v", errStorageUnavailable, rootErr)
+		}
+		if errors.Is(err, fs.ErrNotExist) || errors.Is(err, os.ErrNotExist) {
+			return "", nil, errors.New("目录不存在")
+		}
+		return "", nil, fmt.Errorf("%w: %v", errStorageUnavailable, err)
+	}
+	if !st.IsDir() {
+		return "", nil, errors.New("不是目录")
+	}
+	return resolved, target, nil
 }
 
 const s3ScanWorkers = 8
@@ -598,23 +664,26 @@ func (a *App) ScanS3Games(prefix string) ([]GameCandidate, error) {
 // configured prefix) up to two directory levels deep for MV/MZ games and
 // archives. backendID 0 selects the environment-configured S3 backend.
 func (a *App) ScanS3BackendGames(backendID int64, prefix string) ([]GameCandidate, error) {
+	return a.scanS3BackendGamesContext(context.Background(), backendID, prefix, nil)
+}
+
+func (a *App) scanS3BackendGamesContext(parent context.Context, backendID int64, prefix string, progress func(scanned, found int)) ([]GameCandidate, error) {
 	target, err := a.resolveS3Target(backendID)
 	if err != nil {
 		return nil, err
 	}
-	return a.scanS3TargetGames(target, prefix)
+	return a.scanS3TargetGamesContext(parent, target, prefix, progress)
 }
 
-func (a *App) scanS3TargetGames(target *s3Target, prefix string) ([]GameCandidate, error) {
-	// A read-only scan must not evict hot serving caches for running games.
-	// Clearing negative lookups lets newly added objects be discovered.
-	target.svc.clearMissingCache()
+// resolveS3ScanPrefix validates and normalizes an S3 scan prefix against the
+// target's configured default prefix.
+func resolveS3ScanPrefix(target *s3Target, prefix string) (string, error) {
 	cfgPrefix := target.defaultPrefix
 	raw := strings.TrimSpace(prefix)
 	if strings.HasPrefix(strings.ToLower(raw), "s3://") {
 		bucket, p, ok := parseS3Ref(raw)
 		if !ok || !strings.EqualFold(bucket, target.bucket) {
-			return nil, errors.New("对象存储地址无效或与配置的桶不一致")
+			return "", errors.New("对象存储地址无效或与配置的桶不一致")
 		}
 		raw = p
 	}
@@ -623,11 +692,26 @@ func (a *App) scanS3TargetGames(target *s3Target, prefix string) ([]GameCandidat
 		if prefix == "" {
 			prefix = cfgPrefix
 		} else if prefix != cfgPrefix && !strings.HasPrefix(prefix, cfgPrefix+"/") {
-			return nil, errors.New("扫描前缀必须位于 RMO_S3_PREFIX 范围内")
+			return "", errors.New("扫描前缀必须位于 RMO_S3_PREFIX 范围内")
 		}
 	}
+	return prefix, nil
+}
+
+func (a *App) scanS3TargetGames(target *s3Target, prefix string) ([]GameCandidate, error) {
+	return a.scanS3TargetGamesContext(context.Background(), target, prefix, nil)
+}
+
+func (a *App) scanS3TargetGamesContext(parent context.Context, target *s3Target, prefix string, progress func(scanned, found int)) ([]GameCandidate, error) {
+	// A read-only scan must not evict hot serving caches for running games.
+	// Clearing negative lookups lets newly added objects be discovered.
+	target.svc.clearMissingCache()
+	prefix, err := resolveS3ScanPrefix(target, prefix)
+	if err != nil {
+		return nil, err
+	}
 	bucket := target.bucket
-	ctx, cancel := context.WithTimeout(context.Background(), 60*time.Second)
+	ctx, cancel := scanContextWithTimeout(parent, 60*time.Second)
 	defer cancel()
 	type scanNodeResult struct {
 		candidate GameCandidate
@@ -763,11 +847,13 @@ func (a *App) scanS3TargetGames(target *s3Target, prefix string) ([]GameCandidat
 	out := []GameCandidate{}
 	seen := map[string]bool{}
 	pending := []string{prefix}
+	scanned := 0
 	for depth := 0; depth <= 2 && len(pending) > 0; depth++ {
 		results, err := runLevel(pending, depth)
 		if err != nil {
 			return nil, err
 		}
+		scanned += len(pending)
 		var next []string
 		for _, res := range results {
 			if res.err != nil {
@@ -809,6 +895,9 @@ func (a *App) scanS3TargetGames(target *s3Target, prefix string) ([]GameCandidat
 			}
 		}
 		pending = next
+		if progress != nil {
+			progress(scanned, len(out))
+		}
 	}
 	sort.Slice(out, func(i, j int) bool { return out[i].Path < out[j].Path })
 	return out, nil
@@ -817,39 +906,15 @@ func (a *App) scanS3TargetGames(target *s3Target, prefix string) ([]GameCandidat
 // ScanLocalBackendGames scans a configured local-directory backend (optionally
 // a subdirectory relative to its root, or an absolute path inside the root).
 func (a *App) ScanLocalBackendGames(backendID int64, targetPath string) ([]GameCandidate, error) {
-	target, err := a.resolveLocalBackendTarget(backendID)
+	resolved, target, err := a.resolveLocalBackendScanTarget(backendID, targetPath)
 	if err != nil {
 		return nil, err
 	}
-	search := target.rootPath
-	if raw := strings.TrimSpace(targetPath); raw != "" {
-		if filepath.IsAbs(normalizeLocalPathInput(raw)) {
-			search = raw
-		} else {
-			search = filepath.Join(target.rootPath, filepath.FromSlash(normalizeExtensionPath(raw)))
-		}
-		if _, ok := relativeWithinRoot(target.rootPath, search); !ok {
-			return nil, errors.New("扫描目录必须位于该本地存储后端根目录内")
-		}
-	}
-	resolved, err := canonicalPath(search)
-	if err != nil {
-		return nil, fmt.Errorf("无法访问目录：%v", err)
-	}
-	st, err := os.Stat(resolved)
-	if err != nil {
-		if _, rootErr := os.Stat(target.rootPath); rootErr != nil {
-			return nil, fmt.Errorf("%w: %v", errStorageUnavailable, rootErr)
-		}
-		if errors.Is(err, fs.ErrNotExist) || errors.Is(err, os.ErrNotExist) {
-			return nil, errors.New("目录不存在")
-		}
-		return nil, fmt.Errorf("%w: %v", errStorageUnavailable, err)
-	}
-	if !st.IsDir() {
-		return nil, errors.New("不是目录")
-	}
-	cands, err := a.ScanGames(resolved)
+	return a.scanLocalBackendGamesResolved(context.Background(), resolved, target, nil)
+}
+
+func (a *App) scanLocalBackendGamesResolved(ctx context.Context, resolved string, target *localBackendTarget, progress func(scanned, found int)) ([]GameCandidate, error) {
+	cands, err := a.scanGamesContext(ctx, resolved, progress)
 	if err != nil {
 		return nil, err
 	}
@@ -863,6 +928,10 @@ func (a *App) ScanLocalBackendGames(backendID int64, targetPath string) ([]GameC
 // ScanSMBBackendGames scans an SMB backend's base path (and optional
 // subdirectory) up to two directory levels deep for MV/MZ games and archives.
 func (a *App) ScanSMBBackendGames(backendID int64, rel string) ([]GameCandidate, error) {
+	return a.scanSMBBackendGamesContext(context.Background(), backendID, rel, nil)
+}
+
+func (a *App) scanSMBBackendGamesContext(parent context.Context, backendID int64, rel string, progress func(scanned, found int)) ([]GameCandidate, error) {
 	target, err := a.resolveSMBTarget(backendID)
 	if err != nil {
 		return nil, err
@@ -877,16 +946,24 @@ func (a *App) ScanSMBBackendGames(backendID int64, rel string) ([]GameCandidate,
 	} else {
 		rel = strings.Trim(normalizeExtensionPath(raw), "/")
 	}
-	ctx, cancel := context.WithTimeout(context.Background(), 60*time.Second)
+	ctx, cancel := scanContextWithTimeout(parent, 60*time.Second)
 	defer cancel()
 	out := []GameCandidate{}
 	seen := map[string]bool{}
 	pending := []string{rel}
+	scanned := 0
 	for depth := 0; depth <= 2 && len(pending) > 0; depth++ {
 		next := []string{}
 		for _, node := range pending {
 			if err := ctx.Err(); err != nil {
+				if ctxErr := parent.Err(); ctxErr != nil {
+					return nil, ctxErr
+				}
 				return nil, fmt.Errorf("%w: %v", errStorageUnavailable, err)
+			}
+			scanned++
+			if progress != nil {
+				progress(scanned, len(out))
 			}
 			if c, ok := a.buildSMBGameCandidate(ctx, target, node); ok {
 				if !seen[c.Path] {
@@ -924,6 +1001,9 @@ func (a *App) ScanSMBBackendGames(backendID int64, rel string) ([]GameCandidate,
 			}
 		}
 		pending = next
+	}
+	if progress != nil {
+		progress(scanned, len(out))
 	}
 	sort.Slice(out, func(i, j int) bool { return out[i].Path < out[j].Path })
 	return out, nil

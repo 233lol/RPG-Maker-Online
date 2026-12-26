@@ -301,4 +301,11 @@ export const enAdmin: Record<string, string> = {
   升序: "Ascending",
   降序: "Descending",
   "试试调整搜索关键词或筛选条件。": "Try adjusting the search keywords or filters.",
+  "正在扫描… 已检查 {scanned} 项，发现 {found} 个游戏": "Scanning… checked {scanned} items, found {found} games",
+  取消扫描: "Cancel scan",
+  已取消扫描: "Scan cancelled",
+  取消扫描失败: "Failed to cancel scan",
+  "以下 {n} 个已登记游戏的源在本次扫描范围内未找到，可能已被移动或删除：":
+    "{n} registered games were not found in the scanned scope and may have been moved or deleted:",
+  源已变化: "Source changed",
 };
