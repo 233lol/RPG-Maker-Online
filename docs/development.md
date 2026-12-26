@@ -48,8 +48,10 @@
 │  │  ├─ compat.go                           缺失模块兼容诊断与单游戏运行配置
 │  │  ├─ batch_ops.go                        存档/快照批量删除与导出
 │  │  ├─ local_import.go                     原目录 save/ 只读导入
+│  │  ├─ security_headers.go                 统一安全响应头（CSP / HSTS / Permissions-Policy）
+│  │  ├─ logging.go / observability.go / metrics.go  结构化日志、访问日志与 Prometheus 指标
 │  │  ├─ app_test.go / saves_meta_test.go   Go 单元/集成测试
-│  └─ packfmt / savemeta / clientip / localpath / diskfree / quickack / singleflight
+│  └─ packfmt / savemeta / clientip / localpath / diskfree / quickack / singleflight / lrucache / ratelimit
 ├─ web/
 │  ├─ admin/                           Vue 3 + Element Plus 管理端
 │  │  └─ public/                       manifest、Service Worker、PWA 图标

@@ -410,7 +410,7 @@ func (a *App) handleLoginTOTP(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	ipKey, _ := loginLimitKeys(a.clientIP(r), "")
-	if locked, retry := a.loginBlocked(ipKey); locked {
+	if locked, retry := a.loginLimit.Blocked(ipKey); locked {
 		w.Header().Set("Retry-After", strconv.Itoa(retry))
 		writeError(w, 429, "登录尝试过于频繁，请稍后再试")
 		return
@@ -438,7 +438,7 @@ func (a *App) handleLoginTOTP(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	_, accountKey := loginLimitKeys(a.clientIP(r), u.Username)
-	if locked, retry := a.loginBlocked(accountKey); locked {
+	if locked, retry := a.loginLimit.Blocked(accountKey); locked {
 		w.Header().Set("Retry-After", strconv.Itoa(retry))
 		writeError(w, 429, "登录尝试过于频繁，请稍后再试")
 		return
@@ -453,7 +453,7 @@ func (a *App) handleLoginTOTP(w http.ResponseWriter, r *http.Request) {
 	if err != nil {
 		switch {
 		case errors.Is(err, errTOTPCodeInvalid):
-			a.recordLoginFailures(ipKey, accountKey)
+			a.recordLoginFailure(ipKey, accountKey)
 			a.audit(r, &u, u.Username, "login_failed", "两步验证码错误")
 			writeError(w, 401, "两步验证码不正确")
 		case errors.Is(err, errTOTPChallengeInvalid):
@@ -468,7 +468,7 @@ func (a *App) handleLoginTOTP(w http.ResponseWriter, r *http.Request) {
 		}
 		return
 	}
-	a.clearLoginKeys(ipKey, accountKey)
+	a.loginLimit.Clear(ipKey, accountKey)
 	a.startManagerSession(w, r, userID)
 	detail := requestUserAgent(r) + "（两步验证）"
 	if usedRecovery {

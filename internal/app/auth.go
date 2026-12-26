@@ -281,119 +281,18 @@ func (a *App) startManagerSession(w http.ResponseWriter, r *http.Request, userID
 	a.setSessionCookie(w, tok, int(a.cfg.sessionTTL().Seconds()))
 }
 
-const maxLoginAttemptEntries = 10000
-
-type loginAttempt struct {
-	fails       int
-	last        time.Time
-	lockedUntil time.Time
-}
-
-// loginBlocked reports whether the IP currently has a temporary login lockout.
-func (a *App) loginBlocked(key string) (bool, int) {
-	a.loginMu.Lock()
-	defer a.loginMu.Unlock()
-	at := a.loginAttempts[key]
-	if at == nil || at.lockedUntil.IsZero() {
-		return false, 0
-	}
-	now := time.Now()
-	if !now.Before(at.lockedUntil) {
-		delete(a.loginAttempts, key)
-		return false, 0
-	}
-	retry := int(at.lockedUntil.Sub(now) / time.Second)
-	if at.lockedUntil.Sub(now)%time.Second != 0 {
-		retry++
-	}
-	if retry < 1 {
-		retry = 1
-	}
-	return true, retry
-}
-
-func (a *App) recordLoginFailure(key string) {
-	if a.cfg.LoginMaxFails <= 0 {
-		return
-	}
-	lockMinutes := a.cfg.LoginLockMinutes
-	if lockMinutes < 1 {
-		lockMinutes = 5
-	}
-	lockFor := time.Duration(lockMinutes) * time.Minute
-	now := time.Now()
-	a.loginMu.Lock()
-	defer a.loginMu.Unlock()
-	if a.loginAttempts == nil {
-		a.loginAttempts = map[string]*loginAttempt{}
-	}
-	if len(a.loginAttempts) > 2000 {
-		for k, v := range a.loginAttempts {
-			if now.After(v.lockedUntil) && now.Sub(v.last) > lockFor {
-				delete(a.loginAttempts, k)
-			}
-		}
-	}
-	at := a.loginAttempts[key]
-	if at == nil {
-		// Keep the in-memory throttle map bounded even under a flood of
-		// randomly generated usernames/IPs. Existing buckets keep counting.
-		if len(a.loginAttempts) >= maxLoginAttemptEntries {
-			return
-		}
-		at = &loginAttempt{}
-		a.loginAttempts[key] = at
-	} else if !at.lockedUntil.IsZero() || now.Sub(at.last) > lockFor {
-		at.fails = 0
-		at.lockedUntil = time.Time{}
-	}
-	at.fails++
-	at.last = now
-	if at.fails >= a.cfg.LoginMaxFails {
-		at.lockedUntil = now.Add(lockFor)
-		at.fails = 0
-	}
-}
-
-func (a *App) clearLoginAttempts(key string) {
-	a.loginMu.Lock()
-	delete(a.loginAttempts, key)
-	a.loginMu.Unlock()
-}
-
+// loginLimitKeys derives the two throttle keys: the client IP and the
+// normalized account name. Empty inputs produce empty keys, which limiters skip.
 func loginLimitKeys(ip, username string) (string, string) {
 	return "ip:" + ip, "acct:" + strings.ToLower(strings.TrimSpace(username))
 }
 
-func (a *App) loginBlockedAny(keys ...string) (bool, int) {
-	best := 0
-	for _, key := range keys {
-		if key == "" {
-			continue
-		}
-		if locked, retry := a.loginBlocked(key); locked {
-			if retry > best {
-				best = retry
-			}
-		}
+func (a *App) recordLoginFailure(keys ...string) {
+	minutes := a.cfg.LoginLockMinutes
+	if minutes < 1 {
+		minutes = 5
 	}
-	return best > 0, best
-}
-
-func (a *App) recordLoginFailures(keys ...string) {
-	for _, key := range keys {
-		if key != "" {
-			a.recordLoginFailure(key)
-		}
-	}
-}
-
-func (a *App) clearLoginKeys(keys ...string) {
-	for _, key := range keys {
-		if key != "" {
-			a.clearLoginAttempts(key)
-		}
-	}
+	a.loginLimit.RecordFailure(a.cfg.LoginMaxFails, time.Duration(minutes)*time.Minute, keys...)
 }
 
 func (a *App) handleLogin(w http.ResponseWriter, r *http.Request) {
@@ -412,14 +311,14 @@ func (a *App) handleLogin(w http.ResponseWriter, r *http.Request) {
 	}
 	username := strings.TrimSpace(req.Username)
 	ipKey, accountKey := loginLimitKeys(a.clientIP(r), username)
-	if locked, retry := a.loginBlockedAny(ipKey, accountKey); locked {
+	if locked, retry := a.loginLimit.Blocked(ipKey, accountKey); locked {
 		w.Header().Set("Retry-After", strconv.Itoa(retry))
 		writeError(w, 429, "登录尝试过于频繁，请稍后再试")
 		return
 	}
 	u, err := a.store.GetUserByUsername(username)
 	if err != nil || !verifyPassword(req.Password, u.PasswordHash) {
-		a.recordLoginFailures(ipKey, accountKey)
+		a.recordLoginFailure(ipKey, accountKey)
 		a.audit(r, nil, username, "login_failed", "用户名或密码错误")
 		writeError(w, 401, "用户名或密码错误")
 		return
@@ -435,7 +334,7 @@ func (a *App) handleLogin(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if totp.Enabled && totp.Secret != "" {
-		a.clearLoginKeys(ipKey, accountKey)
+		a.loginLimit.Clear(ipKey, accountKey)
 		challenge := randomToken(32)
 		if err := a.store.CreateLoginChallenge(sha256hex(challenge), u.ID, loginChallengeTTL); err != nil {
 			writeError(w, 500, "创建登录验证失败")
@@ -444,7 +343,7 @@ func (a *App) handleLogin(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, 200, map[string]any{"totp_required": true, "challenge": challenge})
 		return
 	}
-	a.clearLoginKeys(ipKey, accountKey)
+	a.loginLimit.Clear(ipKey, accountKey)
 	a.startManagerSession(w, r, u.ID)
 	a.audit(r, &u, u.Username, "login", requestUserAgent(r))
 	writeJSON(w, 200, map[string]any{"user": u})
@@ -535,55 +434,6 @@ func (a *App) handleMe(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, 200, map[string]any{"user": u})
 }
 
-const registerRateWindow = time.Hour
-
-const maxRegisterRateEntries = 5000
-
-// reserveRegistration records a registration attempt for ip and reports whether
-// the per-IP hourly limit has been exceeded. The returned retry value is in
-// seconds when limited.
-func (a *App) reserveRegistration(ip string) (bool, int) {
-	if a.cfg.RegisterMaxPerHour <= 0 {
-		return false, 0
-	}
-	if ip == "" {
-		ip = "unknown"
-	}
-	now := time.Now()
-	cutoff := now.Add(-registerRateWindow)
-	a.registerMu.Lock()
-	defer a.registerMu.Unlock()
-	if a.registerAttempts == nil {
-		a.registerAttempts = map[string][]time.Time{}
-	}
-	if len(a.registerAttempts) > 2000 {
-		for key, times := range a.registerAttempts {
-			if len(times) == 0 || !times[len(times)-1].After(cutoff) {
-				delete(a.registerAttempts, key)
-			}
-		}
-	}
-	kept := a.registerAttempts[ip][:0]
-	for _, at := range a.registerAttempts[ip] {
-		if at.After(cutoff) {
-			kept = append(kept, at)
-		}
-	}
-	if len(kept) >= a.cfg.RegisterMaxPerHour {
-		a.registerAttempts[ip] = kept
-		retry := int(kept[0].Add(registerRateWindow).Sub(now)/time.Second) + 1
-		if retry < 1 {
-			retry = 1
-		}
-		return true, retry
-	}
-	if len(a.registerAttempts[ip]) == 0 && len(a.registerAttempts) >= maxRegisterRateEntries {
-		return false, 0
-	}
-	a.registerAttempts[ip] = append(kept, now)
-	return false, 0
-}
-
 func (a *App) handleRegister(w http.ResponseWriter, r *http.Request) {
 	if !a.cfg.AllowOpenRegistr {
 		writeError(w, 403, "未开放注册")
@@ -618,7 +468,7 @@ func (a *App) handleRegister(w http.ResponseWriter, r *http.Request) {
 		writeError(w, 400, msg)
 		return
 	}
-	if limited, retry := a.reserveRegistration(a.clientIP(r)); limited {
+	if limited, retry := a.registerLimit.Reserve(a.clientIP(r)); limited {
 		w.Header().Set("Retry-After", strconv.Itoa(retry))
 		writeError(w, 429, "注册过于频繁，请稍后再试")
 		return

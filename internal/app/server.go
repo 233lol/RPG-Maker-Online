@@ -15,6 +15,7 @@ import (
 	"time"
 
 	"rpgmaker-online/internal/gamemeta"
+	"rpgmaker-online/internal/ratelimit"
 )
 
 type App struct {
@@ -30,10 +31,8 @@ type App struct {
 	spaMu                  sync.RWMutex
 	spaAssets              map[string]spaAsset
 	indexAsset             spaAsset
-	loginMu                sync.Mutex
-	loginAttempts          map[string]*loginAttempt
-	registerMu             sync.Mutex
-	registerAttempts       map[string][]time.Time
+	loginLimit             *ratelimit.LoginLimiter
+	registerLimit          *ratelimit.RegisterLimiter
 	s3                     *s3Service
 	backupS3               *s3Service
 	backendsMu             sync.RWMutex
@@ -132,9 +131,8 @@ func (a *App) invalidateBootCache(userID, gameID int64) {
 
 func (a *App) clearCaches() {
 	a.clearGameCaches()
-	a.loginMu.Lock()
-	a.loginAttempts = map[string]*loginAttempt{}
-	a.loginMu.Unlock()
+	a.loginLimit.Reset()
+	a.registerLimit.Reset()
 }
 
 func NewApp(cfg Config, store *Store) (*App, error) {
@@ -150,8 +148,8 @@ func NewApp(cfg Config, store *Store) (*App, error) {
 		bootCache:             newLRUCache[bootCacheKey, bootCacheEntry](0, bootCacheMaxTotal, ttl),
 		cheatFS:               cheatFS,
 		cheatEmbedded:         cheatEmbedded,
-		loginAttempts:         map[string]*loginAttempt{},
-		registerAttempts:      map[string][]time.Time{},
+		loginLimit:            ratelimit.NewLoginLimiter(),
+		registerLimit:         ratelimit.NewRegisterLimiter(cfg.RegisterMaxPerHour),
 		uploadJobs:            map[int64]*s3UploadJob{},
 		packCache:             newPackRuntimeCache(cfg),
 		primaryCache:          newPrimaryCacheStore(filepath.Join(cfg.DataDir, "primary-cache")),

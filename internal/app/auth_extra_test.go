@@ -4,7 +4,6 @@ import (
 	"net/http/httptest"
 	"strings"
 	"testing"
-	"time"
 )
 
 func TestPasswordPolicyAndHashing(t *testing.T) {
@@ -105,27 +104,7 @@ func TestOriginUsernameAndUserAgentHelpers(t *testing.T) {
 	}
 }
 
-func TestLoginBlockedExpiryAndRetry(t *testing.T) {
-	app := &App{loginAttempts: map[string]*loginAttempt{}}
-	if blocked, retry := app.loginBlocked("1.2.3.4"); blocked || retry != 0 {
-		t.Fatalf("unknown IP blocked=%v retry=%d", blocked, retry)
-	}
-	app.loginAttempts["expired"] = &loginAttempt{lockedUntil: time.Now().Add(-time.Second)}
-	if blocked, retry := app.loginBlocked("expired"); blocked || retry != 0 {
-		t.Fatalf("expired lock blocked=%v retry=%d", blocked, retry)
-	}
-	if _, ok := app.loginAttempts["expired"]; ok {
-		t.Fatal("expired login attempt entry was not removed")
-	}
-	app.loginAttempts["active"] = &loginAttempt{lockedUntil: time.Now().Add(1500 * time.Millisecond)}
-	blocked, retry := app.loginBlocked("active")
-	if !blocked || retry < 1 || retry > 2 {
-		t.Fatalf("active lock blocked=%v retry=%d", blocked, retry)
-	}
-	app.loginAttempts["zero"] = &loginAttempt{}
-	if blocked, retry := app.loginBlocked("zero"); blocked || retry != 0 {
-		t.Fatalf("unlocked attempt blocked=%v retry=%d", blocked, retry)
-	}
+func TestRandomTokenLength(t *testing.T) {
 	if tok := randomToken(32); len(tok) != 43 {
 		t.Fatalf("randomToken(32) length = %d", len(tok))
 	}
