@@ -64,6 +64,34 @@ function game(overrides: Partial<GameSummary> = {}): GameSummary {
   };
 }
 
+// Emulates the server-side admin game query enough for the access filter used
+// by the component tests (search/sort/pagination are covered by Go tests).
+function adminQuery(path: string, games: GameSummary[]) {
+  const url = new URL(path, "http://localhost");
+  const access = url.searchParams.get("access") || "all";
+  const q = (url.searchParams.get("q") || "").toLowerCase();
+  const filtered = games.filter((g) => {
+    if (access !== "all" && (g.access_mode || "public") !== access) return false;
+    if (!q) return true;
+    return [g.name, g.title, g.tags, g.developer || "", g.publisher || "", g.key].join("\n").toLowerCase().includes(q);
+  });
+  const restricted = games.filter((g) => g.access_mode === "restricted").length;
+  const tags = [...new Set(games.flatMap((g) => (g.tags || "").split(/[,\s]+/).filter(Boolean)))];
+  return {
+    games: filtered,
+    total: filtered.length,
+    total_all: games.length,
+    page: 1,
+    page_size: 20,
+    counts: { all: games.length, public: games.length - restricted, restricted },
+    tags,
+    sort: "name",
+    order: "asc",
+    query: q,
+    has_filter: !!q,
+  };
+}
+
 function candidate(overrides: Partial<Candidate> = {}): Candidate {
   return {
     path: "/games/alpha",
@@ -122,7 +150,7 @@ describe("AdminGamesView", () => {
       const method = opts?.method || "GET";
       if (path === "/admin/info") return info() as any;
       if (path === "/admin/storage-backends") return { backends: [], primary_backend_id: 0 } as any;
-      if (path === "/games") return { games } as any;
+      if (path.startsWith("/admin/games/query")) return adminQuery(path, games) as any;
       if (path === "/games/1" && method === "PATCH") {
         games = games.map((g) => (g.id === 1 ? { ...g, ...opts.body } : g));
         return { ok: true } as any;
@@ -287,13 +315,13 @@ describe("AdminGamesView", () => {
     expect(tables().length).toBeGreaterThan(0);
 
     // Refresh button reloads games.
-    const before = mockedApi.mock.calls.filter(([p]) => p === "/games").length;
+    const before = mockedApi.mock.calls.filter(([p]) => p.startsWith("/admin/games/query")).length;
     await wrapper
       .findAll("button")
       .find((b) => b.text().trim() === "刷新")!
       .trigger("click");
     await flushPromises();
-    expect(mockedApi.mock.calls.filter(([p]) => p === "/games").length).toBe(before + 1);
+    expect(mockedApi.mock.calls.filter(([p]) => p.startsWith("/admin/games/query")).length).toBe(before + 1);
   });
 
   it("scans local/SMB/S3 sources, selects candidates and registers games", async () => {
@@ -310,7 +338,7 @@ describe("AdminGamesView", () => {
     mockedApi.mockImplementation(async (path: string, opts?: any) => {
       const method = opts?.method || "GET";
       if (path === "/admin/info") return info() as any;
-      if (path === "/games") return { games } as any;
+      if (path.startsWith("/admin/games/query")) return adminQuery(path, games) as any;
       if (path === "/admin/scan" && method === "POST") {
         lastScanBody = opts.body;
         return { candidates } as any;
@@ -432,7 +460,7 @@ describe("AdminGamesView", () => {
       if (path === "/admin/info") {
         return info({ s3_configured: true, s3_bucket: "game-bucket", s3_prefix: "prefix" }) as any;
       }
-      if (path === "/games") return { games: [] } as any;
+      if (path.startsWith("/admin/games/query")) return adminQuery(path, []) as any;
       if (path === "/admin/scan" && opts?.method === "POST") {
         if (opts.body.prefix === "empty") return { candidates: [] } as any;
         return {
@@ -485,7 +513,7 @@ describe("AdminGamesView", () => {
     mockedApi.mockImplementation(async (path: string, opts?: any) => {
       const method = opts?.method || "GET";
       if (path === "/admin/info") return info() as any;
-      if (path === "/games") return { games } as any;
+      if (path.startsWith("/admin/games/query")) return adminQuery(path, games) as any;
       if (path === "/admin/games/batch" && method === "POST") return { updated: 2 } as any;
       if (path === "/admin/restore" && method === "POST") return { ok: true } as any;
       throw new Error("unexpected " + method + " " + path);
@@ -595,7 +623,7 @@ describe("AdminGamesView", () => {
     const games: GameSummary[] = [];
     mockedApi.mockImplementation(async (path: string) => {
       if (path === "/admin/info") return info() as any;
-      if (path === "/games") return { games } as any;
+      if (path.startsWith("/admin/games/query")) return adminQuery(path, games) as any;
       if (path === "/admin/games/upload/job1") {
         pollCount++;
         if (pollCount === 1)
@@ -700,7 +728,7 @@ describe("AdminGamesView", () => {
     vi.spyOn(ElMessage, "error").mockImplementation(msg);
     mockedApi.mockImplementation(async (path: string) => {
       if (path === "/admin/info") return info() as any;
-      if (path === "/games") throw new Error("games down");
+      if (path.startsWith("/admin/games/query")) throw new Error("games down");
       throw new Error("unexpected " + path);
     });
     const wrapper = mount(AdminGamesView, { global: globalConfig });
@@ -710,7 +738,7 @@ describe("AdminGamesView", () => {
 
     mockedApi.mockImplementation(async (path: string) => {
       if (path === "/admin/info") throw new Error("info failed");
-      if (path === "/games") return { games: [] } as any;
+      if (path.startsWith("/admin/games/query")) return adminQuery(path, []) as any;
       throw new Error("unexpected " + path);
     });
     const empty = mount(AdminGamesView, { global: globalConfig });
@@ -721,7 +749,7 @@ describe("AdminGamesView", () => {
     // Retry loads games.
     mockedApi.mockImplementation(async (path: string) => {
       if (path === "/admin/info") return info() as any;
-      if (path === "/games") return { games: [game({ id: 1, name: "Recovered" })] } as any;
+      if (path.startsWith("/admin/games/query")) return adminQuery(path, [game({ id: 1, name: "Recovered" })]) as any;
       throw new Error("unexpected " + path);
     });
     await wrapper

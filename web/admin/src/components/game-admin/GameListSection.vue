@@ -1,10 +1,10 @@
 <script setup lang="ts">
-import { computed, onMounted, reactive, ref } from "vue";
+import { computed, onBeforeUnmount, onMounted, reactive, ref } from "vue";
 import { useRouter } from "vue-router";
 import { ElMessage, ElMessageBox } from "element-plus";
-import { Refresh, Delete, Monitor, VideoPlay, Warning } from "@element-plus/icons-vue";
+import { Refresh, Delete, Monitor, VideoPlay, Warning, Search } from "@element-plus/icons-vue";
 import { api } from "../../api";
-import type { GameListResponse, GameSummary } from "../../types";
+import type { AdminGameQueryResponse, GameSummary } from "../../types";
 import { t } from "../../i18n";
 import { formatBytes } from "../../format";
 
@@ -14,11 +14,34 @@ const games = ref<GameSummary[]>([]);
 const loadingGames = ref(true);
 const gamesError = ref("");
 const accessFilter = ref<"all" | "public" | "restricted">("all");
-const publicCount = computed(() => games.value.filter((g) => (g.access_mode || "public") !== "restricted").length);
-const restrictedCount = computed(() => games.value.length - publicCount.value);
-const filteredGames = computed(() =>
-  games.value.filter((g) => accessFilter.value === "all" || (g.access_mode || "public") === accessFilter.value)
+const query = ref("");
+const engineFilter = ref("all");
+const storageFilter = ref("all");
+const statusFilter = ref("all");
+const tagFilter = ref("");
+const sortKey = ref("name");
+const sortOrder = ref<"asc" | "desc">("asc");
+const page = ref(1);
+const pageSize = ref(20);
+const total = ref(0);
+const totalAll = ref(0);
+const totalPages = ref(1);
+const counts = ref({ all: 0, public: 0, restricted: 0 });
+const tagOptions = ref<string[]>([]);
+const filterResetKey = ref(0);
+const hasActiveFilter = computed(
+  () =>
+    query.value.trim() !== "" ||
+    engineFilter.value !== "all" ||
+    storageFilter.value !== "all" ||
+    statusFilter.value !== "all" ||
+    tagFilter.value !== ""
 );
+const showingFiltered = computed(() => hasActiveFilter.value || accessFilter.value !== "all");
+const publicCount = computed(() => counts.value.public);
+const restrictedCount = computed(() => counts.value.restricted);
+let searchTimer: ReturnType<typeof setTimeout> | null = null;
+let loadSeq = 0;
 const busyId = ref<number | null>(null);
 const failedIcons = ref<Record<number, boolean>>({});
 const selectedGameIds = ref<number[]>([]);
@@ -87,16 +110,98 @@ async function submitBatch() {
   }
 }
 
+function refreshAfterFilter() {
+  selectedGameIds.value = [];
+}
+
+function applyFilter() {
+  if (searchTimer) {
+    clearTimeout(searchTimer);
+    searchTimer = null;
+  }
+  page.value = 1;
+  refreshAfterFilter();
+  void loadGames(true);
+}
+
+function onSearchInput() {
+  if (searchTimer) clearTimeout(searchTimer);
+  searchTimer = setTimeout(() => {
+    searchTimer = null;
+    page.value = 1;
+    refreshAfterFilter();
+    void loadGames(true);
+  }, 250);
+}
+
+function onSearchEnter() {
+  if (searchTimer) {
+    clearTimeout(searchTimer);
+    searchTimer = null;
+  }
+  applyFilter();
+}
+
+function resetFilters() {
+  query.value = "";
+  engineFilter.value = "all";
+  storageFilter.value = "all";
+  statusFilter.value = "all";
+  tagFilter.value = "";
+  filterResetKey.value++;
+  applyFilter();
+}
+
+function onPageChange(p: number) {
+  if (p === page.value) return;
+  page.value = p;
+  selectedGameIds.value = [];
+  void loadGames(true);
+}
+
+function onPageSizeChange(size: number) {
+  pageSize.value = size;
+  page.value = 1;
+  selectedGameIds.value = [];
+  void loadGames(true);
+}
+
 async function loadGames(silent = false) {
+  const seq = ++loadSeq;
   if (!silent) loadingGames.value = true;
   gamesError.value = "";
   try {
-    const res = await api<GameListResponse>("/games");
+    const params = new URLSearchParams();
+    const q = query.value.trim();
+    if (q) params.set("q", q);
+    if (accessFilter.value !== "all") params.set("access", accessFilter.value);
+    if (engineFilter.value !== "all") params.set("engine", engineFilter.value);
+    if (storageFilter.value !== "all") params.set("storage", storageFilter.value);
+    if (statusFilter.value !== "all") params.set("status", statusFilter.value);
+    if (tagFilter.value) params.set("tag", tagFilter.value);
+    params.set("sort", sortKey.value);
+    params.set("order", sortOrder.value);
+    params.set("page", String(page.value));
+    params.set("page_size", String(pageSize.value));
+    const res = await api<AdminGameQueryResponse>(`/admin/games/query?${params.toString()}`);
+    if (seq !== loadSeq) return;
+    total.value = res.total;
+    totalAll.value = res.total_all;
+    totalPages.value = Math.max(1, Math.ceil(res.total / Math.max(1, res.page_size)));
+    counts.value = res.counts || { all: 0, public: 0, restricted: 0 };
+    tagOptions.value = res.tags || [];
+    if (res.games.length === 0 && res.total > 0 && page.value > totalPages.value) {
+      page.value = totalPages.value;
+      await loadGames(true);
+      return;
+    }
     games.value = res.games;
+    selectedGameIds.value = [];
   } catch (e: any) {
+    if (seq !== loadSeq) return;
     gamesError.value = e?.message || t("读取游戏列表失败");
   } finally {
-    loadingGames.value = false;
+    if (seq === loadSeq) loadingGames.value = false;
   }
 }
 
@@ -106,6 +211,7 @@ async function toggleEnabled(g: GameSummary, enabled: boolean) {
     await api(`/games/${g.id}`, { method: "PATCH", body: { enabled } });
     g.enabled = enabled;
     ElMessage.success(enabled ? t("已启用") : t("已停用"));
+    if (statusFilter.value !== "all") await loadGames(true);
   } catch (e: any) {
     ElMessage.error(e?.message || t("操作失败"));
   } finally {
@@ -139,6 +245,7 @@ async function toggleAccess(g: GameSummary) {
     });
     g.access_mode = res.access_mode === "restricted" ? "restricted" : "public";
     ElMessage.success(g.access_mode === "restricted" ? t("已将访问权限设为指定玩家") : t("已将访问权限设为所有玩家"));
+    if (showingFiltered.value) await loadGames(true);
   } catch (e: any) {
     ElMessage.error(e?.message || t("操作失败"));
   } finally {
@@ -189,6 +296,10 @@ onMounted(() => {
   void loadPrimaryBackend();
 });
 
+onBeforeUnmount(() => {
+  if (searchTimer) clearTimeout(searchTimer);
+});
+
 defineExpose({ reload: loadGames });
 </script>
 
@@ -197,7 +308,7 @@ defineExpose({ reload: loadGames });
     <div class="section-head">
       <div>
         <h2>
-          {{ t("已登记游戏") }} <em>{{ games.length }}</em>
+          {{ t("已登记游戏") }} <em>{{ totalAll }}</em>
         </h2>
         <p>
           {{
@@ -208,8 +319,8 @@ defineExpose({ reload: loadGames });
         </p>
       </div>
       <div class="head-actions games-head-actions">
-        <el-radio-group v-model="accessFilter" size="small">
-          <el-radio-button value="all">{{ t("全部") }} ({{ games.length }})</el-radio-button>
+        <el-radio-group v-model="accessFilter" size="small" @change="applyFilter">
+          <el-radio-button value="all">{{ t("全部") }} ({{ counts.all }})</el-radio-button>
           <el-radio-button value="public">{{ t("所有玩家") }} ({{ publicCount }})</el-radio-button>
           <el-radio-button value="restricted">{{ t("指定玩家") }} ({{ restrictedCount }})</el-radio-button>
         </el-radio-group>
@@ -228,7 +339,70 @@ defineExpose({ reload: loadGames });
       </div>
     </div>
 
-    <el-table v-if="filteredGames.length" :data="filteredGames" row-key="id" style="width: 100%" @selection-change="onGameSelectionChange">
+    <div class="game-filters">
+      <el-input
+        v-model="query"
+        class="filter-search"
+        clearable
+        :placeholder="t('搜索游戏名称、标题、标签、开发者或 Key')"
+        @input="onSearchInput"
+        @keyup.enter="onSearchEnter"
+        @clear="onSearchEnter"
+      >
+        <template #prefix><el-icon><Search /></el-icon></template>
+      </el-input>
+      <el-select v-model="engineFilter" class="filter-select" :aria-label="t('按引擎筛选')" @change="applyFilter">
+        <el-option value="all" :label="t('全部引擎')" />
+        <el-option value="mv" label="MV" />
+        <el-option value="mz" label="MZ" />
+      </el-select>
+      <el-select v-model="storageFilter" class="filter-select" :aria-label="t('按存储类型筛选')" @change="applyFilter">
+        <el-option value="all" :label="t('全部存储')" />
+        <el-option value="local" :label="t('本地')" />
+        <el-option value="smb" label="SMB" />
+        <el-option value="s3" label="S3" />
+        <el-option value="archive" :label="t('压缩包')" />
+      </el-select>
+      <el-select v-model="statusFilter" class="filter-select" :aria-label="t('按状态筛选')" @change="applyFilter">
+        <el-option value="all" :label="t('全部状态')" />
+        <el-option value="enabled" :label="t('已启用')" />
+        <el-option value="disabled" :label="t('已停用')" />
+      </el-select>
+      <el-select
+        v-model="tagFilter"
+        class="filter-select"
+        clearable
+        filterable
+        :aria-label="t('按标签筛选')"
+        :placeholder="t('全部标签')"
+        @change="applyFilter"
+      >
+        <el-option v-for="tag in tagOptions" :key="tag" :value="tag" :label="tag" />
+      </el-select>
+      <el-select v-model="sortKey" class="filter-select" :aria-label="t('排序字段')" @change="applyFilter">
+        <el-option value="name" :label="t('按名称')" />
+        <el-option value="created" :label="t('按登记时间')" />
+        <el-option value="updated" :label="t('按更新时间')" />
+        <el-option value="playtime" :label="t('按游玩时长')" />
+        <el-option value="saves" :label="t('按存档占用')" />
+        <el-option value="rating" :label="t('按评分')" />
+      </el-select>
+      <el-select v-model="sortOrder" class="filter-order" :aria-label="t('排序方向')" @change="applyFilter">
+        <el-option value="asc" :label="t('升序')" />
+        <el-option value="desc" :label="t('降序')" />
+      </el-select>
+      <el-button v-if="showingFiltered" link type="primary" @click="resetFilters">{{ t("清除筛选") }}</el-button>
+    </div>
+
+    <el-table
+      v-if="games.length"
+      :key="filterResetKey"
+      v-loading="loadingGames"
+      :data="games"
+      row-key="id"
+      style="width: 100%"
+      @selection-change="onGameSelectionChange"
+    >
       <el-table-column type="selection" width="46" />
       <el-table-column :label="t('游戏')" min-width="250">
         <template #default="{ row }">
@@ -336,14 +510,14 @@ defineExpose({ reload: loadGames });
       <el-icon class="is-loading" :size="24"><Refresh /></el-icon>
       <div class="muted">{{ t("正在读取…") }}</div>
     </div>
-    <div v-else-if="games.length" class="state-box compact">
+    <div v-else-if="showingFiltered" class="state-box compact">
       <span class="state-icon"
         ><el-icon><Monitor /></el-icon
       ></span>
       <div class="state-title">{{ t("没有符合筛选条件的游戏") }}</div>
-      <p class="state-desc">{{ t("试试切换访问权限筛选。") }}</p>
+      <p class="state-desc">{{ t("试试调整搜索关键词或筛选条件。") }}</p>
       <div class="state-actions">
-        <el-button @click="accessFilter = 'all'">{{ t("显示全部") }}</el-button>
+        <el-button @click="resetFilters">{{ t("清除筛选") }}</el-button>
       </div>
     </div>
     <div v-else class="state-box compact">
@@ -352,6 +526,18 @@ defineExpose({ reload: loadGames });
       ></span>
       <div class="state-title">{{ t("还没有登记任何游戏") }}</div>
       <p class="state-desc">{{ t("在上方输入游戏所在目录并扫描，勾选检测到的游戏后点击“登记所选”。") }}</p>
+    </div>
+
+    <div v-if="games.length" class="game-pagination">
+      <el-pagination
+        :current-page="page"
+        :page-size="pageSize"
+        :page-sizes="[10, 20, 50, 100]"
+        :total="total"
+        :layout="'total, sizes, prev, pager, next'"
+        @current-change="onPageChange"
+        @size-change="onPageSizeChange"
+      />
     </div>
   </section>
 
@@ -434,6 +620,35 @@ section {
   color: var(--warn-text);
   font-size: 12px;
   line-height: 1.55;
+}
+.game-filters {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+  margin-bottom: 12px;
+}
+.filter-search {
+  width: min(320px, 100%);
+  flex: 1 1 220px;
+}
+.filter-select {
+  width: 136px;
+}
+.filter-order {
+  width: 92px;
+}
+.game-pagination {
+  display: flex;
+  justify-content: flex-end;
+  margin-top: 12px;
+}
+@media (max-width: 620px) {
+  .filter-select,
+  .filter-order {
+    flex: 1 1 120px;
+    width: auto;
+  }
 }
 .section-head {
   display: flex;

@@ -107,6 +107,8 @@ export interface GameSummary {
   save_bytes: number;
   rating_avg?: number;
   rating_count?: number;
+  created_at?: number;
+  updated_at?: number;
 }
 
 export interface GameReview {
@@ -688,6 +690,19 @@ export interface StorageBrowseResult {
 
 export interface GameListResponse {
   games: GameSummary[];
+}
+
+export interface AdminGameQueryResponse extends GameListResponse {
+  total: number;
+  total_all: number;
+  page: number;
+  page_size: number;
+  counts: { all: number; public: number; restricted: number };
+  tags: string[];
+  sort: string;
+  order: string;
+  query: string;
+  has_filter: boolean;
 }
 
 export interface SaveListResponse {

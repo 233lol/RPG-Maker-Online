@@ -93,30 +93,36 @@ func (a *App) listGames(w http.ResponseWriter, u User) {
 	tagsByGame, _ := a.store.ListAllGameTags()
 	out := make([]map[string]any, 0, len(games))
 	for _, card := range games {
-		g := card.Game
-		locTags := tagsByGame[g.ID]
-		if len(locTags) == 0 {
-			locTags = legacyLocalizedTags(g.Tags)
-		}
-		out = append(out, map[string]any{
-			"id": g.ID, "key": g.Key, "name": g.Name, "engine": g.Engine,
-			"title": g.Title, "version": g.Version, "description": g.Description,
-			"tags": g.Tags, "localized_tags": locTags,
-			"developer": g.Developer, "publisher": g.Publisher,
-			"release_date": g.ReleaseDate, "source_url": g.SourceURL,
-			"enabled": g.Enabled, "access_mode": g.AccessMode,
-			"storage_kind":       normalizeStorageKind(g.StorageKind),
-			"has_icon":           g.IconPath != "" || card.HasCover,
-			"storage_backend_id": g.BackendID,
-			"smb": (normalizeStorageKind(g.StorageKind) == storageKindSMB() ||
-				(normalizeStorageKind(g.StorageKind) == storageKindLocal() && isSMBLocalPath(g.RootPath))),
-			"favorite": card.Favorite, "last_played_at": card.LastPlayedAt, "play_count": card.PlayCount,
-			"playtime_seconds": card.PlaytimeSeconds,
-			"save_count":       card.SaveCount, "save_bytes": card.SaveBytes,
-			"rating_avg": card.RatingAvg, "rating_count": card.RatingCount,
-		})
+		out = append(out, gameCardItem(card, tagsByGame[card.ID]))
 	}
 	writeJSON(w, 200, map[string]any{"games": out})
+}
+
+// gameCardItem builds the manager-facing JSON row for one aggregated game
+// card. Shared by the library list and the admin game query endpoint.
+func gameCardItem(card GameListEntry, locTags []LocalizedTag) map[string]any {
+	g := card.Game
+	if len(locTags) == 0 {
+		locTags = legacyLocalizedTags(g.Tags)
+	}
+	return map[string]any{
+		"id": g.ID, "key": g.Key, "name": g.Name, "engine": g.Engine,
+		"title": g.Title, "version": g.Version, "description": g.Description,
+		"tags": g.Tags, "localized_tags": locTags,
+		"developer": g.Developer, "publisher": g.Publisher,
+		"release_date": g.ReleaseDate, "source_url": g.SourceURL,
+		"enabled": g.Enabled, "access_mode": g.AccessMode,
+		"storage_kind":       normalizeStorageKind(g.StorageKind),
+		"has_icon":           g.IconPath != "" || card.HasCover,
+		"storage_backend_id": g.BackendID,
+		"smb": (normalizeStorageKind(g.StorageKind) == storageKindSMB() ||
+			(normalizeStorageKind(g.StorageKind) == storageKindLocal() && isSMBLocalPath(g.RootPath))),
+		"favorite": card.Favorite, "last_played_at": card.LastPlayedAt, "play_count": card.PlayCount,
+		"playtime_seconds": card.PlaytimeSeconds,
+		"save_count":       card.SaveCount, "save_bytes": card.SaveBytes,
+		"rating_avg": card.RatingAvg, "rating_count": card.RatingCount,
+		"created_at": g.CreatedAt, "updated_at": g.UpdatedAt,
+	}
 }
 
 func (a *App) apiGame(w http.ResponseWriter, r *http.Request) {
