@@ -78,6 +78,7 @@ export function rewritePathModeRequestUrl(raw: string, base: string): string {
 // prefixed URLs are left untouched (rewriteAsset returns them as-is).
 function rewriteCssText(css: string, ctx: RewriteContext): string {
   if (!css) return css;
+  if (!/url\(\s*["']?\/|@import\s+["']\//i.test(css)) return css;
   let out = css.replace(/url\(\s*("(?:[^"\\]|\\.)*"|'(?:[^'\\]|\\.)*'|[^)]*?)\s*\)/gi, (m, token: string) => {
     const inner = token.trim();
     if (!inner) return m;
@@ -103,6 +104,7 @@ export function rewritePathModeCss(css: string, base: string): string {
 
 function rewriteSrcsetValue(value: string, ctx: RewriteContext): string {
   if (!value) return value;
+  if (!/(?:^|,)\s*\//.test(value)) return value;
   return value
     .split(",")
     .map((part) => {
@@ -128,19 +130,25 @@ const htmlSrcsetAttrRe = /(\bsrcset\s*=\s*)(["'])([^"']*)/gi;
 
 function rewriteHtmlText(html: string, ctx: RewriteContext): string {
   if (!html) return html;
-  if (!/(?:=\s*["']\/|url\(\s*["']?\/)/i.test(html)) return html;
-  let out = html.replace(htmlAssetAttrRe, (m: string, prefix: string, quote: string, value: string) => {
-    const next = rewriteAsset(value, ctx);
-    return next === value ? m : prefix + quote + next;
-  });
-  out = out.replace(htmlLinkHrefRe, (m: string, prefix: string, quote: string, value: string) => {
-    const next = rewriteAsset(value, ctx);
-    return next === value ? m : prefix + quote + next;
-  });
-  out = out.replace(htmlSrcsetAttrRe, (m: string, prefix: string, quote: string, value: string) => {
-    const next = rewriteSrcsetValue(value, ctx);
-    return next === value ? m : prefix + quote + next;
-  });
+  let out = html;
+  if (/(\b(?:src|poster)\s*=\s*)(["'])\//i.test(out)) {
+    out = out.replace(htmlAssetAttrRe, (m: string, prefix: string, quote: string, value: string) => {
+      const next = rewriteAsset(value, ctx);
+      return next === value ? m : prefix + quote + next;
+    });
+  }
+  if (/(<link\b[^>]*?\bhref\s*=\s*)(["'])\//i.test(out)) {
+    out = out.replace(htmlLinkHrefRe, (m: string, prefix: string, quote: string, value: string) => {
+      const next = rewriteAsset(value, ctx);
+      return next === value ? m : prefix + quote + next;
+    });
+  }
+  if (/(\bsrcset\s*=\s*)(["'])/i.test(out)) {
+    out = out.replace(htmlSrcsetAttrRe, (m: string, prefix: string, quote: string, value: string) => {
+      const next = rewriteSrcsetValue(value, ctx);
+      return next === value ? m : prefix + quote + next;
+    });
+  }
   return rewriteCssText(out, ctx);
 }
 
