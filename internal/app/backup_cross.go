@@ -45,6 +45,8 @@ var backupTables = []string{
 	"announcements",
 	"upload_sessions",
 	"archive_upload_sessions",
+	"game_content_versions",
+	"game_health",
 }
 
 var sequenceIDTables = []string{
@@ -52,6 +54,7 @@ var sequenceIDTables = []string{
 	"users",
 	"games",
 	"game_sources",
+	"game_content_versions",
 	"user_groups",
 	"save_files",
 	"save_revisions",
