@@ -334,7 +334,7 @@ export class RuntimeUI {
   }
 
   update(snap: SyncSnapshot) {
-    this.pill.dataset.state = snap.state;
+    if (this.pill.dataset.state !== snap.state) this.pill.dataset.state = snap.state;
     let text = t("Cloud synced");
     if (snap.state === "syncing")
       text =
@@ -354,7 +354,7 @@ export class RuntimeUI {
           : t("Save conflict · Click to resolve");
     else if (snap.state === "auth") text = t("Session expired · Return to manager");
     else if (snap.state === "paused") text = t("Sync paused · Click to resume");
-    this.label.textContent = text;
+    if (this.label.textContent !== text) this.label.textContent = text;
     let title = snap.message || t("Cloud save status");
     if (snap.state === "syncing" && snap.pendingNames.length > 0) {
       const shown = snap.pendingNames.slice(0, 8).join(", ");
@@ -368,7 +368,7 @@ export class RuntimeUI {
         /* ignore locale issues */
       }
     }
-    this.pill.title = title;
+    if (this.pill.title !== title) this.pill.title = title;
 
     if (snap.state === "conflict" && snap.conflict) {
       const key = `${snap.conflict.name}:${snap.conflict.serverVersion}:${snap.conflict.local?.length ?? -1}`;
@@ -376,11 +376,11 @@ export class RuntimeUI {
         this.lastConflictKey = key;
         this.showConflict(snap);
       }
-      this.backdrop.classList.add("show");
+      if (!this.backdrop.classList.contains("show")) this.backdrop.classList.add("show");
     } else {
-      this.backdrop.classList.remove("show");
-      this.lastConflictKey = "";
-      this.modalBody.innerHTML = "";
+      if (this.backdrop.classList.contains("show")) this.backdrop.classList.remove("show");
+      if (this.lastConflictKey !== "") this.lastConflictKey = "";
+      if (this.modalBody.firstChild) this.modalBody.innerHTML = "";
     }
   }
 
