@@ -600,11 +600,14 @@ func mergeGameTags(existing string, add, remove string) string {
 
 func (a *App) handleAdminBatchGames(w http.ResponseWriter, r *http.Request, admin User) {
 	var req struct {
-		IDs       []int64 `json:"ids"`
-		Enabled   *bool   `json:"enabled"`
-		TagsAdd   string  `json:"tags_add"`
-		TagsRem   string  `json:"tags_remove"`
-		ClearTags bool    `json:"clear_tags"`
+		IDs         []int64 `json:"ids"`
+		Enabled     *bool   `json:"enabled"`
+		TagsAdd     string  `json:"tags_add"`
+		TagsRem     string  `json:"tags_remove"`
+		ClearTags   bool    `json:"clear_tags"`
+		AccessMode  string  `json:"access_mode"`
+		Refresh     bool    `json:"refresh"`
+		HealthCheck bool    `json:"health_check"`
 	}
 	if err := readJSON(r, &req); err != nil {
 		writeError(w, 400, "请求格式错误")
@@ -614,7 +617,14 @@ func (a *App) handleAdminBatchGames(w http.ResponseWriter, r *http.Request, admi
 		writeError(w, 400, "请选择 1-500 个游戏")
 		return
 	}
-	if req.Enabled == nil && strings.TrimSpace(req.TagsAdd) == "" && strings.TrimSpace(req.TagsRem) == "" && !req.ClearTags {
+	accessMode := strings.ToLower(strings.TrimSpace(req.AccessMode))
+	if accessMode != "" && accessMode != gameAccessPublic && accessMode != gameAccessRestricted {
+		writeError(w, 400, "无效的访问权限模式")
+		return
+	}
+	hasFieldUpdate := req.Enabled != nil || strings.TrimSpace(req.TagsAdd) != "" || strings.TrimSpace(req.TagsRem) != "" ||
+		req.ClearTags || accessMode != ""
+	if !hasFieldUpdate && !req.Refresh && !req.HealthCheck {
 		writeError(w, 400, "没有需要修改的内容")
 		return
 	}
@@ -623,7 +633,9 @@ func (a *App) handleAdminBatchGames(w http.ResponseWriter, r *http.Request, admi
 		return
 	}
 	updated := 0
+	found := 0
 	names := []string{}
+	results := []map[string]any{}
 	seen := map[int64]bool{}
 	for _, id := range req.IDs {
 		if seen[id] {
@@ -632,37 +644,79 @@ func (a *App) handleAdminBatchGames(w http.ResponseWriter, r *http.Request, admi
 		seen[id] = true
 		g, err := a.store.GetGame(id)
 		if err != nil {
+			results = append(results, map[string]any{"id": id, "ok": false, "error": "游戏不存在"})
 			continue
 		}
-		existingTags, _ := a.store.GameTagsFor(g)
-		enabled := g.Enabled
-		if req.Enabled != nil {
-			enabled = *req.Enabled
+		found++
+		if hasFieldUpdate {
+			existingTags, _ := a.store.GameTagsFor(g)
+			enabled := g.Enabled
+			if req.Enabled != nil {
+				enabled = *req.Enabled
+			}
+			tags := g.Tags
+			if req.ClearTags {
+				tags = ""
+			}
+			tags = mergeGameTags(tags, req.TagsAdd, req.TagsRem)
+			if len(tags) > 200 {
+				writeError(w, 400, "标签太长："+g.Name)
+				return
+			}
+			if err := a.store.UpdateGameFields(g.ID, g.Name, g.Description, tags, enabled); err != nil {
+				writeError(w, 500, "保存失败："+g.Name)
+				return
+			}
+			if err := a.store.ReplaceGameTags(g.ID, mergeLocalizedTagsWithLegacy(existingTags, tags)); err != nil {
+				writeError(w, 500, "保存失败："+g.Name)
+				return
+			}
+			if accessMode != "" {
+				if err := a.store.UpdateGameAccessMode(g.ID, accessMode); err != nil {
+					writeError(w, 500, "保存失败："+g.Name)
+					return
+				}
+			}
 		}
-		tags := g.Tags
-		if req.ClearTags {
-			tags = ""
+		itemErr := ""
+		if req.Refresh {
+			if _, err := a.RefreshGame(g.ID); err != nil {
+				itemErr = a.batchGameOpError(err)
+			}
 		}
-		tags = mergeGameTags(tags, req.TagsAdd, req.TagsRem)
-		if len(tags) > 200 {
-			writeError(w, 400, "标签太长："+g.Name)
-			return
-		}
-		if err := a.store.UpdateGameFields(g.ID, g.Name, g.Description, tags, enabled); err != nil {
-			writeError(w, 500, "保存失败："+g.Name)
-			return
-		}
-		if err := a.store.ReplaceGameTags(g.ID, mergeLocalizedTagsWithLegacy(existingTags, tags)); err != nil {
-			writeError(w, 500, "保存失败："+g.Name)
-			return
+		if req.HealthCheck {
+			ctx, cancel := context.WithTimeout(r.Context(), 10*time.Second)
+			h := a.checkAndRecordGameHealth(ctx, g)
+			cancel()
+			if !h.OK() && itemErr == "" {
+				itemErr = h.Message
+			}
 		}
 		updated++
 		names = append(names, g.Name)
+		entry := map[string]any{"id": g.ID, "name": g.Name, "ok": itemErr == ""}
+		if itemErr != "" {
+			entry["error"] = itemErr
+		}
+		results = append(results, entry)
 	}
-	if updated == 0 {
+	if found == 0 {
 		writeError(w, 404, "没有找到要修改的游戏")
 		return
 	}
-	a.audit(r, &admin, "", "game_batch_update", fmt.Sprintf("批量更新 %d 个游戏：%s", updated, strings.Join(names, "、")))
-	writeJSON(w, 200, map[string]any{"updated": updated})
+	a.audit(r, &admin, "", "game_batch_update", fmt.Sprintf("批量操作 %d 个游戏：%s", updated, strings.Join(names, "、")))
+	writeJSON(w, 200, map[string]any{"updated": updated, "results": results})
+}
+
+func (a *App) batchGameOpError(err error) string {
+	switch {
+	case err == nil:
+		return ""
+	case errors.Is(err, errObjectStorageNotConfigured):
+		return "对象存储未配置"
+	case isStorageUnavailable(err):
+		return "无法访问该存储源"
+	default:
+		return err.Error()
+	}
 }

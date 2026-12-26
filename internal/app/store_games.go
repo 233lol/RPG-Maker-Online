@@ -567,6 +567,38 @@ func (s *Store) GetGameAccess(gameID int64) (string, []int64, []int64, error) {
 // SetGameAccess replaces a game's access policy. Changing the policy invalidates
 // active runtime sessions and pending launch tickets for that game so a revoked
 // player cannot keep playing through an old cookie or ticket.
+// UpdateGameAccessMode changes a game's access mode. Switching to public clears
+// existing per-user/group grants; switching to restricted keeps them (used by
+// batch access switches).
+func (s *Store) UpdateGameAccessMode(gameID int64, mode string) error {
+	mode = normalizeGameAccessMode(mode)
+	err := s.withTx(func(tx *sql.Tx) error {
+		if err := s.lockAccessTx(tx); err != nil {
+			return err
+		}
+		res, err := tx.Exec(`UPDATE games SET access_mode=?, updated_at=? WHERE id=?`, mode, now(), gameID)
+		if err != nil {
+			return err
+		}
+		if n, _ := res.RowsAffected(); n == 0 {
+			return errNotFound
+		}
+		if mode == gameAccessPublic {
+			if _, err := tx.Exec(`DELETE FROM game_access WHERE game_id=?`, gameID); err != nil {
+				return err
+			}
+			if _, err := tx.Exec(`DELETE FROM game_group_access WHERE game_id=?`, gameID); err != nil {
+				return err
+			}
+		}
+		return nil
+	})
+	if err == nil {
+		s.invalidateGameCache()
+	}
+	return err
+}
+
 func (s *Store) SetGameAccess(gameID int64, mode string, userIDs, groupIDs []int64) error {
 	mode = normalizeGameAccessMode(mode)
 	err := s.withTx(func(tx *sql.Tx) error {

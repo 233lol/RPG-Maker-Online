@@ -342,4 +342,7 @@ export const enAdmin: Record<string, string> = {
   检查: "Check",
   "健康检查发现 {n} 个异常游戏：{names}": "Health check found {n} unhealthy games: {names}",
   "等 {n} 个": "and {n} total",
+  其他操作: "Other actions",
+  执行健康检查: "Run health check",
+  "已处理 {n} 个游戏，{failed} 个失败：{error}": "Processed {n} games, {failed} failed: {error}",
 };

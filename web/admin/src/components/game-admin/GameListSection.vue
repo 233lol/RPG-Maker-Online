@@ -49,7 +49,15 @@ const failedIcons = ref<Record<number, boolean>>({});
 const selectedGameIds = ref<number[]>([]);
 const batchVisible = ref(false);
 const batchSaving = ref(false);
-const batchForm = reactive({ enabledMode: "keep" as "keep" | "enable" | "disable", tagsAdd: "", tagsRemove: "", clearTags: false });
+const batchForm = reactive({
+  enabledMode: "keep" as "keep" | "enable" | "disable",
+  accessMode: "keep" as "keep" | "public" | "restricted",
+  tagsAdd: "",
+  tagsRemove: "",
+  clearTags: false,
+  refresh: false,
+  healthCheck: false,
+});
 const primaryBackendId = ref(0);
 const removeDialogVisible = ref(false);
 const removeTarget = ref<GameSummary | null>(null);
@@ -78,30 +86,56 @@ function openBatchDialog(rows: GameSummary[]) {
     return;
   }
   batchForm.enabledMode = "keep";
+  batchForm.accessMode = "keep";
   batchForm.tagsAdd = "";
   batchForm.tagsRemove = "";
   batchForm.clearTags = false;
+  batchForm.refresh = false;
+  batchForm.healthCheck = false;
   batchVisible.value = true;
 }
 
 async function submitBatch() {
-  if (batchForm.enabledMode === "keep" && !batchForm.tagsAdd.trim() && !batchForm.tagsRemove.trim() && !batchForm.clearTags) {
+  if (
+    batchForm.enabledMode === "keep" &&
+    batchForm.accessMode === "keep" &&
+    !batchForm.tagsAdd.trim() &&
+    !batchForm.tagsRemove.trim() &&
+    !batchForm.clearTags &&
+    !batchForm.refresh &&
+    !batchForm.healthCheck
+  ) {
     ElMessage.warning(t("没有需要修改的内容"));
     return;
   }
   batchSaving.value = true;
   try {
-    const res = await api<{ updated: number }>("/admin/games/batch", {
-      method: "POST",
-      body: {
-        ids: selectedGameIds.value,
-        enabled: batchForm.enabledMode === "keep" ? null : batchForm.enabledMode === "enable",
-        tags_add: batchForm.tagsAdd.trim(),
-        tags_remove: batchForm.tagsRemove.trim(),
-        clear_tags: batchForm.clearTags,
-      },
-    });
-    ElMessage.success(t("已更新 {n} 个游戏", { n: res.updated }));
+    const body: Record<string, unknown> = {
+      ids: selectedGameIds.value,
+      enabled: batchForm.enabledMode === "keep" ? null : batchForm.enabledMode === "enable",
+      tags_add: batchForm.tagsAdd.trim(),
+      tags_remove: batchForm.tagsRemove.trim(),
+      clear_tags: batchForm.clearTags,
+    };
+    if (batchForm.accessMode !== "keep") body.access_mode = batchForm.accessMode;
+    if (batchForm.refresh) body.refresh = true;
+    if (batchForm.healthCheck) body.health_check = true;
+    const res = await api<{ updated: number; results?: { id: number; name?: string; ok: boolean; error?: string }[] }>(
+      "/admin/games/batch",
+      { method: "POST", body }
+    );
+    const failures = (res.results || []).filter((item) => !item.ok);
+    if (failures.length) {
+      ElMessage.warning(
+        t("已处理 {n} 个游戏，{failed} 个失败：{error}", {
+          n: res.updated,
+          failed: failures.length,
+          error: failures[0].error || "",
+        })
+      );
+    } else {
+      ElMessage.success(t("已更新 {n} 个游戏", { n: res.updated }));
+    }
     batchVisible.value = false;
     selectedGameIds.value = [];
     await loadGames(true);
@@ -606,6 +640,13 @@ defineExpose({ reload: loadGames });
           <el-radio-button value="disable">{{ t("停用") }}</el-radio-button>
         </el-radio-group>
       </el-form-item>
+      <el-form-item :label="t('访问权限')">
+        <el-radio-group v-model="batchForm.accessMode">
+          <el-radio-button value="keep">{{ t("不修改") }}</el-radio-button>
+          <el-radio-button value="public">{{ t("所有玩家") }}</el-radio-button>
+          <el-radio-button value="restricted">{{ t("指定玩家") }}</el-radio-button>
+        </el-radio-group>
+      </el-form-item>
       <el-form-item :label="t('添加标签')">
         <el-input v-model="batchForm.tagsAdd" :placeholder="t('用逗号或空格分隔多个标签')" />
       </el-form-item>
@@ -614,6 +655,10 @@ defineExpose({ reload: loadGames });
       </el-form-item>
       <el-form-item>
         <el-checkbox v-model="batchForm.clearTags">{{ t("清空原有标签后再应用上面的变更") }}</el-checkbox>
+      </el-form-item>
+      <el-form-item :label="t('其他操作')">
+        <el-checkbox v-model="batchForm.refresh">{{ t("刷新游戏信息") }}</el-checkbox>
+        <el-checkbox v-model="batchForm.healthCheck">{{ t("执行健康检查") }}</el-checkbox>
       </el-form-item>
     </el-form>
     <template #footer>
