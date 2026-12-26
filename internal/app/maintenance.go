@@ -26,6 +26,7 @@ func (a *App) runCleanupMaintenance() {
 	a.cleanupExpiredArchiveUploadJobs()
 	a.cleanupExpiredArchiveUploadSessions()
 	a.cleanupArchiveUploadTemps(false)
+	a.cleanupOrphanGameBackupDirs()
 	if a.cfg.TrashRetentionDays > 0 {
 		if n, err := a.PurgeExpiredTrash(time.Now()); err != nil {
 			log.Printf("purge expired recycle-bin games: %v", err)

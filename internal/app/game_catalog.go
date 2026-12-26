@@ -61,12 +61,25 @@ type gameCatalogImportEntry struct {
 	LocalizedTags *[]LocalizedTag `json:"localized_tags"`
 }
 
+type gameCatalogFieldChange struct {
+	Field string `json:"field"`
+	Old   string `json:"old"`
+	New   string `json:"new"`
+}
+
+type gameCatalogGameChange struct {
+	Key    string                   `json:"key"`
+	Name   string                   `json:"name"`
+	Fields []gameCatalogFieldChange `json:"fields"`
+}
+
 type gameCatalogImportResult struct {
-	Updated int      `json:"updated"`
-	Skipped int      `json:"skipped"`
-	Failed  int      `json:"failed"`
-	DryRun  bool     `json:"dry_run,omitempty"`
-	Errors  []string `json:"errors"`
+	Updated int                     `json:"updated"`
+	Skipped int                     `json:"skipped"`
+	Failed  int                     `json:"failed"`
+	DryRun  bool                    `json:"dry_run,omitempty"`
+	Errors  []string                `json:"errors"`
+	Changes []gameCatalogGameChange `json:"changes,omitempty"`
 }
 
 func (a *App) handleGameCatalogExport(w http.ResponseWriter, r *http.Request, admin User) {
@@ -268,6 +281,26 @@ func (a *App) handleGameCatalogImport(w http.ResponseWriter, r *http.Request, ad
 		}
 		if raw.DryRun {
 			result.Updated++
+			changes := gameCatalogGameChange{Key: g.Key, Name: u.Name, Fields: []gameCatalogFieldChange{}}
+			add := func(field, oldVal, newVal string) {
+				if oldVal != newVal {
+					changes.Fields = append(changes.Fields, gameCatalogFieldChange{Field: field, Old: oldVal, New: newVal})
+				}
+			}
+			add("name", g.Name, u.Name)
+			add("description", g.Description, u.Description)
+			add("tags", g.Tags, u.Tags)
+			add("developer", g.Developer, u.Developer)
+			add("publisher", g.Publisher, u.Publisher)
+			add("release_date", g.ReleaseDate, u.ReleaseDate)
+			add("source_url", g.SourceURL, u.SourceURL)
+			add("enabled", fmt.Sprintf("%t", g.Enabled), fmt.Sprintf("%t", u.Enabled))
+			add("access_mode", normalizeGameAccessMode(g.AccessMode), accessMode)
+			add("version", g.Version, version)
+			add("runtime_config", strings.TrimSpace(g.RuntimeConfig), strings.TrimSpace(runtimeRaw))
+			if len(changes.Fields) > 0 {
+				result.Changes = append(result.Changes, changes)
+			}
 			continue
 		}
 		existingTags, _ := a.store.GameTagsFor(g)

@@ -134,7 +134,8 @@ declare global {
       const banner = document.createElement("div");
       banner.id = "rmo-saves-disabled-banner";
       banner.setAttribute("role", "status");
-      banner.textContent = "存档已被管理员禁用 / Saving is disabled by the administrator";
+      const zh = (navigator.language || "").toLowerCase().startsWith("zh");
+      banner.textContent = zh ? "存档已被管理员禁用" : "Saving is disabled by the administrator";
       Object.assign(banner.style, {
         position: "fixed",
         top: "8px",

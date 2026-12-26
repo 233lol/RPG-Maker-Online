@@ -410,6 +410,7 @@ export const enAdmin: Record<string, string> = {
   读取游戏统计失败: "Failed to load game statistics",
   评分分布: "Rating distribution",
   预览导入目录: "Preview catalog import",
+  导入预览: "Import preview",
   "校验目录文件并显示将更新的游戏数量，不写入数据": "Validate the catalog file and show how many games would be updated without writing data",
   "预览：": "Preview: ",
   "额外内容检查文件（每行一个，相对游戏根目录），例如 www/data/Map001.json":

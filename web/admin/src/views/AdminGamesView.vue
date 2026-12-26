@@ -111,10 +111,26 @@ async function onCatalogSelected(ev: Event) {
   importingCatalog.value = true;
   try {
     const body = dryRun ? { ...catalog, dry_run: true } : catalog;
-    const res = await api<{ updated: number; skipped: number; failed: number; dry_run?: boolean; errors: string[] }>(
-      "/admin/games/catalog/import",
-      { method: "POST", body }
-    );
+    const res = await api<{
+      updated: number;
+      skipped: number;
+      failed: number;
+      dry_run?: boolean;
+      errors: string[];
+      changes?: { key: string; name: string; fields: { field: string; old: string; new: string }[] }[];
+    }>("/admin/games/catalog/import", { method: "POST", body });
+    if (res.dry_run && res.changes?.length) {
+      const lines = res.changes.slice(0, 10).map((c) => {
+        const diffs = c.fields.map((f) => `${f.field}: ${f.old || "∅"} → ${f.new || "∅"}`).join("; ");
+        return `${c.name || c.key} — ${diffs}`;
+      });
+      if (res.changes.length > 10) lines.push(`… +${res.changes.length - 10}`);
+      try {
+        await ElMessageBox.alert(lines.join("\n"), t("导入预览"), { confirmButtonText: t("关闭") });
+      } catch {
+        /* ignore */
+      }
+    }
     const prefix = res.dry_run ? t("预览：") : "";
     if (res.failed > 0) {
       ElMessage.warning(

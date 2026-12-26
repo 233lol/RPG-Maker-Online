@@ -170,6 +170,32 @@ func (s *Store) PruneGameContentBackups(dataDir string, gameID int64, keep int) 
 	}
 }
 
+// cleanupOrphanGameBackupDirs removes backup directories whose game row no
+// longer exists (including trashed games, which keep their backups).
+func (a *App) cleanupOrphanGameBackupDirs() {
+	root := filepath.Join(a.cfg.DataDir, "game-backups")
+	entries, err := os.ReadDir(root)
+	if err != nil {
+		return
+	}
+	for _, e := range entries {
+		if !e.IsDir() {
+			continue
+		}
+		id, err := strconv.ParseInt(e.Name(), 10, 64)
+		if err != nil {
+			continue
+		}
+		var exists int
+		if err := a.store.rdb().QueryRow(`SELECT COUNT(*) FROM games WHERE id=?`, id).Scan(&exists); err != nil {
+			continue
+		}
+		if exists == 0 {
+			_ = os.RemoveAll(filepath.Join(root, e.Name()))
+		}
+	}
+}
+
 // DeleteGameContentBackupFiles removes all stored backup files for a game.
 func (a *App) DeleteGameContentBackupFiles(gameID int64) {
 	_ = os.RemoveAll(gameContentBackupDir(a.cfg.DataDir, gameID))
