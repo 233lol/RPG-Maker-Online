@@ -63,6 +63,10 @@ func (a *App) apiAdmin(w http.ResponseWriter, r *http.Request) {
 		a.handleAdminAudit(w, r)
 	case rest == "overview":
 		a.handleAdminOverview(w, r)
+	case rest == "tasks" && r.Method == http.MethodGet:
+		a.handleAdminTasks(w, r, "")
+	case strings.HasPrefix(rest, "tasks/") && (r.Method == http.MethodDelete || r.Method == http.MethodPost):
+		a.handleAdminTasks(w, r, strings.TrimPrefix(rest, "tasks/"))
 	case rest == "pack/jobs" && r.Method == http.MethodGet:
 		writeJSON(w, 200, map[string]any{"jobs": a.recentPackJobs(50)})
 	case rest == "s3/stats" && r.Method == http.MethodGet:

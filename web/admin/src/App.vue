@@ -20,6 +20,7 @@ import {
   Bell,
   Close,
   Coin,
+  Operation,
 } from "@element-plus/icons-vue";
 import zhCn from "element-plus/es/locale/lang/zh-cn";
 import enLocale from "element-plus/es/locale/lang/en";
@@ -234,6 +235,10 @@ watch(
             <router-link to="/admin/overview" class="nav-link">
               <el-icon><DataAnalysis /></el-icon>
               <span>{{ t("管理概览") }}</span>
+            </router-link>
+            <router-link to="/admin/tasks" class="nav-link">
+              <el-icon><Operation /></el-icon>
+              <span>{{ t("任务中心") }}</span>
             </router-link>
             <router-link to="/admin/games" class="nav-link">
               <el-icon><Setting /></el-icon>

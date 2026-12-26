@@ -487,6 +487,26 @@ export interface Candidate {
   duplicate_key?: string;
 }
 
+export interface AdminTask {
+  id: string;
+  kind: "scan" | "health" | "pack" | "upload" | string;
+  title: string;
+  status: "running" | "done" | "failed" | "canceled" | string;
+  processed?: number;
+  total?: number;
+  failed?: number;
+  started_at: number;
+  finished_at?: number;
+  error?: string;
+  cancellable?: boolean;
+  game_id?: number;
+}
+
+export interface AdminTasksResponse {
+  tasks: AdminTask[];
+  counts: { total: number; running: number; failed: number; scan: number; health: number; pack: number; upload: number };
+}
+
 export interface PackJob {
   game_id: number;
   game_name: string;
