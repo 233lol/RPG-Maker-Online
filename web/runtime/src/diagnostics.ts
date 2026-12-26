@@ -137,6 +137,21 @@ export function installConsoleCapture(
   if (!target) return () => {};
   const originalError = typeof target.error === "function" ? target.error.bind(target) : null;
   const originalWarn = typeof target.warn === "function" ? target.warn.bind(target) : null;
+  const makeCachedFormatter = () => {
+    let cachedArgs: any[] | null = null;
+    let cachedText = "";
+    return (args: any[]): string => {
+      if (cachedArgs && cachedArgs.length === args.length && args.every((a, i) => a === cachedArgs![i])) {
+        return cachedText;
+      }
+      const text = formatConsoleArgs(args);
+      cachedArgs = args.slice();
+      cachedText = text;
+      return text;
+    };
+  };
+  const formatError = makeCachedFormatter();
+  const formatWarn = makeCachedFormatter();
   if (originalError) {
     target.error = (...args: any[]) => {
       try {
@@ -145,7 +160,7 @@ export function installConsoleCapture(
         /* ignore */
       }
       try {
-        reporter.report("error", "console.error: " + formatConsoleArgs(args));
+        reporter.report("error", "console.error: " + formatError(args));
       } catch {
         /* ignore */
       }
@@ -159,7 +174,7 @@ export function installConsoleCapture(
         /* ignore */
       }
       try {
-        const msg = formatConsoleArgs(args);
+        const msg = formatWarn(args);
         if (!msg.startsWith("[RMO]")) reporter.report("warn", "console.warn: " + msg);
       } catch {
         /* ignore */

@@ -78,6 +78,33 @@ test("console capture forwards error/warn while skipping [RMO] warnings", () => 
   assert.equal(formatConsoleArgs(["x", 1]), "x 1");
 });
 
+test("console capture caches repeated identical argument lists", () => {
+  const reporter = new DiagnosticsReporter("/_rmo/api", {
+    fetchImpl: (async () => ({ ok: true, status: 200 })) as any,
+  });
+  const fakeConsole: any = {
+    error: () => {},
+    warn: () => {},
+  };
+  const restore = installConsoleCapture(reporter, fakeConsole);
+  let toJSONCalls = 0;
+  const obj = {
+    toJSON() {
+      toJSONCalls++;
+      return { value: 1 };
+    },
+  };
+  fakeConsole.error(obj);
+  fakeConsole.error(obj);
+  assert.equal(toJSONCalls, 1);
+  assert.equal(reporter.pendingCount(), 1);
+  fakeConsole.warn("careful", obj);
+  fakeConsole.warn("careful", obj);
+  assert.equal(toJSONCalls, 2);
+  assert.equal(reporter.pendingCount(), 2);
+  restore();
+});
+
 test("FpsMeter computes frames per second", () => {
   const meter = new FpsMeter();
   meter.tick(1000);
