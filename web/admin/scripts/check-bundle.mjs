@@ -41,7 +41,8 @@ const budgets = [
   ["largest JS raw", js[0]?.raw || 0, 320 * 1024],
   ["startup JS gzip (entry + vue-vendor)", (entry.gz || 0) + (js.find((e) => /^vue-vendor-/.test(e.name))?.gz || 0), 180 * 1024],
   ["total JS raw", totalJS, 1200 * 1024],
-  ["total CSS raw", totalCSS, 256 * 1024],
+  // Element Plus base styles plus scoped CSS for the growing admin views.
+  ["total CSS raw", totalCSS, 320 * 1024],
 ];
 let bad = false;
 for (const [label, value, limit] of budgets) {
