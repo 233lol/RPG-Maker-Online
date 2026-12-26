@@ -19,6 +19,7 @@ interface Stats {
   snapshot_bytes: number;
   rating_avg: number;
   rating_count: number;
+  rating_distribution?: number[];
   content_versions: number;
   storage_entries: number;
   storage_bytes: number;
@@ -92,6 +93,14 @@ watch(() => props.id, () => void load());
           </strong>
         </div>
       </div>
+      <div v-if="stats.rating_distribution && stats.rating_distribution.some((n) => n > 0)" class="rating-dist">
+        <span class="trend-label">{{ t("评分分布") }}</span>
+        <div v-for="(count, i) in stats.rating_distribution" :key="i" class="rating-row">
+          <span>{{ 5 - i }}★</span>
+          <div class="rating-track"><div class="rating-fill" :style="{ width: `${Math.round((count / Math.max(1, stats.rating_count)) * 100)}%` }" /></div>
+          <span>{{ count }}</span>
+        </div>
+      </div>
       <div v-if="stats.daily_playtime.length" class="trend">
         <span class="trend-label">{{ t("近 30 天游玩时长") }}</span>
         <div class="trend-bars">
@@ -153,8 +162,28 @@ watch(() => props.id, () => void load());
   color: var(--muted);
   font-size: 12.5px;
 }
-.trend {
+.trend,
+.rating-dist {
   margin-top: 14px;
+}
+.rating-row {
+  display: grid;
+  grid-template-columns: 28px 1fr 32px;
+  align-items: center;
+  gap: 8px;
+  font-size: 12px;
+  color: var(--muted);
+  margin-top: 3px;
+}
+.rating-track {
+  height: 6px;
+  border-radius: 3px;
+  background: var(--surface-4);
+  overflow: hidden;
+}
+.rating-fill {
+  height: 100%;
+  background: var(--tag-text, #7c8cff);
 }
 .trend-label {
   display: block;

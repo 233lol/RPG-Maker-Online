@@ -16,24 +16,25 @@ type GameDailyPlaytime struct {
 // GameAdminStats aggregates per-game operational statistics for the admin
 // game detail page.
 type GameAdminStats struct {
-	GameID          int64               `json:"game_id"`
-	Players         int                 `json:"players"`
-	Favorites       int                 `json:"favorites"`
-	PlayCount       int64               `json:"play_count"`
-	PlaytimeSeconds int64               `json:"playtime_seconds"`
-	SaveCount       int64               `json:"save_count"`
-	SaveBytes       int64               `json:"save_bytes"`
-	RevisionCount   int64               `json:"revision_count"`
-	RevisionBytes   int64               `json:"revision_bytes"`
-	SnapshotCount   int64               `json:"snapshot_count"`
-	SnapshotBytes   int64               `json:"snapshot_bytes"`
-	RatingAvg       float64             `json:"rating_avg"`
-	RatingCount     int                 `json:"rating_count"`
-	ContentVersions int                 `json:"content_versions"`
-	StorageEntries  int64               `json:"storage_entries"`
-	StorageBytes    int64               `json:"storage_bytes"`
-	Health          *GameHealth         `json:"health"`
-	DailyPlaytime   []GameDailyPlaytime `json:"daily_playtime"`
+	GameID             int64               `json:"game_id"`
+	Players            int                 `json:"players"`
+	Favorites          int                 `json:"favorites"`
+	PlayCount          int64               `json:"play_count"`
+	PlaytimeSeconds    int64               `json:"playtime_seconds"`
+	SaveCount          int64               `json:"save_count"`
+	SaveBytes          int64               `json:"save_bytes"`
+	RevisionCount      int64               `json:"revision_count"`
+	RevisionBytes      int64               `json:"revision_bytes"`
+	SnapshotCount      int64               `json:"snapshot_count"`
+	SnapshotBytes      int64               `json:"snapshot_bytes"`
+	RatingAvg          float64             `json:"rating_avg"`
+	RatingCount        int                 `json:"rating_count"`
+	RatingDistribution [5]int64            `json:"rating_distribution"`
+	ContentVersions    int                 `json:"content_versions"`
+	StorageEntries     int64               `json:"storage_entries"`
+	StorageBytes       int64               `json:"storage_bytes"`
+	Health             *GameHealth         `json:"health"`
+	DailyPlaytime      []GameDailyPlaytime `json:"daily_playtime"`
 }
 
 func (s *Store) GameAdminStats(gameID int64) (GameAdminStats, error) {
@@ -72,6 +73,16 @@ func (s *Store) GameAdminStats(gameID int64) (GameAdminStats, error) {
 	_ = fav
 	if h, ok, err := s.GetGameHealth(gameID); err == nil && ok {
 		out.Health = &h
+	}
+	if rows, err := s.rdb().Query(`SELECT rating, COUNT(*) FROM game_reviews WHERE game_id=? GROUP BY rating`, gameID); err == nil {
+		for rows.Next() {
+			var rating int
+			var cnt int64
+			if err := rows.Scan(&rating, &cnt); err == nil && rating >= 1 && rating <= 5 {
+				out.RatingDistribution[rating-1] = cnt
+			}
+		}
+		rows.Close()
 	}
 	cutoff := time.Now().AddDate(0, 0, -29).Format("2006-01-02")
 	rows, err := s.rdb().Query(`SELECT day, COALESCE(SUM(seconds),0) FROM playtime_daily WHERE game_id=? AND day>=? GROUP BY day ORDER BY day`, gameID, cutoff)
