@@ -97,4 +97,43 @@ func TestAdminBatchGamesAccessRefreshAndHealth(t *testing.T) {
 		t.Fatalf("missing-only batch status=%d body=%s", res.StatusCode, readBody(t, res))
 	}
 	res.Body.Close()
+
+	// Runtime policy fields can be batch-updated and cleared.
+	res = postBatch(map[string]any{
+		"ids":                 []int64{env.game.ID},
+		"max_save_mb":         25,
+		"disable_saves":       true,
+		"disable_cheat":       true,
+		"content_check_files": []string{"package.json", "www/data/System.json"},
+	})
+	if res.StatusCode != 200 {
+		t.Fatalf("runtime batch status=%d body=%s", res.StatusCode, readBody(t, res))
+	}
+	res.Body.Close()
+	g, _ = env.store.GetGame(env.game.ID)
+	cfg := parseRuntimeConfig(g.RuntimeConfig)
+	if cfg.MaxSaveMB != 25 || !cfg.DisableSaves || !cfg.DisableCheat || len(cfg.ContentCheckFiles) != 2 {
+		t.Fatalf("runtime config after batch = %+v", cfg)
+	}
+	res = postBatch(map[string]any{
+		"ids":                 []int64{env.game.ID},
+		"max_save_mb":         0,
+		"disable_saves":       false,
+		"disable_cheat":       false,
+		"content_check_files": []string{},
+	})
+	if res.StatusCode != 200 {
+		t.Fatalf("runtime clear batch status=%d body=%s", res.StatusCode, readBody(t, res))
+	}
+	res.Body.Close()
+	g, _ = env.store.GetGame(env.game.ID)
+	cfg = parseRuntimeConfig(g.RuntimeConfig)
+	if cfg.MaxSaveMB != 0 || cfg.DisableSaves || cfg.DisableCheat || len(cfg.ContentCheckFiles) != 0 {
+		t.Fatalf("runtime config after clear = %+v", cfg)
+	}
+	res = postBatch(map[string]any{"ids": []int64{env.game.ID}, "content_check_files": []string{"../secret"}})
+	if res.StatusCode != 400 {
+		t.Fatalf("invalid content check files status=%d body=%s", res.StatusCode, readBody(t, res))
+	}
+	res.Body.Close()
 }

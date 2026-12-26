@@ -641,20 +641,24 @@ func mergeGameTags(existing string, add, remove string) string {
 
 func (a *App) handleAdminBatchGames(w http.ResponseWriter, r *http.Request, admin User) {
 	var req struct {
-		IDs            []int64 `json:"ids"`
-		Enabled        *bool   `json:"enabled"`
-		TagsAdd        string  `json:"tags_add"`
-		TagsRem        string  `json:"tags_remove"`
-		ClearTags      bool    `json:"clear_tags"`
-		AccessMode     string  `json:"access_mode"`
-		Refresh        bool    `json:"refresh"`
-		HealthCheck    bool    `json:"health_check"`
-		AvailableFrom  *int64  `json:"available_from"`
-		AvailableUntil *int64  `json:"available_until"`
-		SaveQuotaMB    *int64  `json:"save_quota_mb"`
-		HistoryKeep    *int    `json:"history_keep"`
-		FetchMetadata  bool    `json:"fetch_metadata"`
-		CoverAction    string  `json:"cover_action"`
+		IDs               []int64   `json:"ids"`
+		Enabled           *bool     `json:"enabled"`
+		TagsAdd           string    `json:"tags_add"`
+		TagsRem           string    `json:"tags_remove"`
+		ClearTags         bool      `json:"clear_tags"`
+		AccessMode        string    `json:"access_mode"`
+		Refresh           bool      `json:"refresh"`
+		HealthCheck       bool      `json:"health_check"`
+		AvailableFrom     *int64    `json:"available_from"`
+		AvailableUntil    *int64    `json:"available_until"`
+		SaveQuotaMB       *int64    `json:"save_quota_mb"`
+		HistoryKeep       *int      `json:"history_keep"`
+		MaxSaveMB         *int64    `json:"max_save_mb"`
+		DisableSaves      *bool     `json:"disable_saves"`
+		DisableCheat      *bool     `json:"disable_cheat"`
+		ContentCheckFiles *[]string `json:"content_check_files"`
+		FetchMetadata     bool      `json:"fetch_metadata"`
+		CoverAction       string    `json:"cover_action"`
 	}
 	if err := readJSON(r, &req); err != nil {
 		writeError(w, 400, "请求格式错误")
@@ -669,7 +673,9 @@ func (a *App) handleAdminBatchGames(w http.ResponseWriter, r *http.Request, admi
 		writeError(w, 400, "无效的访问权限模式")
 		return
 	}
-	hasRuntimeUpdate := req.AvailableFrom != nil || req.AvailableUntil != nil || req.SaveQuotaMB != nil || req.HistoryKeep != nil
+	hasRuntimeUpdate := req.AvailableFrom != nil || req.AvailableUntil != nil || req.SaveQuotaMB != nil ||
+		req.HistoryKeep != nil || req.MaxSaveMB != nil || req.DisableSaves != nil || req.DisableCheat != nil ||
+		req.ContentCheckFiles != nil
 	if req.SaveQuotaMB != nil && *req.SaveQuotaMB < 0 {
 		writeError(w, 400, "无效的存档配额")
 		return
@@ -677,6 +683,19 @@ func (a *App) handleAdminBatchGames(w http.ResponseWriter, r *http.Request, admi
 	if req.HistoryKeep != nil && (*req.HistoryKeep < 0 || *req.HistoryKeep > 1000) {
 		writeError(w, 400, "无效的历史版本保留数")
 		return
+	}
+	if req.MaxSaveMB != nil && *req.MaxSaveMB < 0 {
+		writeError(w, 400, "无效的存档上限")
+		return
+	}
+	var batchContentCheckFiles []string
+	if req.ContentCheckFiles != nil {
+		files, ok := normalizeGameContentCheckFiles(*req.ContentCheckFiles)
+		if !ok {
+			writeError(w, 400, "无效的内容检查文件")
+			return
+		}
+		batchContentCheckFiles = files
 	}
 	if req.AvailableFrom != nil && *req.AvailableFrom < 0 || req.AvailableUntil != nil && *req.AvailableUntil < 0 {
 		writeError(w, 400, "无效的开放时间范围")
@@ -766,6 +785,18 @@ func (a *App) handleAdminBatchGames(w http.ResponseWriter, r *http.Request, admi
 				}
 				if req.HistoryKeep != nil {
 					cfg.HistoryKeep = *req.HistoryKeep
+				}
+				if req.MaxSaveMB != nil {
+					cfg.MaxSaveMB = *req.MaxSaveMB
+				}
+				if req.DisableSaves != nil {
+					cfg.DisableSaves = *req.DisableSaves
+				}
+				if req.DisableCheat != nil {
+					cfg.DisableCheat = *req.DisableCheat
+				}
+				if req.ContentCheckFiles != nil {
+					cfg.ContentCheckFiles = batchContentCheckFiles
 				}
 				raw, _ := json.Marshal(cfg)
 				if err := a.store.UpdateGameRuntimeConfig(g.ID, string(raw)); err != nil {

@@ -463,4 +463,13 @@ export const enAdmin: Record<string, string> = {
   已恢复: "Restored",
   扫描中: "Scanning",
   无: "None",
+  "每用户存档配额 MB": "Save quota per user (MB)",
+  "单文件上限 MB": "Max save file size (MB)",
+  历史版本保留数: "History versions to keep",
+  "额外内容检查文件（逗号分隔）": "Extra content check files (comma separated)",
+  "禁用存档 / 内置作弊": "Disable saves / built-in cheat",
+  禁用存档: "Disable saves",
+  "禁用内置作弊 UI": "Disable built-in cheat UI",
+  允许: "Allow",
+  "清空自定义内容检查文件": "Clear custom content check files",
 };

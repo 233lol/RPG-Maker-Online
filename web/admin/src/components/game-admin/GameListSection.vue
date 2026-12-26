@@ -65,6 +65,11 @@ const batchForm = reactive({
   availableUntil: null as number | null,
   saveQuotaMB: 0,
   historyKeep: 0,
+  maxSaveMB: 0,
+  disableSavesMode: "keep" as "keep" | "true" | "false",
+  disableCheatMode: "keep" as "keep" | "true" | "false",
+  contentCheckFiles: "",
+  clearContentCheckFiles: false,
 });
 const primaryBackendId = ref(0);
 const removeDialogVisible = ref(false);
@@ -113,6 +118,11 @@ function openBatchDialog(rows: GameSummary[]) {
   batchForm.availableUntil = null;
   batchForm.saveQuotaMB = 0;
   batchForm.historyKeep = 0;
+  batchForm.maxSaveMB = 0;
+  batchForm.disableSavesMode = "keep";
+  batchForm.disableCheatMode = "keep";
+  batchForm.contentCheckFiles = "";
+  batchForm.clearContentCheckFiles = false;
   batchVisible.value = true;
 }
 
@@ -130,7 +140,12 @@ async function submitBatch() {
     !batchForm.availableFrom &&
     !batchForm.availableUntil &&
     !batchForm.saveQuotaMB &&
-    !batchForm.historyKeep
+    !batchForm.historyKeep &&
+    !batchForm.maxSaveMB &&
+    batchForm.disableSavesMode === "keep" &&
+    batchForm.disableCheatMode === "keep" &&
+    !batchForm.contentCheckFiles.trim() &&
+    !batchForm.clearContentCheckFiles
   ) {
     ElMessage.warning(t("没有需要修改的内容"));
     return;
@@ -153,6 +168,17 @@ async function submitBatch() {
     if (batchForm.availableUntil) body.available_until = Math.floor(Number(batchForm.availableUntil) / 1000);
     if (batchForm.saveQuotaMB) body.save_quota_mb = batchForm.saveQuotaMB;
     if (batchForm.historyKeep) body.history_keep = batchForm.historyKeep;
+    if (batchForm.maxSaveMB) body.max_save_mb = batchForm.maxSaveMB;
+    if (batchForm.disableSavesMode !== "keep") body.disable_saves = batchForm.disableSavesMode === "true";
+    if (batchForm.disableCheatMode !== "keep") body.disable_cheat = batchForm.disableCheatMode === "true";
+    if (batchForm.contentCheckFiles.trim()) {
+      body.content_check_files = batchForm.contentCheckFiles
+        .split(/[,，\n]/)
+        .map((s) => s.trim())
+        .filter(Boolean);
+    } else if (batchForm.clearContentCheckFiles) {
+      body.content_check_files = [];
+    }
     const res = await api<{ updated: number; results?: { id: number; name?: string; ok: boolean; error?: string }[] }>(
       "/admin/games/batch",
       { method: "POST", body }
@@ -835,9 +861,30 @@ defineExpose({ reload: loadGames });
         <div class="batch-runtime-grid">
           <el-date-picker v-model="batchForm.availableFrom" type="datetime" size="small" value-format="x" :placeholder="t('开放开始时间')" />
           <el-date-picker v-model="batchForm.availableUntil" type="datetime" size="small" value-format="x" :placeholder="t('开放结束时间')" />
-          <el-input-number v-model="batchForm.saveQuotaMB" :min="0" :max="1048576" size="small" controls-position="right" />
-          <el-input-number v-model="batchForm.historyKeep" :min="0" :max="1000" size="small" controls-position="right" />
+          <el-input-number v-model="batchForm.saveQuotaMB" :min="0" :max="1048576" size="small" controls-position="right" :placeholder="t('每用户存档配额 MB')" />
+          <el-input-number v-model="batchForm.historyKeep" :min="0" :max="1000" size="small" controls-position="right" :placeholder="t('历史版本保留数')" />
+          <el-input-number v-model="batchForm.maxSaveMB" :min="0" :max="1048576" size="small" controls-position="right" :placeholder="t('单文件上限 MB')" />
+          <el-input v-model="batchForm.contentCheckFiles" size="small" :placeholder="t('额外内容检查文件（逗号分隔）')" />
         </div>
+      </el-form-item>
+      <el-form-item :label="t('禁用存档 / 内置作弊')">
+        <div class="batch-mode-row">
+          <span>{{ t("禁用存档") }}</span>
+          <el-radio-group v-model="batchForm.disableSavesMode" size="small">
+            <el-radio-button value="keep">{{ t("不修改") }}</el-radio-button>
+            <el-radio-button value="true">{{ t("禁用") }}</el-radio-button>
+            <el-radio-button value="false">{{ t("允许") }}</el-radio-button>
+          </el-radio-group>
+        </div>
+        <div class="batch-mode-row">
+          <span>{{ t("禁用内置作弊 UI") }}</span>
+          <el-radio-group v-model="batchForm.disableCheatMode" size="small">
+            <el-radio-button value="keep">{{ t("不修改") }}</el-radio-button>
+            <el-radio-button value="true">{{ t("禁用") }}</el-radio-button>
+            <el-radio-button value="false">{{ t("允许") }}</el-radio-button>
+          </el-radio-group>
+        </div>
+        <el-checkbox v-model="batchForm.clearContentCheckFiles">{{ t("清空自定义内容检查文件") }}</el-checkbox>
       </el-form-item>
       <el-form-item :label="t('其他操作')">
         <el-checkbox v-model="batchForm.refresh">{{ t("刷新游戏信息") }}</el-checkbox>
@@ -977,6 +1024,15 @@ section {
   grid-template-columns: repeat(2, minmax(0, 1fr));
   gap: 8px;
   width: 100%;
+}
+.batch-mode-row {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px;
+  width: 100%;
+  margin-bottom: 6px;
+  font-size: 12px;
 }
 .trash-missing {
   color: var(--warn-text);
