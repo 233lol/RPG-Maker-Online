@@ -5,6 +5,7 @@ import (
 	"errors"
 	"net/http"
 	"strconv"
+	"time"
 )
 
 // TrashGame is a soft-deleted game shown in the admin recycle bin.
@@ -100,6 +101,39 @@ func (s *Store) ListTrashedGames() ([]TrashGame, error) {
 		out = append(out, t)
 	}
 	return out, rows.Err()
+}
+
+// PurgeExpiredTrash permanently removes recycle-bin games older than the
+// configured trash retention window.
+func (a *App) PurgeExpiredTrash(at time.Time) (int, error) {
+	if a.cfg.TrashRetentionDays <= 0 {
+		return 0, nil
+	}
+	cutoff := at.Unix() - int64(a.cfg.TrashRetentionDays)*86400
+	rows, err := a.store.rdb().Query(`SELECT id FROM games WHERE deleted_at>0 AND deleted_at<?`, cutoff)
+	if err != nil {
+		return 0, err
+	}
+	ids := []int64{}
+	for rows.Next() {
+		var id int64
+		if err := rows.Scan(&id); err == nil {
+			ids = append(ids, id)
+		}
+	}
+	rows.Close()
+	purged := 0
+	for _, id := range ids {
+		if err := a.store.PurgeTrashedGame(id); err != nil {
+			continue
+		}
+		a.DeleteGameContentBackupFiles(id)
+		purged++
+	}
+	if purged > 0 {
+		a.clearGameCaches()
+	}
+	return purged, nil
 }
 
 func (a *App) handleAdminGameTrash(w http.ResponseWriter, r *http.Request) {

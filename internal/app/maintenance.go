@@ -26,6 +26,13 @@ func (a *App) runCleanupMaintenance() {
 	a.cleanupExpiredArchiveUploadJobs()
 	a.cleanupExpiredArchiveUploadSessions()
 	a.cleanupArchiveUploadTemps(false)
+	if a.cfg.TrashRetentionDays > 0 {
+		if n, err := a.PurgeExpiredTrash(time.Now()); err != nil {
+			log.Printf("purge expired recycle-bin games: %v", err)
+		} else if n > 0 {
+			log.Printf("purged %d expired recycle-bin game(s)", n)
+		}
+	}
 	if a.cfg.HistoryMaxAgeDays > 0 {
 		if n, err := a.store.PruneOldRevisions(time.Duration(a.cfg.HistoryMaxAgeDays)*24*time.Hour, now()); err != nil {
 			log.Printf("prune old save revisions: %v", err)

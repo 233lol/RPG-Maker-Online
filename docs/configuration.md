@@ -58,6 +58,7 @@
 | `-snapshot-check-minutes` | `RMO_SNAPSHOT_CHECK_MINUTES` | `30` | 自动快照检查周期（分钟）；实际创建间隔由 `-auto-snapshot-hours` 决定，`0` 关闭周期检查 |
 | `-backup-check-minutes` | `RMO_BACKUP_CHECK_MINUTES` | `30` | 定时备份检查周期（分钟）；实际备份间隔由 `-backup-hours` 决定，`0` 关闭周期检查 |
 | `-health-check-hours` | `RMO_HEALTH_CHECK_HOURS` | `0` | 自动游戏健康检查间隔（小时）；检查全部已登记游戏的存储可用性并记录结果，`0` 关闭 |
+| `-trash-retention-days` | `RMO_TRASH_RETENTION_DAYS` | `0` | 回收站保留天数；超过天数后维护循环会彻底删除回收站中的游戏及其存档、快照与内容备份，`0` 永久保留 |
 | `-health-webhook-url` | `RMO_HEALTH_WEBHOOK_URL` | 空 | 健康检查发现异常游戏时 POST 告警 JSON 的 Webhook 地址，留空关闭通知 |
 | `-api-timeout-minutes` | `RMO_API_TIMEOUT_MINUTES` | `5` | 管理器与运行时 API 常规请求的读取/写入超时（分钟）；无效或非正值回退默认 |
 | `-long-op-timeout-minutes` | `RMO_LONG_OP_TIMEOUT_MINUTES` | `30` | 备份上传恢复、备份下载、压缩包上传、打包转换与 S3/归档上传任务的超时（分钟） |

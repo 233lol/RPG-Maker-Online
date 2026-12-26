@@ -63,6 +63,7 @@ type Config struct {
 	EventRetentionDays           int
 	PlaytimeRetentionDays        int
 	AuditRetentionDays           int
+	TrashRetentionDays           int
 	BackupDir                    string
 	BackupEncryptionKey          string
 	StorageSecretsKey            string
@@ -618,6 +619,7 @@ func registerConfigFlags(cf *configFlags, cfg *Config, roots, trustedProxiesRaw 
 	cf.NonNegIntVar(&cfg.EventRetentionDays, "event-retention-days", "RMO_EVENT_RETENTION_DAYS", 30, "delete runtime diagnostics older than this many days (0 keeps all)")
 	cf.NonNegIntVar(&cfg.PlaytimeRetentionDays, "playtime-retention-days", "RMO_PLAYETIME_RETENTION_DAYS", 400, "delete daily playtime rows older than this many days (0 keeps all)")
 	cf.NonNegIntVar(&cfg.AuditRetentionDays, "audit-retention-days", "RMO_AUDIT_RETENTION_DAYS", 0, "delete audit log entries older than this many days (0 keeps only the latest 5000 rows)")
+	cf.NonNegIntVar(&cfg.TrashRetentionDays, "trash-retention-days", "RMO_TRASH_RETENTION_DAYS", 0, "permanently delete games from the recycle bin after this many days (0 keeps them forever)")
 	cf.StringVar(&cfg.BackupDir, "backup-dir", "RMO_BACKUP_DIR", "", "directory for automatic backups (default <data>/backups)")
 	cf.StringVar(&cfg.BackupEncryptionKey, "backup-encryption-key", "RMO_BACKUP_ENCRYPTION_KEY", "", "passphrase used to encrypt automatic and downloaded database backups (AES-256-GCM + Argon2id; empty disables encryption)")
 	cf.StringVar(&cfg.StorageSecretsKey, "storage-secrets-key", "RMO_STORAGE_SECRETS_KEY", "", "32-byte key (base64 or hex) encrypting storage backend credentials; overrides <data>/storage-secrets.key")
