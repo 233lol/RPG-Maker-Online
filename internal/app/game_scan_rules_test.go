@@ -131,4 +131,3 @@ func TestGameScanExcludeRulesAndIgnoredCandidates(t *testing.T) {
 		t.Fatalf("restored scan = %+v", restored)
 	}
 }
-

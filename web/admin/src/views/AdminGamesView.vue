@@ -287,29 +287,15 @@ async function onRestoreFileSelected(ev: Event) {
           <el-icon><Download /></el-icon>
           <span>{{ t("导出游戏目录") }}</span>
         </el-button>
-        <el-button
-          :loading="importingCatalog"
-          :title="t('从 JSON 目录文件按 Key 更新游戏元数据')"
-          @click="pickCatalog(false)"
-        >
+        <el-button :loading="importingCatalog" :title="t('从 JSON 目录文件按 Key 更新游戏元数据')" @click="pickCatalog(false)">
           <el-icon><Upload /></el-icon>
           <span>{{ t("导入游戏目录") }}</span>
         </el-button>
-        <el-button
-          :loading="importingCatalog"
-          :title="t('校验目录文件并显示将更新的游戏数量，不写入数据')"
-          @click="pickCatalog(true)"
-        >
+        <el-button :loading="importingCatalog" :title="t('校验目录文件并显示将更新的游戏数量，不写入数据')" @click="pickCatalog(true)">
           <el-icon><Upload /></el-icon>
           <span>{{ t("预览导入目录") }}</span>
         </el-button>
-        <input
-          ref="catalogInput"
-          type="file"
-          accept=".json,application/json"
-          style="display: none"
-          @change="onCatalogSelected"
-        />
+        <input ref="catalogInput" type="file" accept=".json,application/json" style="display: none" @change="onCatalogSelected" />
         <el-button :loading="archiveBusy" :title="t('上传 zip / 7z 等游戏压缩包，转换为 .rmopk 并登记为游戏')" @click="pickGameArchive">
           <el-icon><Upload /></el-icon>
           <span>{{ t("上传压缩包创建游戏") }}</span>
@@ -387,8 +373,7 @@ async function onRestoreFileSelected(ev: Event) {
         <el-table-column :label="t('差异')" min-width="260">
           <template #default="{ row }">
             <div v-for="f in row.fields || []" :key="f.field" class="catalog-diff">
-              <span class="mono">{{ f.field }}</span
-              >: {{ f.old || "∅" }} → {{ f.new || "∅" }}
+              <span class="mono">{{ f.field }}</span>: {{ f.old || "∅" }} → {{ f.new || "∅" }}
             </div>
             <span v-if="row.ok && !(row.fields || []).length" class="muted">{{ t("无变化") }}</span>
           </template>
@@ -396,12 +381,7 @@ async function onRestoreFileSelected(ev: Event) {
       </el-table>
       <template #footer>
         <el-button @click="catalogPreviewVisible = false">{{ t("取消") }}</el-button>
-        <el-button
-          type="primary"
-          :loading="importingCatalog"
-          :disabled="!catalogSelectedIndexes.length"
-          @click="importSelectedCatalog"
-        >
+        <el-button type="primary" :loading="importingCatalog" :disabled="!catalogSelectedIndexes.length" @click="importSelectedCatalog">
           {{ t("导入所选") }} ({{ catalogSelectedIndexes.length }})
         </el-button>
       </template>

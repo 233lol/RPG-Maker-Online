@@ -60,7 +60,7 @@ function compareWithLatest(v: GameContentVersion) {
 }
 
 async function editVersionNote(v: GameContentVersion) {
-  let note = "";
+  let note: string;
   try {
     const res = await ElMessageBox.prompt(t("输入版本备注（最多 500 字），留空可清除备注。"), t("编辑版本备注"), {
       inputValue: v.note || "",
@@ -99,11 +99,12 @@ async function toggleVersionLock(v: GameContentVersion) {
 async function deleteVersion(v: GameContentVersion) {
   if (v.locked) return;
   try {
-    await ElMessageBox.confirm(
-      t("确定删除内容版本“{v}”吗？删除后不可恢复。", { v: versionLabel(v) }),
-      t("删除内容版本"),
-      { type: "warning", confirmButtonText: t("删除"), cancelButtonText: t("取消"), confirmButtonClass: "el-button--danger" }
-    );
+    await ElMessageBox.confirm(t("确定删除内容版本“{v}”吗？删除后不可恢复。", { v: versionLabel(v) }), t("删除内容版本"), {
+      type: "warning",
+      confirmButtonText: t("删除"),
+      cancelButtonText: t("取消"),
+      confirmButtonClass: "el-button--danger",
+    });
   } catch {
     return;
   }
@@ -177,7 +178,7 @@ async function load() {
     backups.value = res.backups || [];
     gameVersion.value = res.game_version || "";
     if (!versions.value.some((v) => v.id === compareFromId.value) || !versions.value.some((v) => v.id === compareToId.value)) {
-      compareFromId.value = versions.value.length >= 2 ? versions.value[1].id : versions.value[0]?.id ?? null;
+      compareFromId.value = versions.value.length >= 2 ? versions.value[1].id : (versions.value[0]?.id ?? null);
       compareToId.value = versions.value[0]?.id ?? null;
     }
   } catch (e: any) {
@@ -299,12 +300,9 @@ watch(
     >
       <ul class="diff-list">
         <li v-for="d in changedDiff" :key="d.path">
-          <el-tag
-            size="small"
-            :type="d.status === 'added' ? 'success' : d.status === 'removed' ? 'danger' : 'warning'"
-            effect="plain"
-            >{{ diffLabel(d.status) }}</el-tag
-          >
+          <el-tag size="small" :type="d.status === 'added' ? 'success' : d.status === 'removed' ? 'danger' : 'warning'" effect="plain">{{
+            diffLabel(d.status)
+          }}</el-tag>
           <span class="mono">{{ d.path }}</span>
         </li>
       </ul>
@@ -322,7 +320,9 @@ watch(
         </template>
       </el-table-column>
       <el-table-column :label="t('指纹')" min-width="130">
-        <template #default="{ row }"><span class="mono">{{ shortFingerprint(row.fingerprint) }}</span></template>
+        <template #default="{ row }"
+          ><span class="mono">{{ shortFingerprint(row.fingerprint) }}</span></template
+        >
       </el-table-column>
       <el-table-column :label="t('关键文件')" width="130">
         <template #default="{ row }">{{ t("{n} 个", { n: row.file_count }) }} · {{ formatBytes(row.total_bytes) }}</template>
@@ -332,12 +332,8 @@ watch(
       </el-table-column>
       <el-table-column :label="t('操作')" width="260">
         <template #default="{ row, $index }">
-          <el-button v-if="$index > 0" link type="primary" @click="compareWithLatest(row)">{{
-            t("与最新对比")
-          }}</el-button>
-          <el-button link type="primary" :loading="versionActionId === row.id" @click="editVersionNote(row)">{{
-            t("备注")
-          }}</el-button>
+          <el-button v-if="$index > 0" link type="primary" @click="compareWithLatest(row)">{{ t("与最新对比") }}</el-button>
+          <el-button link type="primary" :loading="versionActionId === row.id" @click="editVersionNote(row)">{{ t("备注") }}</el-button>
           <el-button link type="warning" :loading="versionActionId === row.id" @click="toggleVersionLock(row)">{{
             row.locked ? t("解锁") : t("锁定")
           }}</el-button>
@@ -366,12 +362,9 @@ watch(
       <div v-if="!compare.entries.length" class="content-desc">{{ t("关键文件完全一致") }}</div>
       <ul v-else class="diff-list">
         <li v-for="d in compare.entries" :key="d.path">
-          <el-tag
-            size="small"
-            :type="d.status === 'added' ? 'success' : d.status === 'removed' ? 'danger' : 'warning'"
-            effect="plain"
-            >{{ diffLabel(d.status) }}</el-tag
-          >
+          <el-tag size="small" :type="d.status === 'added' ? 'success' : d.status === 'removed' ? 'danger' : 'warning'" effect="plain">{{
+            diffLabel(d.status)
+          }}</el-tag>
           <span class="mono">{{ d.path }}</span>
         </li>
       </ul>
@@ -398,12 +391,8 @@ watch(
         </el-table-column>
         <el-table-column :label="t('操作')" width="180">
           <template #default="{ row }">
-            <el-button link type="primary" :loading="rollingBackId === row.id" @click="rollback(row)">{{
-              t("回滚到该备份")
-            }}</el-button>
-            <el-button link type="danger" :loading="backupActionId === row.id" @click="deleteBackup(row)">{{
-              t("删除")
-            }}</el-button>
+            <el-button link type="primary" :loading="rollingBackId === row.id" @click="rollback(row)">{{ t("回滚到该备份") }}</el-button>
+            <el-button link type="danger" :loading="backupActionId === row.id" @click="deleteBackup(row)">{{ t("删除") }}</el-button>
           </template>
         </el-table-column>
       </el-table>

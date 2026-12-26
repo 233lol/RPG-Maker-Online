@@ -504,11 +504,12 @@ async function batchTrash(action: "restore" | "purge") {
   if (!ids.length) return;
   if (action === "purge") {
     try {
-      await ElMessageBox.confirm(
-        t("确定彻底删除选中的 {n} 个游戏吗？此操作无法恢复。", { n: ids.length }),
-        t("批量彻底删除"),
-        { type: "warning", confirmButtonText: t("彻底删除"), cancelButtonText: t("取消"), confirmButtonClass: "el-button--danger" }
-      );
+      await ElMessageBox.confirm(t("确定彻底删除选中的 {n} 个游戏吗？此操作无法恢复。", { n: ids.length }), t("批量彻底删除"), {
+        type: "warning",
+        confirmButtonText: t("彻底删除"),
+        cancelButtonText: t("取消"),
+        confirmButtonClass: "el-button--danger",
+      });
     } catch {
       return;
     }
@@ -619,7 +620,9 @@ defineExpose({ reload: loadGames });
         @keyup.enter="onSearchEnter"
         @clear="onSearchEnter"
       >
-        <template #prefix><el-icon><Search /></el-icon></template>
+        <template #prefix
+          ><el-icon><Search /></el-icon
+        ></template>
       </el-input>
       <el-select v-model="engineFilter" class="filter-select" :aria-label="t('按引擎筛选')" @change="applyFilter">
         <el-option value="all" :label="t('全部引擎')" />
@@ -770,17 +773,14 @@ defineExpose({ reload: loadGames });
           <el-button link type="primary" @click="router.push(`/games/${row.id}`)">{{ t("详情") }}</el-button>
           <el-popover trigger="click" placement="bottom-end" :width="140" popper-class="row-more-popover">
             <template #reference>
-              <el-button link type="primary">{{ t("更多") }}<el-icon class="el-icon--right"><ArrowDown /></el-icon></el-button>
+              <el-button link type="primary"
+                >{{ t("更多") }}<el-icon class="el-icon--right"><ArrowDown /></el-icon
+              ></el-button>
             </template>
             <div class="row-more-menu">
               <el-button link type="primary" :loading="busyId === row.id" @click="refreshGame(row)">{{ t("刷新信息") }}</el-button>
               <el-button link type="primary" :loading="healthBusyId === row.id" @click="checkHealth(row)">{{ t("健康检查") }}</el-button>
-              <el-button
-                link
-                type="primary"
-                :loading="busyId === row.id"
-                @click="toggleAccess(row)"
-              >
+              <el-button link type="primary" :loading="busyId === row.id" @click="toggleAccess(row)">
                 {{ row.access_mode === "restricted" ? t("设为公开") : t("设为受限") }}
               </el-button>
             </div>
@@ -864,11 +864,44 @@ defineExpose({ reload: loadGames });
       </el-form-item>
       <el-form-item :label="t('开放时间与运行策略（留空/0 不修改）')">
         <div class="batch-runtime-grid">
-          <el-date-picker v-model="batchForm.availableFrom" type="datetime" size="small" value-format="x" :placeholder="t('开放开始时间')" />
-          <el-date-picker v-model="batchForm.availableUntil" type="datetime" size="small" value-format="x" :placeholder="t('开放结束时间')" />
-          <el-input-number v-model="batchForm.saveQuotaMB" :min="0" :max="1048576" size="small" controls-position="right" :placeholder="t('每用户存档配额 MB')" />
-          <el-input-number v-model="batchForm.historyKeep" :min="0" :max="1000" size="small" controls-position="right" :placeholder="t('历史版本保留数')" />
-          <el-input-number v-model="batchForm.maxSaveMB" :min="0" :max="1048576" size="small" controls-position="right" :placeholder="t('单文件上限 MB')" />
+          <el-date-picker
+            v-model="batchForm.availableFrom"
+            type="datetime"
+            size="small"
+            value-format="x"
+            :placeholder="t('开放开始时间')"
+          />
+          <el-date-picker
+            v-model="batchForm.availableUntil"
+            type="datetime"
+            size="small"
+            value-format="x"
+            :placeholder="t('开放结束时间')"
+          />
+          <el-input-number
+            v-model="batchForm.saveQuotaMB"
+            :min="0"
+            :max="1048576"
+            size="small"
+            controls-position="right"
+            :placeholder="t('每用户存档配额 MB')"
+          />
+          <el-input-number
+            v-model="batchForm.historyKeep"
+            :min="0"
+            :max="1000"
+            size="small"
+            controls-position="right"
+            :placeholder="t('历史版本保留数')"
+          />
+          <el-input-number
+            v-model="batchForm.maxSaveMB"
+            :min="0"
+            :max="1048576"
+            size="small"
+            controls-position="right"
+            :placeholder="t('单文件上限 MB')"
+          />
           <el-input v-model="batchForm.contentCheckFiles" size="small" :placeholder="t('额外内容检查文件（逗号分隔）')" />
         </div>
       </el-form-item>
@@ -903,7 +936,12 @@ defineExpose({ reload: loadGames });
           <el-radio-button value="fill">{{ t("补全") }}</el-radio-button>
           <el-radio-button value="crop">{{ t("裁剪") }}</el-radio-button>
         </el-radio-group>
-        <el-select v-if="batchForm.coverAction === 'crop'" v-model="batchForm.coverAspect" size="small" style="width: 96px; margin-left: 8px">
+        <el-select
+          v-if="batchForm.coverAction === 'crop'"
+          v-model="batchForm.coverAspect"
+          size="small"
+          style="width: 96px; margin-left: 8px"
+        >
           <el-option value="3:4" label="3:4" />
           <el-option value="1:1" label="1:1" />
           <el-option value="4:3" label="4:3" />
@@ -944,12 +982,8 @@ defineExpose({ reload: loadGames });
         </el-table-column>
         <el-table-column :label="t('操作')" width="160">
           <template #default="{ row }">
-            <el-button link type="primary" :loading="trashBusyId === row.id" @click="restoreTrashed(row)">{{
-              t("恢复")
-            }}</el-button>
-            <el-button link type="danger" :loading="trashBusyId === row.id" @click="purgeTrashed(row)">{{
-              t("彻底删除")
-            }}</el-button>
+            <el-button link type="primary" :loading="trashBusyId === row.id" @click="restoreTrashed(row)">{{ t("恢复") }}</el-button>
+            <el-button link type="danger" :loading="trashBusyId === row.id" @click="purgeTrashed(row)">{{ t("彻底删除") }}</el-button>
           </template>
         </el-table-column>
       </el-table>
@@ -958,20 +992,10 @@ defineExpose({ reload: loadGames });
       </div>
     </div>
     <template #footer>
-      <el-button
-        v-if="selectedTrashIds.length"
-        type="primary"
-        plain
-        :loading="trashBatchBusy"
-        @click="batchTrash('restore')"
+      <el-button v-if="selectedTrashIds.length" type="primary" plain :loading="trashBatchBusy" @click="batchTrash('restore')"
         >{{ t("批量恢复") }} ({{ selectedTrashIds.length }})</el-button
       >
-      <el-button
-        v-if="selectedTrashIds.length"
-        type="danger"
-        plain
-        :loading="trashBatchBusy"
-        @click="batchTrash('purge')"
+      <el-button v-if="selectedTrashIds.length" type="danger" plain :loading="trashBatchBusy" @click="batchTrash('purge')"
         >{{ t("批量彻底删除") }} ({{ selectedTrashIds.length }})</el-button
       >
       <el-button v-if="trashGames.length" type="danger" plain @click="emptyTrash">{{ t("清空回收站") }}</el-button>

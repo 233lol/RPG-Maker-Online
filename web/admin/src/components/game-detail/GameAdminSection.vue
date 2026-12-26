@@ -1290,23 +1290,11 @@ watch(
         />
         <label class="compat-limit">
           <span>{{ t("开放开始时间（留空不限制）") }}</span>
-          <el-date-picker
-            v-model="compatAvailableFrom"
-            type="datetime"
-            size="small"
-            value-format="x"
-            :placeholder="t('不限')"
-          />
+          <el-date-picker v-model="compatAvailableFrom" type="datetime" size="small" value-format="x" :placeholder="t('不限')" />
         </label>
         <label class="compat-limit">
           <span>{{ t("开放结束时间（留空不限制）") }}</span>
-          <el-date-picker
-            v-model="compatAvailableUntil"
-            type="datetime"
-            size="small"
-            value-format="x"
-            :placeholder="t('不限')"
-          />
+          <el-date-picker v-model="compatAvailableUntil" type="datetime" size="small" value-format="x" :placeholder="t('不限')" />
         </label>
         <el-input
           v-model="compatDefaultPrefs"

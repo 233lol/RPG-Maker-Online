@@ -47,7 +47,10 @@ async function load() {
 }
 
 onMounted(() => void load());
-watch(() => props.id, () => void load());
+watch(
+  () => props.id,
+  () => void load()
+);
 </script>
 
 <template>
@@ -97,7 +100,9 @@ watch(() => props.id, () => void load());
         <span class="trend-label">{{ t("评分分布") }}</span>
         <div v-for="(count, i) in stats.rating_distribution" :key="i" class="rating-row">
           <span>{{ 5 - i }}★</span>
-          <div class="rating-track"><div class="rating-fill" :style="{ width: `${Math.round((count / Math.max(1, stats.rating_count)) * 100)}%` }" /></div>
+          <div class="rating-track">
+            <div class="rating-fill" :style="{ width: `${Math.round((count / Math.max(1, stats.rating_count)) * 100)}%` }" />
+          </div>
           <span>{{ count }}</span>
         </div>
       </div>

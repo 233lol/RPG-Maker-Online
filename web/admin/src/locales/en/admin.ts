@@ -331,7 +331,7 @@ export const enAdmin: Record<string, string> = {
   指纹: "Fingerprint",
   关键文件: "Key files",
   记录时间: "Recorded at",
-  "还没有记录过内容版本，点击“检查更新”创建基线。": "No content version recorded yet. Click \"Check for updates\" to create a baseline.",
+  "还没有记录过内容版本，点击“检查更新”创建基线。": 'No content version recorded yet. Click "Check for updates" to create a baseline.',
   游戏版本: "Game version",
   "以下为与最近记录版本的差异：": "Differences from the latest recorded version:",
   健康检查通过: "Health check passed",
@@ -367,12 +367,12 @@ export const enAdmin: Record<string, string> = {
   导入文件格式错误: "Invalid import file format",
   "请提供 1-1000 个游戏条目": "Please provide 1-1000 game entries",
   回收站: "Recycle bin",
-  "查看回收站中的游戏并恢复或彻底删除": "View games in the recycle bin and restore or permanently delete them",
+  查看回收站中的游戏并恢复或彻底删除: "View games in the recycle bin and restore or permanently delete them",
   已移入回收站: "Moved to the recycle bin",
   "确定将“{name}”移入回收站吗？移入回收站后玩家将无法看到或启动该游戏，存档、快照与登记信息都会保留，可在回收站中恢复。":
-    "Move \"{name}\" to the recycle bin? Players will no longer see or launch it; saves, snapshots and registration are kept and it can be restored from the recycle bin.",
+    'Move "{name}" to the recycle bin? Players will no longer see or launch it; saves, snapshots and registration are kept and it can be restored from the recycle bin.',
   "确定彻底删除“{name}”的登记及其全部云端存档吗？此操作无法恢复；还会删除主存储后端上的游戏文件。":
-    "Permanently delete the registration of \"{name}\" and all its cloud saves? This cannot be undone and also deletes game files on the primary storage backend.",
+    'Permanently delete the registration of "{name}" and all its cloud saves? This cannot be undone and also deletes game files on the primary storage backend.',
   "同时删除主存储后端上的游戏文件（彻底删除）": "Also delete game files on the primary storage backend (permanent)",
   "勾选后会跳过回收站直接删除游戏登记、全部存档与主存储后端中的当前存储文件或目录，且无法恢复；其他存储源的文件不受影响。":
     "When checked, the registration, all saves and current storage files on the primary backend are deleted without using the recycle bin and cannot be recovered; files on other storage sources are unaffected.",
@@ -382,7 +382,7 @@ export const enAdmin: Record<string, string> = {
   彻底删除: "Delete permanently",
   已恢复游戏登记: "Game registration restored",
   "彻底删除“{name}”后，游戏登记、存档、快照等数据库记录将无法恢复（原存储文件不受影响）。":
-    "Permanently deleting \"{name}\" removes its registration, saves, snapshots and other database records without recovery (storage files are unaffected).",
+    'Permanently deleting "{name}" removes its registration, saves, snapshots and other database records without recovery (storage files are unaffected).',
   已彻底删除游戏: "Game permanently deleted",
   回收站是空的: "The recycle bin is empty",
   排除规则: "Exclude rules",
@@ -413,7 +413,8 @@ export const enAdmin: Record<string, string> = {
   评分分布: "Rating distribution",
   预览导入目录: "Preview catalog import",
   导入预览: "Import preview",
-  "校验目录文件并显示将更新的游戏数量，不写入数据": "Validate the catalog file and show how many games would be updated without writing data",
+  "校验目录文件并显示将更新的游戏数量，不写入数据":
+    "Validate the catalog file and show how many games would be updated without writing data",
   "预览：": "Preview: ",
   "额外内容检查文件（每行一个，相对游戏根目录），例如 www/data/Map001.json":
     "Additional content check files (one per line, relative to the game root), e.g. www/data/Map001.json",
@@ -439,8 +440,7 @@ export const enAdmin: Record<string, string> = {
   健康检查: "Health check",
   批量恢复: "Restore selected",
   批量彻底删除: "Delete selected permanently",
-  "确定彻底删除选中的 {n} 个游戏吗？此操作无法恢复。":
-    "Permanently delete the {n} selected games? This cannot be undone.",
+  "确定彻底删除选中的 {n} 个游戏吗？此操作无法恢复。": "Permanently delete the {n} selected games? This cannot be undone.",
   已恢复选中的游戏: "Selected games restored",
   已彻底删除选中的游戏: "Selected games permanently deleted",
   "已处理 {n} 个游戏，{failed} 个失败": "Processed {n} games, {failed} failed",
@@ -459,7 +459,7 @@ export const enAdmin: Record<string, string> = {
   新缺失: "Newly missing",
   仅查看新增候选: "Show only new candidates",
   仅显示与基准扫描相比新增的候选: "Showing only candidates added since the base scan",
-  "请选择两次不同的扫描任务": "Select two different scan jobs",
+  请选择两次不同的扫描任务: "Select two different scan jobs",
   已恢复: "Restored",
   扫描中: "Scanning",
   无: "None",
@@ -471,9 +471,8 @@ export const enAdmin: Record<string, string> = {
   禁用存档: "Disable saves",
   "禁用内置作弊 UI": "Disable built-in cheat UI",
   允许: "Allow",
-  "清空自定义内容检查文件": "Clear custom content check files",
-  "勾选要导入的游戏条目，失败或未匹配的条目不可选择。":
-    "Select the entries to import; failed or unmatched entries cannot be selected.",
+  清空自定义内容检查文件: "Clear custom content check files",
+  "勾选要导入的游戏条目，失败或未匹配的条目不可选择。": "Select the entries to import; failed or unmatched entries cannot be selected.",
   匹配方式: "Match method",
   导入所选: "Import selected",
   "将把所选 {n} 个条目的元数据写入匹配到的游戏，不会修改游戏文件与存档。":
@@ -501,16 +500,14 @@ export const enAdmin: Record<string, string> = {
   对比所选版本: "Compare selected versions",
   "版本 {from} → {to} 的差异": "Differences from {from} to {to}",
   编辑版本备注: "Edit version note",
-  "输入版本备注（最多 500 字），留空可清除备注。":
-    "Enter a version note (up to 500 characters); leave empty to clear it.",
+  "输入版本备注（最多 500 字），留空可清除备注。": "Enter a version note (up to 500 characters); leave empty to clear it.",
   已保存版本备注: "Version note saved",
   已锁定内容版本: "Content version locked",
   已解锁内容版本: "Content version unlocked",
   已删除内容版本: "Content version deleted",
   删除内容版本: "Delete content version",
-  "确定删除内容版本“{v}”吗？删除后不可恢复。":
-    "Delete content version “{v}”? This cannot be undone.",
-  "请选择两个不同的版本": "Select two different versions",
+  "确定删除内容版本“{v}”吗？删除后不可恢复。": "Delete content version “{v}”? This cannot be undone.",
+  请选择两个不同的版本: "Select two different versions",
   来源版本: "Source version",
   删除内容备份: "Delete content backup",
   "确定删除 {time} 的压缩包备份吗？删除后无法再回滚到该备份。":

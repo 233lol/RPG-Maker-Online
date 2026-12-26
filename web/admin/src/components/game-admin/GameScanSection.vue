@@ -122,8 +122,7 @@ const scanDiff = computed(() => {
   if (!base || !target) return empty;
   const baseByPath = new Map((base.candidates || []).map((c) => [c.path, c]));
   const targetByPath = new Map((target.candidates || []).map((c) => [c.path, c]));
-  const sig = (c: Candidate) =>
-    [c.name, c.engine, c.version, c.already ? 1 : 0, c.changed ? 1 : 0, c.duplicate_name || ""].join("|");
+  const sig = (c: Candidate) => [c.name, c.engine, c.version, c.already ? 1 : 0, c.changed ? 1 : 0, c.duplicate_name || ""].join("|");
   for (const [path, c] of targetByPath) {
     const prev = baseByPath.get(path);
     if (!prev) empty.added.push(c);
@@ -591,9 +590,7 @@ defineExpose({
           })
         }}
       </span>
-      <el-button v-if="activeScanId" link type="danger" :loading="cancelingScan" @click="cancelScan">{{
-        t("取消扫描")
-      }}</el-button>
+      <el-button v-if="activeScanId" link type="danger" :loading="cancelingScan" @click="cancelScan">{{ t("取消扫描") }}</el-button>
     </div>
     <div class="scan-exclude-row">
       <span class="chips-label">{{ t("排除规则") }}</span>
@@ -752,9 +749,7 @@ defineExpose({
           <template #default="{ row }">
             <span v-if="row.already && row.changed" class="state-tag changed">{{ t("源已变化") }}</span>
             <span v-else-if="row.already" class="state-tag added">{{ t("已登记") }}</span>
-            <span v-else-if="row.duplicate_name" class="state-tag changed" :title="row.duplicate_name">{{
-              t("重复内容")
-            }}</span>
+            <span v-else-if="row.duplicate_name" class="state-tag changed" :title="row.duplicate_name">{{ t("重复内容") }}</span>
             <span v-else class="state-tag ready">{{ t("可添加") }}</span>
           </template>
         </el-table-column>

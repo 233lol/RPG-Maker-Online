@@ -219,14 +219,7 @@ export class PrefsStore {
     return () => this.listeners.delete(fn);
   }
 
-  constructor(
-    apiBase: string,
-    bootPrefs: any,
-    bootVersion: number,
-    bootGlobalPrefs?: any,
-    bootGlobalVersion = 0,
-    bootGamePrefs?: any
-  ) {
+  constructor(apiBase: string, bootPrefs: any, bootVersion: number, bootGlobalPrefs?: any, bootGlobalVersion = 0, bootGamePrefs?: any) {
     this.apiBase = apiBase;
     this.version = bootVersion || 0;
     this.globalVersion = bootGlobalVersion || 0;
