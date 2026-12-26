@@ -34,11 +34,15 @@ export function useGameAdminAccess(gameId: () => number, options: GameAdminAcces
   const compatSaveQuotaMB = ref(0);
   const compatHistoryKeep = ref(0);
   const compatContentFiles = ref("");
+  const compatAvailableFrom = ref<number | null>(null);
+  const compatAvailableUntil = ref<number | null>(null);
   let loadedDisableSaves = false;
   let loadedMaxSaveMB = 0;
   let loadedSaveQuotaMB = 0;
   let loadedHistoryKeep = 0;
   let loadedContentFiles = "";
+  let loadedAvailableFrom = 0;
+  let loadedAvailableUntil = 0;
   const compatHasEmbeddedCheat = ref(false);
 
   const accessMode = ref<"public" | "restricted">("public");
@@ -129,6 +133,8 @@ export function useGameAdminAccess(gameId: () => number, options: GameAdminAcces
           save_quota_mb?: number;
           history_keep?: number;
           content_check_files?: string[];
+          available_from?: number;
+          available_until?: number;
         };
         has_embedded_cheat?: boolean;
       }>(`/admin/games/${gameId()}/compat`);
@@ -144,6 +150,10 @@ export function useGameAdminAccess(gameId: () => number, options: GameAdminAcces
       loadedHistoryKeep = compatHistoryKeep.value;
       compatContentFiles.value = (res.runtime_config?.content_check_files || []).join("\n");
       loadedContentFiles = compatContentFiles.value;
+      loadedAvailableFrom = Number(res.runtime_config?.available_from) || 0;
+      loadedAvailableUntil = Number(res.runtime_config?.available_until) || 0;
+      compatAvailableFrom.value = loadedAvailableFrom > 0 ? loadedAvailableFrom * 1000 : null;
+      compatAvailableUntil.value = loadedAvailableUntil > 0 ? loadedAvailableUntil * 1000 : null;
       compatHasEmbeddedCheat.value = !!res.has_embedded_cheat;
     } catch (e: any) {
       ElMessage.error(e?.message || t("读取兼容性诊断失败"));
@@ -170,8 +180,14 @@ export function useGameAdminAccess(gameId: () => number, options: GameAdminAcces
       if (contentFiles.join("\n") !== loadedContentFiles.split("\n").filter(Boolean).join("\n")) {
         body.content_check_files = contentFiles;
       }
+      const fromSec = compatAvailableFrom.value ? Math.floor(Number(compatAvailableFrom.value) / 1000) : 0;
+      const untilSec = compatAvailableUntil.value ? Math.floor(Number(compatAvailableUntil.value) / 1000) : 0;
+      if (fromSec !== loadedAvailableFrom) body.available_from = fromSec;
+      if (untilSec !== loadedAvailableUntil) body.available_until = untilSec;
       await api(`/admin/games/${gameId()}/compat`, { method: "PATCH", body });
       loadedContentFiles = contentFiles.join("\n");
+      loadedAvailableFrom = fromSec;
+      loadedAvailableUntil = untilSec;
       loadedDisableSaves = compatDisableSaves.value;
       loadedMaxSaveMB = maxSaveMB;
       compatMaxSaveMB.value = maxSaveMB;
@@ -250,6 +266,8 @@ export function useGameAdminAccess(gameId: () => number, options: GameAdminAcces
     compatSaveQuotaMB,
     compatHistoryKeep,
     compatContentFiles,
+    compatAvailableFrom,
+    compatAvailableUntil,
     compatHasEmbeddedCheat,
     accessMode,
     accessUserIds,

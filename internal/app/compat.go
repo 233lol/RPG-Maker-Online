@@ -16,6 +16,20 @@ type RuntimeConfig struct {
 	SaveQuotaMB       int64    `json:"save_quota_mb,omitempty"`
 	HistoryKeep       int      `json:"history_keep,omitempty"`
 	ContentCheckFiles []string `json:"content_check_files,omitempty"`
+	AvailableFrom     int64    `json:"available_from,omitempty"`
+	AvailableUntil    int64    `json:"available_until,omitempty"`
+}
+
+// gameAvailableNow reports whether g is inside its optional access window.
+func gameAvailableNow(g Game, nowUnix int64) bool {
+	cfg := parseRuntimeConfig(g.RuntimeConfig)
+	if cfg.AvailableFrom > 0 && nowUnix < cfg.AvailableFrom {
+		return false
+	}
+	if cfg.AvailableUntil > 0 && nowUnix > cfg.AvailableUntil {
+		return false
+	}
+	return true
 }
 
 func parseRuntimeConfig(raw string) RuntimeConfig {
@@ -132,6 +146,8 @@ func (a *App) handleAdminGameCompat(w http.ResponseWriter, r *http.Request, admi
 			SaveQuotaMB       *int64    `json:"save_quota_mb"`
 			HistoryKeep       *int      `json:"history_keep"`
 			ContentCheckFiles *[]string `json:"content_check_files"`
+			AvailableFrom     *int64    `json:"available_from"`
+			AvailableUntil    *int64    `json:"available_until"`
 		}
 		if err := readJSON(r, &req); err != nil {
 			writeError(w, 400, "请求格式错误")
@@ -172,6 +188,16 @@ func (a *App) handleAdminGameCompat(w http.ResponseWriter, r *http.Request, admi
 				return
 			}
 			cfg.ContentCheckFiles = files
+		}
+		if req.AvailableFrom != nil {
+			cfg.AvailableFrom = *req.AvailableFrom
+		}
+		if req.AvailableUntil != nil {
+			cfg.AvailableUntil = *req.AvailableUntil
+		}
+		if cfg.AvailableFrom < 0 || cfg.AvailableUntil < 0 || (cfg.AvailableFrom > 0 && cfg.AvailableUntil > 0 && cfg.AvailableUntil <= cfg.AvailableFrom) {
+			writeError(w, 400, "无效的开放时间范围")
+			return
 		}
 		b, _ := json.Marshal(cfg)
 		if err := a.store.UpdateGameRuntimeConfig(id, string(b)); err != nil {

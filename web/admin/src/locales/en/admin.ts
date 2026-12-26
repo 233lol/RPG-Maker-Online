@@ -413,6 +413,8 @@ export const enAdmin: Record<string, string> = {
   "预览：": "Preview: ",
   "额外内容检查文件（每行一个，相对游戏根目录），例如 www/data/Map001.json":
     "Additional content check files (one per line, relative to the game root), e.g. www/data/Map001.json",
+  "开放开始时间（留空不限制）": "Availability start (empty = no limit)",
+  "开放结束时间（留空不限制）": "Availability end (empty = no limit)",
   按健康状态筛选: "Filter by health status",
   全部健康状态: "All health statuses",
 };

@@ -842,6 +842,8 @@ const {
   compatSaveQuotaMB,
   compatHistoryKeep,
   compatContentFiles,
+  compatAvailableFrom,
+  compatAvailableUntil,
   compatHasEmbeddedCheat,
   accessMode,
   accessUserIds,
@@ -1285,6 +1287,26 @@ watch(
           class="compat-content-files"
           :placeholder="t('额外内容检查文件（每行一个，相对游戏根目录），例如 www/data/Map001.json')"
         />
+        <label class="compat-limit">
+          <span>{{ t("开放开始时间（留空不限制）") }}</span>
+          <el-date-picker
+            v-model="compatAvailableFrom"
+            type="datetime"
+            size="small"
+            value-format="x"
+            :placeholder="t('不限')"
+          />
+        </label>
+        <label class="compat-limit">
+          <span>{{ t("开放结束时间（留空不限制）") }}</span>
+          <el-date-picker
+            v-model="compatAvailableUntil"
+            type="datetime"
+            size="small"
+            value-format="x"
+            :placeholder="t('不限')"
+          />
+        </label>
       </div>
     </div>
     <div class="events-head">

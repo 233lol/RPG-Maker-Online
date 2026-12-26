@@ -109,6 +109,12 @@ func (a *App) handleGameEnter(w http.ResponseWriter, r *http.Request, g Game, ba
 		http.Error(w, "游戏已停用", http.StatusForbidden)
 		return
 	}
+	if !gameAvailableNow(g, now()) {
+		w.Header().Set("Content-Type", "text/html; charset=utf-8")
+		w.WriteHeader(http.StatusForbidden)
+		fmt.Fprintf(w, `<!doctype html><html lang="zh-CN"><head><meta charset="utf-8"><title>游戏未开放</title></head><body style="background:#15161c;color:#e8e8ef;font-family:system-ui;text-align:center;padding:80px"><h2>该游戏当前不在开放时间内</h2><p><a style="color:#8fa2ff" href="%s">返回管理器</a></p></body></html>`, html.EscapeString(a.managerURLForGame(r, pathMode)))
+		return
+	}
 	if allowed, err := a.store.CanUserAccessGame(userID, gameID); err != nil || !allowed {
 		w.Header().Set("Content-Type", "text/html; charset=utf-8")
 		w.WriteHeader(http.StatusForbidden)

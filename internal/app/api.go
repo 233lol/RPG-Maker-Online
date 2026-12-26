@@ -62,6 +62,10 @@ func (a *App) gameAccess(w http.ResponseWriter, r *http.Request, user User, id i
 		writeError(w, 404, "游戏不存在")
 		return g, false
 	}
+	if user.Role != "admin" && !gameAvailableNow(g, now()) {
+		writeError(w, 404, "游戏不存在")
+		return g, false
+	}
 	if user.Role != "admin" && g.AccessMode == gameAccessRestricted {
 		allowed, err := a.store.CanUserAccessGame(user.ID, id)
 		if err != nil || !allowed {
@@ -93,6 +97,9 @@ func (a *App) listGames(w http.ResponseWriter, u User) {
 	tagsByGame, _ := a.store.ListAllGameTags()
 	out := make([]map[string]any, 0, len(games))
 	for _, card := range games {
+		if u.Role != "admin" && !gameAvailableNow(card.Game, now()) {
+			continue
+		}
 		out = append(out, gameCardItem(card, tagsByGame[card.ID]))
 	}
 	writeJSON(w, 200, map[string]any{"games": out})
