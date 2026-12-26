@@ -36,6 +36,9 @@ type GameCandidate struct {
 	S3Prefix           string `json:"s3_prefix,omitempty"`
 	StorageBackendID   int64  `json:"storage_backend_id,omitempty"`
 	StorageBackendName string `json:"storage_backend_name,omitempty"`
+	DuplicateGameID    int64  `json:"duplicate_game_id,omitempty"`
+	DuplicateName      string `json:"duplicate_name,omitempty"`
+	DuplicateKey       string `json:"duplicate_key,omitempty"`
 }
 
 type scannedMeta struct {

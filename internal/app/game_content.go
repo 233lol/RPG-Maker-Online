@@ -282,6 +282,29 @@ func (a *App) inspectGameContent(g Game) (GameContentVersion, error) {
 	}, nil
 }
 
+// latestContentFingerprints maps the newest recorded content fingerprint of
+// each game back to that game.
+func (s *Store) latestContentFingerprints() (map[string]Game, error) {
+	rows, err := s.rdb().Query(`SELECT v.fingerprint, g.id, g.key, g.name
+		FROM game_content_versions v
+		JOIN games g ON g.id=v.game_id
+		WHERE g.deleted_at=0 AND v.id IN (SELECT MAX(id) FROM game_content_versions GROUP BY game_id)`)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	out := map[string]Game{}
+	for rows.Next() {
+		var fp string
+		var g Game
+		if err := rows.Scan(&fp, &g.ID, &g.Key, &g.Name); err != nil {
+			return nil, err
+		}
+		out[fp] = g
+	}
+	return out, rows.Err()
+}
+
 func diffGameContent(oldFiles, newFiles []GameContentFile) []GameContentDiffEntry {
 	oldByPath := make(map[string]GameContentFile, len(oldFiles))
 	newByPath := make(map[string]GameContentFile, len(newFiles))

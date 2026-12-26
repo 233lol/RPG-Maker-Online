@@ -480,6 +480,9 @@ export interface Candidate {
   s3_prefix?: string;
   storage_backend_id?: number;
   storage_backend_name?: string;
+  duplicate_game_id?: number;
+  duplicate_name?: string;
+  duplicate_key?: string;
 }
 
 export interface PackJob {

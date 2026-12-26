@@ -640,6 +640,9 @@ defineExpose({
           <template #default="{ row }">
             <span v-if="row.already && row.changed" class="state-tag changed">{{ t("源已变化") }}</span>
             <span v-else-if="row.already" class="state-tag added">{{ t("已登记") }}</span>
+            <span v-else-if="row.duplicate_name" class="state-tag changed" :title="row.duplicate_name">{{
+              t("重复内容")
+            }}</span>
             <span v-else class="state-tag ready">{{ t("可添加") }}</span>
           </template>
         </el-table-column>

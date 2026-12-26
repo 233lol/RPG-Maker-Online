@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"net/http"
+	"path/filepath"
 	"sort"
 	"strings"
 	"sync"
@@ -334,9 +335,30 @@ func (a *App) enrichGameScanResult(cands []GameCandidate, scope gameScanScope) (
 	for _, c := range cands {
 		present[gameRootKey(c.Path)] = true
 	}
+	fpGames, _ := a.store.latestContentFingerprints()
 	for i := range cands {
 		c := &cands[i]
 		if c.GameID <= 0 {
+			// Detect content duplicates for not-yet-registered candidates by
+			// fingerprinting the same key files used for content versions.
+			if len(fpGames) > 0 {
+				kind := normalizeStorageKind(c.StorageKind)
+				webPrefix := webPrefixFromWebRoot(c.WebRoot)
+				candGame := Game{
+					Engine: c.Engine, RootPath: c.Path, WebRoot: filepath.Join(c.Path, filepath.FromSlash(c.WebRoot)),
+					StorageKind: kind, BackendID: c.StorageBackendID, WebPrefix: webPrefix,
+				}
+				if isArchiveStorageKind(kind) {
+					candGame.WebRoot = packPathDisplay(c.Path, webPrefix)
+				}
+				if fp, err := a.inspectGameContent(candGame); err == nil {
+					if existing, ok := fpGames[fp.Fingerprint]; ok {
+						c.DuplicateGameID = existing.ID
+						c.DuplicateName = existing.Name
+						c.DuplicateKey = existing.Key
+					}
+				}
+			}
 			continue
 		}
 		g, ok := byID[c.GameID]
