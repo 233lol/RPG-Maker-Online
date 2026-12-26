@@ -116,7 +116,12 @@ func normalizeSMBScanRel(raw string) string {
 // runGameScan executes a scan request with cancellation and progress support.
 // It mirrors the synchronous /admin/scan routing and returns the scanned scope
 // so callers can detect registered games that disappeared from that scope.
-func (a *App) runGameScan(ctx context.Context, req gameScanRequest, progress func(scanned, found int)) ([]GameCandidate, gameScanScope, error) {
+func (a *App) runGameScan(ctx context.Context, req gameScanRequest, progress func(scanned, found int)) (resCands []GameCandidate, resScope gameScanScope, resErr error) {
+	defer func() {
+		if resErr == nil {
+			resCands = a.applyGameScanRules(resCands, resScope)
+		}
+	}()
 	backendID := req.normalizedBackendID()
 	source := strings.ToLower(strings.TrimSpace(req.Source))
 	if (source == "smb" || source == "cifs" || source == "network") && backendID > 0 {

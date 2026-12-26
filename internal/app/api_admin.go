@@ -75,6 +75,10 @@ func (a *App) apiAdmin(w http.ResponseWriter, r *http.Request) {
 		a.handleAdminRestore(w, r, u)
 	case rest == "scan/jobs" || strings.HasPrefix(rest, "scan/jobs/"):
 		a.handleGameScanJobs(w, r, strings.TrimPrefix(rest, "scan/jobs"))
+	case rest == "scan/rules":
+		a.handleGameScanRules(w, r)
+	case rest == "scan/ignores":
+		a.handleGameScanIgnores(w, r)
 	case rest == "scan" && r.Method == http.MethodPost:
 		var req gameScanRequest
 		if err := readJSON(r, &req); err != nil {

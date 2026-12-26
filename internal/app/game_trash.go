@@ -4,6 +4,7 @@ import (
 	"database/sql"
 	"errors"
 	"net/http"
+	"strconv"
 )
 
 // TrashGame is a soft-deleted game shown in the admin recycle bin.
@@ -147,6 +148,6 @@ func (a *App) handleAdminGamePurge(w http.ResponseWriter, r *http.Request, admin
 		return
 	}
 	a.clearGameCaches()
-	a.audit(r, &admin, "", "game_purge", "彻底删除回收站游戏 #"+jsonNumber(id))
+	a.audit(r, &admin, "", "game_purge", "彻底删除回收站游戏 #"+strconv.FormatInt(id, 10))
 	writeJSON(w, 200, map[string]any{"ok": true})
 }

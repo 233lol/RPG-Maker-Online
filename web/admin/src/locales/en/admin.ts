@@ -382,4 +382,11 @@ export const enAdmin: Record<string, string> = {
     "Permanently deleting \"{name}\" removes its registration, saves, snapshots and other database records without recovery (storage files are unaffected).",
   已彻底删除游戏: "Game permanently deleted",
   回收站是空的: "The recycle bin is empty",
+  排除规则: "Exclude rules",
+  "排除目录或路径前缀（逗号分隔），例如 node_modules, tools/test":
+    "Excluded directories or path prefixes (comma separated), e.g. node_modules, tools/test",
+  已忽略该候选: "Candidate ignored",
+  忽略: "Ignore",
+  保存扫描规则失败: "Failed to save scan rules",
+  读取回收站失败: "Failed to load the recycle bin",
 };

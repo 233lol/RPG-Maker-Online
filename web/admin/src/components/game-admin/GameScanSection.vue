@@ -30,6 +30,8 @@ const cancelingScan = ref(false);
 const selected = ref<string[]>([]);
 const adding = ref(false);
 const resultNote = ref("");
+const excludeText = ref("");
+let loadedExcludeText = "";
 // Incremented whenever a scan starts, finishes or is cancelled so stale
 // polling responses are ignored.
 let scanSeq = 0;
@@ -42,6 +44,44 @@ watch(
   },
   { immediate: true }
 );
+
+function parsedExcludeRules(): string[] {
+  return excludeText.value
+    .split(/[,，\n]/)
+    .map((s) => s.trim())
+    .filter(Boolean);
+}
+
+async function loadScanRules() {
+  try {
+    const res = await api<{ exclude: string[] }>("/admin/scan/rules");
+    excludeText.value = (res.exclude || []).join(", ");
+    loadedExcludeText = excludeText.value;
+  } catch {
+    /* ignore: older servers may not expose scan rules */
+  }
+}
+
+async function saveScanRulesIfChanged() {
+  if (excludeText.value.trim() === loadedExcludeText.trim()) return;
+  const res = await api<{ exclude: string[] }>("/admin/scan/rules", {
+    method: "PUT",
+    body: { exclude: parsedExcludeRules() },
+  });
+  excludeText.value = (res.exclude || []).join(", ");
+  loadedExcludeText = excludeText.value;
+}
+
+async function ignoreCandidate(c: Candidate) {
+  try {
+    await api("/admin/scan/ignores", { method: "POST", body: { path: c.path } });
+    candidates.value = candidates.value.filter((item) => item.path !== c.path);
+    selected.value = selected.value.filter((p) => p !== c.path);
+    ElMessage.success(t("已忽略该候选"));
+  } catch (e: any) {
+    ElMessage.error(e?.message || t("保存扫描规则失败"));
+  }
+}
 
 async function loadBackends() {
   try {
@@ -186,6 +226,7 @@ async function scan(showMessage = true, keepNote = false) {
       if (currentLocal.value) body.backend_id = currentLocal.value.id;
     }
     scanProgress.value = { scanned: 0, found: 0 };
+    await saveScanRulesIfChanged();
     const started = await api<{ job: GameScanJob }>("/admin/scan/jobs", { method: "POST", body });
     let job = started.job;
     activeScanId.value = job.id;
@@ -307,6 +348,7 @@ async function addSelected() {
 
 onMounted(() => {
   void loadBackends();
+  void loadScanRules();
 });
 
 onBeforeUnmount(() => {
@@ -437,6 +479,15 @@ defineExpose({
         t("取消扫描")
       }}</el-button>
     </div>
+    <div class="scan-exclude-row">
+      <span class="chips-label">{{ t("排除规则") }}</span>
+      <el-input
+        v-model="excludeText"
+        size="small"
+        clearable
+        :placeholder="t('排除目录或路径前缀（逗号分隔），例如 node_modules, tools/test')"
+      />
+    </div>
     <p v-if="scanSource === 's3'" class="hint">
       {{ t("配置项") }} <code>RMO_S3_ENDPOINT</code> / <code>RMO_S3_BUCKET</code> / <code>RMO_S3_PREFIX</code>
       {{ t("用于限定对象存储范围；密钥只通过运行时环境变量或启动参数提供，不会返回给管理端。") }}
@@ -564,6 +615,11 @@ defineExpose({
             <span v-else class="state-tag ready">{{ t("可添加") }}</span>
           </template>
         </el-table-column>
+        <el-table-column :label="t('操作')" width="80">
+          <template #default="{ row }">
+            <el-button link type="primary" @click="ignoreCandidate(row)">{{ t("忽略") }}</el-button>
+          </template>
+        </el-table-column>
       </el-table>
       <div v-else class="state-box compact">
         <span class="state-icon"
@@ -627,6 +683,13 @@ section {
   color: var(--muted);
   font-size: 12.5px;
   line-height: 1.6;
+}
+.scan-exclude-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin-top: 10px;
+  max-width: 720px;
 }
 .scan-progress {
   display: flex;
