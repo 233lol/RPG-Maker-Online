@@ -37,7 +37,7 @@ function createScopedStorage(native: Storage, prefix: string, isLocal: boolean):
   let cachedKeys: string[] | null = null;
   let cachedNativeLength = -1;
   const prefixedKeys = (): string[] => {
-    let len = 0;
+    let len: number;
     try {
       len = native.length;
     } catch {
