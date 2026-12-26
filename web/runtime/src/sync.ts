@@ -191,6 +191,9 @@ export class Syncer {
   private listeners = new Set<(s: SyncSnapshot) => void>();
   private started = false;
   private cachedOps: Op[] | null = null;
+  // Pending ops indexed by name once built, so per-file local writes only
+  // recompute that file instead of rescanning every save and comparing bytes.
+  private pendingByName: Map<string, Op> | null = null;
   private lastSyncedAt = Date.now();
   private channel: BroadcastChannel | null = null;
   private tabId = Math.random().toString(36).slice(2);
@@ -303,8 +306,15 @@ export class Syncer {
   }
 
   /** Must be called whenever local files, synced state or forceOps change. */
-  private invalidateOps() {
+  private invalidateOps(name?: string) {
     this.cachedOps = null;
+    if (!name || !this.pendingByName) {
+      if (!name) this.pendingByName = null;
+      return;
+    }
+    const op = this.computePendingOp(name);
+    if (op) this.pendingByName.set(name, op);
+    else this.pendingByName.delete(name);
   }
 
   private emit() {
@@ -342,7 +352,7 @@ export class Syncer {
     const prev = this.synced.get(name);
     const v = version && version > 0 ? version : (prev?.version ?? 0);
     this.synced.set(name, { version: v, bytes, deleted: false });
-    this.invalidateOps();
+    this.invalidateOps(name);
   }
 
   isPaused(): boolean {
@@ -387,7 +397,7 @@ export class Syncer {
       this.lazyNames.delete(name);
       this.vfs.deleteLocalFile(name);
     }
-    this.invalidateOps();
+    this.invalidateOps(name);
     if (this.conflicts.length) this.syncConflictState();
     else if (this.state === "conflict") {
       this.setState(this.pendingOps().length ? "syncing" : "synced");
@@ -403,7 +413,7 @@ export class Syncer {
   /** Called by VirtualFS for each save-directory mutation. */
   markDirty(name: string) {
     if (!this.vfs.isLazySave(name)) this.lazyNames.delete(name);
-    this.invalidateOps();
+    this.invalidateOps(name);
     this.writeJournal(name);
     if (this.state === "auth") {
       this.emit();
@@ -439,7 +449,7 @@ export class Syncer {
     if (!c) return;
     this.conflicted.delete(c.name);
     this.forceOps.set(c.name, c.serverVersion);
-    this.invalidateOps();
+    this.invalidateOps(c.name);
     this.retryDelay = 1000;
     if (this.conflicts.length) this.syncConflictState();
     else this.setState("syncing");
@@ -579,7 +589,12 @@ export class Syncer {
       const names = new Set<string>([...this.synced.keys(), ...remote.keys()]);
       for (const name of names) {
         if ((this.state as SyncState) === "auth" || (this.state as SyncState) === "conflict") break;
-        if (this.hasLocalChange(name)) continue;
+        if (this.hasLocalChange(name)) {
+          // Local edits may arrive while earlier files in this pull were
+          // fetched; keep the pending-op cache in sync for them.
+          this.invalidateOps(name);
+          continue;
+        }
         const meta = remote.get(name);
         if (!meta) continue;
         const s = this.synced.get(name);
@@ -587,12 +602,14 @@ export class Syncer {
           if (!s || s.deleted) {
             if (s && s.deleted && s.version !== meta.version) {
               this.synced.set(name, { version: meta.version, deleted: true });
+              this.invalidateOps(name);
               changed = true;
             }
           } else if (s.version !== meta.version) {
             this.lazyNames.delete(name);
             this.vfs.deleteLocalFile(name);
             this.synced.set(name, { version: meta.version, deleted: true });
+            this.invalidateOps(name);
             changed = true;
             changedNames.push(name);
           }
@@ -604,20 +621,24 @@ export class Syncer {
           if ((this.state as SyncState) === "auth") break;
           continue;
         }
-        if (this.hasLocalChange(name)) continue;
+        if (this.hasLocalChange(name)) {
+          this.invalidateOps(name);
+          continue;
+        }
         const version = fetched.version ?? meta.version;
         this.lazyNames.delete(name);
         if (s && !s.deleted && s.bytes && bytesEqual(fetched.bytes, s.bytes)) {
           this.synced.set(name, { version, bytes: s.bytes, deleted: false });
+          this.invalidateOps(name);
         } else {
           this.vfs.setLocalFile(name, fetched.bytes);
           this.synced.set(name, { version, bytes: fetched.bytes, deleted: false });
+          this.invalidateOps(name);
           changedNames.push(name);
         }
         changed = true;
       }
       if (changed) {
-        this.invalidateOps();
         this.emit();
         if (changedNames.length) {
           try {
@@ -813,31 +834,46 @@ export class Syncer {
     }, delay);
   }
 
+  private computePendingOp(name: string): Op | null {
+    const l = this.vfs.files.get(name);
+    const s = this.synced.get(name);
+    const forced = this.forceOps.get(name);
+    if (forced !== undefined) {
+      return l ? { name, kind: "put", data: l, base: forced } : { name, kind: "delete", base: forced };
+    }
+    if (this.conflicted.has(name)) return null;
+    if (this.lazyNames.has(name) && !l) return null;
+    if (l) {
+      if (!s) return { name, kind: "put", data: l, base: 0 };
+      if (s.deleted) return { name, kind: "put", data: l, base: s.version };
+      if (!s.bytes || !bytesEqual(l, s.bytes)) return { name, kind: "put", data: l, base: s.version };
+      return null;
+    }
+    if (s && !s.deleted) return { name, kind: "delete", base: s.version };
+    return null;
+  }
+
   private pendingOps(): Op[] {
     if (this.cachedOps) return this.cachedOps;
+    if (this.pendingByName) {
+      const ops = Array.from(this.pendingByName.values());
+      this.cachedOps = ops;
+      return ops;
+    }
     const names = new Set<string>();
     for (const n of this.vfs.files.keys()) names.add(n);
     for (const n of this.synced.keys()) names.add(n);
     for (const n of this.forceOps.keys()) names.add(n);
     const ops: Op[] = [];
+    const byName = new Map<string, Op>();
     for (const name of names) {
-      const l = this.vfs.files.get(name);
-      const s = this.synced.get(name);
-      const forced = this.forceOps.get(name);
-      if (forced !== undefined) {
-        ops.push(l ? { name, kind: "put", data: l, base: forced } : { name, kind: "delete", base: forced });
-        continue;
-      }
-      if (this.conflicted.has(name)) continue;
-      if (this.lazyNames.has(name) && !l) continue;
-      if (l) {
-        if (!s) ops.push({ name, kind: "put", data: l, base: 0 });
-        else if (s.deleted) ops.push({ name, kind: "put", data: l, base: s.version });
-        else if (!s.bytes || !bytesEqual(l, s.bytes)) ops.push({ name, kind: "put", data: l, base: s.version });
-      } else if (s && !s.deleted) {
-        ops.push({ name, kind: "delete", base: s.version });
+      const op = this.computePendingOp(name);
+      if (op) {
+        ops.push(op);
+        byName.set(name, op);
       }
     }
+    this.pendingByName = byName;
     this.cachedOps = ops;
     return ops;
   }
@@ -942,14 +978,13 @@ export class Syncer {
     if (res.status === 409) {
       const info = (await res.json().catch(() => ({}))) as { version?: number; deleted?: boolean };
       this.forceOps.delete(op.name);
-      this.invalidateOps();
       if (op.kind === "put" && !info.deleted) {
         const merged = await this.tryAutoMergeWithServer(op.name, info.version || 0);
         if (merged) {
           this.synced.set(op.name, { version: merged.serverVersion, bytes: merged.serverBytes, deleted: false });
           this.vfs.setLocalFile(op.name, merged.mergedBytes);
           this.writeJournal(op.name);
-          this.invalidateOps();
+          this.invalidateOps(op.name);
           try {
             this.onAutoMerged?.(op.name);
           } catch {
@@ -966,13 +1001,14 @@ export class Syncer {
         serverDeleted: info.deleted !== false,
       };
       this.conflicts.push(conflict);
+      this.invalidateOps(op.name);
       // Keep syncing unrelated files; only this file waits for user action.
       this.syncConflictState();
       return true;
     }
     if (res.status === 401) {
       this.forceOps.delete(op.name);
-      this.invalidateOps();
+      this.invalidateOps(op.name);
       this.setState("auth", t("Runtime session expired; restart the game from the manager"));
       return false;
     }
@@ -985,7 +1021,7 @@ export class Syncer {
         /* ignore */
       }
       this.forceOps.delete(op.name);
-      this.invalidateOps();
+      this.invalidateOps(op.name);
       this.setState("error", t("Sync failed: ") + msg);
       return false;
     }
@@ -1014,7 +1050,7 @@ export class Syncer {
       this.synced.set(op.name, { version: versions, deleted: true });
       this.forceOps.delete(op.name);
     }
-    this.invalidateOps();
+    this.invalidateOps(op.name);
     this.refreshJournalAfterAck(op);
     this.notifyPeers(op.name);
     return true;
