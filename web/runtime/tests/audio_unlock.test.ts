@@ -17,9 +17,19 @@ function makeEnv() {
   };
   const timeouts: Array<() => void> = [];
   const intervals: Array<() => void> = [];
+  const clearedTimers: any[] = [];
+  let nextTimerId = 1;
   const win: any = {
-    setTimeout: (fn: () => void) => timeouts.push(fn),
-    setInterval: (fn: () => void) => intervals.push(fn),
+    setTimeout: (fn: () => void) => {
+      timeouts.push(fn);
+      return nextTimerId++;
+    },
+    clearTimeout: (id: any) => clearedTimers.push(id),
+    setInterval: (fn: () => void) => {
+      intervals.push(fn);
+      return nextTimerId++;
+    },
+    clearInterval: (id: any) => clearedTimers.push(id),
   };
   const hint = {
     shows: 0,
@@ -35,7 +45,7 @@ function makeEnv() {
     await Promise.resolve();
     await Promise.resolve();
   };
-  return { doc, win, timeouts, intervals, hint, flush };
+  return { doc, win, timeouts, intervals, clearedTimers, hint, flush };
 }
 
 test("audio unlock listens to touch activation events in capture phase", () => {
@@ -144,6 +154,27 @@ test("audio unlock drops closed AudioContexts instead of leaking them", () => {
   assert.equal(handle.contexts.length, 0);
   doc.fire("touchend");
   assert.equal(handle.contexts.length, 0);
+});
+
+test("audio unlock stops polling hints once a gesture has unlocked audio", () => {
+  const { doc, win, timeouts, intervals, clearedTimers, hint } = makeEnv();
+  class FakeAudioContext {
+    state = "suspended";
+    resume() {
+      this.state = "running";
+      return Promise.resolve();
+    }
+  }
+  win.AudioContext = FakeAudioContext;
+  const handle = installAudioUnlock(win, doc, () => hint);
+  new win.AudioContext();
+  intervals[0]();
+  assert.equal(hint.shows, 1);
+  doc.fire("pointerdown", { pointerType: "mouse" });
+  assert.equal(handle.isLocked(), false);
+  timeouts[timeouts.length - 1]();
+  assert.equal(hint.hides, 1);
+  assert.ok(clearedTimers.length > 0, "hint polling timers are cleared after unlock");
 });
 
 test("blocked HTMLMediaElement.play is retried after a gesture and hint tracks state", async () => {

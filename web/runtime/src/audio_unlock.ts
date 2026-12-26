@@ -154,13 +154,38 @@ export function installAudioUnlock(win: any, doc: any, getHint: () => AudioHintT
     return pendingMedia.length > 0 || contexts.some((ctx) => !!ctx && ctx.state !== "running" && ctx.state !== "closed");
   };
 
+  let hintTimer: any = null;
+  let hintInterval: any = null;
+  const stopHintPolling = () => {
+    if (hintInterval !== null) {
+      try {
+        if (typeof win.clearInterval === "function") win.clearInterval(hintInterval);
+      } catch {
+        /* ignore */
+      }
+      hintInterval = null;
+    }
+    if (hintTimer !== null) {
+      try {
+        if (typeof win.clearTimeout === "function") win.clearTimeout(hintTimer);
+      } catch {
+        /* ignore */
+      }
+      hintTimer = null;
+    }
+  };
+
   const hideIfRunning = () => {
+    hintTimer = null;
     if (!isLocked()) {
       try {
         getHint()?.hideAudioHint();
       } catch {
         /* ignore */
       }
+      // Once a real gesture unlocked audio there is nothing left to poll for;
+      // later contexts created after activation are resumed in the wrapper.
+      if (gestureSeen) stopHintPolling();
     }
   };
 
@@ -200,18 +225,27 @@ export function installAudioUnlock(win: any, doc: any, getHint: () => AudioHintT
   }
 
   const checkAudioHint = () => {
+    hintTimer = null;
     try {
       const hint = getHint();
       if (!hint) return;
-      if (isLocked()) hint.showAudioHint();
-      else hint.hideAudioHint();
+      if (isLocked()) {
+        hint.showAudioHint();
+      } else {
+        hint.hideAudioHint();
+        if (gestureSeen) stopHintPolling();
+      }
     } catch {
       /* ignore */
     }
   };
   try {
-    if (typeof win.setTimeout === "function") win.setTimeout(checkAudioHint, 600);
-    if (typeof win.setInterval === "function") win.setInterval(checkAudioHint, 1200);
+    if (typeof win.setTimeout === "function") {
+      hintTimer = win.setTimeout(checkAudioHint, 600);
+    }
+    if (typeof win.setInterval === "function") {
+      hintInterval = win.setInterval(checkAudioHint, 1200);
+    }
   } catch {
     /* ignore */
   }
