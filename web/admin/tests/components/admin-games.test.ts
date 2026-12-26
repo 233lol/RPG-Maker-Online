@@ -379,7 +379,7 @@ describe("AdminGamesView", () => {
       .find((b) => b.text().includes("扫描目录"))!
       .trigger("click");
     expect(warning).toHaveBeenCalledWith("请输入服务器上的游戏目录路径");
-    expect(mockedApi.mock.calls.some(([p]) => p === "/admin/scan/jobs")).toBe(false);
+    expect(mockedApi.mock.calls.some(([p, o]) => p === "/admin/scan/jobs" && o?.method === "POST")).toBe(false);
 
     // Clicking a configured root triggers scan immediately.
     await wrapper
@@ -423,7 +423,7 @@ describe("AdminGamesView", () => {
     expect(success).toHaveBeenCalledWith("已登记 1 个游戏");
     expect(wrapper.text()).toContain("成功登记 1 个，跳过已登记 1 个，失败 1 个。失败示例：/games/bad（boom）");
     // Re-scan after registering keeps the previous note.
-    expect(mockedApi.mock.calls.filter(([p]) => p === "/admin/scan/jobs").length).toBe(2);
+    expect(mockedApi.mock.calls.filter(([p, o]) => p === "/admin/scan/jobs" && o?.method === "POST").length).toBe(2);
 
     // Empty scan result warning and empty state.
     candidates = [];

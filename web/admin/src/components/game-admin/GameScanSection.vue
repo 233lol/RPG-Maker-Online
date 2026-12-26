@@ -30,6 +30,7 @@ const cancelingScan = ref(false);
 const selected = ref<string[]>([]);
 const adding = ref(false);
 const resultNote = ref("");
+const scanHistory = ref<GameScanJob[]>([]);
 const excludeText = ref("");
 let loadedExcludeText = "";
 // Incremented whenever a scan starts, finishes or is cancelled so stale
@@ -50,6 +51,25 @@ function parsedExcludeRules(): string[] {
     .split(/[,，\n]/)
     .map((s) => s.trim())
     .filter(Boolean);
+}
+
+async function loadScanHistory() {
+  try {
+    const res = await api<{ jobs: GameScanJob[] }>("/admin/scan/jobs");
+    scanHistory.value = (res.jobs || []).slice(0, 8);
+  } catch {
+    /* ignore: older servers may not expose job history */
+  }
+}
+
+function openHistoryJob(job: GameScanJob) {
+  candidates.value = job.candidates || [];
+  missingGames.value = job.missing || [];
+  selected.value = candidates.value.filter((c) => !c.already).map((c) => c.path);
+  scanningDone.value = true;
+  if (job.source) lastScanSource.value = job.source as "local" | "smb" | "s3";
+  resultNote.value = "";
+  scanHistory.value = [job, ...scanHistory.value.filter((j) => j.id !== job.id)];
 }
 
 async function loadScanRules() {
@@ -254,6 +274,7 @@ async function scan(showMessage = true, keepNote = false) {
     missingGames.value = job.missing || [];
     selected.value = found.filter((c) => !c.already).map((c) => c.path);
     scanningDone.value = true;
+    void loadScanHistory();
     if (showMessage) {
       if (found.length === 0)
         ElMessage.warning(
@@ -349,6 +370,7 @@ async function addSelected() {
 onMounted(() => {
   void loadBackends();
   void loadScanRules();
+  void loadScanHistory();
 });
 
 onBeforeUnmount(() => {
@@ -487,6 +509,12 @@ defineExpose({
         clearable
         :placeholder="t('排除目录或路径前缀（逗号分隔），例如 node_modules, tools/test')"
       />
+    </div>
+    <div v-if="scanHistory.length" class="scan-history">
+      <span class="chips-label">{{ t("最近扫描任务") }}</span>
+      <button v-for="job in scanHistory" :key="job.id" class="root-chip" type="button" @click="openHistoryJob(job)">
+        {{ job.path || job.prefix || job.source || "scan" }} · {{ job.status }} · {{ t("找到 {n} 个", { n: job.found || 0 }) }}
+      </button>
     </div>
     <p v-if="scanSource === 's3'" class="hint">
       {{ t("配置项") }} <code>RMO_S3_ENDPOINT</code> / <code>RMO_S3_BUCKET</code> / <code>RMO_S3_PREFIX</code>
@@ -683,6 +711,13 @@ section {
   color: var(--muted);
   font-size: 12.5px;
   line-height: 1.6;
+}
+.scan-history {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 7px;
+  margin-top: 10px;
 }
 .scan-exclude-row {
   display: flex;
