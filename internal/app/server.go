@@ -336,9 +336,7 @@ func (a *App) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 
 func (a *App) serveManager(w http.ResponseWriter, r *http.Request) {
 	h := w.Header()
-	h.Set("X-Content-Type-Options", "nosniff")
-	h.Set("X-Frame-Options", "DENY")
-	h.Set("Referrer-Policy", "same-origin")
+	applyManagerSecurityHeaders(h, a.requestSecure(r))
 	p := r.URL.Path
 	if strings.HasPrefix(p, "/api/v1/") {
 		h.Set("Cache-Control", "no-store")

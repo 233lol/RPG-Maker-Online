@@ -31,8 +31,7 @@ func (a *App) serveGameHost(w http.ResponseWriter, r *http.Request, key, base st
 		http.Error(w, "游戏不存在或已停用", http.StatusNotFound)
 		return
 	}
-	w.Header().Set("X-Content-Type-Options", "nosniff")
-	w.Header().Set("Referrer-Policy", "no-referrer")
+	applyGameSecurityHeaders(w.Header(), a.requestSecure(r))
 
 	p := r.URL.Path
 	if p == "/_rmo/runtime.js" {

@@ -83,6 +83,7 @@ server {
 - 所有写接口校验 `Origin` 与 Host 一致，配合 `SameSite=Lax` 降低 CSRF 风险（无 Origin 的非浏览器客户端请求不受影响）。
 - 登录失败按来源 IP 和账号两个维度计数并在内存中临时锁定，密码与两步验证码错误都会累计；修改密码会吊销该账号的其他管理器会话和全部游戏运行会话。可选 TOTP 两步验证使用标准 HMAC-SHA1 动态验证码与一次性恢复码（恢复码仅保存 SHA-256 哈希）；TOTP 密钥需要参与验证码计算，因此以明文保存在本地数据库中，请保护数据目录、PostgreSQL 数据库与备份文件。
 - 游戏静态资源、启动脚本与内置运行时响应带 `ETag` 并支持 `gzip` 压缩（含启动页 HTML），重复访问可通过 `304` 复用缓存；`/_rmo/runtime.js` 与启动数据中的运行时版本号来自内容哈希，重启后保持稳定。
+- 安全响应头统一在 `internal/app/security_headers.go` 设置：管理端下发严格 CSP（`script-src 'self'`，主题初始化脚本为 `/theme-init.js`）、`X-Frame-Options: DENY`、`Permissions-Policy` 与 `Referrer-Policy: same-origin`；游戏子域保留 `nosniff` 与 `no-referrer`（不下发严格 CSP，避免破坏 RPG Maker 引擎的内联脚本/eval）。通过 HTTPS 直连或受信任反向代理（`X-Forwarded-Proto: https`）访问时，管理端与游戏子域都会下发 HSTS。
 - 静态游戏文件通过 `os.OpenRoot` 限定在登记目录内，拒绝路径穿越；`/save/**`、`/_rmo/**` 与隐藏路径不对外提供。
 - HTML 注入前对 JSON 做转义（`<` 等），避免游戏标题或存档名破坏脚本标签。
 - 普通玩家访问游戏详情时不会返回服务器文件系统路径。
