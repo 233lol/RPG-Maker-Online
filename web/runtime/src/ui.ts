@@ -143,6 +143,8 @@ export class RuntimeUI {
   private syncer: Syncer;
   private managerUrl: string;
   private lastConflictKey = "";
+  private observedBody: HTMLElement | null = null;
+  private domObserver: MutationObserver | null = null;
   readonly touch: TouchControls;
 
   constructor(syncer: Syncer, managerUrl: string) {
@@ -210,8 +212,39 @@ export class RuntimeUI {
     }
     this.pill.addEventListener("click", () => this.onPillClick());
     document.addEventListener("fullscreenchange", () => this.reattach());
-    window.setInterval(() => this.reattach(), 1500);
+    document.addEventListener("visibilitychange", () => {
+      if (document.visibilityState !== "hidden") this.reattach();
+    });
+    // Watch direct document/body child changes (game DOM wipes and body
+    // replacement) instead of polling tightly; the slow interval is only a
+    // fallback for exotic hosts.
+    window.setInterval(() => {
+      if (document.visibilityState !== "hidden") this.reattach();
+    }, 5000);
+    try {
+      const MO: any = (window as any).MutationObserver || (typeof MutationObserver !== "undefined" ? MutationObserver : null);
+      if (MO) {
+        this.domObserver = new MO(() => this.reattach());
+        this.watchBody();
+      }
+    } catch {
+      /* ignore */
+    }
     this.reattach();
+  }
+
+  private watchBody() {
+    const body = document.body;
+    if (!this.domObserver || !body || this.observedBody === body) return;
+    try {
+      this.domObserver.disconnect();
+      const root = document.documentElement;
+      if (root) this.domObserver.observe(root, { childList: true });
+      this.domObserver.observe(body, { childList: true });
+      this.observedBody = body;
+    } catch {
+      /* ignore */
+    }
   }
 
   reattach() {
@@ -219,6 +252,7 @@ export class RuntimeUI {
     if (target && this.host.parentElement !== target) {
       target.appendChild(this.host);
     }
+    this.watchBody();
   }
 
   setStatusVisible(visible: boolean) {

@@ -100,6 +100,8 @@ export class PrefsPanel {
   private gearHidden = false;
   private cheatReady = false;
   private statusTimer: number | null = null;
+  private observedBody: HTMLElement | null = null;
+  private domObserver: MutationObserver | null = null;
 
   constructor(store: PrefsStore, onChange: (prefs: RuntimePrefs) => void, actions: PrefsPanelActions = {}, sharedRoot?: ShadowRoot) {
     this.store = store;
@@ -190,7 +192,21 @@ export class PrefsPanel {
         this.host.addEventListener(ev, (e) => e.stopPropagation());
       }
       document.addEventListener("fullscreenchange", () => this.reattach());
-      window.setInterval(() => this.reattach(), 1500);
+      document.addEventListener("visibilitychange", () => {
+        if (document.visibilityState !== "hidden") this.reattach();
+      });
+      window.setInterval(() => {
+        if (document.visibilityState !== "hidden") this.reattach();
+      }, 5000);
+      try {
+        const MO: any = (window as any).MutationObserver || (typeof MutationObserver !== "undefined" ? MutationObserver : null);
+        if (MO) {
+          this.domObserver = new MO(() => this.reattach());
+          this.watchBody();
+        }
+      } catch {
+        /* ignore */
+      }
       this.reattach();
     }
   }
@@ -219,9 +235,24 @@ export class PrefsPanel {
     this.open();
   }
 
+  private watchBody() {
+    const body = document.body;
+    if (!this.domObserver || !body || this.observedBody === body) return;
+    try {
+      this.domObserver.disconnect();
+      const root = document.documentElement;
+      if (root) this.domObserver.observe(root, { childList: true });
+      this.domObserver.observe(body, { childList: true });
+      this.observedBody = body;
+    } catch {
+      /* ignore */
+    }
+  }
+
   reattach() {
     const target = (document.fullscreenElement as HTMLElement | null) || document.body || document.documentElement;
     if (target && this.host.parentElement !== target) target.appendChild(this.host);
+    this.watchBody();
   }
 
   private open() {
