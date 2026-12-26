@@ -249,6 +249,7 @@ function resetFilters() {
   statusFilter.value = "all";
   healthFilter.value = "all";
   tagFilter.value = "";
+  accessFilter.value = "all";
   filterResetKey.value++;
   applyFilter();
 }
