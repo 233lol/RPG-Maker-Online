@@ -174,6 +174,7 @@ func (a *App) handleGameRoot(w http.ResponseWriter, r *http.Request, id int64) {
 		if !ok {
 			return
 		}
+		before := g
 		existingTags, _ := a.store.GameTagsFor(g)
 		var req struct {
 			Name          *string         `json:"name"`
@@ -325,6 +326,9 @@ func (a *App) handleGameRoot(w http.ResponseWriter, r *http.Request, id int64) {
 			}
 		}
 		g, _ = a.store.GetGame(id)
+		if detail := gameMetadataAuditDetail(before, g, req.LocalizedTags != nil, clearSourcePage || sourcePage != nil); detail != "" {
+			a.audit(r, &u, "", "game_update", g.Name+"："+detail)
+		}
 		tagsOut, _ := a.store.GameTagsFor(g)
 		pageOut, _, _ := a.store.GetGameSourcePage(id)
 		writeJSON(w, 200, map[string]any{"game": g, "localized_tags": tagsOut, "source_page": pageOut})

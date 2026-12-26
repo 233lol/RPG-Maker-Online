@@ -24,6 +24,7 @@ export const enAdmin: Record<string, string> = {
   移除游戏: "Remove game",
   刷新游戏信息: "Refresh game info",
   更新游戏内容版本: "Update game content version",
+  修改游戏信息: "Update game info",
   导入游戏目录: "Import game catalog",
   更新游戏封面: "Update game cover",
   移除游戏封面: "Remove game cover",
