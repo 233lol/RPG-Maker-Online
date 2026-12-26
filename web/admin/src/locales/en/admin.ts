@@ -437,4 +437,11 @@ export const enAdmin: Record<string, string> = {
   全部健康状态: "All health statuses",
   更多: "More",
   健康检查: "Health check",
+  批量恢复: "Restore selected",
+  批量彻底删除: "Delete selected permanently",
+  "确定彻底删除选中的 {n} 个游戏吗？此操作无法恢复。":
+    "Permanently delete the {n} selected games? This cannot be undone.",
+  已恢复选中的游戏: "Selected games restored",
+  已彻底删除选中的游戏: "Selected games permanently deleted",
+  "已处理 {n} 个游戏，{failed} 个失败": "Processed {n} games, {failed} failed",
 };

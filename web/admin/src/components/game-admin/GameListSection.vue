@@ -74,6 +74,9 @@ const removing = ref(false);
 const trashVisible = ref(false);
 const trashLoading = ref(false);
 const trashGames = ref<TrashGame[]>([]);
+const selectedTrashIds = ref<number[]>([]);
+const trashTableKey = ref(0);
+const trashBatchBusy = ref(false);
 const trashBusyId = ref<number | null>(null);
 const removeOnPrimary = computed(
   () => !!removeTarget.value && primaryBackendId.value > 0 && (removeTarget.value.storage_backend_id || 0) === primaryBackendId.value
@@ -412,6 +415,8 @@ async function loadTrash() {
   try {
     const res = await api<{ games: TrashGame[] }>("/admin/games/trash");
     trashGames.value = res.games || [];
+    selectedTrashIds.value = [];
+    trashTableKey.value++;
   } catch (e: any) {
     ElMessage.error(e?.message || t("读取回收站失败"));
   } finally {
@@ -456,6 +461,44 @@ async function purgeTrashed(g: TrashGame) {
     ElMessage.error(e?.message || t("删除失败"));
   } finally {
     trashBusyId.value = null;
+  }
+}
+
+function onTrashSelectionChange(rows: TrashGame[]) {
+  selectedTrashIds.value = rows.map((r) => r.id);
+}
+
+async function batchTrash(action: "restore" | "purge") {
+  const ids = selectedTrashIds.value;
+  if (!ids.length) return;
+  if (action === "purge") {
+    try {
+      await ElMessageBox.confirm(
+        t("确定彻底删除选中的 {n} 个游戏吗？此操作无法恢复。", { n: ids.length }),
+        t("批量彻底删除"),
+        { type: "warning", confirmButtonText: t("彻底删除"), cancelButtonText: t("取消"), confirmButtonClass: "el-button--danger" }
+      );
+    } catch {
+      return;
+    }
+  }
+  trashBatchBusy.value = true;
+  try {
+    const res = await api<{ updated: number; failed: number[] }>("/admin/games/trash/batch", {
+      method: "POST",
+      body: { ids, action },
+    });
+    const failed = res.failed?.length || 0;
+    if (failed) {
+      ElMessage.warning(t("已处理 {n} 个游戏，{failed} 个失败", { n: res.updated, failed }));
+    } else {
+      ElMessage.success(action === "restore" ? t("已恢复选中的游戏") : t("已彻底删除选中的游戏"));
+    }
+    await Promise.all([loadTrash(), action === "restore" ? loadGames(true) : Promise.resolve()]);
+  } catch (e: any) {
+    ElMessage.error(e?.message || (action === "restore" ? t("恢复失败") : t("删除失败")));
+  } finally {
+    trashBatchBusy.value = false;
   }
 }
 
@@ -811,7 +854,16 @@ defineExpose({ reload: loadGames });
 
   <el-dialog v-model="trashVisible" :title="t('游戏回收站')" width="min(720px, 96vw)">
     <div v-loading="trashLoading">
-      <el-table v-if="trashGames.length" :data="trashGames" size="small" style="width: 100%">
+      <el-table
+        v-if="trashGames.length"
+        :key="trashTableKey"
+        :data="trashGames"
+        row-key="id"
+        size="small"
+        style="width: 100%"
+        @selection-change="onTrashSelectionChange"
+      >
+        <el-table-column type="selection" width="42" />
         <el-table-column :label="t('游戏')" min-width="180">
           <template #default="{ row }">
             <div class="game-link">{{ row.name }}</div>
@@ -841,6 +893,22 @@ defineExpose({ reload: loadGames });
       </div>
     </div>
     <template #footer>
+      <el-button
+        v-if="selectedTrashIds.length"
+        type="primary"
+        plain
+        :loading="trashBatchBusy"
+        @click="batchTrash('restore')"
+        >{{ t("批量恢复") }} ({{ selectedTrashIds.length }})</el-button
+      >
+      <el-button
+        v-if="selectedTrashIds.length"
+        type="danger"
+        plain
+        :loading="trashBatchBusy"
+        @click="batchTrash('purge')"
+        >{{ t("批量彻底删除") }} ({{ selectedTrashIds.length }})</el-button
+      >
       <el-button v-if="trashGames.length" type="danger" plain @click="emptyTrash">{{ t("清空回收站") }}</el-button>
       <el-button @click="trashVisible = false">{{ t("关闭") }}</el-button>
     </template>
