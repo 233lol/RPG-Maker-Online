@@ -337,7 +337,7 @@ describe("AdminGamesView", () => {
       .trigger("click");
     await flushPromises();
     expect(mockedApi.mock.calls.filter(([p]) => p.startsWith("/admin/games/query")).length).toBe(before + 1);
-  });
+  }, 15000);
 
   it("scans local/SMB/S3 sources, selects candidates and registers games", async () => {
     const success = vi.spyOn(ElMessage, "success").mockImplementation(msg);

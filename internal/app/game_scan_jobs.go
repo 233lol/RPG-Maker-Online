@@ -55,11 +55,9 @@ func (a *App) loadGameScanJobHistory() []GameScanJob {
 // listGameScanJobs merges recent in-memory jobs with persisted history.
 func (a *App) listGameScanJobs() []GameScanJob {
 	byID := map[string]GameScanJob{}
-	order := []string{}
 	a.scanJobsMu.Lock()
 	for id, job := range a.scanJobs {
 		byID[id] = job.snapshot()
-		order = append(order, id)
 	}
 	a.scanJobsMu.Unlock()
 	for _, h := range a.loadGameScanJobHistory() {

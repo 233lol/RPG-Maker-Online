@@ -99,59 +99,6 @@ func parseAdminGameQuery(r *http.Request) adminGameQueryParams {
 	return p
 }
 
-func adminGameStorageBucket(card GameListEntry) string {
-	kind := normalizeStorageKind(card.StorageKind)
-	if kind == storageKindLocal() && isSMBLocalPath(card.RootPath) {
-		return "smb"
-	}
-	return kind
-}
-
-func adminGameMatchesQuery(card GameListEntry, p adminGameQueryParams) bool {
-	g := card.Game
-	if p.Engine != "all" && strings.ToLower(g.Engine) != p.Engine {
-		return false
-	}
-	if p.Storage != "all" {
-		bucket := adminGameStorageBucket(card)
-		if p.Storage == "archive" {
-			if !isArchiveStorageKind(bucket) {
-				return false
-			}
-		} else if bucket != p.Storage {
-			return false
-		}
-	}
-	if p.Status == "enabled" && !g.Enabled {
-		return false
-	}
-	if p.Status == "disabled" && g.Enabled {
-		return false
-	}
-	if p.Tag != "" {
-		found := false
-		for _, tag := range splitGameTags(g.Tags) {
-			if strings.EqualFold(tag, p.Tag) {
-				found = true
-				break
-			}
-		}
-		if !found {
-			return false
-		}
-	}
-	if p.Q != "" {
-		needle := strings.ToLower(p.Q)
-		haystack := strings.ToLower(strings.Join([]string{
-			g.Name, g.Title, g.Key, g.Tags, g.Developer, g.Publisher, g.Version,
-		}, "\n"))
-		if !strings.Contains(haystack, needle) {
-			return false
-		}
-	}
-	return true
-}
-
 // handleAdminGameQuery serves the admin game table with server-side search,
 // filtering, sorting and pagination so large registries stay responsive.
 func (a *App) handleAdminGameQuery(w http.ResponseWriter, r *http.Request, admin User) {
@@ -194,15 +141,4 @@ func (a *App) handleAdminGameQuery(w http.ResponseWriter, r *http.Request, admin
 		Query:     p.Q,
 		HasFilter: p.Q != "" || p.Engine != "all" || p.Storage != "all" || p.Status != "all" || p.Tag != "" || p.Health != "all",
 	})
-}
-
-func compareInt64(a, b int64) int {
-	switch {
-	case a < b:
-		return -1
-	case a > b:
-		return 1
-	default:
-		return 0
-	}
 }

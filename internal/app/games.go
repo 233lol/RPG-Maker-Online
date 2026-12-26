@@ -701,10 +701,6 @@ func resolveS3ScanPrefix(target *s3Target, prefix string) (string, error) {
 	return prefix, nil
 }
 
-func (a *App) scanS3TargetGames(target *s3Target, prefix string) ([]GameCandidate, error) {
-	return a.scanS3TargetGamesContext(context.Background(), target, prefix, nil)
-}
-
 func (a *App) scanS3TargetGamesContext(parent context.Context, target *s3Target, prefix string, progress func(scanned, found int)) ([]GameCandidate, error) {
 	// A read-only scan must not evict hot serving caches for running games.
 	// Clearing negative lookups lets newly added objects be discovered.
