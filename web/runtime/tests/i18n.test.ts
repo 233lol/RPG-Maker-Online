@@ -1,17 +1,26 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { en, zh, t, setRuntimeLocale, registerMessageCatalog, detectRuntimeLocale } from "../src/i18n.ts";
+import { en, zh, t, setRuntimeLocale, registerMessageCatalog, detectRuntimeLocale, type MessageKey } from "../src/i18n.ts";
+import { ja } from "../src/i18n_ja.ts";
+import { zh_tw as zhTW } from "../src/i18n_zh_tw.ts";
+
+const placeholders = (text: string) => [...text.matchAll(/\{(\w+)\}/g)].map((m) => m[1]).sort();
 
 test("runtime catalogs stay in sync", () => {
+  const catalogs: [string, Record<MessageKey, string>][] = [
+    ["zh", zh],
+    ["ja", ja],
+    ["zh-TW", zhTW],
+  ];
   const enKeys = Object.keys(en).sort();
-  const zhKeys = Object.keys(zh).sort();
-  assert.deepEqual(zhKeys, enKeys);
-  const placeholders = (text: string) => [...text.matchAll(/\{(\w+)\}/g)].map((m) => m[1]).sort();
-  for (const key of enKeys as (keyof typeof en)[]) {
-    assert.equal(typeof en[key], "string");
-    assert.ok(en[key].length > 0, `empty English message for ${key}`);
-    assert.ok(zh[key].length > 0, `missing Chinese message for ${key}`);
-    assert.deepEqual(placeholders(zh[key]), placeholders(en[key]), `placeholder mismatch for ${key}`);
+  for (const [name, catalog] of catalogs) {
+    assert.deepEqual(Object.keys(catalog).sort(), enKeys, `${name} key list differs`);
+    for (const key of enKeys as MessageKey[]) {
+      assert.equal(typeof en[key], "string");
+      assert.ok(en[key].length > 0, `empty English message for ${key}`);
+      assert.ok(String(catalog[key] ?? "").length > 0, `missing ${name} message for ${key}`);
+      assert.deepEqual(placeholders(catalog[key]), placeholders(en[key]), `${name} placeholder mismatch for ${key}`);
+    }
   }
 });
 
@@ -21,15 +30,47 @@ test("switching locales and registering additional catalogs", () => {
     assert.equal(t("Runtime settings"), "运行设置");
     setRuntimeLocale("en");
     assert.equal(t("Runtime settings"), "Runtime settings");
-    registerMessageCatalog("ja", { "Runtime settings": "実行時設定" });
     setRuntimeLocale("ja-JP");
-    assert.equal(t("Runtime settings"), "実行時設定");
-    // Missing entries fall back to English rather than showing a raw key.
+    assert.equal(t("Runtime settings"), "ランタイム設定");
+    setRuntimeLocale("zh-TW");
+    assert.equal(t("Runtime settings"), "運行設定");
+    setRuntimeLocale("zh-Hant-HK");
+    assert.equal(t("Runtime settings"), "運行設定");
+
+    // A newly registered partial locale overrides its keys and falls back to English.
+    registerMessageCatalog("xx-YY", { "Runtime settings": "XX settings" });
+    setRuntimeLocale("xx-YY");
+    assert.equal(t("Runtime settings"), "XX settings");
     assert.equal(t("Close"), "Close");
   } finally {
     setRuntimeLocale(null);
   }
-  assert.ok(["zh", "en"].includes(detectRuntimeLocale()));
+  assert.ok(["zh", "en", "ja", "zh-TW"].includes(detectRuntimeLocale()));
+});
+
+test("detectRuntimeLocale maps browser languages to shipped locales", () => {
+  const descriptor = Object.getOwnPropertyDescriptor(globalThis, "navigator");
+  const cases: [string[], string][] = [
+    [["ja-JP", "en-US"], "ja"],
+    [["zh-TW"], "zh-TW"],
+    [["zh-Hant-HK"], "zh-TW"],
+    [["zh-CN"], "zh"],
+    [["en-GB"], "en"],
+    [["fr-FR"], "zh"],
+  ];
+  try {
+    for (const [languages, want] of cases) {
+      Object.defineProperty(globalThis, "navigator", {
+        value: { languages, language: languages[0] },
+        configurable: true,
+        writable: true,
+      });
+      assert.equal(detectRuntimeLocale(), want, `detectRuntimeLocale(${languages.join(",")})`);
+    }
+  } finally {
+    if (descriptor) Object.defineProperty(globalThis, "navigator", descriptor);
+    else delete (globalThis as any).navigator;
+  }
 });
 
 test("named placeholders interpolate and survive missing variables", () => {
@@ -48,6 +89,15 @@ test("named placeholders interpolate and survive missing variables", () => {
         cloud: "b",
       }),
       '插件存储键 "k" 在云端已被修改。\n\n本地：a\n云端：b'
+    );
+    setRuntimeLocale("ja");
+    assert.equal(
+      t('Plugin storage key "{label}" changed in the cloud.\n\nLocal: {local}\nCloud: {cloud}', {
+        label: "k",
+        local: "a",
+        cloud: "b",
+      }),
+      "プラグインストレージのキー「k」がクラウドで変更されました。\n\nローカル: a\nクラウド: b"
     );
   } finally {
     setRuntimeLocale(null);

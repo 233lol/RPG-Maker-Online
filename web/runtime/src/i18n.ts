@@ -1,6 +1,9 @@
 // Runtime UI message dictionary. Messages are keyed by their English source
 // text so adding a language only requires adding a catalog (or calling
 // registerMessageCatalog at startup). Placeholders use {name} interpolation.
+import { ja } from "./i18n_ja";
+import { zh_tw as zhTW } from "./i18n_zh_tw";
+
 export const en = {
   " bytes (binary content)": " bytes (binary content)",
   " bytes / cloud ": " bytes / cloud ",
@@ -384,8 +387,24 @@ export const zh: Record<MessageKey, string> = {
   XS: "特小",
 };
 
-const catalogs: Record<string, Record<string, string>> = { en, zh };
+const catalogs: Record<string, Record<string, string>> = { en, zh, ja, "zh-tw": zhTW };
 let overrideLocale: string | null = null;
+
+function normalizeLocale(locale: string): string {
+  return locale.trim().toLowerCase().replace(/_/g, "-");
+}
+
+function isTraditionalChinese(locale: string): boolean {
+  return locale.includes("tw") || locale.includes("hk") || locale.includes("mo") || locale.includes("hant");
+}
+
+function catalogFor(locale: string): Record<string, string> | undefined {
+  const lower = normalizeLocale(locale);
+  if (catalogs[lower]) return catalogs[lower];
+  const base = lower.split("-")[0];
+  if (base === "zh") return isTraditionalChinese(lower) ? catalogs["zh-tw"] : catalogs.zh;
+  return catalogs[base];
+}
 
 export function detectRuntimeLocale(): string {
   try {
@@ -396,8 +415,9 @@ export function detectRuntimeLocale(): string {
           : [navigator.language || ""]
         : [];
     for (const lang of langs) {
-      const lower = String(lang || "").toLowerCase();
-      if (lower.startsWith("zh")) return "zh";
+      const lower = normalizeLocale(String(lang || ""));
+      if (lower.startsWith("zh")) return isTraditionalChinese(lower) ? "zh-TW" : "zh";
+      if (lower.startsWith("ja")) return "ja";
       if (lower.startsWith("en")) return "en";
     }
   } catch {
@@ -415,15 +435,15 @@ export function setRuntimeLocale(locale: string | null): void {
 }
 
 // registerMessageCatalog registers/merges translations for an additional
-// locale (for example "ja") without touching call sites.
+// locale (for example "ko") without touching call sites.
 export function registerMessageCatalog(locale: string, messages: Record<string, string>): void {
-  const key = locale.toLowerCase();
+  const key = normalizeLocale(locale);
   catalogs[key] = { ...(catalogs[key] ?? {}), ...messages };
 }
 
 export function t(key: MessageKey, vars?: Record<string, string | number>): string {
-  const locale = currentRuntimeLocale().toLowerCase();
-  const catalog = catalogs[locale] ?? catalogs[locale.split("-")[0]] ?? {};
+  const locale = normalizeLocale(currentRuntimeLocale());
+  const catalog = catalogFor(locale) ?? {};
   let msg = catalog[key] ?? en[key] ?? key;
   if (vars) {
     msg = msg.replace(/\{(\w+)\}/g, (match, name) => (Object.prototype.hasOwnProperty.call(vars, name) ? String(vars[name]) : match));
