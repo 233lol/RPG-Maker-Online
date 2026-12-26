@@ -655,103 +655,144 @@ declare global {
     }
   }
 
-  // ---------- Cheat UI shortcuts while an off-screen input keeps focus ----------
-  // Handle Ctrl+C directly through the mounted cheat controller so it works
-  // even when the game keeps focus elsewhere or the plugin shortcut config was
-  // customized; skip editable fields so normal copy still works.
-  window.addEventListener(
-    "keydown",
-    (ev) => {
-      if (ev.repeat || !ev.ctrlKey || ev.altKey || ev.metaKey || ev.shiftKey) return;
-      if (String(ev.key || "").toLowerCase() !== "c" && ev.keyCode !== 67) return;
+  if (boot.cheat) {
+    // ---------- Cheat UI shortcuts while an off-screen input keeps focus ----------
+    // Handle Ctrl+C directly through the mounted cheat controller so it works
+    // even when the game keeps focus elsewhere or the plugin shortcut config was
+    // customized; skip editable fields so normal copy still works.
+    window.addEventListener(
+      "keydown",
+      (ev) => {
+        if (ev.repeat || !ev.ctrlKey || ev.altKey || ev.metaKey || ev.shiftKey) return;
+        if (String(ev.key || "").toLowerCase() !== "c" && ev.keyCode !== 67) return;
+        const t = ev.target as HTMLElement | null;
+        if (t && (t.tagName === "INPUT" || t.tagName === "TEXTAREA" || t.tagName === "SELECT" || t.isContentEditable)) return;
+        if (!isCheatMenuReady(window as any)) return;
+        ev.preventDefault();
+        ev.stopImmediatePropagation();
+        const ok = toggleCheatMenu(window as any);
+        if (!ok) {
+          reportEvent("warn", "cheat shortcut failed: " + cheatDiagnostics(window));
+        } else {
+          window.setTimeout(() => {
+            if (!isCheatMenuOpen(window as any)) {
+              reportEvent("warn", "cheat shortcut requested but modal not visible: " + cheatDiagnostics(window));
+            }
+          }, 500);
+        }
+      },
+      true
+    );
+    // Some games / name-entry plugins keep focus on a visually hidden <input>.
+    // The Cheat UI intentionally ignores shortcuts inside editable elements, so
+    // modifier shortcuts would never reach it. Retarget those events to window
+    // only when the focused field is effectively invisible.
+    window.addEventListener("keydown", (ev) => {
+      if (ev.target === window) return;
+      if (!(window as any).__CHEAT_APPLIED__) return;
+      if (!(ev.ctrlKey || ev.altKey || ev.metaKey || ev.keyCode === 123)) return;
       const t = ev.target as HTMLElement | null;
-      if (t && (t.tagName === "INPUT" || t.tagName === "TEXTAREA" || t.tagName === "SELECT" || t.isContentEditable)) return;
-      if (!isCheatMenuReady(window as any)) return;
-      ev.preventDefault();
-      ev.stopImmediatePropagation();
-      const ok = toggleCheatMenu(window as any);
-      if (!ok) {
-        reportEvent("warn", "cheat shortcut failed: " + cheatDiagnostics(window));
-      } else {
-        window.setTimeout(() => {
-          if (!isCheatMenuOpen(window as any)) {
-            reportEvent("warn", "cheat shortcut requested but modal not visible: " + cheatDiagnostics(window));
-          }
-        }, 500);
+      if (!t || !t.tagName) return;
+      const tag = t.tagName;
+      if (tag !== "INPUT" && tag !== "TEXTAREA" && tag !== "SELECT" && !t.isContentEditable) return;
+      const r = t.getBoundingClientRect();
+      const cs = window.getComputedStyle(t);
+      const hidden =
+        cs.display === "none" ||
+        cs.visibility === "hidden" ||
+        Number(cs.opacity) === 0 ||
+        r.width <= 2 ||
+        r.height <= 2 ||
+        r.right <= 0 ||
+        r.bottom <= 0 ||
+        r.left >= window.innerWidth ||
+        r.top >= window.innerHeight;
+      if (!hidden) return;
+      try {
+        const copy = new KeyboardEvent(ev.type, {
+          key: ev.key,
+          code: ev.code,
+          location: ev.location,
+          ctrlKey: ev.ctrlKey,
+          altKey: ev.altKey,
+          shiftKey: ev.shiftKey,
+          metaKey: ev.metaKey,
+          repeat: ev.repeat,
+          bubbles: true,
+          cancelable: true,
+        });
+        if (copy.keyCode !== ev.keyCode) Object.defineProperty(copy, "keyCode", { get: () => ev.keyCode });
+        if (copy.which !== ev.which) Object.defineProperty(copy, "which", { get: () => ev.which });
+        window.dispatchEvent(copy);
+      } catch {
+        /* ignore */
       }
-    },
-    true
-  );
-  // Some games / name-entry plugins keep focus on a visually hidden <input>.
-  // The Cheat UI intentionally ignores shortcuts inside editable elements, so
-  // modifier shortcuts would never reach it. Retarget those events to window
-  // only when the focused field is effectively invisible.
-  window.addEventListener("keydown", (ev) => {
-    if (ev.target === window) return;
-    if (!(window as any).__CHEAT_APPLIED__) return;
-    if (!(ev.ctrlKey || ev.altKey || ev.metaKey || ev.keyCode === 123)) return;
-    const t = ev.target as HTMLElement | null;
-    if (!t || !t.tagName) return;
-    const tag = t.tagName;
-    if (tag !== "INPUT" && tag !== "TEXTAREA" && tag !== "SELECT" && !t.isContentEditable) return;
-    const r = t.getBoundingClientRect();
-    const cs = window.getComputedStyle(t);
-    const hidden =
-      cs.display === "none" ||
-      cs.visibility === "hidden" ||
-      Number(cs.opacity) === 0 ||
-      r.width <= 2 ||
-      r.height <= 2 ||
-      r.right <= 0 ||
-      r.bottom <= 0 ||
-      r.left >= window.innerWidth ||
-      r.top >= window.innerHeight;
-    if (!hidden) return;
-    try {
-      const copy = new KeyboardEvent(ev.type, {
-        key: ev.key,
-        code: ev.code,
-        location: ev.location,
-        ctrlKey: ev.ctrlKey,
-        altKey: ev.altKey,
-        shiftKey: ev.shiftKey,
-        metaKey: ev.metaKey,
-        repeat: ev.repeat,
-        bubbles: true,
-        cancelable: true,
-      });
-      if (copy.keyCode !== ev.keyCode) Object.defineProperty(copy, "keyCode", { get: () => ev.keyCode });
-      if (copy.which !== ev.which) Object.defineProperty(copy, "which", { get: () => ev.which });
-      window.dispatchEvent(copy);
-    } catch {
-      /* ignore */
-    }
-  });
+    });
 
-  // ---------- Keep game mouse/touch input working while Cheat UI is closed ----------
-  // The cheat plugin mounts a full-screen #app layer (max z-index). While its
-  // window is closed that layer would swallow clicks aimed at the canvas, so
-  // mark it idle (pointer-events: none) until a cheat modal/overlay is open.
-  const cheatIdleStyle = document.createElement("style");
-  cheatIdleStyle.id = "rmo-cheat-idle-style";
-  cheatIdleStyle.textContent = `#app[data-rmo-cheat-idle="1"]{pointer-events:none !important;}`;
-  (document.head || document.documentElement).appendChild(cheatIdleStyle);
-  const syncCheatIdle = () => {
-    prefsPanel?.setCheatVisible(isCheatMenuReady(window as any));
-    if (!(window as any).__CHEAT_APPLIED__) return;
-    const app = document.getElementById("app");
-    if (!app) return;
-    const open = !!app.querySelector("#cheat-modal, .cheat-window, .v-overlay--active, .v-menu__content, .v-dialog, .v-snackbar--active");
-    if (open) app.removeAttribute("data-rmo-cheat-idle");
-    else app.setAttribute("data-rmo-cheat-idle", "1");
-  };
-  try {
-    new MutationObserver(() => syncCheatIdle()).observe(document.documentElement, { childList: true, subtree: true });
-  } catch {
-    /* ignore */
+    // ---------- Keep game mouse/touch input working while Cheat UI is closed ----------
+    // The cheat plugin mounts a full-screen #app layer (max z-index). While its
+    // window is closed that layer would swallow clicks aimed at the canvas, so
+    // mark it idle (pointer-events: none) until a cheat modal/overlay is open.
+    const cheatIdleStyle = document.createElement("style");
+    cheatIdleStyle.id = "rmo-cheat-idle-style";
+    cheatIdleStyle.textContent = `#app[data-rmo-cheat-idle="1"]{pointer-events:none !important;}`;
+    (document.head || document.documentElement).appendChild(cheatIdleStyle);
+    const CHEAT_OPEN_SELECTOR = "#cheat-modal, .cheat-window, .v-overlay--active, .v-menu__content, .v-dialog, .v-snackbar--active";
+    let cheatReadySynced = false;
+    let cheatVisibleApplied = false;
+    let observerStarted = false;
+    let pendingSync = false;
+    const syncCheatIdle = (fromPoll: boolean) => {
+      pendingSync = false;
+      if (!(window as any).__CHEAT_APPLIED__) return;
+      const app = document.getElementById("app");
+      if (app) {
+        const open = !!app.querySelector(CHEAT_OPEN_SELECTOR);
+        if (open) {
+          if (app.hasAttribute("data-rmo-cheat-idle")) app.removeAttribute("data-rmo-cheat-idle");
+        } else if (app.getAttribute("data-rmo-cheat-idle") !== "1") {
+          app.setAttribute("data-rmo-cheat-idle", "1");
+        }
+      }
+      if (!fromPoll) return;
+      // The Vue controller walk is too costly for DOM mutation bursts; only
+      // probe it from the low-frequency poll until it becomes ready once.
+      if (!cheatReadySynced && isCheatMenuReady(window as any)) cheatReadySynced = true;
+      if (cheatReadySynced && prefsPanel && !cheatVisibleApplied) {
+        cheatVisibleApplied = true;
+        prefsPanel.setCheatVisible(true);
+      }
+    };
+    const scheduleCheatIdleSync = () => {
+      if (pendingSync) return;
+      pendingSync = true;
+      try {
+        const raf = (window as any).requestAnimationFrame;
+        if (typeof raf === "function") raf(() => syncCheatIdle(false));
+        else window.setTimeout(() => syncCheatIdle(false), 0);
+      } catch {
+        pendingSync = false;
+      }
+    };
+    const cheatIdlePoll = () => {
+      syncCheatIdle(true);
+      // Only watch the document once the cheat UI has actually applied; games
+      // without the plugin (or with injection disabled) pay nothing.
+      if ((window as any).__CHEAT_APPLIED__ && !observerStarted) {
+        observerStarted = true;
+        try {
+          new MutationObserver(() => scheduleCheatIdleSync()).observe(document.documentElement, {
+            childList: true,
+            subtree: true,
+          });
+        } catch {
+          /* ignore */
+        }
+      }
+    };
+    cheatIdlePoll();
+    window.setInterval(cheatIdlePoll, 500);
   }
-  syncCheatIdle();
-  window.setInterval(syncCheatIdle, 500);
 
   // ---------- error reporting ----------
   window.addEventListener("error", (ev) => {
