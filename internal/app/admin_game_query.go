@@ -2,7 +2,6 @@ package app
 
 import (
 	"net/http"
-	"sort"
 	"strconv"
 	"strings"
 )
@@ -161,119 +160,17 @@ func (a *App) handleAdminGameQuery(w http.ResponseWriter, r *http.Request, admin
 		return
 	}
 	p := parseAdminGameQuery(r)
-	cards, err := a.store.ListGameCards(admin.ID, true)
+	page, total, counts, totalAll, err := a.store.QueryAdminGameCards(admin.ID, p)
 	if err != nil {
 		writeError(w, 500, "读取游戏列表失败")
 		return
 	}
 	tagsByGame, _ := a.store.ListAllGameTags()
-
-	tagSet := map[string]string{}
-	for _, card := range cards {
-		for _, tag := range splitGameTags(card.Tags) {
-			key := strings.ToLower(tag)
-			if _, ok := tagSet[key]; !ok {
-				tagSet[key] = tag
-			}
-		}
+	allTags, _ := a.store.AdminGameTagOptions()
+	if allTags == nil {
+		allTags = []string{}
 	}
-	allTags := make([]string, 0, len(tagSet))
-	for _, tag := range tagSet {
-		allTags = append(allTags, tag)
-	}
-	sort.Slice(allTags, func(i, j int) bool { return strings.ToLower(allTags[i]) < strings.ToLower(allTags[j]) })
-
 	healthByGame, _ := a.store.ListGameHealth()
-	matched := make([]GameListEntry, 0, len(cards))
-	counts := map[string]int{"all": 0, "public": 0, "restricted": 0}
-	for _, card := range cards {
-		if p.Health != "all" {
-			h, ok := healthByGame[card.ID]
-			switch p.Health {
-			case "ok":
-				if !ok || h.Status != "ok" {
-					continue
-				}
-			case "error":
-				if !ok || h.Status == "ok" {
-					continue
-				}
-			case "unchecked":
-				if ok {
-					continue
-				}
-			}
-		}
-		if adminGameMatchesQuery(card, p) {
-			matched = append(matched, card)
-			counts["all"]++
-			if card.AccessMode == gameAccessRestricted {
-				counts["restricted"]++
-			} else {
-				counts["public"]++
-			}
-		}
-	}
-
-	visible := make([]GameListEntry, 0, len(matched))
-	for _, card := range matched {
-		if p.Access == "restricted" && card.AccessMode != gameAccessRestricted {
-			continue
-		}
-		if p.Access == "public" && card.AccessMode == gameAccessRestricted {
-			continue
-		}
-		visible = append(visible, card)
-	}
-
-	sort.SliceStable(visible, func(i, j int) bool {
-		a, b := visible[i], visible[j]
-		var cmp int
-		switch p.Sort {
-		case "created":
-			cmp = compareInt64(a.CreatedAt, b.CreatedAt)
-		case "updated":
-			cmp = compareInt64(a.UpdatedAt, b.UpdatedAt)
-		case "playtime":
-			cmp = compareInt64(a.PlaytimeSeconds, b.PlaytimeSeconds)
-		case "saves":
-			if c := compareInt64(a.SaveBytes, b.SaveBytes); c != 0 {
-				cmp = c
-			} else {
-				cmp = compareInt64(a.SaveCount, b.SaveCount)
-			}
-		case "rating":
-			if a.RatingAvg != b.RatingAvg {
-				if a.RatingAvg < b.RatingAvg {
-					cmp = -1
-				} else {
-					cmp = 1
-				}
-			} else {
-				cmp = compareInt64(int64(a.RatingCount), int64(b.RatingCount))
-			}
-		default:
-			cmp = strings.Compare(strings.ToLower(a.Name), strings.ToLower(b.Name))
-			if cmp == 0 {
-				cmp = compareInt64(a.ID, b.ID)
-			}
-		}
-		if p.Order == "desc" {
-			return cmp > 0
-		}
-		return cmp < 0
-	})
-
-	total := len(visible)
-	start := (p.Page - 1) * p.PageSize
-	if start > total {
-		start = total
-	}
-	end := start + p.PageSize
-	if end > total {
-		end = total
-	}
-	page := visible[start:end]
 	out := make([]map[string]any, 0, len(page))
 	for _, card := range page {
 		item := gameCardItem(card, tagsByGame[card.ID])
@@ -287,7 +184,7 @@ func (a *App) handleAdminGameQuery(w http.ResponseWriter, r *http.Request, admin
 	writeJSON(w, 200, adminGameQueryResult{
 		Games:     out,
 		Total:     total,
-		TotalAll:  len(cards),
+		TotalAll:  totalAll,
 		Page:      p.Page,
 		PageSize:  p.PageSize,
 		Counts:    counts,
