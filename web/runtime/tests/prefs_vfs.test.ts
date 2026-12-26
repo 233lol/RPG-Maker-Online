@@ -819,12 +819,14 @@ test("GamepadController polls buttons, sticks, triggers, visibility and vibratio
   };
   let intervalFn: Function | null = null;
   let intervalCleared = false;
+  let timerDelay = 0;
   const win: any = {
-    setInterval(fn: Function) {
+    setTimeout(fn: Function, delay = 0) {
       intervalFn = fn;
+      timerDelay = delay;
       return 42;
     },
-    clearInterval(id: number) {
+    clearTimeout(id: number) {
       if (id === 42) intervalCleared = true;
     },
     addEventListener(type: string, fn: Function) {
@@ -964,9 +966,11 @@ test("GamepadController polls buttons, sticks, triggers, visibility and vibratio
     intervalFn!();
     assert.equal(changes.length, 1);
     assert.equal(changes[0].count, 0);
+    assert.equal(timerDelay, 1000, "polls slowly while no gamepad is connected");
 
     pads = [makePad()];
     intervalFn!();
+    assert.equal(timerDelay, 50, "polls quickly once a gamepad is connected");
     gamepad.setEnabled(false);
     assert.equal(intervalCleared, true);
     assert.equal(gamepad.getStatus().enabled, false);

@@ -29,6 +29,14 @@ export const GAMEPAD_BUTTONS: Record<number, GamepadAction> = {
   15: "right", // D-pad right
 };
 
+const GAMEPAD_BUTTON_LIST: ReadonlyArray<[number, GamepadAction]> = Object.entries(GAMEPAD_BUTTONS).map(([index, action]) => [
+  Number(index),
+  action,
+]);
+
+const GAMEPAD_ACTIVE_POLL_MS = 50;
+const GAMEPAD_IDLE_POLL_MS = 1000;
+
 export function gamepadKeyMap(
   keys?: Partial<Record<TouchButtonId, number>>,
   gamepadKeys?: Partial<Record<GamepadAction, number>>
@@ -113,13 +121,16 @@ export class GamepadController {
     if (this.enabled === enabled) return;
     this.enabled = enabled;
     if (enabled) {
-      this.timer = window.setInterval(() => this.poll(), 50);
+      this.scheduleNext(GAMEPAD_ACTIVE_POLL_MS);
       window.addEventListener("blur", this.releaseAll);
+      window.addEventListener("gamepadconnected", this.onGamepadConnected);
+      window.addEventListener("gamepaddisconnected", this.onGamepadDisconnected);
       document.addEventListener("visibilitychange", this.onVisibility);
     } else {
-      if (this.timer !== null) window.clearInterval(this.timer);
-      this.timer = null;
+      this.scheduleNext(null);
       window.removeEventListener("blur", this.releaseAll);
+      window.removeEventListener("gamepadconnected", this.onGamepadConnected);
+      window.removeEventListener("gamepaddisconnected", this.onGamepadDisconnected);
       document.removeEventListener("visibilitychange", this.onVisibility);
       this.releaseAll();
       if (this.connectedIds.length) {
@@ -134,24 +145,77 @@ export class GamepadController {
     }
   }
 
-  private onVisibility = () => {
-    if (document.hidden) this.releaseAll();
+  private stopTimer() {
+    if (this.timer !== null) {
+      try {
+        window.clearTimeout(this.timer);
+      } catch {
+        /* ignore */
+      }
+      this.timer = null;
+    }
+  }
+
+  private scheduleNext(delay: number | null) {
+    this.stopTimer();
+    if (delay === null || !this.enabled) return;
+    this.timer = window.setTimeout(() => {
+      this.timer = null;
+      if (!this.enabled) return;
+      let active = false;
+      try {
+        if (typeof document === "undefined" || !document.hidden) active = this.poll();
+      } catch {
+        active = false;
+      }
+      this.scheduleNext(active ? GAMEPAD_ACTIVE_POLL_MS : GAMEPAD_IDLE_POLL_MS);
+    }, delay);
+  }
+
+  private onGamepadConnected = () => {
+    if (this.enabled) this.scheduleNext(0);
   };
 
-  private poll() {
-    if (!this.enabled) return;
+  private onGamepadDisconnected = () => {
+    if (this.enabled) this.scheduleNext(0);
+  };
+
+  private onVisibility = () => {
+    if (document.hidden) {
+      this.releaseAll();
+      if (this.enabled) this.scheduleNext(GAMEPAD_IDLE_POLL_MS);
+    } else if (this.enabled) {
+      this.scheduleNext(0);
+    }
+  };
+
+  /** Returns true when at least one gamepad is connected (poll faster). */
+  private poll(): boolean {
+    if (!this.enabled) return false;
     let pads: (Gamepad | null)[];
     try {
       pads = navigator.getGamepads ? Array.from(navigator.getGamepads()) : [];
     } catch {
-      return;
+      return false;
+    }
+    let anyConnected = false;
+    for (const pad of pads) {
+      if (pad && pad.connected) {
+        anyConnected = true;
+        break;
+      }
+    }
+    if (!anyConnected && this.connectedIds.length === 0 && this.pressed.size === 0 && this.activePads.length === 0) {
+      // Idle path: no pads, no held keys, no stale status to report.
+      return false;
     }
     const nowDown = new Set<number>();
     const seen = new Set<string>();
     const statusList: GamepadStatusEntry[] = [];
     const connectedIds: string[] = [];
-    pads.forEach((pad, idx) => {
-      if (!pad || !pad.connected) return;
+    for (let idx = 0; idx < pads.length; idx++) {
+      const pad = pads[idx];
+      if (!pad || !pad.connected) continue;
       const id = `${idx}:${pad.index}`;
       seen.add(id);
       connectedIds.push(id + ":" + String(pad.id || ""));
@@ -164,9 +228,8 @@ export class GamepadController {
         charging: battery && typeof battery.charging === "boolean" ? battery.charging : null,
       });
       // Buttons (standard mapping; fallback to direct indices).
-      const btn = (i: number) => !!(pad.buttons[i] && pad.buttons[i].pressed);
-      for (const [idxStr, action] of Object.entries(GAMEPAD_BUTTONS)) {
-        if (btn(Number(idxStr))) nowDown.add(this.keys[action]);
+      for (const [buttonIndex, action] of GAMEPAD_BUTTON_LIST) {
+        if (pad.buttons[buttonIndex] && pad.buttons[buttonIndex].pressed) nowDown.add(this.keys[action]);
       }
       // Analog sticks: left stick for navigation; triggers on either buttons
       // or legacy axes 4/5.
@@ -197,7 +260,7 @@ export class GamepadController {
       if (trigL > 0.5) nowDown.add(this.keys.triggerL);
       if (trigR > 0.5) nowDown.add(this.keys.triggerR);
       this.sticks[id] = states;
-    });
+    }
     const connectedKey = connectedIds.join("|");
     if (connectedKey !== this.connectedIds.join("|")) {
       this.connectedIds = connectedIds;
@@ -230,6 +293,7 @@ export class GamepadController {
     }
     this.activePads = pads.filter((p): p is Gamepad => !!p && p.connected);
     if (newlyPressed) this.vibrate();
+    return anyConnected;
   }
 
   private vibrate() {
