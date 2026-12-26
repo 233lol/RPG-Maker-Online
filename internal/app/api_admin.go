@@ -153,6 +153,8 @@ func (a *App) apiAdmin(w http.ResponseWriter, r *http.Request) {
 		a.handleGameCatalogExport(w, r, u)
 	case rest == "games/catalog/import" && r.Method == http.MethodPost:
 		a.handleGameCatalogImport(w, r, u)
+	case rest == "games/trash" && r.Method == http.MethodGet:
+		a.handleAdminGameTrash(w, r)
 	case rest == "groups" || strings.HasPrefix(rest, "groups/"):
 		a.handleAdminGroups(w, r, u, strings.Trim(strings.TrimPrefix(rest, "groups"), "/"))
 	case rest == "games" && r.Method == http.MethodPost:
@@ -429,6 +431,14 @@ func (a *App) apiAdminGame(w http.ResponseWriter, r *http.Request, admin User, r
 		a.handleAdminGameHealthCheck(w, r, admin, id)
 		return
 	}
+	if len(parts) == 2 && parts[1] == "restore" {
+		a.handleAdminGameRestore(w, r, admin, id)
+		return
+	}
+	if len(parts) == 2 && parts[1] == "purge" {
+		a.handleAdminGamePurge(w, r, admin, id)
+		return
+	}
 	if len(parts) == 2 && parts[1] == "replace-content" && r.Method == http.MethodPost {
 		a.handleAdminReplaceGameContent(w, r, admin, id)
 		return
@@ -467,6 +477,16 @@ func (a *App) apiAdminGame(w http.ResponseWriter, r *http.Request, admin User, r
 			return
 		}
 		deleteFiles := r.URL.Query().Get("delete_files") == "1" || r.URL.Query().Get("delete_files") == "true"
+		purge := r.URL.Query().Get("purge") == "1" || r.URL.Query().Get("purge") == "true"
+		if !deleteFiles && !purge {
+			if err := a.store.SoftDeleteGame(id); err != nil {
+				writeError(w, 500, "删除失败")
+				return
+			}
+			a.audit(r, &admin, "", "game_delete", "移入回收站："+g.Name)
+			writeJSON(w, 200, map[string]any{"ok": true, "trashed": true})
+			return
+		}
 		deletedPrimaryRel := ""
 		if deleteFiles {
 			ps, err := a.resolvePrimaryStorage()

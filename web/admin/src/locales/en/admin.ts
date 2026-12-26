@@ -25,6 +25,8 @@ export const enAdmin: Record<string, string> = {
   刷新游戏信息: "Refresh game info",
   更新游戏内容版本: "Update game content version",
   修改游戏信息: "Update game info",
+  从回收站恢复游戏: "Restore game from recycle bin",
+  彻底删除游戏: "Permanently delete game",
   导入游戏目录: "Import game catalog",
   更新游戏封面: "Update game cover",
   移除游戏封面: "Remove game cover",
@@ -361,4 +363,23 @@ export const enAdmin: Record<string, string> = {
   导入文件过大: "Import file is too large",
   导入文件格式错误: "Invalid import file format",
   "请提供 1-1000 个游戏条目": "Please provide 1-1000 game entries",
+  回收站: "Recycle bin",
+  "查看回收站中的游戏并恢复或彻底删除": "View games in the recycle bin and restore or permanently delete them",
+  已移入回收站: "Moved to the recycle bin",
+  "确定将“{name}”移入回收站吗？移入回收站后玩家将无法看到或启动该游戏，存档、快照与登记信息都会保留，可在回收站中恢复。":
+    "Move \"{name}\" to the recycle bin? Players will no longer see or launch it; saves, snapshots and registration are kept and it can be restored from the recycle bin.",
+  "确定彻底删除“{name}”的登记及其全部云端存档吗？此操作无法恢复；还会删除主存储后端上的游戏文件。":
+    "Permanently delete the registration of \"{name}\" and all its cloud saves? This cannot be undone and also deletes game files on the primary storage backend.",
+  "同时删除主存储后端上的游戏文件（彻底删除）": "Also delete game files on the primary storage backend (permanent)",
+  "勾选后会跳过回收站直接删除游戏登记、全部存档与主存储后端中的当前存储文件或目录，且无法恢复；其他存储源的文件不受影响。":
+    "When checked, the registration, all saves and current storage files on the primary backend are deleted without using the recycle bin and cannot be recovered; files on other storage sources are unaffected.",
+  移入回收站: "Move to recycle bin",
+  游戏回收站: "Game recycle bin",
+  删除时间: "Deleted at",
+  彻底删除: "Delete permanently",
+  已恢复游戏登记: "Game registration restored",
+  "彻底删除“{name}”后，游戏登记、存档、快照等数据库记录将无法恢复（原存储文件不受影响）。":
+    "Permanently deleting \"{name}\" removes its registration, saves, snapshots and other database records without recovery (storage files are unaffected).",
+  已彻底删除游戏: "Game permanently deleted",
+  回收站是空的: "The recycle bin is empty",
 };

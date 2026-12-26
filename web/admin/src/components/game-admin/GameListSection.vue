@@ -4,7 +4,7 @@ import { useRouter } from "vue-router";
 import { ElMessage, ElMessageBox } from "element-plus";
 import { Refresh, Delete, Monitor, VideoPlay, Warning, Search } from "@element-plus/icons-vue";
 import { api } from "../../api";
-import type { AdminGameQueryResponse, GameSummary } from "../../types";
+import type { AdminGameQueryResponse, GameSummary, TrashGame } from "../../types";
 import { t } from "../../i18n";
 import { formatBytes, formatDateTime } from "../../format";
 
@@ -63,6 +63,10 @@ const removeDialogVisible = ref(false);
 const removeTarget = ref<GameSummary | null>(null);
 const deletePrimaryFiles = ref(false);
 const removing = ref(false);
+const trashVisible = ref(false);
+const trashLoading = ref(false);
+const trashGames = ref<TrashGame[]>([]);
+const trashBusyId = ref<number | null>(null);
 const removeOnPrimary = computed(
   () => !!removeTarget.value && primaryBackendId.value > 0 && (removeTarget.value.storage_backend_id || 0) === primaryBackendId.value
 );
@@ -348,9 +352,10 @@ async function confirmRemoveGame() {
   if (!g || removing.value) return;
   removing.value = true;
   try {
-    const suffix = removeOnPrimary.value && deletePrimaryFiles.value ? "?delete_files=1" : "";
+    const hardDelete = deletePrimaryFiles.value && removeOnPrimary.value;
+    const suffix = hardDelete ? "?delete_files=1" : "";
     await api(`/admin/games/${g.id}${suffix}`, { method: "DELETE" });
-    ElMessage.success(deletePrimaryFiles.value && removeOnPrimary.value ? t("已移除游戏并删除主存储文件") : t("已移除游戏登记"));
+    ElMessage.success(hardDelete ? t("已移除游戏并删除主存储文件") : t("已移入回收站"));
     removeDialogVisible.value = false;
     removeTarget.value = null;
     await loadGames(true);
@@ -359,6 +364,58 @@ async function confirmRemoveGame() {
     ElMessage.error(e?.message || t("移除失败"));
   } finally {
     removing.value = false;
+  }
+}
+
+async function loadTrash() {
+  trashLoading.value = true;
+  try {
+    const res = await api<{ games: TrashGame[] }>("/admin/games/trash");
+    trashGames.value = res.games || [];
+  } catch (e: any) {
+    ElMessage.error(e?.message || t("读取回收站失败"));
+  } finally {
+    trashLoading.value = false;
+  }
+}
+
+function openTrash() {
+  trashVisible.value = true;
+  void loadTrash();
+}
+
+async function restoreTrashed(g: TrashGame) {
+  trashBusyId.value = g.id;
+  try {
+    await api(`/admin/games/${g.id}/restore`, { method: "POST" });
+    ElMessage.success(t("已恢复游戏登记"));
+    await Promise.all([loadTrash(), loadGames(true)]);
+  } catch (e: any) {
+    ElMessage.error(e?.message || t("恢复失败"));
+  } finally {
+    trashBusyId.value = null;
+  }
+}
+
+async function purgeTrashed(g: TrashGame) {
+  try {
+    await ElMessageBox.confirm(
+      t("彻底删除“{name}”后，游戏登记、存档、快照等数据库记录将无法恢复（原存储文件不受影响）。", { name: g.name }),
+      t("彻底删除游戏"),
+      { type: "warning", confirmButtonText: t("彻底删除"), cancelButtonText: t("取消"), confirmButtonClass: "el-button--danger" }
+    );
+  } catch {
+    return;
+  }
+  trashBusyId.value = g.id;
+  try {
+    await api(`/admin/games/${g.id}/purge`, { method: "DELETE" });
+    ElMessage.success(t("已彻底删除游戏"));
+    await loadTrash();
+  } catch (e: any) {
+    ElMessage.error(e?.message || t("删除失败"));
+  } finally {
+    trashBusyId.value = null;
   }
 }
 
@@ -403,6 +460,7 @@ defineExpose({ reload: loadGames });
         >
           {{ t("批量操作") }} ({{ selectedGameIds.length }})
         </el-button>
+        <el-button :title="t('查看回收站中的游戏并恢复或彻底删除')" @click="openTrash">{{ t("回收站") }}</el-button>
         <el-button :loading="healthChecking" :title="t('检查全部游戏的存储可用性')" @click="checkAllHealth">
           <el-icon><Monitor /></el-icon>
           <span>{{ t("全部健康检查") }}</span>
@@ -667,24 +725,60 @@ defineExpose({ reload: loadGames });
     </template>
   </el-dialog>
 
+  <el-dialog v-model="trashVisible" :title="t('游戏回收站')" width="min(720px, 96vw)">
+    <div v-loading="trashLoading">
+      <el-table v-if="trashGames.length" :data="trashGames" size="small" style="width: 100%">
+        <el-table-column :label="t('游戏')" min-width="180">
+          <template #default="{ row }">
+            <div class="game-link">{{ row.name }}</div>
+            <div class="game-key mono">{{ row.key }}</div>
+          </template>
+        </el-table-column>
+        <el-table-column :label="t('存档')" width="120">
+          <template #default="{ row }">{{ t("{n} 个", { n: row.save_count }) }} · {{ formatBytes(row.save_bytes) }}</template>
+        </el-table-column>
+        <el-table-column :label="t('删除时间')" width="160">
+          <template #default="{ row }">{{ formatDateTime(row.deleted_at) }}</template>
+        </el-table-column>
+        <el-table-column :label="t('操作')" width="160">
+          <template #default="{ row }">
+            <el-button link type="primary" :loading="trashBusyId === row.id" @click="restoreTrashed(row)">{{
+              t("恢复")
+            }}</el-button>
+            <el-button link type="danger" :loading="trashBusyId === row.id" @click="purgeTrashed(row)">{{
+              t("彻底删除")
+            }}</el-button>
+          </template>
+        </el-table-column>
+      </el-table>
+      <div v-else-if="!trashLoading" class="state-box compact">
+        <div class="state-title">{{ t("回收站是空的") }}</div>
+      </div>
+    </div>
+  </el-dialog>
+
   <el-dialog v-model="removeDialogVisible" :title="t('移除游戏登记')" width="min(520px, 94vw)">
     <p class="remove-tip">
       {{
-        t("确定移除“{name}”的登记吗？这会同时删除所有玩家在该游戏下的云端存档，但不会删除或修改磁盘上的原始游戏目录。", {
-          name: removeTarget?.name || "",
-        })
+        deletePrimaryFiles && removeOnPrimary
+          ? t("确定彻底删除“{name}”的登记及其全部云端存档吗？此操作无法恢复；还会删除主存储后端上的游戏文件。", {
+              name: removeTarget?.name || "",
+            })
+          : t("确定将“{name}”移入回收站吗？移入回收站后玩家将无法看到或启动该游戏，存档、快照与登记信息都会保留，可在回收站中恢复。", {
+              name: removeTarget?.name || "",
+            })
       }}
     </p>
     <div v-if="removeOnPrimary" class="remove-primary">
-      <el-checkbox v-model="deletePrimaryFiles">{{ t("同时删除主存储后端上的游戏文件") }}</el-checkbox>
+      <el-checkbox v-model="deletePrimaryFiles">{{ t("同时删除主存储后端上的游戏文件（彻底删除）") }}</el-checkbox>
       <p class="remove-hint">
-        {{ t("勾选后会删除该游戏在主存储后端中的当前存储文件或目录，且无法恢复；其他存储源的文件不受影响。") }}
+        {{ t("勾选后会跳过回收站直接删除游戏登记、全部存档与主存储后端中的当前存储文件或目录，且无法恢复；其他存储源的文件不受影响。") }}
       </p>
     </div>
     <template #footer>
       <el-button @click="removeDialogVisible = false">{{ t("取消") }}</el-button>
       <el-button type="danger" :loading="removing" @click="confirmRemoveGame">
-        {{ removeOnPrimary && deletePrimaryFiles ? t("移除并删除文件") : t("移除登记") }}
+        {{ removeOnPrimary && deletePrimaryFiles ? t("移除并删除文件") : t("移入回收站") }}
       </el-button>
     </template>
   </el-dialog>

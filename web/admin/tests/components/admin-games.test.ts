@@ -273,11 +273,11 @@ describe("AdminGamesView", () => {
     await flushPromises();
     await removeDialog()
       .findAll("button")
-      .find((b) => b.text().trim() === "移除登记")!
+      .find((b) => b.text().trim() === "移入回收站")!
       .trigger("click");
     await flushPromises();
     expect(mockedApi).toHaveBeenCalledWith("/admin/games/1", { method: "DELETE" });
-    expect(success).toHaveBeenCalledWith("已移除游戏登记");
+    expect(success).toHaveBeenCalledWith("已移入回收站");
     expect(gameRows().every((r) => !r.text().includes("Alpha"))).toBe(true);
 
     // Cancelled remove dialog does not call API.
@@ -323,7 +323,7 @@ describe("AdminGamesView", () => {
     await flushPromises();
     await removeDialog()
       .findAll("button")
-      .find((b) => b.text().trim() === "移除登记")!
+      .find((b) => b.text().trim() === "移入回收站")!
       .trigger("click");
     await flushPromises();
     expect(errorToast).toHaveBeenCalledWith("remove failed");

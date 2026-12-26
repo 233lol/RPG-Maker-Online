@@ -64,7 +64,7 @@ type OverviewHealthProblem struct {
 func (s *Store) AdminHealthOverview(totalGames int) OverviewHealth {
 	out := OverviewHealth{Problems: []OverviewHealthProblem{}}
 	rows, err := s.rdb().Query(`SELECT h.game_id, g.name, h.status, h.message, g.storage_kind, g.storage_backend_id, h.checked_at
-		FROM game_health h JOIN games g ON g.id=h.game_id ORDER BY h.checked_at DESC`)
+		FROM game_health h JOIN games g ON g.id=h.game_id WHERE g.deleted_at=0 ORDER BY h.checked_at DESC`)
 	if err != nil {
 		return out
 	}
@@ -112,8 +112,8 @@ func (s *Store) AdminOverview() (AdminOverview, error) {
 			(SELECT COUNT(*) FROM users),
 			(SELECT COUNT(*) FROM users WHERE role='admin'),
 			(SELECT COUNT(*) FROM users WHERE disabled<>0),
-			(SELECT COUNT(*) FROM games),
-			(SELECT COUNT(*) FROM games WHERE enabled<>0),
+			(SELECT COUNT(*) FROM games WHERE deleted_at=0),
+			(SELECT COUNT(*) FROM games WHERE deleted_at=0 AND enabled<>0),
 			(SELECT COUNT(*) FROM save_files WHERE deleted_at IS NULL),
 			(SELECT COALESCE(SUM(size),0) FROM save_files WHERE deleted_at IS NULL),
 			(SELECT COALESCE(SUM(size),0) FROM save_revisions),
@@ -166,6 +166,7 @@ func (s *Store) AdminOverview() (AdminOverview, error) {
 		SELECT g.id, g.name, g.engine,
 		       COALESCE(SUM(ug.playtime_seconds),0), COALESCE(SUM(ug.play_count),0)
 		FROM games g LEFT JOIN user_games ug ON ug.game_id=g.id
+		WHERE g.deleted_at=0
 		GROUP BY g.id
 		ORDER BY 4 DESC, 5 DESC, g.name ASC
 		LIMIT 5`)

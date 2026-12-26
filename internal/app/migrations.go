@@ -22,6 +22,17 @@ var schemaMigrations = []schemaMigration{
 	{Version: 3, Name: "game localization tags and source pages", Apply: applyGameLocalizationMigration},
 	{Version: 4, Name: "game content versions", Apply: applyGameContentVersionsMigration},
 	{Version: 5, Name: "game health", Apply: applyGameHealthMigration},
+	{Version: 6, Name: "game soft delete", Apply: applyGameSoftDeleteMigration},
+}
+
+func applyGameSoftDeleteMigration(s *Store, q sqlExecutor, pg bool) error {
+	if err := s.ensureColumn(q, pg, "games", "deleted_at", "INTEGER NOT NULL DEFAULT 0"); err != nil {
+		return err
+	}
+	if _, err := q.Exec(`CREATE INDEX IF NOT EXISTS idx_games_deleted_at ON games(deleted_at)`); err != nil {
+		return err
+	}
+	return nil
 }
 
 func applyGameHealthMigration(_ *Store, q sqlExecutor, pg bool) error {

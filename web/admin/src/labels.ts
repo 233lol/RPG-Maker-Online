@@ -24,6 +24,8 @@ const actionLabels: Record<string, string> = {
   game_refresh: "刷新游戏信息",
   game_content_update: "更新游戏内容版本",
   game_update: "修改游戏信息",
+  game_restore: "从回收站恢复游戏",
+  game_purge: "彻底删除游戏",
   game_catalog_import: "导入游戏目录",
   game_source_add: "添加游戏存储源",
   game_source_select: "切换游戏存储源",

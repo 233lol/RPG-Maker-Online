@@ -71,7 +71,8 @@ func (s *Store) ListGameCards(userID int64, admin bool) ([]GameListEntry, error)
 		LEFT JOIN save_counts sc ON sc.game_id=g.id
 		LEFT JOIN ratings r ON r.game_id=g.id
 		LEFT JOIN game_covers c ON c.game_id=g.id
-		WHERE (?=1 OR g.enabled=1)
+		WHERE g.deleted_at=0
+		  AND (?=1 OR g.enabled=1)
 		  AND (?=1 OR g.access_mode<>'restricted'
 		       OR EXISTS(SELECT 1 FROM game_access ga WHERE ga.game_id=g.id AND ga.user_id=?)
 		       OR EXISTS(SELECT 1 FROM game_group_access gga
@@ -116,9 +117,9 @@ func (s *Store) ListGameCards(userID int64, admin bool) ([]GameListEntry, error)
 }
 
 func (s *Store) ListGames(includeDisabled bool) ([]Game, error) {
-	q := `SELECT ` + gameCols + ` FROM games`
+	q := `SELECT ` + gameCols + ` FROM games WHERE deleted_at=0`
 	if !includeDisabled {
-		q += ` WHERE enabled=1`
+		q += ` AND enabled=1`
 	}
 	q += ` ORDER BY LOWER(name)`
 	rows, err := s.rdb().Query(q)
@@ -164,7 +165,7 @@ func (s *Store) GetGame(id int64) (Game, error) {
 	if g, ok = s.gamesByID[id]; ok {
 		return g, nil
 	}
-	g, err := scanGame(s.rdb().QueryRow(`SELECT `+gameCols+` FROM games WHERE id=?`, id))
+	g, err := scanGame(s.rdb().QueryRow(`SELECT `+gameCols+` FROM games WHERE id=? AND deleted_at=0`, id))
 	if err == nil {
 		s.cacheGameLocked(g)
 	}
@@ -183,7 +184,7 @@ func (s *Store) GetGameByKey(key string) (Game, error) {
 	if g, ok = s.gamesByKey[key]; ok {
 		return g, nil
 	}
-	g, err := scanGame(s.rdb().QueryRow(`SELECT `+gameCols+` FROM games WHERE key=?`, key))
+	g, err := scanGame(s.rdb().QueryRow(`SELECT `+gameCols+` FROM games WHERE key=? AND deleted_at=0`, key))
 	if err == nil {
 		s.cacheGameLocked(g)
 	}
@@ -202,7 +203,7 @@ func (s *Store) GetGameByRoot(root string) (Game, error) {
 	if g, ok = s.gamesByRoot[root]; ok {
 		return g, nil
 	}
-	g, err := scanGame(s.rdb().QueryRow(`SELECT `+gameCols+` FROM games WHERE root_path=?`, root))
+	g, err := scanGame(s.rdb().QueryRow(`SELECT `+gameCols+` FROM games WHERE root_path=? AND deleted_at=0`, root))
 	if err == nil {
 		s.cacheGameLocked(g)
 	}

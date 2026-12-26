@@ -226,6 +226,17 @@ export interface AdminOverview {
   health?: OverviewHealth;
 }
 
+export interface TrashGame {
+  id: number;
+  key: string;
+  name: string;
+  engine: string;
+  storage_kind: string;
+  deleted_at: number;
+  save_count: number;
+  save_bytes: number;
+}
+
 export interface GameHealth {
   game_id: number;
   status: "ok" | "error" | string;
