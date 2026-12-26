@@ -2,6 +2,7 @@ package app
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"net/http"
 	"sort"
@@ -11,10 +12,76 @@ import (
 )
 
 const (
-	gameScanJobRetention = time.Hour
-	gameScanJobTimeout   = 10 * time.Minute
-	gameScanJobMaxKept   = 20
+	gameScanJobRetention  = time.Hour
+	gameScanJobTimeout    = 10 * time.Minute
+	gameScanJobMaxKept    = 20
+	gameScanJobHistoryKey = "scan_job_history"
+	gameScanJobHistoryMax = 20
 )
+
+func (a *App) recordGameScanJobHistory(job GameScanJob) {
+	job.Candidates = append([]GameCandidate(nil), job.Candidates...)
+	if len(job.Candidates) > 100 {
+		job.Candidates = job.Candidates[:100]
+	}
+	history := a.loadGameScanJobHistory()
+	out := make([]GameScanJob, 0, len(history)+1)
+	out = append(out, job)
+	for _, h := range history {
+		if h.ID == job.ID {
+			continue
+		}
+		out = append(out, h)
+	}
+	if len(out) > gameScanJobHistoryMax {
+		out = out[:gameScanJobHistoryMax]
+	}
+	if b, err := json.Marshal(out); err == nil {
+		_ = a.store.SetAppSetting(gameScanJobHistoryKey, string(b))
+	}
+}
+
+func (a *App) loadGameScanJobHistory() []GameScanJob {
+	out := []GameScanJob{}
+	raw, err := a.store.GetAppSetting(gameScanJobHistoryKey)
+	if err != nil || strings.TrimSpace(raw) == "" {
+		return out
+	}
+	_ = json.Unmarshal([]byte(raw), &out)
+	return out
+}
+
+// listGameScanJobs merges recent in-memory jobs with persisted history.
+func (a *App) listGameScanJobs() []GameScanJob {
+	byID := map[string]GameScanJob{}
+	order := []string{}
+	a.scanJobsMu.Lock()
+	for id, job := range a.scanJobs {
+		byID[id] = job.snapshot()
+		order = append(order, id)
+	}
+	a.scanJobsMu.Unlock()
+	for _, h := range a.loadGameScanJobHistory() {
+		if _, ok := byID[h.ID]; ok {
+			continue
+		}
+		byID[h.ID] = h
+	}
+	out := make([]GameScanJob, 0, len(byID))
+	for _, j := range byID {
+		out = append(out, j)
+	}
+	sort.Slice(out, func(i, j int) bool {
+		if out[i].StartedAt == out[j].StartedAt {
+			return out[i].ID < out[j].ID
+		}
+		return out[i].StartedAt > out[j].StartedAt
+	})
+	if len(out) > gameScanJobMaxKept {
+		out = out[:gameScanJobMaxKept]
+	}
+	return out
+}
 
 // gameScanRequest is the JSON body accepted by the scan endpoints.
 type gameScanRequest struct {
@@ -410,6 +477,7 @@ func (a *App) startGameScanJob(req gameScanRequest) GameScanJob {
 					j.FinishedAt = now()
 				}
 			})
+			a.recordGameScanJobHistory(job.snapshot())
 			return
 		}
 		if err != nil {
@@ -419,6 +487,7 @@ func (a *App) startGameScanJob(req gameScanRequest) GameScanJob {
 				j.Error = msg
 				j.FinishedAt = now()
 			})
+			a.recordGameScanJobHistory(job.snapshot())
 			return
 		}
 		cands, missing := a.enrichGameScanResult(cands, scope)
@@ -432,6 +501,7 @@ func (a *App) startGameScanJob(req gameScanRequest) GameScanJob {
 			j.Found = len(cands)
 			j.FinishedAt = now()
 		})
+		a.recordGameScanJobHistory(job.snapshot())
 	})
 	return job.snapshot()
 }
@@ -476,6 +546,10 @@ func (a *App) cancelGameScanJob(id string) (GameScanJob, bool, bool) {
 func (a *App) handleGameScanJobs(w http.ResponseWriter, r *http.Request, rest string) {
 	rest = strings.Trim(rest, "/")
 	if rest == "" {
+		if r.Method == http.MethodGet {
+			writeJSON(w, 200, map[string]any{"jobs": a.listGameScanJobs()})
+			return
+		}
 		if r.Method != http.MethodPost {
 			writeError(w, 405, "method not allowed")
 			return

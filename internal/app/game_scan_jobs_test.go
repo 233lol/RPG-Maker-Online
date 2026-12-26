@@ -72,6 +72,25 @@ func TestGameScanJobAsyncDiffAndMissing(t *testing.T) {
 		t.Fatalf("progress = %+v", done)
 	}
 
+	// Finished jobs are persisted in the recent job history across restarts.
+	res = env.request(http.MethodGet, "localhost", "/api/v1/admin/scan/jobs", nil, []*http.Cookie{env.cookie}, nil)
+	if res.StatusCode != 200 {
+		t.Fatalf("list jobs status=%d body=%s", res.StatusCode, readBody(t, res))
+	}
+	var history struct {
+		Jobs []GameScanJob `json:"jobs"`
+	}
+	mustJSON(t, res, &history)
+	foundHistory := false
+	for _, h := range history.Jobs {
+		if h.ID == job.ID && h.Status == "done" && len(h.Candidates) == 1 {
+			foundHistory = true
+		}
+	}
+	if !foundHistory {
+		t.Fatalf("scan job history missing job %s: %+v", job.ID, history.Jobs)
+	}
+
 	// Finished jobs cannot be cancelled.
 	res = env.request(http.MethodDelete, "localhost", "/api/v1/admin/scan/jobs/"+job.ID, nil, []*http.Cookie{env.cookie}, extraJSONHeaders)
 	if res.StatusCode != 409 {
