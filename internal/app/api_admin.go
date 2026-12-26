@@ -435,6 +435,10 @@ func (a *App) apiAdminGame(w http.ResponseWriter, r *http.Request, admin User, r
 		a.handleAdminGameHealthCheck(w, r, admin, id)
 		return
 	}
+	if len(parts) == 2 && parts[1] == "stats" {
+		a.handleAdminGameStats(w, r, admin, id)
+		return
+	}
 	if len(parts) == 2 && parts[1] == "restore" {
 		a.handleAdminGameRestore(w, r, admin, id)
 		return

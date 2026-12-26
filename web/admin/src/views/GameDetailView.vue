@@ -16,6 +16,7 @@ import GameSnapshotsSection from "../components/game-detail/GameSnapshotsSection
 import GameDetailReviews from "../components/game-detail/GameDetailReviews.vue";
 import GameAdminSection from "../components/game-detail/GameAdminSection.vue";
 import GameContentSection from "../components/game-detail/GameContentSection.vue";
+import GameStatsSection from "../components/game-detail/GameStatsSection.vue";
 
 const route = useRoute();
 const router = useRouter();
@@ -365,6 +366,8 @@ function retryDiff() {
         <GameSnapshotsSection :id="id" :detail="detail" @changed="load(true)" @compare="openDiff" />
 
         <GameDetailReviews :detail="detail" :game-id="id" @changed="load(true)" />
+
+        <GameStatsSection :id="id" :detail="detail" />
 
         <GameContentSection :id="id" :detail="detail" @changed="load(true)" />
 

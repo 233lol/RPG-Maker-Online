@@ -401,4 +401,11 @@ export const enAdmin: Record<string, string> = {
   读取内容备份失败: "Failed to load content backups",
   "每用户存档配额（MB，0 使用用户配额）": "Per-user save quota for this game (MB, 0 uses the user quota)",
   "历史版本保留数（0 使用服务器默认）": "History revisions kept (0 uses the server default)",
+  游戏统计: "Game statistics",
+  活跃玩家: "Active players",
+  "收藏 {n}": "{n} favorites",
+  评分: "Rating",
+  "内容版本 / 健康": "Content versions / health",
+  "近 30 天游玩时长": "Playtime over the last 30 days",
+  读取游戏统计失败: "Failed to load game statistics",
 };
