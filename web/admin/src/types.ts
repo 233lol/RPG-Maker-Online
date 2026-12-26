@@ -717,6 +717,49 @@ export interface GameScanJob {
   error?: string;
 }
 
+export interface GameContentFile {
+  path: string;
+  size: number;
+  sha256: string;
+}
+
+export interface GameContentVersion {
+  id: number;
+  game_id?: number;
+  fingerprint: string;
+  engine: string;
+  version: string;
+  file_count: number;
+  total_bytes: number;
+  files: GameContentFile[];
+  reason: "baseline" | "update" | string;
+  created_at: number;
+}
+
+export interface GameContentDiffEntry {
+  path: string;
+  status: "added" | "removed" | "changed" | "unchanged" | string;
+  old_size?: number;
+  new_size?: number;
+  old_sha256?: string;
+  new_sha256?: string;
+}
+
+export interface GameContentListResponse {
+  latest: GameContentVersion | null;
+  versions: GameContentVersion[];
+  game_version: string;
+}
+
+export interface GameContentCheck {
+  status: "baseline" | "up_to_date" | "changed" | "recorded" | string;
+  changed: boolean;
+  current: GameContentVersion;
+  latest: GameContentVersion | null;
+  diff: GameContentDiffEntry[];
+  game_version: string;
+}
+
 export interface AdminGameQueryResponse extends GameListResponse {
   total: number;
   total_all: number;

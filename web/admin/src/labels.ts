@@ -22,6 +22,7 @@ const actionLabels: Record<string, string> = {
   user_group_delete: "删除用户分组",
   game_delete: "移除游戏",
   game_refresh: "刷新游戏信息",
+  game_content_update: "更新游戏内容版本",
   game_source_add: "添加游戏存储源",
   game_source_select: "切换游戏存储源",
   game_source_delete: "删除游戏存储源",

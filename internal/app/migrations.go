@@ -20,6 +20,36 @@ var schemaMigrations = []schemaMigration{
 	{Version: 1, Name: "baseline schema", Apply: (*Store).migrateBaseline},
 	{Version: 2, Name: "audit log created_at index", Apply: applyAuditLogIndexMigration},
 	{Version: 3, Name: "game localization tags and source pages", Apply: applyGameLocalizationMigration},
+	{Version: 4, Name: "game content versions", Apply: applyGameContentVersionsMigration},
+}
+
+func applyGameContentVersionsMigration(_ *Store, q sqlExecutor, pg bool) error {
+	stmts := []string{
+		`CREATE TABLE IF NOT EXISTS game_content_versions (
+			id INTEGER PRIMARY KEY AUTOINCREMENT,
+			game_id INTEGER NOT NULL REFERENCES games(id) ON DELETE CASCADE,
+			fingerprint TEXT NOT NULL,
+			engine TEXT NOT NULL DEFAULT '',
+			version TEXT NOT NULL DEFAULT '',
+			file_count INTEGER NOT NULL DEFAULT 0,
+			total_bytes INTEGER NOT NULL DEFAULT 0,
+			files_json TEXT NOT NULL DEFAULT '[]',
+			reason TEXT NOT NULL DEFAULT '',
+			created_at INTEGER NOT NULL DEFAULT 0
+		)`,
+		`CREATE INDEX IF NOT EXISTS idx_game_content_versions_game ON game_content_versions(game_id, id)`,
+	}
+	if pg {
+		for i := range stmts {
+			stmts[i] = postgresDDL(stmts[i])
+		}
+	}
+	for _, stmt := range stmts {
+		if _, err := q.Exec(stmt); err != nil {
+			return err
+		}
+	}
+	return nil
 }
 
 const schemaMigrationsDDL = `CREATE TABLE IF NOT EXISTS schema_migrations (

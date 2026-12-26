@@ -415,6 +415,10 @@ func (a *App) apiAdminGame(w http.ResponseWriter, r *http.Request, admin User, r
 		a.handleAdminGameSources(w, r, admin, id, parts[2:])
 		return
 	}
+	if len(parts) >= 2 && parts[1] == "content" {
+		a.handleAdminGameContent(w, r, admin, id, parts[2:])
+		return
+	}
 	if len(parts) == 2 && parts[1] == "replace-content" && r.Method == http.MethodPost {
 		a.handleAdminReplaceGameContent(w, r, admin, id)
 		return
