@@ -408,4 +408,6 @@ export const enAdmin: Record<string, string> = {
   "内容版本 / 健康": "Content versions / health",
   "近 30 天游玩时长": "Playtime over the last 30 days",
   读取游戏统计失败: "Failed to load game statistics",
+  按健康状态筛选: "Filter by health status",
+  全部健康状态: "All health statuses",
 };

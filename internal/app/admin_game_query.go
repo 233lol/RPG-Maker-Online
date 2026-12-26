@@ -29,6 +29,7 @@ type adminGameQueryParams struct {
 	Engine   string
 	Storage  string
 	Status   string
+	Health   string
 	Tag      string
 	Sort     string
 	Order    string
@@ -44,6 +45,7 @@ func parseAdminGameQuery(r *http.Request) adminGameQueryParams {
 		Engine:  strings.ToLower(strings.TrimSpace(qv.Get("engine"))),
 		Storage: strings.ToLower(strings.TrimSpace(qv.Get("storage"))),
 		Status:  strings.ToLower(strings.TrimSpace(qv.Get("status"))),
+		Health:  strings.ToLower(strings.TrimSpace(qv.Get("health"))),
 		Tag:     strings.TrimSpace(qv.Get("tag")),
 		Sort:    strings.ToLower(strings.TrimSpace(qv.Get("sort"))),
 		Order:   strings.ToLower(strings.TrimSpace(qv.Get("order"))),
@@ -67,6 +69,11 @@ func parseAdminGameQuery(r *http.Request) adminGameQueryParams {
 	case "enabled", "disabled":
 	default:
 		p.Status = "all"
+	}
+	switch p.Health {
+	case "ok", "error", "unchecked":
+	default:
+		p.Health = "all"
 	}
 	switch p.Sort {
 	case "created", "updated", "playtime", "saves", "rating":
@@ -176,9 +183,27 @@ func (a *App) handleAdminGameQuery(w http.ResponseWriter, r *http.Request, admin
 	}
 	sort.Slice(allTags, func(i, j int) bool { return strings.ToLower(allTags[i]) < strings.ToLower(allTags[j]) })
 
+	healthByGame, _ := a.store.ListGameHealth()
 	matched := make([]GameListEntry, 0, len(cards))
 	counts := map[string]int{"all": 0, "public": 0, "restricted": 0}
 	for _, card := range cards {
+		if p.Health != "all" {
+			h, ok := healthByGame[card.ID]
+			switch p.Health {
+			case "ok":
+				if !ok || h.Status != "ok" {
+					continue
+				}
+			case "error":
+				if !ok || h.Status == "ok" {
+					continue
+				}
+			case "unchecked":
+				if ok {
+					continue
+				}
+			}
+		}
 		if adminGameMatchesQuery(card, p) {
 			matched = append(matched, card)
 			counts["all"]++
@@ -249,7 +274,6 @@ func (a *App) handleAdminGameQuery(w http.ResponseWriter, r *http.Request, admin
 		end = total
 	}
 	page := visible[start:end]
-	healthByGame, _ := a.store.ListGameHealth()
 	out := make([]map[string]any, 0, len(page))
 	for _, card := range page {
 		item := gameCardItem(card, tagsByGame[card.ID])
@@ -271,7 +295,7 @@ func (a *App) handleAdminGameQuery(w http.ResponseWriter, r *http.Request, admin
 		Sort:      p.Sort,
 		Order:     p.Order,
 		Query:     p.Q,
-		HasFilter: p.Q != "" || p.Engine != "all" || p.Storage != "all" || p.Status != "all" || p.Tag != "",
+		HasFilter: p.Q != "" || p.Engine != "all" || p.Storage != "all" || p.Status != "all" || p.Tag != "" || p.Health != "all",
 	})
 }
 

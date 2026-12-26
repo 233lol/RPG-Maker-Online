@@ -18,6 +18,7 @@ const query = ref("");
 const engineFilter = ref("all");
 const storageFilter = ref("all");
 const statusFilter = ref("all");
+const healthFilter = ref("all");
 const tagFilter = ref("");
 const sortKey = ref("name");
 const sortOrder = ref<"asc" | "desc">("asc");
@@ -35,6 +36,7 @@ const hasActiveFilter = computed(
     engineFilter.value !== "all" ||
     storageFilter.value !== "all" ||
     statusFilter.value !== "all" ||
+    healthFilter.value !== "all" ||
     tagFilter.value !== ""
 );
 const showingFiltered = computed(() => hasActiveFilter.value || accessFilter.value !== "all");
@@ -187,6 +189,7 @@ function resetFilters() {
   engineFilter.value = "all";
   storageFilter.value = "all";
   statusFilter.value = "all";
+  healthFilter.value = "all";
   tagFilter.value = "";
   filterResetKey.value++;
   applyFilter();
@@ -218,6 +221,7 @@ async function loadGames(silent = false) {
     if (engineFilter.value !== "all") params.set("engine", engineFilter.value);
     if (storageFilter.value !== "all") params.set("storage", storageFilter.value);
     if (statusFilter.value !== "all") params.set("status", statusFilter.value);
+    if (healthFilter.value !== "all") params.set("health", healthFilter.value);
     if (tagFilter.value) params.set("tag", tagFilter.value);
     params.set("sort", sortKey.value);
     params.set("order", sortOrder.value);
@@ -500,6 +504,12 @@ defineExpose({ reload: loadGames });
         <el-option value="all" :label="t('全部状态')" />
         <el-option value="enabled" :label="t('已启用')" />
         <el-option value="disabled" :label="t('已停用')" />
+      </el-select>
+      <el-select v-model="healthFilter" class="filter-select" :aria-label="t('按健康状态筛选')" @change="applyFilter">
+        <el-option value="all" :label="t('全部健康状态')" />
+        <el-option value="ok" :label="t('正常')" />
+        <el-option value="error" :label="t('异常')" />
+        <el-option value="unchecked" :label="t('未检查')" />
       </el-select>
       <el-select
         v-model="tagFilter"
