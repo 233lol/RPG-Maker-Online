@@ -190,9 +190,10 @@ declare global {
   };
   const vfs = new VirtualFS(boot.virtual.root, boot.virtual.webroot, initial, assetLoader, assetDirLoader, saveLoader);
   // Warm common asset directory listings asynchronously so later fs.readdir /
-  // stat calls do not need a blocking synchronous XHR.
-  try {
-    setTimeout(() => {
+  // stat calls do not need a blocking synchronous XHR. Wait for the load event
+  // and browser idle time so warming does not compete with first-screen assets.
+  const warmAssets = () => {
+    try {
       for (const dir of ["", "data", "js", "img", "audio"]) {
         void fetch(boot.apiBase + "/assets?dir=" + encodeURIComponent(dir), {
           credentials: "same-origin",
@@ -230,7 +231,22 @@ declare global {
       ]) {
         void fetch(assetBase + "/" + file, { credentials: "same-origin" }).catch(() => {});
       }
-    }, 600);
+    } catch {
+      /* ignore */
+    }
+  };
+  try {
+    const scheduleWarm = () => {
+      try {
+        const ric = (window as any).requestIdleCallback;
+        if (typeof ric === "function") ric(() => warmAssets(), { timeout: 2000 });
+        else window.setTimeout(warmAssets, 300);
+      } catch {
+        window.setTimeout(warmAssets, 300);
+      }
+    };
+    if (document.readyState === "complete") scheduleWarm();
+    else window.addEventListener("load", scheduleWarm, { once: true });
   } catch {
     /* ignore */
   }
