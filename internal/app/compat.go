@@ -13,6 +13,8 @@ type RuntimeConfig struct {
 	DisableCheat bool  `json:"disable_cheat"`
 	DisableSaves bool  `json:"disable_saves,omitempty"`
 	MaxSaveMB    int64 `json:"max_save_mb,omitempty"`
+	SaveQuotaMB  int64 `json:"save_quota_mb,omitempty"`
+	HistoryKeep  int   `json:"history_keep,omitempty"`
 }
 
 func parseRuntimeConfig(raw string) RuntimeConfig {
@@ -29,6 +31,16 @@ func (a *App) gameCheatDisabled(g Game) bool {
 
 func (a *App) gameSavesDisabled(g Game) bool {
 	return parseRuntimeConfig(g.RuntimeConfig).DisableSaves
+}
+
+// gameHistoryKeep returns how many save revisions to keep for g, honoring the
+// per-game history_keep override when set.
+func (a *App) gameHistoryKeep(g Game) int {
+	keep := a.cfg.HistoryKeep
+	if v := parseRuntimeConfig(g.RuntimeConfig).HistoryKeep; v > 0 {
+		keep = v
+	}
+	return keep
 }
 
 // gameMaxSaveBytes returns the effective per-save-file limit for g: the
@@ -116,6 +128,8 @@ func (a *App) handleAdminGameCompat(w http.ResponseWriter, r *http.Request, admi
 			DisableCheat *bool  `json:"disable_cheat"`
 			DisableSaves *bool  `json:"disable_saves"`
 			MaxSaveMB    *int64 `json:"max_save_mb"`
+			SaveQuotaMB  *int64 `json:"save_quota_mb"`
+			HistoryKeep  *int   `json:"history_keep"`
 		}
 		if err := readJSON(r, &req); err != nil {
 			writeError(w, 400, "请求格式错误")
@@ -135,12 +149,26 @@ func (a *App) handleAdminGameCompat(w http.ResponseWriter, r *http.Request, admi
 			}
 			cfg.MaxSaveMB = *req.MaxSaveMB
 		}
+		if req.SaveQuotaMB != nil {
+			if *req.SaveQuotaMB < 0 {
+				writeError(w, 400, "无效的存档配额")
+				return
+			}
+			cfg.SaveQuotaMB = *req.SaveQuotaMB
+		}
+		if req.HistoryKeep != nil {
+			if *req.HistoryKeep < 0 || *req.HistoryKeep > 1000 {
+				writeError(w, 400, "无效的历史版本保留数")
+				return
+			}
+			cfg.HistoryKeep = *req.HistoryKeep
+		}
 		b, _ := json.Marshal(cfg)
 		if err := a.store.UpdateGameRuntimeConfig(id, string(b)); err != nil {
 			writeError(w, 500, "保存运行配置失败")
 			return
 		}
-		a.audit(r, &admin, "", "game_runtime_config", fmt.Sprintf("%s：禁用内置作弊 UI=%t，禁用存档=%t，单文件存档上限=%d MB", g.Name, cfg.DisableCheat, cfg.DisableSaves, cfg.MaxSaveMB))
+		a.audit(r, &admin, "", "game_runtime_config", fmt.Sprintf("%s：禁用内置作弊 UI=%t，禁用存档=%t，单文件存档上限=%d MB，每用户存档配额=%d MB，历史版本保留=%d", g.Name, cfg.DisableCheat, cfg.DisableSaves, cfg.MaxSaveMB, cfg.SaveQuotaMB, cfg.HistoryKeep))
 		writeJSON(w, 200, map[string]any{"runtime_config": cfg})
 	default:
 		writeError(w, 405, "method not allowed")

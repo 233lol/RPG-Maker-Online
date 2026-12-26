@@ -31,8 +31,12 @@ export function useGameAdminAccess(gameId: () => number, options: GameAdminAcces
   const compatDisableCheat = ref(false);
   const compatDisableSaves = ref(false);
   const compatMaxSaveMB = ref(0);
+  const compatSaveQuotaMB = ref(0);
+  const compatHistoryKeep = ref(0);
   let loadedDisableSaves = false;
   let loadedMaxSaveMB = 0;
+  let loadedSaveQuotaMB = 0;
+  let loadedHistoryKeep = 0;
   const compatHasEmbeddedCheat = ref(false);
 
   const accessMode = ref<"public" | "restricted">("public");
@@ -116,15 +120,25 @@ export function useGameAdminAccess(gameId: () => number, options: GameAdminAcces
     try {
       const res = await api<{
         missing_modules: { module: string; count: number; last_at: number }[];
-        runtime_config: { disable_cheat?: boolean; disable_saves?: boolean; max_save_mb?: number };
+        runtime_config: {
+          disable_cheat?: boolean;
+          disable_saves?: boolean;
+          max_save_mb?: number;
+          save_quota_mb?: number;
+          history_keep?: number;
+        };
         has_embedded_cheat?: boolean;
       }>(`/admin/games/${gameId()}/compat`);
       compatModules.value = res.missing_modules || [];
       compatDisableCheat.value = !!res.runtime_config?.disable_cheat;
       compatDisableSaves.value = !!res.runtime_config?.disable_saves;
       compatMaxSaveMB.value = Number(res.runtime_config?.max_save_mb) || 0;
+      compatSaveQuotaMB.value = Number(res.runtime_config?.save_quota_mb) || 0;
+      compatHistoryKeep.value = Number(res.runtime_config?.history_keep) || 0;
       loadedDisableSaves = compatDisableSaves.value;
       loadedMaxSaveMB = compatMaxSaveMB.value;
+      loadedSaveQuotaMB = compatSaveQuotaMB.value;
+      loadedHistoryKeep = compatHistoryKeep.value;
       compatHasEmbeddedCheat.value = !!res.has_embedded_cheat;
     } catch (e: any) {
       ElMessage.error(e?.message || t("读取兼容性诊断失败"));
@@ -140,10 +154,18 @@ export function useGameAdminAccess(gameId: () => number, options: GameAdminAcces
       if (compatDisableSaves.value !== loadedDisableSaves) body.disable_saves = compatDisableSaves.value;
       const maxSaveMB = Math.max(0, Math.floor(Number(compatMaxSaveMB.value) || 0));
       if (maxSaveMB !== loadedMaxSaveMB) body.max_save_mb = maxSaveMB;
+      const saveQuotaMB = Math.max(0, Math.floor(Number(compatSaveQuotaMB.value) || 0));
+      if (saveQuotaMB !== loadedSaveQuotaMB) body.save_quota_mb = saveQuotaMB;
+      const historyKeep = Math.max(0, Math.floor(Number(compatHistoryKeep.value) || 0));
+      if (historyKeep !== loadedHistoryKeep) body.history_keep = historyKeep;
       await api(`/admin/games/${gameId()}/compat`, { method: "PATCH", body });
       loadedDisableSaves = compatDisableSaves.value;
       loadedMaxSaveMB = maxSaveMB;
       compatMaxSaveMB.value = maxSaveMB;
+      loadedSaveQuotaMB = saveQuotaMB;
+      compatSaveQuotaMB.value = saveQuotaMB;
+      loadedHistoryKeep = historyKeep;
+      compatHistoryKeep.value = historyKeep;
       ElMessage.success(t("运行配置已保存"));
     } catch (e: any) {
       ElMessage.error(e?.message || t("保存失败"));
@@ -212,6 +234,8 @@ export function useGameAdminAccess(gameId: () => number, options: GameAdminAcces
     compatDisableCheat,
     compatDisableSaves,
     compatMaxSaveMB,
+    compatSaveQuotaMB,
+    compatHistoryKeep,
     compatHasEmbeddedCheat,
     accessMode,
     accessUserIds,

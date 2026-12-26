@@ -372,6 +372,8 @@ var errorTranslations = map[string]string{
 	`扫描任务已结束`:                                 `The scan job has already finished`,
 	`读取健康检查结果失败`:                              `Failed to load the health check result`,
 	`无效的存档上限`:                                 `Invalid save size limit`,
+	`无效的存档配额`:                                 `Invalid save quota`,
+	`无效的历史版本保留数`:                              `Invalid history revision count`,
 	`该游戏已禁用存档`:                                `Saving is disabled for this game`,
 	`保存内容版本失败`:                                `Failed to save the content version`,
 	`创建下载临时目录失败`:                              `Failed to create the download temporary directory`,

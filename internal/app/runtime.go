@@ -317,7 +317,7 @@ func (a *App) handleRuntimeAPI(w http.ResponseWriter, r *http.Request, g Game) {
 		if reason == "" {
 			reason = "game"
 		}
-		meta, err := a.store.PutSaveFile(u.ID, g.ID, name, body, sha256bytes(body), base, reason, a.cfg.HistoryKeep)
+		meta, err := a.store.PutSaveFile(u.ID, g.ID, name, body, sha256bytes(body), base, reason, a.gameHistoryKeep(g))
 		if errors.Is(err, errConflict) {
 			cur, del, _ := a.store.CurrentSaveVersion(u.ID, g.ID, name)
 			writeJSON(w, 409, map[string]any{"error": "conflict", "code": "SAVE_CONFLICT", "version": cur, "deleted": del})

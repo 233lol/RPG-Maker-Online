@@ -399,4 +399,6 @@ export const enAdmin: Record<string, string> = {
     "Roll back to the archive backup from {time}? Current content will be replaced and deleted, and the game storage path will switch to the rolled-back archive.",
   已回滚到所选压缩包备份: "Rolled back to the selected archive backup",
   读取内容备份失败: "Failed to load content backups",
+  "每用户存档配额（MB，0 使用用户配额）": "Per-user save quota for this game (MB, 0 uses the user quota)",
+  "历史版本保留数（0 使用服务器默认）": "History revisions kept (0 uses the server default)",
 };

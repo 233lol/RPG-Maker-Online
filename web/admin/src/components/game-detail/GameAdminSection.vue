@@ -839,6 +839,8 @@ const {
   compatDisableCheat,
   compatDisableSaves,
   compatMaxSaveMB,
+  compatSaveQuotaMB,
+  compatHistoryKeep,
   compatHasEmbeddedCheat,
   accessMode,
   accessUserIds,
@@ -1264,6 +1266,14 @@ watch(
         <label class="compat-limit">
           <span>{{ t("单文件存档上限（MB，0 使用服务器默认）") }}</span>
           <el-input-number v-model="compatMaxSaveMB" :min="0" :max="16384" :step="1" size="small" controls-position="right" />
+        </label>
+        <label class="compat-limit">
+          <span>{{ t("每用户存档配额（MB，0 使用用户配额）") }}</span>
+          <el-input-number v-model="compatSaveQuotaMB" :min="0" :max="1048576" :step="1" size="small" controls-position="right" />
+        </label>
+        <label class="compat-limit">
+          <span>{{ t("历史版本保留数（0 使用服务器默认）") }}</span>
+          <el-input-number v-model="compatHistoryKeep" :min="0" :max="1000" :step="1" size="small" controls-position="right" />
         </label>
         <el-button size="small" type="primary" plain :loading="compatSaving" @click="saveCompatConfig">{{ t("保存运行配置") }}</el-button>
       </div>

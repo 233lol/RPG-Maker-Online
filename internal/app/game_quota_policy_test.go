@@ -1,0 +1,88 @@
+package app
+
+import (
+	"errors"
+	"net/http"
+	"strings"
+	"testing"
+)
+
+func TestGamePerGameQuotaAndHistoryKeepOverrides(t *testing.T) {
+	env := newTestEnv(t)
+	env.setupAndRegister()
+	gid := jsonNumber(env.game.ID)
+	compatPath := "/api/v1/admin/games/" + gid + "/compat"
+	patch := func(body any) *http.Response {
+		return env.request(http.MethodPatch, "localhost", compatPath, jsonBody(t, body), []*http.Cookie{env.cookie}, extraJSONHeaders)
+	}
+	res := patch(map[string]any{"save_quota_mb": -1})
+	if res.StatusCode != 400 {
+		t.Fatalf("negative quota status=%d body=%s", res.StatusCode, readBody(t, res))
+	}
+	res.Body.Close()
+	res = patch(map[string]any{"history_keep": -1})
+	if res.StatusCode != 400 {
+		t.Fatalf("negative history keep status=%d body=%s", res.StatusCode, readBody(t, res))
+	}
+	res.Body.Close()
+	res = patch(map[string]any{"save_quota_mb": 1, "history_keep": 2})
+	if res.StatusCode != 200 {
+		t.Fatalf("patch status=%d body=%s", res.StatusCode, readBody(t, res))
+	}
+	var patched struct {
+		RuntimeConfig RuntimeConfig `json:"runtime_config"`
+	}
+	mustJSON(t, res, &patched)
+	if patched.RuntimeConfig.SaveQuotaMB != 1 || patched.RuntimeConfig.HistoryKeep != 2 {
+		t.Fatalf("runtime_config = %+v", patched.RuntimeConfig)
+	}
+	g, _ := env.store.GetGame(env.game.ID)
+	if keep := env.app.gameHistoryKeep(g); keep != 2 {
+		t.Fatalf("gameHistoryKeep = %d", keep)
+	}
+
+	// 600 KiB fits in the 1 MiB per-game quota, a second file does not, and
+	// overwriting the first file remains allowed.
+	first := strings.Repeat("a", 600<<10)
+	second := strings.Repeat("b", 600<<10)
+	if _, err := env.store.PutSaveFile(env.appUserID(t), env.game.ID, "file1.rpgsave", []byte(first), sha256bytes([]byte(first)), 0, "game", 2); err != nil {
+		t.Fatalf("first save failed: %v", err)
+	}
+	if _, err := env.store.PutSaveFile(env.appUserID(t), env.game.ID, "file2.rpgsave", []byte(second), sha256bytes([]byte(second)), 0, "game", 2); !errors.Is(err, errQuotaExceeded) {
+		t.Fatalf("second save err = %v, want quota exceeded", err)
+	}
+	meta, err := env.store.PutSaveFile(env.appUserID(t), env.game.ID, "file1.rpgsave", []byte(first+"x"), sha256bytes([]byte(first+"x")), 1, "game", 2)
+	if err != nil {
+		t.Fatalf("overwrite within quota failed: %v", err)
+	}
+	// History is trimmed to the per-game keep of 2 revisions.
+	currentVersion := meta.Version
+	for i := int64(2); i <= 4; i++ {
+		next := first + strings.Repeat("x", int(i))
+		m, err := env.store.PutSaveFile(env.appUserID(t), env.game.ID, "file1.rpgsave", []byte(next), sha256bytes([]byte(next)), currentVersion, "game", 2)
+		if err != nil {
+			t.Fatalf("write %d failed: %v", i, err)
+		}
+		currentVersion = m.Version
+	}
+	f, err := env.store.GetSaveFileByName(env.appUserID(t), env.game.ID, "file1.rpgsave")
+	if err != nil {
+		t.Fatal(err)
+	}
+	revs, err := env.store.ListRevisions(f.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(revs) > 2 {
+		t.Fatalf("history revisions = %d, want <= 2", len(revs))
+	}
+}
+
+func (e *testEnv) appUserID(t *testing.T) int64 {
+	t.Helper()
+	u, err := e.store.GetUser(1)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return u.ID
+}

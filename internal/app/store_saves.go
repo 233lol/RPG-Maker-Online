@@ -279,28 +279,59 @@ func (s *Store) GetSaveFileByID(id, userID, gameID int64) (SaveFile, error) {
 }
 
 // checkQuota verifies that replacing/adding a save file keeps the user's active
-// saves within quota_bytes. excludeFileID removes the file being overwritten
-// from the current active total. quota_bytes <= 0 means unlimited.
-func checkQuota(tx *sql.Tx, userID, excludeFileID, addBytes int64) error {
+// saves within quota_bytes, and optionally within the per-game save_quota_mb
+// override. excludeFileID removes the file being overwritten from the active
+// totals. A zero/negative quota means unlimited.
+func checkQuota(tx *sql.Tx, userID, gameID, excludeFileID, addBytes int64) error {
 	var quota int64
 	if err := tx.QueryRow(`SELECT quota_bytes FROM users WHERE id=?`, userID).Scan(&quota); err != nil {
 		return err
 	}
-	if quota <= 0 {
+	var runtimeRaw string
+	if gameID > 0 {
+		if err := tx.QueryRow(`SELECT runtime_config FROM games WHERE id=?`, gameID).Scan(&runtimeRaw); err != nil && !errors.Is(err, sql.ErrNoRows) {
+			return err
+		}
+	}
+	gameQuota := int64(0)
+	if mb := parseRuntimeConfig(runtimeRaw).SaveQuotaMB; mb > 0 {
+		gameQuota = mb << 20
+	}
+	if quota <= 0 && gameQuota <= 0 {
 		return nil
 	}
-	q := `SELECT COALESCE(SUM(size),0) FROM save_files WHERE user_id=? AND deleted_at IS NULL`
-	args := []any{userID}
-	if excludeFileID > 0 {
-		q += ` AND id<>?`
-		args = append(args, excludeFileID)
+	sumSaves := func(byGame bool) (int64, error) {
+		q := `SELECT COALESCE(SUM(size),0) FROM save_files WHERE user_id=? AND deleted_at IS NULL`
+		args := []any{userID}
+		if byGame {
+			q += ` AND game_id=?`
+			args = append(args, gameID)
+		}
+		if excludeFileID > 0 {
+			q += ` AND id<>?`
+			args = append(args, excludeFileID)
+		}
+		var used int64
+		err := tx.QueryRow(q, args...).Scan(&used)
+		return used, err
 	}
-	var used int64
-	if err := tx.QueryRow(q, args...).Scan(&used); err != nil {
-		return err
+	if quota > 0 {
+		used, err := sumSaves(false)
+		if err != nil {
+			return err
+		}
+		if used+addBytes > quota {
+			return errQuotaExceeded
+		}
 	}
-	if used+addBytes > quota {
-		return errQuotaExceeded
+	if gameQuota > 0 {
+		used, err := sumSaves(true)
+		if err != nil {
+			return err
+		}
+		if used+addBytes > gameQuota {
+			return errQuotaExceeded
+		}
 	}
 	return nil
 }
@@ -321,7 +352,7 @@ func (s *Store) PutSaveFile(userID, gameID int64, name string, data []byte, sha 
 			if baseVersion != 0 {
 				return errConflict
 			}
-			if err := checkQuota(tx, userID, 0, int64(len(data))); err != nil {
+			if err := checkQuota(tx, userID, gameID, 0, int64(len(data))); err != nil {
 				return err
 			}
 			if err := putBlobTx(tx, sha, data); err != nil {
@@ -343,7 +374,7 @@ func (s *Store) PutSaveFile(userID, gameID int64, name string, data []byte, sha 
 			if version != baseVersion {
 				return errConflict
 			}
-			if err := checkQuota(tx, userID, id, int64(len(data))); err != nil {
+			if err := checkQuota(tx, userID, gameID, id, int64(len(data))); err != nil {
 				return err
 			}
 			if err := putBlobTx(tx, sha, data); err != nil {
@@ -581,7 +612,7 @@ func (s *Store) ManagerPutSave(userID, gameID int64, name string, data []byte, s
 		var id, version int64
 		err := tx.QueryRow(`SELECT id,version FROM save_files WHERE user_id=? AND game_id=? AND name=?`, userID, gameID, name).Scan(&id, &version)
 		if errors.Is(err, sql.ErrNoRows) {
-			if err := checkQuota(tx, userID, 0, int64(len(data))); err != nil {
+			if err := checkQuota(tx, userID, gameID, 0, int64(len(data))); err != nil {
 				return err
 			}
 			if err := putBlobTx(tx, sha, data); err != nil {
@@ -595,7 +626,7 @@ func (s *Store) ManagerPutSave(userID, gameID int64, name string, data []byte, s
 		} else if err != nil {
 			return err
 		} else {
-			if err := checkQuota(tx, userID, id, int64(len(data))); err != nil {
+			if err := checkQuota(tx, userID, gameID, id, int64(len(data))); err != nil {
 				return err
 			}
 			if err := putBlobTx(tx, sha, data); err != nil {

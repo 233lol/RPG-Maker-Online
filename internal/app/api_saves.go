@@ -116,7 +116,7 @@ func (a *App) handleSaves(w http.ResponseWriter, r *http.Request, gameID int64, 
 		if !a.checkDiskSpace(w, a.cfg.DataDir, int64(len(rev.Data))) {
 			return
 		}
-		meta, err := a.store.ManagerPutSave(u.ID, gameID, f.Name, rev.Data, rev.SHA256, "restore", a.cfg.HistoryKeep)
+		meta, err := a.store.ManagerPutSave(u.ID, gameID, f.Name, rev.Data, rev.SHA256, "restore", a.gameHistoryKeep(game))
 		if errors.Is(err, errQuotaExceeded) {
 			writeError(w, 413, "超出账号存储配额，无法恢复该版本")
 			return
@@ -233,7 +233,7 @@ func (a *App) importSaves(w http.ResponseWriter, r *http.Request, u User, game G
 		isZip := strings.HasSuffix(strings.ToLower(base), ".zip")
 		if isZip {
 			zipSkipped, status, msg := importZipFromReader(part, maxSave, maxTotal, func(name string, data []byte) error {
-				if _, err := a.store.ManagerPutSave(u.ID, gameID, name, data, sha256bytes(data), "import", a.cfg.HistoryKeep); err != nil {
+				if _, err := a.store.ManagerPutSave(u.ID, gameID, name, data, sha256bytes(data), "import", a.gameHistoryKeep(game)); err != nil {
 					return err
 				}
 				done = append(done, imported{Name: name})
@@ -261,7 +261,7 @@ func (a *App) importSaves(w http.ResponseWriter, r *http.Request, u User, game G
 			writeError(w, 400, "非法存档文件名："+base)
 			return
 		}
-		if _, err := a.store.ManagerPutSave(u.ID, gameID, base, data, sha256bytes(data), "import", a.cfg.HistoryKeep); err != nil {
+		if _, err := a.store.ManagerPutSave(u.ID, gameID, base, data, sha256bytes(data), "import", a.gameHistoryKeep(game)); err != nil {
 			writeImportErr(base, err)
 			return
 		}
