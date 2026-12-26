@@ -154,6 +154,12 @@ func TestLocalStorageBackendScanRegisterDefaultAndServe(t *testing.T) {
 	if res.StatusCode != 200 {
 		t.Fatalf("delete local backend game status=%d", res.StatusCode)
 	}
+	// Soft-deleted games still reference their storage backend until purged.
+	res = env.request(http.MethodDelete, "localhost", "/api/v1/admin/games/"+jsonNumber(g.ID)+"/purge", nil, cookie, headers)
+	readBody(t, res)
+	if res.StatusCode != 200 {
+		t.Fatalf("purge local backend game status=%d", res.StatusCode)
+	}
 	res = env.request(http.MethodDelete, "localhost", "/api/v1/admin/storage-backends/"+jsonNumber(backend.ID), nil, cookie, headers)
 	readBody(t, res)
 	if res.StatusCode != 200 {

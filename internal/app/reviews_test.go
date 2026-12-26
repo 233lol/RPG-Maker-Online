@@ -524,14 +524,23 @@ func TestGameReviewEdgeCasesAndAccess(t *testing.T) {
 		t.Fatalf("reviews remain after user delete: %d", remaining)
 	}
 
-	// Deleting a game cascades all its reviews.
+	// Deleting a game moves it to the recycle bin and keeps its reviews until
+	// it is permanently purged, which cascades all reviews.
 	expect("delete game", env.request(http.MethodDelete, "localhost", "/api/v1/admin/games/"+gid,
 		nil, []*http.Cookie{env.cookie}, originOnly), 200)
 	if err := env.store.db.QueryRow(`SELECT COUNT(*) FROM game_reviews WHERE game_id=?`, env.game.ID).Scan(&remaining); err != nil {
 		t.Fatal(err)
 	}
+	if remaining == 0 {
+		t.Fatalf("reviews were removed before purge")
+	}
+	expect("purge game", env.request(http.MethodDelete, "localhost", "/api/v1/admin/games/"+gid+"/purge",
+		nil, []*http.Cookie{env.cookie}, originOnly), 200)
+	if err := env.store.db.QueryRow(`SELECT COUNT(*) FROM game_reviews WHERE game_id=?`, env.game.ID).Scan(&remaining); err != nil {
+		t.Fatal(err)
+	}
 	if remaining != 0 {
-		t.Fatalf("reviews remain after game delete: %d", remaining)
+		t.Fatalf("reviews remain after game purge: %d", remaining)
 	}
 	_ = player2
 	_ = pc2
