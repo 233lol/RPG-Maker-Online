@@ -1,6 +1,7 @@
 import { Syncer, SyncSnapshot } from "./sync";
 import { TouchControls } from "./touch";
 import { t } from "./i18n";
+import { utf8Decode } from "./util";
 
 const CSS = `
 :host {
@@ -455,7 +456,7 @@ export class RuntimeUI {
       }
       if (sample > 0 && bad > sample * 0.05) return null;
       try {
-        return new TextDecoder("utf-8").decode(bytes);
+        return utf8Decode(bytes);
       } catch {
         return null;
       }

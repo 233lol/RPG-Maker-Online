@@ -1,5 +1,5 @@
 import { VirtualFS } from "./vfs";
-import { base64ToBytes, bytesEqual, bytesToBase64, runtimeAcceptLanguage } from "./util";
+import { base64ToBytes, bytesEqual, bytesToBase64, runtimeAcceptLanguage, utf8Decode, utf8Encode } from "./util";
 import { t } from "./i18n";
 import { gzipSync } from "./zlib";
 
@@ -1160,7 +1160,7 @@ export class Syncer {
       }
       if (sample > 0 && bad > sample * 0.02) return null;
       try {
-        return new TextDecoder("utf-8").decode(bytes);
+        return utf8Decode(bytes);
       } catch {
         return null;
       }
@@ -1220,7 +1220,7 @@ export class Syncer {
     const merged = baseLines.slice();
     for (const h of changes) merged.splice(h.start, h.end - h.start, ...h.lines);
     const mergedText = merged.join(newline);
-    const mergedBytes = new TextEncoder().encode(mergedText);
+    const mergedBytes = utf8Encode(mergedText);
     return { mergedBytes, serverBytes, serverVersion };
   }
 

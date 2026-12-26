@@ -15,12 +15,15 @@ export function base64ToBytes(b64: string): Uint8Array {
   return out;
 }
 
+const utf8Encoder = new TextEncoder();
+const utf8Decoder = new TextDecoder("utf-8");
+
 export function utf8Encode(s: string): Uint8Array {
-  return new TextEncoder().encode(s);
+  return utf8Encoder.encode(s);
 }
 
 export function utf8Decode(b: Uint8Array): string {
-  return new TextDecoder("utf-8").decode(b);
+  return utf8Decoder.decode(b);
 }
 
 export function bytesEqual(a: Uint8Array | null | undefined, b: Uint8Array | null | undefined): boolean {

@@ -1,5 +1,5 @@
 import * as path from "./path";
-import { base64ToBytes, bytesToBase64 } from "./util";
+import { base64ToBytes, bytesToBase64, utf8Decode } from "./util";
 
 export interface InitialFile {
   name: string;
@@ -565,7 +565,7 @@ export class VirtualFS {
   readFileString(p: string): string | null {
     const data = this.readFileBytes(p);
     if (!data) return null;
-    return new TextDecoder("utf-8").decode(data);
+    return utf8Decode(data);
   }
 
   writeFileBytes(p: string, bytes: Uint8Array): void {
