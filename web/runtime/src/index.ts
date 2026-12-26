@@ -587,10 +587,17 @@ declare global {
       /* ignore */
     }
   };
-  const onUserActivity = () => {
-    lastActivityAt = Date.now();
+  let lastActivityStamp = -Infinity;
+  const onUserActivity = (ev?: Event) => {
+    // pointermove can fire well over 60Hz; skip timestamp work for events
+    // within the same second (event timestamps share a monotonic clock).
+    const stamp = ev && typeof ev.timeStamp === "number" && ev.timeStamp > 0 ? ev.timeStamp : 0;
+    if (stamp > 0 && stamp - lastActivityStamp < 1000) return;
+    if (stamp > 0) lastActivityStamp = stamp;
+    const now = Date.now();
+    lastActivityAt = now;
     if (idleSince > 0 && document.visibilityState !== "hidden") {
-      pendingHiddenSeconds += Math.max(0, Math.round((Date.now() - idleSince) / 1000));
+      pendingHiddenSeconds += Math.max(0, Math.round((now - idleSince) / 1000));
       idleSince = 0;
       heartbeat();
     }
