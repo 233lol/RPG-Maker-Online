@@ -168,6 +168,14 @@ func (s *Store) CreateRuntimeSession(tokenHash string, userID, gameID int64, ttl
 	return err
 }
 
+// DeleteRuntimeSession removes one runtime session immediately (for example
+// when the game's availability window closes while the player is active).
+func (s *Store) DeleteRuntimeSession(tokenHash string, gameID int64) error {
+	_, err := s.db.Exec(`DELETE FROM runtime_sessions WHERE token_hash=? AND game_id=?`, tokenHash, gameID)
+	s.removeCachedRuntimeSession(tokenHash, gameID)
+	return err
+}
+
 func (s *Store) clearRuntimeSessionCache() {
 	s.runtimeMu.Lock()
 	if s.runtimeCache == nil {

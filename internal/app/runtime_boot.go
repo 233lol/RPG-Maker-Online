@@ -25,6 +25,7 @@ type bootCacheKey struct {
 	maxSave       int64
 	savesDisabled bool
 	cheat         bool
+	gameUpdatedAt int64
 }
 
 type bootCacheEntry struct {
@@ -48,7 +49,14 @@ func bootStateETag(g Game, u User, managerURL, base string, maxSave int64, saves
 	var b strings.Builder
 	fmt.Fprintf(&b, "g:%d:%s:%s:%s:%d:%s;", g.ID, g.Key, g.Name, g.Engine, g.UpdatedAt, gameStorageIdentity(g))
 	fmt.Fprintf(&b, "u:%d:%s;m:%s;base:%s;max:%d;sd:%t;rev:%s;", u.ID, u.Username, managerURL, base, maxSave, savesDisabled, revision)
+	cfg := parseRuntimeConfig(g.RuntimeConfig)
 	fmt.Fprintf(&b, "lim:%d:%d:%d;cheat:%t;", limits.MaxEntries, limits.MaxTotalBytes, limits.MaxValueBytes, cheat)
+	if len(cfg.DefaultPrefs) > 0 {
+		if raw, err := json.Marshal(cfg.DefaultPrefs); err == nil {
+			fmt.Fprintf(&b, "dp:%s;", raw)
+		}
+	}
+	fmt.Fprintf(&b, "av:%d:%d;", cfg.AvailableFrom, cfg.AvailableUntil)
 	fmt.Fprintf(&b, "gp:%d;", globalPrefsVersion)
 	for _, m := range metas {
 		fmt.Fprintf(&b, "f:%d:%s:%d:%s:%d:%t;", m.ID, m.Name, m.Version, m.SHA256, m.Size, m.Deleted)
@@ -293,6 +301,20 @@ func (a *App) buildBootPayload(g Game, u User, managerURL, base, revision string
 		buf = append(buf, `,"globalPrefsVersion":`...)
 		buf = appendJSONInt(buf, globalPrefsVersion)
 	}
+	cfg := parseRuntimeConfig(g.RuntimeConfig)
+	if len(cfg.DefaultPrefs) > 0 {
+		if raw, err := json.Marshal(cfg.DefaultPrefs); err == nil {
+			buf = append(buf, `,"gamePrefs":`...)
+			buf = appendSafeJSONRaw(buf, raw)
+		}
+	}
+	if cfg.AvailableFrom > 0 || cfg.AvailableUntil > 0 {
+		buf = append(buf, `,"availability":{"from":`...)
+		buf = appendJSONInt(buf, cfg.AvailableFrom)
+		buf = append(buf, `,"until":`...)
+		buf = appendJSONInt(buf, cfg.AvailableUntil)
+		buf = append(buf, '}')
+	}
 	buf = append(buf, `,"managerUrl":`...)
 	buf = appendJSONString(buf, managerURL)
 	buf = append(buf, `,"maxSaveBytes":`...)
@@ -316,6 +338,7 @@ func (a *App) serveBootJS(w http.ResponseWriter, r *http.Request, g Game, u User
 	key := bootCacheKey{
 		userID: u.ID, gameID: g.ID, base: base, managerURL: managerURL,
 		revision: revision, limits: limits, maxSave: maxSave, savesDisabled: savesDisabled, cheat: cheat,
+		gameUpdatedAt: g.UpdatedAt,
 	}
 	if entry, ok := a.bootCache.Get(key); ok {
 		if etagMatches(r.Header.Get("If-None-Match"), entry.etag) {

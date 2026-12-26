@@ -36,6 +36,8 @@ export function useGameAdminAccess(gameId: () => number, options: GameAdminAcces
   const compatContentFiles = ref("");
   const compatAvailableFrom = ref<number | null>(null);
   const compatAvailableUntil = ref<number | null>(null);
+  const compatDefaultPrefs = ref("");
+  let loadedDefaultPrefs = "";
   let loadedDisableSaves = false;
   let loadedMaxSaveMB = 0;
   let loadedSaveQuotaMB = 0;
@@ -135,6 +137,7 @@ export function useGameAdminAccess(gameId: () => number, options: GameAdminAcces
           content_check_files?: string[];
           available_from?: number;
           available_until?: number;
+          default_prefs?: Record<string, unknown>;
         };
         has_embedded_cheat?: boolean;
       }>(`/admin/games/${gameId()}/compat`);
@@ -154,6 +157,9 @@ export function useGameAdminAccess(gameId: () => number, options: GameAdminAcces
       loadedAvailableUntil = Number(res.runtime_config?.available_until) || 0;
       compatAvailableFrom.value = loadedAvailableFrom > 0 ? loadedAvailableFrom * 1000 : null;
       compatAvailableUntil.value = loadedAvailableUntil > 0 ? loadedAvailableUntil * 1000 : null;
+      const prefsObj = res.runtime_config?.default_prefs;
+      compatDefaultPrefs.value = prefsObj && Object.keys(prefsObj).length ? JSON.stringify(prefsObj, null, 2) : "";
+      loadedDefaultPrefs = compatDefaultPrefs.value.trim();
       compatHasEmbeddedCheat.value = !!res.has_embedded_cheat;
     } catch (e: any) {
       ElMessage.error(e?.message || t("读取兼容性诊断失败"));
@@ -184,8 +190,23 @@ export function useGameAdminAccess(gameId: () => number, options: GameAdminAcces
       const untilSec = compatAvailableUntil.value ? Math.floor(Number(compatAvailableUntil.value) / 1000) : 0;
       if (fromSec !== loadedAvailableFrom) body.available_from = fromSec;
       if (untilSec !== loadedAvailableUntil) body.available_until = untilSec;
+      const prefsText = compatDefaultPrefs.value.trim();
+      let prefsObj: Record<string, unknown> = {};
+      if (prefsText) {
+        try {
+          const parsed = JSON.parse(prefsText);
+          if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) throw new Error("not object");
+          prefsObj = parsed;
+        } catch {
+          ElMessage.error(t("默认运行偏好必须是 JSON 对象"));
+          compatSaving.value = false;
+          return;
+        }
+      }
+      if (prefsText !== loadedDefaultPrefs) body.default_prefs = prefsObj;
       await api(`/admin/games/${gameId()}/compat`, { method: "PATCH", body });
       loadedContentFiles = contentFiles.join("\n");
+      loadedDefaultPrefs = prefsText;
       loadedAvailableFrom = fromSec;
       loadedAvailableUntil = untilSec;
       loadedDisableSaves = compatDisableSaves.value;
@@ -268,6 +289,7 @@ export function useGameAdminAccess(gameId: () => number, options: GameAdminAcces
     compatContentFiles,
     compatAvailableFrom,
     compatAvailableUntil,
+    compatDefaultPrefs,
     compatHasEmbeddedCheat,
     accessMode,
     accessUserIds,

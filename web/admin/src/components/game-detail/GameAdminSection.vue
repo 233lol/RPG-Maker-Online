@@ -844,6 +844,7 @@ const {
   compatContentFiles,
   compatAvailableFrom,
   compatAvailableUntil,
+  compatDefaultPrefs,
   compatHasEmbeddedCheat,
   accessMode,
   accessUserIds,
@@ -1307,6 +1308,14 @@ watch(
             :placeholder="t('不限')"
           />
         </label>
+        <el-input
+          v-model="compatDefaultPrefs"
+          type="textarea"
+          :rows="3"
+          size="small"
+          class="compat-content-files"
+          :placeholder="t('游戏级默认运行偏好 JSON 对象，例如设置 touch、layout、touchScale；留空清除')"
+        />
       </div>
     </div>
     <div class="events-head">

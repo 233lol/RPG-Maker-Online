@@ -488,4 +488,7 @@ export const enAdmin: Record<string, string> = {
   无变化: "No changes",
   未匹配: "Not matched",
   请勾选要导入的游戏: "Select games to import",
+  "游戏级默认运行偏好 JSON 对象，例如设置 touch、layout、touchScale；留空清除":
+    "Game-level default runtime preferences JSON object, e.g. touch, layout, touchScale; leave empty to clear",
+  "默认运行偏好必须是 JSON 对象": "Default runtime preferences must be a JSON object",
 };

@@ -184,6 +184,7 @@ export function parsePreset(text: string): RuntimePrefs | null {
 export class PrefsStore {
   prefs: RuntimePrefs;
   globalPrefs: RuntimePrefs = {};
+  gameDefaults: RuntimePrefs = {};
   version: number;
   globalVersion: number;
   private apiBase: string;
@@ -218,14 +219,23 @@ export class PrefsStore {
     return () => this.listeners.delete(fn);
   }
 
-  constructor(apiBase: string, bootPrefs: any, bootVersion: number, bootGlobalPrefs?: any, bootGlobalVersion = 0) {
+  constructor(
+    apiBase: string,
+    bootPrefs: any,
+    bootVersion: number,
+    bootGlobalPrefs?: any,
+    bootGlobalVersion = 0,
+    bootGamePrefs?: any
+  ) {
     this.apiBase = apiBase;
     this.version = bootVersion || 0;
     this.globalVersion = bootGlobalVersion || 0;
+    this.gameDefaults = normalizePrefs(bootGamePrefs);
     this.globalPrefs = normalizePrefs(bootGlobalPrefs);
+    const base = { ...this.gameDefaults, ...this.globalPrefs };
     const gameRaw = bootPrefs && typeof bootPrefs === "object" ? bootPrefs : {};
     if (this.version > 0) {
-      this.prefs = normalizePrefs({ ...this.globalPrefs, ...gameRaw });
+      this.prefs = normalizePrefs({ ...base, ...gameRaw });
     } else {
       let local: any = null;
       try {
@@ -234,7 +244,7 @@ export class PrefsStore {
       } catch {
         /* ignore */
       }
-      this.prefs = normalizePrefs(local ? { ...this.globalPrefs, ...local } : { ...this.globalPrefs, ...gameRaw });
+      this.prefs = normalizePrefs(local ? { ...base, ...local } : { ...base, ...gameRaw });
       // Adopt legacy local prefs into the cloud on first boot when present.
       if (local) void this.push();
     }
@@ -289,10 +299,12 @@ export class PrefsStore {
     }
   }
 
-  // Replaces the current game's prefs with the last loaded global defaults.
+  // Replaces the current game's prefs with the game defaults plus the last
+  // loaded user-wide defaults.
   resetToGlobalDefaults(): boolean {
-    if (!Object.keys(this.globalPrefs).length) return false;
-    this.prefs = normalizePrefs(this.globalPrefs);
+    const merged = normalizePrefs({ ...this.gameDefaults, ...this.globalPrefs });
+    if (!Object.keys(merged).length) return false;
+    this.prefs = merged;
     try {
       localStorage.setItem(LOCAL_KEY, JSON.stringify(this.prefs));
     } catch {

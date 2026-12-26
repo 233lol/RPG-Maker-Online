@@ -76,6 +76,11 @@ func (a *App) handleRuntimeAPI(w http.ResponseWriter, r *http.Request, g Game) {
 			writeError(w, 401, "运行会话已失效，请从管理器重新启动游戏")
 			return
 		}
+		if !gameAvailableNow(g, now()) {
+			_ = a.store.DeleteRuntimeSession(sha256hex(tok.Value), g.ID)
+			a.runtimeAvailabilityBlockedAPI(w, g)
+			return
+		}
 		var req struct {
 			HiddenSeconds int64 `json:"hidden_seconds"`
 		}

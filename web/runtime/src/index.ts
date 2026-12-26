@@ -34,6 +34,8 @@ interface Boot {
   prefsVersion?: number;
   globalPrefs?: Record<string, any>;
   globalPrefsVersion?: number;
+  gamePrefs?: Record<string, any>;
+  availability?: { from?: number; until?: number };
   managerUrl: string;
   maxSaveBytes: number;
   savesDisabled?: boolean;
@@ -390,7 +392,14 @@ declare global {
   };
 
   // ---------- per-game cloud runtime preferences ----------
-  const prefsStore = new PrefsStore(boot.apiBase, boot.prefs, boot.prefsVersion || 0, boot.globalPrefs, boot.globalPrefsVersion || 0);
+  const prefsStore = new PrefsStore(
+    boot.apiBase,
+    boot.prefs,
+    boot.prefsVersion || 0,
+    boot.globalPrefs,
+    boot.globalPrefsVersion || 0,
+    boot.gamePrefs
+  );
   const gamepad = new GamepadController();
   let prefsPanel: PrefsPanel | null = null;
   let prefsLauncher: PrefsLauncher | null = null;
@@ -604,6 +613,46 @@ declare global {
   let lastActivityAt = Date.now();
   let idleSince = 0;
   const idleThresholdMs = 120000;
+  const availability = boot.availability;
+  let gameClosedShown = false;
+  const showGameClosed = (windowText?: string) => {
+    if (gameClosedShown) return;
+    gameClosedShown = true;
+    const zh = (navigator.language || "").toLowerCase().startsWith("zh");
+    const fmt = (ts: number) => new Date(ts * 1000).toLocaleString();
+    let range = windowText || "";
+    if (!range) {
+      const from = Number(availability?.from) || 0;
+      const until = Number(availability?.until) || 0;
+      if (from && until) range = (zh ? "开放时间：" : "Available: ") + fmt(from) + " – " + fmt(until);
+      else if (from) range = (zh ? "开放时间：" : "Available from: ") + fmt(from);
+      else if (until) range = (zh ? "开放时间：截至 " : "Available until: ") + fmt(until);
+    }
+    const overlay = document.createElement("div");
+    overlay.id = "rmo-game-closed";
+    overlay.setAttribute("role", "alertdialog");
+    overlay.style.cssText =
+      "position:fixed;inset:0;z-index:2147483647;background:#15161c;color:#e8e8ef;font-family:system-ui,sans-serif;display:flex;align-items:center;justify-content:center;text-align:center;padding:32px;box-sizing:border-box";
+    const box = document.createElement("div");
+    box.style.cssText = "max-width:460px";
+    const title = document.createElement("h2");
+    title.textContent = zh ? "该游戏当前不在开放时间内" : "This game is outside its availability window";
+    const detail = document.createElement("p");
+    detail.textContent = range;
+    const link = document.createElement("a");
+    link.href = boot.managerUrl || "/";
+    link.style.color = "#8fa2ff";
+    link.textContent = zh ? "返回管理器" : "Back to manager";
+    box.append(title, detail, link);
+    overlay.append(box);
+    (document.body || document.documentElement).appendChild(overlay);
+  };
+  if (availability?.until) {
+    const ms = Number(availability.until) * 1000 - Date.now();
+    if (ms <= 0) showGameClosed();
+    else setTimeout(() => showGameClosed(), Math.min(2147483647, ms + 500));
+  }
+
   const heartbeat = () => {
     try {
       if (document.visibilityState === "hidden") return;
@@ -627,7 +676,15 @@ declare global {
         body: JSON.stringify(gap > 0 ? { hidden_seconds: gap } : {}),
         keepalive: true,
       })
-        .then((res) => {
+        .then(async (res) => {
+          if (res.status === 403) {
+            try {
+              const data = await res.json();
+              if (data?.code === "game_closed") showGameClosed(data.window_text);
+            } catch {
+              /* ignore */
+            }
+          }
           if (!res.ok && gap > 0) pendingHiddenSeconds += gap;
         })
         .catch(() => {

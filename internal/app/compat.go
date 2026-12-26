@@ -6,18 +6,100 @@ import (
 	"net/http"
 	"sort"
 	"strings"
+	"time"
 )
 
 // RuntimeConfig holds per-game compatibility switches configured by admins.
 type RuntimeConfig struct {
-	DisableCheat      bool     `json:"disable_cheat"`
-	DisableSaves      bool     `json:"disable_saves,omitempty"`
-	MaxSaveMB         int64    `json:"max_save_mb,omitempty"`
-	SaveQuotaMB       int64    `json:"save_quota_mb,omitempty"`
-	HistoryKeep       int      `json:"history_keep,omitempty"`
-	ContentCheckFiles []string `json:"content_check_files,omitempty"`
-	AvailableFrom     int64    `json:"available_from,omitempty"`
-	AvailableUntil    int64    `json:"available_until,omitempty"`
+	DisableCheat      bool           `json:"disable_cheat"`
+	DisableSaves      bool           `json:"disable_saves,omitempty"`
+	MaxSaveMB         int64          `json:"max_save_mb,omitempty"`
+	SaveQuotaMB       int64          `json:"save_quota_mb,omitempty"`
+	HistoryKeep       int            `json:"history_keep,omitempty"`
+	ContentCheckFiles []string       `json:"content_check_files,omitempty"`
+	AvailableFrom     int64          `json:"available_from,omitempty"`
+	AvailableUntil    int64          `json:"available_until,omitempty"`
+	DefaultPrefs      map[string]any `json:"default_prefs,omitempty"`
+}
+
+// normalizeGameDefaultPrefs validates admin-configured per-game default
+// runtime preferences (the subset of client preferences that is safe to set
+// server-side). Returns nil/false on invalid keys or values.
+func normalizeGameDefaultPrefs(input map[string]any) (map[string]any, bool) {
+	if len(input) == 0 {
+		return nil, true
+	}
+	out := map[string]any{}
+	for k, v := range input {
+		switch k {
+		case "touch":
+			s, ok := v.(string)
+			if !ok || (s != "auto" && s != "on" && s != "off") {
+				return nil, false
+			}
+			out[k] = s
+		case "layout":
+			s, ok := v.(string)
+			if !ok || (s != "default" && s != "left") {
+				return nil, false
+			}
+			out[k] = s
+		case "touchScale":
+			s, ok := v.(string)
+			if !ok || (s != "small" && s != "medium" && s != "large") {
+				return nil, false
+			}
+			out[k] = s
+		case "touchOpacity":
+			s, ok := v.(string)
+			if !ok || (s != "low" && s != "normal" && s != "high") {
+				return nil, false
+			}
+			out[k] = s
+		case "hideStatus", "hideGear", "showDebugKeys", "gamepad", "gamepadVibration":
+			b, ok := v.(bool)
+			if !ok {
+				return nil, false
+			}
+			out[k] = b
+		case "gamepadDeadzone":
+			s, ok := v.(string)
+			if !ok || (s != "low" && s != "medium" && s != "high") {
+				return nil, false
+			}
+			out[k] = s
+		default:
+			return nil, false
+		}
+	}
+	raw, err := json.Marshal(out)
+	if err != nil || len(raw) > 4096 {
+		return nil, false
+	}
+	return out, true
+}
+
+// gameAvailabilityText renders the configured availability window with exact
+// timestamps for closed pages and runtime messages.
+func gameAvailabilityText(g Game, nowUnix int64) string {
+	cfg := parseRuntimeConfig(g.RuntimeConfig)
+	format := func(ts int64) string { return time.Unix(ts, 0).Format("2006-01-02 15:04 MST") }
+	switch {
+	case cfg.AvailableFrom > 0 && cfg.AvailableUntil > 0:
+		state := ""
+		if nowUnix > 0 && nowUnix < cfg.AvailableFrom {
+			state = "（尚未开放）"
+		} else if nowUnix > 0 && nowUnix > cfg.AvailableUntil {
+			state = "（已结束）"
+		}
+		return fmt.Sprintf("开放时间：%s 至 %s%s", format(cfg.AvailableFrom), format(cfg.AvailableUntil), state)
+	case cfg.AvailableFrom > 0:
+		return fmt.Sprintf("开放时间：%s 起", format(cfg.AvailableFrom))
+	case cfg.AvailableUntil > 0:
+		return fmt.Sprintf("开放时间：截至 %s", format(cfg.AvailableUntil))
+	default:
+		return "未设置开放时间限制"
+	}
 }
 
 // gameAvailableNow reports whether g is inside its optional access window.
@@ -140,14 +222,15 @@ func (a *App) handleAdminGameCompat(w http.ResponseWriter, r *http.Request, admi
 		})
 	case http.MethodPatch:
 		var req struct {
-			DisableCheat      *bool     `json:"disable_cheat"`
-			DisableSaves      *bool     `json:"disable_saves"`
-			MaxSaveMB         *int64    `json:"max_save_mb"`
-			SaveQuotaMB       *int64    `json:"save_quota_mb"`
-			HistoryKeep       *int      `json:"history_keep"`
-			ContentCheckFiles *[]string `json:"content_check_files"`
-			AvailableFrom     *int64    `json:"available_from"`
-			AvailableUntil    *int64    `json:"available_until"`
+			DisableCheat      *bool           `json:"disable_cheat"`
+			DisableSaves      *bool           `json:"disable_saves"`
+			MaxSaveMB         *int64          `json:"max_save_mb"`
+			SaveQuotaMB       *int64          `json:"save_quota_mb"`
+			HistoryKeep       *int            `json:"history_keep"`
+			ContentCheckFiles *[]string       `json:"content_check_files"`
+			AvailableFrom     *int64          `json:"available_from"`
+			AvailableUntil    *int64          `json:"available_until"`
+			DefaultPrefs      *map[string]any `json:"default_prefs"`
 		}
 		if err := readJSON(r, &req); err != nil {
 			writeError(w, 400, "请求格式错误")
@@ -194,6 +277,14 @@ func (a *App) handleAdminGameCompat(w http.ResponseWriter, r *http.Request, admi
 		}
 		if req.AvailableUntil != nil {
 			cfg.AvailableUntil = *req.AvailableUntil
+		}
+		if req.DefaultPrefs != nil {
+			prefs, ok := normalizeGameDefaultPrefs(*req.DefaultPrefs)
+			if !ok {
+				writeError(w, 400, "无效的默认运行偏好")
+				return
+			}
+			cfg.DefaultPrefs = prefs
 		}
 		if cfg.AvailableFrom < 0 || cfg.AvailableUntil < 0 || (cfg.AvailableFrom > 0 && cfg.AvailableUntil > 0 && cfg.AvailableUntil <= cfg.AvailableFrom) {
 			writeError(w, 400, "无效的开放时间范围")

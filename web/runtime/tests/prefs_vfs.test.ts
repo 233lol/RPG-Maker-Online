@@ -81,6 +81,55 @@ test("runtime control presets serialize and parse safely", () => {
   assert.equal(parsePreset(JSON.stringify({ prefs: { layout: "nope" } })), null);
 });
 
+test("PrefsStore merges game defaults, global defaults and per-game prefs", () => {
+  const prevWindow = (globalThis as any).window;
+  const prevLS = (globalThis as any).localStorage;
+  const prevFetch = (globalThis as any).fetch;
+  const mem = new Map<string, string>();
+  (globalThis as any).window = { addEventListener() {} };
+  (globalThis as any).localStorage = {
+    getItem: (k: string) => (mem.has(k) ? mem.get(k)! : null),
+    setItem: (k: string, v: string) => void mem.set(k, String(v)),
+    removeItem: (k: string) => void mem.delete(k),
+    clear: () => mem.clear(),
+  };
+  (globalThis as any).fetch = async () => ({ ok: true, status: 200, json: async () => ({ version: 1 }) });
+  try {
+    const saveFirst = new PrefsStore("/_rmo/api", {}, 0, { touch: "off", layout: "left" }, 2, {
+      layout: "default",
+      touchScale: "large",
+      hideGear: true,
+    });
+    assert.equal(saveFirst.prefs.touch, "off");
+    assert.equal(saveFirst.prefs.layout, "left");
+    assert.equal(saveFirst.prefs.touchScale, "large");
+    assert.equal(saveFirst.prefs.hideGear, true);
+
+    const saved = new PrefsStore("/_rmo/api", { touch: "on" }, 3, { touch: "off" }, 2, {
+      layout: "left",
+      touchScale: "large",
+    });
+    assert.equal(saved.prefs.touch, "on");
+    assert.equal(saved.prefs.layout, "left");
+    assert.equal(saved.prefs.touchScale, "large");
+    saved.update({ touch: "off" });
+    assert.equal(saved.resetToGlobalDefaults(), true);
+    assert.equal(saved.prefs.touch, "off");
+    assert.equal(saved.prefs.touchScale, "large");
+
+    const onlyGame = new PrefsStore("/_rmo/api", {}, 0, {}, 0, { hideGear: true });
+    assert.equal(onlyGame.prefs.hideGear, true);
+    assert.equal(onlyGame.resetToGlobalDefaults(), true);
+  } finally {
+    if (prevWindow === undefined) delete (globalThis as any).window;
+    else (globalThis as any).window = prevWindow;
+    if (prevLS === undefined) delete (globalThis as any).localStorage;
+    else (globalThis as any).localStorage = prevLS;
+    if (prevFetch === undefined) delete (globalThis as any).fetch;
+    else (globalThis as any).fetch = prevFetch;
+  }
+});
+
 test("PrefsStore merges global defaults and can save or reset them", async () => {
   const prevWindow = (globalThis as any).window;
   const prevFetch = (globalThis as any).fetch;

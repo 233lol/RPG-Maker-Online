@@ -438,5 +438,10 @@ func (a *App) runtimeUser(w http.ResponseWriter, r *http.Request, g Game, touch 
 		writeError(w, 401, "运行会话已失效，请从管理器重新启动游戏")
 		return User{}, false
 	}
+	if !gameAvailableNow(g, now()) {
+		_ = a.store.DeleteRuntimeSession(sha256hex(tok.Value), g.ID)
+		a.runtimeAvailabilityBlockedAPI(w, g)
+		return User{}, false
+	}
 	return u, true
 }

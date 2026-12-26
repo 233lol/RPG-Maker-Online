@@ -69,6 +69,11 @@ func (a *App) serveGameHost(w http.ResponseWriter, r *http.Request, key, base st
 		a.runtimeUnauthorized(w, r, base, pathMode)
 		return
 	}
+	if !gameAvailableNow(g, now()) {
+		_ = a.store.DeleteRuntimeSession(sha256hex(tok.Value), g.ID)
+		a.runtimeClosedPage(w, r, g, base, pathMode)
+		return
+	}
 
 	if p == "/" || p == "/index.html" {
 		a.applySmallResponseTimeout(w)
@@ -81,6 +86,25 @@ func (a *App) serveGameHost(w http.ResponseWriter, r *http.Request, key, base st
 		return
 	}
 	a.serveGameAsset(w, r, g, u, base, pathMode)
+}
+
+func (a *App) runtimeClosedPage(w http.ResponseWriter, r *http.Request, g Game, base string, pathMode bool) {
+	w.Header().Set("Content-Type", "text/html; charset=utf-8")
+	w.WriteHeader(http.StatusForbidden)
+	detail := html.EscapeString(gameAvailabilityText(g, now()))
+	fmt.Fprintf(w, `<!doctype html><html lang="zh-CN"><head><meta charset="utf-8"><title>游戏未开放</title></head><body style="background:#15161c;color:#e8e8ef;font-family:system-ui;text-align:center;padding:80px"><h2>该游戏当前不在开放时间内</h2><p>%s</p><p><a style="color:#8fa2ff" href="%s">返回管理器</a></p></body></html>`, detail, html.EscapeString(a.managerURLForGame(r, pathMode)))
+}
+
+func (a *App) runtimeAvailabilityBlockedAPI(w http.ResponseWriter, g Game) {
+	cfg := parseRuntimeConfig(g.RuntimeConfig)
+	text := gameAvailabilityText(g, now())
+	writeJSON(w, http.StatusForbidden, map[string]any{
+		"error":           "该游戏当前不在开放时间内：" + text,
+		"code":            "game_closed",
+		"available_from":  cfg.AvailableFrom,
+		"available_until": cfg.AvailableUntil,
+		"window_text":     text,
+	})
 }
 
 func (a *App) runtimeUnauthorized(w http.ResponseWriter, r *http.Request, base string, pathMode bool) {
@@ -110,9 +134,7 @@ func (a *App) handleGameEnter(w http.ResponseWriter, r *http.Request, g Game, ba
 		return
 	}
 	if !gameAvailableNow(g, now()) {
-		w.Header().Set("Content-Type", "text/html; charset=utf-8")
-		w.WriteHeader(http.StatusForbidden)
-		fmt.Fprintf(w, `<!doctype html><html lang="zh-CN"><head><meta charset="utf-8"><title>游戏未开放</title></head><body style="background:#15161c;color:#e8e8ef;font-family:system-ui;text-align:center;padding:80px"><h2>该游戏当前不在开放时间内</h2><p><a style="color:#8fa2ff" href="%s">返回管理器</a></p></body></html>`, html.EscapeString(a.managerURLForGame(r, pathMode)))
+		a.runtimeClosedPage(w, r, g, base, pathMode)
 		return
 	}
 	if allowed, err := a.store.CanUserAccessGame(userID, gameID); err != nil || !allowed {
