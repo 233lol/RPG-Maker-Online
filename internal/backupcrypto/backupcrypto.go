@@ -1,4 +1,6 @@
-package app
+// Package backupcrypto implements the encrypted RMOBACKUP1 backup container
+// (Argon2id key derivation + chunked AES-256-GCM).
+package backupcrypto
 
 import (
 	"crypto/aes"
@@ -25,7 +27,7 @@ import (
 // or modifying the header fails authentication. Encryption always ends with an
 // authenticated empty frame, making truncation at a frame boundary detectable.
 const (
-	encryptedBackupMagic      = "RMOBACKUP1\x00\x00"
+	Magic                     = "RMOBACKUP1\x00\x00"
 	encryptedBackupVersion    = 1
 	encryptedBackupSaltSize   = 16
 	encryptedBackupNonceBase  = 8
@@ -34,8 +36,8 @@ const (
 )
 
 var (
-	errBackupDecrypt = errors.New("invalid encrypted backup or wrong key")
-	backupKeyParams  = struct {
+	ErrDecrypt      = errors.New("invalid encrypted backup or wrong key")
+	backupKeyParams = struct {
 		time    uint32
 		memory  uint32
 		threads uint8
@@ -69,7 +71,7 @@ func IsEncryptedBackupFile(path string) (bool, error) {
 		return false, err
 	}
 	defer f.Close()
-	buf := make([]byte, len(encryptedBackupMagic))
+	buf := make([]byte, len(Magic))
 	n, err := io.ReadFull(f, buf)
 	if err != nil {
 		if errors.Is(err, io.EOF) || errors.Is(err, io.ErrUnexpectedEOF) {
@@ -77,7 +79,7 @@ func IsEncryptedBackupFile(path string) (bool, error) {
 		}
 		return false, err
 	}
-	return string(buf[:n]) == encryptedBackupMagic, nil
+	return string(buf[:n]) == Magic, nil
 }
 
 // EncryptBackupFile encrypts the SQLite backup at src into a new file at dst.
@@ -103,7 +105,7 @@ func EncryptBackupFile(src, dst, passphrase string) (int64, error) {
 	}()
 
 	header := make([]byte, encryptedBackupHeaderSize)
-	copy(header, encryptedBackupMagic)
+	copy(header, Magic)
 	header[12] = encryptedBackupVersion
 	salt := header[13 : 13+encryptedBackupSaltSize]
 	base := header[13+encryptedBackupSaltSize : encryptedBackupHeaderSize]
@@ -168,11 +170,11 @@ func EncryptBackupFile(src, dst, passphrase string) (int64, error) {
 }
 
 // DecryptBackupFile decrypts an encrypted backup from src into a new file at
-// dst. Returns an error wrapping errBackupDecrypt when the key is wrong or the
+// dst. Returns an error wrapping ErrDecrypt when the key is wrong or the
 // ciphertext/header/final frame is damaged.
 func DecryptBackupFile(src, dst, passphrase string) (int64, error) {
 	if passphrase == "" {
-		return 0, errBackupDecrypt
+		return 0, ErrDecrypt
 	}
 	in, err := os.Open(src)
 	if err != nil {
@@ -193,16 +195,16 @@ func DecryptBackupFile(src, dst, passphrase string) (int64, error) {
 
 	header := make([]byte, encryptedBackupHeaderSize)
 	if _, err := io.ReadFull(in, header); err != nil {
-		return 0, errBackupDecrypt
+		return 0, ErrDecrypt
 	}
-	if string(header[:12]) != encryptedBackupMagic || header[12] != encryptedBackupVersion {
-		return 0, errBackupDecrypt
+	if string(header[:12]) != Magic || header[12] != encryptedBackupVersion {
+		return 0, ErrDecrypt
 	}
 	salt := header[13 : 13+encryptedBackupSaltSize]
 	base := header[13+encryptedBackupSaltSize : encryptedBackupHeaderSize]
 	aead, err := newBackupAEAD(deriveBackupKey(passphrase, salt))
 	if err != nil {
-		return 0, errBackupDecrypt
+		return 0, ErrDecrypt
 	}
 	aad := append([]byte(nil), header...)
 	written := int64(0)
@@ -211,27 +213,27 @@ func DecryptBackupFile(src, dst, passphrase string) (int64, error) {
 	for {
 		if _, err := io.ReadFull(in, lenBuf[:]); err != nil {
 			// A valid stream always ends with an authenticated empty frame.
-			return 0, errBackupDecrypt
+			return 0, ErrDecrypt
 		}
 		n := binary.BigEndian.Uint32(lenBuf[:])
 		if n < 16 || n > encryptedBackupChunkSize+32 {
-			return 0, errBackupDecrypt
+			return 0, ErrDecrypt
 		}
 		frame := make([]byte, n)
 		if _, err := io.ReadFull(in, frame); err != nil {
-			return 0, errBackupDecrypt
+			return 0, ErrDecrypt
 		}
 		nonce := backupFrameNonce(base, counter)
 		counter++
 		plain, err := aead.Open(nil, nonce, frame, aad)
 		if err != nil {
-			return 0, errBackupDecrypt
+			return 0, ErrDecrypt
 		}
 		if len(plain) == 0 {
 			// Final empty frame must be the last bytes in the file.
 			var extra [1]byte
 			if n, err := in.Read(extra[:]); n != 0 || (err != nil && !errors.Is(err, io.EOF)) {
-				return 0, errBackupDecrypt
+				return 0, ErrDecrypt
 			}
 			break
 		}

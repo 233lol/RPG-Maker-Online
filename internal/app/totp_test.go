@@ -9,57 +9,9 @@ import (
 	"sync"
 	"testing"
 	"time"
-)
 
-func TestTOTPVectors(t *testing.T) {
-	// RFC 6238 SHA-1 test secret (base32 of "12345678901234567890").
-	secret := "GEZDGNBVGY3TQOJQGEZDGNBVGY3TQOJQ"
-	code, err := totpCodeAt(secret, time.Unix(59, 0))
-	if err != nil {
-		t.Fatal(err)
-	}
-	if code != "287082" {
-		t.Fatalf("TOTP code at t=59 = %s, want 287082", code)
-	}
-	if !verifyTOTPAt(secret, "287082", time.Unix(59, 0)) {
-		t.Fatal("valid TOTP code rejected")
-	}
-	if !verifyTOTPAt(secret, "287082", time.Unix(59+30, 0)) {
-		t.Fatal("one-step clock skew should be accepted")
-	}
-	if verifyTOTPAt(secret, "287082", time.Unix(59+120, 0)) {
-		t.Fatal("far-out-of-window TOTP code accepted")
-	}
-	if verifyTOTPAt(secret, "000000", time.Unix(59, 0)) {
-		t.Fatal("wrong TOTP code accepted")
-	}
-	if matched, ok := verifyTOTPCounter(secret, "287082", time.Unix(59, 0)); !ok || matched != 1 {
-		t.Fatalf("verifyTOTPCounter = %d, %v; want 1, true", matched, ok)
-	}
-	if _, ok := verifyTOTPCounter("not-base32!!", "123456", time.Unix(59, 0)); ok {
-		t.Fatal("malformed secret accepted")
-	}
-	codes, hashes, err := generateRecoveryCodes()
-	if err != nil {
-		t.Fatal(err)
-	}
-	if len(codes) != 8 || len(strings.Split(hashes, ",")) != 8 {
-		t.Fatalf("recovery codes=%d hashes=%q", len(codes), hashes)
-	}
-	remaining, ok := consumeRecoveryCode(hashes, strings.ToLower(codes[0]))
-	if !ok {
-		t.Fatal("valid recovery code rejected")
-	}
-	if _, ok := consumeRecoveryCode(remaining, codes[0]); ok {
-		t.Fatal("recovery code reused")
-	}
-	if len(strings.Split(remaining, ",")) != 7 {
-		t.Fatalf("remaining recovery hashes=%q", remaining)
-	}
-	if _, ok := consumeRecoveryCode(hashes, "AAAA-AAAA"); ok {
-		t.Fatal("unknown recovery code accepted")
-	}
-}
+	"rpgmaker-online/internal/otp"
+)
 
 func TestTOTPEnrollmentAndLoginFlow(t *testing.T) {
 	env := newTestEnv(t)
@@ -93,7 +45,7 @@ func TestTOTPEnrollmentAndLoginFlow(t *testing.T) {
 	}
 	codeNow := func() string {
 		t.Helper()
-		c, err := totpCodeAt(setup.Secret, time.Now())
+		c, err := otp.CodeAt(setup.Secret, time.Now())
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -282,7 +234,7 @@ func TestTOTPConcurrentChallengeAndRecoveryAreSingleUse(t *testing.T) {
 		t.Fatal(err)
 	}
 	secret := "GEZDGNBVGY3TQOJQGEZDGNBVGY3TQOJQ"
-	codes, hashes, err := generateRecoveryCodes()
+	codes, hashes, err := otp.GenerateRecoveryCodes()
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -354,7 +306,7 @@ func TestTOTPConcurrentChallengeAndRecoveryAreSingleUse(t *testing.T) {
 	if err := env.store.CreateLoginChallenge(sha256hex("totp-shared"), admin.ID, 5*time.Minute); err != nil {
 		t.Fatal(err)
 	}
-	code, err := totpCodeAt(secret, time.Now())
+	code, err := otp.CodeAt(secret, time.Now())
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -388,7 +340,7 @@ func TestTOTPCounterReplayProtection(t *testing.T) {
 	if err := env.store.SetUserTOTPSecret(admin.ID, secret); err != nil {
 		t.Fatal(err)
 	}
-	counter, ok := verifyTOTPCounter(secret, "287082", time.Unix(59, 0))
+	counter, ok := otp.VerifyCounter(secret, "287082", time.Unix(59, 0))
 	if !ok || counter != 1 {
 		t.Fatalf("verifyTOTPCounter = %d, %v", counter, ok)
 	}
@@ -441,7 +393,7 @@ func TestTOTPLockoutAcrossIPs(t *testing.T) {
 		}
 	}
 	// The account bucket is shared across IPs, so another IP cannot continue guessing.
-	valid, err := totpCodeAt("GEZDGNBVGY3TQOJQGEZDGNBVGY3TQOJQ", time.Now())
+	valid, err := otp.CodeAt("GEZDGNBVGY3TQOJQGEZDGNBVGY3TQOJQ", time.Now())
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -475,14 +427,14 @@ func TestAdminResetTOTPAndChallengeCleanup(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	secret, err := generateTOTPSecret()
+	secret, err := otp.GenerateSecret()
 	if err != nil {
 		t.Fatal(err)
 	}
 	if err := env.store.SetUserTOTPSecret(u.ID, secret); err != nil {
 		t.Fatal(err)
 	}
-	_, hashes, err := generateRecoveryCodes()
+	_, hashes, err := otp.GenerateRecoveryCodes()
 	if err != nil {
 		t.Fatal(err)
 	}

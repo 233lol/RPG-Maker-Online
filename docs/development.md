@@ -12,7 +12,6 @@
 │  │  ├─ migrations.go                            版本化数据库迁移（schema_migrations 表与有序迁移列表）
 │  │  ├─ store_postgres.go                        PostgreSQL 驱动、? 占位符转换与 DDL 适配
 │  │  ├─ backup.go                                在线备份/恢复、自动备份、S3 异地备份与状态
-│  │  ├─ backup_crypto.go                         加密备份容器（Argon2id + 分块 AES-256-GCM）
 │  │  ├─ backup_cross.go                          PostgreSQL ↔ SQLite 备份逻辑导出/导入
 │  │  ├─ pack_verify.go                           `rmo pack verify` 完整性校验
 │  │  ├─ store_auth.go                            管理器会话、启动票据与运行会话
@@ -52,7 +51,7 @@
 │  │  ├─ security_headers.go                 统一安全响应头（CSP / HSTS / Permissions-Policy）
 │  │  ├─ logging.go / observability.go / metrics.go  结构化日志、访问日志与 Prometheus 指标
 │  │  ├─ app_test.go / saves_meta_test.go   Go 单元/集成测试
-│  └─ packfmt / savemeta / clientip / localpath / diskfree / quickack / singleflight / lrucache / ratelimit
+│  └─ packfmt / savemeta / backupcrypto / otp / clientip / localpath / diskfree / quickack / singleflight / lrucache / ratelimit
 ├─ web/
 │  ├─ admin/                           Vue 3 + Element Plus 管理端
 │  │  └─ public/                       manifest、Service Worker、PWA 图标

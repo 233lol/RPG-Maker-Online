@@ -12,6 +12,8 @@ import (
 	"strconv"
 	"strings"
 	"time"
+
+	"rpgmaker-online/internal/backupcrypto"
 )
 
 func (a *App) apiAdmin(w http.ResponseWriter, r *http.Request) {
@@ -298,7 +300,7 @@ func (a *App) handleAdminBackup(w http.ResponseWriter, r *http.Request) {
 	encrypted := strings.TrimSpace(a.cfg.BackupEncryptionKey) != ""
 	if encrypted {
 		encPath := filepath.Join(dir, "rmo.db.enc")
-		if _, err := EncryptBackupFile(path, encPath, a.cfg.BackupEncryptionKey); err != nil {
+		if _, err := backupcrypto.EncryptBackupFile(path, encPath, a.cfg.BackupEncryptionKey); err != nil {
 			writeError(w, 500, "加密数据库备份失败")
 			return
 		}

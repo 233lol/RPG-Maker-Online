@@ -12,6 +12,8 @@ import (
 	"sort"
 	"strings"
 	"time"
+
+	"rpgmaker-online/internal/backupcrypto"
 )
 
 const (
@@ -185,7 +187,7 @@ func (a *App) runScheduledBackup(at time.Time) (string, error) {
 	if encrypted {
 		encPath := tmpPath + ".enc"
 		_ = os.Remove(encPath)
-		if _, err := EncryptBackupFile(tmpPath, encPath, a.cfg.BackupEncryptionKey); err != nil {
+		if _, err := backupcrypto.EncryptBackupFile(tmpPath, encPath, a.cfg.BackupEncryptionKey); err != nil {
 			_ = os.Remove(tmpPath)
 			_ = os.Remove(encPath)
 			return "", fmt.Errorf("encrypt backup: %w", err)
@@ -414,7 +416,7 @@ func (a *App) handleAdminRestore(w http.ResponseWriter, r *http.Request, admin U
 		writeError(w, 400, "备份文件为空")
 		return
 	}
-	encrypted, encErr := IsEncryptedBackupFile(dbPath)
+	encrypted, encErr := backupcrypto.IsEncryptedBackupFile(dbPath)
 	if encErr != nil {
 		writeError(w, 400, "读取备份文件失败")
 		return
@@ -426,7 +428,7 @@ func (a *App) handleAdminRestore(w http.ResponseWriter, r *http.Request, admin U
 		}
 		decPath := dbPath + ".dec"
 		_ = os.Remove(decPath)
-		if _, err := DecryptBackupFile(dbPath, decPath, a.cfg.BackupEncryptionKey); err != nil {
+		if _, err := backupcrypto.DecryptBackupFile(dbPath, decPath, a.cfg.BackupEncryptionKey); err != nil {
 			_ = os.Remove(decPath)
 			writeError(w, 400, "备份文件解密失败（密钥不正确或文件已损坏）")
 			return
