@@ -23,6 +23,7 @@ const actionLabels: Record<string, string> = {
   game_delete: "移除游戏",
   game_refresh: "刷新游戏信息",
   game_content_update: "更新游戏内容版本",
+  game_content_rollback: "回滚游戏内容",
   game_update: "修改游戏信息",
   game_restore: "从回收站恢复游戏",
   game_purge: "彻底删除游戏",

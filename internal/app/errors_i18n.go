@@ -400,6 +400,10 @@ var errorTranslations = map[string]string{
 	`排除规则过长`:                          `An exclude rule is too long`,
 	`保存扫描规则失败`:                        `Failed to save scan rules`,
 	`无效的忽略路径`:                         `Invalid ignored path`,
+	`读取内容备份失败`:                        `Failed to load the content backup`,
+	`内容备份不存在`:                         `The content backup does not exist`,
+	`该备份不支持回滚`:                        `This backup cannot be rolled back`,
+	`内容备份文件不存在`:                       `The content backup file does not exist`,
 	`读取导入内容失败`:                        `Failed to read the import payload`,
 	`导入文件过大`:                          `Import file is too large`,
 	`导入文件格式错误`:                        `Invalid import file format`,
@@ -484,6 +488,7 @@ var errorPrefixes = []errorPrefix{
 	{`该存储位置仍被其他游戏引用，无法删除文件：`, `This storage location is still referenced by other games; files cannot be deleted: `},
 	{`新内容校验失败：`, `New content verification failed: `},
 	{`读取游戏文件失败：`, `Failed to read game files: `},
+	{`回滚内容校验失败：`, `Rollback content verification failed: `},
 }
 
 type errorPattern struct {

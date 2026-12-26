@@ -529,6 +529,7 @@ func (a *App) apiAdminGame(w http.ResponseWriter, r *http.Request, admin User, r
 			writeError(w, 500, "删除失败")
 			return
 		}
+		a.DeleteGameContentBackupFiles(g.ID)
 		if a.primaryCache != nil {
 			a.primaryCache.removeForGame(g.ID)
 		}

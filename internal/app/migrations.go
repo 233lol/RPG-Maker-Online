@@ -23,6 +23,36 @@ var schemaMigrations = []schemaMigration{
 	{Version: 4, Name: "game content versions", Apply: applyGameContentVersionsMigration},
 	{Version: 5, Name: "game health", Apply: applyGameHealthMigration},
 	{Version: 6, Name: "game soft delete", Apply: applyGameSoftDeleteMigration},
+	{Version: 7, Name: "game content backups", Apply: applyGameContentBackupsMigration},
+}
+
+func applyGameContentBackupsMigration(_ *Store, q sqlExecutor, pg bool) error {
+	stmts := []string{
+		`CREATE TABLE IF NOT EXISTS game_content_backups (
+			id INTEGER PRIMARY KEY AUTOINCREMENT,
+			game_id INTEGER NOT NULL REFERENCES games(id) ON DELETE CASCADE,
+			storage_kind TEXT NOT NULL DEFAULT '',
+			root_path TEXT NOT NULL DEFAULT '',
+			web_root TEXT NOT NULL DEFAULT '',
+			web_prefix TEXT NOT NULL DEFAULT '',
+			backend_id INTEGER NOT NULL DEFAULT 0,
+			backup_file TEXT NOT NULL DEFAULT '',
+			size INTEGER NOT NULL DEFAULT 0,
+			created_at INTEGER NOT NULL DEFAULT 0
+		)`,
+		`CREATE INDEX IF NOT EXISTS idx_game_content_backups_game ON game_content_backups(game_id, id)`,
+	}
+	if pg {
+		for i := range stmts {
+			stmts[i] = postgresDDL(stmts[i])
+		}
+	}
+	for _, stmt := range stmts {
+		if _, err := q.Exec(stmt); err != nil {
+			return err
+		}
+	}
+	return nil
 }
 
 func applyGameSoftDeleteMigration(s *Store, q sqlExecutor, pg bool) error {

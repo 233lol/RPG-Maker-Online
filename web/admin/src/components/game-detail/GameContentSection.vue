@@ -1,8 +1,8 @@
 <script setup lang="ts">
 import { computed, onMounted, ref, watch } from "vue";
-import { ElMessage } from "element-plus";
+import { ElMessage, ElMessageBox } from "element-plus";
 import { api } from "../../api";
-import type { GameContentCheck, GameContentListResponse, GameContentVersion, GameDetail } from "../../types";
+import type { GameContentBackup, GameContentCheck, GameContentListResponse, GameContentVersion, GameDetail } from "../../types";
 import { t } from "../../i18n";
 import { formatBytes, formatDateTime } from "../../format";
 
@@ -10,6 +10,8 @@ const props = defineProps<{ id: number; detail: GameDetail }>();
 const emit = defineEmits<{ (e: "changed"): void }>();
 
 const versions = ref<GameContentVersion[]>([]);
+const backups = ref<GameContentBackup[]>([]);
+const rollingBackId = ref<number | null>(null);
 const gameVersion = ref("");
 const loading = ref(true);
 const checking = ref(false);
@@ -42,6 +44,7 @@ async function load() {
   try {
     const res = await api<GameContentListResponse>(`/admin/games/${props.id}/content`);
     versions.value = res.versions || [];
+    backups.value = res.backups || [];
     gameVersion.value = res.game_version || "";
   } catch (e: any) {
     error.value = e?.message || t("读取内容版本失败");
@@ -93,6 +96,32 @@ async function apply() {
     ElMessage.error(e?.message || t("记录版本失败"));
   } finally {
     applying.value = false;
+  }
+}
+
+async function rollback(b: GameContentBackup) {
+  try {
+    await ElMessageBox.confirm(
+      t("确定回滚到 {time} 的压缩包备份吗？当前内容会被替换并删除，游戏存储路径会切换到回滚后的压缩包。", {
+        time: formatDateTime(b.created_at),
+      }),
+      t("回滚游戏内容"),
+      { type: "warning", confirmButtonText: t("回滚"), cancelButtonText: t("取消") }
+    );
+  } catch {
+    return;
+  }
+  rollingBackId.value = b.id;
+  try {
+    await api(`/admin/games/${props.id}/content/rollback`, { method: "POST", body: { backup_id: b.id } });
+    ElMessage.success(t("已回滚到所选压缩包备份"));
+    checkResult.value = null;
+    await load();
+    emit("changed");
+  } catch (e: any) {
+    ElMessage.error(e?.message || t("回滚失败"));
+  } finally {
+    rollingBackId.value = null;
   }
 }
 
@@ -169,6 +198,26 @@ watch(
     <div v-else-if="error" class="content-state error">{{ error }}</div>
     <div v-else-if="loading" class="content-state">{{ t("正在读取…") }}</div>
     <div v-else class="content-state">{{ t("还没有记录过内容版本，点击“检查更新”创建基线。") }}</div>
+
+    <div v-if="backups.length" class="backup-block">
+      <h4>{{ t("压缩包备份") }}</h4>
+      <p class="content-desc">{{ t("替换压缩包内容前自动保存的旧压缩包，可用于回滚。") }}</p>
+      <el-table :data="backups" size="small" style="width: 100%">
+        <el-table-column :label="t('备份时间')" width="170">
+          <template #default="{ row }">{{ formatDateTime(row.created_at) }}</template>
+        </el-table-column>
+        <el-table-column :label="t('大小')" width="110">
+          <template #default="{ row }">{{ formatBytes(row.size) }}</template>
+        </el-table-column>
+        <el-table-column :label="t('操作')" width="120">
+          <template #default="{ row }">
+            <el-button link type="primary" :loading="rollingBackId === row.id" @click="rollback(row)">{{
+              t("回滚到该备份")
+            }}</el-button>
+          </template>
+        </el-table-column>
+      </el-table>
+    </div>
   </section>
 </template>
 
@@ -236,6 +285,13 @@ watch(
 }
 .content-state.error {
   color: var(--danger-text);
+}
+.backup-block {
+  margin-top: 16px;
+}
+.backup-block h4 {
+  margin: 0;
+  font-size: 13.5px;
 }
 @media (max-width: 620px) {
   .content-panel {

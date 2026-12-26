@@ -64,6 +64,7 @@ func (s *Store) PurgeTrashedGame(id int64) error {
 			`DELETE FROM game_sources WHERE game_id=?`,
 			`DELETE FROM game_content_versions WHERE game_id=?`,
 			`DELETE FROM game_health WHERE game_id=?`,
+			`DELETE FROM game_content_backups WHERE game_id=?`,
 		} {
 			if _, err := tx.Exec(q, id); err != nil {
 				return err
@@ -148,6 +149,7 @@ func (a *App) handleAdminGamePurge(w http.ResponseWriter, r *http.Request, admin
 		return
 	}
 	a.clearGameCaches()
+	a.DeleteGameContentBackupFiles(id)
 	a.audit(r, &admin, "", "game_purge", "彻底删除回收站游戏 #"+strconv.FormatInt(id, 10))
 	writeJSON(w, 200, map[string]any{"ok": true})
 }

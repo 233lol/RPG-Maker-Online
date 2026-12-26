@@ -24,6 +24,7 @@ export const enAdmin: Record<string, string> = {
   移除游戏: "Remove game",
   刷新游戏信息: "Refresh game info",
   更新游戏内容版本: "Update game content version",
+  回滚游戏内容: "Roll back game content",
   修改游戏信息: "Update game info",
   从回收站恢复游戏: "Restore game from recycle bin",
   彻底删除游戏: "Permanently delete game",
@@ -389,4 +390,13 @@ export const enAdmin: Record<string, string> = {
   忽略: "Ignore",
   保存扫描规则失败: "Failed to save scan rules",
   读取回收站失败: "Failed to load the recycle bin",
+  压缩包备份: "Archive backups",
+  "替换压缩包内容前自动保存的旧压缩包，可用于回滚。":
+    "Previous archives saved automatically before replacing content; they can be used to roll back.",
+  备份时间: "Backed up at",
+  回滚到该备份: "Roll back to this backup",
+  "确定回滚到 {time} 的压缩包备份吗？当前内容会被替换并删除，游戏存储路径会切换到回滚后的压缩包。":
+    "Roll back to the archive backup from {time}? Current content will be replaced and deleted, and the game storage path will switch to the rolled-back archive.",
+  已回滚到所选压缩包备份: "Rolled back to the selected archive backup",
+  读取内容备份失败: "Failed to load content backups",
 };

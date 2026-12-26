@@ -176,6 +176,7 @@ func (a *App) handleAdminReplaceGameContent(w http.ResponseWriter, r *http.Reque
 		writeError(w, 400, "新内容校验失败："+msg)
 		return
 	}
+	a.backupReplacedArchive(g, oldRel)
 	oldCacheKey := primaryCacheKeyForGame(g)
 	if err := a.store.ApplyStorageLocationChanges([]GameStorageLocationUpdate{{
 		GameID: g.ID, OldSourceKey: oldSrc.SourceKey, NewSource: newSrc,

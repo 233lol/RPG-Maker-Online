@@ -783,9 +783,18 @@ export interface GameContentDiffEntry {
   new_sha256?: string;
 }
 
+export interface GameContentBackup {
+  id: number;
+  game_id: number;
+  storage_kind: string;
+  size: number;
+  created_at: number;
+}
+
 export interface GameContentListResponse {
   latest: GameContentVersion | null;
   versions: GameContentVersion[];
+  backups?: GameContentBackup[];
   game_version: string;
 }
 

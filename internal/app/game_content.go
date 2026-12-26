@@ -333,11 +333,17 @@ func (a *App) handleAdminGameContent(w http.ResponseWriter, r *http.Request, adm
 			v := versions[0]
 			latest = &v
 		}
+		backups, _ := a.store.ListGameContentBackups(id)
 		writeJSON(w, 200, map[string]any{
 			"latest":       latest,
 			"versions":     versions,
+			"backups":      backups,
 			"game_version": g.Version,
 		})
+		return
+	}
+	if len(rest) == 1 && rest[0] == "rollback" {
+		a.handleAdminGameContentRollback(w, r, admin, g)
 		return
 	}
 	if len(rest) != 1 || r.Method != http.MethodPost {
