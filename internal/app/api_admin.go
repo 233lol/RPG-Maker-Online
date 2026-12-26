@@ -153,6 +153,10 @@ func (a *App) apiAdmin(w http.ResponseWriter, r *http.Request) {
 		a.handleAdminGameQuery(w, r, u)
 	case rest == "games/health/check" && r.Method == http.MethodPost:
 		a.handleAdminGamesHealthCheck(w, r, u)
+	case rest == "games/health/check/jobs" && r.Method == http.MethodPost:
+		a.handleGameHealthJob(w, r, "")
+	case strings.HasPrefix(rest, "games/health/check/jobs/"):
+		a.handleGameHealthJob(w, r, strings.TrimPrefix(rest, "games/health/check/jobs/"))
 	case rest == "games/catalog/export" && r.Method == http.MethodGet:
 		a.handleGameCatalogExport(w, r, u)
 	case rest == "games/catalog/import" && r.Method == http.MethodPost:

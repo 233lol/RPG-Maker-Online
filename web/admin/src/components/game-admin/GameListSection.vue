@@ -318,11 +318,23 @@ async function checkAllHealth() {
   if (healthChecking.value) return;
   healthChecking.value = true;
   try {
-    const res = await api<{ checked: number; failed: number }>("/admin/games/health/check", { method: "POST" });
-    if (res.failed > 0) {
-      ElMessage.warning(t("已检查 {checked} 个游戏，其中 {failed} 个异常", { checked: res.checked, failed: res.failed }));
+    interface HealthJob {
+      id: string;
+      status: string;
+      checked: number;
+      failed: number;
+    }
+    const started = await api<{ job: HealthJob }>("/admin/games/health/check/jobs", { method: "POST" });
+    let job = started.job;
+    while (job.status === "running") {
+      await new Promise((resolve) => setTimeout(resolve, 400));
+      const polled = await api<{ job: HealthJob }>(`/admin/games/health/check/jobs/${encodeURIComponent(job.id)}`);
+      job = polled.job;
+    }
+    if (job.failed > 0) {
+      ElMessage.warning(t("已检查 {checked} 个游戏，其中 {failed} 个异常", { checked: job.checked, failed: job.failed }));
     } else {
-      ElMessage.success(t("已检查 {checked} 个游戏，全部正常", { checked: res.checked }));
+      ElMessage.success(t("已检查 {checked} 个游戏，全部正常", { checked: job.checked }));
     }
     await loadGames(true);
   } catch (e: any) {
