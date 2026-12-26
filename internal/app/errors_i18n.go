@@ -378,6 +378,7 @@ var errorTranslations = map[string]string{
 	`无效的内容检查文件`:                               `Invalid content check file`,
 	`无效的开放时间范围`:                               `Invalid availability time range`,
 	`无效的批量操作`:                                 `Invalid batch action`,
+	`无效的封面操作`:                                 `Invalid cover action`,
 	`该游戏已禁用存档`:                                `Saving is disabled for this game`,
 	`保存内容版本失败`:                                `Failed to save the content version`,
 	`创建下载临时目录失败`:                              `Failed to create the download temporary directory`,

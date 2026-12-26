@@ -60,6 +60,7 @@ const batchForm = reactive({
   refresh: false,
   healthCheck: false,
   fetchMetadata: false,
+  clearCover: false,
   availableFrom: null as number | null,
   availableUntil: null as number | null,
   saveQuotaMB: 0,
@@ -104,6 +105,7 @@ function openBatchDialog(rows: GameSummary[]) {
   batchForm.refresh = false;
   batchForm.healthCheck = false;
   batchForm.fetchMetadata = false;
+  batchForm.clearCover = false;
   batchForm.availableFrom = null;
   batchForm.availableUntil = null;
   batchForm.saveQuotaMB = 0;
@@ -121,6 +123,7 @@ async function submitBatch() {
     !batchForm.refresh &&
     !batchForm.healthCheck &&
     !batchForm.fetchMetadata &&
+    !batchForm.clearCover &&
     !batchForm.availableFrom &&
     !batchForm.availableUntil &&
     !batchForm.saveQuotaMB &&
@@ -142,6 +145,7 @@ async function submitBatch() {
     if (batchForm.refresh) body.refresh = true;
     if (batchForm.healthCheck) body.health_check = true;
     if (batchForm.fetchMetadata) body.fetch_metadata = true;
+    if (batchForm.clearCover) body.cover_action = "clear";
     if (batchForm.availableFrom) body.available_from = Math.floor(Number(batchForm.availableFrom) / 1000);
     if (batchForm.availableUntil) body.available_until = Math.floor(Number(batchForm.availableUntil) / 1000);
     if (batchForm.saveQuotaMB) body.save_quota_mb = batchForm.saveQuotaMB;
@@ -791,6 +795,7 @@ defineExpose({ reload: loadGames });
         <el-checkbox v-model="batchForm.refresh">{{ t("刷新游戏信息") }}</el-checkbox>
         <el-checkbox v-model="batchForm.healthCheck">{{ t("执行健康检查") }}</el-checkbox>
         <el-checkbox v-model="batchForm.fetchMetadata">{{ t("抓取元数据（按来源链接）") }}</el-checkbox>
+        <el-checkbox v-model="batchForm.clearCover">{{ t("清除封面") }}</el-checkbox>
       </el-form-item>
     </el-form>
     <template #footer>

@@ -654,6 +654,7 @@ func (a *App) handleAdminBatchGames(w http.ResponseWriter, r *http.Request, admi
 		SaveQuotaMB    *int64  `json:"save_quota_mb"`
 		HistoryKeep    *int    `json:"history_keep"`
 		FetchMetadata  bool    `json:"fetch_metadata"`
+		CoverAction    string  `json:"cover_action"`
 	}
 	if err := readJSON(r, &req); err != nil {
 		writeError(w, 400, "请求格式错误")
@@ -681,8 +682,13 @@ func (a *App) handleAdminBatchGames(w http.ResponseWriter, r *http.Request, admi
 		writeError(w, 400, "无效的开放时间范围")
 		return
 	}
+	coverAction := strings.ToLower(strings.TrimSpace(req.CoverAction))
+	if coverAction != "" && coverAction != "clear" {
+		writeError(w, 400, "无效的封面操作")
+		return
+	}
 	hasFieldUpdate := req.Enabled != nil || strings.TrimSpace(req.TagsAdd) != "" || strings.TrimSpace(req.TagsRem) != "" ||
-		req.ClearTags || accessMode != "" || hasRuntimeUpdate
+		req.ClearTags || accessMode != "" || hasRuntimeUpdate || coverAction == "clear"
 	if !hasFieldUpdate && !req.Refresh && !req.HealthCheck && !req.FetchMetadata {
 		writeError(w, 400, "没有需要修改的内容")
 		return
@@ -735,6 +741,13 @@ func (a *App) handleAdminBatchGames(w http.ResponseWriter, r *http.Request, admi
 					writeError(w, 500, "保存失败："+g.Name)
 					return
 				}
+			}
+			if coverAction == "clear" {
+				if err := a.store.DeleteGameCover(g.ID); err != nil {
+					writeError(w, 500, "保存失败："+g.Name)
+					return
+				}
+				a.clearGameCaches()
 			}
 			if hasRuntimeUpdate {
 				cfg := parseRuntimeConfig(g.RuntimeConfig)
