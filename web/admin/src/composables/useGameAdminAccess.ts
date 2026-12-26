@@ -33,10 +33,12 @@ export function useGameAdminAccess(gameId: () => number, options: GameAdminAcces
   const compatMaxSaveMB = ref(0);
   const compatSaveQuotaMB = ref(0);
   const compatHistoryKeep = ref(0);
+  const compatContentFiles = ref("");
   let loadedDisableSaves = false;
   let loadedMaxSaveMB = 0;
   let loadedSaveQuotaMB = 0;
   let loadedHistoryKeep = 0;
+  let loadedContentFiles = "";
   const compatHasEmbeddedCheat = ref(false);
 
   const accessMode = ref<"public" | "restricted">("public");
@@ -126,6 +128,7 @@ export function useGameAdminAccess(gameId: () => number, options: GameAdminAcces
           max_save_mb?: number;
           save_quota_mb?: number;
           history_keep?: number;
+          content_check_files?: string[];
         };
         has_embedded_cheat?: boolean;
       }>(`/admin/games/${gameId()}/compat`);
@@ -139,6 +142,8 @@ export function useGameAdminAccess(gameId: () => number, options: GameAdminAcces
       loadedMaxSaveMB = compatMaxSaveMB.value;
       loadedSaveQuotaMB = compatSaveQuotaMB.value;
       loadedHistoryKeep = compatHistoryKeep.value;
+      compatContentFiles.value = (res.runtime_config?.content_check_files || []).join("\n");
+      loadedContentFiles = compatContentFiles.value;
       compatHasEmbeddedCheat.value = !!res.has_embedded_cheat;
     } catch (e: any) {
       ElMessage.error(e?.message || t("读取兼容性诊断失败"));
@@ -158,7 +163,15 @@ export function useGameAdminAccess(gameId: () => number, options: GameAdminAcces
       if (saveQuotaMB !== loadedSaveQuotaMB) body.save_quota_mb = saveQuotaMB;
       const historyKeep = Math.max(0, Math.floor(Number(compatHistoryKeep.value) || 0));
       if (historyKeep !== loadedHistoryKeep) body.history_keep = historyKeep;
+      const contentFiles = compatContentFiles.value
+        .split(/[\n,]/)
+        .map((s) => s.trim())
+        .filter(Boolean);
+      if (contentFiles.join("\n") !== loadedContentFiles.split("\n").filter(Boolean).join("\n")) {
+        body.content_check_files = contentFiles;
+      }
       await api(`/admin/games/${gameId()}/compat`, { method: "PATCH", body });
+      loadedContentFiles = contentFiles.join("\n");
       loadedDisableSaves = compatDisableSaves.value;
       loadedMaxSaveMB = maxSaveMB;
       compatMaxSaveMB.value = maxSaveMB;
@@ -236,6 +249,7 @@ export function useGameAdminAccess(gameId: () => number, options: GameAdminAcces
     compatMaxSaveMB,
     compatSaveQuotaMB,
     compatHistoryKeep,
+    compatContentFiles,
     compatHasEmbeddedCheat,
     accessMode,
     accessUserIds,

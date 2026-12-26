@@ -841,6 +841,7 @@ const {
   compatMaxSaveMB,
   compatSaveQuotaMB,
   compatHistoryKeep,
+  compatContentFiles,
   compatHasEmbeddedCheat,
   accessMode,
   accessUserIds,
@@ -1276,6 +1277,14 @@ watch(
           <el-input-number v-model="compatHistoryKeep" :min="0" :max="1000" :step="1" size="small" controls-position="right" />
         </label>
         <el-button size="small" type="primary" plain :loading="compatSaving" @click="saveCompatConfig">{{ t("保存运行配置") }}</el-button>
+        <el-input
+          v-model="compatContentFiles"
+          type="textarea"
+          :rows="2"
+          size="small"
+          class="compat-content-files"
+          :placeholder="t('额外内容检查文件（每行一个，相对游戏根目录），例如 www/data/Map001.json')"
+        />
       </div>
     </div>
     <div class="events-head">

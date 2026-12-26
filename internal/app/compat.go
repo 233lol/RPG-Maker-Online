@@ -10,11 +10,12 @@ import (
 
 // RuntimeConfig holds per-game compatibility switches configured by admins.
 type RuntimeConfig struct {
-	DisableCheat bool  `json:"disable_cheat"`
-	DisableSaves bool  `json:"disable_saves,omitempty"`
-	MaxSaveMB    int64 `json:"max_save_mb,omitempty"`
-	SaveQuotaMB  int64 `json:"save_quota_mb,omitempty"`
-	HistoryKeep  int   `json:"history_keep,omitempty"`
+	DisableCheat      bool     `json:"disable_cheat"`
+	DisableSaves      bool     `json:"disable_saves,omitempty"`
+	MaxSaveMB         int64    `json:"max_save_mb,omitempty"`
+	SaveQuotaMB       int64    `json:"save_quota_mb,omitempty"`
+	HistoryKeep       int      `json:"history_keep,omitempty"`
+	ContentCheckFiles []string `json:"content_check_files,omitempty"`
 }
 
 func parseRuntimeConfig(raw string) RuntimeConfig {
@@ -125,11 +126,11 @@ func (a *App) handleAdminGameCompat(w http.ResponseWriter, r *http.Request, admi
 		})
 	case http.MethodPatch:
 		var req struct {
-			DisableCheat *bool  `json:"disable_cheat"`
-			DisableSaves *bool  `json:"disable_saves"`
-			MaxSaveMB    *int64 `json:"max_save_mb"`
-			SaveQuotaMB  *int64 `json:"save_quota_mb"`
-			HistoryKeep  *int   `json:"history_keep"`
+			DisableCheat      *bool     `json:"disable_cheat"`
+			DisableSaves      *bool     `json:"disable_saves"`
+			MaxSaveMB         *int64    `json:"max_save_mb"`
+			SaveQuotaMB       *int64    `json:"save_quota_mb"`
+			HistoryKeep       *int      `json:"history_keep"`
 			ContentCheckFiles *[]string `json:"content_check_files"`
 		}
 		if err := readJSON(r, &req); err != nil {
