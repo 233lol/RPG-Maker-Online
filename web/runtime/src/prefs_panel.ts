@@ -17,10 +17,77 @@ import {
 } from "./prefs";
 import { KEY_OPTIONS } from "./input";
 import { t } from "./i18n";
-import { BUTTON_LABELS, GAMEPAD_KEY_LABELS, PREFS_PANEL_CSS } from "./prefs_panel_assets";
+import { BUTTON_LABELS, GAMEPAD_KEY_LABELS, PREFS_GEAR_CSS, PREFS_PANEL_CSS } from "./prefs_panel_assets";
 
 const FOCUSABLE_SELECTOR =
   'button:not([disabled]), select:not([disabled]), input:not([disabled]), textarea:not([disabled]), a[href], [tabindex]:not([tabindex="-1"])';
+
+const GEAR_SVG = `<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M19.4 13a7.8 7.8 0 0 0 0-2l2-1.5-2-3.4-2.4 1a7.6 7.6 0 0 0-1.7-1L15 3.5h-4l-.3 2.6a7.6 7.6 0 0 0-1.7 1l-2.4-1-2 3.4 2 1.5a7.8 7.8 0 0 0 0 2l-2 1.5 2 3.4 2.4-1a7.6 7.6 0 0 0 1.7 1l.3 2.6h4l.3-2.6a7.6 7.6 0 0 0 1.7-1l2.4 1 2-3.4-2-1.5ZM13 15.5a3.5 3.5 0 1 1 0-7 3.5 3.5 0 0 1 0 7Z" fill="currentColor"/></svg>`;
+
+function createGearButton(): HTMLButtonElement {
+  const gear = document.createElement("button");
+  gear.type = "button";
+  gear.className = "gear";
+  gear.title = t("Runtime settings");
+  gear.setAttribute("aria-label", t("Runtime settings"));
+  gear.innerHTML = GEAR_SVG;
+  return gear;
+}
+
+export interface PrefsLauncher {
+  gear: HTMLButtonElement;
+  remove: () => void;
+}
+
+/** Lightweight gear shown until the full settings panel is built on demand. */
+export function createPrefsLauncher(root: ShadowRoot, onActivate: () => void): PrefsLauncher {
+  const style = document.createElement("style");
+  style.textContent = PREFS_GEAR_CSS;
+  root.appendChild(style);
+  const gear = createGearButton();
+  gear.addEventListener("click", onActivate);
+  root.appendChild(gear);
+  // Mirror the panel's hidden-gear triple-tap shortcut while only the
+  // launcher exists, so hideGear users can still open settings.
+  let cornerTaps: number[] = [];
+  const onPointerDown = (e: PointerEvent) => {
+    if (!gear.classList.contains("hidden-gear")) return;
+    const w = window.innerWidth || document.documentElement.clientWidth || 0;
+    if (e.clientX < w - 64 || e.clientY > 64) return;
+    const now = Date.now();
+    cornerTaps = cornerTaps.filter((t) => now - t < 2000);
+    cornerTaps.push(now);
+    if (cornerTaps.length >= 3) {
+      cornerTaps = [];
+      onActivate();
+    }
+  };
+  try {
+    document.addEventListener("pointerdown", onPointerDown, true);
+  } catch {
+    /* ignore */
+  }
+  return {
+    gear,
+    remove() {
+      try {
+        document.removeEventListener("pointerdown", onPointerDown, true);
+      } catch {
+        /* ignore */
+      }
+      try {
+        gear.remove();
+      } catch {
+        /* ignore */
+      }
+      try {
+        style.remove();
+      } catch {
+        /* ignore */
+      }
+    },
+  };
+}
 
 export function handlePrefsModalKeydown(event: KeyboardEvent, modal: HTMLElement, active: Element | null, onClose: () => void): void {
   if (event.key === "Escape") {
@@ -120,12 +187,7 @@ export class PrefsPanel {
     style.textContent = PREFS_PANEL_CSS;
     this.root.appendChild(style);
 
-    const gear = document.createElement("button");
-    gear.type = "button";
-    gear.className = "gear";
-    gear.title = t("Runtime settings");
-    gear.setAttribute("aria-label", t("Runtime settings"));
-    gear.innerHTML = `<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M19.4 13a7.8 7.8 0 0 0 0-2l2-1.5-2-3.4-2.4 1a7.6 7.6 0 0 0-1.7-1L15 3.5h-4l-.3 2.6a7.6 7.6 0 0 0-1.7 1l-2.4-1-2 3.4 2 1.5a7.8 7.8 0 0 0 0 2l-2 1.5 2 3.4 2.4-1a7.6 7.6 0 0 0 1.7 1l.3 2.6h4l.3-2.6a7.6 7.6 0 0 0 1.7-1l2.4 1 2-3.4-2-1.5ZM13 15.5a3.5 3.5 0 1 1 0-7 3.5 3.5 0 0 1 0 7Z" fill="currentColor"/></svg>`;
+    const gear = createGearButton();
     this.gear = gear;
     this.root.appendChild(gear);
 

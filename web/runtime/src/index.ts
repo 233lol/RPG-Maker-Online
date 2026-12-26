@@ -6,7 +6,7 @@ import { StorageSyncer, StorageBootEntry } from "./storage_sync";
 import { RuntimeUI } from "./ui";
 import { GamepadController } from "./gamepad";
 import { PrefsStore, type RuntimePrefs } from "./prefs";
-import { PrefsPanel } from "./prefs_panel";
+import { PrefsPanel, createPrefsLauncher, type PrefsLauncher } from "./prefs_panel";
 import { utf8Decode, utf8Encode } from "./util";
 import { t } from "./i18n";
 import { DiagnosticsReporter, FpsMeter, installConsoleCapture } from "./diagnostics";
@@ -348,6 +348,7 @@ declare global {
   const prefsStore = new PrefsStore(boot.apiBase, boot.prefs, boot.prefsVersion || 0, boot.globalPrefs, boot.globalPrefsVersion || 0);
   const gamepad = new GamepadController();
   let prefsPanel: PrefsPanel | null = null;
+  let prefsLauncher: PrefsLauncher | null = null;
   let lastGamepadCount = 0;
   gamepad.onGamepadChange = (count) => {
     if (count > lastGamepadCount) ui?.notify(t("Gamepad connected"));
@@ -369,7 +370,9 @@ declare global {
     } catch {
       /* touch pad unavailable */
     }
-    prefsPanel?.setGearVisible(!prefs.hideGear);
+    const showGear = !prefs.hideGear;
+    prefsPanel?.setGearVisible(showGear);
+    prefsLauncher?.gear.classList.toggle("hidden-gear", !showGear);
     gamepad.setKeyMap(prefs.keys, prefs.gamepadKeys);
     gamepad.setDeadzone(prefs.gamepadDeadzone || "medium");
     gamepad.setVibration(prefs.gamepadVibration !== false);
@@ -394,8 +397,16 @@ declare global {
     if (state === "paused") return t("Paused");
     return state;
   };
-  const initPrefsPanel = () => {
-    if (prefsPanel) return;
+  const initPrefsPanel = (openImmediately = false) => {
+    if (prefsLauncher) {
+      const launcher = prefsLauncher;
+      prefsLauncher = null;
+      launcher.remove();
+    }
+    if (prefsPanel) {
+      if (openImmediately) prefsPanel.openPanel();
+      return;
+    }
     prefsPanel = new PrefsPanel(
       prefsStore,
       applyPrefs,
@@ -472,10 +483,13 @@ declare global {
       ui.root
     );
     applyPrefs(prefsStore.prefs);
+    if (openImmediately) prefsPanel.openPanel();
   };
-  // Building the full settings panel is only needed once the player opens it,
-  // so defer it past the synchronous bootstrap and let the game start first.
-  window.setTimeout(initPrefsPanel, 0);
+  // Build the full settings panel (modal DOM, cheat button, status polling)
+  // only when the player opens it, or once the cheat UI needs its FAB. Until
+  // then only the lightweight gear launcher is present.
+  prefsLauncher = createPrefsLauncher(ui.root, () => initPrefsPanel(true));
+  prefsLauncher.gear.classList.toggle("hidden-gear", !!prefsStore.prefs.hideGear);
   ui.touch.onToggle = (visible) => {
     prefsStore.update({ touch: visible ? "on" : "off" });
     prefsPanel?.setTouchVisible(visible);
@@ -767,9 +781,14 @@ declare global {
       // The Vue controller walk is too costly for DOM mutation bursts; only
       // probe it from the low-frequency poll until it becomes ready once.
       if (!cheatReadySynced && isCheatMenuReady(window as any)) cheatReadySynced = true;
-      if (cheatReadySynced && prefsPanel && !cheatVisibleApplied) {
-        cheatVisibleApplied = true;
-        prefsPanel.setCheatVisible(true);
+      if (cheatReadySynced) {
+        // The cheat FAB lives in the settings panel; build it only once the
+        // cheat UI is actually ready instead of at boot.
+        if (!prefsPanel) initPrefsPanel();
+        if (!cheatVisibleApplied && prefsPanel) {
+          cheatVisibleApplied = true;
+          prefsPanel.setCheatVisible(true);
+        }
       }
     };
     const scheduleCheatIdleSync = () => {

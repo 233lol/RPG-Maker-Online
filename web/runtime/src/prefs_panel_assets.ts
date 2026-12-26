@@ -2,13 +2,8 @@ import type { GamepadAction, TouchButtonId } from "./prefs";
 import type { MessageKey } from "./i18n";
 
 // Shadow-DOM styles and button label tables shared by the runtime settings panel.
-export const PREFS_PANEL_CSS = `
-:host {
-  all: initial;
-  position: fixed !important; inset: 0 !important; width: 0 !important; height: 0 !important;
-  z-index: 2147483647 !important; pointer-events: none !important;
-  font: 13px/1.5 "Microsoft YaHei", system-ui, -apple-system, "Segoe UI", sans-serif;
-}
+// Gear rules are also injected alone for the lightweight pre-init launcher.
+export const PREFS_GEAR_CSS = `
 .gear {
   position: fixed; right: calc(14px + env(safe-area-inset-right)); bottom: calc(52px + env(safe-area-inset-bottom));
   width: 38px; height: 38px; border-radius: 50%; pointer-events: auto; cursor: pointer;
@@ -23,6 +18,20 @@ export const PREFS_PANEL_CSS = `
 :host([data-touch="1"]) .gear {
   top: calc(48px + env(safe-area-inset-top)); bottom: auto; right: calc(12px + env(safe-area-inset-right));
 }
+@media (pointer: coarse) {
+  .gear { width: 44px; height: 44px; }
+  .gear svg { width: 20px; height: 20px; }
+}
+`;
+
+export const PREFS_PANEL_CSS = `
+:host {
+  all: initial;
+  position: fixed !important; inset: 0 !important; width: 0 !important; height: 0 !important;
+  z-index: 2147483647 !important; pointer-events: none !important;
+  font: 13px/1.5 "Microsoft YaHei", system-ui, -apple-system, "Segoe UI", sans-serif;
+}
+${PREFS_GEAR_CSS}
 .cheat-fab {
   position: fixed; right: calc(58px + env(safe-area-inset-right)); bottom: calc(52px + env(safe-area-inset-bottom));
   height: 38px; padding: 0 12px; border-radius: 999px; pointer-events: auto; cursor: pointer;
@@ -121,8 +130,6 @@ button:focus-visible, select:focus-visible, input:focus-visible, textarea:focus-
   outline: 2px solid #aab4ff; outline-offset: 2px;
 }
 @media (pointer: coarse) {
-  .gear { width: 44px; height: 44px; }
-  .gear svg { width: 20px; height: 20px; }
   .cheat-fab { min-height: 44px; padding: 0 14px; }
   .modal-close { width: 44px; height: 44px; }
   .tab { min-height: 44px; padding: 8px 14px; display: inline-flex; align-items: center; }
