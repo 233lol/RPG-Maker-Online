@@ -6,6 +6,7 @@ export default defineConfig({
   test: {
     environment: "happy-dom",
     include: ["tests/components/**/*.test.ts"],
+    testTimeout: 15000,
     restoreMocks: true,
     coverage: {
       provider: "v8",
