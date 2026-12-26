@@ -1124,7 +1124,12 @@ func TestSaveBlobDeduplicationAndGC(t *testing.T) {
 		t.Fatalf("restored save data=%q, want duplicated content", f.Data)
 	}
 
-	// Legacy inline rows are migrated into save_blobs on migrate().
+	// Legacy inline rows are migrated into save_blobs when the baseline
+	// migration runs again (simulate a pre-versioned database by clearing the
+	// recorded baseline version before inserting the legacy row).
+	if _, err := st.db.Exec(`DELETE FROM schema_migrations WHERE version=1`); err != nil {
+		t.Fatal(err)
+	}
 	legacy := []byte("legacy-inline-payload")
 	legacySha := sha256bytes(legacy)
 	if _, err := st.db.Exec(`INSERT INTO save_files(user_id,game_id,name,data,size,sha256,version,deleted_at,created_at,updated_at)
