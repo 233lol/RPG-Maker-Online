@@ -947,6 +947,31 @@ test("pullRemote covers tombstones, identical content, auth and local edits", as
   }
 });
 
+test("gzip upload falls back to the JS encoder when CompressionStream is unavailable", async () => {
+  const prevFetch = (globalThis as any).fetch;
+  const prevCS = (globalThis as any).CompressionStream;
+  try {
+    delete (globalThis as any).CompressionStream;
+    const puts: any[] = [];
+    (globalThis as any).fetch = async (url: string, init: any) => {
+      if ((init?.method || "PUT") === "PUT") puts.push({ url, headers: init.headers, body: init.body });
+      return fakeResponse(200, { version: 1 });
+    };
+    const vfs = new VirtualFS("/rpg", "/rpg/www", [], () => null);
+    const syncer = new Syncer({ apiBase: "/_rmo/api" }, vfs, [], []);
+    const text = new TextEncoder().encode("fallback save data ".repeat(800));
+    vfs.writeFileBytes("/rpg/www/save/fallback.rpgsave", text);
+    await (syncer as any).run();
+    const put = puts.find((p) => p.url.endsWith("/fallback.rpgsave"));
+    assert.equal(put.headers["X-RMO-Encoding"], "gzip");
+    assert.deepEqual(Array.from(nodeZlib.gunzipSync(Buffer.from(put.body))), Array.from(text));
+  } finally {
+    (globalThis as any).CompressionStream = prevCS;
+    if (prevFetch === undefined) delete (globalThis as any).fetch;
+    else (globalThis as any).fetch = prevFetch;
+  }
+});
+
 test("sync uploads apply gzip policy, fallback versions and delete acknowledgements", async () => {
   const prevFetch = (globalThis as any).fetch;
   try {

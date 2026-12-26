@@ -56,6 +56,21 @@ const IDB_NAME = "rmo-journal";
 const IDB_STORE = "entries";
 const LOCAL_JOURNAL_LIMIT = 1_000_000; // characters; larger payloads go to IndexedDB
 
+// Prefer the browser's native gzip (off-main-thread, better ratio) and only
+// fall back to the synchronous pure-JS encoder when unavailable.
+async function compressGzip(data: Uint8Array): Promise<Uint8Array> {
+  try {
+    if (typeof CompressionStream !== "undefined" && typeof Blob !== "undefined" && typeof Response !== "undefined") {
+      const stream = new Blob([data as unknown as BlobPart]).stream().pipeThrough(new CompressionStream("gzip"));
+      const out = new Uint8Array(await new Response(stream).arrayBuffer());
+      if (out.length) return out;
+    }
+  } catch {
+    /* fall back to the JS implementation */
+  }
+  return gzipSync(data);
+}
+
 function openJournalDB(): Promise<IDBDatabase | null> {
   return new Promise((resolve) => {
     try {
@@ -899,7 +914,7 @@ export class Syncer {
         let requestBody: any = op.data;
         if (op.data && op.data.length > 8192) {
           try {
-            const gz = gzipSync(op.data);
+            const gz = await compressGzip(op.data);
             if (gz.length + 32 < op.data.length) {
               requestBody = gz;
               headers["X-RMO-Encoding"] = "gzip";
@@ -1032,7 +1047,7 @@ export class Syncer {
     let data = raw;
     let encoding = "";
     try {
-      const gz = gzipSync(raw);
+      const gz = await compressGzip(raw);
       if (gz.length + 32 < raw.length) {
         data = gz;
         encoding = "gzip";
