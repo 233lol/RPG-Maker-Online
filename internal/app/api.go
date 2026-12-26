@@ -376,7 +376,7 @@ func (a *App) handleGameRoot(w http.ResponseWriter, r *http.Request, id int64) {
 	resp := map[string]any{
 		"game": gameOut, "favorite": st.Favorite, "last_played_at": st.LastPlayedAt, "play_count": st.PlayCount,
 		"playtime_seconds": st.PlaytimeSeconds,
-		"saves":            saveViews, "max_save_bytes": a.cfg.MaxSaveBytes, "is_admin": isAdmin,
+		"saves":            saveViews, "max_save_bytes": a.gameMaxSaveBytes(g), "is_admin": isAdmin,
 		"has_icon": g.IconPath != "" || customCover, "custom_cover": customCover, "history_keep": a.cfg.HistoryKeep,
 		"snapshots": snapshots, "snapshot_limit": a.cfg.SnapshotLimit,
 		"auto_snapshot_max_bytes": a.cfg.autoSnapshotMaxBytes(), "history_file_max_bytes": a.cfg.historyFileMaxBytes(),

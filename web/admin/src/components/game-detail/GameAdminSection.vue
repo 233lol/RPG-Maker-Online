@@ -837,6 +837,8 @@ const {
   compatLoading,
   compatSaving,
   compatDisableCheat,
+  compatDisableSaves,
+  compatMaxSaveMB,
   compatHasEmbeddedCheat,
   accessMode,
   accessUserIds,
@@ -1256,8 +1258,13 @@ watch(
         <el-tag v-for="m in compatModules" :key="m.module" type="warning" effect="plain"> {{ m.module }} × {{ m.count }} </el-tag>
       </div>
       <div v-else class="compat-ok">{{ t("暂未发现缺失模块") }}</div>
-      <div v-if="compatHasEmbeddedCheat" class="compat-toggle">
-        <el-checkbox v-model="compatDisableCheat">{{ t("为此游戏禁用内置作弊 UI") }}</el-checkbox>
+      <div class="compat-toggle">
+        <el-checkbox v-if="compatHasEmbeddedCheat" v-model="compatDisableCheat">{{ t("为此游戏禁用内置作弊 UI") }}</el-checkbox>
+        <el-checkbox v-model="compatDisableSaves">{{ t("禁用该游戏的存档功能") }}</el-checkbox>
+        <label class="compat-limit">
+          <span>{{ t("单文件存档上限（MB，0 使用服务器默认）") }}</span>
+          <el-input-number v-model="compatMaxSaveMB" :min="0" :max="16384" :step="1" size="small" controls-position="right" />
+        </label>
         <el-button size="small" type="primary" plain :loading="compatSaving" @click="saveCompatConfig">{{ t("保存运行配置") }}</el-button>
       </div>
     </div>
@@ -1733,6 +1740,13 @@ watch(
   flex-wrap: wrap;
   gap: 10px;
   margin-top: 8px;
+}
+.compat-limit {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 12.5px;
+  color: var(--muted);
 }
 .events-head {
   display: flex;

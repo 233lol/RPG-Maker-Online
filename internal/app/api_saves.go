@@ -36,9 +36,9 @@ func (a *App) handleSaves(w http.ResponseWriter, r *http.Request, gameID int64, 
 				writeError(w, 500, "读取存档失败")
 				return
 			}
-			writeJSON(w, 200, map[string]any{"saves": a.enrichSaveMetas(u.ID, game, saves), "max_save_bytes": a.cfg.MaxSaveBytes})
+			writeJSON(w, 200, map[string]any{"saves": a.enrichSaveMetas(u.ID, game, saves), "max_save_bytes": a.gameMaxSaveBytes(game)})
 		case http.MethodPost:
-			a.importSaves(w, r, u, gameID)
+			a.importSaves(w, r, u, game, gameID)
 		default:
 			writeError(w, 405, "method not allowed")
 		}
@@ -175,11 +175,16 @@ func safeASCIIFilename(name string) string {
 	return b.String()
 }
 
-func (a *App) importSaves(w http.ResponseWriter, r *http.Request, u User, gameID int64) {
+func (a *App) importSaves(w http.ResponseWriter, r *http.Request, u User, game Game, gameID int64) {
+	if a.gameSavesDisabled(game) {
+		writeError(w, 403, "该游戏已禁用存档")
+		return
+	}
+	maxSave := a.gameMaxSaveBytes(game)
 	if !a.checkDiskSpace(w, a.cfg.DataDir, requestContentLengthNeed(r)) {
 		return
 	}
-	maxTotal := a.cfg.MaxSaveBytes * 20
+	maxTotal := maxSave * 20
 	// Cap uploads at 128 MiB by default (while always allowing at least one
 	// max-size save). Zip uploads are spooled to a temp file and imported one
 	// entry at a time so peak memory stays bounded by a single save file.
@@ -187,8 +192,8 @@ func (a *App) importSaves(w http.ResponseWriter, r *http.Request, u User, gameID
 	if maxTotal > maxImportTotalBytes {
 		maxTotal = maxImportTotalBytes
 	}
-	if maxTotal < a.cfg.MaxSaveBytes {
-		maxTotal = a.cfg.MaxSaveBytes
+	if maxTotal < maxSave {
+		maxTotal = maxSave
 	}
 	r.Body = http.MaxBytesReader(w, r.Body, maxTotal)
 	mr, err := r.MultipartReader()
@@ -227,7 +232,7 @@ func (a *App) importSaves(w http.ResponseWriter, r *http.Request, u User, gameID
 		base := filepath.Base(rawName)
 		isZip := strings.HasSuffix(strings.ToLower(base), ".zip")
 		if isZip {
-			zipSkipped, status, msg := importZipFromReader(part, a.cfg.MaxSaveBytes, maxTotal, func(name string, data []byte) error {
+			zipSkipped, status, msg := importZipFromReader(part, maxSave, maxTotal, func(name string, data []byte) error {
 				if _, err := a.store.ManagerPutSave(u.ID, gameID, name, data, sha256bytes(data), "import", a.cfg.HistoryKeep); err != nil {
 					return err
 				}
@@ -242,13 +247,13 @@ func (a *App) importSaves(w http.ResponseWriter, r *http.Request, u User, gameID
 			skipped = append(skipped, zipSkipped...)
 			continue
 		}
-		data, err := io.ReadAll(io.LimitReader(part, a.cfg.MaxSaveBytes+1))
+		data, err := io.ReadAll(io.LimitReader(part, maxSave+1))
 		part.Close()
 		if err != nil {
 			writeError(w, 400, "读取上传内容失败")
 			return
 		}
-		if int64(len(data)) > a.cfg.MaxSaveBytes {
+		if int64(len(data)) > maxSave {
 			writeError(w, 413, "存档文件过大："+base)
 			return
 		}

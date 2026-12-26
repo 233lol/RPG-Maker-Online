@@ -16,14 +16,15 @@ const (
 )
 
 type bootCacheKey struct {
-	userID     int64
-	gameID     int64
-	base       string
-	managerURL string
-	revision   string
-	limits     StorageLimits
-	maxSave    int64
-	cheat      bool
+	userID        int64
+	gameID        int64
+	base          string
+	managerURL    string
+	revision      string
+	limits        StorageLimits
+	maxSave       int64
+	savesDisabled bool
+	cheat         bool
 }
 
 type bootCacheEntry struct {
@@ -43,10 +44,10 @@ func storageLimitError(l StorageLimits) string {
 	return fmt.Sprintf("插件存储超出容量限制（最多 %d 条 / %s，单条 %s）", l.MaxEntries, total, value)
 }
 
-func bootStateETag(g Game, u User, managerURL, base string, maxSave int64, revision string, metas []SaveMeta, versions []StorageVersion, prefsVersion, globalPrefsVersion int64, limits StorageLimits, cheat bool) string {
+func bootStateETag(g Game, u User, managerURL, base string, maxSave int64, savesDisabled bool, revision string, metas []SaveMeta, versions []StorageVersion, prefsVersion, globalPrefsVersion int64, limits StorageLimits, cheat bool) string {
 	var b strings.Builder
 	fmt.Fprintf(&b, "g:%d:%s:%s:%s:%d:%s;", g.ID, g.Key, g.Name, g.Engine, g.UpdatedAt, gameStorageIdentity(g))
-	fmt.Fprintf(&b, "u:%d:%s;m:%s;base:%s;max:%d;rev:%s;", u.ID, u.Username, managerURL, base, maxSave, revision)
+	fmt.Fprintf(&b, "u:%d:%s;m:%s;base:%s;max:%d;sd:%t;rev:%s;", u.ID, u.Username, managerURL, base, maxSave, savesDisabled, revision)
 	fmt.Fprintf(&b, "lim:%d:%d:%d;cheat:%t;", limits.MaxEntries, limits.MaxTotalBytes, limits.MaxValueBytes, cheat)
 	fmt.Fprintf(&b, "gp:%d;", globalPrefsVersion)
 	for _, m := range metas {
@@ -295,7 +296,10 @@ func (a *App) buildBootPayload(g Game, u User, managerURL, base, revision string
 	buf = append(buf, `,"managerUrl":`...)
 	buf = appendJSONString(buf, managerURL)
 	buf = append(buf, `,"maxSaveBytes":`...)
-	buf = appendJSONInt(buf, a.cfg.MaxSaveBytes)
+	buf = appendJSONInt(buf, a.gameMaxSaveBytes(g))
+	if a.gameSavesDisabled(g) {
+		buf = append(buf, `,"savesDisabled":true`...)
+	}
 	buf = append(buf, `,"runtimeVersion":`...)
 	buf = appendJSONString(buf, revision)
 	buf = append(buf, "};"...)
@@ -307,9 +311,11 @@ func (a *App) serveBootJS(w http.ResponseWriter, r *http.Request, g Game, u User
 	_, revision := runtimeAsset()
 	limits := a.store.StorageLimits()
 	cheat := a.gameCheatInjectionEnabled(g)
+	maxSave := a.gameMaxSaveBytes(g)
+	savesDisabled := a.gameSavesDisabled(g)
 	key := bootCacheKey{
 		userID: u.ID, gameID: g.ID, base: base, managerURL: managerURL,
-		revision: revision, limits: limits, maxSave: a.cfg.MaxSaveBytes, cheat: cheat,
+		revision: revision, limits: limits, maxSave: maxSave, savesDisabled: savesDisabled, cheat: cheat,
 	}
 	if entry, ok := a.bootCache.Get(key); ok {
 		if etagMatches(r.Header.Get("If-None-Match"), entry.etag) {
@@ -342,7 +348,7 @@ func (a *App) serveBootJS(w http.ResponseWriter, r *http.Request, g Game, u User
 		http.Error(w, "读取运行偏好失败", http.StatusInternalServerError)
 		return
 	}
-	etag := bootStateETag(g, u, managerURL, base, a.cfg.MaxSaveBytes, revision, metas, versions, prefsVersion, globalPrefsVersion, limits, cheat)
+	etag := bootStateETag(g, u, managerURL, base, maxSave, savesDisabled, revision, metas, versions, prefsVersion, globalPrefsVersion, limits, cheat)
 	if etagMatches(r.Header.Get("If-None-Match"), etag) {
 		w.Header().Set("ETag", etag)
 		w.Header().Set("Cache-Control", "private, no-cache")
@@ -365,7 +371,7 @@ func (a *App) serveBootJS(w http.ResponseWriter, r *http.Request, g Game, u User
 	for i, e := range storage {
 		dataVersions[i] = StorageVersion{Key: e.Key, Version: e.Version}
 	}
-	responseEtag := bootStateETag(g, u, managerURL, base, a.cfg.MaxSaveBytes, revision, dataMetas, dataVersions, prefsVersion, globalPrefsVersion, limits, cheat)
+	responseEtag := bootStateETag(g, u, managerURL, base, maxSave, savesDisabled, revision, dataMetas, dataVersions, prefsVersion, globalPrefsVersion, limits, cheat)
 	if etagMatches(r.Header.Get("If-None-Match"), responseEtag) {
 		w.Header().Set("ETag", responseEtag)
 		w.Header().Set("Cache-Control", "private, no-cache")

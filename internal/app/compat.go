@@ -10,7 +10,9 @@ import (
 
 // RuntimeConfig holds per-game compatibility switches configured by admins.
 type RuntimeConfig struct {
-	DisableCheat bool `json:"disable_cheat"`
+	DisableCheat bool  `json:"disable_cheat"`
+	DisableSaves bool  `json:"disable_saves,omitempty"`
+	MaxSaveMB    int64 `json:"max_save_mb,omitempty"`
 }
 
 func parseRuntimeConfig(raw string) RuntimeConfig {
@@ -23,6 +25,22 @@ func parseRuntimeConfig(raw string) RuntimeConfig {
 
 func (a *App) gameCheatDisabled(g Game) bool {
 	return parseRuntimeConfig(g.RuntimeConfig).DisableCheat
+}
+
+func (a *App) gameSavesDisabled(g Game) bool {
+	return parseRuntimeConfig(g.RuntimeConfig).DisableSaves
+}
+
+// gameMaxSaveBytes returns the effective per-save-file limit for g: the
+// global limit, optionally lowered by the game's max_save_mb override.
+func (a *App) gameMaxSaveBytes(g Game) int64 {
+	limit := a.cfg.MaxSaveBytes
+	if mb := parseRuntimeConfig(g.RuntimeConfig).MaxSaveMB; mb > 0 {
+		if override := mb << 20; override < limit {
+			limit = override
+		}
+	}
+	return limit
 }
 
 type CompatMissingModule struct {
@@ -95,7 +113,9 @@ func (a *App) handleAdminGameCompat(w http.ResponseWriter, r *http.Request, admi
 		})
 	case http.MethodPatch:
 		var req struct {
-			DisableCheat *bool `json:"disable_cheat"`
+			DisableCheat *bool  `json:"disable_cheat"`
+			DisableSaves *bool  `json:"disable_saves"`
+			MaxSaveMB    *int64 `json:"max_save_mb"`
 		}
 		if err := readJSON(r, &req); err != nil {
 			writeError(w, 400, "请求格式错误")
@@ -105,12 +125,22 @@ func (a *App) handleAdminGameCompat(w http.ResponseWriter, r *http.Request, admi
 		if req.DisableCheat != nil {
 			cfg.DisableCheat = *req.DisableCheat
 		}
+		if req.DisableSaves != nil {
+			cfg.DisableSaves = *req.DisableSaves
+		}
+		if req.MaxSaveMB != nil {
+			if *req.MaxSaveMB < 0 {
+				writeError(w, 400, "无效的存档上限")
+				return
+			}
+			cfg.MaxSaveMB = *req.MaxSaveMB
+		}
 		b, _ := json.Marshal(cfg)
 		if err := a.store.UpdateGameRuntimeConfig(id, string(b)); err != nil {
 			writeError(w, 500, "保存运行配置失败")
 			return
 		}
-		a.audit(r, &admin, "", "game_runtime_config", fmt.Sprintf("%s：禁用内置作弊 UI=%t", g.Name, cfg.DisableCheat))
+		a.audit(r, &admin, "", "game_runtime_config", fmt.Sprintf("%s：禁用内置作弊 UI=%t，禁用存档=%t，单文件存档上限=%d MB", g.Name, cfg.DisableCheat, cfg.DisableSaves, cfg.MaxSaveMB))
 		writeJSON(w, 200, map[string]any{"runtime_config": cfg})
 	default:
 		writeError(w, 405, "method not allowed")

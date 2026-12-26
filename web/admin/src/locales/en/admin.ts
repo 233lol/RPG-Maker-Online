@@ -345,4 +345,6 @@ export const enAdmin: Record<string, string> = {
   其他操作: "Other actions",
   执行健康检查: "Run health check",
   "已处理 {n} 个游戏，{failed} 个失败：{error}": "Processed {n} games, {failed} failed: {error}",
+  禁用该游戏的存档功能: "Disable saving for this game",
+  "单文件存档上限（MB，0 使用服务器默认）": "Per-file save size limit (MB, 0 uses the server default)",
 };
