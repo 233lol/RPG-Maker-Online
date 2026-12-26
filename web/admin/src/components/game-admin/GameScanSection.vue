@@ -31,6 +31,9 @@ const selected = ref<string[]>([]);
 const adding = ref(false);
 const resultNote = ref("");
 const scanHistory = ref<GameScanJob[]>([]);
+const compareBaseId = ref("");
+const compareTargetId = ref("");
+const compareOpen = ref(false);
 const excludeText = ref("");
 let loadedExcludeText = "";
 // Incremented whenever a scan starts, finishes or is cancelled so stale
@@ -56,10 +59,102 @@ function parsedExcludeRules(): string[] {
 async function loadScanHistory() {
   try {
     const res = await api<{ jobs: GameScanJob[] }>("/admin/scan/jobs");
-    scanHistory.value = (res.jobs || []).slice(0, 8);
+    const jobs = (res.jobs || []).slice(0, 12);
+    scanHistory.value = jobs;
+    if (jobs.length >= 2) {
+      if (!jobs.some((j) => j.id === compareTargetId.value)) compareTargetId.value = jobs[0].id;
+      if (!jobs.some((j) => j.id === compareBaseId.value) || compareBaseId.value === compareTargetId.value) {
+        const base = jobs.find((j) => j.id !== compareTargetId.value);
+        if (base) compareBaseId.value = base.id;
+      }
+    } else {
+      compareTargetId.value = jobs[0]?.id || "";
+      compareBaseId.value = "";
+    }
   } catch {
     /* ignore: older servers may not expose job history */
   }
+}
+
+function scanStatusLabel(status: string): string {
+  if (status === "done") return t("已完成");
+  if (status === "failed") return t("失败");
+  if (status === "canceled") return t("已取消");
+  if (status === "running") return t("扫描中");
+  return status;
+}
+
+function scanDuration(job: GameScanJob): string {
+  if (!job.finished_at || !job.started_at) return "—";
+  const ms = Math.max(0, job.finished_at - job.started_at);
+  if (ms < 1000) return `${ms} ms`;
+  const secs = ms / 1000;
+  if (secs < 60) return t("{n} 秒", { n: secs < 10 ? secs.toFixed(1) : Math.round(secs) });
+  const m = Math.floor(secs / 60);
+  const s = Math.round(secs % 60);
+  return t("{m} 分 {s} 秒", { m, s });
+}
+
+function historyJobLabel(job: GameScanJob): string {
+  const where = job.path || job.prefix || job.source || "scan";
+  return `${formatHistoryTime(job.started_at)} · ${where} · ${scanStatusLabel(job.status)}`;
+}
+
+function formatHistoryTime(tsSec: number): string {
+  if (!tsSec) return "—";
+  const d = new Date(tsSec * 1000);
+  const pad = (n: number) => String(n).padStart(2, "0");
+  return `${d.getMonth() + 1}-${pad(d.getDate())} ${pad(d.getHours())}:${pad(d.getMinutes())}`;
+}
+
+const compareBase = computed(() => scanHistory.value.find((j) => j.id === compareBaseId.value) || null);
+const compareTarget = computed(() => scanHistory.value.find((j) => j.id === compareTargetId.value) || null);
+const scanDiff = computed(() => {
+  const base = compareBase.value;
+  const target = compareTarget.value;
+  const empty = {
+    added: [] as Candidate[],
+    removed: [] as Candidate[],
+    changed: [] as { before: Candidate; after: Candidate }[],
+    newMissing: [] as GameScanMissing[],
+    resolvedMissing: [] as GameScanMissing[],
+  };
+  if (!base || !target) return empty;
+  const baseByPath = new Map((base.candidates || []).map((c) => [c.path, c]));
+  const targetByPath = new Map((target.candidates || []).map((c) => [c.path, c]));
+  const sig = (c: Candidate) =>
+    [c.name, c.engine, c.version, c.already ? 1 : 0, c.changed ? 1 : 0, c.duplicate_name || ""].join("|");
+  for (const [path, c] of targetByPath) {
+    const prev = baseByPath.get(path);
+    if (!prev) empty.added.push(c);
+    else if (sig(prev) !== sig(c)) empty.changed.push({ before: prev, after: c });
+  }
+  for (const [path, c] of baseByPath) if (!targetByPath.has(path)) empty.removed.push(c);
+  const baseMissing = new Set((base.missing || []).map((m) => m.id));
+  const targetMissing = new Set((target.missing || []).map((m) => m.id));
+  empty.newMissing = (target.missing || []).filter((m) => !baseMissing.has(m.id));
+  empty.resolvedMissing = (base.missing || []).filter((m) => !targetMissing.has(m.id));
+  return empty;
+});
+
+function openCompare() {
+  if (!compareBase.value || !compareTarget.value) return;
+  if (compareBaseId.value === compareTargetId.value) {
+    ElMessage.warning(t("请选择两次不同的扫描任务"));
+    return;
+  }
+  compareOpen.value = true;
+}
+
+function applyOnlyNewCandidates() {
+  if (!compareTarget.value) return;
+  const added = scanDiff.value.added;
+  candidates.value = added;
+  missingGames.value = compareTarget.value.missing || [];
+  selected.value = added.filter((c) => !c.already).map((c) => c.path);
+  scanningDone.value = true;
+  resultNote.value = t("仅显示与基准扫描相比新增的候选");
+  compareOpen.value = false;
 }
 
 function openHistoryJob(job: GameScanJob) {
@@ -69,7 +164,6 @@ function openHistoryJob(job: GameScanJob) {
   scanningDone.value = true;
   if (job.source) lastScanSource.value = job.source as "local" | "smb" | "s3";
   resultNote.value = "";
-  scanHistory.value = [job, ...scanHistory.value.filter((j) => j.id !== job.id)];
 }
 
 async function loadScanRules() {
@@ -512,9 +606,27 @@ defineExpose({
     </div>
     <div v-if="scanHistory.length" class="scan-history">
       <span class="chips-label">{{ t("最近扫描任务") }}</span>
-      <button v-for="job in scanHistory" :key="job.id" class="root-chip" type="button" @click="openHistoryJob(job)">
-        {{ job.path || job.prefix || job.source || "scan" }} · {{ job.status }} · {{ t("找到 {n} 个", { n: job.found || 0 }) }}
-      </button>
+      <div class="scan-history-list">
+        <div v-for="job in scanHistory" :key="job.id" class="scan-history-item">
+          <button class="root-chip" type="button" @click="openHistoryJob(job)">
+            {{ job.path || job.prefix || job.source || "scan" }} · {{ scanStatusLabel(job.status) }} ·
+            {{ t("找到 {n} 个", { n: job.found || 0 }) }} · {{ t("缺失 {n} 个", { n: (job.missing || []).length }) }} ·
+            {{ scanDuration(job) }}
+          </button>
+          <span v-if="job.status === 'failed' && job.error" class="scan-history-error" :title="job.error">{{ job.error }}</span>
+        </div>
+      </div>
+      <div v-if="scanHistory.length >= 2" class="scan-compare-row">
+        <span class="chips-label">{{ t("对比两次扫描") }}</span>
+        <select v-model="compareBaseId" class="scan-compare-select" :aria-label="t('基准扫描')">
+          <option v-for="job in scanHistory" :key="job.id" :value="job.id">{{ historyJobLabel(job) }}</option>
+        </select>
+        <span>→</span>
+        <select v-model="compareTargetId" class="scan-compare-select" :aria-label="t('目标扫描')">
+          <option v-for="job in scanHistory" :key="job.id" :value="job.id">{{ historyJobLabel(job) }}</option>
+        </select>
+        <el-button size="small" @click="openCompare">{{ t("查看差异") }}</el-button>
+      </div>
     </div>
     <p v-if="scanSource === 's3'" class="hint">
       {{ t("配置项") }} <code>RMO_S3_ENDPOINT</code> / <code>RMO_S3_BUCKET</code> / <code>RMO_S3_PREFIX</code>
@@ -677,6 +789,64 @@ defineExpose({
     :initial-path="browserInitialPath"
     @select="onBrowserSelect"
   />
+
+  <el-dialog v-model="compareOpen" :title="t('扫描差异对比')" width="min(760px, 96vw)">
+    <div class="compare-summary">
+      <div>{{ t("基准扫描") }}：{{ compareBase ? historyJobLabel(compareBase) : "—" }}</div>
+      <div>{{ t("目标扫描") }}：{{ compareTarget ? historyJobLabel(compareTarget) : "—" }}</div>
+    </div>
+    <div class="compare-grid">
+      <div class="compare-col">
+        <h4>{{ t("新增候选") }} ({{ scanDiff.added.length }})</h4>
+        <ul>
+          <li v-for="c in scanDiff.added.slice(0, 20)" :key="c.path">
+            <strong>{{ c.name }}</strong>
+            <span class="mono">{{ c.directory || c.path }}</span>
+            <span v-if="c.duplicate_name" class="compare-tag">{{ t("重复内容") }}</span>
+          </li>
+          <li v-if="!scanDiff.added.length" class="compare-empty">{{ t("无") }}</li>
+        </ul>
+      </div>
+      <div class="compare-col">
+        <h4>{{ t("消失候选") }} ({{ scanDiff.removed.length }})</h4>
+        <ul>
+          <li v-for="c in scanDiff.removed.slice(0, 20)" :key="c.path">
+            <strong>{{ c.name }}</strong>
+            <span class="mono">{{ c.directory || c.path }}</span>
+          </li>
+          <li v-if="!scanDiff.removed.length" class="compare-empty">{{ t("无") }}</li>
+        </ul>
+      </div>
+      <div class="compare-col">
+        <h4>{{ t("变化候选") }} ({{ scanDiff.changed.length }})</h4>
+        <ul>
+          <li v-for="item in scanDiff.changed.slice(0, 20)" :key="item.after.path">
+            <strong>{{ item.after.name }}</strong>
+            <span class="mono">{{ item.before.version || "?" }} → {{ item.after.version || "?" }}</span>
+            <span v-if="!item.before.already && item.after.already" class="compare-tag">{{ t("已登记") }}</span>
+            <span v-else-if="item.after.changed" class="compare-tag">{{ t("源已变化") }}</span>
+          </li>
+          <li v-if="!scanDiff.changed.length" class="compare-empty">{{ t("无") }}</li>
+        </ul>
+      </div>
+      <div class="compare-col">
+        <h4>{{ t("缺失变化") }} (+{{ scanDiff.newMissing.length }} / -{{ scanDiff.resolvedMissing.length }})</h4>
+        <ul>
+          <li v-for="m in scanDiff.newMissing" :key="`n-${m.id}`">
+            <strong>{{ m.name }}</strong> <span class="compare-tag">{{ t("新缺失") }}</span>
+          </li>
+          <li v-for="m in scanDiff.resolvedMissing" :key="`r-${m.id}`">
+            <strong>{{ m.name }}</strong> <span class="compare-tag">{{ t("已恢复") }}</span>
+          </li>
+          <li v-if="!scanDiff.newMissing.length && !scanDiff.resolvedMissing.length" class="compare-empty">{{ t("无") }}</li>
+        </ul>
+      </div>
+    </div>
+    <template #footer>
+      <el-button v-if="compareTarget" @click="applyOnlyNewCandidates">{{ t("仅查看新增候选") }}</el-button>
+      <el-button @click="compareOpen = false">{{ t("关闭") }}</el-button>
+    </template>
+  </el-dialog>
 </template>
 
 <style scoped>
@@ -717,10 +887,96 @@ section {
 }
 .scan-history {
   display: flex;
-  align-items: center;
+  align-items: flex-start;
   flex-wrap: wrap;
   gap: 7px;
   margin-top: 10px;
+}
+.scan-history-list {
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+  min-width: 0;
+  flex: 1;
+}
+.scan-history-item {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+.scan-history-error {
+  color: var(--danger-text, #d9534f);
+  font-size: 11.5px;
+  max-width: 460px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.scan-compare-row {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 6px;
+  flex-basis: 100%;
+  margin-top: 4px;
+}
+.scan-compare-select {
+  max-width: 230px;
+  height: 28px;
+  border-radius: 7px;
+  border: 1px solid var(--line);
+  background: var(--surface-input, var(--surface-2));
+  color: var(--text);
+  font-size: 12px;
+  padding: 0 6px;
+}
+.compare-summary {
+  color: var(--muted);
+  font-size: 12px;
+  line-height: 1.8;
+  margin-bottom: 12px;
+}
+.compare-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(220px, 1fr));
+  gap: 12px;
+}
+.compare-col {
+  border: 1px solid var(--line);
+  border-radius: 9px;
+  padding: 10px 12px;
+  min-width: 0;
+}
+.compare-col h4 {
+  margin: 0 0 8px;
+  font-size: 13px;
+}
+.compare-col ul {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  font-size: 12px;
+}
+.compare-col li {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px 8px;
+  align-items: baseline;
+  word-break: break-word;
+}
+.compare-tag {
+  font-size: 10.5px;
+  padding: 1px 6px;
+  border-radius: 99px;
+  background: var(--accent-soft);
+  color: var(--tag-text);
+}
+.compare-empty {
+  color: var(--faint);
 }
 .scan-exclude-row {
   display: flex;
