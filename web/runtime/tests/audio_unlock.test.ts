@@ -177,6 +177,31 @@ test("audio unlock stops polling hints once a gesture has unlocked audio", () =>
   assert.ok(clearedTimers.length > 0, "hint polling timers are cleared after unlock");
 });
 
+test("audio unlock skips resume work and timers on gestures once unlocked", () => {
+  const { doc, win, timeouts, hint } = makeEnv();
+  let resumeCalls = 0;
+  class FakeAudioContext {
+    state = "suspended";
+    resume() {
+      resumeCalls++;
+      this.state = "running";
+      return Promise.resolve();
+    }
+  }
+  win.AudioContext = FakeAudioContext;
+  const handle = installAudioUnlock(win, doc, () => hint);
+  new win.AudioContext();
+  doc.fire("pointerdown", { pointerType: "mouse" });
+  assert.equal(resumeCalls, 1);
+  assert.equal(handle.isLocked(), false);
+  timeouts[timeouts.length - 1]();
+  const timeoutCount = timeouts.length;
+  doc.fire("click");
+  doc.fire("keydown");
+  assert.equal(resumeCalls, 1);
+  assert.equal(timeouts.length, timeoutCount, "no extra recheck timer after audio is running");
+});
+
 test("blocked HTMLMediaElement.play is retried after a gesture and hint tracks state", async () => {
   const { doc, win, timeouts, intervals, hint, flush } = makeEnv();
   class FakeMedia {

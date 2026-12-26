@@ -156,6 +156,8 @@ export function installAudioUnlock(win: any, doc: any, getHint: () => AudioHintT
 
   let hintTimer: any = null;
   let hintInterval: any = null;
+  let hideTimer: any = null;
+  let hintVisible = false;
   const stopHintPolling = () => {
     if (hintInterval !== null) {
       try {
@@ -173,11 +175,19 @@ export function installAudioUnlock(win: any, doc: any, getHint: () => AudioHintT
       }
       hintTimer = null;
     }
+    if (hideTimer !== null) {
+      try {
+        if (typeof win.clearTimeout === "function") win.clearTimeout(hideTimer);
+      } catch {
+        /* ignore */
+      }
+      hideTimer = null;
+    }
   };
 
   const hideIfRunning = () => {
-    hintTimer = null;
     if (!isLocked()) {
+      hintVisible = false;
       try {
         getHint()?.hideAudioHint();
       } catch {
@@ -189,19 +199,32 @@ export function installAudioUnlock(win: any, doc: any, getHint: () => AudioHintT
     }
   };
 
+  const scheduleHideCheck = () => {
+    if (hideTimer !== null || typeof win.setTimeout !== "function") return;
+    try {
+      hideTimer = win.setTimeout(() => {
+        hideTimer = null;
+        hideIfRunning();
+      }, 400);
+    } catch {
+      hideTimer = null;
+    }
+  };
+
   const unlock = () => {
     gestureSeen = true;
-    pruneContexts();
-    for (const ctx of contexts) {
-      tryResume(ctx);
-      kick(ctx);
-    }
-    for (const el of pendingMedia.splice(0)) tryPlay(el);
-    // resume()/play() settle asynchronously; re-check shortly after.
-    try {
-      if (typeof win.setTimeout === "function") win.setTimeout(hideIfRunning, 400);
-    } catch {
-      /* ignore */
+    const locked = isLocked();
+    if (locked || hintVisible) {
+      if (locked) {
+        for (const ctx of contexts) {
+          tryResume(ctx);
+          kick(ctx);
+        }
+        for (const el of pendingMedia.splice(0)) tryPlay(el);
+      }
+      // resume()/play() settle asynchronously; re-check shortly after so the
+      // hint hides, without scheduling a timer on every later gesture.
+      scheduleHideCheck();
     }
   };
 
@@ -230,8 +253,10 @@ export function installAudioUnlock(win: any, doc: any, getHint: () => AudioHintT
       const hint = getHint();
       if (!hint) return;
       if (isLocked()) {
+        hintVisible = true;
         hint.showAudioHint();
       } else {
+        hintVisible = false;
         hint.hideAudioHint();
         if (gestureSeen) stopHintPolling();
       }
