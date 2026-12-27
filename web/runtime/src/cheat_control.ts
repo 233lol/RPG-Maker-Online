@@ -172,3 +172,29 @@ export function openCheatMenu(win: any = typeof window !== "undefined" ? window 
     return false;
   }
 }
+
+// The RPG Maker engine binds its document input handlers before the cheat UI
+// loads, and those bound handlers call preventDefault() for touches whose
+// coordinates lie inside the game canvas. Because the cheat overlay covers
+// that canvas, mobile browsers suppress click synthesis and touch scrolling on
+// cheat controls. Stop these events at the cheat root so they never reach the
+// game's document/window listeners (target handlers inside #app still run
+// first, so buttons, sliders, drag and native scrolling keep working).
+const CHEAT_INPUT_GUARD_EVENTS = ["touchstart", "pointerdown", "mousedown", "click", "dblclick", "wheel"] as const;
+
+export function installCheatInputGuard(app: any): boolean {
+  if (!app || typeof app.addEventListener !== "function") return false;
+  if (app.__rmoInputGuardInstalled) return true;
+  app.__rmoInputGuardInstalled = true;
+  const stop = (ev: Event) => {
+    try {
+      ev.stopPropagation();
+    } catch {
+      /* ignore */
+    }
+  };
+  for (const type of CHEAT_INPUT_GUARD_EVENTS) {
+    app.addEventListener(type, stop, false);
+  }
+  return true;
+}

@@ -1,6 +1,13 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { isCheatMenuAvailable, isCheatMenuOpen, isCheatMenuReady, openCheatMenu, toggleCheatMenu } from "../src/cheat_control.ts";
+import {
+  installCheatInputGuard,
+  isCheatMenuAvailable,
+  isCheatMenuOpen,
+  isCheatMenuReady,
+  openCheatMenu,
+  toggleCheatMenu,
+} from "../src/cheat_control.ts";
 
 test("cheat menu shortcut is only dispatched when the plugin applied", () => {
   const events: any[] = [];
@@ -106,6 +113,27 @@ test("toggleCheatMenu opens and closes through the controller", () => {
   assert.equal(toggleCheatMenu(win), true);
   assert.equal(isCheatMenuOpen(win), false);
   assert.deepEqual(calls, ["open", "close"]);
+});
+
+test("installCheatInputGuard stops game-bound input events at the cheat root", () => {
+  const listeners = new Map<string, (ev: any) => void>();
+  const app = {
+    addEventListener(type: string, fn: (ev: any) => void) {
+      listeners.set(type, fn);
+    },
+  };
+  assert.equal(installCheatInputGuard(app), true);
+  assert.equal(installCheatInputGuard(app), true);
+  for (const type of ["touchstart", "pointerdown", "mousedown", "click", "wheel"]) {
+    assert.ok(listeners.has(type), `guard installed for ${type}`);
+  }
+  // Touch move/end must keep bubbling so Vuetify sliders and tooltips work.
+  assert.equal(listeners.has("touchmove"), false);
+  assert.equal(listeners.has("touchend"), false);
+  let stopped = 0;
+  listeners.get("touchstart")!({ stopPropagation: () => stopped++ });
+  assert.equal(stopped, 1);
+  assert.equal(installCheatInputGuard(null), false);
 });
 
 test("openCheatMenu fixes keyCode on browser KeyboardEvent objects", () => {

@@ -13,7 +13,14 @@ import { DiagnosticsReporter, FpsMeter, installConsoleCapture } from "./diagnost
 import { VirtualFS } from "./vfs";
 import { installStorageScope } from "./scope_storage";
 import { installPathModeAssetRewrite } from "./url_base";
-import { cheatDiagnostics, isCheatMenuOpen, isCheatMenuReady, openCheatMenu, toggleCheatMenu } from "./cheat_control";
+import {
+  cheatDiagnostics,
+  installCheatInputGuard,
+  isCheatMenuOpen,
+  isCheatMenuReady,
+  openCheatMenu,
+  toggleCheatMenu,
+} from "./cheat_control";
 import { installAudioUnlock } from "./audio_unlock";
 import { installAndroidAudioExtensionFix } from "./audio_compat";
 import { findRuntimeParentWindow, installShimsFromParentWindow } from "./child_shims";
@@ -751,6 +758,19 @@ declare global {
     if (!boot.cheat || cheatLoadRequested) return;
     if ((window as any).__CHEAT_APPLIED__ || (window as any).__RPG_CHEAT_UI_PATCH_LOADING__) return;
     cheatLoadRequested = true;
+    // Attach the input-propagation guard as soon as the plugin creates #app,
+    // before its async setup module mounts the menu.
+    try {
+      installCheatInputGuard(document.getElementById("app"));
+      if (!document.getElementById("app") && typeof MutationObserver !== "undefined") {
+        const guardObserver = new MutationObserver(() => {
+          if (installCheatInputGuard(document.getElementById("app"))) guardObserver.disconnect();
+        });
+        guardObserver.observe(document.documentElement || document, { childList: true, subtree: true });
+      }
+    } catch {
+      /* ignore */
+    }
     try {
       const s = document.createElement("script");
       s.type = "text/javascript";
@@ -872,6 +892,7 @@ declare global {
       if (!(window as any).__CHEAT_APPLIED__) return;
       const app = document.getElementById("app");
       if (app) {
+        installCheatInputGuard(app);
         const open = !!app.querySelector(CHEAT_OPEN_SELECTOR);
         if (open) {
           if (app.hasAttribute("data-rmo-cheat-idle")) app.removeAttribute("data-rmo-cheat-idle");

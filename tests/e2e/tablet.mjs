@@ -174,6 +174,16 @@ async function main() {
     assert.ok(meta.actions && meta.actions.right >= 0 && meta.actions.w > 150, "action pad in viewport");
     assert.equal(meta.hitId, "rmo-sync-host", "touch buttons must sit above the game canvas (hit testing)");
 
+    // Cheat menu touch controls must synthesize clicks even though the game binds
+    // a document touchstart handler that calls preventDefault() over the canvas.
+    const cheatFab = gp.locator("#rmo-sync-host .cheat-fab");
+    await cheatFab.waitFor({ state: "visible", timeout: 15000 });
+    await cheatFab.tap();
+    await gp.waitForSelector("#cheat-modal", { state: "visible", timeout: 10000 });
+    await gp.locator("#cheat-modal .cheat-window-action--close").tap();
+    await gp.waitForFunction(() => !document.querySelector("#cheat-modal"), null, { timeout: 5000 });
+    console.log("  cheat menu touch tap OK");
+
     const btn = (cls) => gp.locator(`#rmo-sync-host .rmo-touch .tbtn.${cls}`);
     const down = (cls, id) =>
       btn(cls).dispatchEvent("pointerdown", {
