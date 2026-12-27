@@ -1,13 +1,17 @@
 <script setup lang="ts">
-import { computed, onMounted, reactive, ref } from "vue";
+import { onMounted, ref } from "vue";
 import { useRouter } from "vue-router";
 import { ElMessage, ElMessageBox } from "element-plus";
-import { Coin, Plus, Refresh, User as UserIcon, Key, Delete, Files, Warning } from "@element-plus/icons-vue";
+import { Coin, Delete, Files, Key, Plus, Refresh, User as UserIcon, Warning } from "@element-plus/icons-vue";
 import { api, auth } from "../api";
 import type { User } from "../types";
 import { t } from "../i18n";
 import { formatBytes, formatDate } from "../format";
-import { numberInputValue } from "../numeric_input";
+import UserBatchDialog from "../components/admin-users/UserBatchDialog.vue";
+import UserCreateDialog from "../components/admin-users/UserCreateDialog.vue";
+import UserImportDialog from "../components/admin-users/UserImportDialog.vue";
+import UserQuotaDialog from "../components/admin-users/UserQuotaDialog.vue";
+import UserResetPasswordDialog from "../components/admin-users/UserResetPasswordDialog.vue";
 
 const users = ref<User[]>([]);
 const router = useRouter();
@@ -15,32 +19,15 @@ const loading = ref(false);
 const error = ref("");
 const busyId = ref<number | null>(null);
 
-const addVisible = ref(false);
-const addSaving = ref(false);
-const addForm = reactive({ username: "", password: "", role: "user" });
-
-const resetVisible = ref(false);
-const resetSaving = ref(false);
-const resetTarget = ref<User | null>(null);
-const resetPassword = ref("");
-
-const quotaVisible = ref(false);
-const quotaSaving = ref(false);
-const quotaTarget = ref<User | null>(null);
-const quotaMb = ref(0);
-
 const selectedUserIds = ref<number[]>([]);
-const passwordPlaceholder = computed(() =>
-  auth.passwordMinLength > 0 ? t("至少 {n} 位", { n: auth.passwordMinLength }) : t("请输入密码")
-);
+
+const addVisible = ref(false);
+const resetVisible = ref(false);
+const resetTarget = ref<User | null>(null);
+const quotaVisible = ref(false);
+const quotaTarget = ref<User | null>(null);
 const batchVisible = ref(false);
-const batchSaving = ref(false);
-const batchForm = reactive({
-  disabledMode: "keep" as "keep" | "enable" | "disable",
-  roleMode: "keep" as "keep" | "user" | "admin",
-  quotaMode: "keep" as "keep" | "set" | "clear",
-  quotaMb: 0,
-});
+const importVisible = ref(false);
 
 function onUserSelectionChange(rows: User[]) {
   selectedUserIds.value = rows.map((r) => r.id);
@@ -51,152 +38,12 @@ function openBatchDialog() {
     ElMessage.warning(t("请先勾选要操作的用户"));
     return;
   }
-  batchForm.disabledMode = "keep";
-  batchForm.roleMode = "keep";
-  batchForm.quotaMode = "keep";
-  batchForm.quotaMb = 0;
   batchVisible.value = true;
 }
 
-async function submitBatch() {
-  if (batchForm.disabledMode === "keep" && batchForm.roleMode === "keep" && batchForm.quotaMode === "keep") {
-    ElMessage.warning(t("没有需要修改的内容"));
-    return;
-  }
-  let batchQuotaBytes: number | null = null;
-  if (batchForm.quotaMode === "set") {
-    const mb = numberInputValue(batchForm.quotaMb);
-    if (mb === null) {
-      ElMessage.warning(t("请输入有效的配额"));
-      return;
-    }
-    if (mb < 0) {
-      ElMessage.warning(t("配额不能为负数"));
-      return;
-    }
-    batchQuotaBytes = Math.round(mb * 1024 * 1024);
-  }
-  if ((batchForm.disabledMode === "disable" || batchForm.roleMode === "user") && selectedUserIds.value.includes(auth.user?.id || -1)) {
-    try {
-      await ElMessageBox.confirm(t("选中项包含当前登录账号，禁用或降级时会被拒绝，是否继续？"), t("批量操作"), {
-        type: "warning",
-        confirmButtonText: t("继续"),
-        cancelButtonText: t("取消"),
-      });
-    } catch {
-      return;
-    }
-  }
-  batchSaving.value = true;
-  try {
-    const body: Record<string, unknown> = { ids: selectedUserIds.value };
-    if (batchForm.disabledMode !== "keep") body.disabled = batchForm.disabledMode === "disable";
-    if (batchForm.roleMode !== "keep") body.role = batchForm.roleMode;
-    if (batchForm.quotaMode === "clear") body.quota_bytes = 0;
-    else if (batchForm.quotaMode === "set" && batchQuotaBytes !== null) body.quota_bytes = batchQuotaBytes;
-    const res = await api<{ updated: number }>("/admin/users/batch", { method: "POST", body });
-    ElMessage.success(t("已更新 {n} 个用户", { n: res.updated }));
-    batchVisible.value = false;
-    selectedUserIds.value = [];
-    await load(true);
-  } catch (e: any) {
-    ElMessage.error(e?.message || t("批量更新失败"));
-  } finally {
-    batchSaving.value = false;
-  }
-}
-
-const importVisible = ref(false);
-const importSaving = ref(false);
-const importText = ref("");
-
-function openImport() {
-  importText.value = "";
-  importVisible.value = true;
-}
-
-const importExample = "username,password,role,quota_mb\nalice,change-me-now,user,512\nbob,change-me-too,admin,0";
-
-function importPreview(text: string): { names: string[]; admins: string[] } {
-  const names: string[] = [];
-  const admins: string[] = [];
-  const lines = text.replace(/\r\n/g, "\n").split("\n");
-  for (let i = 0; i < lines.length; i++) {
-    const line = lines[i].trim();
-    if (!line || line.startsWith("#")) continue;
-    const fields = line.split(",").map((s) => s.trim());
-    if (i === 0 && fields[0] && fields[0].toLowerCase() === "username") continue;
-    if (!fields[0]) continue;
-    names.push(fields[0]);
-    if ((fields[2] || "user").toLowerCase() === "admin") admins.push(fields[0]);
-  }
-  return { names, admins };
-}
-
-async function submitImport() {
-  if (!importText.value.trim()) {
-    ElMessage.warning(t("请粘贴要导入的用户数据"));
-    return;
-  }
-  const preview = importPreview(importText.value);
-  if (!preview.names.length) {
-    ElMessage.warning(t("请粘贴要导入的用户数据"));
-    return;
-  }
-  const parts = [t("将创建以下 {n} 个用户：{names}", { n: preview.names.length, names: preview.names.join(", ") })];
-  if (preview.admins.length) parts.push(t("其中管理员账号：{names}", { names: preview.admins.join(", ") }));
-  parts.push(t("确认继续？"));
-  try {
-    await ElMessageBox.confirm(parts.join(" "), t("确认导入用户"), {
-      type: preview.admins.length ? "warning" : "info",
-      confirmButtonText: t("开始导入"),
-      cancelButtonText: t("取消"),
-    });
-  } catch {
-    return;
-  }
-  importSaving.value = true;
-  try {
-    const res = await api<{ count: number }>("/admin/users/import", { method: "POST", body: { text: importText.value } });
-    ElMessage.success(t("已导入 {n} 个用户", { n: res.count }));
-    importVisible.value = false;
-    await load(true);
-  } catch (e: any) {
-    ElMessage.error(e?.message || t("批量导入失败"));
-  } finally {
-    importSaving.value = false;
-  }
-}
-
-function openQuota(u: User) {
-  quotaTarget.value = u;
-  quotaMb.value = u.quota_bytes > 0 ? Math.round((u.quota_bytes / (1024 * 1024)) * 100) / 100 : 0;
-  quotaVisible.value = true;
-}
-
-async function saveQuota() {
-  if (!quotaTarget.value) return;
-  const mb = numberInputValue(quotaMb.value);
-  if (mb === null) {
-    ElMessage.warning(t("请输入有效的配额"));
-    return;
-  }
-  if (mb < 0) {
-    ElMessage.warning(t("配额不能为负数"));
-    return;
-  }
-  quotaSaving.value = true;
-  try {
-    const quotaBytes = Math.round(mb * 1024 * 1024);
-    await api(`/admin/users/${quotaTarget.value.id}`, { method: "PATCH", body: { quota_bytes: quotaBytes } });
-    ElMessage.success(quotaBytes > 0 ? t("配额已设为 {size}", { size: formatBytes(quotaBytes) }) : t("已取消该用户的存储配额限制"));
-    quotaVisible.value = false;
-    await load(true);
-  } catch (e: any) {
-    ElMessage.error(e?.message || t("设置配额失败"));
-  } finally {
-    quotaSaving.value = false;
-  }
+function onBatchDone() {
+  selectedUserIds.value = [];
+  void load(true);
 }
 
 async function load(silent = false) {
@@ -215,63 +62,21 @@ async function load(silent = false) {
 onMounted(() => void load());
 
 function openAdd() {
-  addForm.username = "";
-  addForm.password = "";
-  addForm.role = "user";
   addVisible.value = true;
-}
-
-async function createUser() {
-  if (!addForm.username.trim() || !addForm.password) {
-    ElMessage.warning(t("请填写用户名和密码"));
-    return;
-  }
-  if (auth.passwordMinLength > 0 && addForm.password.length < auth.passwordMinLength) {
-    ElMessage.warning(t("密码至少需要 {n} 位", { n: auth.passwordMinLength }));
-    return;
-  }
-  addSaving.value = true;
-  try {
-    await api("/admin/users", {
-      method: "POST",
-      body: { username: addForm.username.trim(), password: addForm.password, role: addForm.role },
-    });
-    ElMessage.success(t("用户已创建"));
-    addVisible.value = false;
-    await load(true);
-  } catch (e: any) {
-    ElMessage.error(e?.message || t("创建失败"));
-  } finally {
-    addSaving.value = false;
-  }
 }
 
 function openReset(u: User) {
   resetTarget.value = u;
-  resetPassword.value = "";
   resetVisible.value = true;
 }
 
-async function saveReset() {
-  if (!resetTarget.value) return;
-  if (!resetPassword.value) {
-    ElMessage.warning(t("请输入新密码"));
-    return;
-  }
-  if (auth.passwordMinLength > 0 && resetPassword.value.length < auth.passwordMinLength) {
-    ElMessage.warning(t("密码至少需要 {n} 位", { n: auth.passwordMinLength }));
-    return;
-  }
-  resetSaving.value = true;
-  try {
-    await api(`/admin/users/${resetTarget.value.id}`, { method: "PATCH", body: { password: resetPassword.value } });
-    ElMessage.success(t("密码已重置"));
-    resetVisible.value = false;
-  } catch (e: any) {
-    ElMessage.error(e?.message || t("重置失败"));
-  } finally {
-    resetSaving.value = false;
-  }
+function openQuota(u: User) {
+  quotaTarget.value = u;
+  quotaVisible.value = true;
+}
+
+function openImport() {
+  importVisible.value = true;
 }
 
 async function patchUser(u: User, body: Record<string, unknown>, okMessage: string) {
@@ -512,161 +317,15 @@ async function forceLogout(u: User) {
       </div>
     </section>
 
-    <el-dialog v-model="batchVisible" :title="t('批量编辑用户')" width="min(520px, 96vw)">
-      <p class="batch-tip">{{ t("将对选中的 {n} 个用户应用以下修改。", { n: selectedUserIds.length }) }}</p>
-      <el-form label-position="top">
-        <el-form-item :label="t('账号状态')">
-          <el-radio-group v-model="batchForm.disabledMode">
-            <el-radio-button value="keep">{{ t("不修改") }}</el-radio-button>
-            <el-radio-button value="enable">{{ t("启用") }}</el-radio-button>
-            <el-radio-button value="disable">{{ t("禁用") }}</el-radio-button>
-          </el-radio-group>
-        </el-form-item>
-        <el-form-item :label="t('角色')">
-          <el-radio-group v-model="batchForm.roleMode">
-            <el-radio-button value="keep">{{ t("不修改") }}</el-radio-button>
-            <el-radio-button value="user">{{ t("玩家") }}</el-radio-button>
-            <el-radio-button value="admin">{{ t("管理员") }}</el-radio-button>
-          </el-radio-group>
-        </el-form-item>
-        <el-form-item :label="t('存储配额')">
-          <el-radio-group v-model="batchForm.quotaMode">
-            <el-radio-button value="keep">{{ t("不修改") }}</el-radio-button>
-            <el-radio-button value="set">{{ t("设为") }}</el-radio-button>
-            <el-radio-button value="clear">{{ t("不限") }}</el-radio-button>
-          </el-radio-group>
-          <el-input-number
-            v-if="batchForm.quotaMode === 'set'"
-            v-model="batchForm.quotaMb"
-            :min="0"
-            :precision="2"
-            style="margin-left: 10px"
-          />
-          <span v-if="batchForm.quotaMode === 'set'" style="margin-left: 6px; color: var(--muted)">MB</span>
-        </el-form-item>
-      </el-form>
-      <template #footer>
-        <el-button @click="batchVisible = false">{{ t("取消") }}</el-button>
-        <el-button type="primary" :loading="batchSaving" @click="submitBatch">{{ t("应用修改") }}</el-button>
-      </template>
-    </el-dialog>
-
-    <el-dialog v-model="importVisible" :title="t('批量导入用户')" width="min(560px, 96vw)">
-      <p class="batch-tip">
-        {{ t("每行一个用户：username,password,role,quota_mb。role 可省略（默认 user），quota_mb 为 0 或省略表示不限。首行表头可保留。") }}
-      </p>
-      <details class="import-example">
-        <summary>{{ t("查看示例") }}</summary>
-        <pre>{{ importExample }}</pre>
-      </details>
-      <el-input v-model="importText" type="textarea" :rows="10" spellcheck="false" placeholder="username,password,role,quota_mb" />
-      <template #footer>
-        <el-button @click="importVisible = false">{{ t("取消") }}</el-button>
-        <el-button type="primary" :loading="importSaving" @click="submitImport">{{ t("开始导入") }}</el-button>
-      </template>
-    </el-dialog>
-
-    <el-dialog v-model="addVisible" :title="t('新建用户')" width="min(440px, 94vw)">
-      <el-form label-position="top" @submit.prevent>
-        <el-form-item :label="t('用户名')">
-          <el-input v-model="addForm.username" :placeholder="t('3-32 位字母、数字、下划线、横线或点')" maxlength="32" autocomplete="off" />
-        </el-form-item>
-        <el-form-item :label="t('初始密码')">
-          <el-input
-            v-model="addForm.password"
-            type="password"
-            show-password
-            :placeholder="passwordPlaceholder"
-            autocomplete="new-password"
-          />
-        </el-form-item>
-        <el-form-item :label="t('角色')">
-          <el-radio-group v-model="addForm.role">
-            <el-radio-button value="user">{{ t("玩家") }}</el-radio-button>
-            <el-radio-button value="admin">{{ t("管理员") }}</el-radio-button>
-          </el-radio-group>
-        </el-form-item>
-      </el-form>
-      <p class="dialog-hint">
-        {{ t("玩家可以查看游戏库、运行游戏并管理自己的存档；管理员还可以扫描 / 登记游戏、编辑游戏信息和管理用户。") }}
-      </p>
-      <template #footer>
-        <el-button @click="addVisible = false">{{ t("取消") }}</el-button>
-        <el-button type="primary" :loading="addSaving" @click="createUser">{{ t("创建用户") }}</el-button>
-      </template>
-    </el-dialog>
-
-    <el-dialog v-model="quotaVisible" :title="`${t('存档配额')} · ${quotaTarget?.username || ''}`" width="min(420px, 94vw)">
-      <el-form label-position="top" @submit.prevent>
-        <el-form-item :label="t('配额上限（MB，0 表示不限制）')">
-          <el-input-number
-            v-model="quotaMb"
-            :min="0"
-            :max="1048576"
-            :step="64"
-            :precision="0"
-            controls-position="right"
-            style="width: 100%"
-          />
-        </el-form-item>
-      </el-form>
-      <p class="dialog-hint">
-        {{
-          t("当前已用 {n}（{c} 个云端存档）。超出配额后，游戏内新存档、导入与历史恢复会被拒绝；已有存档与快照不受影响。", {
-            n: formatBytes(quotaTarget?.save_bytes || 0),
-            c: quotaTarget?.save_count || 0,
-          })
-        }}
-      </p>
-      <div v-if="quotaTarget" class="usage-breakdown">
-        <div>
-          <span>{{ t("历史版本") }}</span><strong
-            >{{ quotaTarget.revision_count || 0 }} · {{ formatBytes(quotaTarget.revision_bytes || 0) }}</strong
-          >
-        </div>
-        <div>
-          <span>{{ t("存档快照") }}</span><strong
-            >{{ quotaTarget.snapshot_count || 0 }} · {{ formatBytes(quotaTarget.snapshot_bytes || 0) }}</strong
-          >
-        </div>
-        <div>
-          <span>{{ t("插件存储") }}</span><strong
-            >{{ quotaTarget.plugin_count || 0 }} · {{ formatBytes(quotaTarget.plugin_bytes || 0) }}</strong
-          >
-        </div>
-        <div class="total">
-          <span>{{ t("逻辑占用合计") }}</span><strong>{{ formatBytes(quotaTarget.total_bytes || 0) }}</strong>
-        </div>
-      </div>
-      <template #footer>
-        <el-button @click="quotaVisible = false">{{ t("取消") }}</el-button>
-        <el-button type="primary" :loading="quotaSaving" @click="saveQuota">{{ t("保存配额") }}</el-button>
-      </template>
-    </el-dialog>
-
-    <el-dialog v-model="resetVisible" :title="`${t('重置密码')} · ${resetTarget?.username || ''}`" width="min(420px, 94vw)">
-      <el-form label-position="top" @submit.prevent>
-        <el-form-item :label="t('新密码')">
-          <el-input v-model="resetPassword" type="password" show-password :placeholder="passwordPlaceholder" autocomplete="new-password" />
-        </el-form-item>
-      </el-form>
-      <p class="dialog-hint">
-        {{ t("重置密码后，该用户在所有设备上的管理器登录会话与游戏运行会话都会被立即退出，需要使用新密码重新登录。") }}
-      </p>
-      <template #footer>
-        <el-button @click="resetVisible = false">{{ t("取消") }}</el-button>
-        <el-button type="primary" :loading="resetSaving" @click="saveReset">{{ t("保存新密码") }}</el-button>
-      </template>
-    </el-dialog>
+    <UserBatchDialog v-model="batchVisible" :selected-ids="selectedUserIds" :self-id="auth.user?.id" @done="onBatchDone" />
+    <UserImportDialog v-model="importVisible" @done="load(true)" />
+    <UserCreateDialog v-model="addVisible" @saved="load(true)" />
+    <UserQuotaDialog v-model="quotaVisible" :target="quotaTarget" @saved="load(true)" />
+    <UserResetPasswordDialog v-model="resetVisible" :target="resetTarget" />
   </div>
 </template>
 
 <style scoped>
-.batch-tip {
-  margin: 0 0 12px;
-  color: var(--muted);
-  line-height: 1.6;
-}
 .head-actions {
   display: flex;
   align-items: center;
@@ -760,12 +419,6 @@ async function forceLogout(u: User) {
   background: var(--danger-soft);
   border: 1px solid var(--danger-border);
 }
-.dialog-hint {
-  margin: 2px 0 0;
-  color: var(--muted);
-  font-size: 12.5px;
-  line-height: 1.7;
-}
 .quota-used {
   font-size: 12.5px;
   font-weight: 600;
@@ -779,52 +432,6 @@ async function forceLogout(u: User) {
   margin-top: 2px;
   color: var(--faint);
   font-size: 11.5px;
-}
-.usage-breakdown {
-  display: flex;
-  flex-direction: column;
-  gap: 7px;
-  margin-top: 12px;
-  padding: 11px 12px;
-  border: 1px solid var(--line);
-  border-radius: 10px;
-  background: var(--surface-sunken);
-}
-.usage-breakdown > div {
-  display: flex;
-  justify-content: space-between;
-  gap: 10px;
-  color: var(--muted);
-  font-size: 12px;
-}
-.usage-breakdown strong {
-  color: var(--text);
-  font-weight: 600;
-}
-.usage-breakdown .total {
-  padding-top: 7px;
-  border-top: 1px solid var(--line);
-  color: var(--text);
-}
-.import-example {
-  margin-bottom: 10px;
-  color: var(--muted);
-  font-size: 12px;
-}
-.import-example summary {
-  cursor: pointer;
-  user-select: none;
-}
-.import-example pre {
-  margin: 8px 0 0;
-  padding: 10px 12px;
-  overflow-x: auto;
-  border: 1px solid var(--line);
-  border-radius: 8px;
-  background: var(--surface-sunken);
-  color: var(--text);
-  font-size: 12px;
-  line-height: 1.5;
 }
 .empty-box.small {
   padding: 36px 18px;
