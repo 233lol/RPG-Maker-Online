@@ -57,7 +57,7 @@ type App struct {
 	healthJobsMu           sync.Mutex
 	healthJobs             map[string]*gameHealthJob
 	uploadSessionMu        sync.Mutex
-	uploadSessionLocks     map[string]*sync.Mutex
+	uploadSessionLocks     map[string]*uploadSessionLock
 	maintenanceMu          sync.Mutex
 	jobWG                  sync.WaitGroup
 	restoreEpoch           atomic.Uint64

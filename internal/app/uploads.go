@@ -92,19 +92,36 @@ func (s *Store) AdvanceUploadSessionReceived(id string, expected, received int64
 	return n > 0, nil
 }
 
+type uploadSessionLock struct {
+	mu   sync.Mutex
+	refs int
+}
+
+// lockUploadSession serializes chunk writes/finalization for one upload
+// session. The per-session mutex is reference counted and removed from the map
+// once no request is waiting on it, keeping memory bounded over time.
 func (a *App) lockUploadSession(id string) func() {
 	a.uploadSessionMu.Lock()
 	if a.uploadSessionLocks == nil {
-		a.uploadSessionLocks = map[string]*sync.Mutex{}
+		a.uploadSessionLocks = map[string]*uploadSessionLock{}
 	}
-	mu := a.uploadSessionLocks[id]
-	if mu == nil {
-		mu = &sync.Mutex{}
-		a.uploadSessionLocks[id] = mu
+	lock := a.uploadSessionLocks[id]
+	if lock == nil {
+		lock = &uploadSessionLock{}
+		a.uploadSessionLocks[id] = lock
 	}
+	lock.refs++
 	a.uploadSessionMu.Unlock()
-	mu.Lock()
-	return mu.Unlock
+	lock.mu.Lock()
+	return func() {
+		lock.mu.Unlock()
+		a.uploadSessionMu.Lock()
+		lock.refs--
+		if lock.refs == 0 && a.uploadSessionLocks[id] == lock {
+			delete(a.uploadSessionLocks, id)
+		}
+		a.uploadSessionMu.Unlock()
+	}
 }
 
 func (s *Store) DeleteUploadSession(id string) error {
@@ -151,6 +168,9 @@ func (a *App) cleanupExpiredUploads() {
 
 func (a *App) handleRuntimeUploads(w http.ResponseWriter, r *http.Request, g Game, u User, rest string) {
 	if r.Method == http.MethodPost && rest == "uploads" {
+		if a.rejectDisabledSaves(w, g) {
+			return
+		}
 		a.cleanupExpiredUploads()
 		var req struct {
 			Name        string `json:"name"`
@@ -167,8 +187,12 @@ func (a *App) handleRuntimeUploads(w http.ResponseWriter, r *http.Request, g Gam
 			writeError(w, 400, "非法存档文件名")
 			return
 		}
-		if req.BaseVersion < 0 || req.TotalSize < 0 || req.TotalSize > a.cfg.MaxSaveBytes {
+		maxSave := a.gameMaxSaveBytes(g)
+		if req.BaseVersion < 0 || req.TotalSize < 0 || req.TotalSize > maxSave {
 			writeError(w, 400, "无效的上传参数")
+			return
+		}
+		if !a.checkDiskSpace(w, a.cfg.DataDir, req.TotalSize) {
 			return
 		}
 		encoding := strings.ToLower(strings.TrimSpace(req.Encoding))
@@ -306,24 +330,32 @@ func (a *App) handleRuntimeUploads(w http.ResponseWriter, r *http.Request, g Gam
 	_ = a.store.DeleteUploadSession(id)
 	_ = os.Remove(partPath)
 	if session.Encoding == "gzip" {
+		maxSave := a.gameMaxSaveBytes(g)
 		zr, err := gzip.NewReader(bytes.NewReader(data))
 		if err != nil {
 			writeError(w, 400, "无效的压缩存档数据")
 			return
 		}
-		decoded, readErr := io.ReadAll(io.LimitReader(zr, a.cfg.MaxSaveBytes+1))
+		decoded, readErr := io.ReadAll(io.LimitReader(zr, maxSave+1))
 		_ = zr.Close()
 		if readErr != nil {
 			writeError(w, 400, "无效的压缩存档数据")
 			return
 		}
-		if int64(len(decoded)) > a.cfg.MaxSaveBytes {
+		if int64(len(decoded)) > maxSave {
 			writeError(w, 413, "存档文件超过大小限制")
 			return
 		}
 		data = decoded
 	}
-	meta, putErr := a.store.PutSaveFile(u.ID, g.ID, session.Name, data, sha256bytes(data), session.BaseVersion, session.Reason, a.cfg.HistoryKeep)
+	if int64(len(data)) > a.gameMaxSaveBytes(g) {
+		writeError(w, 413, "存档文件超过大小限制")
+		return
+	}
+	if !a.checkDiskSpace(w, a.cfg.DataDir, int64(len(data))) {
+		return
+	}
+	meta, putErr := a.store.PutSaveFile(u.ID, g.ID, session.Name, data, sha256bytes(data), session.BaseVersion, session.Reason, a.gameHistoryKeep(g))
 	if errors.Is(putErr, errConflict) {
 		cur, del, _ := a.store.CurrentSaveVersion(u.ID, g.ID, session.Name)
 		writeJSON(w, 409, map[string]any{"error": "conflict", "code": "SAVE_CONFLICT", "version": cur, "deleted": del})
