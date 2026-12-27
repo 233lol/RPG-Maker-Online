@@ -7,51 +7,23 @@
 ├─ main.go / embed.go                  入口与 go:embed（注入管理端、运行时与内置作弊 UI）
 ├─ internal/
 │  ├─ app/                             主应用包（业务源码与测试）
-│  │  ├─ server.go / config.go / client_ip.go     入口、配置、Host 路由、SPA 服务与客户端 IP 解析
-│  │  ├─ store.go                                 核心存储、SQLite/PostgreSQL 连接、用户与内容块
+│  │  ├─ server.go / run.go / config.go / config_flags.go / client_ip.go   入口、配置加载与校验、Host/路径路由、SPA 服务与客户端 IP 解析
+│  │  ├─ store.go / store_postgres.go / store_auth.go / store_games.go / store_saves.go / store_events.go / store_archive_uploads.go   核心存储、数据库连接与按领域拆分的查询
 │  │  ├─ migrations.go                            版本化数据库迁移（schema_migrations 表与有序迁移列表）
-│  │  ├─ store_postgres.go                        PostgreSQL 驱动、? 占位符转换与 DDL 适配
-│  │  ├─ backup.go                                在线备份/恢复、自动备份、S3 异地备份与状态
-│  │  ├─ backup_cross.go                          PostgreSQL ↔ SQLite 备份逻辑导出/导入
-│  │  ├─ pack_verify.go                           `rmo pack verify` 完整性校验
-│  │  ├─ store_auth.go                            管理器会话、启动票据与运行会话
-│  │  ├─ store_games.go                           游戏登记、访问权限与用户游戏状态
-│  │  ├─ store_saves.go                           存档版本、历史、快照文件与配额
-│  │  ├─ store_events.go                          运行诊断、保留期清理辅助
-│  │  ├─ auth.go                                  密码、登录/注册/登出、Cookie 与注册限流
-│  │  ├─ admin_users.go                           管理员用户管理、批量导入与配额
-│  │  ├─ game_urls.go                             管理器/游戏访问地址与 Cookie 路径推导
-│  │  ├─ totp.go                                  可选 TOTP 两步验证、恢复码与登录挑战
-│  │  ├─ games.go                                 MV/MZ 扫描、元数据、登记、刷新
-│  │  ├─ api.go                                   管理器核心 API、游戏详情/图标/启动
-│  │  ├─ api_saves.go                             存档列表、导入导出、zip 解析与下载
-│  │  ├─ api_admin.go                             管理员 API、备份恢复与游戏批量管理
-│  │  ├─ runtime.go                               运行时 API（存档同步、事件、存储等）
-│  │  ├─ runtime_html.go                          HTML 注入、路径模式 CSS/URL 重写与 MIME
-│  │  ├─ runtime_host.go                          游戏宿主入口、HTML 响应与作弊注入
-│  │  ├─ runtime_boot.go                          启动包 ETag/缓存构建与 boot.js 输出
-│  │  ├─ runtime_static.go                        游戏静态资源、作弊文件与运行时鉴权
-│  │  ├─ game_storage.go                         游戏文件存储抽象、本地 os.Root 实现与存储身份
-│  │  ├─ local_path.go                           本地/SMB UNC 路径别名（实现位于 internal/localpath）
-│  │  ├─ s3.go                                    S3 客户端、缓存、范围读取与对象存储实现
-│  │  ├─ s3_stats.go                              S3 请求/字节/缓存统计与管理员诊断
-│  │  ├─ s3_upload.go                             本地游戏上传到 S3、校验切换与存储检查
-│  │  ├─ singleflight.go                          同 key 并发请求合并
-│  │  ├─ save_zip.go                              流式 zip 导出与内容块读取
-│  │  ├─ saves_meta.go                            MV/MZ 存档解码（LZString/zlib）与槽位摘要
-│  │  ├─ reviews.go                          游戏评分/评价模型、统计与 API
-│  │  ├─ announcements.go                    站点公告模型与管理员/玩家 API
-│  │  ├─ overview.go                         管理概览统计与仪表盘 API
-│  │  ├─ snapshots.go                        整包存档快照（创建/下载/回滚/删除/锁定）与 API
-│  │  ├─ savediff.go                         历史版本与快照差异对比
-│  │  ├─ runtime_prefs.go                    每用户+游戏的运行时偏好存储与 API
-│  │  ├─ compat.go                           缺失模块兼容诊断与单游戏运行配置
-│  │  ├─ batch_ops.go                        存档/快照批量删除与导出
-│  │  ├─ local_import.go                     原目录 save/ 只读导入
-│  │  ├─ security_headers.go                 统一安全响应头（CSP / HSTS / Permissions-Policy）
-│  │  ├─ logging.go / observability.go / metrics.go  结构化日志、访问日志与 Prometheus 指标
-│  │  ├─ app_test.go / saves_meta_test.go   Go 单元/集成测试
-│  └─ packfmt / savemeta / backupcrypto / otp / clientip / localpath / diskfree / quickack / singleflight / lrucache / ratelimit / gamequery
+│  │  ├─ backup.go / backup_cross.go / store_settings.go   在线备份/恢复、自动备份、S3 异地备份与 PostgreSQL↔SQLite 导出导入
+│  │  ├─ auth.go / totp.go / groups.go / admin_users.go   密码、登录/注册、Cookie、TOTP 两步验证、分组与管理员用户管理
+│  │  ├─ games.go / games_scan.go / games_register.go / game_sources.go / game_tags.go / game_catalog.go / game_access.go   扫描、登记、元数据、标签、目录导入与访问权限
+│  │  ├─ game_upload.go / game_upload_session.go / game_archive.go / game_pack.go / pack_*.go / game_download.go   压缩包上传/转换、.rmopk 构建与校验
+│  │  ├─ game_storage.go / primary_storage.go / primary_cache*.go / primary_replace.go / s3*.go / smb.go   本地/SMB/S3/主存储抽象、缓存与上传切换
+│  │  ├─ game_content.go / game_content_backups.go / game_health*.go / game_trash.go / game_scan_*.go   内容版本、健康检查、回收站与扫描任务
+│  │  ├─ runtime.go / runtime_host.go / runtime_static.go / runtime_html.go / runtime_boot.go / runtime_prefs.go / uploads.go   运行时 API、静态代理、启动包、偏好与分片上传
+│  │  ├─ api.go / api_saves.go / api_admin.go / admin_user_saves.go / admin_tasks.go / admin_game_query*.go   管理器与管理员 HTTP API
+│  │  ├─ snapshots.go / snapshots_api.go / savediff.go / save_zip.go / saves_meta.go / batch_ops.go   存档快照、历史差异、导出导入与批量操作
+│  │  ├─ reviews.go / announcements.go / overview.go / stats.go / usage.go / covers.go / dlsite_images.go / metadata.go   社区、统计、封面与元数据
+│  │  ├─ security_headers.go / secrets.go / compat.go / disk_guard.go / maintenance.go / audit.go / errors_i18n.go   安全头、凭据加密、兼容策略、磁盘保护、维护任务、审计与错误本地化
+│  │  ├─ logging.go / observability.go / metrics.go   结构化日志、访问日志与 Prometheus 指标
+│  │  └─ app_test.go 等 *_test.go                  Go 单元/集成测试与基准
+│  ├─ packfmt / savemeta / backupcrypto / otp / clientip / localpath / diskfree / quickack / singleflight / lrucache / ratelimit / gamequery / gamemeta
 ├─ web/
 │  ├─ admin/                           Vue 3 + Element Plus 管理端
 │  │  └─ public/                       manifest、Service Worker、PWA 图标
@@ -59,11 +31,12 @@
 ├─ third_party/cheat-ui/               Git 子模块：Cheat UI 源码与构建产物来源
 ├─ scripts/
 │  ├─ gen-icons.ps1                    重新生成 PWA 图标的脚本
-│  └─ build-cheat.mjs                  构建子模块作弊 UI 资源的脚本
+│  ├─ build-cheat.mjs                  构建子模块作弊 UI 资源的脚本
+│  └─ check-go-coverage.mjs            Go 覆盖率门槛检查脚本
 ├─ tests/e2e/                          Playwright-core 回归脚本（common.mjs 公共浏览器/登录/截图辅助，process.mjs 服务等待辅助）
-├─ build.ps1                           Windows 一键构建脚本（子模块、依赖、构建、测试、exe）
+├─ build.ps1                           Windows 一键构建脚本（子模块、依赖、typecheck/构建、测试、exe）
 ├─ build.sh                            POSIX 构建脚本（Linux / macOS / WSL / Git Bash，可交叉编译）
-├─ docs/                              按主题拆分的文档（功能详情、配置/存储、运行时、部署安全、测试、开发）
+├─ docs/                               按主题拆分的文档（功能详情、配置/存储、运行时、部署安全、测试、开发、API）
 ├─ Dockerfile / .dockerignore          多阶段构建镜像（前端/运行时/作弊 UI + Go 二进制，非 root 运行）
 ├─ deploy/                             systemd 单元与 Caddy / Nginx 反向代理示例
 └─ package.json                        根构建脚本（pnpm）

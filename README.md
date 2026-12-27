@@ -58,6 +58,6 @@ $env:RMO_LIBRARY_ROOTS = "C:\Games"
 | [压缩包格式规范](docs/PACK_FORMAT.md) | `.rmopk` 二进制布局、打包规则、转换性能与 S3 基准 |
 | [部署、安全与已知限制](docs/operations.md) | 生产部署示例、安全说明、已知限制 |
 | [测试与性能基准](docs/testing.md) | 测试命令、CI 覆盖、基准与 pprof 剖析 |
-| [HTTP API 参考](api.md) | 管理器与运行时接口约定、错误格式、主要端点速查 |
+| [HTTP API 参考](docs/api.md) | 管理器与运行时接口约定、错误格式、主要端点速查 |
 | [开发、目录结构与后续方向](docs/development.md) | 代码目录结构、内部包与后续可扩展方向 |
 
