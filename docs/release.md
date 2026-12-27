@@ -49,16 +49,20 @@ Windows 使用 `.\build.ps1`，支持相同的 `RMO_VERSION`、`RMO_COMMIT`、`R
 ```bash
 # 默认构建并打包 Linux + Windows amd64 x86-64-v3 安装包到 dist/，
 # 同时生成 checksums.txt（Linux 归档中的 rmo 具有 0755 可执行权限）
+# 默认只执行 pnpm run check，不跑 Go 测试
 pnpm run package
 
+# 需要时额外运行 Go 测试
+pnpm run package -- --with-tests
+
 # 自定义目标与输出目录；首次运行已执行过 pnpm run check 时可跳过检查加速打包
-pnpm run package -- --targets "linux/amd64/v3,windows/amd64/v3" --output dist --skip-check --skip-tests
+pnpm run package -- --targets "linux/amd64/v3,windows/amd64/v3" --output dist --skip-check
 
 # 指定版本信息
 RMO_VERSION=1.2.3 pnpm run package
 ```
 
-支持的参数：`--targets <os/arch[/goamd64],...>`（默认 `linux/amd64/v3,windows/amd64/v3`，也可用环境变量 `RMO_TARGETS`）、`--output <dir>`（默认 `dist`，也可用 `RMO_OUT_DIR`）、`--skip-check`、`--skip-tests`。版本元数据仍由 `RMO_VERSION` / `RMO_COMMIT` / `RMO_BUILD_TIME` 控制。
+支持的参数：`--targets <os/arch[/goamd64],...>`（默认 `linux/amd64/v3,windows/amd64/v3`，也可用环境变量 `RMO_TARGETS`）、`--output <dir>`（默认 `dist`，也可用 `RMO_OUT_DIR`）、`--skip-check`、`--with-tests`（默认跳过 Go 测试）。版本元数据仍由 `RMO_VERSION` / `RMO_COMMIT` / `RMO_BUILD_TIME` 控制。
 
 ## 手动打包发布归档（可选）
 

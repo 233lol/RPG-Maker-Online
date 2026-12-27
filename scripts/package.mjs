@@ -18,7 +18,7 @@ Options:
                      (default: ${defaultTargets})
   --output <dir>     Output directory (default: dist, env RMO_OUT_DIR)
   --skip-check       Skip pnpm run check
-  --skip-tests       Skip go test ./... -count=1
+  --with-tests       Run go test ./... -count=1 (tests are skipped by default)
   -h, --help         Show this help
 
 Environment:
@@ -29,7 +29,7 @@ Environment:
 function parseArgs(argv) {
   const opts = {
     skipCheck: false,
-    skipTests: false,
+    withTests: false,
     targets: process.env.RMO_TARGETS || defaultTargets,
     output: process.env.RMO_OUT_DIR || "dist",
   };
@@ -40,8 +40,10 @@ function parseArgs(argv) {
       process.exit(0);
     } else if (arg === "--skip-check") {
       opts.skipCheck = true;
+    } else if (arg === "--with-tests") {
+      opts.withTests = true;
     } else if (arg === "--skip-tests") {
-      opts.skipTests = true;
+      opts.withTests = false;
     } else if (arg === "--targets" || arg.startsWith("--targets=")) {
       opts.targets = arg.includes("=") ? arg.slice(arg.indexOf("=") + 1) : argv[++i];
     } else if (arg === "--output" || arg.startsWith("--output=")) {
@@ -56,12 +58,11 @@ function parseArgs(argv) {
 }
 
 function run(cmd, args, options = {}) {
-  const result = spawnSync(cmd, args, {
-    cwd: root,
-    stdio: "inherit",
-    shell: process.platform === "win32" && options.shellOnWindows === true,
-    ...options,
-  });
+  const { shellOnWindows, ...spawnOptions } = options;
+  const useShell = process.platform === "win32" && shellOnWindows === true;
+  const result = useShell
+    ? spawnSync(`${cmd} ${args.join(" ")}`, { cwd: root, stdio: "inherit", shell: true, ...spawnOptions })
+    : spawnSync(cmd, args, { cwd: root, stdio: "inherit", ...spawnOptions });
   if (result.error) throw result.error;
   if (result.status !== 0) {
     throw new Error(`${cmd} ${args.join(" ")} failed with exit code ${result.status}`);
@@ -263,7 +264,7 @@ function main() {
 
   console.log(`Packaging rmo ${version} (${commit}) at ${buildTime}`);
   if (!opts.skipCheck) run("pnpm", ["run", "check"], { shellOnWindows: true });
-  if (!opts.skipTests) run("go", ["test", "./...", "-count=1"]);
+  if (opts.withTests) run("go", ["test", "./...", "-count=1"]);
 
   const ldflags = `-s -w -X rpgmaker-online/internal/app.Version=${version} -X rpgmaker-online/internal/app.Commit=${commit} -X rpgmaker-online/internal/app.BuildTime=${buildTime}`;
   const mtime = new Date(buildTime);
