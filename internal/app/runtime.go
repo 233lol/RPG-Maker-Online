@@ -264,6 +264,9 @@ func (a *App) handleRuntimeAPI(w http.ResponseWriter, r *http.Request, g Game) {
 		writeError(w, 400, "非法存档文件名")
 		return
 	}
+	if r.Method != http.MethodGet && r.Method != http.MethodHead && a.rejectDisabledSaves(w, g) {
+		return
+	}
 	switch r.Method {
 	case http.MethodGet:
 		f, err := a.store.GetSaveFileByName(u.ID, g.ID, name)
@@ -277,10 +280,6 @@ func (a *App) handleRuntimeAPI(w http.ResponseWriter, r *http.Request, g Game) {
 		w.WriteHeader(200)
 		_, _ = w.Write(f.Data)
 	case http.MethodPut, http.MethodPost:
-		if a.gameSavesDisabled(g) {
-			writeError(w, 403, "该游戏已禁用存档")
-			return
-		}
 		base, ok := parseBaseVersion(r)
 		if !ok {
 			writeError(w, 400, "缺少或无效的 X-RMO-Base-Version")

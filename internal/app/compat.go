@@ -130,6 +130,16 @@ func (a *App) gameSavesDisabled(g Game) bool {
 	return parseRuntimeConfig(g.RuntimeConfig).DisableSaves
 }
 
+// rejectDisabledSaves writes a 403 response when the game's save policy
+// disables save mutations. It returns true when the request was rejected.
+func (a *App) rejectDisabledSaves(w http.ResponseWriter, g Game) bool {
+	if !a.gameSavesDisabled(g) {
+		return false
+	}
+	writeError(w, 403, "该游戏已禁用存档")
+	return true
+}
+
 // gameHistoryKeep returns how many save revisions to keep for g, honoring the
 // per-game history_keep override when set.
 func (a *App) gameHistoryKeep(g Game) int {

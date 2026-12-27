@@ -26,6 +26,9 @@ func (a *App) handleSaves(w http.ResponseWriter, r *http.Request, gameID int64, 
 	if !a.mutationAllowed(w, r) {
 		return
 	}
+	if r.Method != http.MethodGet && r.Method != http.MethodHead && a.rejectDisabledSaves(w, game) {
+		return
+	}
 
 	// /saves
 	if len(parts) == 0 || parts[0] == "" {

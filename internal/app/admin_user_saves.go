@@ -110,6 +110,9 @@ func (a *App) handleAdminUserSaves(w http.ResponseWriter, r *http.Request, uid, 
 	}
 	detailPrefix := fmt.Sprintf("用户 %s / 游戏 %s", target.Username, game.Name)
 	if parts[0] == "batch-delete" && len(parts) == 1 && r.Method == http.MethodPost {
+		if a.rejectDisabledSaves(w, game) {
+			return
+		}
 		var req struct {
 			IDs []int64 `json:"ids"`
 		}
@@ -159,6 +162,9 @@ func (a *App) handleAdminUserSaves(w http.ResponseWriter, r *http.Request, uid, 
 	if len(parts) == 1 {
 		if r.Method != http.MethodDelete {
 			writeError(w, 405, "method not allowed")
+			return
+		}
+		if a.rejectDisabledSaves(w, game) {
 			return
 		}
 		meta, err := a.store.DeleteSaveFile(uid, gid, f.Name, f.Version)
