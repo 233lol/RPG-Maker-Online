@@ -200,10 +200,7 @@ func (a *App) handleRuntimeUploads(w http.ResponseWriter, r *http.Request, g Gam
 			writeError(w, 400, "不支持的上传编码")
 			return
 		}
-		reason := strings.TrimSpace(req.Reason)
-		if len(reason) > 32 {
-			reason = reason[:32]
-		}
+		reason := truncateUTF8(strings.TrimSpace(req.Reason), 32)
 		if reason == "" {
 			reason = "game"
 		}

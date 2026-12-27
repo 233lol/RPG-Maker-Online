@@ -28,14 +28,14 @@ const (
 )
 
 func truncateUTF8(s string, max int) string {
-	if len(s) <= max {
-		return s
+	if max <= 0 {
+		return ""
 	}
 	r := []rune(s)
-	if len(r) > max {
-		r = r[:max]
+	if len(r) <= max {
+		return s
 	}
-	return string(r)
+	return string(r[:max])
 }
 
 // AddAudit appends an audit entry and keeps the log bounded to at most

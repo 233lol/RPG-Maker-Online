@@ -16,6 +16,31 @@ func (f metadataRoundTripFunc) RoundTrip(r *http.Request) (*http.Response, error
 	return f(r)
 }
 
+func TestGameTextLimitsCountRunes(t *testing.T) {
+	env := newTestEnv(t)
+	env.setupAndRegister()
+	path := "/api/v1/games/" + jsonNumber(env.game.ID)
+	patch := func(fields map[string]any) *http.Response {
+		return env.request(http.MethodPatch, "localhost", path, jsonBody(t, fields), []*http.Cookie{env.cookie}, extraJSONHeaders)
+	}
+	name120 := strings.Repeat("游", 120)
+	res := patch(map[string]any{"name": name120, "description": strings.Repeat("简", 2000), "tags": strings.Repeat("签", 200)})
+	if res.StatusCode != 200 {
+		t.Fatalf("120-rune name patch status=%d body=%s", res.StatusCode, readBody(t, res))
+	}
+	res.Body.Close()
+	res = patch(map[string]any{"name": strings.Repeat("游", 121)})
+	if res.StatusCode != 400 {
+		t.Fatalf("121-rune name status=%d body=%s", res.StatusCode, readBody(t, res))
+	}
+	res.Body.Close()
+	res = patch(map[string]any{"description": strings.Repeat("简", 2001)})
+	if res.StatusCode != 400 {
+		t.Fatalf("2001-rune description status=%d body=%s", res.StatusCode, readBody(t, res))
+	}
+	res.Body.Close()
+}
+
 func TestGameMetadataFieldsUpdateAndFetch(t *testing.T) {
 	env := newTestEnv(t)
 	env.setupAndRegister()

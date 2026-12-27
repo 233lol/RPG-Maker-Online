@@ -13,6 +13,7 @@ import (
 	"strconv"
 	"strings"
 	"time"
+	"unicode/utf8"
 
 	"rpgmaker-online/internal/gamemeta"
 )
@@ -238,49 +239,49 @@ func (a *App) handleGameRoot(w http.ResponseWriter, r *http.Request, id int64) {
 		}
 		if req.Name != nil {
 			g.Name = strings.TrimSpace(*req.Name)
-			if g.Name == "" || len(g.Name) > 120 {
+			if g.Name == "" || utf8.RuneCountInString(g.Name) > 120 {
 				writeError(w, 400, "游戏名称需为 1-120 个字符")
 				return
 			}
 		}
 		if req.Description != nil {
 			g.Description = strings.TrimSpace(*req.Description)
-			if len(g.Description) > 2000 {
+			if utf8.RuneCountInString(g.Description) > 2000 {
 				writeError(w, 400, "简介太长")
 				return
 			}
 		}
 		if req.Tags != nil {
 			g.Tags = strings.TrimSpace(*req.Tags)
-			if len(g.Tags) > 200 {
+			if utf8.RuneCountInString(g.Tags) > 200 {
 				writeError(w, 400, "标签太长")
 				return
 			}
 		}
 		if req.Developer != nil {
 			g.Developer = strings.TrimSpace(*req.Developer)
-			if len(g.Developer) > 200 {
+			if utf8.RuneCountInString(g.Developer) > 200 {
 				writeError(w, 400, "制作厂商信息太长")
 				return
 			}
 		}
 		if req.Publisher != nil {
 			g.Publisher = strings.TrimSpace(*req.Publisher)
-			if len(g.Publisher) > 200 {
+			if utf8.RuneCountInString(g.Publisher) > 200 {
 				writeError(w, 400, "发行商信息太长")
 				return
 			}
 		}
 		if req.ReleaseDate != nil {
 			g.ReleaseDate = strings.TrimSpace(*req.ReleaseDate)
-			if len(g.ReleaseDate) > 40 {
+			if utf8.RuneCountInString(g.ReleaseDate) > 40 {
 				writeError(w, 400, "发行日期太长")
 				return
 			}
 		}
 		if req.SourceURL != nil {
 			g.SourceURL = strings.TrimSpace(*req.SourceURL)
-			if len(g.SourceURL) > 500 {
+			if utf8.RuneCountInString(g.SourceURL) > 500 {
 				writeError(w, 400, "来源链接太长")
 				return
 			}

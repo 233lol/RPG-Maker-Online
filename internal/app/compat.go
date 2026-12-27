@@ -200,9 +200,7 @@ func (s *Store) CompatSummary(gameID int64) ([]CompatMissingModule, error) {
 		if mod == "" {
 			mod = strings.TrimSpace(msg[idx+len(prefix):])
 		}
-		if len(mod) > 120 {
-			mod = mod[:120]
-		}
+		mod = truncateUTF8(mod, 120)
 		out = append(out, CompatMissingModule{Module: mod, Count: count, LastAt: last})
 	}
 	if err := rows.Err(); err != nil {

@@ -269,9 +269,7 @@ func (a *App) handleSetup(w http.ResponseWriter, r *http.Request) {
 
 func requestUserAgent(r *http.Request) string {
 	ua := strings.TrimSpace(r.Header.Get("User-Agent"))
-	if len(ua) > 300 {
-		ua = ua[:300]
-	}
+	ua = truncateUTF8(ua, 300)
 	return ua
 }
 

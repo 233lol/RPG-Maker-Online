@@ -6,6 +6,7 @@ import (
 	"io"
 	"net/http"
 	"strings"
+	"unicode/utf8"
 )
 
 const (
@@ -324,21 +325,21 @@ func (a *App) handleGameCatalogImport(w http.ResponseWriter, r *http.Request, ad
 			u.Name = strings.TrimSpace(*entry.Name)
 		}
 		item.Name = u.Name
-		if u.Name == "" || len(u.Name) > 120 {
+		if u.Name == "" || utf8.RuneCountInString(u.Name) > 120 {
 			fail(key + "：游戏名称需为 1-120 个字符")
 			continue
 		}
 		if entry.Description != nil {
 			u.Description = strings.TrimSpace(*entry.Description)
 		}
-		if len(u.Description) > 2000 {
+		if utf8.RuneCountInString(u.Description) > 2000 {
 			fail(key + "：简介太长")
 			continue
 		}
 		if entry.Tags != nil {
 			u.Tags = strings.TrimSpace(*entry.Tags)
 		}
-		if len(u.Tags) > 200 {
+		if utf8.RuneCountInString(u.Tags) > 200 {
 			fail(key + "：标签太长")
 			continue
 		}
@@ -348,21 +349,21 @@ func (a *App) handleGameCatalogImport(w http.ResponseWriter, r *http.Request, ad
 		if entry.Publisher != nil {
 			u.Publisher = strings.TrimSpace(*entry.Publisher)
 		}
-		if len(u.Developer) > 200 || len(u.Publisher) > 200 {
+		if utf8.RuneCountInString(u.Developer) > 200 || utf8.RuneCountInString(u.Publisher) > 200 {
 			fail(key + "：制作厂商信息太长")
 			continue
 		}
 		if entry.ReleaseDate != nil {
 			u.ReleaseDate = strings.TrimSpace(*entry.ReleaseDate)
 		}
-		if len(u.ReleaseDate) > 40 {
+		if utf8.RuneCountInString(u.ReleaseDate) > 40 {
 			fail(key + "：发行日期太长")
 			continue
 		}
 		if entry.SourceURL != nil {
 			u.SourceURL = strings.TrimSpace(*entry.SourceURL)
 		}
-		if len(u.SourceURL) > 500 {
+		if utf8.RuneCountInString(u.SourceURL) > 500 {
 			fail(key + "：来源链接太长")
 			continue
 		}
