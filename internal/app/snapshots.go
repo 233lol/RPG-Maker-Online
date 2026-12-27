@@ -88,15 +88,11 @@ func (s *Store) GetSnapshotEntriesMeta(snapshotID int64) ([]SnapshotEntry, error
 	return files, rows.Err()
 }
 
-// GetSnapshotFileData reads one snapshot file's payload by hash, with an inline
-// row fallback for legacy databases.
+// GetSnapshotFileData reads one snapshot file's payload by hash.
 func (s *Store) GetSnapshotFileData(snapshotID int64, name, sha string) ([]byte, error) {
-	data, err := s.blobDataBySHA(sha)
-	if !errors.Is(err, errNotFound) {
-		return data, err
-	}
-	err = s.rdb().QueryRow(`SELECT COALESCE(b.data,f.data) FROM save_snapshot_files f
-		LEFT JOIN save_blobs b ON b.sha256=f.sha256
+	var data []byte
+	err := s.rdb().QueryRow(`SELECT b.data FROM save_snapshot_files f
+		JOIN save_blobs b ON b.sha256=f.sha256
 		WHERE f.snapshot_id=? AND f.name=? AND f.sha256=?`, snapshotID, name, sha).Scan(&data)
 	if errors.Is(err, sql.ErrNoRows) {
 		return nil, errNotFound
@@ -109,8 +105,8 @@ func (s *Store) GetSnapshot(userID, gameID, snapshotID int64) (Snapshot, []Snaps
 	if err != nil {
 		return snap, nil, err
 	}
-	rows, err := s.rdb().Query(`SELECT f.name,f.size,f.sha256,f.version,COALESCE(b.data,f.data)
-		FROM save_snapshot_files f LEFT JOIN save_blobs b ON b.sha256=f.sha256
+	rows, err := s.rdb().Query(`SELECT f.name,f.size,f.sha256,f.version,b.data
+		FROM save_snapshot_files f JOIN save_blobs b ON b.sha256=f.sha256
 		WHERE f.snapshot_id=? ORDER BY f.name`, snapshotID)
 	if err != nil {
 		return snap, nil, err
@@ -160,13 +156,6 @@ func (s *Store) createSnapshot(userID, gameID int64, name, note string, limit in
 			}
 		}
 
-		// Copy legacy inline data (if any) into save_blobs before linking rows.
-		if _, err := tx.Exec(`INSERT INTO save_blobs(sha256,data,size)
-			SELECT sha256,data,size FROM save_files
-			WHERE user_id=? AND game_id=? AND deleted_at IS NULL AND length(data)>0
-			ON CONFLICT(sha256) DO NOTHING`, userID, gameID); err != nil {
-			return err
-		}
 		var fileCount int
 		var total int64
 		if err := tx.QueryRow(`SELECT COUNT(*),COALESCE(SUM(size),0) FROM save_files
@@ -182,10 +171,10 @@ func (s *Store) createSnapshot(userID, gameID int64, name, note string, limit in
 			VALUES(?,?,?,?,?,?,?,?) RETURNING id`, userID, gameID, name, note, fileCount, total, boolInt(auto), ts).Scan(&id); err != nil {
 			return err
 		}
-		if _, err := tx.Exec(`INSERT INTO save_snapshot_files(snapshot_id,name,data,size,sha256,version)
-			SELECT ?,name,?,size,sha256,version FROM save_files
+		if _, err := tx.Exec(`INSERT INTO save_snapshot_files(snapshot_id,name,size,sha256,version)
+			SELECT ?,name,size,sha256,version FROM save_files
 			WHERE user_id=? AND game_id=? AND deleted_at IS NULL ORDER BY name`,
-			id, emptyBlob, userID, gameID); err != nil {
+			id, userID, gameID); err != nil {
 			return err
 		}
 		snap = Snapshot{ID: id, Name: name, Note: note, FileCount: fileCount, TotalSize: total, Auto: auto, CreatedAt: ts}
@@ -254,8 +243,8 @@ func (s *Store) ImportSnapshot(userID, gameID int64, name, note string, files []
 			if err := putBlobTx(tx, f.sha, f.data); err != nil {
 				return err
 			}
-			if _, err := tx.Exec(`INSERT INTO save_snapshot_files(snapshot_id,name,data,size,sha256,version) VALUES(?,?,?,?,?,?)`,
-				id, f.name, emptyBlob, len(f.data), f.sha, 0); err != nil {
+			if _, err := tx.Exec(`INSERT INTO save_snapshot_files(snapshot_id,name,size,sha256,version) VALUES(?,?,?,?,?)`,
+				id, f.name, len(f.data), f.sha, 0); err != nil {
 				return err
 			}
 		}
@@ -415,8 +404,8 @@ func (s *Store) createAutoSnapshot(userID, gameID int64, interval time.Duration,
 			return err
 		}
 		for _, f := range files {
-			if _, err := tx.Exec(`INSERT INTO save_snapshot_files(snapshot_id,name,data,size,sha256,version) VALUES(?,?,?,?,?,?)`,
-				id, f.Name, emptyBlob, f.Size, f.SHA256, f.Version); err != nil {
+			if _, err := tx.Exec(`INSERT INTO save_snapshot_files(snapshot_id,name,size,sha256,version) VALUES(?,?,?,?,?)`,
+				id, f.Name, f.Size, f.SHA256, f.Version); err != nil {
 				return err
 			}
 		}
@@ -656,14 +645,6 @@ func (s *Store) RestoreSnapshot(userID, gameID, snapshotID int64, keep int) ([]s
 			return err
 		}
 
-		// Ensure legacy inline snapshot data is present in save_blobs before rows
-		// are linked; normal saves are already content-addressed.
-		if _, err := tx.Exec(`INSERT INTO save_blobs(sha256,data,size)
-			SELECT sha256,data,size FROM save_snapshot_files
-			WHERE snapshot_id=? AND length(data)>0
-			ON CONFLICT(sha256) DO NOTHING`, snapshotID); err != nil {
-			return err
-		}
 		rows, err := tx.Query(`SELECT f.name,f.size,f.sha256
 			FROM save_snapshot_files f WHERE f.snapshot_id=? ORDER BY f.name`, snapshotID)
 		if err != nil {
@@ -734,12 +715,12 @@ func (s *Store) RestoreSnapshot(userID, gameID, snapshotID int64, keep int) ([]s
 			c, ok := cur[f.Name]
 			if !ok {
 				var id int64
-				if err := tx.QueryRow(`INSERT INTO save_files(user_id,game_id,name,data,size,sha256,version,deleted_at,created_at,updated_at)
-					VALUES(?,?,?,?,?,?,1,NULL,?,?) RETURNING id`, userID, gameID, f.Name, emptyBlob, f.Size, f.SHA256, ts, ts).Scan(&id); err != nil {
+				if err := tx.QueryRow(`INSERT INTO save_files(user_id,game_id,name,size,sha256,version,deleted_at,created_at,updated_at)
+					VALUES(?,?,?,?,?,1,NULL,?,?) RETURNING id`, userID, gameID, f.Name, f.Size, f.SHA256, ts, ts).Scan(&id); err != nil {
 					return err
 				}
-				if _, err := tx.Exec(`INSERT INTO save_revisions(save_file_id,version,data,size,sha256,reason,created_at)
-					VALUES(?,?,?,?,?,?,?)`, id, 1, emptyBlob, f.Size, f.SHA256, "snapshot", ts); err != nil {
+				if _, err := tx.Exec(`INSERT INTO save_revisions(save_file_id,version,size,sha256,reason,created_at)
+					VALUES(?,?,?,?,?,?)`, id, 1, f.Size, f.SHA256, "snapshot", ts); err != nil {
 					return err
 				}
 				restored = append(restored, f.Name)
@@ -749,12 +730,12 @@ func (s *Store) RestoreSnapshot(userID, gameID, snapshotID int64, keep int) ([]s
 				continue
 			}
 			newVersion := c.version + 1
-			if _, err := tx.Exec(`UPDATE save_files SET data=?, size=?, sha256=?, version=?, deleted_at=NULL, updated_at=? WHERE id=?`,
-				emptyBlob, f.Size, f.SHA256, newVersion, ts, c.id); err != nil {
+			if _, err := tx.Exec(`UPDATE save_files SET size=?, sha256=?, version=?, deleted_at=NULL, updated_at=? WHERE id=?`,
+				f.Size, f.SHA256, newVersion, ts, c.id); err != nil {
 				return err
 			}
-			if _, err := tx.Exec(`INSERT INTO save_revisions(save_file_id,version,data,size,sha256,reason,created_at)
-				VALUES(?,?,?,?,?,?,?)`, c.id, newVersion, emptyBlob, f.Size, f.SHA256, "snapshot", ts); err != nil {
+			if _, err := tx.Exec(`INSERT INTO save_revisions(save_file_id,version,size,sha256,reason,created_at)
+				VALUES(?,?,?,?,?,?)`, c.id, newVersion, f.Size, f.SHA256, "snapshot", ts); err != nil {
 				return err
 			}
 			if err := s.trimRevisions(tx, c.id, keep); err != nil {

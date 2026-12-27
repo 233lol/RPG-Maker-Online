@@ -3,13 +3,11 @@ package app
 import (
 	"database/sql"
 	"fmt"
-	"strings"
 )
 
 // schemaMigrations are forward-only schema changes applied in order. Version 1
-// is the idempotent baseline (CREATE TABLE IF NOT EXISTS plus ensureColumn for
-// columns added before the version table existed), so databases created by
-// older releases upgrade seamlessly and record version 1 on first start.
+// is the complete initial schema; there are no pre-versioned databases to
+// upgrade from.
 type schemaMigration struct {
 	Version int
 	Name    string
@@ -17,124 +15,7 @@ type schemaMigration struct {
 }
 
 var schemaMigrations = []schemaMigration{
-	{Version: 1, Name: "baseline schema", Apply: (*Store).migrateBaseline},
-	{Version: 2, Name: "audit log created_at index", Apply: applyAuditLogIndexMigration},
-	{Version: 3, Name: "game localization tags and source pages", Apply: applyGameLocalizationMigration},
-	{Version: 4, Name: "game content versions", Apply: applyGameContentVersionsMigration},
-	{Version: 5, Name: "game health", Apply: applyGameHealthMigration},
-	{Version: 6, Name: "game soft delete", Apply: applyGameSoftDeleteMigration},
-	{Version: 7, Name: "game content backups", Apply: applyGameContentBackupsMigration},
-	{Version: 8, Name: "content version notes and backup metadata", Apply: applyGameContentMetadataMigration},
-}
-
-func applyGameContentMetadataMigration(s *Store, q sqlExecutor, pg bool) error {
-	cols := []struct {
-		table string
-		name  string
-		ddl   string
-	}{
-		{"game_content_versions", "note", "TEXT NOT NULL DEFAULT ''"},
-		{"game_content_versions", "locked", "INTEGER NOT NULL DEFAULT 0"},
-		{"game_content_backups", "source_version", "TEXT NOT NULL DEFAULT ''"},
-		{"game_content_backups", "source_fingerprint", "TEXT NOT NULL DEFAULT ''"},
-		{"game_content_backups", "note", "TEXT NOT NULL DEFAULT ''"},
-	}
-	for _, c := range cols {
-		if err := s.ensureColumn(q, pg, c.table, c.name, c.ddl); err != nil {
-			return err
-		}
-	}
-	return nil
-}
-
-func applyGameContentBackupsMigration(_ *Store, q sqlExecutor, pg bool) error {
-	stmts := []string{
-		`CREATE TABLE IF NOT EXISTS game_content_backups (
-			id INTEGER PRIMARY KEY AUTOINCREMENT,
-			game_id INTEGER NOT NULL REFERENCES games(id) ON DELETE CASCADE,
-			storage_kind TEXT NOT NULL DEFAULT '',
-			root_path TEXT NOT NULL DEFAULT '',
-			web_root TEXT NOT NULL DEFAULT '',
-			web_prefix TEXT NOT NULL DEFAULT '',
-			backend_id INTEGER NOT NULL DEFAULT 0,
-			backup_file TEXT NOT NULL DEFAULT '',
-			size INTEGER NOT NULL DEFAULT 0,
-			created_at INTEGER NOT NULL DEFAULT 0
-		)`,
-		`CREATE INDEX IF NOT EXISTS idx_game_content_backups_game ON game_content_backups(game_id, id)`,
-	}
-	if pg {
-		for i := range stmts {
-			stmts[i] = postgresDDL(stmts[i])
-		}
-	}
-	for _, stmt := range stmts {
-		if _, err := q.Exec(stmt); err != nil {
-			return err
-		}
-	}
-	return nil
-}
-
-func applyGameSoftDeleteMigration(s *Store, q sqlExecutor, pg bool) error {
-	if err := s.ensureColumn(q, pg, "games", "deleted_at", "INTEGER NOT NULL DEFAULT 0"); err != nil {
-		return err
-	}
-	if _, err := q.Exec(`CREATE INDEX IF NOT EXISTS idx_games_deleted_at ON games(deleted_at)`); err != nil {
-		return err
-	}
-	return nil
-}
-
-func applyGameHealthMigration(_ *Store, q sqlExecutor, pg bool) error {
-	stmts := []string{
-		`CREATE TABLE IF NOT EXISTS game_health (
-			game_id INTEGER PRIMARY KEY REFERENCES games(id) ON DELETE CASCADE,
-			status TEXT NOT NULL DEFAULT '',
-			message TEXT NOT NULL DEFAULT '',
-			checked_at INTEGER NOT NULL DEFAULT 0
-		)`,
-	}
-	if pg {
-		for i := range stmts {
-			stmts[i] = postgresDDL(stmts[i])
-		}
-	}
-	for _, stmt := range stmts {
-		if _, err := q.Exec(stmt); err != nil {
-			return err
-		}
-	}
-	return nil
-}
-
-func applyGameContentVersionsMigration(_ *Store, q sqlExecutor, pg bool) error {
-	stmts := []string{
-		`CREATE TABLE IF NOT EXISTS game_content_versions (
-			id INTEGER PRIMARY KEY AUTOINCREMENT,
-			game_id INTEGER NOT NULL REFERENCES games(id) ON DELETE CASCADE,
-			fingerprint TEXT NOT NULL,
-			engine TEXT NOT NULL DEFAULT '',
-			version TEXT NOT NULL DEFAULT '',
-			file_count INTEGER NOT NULL DEFAULT 0,
-			total_bytes INTEGER NOT NULL DEFAULT 0,
-			files_json TEXT NOT NULL DEFAULT '[]',
-			reason TEXT NOT NULL DEFAULT '',
-			created_at INTEGER NOT NULL DEFAULT 0
-		)`,
-		`CREATE INDEX IF NOT EXISTS idx_game_content_versions_game ON game_content_versions(game_id, id)`,
-	}
-	if pg {
-		for i := range stmts {
-			stmts[i] = postgresDDL(stmts[i])
-		}
-	}
-	for _, stmt := range stmts {
-		if _, err := q.Exec(stmt); err != nil {
-			return err
-		}
-	}
-	return nil
+	{Version: 1, Name: "initial schema", Apply: (*Store).migrateBaseline},
 }
 
 const schemaMigrationsDDL = `CREATE TABLE IF NOT EXISTS schema_migrations (
@@ -156,9 +37,8 @@ type sqlExecutor interface {
 	QueryRow(query string, args ...any) *sql.Row
 }
 
-// migrate applies pending schema migrations inside a transaction. Existing
-// databases without schema_migrations run the idempotent baseline first; a
-// database newer than this binary is rejected instead of being modified.
+// migrate applies pending schema migrations inside a transaction. A database
+// newer than this binary is rejected instead of being modified.
 func (s *Store) migrate() error {
 	tx, err := s.db.Begin()
 	if err != nil {
@@ -222,51 +102,6 @@ func (s *Store) migrateWith(q sqlExecutor, pg bool) error {
 	return nil
 }
 
-func applyAuditLogIndexMigration(_ *Store, q sqlExecutor, pg bool) error {
-	stmt := `CREATE INDEX IF NOT EXISTS idx_audit_logs_created ON audit_logs(created_at)`
-	if pg {
-		stmt = postgresDDL(stmt)
-	}
-	if _, err := q.Exec(stmt); err != nil {
-		return err
-	}
-	return nil
-}
-
-func applyGameLocalizationMigration(_ *Store, q sqlExecutor, pg bool) error {
-	stmts := []string{
-		`CREATE TABLE IF NOT EXISTS game_tags (
-			game_id INTEGER NOT NULL REFERENCES games(id) ON DELETE CASCADE,
-			tag_key TEXT NOT NULL,
-			lang TEXT NOT NULL,
-			name TEXT NOT NULL,
-			position INTEGER NOT NULL DEFAULT 0,
-			PRIMARY KEY (game_id, tag_key, lang)
-		)`,
-		`CREATE INDEX IF NOT EXISTS idx_game_tags_key ON game_tags(tag_key)`,
-		`CREATE TABLE IF NOT EXISTS game_source_pages (
-			game_id INTEGER PRIMARY KEY REFERENCES games(id) ON DELETE CASCADE,
-			source TEXT NOT NULL DEFAULT '',
-			source_key TEXT NOT NULL DEFAULT '',
-			source_url TEXT NOT NULL DEFAULT '',
-			content TEXT NOT NULL DEFAULT '{}',
-			fetched_at INTEGER NOT NULL DEFAULT 0,
-			updated_at INTEGER NOT NULL DEFAULT 0
-		)`,
-	}
-	if pg {
-		for i := range stmts {
-			stmts[i] = postgresDDL(stmts[i])
-		}
-	}
-	for _, stmt := range stmts {
-		if _, err := q.Exec(stmt); err != nil {
-			return err
-		}
-	}
-	return nil
-}
-
 func (s *Store) migrateBaseline(q sqlExecutor, pg bool) error {
 	stmts := []string{
 		`CREATE TABLE IF NOT EXISTS users (
@@ -275,6 +110,7 @@ func (s *Store) migrateBaseline(q sqlExecutor, pg bool) error {
 			password_hash TEXT NOT NULL,
 			role TEXT NOT NULL DEFAULT 'user',
 			disabled INTEGER NOT NULL DEFAULT 0,
+			quota_bytes INTEGER NOT NULL DEFAULT 0,
 			totp_secret TEXT NOT NULL DEFAULT '',
 			totp_enabled INTEGER NOT NULL DEFAULT 0,
 			totp_recovery TEXT NOT NULL DEFAULT '',
@@ -291,7 +127,10 @@ func (s *Store) migrateBaseline(q sqlExecutor, pg bool) error {
 			token_hash TEXT PRIMARY KEY,
 			user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
 			expires_at INTEGER NOT NULL,
-			created_at INTEGER NOT NULL
+			created_at INTEGER NOT NULL,
+			last_seen_at INTEGER NOT NULL DEFAULT 0,
+			ip TEXT NOT NULL DEFAULT '',
+			user_agent TEXT NOT NULL DEFAULT ''
 		)`,
 		`CREATE TABLE IF NOT EXISTS app_settings (
 			key TEXT PRIMARY KEY,
@@ -330,8 +169,10 @@ func (s *Store) migrateBaseline(q sqlExecutor, pg bool) error {
 			s3_bucket TEXT NOT NULL DEFAULT '',
 			s3_prefix TEXT NOT NULL DEFAULT '',
 			web_prefix TEXT NOT NULL DEFAULT '',
+			storage_backend_id INTEGER NOT NULL DEFAULT 0,
 			created_at INTEGER NOT NULL,
-			updated_at INTEGER NOT NULL
+			updated_at INTEGER NOT NULL,
+			deleted_at INTEGER NOT NULL DEFAULT 0
 		)`,
 		`CREATE TABLE IF NOT EXISTS game_sources (
 			id INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -349,12 +190,65 @@ func (s *Store) migrateBaseline(q sqlExecutor, pg bool) error {
 			updated_at INTEGER NOT NULL,
 			UNIQUE(game_id, source_key)
 		)`,
+		`CREATE TABLE IF NOT EXISTS game_tags (
+			game_id INTEGER NOT NULL REFERENCES games(id) ON DELETE CASCADE,
+			tag_key TEXT NOT NULL,
+			lang TEXT NOT NULL,
+			name TEXT NOT NULL,
+			position INTEGER NOT NULL DEFAULT 0,
+			PRIMARY KEY (game_id, tag_key, lang)
+		)`,
+		`CREATE TABLE IF NOT EXISTS game_source_pages (
+			game_id INTEGER PRIMARY KEY REFERENCES games(id) ON DELETE CASCADE,
+			source TEXT NOT NULL DEFAULT '',
+			source_key TEXT NOT NULL DEFAULT '',
+			source_url TEXT NOT NULL DEFAULT '',
+			content TEXT NOT NULL DEFAULT '{}',
+			fetched_at INTEGER NOT NULL DEFAULT 0,
+			updated_at INTEGER NOT NULL DEFAULT 0
+		)`,
+		`CREATE TABLE IF NOT EXISTS game_health (
+			game_id INTEGER PRIMARY KEY REFERENCES games(id) ON DELETE CASCADE,
+			status TEXT NOT NULL DEFAULT '',
+			message TEXT NOT NULL DEFAULT '',
+			checked_at INTEGER NOT NULL DEFAULT 0
+		)`,
+		`CREATE TABLE IF NOT EXISTS game_content_versions (
+			id INTEGER PRIMARY KEY AUTOINCREMENT,
+			game_id INTEGER NOT NULL REFERENCES games(id) ON DELETE CASCADE,
+			fingerprint TEXT NOT NULL,
+			engine TEXT NOT NULL DEFAULT '',
+			version TEXT NOT NULL DEFAULT '',
+			file_count INTEGER NOT NULL DEFAULT 0,
+			total_bytes INTEGER NOT NULL DEFAULT 0,
+			files_json TEXT NOT NULL DEFAULT '[]',
+			reason TEXT NOT NULL DEFAULT '',
+			note TEXT NOT NULL DEFAULT '',
+			locked INTEGER NOT NULL DEFAULT 0,
+			created_at INTEGER NOT NULL DEFAULT 0
+		)`,
+		`CREATE TABLE IF NOT EXISTS game_content_backups (
+			id INTEGER PRIMARY KEY AUTOINCREMENT,
+			game_id INTEGER NOT NULL REFERENCES games(id) ON DELETE CASCADE,
+			storage_kind TEXT NOT NULL DEFAULT '',
+			root_path TEXT NOT NULL DEFAULT '',
+			web_root TEXT NOT NULL DEFAULT '',
+			web_prefix TEXT NOT NULL DEFAULT '',
+			backend_id INTEGER NOT NULL DEFAULT 0,
+			backup_file TEXT NOT NULL DEFAULT '',
+			size INTEGER NOT NULL DEFAULT 0,
+			source_version TEXT NOT NULL DEFAULT '',
+			source_fingerprint TEXT NOT NULL DEFAULT '',
+			note TEXT NOT NULL DEFAULT '',
+			created_at INTEGER NOT NULL DEFAULT 0
+		)`,
 		`CREATE TABLE IF NOT EXISTS user_games (
 			user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
 			game_id INTEGER NOT NULL REFERENCES games(id) ON DELETE CASCADE,
 			favorite INTEGER NOT NULL DEFAULT 0,
 			last_played_at INTEGER,
 			play_count INTEGER NOT NULL DEFAULT 0,
+			playtime_seconds INTEGER NOT NULL DEFAULT 0,
 			PRIMARY KEY (user_id, game_id)
 		)`,
 		`CREATE TABLE IF NOT EXISTS game_access (
@@ -395,14 +289,14 @@ func (s *Store) migrateBaseline(q sqlExecutor, pg bool) error {
 			game_id INTEGER NOT NULL REFERENCES games(id) ON DELETE CASCADE,
 			expires_at INTEGER NOT NULL,
 			created_at INTEGER NOT NULL,
-			last_seen_at INTEGER NOT NULL
+			last_seen_at INTEGER NOT NULL,
+			last_heartbeat_at INTEGER NOT NULL DEFAULT 0
 		)`,
 		`CREATE TABLE IF NOT EXISTS save_files (
 			id INTEGER PRIMARY KEY AUTOINCREMENT,
 			user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
 			game_id INTEGER NOT NULL REFERENCES games(id) ON DELETE CASCADE,
 			name TEXT NOT NULL,
-			data BLOB NOT NULL,
 			size INTEGER NOT NULL,
 			sha256 TEXT NOT NULL,
 			version INTEGER NOT NULL DEFAULT 0,
@@ -415,7 +309,6 @@ func (s *Store) migrateBaseline(q sqlExecutor, pg bool) error {
 			id INTEGER PRIMARY KEY AUTOINCREMENT,
 			save_file_id INTEGER NOT NULL REFERENCES save_files(id) ON DELETE CASCADE,
 			version INTEGER NOT NULL,
-			data BLOB NOT NULL,
 			size INTEGER NOT NULL,
 			sha256 TEXT NOT NULL,
 			reason TEXT NOT NULL DEFAULT '',
@@ -439,12 +332,12 @@ func (s *Store) migrateBaseline(q sqlExecutor, pg bool) error {
 			file_count INTEGER NOT NULL,
 			total_size INTEGER NOT NULL,
 			auto INTEGER NOT NULL DEFAULT 0,
+			locked INTEGER NOT NULL DEFAULT 0,
 			created_at INTEGER NOT NULL
 		)`,
 		`CREATE TABLE IF NOT EXISTS save_snapshot_files (
 			snapshot_id INTEGER NOT NULL REFERENCES save_snapshots(id) ON DELETE CASCADE,
 			name TEXT NOT NULL,
-			data BLOB NOT NULL,
 			size INTEGER NOT NULL,
 			sha256 TEXT NOT NULL,
 			version INTEGER NOT NULL DEFAULT 0,
@@ -569,6 +462,11 @@ func (s *Store) migrateBaseline(q sqlExecutor, pg bool) error {
 		`CREATE INDEX IF NOT EXISTS idx_game_group_access_group ON game_group_access(group_id, game_id)`,
 		`CREATE UNIQUE INDEX IF NOT EXISTS idx_users_username_lower ON users(LOWER(username))`,
 		`CREATE UNIQUE INDEX IF NOT EXISTS idx_user_groups_name_lower ON user_groups(LOWER(name))`,
+		`CREATE INDEX IF NOT EXISTS idx_audit_logs_created ON audit_logs(created_at)`,
+		`CREATE INDEX IF NOT EXISTS idx_games_deleted_at ON games(deleted_at)`,
+		`CREATE INDEX IF NOT EXISTS idx_game_tags_key ON game_tags(tag_key)`,
+		`CREATE INDEX IF NOT EXISTS idx_game_content_versions_game ON game_content_versions(game_id, id)`,
+		`CREATE INDEX IF NOT EXISTS idx_game_content_backups_game ON game_content_backups(game_id, id)`,
 	}
 	if pg {
 		for i := range stmts {
@@ -580,111 +478,5 @@ func (s *Store) migrateBaseline(q sqlExecutor, pg bool) error {
 			return fmt.Errorf("migrate: %w", err)
 		}
 	}
-	if err := s.ensureColumn(q, pg, "users", "quota_bytes", "INTEGER NOT NULL DEFAULT 0"); err != nil {
-		return fmt.Errorf("migrate users.quota_bytes: %w", err)
-	}
-	for _, col := range []struct{ name, ddl string }{
-		{"totp_secret", "TEXT NOT NULL DEFAULT ''"},
-		{"totp_enabled", "INTEGER NOT NULL DEFAULT 0"},
-		{"totp_recovery", "TEXT NOT NULL DEFAULT ''"},
-		{"totp_last_counter", "INTEGER NOT NULL DEFAULT 0"},
-	} {
-		if err := s.ensureColumn(q, pg, "users", col.name, col.ddl); err != nil {
-			return fmt.Errorf("migrate users.%s: %w", col.name, err)
-		}
-	}
-	for _, col := range []struct{ name, ddl string }{
-		{"last_seen_at", "INTEGER NOT NULL DEFAULT 0"},
-		{"ip", "TEXT NOT NULL DEFAULT ''"},
-		{"user_agent", "TEXT NOT NULL DEFAULT ''"},
-	} {
-		if err := s.ensureColumn(q, pg, "sessions", col.name, col.ddl); err != nil {
-			return fmt.Errorf("migrate sessions.%s: %w", col.name, err)
-		}
-	}
-	if err := s.ensureColumn(q, pg, "runtime_sessions", "last_heartbeat_at", "INTEGER NOT NULL DEFAULT 0"); err != nil {
-		return fmt.Errorf("migrate runtime_sessions.last_heartbeat_at: %w", err)
-	}
-	if err := s.ensureColumn(q, pg, "user_games", "playtime_seconds", "INTEGER NOT NULL DEFAULT 0"); err != nil {
-		return fmt.Errorf("migrate user_games.playtime_seconds: %w", err)
-	}
-	if err := s.ensureColumn(q, pg, "save_snapshots", "auto", "INTEGER NOT NULL DEFAULT 0"); err != nil {
-		return fmt.Errorf("migrate save_snapshots.auto: %w", err)
-	}
-	if err := s.ensureColumn(q, pg, "save_snapshots", "locked", "INTEGER NOT NULL DEFAULT 0"); err != nil {
-		return fmt.Errorf("migrate save_snapshots.locked: %w", err)
-	}
-	if err := s.ensureColumn(q, pg, "upload_sessions", "encoding", "TEXT NOT NULL DEFAULT ''"); err != nil {
-		return err
-	}
-	if err := s.ensureColumn(q, pg, "games", "runtime_config", "TEXT NOT NULL DEFAULT ''"); err != nil {
-		return fmt.Errorf("migrate games.runtime_config: %w", err)
-	}
-	if err := s.ensureColumn(q, pg, "games", "access_mode", "TEXT NOT NULL DEFAULT 'public'"); err != nil {
-		return fmt.Errorf("migrate games.access_mode: %w", err)
-	}
-	for _, col := range []struct{ name, ddl string }{
-		{"storage_kind", "TEXT NOT NULL DEFAULT 'local'"},
-		{"s3_bucket", "TEXT NOT NULL DEFAULT ''"},
-		{"s3_prefix", "TEXT NOT NULL DEFAULT ''"},
-		{"web_prefix", "TEXT NOT NULL DEFAULT ''"},
-		{"storage_backend_id", "INTEGER NOT NULL DEFAULT 0"},
-		{"developer", "TEXT NOT NULL DEFAULT ''"},
-		{"publisher", "TEXT NOT NULL DEFAULT ''"},
-		{"release_date", "TEXT NOT NULL DEFAULT ''"},
-		{"source_url", "TEXT NOT NULL DEFAULT ''"},
-	} {
-		if err := s.ensureColumn(q, pg, "games", col.name, col.ddl); err != nil {
-			return fmt.Errorf("migrate games.%s: %w", col.name, err)
-		}
-	}
-	// Move legacy inline save blobs into save_blobs so identical content is
-	// stored only once and all read paths can fall back transparently.
-	legacy := []struct{ table string }{
-		{"save_files"}, {"save_revisions"}, {"save_snapshot_files"},
-	}
-	for _, l := range legacy {
-		if _, err := q.Exec(`INSERT INTO save_blobs(sha256,data,size) SELECT sha256,data,size FROM ` + l.table + ` WHERE length(data)>0 ON CONFLICT(sha256) DO NOTHING`); err != nil {
-			return fmt.Errorf("migrate blobs from %s: %w", l.table, err)
-		}
-		if _, err := q.Exec(`UPDATE `+l.table+` SET data=? WHERE length(data)>0 AND EXISTS(SELECT 1 FROM save_blobs b WHERE b.sha256=`+l.table+`.sha256)`, emptyBlob); err != nil {
-			return fmt.Errorf("clear legacy blobs in %s: %w", l.table, err)
-		}
-	}
 	return nil
-}
-
-// ensureColumn adds a column to an existing table when it is missing. This is
-// the lightweight migration path used by older databases created before the
-// column existed (CREATE TABLE IF NOT EXISTS does not alter existing tables).
-func (s *Store) ensureColumn(q sqlExecutor, pg bool, table, column, ddl string) error {
-	if pg {
-		_, err := q.Exec(`ALTER TABLE ` + table + ` ADD COLUMN IF NOT EXISTS ` + column + ` ` + postgresDDL(ddl))
-		return err
-	}
-	rows, err := q.Query(`PRAGMA table_info(` + table + `)`)
-	if err != nil {
-		return err
-	}
-	found := false
-	for rows.Next() {
-		var cid, notNull, pk int
-		var name, ctype string
-		var dflt sql.NullString
-		if err := rows.Scan(&cid, &name, &ctype, &notNull, &dflt, &pk); err != nil {
-			rows.Close()
-			return err
-		}
-		if strings.EqualFold(name, column) {
-			found = true
-		}
-	}
-	if err := rows.Close(); err != nil {
-		return err
-	}
-	if found {
-		return nil
-	}
-	_, err = q.Exec(`ALTER TABLE ` + table + ` ADD COLUMN ` + column + ` ` + ddl)
-	return err
 }

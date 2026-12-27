@@ -14,10 +14,6 @@ import (
 	_ "modernc.org/sqlite"
 )
 
-// emptyBlob is stored in legacy inline data columns; actual content lives once
-// per SHA-256 in save_blobs and is joined transparently on read.
-var emptyBlob = []byte{}
-
 var (
 	errNotFound       = errors.New("not found")
 	errConflict       = errors.New("conflict")

@@ -151,7 +151,7 @@ RMO_DATABASE_URL='postgres://rmo:change-me@127.0.0.1:5432/rmo?sslmode=disable' .
 
 说明：
 
-- 首次启动会在目标数据库的当前 schema（默认 `public`，也可通过连接参数 `search_path=...` 指定）自动建表、建索引并做增量列迁移；Playwright/测试可用 `search_path` 隔离数据。PG 模式保留与 SQLite 相同的版本号/配额/快照事务语义：写事务按资源域获取事务级 advisory lock（同一用户的写事务串行，不同用户并行），写连接池大小由 `-db-write-conns` 控制（设为 1 可回到单连接完全串行）；纯读查询使用独立连接池（`-db-read-conns`，设为 1 回退单连接）。
+- 首次启动会在目标数据库的当前 schema（默认 `public`，也可通过连接参数 `search_path=...` 指定）自动建表并建索引（schema v1 为完整初始结构）；Playwright/测试可用 `search_path` 隔离数据。PG 模式保留与 SQLite 相同的版本号/配额/快照事务语义：写事务按资源域获取事务级 advisory lock（同一用户的写事务串行，不同用户并行），写连接池大小由 `-db-write-conns` 控制（设为 1 可回到单连接完全串行）；纯读查询使用独立连接池（`-db-read-conns`，设为 1 回退单连接）。
 - 管理员 `GET /api/v1/admin/info` 会返回 `"database_driver": "postgres"` 或 `"sqlite"`；管理概览的数据库占用在 PostgreSQL 下取自 `pg_database_size(current_database())`。
 - 内置“下载数据库备份”和“从备份恢复”在 PostgreSQL 下也可用：备份会把全部业务表一致性导出为 SQLite 格式文件供离线保存/迁移，恢复会校验该 SQLite 备份后在单个 PostgreSQL 事务内替换全部业务表并重置自增序列；恢复后同样清除所有会话并要求重新登录。也可继续使用 `pg_dump`/`pg_restore` 做数据库级运维。
 - 测试 PostgreSQL 后端：`RMO_TEST_PG_URL='postgres://user:pass@127.0.0.1:5432/your_test_db?sslmode=disable' go test ./...`（目标库需有创建/删除 schema 权限；测试会为每个用例创建独立 schema 并在结束时清理，建议本地加 `&synchronous_commit=off` 加速）。
@@ -231,7 +231,7 @@ $env:RMO_LIBRARY_ROOTS = "\\192.168.1.5\Disk1\test"
 
 - **文件布局**：游戏资源键为 `<游戏前缀>/<游戏内相对路径>`；例如 MZ 游戏首页在 `<前缀>/index.html`，MV 游戏在原目录 `www/` 下时 `www_prefix=www`，首页在 `<前缀>/www/index.html`。上传默认目标为 `<RMO_S3_PREFIX>/<游戏 key>/`（未配置前缀时为 `<游戏 key>/`）。
 - **安全与边界**：桶无需公开、也不把 S3 地址暴露给浏览器；所有 `/_rmo/runtime` 资源请求由 RMO 校验运行 Cookie 后代理（支持 HEAD、Range、ETag、gzip 与有界的小文件/目录缓存）。继续阻止访问 `save/`、`/_rmo/` 与隐藏路径，并保证映射后的对象键不越出游戏前缀。S3 故障返回明确的 5xx 并记录日志，缺失对象仍是 404。
-- **只读数据模型**：`games` 表通过 `ensureColumn` 增加 `storage_kind`（`local` / `s3`）、`s3_bucket`、`s3_prefix`、`web_prefix`；S3 游戏的 `root_path` 保存规范的 `s3://<bucket>/<prefix>` 地址用于唯一约束和管理端展示。游戏 key、存档、历史版本、快照、封面、评价、访问权限与插件存储全部保留在 SQLite 中，游玩过程不会写入 S3。
+- **只读数据模型**：`games` 表包含 `storage_kind`（`local` / `s3`）、`s3_bucket`、`s3_prefix`、`web_prefix`；S3 游戏的 `root_path` 保存规范的 `s3://<bucket>/<prefix>` 地址用于唯一约束和管理端展示。游戏 key、存档、历史版本、快照、封面、评价、访问权限与插件存储全部保留在 SQLite 中，游玩过程不会写入 S3。
 - **扫描与登记**：游戏管理页可在“本地目录 / SMB 网络共享 / 对象存储”之间切换来源，输入桶内前缀后最多向下扫描两层（受 `RMO_S3_PREFIX` 范围限制），读取 `package.json`、`System.json` 并识别图标；登记只写数据库不复制对象，重复前缀会被识别为已登记，刷新游戏信息也会重新读取 S3 元数据。游戏详情会显示存储类型、`s3://...` 地址，并可“检查存储可用性”。
 - **上传并切换**：本地游戏管理页提供“上传到对象存储”。服务端在后台遍历本地游戏目录，跳过桌面版 `save/`、`cheat-settings/`、`.git`、隐藏文件与 `node_modules` 等非运行内容，其余文件原样并发上传（大文件分片）；已完成且大小一致的远端对象会在重跑时跳过。上传后核对文件数量、总大小以及 `index.html`/核心 JS 存在，全部通过后在单个数据库事务中切换存储并清空相关缓存、记录审计日志（`game_upload_s3`）。失败不会切换；本地目录不会被删除或修改，但切换后游戏不再读取它，“导入原目录存档”按钮会禁用（需要在切换前完成本地存档导入）。从管理器移除游戏同样不会删除桶里的对象。
 - **本地缓存与连接优化**：S3 游戏文件元数据、目录列表、404 负缓存和 ≤`-s3-cache-entry-mb` 的内容会写入有界内存缓存（总容量 `-s3-cache-mb`、TTL `-s3-cache-ttl-minutes`），并发同对象读取会合并回源；Linux 下 S3 连接启用 `TCP_QUICKACK`，避免 Garage 长连接上的小 Range 响应受 delayed-ACK 影响（约 40 ms）。管理员可通过 `GET /api/v1/admin/s3/stats` 查看 S3 请求数、错误数、收发字节和各类缓存命中/未命中统计。

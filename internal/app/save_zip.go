@@ -60,13 +60,7 @@ func (s *Store) WriteActiveSavesZip(zw *zip.Writer, userID, gameID int64) (int, 
 	for _, m := range metas {
 		data, err := s.blobDataBySHA(m.sha)
 		if errors.Is(err, errNotFound) {
-			err = s.rdb().QueryRow(`SELECT COALESCE(b.data,f.data) FROM save_files f
-				LEFT JOIN save_blobs b ON b.sha256=f.sha256
-				WHERE f.user_id=? AND f.game_id=? AND f.name=? AND f.sha256=? AND f.deleted_at IS NULL`,
-				userID, gameID, m.name, m.sha).Scan(&data)
-			if errors.Is(err, sql.ErrNoRows) {
-				continue
-			}
+			continue
 		}
 		if err != nil {
 			return count, err
@@ -106,12 +100,7 @@ func (s *Store) WriteSnapshotZip(zw *zip.Writer, snapshotID int64) (int, error) 
 	for _, m := range metas {
 		data, err := s.blobDataBySHA(m.sha)
 		if errors.Is(err, errNotFound) {
-			err = s.rdb().QueryRow(`SELECT COALESCE(b.data,f.data) FROM save_snapshot_files f
-				LEFT JOIN save_blobs b ON b.sha256=f.sha256
-				WHERE f.snapshot_id=? AND f.name=? AND f.sha256=?`, snapshotID, m.name, m.sha).Scan(&data)
-			if errors.Is(err, sql.ErrNoRows) {
-				continue
-			}
+			continue
 		}
 		if err != nil {
 			return count, err

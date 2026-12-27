@@ -98,8 +98,8 @@ func (s *Store) SnapshotTombstones(userID, gameID int64) ([]SnapshotTombstone, e
 
 // SnapshotFiles returns all active save files (with data) for runtime boot.
 func (s *Store) SnapshotFiles(userID, gameID int64) ([]SnapshotFile, error) {
-	rows, err := s.rdb().Query(`SELECT f.name,f.version,COALESCE(b.data,f.data) FROM save_files f
-		LEFT JOIN save_blobs b ON b.sha256=f.sha256
+	rows, err := s.rdb().Query(`SELECT f.name,f.version,b.data FROM save_files f
+		JOIN save_blobs b ON b.sha256=f.sha256
 		WHERE f.user_id=? AND f.game_id=? AND f.deleted_at IS NULL ORDER BY f.name`, userID, gameID)
 	if err != nil {
 		return nil, err
@@ -148,8 +148,8 @@ func (s *Store) LoadBootData(userID, gameID int64) ([]SaveMeta, []SnapshotFile, 
 	}
 
 	files := []SnapshotFile{}
-	rows, err = tx.Query(`SELECT f.name,f.version,COALESCE(b.data,f.data) FROM save_files f
-		LEFT JOIN save_blobs b ON b.sha256=f.sha256
+	rows, err = tx.Query(`SELECT f.name,f.version,b.data FROM save_files f
+		JOIN save_blobs b ON b.sha256=f.sha256
 		WHERE f.user_id=? AND f.game_id=? AND f.deleted_at IS NULL ORDER BY f.name`, userID, gameID)
 	if err != nil {
 		return nil, nil, nil, err
@@ -198,8 +198,8 @@ func (s *Store) LoadBootData(userID, gameID int64) ([]SaveMeta, []SnapshotFile, 
 func (s *Store) GetSaveFileByName(userID, gameID int64, name string) (SaveFile, error) {
 	var f SaveFile
 	var deleted sql.NullInt64
-	err := s.rdb().QueryRow(`SELECT f.id,f.user_id,f.game_id,f.name,COALESCE(b.data,f.data),f.size,f.sha256,f.version,f.deleted_at,f.created_at,f.updated_at
-		FROM save_files f LEFT JOIN save_blobs b ON b.sha256=f.sha256
+	err := s.rdb().QueryRow(`SELECT f.id,f.user_id,f.game_id,f.name,b.data,f.size,f.sha256,f.version,f.deleted_at,f.created_at,f.updated_at
+		FROM save_files f JOIN save_blobs b ON b.sha256=f.sha256
 		WHERE f.user_id=? AND f.game_id=? AND f.name=?`, userID, gameID, name).
 		Scan(&f.ID, &f.UserID, &f.GameID, &f.Name, &f.Data, &f.Size, &f.SHA256, &f.Version, &deleted, &f.CreatedAt, &f.UpdatedAt)
 	if errors.Is(err, sql.ErrNoRows) {
@@ -236,8 +236,8 @@ func (s *Store) SaveFileDataByIDs(userID, gameID int64, ids []int64) (map[int64]
 			placeholders[i] = "?"
 			args = append(args, id)
 		}
-		rows, err := s.rdb().Query(`SELECT f.id,COALESCE(b.data,f.data) FROM save_files f
-			LEFT JOIN save_blobs b ON b.sha256=f.sha256
+		rows, err := s.rdb().Query(`SELECT f.id,b.data FROM save_files f
+			JOIN save_blobs b ON b.sha256=f.sha256
 			WHERE f.user_id=? AND f.game_id=? AND f.id IN (`+strings.Join(placeholders, ",")+`)`, args...)
 		if err != nil {
 			return nil, err
@@ -264,8 +264,8 @@ func (s *Store) SaveFileDataByIDs(userID, gameID int64, ids []int64) (map[int64]
 func (s *Store) GetSaveFileByID(id, userID, gameID int64) (SaveFile, error) {
 	var f SaveFile
 	var deleted sql.NullInt64
-	err := s.rdb().QueryRow(`SELECT f.id,f.user_id,f.game_id,f.name,COALESCE(b.data,f.data),f.size,f.sha256,f.version,f.deleted_at,f.created_at,f.updated_at
-		FROM save_files f LEFT JOIN save_blobs b ON b.sha256=f.sha256
+	err := s.rdb().QueryRow(`SELECT f.id,f.user_id,f.game_id,f.name,b.data,f.size,f.sha256,f.version,f.deleted_at,f.created_at,f.updated_at
+		FROM save_files f JOIN save_blobs b ON b.sha256=f.sha256
 		WHERE f.id=? AND f.user_id=? AND f.game_id=?`, id, userID, gameID).
 		Scan(&f.ID, &f.UserID, &f.GameID, &f.Name, &f.Data, &f.Size, &f.SHA256, &f.Version, &deleted, &f.CreatedAt, &f.UpdatedAt)
 	if errors.Is(err, sql.ErrNoRows) {
@@ -359,13 +359,13 @@ func (s *Store) PutSaveFile(userID, gameID int64, name string, data []byte, sha 
 				return err
 			}
 			newVersion := int64(1)
-			if err := tx.QueryRow(`INSERT INTO save_files(user_id,game_id,name,data,size,sha256,version,deleted_at,created_at,updated_at) VALUES(?,?,?,?,?,?,?,NULL,?,?) RETURNING id`,
-				userID, gameID, name, emptyBlob, len(data), sha, newVersion, ts, ts).Scan(&id); err != nil {
+			if err := tx.QueryRow(`INSERT INTO save_files(user_id,game_id,name,size,sha256,version,deleted_at,created_at,updated_at) VALUES(?,?,?,?,?,?,NULL,?,?) RETURNING id`,
+				userID, gameID, name, len(data), sha, newVersion, ts, ts).Scan(&id); err != nil {
 				return err
 			}
 			version = newVersion
-			if _, err := tx.Exec(`INSERT INTO save_revisions(save_file_id,version,data,size,sha256,reason,created_at) VALUES(?,?,?,?,?,?,?)`,
-				id, version, emptyBlob, len(data), sha, reason, ts); err != nil {
+			if _, err := tx.Exec(`INSERT INTO save_revisions(save_file_id,version,size,sha256,reason,created_at) VALUES(?,?,?,?,?,?)`,
+				id, version, len(data), sha, reason, ts); err != nil {
 				return err
 			}
 		} else if err != nil {
@@ -381,12 +381,12 @@ func (s *Store) PutSaveFile(userID, gameID int64, name string, data []byte, sha 
 				return err
 			}
 			newVersion := version + 1
-			if _, err := tx.Exec(`UPDATE save_files SET data=?, size=?, sha256=?, version=?, deleted_at=NULL, updated_at=? WHERE id=?`,
-				emptyBlob, len(data), sha, newVersion, ts, id); err != nil {
+			if _, err := tx.Exec(`UPDATE save_files SET size=?, sha256=?, version=?, deleted_at=NULL, updated_at=? WHERE id=?`,
+				len(data), sha, newVersion, ts, id); err != nil {
 				return err
 			}
-			if _, err := tx.Exec(`INSERT INTO save_revisions(save_file_id,version,data,size,sha256,reason,created_at) VALUES(?,?,?,?,?,?,?)`,
-				id, newVersion, emptyBlob, len(data), sha, reason, ts); err != nil {
+			if _, err := tx.Exec(`INSERT INTO save_revisions(save_file_id,version,size,sha256,reason,created_at) VALUES(?,?,?,?,?,?)`,
+				id, newVersion, len(data), sha, reason, ts); err != nil {
 				return err
 			}
 			version = newVersion
@@ -590,8 +590,8 @@ func (s *Store) ListRevisions(fileID int64) ([]Revision, error) {
 
 func (s *Store) GetRevision(fileID, version int64) (Revision, error) {
 	var r Revision
-	err := s.rdb().QueryRow(`SELECT r.id,r.version,r.size,r.sha256,r.reason,r.created_at,COALESCE(b.data,r.data)
-		FROM save_revisions r LEFT JOIN save_blobs b ON b.sha256=r.sha256
+	err := s.rdb().QueryRow(`SELECT r.id,r.version,r.size,r.sha256,r.reason,r.created_at,b.data
+		FROM save_revisions r JOIN save_blobs b ON b.sha256=r.sha256
 		WHERE r.save_file_id=? AND r.version=?`, fileID, version).
 		Scan(&r.ID, &r.Version, &r.Size, &r.SHA256, &r.Reason, &r.CreatedAt, &r.Data)
 	if errors.Is(err, sql.ErrNoRows) {
@@ -619,8 +619,8 @@ func (s *Store) ManagerPutSave(userID, gameID int64, name string, data []byte, s
 				return err
 			}
 			version = 1
-			if err := tx.QueryRow(`INSERT INTO save_files(user_id,game_id,name,data,size,sha256,version,deleted_at,created_at,updated_at) VALUES(?,?,?,?,?,?,?,NULL,?,?) RETURNING id`,
-				userID, gameID, name, emptyBlob, len(data), sha, version, ts, ts).Scan(&id); err != nil {
+			if err := tx.QueryRow(`INSERT INTO save_files(user_id,game_id,name,size,sha256,version,deleted_at,created_at,updated_at) VALUES(?,?,?,?,?,?,NULL,?,?) RETURNING id`,
+				userID, gameID, name, len(data), sha, version, ts, ts).Scan(&id); err != nil {
 				return err
 			}
 		} else if err != nil {
@@ -633,11 +633,11 @@ func (s *Store) ManagerPutSave(userID, gameID int64, name string, data []byte, s
 				return err
 			}
 			version++
-			if _, err := tx.Exec(`UPDATE save_files SET data=?, size=?, sha256=?, version=?, deleted_at=NULL, updated_at=? WHERE id=?`, emptyBlob, len(data), sha, version, ts, id); err != nil {
+			if _, err := tx.Exec(`UPDATE save_files SET size=?, sha256=?, version=?, deleted_at=NULL, updated_at=? WHERE id=?`, len(data), sha, version, ts, id); err != nil {
 				return err
 			}
 		}
-		if _, err := tx.Exec(`INSERT INTO save_revisions(save_file_id,version,data,size,sha256,reason,created_at) VALUES(?,?,?,?,?,?,?)`, id, version, emptyBlob, len(data), sha, reason, ts); err != nil {
+		if _, err := tx.Exec(`INSERT INTO save_revisions(save_file_id,version,size,sha256,reason,created_at) VALUES(?,?,?,?,?,?)`, id, version, len(data), sha, reason, ts); err != nil {
 			return err
 		}
 		if err := s.trimRevisions(tx, id, keep); err != nil {
