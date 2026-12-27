@@ -313,7 +313,8 @@ function scanInputPlaceholder(): string {
   if (scanSource.value === "smb")
     return currentSmb.value ? t("例如 游戏目录（留空扫描共享根目录）") : t("例如 SMB 共享路径") + " \\\\192.168.1.5\\Disk1\\test";
   if (scanSource.value === "local" && currentLocal.value) return t("留空扫描该本地存储后端根目录，或输入其子目录");
-  if (scanSource.value === "remote") return currentRemote.value ? t("留空扫描该远程存储节点的根目录，或输入子目录") : t("例如 游戏目录（相对节点根目录）");
+  if (scanSource.value === "remote")
+    return currentRemote.value ? t("留空扫描该远程存储节点的根目录，或输入子目录") : t("例如 游戏目录（相对节点根目录）");
   return t("例如 D:\\Games 或 /srv/games");
 }
 
@@ -543,7 +544,9 @@ defineExpose({
       <span v-else-if="scanSource === 'remote'" class="scan-source-note">
         <template v-if="currentRemote">
           {{ t("存储节点") }} <code>{{ currentRemote.name }}</code> · {{ currentRemote.node_id }}
-          <template v-if="currentRemote.root"> · {{ t("根目录") }} <code>{{ currentRemote.root }}</code></template>
+          <template v-if="currentRemote.root">
+            · {{ t("根目录") }} <code>{{ currentRemote.root }}</code></template
+          >
         </template>
         <template v-else>{{ t("请先在“存储后端”页面添加并启用远程存储节点。") }}</template>
       </span>
@@ -779,17 +782,17 @@ defineExpose({
                   ? "S3"
                   : row.storage_kind === "remote"
                     ? t("远程")
-                  : row.storage_kind === "pack"
-                    ? t("压缩包")
-                    : row.storage_kind === "tar"
-                      ? t("TAR 压缩包")
-                      : row.storage_kind === "zip"
-                        ? t("ZIP 压缩包")
-                        : row.storage_kind === "7z"
-                          ? t("7Z 压缩包")
-                          : row.storage_kind === "smb" || (row.storage_kind === "local" && looksLikeSMBPath(row.path))
-                            ? "SMB"
-                            : t("本地")
+                    : row.storage_kind === "pack"
+                      ? t("压缩包")
+                      : row.storage_kind === "tar"
+                        ? t("TAR 压缩包")
+                        : row.storage_kind === "zip"
+                          ? t("ZIP 压缩包")
+                          : row.storage_kind === "7z"
+                            ? t("7Z 压缩包")
+                            : row.storage_kind === "smb" || (row.storage_kind === "local" && looksLikeSMBPath(row.path))
+                              ? "SMB"
+                              : t("本地")
               }}</span
             >
           </template>

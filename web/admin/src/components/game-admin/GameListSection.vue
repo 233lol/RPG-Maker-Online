@@ -716,17 +716,17 @@ defineExpose({ reload: loadGames });
                       ? "S3"
                       : row.storage_kind === "remote"
                         ? t("远程")
-                      : row.storage_kind === "pack"
-                        ? t("压缩包")
-                        : row.storage_kind === "tar"
-                          ? t("TAR 压缩包")
-                          : row.storage_kind === "zip"
-                            ? t("ZIP 压缩包")
-                            : row.storage_kind === "7z"
-                              ? t("7Z 压缩包")
-                              : row.smb
-                                ? "SMB"
-                                : t("本地")
+                        : row.storage_kind === "pack"
+                          ? t("压缩包")
+                          : row.storage_kind === "tar"
+                            ? t("TAR 压缩包")
+                            : row.storage_kind === "zip"
+                              ? t("ZIP 压缩包")
+                              : row.storage_kind === "7z"
+                                ? t("7Z 压缩包")
+                                : row.smb
+                                  ? "SMB"
+                                  : t("本地")
                   }}</span
                 ></span
               >

@@ -633,8 +633,8 @@ export const enExtra: Record<string, string> = {
     "Run `rmo node serve -config node.toml` on the storage node server; the token and node ID must match these settings.",
   根目录: "Root",
   未反向连接: "Not connected in reverse mode",
-  "打开远程存储节点目录浏览器": "Open remote storage node directory browser",
-  "指定远程存储节点后可浏览目录": "Select a remote storage node to browse directories",
+  打开远程存储节点目录浏览器: "Open remote storage node directory browser",
+  指定远程存储节点后可浏览目录: "Select a remote storage node to browse directories",
   "留空扫描该远程存储节点的根目录，或输入子目录": "Leave empty to scan the node root, or enter a subdirectory",
   "例如 游戏目录（相对节点根目录）": "e.g. game directory (relative to node root)",
   远程存储节点未配置: "Remote storage node is not configured",
@@ -647,7 +647,8 @@ export const enExtra: Record<string, string> = {
   "使用“存储后端”页面配置的远程存储节点；扫描只读取少量元数据，不会修改节点上的文件。":
     "Uses the remote storage node configured on the Storage backends page; scanning only reads metadata and never modifies files on the node.",
   浏览远程存储节点目录: "Browse remote storage node directories",
-  "输入节点根目录内的相对目录后回车，或点击下方目录": "Enter a directory relative to the node root and press Enter, or click a directory below",
+  "输入节点根目录内的相对目录后回车，或点击下方目录":
+    "Enter a directory relative to the node root and press Enter, or click a directory below",
   存储节点无法访问: "Storage node is unavailable",
   远程: "Remote",
 };

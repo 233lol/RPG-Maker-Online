@@ -78,8 +78,7 @@ watch(visible, (open) => {
     });
     return;
   }
-  const kind =
-    row.kind === "smb" ? "smb" : row.kind === "local" ? "local" : row.kind === "remote" ? "remote" : "s3";
+  const kind = row.kind === "smb" ? "smb" : row.kind === "local" ? "local" : row.kind === "remote" ? "remote" : "s3";
   Object.assign(form, {
     name: row.name,
     kind,
