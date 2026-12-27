@@ -5,9 +5,10 @@ import { ElMessage, ElMessageBox } from "element-plus";
 import { ArrowLeft, Files, Refresh, Warning } from "@element-plus/icons-vue";
 import { api } from "../api";
 import { usePagination } from "../pagination";
-import type { SaveMeta, Snapshot, Revision } from "../types";
+import type { SaveMeta, Snapshot } from "../types";
 import { t } from "../i18n";
 import { formatBytes, formatDateTime, formatDuration } from "../format";
+import UserSaveHistoryDialog from "../components/admin-users/UserSaveHistoryDialog.vue";
 
 interface AdminUserInfo {
   id: number;
@@ -63,7 +64,6 @@ const restoringSnapId = ref<number | null>(null);
 const deletingSnapId = ref<number | null>(null);
 let gamesSeq = 0;
 let detailSeq = 0;
-let historySeq = 0;
 
 const saves = computed(() => detail.value?.saves || []);
 const { page: savePage, pageSize: savePageSize, total: saveTotal, paged: pagedSaves } = usePagination(saves, 50);
@@ -71,10 +71,8 @@ const allSnapshots = computed(() => detail.value?.snapshots || []);
 const { page: snapPage, pageSize: snapPageSize, total: snapTotal, paged: pagedSnapshots } = usePagination(allSnapshots, 50);
 
 const historyVisible = ref(false);
-const historyLoading = ref(false);
-const historyFile = ref<SaveMeta | null>(null);
-const revisions = ref<Revision[]>([]);
-const historyError = ref("");
+const historyTarget = ref<SaveMeta | null>(null);
+const historyRequest = ref(0);
 
 const selectedSaveIds = ref<number[]>([]);
 const selectedSnapIds = ref<number[]>([]);
@@ -84,12 +82,8 @@ const saveTable = ref<{ clearSelection: () => void } | null>(null);
 const snapTable = ref<{ clearSelection: () => void } | null>(null);
 
 function resetHistory() {
-  historySeq++;
   historyVisible.value = false;
-  historyLoading.value = false;
-  historyFile.value = null;
-  revisions.value = [];
-  historyError.value = "";
+  historyTarget.value = null;
 }
 
 function resetGameState() {
@@ -207,71 +201,10 @@ async function deleteSave(s: SaveMeta) {
 }
 
 // ---------- history ----------
-async function openHistory(s: SaveMeta) {
-  const seq = ++historySeq;
-  const game = gameId.value;
-  historyFile.value = s;
+function openHistory(s: SaveMeta) {
+  historyTarget.value = s;
+  historyRequest.value++;
   historyVisible.value = true;
-  historyLoading.value = true;
-  historyError.value = "";
-  revisions.value = [];
-  try {
-    const res = await api<{ revisions: Revision[] }>(`/admin/users/${uid}/games/${game}/saves/${s.id}/revisions`);
-    if (seq !== historySeq || game !== gameId.value) return;
-    revisions.value = res.revisions;
-  } catch (e: any) {
-    if (seq !== historySeq || game !== gameId.value) return;
-    historyError.value = e?.message || t("读取历史版本失败");
-    ElMessage.error(historyError.value);
-  } finally {
-    if (seq === historySeq) historyLoading.value = false;
-  }
-}
-
-function reasonLabel(reason: string): string {
-  switch (reason) {
-    case "game":
-      return t("游戏内保存");
-    case "import":
-      return t("管理器导入");
-    case "import-local":
-      return t("原目录导入");
-    case "restore":
-      return t("历史恢复");
-    case "snapshot":
-      return t("快照回滚");
-    default:
-      return reason || t("保存");
-  }
-}
-
-function downloadRevision(rev: Revision) {
-  if (!historyFile.value) return;
-  window.location.href = `/api/v1${basePath()}/saves/${historyFile.value.id}/revisions/${rev.version}/download`;
-}
-
-async function restoreRevision(rev: Revision) {
-  if (!historyFile.value) return;
-  try {
-    await ElMessageBox.confirm(
-      t("确定将 “{name}” 恢复为 v{version} 吗？会生成一个新版本，当前内容仍保留在历史中。", {
-        name: historyFile.value.name,
-        version: rev.version,
-      }),
-      t("恢复历史版本"),
-      { type: "warning", confirmButtonText: t("恢复"), cancelButtonText: t("取消") }
-    );
-  } catch {
-    return;
-  }
-  try {
-    await api(`${basePath()}/saves/${historyFile.value.id}/restore`, { method: "POST", body: { version: rev.version } });
-    ElMessage.success(t("已恢复历史版本"));
-    await openHistory(historyFile.value);
-    await loadDetail();
-  } catch (e: any) {
-    ElMessage.error(e?.message || t("恢复失败"));
-  }
 }
 
 // ---------- snapshots ----------
@@ -640,38 +573,14 @@ onMounted(() => void loadGames(true));
       </div>
     </template>
 
-    <el-dialog v-model="historyVisible" :title="`${t('历史版本')} · ${historyFile?.name || ''}`" width="min(760px, 94vw)">
-      <div v-loading="historyLoading" class="history-body">
-        <p class="history-tip">{{ t("恢复历史版本会把该版本内容写回目标用户的当前存档，并生成一个新的版本号；当前内容不会被丢弃。") }}</p>
-        <div v-if="historyError && !historyLoading" class="history-error" role="alert">
-          <span>{{ historyError }}</span>
-          <el-button size="small" :disabled="!historyFile" @click="historyFile && openHistory(historyFile)">{{ t("重试") }}</el-button>
-        </div>
-        <el-table v-else-if="revisions.length" :data="revisions" max-height="420">
-          <el-table-column :label="t('版本')" width="82">
-            <template #default="{ row }"
-              ><span class="mono">v{{ row.version }}</span></template
-            >
-          </el-table-column>
-          <el-table-column :label="t('大小')" width="100">
-            <template #default="{ row }">{{ formatBytes(row.size) }}</template>
-          </el-table-column>
-          <el-table-column :label="t('时间')" width="170">
-            <template #default="{ row }">{{ formatDateTime(row.created_at) }}</template>
-          </el-table-column>
-          <el-table-column :label="t('来源')" width="110">
-            <template #default="{ row }">{{ reasonLabel(row.reason) }}</template>
-          </el-table-column>
-          <el-table-column :label="t('操作')" min-width="150">
-            <template #default="{ row }">
-              <el-button link type="primary" @click="downloadRevision(row)">{{ t("下载") }}</el-button>
-              <el-button link type="warning" @click="restoreRevision(row)">{{ t("恢复此版本") }}</el-button>
-            </template>
-          </el-table-column>
-        </el-table>
-        <div v-else-if="!historyLoading" class="empty-inline">{{ t("暂无历史版本") }}</div>
-      </div>
-    </el-dialog>
+    <UserSaveHistoryDialog
+      v-model="historyVisible"
+      :user-id="uid"
+      :game-id="gameId"
+      :file="historyTarget"
+      :request="historyRequest"
+      @restored="loadDetail()"
+    />
   </div>
 </template>
 
@@ -823,24 +732,6 @@ onMounted(() => void loadGames(true));
   text-align: center;
   color: var(--muted);
   font-size: 13px;
-}
-.history-body {
-  min-height: 120px;
-}
-.history-error {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 12px;
-  padding: 18px 4px;
-  color: var(--danger-text);
-  font-size: 13px;
-}
-.history-tip {
-  margin: 0 0 13px;
-  color: var(--muted);
-  font-size: 12.5px;
-  line-height: 1.65;
 }
 @media (max-width: 960px) {
   .stat-grid {
