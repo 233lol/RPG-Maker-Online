@@ -106,6 +106,46 @@ func TestConfigFlagDefaultsAndOverrides(t *testing.T) {
 	}
 }
 
+func TestConfigNormalizationClampsInvalidValues(t *testing.T) {
+	cfg, err := loadConfigArgs([]string{
+		"-session-days", "0",
+		"-runtime-hours", "-2",
+		"-max-save-mb", "0",
+		"-history-keep", "0",
+		"-game-scheme", "ftp",
+		"-public-url", "not-a-url",
+		"-metadata-proxy", "ftp://proxy.example:21",
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if cfg.SessionTTLDays != 1 || cfg.RuntimeTTLHours != 1 {
+		t.Fatalf("TTL clamps = session %d runtime %d", cfg.SessionTTLDays, cfg.RuntimeTTLHours)
+	}
+	if cfg.MaxSaveBytes != 1<<20 || cfg.HistoryKeep != 1 {
+		t.Fatalf("save clamps = max %d history %d", cfg.MaxSaveBytes, cfg.HistoryKeep)
+	}
+	if cfg.GameScheme != "http" || cfg.PublicURL != "" || cfg.MetadataProxy != "" {
+		t.Fatalf("url clamps = scheme %q public %q proxy %q", cfg.GameScheme, cfg.PublicURL, cfg.MetadataProxy)
+	}
+
+	cfg, err = loadConfigArgs([]string{
+		"-game-scheme", "HTTPS",
+		"-public-url", "https://rmo.example.com/",
+		"-metadata-proxy", "socks5h://127.0.0.1:1080",
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if cfg.GameScheme != "https" || cfg.PublicURL != "https://rmo.example.com" || cfg.MetadataProxy != "socks5h://127.0.0.1:1080" {
+		t.Fatalf("valid urls = scheme %q public %q proxy %q", cfg.GameScheme, cfg.PublicURL, cfg.MetadataProxy)
+	}
+
+	if _, err := loadConfigArgs([]string{"-unknown-flag"}); err == nil {
+		t.Fatal("invalid flag should return an error")
+	}
+}
+
 func TestConfigTOMLFileLoadsValuesAndLists(t *testing.T) {
 	t.Setenv("RMO_CONFIG", "")
 	dir := t.TempDir()

@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"log"
 	"net/netip"
+	"net/url"
 	"os"
 	"path"
 	"path/filepath"
@@ -350,6 +351,18 @@ func normalizeConfig(cfg Config, roots, trustedProxiesRaw string) Config {
 	cfg.MetricsAddr = strings.TrimSpace(cfg.MetricsAddr)
 	cfg.LogFormat = normalizeLogFormat(cfg.LogFormat)
 	cfg.LogLevel = normalizeLogLevel(cfg.LogLevel)
+	if cfg.MaxSaveBytes < 1 {
+		cfg.MaxSaveBytes = 1
+	}
+	if cfg.HistoryKeep < 1 {
+		cfg.HistoryKeep = 1
+	}
+	if cfg.SessionTTLDays < 1 {
+		cfg.SessionTTLDays = 1
+	}
+	if cfg.RuntimeTTLHours < 1 {
+		cfg.RuntimeTTLHours = 1
+	}
 	if cfg.SnapshotLimit < 1 {
 		cfg.SnapshotLimit = 1
 	}
@@ -452,7 +465,26 @@ func normalizeConfig(cfg Config, roots, trustedProxiesRaw string) Config {
 	}
 	cfg.GameRouting = normalizeGameRouting(cfg.GameRouting)
 	cfg.GamePathPrefix = normalizeGamePathPrefix(cfg.GamePathPrefix)
-	cfg.GameScheme = strings.ToLower(cfg.GameScheme)
+	cfg.GameScheme = strings.ToLower(strings.TrimSpace(cfg.GameScheme))
+	if cfg.GameScheme != "http" && cfg.GameScheme != "https" {
+		if cfg.GameScheme != "" {
+			log.Printf("invalid -game-scheme %q, using http", cfg.GameScheme)
+		}
+		cfg.GameScheme = "http"
+	}
+	cfg.PublicURL = strings.TrimRight(strings.TrimSpace(cfg.PublicURL), "/")
+	if cfg.PublicURL != "" && !validHTTPURL(cfg.PublicURL) {
+		log.Printf("invalid -public-url %q, ignoring", cfg.PublicURL)
+		cfg.PublicURL = ""
+	}
+	if cfg.MetadataProxy != "" {
+		if u, err := url.Parse(cfg.MetadataProxy); err != nil || u.Host == "" ||
+			(strings.ToLower(u.Scheme) != "http" && strings.ToLower(u.Scheme) != "https" &&
+				strings.ToLower(u.Scheme) != "socks5" && strings.ToLower(u.Scheme) != "socks5h") {
+			log.Printf("invalid -metadata-proxy %q, ignoring", cfg.MetadataProxy)
+			cfg.MetadataProxy = ""
+		}
+	}
 	cfg.S3Endpoint = strings.TrimRight(strings.TrimSpace(cfg.S3Endpoint), "/")
 	cfg.S3Region = strings.TrimSpace(cfg.S3Region)
 	cfg.S3Bucket = strings.TrimSpace(cfg.S3Bucket)

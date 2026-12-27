@@ -4,6 +4,7 @@ import (
 	"errors"
 	"flag"
 	"fmt"
+	"io"
 	"log"
 	"os"
 	"sort"
@@ -33,7 +34,7 @@ type configFlags struct {
 }
 
 func newConfigFlags(name string) *configFlags {
-	return &configFlags{fs: flag.NewFlagSet(name, flag.ExitOnError)}
+	return &configFlags{fs: flag.NewFlagSet(name, flag.ContinueOnError)}
 }
 
 func (cf *configFlags) record(name, envKey string) {
@@ -348,6 +349,7 @@ func loadConfigArgs(args []string) (Config, error) {
 func probeConfigPath(args []string) string {
 	cfg := Config{}
 	cf := newConfigFlags("rmo")
+	cf.fs.SetOutput(io.Discard)
 	var roots, trustedProxiesRaw string
 	registerConfigFlags(cf, &cfg, &roots, &trustedProxiesRaw)
 	_ = cf.fs.Parse(args)
