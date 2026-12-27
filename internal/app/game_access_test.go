@@ -2,7 +2,9 @@ package app
 
 import (
 	"encoding/json"
+	"errors"
 	"net/http"
+	"net/url"
 	"testing"
 	"time"
 )
@@ -57,6 +59,66 @@ func (e *testEnv) testListGameIDs(t *testing.T, cookie *http.Cookie) map[int64]b
 		out[g.ID] = true
 	}
 	return out
+}
+
+func TestBatchAccessModeChangeRevokesRuntimeSessions(t *testing.T) {
+	env := newTestEnv(t)
+	env.setupAndRegister()
+	_, aliceCookie := createTestUser(t, env, "alice", "password123")
+	gid := env.game.ID
+	jsonHdr := map[string]string{"Content-Type": "application/json", "Origin": "http://localhost"}
+
+	// Alice launches while the game is public.
+	res := env.request(http.MethodPost, "localhost", "/launch/"+jsonNumber(gid), nil, []*http.Cookie{aliceCookie}, jsonHdr)
+	if res.StatusCode != 303 {
+		t.Fatalf("launch status=%d body=%s", res.StatusCode, readBody(t, res))
+	}
+	loc, err := url.Parse(res.Header.Get("Location"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	res.Body.Close()
+	res = env.request(http.MethodGet, loc.Host, loc.RequestURI(), nil, nil, nil)
+	if res.StatusCode != 303 {
+		t.Fatalf("enter status=%d body=%s", res.StatusCode, readBody(t, res))
+	}
+	rt := findCookie(res.Cookies(), runtimeCookie)
+	res.Body.Close()
+	if rt == nil {
+		t.Fatal("no runtime cookie")
+	}
+	gameReq := func(method, path string) int {
+		res := env.request(method, loc.Host, path, nil, []*http.Cookie{rt}, nil)
+		res.Body.Close()
+		return res.StatusCode
+	}
+	if code := gameReq(http.MethodGet, "/"); code != 200 {
+		t.Fatalf("public game index status=%d", code)
+	}
+
+	// Switching to restricted through the batch endpoint must revoke the
+	// existing runtime session and cached authorization.
+	res = env.request(http.MethodPost, "localhost", "/api/v1/admin/games/batch",
+		jsonBody(t, map[string]any{"ids": []int64{gid}, "access_mode": "restricted"}),
+		[]*http.Cookie{env.cookie}, jsonHdr)
+	if res.StatusCode != 200 {
+		t.Fatalf("batch restrict status=%d body=%s", res.StatusCode, readBody(t, res))
+	}
+	res.Body.Close()
+
+	if code := gameReq(http.MethodGet, "/"); code != 401 {
+		t.Fatalf("revoked runtime index status=%d, want 401", code)
+	}
+	if code := gameReq(http.MethodGet, "/_rmo/boot.js"); code != 401 {
+		t.Fatalf("revoked boot.js status=%d, want 401", code)
+	}
+	if _, err := env.store.GetRuntimeSession(sha256hex(rt.Value), gid, time.Hour, false); !errors.Is(err, errNotFound) {
+		t.Fatalf("runtime session still valid after restrict: err=%v", err)
+	}
+	g, err := env.store.GetGame(gid)
+	if err != nil || g.AccessMode != gameAccessRestricted {
+		t.Fatalf("game mode=%q err=%v", g.AccessMode, err)
+	}
 }
 
 func TestGameAccessControl(t *testing.T) {

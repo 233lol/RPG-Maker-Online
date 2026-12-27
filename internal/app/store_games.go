@@ -573,7 +573,9 @@ func (s *Store) GetGameAccess(gameID int64) (string, []int64, []int64, error) {
 // player cannot keep playing through an old cookie or ticket.
 // UpdateGameAccessMode changes a game's access mode. Switching to public clears
 // existing per-user/group grants; switching to restricted keeps them (used by
-// batch access switches).
+// batch access switches). Changing the mode revokes active runtime sessions and
+// pending launch tickets for the game so a public->restricted switch takes
+// effect immediately instead of relying on stale cached sessions.
 func (s *Store) UpdateGameAccessMode(gameID int64, mode string) error {
 	mode = normalizeGameAccessMode(mode)
 	err := s.withTx(func(tx *sql.Tx) error {
@@ -595,10 +597,17 @@ func (s *Store) UpdateGameAccessMode(gameID int64, mode string) error {
 				return err
 			}
 		}
+		if _, err := tx.Exec(`DELETE FROM runtime_sessions WHERE game_id=?`, gameID); err != nil {
+			return err
+		}
+		if _, err := tx.Exec(`DELETE FROM launch_tickets WHERE game_id=?`, gameID); err != nil {
+			return err
+		}
 		return nil
 	})
 	if err == nil {
 		s.invalidateGameCache()
+		s.clearRuntimeSessionCache()
 	}
 	return err
 }
