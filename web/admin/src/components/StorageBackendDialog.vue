@@ -176,7 +176,7 @@ async function saveBackend() {
 </script>
 
 <template>
-  <el-dialog v-model="visible" :title="dialogTitle" width="min(620px, 94vw)">
+  <el-dialog v-model="visible" :title="dialogTitle" width="min(620px, 94vw)" class="storage-backend-dialog">
     <el-form label-position="top">
       <div class="form-grid">
         <el-form-item :label="t('名称')">

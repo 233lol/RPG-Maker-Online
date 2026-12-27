@@ -779,6 +779,27 @@ main:focus {
   background: var(--dialog-bg) !important;
   box-shadow: var(--dialog-shadow) !important;
 }
+/* Dialogs whose fields grow with the selected type must stay inside the
+   viewport; scroll the body and keep the header/footer (save buttons) visible. */
+.el-dialog.storage-backend-dialog {
+  display: flex;
+  flex-direction: column;
+  max-height: calc(100vh - 32px);
+  max-height: calc(100dvh - 32px);
+  margin: 16px auto !important;
+  overflow: hidden;
+}
+.storage-backend-dialog .el-dialog__header,
+.storage-backend-dialog .el-dialog__footer {
+  flex: none;
+}
+.storage-backend-dialog .el-dialog__body {
+  flex: 1 1 auto;
+  min-height: 0;
+  max-height: none !important;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+}
 .edit-modal-overlay {
   position: fixed;
   inset: 0;
