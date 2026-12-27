@@ -1040,6 +1040,10 @@ section {
   margin-top: 10px;
   max-width: 720px;
 }
+.scan-exclude-row .chips-label {
+  flex: none;
+  white-space: nowrap;
+}
 .scan-progress {
   display: flex;
   align-items: center;
