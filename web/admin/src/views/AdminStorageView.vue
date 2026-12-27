@@ -261,22 +261,19 @@ async function checkBackend(row: StorageBackendView) {
             </div>
           </template>
         </el-table-column>
-        <el-table-column :label="t('类型')" width="110">
+        <el-table-column :label="t('类型')" width="150">
           <template #default="{ row }">
-            <el-tag
-              :type="row.kind === 'smb' || row.kind === 'remote' ? 'warning' : row.kind === 'local' ? 'success' : 'primary'"
-              size="small"
-              effect="plain"
-              >{{ kindLabel(row.kind) }}</el-tag
-            >
-            <el-tag
-              v-if="row.kind === 'remote'"
-              size="small"
-              :type="row.reverse_online ? 'success' : 'info'"
-              effect="plain"
-              style="margin-left: 4px"
-              >{{ row.reverse_online ? t("反向在线") : t("未反向连接") }}</el-tag
-            >
+            <div class="type-tags">
+              <el-tag
+                :type="row.kind === 'smb' || row.kind === 'remote' ? 'warning' : row.kind === 'local' ? 'success' : 'primary'"
+                size="small"
+                effect="plain"
+                >{{ kindLabel(row.kind) }}</el-tag
+              >
+              <el-tag v-if="row.kind === 'remote'" size="small" :type="row.reverse_online ? 'success' : 'info'" effect="plain">{{
+                row.reverse_online ? t("反向在线") : t("未反向连接")
+              }}</el-tag>
+            </div>
           </template>
         </el-table-column>
         <el-table-column :label="t('配置')" min-width="280">
@@ -369,6 +366,12 @@ async function checkBackend(row: StorageBackendView) {
 .summary-text {
   font-size: 12px;
   overflow-wrap: anywhere;
+}
+.type-tags {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 4px;
 }
 .default-row {
   display: flex;
