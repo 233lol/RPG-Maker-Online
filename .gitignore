@@ -19,6 +19,9 @@ node_modules/
 .vite/
 *.tsbuildinfo
 
+# 本地发布包与校验和
+/dist/
+
 # 编辑器
 .idea/
 .vscode/
