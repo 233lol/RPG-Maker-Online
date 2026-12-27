@@ -63,6 +63,7 @@ type App struct {
 	jobWG                  sync.WaitGroup
 	restoreEpoch           atomic.Uint64
 	metadataFetcher        *gamemeta.Fetcher
+	dlsiteImageFlight      flightGroup[[]byte]
 	metrics                *metricsRegistry
 	lastMaintenanceSuccess atomic.Int64
 }

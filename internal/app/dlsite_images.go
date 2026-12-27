@@ -209,23 +209,41 @@ func (a *App) serveDlsiteImage(w http.ResponseWriter, r *http.Request, gameID in
 		a.proxyDlsiteImage(w, r, rawURL)
 		return
 	}
-	rel := dlsiteImageRel(gameID, rawURL)
-	if data, err := ps.readFile(ctx, rel, maxDlsiteImageBytes); err == nil {
-		writeDlsiteImage(w, rawURL, data)
-		return
-	} else if !errors.Is(err, errGameFileNotFound) {
-		log.Printf("dlsite image: read primary storage %s failed: %v", rel, err)
-	}
-	data, _, err := a.fetchDlsiteImage(ctx, rawURL)
+	data, err := a.loadPrimaryDlsiteImage(ctx, ps, gameID, rawURL)
 	if err != nil {
 		log.Printf("dlsite image: fetch %s failed: %v", rawURL, err)
 		writeError(w, 502, "获取图片失败")
 		return
 	}
-	if err := ps.writeFile(ctx, rel, data); err != nil {
-		log.Printf("dlsite image: write primary storage %s failed: %v", rel, err)
-	}
 	writeDlsiteImage(w, rawURL, data)
+}
+
+// loadPrimaryDlsiteImage reads an image from primary storage, lazily fetching
+// and caching it on a miss. Concurrent callers (for example the background
+// page-image pre-cache and an on-demand request) coalesce onto one download
+// and one atomic write so Windows never sees the destination file replaced
+// while another request is reading it.
+func (a *App) loadPrimaryDlsiteImage(ctx context.Context, ps *primaryStorage, gameID int64, rawURL string) ([]byte, error) {
+	rel := dlsiteImageRel(gameID, rawURL)
+	if data, err := ps.readFile(ctx, rel, maxDlsiteImageBytes); err == nil {
+		return data, nil
+	} else if !errors.Is(err, errGameFileNotFound) {
+		log.Printf("dlsite image: read primary storage %s failed: %v", rel, err)
+	}
+	key := fmt.Sprintf("%d|%s", ps.backendID, rel)
+	return a.dlsiteImageFlight.Do(key, func() ([]byte, error) {
+		if data, err := ps.readFile(ctx, rel, maxDlsiteImageBytes); err == nil {
+			return data, nil
+		}
+		data, _, err := a.fetchDlsiteImage(ctx, rawURL)
+		if err != nil {
+			return nil, err
+		}
+		if err := ps.writeFile(ctx, rel, data); err != nil {
+			log.Printf("dlsite image: write primary storage %s failed: %v", rel, err)
+		}
+		return data, nil
+	})
 }
 
 func collectDlsitePageImages(page *gamemeta.Page) []string {
@@ -276,13 +294,8 @@ func (a *App) cacheDlsiteImagesToPrimary(ctx context.Context, gameID int64, page
 		if exists, err := ps.exists(ctx, rel); err == nil && exists {
 			continue
 		}
-		data, _, err := a.fetchDlsiteImage(ctx, rawURL)
-		if err != nil {
+		if _, err := a.loadPrimaryDlsiteImage(ctx, ps, gameID, rawURL); err != nil {
 			log.Printf("dlsite images: fetch %s failed: %v", rawURL, err)
-			continue
-		}
-		if err := ps.writeFile(ctx, rel, data); err != nil {
-			log.Printf("dlsite images: write %s failed: %v", rel, err)
 		}
 	}
 }
