@@ -8,7 +8,7 @@ import { fileURLToPath } from "node:url";
 
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
 const defaultTargets = "linux/amd64/v3,windows/amd64/v3";
-const bundleFiles = ["README.md", "LICENSE", "rmo.example.toml"];
+const bundleFiles = ["README.md", "LICENSE", "rmo.example.toml", "node.example.toml"];
 
 function usage() {
   console.log(`Usage: pnpm run package -- [options]

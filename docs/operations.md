@@ -14,7 +14,7 @@
 ## 获取发布版本
 
 - **自行构建/打包**：运行 `./build.sh` 或 `.\build.ps1` 得到当前平台二进制（自动注入版本、提交与构建时间）；需要多平台归档或容器镜像时按 [`release.md`](release.md) 手动交叉编译、打包并用 `docker build` / `docker buildx` 生成，分发时附 `checksums.txt` 供校验。
-- **已有发布包**：如部署方提供了 GitHub Releases 归档或私有镜像仓库中的镜像（例如自行推送的 `ghcr.io/<owner>/rpg-maker-online:<version>`），使用前先核对版本与 SHA-256；归档内通常包含 `rmo`（Windows 为 `rmo.exe`）、`README.md`、`LICENSE` 与 `rmo.example.toml`。
+- **已有发布包**：如部署方提供了 GitHub Releases 归档或私有镜像仓库中的镜像（例如自行推送的 `ghcr.io/<owner>/rpg-maker-online:<version>`），使用前先核对版本与 SHA-256；归档内通常包含 `rmo`（Windows 为 `rmo.exe`）、`README.md`、`LICENSE`、`rmo.example.toml` 与 `node.example.toml`。
 - **验证版本**：`./rmo version`（或 `rmo.exe version`）输出 `rmo <version>`、`commit`、`built` 与 Go 版本；运行中的服务可通过 `GET /api/v1/status` 查看 `version` / `commit` / `build_time`，指标端口的 `/healthz`、`/readyz` 与 `rmo_build_info` 也会带版本与提交。
 
 ## 生产部署

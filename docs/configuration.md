@@ -185,13 +185,13 @@ RMO_DATABASE_URL='postgres://rmo:change-me@127.0.0.1:5432/rmo?sslmode=disable' .
 .\rmo.exe node serve -config node.toml
 ```
 
-`node.toml` 示例：
+仓库根目录的 [`node.example.toml`](../node.example.toml) 提供了完整示例（发布归档中也会附带），复制为 `node.toml` 后按实际目录和地址修改：
 
 ```toml
 node_id = "node-1"
 token = "change-me"
 listen = "0.0.0.0:9443"            # 正向模式：主程序连节点（可配 tls_cert/tls_key 启用 https）
-main_url = "ws://main.example:9444/api/v1/node/ws"  # 反向模式：节点连主程序（wss:// 时走 TLS）
+# main_url = "ws://192.168.1.10:9444/api/v1/node/ws"  # 反向模式：节点连主程序（wss:// 时走 TLS）
 # proxy = "http://127.0.0.1:7890"  # 反向连接经 HTTP 代理出网时使用
 cache_dir = "./node-pack-cache"
 cache_max_mb = 2048

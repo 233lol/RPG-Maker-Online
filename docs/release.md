@@ -85,7 +85,7 @@ for target in "linux amd64" "linux arm64" "darwin amd64" "darwin arm64" "windows
   stage="dist/stage"
   rm -rf "$stage"; mkdir -p "$stage"
   cp "dist/rmo-${os}-${arch}${ext}" "$stage/rmo${ext}"
-  cp README.md LICENSE rmo.example.toml "$stage/"
+  cp README.md LICENSE rmo.example.toml node.example.toml "$stage/"
   if [ "$os" = "windows" ]; then
     (cd "$stage" && zip -qr "../rmo_${VERSION}_${os}_${arch}.zip" .)
   else
@@ -96,7 +96,7 @@ rm -rf dist/stage dist/rmo-*
 (cd dist && sha256sum rmo_* > checksums.txt)
 ```
 
-归档命名建议保持：`rmo_<version>_<os>_<arch>.tar.gz`（Windows 为 `.zip`），并附 `checksums.txt`；归档内包含二进制 `rmo`（Windows 为 `rmo.exe`）、`README.md`、`LICENSE` 与 `rmo.example.toml`。
+归档命名建议保持：`rmo_<version>_<os>_<arch>.tar.gz`（Windows 为 `.zip`），并附 `checksums.txt`；归档内包含二进制 `rmo`（Windows 为 `rmo.exe`）、`README.md`、`LICENSE`、`rmo.example.toml` 与 `node.example.toml`。
 
 ## 容器镜像构建
 
