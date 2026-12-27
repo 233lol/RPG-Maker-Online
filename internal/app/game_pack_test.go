@@ -113,6 +113,10 @@ func TestPackFormatRoundTripRangesAndValidation(t *testing.T) {
 	if _, err := gfs.ReadFile(ctx, "missing.txt", 100); !errors.Is(err, errGameFileNotFound) {
 		t.Fatalf("missing entry error = %v", err)
 	}
+	gotCase, err := gfs.ReadFile(ctx, "WWW/Data/actors.JSON", 1<<20)
+	if err != nil || string(gotCase) != files["www/data/Actors.json"] {
+		t.Fatalf("case-insensitive ReadFile = %q err=%v", gotCase, err)
+	}
 	rootList, err := gfs.List(ctx, "")
 	if err != nil {
 		t.Fatal(err)

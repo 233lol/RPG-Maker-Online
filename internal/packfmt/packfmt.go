@@ -116,6 +116,9 @@ type Index struct {
 
 	offsetOnce  sync.Once
 	offsetOrder []int
+
+	caseOnce  sync.Once
+	caseIndex map[string]int
 }
 
 // EntryIndicesByOffset returns indexes into Entries for entries whose Offset
@@ -147,16 +150,31 @@ func (idx *Index) EntryIndicesByOffset(start, end int64) []int {
 	return order[lo:hi]
 }
 
-// Lookup finds an entry by normalized name using binary search.
+// Lookup finds an entry by normalized name using binary search. When no exact
+// match exists, it falls back to a case-insensitive match so packs built from
+// Windows games keep working when the engine requests a different letter case.
 func (idx *Index) Lookup(rel string) (*Entry, bool) {
-	if idx == nil {
+	if idx == nil || rel == "" {
 		return nil, false
 	}
 	i := sort.Search(len(idx.Entries), func(i int) bool { return idx.Entries[i].Name >= rel })
-	if i >= len(idx.Entries) || idx.Entries[i].Name != rel {
-		return nil, false
+	if i < len(idx.Entries) && idx.Entries[i].Name == rel {
+		return &idx.Entries[i], true
 	}
-	return &idx.Entries[i], true
+	idx.caseOnce.Do(func() {
+		folded := make(map[string]int, len(idx.Entries))
+		for j := range idx.Entries {
+			key := strings.ToLower(idx.Entries[j].Name)
+			if _, exists := folded[key]; !exists {
+				folded[key] = j
+			}
+		}
+		idx.caseIndex = folded
+	})
+	if j, ok := idx.caseIndex[strings.ToLower(rel)]; ok && j >= 0 && j < len(idx.Entries) {
+		return &idx.Entries[j], true
+	}
+	return nil, false
 }
 
 func EntryETag(e *Entry) string {

@@ -107,6 +107,24 @@ func TestWriterRoundTripAndIndexParsing(t *testing.T) {
 	}
 }
 
+func TestIndexLookupFallsBackToCaseInsensitiveMatch(t *testing.T) {
+	idx := &Index{Entries: []Entry{
+		{Name: "img/titles1/Book2.png_", Size: 123},
+		{Name: "www/data/System.json", Size: 45},
+	}}
+	e, ok := idx.Lookup("img/titles1/Book2.png_")
+	if !ok || e != &idx.Entries[0] {
+		t.Fatalf("exact lookup = %+v ok=%v", e, ok)
+	}
+	e, ok = idx.Lookup("img/titles1/book2.png_")
+	if !ok || e != &idx.Entries[0] {
+		t.Fatalf("case-insensitive lookup = %+v ok=%v", e, ok)
+	}
+	if _, ok := idx.Lookup("img/titles1/missing.png_"); ok {
+		t.Fatal("unexpected lookup of missing entry")
+	}
+}
+
 func TestNormalizeEntryNameAndValidation(t *testing.T) {
 	cases := []struct {
 		in   string
