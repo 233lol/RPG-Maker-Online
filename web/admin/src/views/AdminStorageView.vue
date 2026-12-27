@@ -341,7 +341,7 @@ async function checkBackend(row: StorageBackendView) {
 .list-panel {
   padding: 8px 8px 4px;
 }
-
+.summary-text {
   font-size: 12px;
   overflow-wrap: anywhere;
 }
