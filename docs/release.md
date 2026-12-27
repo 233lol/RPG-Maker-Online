@@ -42,6 +42,24 @@ Windows 使用 `.\build.ps1`，支持相同的 `RMO_VERSION`、`RMO_COMMIT`、`R
 ./rmo -data ./data          # 另开终端：curl http://127.0.0.1:8080/api/v1/status
 ```
 
+## 自动打包发布归档
+
+`scripts/package.mjs` 是跨平台（Windows / Linux / macOS）的打包脚本，内置 tar.gz / zip 写入器，不依赖系统 `tar`、`zip` 或 `sha256sum`：
+
+```bash
+# 默认构建并打包 Linux + Windows amd64 x86-64-v3 安装包到 dist/，
+# 同时生成 checksums.txt（Linux 归档中的 rmo 具有 0755 可执行权限）
+pnpm run package
+
+# 自定义目标与输出目录；首次运行已执行过 pnpm run check 时可跳过检查加速打包
+pnpm run package -- --targets "linux/amd64/v3,windows/amd64/v3" --output dist --skip-check --skip-tests
+
+# 指定版本信息
+RMO_VERSION=1.2.3 pnpm run package
+```
+
+支持的参数：`--targets <os/arch[/goamd64],...>`（默认 `linux/amd64/v3,windows/amd64/v3`，也可用环境变量 `RMO_TARGETS`）、`--output <dir>`（默认 `dist`，也可用 `RMO_OUT_DIR`）、`--skip-check`、`--skip-tests`。版本元数据仍由 `RMO_VERSION` / `RMO_COMMIT` / `RMO_BUILD_TIME` 控制。
+
 ## 手动打包发布归档（可选）
 
 如果需要分发多平台二进制，可在本地逐个平台交叉编译并归档（需要 `tar`、`zip`、`sha256sum`；Windows 可用 7-Zip 与 `certutil`）：
