@@ -2,8 +2,8 @@ package app
 
 import (
 	"net/http"
-	"strconv"
-	"strings"
+
+	"rpgmaker-online/internal/gamequery"
 )
 
 // adminGameQueryResult is the paginated payload returned by
@@ -22,83 +22,6 @@ type adminGameQueryResult struct {
 	HasFilter bool             `json:"has_filter"`
 }
 
-type adminGameQueryParams struct {
-	Q        string
-	Access   string
-	Engine   string
-	Storage  string
-	Status   string
-	Health   string
-	Tag      string
-	Sort     string
-	Order    string
-	Page     int
-	PageSize int
-}
-
-func parseAdminGameQuery(r *http.Request) adminGameQueryParams {
-	qv := r.URL.Query()
-	p := adminGameQueryParams{
-		Q:       strings.TrimSpace(qv.Get("q")),
-		Access:  strings.ToLower(strings.TrimSpace(qv.Get("access"))),
-		Engine:  strings.ToLower(strings.TrimSpace(qv.Get("engine"))),
-		Storage: strings.ToLower(strings.TrimSpace(qv.Get("storage"))),
-		Status:  strings.ToLower(strings.TrimSpace(qv.Get("status"))),
-		Health:  strings.ToLower(strings.TrimSpace(qv.Get("health"))),
-		Tag:     strings.TrimSpace(qv.Get("tag")),
-		Sort:    strings.ToLower(strings.TrimSpace(qv.Get("sort"))),
-		Order:   strings.ToLower(strings.TrimSpace(qv.Get("order"))),
-	}
-	switch p.Access {
-	case "public", "restricted":
-	default:
-		p.Access = "all"
-	}
-	switch p.Engine {
-	case "mv", "mz":
-	default:
-		p.Engine = "all"
-	}
-	switch p.Storage {
-	case "local", "smb", "s3", "pack", "tar", "zip", "7z", "archive":
-	default:
-		p.Storage = "all"
-	}
-	switch p.Status {
-	case "enabled", "disabled":
-	default:
-		p.Status = "all"
-	}
-	switch p.Health {
-	case "ok", "error", "unchecked":
-	default:
-		p.Health = "all"
-	}
-	switch p.Sort {
-	case "created", "updated", "playtime", "saves", "rating":
-	default:
-		p.Sort = "name"
-	}
-	if p.Order != "asc" && p.Order != "desc" {
-		p.Order = "asc"
-		if p.Sort != "name" {
-			p.Order = "desc"
-		}
-	}
-	p.Page = 1
-	if n, err := strconv.Atoi(qv.Get("page")); err == nil && n > 0 {
-		p.Page = n
-	}
-	p.PageSize = 20
-	if n, err := strconv.Atoi(qv.Get("page_size")); err == nil && n > 0 {
-		p.PageSize = n
-	}
-	if p.PageSize > 100 {
-		p.PageSize = 100
-	}
-	return p
-}
-
 // handleAdminGameQuery serves the admin game table with server-side search,
 // filtering, sorting and pagination so large registries stay responsive.
 func (a *App) handleAdminGameQuery(w http.ResponseWriter, r *http.Request, admin User) {
@@ -106,7 +29,7 @@ func (a *App) handleAdminGameQuery(w http.ResponseWriter, r *http.Request, admin
 		writeError(w, 405, "method not allowed")
 		return
 	}
-	p := parseAdminGameQuery(r)
+	p := gamequery.Parse(r.URL.Query())
 	page, total, counts, totalAll, err := a.store.QueryAdminGameCards(admin.ID, p)
 	if err != nil {
 		writeError(w, 500, "读取游戏列表失败")
@@ -139,6 +62,6 @@ func (a *App) handleAdminGameQuery(w http.ResponseWriter, r *http.Request, admin
 		Sort:      p.Sort,
 		Order:     p.Order,
 		Query:     p.Q,
-		HasFilter: p.Q != "" || p.Engine != "all" || p.Storage != "all" || p.Status != "all" || p.Tag != "" || p.Health != "all",
+		HasFilter: p.HasFilter(),
 	})
 }

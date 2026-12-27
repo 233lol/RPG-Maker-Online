@@ -51,7 +51,7 @@
 │  │  ├─ security_headers.go                 统一安全响应头（CSP / HSTS / Permissions-Policy）
 │  │  ├─ logging.go / observability.go / metrics.go  结构化日志、访问日志与 Prometheus 指标
 │  │  ├─ app_test.go / saves_meta_test.go   Go 单元/集成测试
-│  └─ packfmt / savemeta / backupcrypto / otp / clientip / localpath / diskfree / quickack / singleflight / lrucache / ratelimit
+│  └─ packfmt / savemeta / backupcrypto / otp / clientip / localpath / diskfree / quickack / singleflight / lrucache / ratelimit / gamequery
 ├─ web/
 │  ├─ admin/                           Vue 3 + Element Plus 管理端
 │  │  └─ public/                       manifest、Service Worker、PWA 图标

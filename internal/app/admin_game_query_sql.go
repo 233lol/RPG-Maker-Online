@@ -4,106 +4,9 @@ import (
 	"database/sql"
 	"sort"
 	"strings"
+
+	"rpgmaker-online/internal/gamequery"
 )
-
-// adminGameBucketSQL mirrors adminGameStorageBucket in SQL so storage filters
-// can be pushed down to the database.
-const adminGameBucketSQL = `CASE
-	WHEN LOWER(TRIM(COALESCE(g.storage_kind,''))) = 's3' THEN 's3'
-	WHEN LOWER(TRIM(COALESCE(g.storage_kind,''))) IN ('smb','cifs') THEN 'smb'
-	WHEN LOWER(TRIM(COALESCE(g.storage_kind,''))) IN ('pack','archive','rmopk') THEN 'pack'
-	WHEN LOWER(TRIM(COALESCE(g.storage_kind,''))) = 'tar' THEN 'tar'
-	WHEN LOWER(TRIM(COALESCE(g.storage_kind,''))) = 'zip' THEN 'zip'
-	WHEN LOWER(TRIM(COALESCE(g.storage_kind,''))) = '7z' THEN '7z'
-	WHEN (
-		(SUBSTR(LOWER(TRIM(COALESCE(g.root_path,''))),1,2) = '\\' AND SUBSTR(LOWER(TRIM(COALESCE(g.root_path,''))),1,4) NOT IN ('\\?\','\\.\'))
-		OR SUBSTR(LOWER(TRIM(COALESCE(g.root_path,''))),1,8) = '\\?\unc\'
-		OR (SUBSTR(LOWER(TRIM(COALESCE(g.root_path,''))),1,2) = '//' AND SUBSTR(LOWER(TRIM(COALESCE(g.root_path,''))),1,4) NOT IN ('//?/','//./'))
-		OR SUBSTR(LOWER(TRIM(COALESCE(g.root_path,''))),1,8) = '//?/unc/'
-	) THEN 'smb'
-	ELSE 'local'
-END`
-
-const adminGameTagNormSQL = `LOWER(REPLACE(REPLACE(REPLACE(REPLACE(REPLACE(REPLACE(REPLACE(COALESCE(g.tags,''), ',', '|'), '，', '|'), ';', '|'), '；', '|'), ' ', '|'), '	', '|'), '
-', '|'))`
-
-func escapeLikePattern(s string) string {
-	r := strings.NewReplacer(`\`, `\\`, `%`, `\%`, `_`, `\_`)
-	return r.Replace(s)
-}
-
-func adminGameQueryWhere(p adminGameQueryParams, includeAccess bool, args []any) (string, []any) {
-	where := []string{"g.deleted_at=0"}
-	if p.Engine != "all" {
-		where = append(where, "LOWER(TRIM(COALESCE(g.engine,'')))=?")
-		args = append(args, p.Engine)
-	}
-	if p.Storage != "all" {
-		if p.Storage == "archive" {
-			where = append(where, "("+adminGameBucketSQL+") IN ('pack','tar','zip','7z')")
-		} else {
-			where = append(where, "("+adminGameBucketSQL+")=?")
-			args = append(args, p.Storage)
-		}
-	}
-	if p.Status == "enabled" {
-		where = append(where, "g.enabled<>0")
-	} else if p.Status == "disabled" {
-		where = append(where, "g.enabled=0")
-	}
-	if p.Tag != "" {
-		where = append(where, "('|' || "+adminGameTagNormSQL+" || '|') LIKE ? ESCAPE '\\'")
-		args = append(args, "%|"+escapeLikePattern(strings.ToLower(p.Tag))+"|%")
-	}
-	if p.Q != "" {
-		pattern := "%" + escapeLikePattern(strings.ToLower(p.Q)) + "%"
-		cols := []string{"g.name", "g.title", "g.key", "g.tags", "g.developer", "g.publisher", "g.version"}
-		parts := make([]string, 0, len(cols))
-		for _, col := range cols {
-			parts = append(parts, "LOWER(COALESCE("+col+",'')) LIKE ? ESCAPE '\\'")
-			args = append(args, pattern)
-		}
-		where = append(where, "("+strings.Join(parts, " OR ")+")")
-	}
-	switch p.Health {
-	case "ok":
-		where = append(where, "EXISTS (SELECT 1 FROM game_health gh WHERE gh.game_id=g.id AND gh.status='ok')")
-	case "error":
-		where = append(where, "EXISTS (SELECT 1 FROM game_health gh WHERE gh.game_id=g.id AND gh.status<>'ok')")
-	case "unchecked":
-		where = append(where, "NOT EXISTS (SELECT 1 FROM game_health gh WHERE gh.game_id=g.id)")
-	}
-	if includeAccess {
-		if p.Access == "restricted" {
-			where = append(where, "g.access_mode='restricted'")
-		} else if p.Access == "public" {
-			where = append(where, "g.access_mode<>'restricted'")
-		}
-	}
-	return strings.Join(where, " AND "), args
-}
-
-func adminGameOrderSQL(p adminGameQueryParams) string {
-	dir := "ASC"
-	if p.Order == "desc" {
-		dir = "DESC"
-	}
-	tie := ", LOWER(g.name) ASC, g.id ASC"
-	switch p.Sort {
-	case "created":
-		return "g.created_at " + dir + tie
-	case "updated":
-		return "g.updated_at " + dir + tie
-	case "playtime":
-		return "COALESCE(ug.playtime_seconds,0) " + dir + tie
-	case "saves":
-		return "COALESCE(sc.bytes,0) " + dir + ", COALESCE(sc.cnt,0) " + dir + tie
-	case "rating":
-		return "CAST(ROUND(CAST(COALESCE(r.avg,0) AS NUMERIC), 2) AS REAL) " + dir + ", COALESCE(r.cnt,0) " + dir + tie
-	default:
-		return "LOWER(g.name) " + dir + ", g.id " + dir
-	}
-}
 
 const adminGameQueryFrom = `WITH save_counts AS (
 	SELECT game_id, COUNT(*) AS cnt, COALESCE(SUM(size),0) AS bytes
@@ -151,8 +54,8 @@ func adminGameCountSQL(where string) string {
 }
 
 // QueryAdminGameCards applies filtering, counts, sorting and pagination in SQL.
-func (s *Store) QueryAdminGameCards(userID int64, p adminGameQueryParams) ([]GameListEntry, int, map[string]int, int, error) {
-	whereCounts, countCondArgs := adminGameQueryWhere(p, false, nil)
+func (s *Store) QueryAdminGameCards(userID int64, p gamequery.Params) ([]GameListEntry, int, map[string]int, int, error) {
+	whereCounts, countCondArgs := gamequery.Where(p, false)
 	argsCounts := append([]any{userID, userID}, countCondArgs...)
 	var total, restricted int64
 	if err := s.rdb().QueryRow(adminGameCountSQL(whereCounts), argsCounts...).Scan(&total, &restricted); err != nil {
@@ -165,7 +68,7 @@ func (s *Store) QueryAdminGameCards(userID int64, p adminGameQueryParams) ([]Gam
 		return nil, 0, nil, 0, err
 	}
 
-	wherePage, pageCondArgs := adminGameQueryWhere(p, true, nil)
+	wherePage, pageCondArgs := gamequery.Where(p, true)
 	argsPage := append([]any{userID, userID}, pageCondArgs...)
 	var visibleTotal int64
 	if p.Access != "all" {
@@ -175,7 +78,7 @@ func (s *Store) QueryAdminGameCards(userID int64, p adminGameQueryParams) ([]Gam
 	} else {
 		visibleTotal = total
 	}
-	pageSQL := adminGameQueryFrom + wherePage + " ORDER BY " + adminGameOrderSQL(p) + " LIMIT ? OFFSET ?"
+	pageSQL := adminGameQueryFrom + wherePage + " ORDER BY " + gamequery.Order(p) + " LIMIT ? OFFSET ?"
 	offset := (p.Page - 1) * p.PageSize
 	if offset < 0 {
 		offset = 0
