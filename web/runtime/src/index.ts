@@ -23,7 +23,6 @@ import {
 } from "./cheat_control";
 import { installAudioUnlock } from "./audio_unlock";
 import { installAndroidAudioExtensionFix } from "./audio_compat";
-import { installBattleCommandImageCompat } from "./battle_command_compat";
 import { findRuntimeParentWindow, installShimsFromParentWindow } from "./child_shims";
 
 interface Boot {
@@ -376,7 +375,6 @@ declare global {
   syncer.subscribe((snap: SyncSnapshot) => ui?.update(snap));
   installAudioUnlock(window, document, () => ui);
   installAndroidAudioExtensionFix(window, document);
-  installBattleCommandImageCompat(window, document);
 
   // ---------- plugin localStorage / IndexedDB cloud sync ----------
   storageSyncer.onWarn = (message) => {
