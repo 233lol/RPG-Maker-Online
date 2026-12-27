@@ -1041,7 +1041,14 @@ section {
   padding: 22px 24px 24px;
 }
 .games-head-actions {
+  display: flex;
+  align-items: center;
   justify-content: flex-end;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+.games-head-actions .el-button {
+  margin-left: 0;
 }
 .batch-tip {
   margin: 0 0 12px;
