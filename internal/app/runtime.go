@@ -14,6 +14,7 @@ import (
 )
 
 func (a *App) handleRuntimeAPI(w http.ResponseWriter, r *http.Request, g Game) {
+	w.Header().Set("Cache-Control", "no-store")
 	rest := strings.TrimPrefix(r.URL.Path, "/_rmo/api/")
 	if rest == "events" && r.Method == http.MethodPost {
 		if !sameOrigin(r) {

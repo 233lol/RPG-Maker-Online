@@ -1443,6 +1443,24 @@ func TestRuntimeEventsFilterPaginationAndClear(t *testing.T) {
 	}
 }
 
+func TestRuntimeAPIResponsesAreNotCached(t *testing.T) {
+	env := newTestEnv(t)
+	env.setupAndRegister()
+	_, rt := env.launchRuntime()
+	host := env.game.Key + ".localhost"
+	for _, path := range []string{"/_rmo/api/files", "/_rmo/api/storage", "/_rmo/api/prefs"} {
+		res := env.request(http.MethodGet, host, path, nil, []*http.Cookie{rt}, nil)
+		body := readBody(t, res)
+		res.Body.Close()
+		if res.StatusCode != 200 {
+			t.Fatalf("%s status=%d body=%s", path, res.StatusCode, body)
+		}
+		if got := res.Header.Get("Cache-Control"); got != "no-store" {
+			t.Fatalf("%s Cache-Control=%q, want no-store", path, got)
+		}
+	}
+}
+
 func TestRuntimeEventsLongUnicodeMessage(t *testing.T) {
 	env := newTestEnv(t)
 	env.setupAndRegister()
