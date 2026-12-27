@@ -362,6 +362,46 @@ func TestCleanupExpiredArchiveUploadSessions(t *testing.T) {
 	}
 }
 
+func TestArchiveUploadCleanupLockOrdering(t *testing.T) {
+	env := newTestEnv(t)
+	sess := &archiveUploadSession{
+		tmpDir: filepath.Join(t.TempDir(), "expired"),
+		info:   ArchiveUploadSession{ID: "expired-lock", StartedAt: now() - 90000},
+	}
+	env.app.archiveUploadMu.Lock()
+	env.app.archiveUploadSessions = map[string]*archiveUploadSession{sess.info.ID: sess}
+	env.app.archiveUploadMu.Unlock()
+
+	// Hold the per-session lock while cleanup runs: cleanup must not keep the
+	// global archiveUploadMu while waiting for session.mu, otherwise cancel/drop
+	// (which takes session.mu then archiveUploadMu) would deadlock.
+	sess.mu.Lock()
+	done := make(chan struct{})
+	go func() {
+		env.app.cleanupExpiredArchiveUploadSessions()
+		close(done)
+	}()
+	time.Sleep(50 * time.Millisecond)
+	locked := make(chan struct{})
+	go func() {
+		env.app.archiveUploadMu.Lock()
+		env.app.archiveUploadMu.Unlock()
+		close(locked)
+	}()
+	select {
+	case <-locked:
+	case <-time.After(2 * time.Second):
+		sess.mu.Unlock()
+		t.Fatal("cleanup held archiveUploadMu while waiting for the session lock")
+	}
+	sess.mu.Unlock()
+	select {
+	case <-done:
+	case <-time.After(2 * time.Second):
+		t.Fatal("cleanup did not finish after session lock was released")
+	}
+}
+
 func TestCancelArchiveUploadSession(t *testing.T) {
 	env := newTestEnv(t)
 	env.setupAndRegister()

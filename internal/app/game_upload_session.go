@@ -58,16 +58,28 @@ func (a *App) archiveUploadSessionPaths(id, filename string) (tmpDir, tmpPath st
 func (a *App) cleanupExpiredArchiveUploadSessions() {
 	cutoff := now() - int64(archiveUploadSessionTTL.Seconds())
 	a.archiveUploadMu.Lock()
-	var expired []*archiveUploadSession
+	candidates := make(map[string]*archiveUploadSession, len(a.archiveUploadSessions))
 	for id, session := range a.archiveUploadSessions {
-		if session.snapshot().StartedAt < cutoff {
-			expired = append(expired, session)
-			delete(a.archiveUploadSessions, id)
-		}
+		candidates[id] = session
 	}
 	a.archiveUploadMu.Unlock()
+	var expired []*archiveUploadSession
+	for id, session := range candidates {
+		// Read the per-session timestamp without holding archiveUploadMu so a
+		// concurrent cancel/drop (session.mu -> archiveUploadMu) cannot deadlock.
+		if session.snapshot().StartedAt >= cutoff {
+			continue
+		}
+		a.archiveUploadMu.Lock()
+		if a.archiveUploadSessions[id] == session {
+			delete(a.archiveUploadSessions, id)
+			expired = append(expired, session)
+		}
+		a.archiveUploadMu.Unlock()
+	}
 	for _, session := range expired {
-		_ = a.store.DeleteArchiveUploadSession(session.info.ID)
+		info := session.snapshot()
+		_ = a.store.DeleteArchiveUploadSession(info.ID)
 		_ = os.RemoveAll(session.tmpDir)
 	}
 }
