@@ -356,6 +356,10 @@ func (a *App) runRemotePackJob(job *packJob, g Game, admin User, ip, buildPath s
 	// The node cache can be dropped once delivery has fully succeeded.
 	deleteRemoteJob()
 	a.clearGameCaches()
+	rebuild := job.snapshot().Rebuild
+	if rebuild {
+		a.finishPackRebuild(g.ID)
+	}
 	job.update(func(p *PackJob) {
 		p.Status = "done"
 		p.TotalFiles = status.Files
@@ -365,6 +369,13 @@ func (a *App) runRemotePackJob(job *packJob, g Game, admin User, ip, buildPath s
 		p.FinishedAt = now()
 	})
 	a.addPackJobHistory(job.snapshot())
+	if rebuild {
+		detail := fmt.Sprintf("%s：存储节点重新生成压缩包 %d 个文件（%d 字节，包体 %d 字节，%s 模式）→ %s",
+			g.Name, status.Files, status.TotalBytes, status.StoredBytes, mode, delivery.rootPath)
+		a.store.AddAudit(&admin.ID, admin.Username, "game_pack_rebuild", detail, ip)
+		log.Printf("game %s (#%d) regenerated pack on storage node %s: %s (%s, %d files)", g.Name, g.ID, target.cfg.NodeID, delivery.rootPath, mode, status.Files)
+		return
+	}
 	detail := fmt.Sprintf("%s：存储节点打包 %d 个文件（%d 字节，包体 %d 字节，%s 模式）并切换到 %s",
 		g.Name, status.Files, status.TotalBytes, status.StoredBytes, mode, delivery.rootPath)
 	a.store.AddAudit(&admin.ID, admin.Username, "game_pack", detail, ip)

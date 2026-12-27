@@ -38,6 +38,7 @@ const actionLabels: Record<string, string> = {
   game_upload_storage: "上传到存储后端",
   game_upload_archive: "上传压缩包创建游戏",
   game_pack: "转换为压缩包",
+  game_pack_rebuild: "重新生成压缩包",
   game_download: "下载游戏",
   game_cover_update: "更新游戏封面",
   game_replace_content: "替换游戏内容",

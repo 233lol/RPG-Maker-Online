@@ -518,6 +518,7 @@ export interface PackJob {
   total_bytes: number;
   stored_bytes: number;
   web_root?: string;
+  rebuild?: boolean;
   error?: string;
   started_at: number;
   finished_at?: number;

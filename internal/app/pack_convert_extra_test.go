@@ -1,9 +1,12 @@
 package app
 
 import (
+	"context"
+	"encoding/json"
 	"net/http"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 )
 
@@ -99,7 +102,7 @@ func TestAdminPackJobHTTPBranches(t *testing.T) {
 	}
 }
 
-func TestAdminPackGameAlreadyPacked(t *testing.T) {
+func TestAdminPackGameAlreadyPackedRebuildsFromRetainedSource(t *testing.T) {
 	env := newTestEnv(t)
 	env.setupAndRegister()
 	id := env.game.ID
@@ -111,15 +114,57 @@ func TestAdminPackGameAlreadyPacked(t *testing.T) {
 		t.Fatalf("pack start status=%d body=%s", res.StatusCode, readBody(t, res))
 	}
 	job := waitPackJob(t, env, id)
-	if job.Status != "done" {
+	if job.Status != "done" || job.Rebuild {
 		t.Fatalf("pack job = %+v", job)
 	}
-	res = env.request(http.MethodPost, "localhost", path, []byte(`{"compress":"none"}`), cookie, headers)
-	if res.StatusCode != 409 {
-		t.Fatalf("already packed status=%d body=%s", res.StatusCode, readBody(t, res))
-	}
-	res.Body.Close()
 	if _, err := os.Stat(job.OutputPath); err != nil {
 		t.Fatalf("pack output missing: %v", err)
+	}
+
+	// Update a file in the retained original directory, then regenerate the
+	// existing pack without changing the game id or pack path.
+	pluginPath := filepath.Join(env.gameDir, "www", "js", "plugin.js")
+	if err := os.WriteFile(pluginPath, []byte("console.log('updated-plugin');"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	res = env.request(http.MethodPost, "localhost", path, []byte(`{"compress":"none"}`), cookie, headers)
+	body := readBody(t, res)
+	if res.StatusCode != 202 {
+		t.Fatalf("rebuild start status=%d body=%s", res.StatusCode, body)
+	}
+	var start struct {
+		Job PackJob `json:"job"`
+	}
+	if err := json.Unmarshal([]byte(body), &start); err != nil {
+		t.Fatal(err)
+	}
+	if !start.Job.Rebuild || start.Job.OutputPath != job.OutputPath {
+		t.Fatalf("rebuild job = %+v", start.Job)
+	}
+	rebuilt := waitPackJob(t, env, id)
+	if rebuilt.Status != "done" || !rebuilt.Rebuild || rebuilt.OutputPath != job.OutputPath {
+		t.Fatalf("rebuilt job = %+v", rebuilt)
+	}
+	stored, err := env.store.GetGame(id)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if normalizeStorageKind(stored.StorageKind) != storageKindPack() || stored.RootPath != job.OutputPath {
+		t.Fatalf("stored game after rebuild = %+v", stored)
+	}
+	gfs, err := env.app.gameStorageFor(stored)
+	if err != nil {
+		t.Fatal(err)
+	}
+	got, err := gfs.ReadFile(context.Background(), "www/js/plugin.js", 0)
+	if err != nil || !strings.Contains(string(got), "updated-plugin") {
+		t.Fatalf("rebuilt pack content = %q err=%v", got, err)
+	}
+	sources, err := env.store.ListGameSources(id)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(sources) != 2 {
+		t.Fatalf("sources after rebuild = %+v", sources)
 	}
 }

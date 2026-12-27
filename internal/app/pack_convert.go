@@ -28,6 +28,7 @@ type PackJob struct {
 	StoredBytes    int64  `json:"stored_bytes"`
 	WebRoot        string `json:"web_root,omitempty"`
 	TransferMode   string `json:"transfer_mode,omitempty"`
+	Rebuild        bool   `json:"rebuild,omitempty"`
 	Error          string `json:"error,omitempty"`
 	StartedAt      int64  `json:"started_at"`
 	FinishedAt     int64  `json:"finished_at,omitempty"`
@@ -301,6 +302,154 @@ func (a *App) writePackStartError(w http.ResponseWriter, err error) {
 	}
 }
 
+// resolvePackRebuildSource picks the source to repack an existing .rmopk game
+// from. An explicit source_id is honored; otherwise the first non-active
+// source is used, preferring non-pack sources (typically the retained local
+// game folder that receives updates).
+func (a *App) resolvePackRebuildSource(g Game, sourceID int64) (GameSource, error) {
+	activeKey := gameSourceFromGame(g).SourceKey
+	valid := func(src GameSource) error {
+		if src.SourceKey == activeKey {
+			return errors.New("请选择当前压缩包以外的存储源作为重新打包来源")
+		}
+		if normalizeStorageKind(src.StorageKind) == storageKindPack() &&
+			strings.EqualFold(strings.TrimSpace(src.RootPath), strings.TrimSpace(g.RootPath)) {
+			return errors.New("重新打包来源不能是当前压缩包本身")
+		}
+		return nil
+	}
+	if sourceID > 0 {
+		src, err := a.store.GetGameSource(g.ID, sourceID)
+		if err != nil {
+			if errors.Is(err, errNotFound) {
+				return GameSource{}, errors.New("存储源不存在")
+			}
+			return GameSource{}, errors.New("读取存储源失败")
+		}
+		if err := valid(src); err != nil {
+			return GameSource{}, err
+		}
+		return src, nil
+	}
+	_ = a.store.EnsureGameSource(g)
+	sources, err := a.store.ListGameSources(g.ID)
+	if err != nil {
+		return GameSource{}, errors.New("读取存储源失败")
+	}
+	var fallback *GameSource
+	for i := range sources {
+		src := sources[i]
+		if valid(src) != nil {
+			continue
+		}
+		if normalizeStorageKind(src.StorageKind) != storageKindPack() {
+			return src, nil
+		}
+		if fallback == nil {
+			fallback = &src
+		}
+	}
+	if fallback != nil {
+		return *fallback, nil
+	}
+	return GameSource{}, errors.New("没有可用于重新生成压缩包的存储源，请先添加存储源")
+}
+
+// existingPackDelivery builds a delivery target that overwrites the game's
+// current .rmopk path instead of resolving the configured default backend.
+func (a *App) existingPackDelivery(g Game) (*packDelivery, error) {
+	root := strings.TrimSpace(g.RootPath)
+	if root == "" {
+		return nil, errors.New("当前压缩包路径为空")
+	}
+	if isPackRootPath(root) {
+		bucket, key, ok := parseS3Ref(root)
+		if !ok || key == "" {
+			return nil, errors.New("对象存储压缩包地址无效")
+		}
+		target, err := a.resolveS3Target(g.BackendID)
+		if err != nil {
+			return nil, err
+		}
+		if !strings.EqualFold(bucket, target.bucket) {
+			return nil, fmt.Errorf("%w: bucket mismatch", errStorageUnavailable)
+		}
+		rootURL := canonicalS3Root(bucket, key)
+		return &packDelivery{
+			kind: storageBackendKindS3, backendID: target.backendID, backendKind: storageBackendKindS3,
+			backendName: target.backendName, s3: target, s3Bucket: bucket, s3Key: key,
+			rootPath: rootURL, displayPath: rootURL,
+		}, nil
+	}
+	if isSMBRootPath(root) {
+		refID, rel, ok := parseSMBRef(root)
+		if !ok || rel == "" {
+			return nil, errors.New("SMB 压缩包地址无效")
+		}
+		if g.BackendID > 0 && g.BackendID != refID {
+			return nil, fmt.Errorf("%w: smb backend mismatch", errStorageUnavailable)
+		}
+		target, err := a.resolveSMBTarget(refID)
+		if err != nil {
+			return nil, err
+		}
+		smbLocalTemp := a.cfg.SMBPackLocalTemp
+		if rt, ok := a.backendRuntimeByID(refID); ok {
+			smbLocalTemp = effectiveBackendBool(rt.cfg.PackLocalTemp, a.cfg.SMBPackLocalTemp)
+		}
+		rootURL := canonicalSMBRoot(refID, rel)
+		return &packDelivery{
+			kind: storageBackendKindSMB, backendID: target.backendID, backendKind: storageBackendKindSMB,
+			backendName: target.backendName, smb: target, smbKey: rel, smbLocalTemp: smbLocalTemp,
+			rootPath: rootURL, displayPath: rootURL,
+		}, nil
+	}
+	if g.BackendID > 0 {
+		target, err := a.resolveLocalBackendTarget(g.BackendID)
+		if err != nil {
+			return nil, err
+		}
+		if _, ok := relativeWithinRoot(target.rootPath, root); !ok {
+			return nil, errors.New("当前压缩包不在本地主存储后端根目录内")
+		}
+		return &packDelivery{
+			kind: storageBackendKindLocal, backendID: target.backendID, backendKind: storageBackendKindLocal,
+			backendName: target.backendName, localPath: root, rootPath: root, displayPath: root,
+		}, nil
+	}
+	return &packDelivery{
+		kind: storageBackendKindLocal, backendName: "内置 pack 目录",
+		localPath: root, rootPath: root, displayPath: root,
+	}, nil
+}
+
+// finishPackRebuild refreshes derived metadata and removes stale source rows
+// left behind when the regenerated pack's web prefix changed.
+func (a *App) finishPackRebuild(gameID int64) {
+	current, err := a.store.GetGame(gameID)
+	if err != nil {
+		return
+	}
+	activeKey := gameSourceFromGame(current).SourceKey
+	if sources, err := a.store.ListGameSources(gameID); err == nil {
+		for _, src := range sources {
+			if src.SourceKey == activeKey {
+				continue
+			}
+			if normalizeStorageKind(src.StorageKind) == storageKindPack() &&
+				strings.EqualFold(strings.TrimSpace(src.RootPath), strings.TrimSpace(current.RootPath)) {
+				if err := a.store.DeleteGameSource(gameID, src.ID); err != nil {
+					log.Printf("remove stale pack source #%d for game %d: %v", src.ID, gameID, err)
+				}
+			}
+		}
+	}
+	if _, err := a.RefreshGame(gameID); err != nil {
+		log.Printf("refresh regenerated game #%d failed: %v", gameID, err)
+	}
+	a.invalidateBootCache(0, gameID)
+}
+
 func (a *App) handleAdminPackGame(w http.ResponseWriter, r *http.Request, admin User, id int64) {
 	if r.Method == http.MethodGet {
 		job, ok := a.getPackJob(id)
@@ -334,6 +483,7 @@ func (a *App) handleAdminPackGame(w http.ResponseWriter, r *http.Request, admin 
 		Compress string `json:"compress"`
 		ChunkKB  int    `json:"chunk_kb"`
 		Level    int    `json:"level"`
+		SourceID int64  `json:"source_id"`
 	}
 	if r.Body != nil {
 		if err := json.NewDecoder(io.LimitReader(r.Body, 1<<20)).Decode(&req); err != nil && !errors.Is(err, io.EOF) {
@@ -360,30 +510,37 @@ func (a *App) handleAdminPackGame(w http.ResponseWriter, r *http.Request, admin 
 		return
 	}
 	kind := normalizeStorageKind(g.StorageKind)
-	if kind == storageKindPack() {
-		writeError(w, 409, "游戏已经是压缩包存储")
-		return
+	rebuilding := kind == storageKindPack()
+	sourceGame := g
+	if rebuilding {
+		src, srcErr := a.resolvePackRebuildSource(g, req.SourceID)
+		if srcErr != nil {
+			writeError(w, 409, srcErr.Error())
+			return
+		}
+		sourceGame = gameWithSource(g, src)
 	}
+	sourceKind := normalizeStorageKind(sourceGame.StorageKind)
 
-	sourceIsLocalDir := kind == storageKindLocal()
+	sourceIsLocalDir := sourceKind == storageKindLocal()
 	var gfs gameFS
 	if sourceIsLocalDir {
-		if !dirExists(g.RootPath) {
-			if g.BackendID > 0 || isSMBLocalPath(g.RootPath) {
+		if !dirExists(sourceGame.RootPath) {
+			if sourceGame.BackendID > 0 || isSMBLocalPath(sourceGame.RootPath) {
 				writeError(w, 503, "无法访问该存储源")
 			} else {
-				writeError(w, 409, "游戏原目录不存在："+g.RootPath)
+				writeError(w, 409, "游戏原目录不存在："+sourceGame.RootPath)
 			}
 			return
 		}
 	} else {
-		if isArchiveStorageKind(kind) && !isPackRootPath(g.RootPath) && !isSMBRootPath(g.RootPath) {
-			if st, statErr := os.Stat(g.RootPath); statErr != nil || !st.Mode().IsRegular() {
-				writeError(w, 409, "原游戏压缩包已不存在："+g.RootPath)
+		if isArchiveStorageKind(sourceKind) && !isPackRootPath(sourceGame.RootPath) && !isSMBRootPath(sourceGame.RootPath) {
+			if st, statErr := os.Stat(sourceGame.RootPath); statErr != nil || !st.Mode().IsRegular() {
+				writeError(w, 409, "原游戏压缩包已不存在："+sourceGame.RootPath)
 				return
 			}
 		}
-		fs, storageErr := a.gameStorageFor(g)
+		fs, storageErr := a.gameStorageFor(sourceGame)
 		if storageErr != nil {
 			if isStorageUnavailable(storageErr) {
 				a.writePackStartError(w, storageErr)
@@ -395,7 +552,12 @@ func (a *App) handleAdminPackGame(w http.ResponseWriter, r *http.Request, admin 
 		gfs = fs
 	}
 
-	delivery, err := a.resolvePackDelivery(g)
+	var delivery *packDelivery
+	if rebuilding {
+		delivery, err = a.existingPackDelivery(g)
+	} else {
+		delivery, err = a.resolvePackDelivery(g)
+	}
 	if err != nil {
 		a.writePackStartError(w, err)
 		return
@@ -407,9 +569,9 @@ func (a *App) handleAdminPackGame(w http.ResponseWriter, r *http.Request, admin 
 	var remoteSrc *remoteTarget
 	var remoteClient nodeClient
 	var remoteRoot, remoteRel string
-	remoteSource := normalizeStorageKind(g.StorageKind) == storageKindRemote()
+	remoteSource := sourceKind == storageKindRemote()
 	if remoteSource {
-		target, root, rel, refErr := a.remoteRefForGame(g)
+		target, root, rel, refErr := a.remoteRefForGame(sourceGame)
 		if refErr != nil {
 			a.writePackStartError(w, refErr)
 			return
@@ -456,7 +618,7 @@ func (a *App) handleAdminPackGame(w http.ResponseWriter, r *http.Request, admin 
 	}
 	job := &packJob{p: PackJob{
 		GameID: g.ID, GameName: g.Name, Status: "running",
-		OutputPath: delivery.displayPath, StartedAt: now(),
+		OutputPath: delivery.displayPath, Rebuild: rebuilding, StartedAt: now(),
 	}}
 	a.packJobs[g.ID] = job
 	a.packMu.Unlock()
@@ -470,11 +632,11 @@ func (a *App) handleAdminPackGame(w http.ResponseWriter, r *http.Request, admin 
 	chunkKB := req.ChunkKB
 	if remoteSource {
 		a.startBackgroundJob(func() {
-			a.runRemotePackJob(job, g, adminCopy, ip, buildPath, remoteSrc, remoteClient, remoteRoot, remoteRel, delivery, reqOpts, chunkKB)
+			a.runRemotePackJob(job, sourceGame, adminCopy, ip, buildPath, remoteSrc, remoteClient, remoteRoot, remoteRel, delivery, reqOpts, chunkKB)
 		})
 	} else {
 		a.startBackgroundJob(func() {
-			a.runPackJob(job, g, adminCopy, ip, buildPath, gfs, sourceIsLocalDir, delivery, reqOpts)
+			a.runPackJob(job, sourceGame, adminCopy, ip, buildPath, gfs, sourceIsLocalDir, delivery, reqOpts)
 		})
 	}
 	a.maintenanceMu.Unlock()
@@ -608,6 +770,10 @@ func (a *App) runPackJob(job *packJob, g Game, admin User, ip, buildPath string,
 		}
 	}
 	a.clearGameCaches()
+	rebuild := job.snapshot().Rebuild
+	if rebuild {
+		a.finishPackRebuild(g.ID)
+	}
 	job.update(func(p *PackJob) {
 		p.Status = "done"
 		p.TotalFiles = res.Files
@@ -617,6 +783,13 @@ func (a *App) runPackJob(job *packJob, g Game, admin User, ip, buildPath string,
 		p.FinishedAt = now()
 	})
 	a.addPackJobHistory(job.snapshot())
+	if rebuild {
+		detail := fmt.Sprintf("%s：重新生成压缩包 %d 个文件（%d 字节，包体 %d 字节）→ %s",
+			g.Name, res.Files, res.TotalBytes, res.StoredBytes, delivery.rootPath)
+		a.store.AddAudit(&admin.ID, admin.Username, "game_pack_rebuild", detail, ip)
+		log.Printf("game %s (#%d) regenerated pack: %s (%d files, %d bytes)", g.Name, g.ID, delivery.rootPath, res.Files, res.TotalBytes)
+		return
+	}
 	detail := fmt.Sprintf("%s：打包 %d 个文件（%d 字节，包体 %d 字节）并切换到 %s",
 		g.Name, res.Files, res.TotalBytes, res.StoredBytes, delivery.rootPath)
 	a.store.AddAudit(&admin.ID, admin.Username, "game_pack", detail, ip)

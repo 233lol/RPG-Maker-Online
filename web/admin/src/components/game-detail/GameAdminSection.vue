@@ -38,6 +38,7 @@ const packCanceling = ref(false);
 const packCompress = ref<"auto" | "none" | "all">("auto");
 const packChunkKB = ref(0);
 const packLevel = ref(0);
+const packSourceId = ref(0);
 const downloadVisible = ref(false);
 const downloadFormat = ref<"zip" | "rmopk">("zip");
 const downloadRawArchive = ref(false);
@@ -119,6 +120,14 @@ const defaultPackBackend = computed(() => backends.value.find((b) => b.id === de
 const packTargetText = computed(() => (defaultPackBackend.value ? defaultPackBackend.value.name : t("保留在原存储位置")));
 const selectedUploadBackend = computed(
   () => uploadBackends.value.find((b) => b.id === uploadBackendId.value) || uploadBackends.value[0] || null
+);
+const packSourceOptions = computed(() => sources.value.filter((s) => !s.active));
+watch(
+  packSourceOptions,
+  (opts) => {
+    if (opts.length && !opts.some((o) => o.id === packSourceId.value)) packSourceId.value = opts[0].id;
+  },
+  { immediate: true }
 );
 const canUpload = computed(() => uploadBackends.value.length > 0);
 watch(
@@ -245,6 +254,12 @@ const addSourcePathHint = computed(() => {
   if (["pack", "tar", "zip", "7z"].includes(addSourceKind.value)) return t("支持本地压缩包路径，或 s3:// / smb:// 开头的远程压缩包地址。");
   return t("填写服务器上的游戏目录；如选择了本地存储后端，目录必须位于该后端根目录内。");
 });
+function packSourceOptionLabel(s: GameSourceView): string {
+  const parts = [sourceKindLabel(s.storage_kind)];
+  if (s.label) parts.push(s.label);
+  if (s.backend_name) parts.push(s.backend_name);
+  return `${parts.join(" · ")} — ${s.root_path}`;
+}
 function sourceKindLabel(kind: string): string {
   switch (kind) {
     case "s3":
@@ -380,10 +395,10 @@ async function pollPackJob() {
   if (j.status === "running") return;
   stopPackPolling();
   if (j.status === "done") {
-    ElMessage.success(t("已转换为压缩包"));
+    ElMessage.success(j.rebuild ? t("压缩包已重新生成") : t("已转换为压缩包"));
     emit("changed");
   } else if (j.status === "failed") {
-    ElMessage.error(j.error || t("转换为压缩包失败"));
+    ElMessage.error(j.error || (j.rebuild ? t("重新生成压缩包失败") : t("转换为压缩包失败")));
   } else if (j.status === "canceled") {
     ElMessage.info(j.error || t("打包任务已取消"));
   }
@@ -401,6 +416,12 @@ async function loadPackJob() {
 }
 
 const packConfirmMessage = computed(() => {
+  if (isPack.value) {
+    const src = packSourceOptions.value.find((s) => s.id === packSourceId.value);
+    return t("将从存储源 {source} 重新生成 .rmopk 并替换当前压缩包；云端存档、快照、评价和访问权限不受影响。", {
+      source: src ? src.root_path : t("未选择"),
+    });
+  }
   if (isS3.value) {
     return t("将把对象存储中的游戏目录打包为 .rmopk 单个对象并切换到压缩包读取；原对象目录会保留，打包和上传期间请勿关闭服务。");
   }
@@ -422,10 +443,14 @@ const packConfirmMessage = computed(() => {
 });
 
 async function startPack() {
+  if (isPack.value && !packSourceId.value) {
+    ElMessage.warning(t("请先选择重新打包来源，或在下方添加存储源"));
+    return;
+  }
   try {
-    await ElMessageBox.confirm(packConfirmMessage.value, t("转换为压缩包"), {
+    await ElMessageBox.confirm(packConfirmMessage.value, isPack.value ? t("重新生成压缩包") : t("转换为压缩包"), {
       type: "warning",
-      confirmButtonText: t("开始转换"),
+      confirmButtonText: isPack.value ? t("开始重新生成") : t("开始转换"),
       cancelButtonText: t("取消"),
     });
   } catch {
@@ -433,9 +458,15 @@ async function startPack() {
   }
   packStarting.value = true;
   try {
+    const body: { compress: string; chunk_kb: number; level: number; source_id?: number } = {
+      compress: packCompress.value,
+      chunk_kb: packChunkKB.value,
+      level: packLevel.value,
+    };
+    if (isPack.value) body.source_id = packSourceId.value;
     const res = await api<{ job: PackJob }>(`/admin/games/${props.id}/pack`, {
       method: "POST",
-      body: { compress: packCompress.value, chunk_kb: packChunkKB.value, level: packLevel.value },
+      body,
     });
     packJob.value = res.job;
     if (res.job && res.job.status === "running") startPackPolling();
@@ -950,6 +981,18 @@ watch(
           <span>{{ t("转换为压缩包") }}</span>
         </el-button>
         <el-button
+          v-if="isPack"
+          type="primary"
+          plain
+          :loading="packStarting"
+          :disabled="packActive || packSourceOptions.length === 0"
+          :title="packSourceOptions.length === 0 ? t('没有可用于重新生成压缩包的存储源，请先在下方添加存储源') : ''"
+          @click="startPack"
+        >
+          <el-icon><Files /></el-icon>
+          <span>{{ t("重新生成压缩包") }}</span>
+        </el-button>
+        <el-button
           v-if="!isS3 && !isSmb && !packOnRemote"
           type="primary"
           plain
@@ -985,7 +1028,7 @@ watch(
         <el-button :loading="storageChecking" @click="checkStorage">{{ t("检查存储可用性") }}</el-button>
       </div>
     </div>
-    <div v-if="!isPack" class="pack-options">
+    <div class="pack-options">
       <span>{{ t("压缩模式") }}</span>
       <el-select v-model="packCompress" size="small" :disabled="packActive">
         <el-option value="auto" :label="t('自动')" />
@@ -996,8 +1039,17 @@ watch(
       <el-input-number v-model="packChunkKB" :min="0" :max="4096" size="small" :disabled="packActive" />
       <span>{{ t("压缩级别") }}</span>
       <el-input-number v-model="packLevel" :min="0" :max="22" size="small" :disabled="packActive" />
-      <span>{{ t("目标存储") }}</span>
-      <strong class="pack-target">{{ packTargetText }}</strong>
+      <template v-if="isPack">
+        <span>{{ t("重新打包来源") }}</span>
+        <el-select v-model="packSourceId" size="small" :disabled="packActive || packSourceOptions.length === 0" style="min-width: 240px">
+          <el-option v-for="s in packSourceOptions" :key="s.id" :label="packSourceOptionLabel(s)" :value="s.id" />
+        </el-select>
+        <span v-if="packSourceOptions.length === 0" class="pack-source-empty">{{ t("请先在下方添加存储源，再重新生成压缩包") }}</span>
+      </template>
+      <template v-else>
+        <span>{{ t("目标存储") }}</span>
+        <strong class="pack-target">{{ packTargetText }}</strong>
+      </template>
     </div>
     <div v-if="canUpload && !isS3 && !isSmb && !packOnRemote" class="pack-options storage-target-options">
       <span>{{ t("上传到") }}</span>
@@ -1146,7 +1198,9 @@ watch(
     </p>
     <div v-if="packJob" class="storage-upload-card" :class="packJob.status">
       <div class="upload-head">
-        <span class="upload-title">{{ t("转换为压缩包") }} · {{ packStatusLabel(packJob.status) }}</span>
+        <span class="upload-title"
+          >{{ packJob.rebuild ? t("重新生成压缩包") : t("转换为压缩包") }} · {{ packStatusLabel(packJob.status) }}</span
+        >
         <span class="upload-target mono">{{ packJob.output_path }}</span>
         <el-button v-if="packActive" size="small" :loading="packCanceling" @click="cancelPack">{{ t("取消任务") }}</el-button>
       </div>
@@ -1859,6 +1913,10 @@ watch(
   margin: 8px 0 12px;
   color: var(--muted);
   font-size: 13px;
+}
+.pack-source-empty {
+  color: #8e95ad;
+  font-size: 12px;
 }
 .pack-target {
   color: var(--text);

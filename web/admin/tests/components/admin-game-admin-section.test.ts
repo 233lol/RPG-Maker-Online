@@ -607,6 +607,89 @@ describe("GameAdminSection", () => {
     wrapper.unmount();
   });
 
+  it("regenerates an existing pack from a selected storage source", async () => {
+    const success = vi.spyOn(ElMessage, "success").mockImplementation(msg);
+    const confirm = vi.spyOn(ElMessageBox, "confirm").mockResolvedValue("confirm" as any);
+    const intervals: Array<() => void> = [];
+    vi.spyOn(window, "setInterval").mockImplementation(((fn: any) => {
+      intervals.push(fn);
+      return intervals.length as any;
+    }) as any);
+    vi.spyOn(window, "clearInterval").mockImplementation(() => {});
+    let currentPackJob: PackJob | null = null;
+    let postedBody: any = null;
+    mockedApi.mockImplementation(async (path: string, opts?: any) => {
+      const method = opts?.method || "GET";
+      if (path === "/admin/info") return baseInfo as any;
+      if (path === "/admin/games/5/pack" && method === "GET") return { job: currentPackJob } as any;
+      if (path === "/admin/games/5/pack" && method === "POST") {
+        postedBody = opts.body;
+        currentPackJob = packJob({ status: "running", rebuild: true });
+        return { job: currentPackJob } as any;
+      }
+      if (path === "/admin/games/5/sources" && method === "GET") {
+        return {
+          sources: [
+            {
+              id: 11,
+              game_id: 5,
+              label: "",
+              storage_kind: "pack",
+              root_path: "/data/example.rmopk",
+              web_root: "/data/example.rmopk/www",
+              active: true,
+              created_at: 1,
+              updated_at: 1,
+            },
+            {
+              id: 12,
+              game_id: 5,
+              label: "原始目录",
+              storage_kind: "local",
+              root_path: "/games/example",
+              web_root: "/games/example/www",
+              active: false,
+              created_at: 1,
+              updated_at: 1,
+            },
+          ],
+        } as any;
+      }
+      if (path === "/admin/games/5/upload-s3" && method === "GET") return { job: null } as any;
+      if (path === "/admin/games/5/compat" && method === "GET") {
+        return { missing_modules: [], runtime_config: {}, has_embedded_cheat: false } as any;
+      }
+      if (path === "/admin/games/5/access" && method === "GET") {
+        return { access_mode: "public", user_ids: [], group_ids: [] } as any;
+      }
+      if (path === "/admin/users") return { users: [] } as any;
+      if (path === "/admin/groups") return { groups: [] } as any;
+      throw new Error("unexpected " + method + " " + path);
+    });
+    const detail = detailData({}, { storage_kind: "pack", root_path: "/data/example.rmopk", web_root: "/data/example.rmopk/www" });
+    const wrapper = mount(GameAdminSection, { props: { id: 5, detail }, global: globalConfig });
+    await flushPromises();
+
+    expect(wrapper.text()).toContain("重新打包来源");
+    await wrapper
+      .findAll("button")
+      .find((b) => b.text().includes("重新生成压缩包"))!
+      .trigger("click");
+    await flushPromises();
+    expect(String(confirm.mock.calls.at(-1)![0])).toContain("/games/example");
+    expect(String(confirm.mock.calls.at(-1)![1])).toBe("重新生成压缩包");
+    expect(confirm.mock.calls.at(-1)![2]).toMatchObject({ confirmButtonText: "开始重新生成" });
+    expect(postedBody).toEqual({ compress: "auto", chunk_kb: 0, level: 0, source_id: 12 });
+    expect(wrapper.text()).toContain("重新生成压缩包 · 打包中");
+
+    currentPackJob = packJob({ status: "done", rebuild: true, stored_bytes: 2048, finished_at: 1700000010 });
+    intervals[intervals.length - 1]();
+    await flushPromises();
+    expect(success).toHaveBeenCalledWith("压缩包已重新生成");
+    expect(wrapper.emitted("changed")).toHaveLength(1);
+    wrapper.unmount();
+  });
+
   it("renders storage variants, confirm messages and hides for non-admin", async () => {
     const confirm = vi.spyOn(ElMessageBox, "confirm").mockRejectedValue("cancel" as any);
     mockedApi.mockImplementation(async (path: string, opts?: any) => {
