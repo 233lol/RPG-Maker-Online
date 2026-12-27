@@ -44,6 +44,7 @@ type App struct {
 	uploadJobs             map[int64]*s3UploadJob
 	uploadJobHistory       []S3UploadProgress
 	packCache              *packRuntimeCache
+	nodeHub                *nodeHub
 	primaryCache           *primaryCacheStore
 	packMu                 sync.Mutex
 	packJobs               map[int64]*packJob
@@ -192,6 +193,7 @@ func NewApp(cfg Config, store *Store) (*App, error) {
 		return nil, fmt.Errorf("storage secrets: %w", err)
 	}
 	a.secretCipher = cipher
+	a.nodeHub = newNodeHub(a)
 	a.backends = map[int64]*backendRuntime{}
 	if err := a.reloadBackends(); err != nil {
 		log.Printf("load storage backends failed: %v", err)

@@ -860,6 +860,10 @@ type Writer struct {
 	prepMu    sync.Mutex
 	prepMap   map[packDedupKey]*prepFuture
 	closed    bool
+	// streaming disables random-access features (dedup verification) and
+	// defers the final header bytes to FinalHeader instead of WriteAt(0).
+	streaming   bool
+	finalHeader []byte
 	// Progress, when set, is called after each entry with the entry count and
 	// total input bytes written so far.
 	Progress func(files int, bytes int64)
@@ -962,6 +966,76 @@ func NewWriterToFile(f OutputFile, opts WriteOptions) (*Writer, error) {
 		return nil, err
 	}
 	return w, nil
+}
+
+// streamOutput is a forward-only OutputFile used by NewStreamWriter. Pack
+// bytes are emitted strictly in order; the patched header is returned by
+// FinalHeader instead of being written back with WriteAt.
+type streamOutput struct {
+	w io.Writer
+	n int64
+}
+
+func (s *streamOutput) Write(p []byte) (int, error) {
+	n, err := s.w.Write(p)
+	s.n += int64(n)
+	return n, err
+}
+
+func (s *streamOutput) ReadAt(p []byte, off int64) (int, error) {
+	return 0, errors.New("pack stream output does not support random reads")
+}
+
+func (s *streamOutput) WriteAt(p []byte, off int64) (int, error) {
+	return 0, errors.New("pack stream output does not support random writes")
+}
+
+func (s *streamOutput) Seek(offset int64, whence int) (int64, error) {
+	if whence == io.SeekStart && offset == s.n {
+		return s.n, nil
+	}
+	return 0, errors.New("pack stream output is forward-only")
+}
+
+func (s *streamOutput) Truncate(size int64) error {
+	if size == s.n {
+		return nil
+	}
+	return errors.New("pack stream output is forward-only")
+}
+
+func (s *streamOutput) Sync() error  { return nil }
+func (s *streamOutput) Close() error { return nil }
+
+// NewStreamWriter creates a forward-only writer that emits the pack bytes to w
+// as entries are added. Random-access-only features (deduplication) are
+// disabled and compression decisions use only the input sample, like direct
+// SMB output. The final header (which must be written at offset 0 by the
+// receiver) is available from FinalHeader after Finalize succeeds.
+func NewStreamWriter(w io.Writer, opts WriteOptions) (*Writer, error) {
+	opts, err := normalizeWriterOptions(opts)
+	if err != nil {
+		return nil, err
+	}
+	if w == nil {
+		return nil, errors.New("输出不能为空")
+	}
+	out := &streamOutput{w: w}
+	sw, err := newWriterOnFile(out, opts, "", "", true)
+	if err != nil {
+		return nil, err
+	}
+	sw.streaming = true
+	return sw, nil
+}
+
+// FinalHeader returns the finalized header bytes for a stream writer. It is
+// nil until Finalize has completed.
+func (w *Writer) FinalHeader() []byte {
+	if len(w.finalHeader) == 0 {
+		return nil
+	}
+	return append([]byte(nil), w.finalHeader...)
 }
 
 // NewEntryEncoder creates a standalone zstd encoder configured like the
@@ -1091,7 +1165,7 @@ func (w *Writer) AddPrepared(p PreparedEntry) error {
 	}
 	w.seen[p.Name] = true
 	start := w.off
-	if p.Size > 0 {
+	if p.Size > 0 && !w.streaming {
 		if target, dup, err := w.findDuplicateData(p.Size, p.CRC32, p.Data); err != nil {
 			return err
 		} else if dup {
@@ -1125,7 +1199,9 @@ func (w *Writer) AddPrepared(p PreparedEntry) error {
 	}
 	w.off += int64(n)
 	compSize := int64(len(out))
-	w.registerDedupTarget(p.Size, p.CRC32, packDedupTarget{offset: start, method: method, compSize: compSize, chunkSize: chunkSize, chunks: chunks})
+	if !w.streaming {
+		w.registerDedupTarget(p.Size, p.CRC32, packDedupTarget{offset: start, method: method, compSize: compSize, chunkSize: chunkSize, chunks: chunks})
+	}
 	w.recordEntry(p.Name, p.ModTime, method, start, compSize, p.Size, p.CRC32, chunkSize, chunks)
 	return nil
 }
@@ -1338,11 +1414,13 @@ func (w *Writer) Add(name string, modTime time.Time, size int64, r io.Reader) er
 			return fmt.Errorf("条目大小不一致：%s（声明 %d，实际 %d）", name, size, len(data))
 		}
 		crc := crc32.ChecksumIEEE(data)
-		if target, dup, err := w.findDuplicateData(size, crc, data); err != nil {
-			return err
-		} else if dup {
-			w.recordEntry(name, modTime, target.method, target.offset, target.compSize, size, crc, target.chunkSize, target.chunks)
-			return nil
+		if !w.streaming {
+			if target, dup, err := w.findDuplicateData(size, crc, data); err != nil {
+				return err
+			} else if dup {
+				w.recordEntry(name, modTime, target.method, target.offset, target.compSize, size, crc, target.chunkSize, target.chunks)
+				return nil
+			}
 		}
 		method, out, chunkSize, chunks := w.compressData(w.enc, name, data)
 		if method == MethodStore {
@@ -1358,7 +1436,9 @@ func (w *Writer) Add(name string, modTime time.Time, size int64, r io.Reader) er
 		}
 		w.off += int64(n)
 		compSize := int64(len(out))
-		w.registerDedupTarget(size, crc, packDedupTarget{offset: start, method: method, compSize: compSize, chunkSize: chunkSize, chunks: chunks})
+		if !w.streaming {
+			w.registerDedupTarget(size, crc, packDedupTarget{offset: start, method: method, compSize: compSize, chunkSize: chunkSize, chunks: chunks})
+		}
 		w.recordEntry(name, modTime, method, start, compSize, size, crc, chunkSize, chunks)
 		return nil
 	}
@@ -1428,9 +1508,11 @@ func (w *Writer) Add(name string, modTime time.Time, size int64, r io.Reader) er
 			} else if extraErr != nil && extraErr != io.EOF {
 				return extraErr
 			}
-			w.registerDedupTarget(copied, crc.Sum32(), packDedupTarget{
-				offset: start, method: MethodZstd, compSize: totalComp, chunkSize: uint32(chunkSize), chunks: sizes,
-			})
+			if !w.streaming {
+				w.registerDedupTarget(copied, crc.Sum32(), packDedupTarget{
+					offset: start, method: MethodZstd, compSize: totalComp, chunkSize: uint32(chunkSize), chunks: sizes,
+				})
+			}
 			w.recordEntry(name, modTime, MethodZstd, start, totalComp, copied, crc.Sum32(), uint32(chunkSize), sizes)
 			return nil
 		}
@@ -1443,9 +1525,11 @@ func (w *Writer) Add(name string, modTime time.Time, size int64, r io.Reader) er
 		if size >= 0 && n != size {
 			return fmt.Errorf("条目大小不一致：%s（声明 %d，实际 %d）", name, size, n)
 		}
-		w.registerDedupTarget(n, crc.Sum32(), packDedupTarget{
-			offset: start, method: MethodStore, compSize: n,
-		})
+		if !w.streaming {
+			w.registerDedupTarget(n, crc.Sum32(), packDedupTarget{
+				offset: start, method: MethodStore, compSize: n,
+			})
+		}
 		w.recordEntry(name, modTime, MethodStore, start, n, n, crc.Sum32(), 0, nil)
 		return nil
 	}
@@ -1613,6 +1697,15 @@ func (w *Writer) Finalize() error {
 		DictSize:    uint32(len(w.dict)),
 		DictCRC:     crc32.ChecksumIEEE(w.dict),
 	})
+	if w.streaming {
+		w.finalHeader = append([]byte(nil), header...)
+		if w.f != nil {
+			_ = w.f.Close()
+			w.f = nil
+		}
+		w.closeSpool()
+		return nil
+	}
 	if _, err := w.f.WriteAt(header, 0); err != nil {
 		return err
 	}

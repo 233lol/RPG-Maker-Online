@@ -1,0 +1,381 @@
+package app
+
+import (
+	"bytes"
+	"context"
+	"encoding/json"
+	"io"
+	"net/http"
+	"net/http/httptest"
+	"os"
+	"path/filepath"
+	"strconv"
+	"strings"
+	"testing"
+	"time"
+
+	"rpgmaker-online/internal/packfmt"
+)
+
+func TestPackfmtStreamWriter(t *testing.T) {
+	base := testTempDir(t)
+	src := filepath.Join(base, "game")
+	mustWrite := func(rel, content string) {
+		p := filepath.Join(src, filepath.FromSlash(rel))
+		if err := os.MkdirAll(filepath.Dir(p), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(p, []byte(content), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	mustWrite("www/index.html", "<html><script src=\"js/rpg_core.js\"></script></html>")
+	mustWrite("www/js/rpg_core.js", "window.RPGMAKER_NAME='MV';\n"+strings.Repeat("var data = 'hello world'; // compressible\n", 200))
+	mustWrite("www/data/System.json", `{"gameTitle":"Stream"}`)
+	mustWrite("package.json", `{"name":"stream-game"}`)
+
+	var buf bytes.Buffer
+	sw, err := packfmt.NewStreamWriter(&buf, packfmt.WriteOptions{Compress: "auto"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	dummy := filepath.Join(base, "out.rmopk")
+	opts := packBuildOptions{Write: packfmt.WriteOptions{Compress: "auto"}, Force: true}
+	if err := packDirectory(context.Background(), sw, src, dummy, opts); err != nil {
+		t.Fatal(err)
+	}
+	if err := sw.Finalize(); err != nil {
+		t.Fatal(err)
+	}
+	header := sw.FinalHeader()
+	if len(header) != packHeaderSize {
+		t.Fatalf("header len = %d, want %d", len(header), packHeaderSize)
+	}
+	data := append([]byte(nil), buf.Bytes()...)
+	if len(data) < packHeaderSize {
+		t.Fatalf("stream output too small: %d", len(data))
+	}
+	copy(data[:packHeaderSize], header)
+	outPath := filepath.Join(base, "game.rmopk")
+	if err := os.WriteFile(outPath, data, 0o644); err != nil {
+		t.Fatal(err)
+	}
+	srcPack := newLocalPackSource(outPath)
+	idx, err := loadPackIndexUncached(context.Background(), srcPack)
+	if err != nil {
+		t.Fatalf("load index: %v", err)
+	}
+	if len(idx.Entries) != 4 {
+		t.Fatalf("entries = %d, want 4", len(idx.Entries))
+	}
+	pfs := newPackGameFS(srcPack, newPackRuntimeCache(Config{DataDir: base}), "", 0)
+	meta, ok := detectGameFS(context.Background(), pfs, "game")
+	if !ok || !strings.EqualFold(meta.Engine, "mv") {
+		t.Fatalf("detect = %+v ok=%v", meta, ok)
+	}
+	got, err := pfs.ReadFile(context.Background(), "www/data/System.json", 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(string(got), "Stream") {
+		t.Fatalf("unexpected file content: %q", got)
+	}
+}
+
+type remoteTestSetup struct {
+	env     *testEnv
+	agent   *nodeAgent
+	server  *httptest.Server
+	backend int64
+	game    Game
+	hubStop context.CancelFunc
+}
+
+func newRemoteTestSetup(t *testing.T, connectMode, packMode string) *remoteTestSetup {
+	t.Helper()
+	env := newTestEnv(t)
+	env.setupAndRegister()
+	base := testTempDir(t)
+	agentCfg := nodeAgentConfig{
+		NodeID: "node-test", Token: "secret-token",
+		Roots:    map[string]string{"games": filepath.Dir(env.gameDir)},
+		CacheDir: filepath.Join(base, "cache"), CacheMaxMB: 64, CacheTTLHours: 24,
+	}
+	if err := os.MkdirAll(agentCfg.CacheDir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	agent := newNodeAgent(agentCfg)
+	server := httptest.NewServer(agent.httpHandler())
+	t.Cleanup(server.Close)
+
+	cfg := StorageBackendConfig{
+		NodeID: "node-test", Token: "secret-token", Root: "games",
+		ConnectMode: connectMode, PackMode: packMode,
+	}
+	if connectMode != "reverse" {
+		cfg.Endpoint = server.URL
+	}
+	configJSON, err := env.app.encodeBackendConfig(cfg)
+	if err != nil {
+		t.Fatal(err)
+	}
+	rec, err := env.store.CreateStorageBackend("远程节点", storageBackendKindRemote, true, configJSON)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := env.app.reloadBackends(); err != nil {
+		t.Fatal(err)
+	}
+	setup := &remoteTestSetup{env: env, agent: agent, server: server, backend: rec.ID}
+	if connectMode == "reverse" {
+		hubServer := httptest.NewServer(env.app.nodeHub.handler())
+		t.Cleanup(hubServer.Close)
+		wsURL := "ws://" + strings.TrimPrefix(hubServer.URL, "http://") + nodeHubWSPath
+		agent.cfg.MainURL = wsURL
+		ctx, cancel := context.WithCancel(context.Background())
+		setup.hubStop = cancel
+		go agent.runReverseLoop(ctx)
+		t.Cleanup(cancel)
+		deadline := time.Now().Add(5 * time.Second)
+		for {
+			if _, _, ok := env.app.nodeHub.sessionStatus("node-test"); ok {
+				break
+			}
+			if time.Now().After(deadline) {
+				t.Fatal("reverse node did not connect")
+			}
+			time.Sleep(20 * time.Millisecond)
+		}
+	}
+	g, _, err := env.app.RegisterGameWithBackend(canonicalRemoteRoot(rec.ID, "FixtureGame"), rec.ID)
+	if err != nil {
+		t.Fatalf("register remote game: %v", err)
+	}
+	if normalizeStorageKind(g.StorageKind) != storageKindRemote() {
+		t.Fatalf("storage kind = %q", g.StorageKind)
+	}
+	setup.game = g
+	return setup
+}
+
+func (s *remoteTestSetup) assertReadable(t *testing.T) {
+	t.Helper()
+	fs, err := s.env.app.gameStorageFor(s.game)
+	if err != nil {
+		t.Fatalf("gameStorageFor: %v", err)
+	}
+	data, err := fs.ReadFile(context.Background(), "package.json", 0)
+	if err != nil {
+		t.Fatalf("read package.json: %v", err)
+	}
+	if !strings.Contains(string(data), "fixture") {
+		t.Fatalf("unexpected content: %q", data)
+	}
+	rc, info, err := fs.Open(context.Background(), "www/js/plugin.js", 5, 4)
+	if err != nil {
+		t.Fatalf("open range: %v", err)
+	}
+	part, _ := io.ReadAll(rc)
+	_ = rc.Close()
+	if string(part) != "le.l" || info.Size == 0 {
+		t.Fatalf("range read = %q info=%+v", part, info)
+	}
+	entries, err := fs.List(context.Background(), "www")
+	if err != nil || len(entries) == 0 {
+		t.Fatalf("list www: %v entries=%v", err, entries)
+	}
+}
+
+func TestRemoteNodeForwardStorageRead(t *testing.T) {
+	s := newRemoteTestSetup(t, "forward", "auto")
+	s.assertReadable(t)
+	cands, err := s.env.app.ScanRemoteBackendGames(s.backend, "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(cands) != 1 || !cands[0].Already {
+		t.Fatalf("scan candidates = %+v", cands)
+	}
+	if err := s.env.app.checkRemoteBackendForTest(context.Background(), s.backend); err != nil {
+		t.Fatalf("check backend: %v", err)
+	}
+}
+
+func TestRemoteNodeReverseStorageRead(t *testing.T) {
+	s := newRemoteTestSetup(t, "reverse", "auto")
+	s.assertReadable(t)
+}
+
+func (a *App) checkRemoteBackendForTest(ctx context.Context, id int64) error {
+	target, err := a.resolveRemoteTarget(id)
+	if err != nil {
+		return err
+	}
+	client, err := target.client(a)
+	if err != nil {
+		return err
+	}
+	_, err = client.Info(ctx)
+	return err
+}
+
+func (s *remoteTestSetup) runPack(t *testing.T) PackJob {
+	t.Helper()
+	body := jsonBody(t, map[string]string{"compress": "auto"})
+	res := s.env.request(http.MethodPost, "localhost", "/api/v1/admin/games/"+strconv.FormatInt(s.game.ID, 10)+"/pack", body, []*http.Cookie{s.env.cookie}, map[string]string{
+		"Content-Type": "application/json", "Origin": "http://localhost",
+	})
+	if res.StatusCode != 202 {
+		t.Fatalf("start pack status=%d body=%s", res.StatusCode, readBody(t, res))
+	}
+	_ = readBody(t, res)
+	deadline := time.Now().Add(20 * time.Second)
+	for {
+		res := s.env.request(http.MethodGet, "localhost", "/api/v1/admin/games/"+strconv.FormatInt(s.game.ID, 10)+"/pack", nil, []*http.Cookie{s.env.cookie}, nil)
+		var payload struct {
+			Job *PackJob `json:"job"`
+		}
+		raw, _ := io.ReadAll(res.Body)
+		_ = res.Body.Close()
+		if err := json.Unmarshal(raw, &payload); err != nil {
+			t.Fatalf("decode job: %v body=%s", err, raw)
+		}
+		if payload.Job == nil {
+			t.Fatalf("no pack job: %s", raw)
+		}
+		if payload.Job.Status == "done" {
+			return *payload.Job
+		}
+		if payload.Job.Status == "failed" || payload.Job.Status == "canceled" {
+			t.Fatalf("pack job %s: %s", payload.Job.Status, payload.Job.Error)
+		}
+		if time.Now().After(deadline) {
+			t.Fatalf("pack job timeout: %+v", payload.Job)
+		}
+		time.Sleep(50 * time.Millisecond)
+	}
+}
+
+func TestRemoteNodePackStreamForward(t *testing.T) {
+	s := newRemoteTestSetup(t, "forward", "auto")
+	job := s.runPack(t)
+	if job.TransferMode != "stream" {
+		t.Fatalf("transfer mode = %q, want stream", job.TransferMode)
+	}
+	if job.Status != "done" || job.TotalFiles == 0 {
+		t.Fatalf("job = %+v", job)
+	}
+	g, err := s.env.store.GetGame(s.game.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if normalizeStorageKind(g.StorageKind) != storageKindPack() {
+		t.Fatalf("storage kind = %q, want pack", g.StorageKind)
+	}
+	if _, err := os.Stat(g.RootPath); err != nil {
+		t.Fatalf("pack output missing: %v", err)
+	}
+	fs, err := s.env.app.gameStorageFor(g)
+	if err != nil {
+		t.Fatal(err)
+	}
+	data, err := fs.ReadFile(context.Background(), "package.json", 0)
+	if err != nil || !strings.Contains(string(data), "fixture") {
+		t.Fatalf("read pack file: %v %q", err, data)
+	}
+}
+
+func TestRemoteNodePackCachedForward(t *testing.T) {
+	s := newRemoteTestSetup(t, "forward", "cached")
+	job := s.runPack(t)
+	if job.TransferMode != "cached" {
+		t.Fatalf("transfer mode = %q, want cached", job.TransferMode)
+	}
+	if job.Status != "done" {
+		t.Fatalf("job = %+v", job)
+	}
+	g, err := s.env.store.GetGame(s.game.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if normalizeStorageKind(g.StorageKind) != storageKindPack() {
+		t.Fatalf("storage kind = %q", g.StorageKind)
+	}
+	fs, err := s.env.app.gameStorageFor(g)
+	if err != nil {
+		t.Fatal(err)
+	}
+	data, err := fs.ReadFile(context.Background(), "www/data/System.json", 0)
+	if err != nil || !strings.Contains(string(data), "gameTitle") {
+		t.Fatalf("read pack file: %v %q", err, data)
+	}
+	// Cached pack should be deleted from the node after successful delivery.
+	entries, _ := os.ReadDir(s.agent.cfg.CacheDir)
+	for _, e := range entries {
+		if strings.HasSuffix(e.Name(), ".rmopk") {
+			t.Fatalf("node cache not cleaned: %s", e.Name())
+		}
+	}
+}
+
+func TestRemoteNodePackStreamReverse(t *testing.T) {
+	s := newRemoteTestSetup(t, "reverse", "auto")
+	job := s.runPack(t)
+	if job.TransferMode != "stream" {
+		t.Fatalf("transfer mode = %q, want stream", job.TransferMode)
+	}
+	if job.Status != "done" {
+		t.Fatalf("job = %+v", job)
+	}
+	g, err := s.env.store.GetGame(s.game.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	fs, err := s.env.app.gameStorageFor(g)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := fs.ReadFile(context.Background(), "package.json", 0); err != nil {
+		t.Fatalf("read pack over reverse: %v", err)
+	}
+}
+
+func TestRemoteNodePackCachedReverse(t *testing.T) {
+	s := newRemoteTestSetup(t, "reverse", "cached")
+	job := s.runPack(t)
+	if job.TransferMode != "cached" {
+		t.Fatalf("transfer mode = %q, want cached", job.TransferMode)
+	}
+	g, err := s.env.store.GetGame(s.game.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	fs, err := s.env.app.gameStorageFor(g)
+	if err != nil {
+		t.Fatal(err)
+	}
+	data, err := fs.ReadFile(context.Background(), "package.json", 0)
+	if err != nil || !strings.Contains(string(data), "fixture") {
+		t.Fatalf("read cached pack over reverse: %v %q", err, data)
+	}
+}
+
+func TestRemotePackModeAutoSelection(t *testing.T) {
+	target := &remoteTarget{cfg: StorageBackendConfig{PackMode: "auto"}}
+	if mode, err := chooseRemotePackMode(target, &packDelivery{kind: storageBackendKindLocal}); err != nil || mode != "stream" {
+		t.Fatalf("local auto = %q, %v", mode, err)
+	}
+	if mode, err := chooseRemotePackMode(target, &packDelivery{kind: storageBackendKindS3}); err != nil || mode != "cached" {
+		t.Fatalf("s3 auto = %q, %v", mode, err)
+	}
+	if mode, err := chooseRemotePackMode(target, &packDelivery{kind: storageBackendKindSMB, smbLocalTemp: true}); err != nil || mode != "cached" {
+		t.Fatalf("smb temp auto = %q, %v", mode, err)
+	}
+	if mode, err := chooseRemotePackMode(target, &packDelivery{kind: storageBackendKindSMB}); err != nil || mode != "stream" {
+		t.Fatalf("smb direct auto = %q, %v", mode, err)
+	}
+	forced := &remoteTarget{cfg: StorageBackendConfig{PackMode: "stream"}}
+	if _, err := chooseRemotePackMode(forced, &packDelivery{kind: storageBackendKindS3}); err == nil {
+		t.Fatal("forced stream on S3 should fail")
+	}
+}

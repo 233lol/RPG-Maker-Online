@@ -15,6 +15,7 @@
 │  │  ├─ games.go / games_scan.go / games_register.go / game_sources.go / game_tags.go / game_catalog.go / game_access.go   扫描、登记、元数据、标签、目录导入与访问权限
 │  │  ├─ game_upload.go / game_upload_session.go / game_archive.go / game_pack.go / pack_*.go / game_download.go   压缩包上传/转换、.rmopk 构建与校验
 │  │  ├─ game_storage.go / primary_storage.go / primary_cache*.go / primary_replace.go / s3*.go / smb.go   本地/SMB/S3/主存储抽象、缓存与上传切换
+│  │  ├─ node_agent*.go / node_client.go / node_hub.go / remote_storage.go / remote_pack.go   远程存储节点（rmo node）、HTTP/WS 传输与节点侧打包回传
 │  │  ├─ game_content.go / game_content_backups.go / game_health*.go / game_trash.go / game_scan_*.go   内容版本、健康检查、回收站与扫描任务
 │  │  ├─ runtime.go / runtime_host.go / runtime_static.go / runtime_html.go / runtime_boot.go / runtime_prefs.go / uploads.go   运行时 API、静态代理、启动包、偏好与分片上传
 │  │  ├─ api.go / api_saves.go / api_admin.go / admin_user_saves.go / admin_tasks.go / admin_game_query*.go   管理器与管理员 HTTP API

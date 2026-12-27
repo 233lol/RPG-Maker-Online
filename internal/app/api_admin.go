@@ -97,6 +97,20 @@ func (a *App) apiAdmin(w http.ResponseWriter, r *http.Request) {
 		}
 		source := strings.ToLower(strings.TrimSpace(req.Source))
 		smbBackendScan := (source == "smb" || source == "cifs" || source == "network") && backendID > 0
+		remoteBackendScan := (source == "remote" || source == "node" || source == "agent") && backendID > 0
+		if remoteBackendScan {
+			rel := strings.TrimSpace(req.Path)
+			if rel == "" {
+				rel = strings.TrimSpace(req.Prefix)
+			}
+			cands, err := a.ScanRemoteBackendGames(backendID, rel)
+			if err != nil {
+				a.writeStorageScanError(w, "远程存储", backendID, err)
+				return
+			}
+			writeJSON(w, 200, map[string]any{"candidates": cands})
+			return
+		}
 		if smbBackendScan {
 			rel := strings.TrimSpace(req.Path)
 			if rel == "" {

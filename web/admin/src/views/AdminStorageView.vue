@@ -64,12 +64,20 @@ function secretsKeySourceLabel(source: string): string {
 function kindLabel(kind: string): string {
   if (kind === "smb") return t("SMB 共享");
   if (kind === "local") return t("本地目录");
+  if (kind === "remote") return t("远程存储节点");
   return t("对象存储");
 }
 
 function summary(row: StorageBackendView): string {
   if (row.kind === "local") {
     return row.root_path || "";
+  }
+  if (row.kind === "remote") {
+    const mode = row.connect_mode || "auto";
+    const pack = row.pack_mode || "auto";
+    const root = row.root || "—";
+    const online = row.reverse_online ? ` · ${t("反向在线")}` : "";
+    return `${row.node_id || ""}@${row.endpoint || "reverse"} · ${t("根目录")} ${root} · ${mode}/${pack}${online}`;
   }
   if (row.kind === "smb") {
     const base = row.base_path ? `/${row.base_path}` : "";
@@ -220,7 +228,7 @@ async function checkBackend(row: StorageBackendView) {
         </div>
         <el-select :model-value="defaultBackendId" :loading="defaultSaving" style="min-width: 240px" @change="setDefaultBackend">
           <el-option :label="t('未设置')" :value="0" />
-          <el-option v-for="b in items" :key="b.id" :label="`${b.name} · ${kindLabel(b.kind)}`" :value="b.id" :disabled="!b.enabled" />
+          <el-option v-for="b in items" :key="b.id" :label="`${b.name} · ${kindLabel(b.kind)}`" :value="b.id" :disabled="!b.enabled || b.kind === 'remote'" />
         </el-select>
       </div>
       <p v-if="secretsKeyFingerprint" class="key-line">
@@ -249,8 +257,11 @@ async function checkBackend(row: StorageBackendView) {
         </el-table-column>
         <el-table-column :label="t('类型')" width="110">
           <template #default="{ row }">
-            <el-tag :type="row.kind === 'smb' ? 'warning' : row.kind === 'local' ? 'success' : 'primary'" size="small" effect="plain">{{
+            <el-tag :type="row.kind === 'smb' || row.kind === 'remote' ? 'warning' : row.kind === 'local' ? 'success' : 'primary'" size="small" effect="plain">{{
               kindLabel(row.kind)
+            }}</el-tag>
+            <el-tag v-if="row.kind === 'remote'" size="small" :type="row.reverse_online ? 'success' : 'info'" effect="plain" style="margin-left: 4px">{{
+              row.reverse_online ? t("反向在线") : t("未反向连接")
             }}</el-tag>
           </template>
         </el-table-column>

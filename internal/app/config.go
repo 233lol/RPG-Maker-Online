@@ -20,6 +20,9 @@ import (
 type Config struct {
 	ConfigFile                   string
 	Addr                         string
+	NodeAddr                     string
+	NodeTLSCert                  string
+	NodeTLSKey                   string
 	DataDir                      string
 	GameBaseDomain               string
 	GameRouting                  string
@@ -349,6 +352,9 @@ func envNonNegInt(key string, fallback int) int {
 func normalizeConfig(cfg Config, roots, trustedProxiesRaw string) Config {
 	cfg.MetadataProxy = strings.TrimSpace(cfg.MetadataProxy)
 	cfg.MetricsAddr = strings.TrimSpace(cfg.MetricsAddr)
+	cfg.NodeAddr = strings.TrimSpace(cfg.NodeAddr)
+	cfg.NodeTLSCert = strings.TrimSpace(cfg.NodeTLSCert)
+	cfg.NodeTLSKey = strings.TrimSpace(cfg.NodeTLSKey)
 	cfg.LogFormat = normalizeLogFormat(cfg.LogFormat)
 	cfg.LogLevel = normalizeLogLevel(cfg.LogLevel)
 	if cfg.MaxSaveBytes < 1 {

@@ -245,6 +245,9 @@ func parseTOMLConfig(data []byte) (map[string]any, error) {
 func registerConfigFlags(cf *configFlags, cfg *Config, roots, trustedProxiesRaw *string) {
 	cf.StringVar(&cfg.ConfigFile, "config", "RMO_CONFIG", "", "path to an optional TOML configuration file (flags and RMO_* environment variables override its values)")
 	cf.StringVar(&cfg.Addr, "addr", "RMO_ADDR", "127.0.0.1:8080", "listen address")
+	cf.StringVar(&cfg.NodeAddr, "node-addr", "RMO_NODE_ADDR", "", "optional listen address for reverse storage-node WebSocket connections (empty disables reverse mode)")
+	cf.StringVar(&cfg.NodeTLSCert, "node-tls-cert", "RMO_NODE_TLS_CERT", "", "TLS certificate file for the reverse storage-node listener (ws/wss; both cert and key enable TLS)")
+	cf.StringVar(&cfg.NodeTLSKey, "node-tls-key", "RMO_NODE_TLS_KEY", "", "TLS private key file for the reverse storage-node listener")
 	cf.StringVar(&cfg.DataDir, "data", "RMO_DATA_DIR", "./data", "data directory")
 	cf.StringVar(&cfg.GameBaseDomain, "game-domain", "RMO_GAME_BASE_DOMAIN", "localhost", "base domain for per-game subdomains")
 	cf.StringVar(&cfg.GameRouting, "game-routing", "RMO_GAME_ROUTING", "host", "game URL routing: host (per-game subdomains), path (prefix paths), or both")

@@ -12,7 +12,7 @@ const visible = defineModel<boolean>({ required: true });
 const saving = ref(false);
 const form = reactive({
   name: "",
-  kind: "s3" as "s3" | "smb" | "local",
+  kind: "s3" as "s3" | "smb" | "local" | "remote",
   enabled: true,
   endpoint: "",
   region: "garage",
@@ -31,6 +31,13 @@ const form = reactive({
   domain: "",
   pack_local_temp: false,
   root_path: "",
+  node_id: "",
+  token: "",
+  root: "",
+  connect_mode: "auto",
+  pack_mode: "auto",
+  proxy: "",
+  tls_insecure_skip_verify: false,
 });
 
 const editingId = computed(() => props.backend?.id ?? null);
@@ -61,12 +68,21 @@ watch(visible, (open) => {
       domain: "",
       pack_local_temp: false,
       root_path: "",
+      node_id: "",
+      token: "",
+      root: "",
+      connect_mode: "auto",
+      pack_mode: "auto",
+      proxy: "",
+      tls_insecure_skip_verify: false,
     });
     return;
   }
+  const kind =
+    row.kind === "smb" ? "smb" : row.kind === "local" ? "local" : row.kind === "remote" ? "remote" : "s3";
   Object.assign(form, {
     name: row.name,
-    kind: row.kind === "smb" ? "smb" : row.kind === "local" ? "local" : "s3",
+    kind,
     enabled: row.enabled,
     endpoint: row.endpoint || "",
     region: row.region || "garage",
@@ -85,6 +101,13 @@ watch(visible, (open) => {
     domain: row.domain || "",
     pack_local_temp: row.pack_local_temp === true,
     root_path: row.root_path || "",
+    node_id: row.node_id || "",
+    token: "",
+    root: row.root || "",
+    connect_mode: row.connect_mode || "auto",
+    pack_mode: row.pack_mode || "auto",
+    proxy: row.proxy || "",
+    tls_insecure_skip_verify: row.tls_insecure_skip_verify === true,
   });
 });
 
@@ -96,6 +119,15 @@ function buildInput(): StorageBackendInput {
   };
   if (form.kind === "local") {
     body.root_path = form.root_path.trim();
+  } else if (form.kind === "remote") {
+    body.node_id = form.node_id.trim();
+    body.token = form.token;
+    body.endpoint = form.endpoint.trim();
+    body.root = form.root.trim();
+    body.connect_mode = form.connect_mode;
+    body.pack_mode = form.pack_mode;
+    body.proxy = form.proxy.trim();
+    body.tls_insecure_skip_verify = form.tls_insecure_skip_verify;
   } else if (form.kind === "smb") {
     body.host = form.host.trim();
     body.port = Number(form.port) || 445;
@@ -156,6 +188,7 @@ async function saveBackend() {
             <el-option :label="t('对象存储')" value="s3" />
             <el-option :label="t('SMB 共享')" value="smb" />
             <el-option :label="t('本地目录')" value="local" />
+            <el-option :label="t('远程存储节点')" value="remote" />
           </el-select>
         </el-form-item>
       </div>
@@ -199,6 +232,56 @@ async function saveBackend() {
           <el-checkbox v-model="form.archive_direct">{{ t("转换压缩包时直接通过 Range 读取（不下载本地临时包）") }}</el-checkbox>
           <p class="form-hint">{{ t("仅影响该对象存储上的 .tar / .zip / .7z 转换为 .rmopk；请求数会增加但不需要本地临时归档。") }}</p>
         </el-form-item>
+      </template>
+
+      <template v-else-if="form.kind === 'remote'">
+        <div class="form-grid">
+          <el-form-item :label="t('节点 ID')">
+            <el-input v-model="form.node_id" placeholder="node-1" />
+          </el-form-item>
+          <el-form-item :label="t('根目录名称')">
+            <el-input v-model="form.root" :placeholder="t('留空表示节点只有一个根目录')" />
+          </el-form-item>
+        </div>
+        <el-form-item :label="t('节点令牌')">
+          <el-input
+            v-model="form.token"
+            type="password"
+            show-password
+            autocomplete="new-password"
+            :placeholder="backend?.has_token && editingId ? t('已保存，留空表示保持不变') : ''"
+          />
+        </el-form-item>
+        <el-form-item :label="t('节点地址（主程序连后端）')">
+          <el-input v-model="form.endpoint" placeholder="http://192.168.1.5:9443 或 https://..." />
+          <p class="form-hint">{{ t("反向连接（后端连主程序）时节点地址可留空；主程序需启用 -node-addr 监听。") }}</p>
+        </el-form-item>
+        <div class="form-grid">
+          <el-form-item :label="t('连接模式')">
+            <el-select v-model="form.connect_mode" style="width: 100%">
+              <el-option :label="t('自动（优先反向，回退正向）')" value="auto" />
+              <el-option :label="t('主程序连后端（HTTP/HTTPS）')" value="forward" />
+              <el-option :label="t('后端连主程序（ws/wss 长连接）')" value="reverse" />
+            </el-select>
+          </el-form-item>
+          <el-form-item :label="t('打包传输模式')">
+            <el-select v-model="form.pack_mode" style="width: 100%">
+              <el-option :label="t('自动（按投递目标判断）')" value="auto" />
+              <el-option :label="t('流式直写')" value="stream" />
+              <el-option :label="t('后端缓存后顺序发送')" value="cached" />
+            </el-select>
+          </el-form-item>
+        </div>
+        <el-form-item :label="t('主程序出站代理（可选）')">
+          <el-input v-model="form.proxy" placeholder="http://127.0.0.1:7890" />
+        </el-form-item>
+        <el-form-item>
+          <el-checkbox v-model="form.tls_insecure_skip_verify">{{ t("跳过节点 HTTPS 证书校验（仅测试/内网使用）") }}</el-checkbox>
+        </el-form-item>
+        <p v-if="editingId && backend?.reverse_online" class="form-hint">{{ t("反向连接在线") }}</p>
+        <p class="form-hint">
+          {{ t("在存储节点服务器上运行 rmo node serve -config node.toml，令牌与节点 ID 需和这里保持一致。") }}
+        </p>
       </template>
 
       <template v-else-if="form.kind === 'local'">

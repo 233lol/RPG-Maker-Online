@@ -2,6 +2,7 @@ package app
 
 import (
 	"context"
+	"crypto/tls"
 	"errors"
 	"fmt"
 	"log"
@@ -25,6 +26,8 @@ func Main() {
 			return
 		case "pack":
 			os.Exit(runPackCLI(os.Args[2:]))
+		case "node":
+			os.Exit(runNodeCLI(os.Args[2:]))
 		}
 	}
 	cfg := loadConfig()
@@ -71,6 +74,34 @@ func Main() {
 			slog.Info("metrics and health endpoints listening", "addr", cfg.MetricsAddr, "metrics", "/metrics", "healthz", "/healthz", "readyz", "/readyz")
 			if err := metricsSrv.ListenAndServe(); err != nil && !errors.Is(err, http.ErrServerClosed) {
 				slog.Error("metrics server failed", "error", err)
+			}
+		}()
+	}
+	if cfg.NodeAddr != "" {
+		if (cfg.NodeTLSCert == "") != (cfg.NodeTLSKey == "") {
+			log.Fatalf("node listener requires both -node-tls-cert and -node-tls-key (or neither)")
+		}
+		nodeLn, err := net.Listen("tcp", cfg.NodeAddr)
+		if err != nil {
+			log.Fatalf("listen node %s: %v", cfg.NodeAddr, err)
+		}
+		if cfg.NodeTLSCert != "" {
+			cert, err := tls.LoadX509KeyPair(cfg.NodeTLSCert, cfg.NodeTLSKey)
+			if err != nil {
+				log.Fatalf("load node TLS cert: %v", err)
+			}
+			nodeLn = tls.NewListener(nodeLn, &tls.Config{Certificates: []tls.Certificate{cert}, MinVersion: tls.VersionTLS12})
+		}
+		nodeSrv := &http.Server{Addr: cfg.NodeAddr, Handler: app.nodeHub.handler(), ReadHeaderTimeout: 10 * time.Second, IdleTimeout: 120 * time.Second}
+		extraServers = append(extraServers, nodeSrv)
+		go func() {
+			scheme := "ws"
+			if cfg.NodeTLSCert != "" {
+				scheme = "wss"
+			}
+			slog.Info("storage node listener ready", "url", scheme+"://"+nodeLn.Addr().String()+nodeHubWSPath)
+			if err := nodeSrv.Serve(nodeLn); err != nil && !errors.Is(err, http.ErrServerClosed) {
+				slog.Error("storage node listener failed", "error", err)
 			}
 		}()
 	}

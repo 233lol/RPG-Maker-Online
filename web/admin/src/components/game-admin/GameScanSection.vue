@@ -11,13 +11,14 @@ const props = defineProps<{ info: AdminInfo | null }>();
 const emit = defineEmits<{ (e: "registered"): void }>();
 
 const scanPath = ref("");
-const scanSource = ref<"local" | "smb" | "s3">("local");
+const scanSource = ref<"local" | "smb" | "s3" | "remote">("local");
 const s3ScanPrefix = ref("");
-const lastScanSource = ref<"local" | "smb" | "s3">("local");
+const lastScanSource = ref<"local" | "smb" | "s3" | "remote">("local");
 const backends = ref<StorageBackendView[]>([]);
 const s3BackendId = ref(0);
 const smbBackendId = ref(0);
 const localBackendId = ref(0);
+const remoteBackendId = ref(0);
 const browserVisible = ref(false);
 const browserInitialPath = ref("");
 const scanning = ref(false);
@@ -161,7 +162,7 @@ function openHistoryJob(job: GameScanJob) {
   missingGames.value = job.missing || [];
   selected.value = candidates.value.filter((c) => !c.already).map((c) => c.path);
   scanningDone.value = true;
-  if (job.source) lastScanSource.value = job.source as "local" | "smb" | "s3";
+  if (job.source) lastScanSource.value = job.source as "local" | "smb" | "s3" | "remote";
   resultNote.value = "";
 }
 
@@ -229,22 +230,27 @@ const s3Options = computed<S3ScanOption[]>(() => {
 });
 const smbOptions = computed(() => enabledBackends.value.filter((b) => b.kind === "smb"));
 const localOptions = computed(() => enabledBackends.value.filter((b) => b.kind === "local"));
+const remoteOptions = computed(() => enabledBackends.value.filter((b) => b.kind === "remote"));
 const currentS3 = computed(() => s3Options.value.find((o) => o.id === s3BackendId.value) || s3Options.value[0] || null);
 const currentSmb = computed(() => smbOptions.value.find((b) => b.id === smbBackendId.value) || smbOptions.value[0] || null);
 const currentLocal = computed(() => localOptions.value.find((b) => b.id === localBackendId.value) || null);
+const currentRemote = computed(() => remoteOptions.value.find((b) => b.id === remoteBackendId.value) || remoteOptions.value[0] || null);
 const browserBackendId = computed(() => {
   if (scanSource.value === "s3") return currentS3.value?.id || 0;
   if (scanSource.value === "smb") return currentSmb.value?.id || 0;
+  if (scanSource.value === "remote") return currentRemote.value?.id || 0;
   return currentLocal.value?.id || 0;
 });
 const canBrowse = computed(() => {
   if (scanSource.value === "s3") return !!currentS3.value;
   if (scanSource.value === "smb") return !!currentSmb.value || !!scanPath.value.trim();
+  if (scanSource.value === "remote") return !!currentRemote.value;
   return true;
 });
 const browseHint = computed(() => {
   if (scanSource.value === "s3") return currentS3.value ? t("打开对象存储前缀浏览器") : t("对象存储未配置，无法浏览");
   if (scanSource.value === "smb" && !currentSmb.value) return t("指定 SMB 存储后端后可浏览共享目录，或直接输入路径");
+  if (scanSource.value === "remote") return currentRemote.value ? t("打开远程存储节点目录浏览器") : t("指定远程存储节点后可浏览目录");
   return t("像文件浏览器一样选择扫描目录");
 });
 
@@ -280,9 +286,14 @@ function onLocalBackendChange(id: number) {
   localBackendId.value = id;
 }
 
+function onRemoteBackendChange(id: number) {
+  remoteBackendId.value = id;
+}
+
 function canRescanLast(): boolean {
   if (lastScanSource.value === "s3") return !!currentS3.value;
   if (lastScanSource.value === "smb") return smbOptions.value.length > 0 || !!scanPath.value.trim();
+  if (lastScanSource.value === "remote") return !!currentRemote.value;
   if (lastScanSource.value === "local" && currentLocal.value && !scanPath.value.trim()) return true;
   return !!scanPath.value.trim();
 }
@@ -302,6 +313,7 @@ function scanInputPlaceholder(): string {
   if (scanSource.value === "smb")
     return currentSmb.value ? t("例如 游戏目录（留空扫描共享根目录）") : t("例如 SMB 共享路径") + " \\\\192.168.1.5\\Disk1\\test";
   if (scanSource.value === "local" && currentLocal.value) return t("留空扫描该本地存储后端根目录，或输入其子目录");
+  if (scanSource.value === "remote") return currentRemote.value ? t("留空扫描该远程存储节点的根目录，或输入子目录") : t("例如 游戏目录（相对节点根目录）");
   return t("例如 D:\\Games 或 /srv/games");
 }
 
@@ -316,6 +328,11 @@ async function scan(showMessage = true, keepNote = false) {
   } else if (source === "smb") {
     if (!currentSmb.value && !p) {
       ElMessage.warning(t("请输入服务器上的游戏目录路径"));
+      return;
+    }
+  } else if (source === "remote") {
+    if (!currentRemote.value) {
+      ElMessage.warning(t("远程存储节点未配置"));
       return;
     }
   } else if (!p && !currentLocal.value) {
@@ -334,6 +351,8 @@ async function scan(showMessage = true, keepNote = false) {
     } else if (source === "smb") {
       body = { source: "smb", path: p };
       if (currentSmb.value) body.backend_id = currentSmb.value.id;
+    } else if (source === "remote") {
+      body = { source: "remote", path: p, backend_id: currentRemote.value?.id || 0 };
     } else {
       body = { source, path: p };
       if (currentLocal.value) body.backend_id = currentLocal.value.id;
@@ -489,9 +508,11 @@ defineExpose({
           {{
             scanSource === "s3"
               ? t("输入桶内前缀（最多向下查找两层）；只登记对象位置，不复制对象。")
-              : scanSource === "smb"
-                ? t("输入 SMB / UNC 共享路径或已挂载的共享目录（最多向下查找两层）。")
-                : t("输入服务器上的目录路径（最多向下查找两层）。也可以直接点击已配置的游戏库根目录。")
+              : scanSource === "remote"
+                ? t("输入存储节点根目录内的相对目录（最多向下查找两层）；只登记位置，不复制文件。")
+                : scanSource === "smb"
+                  ? t("输入 SMB / UNC 共享路径或已挂载的共享目录（最多向下查找两层）。")
+                  : t("输入服务器上的目录路径（最多向下查找两层）。也可以直接点击已配置的游戏库根目录。")
           }}
         </p>
       </div>
@@ -502,6 +523,7 @@ defineExpose({
         <el-radio-button value="local">{{ t("本地目录") }}</el-radio-button>
         <el-radio-button value="smb">{{ t("SMB 网络共享") }}</el-radio-button>
         <el-radio-button value="s3">{{ t("对象存储") }}</el-radio-button>
+        <el-radio-button value="remote">{{ t("远程存储节点") }}</el-radio-button>
       </el-radio-group>
       <span v-if="scanSource === 's3'" class="scan-source-note">
         <template v-if="currentS3">
@@ -518,6 +540,13 @@ defineExpose({
         </template>
         <template v-else>{{ t("SMB 共享由操作系统挂载和认证；Windows 可直接填写 UNC 路径，Linux / macOS 请先挂载共享目录。") }}</template>
       </span>
+      <span v-else-if="scanSource === 'remote'" class="scan-source-note">
+        <template v-if="currentRemote">
+          {{ t("存储节点") }} <code>{{ currentRemote.name }}</code> · {{ currentRemote.node_id }}
+          <template v-if="currentRemote.root"> · {{ t("根目录") }} <code>{{ currentRemote.root }}</code></template>
+        </template>
+        <template v-else>{{ t("请先在“存储后端”页面添加并启用远程存储节点。") }}</template>
+      </span>
     </div>
 
     <div v-if="scanSource === 's3' && s3Options.length > 1" class="scan-backend-row">
@@ -530,6 +559,12 @@ defineExpose({
       <span class="chips-label">{{ t("SMB 存储后端") }}</span>
       <el-select :model-value="currentSmb?.id" size="default" style="min-width: 240px" @change="onSmbBackendChange">
         <el-option v-for="opt in smbOptions" :key="opt.id" :label="opt.name" :value="opt.id" />
+      </el-select>
+    </div>
+    <div v-else-if="scanSource === 'remote' && remoteOptions.length" class="scan-backend-row">
+      <span class="chips-label">{{ t("远程存储后端") }}</span>
+      <el-select :model-value="currentRemote?.id" size="default" style="min-width: 240px" @change="onRemoteBackendChange">
+        <el-option v-for="opt in remoteOptions" :key="opt.id" :label="opt.name" :value="opt.id" />
       </el-select>
     </div>
     <div v-else-if="scanSource === 'local' && localOptions.length" class="scan-backend-row">
@@ -576,9 +611,23 @@ defineExpose({
         <el-icon><FolderOpened /></el-icon>
         <span>{{ t("浏览目录") }}</span>
       </el-button>
-      <el-button type="primary" size="large" :loading="scanning" :disabled="scanSource === 's3' && !currentS3" @click="scan()">
+      <el-button
+        type="primary"
+        size="large"
+        :loading="scanning"
+        :disabled="(scanSource === 's3' && !currentS3) || (scanSource === 'remote' && !currentRemote)"
+        @click="scan()"
+      >
         <el-icon><Search /></el-icon>
-        <span>{{ scanSource === "s3" ? t("扫描对象存储") : scanSource === "smb" ? t("扫描共享") : t("扫描目录") }}</span>
+        <span>{{
+          scanSource === "s3"
+            ? t("扫描对象存储")
+            : scanSource === "remote"
+              ? t("扫描远程节点")
+              : scanSource === "smb"
+                ? t("扫描共享")
+                : t("扫描目录")
+        }}</span>
       </el-button>
     </div>
     <div v-if="scanning" class="scan-progress" role="status" aria-live="polite">
@@ -629,6 +678,12 @@ defineExpose({
       {{ t("配置项") }} <code>RMO_S3_ENDPOINT</code> / <code>RMO_S3_BUCKET</code> / <code>RMO_S3_PREFIX</code>
       {{ t("用于限定对象存储范围；密钥只通过运行时环境变量或启动参数提供，不会返回给管理端。") }}
       {{ t("也可以在“存储后端”页面在线添加多个对象存储或 SMB 共享。") }}
+    </p>
+    <p v-else-if="scanSource === 'remote'" class="hint">
+      <template v-if="currentRemote">
+        {{ t("使用“存储后端”页面配置的远程存储节点；扫描只读取少量元数据，不会修改节点上的文件。") }}
+      </template>
+      <template v-else>{{ t("请先在“存储后端”页面添加并启用远程存储节点。") }}</template>
     </p>
     <p v-else-if="scanSource === 'smb'" class="hint">
       <template v-if="currentSmb">
@@ -722,6 +777,8 @@ defineExpose({
               >{{
                 row.storage_kind === "s3"
                   ? "S3"
+                  : row.storage_kind === "remote"
+                    ? t("远程")
                   : row.storage_kind === "pack"
                     ? t("压缩包")
                     : row.storage_kind === "tar"

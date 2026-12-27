@@ -348,10 +348,13 @@ type gameSourceInput struct {
 func normalizeSourceKindInput(kind, root string) string {
 	req := strings.ToLower(strings.TrimSpace(kind))
 	switch req {
-	case storageKindLocal(), storageKindS3(), storageKindSMB(), storageKindPack(), storageKindTar(), storageKindZip(), storageKind7z(), "cifs", "rmopk", "archive":
+	case storageKindLocal(), storageKindS3(), storageKindSMB(), storageKindRemote(), storageKindPack(), storageKindTar(), storageKindZip(), storageKind7z(), "cifs", "rmopk", "archive", "node", "agent":
 		return normalizeStorageKind(req)
 	}
 	low := strings.ToLower(strings.TrimSpace(root))
+	if strings.HasPrefix(low, "remote://") {
+		return storageKindRemote()
+	}
 	if strings.HasPrefix(low, "s3://") {
 		if _, p, ok := parseS3Ref(root); ok {
 			if k := directArchiveKindForPath(p); k != "" {
@@ -418,6 +421,19 @@ func (a *App) resolveGameSourceConfig(g Game, in gameSourceInput) (GameSource, e
 			return GameSource{}, err
 		}
 		rootPath = canonicalSMBRoot(backendID, rel)
+	case kind == storageKindRemote():
+		refID, rel, ok := parseRemoteRef(root)
+		if !ok || rel == "" {
+			return GameSource{}, errors.New("无效的远程存储地址")
+		}
+		if backendID > 0 && backendID != refID {
+			return GameSource{}, errors.New("远程存储地址与所选存储后端不匹配")
+		}
+		backendID = refID
+		if _, err := a.resolveRemoteTarget(backendID); err != nil {
+			return GameSource{}, err
+		}
+		rootPath = canonicalRemoteRoot(backendID, rel)
 	case isArchiveStorageKind(kind):
 		switch {
 		case strings.HasPrefix(low, "s3://"):
@@ -464,7 +480,7 @@ func (a *App) resolveGameSourceConfig(g Game, in gameSourceInput) (GameSource, e
 			rootPath = canonical
 		}
 	default:
-		if strings.HasPrefix(low, "s3://") || strings.HasPrefix(low, "smb://") {
+		if strings.HasPrefix(low, "s3://") || strings.HasPrefix(low, "smb://") || strings.HasPrefix(low, "remote://") {
 			return GameSource{}, errors.New("无效的本地目录路径")
 		}
 		canonical, err := canonicalPath(root)
@@ -527,6 +543,9 @@ func (a *App) resolveGameSourceConfig(g Game, in gameSourceInput) (GameSource, e
 	case kind == storageKindSMB():
 		_, rel, _ := parseSMBRef(rootPath)
 		webRoot = canonicalSMBWebRoot(backendID, rel, webPrefix)
+	case kind == storageKindRemote():
+		_, rel, _ := parseRemoteRef(rootPath)
+		webRoot = canonicalRemoteWebRoot(backendID, rel, webPrefix)
 	default:
 		webRoot = filepath.Join(rootPath, filepath.FromSlash(webPrefix))
 	}
@@ -546,6 +565,11 @@ func sourceBaseName(kind, rootPath string) string {
 	}
 	if strings.HasPrefix(strings.ToLower(rootPath), "smb://") {
 		if _, rel, ok := parseSMBRef(rootPath); ok {
+			return path.Base(rel)
+		}
+	}
+	if strings.HasPrefix(strings.ToLower(rootPath), "remote://") {
+		if _, rel, ok := parseRemoteRef(rootPath); ok {
 			return path.Base(rel)
 		}
 	}

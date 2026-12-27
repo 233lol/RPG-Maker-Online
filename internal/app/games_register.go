@@ -65,6 +65,16 @@ func (a *App) RegisterGameWithBackend(dir string, backendID int64) (Game, GameCa
 			return a.registerS3GameBackend(trimmed, backendID)
 		}
 	}
+	if strings.HasPrefix(low, "remote://") {
+		refID, rel, ok := parseRemoteRef(trimmed)
+		if !ok || rel == "" || directArchiveKindForPath(rel) != "" {
+			return Game{}, GameCandidate{}, errors.New("无效的远程存储地址（仅支持游戏目录）")
+		}
+		if backendID > 0 && backendID != refID {
+			return Game{}, GameCandidate{}, errors.New("远程存储地址与所选存储后端不匹配")
+		}
+		return a.registerRemoteGame(refID, rel)
+	}
 	if strings.HasPrefix(low, "smb://") {
 		refID, rel, ok := parseSMBRef(trimmed)
 		if !ok || rel == "" {
@@ -521,6 +531,27 @@ func (a *App) RefreshGame(id int64) (Game, error) {
 		}
 		webPrefix = meta.WebPrefix
 		absWeb = canonicalS3WebRoot(bucket, prefix, webPrefix)
+	} else if normalizeStorageKind(g.StorageKind) == storageKindRemote() {
+		target, root, rel, err := a.remoteRefForGame(g)
+		if err != nil {
+			return g, err
+		}
+		client, err := target.client(a)
+		if err != nil {
+			return g, err
+		}
+		ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+		defer cancel()
+		dirName := path.Base(rel)
+		if rel == "" {
+			dirName = target.backendName
+		}
+		meta, ok = detectGameFS(ctx, newRemoteGameFS(client, root, rel, "", target.backendID), dirName)
+		if !ok {
+			return g, errors.New("存储节点中已找不到可识别的游戏文件")
+		}
+		webPrefix = meta.WebPrefix
+		absWeb = canonicalRemoteWebRoot(target.backendID, rel, webPrefix)
 	} else if normalizeStorageKind(g.StorageKind) == storageKindSMB() {
 		refID, rel, refOK := parseSMBRef(g.RootPath)
 		if !refOK {

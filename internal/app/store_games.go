@@ -229,7 +229,7 @@ func (s *Store) CreateGame(g Game) (Game, error) {
 	ts := now()
 	g.StorageKind = normalizeStorageKind(g.StorageKind)
 	switch g.StorageKind {
-	case storageKindS3(), storageKindSMB():
+	case storageKindS3(), storageKindSMB(), storageKindRemote():
 		if g.StorageKind == storageKindS3() {
 			g.S3Prefix = normalizeObjectPrefix(g.S3Prefix)
 		}

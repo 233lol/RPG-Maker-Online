@@ -343,6 +343,7 @@ var errorTranslations = map[string]string{
 	`存储后端暂时不可用`:                               `Storage backend is temporarily unavailable`,
 	`存储后端类型创建后不能修改`:                           `Storage backend kind cannot be changed after creation`,
 	`不支持的存储后端类型`:                              `Unsupported storage backend kind`,
+	`远程存储后端暂不支持设为主存储`:                         `Remote storage backends cannot be set as primary storage yet`,
 	`仍有游戏使用该存储后端，无法删除`:                        `Storage backend is still used by games and cannot be deleted`,
 	`对象存储 Endpoint 不能为空`:                      `Object storage endpoint is required`,
 	`对象存储 Endpoint 必须是 http:// 或 https:// 地址`: `Object storage endpoint must be an http:// or https:// URL`,

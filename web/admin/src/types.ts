@@ -677,7 +677,7 @@ export interface S3UploadJob {
 export interface StorageBackendView {
   id: number;
   name: string;
-  kind: "s3" | "smb" | "local" | string;
+  kind: "s3" | "smb" | "local" | "remote" | string;
   enabled: boolean;
   is_default?: boolean;
   is_primary?: boolean;
@@ -698,6 +698,15 @@ export interface StorageBackendView {
   pack_local_temp?: boolean;
   has_password?: boolean;
   root_path?: string;
+  node_id?: string;
+  root?: string;
+  connect_mode?: string;
+  pack_mode?: string;
+  proxy?: string;
+  tls_insecure_skip_verify?: boolean;
+  has_token?: boolean;
+  reverse_online?: boolean;
+  reverse_connected_at?: number;
   game_count: number;
   created_at: number;
   updated_at: number;
@@ -705,7 +714,7 @@ export interface StorageBackendView {
 
 export interface StorageBackendInput {
   name: string;
-  kind: "s3" | "smb" | "local";
+  kind: "s3" | "smb" | "local" | "remote";
   enabled: boolean;
   endpoint?: string;
   region?: string;
@@ -724,6 +733,13 @@ export interface StorageBackendInput {
   domain?: string;
   pack_local_temp?: boolean;
   root_path?: string;
+  node_id?: string;
+  token?: string;
+  root?: string;
+  connect_mode?: string;
+  pack_mode?: string;
+  proxy?: string;
+  tls_insecure_skip_verify?: boolean;
 }
 
 export interface StorageBackendCheck {

@@ -7,7 +7,7 @@ import { t } from "../i18n";
 
 const props = defineProps<{
   modelValue: boolean;
-  source: "local" | "smb" | "s3";
+  source: "local" | "smb" | "s3" | "remote";
   backendId: number;
   initialPath?: string;
 }>();
@@ -28,12 +28,14 @@ const entries = computed(() => browse.value?.entries || []);
 const title = computed(() => {
   if (props.source === "s3") return t("浏览对象存储目录");
   if (props.source === "smb") return t("浏览 SMB 共享目录");
+  if (props.source === "remote") return t("浏览远程存储节点目录");
   return t("浏览本地目录");
 });
 
 const inputPlaceholder = computed(() => {
   if (props.source === "s3") return t("输入桶内前缀后回车，或点击下方目录");
   if (props.source === "smb") return t("输入共享内相对目录后回车，或点击下方目录");
+  if (props.source === "remote") return t("输入节点根目录内的相对目录后回车，或点击下方目录");
   return t("输入服务器目录路径后回车，或点击下方目录");
 });
 

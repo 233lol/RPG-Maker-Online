@@ -131,6 +131,8 @@ func normalizeStorageKind(kind string) string {
 		return storageKindS3()
 	case storageKindSMB(), "cifs":
 		return storageKindSMB()
+	case storageKindRemote(), "node", "agent":
+		return storageKindRemote()
 	case storageKindPack(), "archive", "rmopk":
 		return storageKindPack()
 	case storageKindTar():
@@ -386,7 +388,7 @@ func (l *localGameFS) List(ctx context.Context, rel string) ([]gameDirEntry, err
 // gameWebPrefix returns the slash-separated web root relative to the game root.
 func gameWebPrefix(g Game) string {
 	kind := normalizeStorageKind(g.StorageKind)
-	if kind == storageKindS3() || kind == storageKindSMB() || isArchiveStorageKind(g.StorageKind) {
+	if kind == storageKindS3() || kind == storageKindSMB() || kind == storageKindRemote() || isArchiveStorageKind(g.StorageKind) {
 		return normalizeObjectPrefix(g.WebPrefix)
 	}
 	if g.RootPath == "" || g.WebRoot == "" {
@@ -415,6 +417,9 @@ func gameStorageIdentity(g Game) string {
 	}
 	if kind == storageKindSMB() {
 		return fmt.Sprintf("smb|%d|%s|%s", g.BackendID, g.RootPath, g.WebPrefix)
+	}
+	if kind == storageKindRemote() {
+		return fmt.Sprintf("remote|%d|%s|%s", g.BackendID, g.RootPath, g.WebPrefix)
 	}
 	if isArchiveStorageKind(kind) {
 		if isPackRootPath(g.RootPath) || isSMBRootPath(g.RootPath) {
@@ -485,7 +490,7 @@ func (a *App) gameStorageFor(g Game) (gameFS, error) {
 		}
 		return newArchiveGameFSForKind(kind, src, a.packCache, webPrefix, fileLimit), nil
 	}
-	if normalizeStorageKind(g.StorageKind) == storageKindS3() || normalizeStorageKind(g.StorageKind) == storageKindSMB() {
+	if kind := normalizeStorageKind(g.StorageKind); kind == storageKindS3() || kind == storageKindSMB() || kind == storageKindRemote() {
 		return a.originDirectoryGameFS(g)
 	}
 	if strings.TrimSpace(g.RootPath) == "" {
@@ -522,6 +527,9 @@ func (a *App) originDirectoryGameFS(g Game) (gameFS, error) {
 			return nil, errStorageUnavailable
 		}
 		return newS3GameFS(target.svc, bucket, prefix, webPrefix), nil
+	}
+	if normalizeStorageKind(g.StorageKind) == storageKindRemote() {
+		return a.remoteGameFSForGame(g)
 	}
 	if normalizeStorageKind(g.StorageKind) == storageKindSMB() {
 		refID, rel, ok := parseSMBRef(g.RootPath)

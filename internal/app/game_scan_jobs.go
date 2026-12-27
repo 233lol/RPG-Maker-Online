@@ -155,6 +155,7 @@ type gameScanScope struct {
 	s3Bucket  string
 	s3Prefix  string
 	smbRel    string
+	remoteRel string
 }
 
 // scanContextWithTimeout derives a bounded context unless the parent already
@@ -190,6 +191,23 @@ func (a *App) runGameScan(ctx context.Context, req gameScanRequest, progress fun
 	}()
 	backendID := req.normalizedBackendID()
 	source := strings.ToLower(strings.TrimSpace(req.Source))
+	if (source == "remote" || source == "node" || source == "agent") && backendID > 0 {
+		rel := strings.TrimSpace(req.Path)
+		if rel == "" {
+			rel = strings.TrimSpace(req.Prefix)
+		}
+		cands, err := a.ScanRemoteBackendGames(backendID, rel)
+		if err != nil {
+			return nil, gameScanScope{}, err
+		}
+		norm := strings.Trim(normalizeExtensionPath(rel), "/")
+		if isRemoteRootPath(rel) {
+			if _, p, ok := parseRemoteRef(rel); ok {
+				norm = strings.Trim(normalizeExtensionPath(p), "/")
+			}
+		}
+		return cands, gameScanScope{source: "remote", backendID: backendID, remoteRel: norm}, nil
+	}
 	if (source == "smb" || source == "cifs" || source == "network") && backendID > 0 {
 		rel := strings.TrimSpace(req.Path)
 		if rel == "" {
@@ -287,9 +305,22 @@ func gameInScanScope(g Game, scope gameScanScope) bool {
 			return true
 		}
 		return rel == scope.smbRel || strings.HasPrefix(rel, scope.smbRel+"/")
+	case "remote":
+		if g.BackendID != scope.backendID {
+			return false
+		}
+		refID, rel, ok := parseRemoteRef(root)
+		if !ok || refID != scope.backendID {
+			return false
+		}
+		rel = strings.Trim(rel, "/")
+		if scope.remoteRel == "" {
+			return true
+		}
+		return rel == scope.remoteRel || strings.HasPrefix(rel, scope.remoteRel+"/")
 	default:
 		lower := strings.ToLower(root)
-		if strings.HasPrefix(lower, "s3://") || strings.HasPrefix(lower, "smb://") || isSMBRootPath(root) {
+		if strings.HasPrefix(lower, "s3://") || strings.HasPrefix(lower, "smb://") || strings.HasPrefix(lower, "remote://") || isSMBRootPath(root) {
 			return false
 		}
 		gRoot, err := canonicalPath(root)
@@ -310,7 +341,7 @@ func gameRootKey(root string) string {
 		return ""
 	}
 	lower := strings.ToLower(root)
-	if !strings.HasPrefix(lower, "s3://") && !strings.HasPrefix(lower, "smb://") && !isSMBRootPath(root) {
+	if !strings.HasPrefix(lower, "s3://") && !strings.HasPrefix(lower, "smb://") && !strings.HasPrefix(lower, "remote://") && !isSMBRootPath(root) {
 		if cleaned, err := canonicalPath(root); err == nil {
 			root = cleaned
 		}
@@ -455,6 +486,9 @@ func (a *App) startGameScanJob(req gameScanRequest) GameScanJob {
 	if source == "cifs" || source == "network" {
 		source = "smb"
 	}
+	if source == "node" || source == "agent" {
+		source = "remote"
+	}
 	if source == "" && strings.HasPrefix(strings.ToLower(strings.TrimSpace(req.Path)), "s3://") {
 		source = "s3"
 	}
@@ -584,7 +618,8 @@ func (a *App) handleGameScanJobs(w http.ResponseWriter, r *http.Request, rest st
 		isS3 := source == "s3" || source == "object" || source == "object_storage" || source == "storage" ||
 			(source == "" && strings.HasPrefix(strings.ToLower(strings.TrimSpace(req.Path)), "s3://"))
 		isSMBBackend := (source == "smb" || source == "cifs" || source == "network") && backendID > 0
-		if !isS3 && !isSMBBackend && backendID == 0 && strings.TrimSpace(req.Path) == "" {
+		isRemoteBackend := (source == "remote" || source == "node" || source == "agent") && backendID > 0
+		if !isS3 && !isSMBBackend && !isRemoteBackend && backendID == 0 && strings.TrimSpace(req.Path) == "" {
 			writeError(w, 400, "请输入服务器上的游戏目录路径")
 			return
 		}

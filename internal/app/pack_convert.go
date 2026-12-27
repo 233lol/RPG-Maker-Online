@@ -27,6 +27,7 @@ type PackJob struct {
 	TotalBytes     int64  `json:"total_bytes"`
 	StoredBytes    int64  `json:"stored_bytes"`
 	WebRoot        string `json:"web_root,omitempty"`
+	TransferMode   string `json:"transfer_mode,omitempty"`
 	Error          string `json:"error,omitempty"`
 	StartedAt      int64  `json:"started_at"`
 	FinishedAt     int64  `json:"finished_at,omitempty"`
@@ -174,7 +175,9 @@ func (a *App) resolvePackDelivery(g Game) (*packDelivery, error) {
 		if !rt.rec.Enabled {
 			return nil, errStorageBackendDisabled
 		}
-		switch rt.rec.Kind {
+		switch normalizeStorageBackendKind(rt.rec.Kind) {
+		case storageBackendKindRemote:
+			return nil, errors.New("远程存储后端暂不支持作为打包目标")
 		case storageBackendKindLocal:
 			target, err := a.resolveLocalBackendTarget(rt.rec.ID)
 			if err != nil {
@@ -401,6 +404,23 @@ func (a *App) handleAdminPackGame(w http.ResponseWriter, r *http.Request, admin 
 		writeError(w, 409, err.Error())
 		return
 	}
+	var remoteSrc *remoteTarget
+	var remoteClient nodeClient
+	var remoteRoot, remoteRel string
+	remoteSource := normalizeStorageKind(g.StorageKind) == storageKindRemote()
+	if remoteSource {
+		target, root, rel, refErr := a.remoteRefForGame(g)
+		if refErr != nil {
+			a.writePackStartError(w, refErr)
+			return
+		}
+		client, clientErr := target.client(a)
+		if clientErr != nil {
+			a.writePackStartError(w, clientErr)
+			return
+		}
+		remoteSrc, remoteClient, remoteRoot, remoteRel = target, client, root, rel
+	}
 	buildPath := filepath.Join(a.cfg.packDir(), g.Key+".rmopk")
 	if delivery.kind == storageBackendKindLocal {
 		buildPath = delivery.localPath
@@ -411,9 +431,11 @@ func (a *App) handleAdminPackGame(w http.ResponseWriter, r *http.Request, admin 
 			return
 		}
 	}
-	if err := a.ensureDiskSpaceAt(filepath.Dir(buildPath), 0); err != nil {
-		writeError(w, 507, "服务器磁盘空间不足，请清理空间后重试")
-		return
+	if !remoteSource || delivery.kind == storageBackendKindLocal {
+		if err := a.ensureDiskSpaceAt(filepath.Dir(buildPath), 0); err != nil {
+			writeError(w, 507, "服务器磁盘空间不足，请清理空间后重试")
+			return
+		}
 	}
 
 	a.maintenanceMu.Lock()
@@ -440,13 +462,21 @@ func (a *App) handleAdminPackGame(w http.ResponseWriter, r *http.Request, admin 
 	a.packMu.Unlock()
 	adminCopy := admin
 	ip := a.clientIP(r)
-	a.startBackgroundJob(func() {
-		a.runPackJob(job, g, adminCopy, ip, buildPath, gfs, sourceIsLocalDir, delivery, packWriteOptions{
-			Compress:  compress,
-			ChunkSize: int64(req.ChunkKB) << 10,
-			Level:     req.Level,
+	reqOpts := packWriteOptions{
+		Compress:  compress,
+		ChunkSize: int64(req.ChunkKB) << 10,
+		Level:     req.Level,
+	}
+	chunkKB := req.ChunkKB
+	if remoteSource {
+		a.startBackgroundJob(func() {
+			a.runRemotePackJob(job, g, adminCopy, ip, buildPath, remoteSrc, remoteClient, remoteRoot, remoteRel, delivery, reqOpts, chunkKB)
 		})
-	})
+	} else {
+		a.startBackgroundJob(func() {
+			a.runPackJob(job, g, adminCopy, ip, buildPath, gfs, sourceIsLocalDir, delivery, reqOpts)
+		})
+	}
 	a.maintenanceMu.Unlock()
 	writeJSON(w, 202, map[string]any{"job": job.snapshot()})
 }

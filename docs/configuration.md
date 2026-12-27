@@ -8,6 +8,9 @@
 |---|---|---|---|
 | `-config` | `RMO_CONFIG` | 空 | 可选的 TOML 配置文件路径；未设置时不加载配置文件（格式见下方“TOML 配置文件”） |
 | `-addr` | `RMO_ADDR` | `127.0.0.1:8080` | 监听地址；局域网访问需改为 `0.0.0.0:8080`（并配置域名，见下文） |
+| `-node-addr` | `RMO_NODE_ADDR` | 空 | 反向存储节点连接的独立 WebSocket 监听地址（如 `127.0.0.1:9443`，空表示禁用反向连接）；节点向 `<ws/wss>://<地址>/api/v1/node/ws` 主动拨号 |
+| `-node-tls-cert` | `RMO_NODE_TLS_CERT` | 空 | 反向存储节点监听端口的 TLS 证书文件；与 `-node-tls-key` 同时配置时使用 `wss`，都不配置时使用明文 `ws` |
+| `-node-tls-key` | `RMO_NODE_TLS_KEY` | 空 | 反向存储节点监听端口的 TLS 私钥文件 |
 | `-data` | `RMO_DATA_DIR` | `./data` | 数据目录，包含 SQLite `rmo.db`、备份与临时文件（PostgreSQL 模式下仍用于备份与本地文件） |
 | `-database-url` | `RMO_DATABASE_URL` | 空 | 数据库连接地址；为空使用 `<data>/rmo.db` SQLite，`postgres://` 或 `postgresql://` 切换为 PostgreSQL（见下方数据库后端说明） |
 | `-db-read-conns` | `RMO_DB_READ_CONNS` | `4` | 纯读查询使用的独立连接池大小（1–64）；设为 `1` 关闭读连接池、回退到与写操作共用连接 |
@@ -167,11 +170,45 @@ RMO_DATABASE_URL='postgres://rmo:change-me@127.0.0.1:5432/rmo?sslmode=disable' .
   - **手动指定**：游戏详情页“本地缓存”区域可将整个游戏（目录或压缩包）完整缓存到本地并固定（`POST /api/v1/admin/games/{id}/primary-cache`），固定条目不受自动缓存容量上限淘汰，主存储离线时仍可完整游玩；可随时移除（`DELETE /api/v1/admin/games/{id}/primary-cache`）或查看状态（`GET /api/v1/admin/games/{id}/primary-cache`）。
   - 全局状态与清理：`GET /api/v1/admin/primary-cache` 返回设置、占用统计与缓存条目，`DELETE /api/v1/admin/primary-cache` 清理未固定的自动缓存（`?include_pinned=1` 一并清理固定缓存）。替换游戏内容、移动/切换主存储路径或删除游戏时会自动失效对应缓存。主存储为本地目录时无需缓存。
 - **按后端转换选项**：每个 S3 后端可单独启用“转换压缩包时直接通过 Range 读取（不下载本地临时包）”（`archive_direct`），每个 SMB 后端可单独启用“转换为 `.rmopk` 时先写本地临时包再上传到 SMB”（`pack_local_temp`）；未配置时分别回退到 `-s3-archive-direct` / `-smb-pack-local-temp` 全局默认值。
-- **网页目录浏览器**：`GET /api/v1/admin/storage-browse?source=local|smb|s3&backend_id=&path=` 按来源列出子目录（本地可快捷选择预设根目录/盘符，SMB 相对共享根目录，S3 按桶内前缀并受后端前缀限制），管理端“游戏管理 → 扫描并登记游戏”的“浏览目录”按钮可直接点选扫描目录；来源离线或不可达时返回“无法访问该存储源”，不会抛出异常或影响其他来源。
+- **网页目录浏览器**：`GET /api/v1/admin/storage-browse?source=local|smb|s3|remote&backend_id=&path=` 按来源列出子目录（本地可快捷选择预设根目录/盘符，SMB 相对共享根目录，S3 按桶内前缀并受后端前缀限制，远程存储节点相对其根目录），管理端“游戏管理 → 扫描并登记游戏”的“浏览目录”按钮可直接点选扫描目录；来源离线或不可达时返回“无法访问该存储源”，不会抛出异常或影响其他来源。
 - **凭据（Secret Key / SMB 密码）** 使用存储密钥进行 AES-256-GCM 加密后存入 `storage_backends` 表，接口只返回“已保存”标记与密钥指纹，永不返回明文。密钥来源优先级：`-storage-secrets-key`（`RMO_STORAGE_SECRETS_KEY`，base64/hex）→ `-storage-secrets-key-file`（`RMO_STORAGE_SECRETS_KEY_FILE`）→ `<data>/storage-secrets.key`（首次启动自动生成，权限 0600）。备份数据库时请一并备份该密钥；从备份恢复时如果备份中的存储后端凭据无法用当前密钥解密会被拒绝，需要配置原密钥后再恢复。
 - 在 **游戏管理 → 扫描并登记游戏** 的“本地存储后端 / 对象存储 / SMB 网络共享”来源中选择具体后端进行扫描和登记；本地目录后端只允许扫描和登记其根目录（或子目录）内的路径。游戏详情页的“上传到对象存储”可选择目标后端并执行上传与存储切换。每个游戏在 `games.storage_backend_id` 中记录所用在线或本地后端，原有环境变量默认对象存储继续以 id 0 兼容运行。
 - **单个游戏多存储源**：游戏详情页的“存储源”区域可列出该游戏的所有存储位置（本地目录、SMB、对象存储、`.rmopk` / `.tar` / `.zip` / `.7z` 压缩包等），并选择一个作为当前读取的存储源。切换当前源只更新游戏的生效存储配置，不影响云端存档、快照、评价和访问权限；源不可达或引擎不匹配时会拒绝添加/切换。上传到远程存储、打包转换或压缩包切换时，原存储位置会自动保留为可切换的源；也可在管理端手动添加位于本地存储后端、SMB 后端或对象存储中的源（支持浏览目录）。对应 API：`GET/POST /api/v1/admin/games/{id}/sources`、`POST /api/v1/admin/games/{id}/sources/{sid}/select`、`DELETE /api/v1/admin/games/{id}/sources/{sid}`；当前源不能删除，删除源只移除记录不会删除实际文件。
 - 仍被游戏使用的后端（包括作为当前源或备用存储源）不能删除；可先停用（相关游戏会返回明确的存储不可用提示）。内置“测试连接”按钮会调用 S3 `ListObjectsV2`、SMB 登录/挂载检查或本地目录访问检查。
+
+## 远程存储节点（rmo node）
+
+除 S3 / SMB / 本地目录外，还可以把另一台服务器上的游戏目录交给独立的存储节点进程，由主程序通过网络读取。节点只实现存储后端能力（列目录、读文件、打包转换），**不启动数据库、管理端、存档或账号功能**，与主程序使用同一可执行文件：
+
+```powershell
+# 节点服务器
+.\rmo.exe node serve -config node.toml
+```
+
+`node.toml` 示例：
+
+```toml
+node_id = "node-1"
+token = "change-me"
+listen = "0.0.0.0:9443"            # 正向模式：主程序连节点（可配 tls_cert/tls_key 启用 https）
+main_url = "ws://main.example:9444/api/v1/node/ws"  # 反向模式：节点连主程序（wss:// 时走 TLS）
+# proxy = "http://127.0.0.1:7890"  # 反向连接经 HTTP 代理出网时使用
+cache_dir = "./node-pack-cache"
+cache_max_mb = 2048
+cache_ttl_hours = 24
+
+[roots]
+games = "D:/Games"
+```
+
+- 在主程序 **存储后端** 页面添加类型为“远程存储节点”的后端，填写节点 ID、令牌、根目录名称（节点只有一个根目录时可留空）、节点地址（正向用）以及连接模式与打包传输模式。节点令牌使用存储密钥加密保存。
+- **两种连接模式**：`forward`（主程序通过 HTTP/HTTPS 访问节点，节点监听 `listen`）；`reverse`（节点主动向主程序的 `-node-addr` 监听地址发起 WebSocket 长连接，支持 `ws`/`wss`，适合节点位于 NAT 后；WebSocket 升级失败/被代理拦截时仍可通过正向访问）。`auto` 默认优先使用活跃的反向连接，否则回退正向。主程序启用反向监听：
+  ```powershell
+  .\rmo.exe -data .\data -node-addr 0.0.0.0:9444   # 可加 -node-tls-cert/-node-tls-key 启用 wss
+  ```
+  明文 `ws://` 不加密令牌与游戏数据，仅建议可信内网使用。
+- 远程存储后端作为游戏来源支持扫描登记（来源选择“远程存储节点”）、目录浏览、运行期静态资源与 Range 读取、刷新、多存储源切换、检查连通性；暂不支持作为主存储写入目标（不能设为主存储，也不支持远程压缩包直接读取）。
+- **远程打包**：对远程来源游戏执行“转换为压缩包”时由节点完成转换并回传，节点不会修改游戏原文件。传输模式自动选择：投递目标支持直接随机写（内置 pack 目录、本地主存储目录、支持直接随机写的 SMB）走 `stream`，节点边转换边发送、主程序直接写入目标并补写文件头，不在主程序本地缓存 pack 文件；目标为 S3 或只能顺序写的 SMB 时自动使用 `cached`，节点先在本机缓存并校验完整 `.rmopk`，主程序再按顺序流入 S3 分片上传或 SMB 上传（主程序同样不落本地缓存）。`pack_mode` 可强制 `stream` 或 `cached`。节点缓存按 `cache_ttl_hours` 与 `cache_max_mb` 自动清理，成功后主程序通知节点删除缓存。
 
 ## SMB / 网络共享（UNC）
 

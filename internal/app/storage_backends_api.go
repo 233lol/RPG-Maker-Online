@@ -32,6 +32,13 @@ type storageBackendInput struct {
 	Domain        string `json:"domain"`
 	PackLocalTemp *bool  `json:"pack_local_temp"`
 	RootPath      string `json:"root_path"`
+	NodeID        string `json:"node_id"`
+	Token         string `json:"token"`
+	Root          string `json:"root"`
+	ConnectMode   string `json:"connect_mode"`
+	PackMode      string `json:"pack_mode"`
+	Proxy         string `json:"proxy"`
+	TLSInsecure   *bool  `json:"tls_insecure_skip_verify"`
 }
 
 func (in storageBackendInput) applyTo(base StorageBackendConfig, kind string) StorageBackendConfig {
@@ -74,6 +81,19 @@ func (in storageBackendInput) applyTo(base StorageBackendConfig, kind string) St
 	case storageBackendKindLocal:
 		if strings.TrimSpace(in.RootPath) != "" {
 			cfg.RootPath = in.RootPath
+		}
+	case storageBackendKindRemote:
+		cfg.NodeID = in.NodeID
+		if strings.TrimSpace(in.Token) != "" {
+			cfg.Token = in.Token
+		}
+		cfg.Endpoint = in.Endpoint
+		cfg.Root = in.Root
+		cfg.ConnectMode = in.ConnectMode
+		cfg.PackMode = in.PackMode
+		cfg.Proxy = in.Proxy
+		if in.TLSInsecure != nil {
+			cfg.TLSInsecureSkipVerify = *in.TLSInsecure
 		}
 	}
 	return cfg
@@ -186,6 +206,10 @@ func (a *App) setDefaultStorageBackend(w http.ResponseWriter, r *http.Request, a
 			writeError(w, 400, "存储后端已停用")
 			return
 		}
+		if normalizeStorageBackendKind(rt.rec.Kind) == storageBackendKindRemote {
+			writeError(w, 400, "远程存储后端暂不支持设为主存储")
+			return
+		}
 	}
 	if err := a.setDefaultStorageBackendID(id); err != nil {
 		writeError(w, 500, "保存主存储后端失败")
@@ -224,7 +248,7 @@ func (a *App) createStorageBackend(w http.ResponseWriter, r *http.Request, admin
 		return
 	}
 	kind := normalizeStorageBackendKind(in.Kind)
-	if kind != storageBackendKindS3 && kind != storageBackendKindSMB && kind != storageBackendKindLocal {
+	if kind != storageBackendKindS3 && kind != storageBackendKindSMB && kind != storageBackendKindLocal && kind != storageBackendKindRemote {
 		writeError(w, 400, "不支持的存储后端类型")
 		return
 	}
@@ -418,6 +442,34 @@ func (a *App) checkStorageBackend(w http.ResponseWriter, r *http.Request, admin 
 			err = errStorageUnavailable
 		} else if _, statErr := os.Stat(rt.cfg.RootPath); statErr != nil {
 			err = fmt.Errorf("无法访问本地目录：%v", statErr)
+		}
+	case storageBackendKindRemote:
+		target, resolveErr := a.resolveRemoteTarget(id)
+		if resolveErr != nil {
+			err = resolveErr
+			break
+		}
+		client, clientErr := target.client(a)
+		if clientErr != nil {
+			err = clientErr
+			break
+		}
+		info, infoErr := client.Info(ctx)
+		if infoErr != nil {
+			err = infoErr
+			break
+		}
+		if root := target.rootName(); root != "" {
+			found := false
+			for _, r := range info.Roots {
+				if r.Name == root {
+					found = true
+					break
+				}
+			}
+			if !found {
+				err = fmt.Errorf("存储节点上不存在根目录：%s", root)
+			}
 		}
 	default:
 		err = errStorageBackendNotFound

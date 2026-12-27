@@ -281,6 +281,8 @@ func (a *App) handleAdminStorageBrowse(w http.ResponseWriter, r *http.Request) {
 		}
 	case storageBackendKindS3:
 		res, err = a.browseS3Storage(ctx, backendID, targetPath)
+	case storageBackendKindRemote:
+		res, err = a.browseRemoteStorage(ctx, backendID, targetPath)
 	default:
 		// Accept the same source aliases as the scan endpoint.
 		if source == "object" || source == "object_storage" || source == "storage" {

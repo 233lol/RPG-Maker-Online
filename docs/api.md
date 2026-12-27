@@ -118,7 +118,7 @@
 
 | 方法 | 路径 | 说明 |
 |---|---|---|
-| GET | `/api/v1/admin/storage-backends`、`POST .../storage-backends`、`PATCH/DELETE .../storage-backends/{id}`、`POST .../{id}/check` | S3 / SMB / 本地存储后端增删改查与连接测试 |
+| GET | `/api/v1/admin/storage-backends`、`POST .../storage-backends`、`PATCH/DELETE .../storage-backends/{id}`、`POST .../{id}/check` | S3 / SMB / 本地 / 远程存储节点后端增删改查与连接测试 |
 | GET / PUT | `/api/v1/admin/storage-backends/primary` | 读取 / 设置主存储后端 |
 | GET | `/api/v1/admin/storage-browse` | 浏览本地/主存储目录 |
 | GET / POST | `/api/v1/admin/primary-storage...`、`/api/v1/admin/primary-cache...` | 主存储与主缓存管理 |

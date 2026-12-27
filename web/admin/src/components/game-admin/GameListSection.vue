@@ -714,6 +714,8 @@ defineExpose({ reload: loadGames });
                   >{{
                     row.storage_kind === "s3"
                       ? "S3"
+                      : row.storage_kind === "remote"
+                        ? t("远程")
                       : row.storage_kind === "pack"
                         ? t("压缩包")
                         : row.storage_kind === "tar"

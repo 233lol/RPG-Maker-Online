@@ -14,9 +14,10 @@ import (
 )
 
 const (
-	storageBackendKindS3    = "s3"
-	storageBackendKindSMB   = "smb"
-	storageBackendKindLocal = "local"
+	storageBackendKindS3     = "s3"
+	storageBackendKindSMB    = "smb"
+	storageBackendKindLocal  = "local"
+	storageBackendKindRemote = "remote"
 )
 
 func normalizeStorageBackendKind(kind string) string {
@@ -27,6 +28,8 @@ func normalizeStorageBackendKind(kind string) string {
 		return storageBackendKindS3
 	case storageBackendKindLocal, "dir", "directory", "folder", "local_dir":
 		return storageBackendKindLocal
+	case storageBackendKindRemote, "node", "agent":
+		return storageBackendKindRemote
 	default:
 		return strings.ToLower(strings.TrimSpace(kind))
 	}
@@ -63,6 +66,15 @@ type StorageBackendConfig struct {
 
 	// Local directory (for example a mounted NAS share or dedicated disk)
 	RootPath string `json:"root_path,omitempty"`
+
+	// Remote storage node (rmo node serve)
+	NodeID                string `json:"node_id,omitempty"`
+	Token                 string `json:"token,omitempty"`
+	Root                  string `json:"root,omitempty"`
+	ConnectMode           string `json:"connect_mode,omitempty"`
+	PackMode              string `json:"pack_mode,omitempty"`
+	Proxy                 string `json:"proxy,omitempty"`
+	TLSInsecureSkipVerify bool   `json:"tls_insecure_skip_verify,omitempty"`
 }
 
 func (c StorageBackendConfig) usesPathStyle() bool {
@@ -103,6 +115,15 @@ type StorageBackendView struct {
 	PackLocalTemp bool   `json:"pack_local_temp"`
 	HasPassword   bool   `json:"has_password,omitempty"`
 	RootPath      string `json:"root_path,omitempty"`
+	NodeID        string `json:"node_id,omitempty"`
+	Root          string `json:"root,omitempty"`
+	ConnectMode   string `json:"connect_mode,omitempty"`
+	PackMode      string `json:"pack_mode,omitempty"`
+	Proxy         string `json:"proxy,omitempty"`
+	HasToken      bool   `json:"has_token,omitempty"`
+	TLSInsecure   bool   `json:"tls_insecure_skip_verify,omitempty"`
+	ReverseOnline bool   `json:"reverse_online,omitempty"`
+	ReverseSince  int64  `json:"reverse_connected_at,omitempty"`
 	IsDefault     bool   `json:"is_default,omitempty"`
 	IsPrimary     bool   `json:"is_primary,omitempty"`
 	GameCount     int    `json:"game_count"`
@@ -135,6 +156,7 @@ type backendRuntime struct {
 	cfg     StorageBackendConfig
 	s3      *s3Service
 	smb     *smbService
+	remote  *remoteTarget
 	initErr error
 }
 
@@ -171,6 +193,7 @@ func (c StorageBackendConfig) normalize(kind string) (StorageBackendConfig, erro
 		}
 		c.PackLocalTemp = nil
 		c.Host, c.Port, c.Share, c.BasePath, c.Username, c.Password, c.Domain, c.RootPath = "", 0, "", "", "", "", "", ""
+		c.clearRemoteFields()
 	case storageBackendKindSMB:
 		c.Host = strings.TrimSpace(c.Host)
 		c.Share = strings.Trim(strings.TrimSpace(c.Share), `\/`)
@@ -189,6 +212,7 @@ func (c StorageBackendConfig) normalize(kind string) (StorageBackendConfig, erro
 		c.Endpoint, c.Region, c.Bucket, c.Prefix, c.AccessKey, c.SecretKey, c.PathStyle = "", "", "", "", "", "", nil
 		c.ArchiveDirect = nil
 		c.RootPath = ""
+		c.clearRemoteFields()
 	case storageBackendKindLocal:
 		c.RootPath = strings.TrimSpace(c.RootPath)
 		if c.RootPath == "" {
@@ -202,10 +226,66 @@ func (c StorageBackendConfig) normalize(kind string) (StorageBackendConfig, erro
 		c.Endpoint, c.Region, c.Bucket, c.Prefix, c.AccessKey, c.SecretKey, c.PathStyle = "", "", "", "", "", "", nil
 		c.ArchiveDirect, c.PackLocalTemp = nil, nil
 		c.Host, c.Port, c.Share, c.BasePath, c.Username, c.Password, c.Domain = "", 0, "", "", "", "", ""
+		c.clearRemoteFields()
+	case storageBackendKindRemote:
+		c.NodeID = strings.TrimSpace(c.NodeID)
+		if c.NodeID == "" {
+			return c, errors.New("节点 ID 不能为空")
+		}
+		c.Token = strings.TrimSpace(c.Token)
+		if c.Token == "" {
+			return c, errors.New("节点令牌不能为空")
+		}
+		c.Endpoint = strings.TrimRight(strings.TrimSpace(c.Endpoint), "/")
+		if c.Endpoint != "" {
+			u, err := url.Parse(c.Endpoint)
+			if err != nil || u.Host == "" || (u.Scheme != "http" && u.Scheme != "https") {
+				return c, errors.New("节点地址必须是 http:// 或 https:// 地址")
+			}
+		}
+		c.Root = strings.TrimSpace(c.Root)
+		switch strings.ToLower(strings.TrimSpace(c.ConnectMode)) {
+		case "", "auto":
+			c.ConnectMode = "auto"
+		case "forward":
+			c.ConnectMode = "forward"
+		case "reverse":
+			c.ConnectMode = "reverse"
+		default:
+			return c, errors.New("连接模式必须是 auto、forward 或 reverse")
+		}
+		if c.ConnectMode != "reverse" && c.Endpoint == "" {
+			return c, errors.New("正向连接需要填写节点地址")
+		}
+		switch strings.ToLower(strings.TrimSpace(c.PackMode)) {
+		case "", "auto":
+			c.PackMode = "auto"
+		case "stream":
+			c.PackMode = "stream"
+		case "cached":
+			c.PackMode = "cached"
+		default:
+			return c, errors.New("打包传输模式必须是 auto、stream 或 cached")
+		}
+		c.Proxy = strings.TrimSpace(c.Proxy)
+		if c.Proxy != "" {
+			pu, err := url.Parse(c.Proxy)
+			if err != nil || pu.Host == "" || (pu.Scheme != "http" && pu.Scheme != "https" && pu.Scheme != "socks5" && pu.Scheme != "socks5h") {
+				return c, errors.New("代理地址无效")
+			}
+		}
+		c.Region, c.Bucket, c.Prefix, c.AccessKey, c.SecretKey, c.PathStyle = "", "", "", "", "", nil
+		c.ArchiveDirect, c.PackLocalTemp = nil, nil
+		c.Host, c.Port, c.Share, c.BasePath, c.Username, c.Password, c.Domain, c.RootPath = "", 0, "", "", "", "", "", ""
 	default:
 		return c, errors.New("不支持的存储后端类型")
 	}
 	return c, nil
+}
+
+func (c *StorageBackendConfig) clearRemoteFields() {
+	c.NodeID, c.Token, c.Root, c.ConnectMode, c.PackMode, c.Proxy = "", "", "", "", "", ""
+	c.TLSInsecureSkipVerify = false
 }
 
 func filepathSeparator() string {
@@ -227,6 +307,13 @@ func (a *App) encodeBackendConfig(cfg StorageBackendConfig) (string, error) {
 			return "", err
 		}
 		stored.Password = enc
+	}
+	if stored.Token != "" {
+		enc, err := a.secretCipher.encrypt(stored.Token)
+		if err != nil {
+			return "", err
+		}
+		stored.Token = enc
 	}
 	b, err := json.Marshal(stored)
 	if err != nil {
@@ -256,6 +343,13 @@ func (a *App) decodeBackendConfig(rec StorageBackendRecord) (StorageBackendConfi
 		}
 		cfg.Password = plain
 	}
+	if cfg.Token != "" {
+		plain, err := a.secretCipher.decrypt(cfg.Token)
+		if err != nil {
+			return cfg, err
+		}
+		cfg.Token = plain
+	}
 	return cfg, nil
 }
 
@@ -278,6 +372,21 @@ func (a *App) backendView(rec StorageBackendRecord, cfg StorageBackendConfig, co
 		}
 	case storageBackendKindLocal:
 		v.RootPath = cfg.RootPath
+	case storageBackendKindRemote:
+		v.Endpoint = cfg.Endpoint
+		v.NodeID = cfg.NodeID
+		v.Root = cfg.Root
+		v.ConnectMode = cfg.ConnectMode
+		v.PackMode = cfg.PackMode
+		v.Proxy = cfg.Proxy
+		v.HasToken = cfg.Token != ""
+		v.TLSInsecure = cfg.TLSInsecureSkipVerify
+		if a.nodeHub != nil {
+			if since, _, ok := a.nodeHub.sessionStatus(cfg.NodeID); ok {
+				v.ReverseOnline = true
+				v.ReverseSince = since.Unix()
+			}
+		}
 	}
 	return v
 }
@@ -321,6 +430,14 @@ func (a *App) reloadBackends() error {
 			} else {
 				svc.streamIdleTimeout = a.cfg.smbStreamIdleTimeout()
 				rt.smb = svc
+			}
+		case storageBackendKindRemote:
+			target, err := newRemoteTarget(rec.ID, rec.Name, cfg)
+			if err != nil {
+				rt.initErr = err
+				log.Printf("storage backend #%d (%s) remote init failed: %v", rec.ID, rec.Name, err)
+			} else {
+				rt.remote = target
 			}
 		}
 		next[rec.ID] = rt

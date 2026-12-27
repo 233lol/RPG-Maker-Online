@@ -60,6 +60,8 @@ watch(
         <span v-if="detail.is_admin" class="tag-pill">{{
           detail.game.storage_kind === "s3"
             ? t("对象存储")
+            : detail.game.storage_kind === "remote"
+              ? t("远程存储节点")
             : detail.game.storage_kind === "pack"
               ? t("压缩包")
               : detail.game.storage_kind === "tar"
@@ -75,6 +77,8 @@ watch(
         <span v-else-if="detail.root_exists === false" class="state-badge off">{{
           detail.game.storage_kind === "s3"
             ? t("对象存储资源不可用")
+            : detail.game.storage_kind === "remote"
+              ? t("存储节点无法访问")
             : detail.game.storage_kind === "pack" ||
                 detail.game.storage_kind === "tar" ||
                 detail.game.storage_kind === "zip" ||
