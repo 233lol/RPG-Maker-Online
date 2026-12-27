@@ -17,6 +17,7 @@ import (
 	"strings"
 	"testing"
 	"time"
+	"unicode/utf8"
 )
 
 type testEnv struct {
@@ -1439,6 +1440,54 @@ func TestRuntimeEventsFilterPaginationAndClear(t *testing.T) {
 	res.Body.Close()
 	if left := fetch(""); len(left) != 0 {
 		t.Fatalf("events after clear = %d, want 0", len(left))
+	}
+}
+
+func TestRuntimeEventsLongUnicodeMessage(t *testing.T) {
+	env := newTestEnv(t)
+	env.setupAndRegister()
+	_, rt := env.launchRuntime()
+	host := env.game.Key + ".localhost"
+	gameOrigin := "http://" + host
+	hdr := map[string]string{"Content-Type": "application/json", "Origin": gameOrigin}
+
+	// More than 3000 bytes but fewer than 1500 runes used to panic the handler.
+	msg := strings.Repeat("汉", 1001)
+	res := env.request(http.MethodPost, host, "/_rmo/api/events",
+		jsonBody(t, map[string]string{"level": "warn", "message": msg}),
+		[]*http.Cookie{rt}, hdr)
+	if res.StatusCode != 200 {
+		t.Fatalf("long unicode event status=%d body=%s", res.StatusCode, readBody(t, res))
+	}
+	res.Body.Close()
+
+	// A message longer than 1500 runes is truncated without splitting UTF-8.
+	long := strings.Repeat("龙", 1600)
+	res = env.request(http.MethodPost, host, "/_rmo/api/events",
+		jsonBody(t, map[string]string{"level": "info", "message": long}),
+		[]*http.Cookie{rt}, hdr)
+	if res.StatusCode != 200 {
+		t.Fatalf("overlong unicode event status=%d body=%s", res.StatusCode, readBody(t, res))
+	}
+	res.Body.Close()
+
+	events, err := env.store.ListEvents(env.game.ID, 10)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(events) != 2 {
+		t.Fatalf("events = %d, want 2", len(events))
+	}
+	gotLong, _ := events[0]["message"].(string)
+	if utf8.RuneCountInString(gotLong) != 1500 || !strings.HasPrefix(gotLong, "龙") {
+		t.Fatalf("truncated message runes=%d", utf8.RuneCountInString(gotLong))
+	}
+	if !utf8.ValidString(gotLong) {
+		t.Fatalf("truncated message is not valid UTF-8")
+	}
+	gotWarn, _ := events[1]["message"].(string)
+	if !utf8.ValidString(gotWarn) || gotWarn != msg {
+		t.Fatalf("short unicode message changed: runes=%d valid=%t", utf8.RuneCountInString(gotWarn), utf8.ValidString(gotWarn))
 	}
 }
 

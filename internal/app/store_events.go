@@ -3,11 +3,12 @@ package app
 import (
 	"encoding/json"
 	"strings"
+	"unicode/utf8"
 )
 
 func (s *Store) AddEvent(gameID int64, userID *int64, level, message string) {
-	if len(message) > 2000 {
-		message = message[:2000]
+	if utf8.RuneCountInString(message) > 2000 {
+		message = string([]rune(message)[:2000])
 	}
 	_, _ = s.db.Exec(`INSERT INTO game_events(game_id,user_id,level,message,created_at) VALUES(?,?,?,?,?)`, gameID, userID, level, message, now())
 	_, _ = s.db.Exec(`DELETE FROM game_events WHERE id NOT IN (SELECT id FROM game_events ORDER BY id DESC LIMIT 2000)`)

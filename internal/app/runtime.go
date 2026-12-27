@@ -10,6 +10,7 @@ import (
 	"sort"
 	"strconv"
 	"strings"
+	"unicode/utf8"
 )
 
 func (a *App) handleRuntimeAPI(w http.ResponseWriter, r *http.Request, g Game) {
@@ -56,7 +57,7 @@ func (a *App) handleRuntimeAPI(w http.ResponseWriter, r *http.Request, g Game) {
 			if msg == "" {
 				continue
 			}
-			if len(msg) > 3000 {
+			if utf8.RuneCountInString(msg) > 1500 {
 				msg = string([]rune(msg)[:1500])
 			}
 			a.store.AddEvent(g.ID, &u.ID, ev.Level, msg)
