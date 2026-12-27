@@ -8,7 +8,17 @@ import type { GameListResponse, GameSummary, LocalizedTag } from "../types";
 import { locale, t } from "../i18n";
 import { formatBytes, formatDuration, formatTimeAgo } from "../format";
 import { libraryStateFromQuery, queryFromLibraryState, sameLibraryQuery, type LibraryFilter, type LibrarySort } from "../library_query";
-import { gameLocalizedTags, localizedTagName, localizedTagSearchText, normalizeTagKey, parseTagFilterValue, tagAliases } from "../tags";
+import {
+  buildLibraryTagOptions,
+  filterAndSortGames,
+  gameCardTags,
+  LIBRARY_TAG_COLLAPSED_LIMIT,
+  libraryFavoriteCount,
+  libraryPlayedCount,
+  recentContinueGames,
+  visibleLibraryTagOptions,
+} from "../library_filter";
+import { localizedTagName, normalizeTagKey, parseTagFilterValue } from "../tags";
 
 const route = useRoute();
 const router = useRouter();
@@ -22,7 +32,7 @@ const filter = ref<LibraryFilter>(initialQueryState.filter);
 const sort = ref<LibrarySort>(initialQueryState.sort);
 const selectedTags = ref<string[]>(parseTagFilterValue(initialQueryState.tag));
 const tagsExpanded = ref(false);
-const TAG_COLLAPSED_LIMIT = 12;
+const TAG_COLLAPSED_LIMIT = LIBRARY_TAG_COLLAPSED_LIMIT;
 const launchingId = ref<number | null>(null);
 const failedIcons = ref<Record<number, boolean>>({});
 let loadSeq = 0;
@@ -77,97 +87,20 @@ onMounted(() => void load());
 
 const refreshing = computed(() => loading.value && games.value.length > 0);
 
-function gameHasSelectedTag(g: GameSummary, selected: string): boolean {
-  return gameLocalizedTags(g).some((tag) => tagAliases(tag).has(selected));
-}
+const filtered = computed(() =>
+  filterAndSortGames(games.value, {
+    search: search.value,
+    filter: filter.value,
+    sort: sort.value,
+    selectedTags: selectedTags.value,
+  })
+);
 
-const filtered = computed(() => {
-  const q = search.value.trim().toLowerCase();
-  const selected = selectedTags.value;
-  let list = games.value.filter((g) => {
-    if (filter.value === "favorite" && !g.favorite) return false;
-    if (filter.value === "played" && !g.last_played_at) return false;
-    if (selected.length && !selected.every((tag) => gameHasSelectedTag(g, tag))) return false;
-    if (!q) return true;
-    return [
-      g.name,
-      g.title,
-      g.description,
-      g.tags,
-      localizedTagSearchText(gameLocalizedTags(g)),
-      g.developer,
-      g.publisher,
-      g.engine,
-      g.version,
-    ]
-      .join(" ")
-      .toLowerCase()
-      .includes(q);
-  });
-  list = [...list];
-  const byName = (a: GameSummary, b: GameSummary) => a.name.localeCompare(b.name, "zh-Hans-CN");
-  const byRecent = (a: GameSummary, b: GameSummary) => (b.last_played_at || 0) - (a.last_played_at || 0);
-  switch (sort.value) {
-    case "name":
-      list.sort(byName);
-      break;
-    case "favorite":
-      list.sort((a, b) => Number(b.favorite) - Number(a.favorite) || byRecent(a, b) || byName(a, b));
-      break;
-    case "saves":
-      list.sort((a, b) => b.save_count - a.save_count || byName(a, b));
-      break;
-    case "rating":
-      list.sort(
-        (a, b) =>
-          (b.rating_avg || 0) - (a.rating_avg || 0) || (b.rating_count || 0) - (a.rating_count || 0) || byRecent(a, b) || byName(a, b)
-      );
-      break;
-    case "playtime":
-      list.sort((a, b) => (b.playtime_seconds || 0) - (a.playtime_seconds || 0) || byRecent(a, b) || byName(a, b));
-      break;
-    default:
-      list.sort((a, b) => byRecent(a, b) || Number(b.favorite) - Number(a.favorite) || byName(a, b));
-  }
-  return list;
-});
+const tagOptions = computed(() => buildLibraryTagOptions(games.value, locale.value));
 
-interface TagOption {
-  key: string;
-  names: Record<string, string>;
-  label: string;
-  count: number;
-}
-
-const tagOptions = computed<TagOption[]>(() => {
-  const groups = new Map<string, { names: Record<string, string>; games: Set<number> }>();
-  for (const g of games.value) {
-    for (const tag of gameLocalizedTags(g)) {
-      const key = normalizeTagKey(tag.key) || normalizeTagKey(localizedTagName(tag, "zh"));
-      if (!key) continue;
-      let group = groups.get(key);
-      if (!group) {
-        group = { names: {}, games: new Set<number>() };
-        groups.set(key, group);
-      }
-      group.games.add(g.id);
-      for (const [lang, name] of Object.entries(tag.names || {})) {
-        if (name && !group.names[lang]) group.names[lang] = name;
-      }
-    }
-  }
-  return [...groups.entries()]
-    .map(([key, group]) => {
-      const tag: LocalizedTag = { key, names: group.names };
-      return { key, names: group.names, label: localizedTagName(tag, locale.value), count: group.games.size };
-    })
-    .sort((a, b) => b.count - a.count || a.label.localeCompare(b.label, "zh-Hans-CN"));
-});
-
-const visibleTagOptions = computed<TagOption[]>(() => {
-  if (tagsExpanded.value || tagOptions.value.length <= TAG_COLLAPSED_LIMIT) return tagOptions.value;
-  return tagOptions.value.filter((tag, index) => index < TAG_COLLAPSED_LIMIT || selectedTags.value.includes(tag.key));
-});
+const visibleTagOptions = computed(() =>
+  visibleLibraryTagOptions(tagOptions.value, selectedTags.value, tagsExpanded.value, TAG_COLLAPSED_LIMIT)
+);
 
 function toggleTag(tag: string) {
   const key = normalizeTagKey(tag);
@@ -183,17 +116,12 @@ function resetFilters() {
   tagsExpanded.value = false;
 }
 
-const favoriteCount = computed(() => games.value.filter((g) => g.favorite).length);
-const playedCount = computed(() => games.value.filter((g) => g.last_played_at).length);
-const continueGames = computed(() =>
-  games.value
-    .filter((g) => g.enabled && g.last_played_at)
-    .sort((a, b) => (b.last_played_at || 0) - (a.last_played_at || 0))
-    .slice(0, 3)
-);
+const favoriteCount = computed(() => libraryFavoriteCount(games.value));
+const playedCount = computed(() => libraryPlayedCount(games.value));
+const continueGames = computed(() => recentContinueGames(games.value));
 
 function gameTagList(g: GameSummary): LocalizedTag[] {
-  return gameLocalizedTags(g).slice(0, 3);
+  return gameCardTags(g);
 }
 
 async function toggleFavorite(g: GameSummary) {
