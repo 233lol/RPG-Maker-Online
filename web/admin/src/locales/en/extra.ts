@@ -629,6 +629,8 @@ export const enExtra: Record<string, string> = {
   "主程序出站代理（可选）": "Main outbound proxy (optional)",
   "跳过节点 HTTPS 证书校验（仅测试/内网使用）": "Skip node HTTPS certificate verification (testing/intranet only)",
   反向连接在线: "Reverse connection online",
+  反向在线: "Reverse online",
+  "http://192.168.1.5:9443 或 https://...": "http://192.168.1.5:9443 or https://...",
   "在存储节点服务器上运行 rmo node serve -config node.toml，令牌与节点 ID 需和这里保持一致。":
     "Run `rmo node serve -config node.toml` on the storage node server; the token and node ID must match these settings.",
   根目录: "Root",

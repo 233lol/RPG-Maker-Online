@@ -464,12 +464,3 @@ func remoteSupportsStream(delivery *packDelivery) bool {
 		return false
 	}
 }
-
-func (a *App) remoteBackendConnected(target *remoteTarget) bool {
-	if a.nodeHub != nil && target != nil {
-		if _, _, ok := a.nodeHub.sessionStatus(target.cfg.NodeID); ok {
-			return true
-		}
-	}
-	return false
-}

@@ -395,14 +395,6 @@ func (a *App) validateReceivedPack(ctx context.Context, src packSource, displayN
 	return meta, nil
 }
 
-// gameMetaInfo mirrors the fields needed from detectGameFS without exposing
-// the internal type of the detector.
-type gameMetaInfo struct {
-	WebPrefix string
-	Engine    string
-	Name      string
-}
-
 func (a *App) runRemoteStreamPack(ctx context.Context, job *packJob, client nodeClient, jobID string, delivery *packDelivery, buildPath string, updateProgress func(nodeproto.PackJob), waitJobDone func() (nodeproto.PackJob, error)) (nodeproto.PackJob, error) {
 	sink, err := a.newRemotePackSink(ctx, delivery, buildPath)
 	if err != nil {

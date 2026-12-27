@@ -382,18 +382,11 @@ func TestArchiveUploadCleanupLockOrdering(t *testing.T) {
 		close(done)
 	}()
 	time.Sleep(50 * time.Millisecond)
-	locked := make(chan struct{})
-	go func() {
-		env.app.archiveUploadMu.Lock()
-		env.app.archiveUploadMu.Unlock()
-		close(locked)
-	}()
-	select {
-	case <-locked:
-	case <-time.After(2 * time.Second):
+	if !env.app.archiveUploadMu.TryLock() {
 		sess.mu.Unlock()
 		t.Fatal("cleanup held archiveUploadMu while waiting for the session lock")
 	}
+	env.app.archiveUploadMu.Unlock()
 	sess.mu.Unlock()
 	select {
 	case <-done:

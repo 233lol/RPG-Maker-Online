@@ -252,7 +252,7 @@ async function saveBackend() {
           />
         </el-form-item>
         <el-form-item :label="t('节点地址（主程序连后端）')">
-          <el-input v-model="form.endpoint" placeholder="http://192.168.1.5:9443 或 https://..." />
+          <el-input v-model="form.endpoint" :placeholder="t('http://192.168.1.5:9443 或 https://...')" />
           <p class="form-hint">{{ t("反向连接（后端连主程序）时节点地址可留空；主程序需启用 -node-addr 监听。") }}</p>
         </el-form-item>
         <div class="form-grid">
