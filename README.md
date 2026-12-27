@@ -10,7 +10,7 @@
 - **游戏库与社区**：评分评价、标签筛选、游玩统计、站点公告、自定义封面、元数据自动获取与 PWA 管理端。
 - **运维与扩展**：结构化日志与访问日志、Prometheus 指标与健康检查、持久化配置与可扩展的运行时消息字典（`en` / `zh`）。
 
-完整功能说明见 [`docs/features.md`](docs/features.md)。
+完整功能说明见 [`docs/features.md`](docs/features.md)。构建元数据、手动发布与打包流程见 [`docs/release.md`](docs/release.md)。
 
 ## 快速开始
 
@@ -35,7 +35,9 @@ $env:RMO_LIBRARY_ROOTS = "C:\Games"
 .\rmo.exe -data .\data
 ```
 
-也可以直接运行 `.\build.ps1`（Windows）或 `./build.sh`（Linux / macOS / WSL / Git Bash）完成子模块初始化、依赖安装、构建、测试、编译；`build.sh` 支持通过 `RMO_OUTPUT` 指定输出路径，以及用 `GOOS` / `GOARCH` 交叉编译。`pnpm run build:cheat` 会在子模块缺少生成文件时自动安装依赖并构建；已存在生成文件时默认跳过，更新子模块后可用 `pnpm run build:cheat:force` 强制重建。生成的作弊 UI 文件被其子模块 `.gitignore` 忽略，但会被打包进 `rmo.exe`，运行时无需额外目录。
+也可以直接运行 `.\build.ps1`（Windows）或 `./build.sh`（Linux / macOS / WSL / Git Bash）完成子模块初始化、依赖安装、构建、测试、编译；`build.sh` 支持通过 `RMO_OUTPUT` 指定输出路径，以及用 `GOOS` / `GOARCH` 交叉编译。两个脚本都会自动从 Git 标签/提交注入版本、提交与构建时间（可用 `RMO_VERSION` / `RMO_COMMIT` / `RMO_BUILD_TIME` 覆盖），构建后可执行 `.\rmo.exe version`（或 `./rmo version`）查看。`pnpm run build:cheat` 会在子模块缺少生成文件时自动安装依赖并构建；已存在生成文件时默认跳过，更新子模块后可用 `pnpm run build:cheat:force` 强制重建。生成的作弊 UI 文件被其子模块 `.gitignore` 忽略，但会被打包进 `rmo.exe`，运行时无需额外目录。
+
+也可以使用仓库根目录的 `compose.yaml` 与 `.env.example` 通过 Docker Compose 部署；如需分发预编译归档或多架构镜像，可按 [`docs/release.md`](docs/release.md) 手动构建打包。
 
 启动后：
 
@@ -56,7 +58,8 @@ $env:RMO_LIBRARY_ROOTS = "C:\Games"
 | [配置与存储](docs/configuration.md) | 全部命令行参数/环境变量、SQLite/PostgreSQL、SMB/UNC、S3/Garage/SeaweedFS |
 | [运行时、压缩包与触屏](docs/runtime.md) | `.rmopk` 使用说明、NW.js 兼容层、虚拟文件系统、存档同步、PWA 与虚拟手柄 |
 | [压缩包格式规范](docs/PACK_FORMAT.md) | `.rmopk` 二进制布局、打包规则、转换性能与 S3 基准 |
-| [部署、安全与已知限制](docs/operations.md) | 生产部署示例、安全说明、已知限制 |
+| [部署、升级、安全与已知限制](docs/operations.md) | 发布包与容器部署、systemd/Compose/Windows 示例、反向代理、升级回滚、安全说明、已知限制 |
+| [发布流程](docs/release.md) | 构建元数据、本地构建、手动打包与容器镜像、发版检查清单 |
 | [测试与性能基准](docs/testing.md) | 测试命令、CI 覆盖、基准与 pprof 剖析 |
 | [HTTP API 参考](docs/api.md) | 管理器与运行时接口约定、错误格式、主要端点速查 |
 | [开发、目录结构与后续方向](docs/development.md) | 代码目录结构、内部包与后续可扩展方向 |

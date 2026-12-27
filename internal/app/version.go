@@ -1,6 +1,7 @@
 package app
 
 import (
+	"fmt"
 	"runtime"
 	"runtime/debug"
 )
@@ -40,4 +41,8 @@ func currentBuildInfo() buildMetadata {
 		}
 	}
 	return info
+}
+
+func formatBuildVersion(info buildMetadata) string {
+	return fmt.Sprintf("rmo %s\ncommit: %s\nbuilt: %s\ngo: %s\n", info.Version, info.Commit, info.BuildTime, info.GoVersion)
 }

@@ -3,6 +3,7 @@ package app
 import (
 	"context"
 	"errors"
+	"fmt"
 	"log"
 	"log/slog"
 	"net"
@@ -17,8 +18,14 @@ import (
 
 // Main runs the rmo server process.
 func Main() {
-	if len(os.Args) > 1 && os.Args[1] == "pack" {
-		os.Exit(runPackCLI(os.Args[2:]))
+	if len(os.Args) > 1 {
+		switch os.Args[1] {
+		case "version", "-version", "--version":
+			fmt.Print(formatBuildVersion(currentBuildInfo()))
+			return
+		case "pack":
+			os.Exit(runPackCLI(os.Args[2:]))
+		}
 	}
 	cfg := loadConfig()
 	configureLogging(cfg)

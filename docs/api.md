@@ -18,7 +18,7 @@
 
 | 方法 | 路径 | 说明 |
 |---|---|---|
-| GET | `/api/v1/status` | 初始化/登录页状态：`needs_setup`、当前用户、是否开放注册、是否需邀请码、密码最小长度、版本号 |
+| GET | `/api/v1/status` | 初始化/登录页状态：`needs_setup`、当前用户、是否开放注册、是否需邀请码、密码最小长度、`version`、`commit`、`build_time` |
 | POST | `/api/v1/setup` | 首次初始化管理员（仅当尚无用户时可用） |
 | POST | `/api/v1/login` | 密码登录；启用 TOTP 时返回 `{totp_required: true, challenge}` 而不设置会话 Cookie |
 | POST | `/api/v1/login/totp` | 提交 TOTP 验证码或一次性恢复码完成登录 |

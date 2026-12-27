@@ -9,9 +9,13 @@ Type=simple
 User=rmo
 Group=rmo
 WorkingDirectory=/opt/rmo
-# Adjust paths/domain/arguments for your deployment. Path mode also works
-# without wildcard DNS if you only expose games.example.com.
-ExecStart=/opt/rmo/rmo -addr 127.0.0.1:8080 -data /var/lib/rmo -public-url https://games.example.com -cookie-secure -game-routing both -trusted-proxies 127.0.0.1,::1
+# Optional secrets and overrides (chmod 600, owned by root):
+#   RMO_DATABASE_URL, RMO_BACKUP_ENCRYPTION_KEY, RMO_STORAGE_SECRETS_KEY, RMO_S3_*
+EnvironmentFile=-/etc/rmo/rmo.env
+# Adjust paths/domain/arguments for your deployment. Path mode only needs
+# -game-routing path and no wildcard DNS/TLS. Alternatively pass
+# -config /etc/rmo/rmo.toml (see rmo.example.toml).
+ExecStart=/opt/rmo/rmo -addr 127.0.0.1:8080 -data /var/lib/rmo -public-url https://rmo.example.com -game-domain games.example.com -game-scheme https -cookie-secure -game-routing both -trusted-proxies 127.0.0.1,::1
 Environment=RMO_LIBRARY_ROOTS=/srv/games
 # PostgreSQL example (empty RMO_DATABASE_URL/flag keeps SQLite at <data>/rmo.db):
 # Environment=RMO_DATABASE_URL=postgres://rmo:change-me@127.0.0.1:5432/rmo?sslmode=disable
@@ -20,11 +24,23 @@ Environment=RMO_LIBRARY_ROOTS=/srv/games
 # ReadOnlyPaths=/srv/games
 Restart=on-failure
 RestartSec=3
+TimeoutStopSec=30
+KillSignal=SIGTERM
+StateDirectory=rmo
+StateDirectoryMode=0750
 NoNewPrivileges=true
 PrivateTmp=true
+PrivateDevices=true
 ProtectSystem=strict
 ProtectHome=true
-ReadWritePaths=/var/lib/rmo
+ProtectKernelTunables=true
+ProtectKernelModules=true
+ProtectControlGroups=true
+ProtectClock=true
+RestrictNamespaces=true
+RestrictRealtime=true
+RestrictSUIDSGID=true
+LockPersonality=true
 LimitNOFILE=65536
 
 [Install]

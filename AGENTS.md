@@ -1,6 +1,6 @@
 # AGENTS.md
 
-RPG Maker Online (RMO): a Go single binary that serves a browser game manager and runs RPG Maker MV/MZ games on per-game subdomains with database-backed cloud saves. `README.md` is the entry point; user-facing docs are split under `docs/` (`features.md` for the detailed feature list, `configuration.md` for flags/storage, `runtime.md`, `operations.md`, `testing.md`, `development.md`, `PACK_FORMAT.md`); this file covers how to work on the code safely.
+RPG Maker Online (RMO): a Go single binary that serves a browser game manager and runs RPG Maker MV/MZ games on per-game subdomains with database-backed cloud saves. `README.md` is the entry point; user-facing docs are split under `docs/` (`features.md` for the detailed feature list, `configuration.md` for flags/storage, `runtime.md`, `operations.md`, `release.md`, `testing.md`, `development.md`, `PACK_FORMAT.md`); this file covers how to work on the code safely.
 
 ## Build and verify
 
@@ -8,7 +8,7 @@ RPG Maker Online (RMO): a Go single binary that serves a browser game manager an
 
 - Use **pnpm** (not npm). Each of `web/runtime`, `web/admin`, and `tests/e2e` has its own `package.json`/lockfile; run installs per directory.
 - `pnpm run check` = typecheck both frontends + build cheat UI, runtime, admin. **Run it before `go build`**: all three outputs are embedded via `go:embed` (`embed.go` at repo root, injected into `internal/app` via `SetEmbeddedAssets`), so source changes are not in the binary until rebuilt.
-- Standard order: `pnpm run check` → `go test ./... -count=1` → `go build -o rmo.exe .`. `.\build.ps1` automates submodule init, installs, build, tests, and exe build.
+- Standard order: `pnpm run check` → `go test ./... -count=1` → `go build -o rmo.exe .`. `.\build.ps1` automates submodule init, installs, build, tests, and exe build, and both build scripts inject `internal/app.Version`/`Commit`/`BuildTime` via `-ldflags` for `rmo version`, `/api/v1/status`, and `rmo_build_info`. Release packaging is manual; see `docs/release.md`.
 - Always build/test from the repo root (root package `main` is only the thin entry point in `main.go`/`embed.go`; the application package is `internal/app`). Self-contained pure modules are extracted under `internal/` (`packfmt` for the `.rmopk` binary format, `savemeta` for LZString/MZ save decoding and summaries, `backupcrypto` for encrypted backup containers, `otp` for TOTP/recovery codes, plus `clientip`, `localpath`, `diskfree`, `quickack`, `singleflight`, `lrucache`, `ratelimit`, `gamequery`); root files keep small aliases where domain vocabulary is part of the runtime code. Prefer adding new self-contained logic as an `internal/` package with its own tests rather than growing the `internal/app` package.
 - Runtime rebuild only: `pnpm run build:runtime` (esbuild → `web/runtime/dist/runtime.js`). Admin only: `pnpm run build:admin` (Vite → `web/admin/dist`, served from embedded FS with SPA fallback).
 - `web/admin/dist` and `web/runtime/dist` are generated and gitignored (only `placeholder.txt` is tracked so `go:embed` always matches); a fresh checkout must run `pnpm run build` before `go test`/`go build`. `build:admin` clears `dist` while preserving `placeholder.txt`.

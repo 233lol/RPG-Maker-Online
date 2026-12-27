@@ -22,6 +22,11 @@ func TestObservabilityEndpointsAndMetrics(t *testing.T) {
 	if v, _ := status["version"].(string); v == "" {
 		t.Error("status response missing version")
 	}
+	for _, key := range []string{"commit", "build_time"} {
+		if v, _ := status[key].(string); v == "" {
+			t.Errorf("status response missing %s", key)
+		}
+	}
 	if res.Header.Get("X-Request-ID") == "" {
 		t.Error("response missing X-Request-ID")
 	}

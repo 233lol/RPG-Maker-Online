@@ -34,13 +34,20 @@
 │  ├─ build-cheat.mjs                  构建子模块作弊 UI 资源的脚本
 │  └─ check-go-coverage.mjs            Go 覆盖率门槛检查脚本
 ├─ tests/e2e/                          Playwright-core 回归脚本（common.mjs 公共浏览器/登录/截图辅助，process.mjs 服务等待辅助）
-├─ build.ps1                           Windows 一键构建脚本（子模块、依赖、typecheck/构建、测试、exe）
-├─ build.sh                            POSIX 构建脚本（Linux / macOS / WSL / Git Bash，可交叉编译）
-├─ docs/                               按主题拆分的文档（功能详情、配置/存储、运行时、部署安全、测试、开发、API）
-├─ Dockerfile / .dockerignore          多阶段构建镜像（前端/运行时/作弊 UI + Go 二进制，非 root 运行）
+├─ build.ps1                           Windows 一键构建脚本（子模块、依赖、typecheck/构建、测试、exe，注入版本元数据）
+├─ build.sh                            POSIX 构建脚本（Linux / macOS / WSL / Git Bash，可交叉编译，注入版本元数据）
+├─ docs/                               按主题拆分的文档（功能详情、配置/存储、运行时、部署升级、发布流程、测试、开发、API）
+├─ .github/workflows/ci.yml            CI（Go 测试/race/覆盖率/静态检查、Windows 构建、前端检查与单测、合成 E2E）
+├─ Dockerfile / .dockerignore          多阶段构建镜像（前端/运行时/作弊 UI + Go 二进制，非 root 运行，构建参数注入版本）
+├─ compose.yaml / .env.example         Docker Compose 单实例部署示例与环境变量模板
 ├─ deploy/                             systemd 单元与 Caddy / Nginx 反向代理示例
 └─ package.json                        根构建脚本（pnpm）
 ```
+
+## 构建版本与发布
+
+- `internal/app/version.go` 中的 `Version`、`Commit`、`BuildTime` 由构建脚本通过 `-ldflags -X` 注入；`rmo version` 与 `/api/v1/status`、`/healthz`、`/readyz`、`rmo_build_info` 都读取同一份构建信息。
+- 本地构建用 `build.ps1` / `build.sh`；发布打包当前为手动流程。完整步骤与发版检查清单见 [`release.md`](release.md)，部署与升级见 [`operations.md`](operations.md)。
 
 ## 后续可扩展方向
 

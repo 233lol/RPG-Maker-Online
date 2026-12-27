@@ -1,0 +1,34 @@
+services:
+  rmo:
+    image: ${RMO_IMAGE:-rpgmaker-online:latest}
+    build:
+      context: .
+      args:
+        VERSION: ${RMO_VERSION:-dev}
+        COMMIT: ${RMO_COMMIT:-unknown}
+        BUILD_TIME: ${RMO_BUILD_TIME:-unknown}
+    restart: unless-stopped
+    stop_grace_period: 30s
+    ports:
+      - "${RMO_BIND_ADDR:-127.0.0.1}:8080:8080"
+      # Uncomment when RMO_METRICS_ADDR=0.0.0.0:6061 is set in .env:
+      # - "127.0.0.1:6061:6061"
+    environment:
+      RMO_ADDR: "0.0.0.0:8080"
+      RMO_DATA_DIR: "/data"
+      RMO_PUBLIC_URL: "${RMO_PUBLIC_URL:-http://localhost:8080}"
+      RMO_GAME_ROUTING: "${RMO_GAME_ROUTING:-path}"
+      RMO_GAME_BASE_DOMAIN: "${RMO_GAME_BASE_DOMAIN:-localhost}"
+      RMO_GAME_SCHEME: "${RMO_GAME_SCHEME:-http}"
+      RMO_COOKIE_SECURE: "${RMO_COOKIE_SECURE:-false}"
+      RMO_TRUSTED_PROXIES: "${RMO_TRUSTED_PROXIES:-127.0.0.1,::1,172.16.0.0/12}"
+      RMO_LIBRARY_ROOTS: "${RMO_LIBRARY_ROOTS:-/srv/games}"
+      RMO_LOG_FORMAT: "${RMO_LOG_FORMAT:-text}"
+      RMO_LOG_LEVEL: "${RMO_LOG_LEVEL:-info}"
+      RMO_METRICS_ADDR: "${RMO_METRICS_ADDR:-}"
+      RMO_DATABASE_URL: "${RMO_DATABASE_URL:-}"
+      RMO_BACKUP_ENCRYPTION_KEY: "${RMO_BACKUP_ENCRYPTION_KEY:-}"
+      RMO_STORAGE_SECRETS_KEY: "${RMO_STORAGE_SECRETS_KEY:-}"
+    volumes:
+      - "${RMO_DATA_PATH:-./data}:/data"
+      - "${RMO_GAMES_PATH:-./games}:/srv/games:ro"

@@ -1,4 +1,5 @@
 # 数据与本地环境
+/.env
 /data/
 /dev-data/
 /test-data/
