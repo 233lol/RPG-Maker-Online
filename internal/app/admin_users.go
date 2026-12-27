@@ -56,7 +56,11 @@ func (a *App) handleAdminUsers(w http.ResponseWriter, r *http.Request) {
 		}
 		u, err := a.store.CreateUser(req.Username, hash, req.Role)
 		if err != nil {
-			writeError(w, 409, "用户名已存在")
+			if isUniqueConstraintError(err) {
+				writeError(w, 409, "用户名已存在")
+			} else {
+				writeError(w, 500, "创建账号失败")
+			}
 			return
 		}
 		me, _ := a.currentManagerUser(r)

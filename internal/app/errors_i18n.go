@@ -85,6 +85,7 @@ var errorTranslations = map[string]string{
 	`创建恢复文件失败`:                              `Failed to create restore file`,
 	`创建快照失败`:                                `Failed to create snapshot`,
 	`创建启动票据失败`:                              `Failed to create launch ticket`,
+	`创建登录会话失败`:                              `Failed to create login session`,
 	`创建账号失败`:                                `Failed to create account`,
 	`存储配额不能为负数`:                             `Storage quota cannot be negative`,
 	`存档版本已变化，请刷新后重试`:                        `The save version has changed; refresh and retry`,

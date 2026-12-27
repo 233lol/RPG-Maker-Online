@@ -320,7 +320,10 @@ func (a *App) handleLoginTOTP(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	a.loginLimit.Clear(ipKey, accountKey)
-	a.startManagerSession(w, r, userID)
+	if err := a.startManagerSession(w, r, userID); err != nil {
+		writeError(w, 500, "创建登录会话失败")
+		return
+	}
 	detail := requestUserAgent(r) + "（两步验证）"
 	if usedRecovery {
 		detail = requestUserAgent(r) + "（恢复码）"

@@ -122,6 +122,30 @@ func TestRegisterInviteCodeAndRateLimit(t *testing.T) {
 	}
 }
 
+func TestRegisterInviteFailuresAreThrottled(t *testing.T) {
+	app := newRegisterTestApp(t, Config{
+		AllowOpenRegistr:   true,
+		RegisterInviteCode: "join-us-2026",
+		RegisterMaxPerHour: 5,
+	})
+	for i := 0; i < 10; i++ {
+		res := registerRequest(t, app, map[string]any{"username": "player1", "password": "password123", "invite_code": "wrong"})
+		if res.StatusCode != 403 {
+			t.Fatalf("wrong invite %d status=%d body=%s", i, res.StatusCode, readBody(t, res))
+		}
+		res.Body.Close()
+	}
+	res := registerRequest(t, app, map[string]any{"username": "player1", "password": "password123", "invite_code": "wrong"})
+	body := readBody(t, res)
+	res.Body.Close()
+	if res.StatusCode != 429 || !strings.Contains(body, "注册过于频繁") {
+		t.Fatalf("throttled invite status=%d body=%s", res.StatusCode, body)
+	}
+	if res.Header.Get("Retry-After") == "" {
+		t.Fatalf("missing Retry-After header")
+	}
+}
+
 func TestRegisterRateLimitDisabled(t *testing.T) {
 	app := newRegisterTestApp(t, Config{
 		AllowOpenRegistr:   true,

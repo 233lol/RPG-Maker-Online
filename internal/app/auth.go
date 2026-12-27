@@ -41,7 +41,30 @@ func sha256bytes(b []byte) string {
 	return hex.EncodeToString(h[:])
 }
 
-const maxPasswordRunes = 1024
+const (
+	maxConcurrentArgon2 = 4
+	maxPasswordRunes    = 1024
+)
+
+var argon2Slots = make(chan struct{}, maxConcurrentArgon2)
+
+// argon2Key bounds concurrent password hashing so a burst of login or
+// registration requests cannot exhaust memory with 64 MiB Argon2id calls.
+func argon2Key(password, salt []byte, iterations uint32, memory uint32, parallelism uint8, keyLen uint32) []byte {
+	argon2Slots <- struct{}{}
+	defer func() { <-argon2Slots }()
+	return argon2.IDKey(password, salt, iterations, memory, parallelism, keyLen)
+}
+
+// dummyPasswordHash is verified for unknown usernames so login failure timing
+// does not reveal whether an account exists.
+var dummyPasswordHash = func() string {
+	h, err := hashPassword("rmo-dummy-password-for-timing")
+	if err != nil {
+		panic(err)
+	}
+	return h
+}()
 
 // passwordPolicyError validates a new password against the configured minimum
 // length and a defensive upper bound. Existing passwords are never rejected at
@@ -68,7 +91,7 @@ func hashPassword(password string) (string, error) {
 	const memory = 64 * 1024
 	const iterations = 2
 	const parallelism = 2
-	key := argon2.IDKey([]byte(password), salt, iterations, memory, parallelism, 32)
+	key := argon2Key([]byte(password), salt, iterations, memory, parallelism, 32)
 	return fmt.Sprintf("$argon2id$v=%d$m=%d,t=%d,p=%d$%s$%s", argon2.Version, memory, iterations, parallelism,
 		base64.RawStdEncoding.EncodeToString(salt), base64.RawStdEncoding.EncodeToString(key)), nil
 }
@@ -91,7 +114,7 @@ func verifyPassword(password, encoded string) bool {
 	if err != nil {
 		return false
 	}
-	got := argon2.IDKey([]byte(password), salt, iterations, memory, parallelism, uint32(len(want)))
+	got := argon2Key([]byte(password), salt, iterations, memory, parallelism, uint32(len(want)))
 	return subtle.ConstantTimeCompare(got, want) == 1
 }
 
@@ -262,7 +285,10 @@ func (a *App) handleSetup(w http.ResponseWriter, r *http.Request) {
 		writeError(w, 500, "创建账号失败")
 		return
 	}
-	a.startManagerSession(w, r, u.ID)
+	if err := a.startManagerSession(w, r, u.ID); err != nil {
+		writeError(w, 500, "创建登录会话失败")
+		return
+	}
 	a.audit(r, &u, u.Username, "setup", "初始化管理员账号")
 	writeJSON(w, 201, map[string]any{"user": u})
 }
@@ -273,10 +299,13 @@ func requestUserAgent(r *http.Request) string {
 	return ua
 }
 
-func (a *App) startManagerSession(w http.ResponseWriter, r *http.Request, userID int64) {
+func (a *App) startManagerSession(w http.ResponseWriter, r *http.Request, userID int64) error {
 	tok := randomToken(32)
-	_ = a.store.CreateSession(sha256hex(tok), userID, now()+int64(a.cfg.sessionTTL().Seconds()), a.clientIP(r), requestUserAgent(r))
+	if err := a.store.CreateSession(sha256hex(tok), userID, now()+int64(a.cfg.sessionTTL().Seconds()), a.clientIP(r), requestUserAgent(r)); err != nil {
+		return err
+	}
 	a.setSessionCookie(w, tok, int(a.cfg.sessionTTL().Seconds()))
+	return nil
 }
 
 // loginLimitKeys derives the two throttle keys: the client IP and the
@@ -315,7 +344,14 @@ func (a *App) handleLogin(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	u, err := a.store.GetUserByUsername(username)
-	if err != nil || !verifyPassword(req.Password, u.PasswordHash) {
+	if err != nil {
+		_ = verifyPassword(req.Password, dummyPasswordHash)
+		a.recordLoginFailure(ipKey, accountKey)
+		a.audit(r, nil, username, "login_failed", "用户名或密码错误")
+		writeError(w, 401, "用户名或密码错误")
+		return
+	}
+	if !verifyPassword(req.Password, u.PasswordHash) {
 		a.recordLoginFailure(ipKey, accountKey)
 		a.audit(r, nil, username, "login_failed", "用户名或密码错误")
 		writeError(w, 401, "用户名或密码错误")
@@ -341,8 +377,11 @@ func (a *App) handleLogin(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, 200, map[string]any{"totp_required": true, "challenge": challenge})
 		return
 	}
+	if err := a.startManagerSession(w, r, u.ID); err != nil {
+		writeError(w, 500, "创建登录会话失败")
+		return
+	}
 	a.loginLimit.Clear(ipKey, accountKey)
-	a.startManagerSession(w, r, u.ID)
 	a.audit(r, &u, u.Username, "login", requestUserAgent(r))
 	writeJSON(w, 200, map[string]any{"user": u})
 }
@@ -450,9 +489,16 @@ func (a *App) handleRegister(w http.ResponseWriter, r *http.Request) {
 		writeError(w, 400, "请求格式错误")
 		return
 	}
+	registerAuthKey := "reg-auth:" + a.clientIP(r)
+	if locked, retry := a.loginLimit.Blocked(registerAuthKey); locked {
+		w.Header().Set("Retry-After", strconv.Itoa(retry))
+		writeError(w, 429, "注册过于频繁，请稍后再试")
+		return
+	}
 	if a.cfg.RegisterInviteCode != "" {
 		got := strings.TrimSpace(req.InviteCode)
 		if subtle.ConstantTimeCompare([]byte(got), []byte(a.cfg.RegisterInviteCode)) != 1 {
+			a.loginLimit.RecordFailure(10, 5*time.Minute, registerAuthKey)
 			writeError(w, 403, "邀请码无效")
 			return
 		}
@@ -478,10 +524,18 @@ func (a *App) handleRegister(w http.ResponseWriter, r *http.Request) {
 	}
 	u, err := a.store.CreateUser(req.Username, hash, "user")
 	if err != nil {
-		writeError(w, 409, "用户名已存在")
+		if isUniqueConstraintError(err) {
+			writeError(w, 409, "用户名已存在")
+		} else {
+			writeError(w, 500, "创建账号失败")
+		}
 		return
 	}
-	a.startManagerSession(w, r, u.ID)
+	if err := a.startManagerSession(w, r, u.ID); err != nil {
+		writeError(w, 500, "创建登录会话失败")
+		return
+	}
+	a.loginLimit.Clear(registerAuthKey)
 	a.audit(r, &u, u.Username, "register", "自助注册")
 	writeJSON(w, 201, map[string]any{"user": u})
 }
