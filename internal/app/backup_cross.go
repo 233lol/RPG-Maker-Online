@@ -299,5 +299,6 @@ func (s *Store) restorePostgresFromSQLite(path string) error {
 	s.invalidateGameCache()
 	s.clearRuntimeSessionCache()
 	s.invalidateAuditCount()
+	s.invalidateEventCount()
 	return nil
 }

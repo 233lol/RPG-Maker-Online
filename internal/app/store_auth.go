@@ -3,6 +3,7 @@ package app
 import (
 	"database/sql"
 	"errors"
+	"strconv"
 	"time"
 )
 
@@ -66,9 +67,13 @@ func (s *Store) DeleteSessionByPublicID(userID int64, id string) (bool, error) {
 		}
 		if sessionPublicID(hash) == id {
 			target = hash
+			break
 		}
 	}
 	if err := rows.Close(); err != nil {
+		return false, err
+	}
+	if err := rows.Err(); err != nil {
 		return false, err
 	}
 	if target == "" {
@@ -185,6 +190,7 @@ func (s *Store) clearRuntimeSessionCache() {
 			delete(s.runtimeCache, k)
 		}
 	}
+	s.runtimeCacheGen++
 	s.runtimeMu.Unlock()
 }
 
@@ -233,33 +239,51 @@ func (s *Store) putRuntimeSessionCacheLocked(key runtimeSessionCacheKey, entry r
 func (s *Store) removeCachedRuntimeSession(tokenHash string, gameID int64) {
 	s.runtimeMu.Lock()
 	delete(s.runtimeCache, runtimeSessionCacheKey{tokenHash: tokenHash, gameID: gameID})
+	s.runtimeCacheGen++
 	s.runtimeMu.Unlock()
+}
+
+func (s *Store) runtimeSessionCacheGet(key runtimeSessionCacheKey) (runtimeSessionCacheEntry, bool) {
+	s.runtimeMu.RLock()
+	entry, ok := s.runtimeCache[key]
+	s.runtimeMu.RUnlock()
+	if !ok || entry.expires < now() || entry.user.Disabled {
+		return runtimeSessionCacheEntry{}, false
+	}
+	return entry, true
 }
 
 func (s *Store) GetRuntimeSession(tokenHash string, gameID int64, ttl time.Duration, touch bool) (User, error) {
 	key := runtimeSessionCacheKey{tokenHash: tokenHash, gameID: gameID}
-	if !touch {
-		s.runtimeMu.RLock()
-		entry, ok := s.runtimeCache[key]
-		s.runtimeMu.RUnlock()
-		if ok && entry.expires >= now() && !entry.user.Disabled {
+	if entry, ok := s.runtimeSessionCacheGet(key); ok {
+		if !touch {
+			return entry.user, nil
+		}
+		// Slide the expiry only near the end of the current TTL so frequent API
+		// calls do not issue a database UPDATE on every request.
+		if entry.expires-now() > int64(ttl.Seconds())/2 {
 			return entry.user, nil
 		}
 	}
 
-	// Serialize cache misses so a burst of static asset requests for the same
-	// runtime session only performs one database lookup.
-	s.runtimeMu.Lock()
-	if !touch {
-		if entry, ok := s.runtimeCache[key]; ok && entry.expires >= now() && !entry.user.Disabled {
-			s.runtimeMu.Unlock()
-			return entry.user, nil
-		}
+	flightKey := tokenHash + ":" + strconv.FormatInt(gameID, 10)
+	if touch {
+		flightKey += ":touch"
 	}
-	var u User
-	var disabled, totpEnabled int
-	var expires int64
-	err := s.rdb().QueryRow(`SELECT u.id,u.username,u.password_hash,u.role,u.disabled,u.quota_bytes,u.totp_enabled,u.created_at,rs.expires_at
+	return s.runtimeFlight.Do(flightKey, func() (User, error) {
+		if entry, ok := s.runtimeSessionCacheGet(key); ok {
+			if !touch || entry.expires-now() > int64(ttl.Seconds())/2 {
+				return entry.user, nil
+			}
+		}
+		s.runtimeMu.RLock()
+		gen := s.runtimeCacheGen
+		s.runtimeMu.RUnlock()
+
+		var u User
+		var disabled, totpEnabled int
+		var expires int64
+		err := s.rdb().QueryRow(`SELECT u.id,u.username,u.password_hash,u.role,u.disabled,u.quota_bytes,u.totp_enabled,u.created_at,rs.expires_at
 		FROM runtime_sessions rs
 		JOIN users u ON u.id=rs.user_id
 		JOIN games g ON g.id=rs.game_id
@@ -269,37 +293,37 @@ func (s *Store) GetRuntimeSession(tokenHash string, gameID int64, ttl time.Durat
 		       OR EXISTS(SELECT 1 FROM game_group_access gga
 		                 JOIN user_group_members ugm ON ugm.group_id=gga.group_id
 		                 WHERE gga.game_id=g.id AND ugm.user_id=u.id))`, tokenHash, gameID).
-		Scan(&u.ID, &u.Username, &u.PasswordHash, &u.Role, &disabled, &u.QuotaBytes, &totpEnabled, &u.CreatedAt, &expires)
-	if errors.Is(err, sql.ErrNoRows) {
-		delete(s.runtimeCache, key)
+			Scan(&u.ID, &u.Username, &u.PasswordHash, &u.Role, &disabled, &u.QuotaBytes, &totpEnabled, &u.CreatedAt, &expires)
+		if errors.Is(err, sql.ErrNoRows) {
+			s.removeCachedRuntimeSession(tokenHash, gameID)
+			return User{}, errNotFound
+		}
+		if err != nil {
+			return User{}, err
+		}
+		if expires < now() {
+			s.removeCachedRuntimeSession(tokenHash, gameID)
+			_, _ = s.db.Exec(`DELETE FROM runtime_sessions WHERE token_hash=?`, tokenHash)
+			return User{}, errNotFound
+		}
+		u.Disabled = disabled != 0
+		u.TOTPEnabled = totpEnabled != 0
+		if u.Disabled {
+			s.removeCachedRuntimeSession(tokenHash, gameID)
+			return User{}, errNotFound
+		}
+		if touch {
+			ts := now()
+			expires = ts + int64(ttl.Seconds())
+			_, _ = s.db.Exec(`UPDATE runtime_sessions SET expires_at=?, last_seen_at=? WHERE token_hash=?`, expires, ts, tokenHash)
+		}
+		s.runtimeMu.Lock()
+		if s.runtimeCacheGen == gen {
+			s.putRuntimeSessionCacheLocked(key, runtimeSessionCacheEntry{user: u, expires: expires}, now())
+		}
 		s.runtimeMu.Unlock()
-		return u, errNotFound
-	}
-	if err != nil {
-		s.runtimeMu.Unlock()
-		return u, err
-	}
-	if expires < now() {
-		delete(s.runtimeCache, key)
-		s.runtimeMu.Unlock()
-		_, _ = s.db.Exec(`DELETE FROM runtime_sessions WHERE token_hash=?`, tokenHash)
-		return u, errNotFound
-	}
-	u.Disabled = disabled != 0
-	u.TOTPEnabled = totpEnabled != 0
-	if u.Disabled {
-		delete(s.runtimeCache, key)
-		s.runtimeMu.Unlock()
-		return u, errNotFound
-	}
-	if touch {
-		ts := now()
-		expires = ts + int64(ttl.Seconds())
-		_, _ = s.db.Exec(`UPDATE runtime_sessions SET expires_at=?, last_seen_at=? WHERE token_hash=?`, expires, ts, tokenHash)
-	}
-	s.putRuntimeSessionCacheLocked(key, runtimeSessionCacheEntry{user: u, expires: expires}, now())
-	s.runtimeMu.Unlock()
-	return u, nil
+		return u, nil
+	})
 }
 
 func (s *Store) DeleteRuntimeSessionsByUser(userID int64) {

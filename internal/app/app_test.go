@@ -5,6 +5,7 @@ import (
 	"bytes"
 	"compress/gzip"
 	"encoding/json"
+	"errors"
 	"io"
 	"io/fs"
 	"mime/multipart"
@@ -15,6 +16,7 @@ import (
 	"path/filepath"
 	"strconv"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 	"unicode/utf8"
@@ -1373,6 +1375,38 @@ func TestAuditLogRecordsSecurityEvents(t *testing.T) {
 	res.Body.Close()
 	if res.StatusCode != 403 && res.StatusCode != 401 {
 		t.Fatalf("regular user audit access status=%d, want 401/403", res.StatusCode)
+	}
+}
+
+func TestRuntimeSessionLookupsAreConcurrentAndInvalidated(t *testing.T) {
+	env := newTestEnv(t)
+	env.setupAndRegister()
+	user, err := env.store.GetUser(1)
+	if err != nil {
+		t.Fatal(err)
+	}
+	const token = "concurrent-runtime-token"
+	tokenHash := sha256hex(token)
+	if err := env.store.CreateRuntimeSession(tokenHash, user.ID, env.game.ID, time.Hour); err != nil {
+		t.Fatal(err)
+	}
+	var wg sync.WaitGroup
+	for i := 0; i < 16; i++ {
+		wg.Add(1)
+		go func(i int) {
+			defer wg.Done()
+			u, err := env.store.GetRuntimeSession(tokenHash, env.game.ID, time.Hour, i%2 == 0)
+			if err != nil || u.ID != user.ID {
+				t.Errorf("lookup %d = user %d err %v", i, u.ID, err)
+			}
+		}(i)
+	}
+	wg.Wait()
+	if err := env.store.DeleteRuntimeSession(tokenHash, env.game.ID); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := env.store.GetRuntimeSession(tokenHash, env.game.ID, time.Hour, false); !errors.Is(err, errNotFound) {
+		t.Fatalf("deleted runtime session lookup err=%v, want not found", err)
 	}
 }
 

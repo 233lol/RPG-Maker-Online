@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"net/http"
 	"net/url"
+	"sync"
 	"testing"
 )
 
@@ -33,6 +34,48 @@ func launchRuntimeAs(t *testing.T, env *testEnv, session *http.Cookie) *http.Coo
 		t.Fatal("no runtime cookie")
 	}
 	return rt
+}
+
+func TestPutRuntimePrefsReturnsUniqueSequentialVersions(t *testing.T) {
+	env := newTestEnv(t)
+	env.setupAndRegister()
+	user, err := env.store.GetUser(1)
+	if err != nil {
+		t.Fatal(err)
+	}
+	const workers = 8
+	versions := make(chan int64, workers)
+	var wg sync.WaitGroup
+	for i := 0; i < workers; i++ {
+		wg.Add(1)
+		go func(i int) {
+			defer wg.Done()
+			v, err := env.store.PutRuntimePrefs(user.ID, env.game.ID, []byte(`{"touch":"on"}`))
+			if err != nil {
+				t.Errorf("put prefs %d: %v", i, err)
+				return
+			}
+			versions <- v
+		}(i)
+	}
+	wg.Wait()
+	close(versions)
+	seen := map[int64]bool{}
+	for v := range versions {
+		if seen[v] {
+			t.Fatalf("duplicate runtime prefs version %d", v)
+		}
+		seen[v] = true
+	}
+	for v := int64(1); v <= workers; v++ {
+		if !seen[v] {
+			t.Fatalf("missing runtime prefs version %d (got %v)", v, seen)
+		}
+	}
+	_, final, err := env.store.GetRuntimePrefs(user.ID, env.game.ID)
+	if err != nil || final != workers {
+		t.Fatalf("final version=%d err=%v", final, err)
+	}
 }
 
 func TestGlobalRuntimePrefsArePerUser(t *testing.T) {

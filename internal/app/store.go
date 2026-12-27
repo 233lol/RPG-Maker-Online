@@ -91,12 +91,17 @@ type Store struct {
 
 	// Read-through caches for hot game-host lookups. All writes in this file
 	// invalidate the corresponding cache after committing their DB changes.
-	gameMu       sync.RWMutex
-	gamesByID    map[int64]Game
-	gamesByKey   map[string]Game
-	gamesByRoot  map[string]Game
-	runtimeMu    sync.RWMutex
-	runtimeCache map[runtimeSessionCacheKey]runtimeSessionCacheEntry
+	gameMu          sync.RWMutex
+	gamesByID       map[int64]Game
+	gamesByKey      map[string]Game
+	gamesByRoot     map[string]Game
+	runtimeMu       sync.RWMutex
+	runtimeCache    map[runtimeSessionCacheKey]runtimeSessionCacheEntry
+	runtimeCacheGen uint64
+	runtimeFlight   flightGroup[User]
+	eventMu         sync.Mutex
+	eventCount      int64
+	eventCountKnown bool
 
 	// onBootChange is set by App so writes affecting the runtime boot payload
 	// can invalidate cached payloads and ETags immediately.

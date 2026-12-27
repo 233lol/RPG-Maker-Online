@@ -32,17 +32,14 @@ func (s *Store) GetRuntimePrefs(userID, gameID int64) (json.RawMessage, int64, e
 // its version. The caller validates that prefs is a JSON object within limits.
 func (s *Store) PutRuntimePrefs(userID, gameID int64, prefs []byte) (int64, error) {
 	ts := now()
-	_, err := s.db.Exec(`INSERT INTO runtime_prefs(user_id,game_id,prefs,version,updated_at) VALUES(?,?,?,1,?)
-		ON CONFLICT(user_id,game_id) DO UPDATE SET prefs=excluded.prefs, version=runtime_prefs.version+1, updated_at=excluded.updated_at`,
-		userID, gameID, string(prefs), ts)
+	var version int64
+	err := s.db.QueryRow(`INSERT INTO runtime_prefs(user_id,game_id,prefs,version,updated_at) VALUES(?,?,?,1,?)
+		ON CONFLICT(user_id,game_id) DO UPDATE SET prefs=excluded.prefs, version=runtime_prefs.version+1, updated_at=excluded.updated_at
+		RETURNING version`, userID, gameID, string(prefs), ts).Scan(&version)
 	if err != nil {
 		return 0, err
 	}
 	s.invalidateBoot(userID, gameID)
-	var version int64
-	if err := s.db.QueryRow(`SELECT version FROM runtime_prefs WHERE user_id=? AND game_id=?`, userID, gameID).Scan(&version); err != nil {
-		return 0, err
-	}
 	return version, nil
 }
 
@@ -67,17 +64,14 @@ func (s *Store) GetGlobalRuntimePrefs(userID int64) (json.RawMessage, int64, err
 // PutGlobalRuntimePrefs overwrites the user's default runtime preferences.
 func (s *Store) PutGlobalRuntimePrefs(userID int64, prefs []byte) (int64, error) {
 	ts := now()
-	_, err := s.db.Exec(`INSERT INTO global_runtime_prefs(user_id,prefs,version,updated_at) VALUES(?,?,1,?)
-		ON CONFLICT(user_id) DO UPDATE SET prefs=excluded.prefs, version=global_runtime_prefs.version+1, updated_at=excluded.updated_at`,
-		userID, string(prefs), ts)
+	var version int64
+	err := s.db.QueryRow(`INSERT INTO global_runtime_prefs(user_id,prefs,version,updated_at) VALUES(?,?,1,?)
+		ON CONFLICT(user_id) DO UPDATE SET prefs=excluded.prefs, version=global_runtime_prefs.version+1, updated_at=excluded.updated_at
+		RETURNING version`, userID, string(prefs), ts).Scan(&version)
 	if err != nil {
 		return 0, err
 	}
 	s.invalidateBoot(userID, 0)
-	var version int64
-	if err := s.db.QueryRow(`SELECT version FROM global_runtime_prefs WHERE user_id=?`, userID).Scan(&version); err != nil {
-		return 0, err
-	}
 	return version, nil
 }
 
