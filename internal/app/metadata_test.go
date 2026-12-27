@@ -41,6 +41,47 @@ func TestGameTextLimitsCountRunes(t *testing.T) {
 	res.Body.Close()
 }
 
+func TestGameMetadataPatchIsAtomic(t *testing.T) {
+	env := newTestEnv(t)
+	env.setupAndRegister()
+	if env.store.isPostgres() {
+		t.Skip("SQLite trigger-based rollback assertion")
+	}
+	before, err := env.store.GetGame(env.game.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := env.store.db.Exec(`CREATE TRIGGER fail_game_tags BEFORE INSERT ON game_tags BEGIN SELECT RAISE(ABORT, 'forced tag failure'); END`); err != nil {
+		t.Fatal(err)
+	}
+	defer env.store.db.Exec(`DROP TRIGGER IF EXISTS fail_game_tags`)
+	res := env.request(http.MethodPatch, "localhost", "/api/v1/games/"+jsonNumber(env.game.ID),
+		jsonBody(t, map[string]any{
+			"name":           "Should Roll Back",
+			"description":    "rolled back",
+			"localized_tags": []map[string]any{{"key": "rollback", "names": map[string]string{"und": "Rollback"}}},
+		}), []*http.Cookie{env.cookie}, extraJSONHeaders)
+	body := readBody(t, res)
+	res.Body.Close()
+	if res.StatusCode != 500 {
+		t.Fatalf("forced patch status=%d body=%s, want 500", res.StatusCode, body)
+	}
+	after, err := env.store.GetGame(env.game.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if after.Name != before.Name || after.Description != before.Description {
+		t.Fatalf("metadata partially updated after failed patch: name=%q desc=%q", after.Name, after.Description)
+	}
+	tags, err := env.store.GetGameTags(env.game.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(tags) != 0 {
+		t.Fatalf("tags partially updated after failed patch: %+v", tags)
+	}
+}
+
 func TestGameMetadataFieldsUpdateAndFetch(t *testing.T) {
 	env := newTestEnv(t)
 	env.setupAndRegister()

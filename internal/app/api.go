@@ -293,45 +293,37 @@ func (a *App) handleGameRoot(w http.ResponseWriter, r *http.Request, id int64) {
 		if req.Enabled != nil {
 			g.Enabled = *req.Enabled
 		}
-		if err := a.store.UpdateGameMetadata(id, GameMetadataUpdate{
-			Name: g.Name, Description: g.Description, Tags: g.Tags,
-			Developer: g.Developer, Publisher: g.Publisher,
-			ReleaseDate: g.ReleaseDate, SourceURL: g.SourceURL,
-			Enabled: g.Enabled,
+		replaceTags := false
+		var tagsToReplace []LocalizedTag
+		if req.LocalizedTags != nil {
+			replaceTags = true
+			tagsToReplace = newLocalizedTags
+		} else if req.Tags != nil {
+			replaceTags = true
+			tagsToReplace = mergeLocalizedTagsWithLegacy(existingTags, g.Tags)
+		}
+		if err := a.store.UpdateGameAdminMetadata(id, GameAdminMetadataUpdate{
+			Metadata: GameMetadataUpdate{
+				Name: g.Name, Description: g.Description, Tags: g.Tags,
+				Developer: g.Developer, Publisher: g.Publisher,
+				ReleaseDate: g.ReleaseDate, SourceURL: g.SourceURL,
+				Enabled: g.Enabled,
+			},
+			ReplaceTags:     replaceTags,
+			Tags:            tagsToReplace,
+			ClearSourcePage: clearSourcePage,
+			SourcePage:      sourcePage,
 		}); err != nil {
 			writeError(w, 500, "保存失败")
 			return
 		}
-		if req.LocalizedTags != nil {
-			if err := a.store.ReplaceGameTags(id, newLocalizedTags); err != nil {
-				writeError(w, 500, "保存失败")
-				return
-			}
-		} else if req.Tags != nil {
-			merged := mergeLocalizedTagsWithLegacy(existingTags, g.Tags)
-			if err := a.store.ReplaceGameTags(id, merged); err != nil {
-				writeError(w, 500, "保存失败")
-				return
-			}
-		}
-		if clearSourcePage {
-			if err := a.store.ClearGameSourcePage(id); err != nil {
-				writeError(w, 500, "保存失败")
-				return
-			}
-		} else if sourcePage != nil {
-			if err := a.store.SaveGameSourcePage(id, *sourcePage); err != nil {
-				writeError(w, 500, "保存失败")
-				return
-			}
-			if a.dlsiteImageMode() == dlsiteImageModePrimary {
-				pageCopy := *sourcePage
-				go func() {
-					ctx, cancel := context.WithTimeout(context.Background(), 3*time.Minute)
-					defer cancel()
-					a.cacheDlsiteImagesToPrimary(ctx, id, pageCopy)
-				}()
-			}
+		if sourcePage != nil && a.dlsiteImageMode() == dlsiteImageModePrimary {
+			pageCopy := *sourcePage
+			go func() {
+				ctx, cancel := context.WithTimeout(context.Background(), 3*time.Minute)
+				defer cancel()
+				a.cacheDlsiteImagesToPrimary(ctx, id, pageCopy)
+			}()
 		}
 		g, _ = a.store.GetGame(id)
 		if detail := gameMetadataAuditDetail(before, g, req.LocalizedTags != nil, clearSourcePage || sourcePage != nil); detail != "" {

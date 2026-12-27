@@ -204,27 +204,31 @@ func mergeLocalizedTagsWithLegacy(existing []LocalizedTag, legacy string) []Loca
 	return sanitizeGameLocalizedTags(out)
 }
 
+func insertGameTagsTx(tx *sql.Tx, gameID int64, clean []LocalizedTag) error {
+	if _, err := tx.Exec(`DELETE FROM game_tags WHERE game_id=?`, gameID); err != nil {
+		return err
+	}
+	position := 0
+	for _, tag := range clean {
+		for _, lang := range sortedTagLangs(tag.Names) {
+			name := tag.Names[lang]
+			if _, err := tx.Exec(`INSERT INTO game_tags(game_id,tag_key,lang,name,position) VALUES(?,?,?,?,?)`,
+				gameID, tag.Key, lang, name, position); err != nil {
+				return err
+			}
+		}
+		position++
+	}
+	return nil
+}
+
 func (s *Store) ReplaceGameTags(gameID int64, tags []LocalizedTag) error {
 	clean := sanitizeGameLocalizedTags(tags)
 	err := s.withTx(func(tx *sql.Tx) error {
 		if err := s.lockGameTx(tx, gameID); err != nil {
 			return err
 		}
-		if _, err := tx.Exec(`DELETE FROM game_tags WHERE game_id=?`, gameID); err != nil {
-			return err
-		}
-		position := 0
-		for _, tag := range clean {
-			for _, lang := range sortedTagLangs(tag.Names) {
-				name := tag.Names[lang]
-				if _, err := tx.Exec(`INSERT INTO game_tags(game_id,tag_key,lang,name,position) VALUES(?,?,?,?,?)`,
-					gameID, tag.Key, lang, name, position); err != nil {
-					return err
-				}
-			}
-			position++
-		}
-		return nil
+		return insertGameTagsTx(tx, gameID, clean)
 	})
 	if err != nil {
 		return err
@@ -306,27 +310,44 @@ func (s *Store) GameTagsFor(g Game) ([]LocalizedTag, error) {
 	return legacyLocalizedTags(g.Tags), nil
 }
 
-// SaveGameSourcePage stores a normalized multi-language catalog page snapshot.
-func (s *Store) SaveGameSourcePage(gameID int64, page gamemeta.Page) error {
+func prepareGameSourcePage(page gamemeta.Page) (gamemeta.Page, string, error) {
 	page = gamemeta.SanitizePage(page)
 	if page.Source == "" || page.SourceKey == "" && page.SourceURL == "" {
-		return errors.New("empty source page")
+		return page, "", errors.New("empty source page")
 	}
 	content, err := json.Marshal(page)
 	if err != nil {
+		return page, "", err
+	}
+	return page, string(content), nil
+}
+
+func upsertGameSourcePageTx(tx *sql.Tx, gameID int64, page gamemeta.Page, content string) error {
+	ts := now()
+	_, err := tx.Exec(`INSERT INTO game_source_pages(game_id,source,source_key,source_url,content,fetched_at,updated_at)
+		VALUES(?,?,?,?,?,?,?)
+		ON CONFLICT(game_id) DO UPDATE SET source=excluded.source, source_key=excluded.source_key,
+			source_url=excluded.source_url, content=excluded.content, fetched_at=excluded.fetched_at, updated_at=excluded.updated_at`,
+		gameID, page.Source, page.SourceKey, page.SourceURL, content, page.FetchedAt, ts)
+	return err
+}
+
+func clearGameSourcePageTx(tx *sql.Tx, gameID int64) error {
+	_, err := tx.Exec(`DELETE FROM game_source_pages WHERE game_id=?`, gameID)
+	return err
+}
+
+// SaveGameSourcePage stores a normalized multi-language catalog page snapshot.
+func (s *Store) SaveGameSourcePage(gameID int64, page gamemeta.Page) error {
+	page, content, err := prepareGameSourcePage(page)
+	if err != nil {
 		return err
 	}
-	ts := now()
 	err = s.withTx(func(tx *sql.Tx) error {
 		if err := s.lockGameTx(tx, gameID); err != nil {
 			return err
 		}
-		_, err := tx.Exec(`INSERT INTO game_source_pages(game_id,source,source_key,source_url,content,fetched_at,updated_at)
-			VALUES(?,?,?,?,?,?,?)
-			ON CONFLICT(game_id) DO UPDATE SET source=excluded.source, source_key=excluded.source_key,
-				source_url=excluded.source_url, content=excluded.content, fetched_at=excluded.fetched_at, updated_at=excluded.updated_at`,
-			gameID, page.Source, page.SourceKey, page.SourceURL, string(content), page.FetchedAt, ts)
-		return err
+		return upsertGameSourcePageTx(tx, gameID, page, content)
 	})
 	if err != nil {
 		return err
@@ -340,8 +361,62 @@ func (s *Store) ClearGameSourcePage(gameID int64) error {
 		if err := s.lockGameTx(tx, gameID); err != nil {
 			return err
 		}
-		_, err := tx.Exec(`DELETE FROM game_source_pages WHERE game_id=?`, gameID)
+		return clearGameSourcePageTx(tx, gameID)
+	})
+	if err != nil {
 		return err
+	}
+	s.invalidateGameCache()
+	return nil
+}
+
+// GameAdminMetadataUpdate bundles the metadata/tag/source-page parts of an
+// admin game edit so they commit or roll back together.
+type GameAdminMetadataUpdate struct {
+	Metadata        GameMetadataUpdate
+	ReplaceTags     bool
+	Tags            []LocalizedTag
+	ClearSourcePage bool
+	SourcePage      *gamemeta.Page
+}
+
+// UpdateGameAdminMetadata applies an admin metadata edit atomically.
+func (s *Store) UpdateGameAdminMetadata(gameID int64, up GameAdminMetadataUpdate) error {
+	var cleanTags []LocalizedTag
+	if up.ReplaceTags {
+		cleanTags = sanitizeGameLocalizedTags(up.Tags)
+	}
+	var page gamemeta.Page
+	var pageContent string
+	if up.SourcePage != nil {
+		prepared, content, err := prepareGameSourcePage(*up.SourcePage)
+		if err != nil {
+			return err
+		}
+		page, pageContent = prepared, content
+	}
+	err := s.withTx(func(tx *sql.Tx) error {
+		if err := s.lockGameTx(tx, gameID); err != nil {
+			return err
+		}
+		if err := updateGameMetadataTx(tx, gameID, up.Metadata); err != nil {
+			return err
+		}
+		if up.ReplaceTags {
+			if err := insertGameTagsTx(tx, gameID, cleanTags); err != nil {
+				return err
+			}
+		}
+		if up.ClearSourcePage {
+			if err := clearGameSourcePageTx(tx, gameID); err != nil {
+				return err
+			}
+		} else if up.SourcePage != nil {
+			if err := upsertGameSourcePageTx(tx, gameID, page, pageContent); err != nil {
+				return err
+			}
+		}
+		return nil
 	})
 	if err != nil {
 		return err

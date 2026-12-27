@@ -277,12 +277,22 @@ type GameMetadataUpdate struct {
 	Enabled     bool
 }
 
+func updateGameMetadataTx(tx *sql.Tx, id int64, u GameMetadataUpdate) error {
+	_, err := tx.Exec(`UPDATE games SET name=?, description=?, tags=?, developer=?, publisher=?, release_date=?, source_url=?, enabled=?, updated_at=? WHERE id=?`,
+		u.Name, u.Description, u.Tags, u.Developer, u.Publisher, u.ReleaseDate, u.SourceURL, boolInt(u.Enabled), now(), id)
+	return err
+}
+
 // UpdateGameMetadata updates all editable metadata while preserving scanned
 // engine fields (title, version, icon). It invalidates the game cache. Later
 // admin edits must go through this method.
 func (s *Store) UpdateGameMetadata(id int64, u GameMetadataUpdate) error {
-	_, err := s.db.Exec(`UPDATE games SET name=?, description=?, tags=?, developer=?, publisher=?, release_date=?, source_url=?, enabled=?, updated_at=? WHERE id=?`,
-		u.Name, u.Description, u.Tags, u.Developer, u.Publisher, u.ReleaseDate, u.SourceURL, boolInt(u.Enabled), now(), id)
+	err := s.withTx(func(tx *sql.Tx) error {
+		if err := s.lockGameTx(tx, id); err != nil {
+			return err
+		}
+		return updateGameMetadataTx(tx, id, u)
+	})
 	if err == nil {
 		s.invalidateGameCache()
 	}
