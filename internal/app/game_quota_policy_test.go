@@ -78,6 +78,50 @@ func TestGamePerGameQuotaAndHistoryKeepOverrides(t *testing.T) {
 	}
 }
 
+func TestSnapshotRestoreRespectsPerGameHistoryKeep(t *testing.T) {
+	env := newTestEnv(t)
+	env.setupAndRegister()
+	uid := env.appUserID(t)
+	gid := env.game.ID
+	write := func(data string, base int64) SaveMeta {
+		t.Helper()
+		m, err := env.store.PutSaveFile(uid, gid, "slot.rpgsave", []byte(data), sha256bytes([]byte(data)), base, "game", 10)
+		if err != nil {
+			t.Fatalf("write %q: %v", data, err)
+		}
+		return m
+	}
+	m1 := write("A", 0)
+	snap, err := env.store.CreateSnapshot(uid, gid, "snap", "", 20)
+	if err != nil {
+		t.Fatal(err)
+	}
+	m2 := write("B", m1.Version)
+	m3 := write("C", m2.Version)
+	_ = write("D", m3.Version)
+	if err := env.store.UpdateGameRuntimeConfig(gid, `{"history_keep":2}`); err != nil {
+		t.Fatal(err)
+	}
+	res := env.request(http.MethodPost, "localhost",
+		"/api/v1/games/"+jsonNumber(gid)+"/snapshots/"+jsonNumber(snap.ID)+"/restore",
+		nil, []*http.Cookie{env.cookie}, extraJSONHeaders)
+	if res.StatusCode != 200 {
+		t.Fatalf("snapshot restore status=%d body=%s", res.StatusCode, readBody(t, res))
+	}
+	res.Body.Close()
+	f, err := env.store.GetSaveFileByName(uid, gid, "slot.rpgsave")
+	if err != nil {
+		t.Fatal(err)
+	}
+	revs, err := env.store.ListRevisions(f.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(revs) != 2 {
+		t.Fatalf("revisions after restore = %d, want 2 (per-game history_keep)", len(revs))
+	}
+}
+
 func (e *testEnv) appUserID(t *testing.T) int64 {
 	t.Helper()
 	u, err := e.store.GetUser(1)
