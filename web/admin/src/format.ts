@@ -2,6 +2,7 @@ import { locale, t } from "./i18n";
 
 function localeTag(): string {
   if (locale.value === "en") return "en-US";
+  if (locale.value === "ja") return "ja-JP";
   if (locale.value === "zh-TW") return "zh-TW";
   return "zh-CN";
 }

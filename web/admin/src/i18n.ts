@@ -1,21 +1,23 @@
 import { ref } from "vue";
 
-export type Locale = "zh" | "en" | "zh-TW";
-export const SUPPORTED_LOCALES: readonly Locale[] = ["zh", "en", "zh-TW"];
+export type Locale = "zh" | "en" | "ja" | "zh-TW";
+export const SUPPORTED_LOCALES: readonly Locale[] = ["zh", "en", "ja", "zh-TW"];
 const LOCALE_KEY = "rmo_locale";
 
 export function isLocale(value: string): value is Locale {
-  return value === "zh" || value === "en" || value === "zh-TW";
+  return (SUPPORTED_LOCALES as readonly string[]).includes(value);
 }
 
 export function localeLabel(code: Locale): string {
   if (code === "en") return "English";
+  if (code === "ja") return "日本語";
   if (code === "zh-TW") return "繁體中文";
   return "简体中文";
 }
 
 export function localeHtmlLang(code: Locale): string {
   if (code === "en") return "en";
+  if (code === "ja") return "ja";
   if (code === "zh-TW") return "zh-TW";
   return "zh-CN";
 }
@@ -34,6 +36,7 @@ function readLocale(): Locale {
       if (low.includes("hant") || low.startsWith("zh-tw") || low.startsWith("zh-hk") || low.startsWith("zh-mo")) return "zh-TW";
       return "zh";
     }
+    if (low.startsWith("ja")) return "ja";
     if (low) return "en";
   } catch {
     /* ignore */
@@ -44,8 +47,8 @@ function readLocale(): Locale {
 type Dictionary = Record<string, string>;
 
 // Chinese source strings are the keys, so the default locale needs no
-// dictionary at all. English and Traditional Chinese dictionaries are split
-// into async chunks and loaded only when that locale is selected.
+// dictionary at all. English, Japanese and Traditional Chinese dictionaries are
+// split into async chunks and loaded only when that locale is selected.
 const dictionaries: Partial<Record<Exclude<Locale, "zh">, Dictionary>> = {};
 const dictionaryLoads: Partial<Record<Exclude<Locale, "zh">, Promise<Dictionary>>> = {};
 const localeVersion = ref(0);
@@ -57,7 +60,9 @@ async function loadDictionary(code: Exclude<Locale, "zh">): Promise<Dictionary |
     pending =
       code === "en"
         ? import("./locales/en.ts").then((m) => m.en)
-        : import("./locales/zh_tw.ts").then((m) => m.zhTW);
+        : code === "ja"
+          ? import("./locales/ja.ts").then((m) => m.ja)
+          : import("./locales/zh_tw.ts").then((m) => m.zhTW);
     dictionaryLoads[code] = pending;
   }
   try {
@@ -84,6 +89,7 @@ export function t(zh: string, vars?: Record<string, string | number>): string {
   void localeVersion.value;
   let s = zh;
   if (locale.value === "en") s = dictionaries.en?.[zh] || zh;
+  else if (locale.value === "ja") s = dictionaries.ja?.[zh] || zh;
   else if (locale.value === "zh-TW") s = dictionaries["zh-TW"]?.[zh] || zh;
   if (vars) {
     for (const k of Object.keys(vars)) {
@@ -106,6 +112,10 @@ export function setLocale(next: Locale): Promise<void> {
 
 export function toggleLocale(): Promise<void> {
   return setLocale(locale.value === "zh" ? "en" : "zh");
+}
+
+export function localeAcceptLanguage(code: Locale): string {
+  return localeHtmlLang(code);
 }
 
 export function initLocale(): Promise<void> {

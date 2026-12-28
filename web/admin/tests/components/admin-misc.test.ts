@@ -46,6 +46,9 @@ describe("i18n helpers", () => {
     await setLocale("en");
     await initLocale();
     expect(document.documentElement.lang).toBe("en");
+    await setLocale("ja");
+    expect(document.documentElement.lang).toBe("ja");
+    expect(t("游戏库")).toBe("ゲームライブラリ");
   });
 });
 
@@ -61,6 +64,13 @@ describe("api helper edge cases", () => {
     const customInit = fetchMock.mock.calls[1][1] as RequestInit;
     expect((customInit.headers as Headers).get("X-Test")).toBe("1");
     expect((customInit.headers as Headers).get("Content-Type")).toBe("application/json");
+
+    await setLocale("ja");
+    fetchMock.mockResolvedValueOnce(new Response("", { status: 200 }));
+    await api("/empty-ja");
+    const jaInit = fetchMock.mock.calls[2][1] as RequestInit;
+    expect((jaInit.headers as Headers).get("Accept-Language")).toBe("ja");
+    await setLocale("zh");
   });
 
   it("returns null user status and preserves defaults when fields are missing", async () => {

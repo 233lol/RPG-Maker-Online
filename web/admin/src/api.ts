@@ -1,5 +1,5 @@
 import { reactive } from "vue";
-import { locale, t } from "./i18n";
+import { locale, localeAcceptLanguage, t } from "./i18n";
 import type { User } from "./types";
 
 export const auth = reactive({
@@ -41,7 +41,7 @@ type ApiOptions = Omit<RequestInit, "body"> & { body?: any };
 
 export async function api<T>(path: string, opts: ApiOptions = {}): Promise<T> {
   const headers = new Headers(opts.headers || {});
-  headers.set("Accept-Language", locale.value === "en" ? "en" : locale.value === "zh-TW" ? "zh-TW" : "zh-CN");
+  headers.set("Accept-Language", localeAcceptLanguage(locale.value));
   let body: BodyInit | undefined = opts.body;
   if (
     body &&

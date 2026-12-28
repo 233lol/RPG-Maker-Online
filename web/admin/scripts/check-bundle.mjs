@@ -42,7 +42,7 @@ const budgets = [
   ["startup JS gzip (entry + vue-vendor)", (entry.gz || 0) + (js.find((e) => /^vue-vendor-/.test(e.name))?.gz || 0), 180 * 1024],
   // Includes lazily loaded route views, locale dictionaries and Element Plus
   // component chunks; startup payload is covered separately below.
-  ["total JS raw", totalJS, 1400 * 1024],
+  ["total JS raw", totalJS, 1600 * 1024],
   // Element Plus base styles plus scoped CSS for the growing admin views.
   ["total CSS raw", totalCSS, 320 * 1024],
 ];

@@ -4,7 +4,7 @@ import { ElMessage } from "element-plus";
 import { api } from "../api";
 import { documentHidden } from "../admin_poll";
 import type { ArchiveUploadJob, ArchiveUploadSession } from "../types";
-import { locale, t } from "../i18n";
+import { locale, localeAcceptLanguage, t } from "../i18n";
 import { sha256Blob } from "../sha256";
 
 export function useGameArchiveUpload(options: { maxBytes: ComputedRef<number>; onCreated: () => Promise<void> | void }) {
@@ -140,7 +140,7 @@ export function useGameArchiveUpload(options: { maxBytes: ComputedRef<number>; o
         if (archiveUploadXhr === xhr) archiveUploadXhr = null;
       };
       xhr.open(method, url);
-      xhr.setRequestHeader("Accept-Language", locale.value === "en" ? "en" : locale.value === "zh-TW" ? "zh-TW" : "zh-CN");
+      xhr.setRequestHeader("Accept-Language", localeAcceptLanguage(locale.value));
       if (headers) {
         for (const [key, value] of Object.entries(headers)) xhr.setRequestHeader(key, value);
       }
