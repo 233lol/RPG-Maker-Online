@@ -350,7 +350,18 @@ func (a *App) pruneOffsiteBackups(ctx context.Context) error {
 	}
 	items := make([]offsiteItem, 0, len(objs))
 	for _, obj := range objs {
-		ts, _, ok := parseAutoBackupName(filepath.Base(obj.Key))
+		name := obj.Key
+		if prefix != "" {
+			if !strings.HasPrefix(name, prefix+"/") {
+				continue
+			}
+			name = strings.TrimPrefix(name, prefix+"/")
+		}
+		// Only direct children of the configured prefix may be pruned.
+		if name == "" || strings.Contains(name, "/") {
+			continue
+		}
+		ts, _, ok := parseAutoBackupName(name)
 		if !ok {
 			continue
 		}

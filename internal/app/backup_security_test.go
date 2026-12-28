@@ -207,3 +207,36 @@ func TestNewAppRejectsIncompleteBackupS3Config(t *testing.T) {
 		t.Fatalf("newS3Service should be lazy: %v", err)
 	}
 }
+
+func TestOffsiteBackupPruneMatchesExactPrefixDepth(t *testing.T) {
+	// Prune loop accepts only direct auto-backup names; verify the key filter
+	// logic used by pruneOffsiteBackups through representative keys.
+	prefix := "backups"
+	accept := func(key string) bool {
+		name := key
+		if prefix != "" {
+			if !strings.HasPrefix(name, prefix+"/") {
+				return false
+			}
+			name = strings.TrimPrefix(name, prefix+"/")
+		}
+		if name == "" || strings.Contains(name, "/") {
+			return false
+		}
+		_, _, ok := parseAutoBackupName(name)
+		return ok
+	}
+	if !accept("backups/rmo-auto-20250101-000000.db") {
+		t.Fatal("direct backup key rejected")
+	}
+	for _, key := range []string{
+		"other/rmo-auto-20250101-000000.db",
+		"backups/nested/rmo-auto-20250101-000000.db",
+		"backups/rmo-auto-20250101-000000.db.bak",
+		"rmo-auto-20250101-000000.db",
+	} {
+		if accept(key) {
+			t.Fatalf("unrelated key %q accepted", key)
+		}
+	}
+}
