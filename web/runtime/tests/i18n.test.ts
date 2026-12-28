@@ -1,5 +1,8 @@
 import test from "node:test";
 import assert from "node:assert/strict";
+import fs from "node:fs";
+import path from "node:path";
+import { fileURLToPath } from "node:url";
 import { en, zh, t, setRuntimeLocale, registerMessageCatalog, detectRuntimeLocale, type MessageKey } from "../src/i18n.ts";
 import { ja } from "../src/i18n_ja.ts";
 import { zh_tw as zhTW } from "../src/i18n_zh_tw.ts";
@@ -20,6 +23,28 @@ test("runtime catalogs stay in sync", () => {
       assert.ok(en[key].length > 0, `empty English message for ${key}`);
       assert.ok(String(catalog[key] ?? "").length > 0, `missing ${name} message for ${key}`);
       assert.deepEqual(placeholders(catalog[key]), placeholders(en[key]), `${name} placeholder mismatch for ${key}`);
+    }
+  }
+});
+
+test("runtime locale source files define no duplicate keys", () => {
+  const dir = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "../src");
+  for (const file of ["i18n.ts", "i18n_ja.ts", "i18n_zh_tw.ts"]) {
+    const source = fs.readFileSync(path.join(dir, file), "utf8");
+    for (const block of source.matchAll(/^(?:export )?const (en|zh|ja|zh_tw)\b[^=\n]*=\s*\{/gm)) {
+      const start = block.index! + block[0].length;
+      const endConst = source.indexOf("\n} as const;", start);
+      const endPlain = source.indexOf("\n};", start);
+      const ends = [endConst, endPlain].filter((index) => index >= 0);
+      const body = source.slice(start, Math.min(...ends));
+      const seen = new Set<string>();
+      const duplicates = new Set<string>();
+      for (const match of body.matchAll(/^  ("(?:\\.|[^"\\])*"|'(?:\\.|[^'\\])*'|[A-Za-z_][\w ]*)\s*:/gm)) {
+        const key = match[1];
+        if (seen.has(key)) duplicates.add(key);
+        seen.add(key);
+      }
+      assert.deepEqual([...duplicates], [], `${file} ${block[1]} contains duplicate catalog keys`);
     }
   }
 });
