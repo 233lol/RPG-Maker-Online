@@ -541,6 +541,8 @@ func (a *App) cancelActiveJobsForRestore() {
 	for _, job := range archiveJobs {
 		job.cancelJob()
 	}
+	a.cancelAllGameScanJobs()
+	a.cancelAllGameHealthJobs()
 }
 
 func (a *App) waitBackgroundJobsForRestore(timeout time.Duration) bool {
@@ -582,6 +584,9 @@ func (a *App) clearRuntimeJobsAfterRestore() {
 	a.archiveUploadMu.Unlock()
 
 	a.cancelAllGameScanJobs()
+	a.healthJobsMu.Lock()
+	a.healthJobs = map[string]*gameHealthJob{}
+	a.healthJobsMu.Unlock()
 }
 
 func schemaColumns(ctx context.Context, q interface {

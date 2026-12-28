@@ -1,6 +1,7 @@
 package app
 
 import (
+	"context"
 	"net/http"
 	"sort"
 	"strings"
@@ -23,8 +24,9 @@ type GameHealthJob struct {
 }
 
 type gameHealthJob struct {
-	mu sync.Mutex
-	p  GameHealthJob
+	mu     sync.Mutex
+	p      GameHealthJob
+	cancel context.CancelFunc
 }
 
 func (j *gameHealthJob) snapshot() GameHealthJob {
@@ -68,7 +70,8 @@ func (a *App) startGameHealthJob() GameHealthJob {
 		}
 	}
 	id := randomToken(9)
-	job := &gameHealthJob{p: GameHealthJob{ID: id, Status: "running", StartedAt: now()}}
+	ctx, cancel := context.WithCancel(context.Background())
+	job := &gameHealthJob{p: GameHealthJob{ID: id, Status: "running", StartedAt: now()}, cancel: cancel}
 	if a.healthJobs == nil {
 		a.healthJobs = map[string]*gameHealthJob{}
 	}
@@ -77,7 +80,11 @@ func (a *App) startGameHealthJob() GameHealthJob {
 	a.healthJobsMu.Unlock()
 
 	a.startBackgroundJob(func() {
-		results, failed := a.runAllGameHealthChecks()
+		defer cancel()
+		results, failed := a.runAllGameHealthChecksContext(ctx)
+		if ctx.Err() != nil {
+			return
+		}
 		job.mu.Lock()
 		job.p.Status = "done"
 		job.p.Checked = len(results)
@@ -87,6 +94,23 @@ func (a *App) startGameHealthJob() GameHealthJob {
 		job.mu.Unlock()
 	})
 	return job.snapshot()
+}
+
+func (a *App) cancelAllGameHealthJobs() {
+	a.healthJobsMu.Lock()
+	jobs := make([]*gameHealthJob, 0, len(a.healthJobs))
+	for _, job := range a.healthJobs {
+		jobs = append(jobs, job)
+	}
+	a.healthJobsMu.Unlock()
+	for _, job := range jobs {
+		job.mu.Lock()
+		cancel := job.cancel
+		job.mu.Unlock()
+		if cancel != nil {
+			cancel()
+		}
+	}
 }
 
 func (a *App) getGameHealthJob(id string) (GameHealthJob, bool) {

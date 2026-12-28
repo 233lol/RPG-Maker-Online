@@ -44,3 +44,18 @@ func TestGameHealthCheckJob(t *testing.T) {
 	}
 	res.Body.Close()
 }
+
+func TestCancelAllGameHealthJobsCancelsContexts(t *testing.T) {
+	env := newTestEnv(t)
+	canceled := make(chan struct{}, 1)
+	job := &gameHealthJob{cancel: func() { canceled <- struct{}{} }}
+	env.app.healthJobsMu.Lock()
+	env.app.healthJobs = map[string]*gameHealthJob{"a": job}
+	env.app.healthJobsMu.Unlock()
+	env.app.cancelAllGameHealthJobs()
+	select {
+	case <-canceled:
+	case <-time.After(time.Second):
+		t.Fatal("health job context was not canceled")
+	}
+}

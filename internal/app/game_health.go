@@ -214,7 +214,14 @@ func (a *App) handleAdminGameHealthCheck(w http.ResponseWriter, r *http.Request,
 // runAllGameHealthChecks checks every registered game (bounded concurrency)
 // and returns the refreshed health map plus the failure count.
 func (a *App) runAllGameHealthChecks() (map[int64]GameHealth, int) {
+	return a.runAllGameHealthChecksContext(context.Background())
+}
+
+func (a *App) runAllGameHealthChecksContext(parent context.Context) (map[int64]GameHealth, int) {
 	results := map[int64]GameHealth{}
+	if parent.Err() != nil {
+		return results, 0
+	}
 	games, err := a.store.ListGames(true)
 	if err != nil {
 		return results, 0
@@ -224,12 +231,15 @@ func (a *App) runAllGameHealthChecks() (map[int64]GameHealth, int) {
 	var wg sync.WaitGroup
 	var mu sync.Mutex
 	for _, g := range games {
+		if parent.Err() != nil {
+			break
+		}
 		wg.Add(1)
 		sem <- struct{}{}
 		go func(g Game) {
 			defer wg.Done()
 			defer func() { <-sem }()
-			ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+			ctx, cancel := context.WithTimeout(parent, 10*time.Second)
 			defer cancel()
 			h := a.checkAndRecordGameHealth(ctx, g)
 			mu.Lock()
