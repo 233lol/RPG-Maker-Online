@@ -24,6 +24,8 @@ export function reasonLabel(reason: string): string {
       return t("历史恢复");
     case "snapshot":
       return t("快照回滚");
+    case "edit":
+      return t("字段编辑");
     default:
       return reason || t("保存");
   }

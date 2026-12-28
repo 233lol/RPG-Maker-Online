@@ -359,6 +359,18 @@ export interface SaveMeta {
   unparsed?: boolean;
 }
 
+export interface SaveInspectResponse {
+  name: string;
+  version: number;
+  size: number;
+  format: "json" | "text" | "binary" | string;
+  editable: boolean;
+  document?: unknown;
+  text?: string;
+  truncated?: boolean;
+  hex_preview?: string;
+}
+
 export interface SaveSummary {
   kind?: string;
   slot?: number;

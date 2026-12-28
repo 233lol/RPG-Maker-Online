@@ -65,6 +65,8 @@
 | GET | `/api/v1/games/{id}/saves/export?ids=` | 导出指定存档为 zip |
 | POST | `/api/v1/games/{id}/saves/batch-delete` | 批量删除存档 |
 | DELETE | `/api/v1/games/{id}/saves/{sid}` | 软删除单个存档（保留历史版本） |
+| GET | `/api/v1/games/{id}/saves/{sid}/inspect` | 解码查看存档内容（JsonEx 返回结构化 `document`，否则只读文本/十六进制预览） |
+| POST | `/api/v1/games/{id}/saves/{sid}/edit` | 轻量编辑 JsonEx 存档标量字段（`{path, value, version}`，版本不匹配返回 409，生成新版本并保留历史） |
 | GET | `/api/v1/games/{id}/saves/{sid}/download` | 下载当前存档内容 |
 | GET | `/api/v1/games/{id}/saves/{sid}/revisions` | 历史版本列表 |
 | GET | `/api/v1/games/{id}/saves/{sid}/revisions/{version}/download` | 下载指定历史版本 |

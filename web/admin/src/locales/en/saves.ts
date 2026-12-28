@@ -103,6 +103,7 @@ export const enSaves: Record<string, string> = {
   原目录导入: "Local folder import",
   历史恢复: "Revision restore",
   快照回滚: "Snapshot rollback",
+  字段编辑: "Field edit",
   "{n} 个云端存档": "{n} cloud saves",
   "玩家可以查看游戏库、运行游戏并管理自己的存档；管理员还可以扫描 / 登记游戏、编辑游戏信息和管理用户。":
     "Players can browse the library, play games and manage their own saves; admins can also scan/register games, edit game info and manage users.",

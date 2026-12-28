@@ -92,6 +92,10 @@ func (a *App) handleSaves(w http.ResponseWriter, r *http.Request, gameID int64, 
 		a.saveRevisionDiff(w, r, u, game, gameID, f)
 	case parts[1] == "download" && r.Method == http.MethodGet:
 		a.sendSaveDownload(w, r, f.Name, f.Data, f.SHA256, f.UpdatedAt)
+	case parts[1] == "inspect" && len(parts) == 2 && r.Method == http.MethodGet:
+		a.handleSaveInspect(w, r, u, game, f)
+	case parts[1] == "edit" && len(parts) == 2 && (r.Method == http.MethodPost || r.Method == http.MethodPatch):
+		a.handleSaveEdit(w, r, u, game, f)
 	case parts[1] == "revisions" && len(parts) == 2 && r.Method == http.MethodGet:
 		revs, err := a.store.ListRevisions(f.ID)
 		if err != nil {

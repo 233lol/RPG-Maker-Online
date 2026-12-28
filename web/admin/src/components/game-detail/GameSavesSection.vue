@@ -8,6 +8,7 @@ import type { GameDetail, Revision, SaveMeta } from "../../types";
 import { t } from "../../i18n";
 import { formatBytes, formatDateTime } from "../../format";
 import { reasonLabel, saveSummary, slotLabel } from "../../save_labels";
+import SaveInspectDialog from "./SaveInspectDialog.vue";
 
 const props = defineProps<{ id: number; detail: GameDetail }>();
 const emit = defineEmits<{
@@ -140,6 +141,14 @@ async function deleteSave(s: SaveMeta) {
   } finally {
     deletingId.value = null;
   }
+}
+
+const inspectVisible = ref(false);
+const inspectSave = ref<SaveMeta | null>(null);
+
+function openInspect(s: SaveMeta) {
+  inspectSave.value = s;
+  inspectVisible.value = true;
 }
 
 const historyVisible = ref(false);
@@ -312,8 +321,11 @@ async function restoreRevision(rev: Revision) {
       <el-table-column :label="t('更新时间')" width="175">
         <template #default="{ row }">{{ formatDateTime(row.updated_at) }}</template>
       </el-table-column>
-      <el-table-column :label="t('操作')" width="230" fixed="right">
+      <el-table-column :label="t('操作')" width="310" fixed="right">
         <template #default="{ row }">
+          <el-button link type="primary" :disabled="row.deleted" @click="openInspect(row)">
+            {{ t("查看/编辑") }}
+          </el-button>
           <el-button link type="primary" :disabled="row.deleted" @click="downloadSave(row)">
             <el-icon><Download /></el-icon>{{ t("下载") }}
           </el-button>
@@ -342,6 +354,8 @@ async function restoreRevision(rev: Revision) {
       <div class="big">{{ t("还没有云端存档") }}</div>
       <p>{{ t("点击“开始游戏”进入游戏并保存一次，存档就会自动同步到这里。也可以导入桌面版的原始存档文件。") }}</p>
     </div>
+
+    <SaveInspectDialog v-if="inspectSave" v-model="inspectVisible" :id="id" :save="inspectSave" @changed="emit('changed')" />
 
     <el-dialog v-model="historyVisible" :title="`${t('历史版本')} · ${historyFile?.name || ''}`" width="min(760px, 94vw)" append-to-body>
       <div v-loading="historyLoading" class="history-body">

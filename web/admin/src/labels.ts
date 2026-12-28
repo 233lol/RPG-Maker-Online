@@ -56,6 +56,7 @@ const actionLabels: Record<string, string> = {
   save_export: "导出存档",
   save_delete: "删除存档",
   save_restore: "恢复历史版本",
+  save_edit: "编辑存档字段",
   snapshot_create: "创建快照",
   snapshot_import: "导入快照",
   snapshot_restore: "回滚快照",
