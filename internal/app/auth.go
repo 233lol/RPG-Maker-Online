@@ -133,8 +133,29 @@ func writeError(w http.ResponseWriter, status int, msg string) {
 }
 
 func readJSON(r *http.Request, v any) error {
-	dec := json.NewDecoder(io.LimitReader(r.Body, 1<<20))
+	return readJSONLimit(r, v, 1<<20)
+}
+
+func readJSONLimit(r *http.Request, v any, limit int64) error {
+	if limit <= 0 {
+		limit = 1 << 20
+	}
+	dec := json.NewDecoder(io.LimitReader(r.Body, limit))
 	return dec.Decode(v)
+}
+
+func storageRequestBodyLimit(l StorageLimits) int64 {
+	// JSON escaping can expand stored values; allow a generous multiple of the
+	// logical storage total while keeping the request bounded.
+	limit := int64(l.MaxTotalBytes)*8 + int64(l.MaxValueBytes)*4 + 1<<20
+	if limit < 4<<20 {
+		limit = 4 << 20
+	}
+	const maxLimit = 64 << 20
+	if limit > maxLimit {
+		limit = maxLimit
+	}
+	return limit
 }
 
 func bearerOrCookie(r *http.Request) string {

@@ -216,7 +216,7 @@ func (a *App) handleRuntimeAPI(w http.ResponseWriter, r *http.Request, g Game) {
 			var req struct {
 				Changes []StorageChange `json:"changes"`
 			}
-			if err := readJSON(r, &req); err != nil {
+			if err := readJSONLimit(r, &req, storageRequestBodyLimit(a.store.StorageLimits())); err != nil {
 				writeError(w, 400, "请求格式错误")
 				return
 			}

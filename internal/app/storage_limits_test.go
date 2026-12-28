@@ -3,6 +3,7 @@ package app
 import (
 	"encoding/json"
 	"errors"
+	"net/http"
 	"strings"
 	"testing"
 )
@@ -69,6 +70,30 @@ func TestConfigurableStorageLimits(t *testing.T) {
 	if boot.StorageUsage == nil || boot.StorageUsage.Count != 1 || boot.StorageUsage.Bytes != 5 {
 		t.Fatalf("boot storageUsage = %+v", boot.StorageUsage)
 	}
+}
+
+func TestRuntimeStorageAcceptsBatchesOverOneMiB(t *testing.T) {
+	env := newTestEnv(t)
+	env.setupAndRegister()
+	_, rt := env.launchRuntime()
+	host := env.game.Key + ".localhost"
+	cookies := []*http.Cookie{rt}
+	changes := make([]map[string]any, 0, 7)
+	value := strings.Repeat("x", 200<<10)
+	for i := 0; i < 7; i++ {
+		changes = append(changes, map[string]any{"key": "ls:big" + string(rune('a'+i)), "value": value, "base_version": 0})
+	}
+	res := env.request(http.MethodPost, host, "/_rmo/api/storage", jsonBody(t, map[string]any{"changes": changes}), cookies,
+		map[string]string{"Content-Type": "application/json", "Origin": "http://" + host})
+	if res.StatusCode != 200 {
+		t.Fatalf("large storage batch status=%d body=%s", res.StatusCode, readBody(t, res))
+	}
+	res.Body.Close()
+	res = env.request(http.MethodGet, host, "/_rmo/api/storage", nil, cookies, nil)
+	if res.StatusCode != 200 {
+		t.Fatalf("list storage status=%d", res.StatusCode)
+	}
+	defer res.Body.Close()
 }
 
 func TestStorageLimitErrorLocalization(t *testing.T) {
