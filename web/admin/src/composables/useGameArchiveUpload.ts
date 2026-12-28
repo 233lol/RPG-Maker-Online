@@ -19,7 +19,8 @@ export function useGameArchiveUpload(options: { maxBytes: ComputedRef<number>; o
 
   const archiveInput = ref<HTMLInputElement | null>(null);
   const archiveUpload = ref<ArchiveUploadState | null>(null);
-  const archiveCancelled = ref(false);
+  let archiveGeneration = 0;
+  let archiveUploadXhr: XMLHttpRequest | null = null;
   const archiveBusy = computed(() => {
     const p = archiveUpload.value?.phase;
     return p === "hashing" || p === "uploading" || p === "converting";
@@ -121,6 +122,10 @@ export function useGameArchiveUpload(options: { maxBytes: ComputedRef<number>; o
   ): Promise<{ status: number; data: T | null }> {
     return new Promise((resolve, reject) => {
       const xhr = new XMLHttpRequest();
+      archiveUploadXhr = xhr;
+      const clear = () => {
+        if (archiveUploadXhr === xhr) archiveUploadXhr = null;
+      };
       xhr.open(method, url);
       xhr.setRequestHeader("Accept-Language", locale.value === "en" ? "en" : "zh-CN");
       if (headers) {
@@ -131,8 +136,16 @@ export function useGameArchiveUpload(options: { maxBytes: ComputedRef<number>; o
           if (ev.lengthComputable && ev.total > 0) onUploadProgress(ev.loaded, ev.total);
         };
       }
-      xhr.onerror = () => reject(new Error(t("无法连接服务器，请检查网络或服务是否运行")));
+      xhr.onerror = () => {
+        clear();
+        reject(new Error(t("无法连接服务器，请检查网络或服务是否运行")));
+      };
+      xhr.onabort = () => {
+        clear();
+        reject(new Error(t("已取消上传")));
+      };
       xhr.onload = () => {
+        clear();
         let data: T | null;
         try {
           data = xhr.responseText ? (JSON.parse(xhr.responseText) as T) : null;
@@ -155,9 +168,11 @@ export function useGameArchiveUpload(options: { maxBytes: ComputedRef<number>; o
   async function uploadArchiveResumable(
     file: File,
     expectedSha256: string,
+    generation: number,
     onProgress: (percent: number) => void,
     onSession: (id: string) => void
   ): Promise<{ job: ArchiveUploadJob }> {
+    const cancelled = () => generation !== archiveGeneration;
     let session: ArchiveUploadSession | null = null;
     const saved = loadArchiveUploadSession(file);
     if (saved) {
@@ -190,7 +205,7 @@ export function useGameArchiveUpload(options: { maxBytes: ComputedRef<number>; o
     report(offset);
     let failures = 0;
     while (offset < file.size) {
-      if (archiveCancelled.value) throw new Error(t("已取消上传"));
+      if (cancelled()) throw new Error(t("已取消上传"));
       const end = Math.min(file.size, offset + ARCHIVE_UPLOAD_CHUNK_SIZE);
       const chunk = file.slice(offset, end);
       try {
@@ -221,9 +236,11 @@ export function useGameArchiveUpload(options: { maxBytes: ComputedRef<number>; o
         failures = 0;
         report(offset);
       } catch (e) {
+        if (cancelled()) throw new Error(t("已取消上传"));
         failures++;
         if (failures > 3) throw e;
         await new Promise((resolve) => window.setTimeout(resolve, 1000 * failures));
+        if (cancelled()) throw new Error(t("已取消上传"));
         try {
           const latest = await xhrRequest<{ upload: ArchiveUploadSession }>(
             "GET",
@@ -241,7 +258,7 @@ export function useGameArchiveUpload(options: { maxBytes: ComputedRef<number>; o
         }
       }
     }
-    if (archiveCancelled.value) throw new Error(t("已取消上传"));
+    if (cancelled()) throw new Error(t("已取消上传"));
     const complete = await xhrRequest<{ job: ArchiveUploadJob }>(
       "POST",
       `/api/v1/admin/games/upload/sessions/${encodeURIComponent(session.id)}/complete`
@@ -289,18 +306,20 @@ export function useGameArchiveUpload(options: { maxBytes: ComputedRef<number>; o
     const file = input.files?.[0];
     input.value = "";
     if (!file) return;
+    const generation = ++archiveGeneration;
+    archiveUploadXhr?.abort();
+    archiveUploadXhr = null;
+    stopArchivePolling();
     if (file.size > maxBytes.value) {
       const msg = t("上传文件过大");
       archiveUpload.value = { filename: file.name, phase: "failed", uploadPercent: 0, job: null, error: msg };
       ElMessage.error(msg);
       return;
     }
-    stopArchivePolling();
-    archiveCancelled.value = false;
     archiveUpload.value = { filename: file.name, phase: "hashing", uploadPercent: 0, job: null };
     try {
       const checksum = await sha256Blob(file);
-      if (archiveCancelled.value) {
+      if (generation !== archiveGeneration) {
         archiveUpload.value = null;
         return;
       }
@@ -308,24 +327,24 @@ export function useGameArchiveUpload(options: { maxBytes: ComputedRef<number>; o
       const res = await uploadArchiveResumable(
         file,
         checksum,
+        generation,
         (pct) => {
+          if (generation !== archiveGeneration) return;
           const cur = archiveUpload.value;
           if (cur && cur.phase === "uploading") archiveUpload.value = { ...cur, uploadPercent: pct };
         },
         (id) => {
+          if (generation !== archiveGeneration) return;
           const cur = archiveUpload.value;
           if (cur && cur.phase === "uploading") archiveUpload.value = { ...cur, sessionId: id };
         }
       );
-      if (archiveCancelled.value) return;
+      if (generation !== archiveGeneration) return;
       archiveUpload.value = { filename: res.job.filename, phase: "converting", uploadPercent: 100, job: res.job };
       startArchivePolling(res.job.id);
       void pollArchiveJob(res.job.id);
     } catch (e: any) {
-      if (archiveCancelled.value) {
-        archiveUpload.value = null;
-        return;
-      }
+      if (generation !== archiveGeneration) return;
       const msg = e?.message || t("上传压缩包失败");
       archiveUpload.value = { filename: file.name, phase: "failed", uploadPercent: 0, job: null, error: msg };
       ElMessage.error(msg);
@@ -335,7 +354,9 @@ export function useGameArchiveUpload(options: { maxBytes: ComputedRef<number>; o
   async function cancelArchiveUpload() {
     const cur = archiveUpload.value;
     if (!cur || (cur.phase !== "uploading" && cur.phase !== "hashing")) return;
-    archiveCancelled.value = true;
+    archiveGeneration++;
+    archiveUploadXhr?.abort();
+    archiveUploadXhr = null;
     clearArchiveUploadSession();
     archiveUpload.value = null;
     if (cur.sessionId) {
@@ -347,7 +368,12 @@ export function useGameArchiveUpload(options: { maxBytes: ComputedRef<number>; o
     }
   }
 
-  onUnmounted(stopArchivePolling);
+  onUnmounted(() => {
+    archiveGeneration++;
+    archiveUploadXhr?.abort();
+    archiveUploadXhr = null;
+    stopArchivePolling();
+  });
 
   return {
     archiveInput,
