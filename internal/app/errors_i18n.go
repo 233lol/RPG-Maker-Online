@@ -145,6 +145,7 @@ var errorTranslations = map[string]string{
 	`读取日志失败`:                                `Failed to load logs`,
 	`读取上传内容失败`:                              `Failed to read uploaded content`,
 	`读取审计日志失败`:                              `Failed to load audit log`,
+	`读取事件流失败`:                               `Failed to load event stream`,
 	`读取数据库备份失败`:                             `Failed to read database backup`,
 	`读取用户失败`:                                `Failed to load users`,
 	`读取游玩统计失败`:                              `Failed to load playtime stats`,

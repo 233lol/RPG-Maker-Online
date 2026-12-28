@@ -61,6 +61,8 @@ func (a *App) apiAdmin(w http.ResponseWriter, r *http.Request) {
 		a.handleAdminStorageBackends(w, r, u, strings.Trim(strings.TrimPrefix(rest, "storage-backends"), "/"))
 	case rest == "audit" && r.Method == http.MethodGet:
 		a.handleAdminAudit(w, r)
+	case rest == "events/stream" && r.Method == http.MethodGet:
+		a.handleAdminEventStream(w, r)
 	case rest == "overview":
 		a.handleAdminOverview(w, r)
 	case rest == "tasks" && r.Method == http.MethodGet:

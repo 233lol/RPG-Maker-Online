@@ -389,6 +389,27 @@ export interface ManagerSession {
   current: boolean;
 }
 
+export interface StreamEvent {
+  source: "audit" | "runtime";
+  id: number;
+  type: string;
+  level: string;
+  user_id?: number;
+  username: string;
+  game_id?: number;
+  game_name?: string;
+  message: string;
+  detail?: string;
+  ip?: string;
+  created_at: number;
+}
+
+export interface StreamCursor {
+  created_at: number;
+  source: "audit" | "runtime";
+  id: number;
+}
+
 export interface AuditLog {
   id: number;
   user_id?: number;

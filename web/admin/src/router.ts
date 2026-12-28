@@ -11,6 +11,7 @@ const AdminGamesView = () => import("./views/AdminGamesView.vue");
 const AdminUsersView = () => import("./views/AdminUsersView.vue");
 const AdminGroupsView = () => import("./views/AdminGroupsView.vue");
 const AdminAuditView = () => import("./views/AdminAuditView.vue");
+const AdminEventStreamView = () => import("./views/AdminEventStreamView.vue");
 const StatsView = () => import("./views/StatsView.vue");
 const AdminUserSavesView = () => import("./views/AdminUserSavesView.vue");
 const AdminOverviewView = () => import("./views/AdminOverviewView.vue");
@@ -46,6 +47,7 @@ const router = createRouter({
       meta: { auth: true, admin: true, title: "用户存档" },
     },
     { path: "/admin/audit", name: "admin-audit", component: AdminAuditView, meta: { auth: true, admin: true, title: "审计日志" } },
+    { path: "/admin/events", name: "admin-events", component: AdminEventStreamView, meta: { auth: true, admin: true, title: "事件流" } },
     { path: "/:pathMatch(.*)*", redirect: "/library" },
   ],
 });

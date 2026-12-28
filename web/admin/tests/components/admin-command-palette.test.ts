@@ -204,7 +204,8 @@ describe("CommandPalette extended interactions", () => {
     expect(wrapper.text()).toContain("用户分组");
     expect(wrapper.text()).toContain("存储后端");
     expect(wrapper.text()).toContain("审计日志");
-    expect(wrapper.findAll(".palette-item").length).toBe(10);
+    expect(wrapper.text()).toContain("事件流");
+    expect(wrapper.findAll(".palette-item").length).toBe(11);
 
     // Searching the path hint finds an admin page.
     const input = wrapper.find("input");

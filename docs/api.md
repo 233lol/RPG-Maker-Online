@@ -129,6 +129,7 @@
 | GET | `/api/v1/admin/overview` | 管理概览：计数、热门游戏、最近审计、备份状态 |
 | GET | `/api/v1/admin/info` | 服务/版本/存储配置信息 |
 | GET | `/api/v1/admin/audit?limit=&before_id=` | 审计日志（最新 5000 条内） |
+| GET | `/api/v1/admin/events/stream?limit=&source=&game_id=&user_id=&q=&before_at=&before_source=&before_id=` | 合并审计日志与游戏运行诊断的事件流（支持来源/游戏/用户/关键词筛选与游标分页，返回 `events`、`has_more`、`next`） |
 | GET | `/api/v1/admin/stats/playtime?days=` | 全站按天游玩统计 |
 | GET | `/api/v1/admin/backup` | 下载在线备份（配置了备份加密密钥时自动加密） |
 | POST | `/api/v1/admin/restore` | 上传备份恢复数据库（multipart，支持加密 `RMOBACKUP1` 与旧版明文备份） |
