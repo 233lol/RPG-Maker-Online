@@ -28,6 +28,8 @@ const error = ref("");
 const refreshError = ref("");
 let loadSeq = 0;
 const activeTab = ref<"overview" | "dlsite">("overview");
+const tabOverview = ref<HTMLButtonElement | null>(null);
+const tabDlsite = ref<HTMLButtonElement | null>(null);
 const iconFailed = ref(false);
 const coverInput = ref<HTMLInputElement | null>(null);
 const coverUploading = ref(false);
@@ -65,6 +67,15 @@ watch(
 
 function openTagFilter(key: string) {
   void router.push({ path: "/library", query: { tag: key } });
+}
+
+function onTabKeydown(event: KeyboardEvent, current: "overview" | "dlsite") {
+  if (!["ArrowLeft", "ArrowRight", "Home", "End"].includes(event.key)) return;
+  event.preventDefault();
+  if (event.key === "Home") activeTab.value = "overview";
+  else if (event.key === "End") activeTab.value = "dlsite";
+  else activeTab.value = current === "overview" ? "dlsite" : "overview";
+  (activeTab.value === "overview" ? tabOverview : tabDlsite).value?.focus();
 }
 
 async function toggleFavorite() {
@@ -359,30 +370,54 @@ function retryDiff() {
 
       <div v-if="detail.source_page" class="detail-tabs panel" role="tablist" :aria-label="t('页面切换')">
         <button
+          id="detail-tab-overview"
+          ref="tabOverview"
           type="button"
           class="detail-tab"
           role="tab"
+          :tabindex="activeTab === 'overview' ? 0 : -1"
+          aria-controls="detail-panel-overview"
           :class="{ active: activeTab === 'overview' }"
           :aria-selected="activeTab === 'overview'"
           @click="activeTab = 'overview'"
+          @keydown="onTabKeydown($event, 'overview')"
         >
           {{ t("游戏详情") }}
         </button>
         <button
+          id="detail-tab-dlsite"
+          ref="tabDlsite"
           type="button"
           class="detail-tab"
           role="tab"
+          :tabindex="activeTab === 'dlsite' ? 0 : -1"
+          aria-controls="detail-panel-dlsite"
           :class="{ active: activeTab === 'dlsite' }"
           :aria-selected="activeTab === 'dlsite'"
           @click="activeTab = 'dlsite'"
+          @keydown="onTabKeydown($event, 'dlsite')"
         >
           {{ t("DLsite 页面") }}
         </button>
       </div>
 
-      <GameDlsiteSection v-if="activeTab === 'dlsite' && detail.source_page" :detail="detail" @tag-click="openTagFilter" />
+      <div
+        v-if="activeTab === 'dlsite' && detail.source_page"
+        id="detail-panel-dlsite"
+        class="detail-tab-panel"
+        role="tabpanel"
+        aria-labelledby="detail-tab-dlsite"
+      >
+        <GameDlsiteSection :detail="detail" @tag-click="openTagFilter" />
+      </div>
 
-      <template v-if="activeTab === 'overview'">
+      <div
+        v-if="activeTab === 'overview'"
+        id="detail-panel-overview"
+        class="detail-tab-panel"
+        role="tabpanel"
+        aria-labelledby="detail-tab-overview"
+      >
         <GameSavesSection :id="id" :detail="detail" @changed="load(true)" @compare="openDiff" />
 
         <GameSnapshotsSection :id="id" :detail="detail" @changed="load(true)" @compare="openDiff" />
@@ -394,7 +429,7 @@ function retryDiff() {
         <GameContentSection :id="id" :detail="detail" @changed="load(true)" />
 
         <GameAdminSection :id="id" :detail="detail" @changed="load(true)" />
-      </template>
+      </div>
     </template>
 
     <el-dialog v-model="diffVisible" :title="`${t('存档对比')} · ${diffTitle}`" width="min(860px, 96vw)" append-to-body>
@@ -447,108 +482,94 @@ function retryDiff() {
       </template>
     </el-dialog>
 
-    <Teleport to="body">
-      <div v-if="editVisible" class="edit-modal-overlay" @mousedown.self="editVisible = false">
-        <div class="edit-modal el-dialog" role="dialog" aria-modal="true" :aria-label="t('编辑游戏信息')">
-          <div class="edit-modal-header el-dialog__header">
-            <span class="el-dialog__title">{{ t("编辑游戏信息") }}</span>
-            <button type="button" class="edit-modal-close" :aria-label="t('关闭')" @click="editVisible = false">×</button>
-          </div>
-          <div class="edit-modal-body el-dialog__body">
-            <el-form label-position="top">
-              <el-form-item :label="t('游戏封面（PNG / JPEG / GIF / WebP，最大 2 MB）')">
-                <div class="cover-edit-row">
-                  <div class="cover-edit-preview">
-                    <img
-                      v-if="detail?.has_icon && !iconFailed"
-                      :src="`/api/v1/games/${id}/icon?v=${coverStamp}`"
-                      alt=""
-                      @error="iconFailed = true"
-                    />
-                    <span v-else>{{ t("暂无封面") }}</span>
-                  </div>
-                  <div class="cover-edit-actions">
-                    <input
-                      ref="coverInput"
-                      type="file"
-                      accept="image/png,image/jpeg,image/gif,image/webp"
-                      class="hidden-input"
-                      @change="onCoverSelected"
-                    />
-                    <div class="cover-edit-buttons">
-                      <el-button size="small" :loading="coverUploading" @click="pickCover">{{ t("上传封面") }}</el-button>
-                      <el-button
-                        v-if="detail?.custom_cover"
-                        size="small"
-                        type="danger"
-                        plain
-                        :loading="coverUploading"
-                        @click="removeCover"
-                        >{{ t("移除自定义封面") }}</el-button
-                      >
-                    </div>
-                    <span class="cover-edit-hint">{{
-                      detail?.custom_cover ? t("当前使用上传的自定义封面") : t("当前使用游戏原目录图标（如有）")
-                    }}</span>
-                  </div>
-                </div>
-              </el-form-item>
-              <el-form-item :label="t('元数据链接（bgm.tv / DLsite）')">
-                <div class="meta-fetch-row">
-                  <el-input
-                    v-model="editForm.sourceUrl"
-                    clearable
-                    placeholder="https://bgm.tv/subject/12345"
-                    @keyup.enter="fetchMetadata"
-                  />
-                  <el-button :loading="metaFetching" @click="fetchMetadata">{{ t("自动获取") }}</el-button>
-                </div>
-                <span class="meta-fetch-hint">{{ t("填入 bgm.tv 或 DLsite 作品页链接自动获取信息，获取后可继续修改再保存") }}</span>
-              </el-form-item>
-              <el-form-item :label="t('显示名称')">
-                <el-input v-model="editForm.name" maxlength="120" show-word-limit />
-              </el-form-item>
-              <div class="meta-two-col">
-                <el-form-item :label="t('制作厂商')">
-                  <el-input v-model="editForm.developer" maxlength="200" :placeholder="t('例如：某社团 / 某工作室')" />
-                </el-form-item>
-                <el-form-item :label="t('发行商')">
-                  <el-input v-model="editForm.publisher" maxlength="200" :placeholder="t('例如：某社团 / 某工作室')" />
-                </el-form-item>
+    <el-dialog
+      v-model="editVisible"
+      :title="t('编辑游戏信息')"
+      width="min(560px, 94vw)"
+      class="game-edit-dialog"
+      append-to-body
+      :close-on-click-modal="!editSaving"
+    >
+      <el-form label-position="top">
+        <el-form-item :label="t('游戏封面（PNG / JPEG / GIF / WebP，最大 2 MB）')">
+          <div class="cover-edit-row">
+            <div class="cover-edit-preview">
+              <img
+                v-if="detail?.has_icon && !iconFailed"
+                :src="`/api/v1/games/${id}/icon?v=${coverStamp}`"
+                alt=""
+                @error="iconFailed = true"
+              />
+              <span v-else>{{ t("暂无封面") }}</span>
+            </div>
+            <div class="cover-edit-actions">
+              <input
+                ref="coverInput"
+                type="file"
+                accept="image/png,image/jpeg,image/gif,image/webp"
+                class="hidden-input"
+                @change="onCoverSelected"
+              />
+              <div class="cover-edit-buttons">
+                <el-button size="small" :loading="coverUploading" @click="pickCover">{{ t("上传封面") }}</el-button>
+                <el-button v-if="detail?.custom_cover" size="small" type="danger" plain :loading="coverUploading" @click="removeCover">{{
+                  t("移除自定义封面")
+                }}</el-button>
               </div>
-              <el-form-item :label="t('发行日期')">
-                <el-input v-model="editForm.releaseDate" maxlength="40" :placeholder="t('例如：2024-05-01')" />
-              </el-form-item>
-              <el-form-item :label="t('简介')">
-                <el-input
-                  v-model="editForm.description"
-                  type="textarea"
-                  :rows="4"
-                  maxlength="2000"
-                  show-word-limit
-                  :placeholder="t('展示在游戏库卡片和详情页上的介绍')"
-                />
-              </el-form-item>
-              <el-form-item :label="t('标签（空格或逗号分隔）')">
-                <el-input v-model="editForm.tags" maxlength="200" :placeholder="t('例如：RPG 奇幻 剧情')" />
-              </el-form-item>
-              <el-form-item :label="t('启用状态')">
-                <div class="enable-switch">
-                  <el-switch v-model="editForm.enabled" />
-                  <span class="enable-switch-text" :class="{ off: !editForm.enabled }">
-                    {{ editForm.enabled ? t("已启用，玩家可以启动") : t("已停用，玩家无法启动") }}
-                  </span>
-                </div>
-              </el-form-item>
-            </el-form>
+              <span class="cover-edit-hint">{{
+                detail?.custom_cover ? t("当前使用上传的自定义封面") : t("当前使用游戏原目录图标（如有）")
+              }}</span>
+            </div>
           </div>
-          <div class="edit-modal-footer el-dialog__footer">
-            <el-button @click="editVisible = false">{{ t("取消") }}</el-button>
-            <el-button type="primary" :loading="editSaving" @click="saveEdit">{{ t("保存") }}</el-button>
+        </el-form-item>
+        <el-form-item :label="t('元数据链接（bgm.tv / DLsite）')">
+          <div class="meta-fetch-row">
+            <el-input v-model="editForm.sourceUrl" clearable placeholder="https://bgm.tv/subject/12345" @keyup.enter="fetchMetadata" />
+            <el-button :loading="metaFetching" @click="fetchMetadata">{{ t("自动获取") }}</el-button>
           </div>
+          <span class="meta-fetch-hint">{{ t("填入 bgm.tv 或 DLsite 作品页链接自动获取信息，获取后可继续修改再保存") }}</span>
+        </el-form-item>
+        <el-form-item :label="t('显示名称')">
+          <el-input v-model="editForm.name" maxlength="120" show-word-limit />
+        </el-form-item>
+        <div class="meta-two-col">
+          <el-form-item :label="t('制作厂商')">
+            <el-input v-model="editForm.developer" maxlength="200" :placeholder="t('例如：某社团 / 某工作室')" />
+          </el-form-item>
+          <el-form-item :label="t('发行商')">
+            <el-input v-model="editForm.publisher" maxlength="200" :placeholder="t('例如：某社团 / 某工作室')" />
+          </el-form-item>
         </div>
-      </div>
-    </Teleport>
+        <el-form-item :label="t('发行日期')">
+          <el-input v-model="editForm.releaseDate" maxlength="40" :placeholder="t('例如：2024-05-01')" />
+        </el-form-item>
+        <el-form-item :label="t('简介')">
+          <el-input
+            v-model="editForm.description"
+            type="textarea"
+            :rows="4"
+            maxlength="2000"
+            show-word-limit
+            :placeholder="t('展示在游戏库卡片和详情页上的介绍')"
+          />
+        </el-form-item>
+        <el-form-item :label="t('标签（空格或逗号分隔）')">
+          <el-input v-model="editForm.tags" maxlength="200" :placeholder="t('例如：RPG 奇幻 剧情')" />
+        </el-form-item>
+        <el-form-item :label="t('启用状态')">
+          <div class="enable-switch">
+            <el-switch v-model="editForm.enabled" :aria-label="t('启用状态')" />
+            <span class="enable-switch-text" :class="{ off: !editForm.enabled }">
+              {{ editForm.enabled ? t("已启用，玩家可以启动") : t("已停用，玩家无法启动") }}
+            </span>
+          </div>
+        </el-form-item>
+      </el-form>
+      <template #footer>
+        <el-button @click="editVisible = false">{{ t("取消") }}</el-button>
+        <el-button type="primary" :loading="editSaving" @click="saveEdit">{{ t("保存") }}</el-button>
+      </template>
+    </el-dialog>
   </div>
 </template>
 
