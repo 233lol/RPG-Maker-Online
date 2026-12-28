@@ -552,9 +552,18 @@ func (a *nodeAgent) httpHandler() http.Handler {
 			if fm.ETag != "" {
 				w.Header().Set("X-Rmo-ETag", fm.ETag)
 			}
-			if length >= 0 {
-				w.Header().Set("Content-Length", strconv.FormatInt(length, 10))
+			start := offset
+			if start < 0 {
+				start = 0
 			}
+			if start > fm.Size {
+				start = fm.Size
+			}
+			remaining := fm.Size - start
+			if length >= 0 && length < remaining {
+				remaining = length
+			}
+			w.Header().Set("Content-Length", strconv.FormatInt(remaining, 10))
 		}
 		w.WriteHeader(http.StatusOK)
 		_, _ = io.Copy(w, body)
@@ -619,11 +628,14 @@ func (a *nodeAgent) httpHandler() http.Handler {
 		defer body.Close()
 		if fm, ok := meta.(nodeproto.FileMeta); ok {
 			w.Header().Set("X-Rmo-Size", strconv.FormatInt(fm.Size, 10))
-			remaining := fm.Size - offset
-			if remaining < 0 {
-				remaining = 0
+			start := offset
+			if start < 0 {
+				start = 0
 			}
-			w.Header().Set("Content-Length", strconv.FormatInt(remaining, 10))
+			if start > fm.Size {
+				start = fm.Size
+			}
+			w.Header().Set("Content-Length", strconv.FormatInt(fm.Size-start, 10))
 		}
 		w.WriteHeader(http.StatusOK)
 		_, _ = io.Copy(w, body)
