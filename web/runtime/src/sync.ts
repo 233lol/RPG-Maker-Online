@@ -2,6 +2,7 @@ import { VirtualFS } from "./vfs";
 import { base64ToBytes, bytesEqual, bytesToBase64, runtimeAcceptLanguage, utf8Decode, utf8Encode } from "./util";
 import { t } from "./i18n";
 import { gzipSync } from "./zlib";
+import { mergeSaveThreeWay } from "./save_merge";
 
 export type SyncState = "synced" | "syncing" | "error" | "conflict" | "auth" | "paused";
 
@@ -10,6 +11,7 @@ export interface ConflictInfo {
   local: Uint8Array | null;
   serverVersion: number;
   serverDeleted: boolean;
+  base?: Uint8Array | null;
 }
 
 export interface SyncSnapshot {
@@ -1157,6 +1159,7 @@ export class Syncer {
         local: this.vfs.files.get(op.name) ?? null,
         serverVersion: info.version ?? 0,
         serverDeleted: info.deleted !== false,
+        base: this.synced.get(op.name)?.bytes ?? null,
       };
       this.conflicts.push(conflict);
       this.invalidateOps(op.name);
@@ -1345,77 +1348,43 @@ export class Syncer {
     const serverBytes = fetched.bytes;
     const serverVersion = fetched.version ?? serverVersionHint;
     if (!serverVersion) return null;
-    const decode = (bytes: Uint8Array): string | null => {
-      let bad = 0;
-      const sample = Math.min(bytes.length, 4096);
-      for (let i = 0; i < sample; i++) {
-        const b = bytes[i];
-        if (b < 9 || (b > 13 && b < 32)) bad++;
-      }
-      if (sample > 0 && bad > sample * 0.02) return null;
-      try {
-        return utf8Decode(bytes);
-      } catch {
-        return null;
-      }
-    };
-    const baseText = decode(base.bytes);
-    const localText = decode(localBytes);
-    const serverText = decode(serverBytes);
-    if (baseText === null || localText === null || serverText === null) return null;
-    if (!baseText.includes("\n")) return null;
-    const newline = baseText.includes("\r\n") ? "\r\n" : "\n";
-    const split = (text: string) => text.split(/\r?\n/);
-    const baseLines = split(baseText);
-    const localLines = split(localText);
-    const serverLines = split(serverText);
-    if (baseLines.length > 5000 || localLines.length > 5000 || serverLines.length > 5000) return null;
-    interface Hunk {
-      start: number;
-      end: number;
-      lines: string[];
-    }
-    const hunkOf = (other: string[]): Hunk | null => {
-      let pre = 0;
-      while (pre < baseLines.length && pre < other.length && baseLines[pre] === other[pre]) pre++;
-      let suf = 0;
-      while (
-        suf < baseLines.length - pre &&
-        suf < other.length - pre &&
-        baseLines[baseLines.length - 1 - suf] === other[other.length - 1 - suf]
-      ) {
-        suf++;
-      }
-      const end = baseLines.length - suf;
-      const lines = other.slice(pre, other.length - suf);
-      if (pre === end && lines.length === 0) return null;
-      return { start: pre, end, lines };
-    };
-    const lh = hunkOf(localLines);
-    const sh = hunkOf(serverLines);
-    if (!lh && !sh) return null;
-    const changes: Hunk[] = [];
-    if (lh) changes.push(lh);
-    if (sh) changes.push(sh);
-    if (lh && sh) {
-      const lIns = lh.start === lh.end;
-      const sIns = sh.start === sh.end;
-      let overlap: boolean;
-      if (lIns && sIns) overlap = lh.start === sh.start;
-      else if (lIns) overlap = lh.start > sh.start && lh.start < sh.end;
-      else if (sIns) overlap = sh.start > lh.start && sh.start < lh.end;
-      else overlap = lh.start < sh.end && sh.start < lh.end;
-      if (overlap) return null;
-    }
-    // Apply changes from bottom to top so earlier offsets stay valid. At the
-    // same start index, apply replacements/deletions before insertions so a
-    // boundary insertion is not swallowed by splice(start, end-start, ...).
-    changes.sort((a, b) => b.start - a.start || b.end - b.start - (a.end - a.start));
-    const merged = baseLines.slice();
-    for (const h of changes) merged.splice(h.start, h.end - h.start, ...h.lines);
-    const mergedText = merged.join(newline);
-    const mergedBytes = utf8Encode(mergedText);
+    if (bytesEqual(base.bytes, localBytes) && bytesEqual(base.bytes, serverBytes)) return null;
+    const mergedBytes = mergeSaveThreeWay(base.bytes, localBytes, serverBytes);
+    if (!mergedBytes) return null;
     return { mergedBytes, serverBytes, serverVersion };
+  }
+
+  /**
+   * Attempts a three-way merge for the first pending conflict using the common
+   * base snapshot. Returns true when the merged result was scheduled for upload.
+   */
+  async resolveMergedConflict(): Promise<boolean> {
+    const c = this.conflicts[0];
+    if (!c || !c.local || c.serverDeleted) return false;
+    const base = c.base || this.synced.get(c.name)?.bytes || null;
+    if (!base || !base.length) return false;
+    let fetched: { bytes: Uint8Array; version: number | null } | null;
+    try {
+      fetched = await this.fetchRemoteFileWithTimeout(c.name);
+    } catch {
+      return false;
+    }
+    if (!fetched || !fetched.bytes.length) return false;
+    const serverVersion = Number(fetched.version ?? c.serverVersion) || 0;
+    const merged = mergeSaveThreeWay(base, c.local, fetched.bytes);
+    if (!merged) return false;
+    this.synced.set(c.name, { version: serverVersion, bytes: fetched.bytes, deleted: false });
+    this.vfs.setLocalFile(c.name, merged);
+    this.conflicts.shift();
+    this.conflicted.delete(c.name);
+    this.forceOps.set(c.name, serverVersion);
+    this.writeJournal(c.name);
+    this.invalidateOps(c.name);
+    if (this.conflicts.length) this.syncConflictState();
+    else this.setState("syncing");
+    this.emit();
+    void this.run();
+    return true;
   }
 
   /** Removes the journal only if the local state still matches what was acknowledged. */

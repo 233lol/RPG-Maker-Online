@@ -621,6 +621,27 @@ export class RuntimeUI {
       for (let i = a.length - suffix; i < Math.min(a.length, a.length - suffix + 2); i++) pushLine("  " + a[i], "ctx");
     };
 
+    const btnMerge = document.createElement("button");
+    btnMerge.className = "ghost";
+    btnMerge.textContent = t("Try three-way merge");
+    btnMerge.disabled = !c.local || !!c.serverDeleted || !(c.base && c.base.length);
+    const mergeStatus = document.createElement("p");
+    mergeStatus.setAttribute("role", "status");
+    btnMerge.addEventListener("click", async () => {
+      if (btnMerge.disabled) return;
+      btnMerge.disabled = true;
+      btnMerge.textContent = t("Merging…");
+      const ok = await this.syncer.resolveMergedConflict();
+      if (ok) {
+        mergeStatus.textContent = t("Merged changes uploaded");
+        this.backdrop.classList.remove("show");
+        return;
+      }
+      mergeStatus.textContent = t("Three-way merge failed (overlapping changes or binary save)");
+      btnMerge.textContent = t("Try three-way merge");
+      btnMerge.disabled = false;
+    });
+
     const btnDiff = document.createElement("button");
     btnDiff.className = "ghost";
     btnDiff.textContent = t("Compare");
@@ -694,7 +715,7 @@ export class RuntimeUI {
       window.location.reload();
     });
 
-    actions.append(btnDiff, btnServer, btnDownload);
+    actions.append(btnMerge, btnDiff, btnServer, btnDownload);
     dangerActions.append(btnDiscard, btnOverwrite);
     const hint = document.createElement("div");
     hint.className = "hint";
@@ -703,9 +724,9 @@ export class RuntimeUI {
       t(
         "Tip: when multiple tabs play the same game, usually only the last page that saved can sync directly. Download the cloud version before overwriting if you want a backup."
       );
-    body.append(h, p1, code, p2, actions, dangerActions, hint);
+    body.append(h, p1, code, p2, mergeStatus, actions, dangerActions, hint);
     try {
-      const focusTarget = [btnServer, btnDiff, btnDownload, btnDiscard, btnOverwrite].find((btn) => !btn.disabled);
+      const focusTarget = [btnMerge, btnServer, btnDiff, btnDownload, btnDiscard, btnOverwrite].find((btn) => !btn.disabled);
       focusTarget?.focus({ preventScroll: true });
     } catch {
       /* ignore */
