@@ -5,6 +5,7 @@ import { ElMessage, ElMessageBox } from "element-plus";
 import { Refresh, Delete, Monitor, Warning, Search, ArrowDown } from "@element-plus/icons-vue";
 import { api } from "../../api";
 import { loadStorageBackends } from "../../admin_cache";
+import { backoffPollDelay, waitForVisiblePollDelay } from "../../admin_poll";
 import type { AdminGameQueryResponse, GameSummary, TrashGame } from "../../types";
 import { t } from "../../i18n";
 import { formatBytes, formatDateTime } from "../../format";
@@ -387,10 +388,12 @@ async function checkAllHealth() {
     }
     const started = await api<{ job: HealthJob }>("/admin/games/health/check/jobs", { method: "POST" });
     let job = started.job;
+    let pollAttempt = 0;
     while (job.status === "running") {
-      await new Promise((resolve) => setTimeout(resolve, 400));
+      await waitForVisiblePollDelay(backoffPollDelay(pollAttempt, 400, 2500));
       const polled = await api<{ job: HealthJob }>(`/admin/games/health/check/jobs/${encodeURIComponent(job.id)}`);
       job = polled.job;
+      pollAttempt++;
     }
     if (job.failed > 0) {
       ElMessage.warning(t("已检查 {checked} 个游戏，其中 {failed} 个异常", { checked: job.checked, failed: job.failed }));

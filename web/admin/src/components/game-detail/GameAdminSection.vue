@@ -19,6 +19,7 @@ import { levelLabel } from "../../save_labels";
 import StorageBrowserDialog from "../StorageBrowserDialog.vue";
 import { useGameAdminAccess } from "../../composables/useGameAdminAccess";
 import { loadAdminInfo, loadStorageBackends } from "../../admin_cache";
+import { documentHidden } from "../../admin_poll";
 
 const props = defineProps<{ id: number; detail: GameDetail }>();
 const emit = defineEmits<{ (e: "changed"): void }>();
@@ -372,7 +373,7 @@ function startUploadPolling() {
   stopUploadPolling();
   const seq = uploadPollSeq;
   uploadTimer = window.setInterval(() => {
-    if (uploadPollInFlight || adminUnmounted) return;
+    if (documentHidden() || uploadPollInFlight || adminUnmounted) return;
     uploadPollInFlight = true;
     void pollUploadJob(seq).finally(() => {
       if (seq === uploadPollSeq) uploadPollInFlight = false;
@@ -393,7 +394,7 @@ function startPackPolling() {
   stopPackPolling();
   const seq = packPollSeq;
   packTimer = window.setInterval(() => {
-    if (packPollInFlight || adminUnmounted) return;
+    if (documentHidden() || packPollInFlight || adminUnmounted) return;
     packPollInFlight = true;
     void pollPackJob(seq).finally(() => {
       if (seq === packPollSeq) packPollInFlight = false;

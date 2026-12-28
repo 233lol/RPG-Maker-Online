@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import { onBeforeUnmount, onMounted, ref } from "vue";
 import { ElMessage } from "element-plus";
+import { documentHidden } from "../admin_poll";
 import { Files, Monitor, Operation, Refresh, Search, Timer, Warning } from "@element-plus/icons-vue";
 import { api } from "../api";
 import type { AdminTask, AdminTasksResponse } from "../types";
@@ -14,7 +15,60 @@ const counts = ref<AdminTasksResponse["counts"]>({ total: 0, running: 0, failed:
 const kindFilter = ref("all");
 const statusFilter = ref("all");
 const cancelingId = ref("");
-let pollTimer: ReturnType<typeof setInterval> | null = null;
+let pollTimer: ReturnType<typeof setTimeout> | null = null;
+let pollActive = false;
+let pollInFlight = false;
+let pollAttempt = 0;
+
+function hasRunningTasks(): boolean {
+  return tasks.value.some((task) => task.status === "running");
+}
+
+function stopPolling() {
+  if (pollTimer !== null) {
+    clearTimeout(pollTimer);
+    pollTimer = null;
+  }
+}
+
+function schedulePolling() {
+  if (!pollActive || pollInFlight || pollTimer !== null || !hasRunningTasks() || documentHidden()) {
+    if (!hasRunningTasks()) pollAttempt = 0;
+    return;
+  }
+  const delay = Math.min(10000, 2500 + pollAttempt * 1000);
+  pollTimer = setTimeout(() => {
+    pollTimer = null;
+    void pollOnce();
+  }, delay);
+}
+
+async function pollOnce() {
+  if (!pollActive || pollInFlight || documentHidden()) return;
+  pollInFlight = true;
+  try {
+    await load(true);
+  } finally {
+    pollInFlight = false;
+  }
+  if (!pollActive) return;
+  if (hasRunningTasks()) {
+    pollAttempt++;
+    schedulePolling();
+  } else {
+    pollAttempt = 0;
+  }
+}
+
+function onVisibilityChange() {
+  if (!pollActive) return;
+  if (documentHidden()) {
+    stopPolling();
+  } else if (hasRunningTasks()) {
+    pollAttempt = 0;
+    if (!pollInFlight) void pollOnce();
+  }
+}
 
 async function load(silent = false) {
   if (!silent) loading.value = true;
@@ -31,6 +85,12 @@ async function load(silent = false) {
     error.value = e?.message || t("读取后台任务失败");
   } finally {
     loading.value = false;
+  }
+  if (!pollActive || pollInFlight) return;
+  if (hasRunningTasks()) schedulePolling();
+  else {
+    pollAttempt = 0;
+    stopPolling();
   }
 }
 
@@ -84,24 +144,18 @@ async function cancelTask(task: AdminTask) {
   }
 }
 
-function startPolling() {
-  stopPolling();
-  pollTimer = setInterval(() => {
-    if (tasks.value.some((task) => task.status === "running")) void load(true);
-  }, 2500);
-}
-
-function stopPolling() {
-  if (pollTimer) {
-    clearInterval(pollTimer);
-    pollTimer = null;
-  }
-}
-
 onMounted(() => {
-  void load().then(startPolling);
+  document.addEventListener("visibilitychange", onVisibilityChange);
+  void load().then(() => {
+    pollActive = true;
+    if (hasRunningTasks()) schedulePolling();
+  });
 });
-onBeforeUnmount(stopPolling);
+onBeforeUnmount(() => {
+  pollActive = false;
+  stopPolling();
+  document.removeEventListener("visibilitychange", onVisibilityChange);
+});
 </script>
 
 <template>

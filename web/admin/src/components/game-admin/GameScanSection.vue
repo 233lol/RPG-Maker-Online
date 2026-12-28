@@ -4,6 +4,7 @@ import { ElMessage } from "element-plus";
 import { Search, Plus, FolderOpened } from "@element-plus/icons-vue";
 import { api } from "../../api";
 import { loadStorageBackends } from "../../admin_cache";
+import { backoffPollDelay, documentHidden, waitForVisiblePollDelay } from "../../admin_poll";
 import type { AdminInfo, Candidate, GameScanJob, GameScanMissing, StorageBackendView } from "../../types";
 import { t } from "../../i18n";
 import StorageBrowserDialog from "../StorageBrowserDialog.vue";
@@ -364,13 +365,15 @@ async function scan(showMessage = true, keepNote = false) {
     const started = await api<{ job: GameScanJob }>("/admin/scan/jobs", { method: "POST", body });
     let job = started.job;
     activeScanId.value = job.id;
+    let pollAttempt = 0;
     while (job.status === "running") {
       if (mySeq !== scanSeq) return;
       scanProgress.value = { scanned: job.scanned || 0, found: job.found || 0 };
-      await new Promise((resolve) => setTimeout(resolve, 350));
+      await waitForVisiblePollDelay(backoffPollDelay(pollAttempt, 350, 2000));
       if (mySeq !== scanSeq) return;
       const polled = await api<{ job: GameScanJob }>(`/admin/scan/jobs/${encodeURIComponent(job.id)}`);
       job = polled.job;
+      pollAttempt++;
     }
     if (mySeq !== scanSeq) return;
     activeScanId.value = null;

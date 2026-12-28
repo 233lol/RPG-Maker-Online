@@ -26,22 +26,22 @@ const selectedPath = ref("");
 const editValue = ref<string | number | boolean>("");
 const saving = ref(false);
 
-const documentPreview = computed(() => {
+const documentPreviewState = computed(() => {
   const r = result.value;
-  if (!r) return "";
+  if (!r) return { text: "", truncated: false };
   if (r.format === "json") {
-    const text = JSON.stringify(r.document, null, 2);
-    return text.length > 200000 ? text.slice(0, 200000) + "\n…" : text;
+    // Very large documents switch to compact JSON to avoid spending time and
+    // memory on indentation for a preview that is truncated anyway.
+    const pretty = r.size <= 512 * 1024;
+    const text = JSON.stringify(r.document, null, pretty ? 2 : 0);
+    if (text.length > 200000) return { text: text.slice(0, 200000) + "\n…", truncated: true };
+    return { text, truncated: false };
   }
-  if (r.format === "text") return r.text || "";
-  return r.hex_preview || "";
+  if (r.format === "text") return { text: r.text || "", truncated: !!r.truncated };
+  return { text: r.hex_preview || "", truncated: !!r.truncated };
 });
-
-const previewTruncated = computed(() => {
-  if (!result.value) return false;
-  if (result.value.format === "json") return JSON.stringify(result.value.document, null, 2).length > 200000;
-  return !!result.value.truncated;
-});
+const documentPreview = computed(() => documentPreviewState.value.text);
+const previewTruncated = computed(() => documentPreviewState.value.truncated);
 
 function collectEditable(node: unknown, prefix: string, out: EditableField[], budget: { count: number }) {
   if (budget.count >= 500 || out.length >= 500) return;

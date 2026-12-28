@@ -2,6 +2,7 @@ import { computed, onUnmounted, ref } from "vue";
 import type { ComputedRef } from "vue";
 import { ElMessage } from "element-plus";
 import { api } from "../api";
+import { documentHidden } from "../admin_poll";
 import type { ArchiveUploadJob, ArchiveUploadSession } from "../types";
 import { locale, t } from "../i18n";
 import { sha256Blob } from "../sha256";
@@ -71,7 +72,7 @@ export function useGameArchiveUpload(options: { maxBytes: ComputedRef<number>; o
     stopArchivePolling();
     const seq = archivePollSeq;
     archivePollTimer = window.setInterval(() => {
-      if (archivePollInFlight || archiveUnmounted || generation !== archiveGeneration) return;
+      if (documentHidden() || archivePollInFlight || archiveUnmounted || generation !== archiveGeneration) return;
       archivePollInFlight = true;
       void pollArchiveJob(id, seq, generation).finally(() => {
         if (seq === archivePollSeq) archivePollInFlight = false;
