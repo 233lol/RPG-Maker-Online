@@ -79,7 +79,14 @@ function downloadBackup() {
       </div>
     </div>
 
-    <div v-if="error" class="panel state-box state-error" role="alert">
+    <div v-if="error && overview" class="panel state-box state-error compact" role="alert">
+      <span class="state-desc">{{ error }}</span>
+      <div class="state-actions">
+        <el-button type="primary" @click="load()">{{ t("重试") }}</el-button>
+      </div>
+    </div>
+
+    <div v-if="error && !overview" class="panel state-box state-error" role="alert">
       <span class="state-icon"
         ><el-icon><Warning /></el-icon
       ></span>

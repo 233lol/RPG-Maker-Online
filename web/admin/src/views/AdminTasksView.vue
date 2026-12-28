@@ -162,8 +162,8 @@ onBeforeUnmount(stopPolling);
       </label>
     </div>
 
-    <div v-if="error" class="task-error">{{ error }}</div>
-    <el-table v-else v-loading="loading" :data="tasks" size="small" style="width: 100%">
+    <div v-if="error" class="task-error" role="alert">{{ error }}</div>
+    <el-table v-loading="loading" :data="tasks" size="small" style="width: 100%">
       <el-table-column :label="t('类型')" width="110">
         <template #default="{ row }">{{ kindLabel(row.kind) }}</template>
       </el-table-column>

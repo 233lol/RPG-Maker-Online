@@ -362,7 +362,7 @@ onMounted(() => void loadGames(true));
       </div>
     </div>
 
-    <div v-if="error" class="panel state-box state-error" role="alert">
+    <div v-if="error && !user" class="panel state-box state-error" role="alert">
       <span class="state-icon"
         ><el-icon><Warning /></el-icon
       ></span>
@@ -374,6 +374,12 @@ onMounted(() => void loadGames(true));
     </div>
 
     <template v-else>
+      <div v-if="error" class="panel state-box state-error compact" role="alert">
+        <span class="state-desc">{{ error }}</span>
+        <div class="state-actions">
+          <el-button type="primary" @click="loadGames(true)">{{ t("重试") }}</el-button>
+        </div>
+      </div>
       <section class="panel toolbar-panel">
         <div class="toolbar-row">
           <label>{{ t("选择游戏") }}</label>
