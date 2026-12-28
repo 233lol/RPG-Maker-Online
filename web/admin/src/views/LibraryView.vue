@@ -666,45 +666,6 @@ function initialOf(g: GameSummary): string {
   box-shadow: 0 0 0 1px var(--line) inset;
   border-radius: 11px;
 }
-.seg {
-  display: flex;
-  padding: 3px;
-  gap: 2px;
-  border-radius: 11px;
-  background: var(--surface-input);
-  border: 1px solid var(--line);
-}
-.seg button {
-  display: inline-flex;
-  align-items: center;
-  gap: 5px;
-  padding: 8px 12px;
-  border: 0;
-  border-radius: 8px;
-  background: transparent;
-  color: var(--muted);
-  font: 500 13px var(--font);
-  cursor: pointer;
-  white-space: nowrap;
-  transition: all 0.16s ease;
-}
-.seg button em {
-  font-style: normal;
-  font-size: 11px;
-  color: var(--faint);
-}
-.seg button:hover {
-  color: var(--text);
-}
-.seg button.active {
-  color: var(--accent-contrast);
-  background: var(--accent-soft-strong);
-  box-shadow: inset 0 0 0 1px var(--accent-border);
-}
-.seg button.active em {
-  color: var(--accent-text);
-}
-
 .error-panel {
   display: flex;
   align-items: center;
