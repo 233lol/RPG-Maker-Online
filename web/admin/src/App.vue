@@ -45,6 +45,14 @@ const pageTitle = computed(() => {
   const title = (route.meta.title as string) || "";
   return title ? t(title) : "";
 });
+watch(
+  pageTitle,
+  (title) => {
+    document.title = title ? `${title} · RPG Maker Online` : "RPG Maker Online";
+    if (!bare.value) pageAnnouncement.value = title;
+  },
+  { immediate: true }
+);
 
 function focusMain() {
   mainEl.value?.focus({ preventScroll: true });
