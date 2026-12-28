@@ -19,7 +19,7 @@ const selfCtx: any = self as any;
 const NativeMessageChannel = (selfCtx as any).MessageChannel;
 const NativeMessagePort = (selfCtx as any).MessagePort;
 
-let activeTimers = new Set<any>();
+const activeTimers = new Set<any>();
 let closed = false;
 
 const nativeSetTimeout = selfCtx.setTimeout.bind(selfCtx);
@@ -151,15 +151,14 @@ function withTimersModule() {
           reject(err);
           return;
         }
-        let id: any;
-        const onAbort = () => {
+        function onAbort() {
           wrappedClearTimeout(id);
           const err: any = new Error("The operation was aborted");
           err.name = "AbortError";
           reject(err);
-        };
+        }
         if (signal) signal.addEventListener("abort", onAbort, { once: true });
-        id = wrappedSetTimeout(() => {
+        const id = wrappedSetTimeout(() => {
           if (signal) signal.removeEventListener("abort", onAbort);
           resolve(value);
         }, ms);

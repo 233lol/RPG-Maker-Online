@@ -39,7 +39,7 @@ test("runtime locale source files define no duplicate keys", () => {
       const body = source.slice(start, Math.min(...ends));
       const seen = new Set<string>();
       const duplicates = new Set<string>();
-      for (const match of body.matchAll(/^  ("(?:\\.|[^"\\])*"|'(?:\\.|[^'\\])*'|[A-Za-z_][\w ]*)\s*:/gm)) {
+      for (const match of body.matchAll(/^ {2}("(?:\\.|[^"\\])*"|'(?:\\.|[^'\\])*'|[A-Za-z_][\w ]*)\s*:/gm)) {
         const key = match[1];
         if (seen.has(key)) duplicates.add(key);
         seen.add(key);

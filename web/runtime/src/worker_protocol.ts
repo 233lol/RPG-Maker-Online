@@ -36,7 +36,7 @@ export const RMO_WORKER_TERMINATE = "rmo-worker-terminate";
 // (virtual fs, NW.js APIs, ESM rewriting, builtins only available there, etc.).
 export function workerSourceParallelSafe(source: string): boolean {
   if (/\b(?:import|export)\s/.test(source) || /\bimport\s*\(/.test(source)) return false;
-  if (/\b(?:window|document|nw)\s*[\.\[]/.test(source)) return false;
+  if (/\b(?:window|document|nw)\s*[.[]/.test(source)) return false;
   // Dynamic require/import specifiers cannot be statically bundled.
   if (/\brequire\s*\(\s*(?!['"`])/.test(source)) return false;
   for (const match of source.matchAll(/\brequire\s*\(\s*['"`]([^'"`]+)['"`]\s*\)/g)) {
