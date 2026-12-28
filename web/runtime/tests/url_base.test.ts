@@ -270,6 +270,11 @@ test("rewritePathModeHtml prefixes root-absolute attributes and style urls", () 
   assert.ok(out.includes('<a href="/some/link">'), "anchor links should stay untouched");
   assert.ok(out.includes('src="/api/v1/status"'));
   assert.equal(rewritePathModeSrcset("/a.png 1x, /b.png 2x", base), "/play/key1/a.png 1x, /play/key1/b.png 2x");
+  assert.equal(
+    rewritePathModeSrcset("data:image/png;base64,AAAA 1x, /img/hd.png 2x", base),
+    "data:image/png;base64,AAAA 1x, /play/key1/img/hd.png 2x"
+  );
+  assert.equal(rewritePathModeSrcset("/img/a,b.png 2x, /img/c.png 3x", base), "/play/key1/img/a,b.png 2x, /play/key1/img/c.png 3x");
   assert.equal(rewritePathModeHtml("<p>no urls</p>", base), "<p>no urls</p>");
   assert.equal(rewritePathModeHtml(html, ""), html);
 });
@@ -427,5 +432,42 @@ test("installPathModeAssetRewrite covers more DOM properties, inline styles and 
     else (globalThis as any).window = prevWindow;
     if (prevDocument === undefined) delete (globalThis as any).document;
     else (globalThis as any).document = prevDocument;
+  }
+});
+
+test("installPathModeAssetRewrite rewrites URL objects and preserves Image arguments", () => {
+  const prevWindow = (globalThis as any).window;
+  const prevLocation = (globalThis as any).location;
+  (globalThis as any).location = { href: "http://game.local/play/key1/index.html" };
+  class FakeImage {
+    value = "";
+    get src() {
+      return this.value;
+    }
+    set src(v: any) {
+      this.value = typeof v === "string" ? v : v.href;
+    }
+  }
+  const ctorCalls: any[][] = [];
+  function FakeImageCtor(...args: any[]) {
+    ctorCalls.push(args);
+    (this as any).src = args[0];
+  }
+  (globalThis as any).window = { fetch: async () => ({ ok: true }), HTMLImageElement: FakeImage, Image: FakeImageCtor };
+  try {
+    installPathModeAssetRewrite("/play/key1");
+    const img = new FakeImage();
+    img.src = new URL("http://game.local/img/a.png");
+    assert.equal(img.src, "http://game.local/play/key1/img/a.png");
+    const created = new (globalThis as any).window.Image("/img/a.png", 320, 240);
+    assert.equal(created.src, "/play/key1/img/a.png");
+    assert.deepEqual(ctorCalls, [["/play/key1/img/a.png", 320, 240]]);
+    const fromUrl = new (globalThis as any).window.Image(new URL("http://game.local/img/b.png"));
+    assert.equal(fromUrl.src, "http://game.local/play/key1/img/b.png");
+  } finally {
+    if (prevWindow === undefined) delete (globalThis as any).window;
+    else (globalThis as any).window = prevWindow;
+    if (prevLocation === undefined) delete (globalThis as any).location;
+    else (globalThis as any).location = prevLocation;
   }
 });

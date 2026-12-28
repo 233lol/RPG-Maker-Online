@@ -102,18 +102,57 @@ export function rewritePathModeCss(css: string, base: string): string {
   return ctx ? rewriteCssText(css, ctx) : css;
 }
 
+interface SrcsetCandidate {
+  url: string;
+  descriptors: string;
+}
+
+function parseSrcsetCandidates(value: string): SrcsetCandidate[] {
+  const out: SrcsetCandidate[] = [];
+  const ws = /[ \t\r\n\f]/;
+  let i = 0;
+  const n = value.length;
+  while (i < n) {
+    while (i < n && (ws.test(value[i]) || value[i] === ",")) i++;
+    if (i >= n) break;
+    const urlStart = i;
+    while (i < n && !ws.test(value[i])) i++;
+    let url = value.slice(urlStart, i);
+    let trailingComma = false;
+    while (url.endsWith(",")) {
+      url = url.slice(0, -1);
+      trailingComma = true;
+    }
+    if (!url) continue;
+    const descriptors: string[] = [];
+    while (i < n) {
+      while (i < n && ws.test(value[i])) i++;
+      if (i >= n) break;
+      if (value[i] === ",") {
+        i++;
+        break;
+      }
+      const start = i;
+      while (i < n && !ws.test(value[i]) && value[i] !== ",") i++;
+      descriptors.push(value.slice(start, i));
+    }
+    out.push({ url, descriptors: descriptors.join(" ") });
+    if (trailingComma && i < n && !ws.test(value[i]) && value[i] !== ",") {
+      // URL ended with a comma separator; the next token is a new candidate.
+    }
+  }
+  return out;
+}
+
 function rewriteSrcsetValue(value: string, ctx: RewriteContext): string {
   if (!value) return value;
   if (!/(?:^|,)\s*\//.test(value)) return value;
-  return value
-    .split(",")
-    .map((part) => {
-      const trimmed = part.trim();
-      if (!trimmed) return part;
-      const fields = trimmed.split(/\s+/);
-      if (fields.length === 0) return part;
-      fields[0] = rewriteAsset(fields[0], ctx);
-      return fields.join(" ");
+  const candidates = parseSrcsetCandidates(value);
+  if (!candidates.length) return value;
+  return candidates
+    .map((c) => {
+      const url = rewriteAsset(c.url, ctx);
+      return c.descriptors ? `${url} ${c.descriptors}` : url;
     })
     .join(", ");
 }
@@ -239,9 +278,11 @@ export function installPathModeAssetRewrite(base: string): void {
       const wrappedSet = function (this: any, value: any) {
         let next = value;
         try {
-          if (typeof value === "string") {
-            next = transform ? transform(value) : rewriteUrl(value);
-          }
+          let raw: string | null = null;
+          if (typeof value === "string") raw = value;
+          else if (typeof URL !== "undefined" && value instanceof URL) raw = value.href;
+          else if (value && typeof value === "object" && typeof value.href === "string" && String(value) === value.href) raw = value.href;
+          if (raw !== null) next = transform ? transform(raw) : rewriteUrl(raw);
         } catch {
           /* keep original value */
         }
@@ -277,14 +318,20 @@ export function installPathModeAssetRewrite(base: string): void {
     try {
       const Ctor: any = (window as any)[name] || (globalThis as any)[name];
       if (typeof Ctor !== "function" || Ctor.__rmoPathBaseWrapped) return;
-      const Wrapped: any = function (this: any, src?: any) {
-        let next = src;
-        try {
-          if (typeof src === "string") next = rewriteUrl(src);
-        } catch {
-          /* keep original argument */
+      const Wrapped: any = function (this: any, ...args: any[]) {
+        if (args.length > 0) {
+          try {
+            const src = args[0];
+            let raw: string | null = null;
+            if (typeof src === "string") raw = src;
+            else if (typeof URL !== "undefined" && src instanceof URL) raw = src.href;
+            else if (src && typeof src === "object" && typeof src.href === "string" && String(src) === src.href) raw = src.href;
+            if (raw !== null) args[0] = rewriteUrl(raw);
+          } catch {
+            /* keep original argument */
+          }
         }
-        return new Ctor(next);
+        return new Ctor(...args);
       };
       Wrapped.prototype = Ctor.prototype;
       try {
