@@ -525,9 +525,10 @@ func (a *nodeAgent) cleanupPackCache() {
 	var total int64
 	maxBytes := int64(a.cfg.CacheMaxMB) << 20
 	for _, f := range files {
-		total += f.size
-		if total > maxBytes {
+		if total+f.size > maxBytes {
 			_ = os.Remove(f.path)
+			continue
 		}
+		total += f.size
 	}
 }
