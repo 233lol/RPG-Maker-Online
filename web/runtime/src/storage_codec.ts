@@ -22,6 +22,10 @@ export function utf8ByteLength(s: string): number {
   }
   return bytes;
 }
+function setOwnProperty(obj: Record<string, any>, key: string, value: any) {
+  Object.defineProperty(obj, key, { value, enumerable: true, writable: true, configurable: true });
+}
+
 export function encodeValue(v: any, seen: WeakSet<object> = new WeakSet()): any {
   if (v === null || typeof v === "string" || typeof v === "number" || typeof v === "boolean") return v;
   if (v === undefined) return { $rmo: "undef" };
@@ -56,9 +60,9 @@ export function encodeValue(v: any, seen: WeakSet<object> = new WeakSet()): any 
       const out: Record<string, any> = {};
       for (const k of Object.keys(v)) {
         try {
-          out[k] = encodeValue((v as any)[k], seen);
+          setOwnProperty(out, k, encodeValue((v as any)[k], seen));
         } catch {
-          out[k] = { $rmo: "undef" };
+          setOwnProperty(out, k, { $rmo: "undef" });
         }
       }
       return { $rmo: "obj", v: out };
@@ -108,9 +112,9 @@ export async function encodeValueAsync(v: any, seen: WeakSet<object> = new WeakS
     const out: Record<string, any> = {};
     for (const k of Object.keys(v)) {
       try {
-        out[k] = await encodeValueAsync((v as any)[k], seen);
+        setOwnProperty(out, k, await encodeValueAsync((v as any)[k], seen));
       } catch {
-        out[k] = { $rmo: "undef" };
+        setOwnProperty(out, k, { $rmo: "undef" });
       }
     }
     return { $rmo: "obj", v: out };
@@ -185,7 +189,7 @@ export function decodeValue(v: any): any {
         return Array.isArray(v.v) ? v.v.map(decodeValue) : [];
       case "obj": {
         const out: Record<string, any> = {};
-        for (const k of Object.keys(v.v || {})) out[k] = decodeValue(v.v[k]);
+        for (const k of Object.keys(v.v || {})) setOwnProperty(out, k, decodeValue(v.v[k]));
         return out;
       }
     }

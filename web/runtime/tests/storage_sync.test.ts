@@ -76,6 +76,21 @@ test("storage value codec handles Map, Set, RegExp, cycles and typed arrays", ()
   assert.equal(decoded.cyclic.self, undefined);
 });
 
+test("storage value codec preserves own __proto__ keys safely", async () => {
+  const input = JSON.parse('{"__proto__":{"polluted":true},"normal":1}');
+  const encoded = JSON.parse(JSON.stringify(encodeValue(input)));
+  const decoded = decodeValue(encoded);
+  assert.equal(Object.getPrototypeOf(decoded), Object.prototype);
+  assert.equal((decoded as any).polluted, undefined);
+  const own = Object.getOwnPropertyDescriptor(decoded, "__proto__");
+  assert.ok(own && own.value && own.value.polluted === true);
+  assert.equal(decoded.normal, 1);
+  const encodedAsync = JSON.parse(JSON.stringify(await encodeValueAsync(input)));
+  const decodedAsync = decodeValue(encodedAsync);
+  assert.equal(Object.getPrototypeOf(decodedAsync), Object.prototype);
+  assert.equal(Object.getOwnPropertyDescriptor(decodedAsync, "__proto__")?.value?.polluted, true);
+});
+
 test("IndexedDB hook notifies the storage syncer on writes", () => {
   const prevWindow = (globalThis as any).window;
   const prevStore = (globalThis as any).IDBObjectStore;
