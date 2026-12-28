@@ -86,15 +86,16 @@ type Server struct {
 
 	writeMu sync.Mutex
 
-	streamsMu sync.Mutex
-	streams   map[uint32]*serverStream
+	streamsMu      sync.Mutex
+	streams        map[uint32]*serverStream
+	pendingCancels map[uint32]bool
 }
 
 // ServeWebSocket runs the node side of the WebSocket RPC protocol until the
 // connection closes or ctx is canceled.
 func ServeWebSocket(ctx context.Context, conn *websocket.Conn, handler Handler) error {
 	sctx, cancel := context.WithCancel(ctx)
-	s := &Server{conn: conn, handler: handler, ctx: sctx, cancel: cancel, streams: map[uint32]*serverStream{}}
+	s := &Server{conn: conn, handler: handler, ctx: sctx, cancel: cancel, streams: map[uint32]*serverStream{}, pendingCancels: map[uint32]bool{}}
 	defer func() {
 		cancel()
 		s.closeAllStreams()
@@ -145,12 +146,24 @@ func (s *Server) streamByID(id uint32) *serverStream {
 }
 
 func (s *Server) cancelStream(id uint32) {
-	if st := s.streamByID(id); st != nil {
-		st.cancel()
-		if st.body != nil {
-			_ = st.body.Close()
-		}
+	s.streamsMu.Lock()
+	st := s.streams[id]
+	if st == nil {
+		// The request may still be opening its handler stream. Remember the
+		// cancellation so handleRequest can close the body as soon as it exists.
+		s.pendingCancels[id] = true
+		s.streamsMu.Unlock()
+		return
 	}
+	s.streamsMu.Unlock()
+	st.cancel()
+	st.closeBody()
+}
+
+func (s *Server) clearPendingCancel(id uint32) {
+	s.streamsMu.Lock()
+	delete(s.pendingCancels, id)
+	s.streamsMu.Unlock()
 }
 
 func (s *Server) closeAllStreams() {
@@ -160,9 +173,11 @@ func (s *Server) closeAllStreams() {
 		streams = append(streams, st)
 	}
 	s.streams = map[uint32]*serverStream{}
+	s.pendingCancels = map[uint32]bool{}
 	s.streamsMu.Unlock()
 	for _, st := range streams {
 		st.cancel()
+		st.closeBody()
 	}
 }
 
@@ -189,6 +204,7 @@ func (s *Server) writeResult(id uint32, result any, rpcErr *RPCError) {
 func (s *Server) handleRequest(id uint32, req requestPayload) {
 	reqCtx, cancel := context.WithCancel(s.ctx)
 	defer cancel()
+	defer s.clearPendingCancel(id)
 	// Peek which methods are streams: try unary first only for unary methods.
 	switch req.Method {
 	case MethodOpen, MethodPackStream, MethodPackDownload:
@@ -198,11 +214,29 @@ func (s *Server) handleRequest(id uint32, req requestPayload) {
 			_ = s.writeFrame(kindStreamHead, id, head)
 			return
 		}
-		defer body.Close()
-		st := &serverStream{ctx: reqCtx, cancel: cancel, creditChan: make(chan int64, 256), window: initialWindow, body: body}
+		var closeOnce sync.Once
+		closeBody := func() {
+			closeOnce.Do(func() {
+				if body != nil {
+					_ = body.Close()
+				}
+			})
+		}
+		defer closeBody()
+		st := &serverStream{ctx: reqCtx, cancel: cancel, creditChan: make(chan int64, 256), window: initialWindow, body: body, closeBody: closeBody}
 		s.streamsMu.Lock()
-		s.streams[id] = st
+		canceled := s.pendingCancels[id]
+		if canceled {
+			delete(s.pendingCancels, id)
+		} else {
+			s.streams[id] = st
+		}
 		s.streamsMu.Unlock()
+		if canceled {
+			st.cancel()
+			closeBody()
+			return
+		}
 		defer func() {
 			s.streamsMu.Lock()
 			delete(s.streams, id)
@@ -252,9 +286,10 @@ func (s *Server) handleRequest(id uint32, req requestPayload) {
 }
 
 type serverStream struct {
-	ctx    context.Context
-	cancel context.CancelFunc
-	body   io.Closer
+	ctx       context.Context
+	cancel    context.CancelFunc
+	body      io.Closer
+	closeBody func()
 
 	creditChan chan int64
 	window     int64
@@ -503,7 +538,8 @@ func (c *Client) OpenStream(ctx context.Context, method string, params any) (*Cl
 	reqRaw, _ := json.Marshal(requestPayload{Method: method, Params: paramsRaw})
 	id := c.nextID.Add(1)
 	headCh := make(chan streamHeadPayload, 1)
-	st := newClientStream(c, id)
+	streamCtx, streamCancel := context.WithCancel(ctx)
+	st := newClientStream(c, id, streamCtx, streamCancel)
 	c.mu.Lock()
 	if c.closed {
 		err := c.closeErr
@@ -511,6 +547,7 @@ func (c *Client) OpenStream(ctx context.Context, method string, params any) (*Cl
 		if err == nil {
 			err = Errorf(CodeUnavailable, "connection closed")
 		}
+		streamCancel()
 		return nil, err
 	}
 	c.heads[id] = headCh
@@ -523,6 +560,7 @@ func (c *Client) OpenStream(ctx context.Context, method string, params any) (*Cl
 		delete(c.heads, id)
 		delete(c.streams, id)
 		c.mu.Unlock()
+		streamCancel()
 		return nil, err
 	}
 	var head streamHeadPayload
@@ -533,6 +571,11 @@ func (c *Client) OpenStream(ctx context.Context, method string, params any) (*Cl
 		delete(c.heads, id)
 		delete(c.streams, id)
 		c.mu.Unlock()
+		// Tell the node to stop opening/sending the stream so its server-side
+		// body is not left blocked after the caller has gone away.
+		_ = c.writeFrame(kindCancel, id, nil)
+		st.finish(rpcErrorFrom(ctx.Err()))
+		streamCancel()
 		return nil, ctx.Err()
 	case <-c.done:
 		c.mu.Lock()
@@ -540,6 +583,7 @@ func (c *Client) OpenStream(ctx context.Context, method string, params any) (*Cl
 		delete(c.streams, id)
 		err := c.closeErr
 		c.mu.Unlock()
+		streamCancel()
 		if err == nil {
 			err = Errorf(CodeUnavailable, "connection closed")
 		}
@@ -550,6 +594,7 @@ func (c *Client) OpenStream(ctx context.Context, method string, params any) (*Cl
 		delete(c.streams, id)
 		c.mu.Unlock()
 		st.finish(head.Error)
+		streamCancel()
 		if head.Error != nil {
 			return nil, head.Error
 		}
@@ -565,6 +610,9 @@ type ClientStream struct {
 	c    *Client
 	meta json.RawMessage
 
+	ctx    context.Context
+	cancel context.CancelFunc
+
 	chunks chan []byte
 	done   chan struct{}
 	once   sync.Once
@@ -575,8 +623,8 @@ type ClientStream struct {
 	closed bool
 }
 
-func newClientStream(c *Client, id uint32) *ClientStream {
-	return &ClientStream{id: id, c: c, chunks: make(chan []byte, 32), done: make(chan struct{})}
+func newClientStream(c *Client, id uint32, ctx context.Context, cancel context.CancelFunc) *ClientStream {
+	return &ClientStream{id: id, c: c, ctx: ctx, cancel: cancel, chunks: make(chan []byte, 32), done: make(chan struct{})}
 }
 
 // Meta decodes the stream head metadata.
@@ -609,6 +657,10 @@ func (s *ClientStream) Read(p []byte) (int, error) {
 	}
 	for len(s.cur) == 0 {
 		select {
+		case <-s.ctx.Done():
+			err := s.ctx.Err()
+			_ = s.Close()
+			return 0, err
 		case chunk, ok := <-s.chunks:
 			if !ok {
 				chunk = nil
@@ -623,6 +675,10 @@ func (s *ClientStream) Read(p []byte) (int, error) {
 					s.cur = chunk2
 					break
 				}
+			case <-s.ctx.Done():
+				err := s.ctx.Err()
+				_ = s.Close()
+				return 0, err
 			case <-s.done:
 				s.mu.Lock()
 				err := s.err
@@ -675,5 +731,8 @@ func (s *ClientStream) Close() error {
 	s.c.mu.Unlock()
 	_ = s.c.writeFrame(kindCancel, s.id, nil)
 	s.finish(Errorf(CodeUnavailable, "stream closed"))
+	if s.cancel != nil {
+		s.cancel()
+	}
 	return nil
 }
