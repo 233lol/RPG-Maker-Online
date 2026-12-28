@@ -38,27 +38,36 @@ type saveVersionSide struct {
 	Summary *SaveSummary
 }
 
+func saveSummaryCacheKey(g Game, sha string) string {
+	return "diff:" + strconv.FormatInt(g.ID, 10) + ":" + strconv.FormatInt(g.UpdatedAt, 10) + ":" + g.Engine + ":" + sha
+}
+
 func (a *App) summarizeVersion(g Game, side saveVersionSide) *SaveSummary {
 	if !side.HasData || len(side.Data) == 0 {
 		return nil
 	}
 	gd := a.gameDataFor(g)
-	cacheKey := "diff:" + strconv.FormatInt(g.ID, 10) + ":" + strconv.FormatInt(g.UpdatedAt, 10) + ":" + g.Engine + ":" + side.SHA256
+	cacheKey := saveSummaryCacheKey(g, side.SHA256)
 	if cached, ok := a.getCachedSummary(cacheKey); ok && cached.Kind != "" {
 		return &cached
 	}
 	raw, err := decodeSaveJSON(g.Engine, side.Data)
 	kind, slot, backup := classifySaveName(side.Name)
+	cacheUnparsed := func() *SaveSummary {
+		sum := SaveSummary{Kind: kind, Slot: slot, Backup: backup, Unparsed: true}
+		a.putCachedSummary(cacheKey, sum)
+		return &sum
+	}
 	if err != nil {
 		if unparsedSaveKind(kind) {
-			return &SaveSummary{Kind: kind, Slot: slot, Backup: backup, Unparsed: true}
+			return cacheUnparsed()
 		}
 		return nil
 	}
 	sum, ok := summarizeSaveJSON(raw, gd)
 	if !ok {
 		if unparsedSaveKind(kind) {
-			return &SaveSummary{Kind: kind, Slot: slot, Backup: backup, Unparsed: true}
+			return cacheUnparsed()
 		}
 		return nil
 	}
@@ -170,6 +179,13 @@ func (a *App) snapshotDiff(w http.ResponseWriter, r *http.Request, u User, game 
 		key := f.Name + "\x00" + f.SHA256
 		if s, ok := summaryCache[key]; ok {
 			return s
+		}
+		// Reuse the global summary cache without loading the snapshot blob from
+		// the database. Repeated diffs of unchanged files then cost no blob I/O.
+		if cached, ok := a.getCachedSummary(saveSummaryCacheKey(game, f.SHA256)); ok && cached.Kind != "" {
+			cp := cached
+			summaryCache[key] = &cp
+			return &cp
 		}
 		data, err := a.store.GetSnapshotFileData(snapshotID, f.Name, f.SHA256)
 		if err != nil {
