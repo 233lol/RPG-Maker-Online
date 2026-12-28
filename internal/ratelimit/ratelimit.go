@@ -30,6 +30,7 @@ type attempt struct {
 type LoginLimiter struct {
 	mu         sync.Mutex
 	attempts   map[string]*attempt
+	overflow   attempt
 	maxEntries int
 	// Now is clock injection for tests; nil uses time.Now.
 	Now func() time.Time
@@ -87,6 +88,11 @@ func (l *LoginLimiter) Blocked(keys ...string) (bool, int) {
 		}
 		if locked, retry := l.blockedKeyLocked(key, now); locked && retry > best {
 			best = retry
+		} else if _, tracked := l.attempts[key]; !tracked && !l.overflow.lockedUntil.IsZero() && now.Before(l.overflow.lockedUntil) {
+			retry := int(l.overflow.lockedUntil.Sub(now)/time.Second) + 1
+			if retry > best {
+				best = retry
+			}
 		}
 	}
 	return best > 0, best
@@ -119,19 +125,8 @@ func (l *LoginLimiter) RecordFailure(maxFails int, lockFor time.Duration, keys .
 	if maxEntries <= 0 {
 		maxEntries = MaxLoginEntries
 	}
-	for _, key := range keys {
-		if key == "" {
-			continue
-		}
-		at := l.attempts[key]
-		if at == nil {
-			// Keep the map bounded even under a flood of random keys.
-			if len(l.attempts) >= maxEntries {
-				continue
-			}
-			at = &attempt{}
-			l.attempts[key] = at
-		} else if !at.lockedUntil.IsZero() || now.Sub(at.last) > lockFor {
+	record := func(at *attempt) {
+		if !at.lockedUntil.IsZero() || now.Sub(at.last) > lockFor {
 			at.fails = 0
 			at.lockedUntil = time.Time{}
 		}
@@ -141,6 +136,23 @@ func (l *LoginLimiter) RecordFailure(maxFails int, lockFor time.Duration, keys .
 			at.lockedUntil = now.Add(lockFor)
 			at.fails = 0
 		}
+	}
+	for _, key := range keys {
+		if key == "" {
+			continue
+		}
+		at := l.attempts[key]
+		if at == nil {
+			if len(l.attempts) >= maxEntries {
+				// Map is full: new keys share a fallback bucket so they cannot
+				// bypass throttling during a random-key flood.
+				record(&l.overflow)
+				continue
+			}
+			at = &attempt{}
+			l.attempts[key] = at
+		}
+		record(at)
 	}
 }
 
@@ -172,6 +184,7 @@ func (l *LoginLimiter) Reset() {
 type RegisterLimiter struct {
 	mu         sync.Mutex
 	attempts   map[string][]time.Time
+	overflow   []time.Time
 	maxPerHour int
 	window     time.Duration
 	maxEntries int
@@ -249,6 +262,23 @@ func (l *RegisterLimiter) Reserve(key string) (bool, int) {
 		maxEntries = MaxRegisterEntries
 	}
 	if len(l.attempts[key]) == 0 && len(l.attempts) >= maxEntries {
+		// Keep the table bounded, but apply a shared fallback bucket instead
+		// of letting new keys bypass registration throttling entirely.
+		overflow := l.overflow[:0]
+		for _, at := range l.overflow {
+			if at.After(cutoff) {
+				overflow = append(overflow, at)
+			}
+		}
+		if len(overflow) >= l.maxPerHour {
+			l.overflow = overflow
+			retry := int(overflow[0].Add(l.window).Sub(now)/time.Second) + 1
+			if retry < 1 {
+				retry = 1
+			}
+			return true, retry
+		}
+		l.overflow = append(overflow, now)
 		return false, 0
 	}
 	l.attempts[key] = append(kept, now)

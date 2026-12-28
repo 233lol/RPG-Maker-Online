@@ -155,3 +155,40 @@ func TestRegisterLimiterEmptyIPAndEntryCap(t *testing.T) {
 		t.Fatalf("attempt map grew to %d, want <= 3", n)
 	}
 }
+
+func TestLimiterMapFullUsesFallbackThrottle(t *testing.T) {
+	now := time.Unix(1_700_000_000, 0)
+	l := NewLoginLimiter()
+	l.Now = func() time.Time { return now }
+	l.maxEntries = 2
+	l.RecordFailure(2, time.Minute, "k1")
+	l.RecordFailure(2, time.Minute, "k2")
+	// New keys share the overflow bucket instead of bypassing the limiter.
+	l.RecordFailure(2, time.Minute, "new1")
+	if blocked, _ := l.Blocked("new2"); blocked {
+		t.Fatal("overflow locked before threshold")
+	}
+	l.RecordFailure(2, time.Minute, "new2")
+	if blocked, retry := l.Blocked("new3"); !blocked || retry < 1 {
+		t.Fatalf("overflow fallback not blocking new key: blocked=%v retry=%d", blocked, retry)
+	}
+	if blocked, _ := l.Blocked("k1"); blocked {
+		t.Fatal("tracked unrelated key was blocked by overflow")
+	}
+
+	reg := NewRegisterLimiter(1)
+	reg.Now = func() time.Time { return now }
+	reg.maxEntries = 2
+	if limited, _ := reg.Reserve("a"); limited {
+		t.Fatal("a limited")
+	}
+	if limited, _ := reg.Reserve("b"); limited {
+		t.Fatal("b limited")
+	}
+	if limited, _ := reg.Reserve("c"); limited {
+		t.Fatal("first overflow key limited")
+	}
+	if limited, retry := reg.Reserve("d"); !limited || retry < 1 {
+		t.Fatalf("second overflow key limited=%v retry=%d", limited, retry)
+	}
+}
