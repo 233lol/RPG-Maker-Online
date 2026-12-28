@@ -139,7 +139,7 @@ export function useGameArchiveUpload(options: { maxBytes: ComputedRef<number>; o
         if (archiveUploadXhr === xhr) archiveUploadXhr = null;
       };
       xhr.open(method, url);
-      xhr.setRequestHeader("Accept-Language", locale.value === "en" ? "en" : "zh-CN");
+      xhr.setRequestHeader("Accept-Language", locale.value === "en" ? "en" : locale.value === "zh-TW" ? "zh-TW" : "zh-CN");
       if (headers) {
         for (const [key, value] of Object.entries(headers)) xhr.setRequestHeader(key, value);
       }

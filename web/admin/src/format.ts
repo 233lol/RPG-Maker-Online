@@ -1,7 +1,9 @@
 import { locale, t } from "./i18n";
 
 function localeTag(): string {
-  return locale.value === "en" ? "en-US" : "zh-CN";
+  if (locale.value === "en") return "en-US";
+  if (locale.value === "zh-TW") return "zh-TW";
+  return "zh-CN";
 }
 
 export function formatBytes(n: number): string {

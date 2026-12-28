@@ -26,10 +26,11 @@ import {
   Connection,
 } from "@element-plus/icons-vue";
 import zhCn from "element-plus/es/locale/lang/zh-cn";
+import zhTw from "element-plus/es/locale/lang/zh-tw";
 import enLocale from "element-plus/es/locale/lang/en";
 import { auth, api } from "./api";
 import type { Announcement } from "./types";
-import { t, locale, toggleLocale } from "./i18n";
+import { t, locale, toggleLocale, setLocale, localeLabel, isLocale } from "./i18n";
 import { theme, toggleTheme } from "./theme";
 const CommandPalette = defineAsyncComponent(() => import("./components/CommandPalette.vue"));
 const AccountPasswordDialog = defineAsyncComponent(() => import("./components/account/AccountPasswordDialog.vue"));
@@ -41,7 +42,12 @@ const AccountTokensDialog = defineAsyncComponent(() => import("./components/acco
 const route = useRoute();
 const router = useRouter();
 const bare = computed(() => !!route.meta.bare);
-const elLocale = computed(() => (locale.value === "en" ? enLocale : zhCn));
+const elLocale = computed(() => (locale.value === "en" ? enLocale : locale.value === "zh-TW" ? zhTw : zhCn));
+
+function onLocaleSelect(ev: Event) {
+  const value = (ev.target as HTMLSelectElement).value;
+  if (isLocale(value)) setLocale(value);
+}
 const commandPaletteOpen = ref(false);
 const mainEl = ref<HTMLElement | null>(null);
 const navEl = ref<HTMLElement | null>(null);
@@ -280,6 +286,11 @@ watch(
         >
           <span class="lang-glyph">{{ locale === "zh" ? "EN" : "中" }}</span>
         </el-button>
+        <select class="locale-select" :value="locale" :aria-label="t('界面语言')" @change="onLocaleSelect">
+          <option value="zh">{{ localeLabel("zh") }}</option>
+          <option value="en">{{ localeLabel("en") }}</option>
+          <option value="zh-TW">{{ localeLabel("zh-TW") }}</option>
+        </select>
         <el-button text circle class="topbar-icon-btn" :title="themeToggleLabel" :aria-label="themeToggleLabel" @click="toggleTheme()">
           <el-icon :size="18"><Sunny v-if="theme === 'dark'" /><Moon v-else /></el-icon>
         </el-button>
@@ -404,6 +415,11 @@ watch(
             >
               <span class="lang-glyph">{{ locale === "zh" ? "EN" : "中" }}</span>
             </el-button>
+            <select class="locale-select" :value="locale" :aria-label="t('界面语言')" @change="onLocaleSelect">
+              <option value="zh">{{ localeLabel("zh") }}</option>
+              <option value="en">{{ localeLabel("en") }}</option>
+              <option value="zh-TW">{{ localeLabel("zh-TW") }}</option>
+            </select>
             <el-button text circle class="topbar-icon-btn" :title="themeToggleLabel" :aria-label="themeToggleLabel" @click="toggleTheme()">
               <el-icon :size="18"><Sunny v-if="theme === 'dark'" /><Moon v-else /></el-icon>
             </el-button>

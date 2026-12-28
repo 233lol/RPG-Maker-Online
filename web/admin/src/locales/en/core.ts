@@ -135,6 +135,7 @@ export const enCore: Record<string, string> = {
   读取访问权限失败: "Failed to load access settings",
   保存访问权限失败: "Failed to save access settings",
   切换界面语言: "Switch language",
+  界面语言: "Interface language",
   主导航: "Main navigation",
   页面导航: "Page navigation",
   悬停或聚焦柱状图查看数值: "Hover or focus a bar to see its value",

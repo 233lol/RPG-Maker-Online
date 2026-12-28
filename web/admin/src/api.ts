@@ -41,7 +41,7 @@ type ApiOptions = Omit<RequestInit, "body"> & { body?: any };
 
 export async function api<T>(path: string, opts: ApiOptions = {}): Promise<T> {
   const headers = new Headers(opts.headers || {});
-  headers.set("Accept-Language", locale.value === "en" ? "en" : "zh-CN");
+  headers.set("Accept-Language", locale.value === "en" ? "en" : locale.value === "zh-TW" ? "zh-TW" : "zh-CN");
   let body: BodyInit | undefined = opts.body;
   if (
     body &&
