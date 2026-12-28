@@ -121,6 +121,16 @@ func (a *App) clearGameCaches() {
 
 // encryptStoredSavesAsync encrypts any save blobs that are still plaintext
 // after startup or a backup restore when save encryption is configured.
+func splitSaveEncryptionOldKeys(raw string) []string {
+	var out []string
+	for _, part := range strings.FieldsFunc(raw, func(r rune) bool { return r == ',' || r == '\n' || r == '\r' || r == ';' }) {
+		if key := strings.TrimSpace(part); key != "" {
+			out = append(out, key)
+		}
+	}
+	return out
+}
+
 func (a *App) encryptStoredSavesAsync() {
 	if strings.TrimSpace(a.cfg.SaveEncryptionKey) == "" {
 		return
@@ -216,12 +226,27 @@ func NewApp(cfg Config, store *Store) (*App, error) {
 		return nil, fmt.Errorf("storage secrets: %w", err)
 	}
 	a.secretCipher = cipher
+	oldSaveKeys := splitSaveEncryptionOldKeys(cfg.SaveEncryptionOldKeys)
+	if strings.TrimSpace(cfg.SaveEncryptionKey) == "" && len(oldSaveKeys) > 0 {
+		return nil, errors.New("save encryption old keys require -save-encryption-key / RMO_SAVE_ENCRYPTION_KEY")
+	}
 	if key := strings.TrimSpace(cfg.SaveEncryptionKey); key != "" {
 		saveCipher, err := savecrypto.New(key)
 		if err != nil {
 			return nil, fmt.Errorf("save encryption: %w", err)
 		}
 		store.SetSaveCipher(saveCipher)
+	}
+	if len(oldSaveKeys) > 0 {
+		oldCiphers := make([]*savecrypto.Cipher, 0, len(oldSaveKeys))
+		for _, key := range oldSaveKeys {
+			c, err := savecrypto.New(key)
+			if err != nil {
+				return nil, fmt.Errorf("save encryption old key: %w", err)
+			}
+			oldCiphers = append(oldCiphers, c)
+		}
+		store.SetSaveOldCiphers(oldCiphers)
 	}
 	a.nodeHub = newNodeHub(a)
 	a.backends = map[int64]*backendRuntime{}

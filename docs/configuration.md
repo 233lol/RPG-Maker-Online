@@ -52,7 +52,8 @@
 | `-audit-retention-days` | `RMO_AUDIT_RETENTION_DAYS` | `0` | 清理超过该天数的审计日志，`0` 不按时间清理（始终保留最近 5000 条） |
 | `-backup-dir` | `RMO_BACKUP_DIR` | `<data>/backups` | 自动备份目录 |
 | `-backup-encryption-key` | `RMO_BACKUP_ENCRYPTION_KEY` | 空 | 可选备份加密口令（AES-256-GCM + Argon2id）；配置后自动备份与下载的在线备份均加密为 `.db.enc`，恢复时自动识别加密/旧明文备份；恢复加密备份需要相同口令 |
-| `-save-encryption-key` | `RMO_SAVE_ENCRYPTION_KEY` | 空 | 云端存档块静态加密口令（AES-256-GCM，写入 `save_blobs` 前加密，启动/恢复备份后自动加密已有明文存档）；启用后需一直保留相同口令，否则已加密存档无法读取；上传的完整数据库备份仍为原样密文，异地备份与恢复需一并保管口令 |
+| `-save-encryption-key` | `RMO_SAVE_ENCRYPTION_KEY` | 空 | 云端存档块静态加密口令（AES-256-GCM，写入 `save_blobs` 前加密，启动/恢复备份后自动加密已有明文存档并轮换旧密钥加密的存档块）；启用后需保留口令，否则已加密存档无法读取；上传的完整数据库备份仍为原样密文，异地备份与恢复需一并保管口令 |
+| `-save-encryption-old-keys` | `RMO_SAVE_ENCRYPTION_OLD_KEYS` | 空 | 存档加密旧口令列表（逗号 / 分号 / 换行分隔），仅用于读取旧密钥加密的存档块；修改 `-save-encryption-key` 后把旧口令填到这里，启动或在后台管理恢复备份后会使用当前口令自动重新加密这些存档块，完成后可移除旧口令 |
 | `-storage-secrets-key` | `RMO_STORAGE_SECRETS_KEY` | 空 | 用于加密在线存储后端凭据（S3 Secret Key / SMB 密码）的 32 字节密钥，支持 base64 或 64 位十六进制；设置后优先于 `<data>/storage-secrets.key`，便于通过环境变量或外部密钥管理注入 |
 | `-storage-secrets-key-file` | `RMO_STORAGE_SECRETS_KEY_FILE` | 空 | 存储后端凭据密钥文件路径（内容为 32 字节原始密钥，或 base64 / 十六进制）；未设置 `-storage-secrets-key` 时生效，默认使用 `<data>/storage-secrets.key`（首次启动自动生成，权限 0600） |
 | `-min-free-disk-mb` | `RMO_MIN_FREE_DISK_MB` | `256` | 数据目录最小保留磁盘空间（MiB）：可用空间低于该值时拒绝新的存档写入、导入、压缩包上传、快照恢复/导入与打包转换等占用空间的写操作（返回 507），并在管理概览中告警；`0` 关闭保护 |

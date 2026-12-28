@@ -87,8 +87,9 @@ type Store struct {
 
 	storageLimits StorageLimits
 
-	saveCipherMu sync.RWMutex
-	saveCipher   *savecrypto.Cipher
+	saveCipherMu   sync.RWMutex
+	saveCipher     *savecrypto.Cipher
+	saveOldCiphers []*savecrypto.Cipher
 
 	// Read-through caches for hot game-host lookups. All writes in this file
 	// invalidate the corresponding cache after committing their DB changes.

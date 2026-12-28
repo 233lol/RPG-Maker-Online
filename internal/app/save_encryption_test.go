@@ -117,6 +117,34 @@ func TestSaveBlobEncryptionRoundTrip(t *testing.T) {
 		t.Fatalf("missing key error = %v", err)
 	}
 
+	// Key rotation: old key is accepted for reads, then re-encrypted with new key.
+	oldCipher, _ := savecrypto.New("rotated-old-key")
+	newCipher, _ := savecrypto.New("rotated-new-key")
+	st.SetSaveCipher(oldCipher)
+	st.SetSaveOldCiphers(nil)
+	rotPlain := []byte("rotation payload")
+	if _, err := st.ManagerPutSave(u.ID, g.ID, "rotate.rpgsave", rotPlain, sha256bytes(rotPlain), "game", 3); err != nil {
+		t.Fatal(err)
+	}
+	st.SetSaveCipher(newCipher)
+	st.SetSaveOldCiphers(nil)
+	if _, err := st.GetSaveFileByName(u.ID, g.ID, "rotate.rpgsave"); !errors.Is(err, savecrypto.ErrWrongKeyOrCorrupt) {
+		t.Fatalf("new key without old key should fail, got %v", err)
+	}
+	st.SetSaveOldCiphers([]*savecrypto.Cipher{oldCipher})
+	rotated, err := st.GetSaveFileByName(u.ID, g.ID, "rotate.rpgsave")
+	if err != nil || !bytes.Equal(rotated.Data, rotPlain) {
+		t.Fatalf("old key decrypt = %q, %v", rotated.Data, err)
+	}
+	if n, err := st.EncryptExistingSaveBlobs(); err != nil || n < 1 {
+		t.Fatalf("rotation re-encrypt = %d, %v", n, err)
+	}
+	st.SetSaveOldCiphers(nil)
+	rotated, err = st.GetSaveFileByName(u.ID, g.ID, "rotate.rpgsave")
+	if err != nil || !bytes.Equal(rotated.Data, rotPlain) {
+		t.Fatalf("new key after rotation = %q, %v", rotated.Data, err)
+	}
+
 	// A wrong key is reported as decryption failure.
 	wrong, _ := savecrypto.New("other-key")
 	st.SetSaveCipher(wrong)

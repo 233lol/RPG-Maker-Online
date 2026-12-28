@@ -23,6 +23,30 @@ func (s *Store) getSaveCipher() *savecrypto.Cipher {
 	return c
 }
 
+// SetSaveOldCiphers configures previous save-encryption keys used only for
+// decrypting legacy blobs during key rotation.
+func (s *Store) SetSaveOldCiphers(ciphers []*savecrypto.Cipher) {
+	s.saveCipherMu.Lock()
+	s.saveOldCiphers = ciphers
+	s.saveCipherMu.Unlock()
+}
+
+func (s *Store) getSaveCiphers() (current *savecrypto.Cipher, all []*savecrypto.Cipher) {
+	s.saveCipherMu.RLock()
+	current = s.saveCipher
+	all = make([]*savecrypto.Cipher, 0, len(s.saveOldCiphers)+1)
+	if current != nil {
+		all = append(all, current)
+	}
+	for _, c := range s.saveOldCiphers {
+		if c != nil {
+			all = append(all, c)
+		}
+	}
+	s.saveCipherMu.RUnlock()
+	return current, all
+}
+
 // encodeBlobData encrypts a plaintext save payload when a save cipher is configured.
 func (s *Store) encodeBlobData(data []byte) ([]byte, error) {
 	c := s.getSaveCipher()
@@ -38,20 +62,42 @@ func (s *Store) decodeBlobData(data []byte) ([]byte, error) {
 	if !savecrypto.IsEncrypted(data) {
 		return data, nil
 	}
-	c := s.getSaveCipher()
-	if c == nil {
+	_, ciphers := s.getSaveCiphers()
+	if len(ciphers) == 0 {
 		return nil, errSaveEncryptionKeyRequired
 	}
-	return c.Decrypt(data)
+	var lastErr error
+	for _, c := range ciphers {
+		plain, err := c.Decrypt(data)
+		if err == nil {
+			return plain, nil
+		}
+		lastErr = err
+	}
+	if lastErr != nil {
+		return nil, lastErr
+	}
+	return nil, errSaveEncryptionKeyRequired
 }
 
-// EncryptExistingSaveBlobs encrypts blobs that are still stored in plaintext
-// (for example after enabling a key or restoring an unencrypted backup). It is
-// idempotent and returns the number of blobs converted.
+// EncryptExistingSaveBlobs encrypts plaintext blobs and re-encrypts blobs that
+// are still encrypted with an old key (configured via -save-encryption-old-keys)
+// using the current key. It is idempotent and returns the number of blobs converted.
 func (s *Store) EncryptExistingSaveBlobs() (int, error) {
-	c := s.getSaveCipher()
+	c, ciphers := s.getSaveCiphers()
 	if c == nil {
 		return 0, nil
+	}
+	tryOldDecrypt := func(data []byte) ([]byte, bool) {
+		for _, old := range ciphers {
+			if old == c {
+				continue
+			}
+			if plain, err := old.Decrypt(data); err == nil {
+				return plain, true
+			}
+		}
+		return nil, false
 	}
 	const batchSize = 100
 	last := ""
@@ -63,7 +109,7 @@ func (s *Store) EncryptExistingSaveBlobs() (int, error) {
 		}
 		type blobRow struct {
 			sha  string
-			data []byte
+			data []byte // plaintext to re-encrypt with the current key
 		}
 		batch := make([]blobRow, 0, batchSize)
 		scanned := 0
@@ -76,6 +122,15 @@ func (s *Store) EncryptExistingSaveBlobs() (int, error) {
 			scanned++
 			last = r.sha
 			if !savecrypto.IsEncrypted(r.data) {
+				batch = append(batch, r)
+				continue
+			}
+			// Already encrypted with the current key: nothing to do.
+			if _, err := c.Decrypt(r.data); err == nil {
+				continue
+			}
+			if plain, ok := tryOldDecrypt(r.data); ok {
+				r.data = plain
 				batch = append(batch, r)
 			}
 		}
@@ -91,7 +146,7 @@ func (s *Store) EncryptExistingSaveBlobs() (int, error) {
 			if err != nil {
 				return converted, err
 			}
-			res, err := s.db.Exec(`UPDATE save_blobs SET data=? WHERE sha256=? AND length(data)=?`, enc, r.sha, len(r.data))
+			res, err := s.db.Exec(`UPDATE save_blobs SET data=? WHERE sha256=?`, enc, r.sha)
 			if err != nil {
 				return converted, err
 			}
