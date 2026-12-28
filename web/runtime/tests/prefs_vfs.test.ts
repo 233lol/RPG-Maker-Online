@@ -258,6 +258,64 @@ test("VirtualFS supports nested save paths and directories", () => {
   assert.deepEqual(Array.from(vfs.readFileBytes("/rpg/www/save/sub2/file1.rpgsave") || []), [6]);
 });
 
+test("VirtualFS rename and rm cover lazy saves and keep destination state consistent", () => {
+  const loaded: string[] = [];
+  const loader = (name: string) => {
+    loaded.push(name);
+    if (name === "lazy.rpgsave") return { bytes: new Uint8Array([8, 9]), version: 3 };
+    if (name === "sub/a.rpgsave") return { bytes: new Uint8Array([1]), version: 1 };
+    if (name === "sub/b.rpgsave") return { bytes: new Uint8Array([2]), version: 2 };
+    return null;
+  };
+  const initial = [
+    { name: "lazy.rpgsave", version: 3 },
+    { name: "target.rpgsave", version: 4 },
+    { name: "sub/a.rpgsave", version: 1 },
+    { name: "sub/b.rpgsave", version: 2 },
+    { name: "gone/x.rpgsave", version: 5 },
+  ];
+  const vfs = new VirtualFS("/rpg", "/rpg/www", initial, () => null, undefined, loader);
+  const changed: string[] = [];
+  vfs.onLocalChange = (name) => changed.push(name);
+
+  // Renaming a lazy save loads its bytes and clears any stale lazy destination.
+  vfs.rename("/rpg/www/save/lazy.rpgsave", "/rpg/www/save/target.rpgsave");
+  assert.deepEqual(Array.from(vfs.readFileBytes("/rpg/www/save/target.rpgsave") || []), [8, 9]);
+  assert.equal(vfs.exists("/rpg/www/save/lazy.rpgsave"), false);
+  assert.ok(changed.includes("lazy.rpgsave"));
+  assert.ok(changed.includes("target.rpgsave"));
+  assert.equal(loaded.includes("target.rpgsave"), false);
+
+  // Renaming a save subdirectory moves lazy entries and loads from original names.
+  vfs.rename("/rpg/www/save/sub", "/rpg/www/save/sub2");
+  assert.equal(vfs.exists("/rpg/www/save/sub/a.rpgsave"), false);
+  assert.deepEqual(Array.from(vfs.readFileBytes("/rpg/www/save/sub2/a.rpgsave") || []), [1]);
+  assert.deepEqual(Array.from(vfs.readFileBytes("/rpg/www/save/sub2/b.rpgsave") || []), [2]);
+
+  // Non-recursive rm detects lazy-only directories; recursive rm deletes them.
+  assert.throws(() => vfs.rm("/rpg/www/save/gone"), /ENOTEMPTY/);
+  vfs.rm("/rpg/www/save/gone", true);
+  assert.equal(vfs.exists("/rpg/www/save/gone/x.rpgsave"), false);
+  assert.ok(changed.includes("gone/x.rpgsave"));
+
+  // Deleting a single lazy save does not need to fetch it first.
+  const vfs2 = new VirtualFS(
+    "/rpg",
+    "/rpg/www",
+    [{ name: "single.rpgsave", version: 2 }],
+    () => null,
+    undefined,
+    () => {
+      throw new Error("should not load");
+    }
+  );
+  const removed: string[] = [];
+  vfs2.onLocalChange = (name) => removed.push(name);
+  vfs2.rm("/rpg/www/save/single.rpgsave");
+  assert.equal(vfs2.exists("/rpg/www/save/single.rpgsave"), false);
+  assert.deepEqual(removed, ["single.rpgsave"]);
+});
+
 test("VirtualFS lists and detects real asset directories through dirLoader", () => {
   const dirCalls: string[] = [];
   const vfs = new VirtualFS(

@@ -694,23 +694,51 @@ export class VirtualFS {
     const nameB = this.saveNameOf(b);
     if (nameA && nameB) {
       if (this.saveSubdirExists(nameA) && !this.files.has(nameA)) {
-        // Renaming a save subdirectory: move every file under it.
+        // Renaming a save subdirectory: move every loaded and lazy file under it.
         const prefix = nameA + "/";
+        // Materialize lazy files first so their bytes are not looked up under the
+        // renamed path on the server.
+        for (const key of Array.from(this.lazySaves.keys())) {
+          if (key.startsWith(prefix)) this.loadLazySave(key);
+        }
         const moved: [string, string, Uint8Array][] = [];
         for (const [key, val] of Array.from(this.files)) {
           if (key.startsWith(prefix)) moved.push([key, nameB + "/" + key.slice(prefix.length), val]);
         }
         for (const [from, to, val] of moved) {
           this.files.delete(from);
+          this.lazySaves.delete(to);
+          this.lazyBase64.delete(to);
           this.files.set(to, val);
+          this.onLocalChange(from);
+          this.onLocalChange(to);
+        }
+        const movedLazy: [string, string, number, string | undefined][] = [];
+        for (const [key, version] of Array.from(this.lazySaves)) {
+          if (key.startsWith(prefix)) {
+            movedLazy.push([key, nameB + "/" + key.slice(prefix.length), version, this.lazyBase64.get(key)]);
+          }
+        }
+        for (const [from, to, version, inline] of movedLazy) {
+          this.lazySaves.delete(from);
+          this.lazyBase64.delete(from);
+          this.files.delete(to);
+          this.lazySaves.set(to, version);
+          if (inline !== undefined) this.lazyBase64.set(to, inline);
+          else this.lazyBase64.delete(to);
           this.onLocalChange(from);
           this.onLocalChange(to);
         }
         return;
       }
-      const data = this.files.get(nameA);
+      let data = this.files.get(nameA);
+      if (!data && this.lazySaves.has(nameA)) {
+        data = this.loadLazySave(nameA) ?? undefined;
+      }
       if (!data) throw fsError("ENOENT", `ENOENT: no such file, rename '${oldP}'`);
       const mtime = this.mtimeOf(a);
+      this.lazySaves.delete(nameB);
+      this.lazyBase64.delete(nameB);
       this.files.set(nameB, data);
       this.files.delete(nameA);
       this.mtimes.delete(a);
@@ -898,6 +926,11 @@ export class VirtualFS {
       this.unlink(n);
       return;
     }
+    const lazyName = this.saveNameOf(n);
+    if (lazyName && !this.files.has(lazyName) && this.lazySaves.has(lazyName)) {
+      this.unlink(n);
+      return;
+    }
     if (this.readFileBytesRaw(n) !== null) {
       this.unlink(n);
       return;
@@ -907,7 +940,16 @@ export class VirtualFS {
       const files = [...this.scratch.keys()].filter((key) => key.startsWith(prefix));
       const dirs = [...this.scratchDirs].filter((key) => key === n || key.startsWith(prefix));
       const saveRel = this.saveNameOf(n);
-      const saveFiles = saveRel ? [...this.files.keys()].filter((key) => key === saveRel || key.startsWith(saveRel + "/")) : [];
+      const saveFilesSet = new Set<string>();
+      if (saveRel) {
+        for (const key of this.files.keys()) {
+          if (key === saveRel || key.startsWith(saveRel + "/")) saveFilesSet.add(key);
+        }
+        for (const key of this.lazySaves.keys()) {
+          if (key === saveRel || key.startsWith(saveRel + "/")) saveFilesSet.add(key);
+        }
+      }
+      const saveFiles = [...saveFilesSet];
       if (!recursive && (files.length > 0 || saveFiles.length > 0 || dirs.some((key) => key !== n))) {
         throw fsError("ENOTEMPTY", `ENOTEMPTY: directory not empty, rm '${p}'`);
       }
@@ -918,6 +960,8 @@ export class VirtualFS {
       }
       for (const file of saveFiles) {
         this.files.delete(file);
+        this.lazySaves.delete(file);
+        this.lazyBase64.delete(file);
         this.mtimes.delete(this.saveDir + "/" + file);
         this.onLocalChange(file);
         this.onPathChange(this.saveDir + "/" + file, "rename");
