@@ -508,14 +508,14 @@ test("fetchServerCopy handles 200, 404, 401 and server errors", async () => {
   await assert.rejects(syncer2.fetchServerCopy("boom.rpgsave"));
 });
 
-test("start recovers local journal entries and drops stale or invalid ones", async () => {
+test("start recovers local journal entries and keeps stale ones as conflicts", async () => {
   const store = installLocalStorage();
   const encode = (name: string, rec: any) => store.set("__rmo_journal_v1__:" + name, JSON.stringify(rec));
   // Valid recreation of a file modified since boot.
   encode("kept.rpgsave", { name: "kept.rpgsave", deleted: false, baseVersion: 1, data: Buffer.from([9, 8]).toString("base64") });
-  // Stale base version is discarded.
+  // Stale base version must be preserved as a conflict instead of being dropped.
   encode("stale.rpgsave", { name: "stale.rpgsave", deleted: false, baseVersion: 99, data: Buffer.from([1]).toString("base64") });
-  // Deleting a server file that is no longer at that version is discarded.
+  // Deleting a server file that is no longer at that version stays as a conflict.
   encode("del.rpgsave", { name: "del.rpgsave", deleted: true, baseVersion: 1 });
   // Invalid JSON and missing names are removed.
   store.set("__rmo_journal_v1__:bad.rpgsave", "{not-json");
@@ -535,11 +535,18 @@ test("start recovers local journal entries and drops stale or invalid ones", asy
   syncer.start();
   assert.deepEqual(Array.from(vfs.readFileBytes("/rpg/www/save/kept.rpgsave") || []), [9, 8]);
   assert.deepEqual(Array.from(vfs.readFileBytes("/rpg/www/save/new.rpgsave") || []), [7]);
-  assert.deepEqual(Array.from(vfs.readFileBytes("/rpg/www/save/stale.rpgsave") || []), [2]);
-  assert.deepEqual(Array.from(vfs.readFileBytes("/rpg/www/save/del.rpgsave") || []), [3]);
+  assert.deepEqual(Array.from(vfs.readFileBytes("/rpg/www/save/stale.rpgsave") || []), [1]);
+  assert.equal(vfs.readFileBytes("/rpg/www/save/del.rpgsave"), null);
   assert.equal(store.has("__rmo_journal_v1__:bad.rpgsave"), false);
-  assert.equal(store.has("__rmo_journal_v1__:stale.rpgsave"), false);
-  assert.equal(await syncer.waitIdle(1000), true);
+  assert.equal(store.has("__rmo_journal_v1__:stale.rpgsave"), true);
+  assert.equal(store.has("__rmo_journal_v1__:del.rpgsave"), true);
+  await tick(20);
+  const snap = syncer.snapshot();
+  assert.equal(snap.state, "conflict");
+  assert.equal(snap.conflictCount, 2);
+  assert.equal(snap.conflict?.name, "stale.rpgsave");
+  assert.equal(snap.conflict?.serverVersion, 2);
+  assert.equal(await syncer.waitIdle(1000), false);
 });
 
 test("pullRemote ignores invalid responses and transitions to auth on 401", async () => {
@@ -761,16 +768,29 @@ test("journal recovery validates versions, tombstones and deletions", async () =
   assert.deepEqual(Array.from(vfs.readFileBytes("/rpg/www/save/active.rpgsave") || []), [9]);
   assert.deepEqual(Array.from(vfs.readFileBytes("/rpg/www/save/same.rpgsave") || []), [5]);
   assert.deepEqual(Array.from(vfs.readFileBytes("/rpg/www/save/tomb.rpgsave") || []), [7]);
-  assert.equal(vfs.readFileBytes("/rpg/www/save/tombstale.rpgsave"), null);
+  assert.deepEqual(Array.from(vfs.readFileBytes("/rpg/www/save/tombstale.rpgsave") || []), [8]);
   assert.equal(vfs.readFileBytes("/rpg/www/save/delok.rpgsave"), null);
-  assert.deepEqual(Array.from(vfs.readFileBytes("/rpg/www/save/delstale.rpgsave") || []), [3]);
+  assert.equal(vfs.readFileBytes("/rpg/www/save/delstale.rpgsave"), null);
   assert.equal(vfs.exists("/rpg/www/save/ghost.rpgsave"), false);
-  assert.equal(vfs.exists("/rpg/www/save/newstale.rpgsave"), false);
+  assert.deepEqual(Array.from(vfs.readFileBytes("/rpg/www/save/newstale.rpgsave") || []), [1]);
+  const snap = syncer.snapshot();
+  assert.equal(snap.state, "conflict");
+  assert.equal(snap.conflictCount, 3);
   const remaining = [...store.keys()].filter((k) => k.startsWith(prefix)).sort();
-  assert.deepEqual(remaining, [prefix + "active.rpgsave", prefix + "delok.rpgsave", prefix + "tomb.rpgsave"].sort());
+  assert.deepEqual(
+    remaining,
+    [
+      prefix + "active.rpgsave",
+      prefix + "delok.rpgsave",
+      prefix + "tomb.rpgsave",
+      prefix + "tombstale.rpgsave",
+      prefix + "delstale.rpgsave",
+      prefix + "newstale.rpgsave",
+    ].sort()
+  );
 });
 
-test("journal recovery via IndexedDB skips local names and drops stale records", async () => {
+test("journal recovery via IndexedDB skips local names and keeps stale records as conflicts", async () => {
   const idb = installFakeIndexedDB();
   const store = installLocalStorage();
   try {
@@ -792,10 +812,12 @@ test("journal recovery via IndexedDB skips local names and drops stale records",
     const syncer2 = new Syncer({ apiBase: "/_rmo/api" }, vfs2, initial, []);
     await (syncer2 as any).recoverIDBJournal();
     assert.deepEqual(Array.from(vfs2.readFileBytes("/rpg/www/save/keep.rpgsave") || []), [1]);
-    assert.equal(vfs2.exists("/rpg/www/save/stale.rpgsave"), false);
-    assert.equal(entries.has("stale.rpgsave"), false);
+    assert.deepEqual(Array.from(vfs2.readFileBytes("/rpg/www/save/stale.rpgsave") || []), [4]);
+    assert.equal(entries.has("stale.rpgsave"), true);
     assert.equal(entries.has("gone.rpgsave"), false);
     assert.equal(entries.has("bad"), true);
+    assert.equal(syncer2.snapshot().conflictCount, 1);
+    assert.equal(syncer2.snapshot().conflict?.name, "stale.rpgsave");
 
     // A record without local bytes still applies through the deleted path.
     entries.set("tomb.rpgsave", { name: "tomb.rpgsave", deleted: true, baseVersion: 0 });

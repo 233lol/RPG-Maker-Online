@@ -729,6 +729,18 @@ export class Syncer {
     });
   }
 
+  private addRecoveredConflict(name: string, local: Uint8Array | null, serverVersion: number, serverDeleted: boolean) {
+    this.lazyNames.delete(name);
+    if (local) this.vfs.setLocalFile(name, local);
+    else this.vfs.deleteLocalFile(name);
+    this.conflicted.add(name);
+    if (!this.conflicts.some((c) => c.name === name)) {
+      this.conflicts.push({ name, local, serverVersion, serverDeleted });
+    }
+    this.invalidateOps(name);
+    this.syncConflictState();
+  }
+
   private applyRecovered(rec: JournalRecord, bytes: Uint8Array | null): boolean {
     const name = rec.name;
     const server = this.initial.get(name);
@@ -737,6 +749,11 @@ export class Syncer {
       if (server && !server.deleted && server.version === rec.baseVersion) {
         this.lazyNames.delete(name);
         this.vfs.deleteLocalFile(name);
+        return true;
+      }
+      if (server && !server.deleted) {
+        // Keep the pending deletion journal and let the user resolve the conflict.
+        this.addRecoveredConflict(name, null, server.version, false);
         return true;
       }
       this.removeJournal(name);
@@ -753,8 +770,8 @@ export class Syncer {
         this.vfs.setLocalFile(name, bytes);
         return true;
       }
-      this.removeJournal(name);
-      return false;
+      this.addRecoveredConflict(name, bytes, server.version, true);
+      return true;
     }
     if (!server) {
       if (rec.baseVersion === 0) {
@@ -762,16 +779,24 @@ export class Syncer {
         this.vfs.setLocalFile(name, bytes);
         return true;
       }
+      this.addRecoveredConflict(name, bytes, 0, true);
+      return true;
+    }
+    if (server.version === rec.baseVersion) {
+      if (!bytesEqual(server.bytes, bytes)) {
+        this.lazyNames.delete(name);
+        this.vfs.setLocalFile(name, bytes);
+        return true;
+      }
       this.removeJournal(name);
       return false;
     }
-    if (server.version === rec.baseVersion && !bytesEqual(server.bytes, bytes)) {
-      this.lazyNames.delete(name);
-      this.vfs.setLocalFile(name, bytes);
-      return true;
+    if (server.bytes && bytesEqual(server.bytes, bytes)) {
+      this.removeJournal(name);
+      return false;
     }
-    this.removeJournal(name);
-    return false;
+    this.addRecoveredConflict(name, bytes, server.version, false);
+    return true;
   }
 
   private recoverLocalJournal() {
