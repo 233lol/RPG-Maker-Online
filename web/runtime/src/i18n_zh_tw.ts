@@ -134,6 +134,7 @@ export const zh_tw: Record<MessageKey, string> = {
   "prefs.layout.dpadLeft": "方向鍵在左",
   "Request timed out": "請求逾時",
   "Reset defaults": "恢復預設值",
+  "Reset layout": "重設版面配置",
   "Reset all settings for this game to their defaults?": "確定將此遊戲的所有設定恢復為預設值嗎？",
   "Replace this game's settings with the saved global defaults?": "確定用已儲存的全域預設值取代目前遊戲的設定嗎？",
   "Saved global defaults": "已儲存為全域預設值",

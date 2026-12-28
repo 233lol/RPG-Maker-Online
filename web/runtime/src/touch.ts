@@ -57,14 +57,25 @@ const CSS = `
   outline: 2px dashed rgba(180, 200, 255, .75); outline-offset: 4px; border-radius: 16px;
 }
 .rmo-touch.editing .pad .tbtn, .rmo-touch.editing .actions .tbtn { pointer-events: none; }
-.rmo-touch .edit-done {
+.rmo-touch .edit-bar {
   display: none; position: fixed; left: 50%; top: calc(12px + env(safe-area-inset-top)); transform: translateX(-50%);
-  z-index: 2147483646; pointer-events: auto; padding: 8px 16px; border-radius: 999px;
-  border: 1px solid rgba(255,255,255,.45); background: rgba(110, 126, 255, .9); color: #fff;
-  font: 600 13px/1 "Microsoft YaHei UI", system-ui, sans-serif; cursor: pointer;
+  z-index: 2147483646; pointer-events: auto; align-items: center; justify-content: center; gap: 8px; flex-wrap: wrap;
+  max-width: calc(100vw - 24px); padding: 6px 8px; border-radius: 18px;
+  border: 1px solid rgba(255,255,255,.2); background: rgba(20, 22, 34, .86); color: #eef1ff;
+  box-shadow: 0 8px 24px rgba(0,0,0,.32); backdrop-filter: blur(8px); -webkit-backdrop-filter: blur(8px);
+  font: 500 12px/1.3 "Microsoft YaHei UI", "Microsoft YaHei", system-ui, sans-serif;
+}
+.rmo-touch.editing .edit-bar { display: flex; }
+.rmo-touch .edit-bar-hint { padding: 0 4px; color: rgba(238, 241, 255, .82); }
+.rmo-touch .edit-done, .rmo-touch .edit-reset {
+  pointer-events: auto; padding: 8px 14px; border-radius: 999px;
+  border: 1px solid rgba(255,255,255,.24); background: rgba(255,255,255,.1); color: #fff;
+  font: 600 12.5px/1 "Microsoft YaHei UI", system-ui, sans-serif; cursor: pointer;
+}
+.rmo-touch .edit-done {
+  border-color: rgba(255,255,255,.45); background: rgba(110, 126, 255, .9);
   box-shadow: 0 6px 20px rgba(0,0,0,.3);
 }
-.rmo-touch.editing .edit-done { display: block; }
 .rmo-touch .tbtn {
   position: absolute; display: flex; flex-direction: column; align-items: center; justify-content: center;
   gap: 2px; margin: 0; padding: 0; pointer-events: auto; touch-action: none; cursor: pointer;
@@ -138,6 +149,7 @@ const CSS = `
 @media (pointer: coarse) {
   .rmo-touch-toggle { min-height: 44px; padding: 10px 16px; }
   .rmo-touch .edit-done { min-height: 44px; padding: 10px 18px; }
+  .rmo-touch .edit-reset { min-height: 44px; padding: 10px 16px; }
   .rmo-touch .debug .tbtn { min-height: 44px; }
 }
 @media (prefers-reduced-motion: reduce) {
@@ -180,6 +192,7 @@ export class TouchControls {
   private actionsEl: HTMLElement;
   private debugEl: HTMLElement;
   private doneBtn: HTMLButtonElement;
+  private resetBtn: HTMLButtonElement;
   private editMode = false;
   private padOffset: PointOffset = { x: 0, y: 0 };
   private actionsOffset: PointOffset = { x: 0, y: 0 };
@@ -231,7 +244,11 @@ export class TouchControls {
         <button type="button" tabindex="-1" class="tbtn debug-key" data-btn="f5" data-key="116" aria-label="F5">F5</button>
         <button type="button" tabindex="-1" class="tbtn debug-key" data-btn="f8" data-key="119" aria-label="F8">F8</button>
       </div>
-      <button type="button" tabindex="-1" class="edit-done" aria-label="${t("Done editing layout")}">${t("Done")}</button>
+      <div class="edit-bar">
+        <span class="edit-bar-hint">${t("Drag the D-pad/action groups to reposition, then tap Done")}</span>
+        <button type="button" tabindex="-1" class="edit-reset" aria-label="${t("Reset layout")}">${t("Reset layout")}</button>
+        <button type="button" tabindex="-1" class="edit-done" aria-label="${t("Done editing layout")}">${t("Done")}</button>
+      </div>
       <div class="rotate-hint">${t("Landscape mode works best")}</div>
     `;
     root.appendChild(this.layer);
@@ -243,6 +260,12 @@ export class TouchControls {
       e.preventDefault();
       e.stopPropagation();
       this.setEditMode(false);
+    });
+    this.resetBtn = this.layer.querySelector(".edit-reset") as HTMLButtonElement;
+    this.resetBtn.addEventListener("click", (e) => {
+      e.preventDefault();
+      e.stopPropagation();
+      this.resetOffsets();
     });
     this.setupGroupDrag(this.padEl, "pad");
     this.setupGroupDrag(this.actionsEl, "actions");
@@ -397,6 +420,21 @@ export class TouchControls {
     el.style.setProperty("--rmo-ty", `${y}px`);
   }
 
+  private resetOffsets() {
+    this.applyOffsets({ x: 0, y: 0 }, { x: 0, y: 0 });
+    this.onOffsetsChange?.({ x: 0, y: 0 }, { x: 0, y: 0 });
+  }
+
+  private clampDragOffset(delta: number, start: number, end: number, viewport: number): number {
+    if (!(viewport > 0) || !(end > start)) return delta;
+    const margin = 4;
+    const minDelta = margin - start;
+    const maxDelta = viewport - margin - end;
+    if (minDelta <= maxDelta) return Math.min(Math.max(delta, minDelta), maxDelta);
+    // Larger than the viewport: center it.
+    return Math.round((viewport - (end - start)) / 2 - start);
+  }
+
   private setupGroupDrag(el: HTMLElement, kind: "pad" | "actions") {
     if (!el) return;
     el.addEventListener("pointerdown", (e) => {
@@ -406,6 +444,9 @@ export class TouchControls {
       const startX = e.clientX;
       const startY = e.clientY;
       const orig = kind === "pad" ? { ...this.padOffset } : { ...this.actionsOffset };
+      const rect = typeof el.getBoundingClientRect === "function" ? el.getBoundingClientRect() : null;
+      const vw = typeof window !== "undefined" ? window.innerWidth || document.documentElement?.clientWidth || 0 : 0;
+      const vh = typeof window !== "undefined" ? window.innerHeight || document.documentElement?.clientHeight || 0 : 0;
       try {
         el.setPointerCapture(e.pointerId);
       } catch {
@@ -413,8 +454,17 @@ export class TouchControls {
       }
       const move = (ev: PointerEvent) => {
         if (!this.editMode) return;
-        const nx = Math.max(-3000, Math.min(3000, Math.round(orig.x + ev.clientX - startX)));
-        const ny = Math.max(-3000, Math.min(3000, Math.round(orig.y + ev.clientY - startY)));
+        let dx = Math.round(ev.clientX - startX);
+        let dy = Math.round(ev.clientY - startY);
+        if (rect && rect.width > 0 && rect.height > 0 && (vw > 0 || vh > 0)) {
+          dx = this.clampDragOffset(dx, rect.left, rect.right, vw);
+          dy = this.clampDragOffset(dy, rect.top, rect.bottom, vh);
+        } else {
+          dx = Math.max(-3000, Math.min(3000, dx));
+          dy = Math.max(-3000, Math.min(3000, dy));
+        }
+        const nx = orig.x + dx;
+        const ny = orig.y + dy;
         if (kind === "pad") this.padOffset = { x: nx, y: ny };
         else this.actionsOffset = { x: nx, y: ny };
         this.applyOffsetToEl(el, nx, ny);

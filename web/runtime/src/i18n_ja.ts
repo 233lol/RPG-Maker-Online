@@ -136,6 +136,7 @@ export const ja: Record<MessageKey, string> = {
   "prefs.layout.dpadLeft": "方向パッドを左に配置",
   "Request timed out": "リクエストがタイムアウトしました",
   "Reset defaults": "既定値に戻す",
+  "Reset layout": "レイアウトをリセット",
   "Reset all settings for this game to their defaults?": "このゲームのすべての設定を既定値に戻しますか？",
   "Replace this game's settings with the saved global defaults?": "このゲームの設定を保存済みのグローバル既定値で置き換えますか？",
   "Saved global defaults": "グローバル既定値を保存しました",
