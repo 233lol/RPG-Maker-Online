@@ -535,6 +535,8 @@ func (s *smbService) ReadFile(ctx context.Context, rel string, limit int64) ([]b
 }
 
 // Upload creates parent directories and writes content to rel (backend-relative).
+// Content is staged to a temporary sibling and atomically renamed only after the
+// whole stream has been written, so failures never truncate the live object.
 func (s *smbService) Upload(ctx context.Context, rel string, r io.Reader, size int64) error {
 	c, err := s.acquire(ctx)
 	if err != nil {
@@ -550,20 +552,34 @@ func (s *smbService) Upload(ctx context.Context, rel string, r io.Reader, size i
 			return classifySMBError(err)
 		}
 	}
-	f, err := share.OpenFile(full, os.O_CREATE|os.O_WRONLY|os.O_TRUNC, 0o644)
+	tmpRel := strings.TrimSuffix(rel, "/") + ".rmo-upload-" + randomToken(8)
+	tmpFull := s.fullPath(tmpRel)
+	f, err := share.OpenFile(tmpFull, os.O_CREATE|os.O_WRONLY|os.O_TRUNC, 0o644)
 	if err != nil {
 		healthy = smbIsNotFound(err)
 		return classifySMBError(err)
+	}
+	cleanupTemp := func() {
+		if removeErr := share.Remove(tmpFull); removeErr != nil && !smbIsNotFound(removeErr) {
+			// Best effort; the staging file is unique and can be cleaned up later.
+		}
 	}
 	_, copyErr := io.Copy(f, r)
 	closeErr := f.Close()
 	if copyErr != nil {
 		healthy = false
+		cleanupTemp()
 		return copyErr
 	}
 	if closeErr != nil {
 		healthy = false
+		cleanupTemp()
 		return closeErr
+	}
+	if err := share.Rename(tmpFull, full); err != nil {
+		healthy = smbIsNotFound(err)
+		cleanupTemp()
+		return classifySMBError(err)
 	}
 	_ = size
 	return nil
