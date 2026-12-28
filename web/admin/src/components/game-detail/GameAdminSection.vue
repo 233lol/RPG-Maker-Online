@@ -18,6 +18,7 @@ import { formatBytes, formatDateTime } from "../../format";
 import { levelLabel } from "../../save_labels";
 import StorageBrowserDialog from "../StorageBrowserDialog.vue";
 import { useGameAdminAccess } from "../../composables/useGameAdminAccess";
+import { loadAdminInfo, loadStorageBackends } from "../../admin_cache";
 
 const props = defineProps<{ id: number; detail: GameDetail }>();
 const emit = defineEmits<{ (e: "changed"): void }>();
@@ -345,20 +346,16 @@ function packStatusLabel(status: string): string {
 
 async function loadStorageInfo() {
   if (!props.detail.is_admin) return;
-  try {
-    const res = await api<AdminInfo>("/admin/info");
+  const [infoRes, backendsRes] = await Promise.allSettled([loadAdminInfo(), loadStorageBackends()]);
+  if (infoRes.status === "fulfilled") {
+    const res = infoRes.value;
     s3Configured.value = !!res.s3_configured;
     s3Bucket.value = res.s3_bucket || "";
     s3Prefix.value = res.s3_prefix || "";
     defaultStorageBackendId.value = res.primary_storage_backend_id ?? res.default_storage_backend_id ?? 0;
-  } catch {
-    /* ignore */
   }
-  try {
-    const res = await api<{ backends: StorageBackendView[] }>("/admin/storage-backends");
-    backends.value = res.backends || [];
-  } catch {
-    /* ignore */
+  if (backendsRes.status === "fulfilled") {
+    backends.value = backendsRes.value.backends || [];
   }
 }
 
@@ -971,13 +968,24 @@ async function importLocalSaves() {
 }
 
 let loadedAdminGameId: number | null = null;
+let loadedAdminStorageSignature = "";
 watch(
   () => props.detail,
   (d) => {
     if (!d.is_admin) return;
     const gameId = d.game?.id ?? props.id;
+    const storageSig = [
+      d.game?.storage_kind || "",
+      d.game?.root_path || "",
+      d.game?.web_root || "",
+      d.game?.s3_bucket || "",
+      d.game?.s3_prefix || "",
+      d.game?.web_prefix || "",
+      String(d.game?.storage_backend_id ?? 0),
+    ].join("\x00");
     if (loadedAdminGameId !== gameId) {
       loadedAdminGameId = gameId;
+      loadedAdminStorageSignature = storageSig;
       setDetailEvents(d.events);
       void loadCompat();
       void loadAccess();
@@ -985,12 +993,14 @@ watch(
       void loadCacheStatus();
       return;
     }
-    // Parent refreshes happen after saves/uploads/pack/source changes. Keep
-    // unsaved access selections and loaded diagnostics intact; only refresh
-    // server-derived lists and the access baseline when no local edits exist.
-    refreshAccessIfClean();
-    void loadSources();
-    void loadCacheStatus();
+    // Parent refreshes happen after saves/reviews/gallery/uploads/pack/source
+    // changes. Do not refetch admin diagnostics or access lists unless the
+    // game's storage location actually changed.
+    if (storageSig !== loadedAdminStorageSignature) {
+      loadedAdminStorageSignature = storageSig;
+      void loadSources();
+      void loadCacheStatus();
+    }
   },
   { immediate: true }
 );

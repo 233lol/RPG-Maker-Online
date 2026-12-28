@@ -3,6 +3,7 @@ import { computed, onMounted, ref } from "vue";
 import { ElMessage, ElMessageBox } from "element-plus";
 import { ArrowDown, Download, Upload } from "@element-plus/icons-vue";
 import { api } from "../api";
+import { loadAdminInfo } from "../admin_cache";
 import type { AdminInfo } from "../types";
 import { t } from "../i18n";
 import { formatBytes } from "../format";
@@ -16,7 +17,7 @@ const gameListRef = ref<InstanceType<typeof GameListSection> | null>(null);
 
 async function loadInfo() {
   try {
-    const res = await api<AdminInfo>("/admin/info");
+    const res = await loadAdminInfo();
     info.value = { ...res, library_roots: res.library_roots || [] };
   } catch (e: any) {
     ElMessage.error(e?.message || t("读取配置失败"));

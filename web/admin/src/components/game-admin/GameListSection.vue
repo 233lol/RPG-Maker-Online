@@ -4,6 +4,7 @@ import { useRouter } from "vue-router";
 import { ElMessage, ElMessageBox } from "element-plus";
 import { Refresh, Delete, Monitor, Warning, Search, ArrowDown } from "@element-plus/icons-vue";
 import { api } from "../../api";
+import { loadStorageBackends } from "../../admin_cache";
 import type { AdminGameQueryResponse, GameSummary, TrashGame } from "../../types";
 import { t } from "../../i18n";
 import { formatBytes, formatDateTime } from "../../format";
@@ -90,7 +91,7 @@ const removeOnPrimary = computed(
 
 async function loadPrimaryBackend() {
   try {
-    const res = await api<{ primary_backend_id?: number; default_backend_id?: number }>("/admin/storage-backends");
+    const res = await loadStorageBackends();
     primaryBackendId.value = res.primary_backend_id ?? res.default_backend_id ?? 0;
   } catch {
     /* ignore: older servers may not expose primary backend info */

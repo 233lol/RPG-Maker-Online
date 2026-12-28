@@ -3,6 +3,7 @@ import { computed, onBeforeUnmount, onMounted, ref, watch } from "vue";
 import { ElMessage } from "element-plus";
 import { Search, Plus, FolderOpened } from "@element-plus/icons-vue";
 import { api } from "../../api";
+import { loadStorageBackends } from "../../admin_cache";
 import type { AdminInfo, Candidate, GameScanJob, GameScanMissing, StorageBackendView } from "../../types";
 import { t } from "../../i18n";
 import StorageBrowserDialog from "../StorageBrowserDialog.vue";
@@ -199,7 +200,7 @@ async function ignoreCandidate(c: Candidate) {
 
 async function loadBackends() {
   try {
-    const res = await api<{ backends: StorageBackendView[] }>("/admin/storage-backends");
+    const res = await loadStorageBackends();
     backends.value = res.backends || [];
   } catch {
     /* ignore: older servers or tests without backend listing */

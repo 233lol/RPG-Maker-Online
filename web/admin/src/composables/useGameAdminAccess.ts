@@ -1,4 +1,4 @@
-import { computed, ref } from "vue";
+import { computed, ref, watch } from "vue";
 import { ElMessage, ElMessageBox } from "element-plus";
 import { api } from "../api";
 import type { EventItem, User, UserGroup } from "../types";
@@ -57,6 +57,8 @@ export function useGameAdminAccess(gameId: () => number, options: GameAdminAcces
   const accessLoadedGroupIds = ref<number[]>([]);
   const accessUsers = ref<User[]>([]);
   const accessGroups = ref<UserGroup[]>([]);
+  let accessOptionsLoaded = false;
+  let accessOptionsPromise: Promise<void> | null = null;
   const accessLoading = ref(false);
   const accessSaving = ref(false);
   const assignableUsers = computed(() => accessUsers.value.filter((u) => u.role !== "admin"));
@@ -68,23 +70,40 @@ export function useGameAdminAccess(gameId: () => number, options: GameAdminAcces
         (!sameIds(accessUserIds.value, accessLoadedIds.value) || !sameIds(accessGroupIds.value, accessLoadedGroupIds.value)))
   );
 
+  async function loadAccessOptions(): Promise<void> {
+    if (accessOptionsLoaded) return;
+    if (accessOptionsPromise) return accessOptionsPromise;
+    accessOptionsPromise = (async () => {
+      const [userRes, groupRes] = await Promise.all([
+        api<{ users: User[] }>("/admin/users"),
+        api<{ groups: UserGroup[] }>("/admin/groups"),
+      ]);
+      accessUsers.value = userRes.users || [];
+      accessGroups.value = groupRes.groups || [];
+      accessOptionsLoaded = true;
+    })().finally(() => {
+      accessOptionsPromise = null;
+    });
+    return accessOptionsPromise;
+  }
+  watch(accessMode, (mode) => {
+    if (mode === "restricted" && accessOptionsLoaded === false && accessOptionsPromise === null) {
+      void loadAccessOptions().catch(() => {});
+    }
+  });
+
   let accessSeq = 0;
   let eventsSeq = 0;
   async function loadAccess() {
     const seq = ++accessSeq;
     accessLoading.value = true;
     try {
-      const [access, userRes, groupRes] = await Promise.all([
-        api<{ access_mode: string; user_ids: number[]; group_ids: number[] }>(`/admin/games/${gameId()}/access`),
-        api<{ users: User[] }>("/admin/users"),
-        api<{ groups: UserGroup[] }>("/admin/groups"),
-      ]);
+      const access = await api<{ access_mode: string; user_ids: number[]; group_ids: number[] }>(`/admin/games/${gameId()}/access`);
       if (seq !== accessSeq) return;
       const wasDirty = accessDirty.value;
-      accessUsers.value = userRes.users || [];
-      accessGroups.value = groupRes.groups || [];
-      if (wasDirty) return;
       const mode = access.access_mode === "restricted" ? "restricted" : "public";
+      if (mode === "restricted") await loadAccessOptions();
+      if (seq !== accessSeq || wasDirty) return;
       const eligibleUsers = new Set(assignableUsers.value.map((u) => u.id));
       const eligibleGroups = new Set(accessGroups.value.map((g) => g.id));
       const ids = normalizeIds((access.user_ids || []).filter((id) => eligibleUsers.has(id)));
@@ -105,6 +124,7 @@ export function useGameAdminAccess(gameId: () => number, options: GameAdminAcces
   async function saveAccess() {
     accessSaving.value = true;
     try {
+      if (accessMode.value === "restricted") await loadAccessOptions();
       const userIds = accessMode.value === "restricted" ? normalizeIds(accessUserIds.value) : [];
       const groupIds = accessMode.value === "restricted" ? normalizeIds(accessGroupIds.value) : [];
       const res = await api<{ access_mode: string; user_ids: number[]; group_ids: number[] }>(`/admin/games/${gameId()}/access`, {
