@@ -17,6 +17,7 @@ import {
   Document,
 } from "@element-plus/icons-vue";
 import { api } from "../api";
+import { ElMessage } from "element-plus";
 import type { AdminOverview } from "../types";
 import { t } from "../i18n";
 import { formatBytes, formatDateTime, formatDuration } from "../format";
@@ -25,6 +26,7 @@ import { auditActionLabel, auditActionType } from "../labels";
 const router = useRouter();
 const overview = ref<AdminOverview | null>(null);
 const loading = ref(true);
+const verifying = ref(false);
 const error = ref("");
 const healthProblemNames = computed(() => {
   const problems = overview.value?.health?.problems || [];
@@ -49,6 +51,20 @@ onMounted(() => void load());
 
 function downloadBackup() {
   window.location.href = "/api/v1/admin/backup";
+}
+
+async function verifyBackup() {
+  verifying.value = true;
+  try {
+    const res = await api<{ ok: boolean; error?: string }>("/admin/backup/verify", { method: "POST" });
+    if (res.ok) ElMessage.success(t("备份校验通过"));
+    else ElMessage.warning(t("备份校验失败：{error}", { error: res.error || "" }));
+    await load(true);
+  } catch (e: any) {
+    ElMessage.error(e?.message || t("校验备份失败"));
+  } finally {
+    verifying.value = false;
+  }
 }
 </script>
 
@@ -256,6 +272,31 @@ function downloadBackup() {
         <p v-if="overview.backup.offsite_last_error" class="backup-warn">
           {{ t("最近异地备份上传失败：{error}", { error: overview.backup.offsite_last_error }) }}
         </p>
+        <div class="verify-row">
+          <div>
+            <p v-if="overview.backup.last_verified_at && overview.backup.last_verify_ok" class="backup-ok">
+              {{
+                t("最近恢复演练通过：{time} · {file}（{users} 个用户 / {games} 个游戏）", {
+                  time: formatDateTime(overview.backup.last_verified_at),
+                  file: overview.backup.last_verify_file || "-",
+                  users: overview.backup.last_verify_users || 0,
+                  games: overview.backup.last_verify_games || 0,
+                })
+              }}
+            </p>
+            <p v-else-if="overview.backup.last_verified_at" class="backup-warn">
+              {{
+                t("最近恢复演练失败：{time} · {file}（{error}）", {
+                  time: formatDateTime(overview.backup.last_verified_at),
+                  file: overview.backup.last_verify_file || "-",
+                  error: overview.backup.last_verify_error || "",
+                })
+              }}
+            </p>
+            <p v-else class="backup-sub">{{ t("尚未执行备份校验与恢复演练。") }}</p>
+          </div>
+          <el-button size="small" :loading="verifying" @click="verifyBackup">{{ t("校验最近备份") }}</el-button>
+        </div>
       </section>
 
       <section class="panel capacity-card">
@@ -675,6 +716,26 @@ function downloadBackup() {
   border-color: var(--success-border);
   background: var(--success-soft);
   color: var(--success-text);
+}
+.verify-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  flex-wrap: wrap;
+  margin-top: 10px;
+  padding-top: 10px;
+  border-top: 1px solid var(--line);
+}
+.verify-row p {
+  margin: 0;
+  font-size: 12.5px;
+}
+.backup-ok {
+  color: var(--success-text);
+}
+.backup-sub {
+  color: var(--muted);
 }
 .backup-warn {
   margin: 9px 0 0;

@@ -147,6 +147,8 @@ var errorTranslations = map[string]string{
 	`读取上传内容失败`:                              `Failed to read uploaded content`,
 	`读取审计日志失败`:                              `Failed to load audit log`,
 	`读取事件流失败`:                               `Failed to load event stream`,
+	`校验备份失败`:                                `Failed to verify backup`,
+	`没有可校验的备份`:                              `No backup available to verify`,
 	`读取截图画廊失败`:                              `Failed to load screenshot gallery`,
 	`读取截图图片失败`:                              `Failed to read screenshot image`,
 	`保存截图失败`:                                `Failed to save screenshot`,

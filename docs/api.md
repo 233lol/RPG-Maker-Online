@@ -141,6 +141,7 @@
 | GET | `/api/v1/admin/audit?limit=&before_id=` | 审计日志（最新 5000 条内） |
 | GET | `/api/v1/admin/events/stream?limit=&source=&game_id=&user_id=&q=&before_at=&before_source=&before_id=` | 合并审计日志与游戏运行诊断的事件流（支持来源/游戏/用户/关键词筛选与游标分页，返回 `events`、`has_more`、`next`） |
 | GET | `/api/v1/admin/stats/playtime?days=` | 全站按天游玩统计 |
+| POST | `/api/v1/admin/backup/verify` | 对最新自动备份执行隔离恢复演练校验，返回 `{ok, file, size, encrypted, users, games, save_files, error}` |
 | GET | `/api/v1/admin/backup` | 下载在线备份（配置了备份加密密钥时自动加密） |
 | POST | `/api/v1/admin/restore` | 上传备份恢复数据库（multipart，支持加密 `RMOBACKUP1` 与旧版明文备份） |
 | GET | `/api/v1/admin/tasks`、`POST/DELETE /api/v1/admin/tasks/{id}` | 管理后台任务中心：列表、取消/清理 |

@@ -309,6 +309,16 @@ export const enCore: Record<string, string> = {
   删除评价失败: "Failed to delete review",
   "确定删除玩家“{name}”对游戏的评价吗？": "Delete {name}'s review for this game?",
   删除玩家评价: "Delete player review",
+  备份校验通过: "Backup verification passed",
+  "备份校验失败：{error}": "Backup verification failed: {error}",
+  校验备份失败: "Failed to verify backup",
+  "最近恢复演练通过：{time} · {file}（{users} 个用户 / {games} 个游戏）":
+    "Last restore drill passed: {time} · {file} ({users} users / {games} games)",
+  "最近恢复演练失败：{time} · {file}（{error}）": "Last restore drill failed: {time} · {file} ({error})",
+  "尚未执行备份校验与恢复演练。": "No backup verification or restore drill has been run yet.",
+  校验最近备份: "Verify latest backup",
+  校验数据库备份: "Verify database backup",
+
   "查看/编辑": "View / Edit",
   存档查看器: "Save viewer",
   "格式：": "Format: ",

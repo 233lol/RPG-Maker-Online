@@ -205,6 +205,12 @@ export interface BackupStatus {
   offsite_last_key?: string;
   offsite_last_error?: string;
   stale: boolean;
+  last_verified_at?: number;
+  last_verify_ok?: boolean;
+  last_verify_file?: string;
+  last_verify_error?: string;
+  last_verify_users?: number;
+  last_verify_games?: number;
 }
 
 export interface CacheStats {

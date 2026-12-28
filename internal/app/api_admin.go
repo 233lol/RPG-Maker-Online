@@ -79,6 +79,8 @@ func (a *App) apiAdmin(w http.ResponseWriter, r *http.Request) {
 		a.handleAdminPlaytimeStats(w, r)
 	case rest == "backup" && r.Method == http.MethodGet:
 		a.handleAdminBackup(w, r)
+	case rest == "backup/verify" && r.Method == http.MethodPost:
+		a.handleAdminBackupVerify(w, r)
 	case rest == "restore" && r.Method == http.MethodPost:
 		a.handleAdminRestore(w, r, u)
 	case rest == "scan/jobs" || strings.HasPrefix(rest, "scan/jobs/"):

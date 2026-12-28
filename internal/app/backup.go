@@ -81,6 +81,12 @@ type BackupStatus struct {
 	OffsiteLastKey      string `json:"offsite_last_key,omitempty"`
 	OffsiteLastError    string `json:"offsite_last_error,omitempty"`
 	Stale               bool   `json:"stale"`
+	LastVerifyAt        int64  `json:"last_verified_at,omitempty"`
+	LastVerifyOK        bool   `json:"last_verify_ok"`
+	LastVerifyFile      string `json:"last_verify_file,omitempty"`
+	LastVerifyError     string `json:"last_verify_error,omitempty"`
+	LastVerifyUsers     int    `json:"last_verify_users,omitempty"`
+	LastVerifyGames     int    `json:"last_verify_games,omitempty"`
 }
 
 func (a *App) backupDir() string {
@@ -222,6 +228,10 @@ func (a *App) runScheduledBackup(at time.Time) (string, error) {
 		cancel()
 	}
 	a.recordBackupResult(at, path, encrypted, offsiteKey, offsiteErr)
+	if offsiteErr == nil {
+		// Run a restore drill against the freshly published backup.
+		a.verifyScheduledBackupAsync(path)
+	}
 	detail := "自动备份：" + fileName
 	if encrypted {
 		detail += "（已加密）"
@@ -305,6 +315,14 @@ func (a *App) backupStatusView() BackupStatus {
 	if out.Enabled {
 		interval := time.Duration(a.cfg.BackupHours) * time.Hour
 		out.Stale = out.LastBackupAt == 0 || time.Since(time.Unix(out.LastBackupAt, 0)) > 2*interval
+	}
+	if v, ok := a.lastBackupVerifyResult(); ok {
+		out.LastVerifyAt = v.CheckedAt
+		out.LastVerifyOK = v.OK
+		out.LastVerifyFile = v.File
+		out.LastVerifyError = v.Error
+		out.LastVerifyUsers = v.Users
+		out.LastVerifyGames = v.Games
 	}
 	return out
 }

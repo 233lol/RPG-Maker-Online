@@ -51,6 +51,7 @@ const actionLabels: Record<string, string> = {
   import_local_saves: "导入原目录存档",
   backup_download: "下载数据库备份",
   backup_auto: "自动备份数据库",
+  backup_verify: "校验数据库备份",
   backup_restore: "从备份恢复数据库",
   save_import: "导入存档",
   save_export: "导出存档",
