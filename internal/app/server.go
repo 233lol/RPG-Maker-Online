@@ -16,6 +16,7 @@ import (
 
 	"rpgmaker-online/internal/gamemeta"
 	"rpgmaker-online/internal/ratelimit"
+	"rpgmaker-online/internal/savecrypto"
 )
 
 type App struct {
@@ -118,6 +119,24 @@ func (a *App) clearGameCaches() {
 	}
 }
 
+// encryptStoredSavesAsync encrypts any save blobs that are still plaintext
+// after startup or a backup restore when save encryption is configured.
+func (a *App) encryptStoredSavesAsync() {
+	if strings.TrimSpace(a.cfg.SaveEncryptionKey) == "" {
+		return
+	}
+	a.startBackgroundJob(func() {
+		n, err := a.store.EncryptExistingSaveBlobs()
+		if err != nil {
+			log.Printf("encrypt existing save blobs: %v", err)
+			return
+		}
+		if n > 0 {
+			log.Printf("encrypted %d existing save blob(s) at rest", n)
+		}
+	})
+}
+
 func (a *App) invalidateBootCache(userID, gameID int64) {
 	a.bootGeneration.Add(1)
 	if a.bootCache == nil {
@@ -197,6 +216,13 @@ func NewApp(cfg Config, store *Store) (*App, error) {
 		return nil, fmt.Errorf("storage secrets: %w", err)
 	}
 	a.secretCipher = cipher
+	if key := strings.TrimSpace(cfg.SaveEncryptionKey); key != "" {
+		saveCipher, err := savecrypto.New(key)
+		if err != nil {
+			return nil, fmt.Errorf("save encryption: %w", err)
+		}
+		store.SetSaveCipher(saveCipher)
+	}
 	a.nodeHub = newNodeHub(a)
 	a.backends = map[int64]*backendRuntime{}
 	if err := a.reloadBackends(); err != nil {
@@ -211,6 +237,7 @@ func NewApp(cfg Config, store *Store) (*App, error) {
 	a.spaAssets = map[string]spaAsset{}
 	a.loadPersistedArchiveUploadSessions()
 	store.setBootInvalidator(a.invalidateBootCache)
+	a.encryptStoredSavesAsync()
 	return a, nil
 }
 

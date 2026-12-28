@@ -108,9 +108,15 @@ func (s *Store) SnapshotFiles(userID, gameID int64) ([]SnapshotFile, error) {
 	out := []SnapshotFile{}
 	for rows.Next() {
 		var f SnapshotFile
-		if err := rows.Scan(&f.Name, &f.Version, &f.Data); err != nil {
+		var raw []byte
+		if err := rows.Scan(&f.Name, &f.Version, &raw); err != nil {
 			return nil, err
 		}
+		plain, err := s.decodeBlobData(raw)
+		if err != nil {
+			return nil, err
+		}
+		f.Data = plain
 		out = append(out, f)
 	}
 	return out, rows.Err()
@@ -156,10 +162,17 @@ func (s *Store) LoadBootData(userID, gameID int64) ([]SaveMeta, []SnapshotFile, 
 	}
 	for rows.Next() {
 		var f SnapshotFile
-		if err := rows.Scan(&f.Name, &f.Version, &f.Data); err != nil {
+		var raw []byte
+		if err := rows.Scan(&f.Name, &f.Version, &raw); err != nil {
 			rows.Close()
 			return nil, nil, nil, err
 		}
+		plain, err := s.decodeBlobData(raw)
+		if err != nil {
+			rows.Close()
+			return nil, nil, nil, err
+		}
+		f.Data = plain
 		files = append(files, f)
 	}
 	if err := rows.Close(); err != nil {
@@ -212,6 +225,11 @@ func (s *Store) GetSaveFileByName(userID, gameID int64, name string) (SaveFile, 
 		f.Deleted = true
 		f.DeletedAt = &deleted.Int64
 	}
+	if plain, err := s.decodeBlobData(f.Data); err != nil {
+		return f, err
+	} else {
+		f.Data = plain
+	}
 	return f, nil
 }
 
@@ -249,7 +267,12 @@ func (s *Store) SaveFileDataByIDs(userID, gameID int64, ids []int64) (map[int64]
 				rows.Close()
 				return nil, err
 			}
-			out[id] = data
+			plain, err := s.decodeBlobData(data)
+			if err != nil {
+				rows.Close()
+				return nil, err
+			}
+			out[id] = plain
 		}
 		if err := rows.Close(); err != nil {
 			return nil, err
@@ -275,7 +298,15 @@ func (s *Store) GetSaveFileByID(id, userID, gameID int64) (SaveFile, error) {
 		f.Deleted = true
 		f.DeletedAt = &deleted.Int64
 	}
-	return f, err
+	if err != nil {
+		return f, err
+	}
+	if plain, decErr := s.decodeBlobData(f.Data); decErr != nil {
+		return f, decErr
+	} else {
+		f.Data = plain
+	}
+	return f, nil
 }
 
 // checkQuota verifies that replacing/adding a save file keeps the user's active
@@ -594,7 +625,15 @@ func (s *Store) GetRevision(fileID, version int64) (Revision, error) {
 	if errors.Is(err, sql.ErrNoRows) {
 		return r, errNotFound
 	}
-	return r, err
+	if err != nil {
+		return r, err
+	}
+	plain, err := s.decodeBlobData(r.Data)
+	if err != nil {
+		return r, err
+	}
+	r.Data = plain
+	return r, nil
 }
 
 // ManagerPutSave overwrites/restores a save file from the manager UI. It ignores

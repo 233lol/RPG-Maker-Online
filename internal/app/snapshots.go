@@ -97,7 +97,10 @@ func (s *Store) GetSnapshotFileData(snapshotID int64, name, sha string) ([]byte,
 	if errors.Is(err, sql.ErrNoRows) {
 		return nil, errNotFound
 	}
-	return data, err
+	if err != nil {
+		return nil, err
+	}
+	return s.decodeBlobData(data)
 }
 
 func (s *Store) GetSnapshot(userID, gameID, snapshotID int64) (Snapshot, []SnapshotEntry, error) {
@@ -115,9 +118,15 @@ func (s *Store) GetSnapshot(userID, gameID, snapshotID int64) (Snapshot, []Snaps
 	files := []SnapshotEntry{}
 	for rows.Next() {
 		var f SnapshotEntry
-		if err := rows.Scan(&f.Name, &f.Size, &f.SHA256, &f.Version, &f.Data); err != nil {
+		var raw []byte
+		if err := rows.Scan(&f.Name, &f.Size, &f.SHA256, &f.Version, &raw); err != nil {
 			return snap, nil, err
 		}
+		plain, err := s.decodeBlobData(raw)
+		if err != nil {
+			return snap, nil, err
+		}
+		f.Data = plain
 		files = append(files, f)
 	}
 	return snap, files, rows.Err()

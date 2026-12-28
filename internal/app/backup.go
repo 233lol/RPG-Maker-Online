@@ -518,6 +518,7 @@ func (a *App) handleAdminRestore(w http.ResponseWriter, r *http.Request, admin U
 	a.restoreEpoch.Add(1)
 	_ = a.store.ClearAllAuthSessions()
 	a.clearCaches()
+	a.encryptStoredSavesAsync()
 	if a.primaryCache != nil {
 		a.primaryCache.clear(true)
 	}

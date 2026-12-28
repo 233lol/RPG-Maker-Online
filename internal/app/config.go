@@ -65,6 +65,7 @@ type Config struct {
 	TrashRetentionDays           int
 	BackupDir                    string
 	BackupEncryptionKey          string
+	SaveEncryptionKey            string
 	StorageSecretsKey            string
 	StorageSecretsKeyFile        string
 	MinFreeDiskMB                int
@@ -517,6 +518,7 @@ func normalizeConfig(cfg Config, roots, trustedProxiesRaw string) Config {
 		cfg.S3CacheTTLMinutes = s3FileCacheDefaultTTLMin
 	}
 	cfg.BackupEncryptionKey = strings.TrimSpace(cfg.BackupEncryptionKey)
+	cfg.SaveEncryptionKey = strings.TrimSpace(cfg.SaveEncryptionKey)
 	cfg.BackupS3Bucket = strings.TrimSpace(cfg.BackupS3Bucket)
 	cfg.BackupS3Prefix = normalizeObjectPrefix(cfg.BackupS3Prefix)
 	cfg.DatabaseURL = strings.TrimSpace(cfg.DatabaseURL)

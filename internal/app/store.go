@@ -11,6 +11,8 @@ import (
 	"sync"
 	"time"
 
+	"rpgmaker-online/internal/savecrypto"
+
 	_ "modernc.org/sqlite"
 )
 
@@ -84,6 +86,9 @@ type Store struct {
 	auditCountKnown bool
 
 	storageLimits StorageLimits
+
+	saveCipherMu sync.RWMutex
+	saveCipher   *savecrypto.Cipher
 
 	// Read-through caches for hot game-host lookups. All writes in this file
 	// invalidate the corresponding cache after committing their DB changes.
@@ -560,7 +565,11 @@ func (s *Store) putBlobTx(tx *sql.Tx, sha string, data []byte) error {
 	if err := s.lockBlobSharedTx(tx); err != nil {
 		return err
 	}
-	_, err := tx.Exec(`INSERT INTO save_blobs(sha256,data,size) VALUES(?,?,?) ON CONFLICT(sha256) DO NOTHING`, sha, data, len(data))
+	stored, err := s.encodeBlobData(data)
+	if err != nil {
+		return err
+	}
+	_, err = tx.Exec(`INSERT INTO save_blobs(sha256,data,size) VALUES(?,?,?) ON CONFLICT(sha256) DO NOTHING`, sha, stored, len(data))
 	return err
 }
 

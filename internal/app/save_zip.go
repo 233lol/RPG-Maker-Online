@@ -29,7 +29,10 @@ func (s *Store) blobDataBySHA(sha string) ([]byte, error) {
 	if errors.Is(err, sql.ErrNoRows) {
 		return nil, errNotFound
 	}
-	return data, err
+	if err != nil {
+		return nil, err
+	}
+	return s.decodeBlobData(data)
 }
 
 // WriteActiveSavesZip streams all active save files for user/game into zw. Data
