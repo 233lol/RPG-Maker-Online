@@ -1,5 +1,6 @@
 import { Buffer } from "buffer";
 import * as pathModule from "./path";
+import { utf8Decode } from "./util";
 import { VirtualFS } from "./vfs";
 
 type Encoding = "utf8" | "utf16le" | "ucs2" | "latin1" | "binary" | "base64" | "base64url" | "hex" | "ascii" | string;
@@ -635,12 +636,19 @@ export function createFS(vfs: VirtualFS, _warn: (msg: string) => void) {
         position = typeof args[2] === "number" ? args[2] : null;
         bytes = view.subarray(offset, offset + length);
       }
-      const current = vfs.readFileBytes(entry.path) ?? new Uint8Array(0);
-      const start = entry.append ? current.length : position !== null ? position : entry.pos;
+      const current = vfs.readFileBytes(entry.path);
+      const curLen = current ? current.length : 0;
+      const start = entry.append ? curLen : position !== null ? position : entry.pos;
       if (start < 0) throw fsError("ERR_OUT_OF_RANGE", 'The value of "position" is out of range');
-      const out = new Uint8Array(Math.max(current.length, start + bytes.length));
-      out.set(current, 0);
-      out.set(bytes, start);
+      let out: Uint8Array;
+      if (start === 0 && bytes.length >= curLen) {
+        // Full overwrite past the current end: no need to copy the old file.
+        out = bytes.slice();
+      } else {
+        out = new Uint8Array(Math.max(curLen, start + bytes.length));
+        if (current) out.set(current, 0);
+        out.set(bytes, start);
+      }
       vfs.writeFileBytes(entry.path, out);
       if (position === null) entry.pos = start + bytes.length;
       return bytes.length;
@@ -662,6 +670,7 @@ export function createFS(vfs: VirtualFS, _warn: (msg: string) => void) {
       const data = vfs.readFileBytes(filePath);
       if (!data) throw fsError("ENOENT", `ENOENT: no such file or directory, open '${filePath}'`);
       const enc = encOf(options);
+      if (enc === "utf8" || enc === "utf-8") return utf8Decode(data);
       const buf = Buffer.from(data);
       if (enc) return buf.toString(enc as any);
       return buf;

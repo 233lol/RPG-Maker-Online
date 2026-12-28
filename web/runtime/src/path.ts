@@ -2,7 +2,35 @@
 // Synthetic paths always use forward slashes regardless of host OS.
 
 export function normalize(p: string): string {
-  p = String(p ?? "").replace(/\\/g, "/");
+  const raw = String(p ?? "");
+  if (raw === "") return ".";
+  // Fast path for the overwhelmingly common case: already-normalized absolute
+  // POSIX paths without backslashes, duplicate slashes, trailing slashes or
+  // "."/".." segments.
+  if (raw.charCodeAt(0) === 47) {
+    let simple = raw.length === 1;
+    if (!simple && raw.charCodeAt(raw.length - 1) !== 47) {
+      simple = true;
+      let segStart = 1;
+      for (let i = 1; i <= raw.length; i++) {
+        const c = i < raw.length ? raw.charCodeAt(i) : 47;
+        if (c === 92) {
+          simple = false;
+          break;
+        }
+        if (c === 47) {
+          const len = i - segStart;
+          if (len === 0 || (len === 1 && raw.charCodeAt(segStart) === 46) || (len === 2 && raw.charCodeAt(segStart) === 46 && raw.charCodeAt(segStart + 1) === 46)) {
+            simple = false;
+            break;
+          }
+          segStart = i + 1;
+        }
+      }
+    }
+    if (simple) return raw;
+  }
+  p = raw.replace(/\\/g, "/");
   if (p === "") return ".";
   const absolute = p.startsWith("/");
   const trailing = p.length > 1 && p.endsWith("/");

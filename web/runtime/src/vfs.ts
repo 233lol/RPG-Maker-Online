@@ -100,6 +100,8 @@ export class VirtualFS {
   private missingDirs = new Set<string>();
   private missingMaxEntries = 4096;
   private symlinks = new Map<string, string>();
+  private saveSubdirCounts = new Map<string, number>();
+  private normCache = new Map<string, string>();
   private modes = new Map<string, number>();
   private mtimes = new Map<string, number>();
   private loader: AssetLoader;
@@ -138,6 +140,7 @@ export class VirtualFS {
         this.lazySaves.set(f.name, f.version);
         if (typeof f.data === "string" && f.data) this.lazyBase64.set(f.name, f.data);
       }
+      this.indexSaveName(f.name);
       this.mtimes.set(this.saveDir + "/" + f.name, now);
     }
     this.scratchDirs.add("/");
@@ -148,8 +151,47 @@ export class VirtualFS {
     this.loadPersistedSettings();
   }
 
+  private normalizeCached(p: string): string {
+    const key = String(p ?? "");
+    let normalized = this.normCache.get(key);
+    if (normalized !== undefined) return normalized;
+    normalized = path.normalize(key);
+    if (this.normCache.size >= 2048) {
+      let drop = 512;
+      for (const k of this.normCache.keys()) {
+        if (drop-- <= 0) break;
+        this.normCache.delete(k);
+      }
+    }
+    this.normCache.set(key, normalized);
+    return normalized;
+  }
+
+  private indexSaveName(name: string): void {
+    let dir = name;
+    for (;;) {
+      const slash = dir.lastIndexOf("/");
+      dir = slash >= 0 ? dir.slice(0, slash) : "";
+      this.saveSubdirCounts.set(dir, (this.saveSubdirCounts.get(dir) ?? 0) + 1);
+      if (dir === "") break;
+    }
+  }
+
+  private unindexSaveName(name: string): void {
+    let dir = name;
+    for (;;) {
+      const slash = dir.lastIndexOf("/");
+      dir = slash >= 0 ? dir.slice(0, slash) : "";
+      const next = (this.saveSubdirCounts.get(dir) ?? 0) - 1;
+      if (next > 0) this.saveSubdirCounts.set(dir, next);
+      else this.saveSubdirCounts.delete(dir);
+      if (dir === "") break;
+    }
+  }
+
   private resolvePath(p: string, followFinal = true): string {
-    const start = path.normalize(p);
+    const start = this.normalizeCached(p);
+    if (this.symlinks.size === 0) return start;
     let guard = 0;
     const resolve = (abs: string, follow: boolean): string => {
       const segs = abs.split("/").filter(Boolean);
@@ -314,7 +356,7 @@ export class VirtualFS {
 
   // Returns the path relative to settingsDir when p lies inside it, else null.
   private settingsRelOf(p: string): string | null {
-    const n = path.normalize(p);
+    const n = this.normalizeCached(p);
     if (n === this.settingsDir) return "";
     if (n.startsWith(this.settingsDir + "/")) return n.slice(this.settingsDir.length + 1);
     return null;
@@ -407,7 +449,7 @@ export class VirtualFS {
 
   /** Returns the relative save file name (may contain subdirectories). */
   saveNameOf(p: string): string | null {
-    const n = path.normalize(p);
+    const n = this.normalizeCached(p);
     if (!n.startsWith(this.saveDir + "/")) return null;
     const rel = n.slice(this.saveDir.length + 1);
     if (!rel || rel.endsWith("/")) return null;
@@ -415,18 +457,15 @@ export class VirtualFS {
   }
 
   private saveSubdirExists(rel: string): boolean {
-    const prefix = rel ? rel + "/" : "";
-    for (const k of this.files.keys()) if (k.startsWith(prefix)) return true;
-    for (const k of this.lazySaves.keys()) if (k.startsWith(prefix)) return true;
-    return false;
+    return (this.saveSubdirCounts.get(rel) ?? 0) > 0;
   }
 
   isSaveDir(p: string): boolean {
-    return path.normalize(p) === this.saveDir;
+    return this.normalizeCached(p) === this.saveDir;
   }
 
   private webRelOf(p: string): string | null {
-    const n = path.normalize(p);
+    const n = this.normalizeCached(p);
     if (n === this.webroot) return "";
     if (n.startsWith(this.webroot + "/")) return n.slice(this.webroot.length + 1);
     return null;
@@ -572,9 +611,11 @@ export class VirtualFS {
     const n = this.resolvePath(p, true);
     const name = this.saveNameOf(n);
     if (name) {
+      const existed = this.files.has(name) || this.lazySaves.has(name);
       this.lazySaves.delete(name);
       this.lazyBase64.delete(name);
       this.files.set(name, bytes);
+      if (!existed) this.indexSaveName(name);
       this.mtimes.set(n, Date.now());
       this.onLocalChange(name);
       this.onPathChange(n, "change");
@@ -593,7 +634,11 @@ export class VirtualFS {
   }
 
   appendFileBytes(p: string, extra: Uint8Array): void {
-    const old = this.readFileBytes(p) ?? new Uint8Array(0);
+    const old = this.readFileBytes(p);
+    if (!old || old.length === 0) {
+      this.writeFileBytes(p, extra.slice());
+      return;
+    }
     const merged = new Uint8Array(old.length + extra.length);
     merged.set(old, 0);
     merged.set(extra, old.length);
@@ -602,18 +647,22 @@ export class VirtualFS {
 
   /** Used by journal recovery / remote pull; does not fire sync change notifications. */
   setLocalFile(name: string, bytes: Uint8Array): void {
+    const existed = this.files.has(name) || this.lazySaves.has(name);
     this.lazySaves.delete(name);
     this.lazyBase64.delete(name);
     this.files.set(name, bytes);
+    if (!existed) this.indexSaveName(name);
     const full = this.saveDir + "/" + name;
     this.mtimes.set(full, Date.now());
     this.onPathChange(full, "change");
   }
 
   deleteLocalFile(name: string): void {
+    const existed = this.files.has(name) || this.lazySaves.has(name);
     this.lazySaves.delete(name);
     this.lazyBase64.delete(name);
     this.files.delete(name);
+    if (existed) this.unindexSaveName(name);
     const full = this.saveDir + "/" + name;
     this.mtimes.delete(full);
     this.onPathChange(full, "rename");
@@ -621,9 +670,11 @@ export class VirtualFS {
 
   /** Restores a lazy-boot placeholder for a save file without loading its data. */
   restoreLazySave(name: string, version: number): void {
+    const existed = this.files.has(name) || this.lazySaves.has(name);
     this.files.delete(name);
     this.lazyBase64.delete(name);
     this.lazySaves.set(name, version);
+    if (!existed) this.indexSaveName(name);
     const full = this.saveDir + "/" + name;
     this.mtimes.set(full, Date.now());
     this.onPathChange(full, "change");
@@ -646,6 +697,7 @@ export class VirtualFS {
       this.lazySaves.delete(name);
       this.lazyBase64.delete(name);
       this.files.delete(name);
+      this.unindexSaveName(name);
       this.mtimes.delete(n);
       this.onLocalChange(name);
       this.onPathChange(n, "rename");
@@ -707,9 +759,11 @@ export class VirtualFS {
         }
         for (const [from, to, val] of moved) {
           this.files.delete(from);
+          this.unindexSaveName(from);
           this.lazySaves.delete(to);
           this.lazyBase64.delete(to);
           this.files.set(to, val);
+          this.indexSaveName(to);
           this.onLocalChange(from);
           this.onLocalChange(to);
         }
@@ -722,8 +776,10 @@ export class VirtualFS {
         for (const [from, to, version, inline] of movedLazy) {
           this.lazySaves.delete(from);
           this.lazyBase64.delete(from);
+          this.unindexSaveName(from);
           this.files.delete(to);
           this.lazySaves.set(to, version);
+          this.indexSaveName(to);
           if (inline !== undefined) this.lazyBase64.set(to, inline);
           else this.lazyBase64.delete(to);
           this.onLocalChange(from);
@@ -741,6 +797,10 @@ export class VirtualFS {
       this.lazyBase64.delete(nameB);
       this.files.set(nameB, data);
       this.files.delete(nameA);
+      if (nameA !== nameB) {
+        this.unindexSaveName(nameA);
+        this.indexSaveName(nameB);
+      }
       this.mtimes.delete(a);
       this.mtimes.set(b, mtime);
       this.onLocalChange(nameA);
@@ -866,14 +926,19 @@ export class VirtualFS {
     if (!this.existsRaw(n)) throw fsError("ENOENT", `ENOENT: no such file or directory, scandir '${p}'`);
     if (!this.isDirectoryRaw(n)) throw fsError("ENOTDIR", `ENOTDIR: not a directory, scandir '${p}'`);
     const names = new Set<string>();
+    const base = n === "/" ? "/" : n + "/";
     const add = (full: string) => {
-      if (!full.startsWith(n === "/" ? "/" : n + "/")) return;
-      const rest = full.slice(n === "/" ? 1 : n.length + 1);
+      if (!full.startsWith(base)) return;
+      const rest = full.slice(base.length);
       if (!rest) return;
-      names.add(rest.split("/")[0]);
+      const slash = rest.indexOf("/");
+      names.add(slash >= 0 ? rest.slice(0, slash) : rest);
     };
-    for (const k of this.files.keys()) add(this.saveDir + "/" + k);
-    for (const k of this.lazySaves.keys()) add(this.saveDir + "/" + k);
+    const inSave = n === this.saveDir || n.startsWith(this.saveDir + "/");
+    if (inSave) {
+      for (const k of this.files.keys()) add(this.saveDir + "/" + k);
+      for (const k of this.lazySaves.keys()) add(this.saveDir + "/" + k);
+    }
     for (const k of this.scratch.keys()) add(k);
     for (const k of this.scratchDirs) add(k);
     const rel = this.webRelOf(n);
@@ -962,6 +1027,7 @@ export class VirtualFS {
         this.files.delete(file);
         this.lazySaves.delete(file);
         this.lazyBase64.delete(file);
+        this.unindexSaveName(file);
         this.mtimes.delete(this.saveDir + "/" + file);
         this.onLocalChange(file);
         this.onPathChange(this.saveDir + "/" + file, "rename");
