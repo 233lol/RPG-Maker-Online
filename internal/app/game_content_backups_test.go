@@ -168,3 +168,43 @@ func TestGameContentVersionMetaLockDeleteAndBackupDelete(t *testing.T) {
 		t.Fatalf("backup file still exists after delete")
 	}
 }
+
+func TestBackupReplacedArchiveNamesDoNotCollideWithinSecond(t *testing.T) {
+	env := newTestEnv(t)
+	env.setupAndRegister()
+	root := t.TempDir()
+	res := env.request(http.MethodPost, "localhost", "/api/v1/admin/storage-backends",
+		jsonBody(t, map[string]any{"name": "primary", "kind": "local", "enabled": true, "root_path": root}),
+		[]*http.Cookie{env.cookie}, jsonHeaders())
+	body := readBody(t, res)
+	if res.StatusCode != 200 {
+		t.Fatalf("create backend status=%d body=%s", res.StatusCode, body)
+	}
+	backend := decodeBackendResponse(t, []byte(body))
+	res = env.request(http.MethodPut, "localhost", "/api/v1/admin/storage-backends/primary",
+		jsonBody(t, map[string]any{"backend_id": backend.ID}), []*http.Cookie{env.cookie}, jsonHeaders())
+	if res.StatusCode != 200 {
+		t.Fatalf("set primary status=%d body=%s", res.StatusCode, readBody(t, res))
+	}
+	oldRel := "packgame.rmopk"
+	oldPath := filepath.Join(root, oldRel)
+	if err := os.WriteFile(oldPath, []byte("OLD-PACK"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	g := Game{ID: env.game.ID, Key: "packgame", StorageKind: storageKindPack(), RootPath: oldPath, BackendID: backend.ID}
+	env.app.backupReplacedArchive(g, oldRel)
+	env.app.backupReplacedArchive(g, oldRel)
+	backups, err := env.store.ListGameContentBackups(g.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(backups) != 2 || backups[0].File == backups[1].File {
+		t.Fatalf("backups = %+v, want two distinct files", backups)
+	}
+	dir := gameContentBackupDir(env.app.cfg.DataDir, g.ID)
+	for _, b := range backups {
+		if _, err := os.Stat(filepath.Join(dir, b.File)); err != nil {
+			t.Fatalf("backup file %q missing: %v", b.File, err)
+		}
+	}
+}

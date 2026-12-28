@@ -61,8 +61,15 @@ func (a *App) backupReplacedArchive(g Game, oldRel string) {
 		log.Printf("backup replaced archive for game #%d failed: %v", g.ID, err)
 		return
 	}
-	name := fmt.Sprintf("%d-%s", now(), path.Base(filepath.ToSlash(oldRel)))
-	dest := filepath.Join(dir, name)
+	baseName := path.Base(filepath.ToSlash(oldRel))
+	var name, dest string
+	for {
+		name = fmt.Sprintf("%d-%s-%s", now(), randomToken(4), baseName)
+		dest = filepath.Join(dir, name)
+		if _, statErr := os.Stat(dest); os.IsNotExist(statErr) {
+			break
+		}
+	}
 	src, err := os.Open(abs)
 	if err != nil {
 		log.Printf("backup replaced archive for game #%d failed: %v", g.ID, err)
