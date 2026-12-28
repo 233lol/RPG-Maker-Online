@@ -794,12 +794,33 @@ func (a *App) handlePrimaryListing(w http.ResponseWriter, r *http.Request) {
 }
 
 func (a *App) handlePrimaryDelete(w http.ResponseWriter, r *http.Request, admin User) {
+	restoreEpoch := a.restoreEpoch.Load()
 	ps, err := a.resolvePrimaryStorage()
 	if err != nil {
 		writePrimaryStorageError(w, err)
 		return
 	}
 	rel, err := ps.cleanRel(r.URL.Query().Get("path"))
+	if err != nil {
+		writePrimaryStorageError(w, err)
+		return
+	}
+	if rel == "" {
+		writeError(w, 400, "不能删除主存储根目录")
+		return
+	}
+	a.maintenanceMu.Lock()
+	defer a.maintenanceMu.Unlock()
+	if a.restoreEpoch.Load() != restoreEpoch {
+		writeError(w, 409, "服务器数据已恢复，请重新发起操作")
+		return
+	}
+	ps, err = a.resolvePrimaryStorage()
+	if err != nil {
+		writePrimaryStorageError(w, err)
+		return
+	}
+	rel, err = ps.cleanRel(r.URL.Query().Get("path"))
 	if err != nil {
 		writePrimaryStorageError(w, err)
 		return
@@ -829,6 +850,7 @@ func (a *App) handlePrimaryDelete(w http.ResponseWriter, r *http.Request, admin 
 }
 
 func (a *App) handlePrimaryMove(w http.ResponseWriter, r *http.Request, admin User) {
+	restoreEpoch := a.restoreEpoch.Load()
 	ps, err := a.resolvePrimaryStorage()
 	if err != nil {
 		writePrimaryStorageError(w, err)
@@ -848,6 +870,39 @@ func (a *App) handlePrimaryMove(w http.ResponseWriter, r *http.Request, admin Us
 		return
 	}
 	to, err := ps.cleanRel(req.To)
+	if err != nil {
+		writePrimaryStorageError(w, err)
+		return
+	}
+	if from == "" {
+		writeError(w, 400, "源路径不能为空")
+		return
+	}
+	if to == "" {
+		writeError(w, 400, "目标路径不能为空")
+		return
+	}
+	if strings.HasPrefix(to, from+"/") {
+		writeError(w, 400, "不能移动到自身或其子目录")
+		return
+	}
+	a.maintenanceMu.Lock()
+	defer a.maintenanceMu.Unlock()
+	if a.restoreEpoch.Load() != restoreEpoch {
+		writeError(w, 409, "服务器数据已恢复，请重新发起操作")
+		return
+	}
+	ps, err = a.resolvePrimaryStorage()
+	if err != nil {
+		writePrimaryStorageError(w, err)
+		return
+	}
+	from, err = ps.cleanRel(req.From)
+	if err != nil {
+		writePrimaryStorageError(w, err)
+		return
+	}
+	to, err = ps.cleanRel(req.To)
 	if err != nil {
 		writePrimaryStorageError(w, err)
 		return

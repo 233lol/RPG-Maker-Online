@@ -14,6 +14,7 @@ import (
 )
 
 func (a *App) handleAdminReplaceGameContent(w http.ResponseWriter, r *http.Request, admin User, id int64) {
+	restoreEpoch := a.restoreEpoch.Load()
 	g, err := a.store.GetGame(id)
 	if err != nil {
 		writeError(w, 404, "游戏不存在")
@@ -122,6 +123,30 @@ func (a *App) handleAdminReplaceGameContent(w http.ResponseWriter, r *http.Reque
 	}
 	if res.Engine != "" && g.Engine != "" && !strings.EqualFold(res.Engine, g.Engine) {
 		writeError(w, 400, "上传的游戏引擎与当前游戏不一致")
+		return
+	}
+
+	// Serialize filesystem/database mutations with database restore and re-check
+	// that no restore happened while the archive was uploaded and converted.
+	a.maintenanceMu.Lock()
+	defer a.maintenanceMu.Unlock()
+	if a.restoreEpoch.Load() != restoreEpoch {
+		writeError(w, 409, "服务器数据已恢复，请重新发起操作")
+		return
+	}
+	g, err = a.store.GetGame(id)
+	if err != nil {
+		writeError(w, 404, "游戏不存在")
+		return
+	}
+	ps, err = a.resolvePrimaryStorage()
+	if err != nil {
+		writePrimaryStorageError(w, err)
+		return
+	}
+	oldRel, oldRelOK = ps.storedRel(g.StorageKind, g.BackendID, g.RootPath)
+	if !oldRelOK {
+		writeError(w, 400, "该游戏不在主存储后端上")
 		return
 	}
 

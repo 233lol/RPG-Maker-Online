@@ -219,6 +219,7 @@ func (a *App) DeleteGameContentBackupFiles(gameID int64) {
 }
 
 func (a *App) handleAdminGameContentRollback(w http.ResponseWriter, r *http.Request, admin User, g Game) {
+	restoreEpoch := a.restoreEpoch.Load()
 	if r.Method != http.MethodPost {
 		writeError(w, 405, "method not allowed")
 		return
@@ -253,12 +254,28 @@ func (a *App) handleAdminGameContentRollback(w http.ResponseWriter, r *http.Requ
 		writePrimaryStorageError(w, err)
 		return
 	}
+	ctx, cancel := context.WithTimeout(r.Context(), a.cfg.longOperationTimeout())
+	defer cancel()
+	a.maintenanceMu.Lock()
+	defer a.maintenanceMu.Unlock()
+	if a.restoreEpoch.Load() != restoreEpoch {
+		writeError(w, 409, "服务器数据已恢复，请重新发起操作")
+		return
+	}
+	g, err = a.store.GetGame(g.ID)
+	if err != nil {
+		writeError(w, 404, "游戏不存在")
+		return
+	}
+	ps, err = a.resolvePrimaryStorage()
+	if err != nil {
+		writePrimaryStorageError(w, err)
+		return
+	}
 	oldRel, oldRelOK := ps.storedRel(g.StorageKind, g.BackendID, g.RootPath)
 	if !oldRelOK {
 		oldRel = ""
 	}
-	ctx, cancel := context.WithTimeout(r.Context(), a.cfg.longOperationTimeout())
-	defer cancel()
 	targetRel, err := a.chooseReplaceTargetRel(ctx, ps, g, oldRel)
 	if err != nil {
 		writePrimaryStorageError(w, err)
