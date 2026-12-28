@@ -537,6 +537,8 @@ export class StorageSyncer {
   private dirtyIDBStores = new Set<string>();
   // Store token -> (JSON key signature -> raw IndexedDB key) for keyed writes.
   private dirtyIDBKeys = new Map<string, Map<string, any>>();
+  private restoringIDB = false;
+  private restoreIDBProtectedAll = false;
   private idbFullScanNeeded = false;
   private idbHookInstalled = false;
   private lastIDBFullScanAt = 0;
@@ -615,6 +617,11 @@ export class StorageSyncer {
   };
   private onIDBChanged = (ev?: Event) => {
     const detail = ev && (ev as CustomEvent).detail;
+    if (this.restoringIDB && !detail) {
+      // An unknown store changed while cloud restore was applying entries; be
+      // conservative and leave all IDB records alone for the rest of the restore.
+      this.restoreIDBProtectedAll = true;
+    }
     if (detail && detail.db && detail.store) {
       const token = `${enc(String(detail.db))}/${enc(String(detail.store))}`;
       if (!detail.clear && Array.isArray(detail.keys) && detail.keys.length) {
@@ -1134,32 +1141,58 @@ export class StorageSyncer {
     this.scheduleIDBPoll(800);
   }
 
-  private async restoreIDB() {
-    const metas: StorageEntry[] = [];
-    const data: StorageEntry[] = [];
-    for (const [key, val] of this.server) {
-      const entry: StorageEntry = { key, value: val.value, version: val.version };
-      if (key.startsWith(IDB_META_PREFIX)) metas.push(entry);
-      else if (key.startsWith(IDB_PREFIX)) data.push(entry);
+  private isIDBProtectedDuringRestore(key: string): boolean {
+    if (key in this.dirty) return true;
+    if (this.restoreIDBProtectedAll) return true;
+    const token = storeTokenOfKey(key);
+    if (!token) return false;
+    if (this.dirtyIDBStores.has(token)) return true;
+    const keys = this.dirtyIDBKeys.get(token);
+    if (!keys || keys.size === 0) return false;
+    const parsed = parseStorageKey(key);
+    if (!parsed) return true;
+    if (parsed.meta) return true;
+    try {
+      return keys.has(JSON.stringify(parsed.pk));
+    } catch {
+      return true;
     }
-    const apply = async (e: StorageEntry) => {
-      if (e.key in this.dirty) {
-        // Preserve unsynced local IndexedDB data; pollIDB will push it with
-        // its recorded base version for conflict detection.
-        this.unrestoredIDB.delete(e.key);
-        return;
+  }
+
+  private async restoreIDB() {
+    this.restoringIDB = true;
+    this.restoreIDBProtectedAll = false;
+    try {
+      const metas: StorageEntry[] = [];
+      const data: StorageEntry[] = [];
+      for (const [key, val] of this.server) {
+        const entry: StorageEntry = { key, value: val.value, version: val.version };
+        if (key.startsWith(IDB_META_PREFIX)) metas.push(entry);
+        else if (key.startsWith(IDB_PREFIX)) data.push(entry);
       }
-      const ok = await applyIDBEntry(e, this.server);
-      if (e.deleted) this.unrestoredIDB.delete(e.key);
-      else if (ok) this.unrestoredIDB.delete(e.key);
-      else this.unrestoredIDB.add(e.key);
-    };
-    for (const e of metas) await apply(e);
-    for (const e of data) await apply(e);
-    for (const key of Object.keys(this.priorMeta)) {
-      if (key.startsWith(IDB_PREFIX) && !this.server.has(key) && !(key in this.dirty)) {
-        await applyIDBEntry({ key, value: "", version: 0, deleted: true }, this.server);
+      const apply = async (e: StorageEntry) => {
+        if (this.isIDBProtectedDuringRestore(e.key)) {
+          // Preserve unsynced local IndexedDB data (or writes made during the
+          // asynchronous restore); pollIDB will push it with its recorded base
+          // version for conflict detection.
+          this.unrestoredIDB.delete(e.key);
+          return;
+        }
+        const ok = await applyIDBEntry(e, this.server);
+        if (e.deleted) this.unrestoredIDB.delete(e.key);
+        else if (ok) this.unrestoredIDB.delete(e.key);
+        else this.unrestoredIDB.add(e.key);
+      };
+      for (const e of metas) await apply(e);
+      for (const e of data) await apply(e);
+      for (const key of Object.keys(this.priorMeta)) {
+        if (key.startsWith(IDB_PREFIX) && !this.server.has(key) && !this.isIDBProtectedDuringRestore(key)) {
+          await applyIDBEntry({ key, value: "", version: 0, deleted: true }, this.server);
+        }
       }
+    } finally {
+      this.restoringIDB = false;
+      this.restoreIDBProtectedAll = false;
     }
   }
 

@@ -1360,6 +1360,35 @@ test("storage boot restore removes stale keys and sync start registers event han
   }
 });
 
+test("restoreIDB preserves local IDB writes made during startup restore", async () => {
+  const idb = installFakeIDB();
+  const { store } = installLocalStorage();
+  try {
+    const db = idb.createDB("app", 1);
+    const items = db.createObjectStore("items", { keyPath: "id" });
+    items.records.set("k1", { id: "k1", v: "local" });
+    items.records.set("new", { id: "new", v: "localnew" });
+    store.set("__rmo_storage_versions_v1__", JSON.stringify({ "idb:app/items/%22new%22": 1 }));
+    const syncer = new StorageSyncer({
+      apiBase: "/_rmo/api",
+      storage: [
+        { key: "idbmeta:app/items", value: JSON.stringify({ keyPath: "id", autoIncrement: false }), version: 1 },
+        { key: "idb:app/items/%22k1%22", value: JSON.stringify(encodeValue({ id: "k1", v: "cloud" })), version: 1 },
+      ],
+    });
+    const pending = (syncer as any).restoreIDB();
+    // A fast plugin writes while restore is awaiting IDB/open.
+    (syncer as any).onIDBChanged({ detail: { db: "app", store: "items", keys: ["k1"] } });
+    (syncer as any).onIDBChanged({ detail: { db: "app", store: "items", keys: ["new"] } });
+    await pending;
+    assert.equal(items.records.get("k1").v, "local");
+    assert.equal(items.records.get("new").v, "localnew");
+    assert.equal((syncer as any).restoringIDB, false);
+  } finally {
+    idb.uninstall();
+  }
+});
+
 test("storage pollIDB recovers cleared IndexedDB and clearAll batches deletions", async () => {
   const idb = installFakeIDB();
   const { store } = installLocalStorage();
