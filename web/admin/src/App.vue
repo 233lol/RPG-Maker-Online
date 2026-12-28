@@ -304,9 +304,11 @@ watch(
   <el-config-provider :locale="elLocale">
     <div v-if="bare" class="bare-shell">
       <div class="bare-controls">
-        <select class="locale-select" :value="locale" :aria-label="t('界面语言')" @change="onLocaleSelect">
-          <option v-for="code in SUPPORTED_LOCALES" :key="code" :value="code">{{ localeLabel(code) }}</option>
-        </select>
+        <span class="locale-select-wrap">
+          <select class="locale-select" :value="locale" :aria-label="t('界面语言')" @change="onLocaleSelect">
+            <option v-for="code in SUPPORTED_LOCALES" :key="code" :value="code">{{ localeLabel(code) }}</option>
+          </select>
+        </span>
         <el-button text circle class="topbar-icon-btn" :title="themeToggleLabel" :aria-label="themeToggleLabel" @click="toggleTheme()">
           <el-icon :size="18"><Sunny v-if="theme === 'dark'" /><Moon v-else /></el-icon>
         </el-button>
@@ -421,9 +423,11 @@ watch(
             >
               <el-icon :size="17"><Search /></el-icon>
             </el-button>
-            <select class="locale-select" :value="locale" :aria-label="t('界面语言')" @change="onLocaleSelect">
-              <option v-for="code in SUPPORTED_LOCALES" :key="code" :value="code">{{ localeLabel(code) }}</option>
-            </select>
+            <span class="locale-select-wrap">
+              <select class="locale-select" :value="locale" :aria-label="t('界面语言')" @change="onLocaleSelect">
+                <option v-for="code in SUPPORTED_LOCALES" :key="code" :value="code">{{ localeLabel(code) }}</option>
+              </select>
+            </span>
             <el-button text circle class="topbar-icon-btn" :title="themeToggleLabel" :aria-label="themeToggleLabel" @click="toggleTheme()">
               <el-icon :size="18"><Sunny v-if="theme === 'dark'" /><Moon v-else /></el-icon>
             </el-button>
@@ -541,6 +545,16 @@ watch(
     width: 44px;
     height: 44px;
   }
+  .bare-controls .locale-select {
+    height: 44px;
+  }
+}
+.bare-controls .locale-select {
+  border-color: transparent;
+  background: transparent;
+}
+.bare-controls .locale-select:hover {
+  background: var(--surface-hover);
 }
 .announcement-stack {
   width: 100%;
