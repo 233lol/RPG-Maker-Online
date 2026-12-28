@@ -101,6 +101,12 @@ type Store struct {
 	runtimeCache    map[runtimeSessionCacheKey]runtimeSessionCacheEntry
 	runtimeCacheGen uint64
 	runtimeFlight   flightGroup[User]
+	managerMu       sync.RWMutex
+	managerCache    map[string]managerSessionCacheEntry
+	managerCacheGen uint64
+	managerFlight   flightGroup[User]
+	managerTouchMu  sync.Mutex
+	managerTouches  map[string]int64
 	eventMu         sync.Mutex
 	eventCount      int64
 	eventCountKnown bool
@@ -116,6 +122,11 @@ type runtimeSessionCacheKey struct {
 }
 
 type runtimeSessionCacheEntry struct {
+	user    User
+	expires int64
+}
+
+type managerSessionCacheEntry struct {
 	user    User
 	expires int64
 }
@@ -478,6 +489,7 @@ func openSQLiteReadDB(dbPath string, conns int) (*sql.DB, error) {
 func (s *Store) CleanupExpired() error {
 	ts := now()
 	s.pruneRuntimeSessionCache(ts)
+	s.clearManagerSessionCache()
 	if _, err := s.db.Exec(`DELETE FROM sessions WHERE expires_at < ?`, ts); err != nil {
 		return err
 	}
@@ -687,6 +699,7 @@ func (s *Store) UpdateUser(id int64, role string, disabled bool, hash string) er
 	}
 	if err == nil {
 		s.clearRuntimeSessionCache()
+		s.clearManagerSessionCache()
 	}
 	return err
 }
@@ -694,6 +707,9 @@ func (s *Store) UpdateUser(id int64, role string, disabled bool, hash string) er
 // UpdateUserBio stores the self-service profile biography.
 func (s *Store) UpdateUserBio(id int64, bio string) error {
 	_, err := s.db.Exec(`UPDATE users SET bio=? WHERE id=?`, bio, id)
+	if err == nil {
+		s.clearManagerSessionCache()
+	}
 	return err
 }
 
@@ -701,6 +717,7 @@ func (s *Store) UpdateUserPassword(id int64, hash string) error {
 	_, err := s.db.Exec(`UPDATE users SET password_hash=? WHERE id=?`, hash, id)
 	if err == nil {
 		s.clearRuntimeSessionCache()
+		s.clearManagerSessionCache()
 	}
 	return err
 }
@@ -709,6 +726,7 @@ func (s *Store) UpdateUserQuota(id, quotaBytes int64) error {
 	_, err := s.db.Exec(`UPDATE users SET quota_bytes=? WHERE id=?`, quotaBytes, id)
 	if err == nil {
 		s.clearRuntimeSessionCache()
+		s.clearManagerSessionCache()
 	}
 	return err
 }
@@ -741,6 +759,7 @@ func (s *Store) DeleteUser(id int64) error {
 	})
 	if err == nil {
 		s.clearRuntimeSessionCache()
+		s.clearManagerSessionCache()
 	}
 	return err
 }

@@ -744,6 +744,7 @@ func (s *Store) RestoreFromFile(path string) error {
 	}
 	s.invalidateGameCache()
 	s.clearRuntimeSessionCache()
+	s.clearManagerSessionCache()
 	s.invalidateAuditCount()
 	s.invalidateEventCount()
 	return nil
@@ -769,5 +770,6 @@ func (s *Store) ClearAllAuthSessions() error {
 		return err
 	}
 	s.clearRuntimeSessionCache()
+	s.clearManagerSessionCache()
 	return nil
 }

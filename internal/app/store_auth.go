@@ -84,37 +84,126 @@ func (s *Store) DeleteSessionByPublicID(userID int64, id string) (bool, error) {
 		return false, err
 	}
 	n, _ := res.RowsAffected()
+	if n > 0 {
+		s.clearManagerSessionCache()
+	}
 	return n > 0, nil
 }
 
-func (s *Store) GetSessionUser(tokenHash string) (User, error) {
-	var u User
-	var disabled, totpEnabled int
-	err := s.rdb().QueryRow(`SELECT u.id,u.username,u.password_hash,u.role,u.disabled,u.quota_bytes,u.totp_enabled,u.created_at,u.bio
-		FROM sessions s JOIN users u ON u.id=s.user_id WHERE s.token_hash=? AND s.expires_at>?`, tokenHash, now()).
-		Scan(&u.ID, &u.Username, &u.PasswordHash, &u.Role, &disabled, &u.QuotaBytes, &totpEnabled, &u.CreatedAt, &u.Bio)
-	if errors.Is(err, sql.ErrNoRows) {
-		return u, errNotFound
+const maxManagerSessionCacheEntries = 4096
+
+func (s *Store) clearManagerSessionCache() {
+	s.managerMu.Lock()
+	if s.managerCache == nil {
+		s.managerCache = map[string]managerSessionCacheEntry{}
+	} else {
+		for k := range s.managerCache {
+			delete(s.managerCache, k)
+		}
 	}
-	u.Disabled = disabled != 0
-	u.TOTPEnabled = totpEnabled != 0
-	return u, err
+	s.managerCacheGen++
+	s.managerMu.Unlock()
+	s.managerTouchMu.Lock()
+	if s.managerTouches == nil {
+		s.managerTouches = map[string]int64{}
+	} else {
+		for k := range s.managerTouches {
+			delete(s.managerTouches, k)
+		}
+	}
+	s.managerTouchMu.Unlock()
+}
+
+func (s *Store) managerSessionCacheGet(tokenHash string) (managerSessionCacheEntry, bool) {
+	s.managerMu.RLock()
+	entry, ok := s.managerCache[tokenHash]
+	s.managerMu.RUnlock()
+	if !ok || entry.expires <= now() || entry.user.Disabled {
+		return managerSessionCacheEntry{}, false
+	}
+	return entry, true
+}
+
+func (s *Store) putManagerSessionCacheLocked(tokenHash string, entry managerSessionCacheEntry, ts int64) {
+	if s.managerCache == nil {
+		s.managerCache = map[string]managerSessionCacheEntry{}
+	}
+	if _, exists := s.managerCache[tokenHash]; !exists && len(s.managerCache) >= maxManagerSessionCacheEntries {
+		for k, v := range s.managerCache {
+			if v.expires <= ts {
+				delete(s.managerCache, k)
+			}
+		}
+		for len(s.managerCache) >= maxManagerSessionCacheEntries {
+			for k := range s.managerCache {
+				delete(s.managerCache, k)
+				break
+			}
+		}
+	}
+	s.managerCache[tokenHash] = entry
+}
+
+func (s *Store) GetSessionUser(tokenHash string) (User, error) {
+	if entry, ok := s.managerSessionCacheGet(tokenHash); ok {
+		return entry.user, nil
+	}
+	return s.managerFlight.Do(tokenHash, func() (User, error) {
+		if entry, ok := s.managerSessionCacheGet(tokenHash); ok {
+			return entry.user, nil
+		}
+		s.managerMu.RLock()
+		gen := s.managerCacheGen
+		s.managerMu.RUnlock()
+		var u User
+		var disabled, totpEnabled int
+		var expires int64
+		err := s.rdb().QueryRow(`SELECT u.id,u.username,u.password_hash,u.role,u.disabled,u.quota_bytes,u.totp_enabled,u.created_at,u.bio,s.expires_at
+			FROM sessions s JOIN users u ON u.id=s.user_id WHERE s.token_hash=? AND s.expires_at>?`, tokenHash, now()).
+			Scan(&u.ID, &u.Username, &u.PasswordHash, &u.Role, &disabled, &u.QuotaBytes, &totpEnabled, &u.CreatedAt, &u.Bio, &expires)
+		if errors.Is(err, sql.ErrNoRows) {
+			return u, errNotFound
+		}
+		if err != nil {
+			return u, err
+		}
+		u.Disabled = disabled != 0
+		u.TOTPEnabled = totpEnabled != 0
+		if u.Disabled || expires <= now() {
+			return u, errNotFound
+		}
+		s.managerMu.Lock()
+		if s.managerCacheGen == gen {
+			s.putManagerSessionCacheLocked(tokenHash, managerSessionCacheEntry{user: u, expires: expires}, now())
+		}
+		s.managerMu.Unlock()
+		return u, nil
+	})
 }
 
 func (s *Store) DeleteSession(tokenHash string) error {
 	_, err := s.db.Exec(`DELETE FROM sessions WHERE token_hash=?`, tokenHash)
+	if err == nil {
+		s.clearManagerSessionCache()
+	}
 	return err
 }
 
 // DeleteOtherSessions revokes every manager session for the user except keepTokenHash.
 func (s *Store) DeleteOtherSessions(userID int64, keepTokenHash string) error {
 	_, err := s.db.Exec(`DELETE FROM sessions WHERE user_id=? AND token_hash<>?`, userID, keepTokenHash)
+	if err == nil {
+		s.clearManagerSessionCache()
+	}
 	return err
 }
 
 // DeleteSessionsByUser revokes every manager session of a user.
 func (s *Store) DeleteSessionsByUser(userID int64) error {
 	_, err := s.db.Exec(`DELETE FROM sessions WHERE user_id=?`, userID)
+	if err == nil {
+		s.clearManagerSessionCache()
+	}
 	return err
 }
 
@@ -125,8 +214,27 @@ func (s *Store) DeleteLaunchTicketsByUser(userID int64) error {
 }
 
 // TouchSession refreshes a session's last-seen timestamp at most once a minute.
+// The once-a-minute throttle is kept in memory so ordinary authenticated
+// requests do not issue a write on the single SQLite write connection.
 func (s *Store) TouchSession(tokenHash string) {
 	ts := now()
+	s.managerTouchMu.Lock()
+	if s.managerTouches == nil {
+		s.managerTouches = map[string]int64{}
+	}
+	if last, ok := s.managerTouches[tokenHash]; ok && ts-last < 60 {
+		s.managerTouchMu.Unlock()
+		return
+	}
+	if len(s.managerTouches) >= 8192 {
+		for k, last := range s.managerTouches {
+			if ts-last >= 120 {
+				delete(s.managerTouches, k)
+			}
+		}
+	}
+	s.managerTouches[tokenHash] = ts
+	s.managerTouchMu.Unlock()
 	_, _ = s.db.Exec(`UPDATE sessions SET last_seen_at=? WHERE token_hash=? AND last_seen_at < ?`, ts, tokenHash, ts-60)
 }
 

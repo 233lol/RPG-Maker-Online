@@ -40,6 +40,9 @@ func (s *Store) GetUserTOTP(userID int64) (UserTOTP, error) {
 // any previous recovery codes.
 func (s *Store) SetUserTOTPSecret(userID int64, secret string) error {
 	_, err := s.db.Exec(`UPDATE users SET totp_secret=?, totp_enabled=0, totp_recovery='', totp_last_counter=0 WHERE id=?`, secret, userID)
+	if err == nil {
+		s.clearManagerSessionCache()
+	}
 	return err
 }
 
@@ -63,6 +66,9 @@ func (s *Store) ConsumeUserTOTPCounter(userID, counter int64) (bool, error) {
 // enrollment and is recorded so the same code cannot be reused at login.
 func (s *Store) EnableUserTOTP(userID int64, recovery string, counter int64) error {
 	_, err := s.db.Exec(`UPDATE users SET totp_enabled=1, totp_recovery=?, totp_last_counter=? WHERE id=? AND totp_secret<>''`, recovery, counter, userID)
+	if err == nil {
+		s.clearManagerSessionCache()
+	}
 	return err
 }
 
@@ -200,6 +206,9 @@ func (s *Store) ConsumeTOTPLogin(challengeHash, code string) (userID int64, used
 
 func (s *Store) DisableUserTOTP(userID int64) error {
 	_, err := s.db.Exec(`UPDATE users SET totp_secret='', totp_enabled=0, totp_recovery='', totp_last_counter=0 WHERE id=?`, userID)
+	if err == nil {
+		s.clearManagerSessionCache()
+	}
 	return err
 }
 
