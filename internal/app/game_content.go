@@ -532,6 +532,13 @@ func (a *App) handleAdminGameContent(w http.ResponseWriter, r *http.Request, adm
 			writeError(w, 405, "method not allowed")
 			return
 		}
+		restoreEpoch := a.restoreEpoch.Load()
+		a.maintenanceMu.Lock()
+		defer a.maintenanceMu.Unlock()
+		if a.restoreEpoch.Load() != restoreEpoch {
+			writeError(w, 409, "服务器数据已恢复，请重新发起操作")
+			return
+		}
 		backup, ok, err := a.store.GetGameContentBackup(id, bid)
 		if err != nil {
 			writeError(w, 500, "读取内容备份失败")
