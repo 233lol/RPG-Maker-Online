@@ -212,7 +212,7 @@ func (a *App) validateBackupStorageSecrets(st *Store) error {
 		if err := json.Unmarshal([]byte(rec.ConfigJSON), &cfg); err != nil {
 			continue
 		}
-		for _, value := range []string{cfg.SecretKey, cfg.Password} {
+		for _, value := range []string{cfg.SecretKey, cfg.Password, cfg.Token} {
 			if value == "" {
 				continue
 			}
