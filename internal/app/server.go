@@ -62,6 +62,7 @@ type App struct {
 	maintenanceMu          sync.Mutex
 	jobWG                  sync.WaitGroup
 	restoreEpoch           atomic.Uint64
+	bootGeneration         atomic.Uint64
 	metadataFetcher        *gamemeta.Fetcher
 	dlsiteImageFlight      flightGroup[[]byte]
 	metrics                *metricsRegistry
@@ -99,6 +100,7 @@ func (a *App) clearGameCaches() {
 		a.gameDataCache.Clear()
 	}
 	if a.bootCache != nil {
+		a.bootGeneration.Add(1)
 		a.bootCache.Clear()
 	}
 	if a.s3 != nil {
@@ -117,6 +119,7 @@ func (a *App) clearGameCaches() {
 }
 
 func (a *App) invalidateBootCache(userID, gameID int64) {
+	a.bootGeneration.Add(1)
 	if a.bootCache == nil {
 		return
 	}

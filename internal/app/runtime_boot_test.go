@@ -32,6 +32,20 @@ func TestBootPayloadOmitsLargeSaveData(t *testing.T) {
 	}
 }
 
+func TestBootCacheGenerationAdvancesOnInvalidation(t *testing.T) {
+	env := newTestEnv(t)
+	start := env.app.bootGeneration.Load()
+	env.app.invalidateBootCache(0, 0)
+	afterInvalidate := env.app.bootGeneration.Load()
+	if afterInvalidate <= start {
+		t.Fatalf("generation did not advance on invalidate: %d -> %d", start, afterInvalidate)
+	}
+	env.app.clearGameCaches()
+	if env.app.bootGeneration.Load() <= afterInvalidate {
+		t.Fatal("generation did not advance on clearGameCaches")
+	}
+}
+
 func TestBootJSEtagRevalidationAndInvalidation(t *testing.T) {
 	env := newTestEnv(t)
 	env.setupAndRegister()

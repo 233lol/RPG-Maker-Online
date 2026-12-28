@@ -29,8 +29,9 @@ type bootCacheKey struct {
 }
 
 type bootCacheEntry struct {
-	etag    string
-	payload []byte
+	etag       string
+	payload    []byte
+	generation uint64
 }
 
 func storageLimitError(l StorageLimits) string {
@@ -167,6 +168,14 @@ func appendJSONInt(dst []byte, v int64) []byte {
 }
 
 func (a *App) buildBootPayload(g Game, u User, managerURL, base, revision string, metas []SaveMeta, files []SnapshotFile, storage []StorageEntry, prefs json.RawMessage, prefsVersion int64) ([]byte, error) {
+	globalPrefs, globalPrefsVersion, err := a.store.GetGlobalRuntimePrefs(u.ID)
+	if err != nil {
+		return nil, err
+	}
+	return a.buildBootPayloadWithGlobal(g, u, managerURL, base, revision, metas, files, storage, prefs, prefsVersion, globalPrefs, globalPrefsVersion)
+}
+
+func (a *App) buildBootPayloadWithGlobal(g Game, u User, managerURL, base, revision string, metas []SaveMeta, files []SnapshotFile, storage []StorageEntry, prefs json.RawMessage, prefsVersion int64, globalPrefs json.RawMessage, globalPrefsVersion int64) ([]byte, error) {
 	var totalSaveBytes int64
 	for _, f := range files {
 		totalSaveBytes += int64(len(f.Data))
@@ -183,10 +192,6 @@ func (a *App) buildBootPayload(g Game, u User, managerURL, base, revision string
 		virtualWeb = "/rpg/www"
 	}
 	limits := a.store.StorageLimits()
-	globalPrefs, globalPrefsVersion, err := a.store.GetGlobalRuntimePrefs(u.ID)
-	if err != nil {
-		return nil, err
-	}
 	if len(prefs) > 0 && !json.Valid(prefs) {
 		return nil, fmt.Errorf("invalid runtime prefs JSON")
 	}
@@ -340,7 +345,10 @@ func (a *App) serveBootJS(w http.ResponseWriter, r *http.Request, g Game, u User
 		revision: revision, limits: limits, maxSave: maxSave, savesDisabled: savesDisabled, cheat: cheat,
 		gameUpdatedAt: g.UpdatedAt,
 	}
-	if entry, ok := a.bootCache.Get(key); ok {
+	// Capture the cache generation before reading any data so a concurrent
+	// invalidating write cannot be overwritten by a stale cache entry.
+	generation := a.bootGeneration.Load()
+	if entry, ok := a.bootCache.Get(key); ok && entry.generation == generation {
 		if etagMatches(r.Header.Get("If-None-Match"), entry.etag) {
 			w.Header().Set("ETag", entry.etag)
 			w.Header().Set("Cache-Control", "private, no-cache")
@@ -361,12 +369,12 @@ func (a *App) serveBootJS(w http.ResponseWriter, r *http.Request, g Game, u User
 		http.Error(w, "读取插件存储失败", http.StatusInternalServerError)
 		return
 	}
-	_, prefsVersion, err := a.store.GetRuntimePrefs(u.ID, g.ID)
+	prefs, prefsVersion, err := a.store.GetRuntimePrefs(u.ID, g.ID)
 	if err != nil {
 		http.Error(w, "读取运行偏好失败", http.StatusInternalServerError)
 		return
 	}
-	_, globalPrefsVersion, err := a.store.GetGlobalRuntimePrefs(u.ID)
+	globalPrefs, globalPrefsVersion, err := a.store.GetGlobalRuntimePrefs(u.ID)
 	if err != nil {
 		http.Error(w, "读取运行偏好失败", http.StatusInternalServerError)
 		return
@@ -380,7 +388,7 @@ func (a *App) serveBootJS(w http.ResponseWriter, r *http.Request, g Game, u User
 		return
 	}
 
-	if entry, ok := a.bootCache.Get(key); ok && entry.etag == etag {
+	if entry, ok := a.bootCache.Get(key); ok && entry.generation == generation && entry.etag == etag {
 		serveBytesCached(w, r, "boot.js", entry.payload, "text/javascript; charset=utf-8", "private, no-cache", etag)
 		return
 	}
@@ -402,18 +410,13 @@ func (a *App) serveBootJS(w http.ResponseWriter, r *http.Request, g Game, u User
 		w.WriteHeader(http.StatusNotModified)
 		return
 	}
-	prefs, prefsVersion, err := a.store.GetRuntimePrefs(u.ID, g.ID)
-	if err != nil {
-		http.Error(w, "读取运行偏好失败", http.StatusInternalServerError)
-		return
-	}
-	payload, err := a.buildBootPayload(g, u, managerURL, base, revision, dataMetas, files, storage, prefs, prefsVersion)
+	payload, err := a.buildBootPayloadWithGlobal(g, u, managerURL, base, revision, dataMetas, files, storage, prefs, prefsVersion, globalPrefs, globalPrefsVersion)
 	if err != nil {
 		http.Error(w, "生成启动数据失败", http.StatusInternalServerError)
 		return
 	}
-	if len(payload) <= bootCacheMaxEntry {
-		a.bootCache.Put(key, bootCacheEntry{etag: responseEtag, payload: payload}, int64(len(payload)))
+	if a.bootGeneration.Load() == generation && len(payload) <= bootCacheMaxEntry {
+		a.bootCache.Put(key, bootCacheEntry{etag: responseEtag, payload: payload, generation: generation}, int64(len(payload)))
 	}
 	serveBytesCached(w, r, "boot.js", payload, "text/javascript; charset=utf-8", "private, no-cache", responseEtag)
 }
