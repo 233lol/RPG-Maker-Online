@@ -28,7 +28,7 @@ import {
 import zhCn from "element-plus/es/locale/lang/zh-cn";
 import { auth, api } from "./api";
 import type { Announcement } from "./types";
-import { t, locale, toggleLocale, setLocale, localeLabel, isLocale, SUPPORTED_LOCALES, type Locale } from "./i18n";
+import { t, locale, setLocale, localeLabel, isLocale, SUPPORTED_LOCALES, type Locale } from "./i18n";
 import { theme, toggleTheme } from "./theme";
 const CommandPalette = defineAsyncComponent(() => import("./components/CommandPalette.vue"));
 const AccountPasswordDialog = defineAsyncComponent(() => import("./components/account/AccountPasswordDialog.vue"));
@@ -304,16 +304,6 @@ watch(
   <el-config-provider :locale="elLocale">
     <div v-if="bare" class="bare-shell">
       <div class="bare-controls">
-        <el-button
-          text
-          circle
-          class="topbar-icon-btn lang-btn"
-          :title="t('切换界面语言')"
-          :aria-label="t('切换界面语言')"
-          @click="toggleLocale()"
-        >
-          <span class="lang-glyph">{{ locale === "zh" ? "EN" : "中" }}</span>
-        </el-button>
         <select class="locale-select" :value="locale" :aria-label="t('界面语言')" @change="onLocaleSelect">
           <option v-for="code in SUPPORTED_LOCALES" :key="code" :value="code">{{ localeLabel(code) }}</option>
         </select>
@@ -430,16 +420,6 @@ watch(
               @click="commandPaletteOpen = true"
             >
               <el-icon :size="17"><Search /></el-icon>
-            </el-button>
-            <el-button
-              text
-              circle
-              class="topbar-icon-btn lang-btn"
-              :title="t('切换界面语言')"
-              :aria-label="t('切换界面语言')"
-              @click="toggleLocale()"
-            >
-              <span class="lang-glyph">{{ locale === "zh" ? "EN" : "中" }}</span>
             </el-button>
             <select class="locale-select" :value="locale" :aria-label="t('界面语言')" @change="onLocaleSelect">
               <option v-for="code in SUPPORTED_LOCALES" :key="code" :value="code">{{ localeLabel(code) }}</option>

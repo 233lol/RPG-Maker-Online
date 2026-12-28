@@ -383,10 +383,8 @@ main:focus {
   color: var(--text) !important;
   background: var(--surface-hover) !important;
 }
-.lang-glyph {
-  font-size: 12px;
-  font-weight: 700;
-  letter-spacing: 0.2px;
+.locale-select {
+  max-width: 120px;
 }
 .account-trigger {
   display: flex;

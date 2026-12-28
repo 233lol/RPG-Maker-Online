@@ -137,11 +137,10 @@ describe("App", () => {
     await wrapper.find('button[aria-label="切换到深色模式"]').trigger("click");
     expect(theme.value).toBe("dark");
 
-    // Locale toggle.
-    await wrapper.find(".lang-btn").trigger("click");
+    // Locale selector.
+    await wrapper.find(".locale-select").setValue("en");
     expect(locale.value).toBe("en");
-    expect(wrapper.find(".lang-glyph").text()).toBe("中");
-    await wrapper.find(".lang-btn").trigger("click");
+    await wrapper.find(".locale-select").setValue("zh");
     expect(locale.value).toBe("zh");
 
     // Ctrl+K toggles the command palette and the toolbar button opens it.
@@ -257,10 +256,10 @@ describe("App", () => {
     expect(bare.find(".topbar").exists()).toBe(false);
     expect(bare.find(".router-view").exists()).toBe(true);
     expect(bare.find('.bare-controls button[aria-label="切换到浅色模式"]').exists()).toBe(true);
-    expect(bare.find('.bare-controls button[aria-label="切换界面语言"]').exists()).toBe(true);
-    await bare.find(".bare-controls .lang-btn").trigger("click");
+    expect(bare.find('.bare-controls select[aria-label="界面语言"]').exists()).toBe(true);
+    await bare.find(".bare-controls .locale-select").setValue("en");
     expect(locale.value).toBe("en");
-    await bare.find(".bare-controls .lang-btn").trigger("click");
+    await bare.find(".bare-controls .locale-select").setValue("zh");
     expect(locale.value).toBe("zh");
     expect(mockedApi).not.toHaveBeenCalled();
   });
