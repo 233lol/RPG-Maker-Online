@@ -475,25 +475,25 @@ function initialOf(g: GameSummary): string {
   overflow: hidden;
   display: grid;
   place-items: center;
-  background: linear-gradient(135deg, #3f4c9a, #232b57);
+  background: var(--cover-default);
   color: #fff;
   font-weight: 800;
   font-size: 20px;
 }
 .continue-thumb.v0 {
-  background: linear-gradient(135deg, #4b3f8f, #22274d);
+  background: var(--cover-v0);
 }
 .continue-thumb.v1 {
-  background: linear-gradient(135deg, #215c5c, #182b3c);
+  background: var(--cover-v1);
 }
 .continue-thumb.v2 {
-  background: linear-gradient(135deg, #7a4532, #2e2230);
+  background: var(--cover-v2);
 }
 .continue-thumb.v3 {
-  background: linear-gradient(135deg, #3c4f86, #1c2546);
+  background: var(--cover-v3);
 }
 .continue-thumb.v4 {
-  background: linear-gradient(135deg, #6b3466, #251d40);
+  background: var(--cover-v4);
 }
 .continue-thumb img {
   width: 100%;
@@ -734,22 +734,22 @@ function initialOf(g: GameSummary): string {
   position: relative;
   height: 158px;
   overflow: hidden;
-  background: linear-gradient(135deg, #3f4c9a, #232b57);
+  background: var(--cover-default);
 }
 .cover.v0 {
-  background: linear-gradient(135deg, #4b3f8f, #22274d);
+  background: var(--cover-v0);
 }
 .cover.v1 {
-  background: linear-gradient(135deg, #215c5c, #182b3c);
+  background: var(--cover-v1);
 }
 .cover.v2 {
-  background: linear-gradient(135deg, #7a4532, #2e2230);
+  background: var(--cover-v2);
 }
 .cover.v3 {
-  background: linear-gradient(135deg, #3c4f86, #1c2546);
+  background: var(--cover-v3);
 }
 .cover.v4 {
-  background: linear-gradient(135deg, #6b3466, #251d40);
+  background: var(--cover-v4);
 }
 .cover-img {
   width: 100%;
@@ -798,7 +798,7 @@ function initialOf(g: GameSummary): string {
   top: 11px;
   left: 11px;
   backdrop-filter: blur(8px);
-  background-color: rgba(10, 12, 22, 0.55);
+  background-color: var(--cover-badge-bg);
 }
 .fav-btn {
   position: absolute;
@@ -812,7 +812,7 @@ function initialOf(g: GameSummary): string {
   border: 1px solid rgba(255, 255, 255, 0.18);
   background: rgba(10, 12, 22, 0.5);
   backdrop-filter: blur(8px);
-  color: #e7e9f5;
+  color: var(--cover-fg);
   cursor: pointer;
   font-size: 16px;
   transition: all 0.16s ease;
@@ -822,9 +822,9 @@ function initialOf(g: GameSummary): string {
   transform: scale(1.06);
 }
 .fav-btn.active {
-  color: #ffd166;
-  border-color: rgba(255, 209, 102, 0.5);
-  background: rgba(60, 44, 12, 0.68);
+  color: var(--fav-active-text);
+  border-color: var(--fav-active-border);
+  background: var(--fav-active-bg);
 }
 .disabled-chip,
 .played-chip {
@@ -838,14 +838,14 @@ function initialOf(g: GameSummary): string {
 }
 .played-chip {
   right: 10px;
-  color: #e9ecff;
-  background: rgba(10, 12, 22, 0.55);
-  border: 1px solid rgba(255, 255, 255, 0.1);
+  color: var(--cover-fg-strong);
+  background: var(--cover-badge-bg);
+  border: 1px solid var(--cover-badge-border);
 }
 .disabled-chip {
   left: 10px;
-  color: #ffd0d4;
-  background: rgba(110, 28, 38, 0.8);
+  color: var(--disabled-chip-text);
+  background: var(--disabled-chip-bg);
 }
 
 .card-body {
@@ -958,11 +958,11 @@ function initialOf(g: GameSummary): string {
   padding: 0 14px;
   border: 0;
   border-radius: 10px;
-  background: linear-gradient(135deg, #8b9aff, #6f80f5);
-  color: #0d1020;
+  background: var(--play-btn-bg);
+  color: var(--play-btn-color);
   font: 700 13.5px var(--font);
   cursor: pointer;
-  box-shadow: 0 8px 22px rgba(111, 128, 245, 0.3);
+  box-shadow: var(--play-btn-shadow);
   transition: all 0.18s ease;
 }
 .play-btn:hover:not(:disabled) {

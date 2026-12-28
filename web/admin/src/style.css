@@ -13,6 +13,7 @@
   --warn: #ffb65c;
   --danger: #ff7b86;
   --radius: 18px;
+  --content-max: 1260px;
   --panel-solid: #171c2d;
   --panel-header: #222739;
   --panel-hover: #1d2336;
@@ -71,10 +72,22 @@
   --skeleton-shine: rgba(255, 255, 255, 0.09);
   --cover-badge-bg: rgba(10, 12, 22, 0.55);
   --cover-badge-border: rgba(255, 255, 255, 0.1);
+  --cover-fg: #e7e9f5;
+  --cover-fg-strong: #e9ecff;
   --fav-active-bg: rgba(60, 44, 12, 0.68);
   --fav-active-border: rgba(255, 209, 102, 0.5);
+  --fav-active-text: #ffd166;
   --disabled-chip-bg: rgba(110, 28, 38, 0.8);
   --disabled-chip-text: #ffd0d4;
+  --cover-default: linear-gradient(135deg, #3f4c9a, #232b57);
+  --cover-v0: linear-gradient(135deg, #4b3f8f, #22274d);
+  --cover-v1: linear-gradient(135deg, #215c5c, #182b3c);
+  --cover-v2: linear-gradient(135deg, #7a4532, #2e2230);
+  --cover-v3: linear-gradient(135deg, #3c4f86, #1c2546);
+  --cover-v4: linear-gradient(135deg, #6b3466, #251d40);
+  --play-btn-bg: linear-gradient(135deg, #8b9aff, #6f80f5);
+  --play-btn-color: #0d1020;
+  --play-btn-shadow: 0 8px 22px rgba(111, 128, 245, 0.3);
 }
 
 html.dark {
@@ -234,7 +247,7 @@ main:focus {
   align-items: center;
   gap: 22px;
   width: 100%;
-  max-width: 1260px;
+  max-width: var(--content-max);
   height: 68px;
   margin: 0 auto;
 }
@@ -503,7 +516,7 @@ main:focus {
 
 .footer {
   width: 100%;
-  max-width: 1260px;
+  max-width: var(--content-max);
   margin: 0 auto;
   padding: 22px 24px 26px;
   padding-bottom: max(26px, env(safe-area-inset-bottom));
@@ -516,7 +529,7 @@ main:focus {
 /* ---------- page primitives ---------- */
 .page {
   width: 100%;
-  max-width: 1260px;
+  max-width: var(--content-max);
   margin: 0 auto;
   padding: 30px 28px 56px;
   padding-left: max(28px, env(safe-area-inset-left));

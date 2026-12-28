@@ -1185,25 +1185,25 @@ section {
   overflow: hidden;
   display: grid;
   place-items: center;
-  background: linear-gradient(135deg, #4b3f8f, #22274d);
+  background: var(--cover-v0);
   color: rgba(255, 255, 255, 0.9);
   font-weight: 800;
   font-size: 15px;
 }
 .mini-cover.v0 {
-  background: linear-gradient(135deg, #4b3f8f, #22274d);
+  background: var(--cover-v0);
 }
 .mini-cover.v1 {
-  background: linear-gradient(135deg, #215c5c, #182b3c);
+  background: var(--cover-v1);
 }
 .mini-cover.v2 {
-  background: linear-gradient(135deg, #7a4532, #2e2230);
+  background: var(--cover-v2);
 }
 .mini-cover.v3 {
-  background: linear-gradient(135deg, #3c4f86, #1c2546);
+  background: var(--cover-v3);
 }
 .mini-cover.v4 {
-  background: linear-gradient(135deg, #6b3466, #251d40);
+  background: var(--cover-v4);
 }
 .mini-cover img {
   width: 100%;

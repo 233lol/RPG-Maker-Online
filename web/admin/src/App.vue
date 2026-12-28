@@ -501,7 +501,7 @@ watch(
 }
 .announcement-stack {
   width: 100%;
-  max-width: 1260px;
+  max-width: var(--content-max);
   margin: 0 auto;
   padding: 18px 28px 0;
   padding-left: max(28px, env(safe-area-inset-left));

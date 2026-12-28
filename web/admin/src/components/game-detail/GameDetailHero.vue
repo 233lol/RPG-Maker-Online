@@ -213,25 +213,25 @@ watch(
   overflow: hidden;
   display: grid;
   place-items: center;
-  background: linear-gradient(135deg, #4b3f8f, #22274d);
+  background: var(--cover-v0);
   box-shadow:
     0 16px 36px rgba(0, 0, 0, 0.36),
     inset 0 0 0 1px rgba(255, 255, 255, 0.12);
 }
 .hero-cover.v0 {
-  background: linear-gradient(135deg, #4b3f8f, #22274d);
+  background: var(--cover-v0);
 }
 .hero-cover.v1 {
-  background: linear-gradient(135deg, #215c5c, #182b3c);
+  background: var(--cover-v1);
 }
 .hero-cover.v2 {
-  background: linear-gradient(135deg, #7a4532, #2e2230);
+  background: var(--cover-v2);
 }
 .hero-cover.v3 {
-  background: linear-gradient(135deg, #3c4f86, #1c2546);
+  background: var(--cover-v3);
 }
 .hero-cover.v4 {
-  background: linear-gradient(135deg, #6b3466, #251d40);
+  background: var(--cover-v4);
 }
 .hero-cover img {
   width: 100%;
@@ -382,11 +382,11 @@ watch(
   padding: 0 22px;
   border: 0;
   border-radius: 10px;
-  background: linear-gradient(135deg, #8b9aff, #6f80f5);
-  color: #0d1020;
+  background: var(--play-btn-bg);
+  color: var(--play-btn-color);
   font: 700 14px var(--font);
   cursor: pointer;
-  box-shadow: 0 10px 24px rgba(111, 128, 245, 0.32);
+  box-shadow: var(--play-btn-shadow);
   transition: all 0.18s ease;
 }
 .play-btn:hover:not(:disabled) {
