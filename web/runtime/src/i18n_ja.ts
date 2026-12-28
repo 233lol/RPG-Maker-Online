@@ -16,6 +16,10 @@ export const ja: Record<MessageKey, string> = {
   "Apply pasted settings": "貼り付けた設定を適用",
   Auto: "自動",
   "Auto-merged cloud and local changes: ": "クラウドとローカルの変更を自動マージしました: ",
+  "Available: {from} – {to}": "利用可能時間: {from} – {to}",
+  "Available from: {time}": "利用可能: {time} から",
+  "Available until: {time}": "利用可能: {time} まで",
+  "Back to manager": "マネージャーに戻る",
   "B Cancel": "B キャンセル",
   "Back/Y button": "戻る/Y ボタン",
   "Built-in cheat menu is unavailable; it may be disabled for this game.":
@@ -181,6 +185,7 @@ export const ja: Record<MessageKey, string> = {
   "Text content is identical (byte/encoding differs)": "テキスト内容は同一です（バイト列／エンコーディングが異なります）",
   "This save file was changed on another page, device or in the manager. Cloud sync is paused to avoid overwriting newer progress:":
     "このセーブファイルは別のページ、デバイス、またはマネージャーで変更されました。新しい進行状況を上書きしないよう、クラウド同期を一時停止しています:",
+  "This game is outside its availability window": "このゲームは現在の利用可能時間外です",
   "This save has been deleted in the cloud. You can recreate it with the local version, or discard local changes and reload.":
     "このセーブはクラウドで削除されました。ローカルバージョンで再作成するか、ローカルの変更を破棄して再読み込みできます。",
   "Tip: when multiple tabs play the same game, usually only the last page that saved can sync directly. Download the cloud version before overwriting if you want a backup.":

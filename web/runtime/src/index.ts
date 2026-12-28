@@ -725,34 +725,16 @@ function installRecoveryStartGate(ready: Promise<void>) {
   const showGameClosed = (windowText?: string) => {
     if (gameClosedShown) return;
     gameClosedShown = true;
-    const zh = (navigator.language || "").toLowerCase().startsWith("zh");
     const fmt = (ts: number) => new Date(ts * 1000).toLocaleString();
     let range = windowText || "";
     if (!range) {
       const from = Number(availability?.from) || 0;
       const until = Number(availability?.until) || 0;
-      if (from && until) range = (zh ? "开放时间：" : "Available: ") + fmt(from) + " – " + fmt(until);
-      else if (from) range = (zh ? "开放时间：" : "Available from: ") + fmt(from);
-      else if (until) range = (zh ? "开放时间：截至 " : "Available until: ") + fmt(until);
+      if (from && until) range = t("Available: {from} – {to}", { from: fmt(from), to: fmt(until) });
+      else if (from) range = t("Available from: {time}", { time: fmt(from) });
+      else if (until) range = t("Available until: {time}", { time: fmt(until) });
     }
-    const overlay = document.createElement("div");
-    overlay.id = "rmo-game-closed";
-    overlay.setAttribute("role", "alertdialog");
-    overlay.style.cssText =
-      "position:fixed;inset:0;z-index:2147483647;background:#15161c;color:#e8e8ef;font-family:system-ui,sans-serif;display:flex;align-items:center;justify-content:center;text-align:center;padding:32px;box-sizing:border-box";
-    const box = document.createElement("div");
-    box.style.cssText = "max-width:460px";
-    const title = document.createElement("h2");
-    title.textContent = zh ? "该游戏当前不在开放时间内" : "This game is outside its availability window";
-    const detail = document.createElement("p");
-    detail.textContent = range;
-    const link = document.createElement("a");
-    link.href = boot.managerUrl || "/";
-    link.style.color = "#8fa2ff";
-    link.textContent = zh ? "返回管理器" : "Back to manager";
-    box.append(title, detail, link);
-    overlay.append(box);
-    (document.body || document.documentElement).appendChild(overlay);
+    ui?.showGameClosed(range, boot.managerUrl || "/");
   };
   if (availability?.until) {
     const ms = Number(availability.until) * 1000 - Date.now();

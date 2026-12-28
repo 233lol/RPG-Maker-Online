@@ -114,6 +114,22 @@ button:disabled { opacity: .4; cursor: not-allowed; }
   background: #aab4ff;
 }
 .choice-actions button.ghost { background: rgba(255,255,255,.1); color: #e9ecf5; }
+.game-closed {
+  position: fixed; inset: 0; z-index: 2147483647; display: flex; align-items: center; justify-content: center; padding: 32px;
+  background: radial-gradient(700px 360px at 50% 0%, rgba(104, 120, 255, .18), transparent 65%), #15161c;
+  color: #e8e8ef; text-align: center; pointer-events: auto;
+  font: 14px/1.65 "Microsoft YaHei", system-ui, -apple-system, "Segoe UI", sans-serif;
+}
+.game-closed-box { max-width: 460px; display: flex; flex-direction: column; align-items: center; gap: 12px; }
+.game-closed h2 { margin: 0; font-size: 20px; font-weight: 700; color: #fff; }
+.game-closed p { margin: 0; color: #c3c8dc; word-break: break-word; }
+.game-closed a {
+  display: inline-flex; align-items: center; padding: 10px 18px; border-radius: 9px;
+  background: #aab4ff; color: #0e1020; font-weight: 700; text-decoration: none;
+  transition: filter .15s ease;
+}
+.game-closed a:hover { filter: brightness(1.08); }
+.game-closed a:focus-visible { outline: 2px solid #fff; outline-offset: 2px; }
 button:focus-visible { outline: 2px solid #aab4ff; outline-offset: 2px; }
 @media (prefers-reduced-motion: reduce) {
   *, *::before, *::after {
@@ -351,6 +367,31 @@ export class RuntimeUI {
         resolve(false);
       }
     });
+  }
+
+  showGameClosed(detail: string, managerUrl: string) {
+    try {
+      if (this.root.querySelector(".game-closed")) return;
+      const overlay = document.createElement("div");
+      overlay.className = "game-closed";
+      overlay.setAttribute("role", "alertdialog");
+      overlay.setAttribute("aria-modal", "true");
+      overlay.setAttribute("aria-label", t("This game is outside its availability window"));
+      const box = document.createElement("div");
+      box.className = "game-closed-box";
+      const title = document.createElement("h2");
+      title.textContent = t("This game is outside its availability window");
+      const message = document.createElement("p");
+      message.textContent = detail;
+      const link = document.createElement("a");
+      link.href = managerUrl || "/";
+      link.textContent = t("Back to manager");
+      box.append(title, message, link);
+      overlay.appendChild(box);
+      this.root.appendChild(overlay);
+    } catch {
+      /* ignore */
+    }
   }
 
   showAudioHint() {

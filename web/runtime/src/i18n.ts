@@ -19,6 +19,10 @@ export const en = {
   "Apply pasted settings": "Apply pasted settings",
   Auto: "Auto",
   "Auto-merged cloud and local changes: ": "Auto-merged cloud and local changes: ",
+  "Available: {from} – {to}": "Available: {from} – {to}",
+  "Available from: {time}": "Available from: {time}",
+  "Available until: {time}": "Available until: {time}",
+  "Back to manager": "Back to manager",
   "B Cancel": "B Cancel",
   "Back/Y button": "Back/Y button",
   "Built-in cheat menu is unavailable; it may be disabled for this game.":
@@ -182,6 +186,7 @@ export const en = {
   "Text content is identical (byte/encoding differs)": "Text content is identical (byte/encoding differs)",
   "This save file was changed on another page, device or in the manager. Cloud sync is paused to avoid overwriting newer progress:":
     "This save file was changed on another page, device or in the manager. Cloud sync is paused to avoid overwriting newer progress:",
+  "This game is outside its availability window": "This game is outside its availability window",
   "This save has been deleted in the cloud. You can recreate it with the local version, or discard local changes and reload.":
     "This save has been deleted in the cloud. You can recreate it with the local version, or discard local changes and reload.",
   "Tip: when multiple tabs play the same game, usually only the last page that saved can sync directly. Download the cloud version before overwriting if you want a backup.":
@@ -217,6 +222,10 @@ export const zh: Record<MessageKey, string> = {
   "Apply pasted settings": "应用粘贴的配置",
   Auto: "自动",
   "Auto-merged cloud and local changes: ": "已自动合并云端与本地修改：",
+  "Available: {from} – {to}": "开放时间：{from} – {to}",
+  "Available from: {time}": "开放时间：{time} 起",
+  "Available until: {time}": "开放时间：截至 {time}",
+  "Back to manager": "返回管理器",
   "B Cancel": "B 取消",
   "Back/Y button": "返回键 Back/Y",
   "Built-in cheat menu is unavailable; it may be disabled for this game.": "未检测到内置作弊菜单，可能已被管理员禁用。",
@@ -379,6 +388,7 @@ export const zh: Record<MessageKey, string> = {
   "Text content is identical (byte/encoding differs)": "文本内容相同（字节或编码存在差异）",
   "This save file was changed on another page, device or in the manager. Cloud sync is paused to avoid overwriting newer progress:":
     "这个存档文件已在其他页面、设备或管理端被修改，为避免覆盖较新的进度，云端同步已暂停：",
+  "This game is outside its availability window": "该游戏当前不在开放时间内",
   "This save has been deleted in the cloud. You can recreate it with the local version, or discard local changes and reload.":
     "云端当前已删除该存档。你可以用本地版本重新创建它，或放弃本地更改并重新加载。",
   "Tip: when multiple tabs play the same game, usually only the last page that saved can sync directly. Download the cloud version before overwriting if you want a backup.":

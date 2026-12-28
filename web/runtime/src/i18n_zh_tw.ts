@@ -16,6 +16,10 @@ export const zh_tw: Record<MessageKey, string> = {
   "Apply pasted settings": "套用貼上的設定",
   Auto: "自動",
   "Auto-merged cloud and local changes: ": "已自動合併雲端與本機修改：",
+  "Available: {from} – {to}": "開放時間：{from} – {to}",
+  "Available from: {time}": "開放時間：{time} 起",
+  "Available until: {time}": "開放時間：截止 {time}",
+  "Back to manager": "返回管理器",
   "B Cancel": "B 取消",
   "Back/Y button": "返回鍵 Back/Y",
   "Built-in cheat menu is unavailable; it may be disabled for this game.": "未偵測到內建作弊選單，可能已被管理員停用。",
@@ -178,6 +182,7 @@ export const zh_tw: Record<MessageKey, string> = {
   "Text content is identical (byte/encoding differs)": "文字內容相同（位元組或編碼存在差異）",
   "This save file was changed on another page, device or in the manager. Cloud sync is paused to avoid overwriting newer progress:":
     "此存檔檔案已在其他頁面、裝置或管理器中修改。為避免覆蓋較新的進度，雲端同步已暫停：",
+  "This game is outside its availability window": "此遊戲目前不在開放時間內",
   "This save has been deleted in the cloud. You can recreate it with the local version, or discard local changes and reload.":
     "雲端目前已刪除此存檔。您可以用本機版本重新建立，或放棄本機修改並重新載入。",
   "Tip: when multiple tabs play the same game, usually only the last page that saved can sync directly. Download the cloud version before overwriting if you want a backup.":
