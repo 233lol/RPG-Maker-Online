@@ -344,6 +344,7 @@ function packStatusLabel(status: string): string {
 }
 
 async function loadStorageInfo() {
+  if (!props.detail.is_admin) return;
   try {
     const res = await api<AdminInfo>("/admin/info");
     s3Configured.value = !!res.s3_configured;
@@ -881,6 +882,15 @@ onMounted(() => {
   void loadUploadJob();
   void loadPackJob();
 });
+watch(
+  () => props.detail.is_admin,
+  (isAdmin) => {
+    if (!isAdmin) return;
+    void loadStorageInfo();
+    void loadUploadJob();
+    void loadPackJob();
+  }
+);
 onUnmounted(() => {
   adminUnmounted = true;
   stopUploadPolling();

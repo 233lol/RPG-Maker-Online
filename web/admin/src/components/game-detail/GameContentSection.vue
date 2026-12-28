@@ -170,6 +170,7 @@ function shortFingerprint(fp: string): string {
 }
 
 async function load() {
+  if (!props.detail.is_admin) return;
   loading.value = true;
   error.value = "";
   try {
@@ -268,6 +269,12 @@ watch(
   () => {
     checkResult.value = null;
     void load();
+  }
+);
+watch(
+  () => props.detail.is_admin,
+  (isAdmin) => {
+    if (isAdmin) void load();
   }
 );
 </script>

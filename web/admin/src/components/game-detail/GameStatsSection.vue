@@ -35,6 +35,7 @@ const error = ref("");
 const maxDaily = computed(() => Math.max(1, ...(stats.value?.daily_playtime || []).map((d) => d.seconds)));
 
 async function load() {
+  if (!props.detail.is_admin) return;
   loading.value = true;
   error.value = "";
   try {
@@ -50,6 +51,12 @@ onMounted(() => void load());
 watch(
   () => props.id,
   () => void load()
+);
+watch(
+  () => props.detail.is_admin,
+  (isAdmin) => {
+    if (isAdmin) void load();
+  }
 );
 </script>
 
