@@ -301,6 +301,10 @@ func (a *App) streamGamePackDownload(w http.ResponseWriter, r *http.Request, g G
 		writeError(w, 500, "创建下载临时目录失败")
 		return
 	}
+	if err := a.ensureDiskSpaceAt(a.cfg.packDir(), 0); err != nil {
+		writeError(w, 507, "服务器磁盘空间不足，请清理空间后重试")
+		return
+	}
 	tmp, err := os.CreateTemp(a.cfg.packDir(), ".rmo-download-*.rmopk")
 	if err != nil {
 		writeError(w, 500, "创建下载临时文件失败")

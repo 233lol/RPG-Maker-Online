@@ -388,7 +388,6 @@ func (a *App) pruneOffsiteBackups(ctx context.Context) error {
 }
 
 func (a *App) handleAdminRestore(w http.ResponseWriter, r *http.Request, admin User) {
-	r.Body = http.MaxBytesReader(w, r.Body, maxRestoreBytes+1)
 	tmpDir, err := os.MkdirTemp("", "rmo-restore-*")
 	if err != nil {
 		writeError(w, 500, "创建恢复临时目录失败")
@@ -403,19 +402,31 @@ func (a *App) handleAdminRestore(w http.ResponseWriter, r *http.Request, admin U
 	if !a.checkDiskSpace(w, a.cfg.DataDir, need) {
 		return
 	}
+	var limit int64 = maxRestoreBytes
+	if lim := a.diskLimitedUploadBytes(a.cfg.DataDir, limit); lim < limit {
+		limit = lim
+	}
+	if lim := a.diskLimitedUploadBytes(tmpDir, limit); lim < limit {
+		limit = lim
+	}
+	if limit <= 0 {
+		writeError(w, 507, "服务器磁盘空间不足，请清理空间后重试")
+		return
+	}
+	r.Body = http.MaxBytesReader(w, r.Body, limit+1)
 	dbPath := filepath.Join(tmpDir, "rmo.db")
 	f, err := os.OpenFile(dbPath, os.O_CREATE|os.O_WRONLY|os.O_TRUNC, 0o600)
 	if err != nil {
 		writeError(w, 500, "创建恢复文件失败")
 		return
 	}
-	written, copyErr := io.Copy(f, io.LimitReader(r.Body, maxRestoreBytes+1))
+	written, copyErr := io.Copy(f, io.LimitReader(r.Body, limit+1))
 	closeErr := f.Close()
 	if copyErr != nil {
 		writeError(w, 400, "读取备份文件失败")
 		return
 	}
-	if written > maxRestoreBytes {
+	if written > limit {
 		writeError(w, 413, "备份文件过大")
 		return
 	}

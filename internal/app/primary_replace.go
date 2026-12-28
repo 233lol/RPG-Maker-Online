@@ -33,7 +33,11 @@ func (a *App) handleAdminReplaceGameContent(w http.ResponseWriter, r *http.Reque
 	if !a.checkDiskSpace(w, a.cfg.DataDir, requestContentLengthNeed(r)) {
 		return
 	}
-	maxBytes := a.cfg.archiveUploadBytes()
+	maxBytes := a.diskLimitedUploadBytes(a.cfg.DataDir, a.cfg.archiveUploadBytes())
+	if maxBytes <= 0 {
+		writeError(w, 507, "服务器磁盘空间不足，请清理空间后重试")
+		return
+	}
 	r.Body = http.MaxBytesReader(w, r.Body, maxBytes+(1<<20))
 	mr, err := r.MultipartReader()
 	if err != nil {

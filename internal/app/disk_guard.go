@@ -107,3 +107,32 @@ func requestContentLengthNeed(r *http.Request) int64 {
 	}
 	return r.ContentLength
 }
+
+// diskLimitedUploadBytes bounds an upload by both the configured protocol
+// limit and the bytes currently available above the disk reserve. This also
+// protects chunked/unknown-length streams for which maxAllowed is the only
+// prior limit.
+func (a *App) diskLimitedUploadBytes(dir string, maxAllowed int64) int64 {
+	if maxAllowed < 0 {
+		maxAllowed = 0
+	}
+	minBytes := a.cfg.minFreeDiskBytes()
+	if minBytes == 0 {
+		return maxAllowed
+	}
+	free, ok := diskFreeBytesFor(dir)
+	if !ok {
+		return maxAllowed
+	}
+	if free <= uint64(minBytes) {
+		return 0
+	}
+	room := free - uint64(minBytes)
+	if room > math.MaxInt64 {
+		return maxAllowed
+	}
+	if int64(room) < maxAllowed {
+		return int64(room)
+	}
+	return maxAllowed
+}

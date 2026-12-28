@@ -286,6 +286,9 @@ func (a *App) handleRuntimeUploads(w http.ResponseWriter, r *http.Request, g Gam
 		writeError(w, 413, "上传分块过大或超过文件总大小")
 		return
 	}
+	if !a.checkDiskSpace(w, a.cfg.DataDir, int64(len(chunk))) {
+		return
+	}
 	partPath := a.uploadPartPath(id)
 	f, err := os.OpenFile(partPath, os.O_WRONLY, 0o644)
 	if err != nil {
