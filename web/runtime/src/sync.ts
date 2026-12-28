@@ -644,8 +644,14 @@ export class Syncer {
         if (!meta) continue;
         const s = this.synced.get(name);
         if (meta.deleted) {
-          if (!s || s.deleted) {
-            if (s && s.deleted && s.version !== meta.version) {
+          if (!s) {
+            // Remember tombstones we have never seen so a later local create
+            // uses the tombstone version as its base instead of 0.
+            this.synced.set(name, { version: meta.version, deleted: true });
+            this.invalidateOps(name);
+            changed = true;
+          } else if (s.deleted) {
+            if (s.version !== meta.version) {
               this.synced.set(name, { version: meta.version, deleted: true });
               this.invalidateOps(name);
               changed = true;

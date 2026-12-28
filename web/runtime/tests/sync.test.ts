@@ -549,6 +549,22 @@ test("start recovers local journal entries and keeps stale ones as conflicts", a
   assert.equal(await syncer.waitIdle(1000), false);
 });
 
+test("pullRemote records previously unseen tombstones for future creates", async () => {
+  const vfs = new VirtualFS("/rpg", "/rpg/www", [], () => null);
+  const syncer = new Syncer({ apiBase: "/_rmo/api" }, vfs, [], []);
+  (globalThis as any).fetch = async () => fakeResponse(200, { files: [{ name: "ghost.rpgsave", version: 3, deleted: true }] });
+  await syncer.pullRemote();
+  let baseHeader: string | null = null;
+  (globalThis as any).fetch = async (_url: string, init?: any) => {
+    baseHeader = init?.headers?.["X-RMO-Base-Version"] ?? null;
+    return fakeResponse(200, { version: 4 });
+  };
+  vfs.writeFileBytes("/rpg/www/save/ghost.rpgsave", new Uint8Array([1, 2]));
+  syncer.markDirty("ghost.rpgsave");
+  await (syncer as any).run();
+  assert.equal(baseHeader, "3");
+});
+
 test("pullRemote ignores invalid responses and transitions to auth on 401", async () => {
   const initial = [{ name: "a.rpgsave", version: 1, bytes: new Uint8Array([1]) }];
   const vfs = new VirtualFS("/rpg", "/rpg/www", initial, () => null);
