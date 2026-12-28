@@ -118,6 +118,12 @@ func (s *Store) DeleteSessionsByUser(userID int64) error {
 	return err
 }
 
+// DeleteLaunchTicketsByUser removes all pending launch tickets of a user.
+func (s *Store) DeleteLaunchTicketsByUser(userID int64) error {
+	_, err := s.db.Exec(`DELETE FROM launch_tickets WHERE user_id=?`, userID)
+	return err
+}
+
 // TouchSession refreshes a session's last-seen timestamp at most once a minute.
 func (s *Store) TouchSession(tokenHash string) {
 	ts := now()

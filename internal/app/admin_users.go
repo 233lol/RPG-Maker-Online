@@ -168,6 +168,8 @@ func (a *App) handleAdminUserByID(w http.ResponseWriter, r *http.Request) {
 		if disabled {
 			a.store.DeleteLoginChallengesByUser(id)
 			a.store.DeleteRuntimeSessionsByUser(id)
+			_ = a.store.DeleteSessionsByUser(id)
+			_ = a.store.DeleteLaunchTicketsByUser(id)
 		}
 		if req.Password != nil {
 			// Resetting another user's password must also end their existing
@@ -303,6 +305,8 @@ func (a *App) handleAdminBatchUsers(w http.ResponseWriter, r *http.Request) {
 		if disabled {
 			a.store.DeleteLoginChallengesByUser(target.ID)
 			a.store.DeleteRuntimeSessionsByUser(target.ID)
+			_ = a.store.DeleteSessionsByUser(target.ID)
+			_ = a.store.DeleteLaunchTicketsByUser(target.ID)
 		}
 		updated++
 		names = append(names, target.Username)

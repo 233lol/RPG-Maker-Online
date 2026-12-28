@@ -5,6 +5,7 @@ import (
 	"net/http"
 	"strings"
 	"testing"
+	"time"
 )
 
 func TestAnnouncementEdgeCasesAndOrdering(t *testing.T) {
@@ -404,4 +405,45 @@ func TestAdminOverviewCountsAfterActivity(t *testing.T) {
 		t.Fatalf("POST overview status=%d body=%s", res.StatusCode, readBody(t, res))
 	}
 	res.Body.Close()
+}
+
+func TestDisablingUserRevokesSessionsAndLaunchTickets(t *testing.T) {
+	env := newTestEnv(t)
+	env.setupAndRegister()
+	hash, err := hashPassword("password123")
+	if err != nil {
+		t.Fatal(err)
+	}
+	u, err := env.store.CreateUser("victim", hash, "user")
+	if err != nil {
+		t.Fatal(err)
+	}
+	tok := "victim-session-token"
+	if err := env.store.CreateSession(sha256hex(tok), u.ID, now()+3600, "127.0.0.1", "test"); err != nil {
+		t.Fatal(err)
+	}
+	ticketHash := sha256hex("victim-ticket")
+	if err := env.store.CreateLaunchTicket(ticketHash, u.ID, env.game.ID, time.Hour); err != nil {
+		t.Fatal(err)
+	}
+	sessionCookie := &http.Cookie{Name: sessionCookie, Value: tok}
+	headers := map[string]string{"Content-Type": "application/json", "Origin": "http://localhost"}
+	disable := env.request(http.MethodPatch, "localhost", "/api/v1/admin/users/"+jsonNumber(u.ID), jsonBody(t, map[string]any{"disabled": true}), []*http.Cookie{env.cookie}, headers)
+	if disable.StatusCode != 200 {
+		t.Fatalf("disable status=%d body=%s", disable.StatusCode, readBody(t, disable))
+	}
+	disable.Body.Close()
+	enable := env.request(http.MethodPatch, "localhost", "/api/v1/admin/users/"+jsonNumber(u.ID), jsonBody(t, map[string]any{"disabled": false}), []*http.Cookie{env.cookie}, headers)
+	if enable.StatusCode != 200 {
+		t.Fatalf("enable status=%d body=%s", enable.StatusCode, readBody(t, enable))
+	}
+	enable.Body.Close()
+	me := env.request(http.MethodGet, "localhost", "/api/v1/me", nil, []*http.Cookie{sessionCookie}, nil)
+	if me.StatusCode != 401 {
+		t.Fatalf("old session status=%d, want 401", me.StatusCode)
+	}
+	me.Body.Close()
+	if _, _, err := env.store.ConsumeLaunchTicket(ticketHash, env.game.ID); err == nil {
+		t.Fatal("old launch ticket still usable after disable/re-enable")
+	}
 }
