@@ -11,6 +11,7 @@ const actionLabels: Record<string, string> = {
   totp_disable: "关闭两步验证",
   session_revoke: "撤销登录设备",
   token_create: "创建访问令牌",
+  profile_update: "更新个人简介",
   token_revoke: "撤销访问令牌",
   user_create: "创建用户",
   user_update: "修改用户",

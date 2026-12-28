@@ -25,6 +25,8 @@
 | POST | `/api/v1/logout` | 退出当前管理器会话 |
 | POST | `/api/v1/register` | 开放注册（受配置与邀请码控制） |
 | GET | `/api/v1/me` | 当前用户信息 |
+| GET / PATCH | `/api/v1/me/profile` | 读取当前用户信息 / 更新个人简介（`{bio}`，最多 500 字符，仅会话可用） |
+| GET | `/api/v1/users/{id}/profile` | 查看用户资料：简介、游玩统计、成就、游玩过的游戏与评价（普通用户只能看到自己可访问的游戏，禁用用户对其他用户不可见） |
 | POST | `/api/v1/me/password` | 修改密码，并吊销其他管理器会话与全部游戏运行会话 |
 | GET / DELETE | `/api/v1/me/sessions`、`/api/v1/me/sessions/{id}` | 列出 / 注销自己的登录设备 |
 | GET / POST | `/api/v1/me/tokens` | 列出 / 创建个人访问令牌（创建时返回一次完整令牌；请求体 `name`、`scopes`、`expires_in_days`） |

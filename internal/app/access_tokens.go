@@ -172,10 +172,10 @@ func (s *Store) GetAccessTokenAuth(tokenHash string) (patAuthInfo, error) {
 	var info patAuthInfo
 	var scopes string
 	var disabled int
-	err := s.rdb().QueryRow(`SELECT t.id,t.scopes,u.id,u.username,u.password_hash,u.role,u.disabled,u.quota_bytes,u.totp_enabled,u.created_at
+	err := s.rdb().QueryRow(`SELECT t.id,t.scopes,u.id,u.username,u.password_hash,u.role,u.disabled,u.quota_bytes,u.totp_enabled,u.created_at,u.bio
 		FROM access_tokens t JOIN users u ON u.id=t.user_id
 		WHERE t.token_hash=? AND (t.expires_at=0 OR t.expires_at>?)`, tokenHash, now()).
-		Scan(&info.TokenID, &scopes, &info.User.ID, &info.User.Username, &info.User.PasswordHash, &info.User.Role, &disabled, &info.User.QuotaBytes, &info.User.TOTPEnabled, &info.User.CreatedAt)
+		Scan(&info.TokenID, &scopes, &info.User.ID, &info.User.Username, &info.User.PasswordHash, &info.User.Role, &disabled, &info.User.QuotaBytes, &info.User.TOTPEnabled, &info.User.CreatedAt, &info.User.Bio)
 	if errors.Is(err, sql.ErrNoRows) {
 		return info, errNotFound
 	}
@@ -200,7 +200,7 @@ func (s *Store) TouchAccessToken(id int64) {
 // preventing a leaked token from rotating credentials or minting new tokens.
 func patPathForbidden(path string) bool {
 	switch path {
-	case "/api/v1/logout", "/api/v1/me/password":
+	case "/api/v1/logout", "/api/v1/me/password", "/api/v1/me/profile":
 		return true
 	}
 	return strings.HasPrefix(path, "/api/v1/me/totp/") ||

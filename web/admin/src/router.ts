@@ -13,6 +13,7 @@ const AdminGroupsView = () => import("./views/AdminGroupsView.vue");
 const AdminAuditView = () => import("./views/AdminAuditView.vue");
 const AdminEventStreamView = () => import("./views/AdminEventStreamView.vue");
 const StatsView = () => import("./views/StatsView.vue");
+const UserProfileView = () => import("./views/UserProfileView.vue");
 const AdminUserSavesView = () => import("./views/AdminUserSavesView.vue");
 const AdminOverviewView = () => import("./views/AdminOverviewView.vue");
 const AdminTasksView = () => import("./views/AdminTasksView.vue");
@@ -27,6 +28,7 @@ const router = createRouter({
     { path: "/", redirect: "/library" },
     { path: "/library", name: "library", component: LibraryView, meta: { auth: true, title: "游戏库" } },
     { path: "/stats", name: "stats", component: StatsView, meta: { auth: true, title: "游玩统计" } },
+    { path: "/users/:id(\\d+)", name: "user-profile", component: UserProfileView, meta: { auth: true, title: "用户资料" } },
     { path: "/games/:id(\\d+)", name: "game", component: GameDetailView, meta: { auth: true, title: "游戏详情" } },
     { path: "/admin/overview", name: "admin-overview", component: AdminOverviewView, meta: { auth: true, admin: true, title: "管理概览" } },
     { path: "/admin/tasks", name: "admin-tasks", component: AdminTasksView, meta: { auth: true, admin: true, title: "后台任务中心" } },

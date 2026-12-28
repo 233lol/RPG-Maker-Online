@@ -188,6 +188,9 @@ async function logout() {
 
 function onAccountCommand(command: string) {
   switch (command) {
+    case "profile":
+      if (auth.user) void router.push(`/users/${auth.user.id}`);
+      break;
     case "storage":
       storageVisible.value = true;
       break;
@@ -421,6 +424,10 @@ watch(
                       <small>{{ auth.user?.role === "admin" ? t("管理员") : t("玩家") }}</small>
                     </div>
                   </div>
+                  <el-dropdown-item command="profile">
+                    <el-icon><UserFilled /></el-icon>
+                    <span>{{ t("我的资料") }}</span>
+                  </el-dropdown-item>
                   <el-dropdown-item command="storage">
                     <el-icon><Coin /></el-icon>
                     <span>{{ t("存储占用") }}</span>

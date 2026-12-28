@@ -18,6 +18,52 @@ export interface User extends Partial<StorageUsage> {
   quota_bytes: number;
   totp_enabled?: boolean;
   created_at: number;
+  bio?: string;
+}
+
+export interface ProfileStats {
+  total_playtime_seconds: number;
+  games_played: number;
+  games_completed: number;
+  favorites: number;
+  reviews: number;
+  snapshots: number;
+  achievements_unlocked: number;
+  achievements_total: number;
+}
+
+export interface ProfileGame {
+  id: number;
+  name: string;
+  engine: string;
+  status: string;
+  status_updated_at?: number;
+  favorite: boolean;
+  playtime_seconds: number;
+  play_count: number;
+  last_played_at?: number;
+  has_icon: boolean;
+  enabled: boolean;
+}
+
+export interface ProfileReview {
+  game_id: number;
+  game_name: string;
+  rating: number;
+  comment: string;
+  updated_at: number;
+}
+
+export interface UserProfile {
+  id: number;
+  username: string;
+  role: string;
+  bio: string;
+  created_at: number;
+  stats: ProfileStats;
+  achievements: AchievementProgress[];
+  games: ProfileGame[];
+  reviews: ProfileReview[];
 }
 
 export interface UserGroup {

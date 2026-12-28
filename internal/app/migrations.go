@@ -44,6 +44,11 @@ var schemaMigrations = []schemaMigration{
 			)`,
 		})
 	}},
+	{Version: 4, Name: "user profile bio", Apply: func(s *Store, q sqlExecutor, pg bool) error {
+		return execMigrationStmts(q, pg, []string{
+			`ALTER TABLE users ADD COLUMN bio TEXT NOT NULL DEFAULT ''`,
+		})
+	}},
 }
 
 // execMigrationStmts runs schema statements in order, translating DDL for

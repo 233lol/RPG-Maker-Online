@@ -458,6 +458,9 @@ func (a *App) routeAPI(w http.ResponseWriter, r *http.Request) {
 	case "/api/v1/me/storage":
 		a.handleMeStorage(w, r)
 		return
+	case "/api/v1/me/profile":
+		a.handleMeProfile(w, r)
+		return
 	case "/api/v1/register":
 		a.handleRegister(w, r)
 		return
@@ -492,6 +495,10 @@ func (a *App) routeAPI(w http.ResponseWriter, r *http.Request) {
 		} else {
 			a.apiGame(w, r)
 		}
+		return
+	}
+	if strings.HasPrefix(p, "/api/v1/users/") {
+		a.handleUserProfile(w, r)
 		return
 	}
 	if strings.HasPrefix(p, "/api/v1/admin/") {

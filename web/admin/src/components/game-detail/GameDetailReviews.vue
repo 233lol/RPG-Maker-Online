@@ -156,7 +156,7 @@ async function deleteReview(rev: GameReview) {
     <div v-if="allReviews.length" class="review-list">
       <div v-for="rev in visibleReviews" :key="rev.user_id" class="review-item">
         <div class="review-item-head">
-          <span class="review-author">{{ rev.username || t("玩家") }}</span>
+          <router-link class="review-author" :to="`/users/${rev.user_id}`">{{ rev.username || t("玩家") }}</router-link>
           <el-rate :model-value="rev.rating" disabled size="small" />
           <span class="review-time">{{ formatDateTime(rev.updated_at) }}</span>
           <el-button
