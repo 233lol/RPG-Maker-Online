@@ -682,6 +682,16 @@ func (s *Store) RestoreSnapshot(userID, gameID, snapshotID int64, keep int) ([]s
 				return errQuotaExceeded
 			}
 		}
+		var runtimeRaw string
+		if err := tx.QueryRow(`SELECT runtime_config FROM games WHERE id=?`, gameID).Scan(&runtimeRaw); err != nil && !errors.Is(err, sql.ErrNoRows) {
+			return err
+		}
+		if mb := parseRuntimeConfig(runtimeRaw).SaveQuotaMB; mb > 0 {
+			gameQuota := mb << 20
+			if gameQuota > 0 && snapTotal > gameQuota {
+				return errQuotaExceeded
+			}
+		}
 
 		type curFile struct {
 			id      int64

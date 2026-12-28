@@ -122,6 +122,41 @@ func TestSnapshotRestoreRespectsPerGameHistoryKeep(t *testing.T) {
 	}
 }
 
+func TestSnapshotRestoreRespectsPerGameQuota(t *testing.T) {
+	env := newTestEnv(t)
+	env.setupAndRegister()
+	uid := env.appUserID(t)
+	gid := env.game.ID
+	big := strings.Repeat("q", 600<<10)
+	m1, err := env.store.PutSaveFile(uid, gid, "slot1.rpgsave", []byte(big), sha256bytes([]byte(big)), 0, "game", 10)
+	if err != nil {
+		t.Fatal(err)
+	}
+	m2, err := env.store.PutSaveFile(uid, gid, "slot2.rpgsave", []byte(big), sha256bytes([]byte(big)), 0, "game", 10)
+	if err != nil {
+		t.Fatal(err)
+	}
+	_ = m1
+	_ = m2
+	snap, err := env.store.CreateSnapshot(uid, gid, "big snapshot", "", 20)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := env.store.UpdateGameRuntimeConfig(gid, `{"save_quota_mb":1}`); err != nil {
+		t.Fatal(err)
+	}
+	if _, _, err := env.store.RestoreSnapshot(uid, gid, snap.ID, 10); !errors.Is(err, errQuotaExceeded) {
+		t.Fatalf("restore over per-game quota err = %v, want quota exceeded", err)
+	}
+	res := env.request(http.MethodPost, "localhost",
+		"/api/v1/games/"+jsonNumber(gid)+"/snapshots/"+jsonNumber(snap.ID)+"/restore",
+		nil, []*http.Cookie{env.cookie}, extraJSONHeaders)
+	if res.StatusCode != 413 {
+		t.Fatalf("restore over per-game quota status=%d body=%s", res.StatusCode, readBody(t, res))
+	}
+	res.Body.Close()
+}
+
 func (e *testEnv) appUserID(t *testing.T) int64 {
 	t.Helper()
 	u, err := e.store.GetUser(1)
