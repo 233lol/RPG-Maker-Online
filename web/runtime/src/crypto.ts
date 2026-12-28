@@ -879,22 +879,46 @@ export const cryptoShim = {
     fillRandom(view.subarray(start, start + len));
     return buffer;
   },
-  randomInt(min: number, max?: number, cb?: (err: Error | null, n: number) => void) {
-    let lo = Number(min);
-    let hi = max === undefined ? undefined : Number(max);
-    if (hi === undefined) {
-      hi = lo;
-      lo = 0;
-    }
-    const range = Math.max(0, Math.trunc(hi) - Math.trunc(lo));
-    const bytes = randomBytes(4);
-    const val = bytes.readUInt32BE(0) % Math.max(1, range);
-    const out = Math.trunc(lo) + val;
+  randomInt(min: any, max?: any, cb?: (err: Error | null, n: number) => void) {
+    let lo: number;
+    let hi: number;
+    let callback: ((err: Error | null, n: number) => void) | undefined;
     if (typeof max === "function") {
-      (max as any)(null, out);
+      callback = max as (err: Error | null, n: number) => void;
+      lo = 0;
+      hi = Number(min);
+    } else if (typeof min === "function") {
+      callback = min as (err: Error | null, n: number) => void;
+      lo = 0;
+      hi = NaN;
+    } else {
+      callback = typeof cb === "function" ? cb : undefined;
+      if (max === undefined) {
+        lo = 0;
+        hi = Number(min);
+      } else {
+        lo = Number(min);
+        hi = Number(max);
+      }
+    }
+    const low = Math.trunc(lo);
+    const high = Math.trunc(hi);
+    if (!Number.isFinite(low) || !Number.isFinite(high) || high <= low) {
+      const err = new RangeError('The value of "max" must be greater than "min"');
+      if (callback) {
+        queueMicrotask(() => callback!(err, 0));
+        return undefined;
+      }
+      throw err;
+    }
+    const range = high - low;
+    const bytes = randomBytes(4);
+    const val = bytes.readUInt32BE(0) % range;
+    const out = low + val;
+    if (callback) {
+      queueMicrotask(() => callback!(null, out));
       return undefined;
     }
-    if (typeof cb === "function") queueMicrotask(() => cb(null, out));
     return out;
   },
   timingSafeEqual(a: any, b: any) {

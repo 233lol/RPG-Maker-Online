@@ -274,3 +274,24 @@ test("url and querystring shims parse/format common inputs", () => {
   });
   assert.equal(querystringShim.stringify({ a: [1, 2], b: "x y" }), "a=1&a=2&b=x%20y");
 });
+
+test("crypto.randomInt supports callback signatures", async () => {
+  const syncVal = cryptoShim.randomInt(10);
+  assert.equal(Number.isInteger(syncVal) && syncVal >= 0 && syncVal < 10, true);
+  const viaCallback = await new Promise<number>((resolve, reject) => {
+    const ret = cryptoShim.randomInt(10, (err: any, n: number) => (err ? reject(err) : resolve(n)));
+    assert.equal(ret, undefined);
+  });
+  assert.equal(Number.isInteger(viaCallback) && viaCallback >= 0 && viaCallback < 10, true);
+  const ranged = await new Promise<number>((resolve, reject) => {
+    cryptoShim.randomInt(5, 10, (err: any, n: number) => (err ? reject(err) : resolve(n)));
+  });
+  assert.equal(ranged >= 5 && ranged < 10, true);
+  await assert.rejects(
+    () =>
+      new Promise<void>((resolve, reject) => {
+        cryptoShim.randomInt(0, (err: any, _n: number) => (err ? reject(err) : resolve()));
+      }),
+    /RangeError/
+  );
+});
