@@ -598,32 +598,55 @@ func (a *App) RunAutoSnapshots(ts time.Time) (int, error) {
 }
 
 func (s *Store) DeleteSnapshot(userID, gameID, snapshotID int64, force bool) error {
-	var locked int
-	err := s.db.QueryRow(`SELECT locked FROM save_snapshots WHERE id=? AND user_id=? AND game_id=?`, snapshotID, userID, gameID).Scan(&locked)
-	if errors.Is(err, sql.ErrNoRows) {
-		return errNotFound
-	}
-	if err != nil {
+	return s.withTx(func(tx *sql.Tx) error {
+		if err := s.lockUserTx(tx, userID); err != nil {
+			return err
+		}
+		var locked int
+		err := tx.QueryRow(`SELECT locked FROM save_snapshots WHERE id=? AND user_id=? AND game_id=?`, snapshotID, userID, gameID).Scan(&locked)
+		if errors.Is(err, sql.ErrNoRows) {
+			return errNotFound
+		}
+		if err != nil {
+			return err
+		}
+		if locked != 0 && !force {
+			return errSnapshotLocked
+		}
+		_, err = tx.Exec(`DELETE FROM save_snapshots WHERE id=? AND user_id=? AND game_id=?`, snapshotID, userID, gameID)
 		return err
-	}
-	if locked != 0 && !force {
-		return errSnapshotLocked
-	}
-	_, err = s.db.Exec(`DELETE FROM save_snapshots WHERE id=? AND user_id=? AND game_id=?`, snapshotID, userID, gameID)
-	return err
+	})
 }
 
 // UpdateSnapshot edits a snapshot's name, note and locked flag.
 func (s *Store) UpdateSnapshot(userID, gameID, snapshotID int64, name, note string, locked bool) (Snapshot, error) {
-	res, err := s.db.Exec(`UPDATE save_snapshots SET name=?, note=?, locked=? WHERE id=? AND user_id=? AND game_id=?`,
-		name, note, boolInt(locked), snapshotID, userID, gameID)
-	if err != nil {
-		return Snapshot{}, err
-	}
-	if n, _ := res.RowsAffected(); n == 0 {
-		return Snapshot{}, errNotFound
-	}
-	snap, err := s.GetSnapshotMeta(userID, gameID, snapshotID)
+	var snap Snapshot
+	err := s.withTx(func(tx *sql.Tx) error {
+		if err := s.lockUserTx(tx, userID); err != nil {
+			return err
+		}
+		res, err := tx.Exec(`UPDATE save_snapshots SET name=?, note=?, locked=? WHERE id=? AND user_id=? AND game_id=?`,
+			name, note, boolInt(locked), snapshotID, userID, gameID)
+		if err != nil {
+			return err
+		}
+		if n, _ := res.RowsAffected(); n == 0 {
+			return errNotFound
+		}
+		var auto, lockedInt int
+		err = tx.QueryRow(`SELECT id,name,note,file_count,total_size,auto,locked,created_at
+			FROM save_snapshots WHERE id=? AND user_id=? AND game_id=?`, snapshotID, userID, gameID).
+			Scan(&snap.ID, &snap.Name, &snap.Note, &snap.FileCount, &snap.TotalSize, &auto, &lockedInt, &snap.CreatedAt)
+		if errors.Is(err, sql.ErrNoRows) {
+			return errNotFound
+		}
+		if err != nil {
+			return err
+		}
+		snap.Auto = auto != 0
+		snap.Locked = lockedInt != 0
+		return nil
+	})
 	return snap, err
 }
 
