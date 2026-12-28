@@ -235,10 +235,13 @@ async function restoreSnapshot(snap: Snapshot) {
 }
 
 async function deleteSnapshot(snap: Snapshot) {
+  const msg = snap.locked
+    ? t("快照“{name}”已锁定，确定强制删除吗？已回滚到该快照的存档内容不会受影响，但该快照将无法再次恢复。", { name: snap.name })
+    : t("确定删除快照“{name}”吗？已回滚到该快照的存档内容不会受影响，但该快照将无法再次恢复。", { name: snap.name });
   try {
-    await ElMessageBox.confirm(t("确定删除快照“{name}”吗？", { name: snap.name }), t("删除快照"), {
+    await ElMessageBox.confirm(msg, snap.locked ? t("删除已锁定快照") : t("删除快照"), {
       type: "warning",
-      confirmButtonText: t("删除"),
+      confirmButtonText: snap.locked ? t("强制删除") : t("删除"),
       cancelButtonText: t("取消"),
       confirmButtonClass: "el-button--danger",
     });
@@ -247,7 +250,7 @@ async function deleteSnapshot(snap: Snapshot) {
   }
   deletingSnapId.value = snap.id;
   try {
-    await api(`${basePath()}/snapshots/${snap.id}`, { method: "DELETE" });
+    await api(`${basePath()}/snapshots/${snap.id}${snap.locked ? "?force=1" : ""}`, { method: "DELETE" });
     ElMessage.success(t("快照已删除"));
     await loadDetail();
   } catch (e: any) {
