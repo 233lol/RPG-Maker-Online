@@ -210,6 +210,28 @@ watch(
 <template>
   <el-config-provider :locale="elLocale">
     <div v-if="bare" class="bare-shell">
+      <div class="bare-controls">
+        <el-button
+          text
+          circle
+          class="topbar-icon-btn lang-btn"
+          :title="t('切换界面语言')"
+          :aria-label="t('切换界面语言')"
+          @click="toggleLocale()"
+        >
+          <span class="lang-glyph">{{ locale === "zh" ? "EN" : "中" }}</span>
+        </el-button>
+        <el-button
+          text
+          circle
+          class="topbar-icon-btn"
+          :title="t('切换主题')"
+          :aria-label="t('切换主题')"
+          @click="toggleTheme()"
+        >
+          <el-icon :size="18"><Sunny v-if="theme === 'dark'" /><Moon v-else /></el-icon>
+        </el-button>
+      </div>
       <router-view />
     </div>
     <div v-else class="shell">
@@ -387,6 +409,26 @@ watch(
 </template>
 
 <style scoped>
+.bare-controls {
+  position: fixed;
+  top: max(14px, env(safe-area-inset-top));
+  right: max(14px, env(safe-area-inset-right));
+  z-index: 10;
+  display: flex;
+  align-items: center;
+  gap: 2px;
+  padding: 3px;
+  border-radius: 999px;
+  border: 1px solid var(--line);
+  background: var(--surface-2);
+  backdrop-filter: blur(12px);
+}
+@media (pointer: coarse) {
+  .bare-controls .topbar-icon-btn {
+    width: 44px;
+    height: 44px;
+  }
+}
 .announcement-stack {
   width: 100%;
   max-width: 1260px;

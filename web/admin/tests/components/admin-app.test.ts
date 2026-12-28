@@ -256,6 +256,12 @@ describe("App", () => {
     expect(bare.find(".bare-shell").exists()).toBe(true);
     expect(bare.find(".topbar").exists()).toBe(false);
     expect(bare.find(".router-view").exists()).toBe(true);
+    expect(bare.find('.bare-controls button[aria-label="切换主题"]').exists()).toBe(true);
+    expect(bare.find('.bare-controls button[aria-label="切换界面语言"]').exists()).toBe(true);
+    await bare.find(".bare-controls .lang-btn").trigger("click");
+    expect(locale.value).toBe("en");
+    await bare.find(".bare-controls .lang-btn").trigger("click");
+    expect(locale.value).toBe("zh");
     expect(mockedApi).not.toHaveBeenCalled();
   });
 

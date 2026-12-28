@@ -696,8 +696,8 @@ main:focus {
   min-height: 100dvh;
   display: grid;
   place-items: center;
-  padding: max(28px, env(safe-area-inset-top)) max(18px, env(safe-area-inset-right)) max(28px, env(safe-area-inset-bottom))
-    max(18px, env(safe-area-inset-left));
+  padding: max(72px, calc(env(safe-area-inset-top) + 56px)) max(18px, env(safe-area-inset-right))
+    max(28px, env(safe-area-inset-bottom)) max(18px, env(safe-area-inset-left));
 }
 
 .auth-card {

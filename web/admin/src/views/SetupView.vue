@@ -69,7 +69,7 @@ async function submit() {
     <h1>{{ t("初始化管理员账号") }}</h1>
     <p class="lead">{{ t("这是首次启动。创建一个管理员账号，用于管理游戏库、扫描游戏和创建其他玩家账号。") }}</p>
 
-    <div v-if="error" class="auth-error">{{ error }}</div>
+    <div v-if="error" class="auth-error" role="alert">{{ error }}</div>
     <el-form label-position="top" @submit.prevent="submit">
       <el-form-item :label="t('管理员用户名')">
         <el-input
