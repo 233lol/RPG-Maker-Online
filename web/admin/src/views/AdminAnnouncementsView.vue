@@ -110,7 +110,7 @@ async function toggleActive(a: Announcement, active: boolean) {
       method: "PATCH",
       body: { active },
     });
-    a.active = res.announcement.active;
+    Object.assign(a, res.announcement);
     ElMessage.success(active ? t("公告已启用") : t("公告已停用"));
   } catch (e: any) {
     ElMessage.error(e?.message || t("操作失败"));
