@@ -664,4 +664,7 @@ export const enExtra: Record<string, string> = {
     "Enter a directory relative to the node root and press Enter, or click a directory below",
   存储节点无法访问: "Storage node is unavailable",
   远程: "Remote",
+  存储后端不存在: "Storage backend not found",
+  存储后端已停用: "Storage backend is disabled",
+  游戏存储不可用: "Game storage is unavailable",
 };
