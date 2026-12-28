@@ -172,23 +172,6 @@ func (a *App) serveStaticGameFile(w http.ResponseWriter, r *http.Request, gfs ga
 	if etag == "" {
 		etag = fileETag(info.ModTime, info.Size)
 	}
-	if r.Method == http.MethodHead && (specialHTML || specialCSS) && info.Size <= 4<<20 {
-		h := w.Header()
-		h.Set("Content-Type", ct)
-		if specialHTML {
-			h.Set("Cache-Control", "private, no-cache")
-		} else {
-			h.Set("Cache-Control", "private, max-age=300")
-		}
-		h.Set("ETag", etag)
-		h.Set("Content-Length", strconv.FormatInt(info.Size, 10))
-		if isCompressibleContentType(ct) {
-			h.Add("Vary", "Accept-Encoding")
-		}
-		a.applySmallResponseTimeout(w)
-		w.WriteHeader(http.StatusOK)
-		return
-	}
 	// Every HTML page served from the game host (cheat standalone/map windows,
 	// FOSSIL frames, ...) gets runtime.js so child windows inherit the opener's
 	// nw/process/fs shims. The game's own index.html goes through

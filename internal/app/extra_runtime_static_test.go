@@ -726,8 +726,20 @@ func TestServeStaticGameFileHeadDoesNotReadBody(t *testing.T) {
 			t.Fatalf("HEAD %s missing Content-Length", rel)
 		}
 	}
-	if fs.reads.Load() != 0 || fs.opens.Load() != 0 {
-		t.Fatalf("HEAD triggered body read/open: reads=%d opens=%d", fs.reads.Load(), fs.opens.Load())
+	if fs.opens.Load() != 0 {
+		t.Fatalf("HEAD triggered body open: opens=%d", fs.opens.Load())
+	}
+	// Transformed HTML/CSS HEAD must match the GET representation length.
+	for _, rel := range []string{"page.html", "style.css"} {
+		headReq := httptest.NewRequest(http.MethodHead, "/"+rel, nil)
+		headRec := httptest.NewRecorder()
+		app.serveStaticGameFile(headRec, headReq, fs, rel, rel, "test", "/play/g")
+		getReq := httptest.NewRequest(http.MethodGet, "/"+rel, nil)
+		getRec := httptest.NewRecorder()
+		app.serveStaticGameFile(getRec, getReq, fs, rel, rel, "test", "/play/g")
+		if headRec.Header().Get("Content-Length") != getRec.Header().Get("Content-Length") {
+			t.Fatalf("%s HEAD Content-Length=%q GET=%q", rel, headRec.Header().Get("Content-Length"), getRec.Header().Get("Content-Length"))
+		}
 	}
 }
 
