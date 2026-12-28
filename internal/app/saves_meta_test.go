@@ -198,4 +198,31 @@ func TestImportLocalSaves(t *testing.T) {
 	if string(orig) != "ORIGINAL DESKTOP SAVE" {
 		t.Error("original desktop save was modified by import")
 	}
+
+	// Per-game max_save_mb override and disable_saves are honored.
+	if err := os.WriteFile(filepath.Join(env.gameDir, "www", "save", "big.rpgsave"), bytes.Repeat([]byte("b"), 1100<<10), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := env.store.UpdateGameRuntimeConfig(env.game.ID, `{"max_save_mb":1}`); err != nil {
+		t.Fatal(err)
+	}
+	res3, err := env.app.ImportLocalSaves(admin, env.game)
+	if err != nil {
+		t.Fatalf("import with per-game limit: %v", err)
+	}
+	for _, name := range res3.Imported {
+		if name == "big.rpgsave" {
+			t.Fatal("imported file over per-game max_save_mb")
+		}
+	}
+	if err := env.store.UpdateGameRuntimeConfig(env.game.ID, `{"disable_saves":true}`); err != nil {
+		t.Fatal(err)
+	}
+	g, err := env.store.GetGame(env.game.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := env.app.ImportLocalSaves(admin, g); err == nil {
+		t.Fatal("import succeeded while saves are disabled")
+	}
 }

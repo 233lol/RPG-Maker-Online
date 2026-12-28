@@ -57,6 +57,10 @@ func (a *App) ImportLocalSaves(user User, g Game) (localImportResult, error) {
 	if isArchiveStorageKind(g.StorageKind) {
 		return res, errors.New("游戏已转换为压缩包存储，不能从原目录导入存档；请在转换前完成导入")
 	}
+	if a.gameSavesDisabled(g) {
+		return res, errors.New("该游戏已禁用存档")
+	}
+	maxSave := a.gameMaxSaveBytes(g)
 	dirs := localSaveDirs(g)
 	if len(dirs) == 0 {
 		return res, errors.New("原游戏目录下没有找到 save 文件夹")
@@ -97,19 +101,23 @@ func (a *App) ImportLocalSaves(user User, g Game) (localImportResult, error) {
 			res.Skipped = append(res.Skipped, localImportSkip{Name: name, Reason: "无法读取"})
 			continue
 		}
-		data, readErr := io.ReadAll(io.LimitReader(f, a.cfg.MaxSaveBytes+1))
+		data, readErr := io.ReadAll(io.LimitReader(f, maxSave+1))
 		_ = f.Close()
 		if readErr != nil {
 			res.Skipped = append(res.Skipped, localImportSkip{Name: name, Reason: "读取失败"})
 			continue
 		}
-		if int64(len(data)) > a.cfg.MaxSaveBytes {
+		if int64(len(data)) > maxSave {
 			res.Skipped = append(res.Skipped, localImportSkip{Name: name, Reason: "超过单文件大小上限"})
 			continue
 		}
 		sha := sha256bytes(data)
 		if cur, err := a.store.GetSaveFileByName(user.ID, g.ID, name); err == nil && !cur.Deleted && cur.SHA256 == sha {
 			res.Unchanged = append(res.Unchanged, name)
+			continue
+		}
+		if err := a.ensureDiskSpaceAt(a.cfg.DataDir, int64(len(data))); err != nil {
+			res.Skipped = append(res.Skipped, localImportSkip{Name: name, Reason: "服务器磁盘空间不足"})
 			continue
 		}
 		if _, err := a.store.ManagerPutSave(user.ID, g.ID, name, data, sha, "import-local", a.gameHistoryKeep(g)); err != nil {

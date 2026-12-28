@@ -495,6 +495,9 @@ func (a *App) apiAdminGame(w http.ResponseWriter, r *http.Request, admin User, r
 			writeError(w, 404, "游戏不存在")
 			return
 		}
+		if a.rejectDisabledSaves(w, g) {
+			return
+		}
 		res, err := a.ImportLocalSaves(admin, g)
 		if err != nil {
 			writeError(w, 400, err.Error())
