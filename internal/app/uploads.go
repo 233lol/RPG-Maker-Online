@@ -244,6 +244,9 @@ func (a *App) handleRuntimeUploads(w http.ResponseWriter, r *http.Request, g Gam
 		writeError(w, 405, "method not allowed")
 		return
 	}
+	if a.rejectDisabledSaves(w, g) {
+		return
+	}
 	unlockSession := a.lockUploadSession(id)
 	defer unlockSession()
 	session, err := a.store.GetUploadSession(id)
@@ -324,8 +327,6 @@ func (a *App) handleRuntimeUploads(w http.ResponseWriter, r *http.Request, g Gam
 		writeError(w, 500, "读取上传文件失败")
 		return
 	}
-	_ = a.store.DeleteUploadSession(id)
-	_ = os.Remove(partPath)
 	if session.Encoding == "gzip" {
 		maxSave := a.gameMaxSaveBytes(g)
 		zr, err := gzip.NewReader(bytes.NewReader(data))
@@ -366,5 +367,7 @@ func (a *App) handleRuntimeUploads(w http.ResponseWriter, r *http.Request, g Gam
 		writeError(w, 500, "保存失败")
 		return
 	}
+	_ = a.store.DeleteUploadSession(id)
+	_ = os.Remove(partPath)
 	writeJSON(w, 200, map[string]any{"completed": true, "received": newReceived, "version": meta.Version, "save": meta})
 }

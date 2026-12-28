@@ -63,6 +63,30 @@ func TestRuntimeChunkedUploadEnforcesGamePolicy(t *testing.T) {
 		t.Fatalf("gzip decoded limit status=%d body=%s", res.StatusCode, readBody(t, res))
 	}
 	res.Body.Close()
+	if _, err := env.store.GetUploadSession(started.ID); err != nil {
+		t.Fatalf("failed finalize deleted upload session: %v", err)
+	}
+
+	// Disabling saves after a session starts blocks further chunks.
+	data := []byte("abc")
+	res = start("mid.rpgsave", int64(len(data)), "", 0)
+	var mid struct {
+		ID string `json:"id"`
+	}
+	if res.StatusCode != 200 || json.NewDecoder(res.Body).Decode(&mid) != nil || mid.ID == "" {
+		t.Fatalf("mid start status=%d body=%s", res.StatusCode, readBody(t, res))
+	}
+	res.Body.Close()
+	setConfig(`{"disable_saves":true,"max_save_mb":1,"history_keep":2}`)
+	res = put(mid.ID, 0, data)
+	if res.StatusCode != 403 {
+		t.Fatalf("disabled mid-upload status=%d body=%s", res.StatusCode, readBody(t, res))
+	}
+	res.Body.Close()
+	if _, err := env.store.GetUploadSession(mid.ID); err != nil {
+		t.Fatalf("disabled chunk deleted upload session: %v", err)
+	}
+	setConfig(`{"disable_saves":false,"max_save_mb":1,"history_keep":2}`)
 
 	// history_keep=2 overrides the global default when finalizing uploads.
 	for i := 1; i <= 3; i++ {
