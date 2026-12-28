@@ -3,6 +3,8 @@ import { computed, defineAsyncComponent, nextTick, onBeforeUnmount, onMounted, r
 import { useRoute, useRouter } from "vue-router";
 import {
   ArrowDown,
+  ArrowLeft,
+  ArrowRight,
   Key,
   Lock,
   Monitor,
@@ -40,6 +42,44 @@ const bare = computed(() => !!route.meta.bare);
 const elLocale = computed(() => (locale.value === "en" ? enLocale : zhCn));
 const commandPaletteOpen = ref(false);
 const mainEl = ref<HTMLElement | null>(null);
+const navEl = ref<HTMLElement | null>(null);
+const navCanScrollLeft = ref(false);
+const navCanScrollRight = ref(false);
+let navResizeObserver: ResizeObserver | null = null;
+
+function updateNavOverflow() {
+  const el = navEl.value;
+  if (!el) {
+    navCanScrollLeft.value = false;
+    navCanScrollRight.value = false;
+    return;
+  }
+  const maxScroll = Math.max(0, el.scrollWidth - el.clientWidth);
+  navCanScrollLeft.value = el.scrollLeft > 2;
+  navCanScrollRight.value = maxScroll > 2 && el.scrollLeft < maxScroll - 2;
+}
+
+function scrollNav(direction: -1 | 1) {
+  const el = navEl.value;
+  if (!el) return;
+  const amount = Math.max(160, Math.round(el.clientWidth * 0.6));
+  el.scrollBy({ left: direction * amount, behavior: "smooth" });
+}
+
+watch(
+  navEl,
+  (el) => {
+    navResizeObserver?.disconnect();
+    navResizeObserver = null;
+    if (el && typeof ResizeObserver !== "undefined") {
+      navResizeObserver = new ResizeObserver(() => updateNavOverflow());
+      navResizeObserver.observe(el);
+    }
+    void nextTick(updateNavOverflow);
+  },
+  { flush: "post" }
+);
+watch([() => route.path, () => auth.user?.role, () => locale.value], () => void nextTick(updateNavOverflow));
 const pageAnnouncement = ref("");
 const pageTitle = computed(() => {
   const title = (route.meta.title as string) || "";
@@ -115,8 +155,17 @@ function onGlobalKeydown(event: KeyboardEvent) {
   event.preventDefault();
   commandPaletteOpen.value = true;
 }
-onMounted(() => window.addEventListener("keydown", onGlobalKeydown));
-onBeforeUnmount(() => window.removeEventListener("keydown", onGlobalKeydown));
+onMounted(() => {
+  window.addEventListener("keydown", onGlobalKeydown);
+  window.addEventListener("resize", updateNavOverflow);
+  void nextTick(updateNavOverflow);
+});
+onBeforeUnmount(() => {
+  window.removeEventListener("keydown", onGlobalKeydown);
+  window.removeEventListener("resize", updateNavOverflow);
+  navResizeObserver?.disconnect();
+  navResizeObserver = null;
+});
 
 const passwordVisible = ref(false);
 const totpVisible = ref(false);
@@ -221,14 +270,7 @@ watch(
         >
           <span class="lang-glyph">{{ locale === "zh" ? "EN" : "中" }}</span>
         </el-button>
-        <el-button
-          text
-          circle
-          class="topbar-icon-btn"
-          :title="t('切换主题')"
-          :aria-label="t('切换主题')"
-          @click="toggleTheme()"
-        >
+        <el-button text circle class="topbar-icon-btn" :title="t('切换主题')" :aria-label="t('切换主题')" @click="toggleTheme()">
           <el-icon :size="18"><Sunny v-if="theme === 'dark'" /><Moon v-else /></el-icon>
         </el-button>
       </div>
@@ -252,50 +294,76 @@ watch(
           </span>
         </router-link>
 
-        <nav class="nav">
-          <router-link to="/library" class="nav-link">
-            <el-icon><VideoPlay /></el-icon>
-            <span>{{ t("游戏库") }}</span>
-          </router-link>
-          <router-link to="/stats" class="nav-link">
-            <el-icon><TrendCharts /></el-icon>
-            <span>{{ t("游玩统计") }}</span>
-          </router-link>
-          <template v-if="auth.user?.role === 'admin'">
-            <router-link to="/admin/overview" class="nav-link">
-              <el-icon><DataAnalysis /></el-icon>
-              <span>{{ t("管理概览") }}</span>
+        <div class="nav-wrap">
+          <button
+            v-if="navCanScrollLeft"
+            type="button"
+            class="nav-scroll-btn nav-scroll-left"
+            :title="t('向左滚动导航')"
+            :aria-label="t('向左滚动导航')"
+            @click="scrollNav(-1)"
+          >
+            <el-icon><ArrowLeft /></el-icon>
+          </button>
+          <nav ref="navEl" class="nav" :aria-label="t('主导航')" @scroll.passive="updateNavOverflow">
+            <router-link
+              to="/library"
+              class="nav-link"
+              :class="{ 'router-link-active': route.path === '/library' || route.path.startsWith('/games/') }"
+            >
+              <el-icon><VideoPlay /></el-icon>
+              <span>{{ t("游戏库") }}</span>
             </router-link>
-            <router-link to="/admin/tasks" class="nav-link">
-              <el-icon><Operation /></el-icon>
-              <span>{{ t("任务中心") }}</span>
+            <router-link to="/stats" class="nav-link">
+              <el-icon><TrendCharts /></el-icon>
+              <span>{{ t("游玩统计") }}</span>
             </router-link>
-            <router-link to="/admin/games" class="nav-link">
-              <el-icon><Setting /></el-icon>
-              <span>{{ t("游戏管理") }}</span>
-            </router-link>
-            <router-link to="/admin/storage" class="nav-link">
-              <el-icon><Coin /></el-icon>
-              <span>{{ t("存储后端") }}</span>
-            </router-link>
-            <router-link to="/admin/announcements" class="nav-link">
-              <el-icon><Bell /></el-icon>
-              <span>{{ t("公告管理") }}</span>
-            </router-link>
-            <router-link to="/admin/users" class="nav-link">
-              <el-icon><User /></el-icon>
-              <span>{{ t("用户管理") }}</span>
-            </router-link>
-            <router-link to="/admin/groups" class="nav-link">
-              <el-icon><UserFilled /></el-icon>
-              <span>{{ t("用户分组") }}</span>
-            </router-link>
-            <router-link to="/admin/audit" class="nav-link">
-              <el-icon><Document /></el-icon>
-              <span>{{ t("审计日志") }}</span>
-            </router-link>
-          </template>
-        </nav>
+            <template v-if="auth.user?.role === 'admin'">
+              <router-link to="/admin/overview" class="nav-link">
+                <el-icon><DataAnalysis /></el-icon>
+                <span>{{ t("管理概览") }}</span>
+              </router-link>
+              <router-link to="/admin/tasks" class="nav-link">
+                <el-icon><Operation /></el-icon>
+                <span>{{ t("任务中心") }}</span>
+              </router-link>
+              <router-link to="/admin/games" class="nav-link">
+                <el-icon><Setting /></el-icon>
+                <span>{{ t("游戏管理") }}</span>
+              </router-link>
+              <router-link to="/admin/storage" class="nav-link">
+                <el-icon><Coin /></el-icon>
+                <span>{{ t("存储后端") }}</span>
+              </router-link>
+              <router-link to="/admin/announcements" class="nav-link">
+                <el-icon><Bell /></el-icon>
+                <span>{{ t("公告管理") }}</span>
+              </router-link>
+              <router-link to="/admin/users" class="nav-link">
+                <el-icon><User /></el-icon>
+                <span>{{ t("用户管理") }}</span>
+              </router-link>
+              <router-link to="/admin/groups" class="nav-link">
+                <el-icon><UserFilled /></el-icon>
+                <span>{{ t("用户分组") }}</span>
+              </router-link>
+              <router-link to="/admin/audit" class="nav-link">
+                <el-icon><Document /></el-icon>
+                <span>{{ t("审计日志") }}</span>
+              </router-link>
+            </template>
+          </nav>
+          <button
+            v-if="navCanScrollRight"
+            type="button"
+            class="nav-scroll-btn nav-scroll-right"
+            :title="t('向右滚动导航')"
+            :aria-label="t('向右滚动导航')"
+            @click="scrollNav(1)"
+          >
+            <el-icon><ArrowRight /></el-icon>
+          </button>
+        </div>
 
         <div class="topbar-right">
           <el-button
