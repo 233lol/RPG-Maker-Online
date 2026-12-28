@@ -343,8 +343,11 @@ async function scanLocalIDB(onlyStores?: Set<string>, maxValueBytes: number = MA
             values.set(metaKey, meta);
             present.add(metaKey);
           }
-          const keys = await reqAll<any[]>(store.getAllKeys());
-          const vals = await reqAll<any[]>(store.getAll());
+          // Issue both requests in the same task so older Safari versions do
+          // not deactivate the transaction before getAll() is queued.
+          const keysReq = store.getAllKeys();
+          const valsReq = store.getAll();
+          const [keys, vals] = await Promise.all([reqAll<any[]>(keysReq), reqAll<any[]>(valsReq)]);
           for (let i = 0; i < keys.length; i++) {
             let keyJson: string;
             try {
