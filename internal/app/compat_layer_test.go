@@ -33,6 +33,19 @@ func TestGameServiceWorkerEndpointAndBootVersion(t *testing.T) {
 		}
 	}
 
+	// The parallel worker bundle is served from the game origin for real Web Workers.
+	res = env.request(http.MethodGet, host, "/_rmo/worker.js", nil, nil, nil)
+	if res.StatusCode != 200 {
+		t.Fatalf("worker status=%d body=%s", res.StatusCode, readBody(t, res))
+	}
+	if ct := res.Header.Get("Content-Type"); !strings.Contains(ct, "javascript") {
+		t.Fatalf("worker content-type = %q", ct)
+	}
+	workerBody := readBody(t, res)
+	if !strings.Contains(workerBody, "rmo-worker-init") || !strings.Contains(workerBody, "parentPort") {
+		t.Fatalf("worker bundle missing protocol markers")
+	}
+
 	// Boot payload exposes the game update timestamp used to version caches.
 	loc, rt := env.launchRuntime()
 	_ = loc

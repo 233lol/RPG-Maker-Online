@@ -16,6 +16,10 @@ func TestMain(m *testing.M) {
 	if err != nil {
 		panic("missing embedded runtime bundle; run pnpm run build first: " + err.Error())
 	}
+	workerJS, err := os.ReadFile(filepath.Join(root, "web", "runtime", "dist", "worker.js"))
+	if err != nil {
+		panic("missing embedded worker bundle; run pnpm run build first: " + err.Error())
+	}
 	cheatRoot := filepath.Join(root, "third_party", "cheat-ui", "cheat-engine", "www", "cheat")
 	var cheatFS fs.FS
 	cheatEmbedded := false
@@ -26,6 +30,7 @@ func TestMain(m *testing.M) {
 	SetEmbeddedAssets(Assets{
 		AdminDist:     os.DirFS(filepath.Join(root, "web", "admin", "dist")),
 		RuntimeJS:     runtimeJS,
+		WorkerJS:      workerJS,
 		CheatFS:       cheatFS,
 		CheatEmbedded: cheatEmbedded,
 	})

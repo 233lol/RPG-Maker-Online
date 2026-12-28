@@ -13,6 +13,17 @@ import {
   utilFormat,
 } from "./nw_shims";
 import { lazyStub, rewriteModuleTokens } from "./nw_module_rewrite";
+import {
+  RMO_WORKER_ERROR,
+  RMO_WORKER_EXIT,
+  RMO_WORKER_INIT,
+  RMO_WORKER_MESSAGE,
+  RMO_WORKER_ONLINE,
+  RMO_WORKER_POST,
+  RMO_WORKER_TERMINATE,
+  workerDependencySpecifiers,
+  workerSourceParallelSafe,
+} from "./worker_protocol";
 import { Buffer } from "buffer";
 import pathModule from "./path";
 import { cryptoShim } from "./crypto";
@@ -1535,6 +1546,11 @@ export function installShims(boot: any, fsModule: any, hooks: ShimHooks): { nw: 
     cachedDataVersionTag: () => 0,
     setFlagsFromString() {},
   };
+  const workerTextDecoder = typeof TextDecoder !== "undefined" ? new TextDecoder("utf-8") : null;
+  const canUseParallelWebWorker = () =>
+    typeof document !== "undefined" &&
+    typeof (globalThis as any).Worker === "function" &&
+    typeof (globalThis as any).URL === "function";
   let nextWorkerThreadId = 1;
   const cloneWorkerMessage = (value: any) => {
     if (typeof structuredClone !== "function") return value;
@@ -1552,6 +1568,7 @@ export function installShims(boot: any, fsModule: any, hooks: ShimHooks): { nw: 
     private _parentPort: any;
     private _threadsModule: any;
     private _workerCache: Record<string, any> = {};
+    private _realWorker: any = null;
     constructor(filename: any, options: any = {}) {
       super();
       const opts = options && typeof options === "object" ? options : {};
@@ -1580,11 +1597,23 @@ export function installShims(boot: any, fsModule: any, hooks: ShimHooks): { nw: 
         receiveMessageOnPort: () => undefined,
         Worker,
       };
+      if (canUseParallelWebWorker()) {
+        const real = this._startParallelWorker(filename, opts);
+        if (real) {
+          this._realWorker = real;
+          return;
+        }
+      }
       const begin = () => this._run(filename, opts);
       if (typeof queueMicrotask === "function") queueMicrotask(begin);
       else setTimeout(begin, 0);
     }
     postMessage(value: any) {
+      if (this._realWorker) {
+        if (this._terminated) return;
+        this._realWorker.postMessage({ type: RMO_WORKER_POST, data: value });
+        return;
+      }
       const copy = cloneWorkerMessage(value);
       const port = this._parentPort;
       queueMicrotask(() => {
@@ -1594,11 +1623,167 @@ export function installShims(boot: any, fsModule: any, hooks: ShimHooks): { nw: 
     terminate(): Promise<number> {
       if (this._terminated) return Promise.resolve(0);
       this._terminated = true;
+      if (this._realWorker) {
+        try {
+          this._realWorker.postMessage({ type: RMO_WORKER_TERMINATE });
+        } catch {
+          /* ignore */
+        }
+        try {
+          this._realWorker.terminate();
+        } catch {
+          /* ignore */
+        }
+        if (!this._exited) {
+          this._exited = true;
+          queueMicrotask(() => this.emit("exit", 0));
+        }
+        return Promise.resolve(0);
+      }
       if (!this._exited) {
         this._exited = true;
         queueMicrotask(() => this.emit("exit", 0));
       }
       return Promise.resolve(0);
+    }
+    private _readWorkerFileText(relPath: string): string | null {
+      try {
+        const raw = fsModule.readFileSync(relPath);
+        if (raw == null) return null;
+        if (typeof raw === "string") return raw;
+        if (raw instanceof ArrayBuffer) {
+          return workerTextDecoder ? workerTextDecoder.decode(new Uint8Array(raw)) : null;
+        }
+        if (ArrayBuffer.isView(raw)) {
+          return workerTextDecoder
+            ? workerTextDecoder.decode(new Uint8Array(raw.buffer, raw.byteOffset, raw.byteLength))
+            : null;
+        }
+        return String(raw);
+      } catch {
+        return null;
+      }
+    }
+    private _normalizeWorkerPath(p: string): string {
+      const parts = String(p).replace(/\\/g, "/").split("/");
+      const out: string[] = [];
+      for (const seg of parts) {
+        if (!seg || seg === ".") continue;
+        if (seg === "..") {
+          out.pop();
+          continue;
+        }
+        out.push(seg);
+      }
+      return "/" + out.join("/");
+    }
+    private _startParallelWorker(filename: any, opts: any): any {
+      const files: Record<string, string> = {};
+      let entry = "";
+      let entrySource = "";
+      if (opts && opts.eval) {
+        entry = this._normalizeWorkerPath(`${boot.virtual.webroot}/__rmo_worker_eval_${this.threadId}.js`);
+        entrySource = String(filename);
+      } else {
+        let req = filename;
+        if (req && typeof req === "object" && typeof req.href === "string") req = req.href;
+        req = String(req);
+        if (req.startsWith("file://")) {
+          try {
+            req = decodeURIComponent(new URL(req).pathname);
+          } catch {
+            req = req.slice(7);
+          }
+        }
+        const resolved = resolveModuleFile(req, boot.virtual.webroot);
+        if (!resolved) return null;
+        entry = this._normalizeWorkerPath(resolved);
+        const raw = this._readWorkerFileText(resolved);
+        if (raw == null) return null;
+        entrySource = raw;
+      }
+      files[entry] = entrySource;
+      if (!entry.endsWith(".json")) {
+        const visited = new Set<string>([entry]);
+        const queue: Array<{ file: string; source: string }> = [{ file: entry, source: entrySource }];
+        let totalBytes = entrySource.length;
+        while (queue.length) {
+          const current = queue.shift()!;
+          if (!workerSourceParallelSafe(current.source)) return null;
+          for (const spec of workerDependencySpecifiers(current.source)) {
+            const dir = current.file.slice(0, Math.max(0, current.file.lastIndexOf("/"))) || "/";
+            const resolved = resolveModuleFile(spec, dir);
+            if (!resolved) return null;
+            const depPath = this._normalizeWorkerPath(resolved);
+            if (visited.has(depPath)) continue;
+            if (visited.size >= 64) return null;
+            const depSource = this._readWorkerFileText(resolved);
+            if (depSource == null) return null;
+            totalBytes += depSource.length;
+            if (totalBytes > 4 << 20) return null;
+            visited.add(depPath);
+            files[depPath] = depSource;
+            if (!depPath.endsWith(".json")) queue.push({ file: depPath, source: depSource });
+          }
+        }
+      }
+      const NativeWorker = (globalThis as any).Worker;
+      let webWorker: any;
+      try {
+        const version = boot.runtimeVersion || "";
+        const url = `${boot.base || ""}/_rmo/worker.js?v=${encodeURIComponent(version)}`;
+        webWorker = new NativeWorker(url);
+      } catch {
+        return null;
+      }
+      webWorker.onmessage = (ev: any) => {
+        const msg = ev && ev.data;
+        if (!msg || typeof msg !== "object") return;
+        switch (msg.type) {
+          case RMO_WORKER_ONLINE:
+            if (!this._terminated) this.emit("online");
+            break;
+          case RMO_WORKER_MESSAGE:
+            if (!this._terminated) this.emit("message", msg.data);
+            break;
+          case RMO_WORKER_ERROR: {
+            if (this._exited || this._terminated) break;
+            const info = msg.error || {};
+            const err = new Error(info.message || "Worker error");
+            if (info.name) err.name = String(info.name);
+            if (info.stack) err.stack = String(info.stack);
+            this._finish(1, err);
+            break;
+          }
+          case RMO_WORKER_EXIT:
+            if (this._exited || this._terminated) break;
+            this._finish(Number(msg.code) || 0);
+            break;
+        }
+      };
+      webWorker.onerror = (ev: any) => {
+        if (this._exited || this._terminated) return;
+        const err = (ev && ev.error) || new Error((ev && ev.message) || "Worker error");
+        this._finish(1, err);
+      };
+      try {
+        webWorker.postMessage({
+          type: RMO_WORKER_INIT,
+          entry,
+          files,
+          workerData: this.workerData,
+          threadId: this.threadId,
+          eval: !!(opts && opts.eval),
+        });
+      } catch {
+        try {
+          webWorker.terminate();
+        } catch {
+          /* ignore */
+        }
+        return null;
+      }
+      return webWorker;
     }
     ref() {
       return this;

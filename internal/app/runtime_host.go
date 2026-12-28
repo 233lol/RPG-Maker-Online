@@ -40,6 +40,12 @@ func (a *App) serveGameHost(w http.ResponseWriter, r *http.Request, key, base st
 		serveBytesCached(w, r, "runtime.js", b, "text/javascript; charset=utf-8", "no-cache", `W/"`+hash+`"`)
 		return
 	}
+	if p == "/_rmo/worker.js" {
+		a.applySmallResponseTimeout(w)
+		b, hash := workerAsset()
+		serveBytesCached(w, r, "worker.js", b, "text/javascript; charset=utf-8", "no-cache", `W/"`+hash+`"`)
+		return
+	}
 	if p == "/_rmo/sw.js" {
 		a.applySmallResponseTimeout(w)
 		b, hash := gameServiceWorkerAsset()

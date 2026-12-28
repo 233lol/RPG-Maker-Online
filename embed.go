@@ -32,10 +32,15 @@ func loadEmbeddedAssets() app.Assets {
 	if err != nil {
 		panic(err)
 	}
+	workerJS, err := embeddedFS.ReadFile("web/runtime/dist/worker.js")
+	if err != nil {
+		panic(err)
+	}
 	cheatFS, cheatEmbedded := embeddedCheatFS()
 	return app.Assets{
 		AdminDist:     adminDist,
 		RuntimeJS:     runtimeJS,
+		WorkerJS:      workerJS,
 		CheatFS:       cheatFS,
 		CheatEmbedded: cheatEmbedded,
 	}

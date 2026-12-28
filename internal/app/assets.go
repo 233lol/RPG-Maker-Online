@@ -13,6 +13,7 @@ import (
 type Assets struct {
 	AdminDist     fs.FS
 	RuntimeJS     []byte
+	WorkerJS      []byte
 	CheatFS       fs.FS
 	CheatEmbedded bool
 }
@@ -43,6 +44,13 @@ func runtimeJS() []byte {
 	return embeddedAssets.RuntimeJS
 }
 
+func workerJS() []byte {
+	if len(embeddedAssets.WorkerJS) == 0 {
+		panic("embedded worker bundle was not initialized")
+	}
+	return embeddedAssets.WorkerJS
+}
+
 var runtimeAssetOnce sync.Once
 var runtimeAssetBytes []byte
 var runtimeAssetHash string
@@ -58,4 +66,18 @@ func runtimeAsset() ([]byte, string) {
 		runtimeAssetHash = hex.EncodeToString(sum[:8])
 	})
 	return runtimeAssetBytes, runtimeAssetHash
+}
+
+var workerAssetOnce sync.Once
+var workerAssetBytes []byte
+var workerAssetHash string
+
+func workerAsset() ([]byte, string) {
+	workerAssetOnce.Do(func() {
+		b := workerJS()
+		sum := sha256.Sum256(b)
+		workerAssetBytes = b
+		workerAssetHash = hex.EncodeToString(sum[:8])
+	})
+	return workerAssetBytes, workerAssetHash
 }
