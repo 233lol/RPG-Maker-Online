@@ -184,6 +184,32 @@ func (a *App) serveInjectedIndex(w http.ResponseWriter, r *http.Request, g Game,
 	}
 	webRel := gameWebPrefix(g)
 	idxRel := joinGameRel(webRel, "index.html")
+	w.Header().Set("X-RMO-Game", g.Key)
+	info, err := gfs.Stat(r.Context(), idxRel)
+	if err != nil {
+		if storageErrorIsNotFound(err) {
+			http.Error(w, "找不到 index.html", http.StatusNotFound)
+			return
+		}
+		if isStorageUnavailable(err) {
+			log.Printf("read index.html failed for %s: %v", g.Key, err)
+			http.Error(w, "无法访问该存储源", http.StatusServiceUnavailable)
+			return
+		}
+		http.Error(w, "读取 index.html 失败", http.StatusInternalServerError)
+		return
+	}
+	srcETag := info.ETag
+	if srcETag == "" {
+		srcETag = fileETag(info.ModTime, info.Size)
+	}
+	_, runtimeHash := runtimeAsset()
+	transformKey := "index|" + gfs.Identity() + "|" + idxRel + "|" + srcETag + "|b:" + base + "|rt:" + runtimeHash
+	if out, ok := a.staticTextCache.Get(transformKey); ok {
+		a.applySmallResponseTimeout(w)
+		serveBytesCachedWithKey(w, r, "index.html", out, "text/html; charset=utf-8", "no-store, max-age=0", "", "gz|"+transformKey)
+		return
+	}
 	raw, err := gfs.ReadFile(r.Context(), idxRel, 8<<20)
 	if err != nil {
 		if storageErrorIsNotFound(err) {
@@ -204,8 +230,9 @@ func (a *App) serveInjectedIndex(w http.ResponseWriter, r *http.Request, g Game,
 	// The runtime itself loads the cheat entry on window load when the boot
 	// payload enables it, avoiding inline scripts in the game HTML.
 	inject := bootScriptTagFor(base) + runtimeScriptTagFor(base)
-	out := injectGameHTML(raw, inject)
-	out = rewritePathModeHTML(out, base)
-	w.Header().Set("X-RMO-Game", g.Key)
-	serveBytesCached(w, r, "index.html", []byte(out), "text/html; charset=utf-8", "no-store, max-age=0", "")
+	out := []byte(injectGameHTML(raw, inject))
+	out = []byte(rewritePathModeHTML(string(out), base))
+	a.staticTextCache.Put(transformKey, out, int64(len(out)))
+	a.applySmallResponseTimeout(w)
+	serveBytesCachedWithKey(w, r, "index.html", out, "text/html; charset=utf-8", "no-store, max-age=0", "", "gz|"+transformKey)
 }
