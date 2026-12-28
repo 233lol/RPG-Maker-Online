@@ -54,6 +54,8 @@ const (
 	// entries so Range requests only decode the chunks they need.
 	ZstdChunkSize = 256 << 10
 	maxChunkCount = 1 << 20
+	// maxZstdChunkSize matches the writer's NormalizeChunkSize upper bound.
+	maxZstdChunkSize = 4 << 20
 
 	MaxIndexBytes = 256 << 20
 	MaxEntries    = 1_000_000
@@ -384,7 +386,7 @@ func ParseIndexStream(r io.Reader, rawSize, dataStart, dataLimit int64) (*Index,
 			if err != nil {
 				return nil, err
 			}
-			if chunkSize == 0 || chunkSize > 1<<30 {
+			if chunkSize == 0 || chunkSize > maxZstdChunkSize {
 				return nil, ErrCorrupt
 			}
 			expectedCount := (size + int64(chunkSize) - 1) / int64(chunkSize)
@@ -570,7 +572,7 @@ type ChunkedReader struct {
 }
 
 func NewChunkedReader(r io.Reader, chunks []uint32, chunkSize uint32, uncompSize int64, dict []byte) (*ChunkedReader, error) {
-	if uncompSize <= 0 || chunkSize == 0 || len(chunks) == 0 || len(chunks) > maxChunkCount {
+	if uncompSize <= 0 || chunkSize == 0 || chunkSize > maxZstdChunkSize || len(chunks) == 0 || len(chunks) > maxChunkCount {
 		return nil, ErrCorrupt
 	}
 	expected := (uncompSize + int64(chunkSize) - 1) / int64(chunkSize)
@@ -686,8 +688,8 @@ func NormalizeChunkSize(size int64) int64 {
 	if size < 16<<10 {
 		return 16 << 10
 	}
-	if size > 4<<20 {
-		return 4 << 20
+	if size > maxZstdChunkSize {
+		return maxZstdChunkSize
 	}
 	return size
 }

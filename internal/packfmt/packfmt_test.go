@@ -596,3 +596,9 @@ func TestIndexChunkFieldsOnlyForZstd(t *testing.T) {
 		t.Fatalf("missing chunk flag error = %v", err)
 	}
 }
+
+func TestChunkedReaderRejectsOversizedChunkSize(t *testing.T) {
+	if _, err := NewChunkedReader(bytes.NewReader(nil), []uint32{1}, maxZstdChunkSize+1, 1024, nil); !errors.Is(err, ErrCorrupt) {
+		t.Fatalf("oversized chunk size error = %v, want ErrCorrupt", err)
+	}
+}
