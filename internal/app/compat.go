@@ -212,6 +212,12 @@ func (s *Store) CompatSummary(gameID int64) ([]CompatMissingModule, error) {
 		if end := strings.Index(mod, suffix); end >= 0 {
 			mod = strings.TrimSpace(mod[:end])
 		}
+		if end := strings.Index(mod, "（"); end >= 0 {
+			mod = strings.TrimSpace(mod[:end])
+		}
+		if end := strings.Index(mod, "("); end >= 0 {
+			mod = strings.TrimSpace(mod[:end])
+		}
 		mod = strings.Trim(mod, "` ")
 		if mod == "" {
 			mod = strings.TrimSpace(msg[idx+len(prefix):])
@@ -239,8 +245,10 @@ func (a *App) handleAdminGameCompat(w http.ResponseWriter, r *http.Request, admi
 			writeError(w, 500, "读取兼容性诊断失败")
 			return
 		}
+		staticRequires, _ := a.ScanStaticNodeRequires(g)
 		writeJSON(w, 200, map[string]any{
 			"missing_modules":    modules,
+			"static_requires":    staticRequires,
 			"runtime_config":     parseRuntimeConfig(g.RuntimeConfig),
 			"has_embedded_cheat": a.embeddedCheatEnabled(),
 		})

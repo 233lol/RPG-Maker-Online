@@ -4,8 +4,12 @@ import {
   deepEqualValues,
   inspectValue,
   makeAssertModule,
+  makeChildProcessModule,
+  makeDgramModule,
   makeDiagnosticsChannel,
   makeReadlineInterface,
+  makeReplModule,
+  makeWasiModule,
   utilFormat,
 } from "./nw_shims";
 import { lazyStub, rewriteModuleTokens } from "./nw_module_rewrite";
@@ -1081,6 +1085,10 @@ export function installShims(boot: any, fsModule: any, hooks: ShimHooks): { nw: 
   const assertModule = makeAssertModule();
   const stringDecoderModule = { StringDecoder: NodeStringDecoder };
   const readlineModule = { createInterface: makeReadlineInterface, Interface: function () {} };
+  const replModule = makeReplModule();
+  const dgramModule = makeDgramModule();
+  const childProcessModule = makeChildProcessModule();
+  const wasiModule = makeWasiModule();
   const ttyModule = { isatty: () => false, ReadStream: function () {}, WriteStream: function () {} };
   const diagnosticsChannelModule = makeDiagnosticsChannel();
   const perfHooksModule = {
@@ -2051,8 +2059,10 @@ export function installShims(boot: any, fsModule: any, hooks: ShimHooks): { nw: 
   };
   const builtinModules = [
     "assert",
+    "assert/strict",
     "async_hooks",
     "buffer",
+    "child_process",
     "cluster",
     "constants",
     "crypto",
@@ -2062,6 +2072,7 @@ export function installShims(boot: any, fsModule: any, hooks: ShimHooks): { nw: 
     "dns/promises",
     "events",
     "fs",
+    "fs/promises",
     "http",
     "http2",
     "https",
@@ -2070,6 +2081,8 @@ export function installShims(boot: any, fsModule: any, hooks: ShimHooks): { nw: 
     "net",
     "os",
     "path",
+    "path/posix",
+    "path/win32",
     "perf_hooks",
     "process",
     "querystring",
@@ -2077,6 +2090,7 @@ export function installShims(boot: any, fsModule: any, hooks: ShimHooks): { nw: 
     "repl",
     "stream",
     "stream/consumers",
+    "stream/promises",
     "stream/web",
     "string_decoder",
     "timers",
@@ -2085,6 +2099,7 @@ export function installShims(boot: any, fsModule: any, hooks: ShimHooks): { nw: 
     "tty",
     "url",
     "util",
+    "util/types",
     "v8",
     "vm",
     "wasi",
@@ -2185,6 +2200,10 @@ export function installShims(boot: any, fsModule: any, hooks: ShimHooks): { nw: 
     v8: v8Module,
     vm: vmModule,
     cluster: clusterModule,
+    child_process: childProcessModule,
+    dgram: dgramModule,
+    repl: replModule,
+    wasi: wasiModule,
     worker_threads: workerThreadsModule,
     http2: http2Module,
     inspector: inspectorModule,
@@ -2438,11 +2457,20 @@ export function installShims(boot: any, fsModule: any, hooks: ShimHooks): { nw: 
   };
 
   const warnedModules = new Set<string>();
+  // Modules that only offer limited/placeholder behavior in the browser still
+  // surface a compatibility diagnostic the first time they are required.
+  const partialNodeModules = new Set(["child_process", "dgram", "wasi"]);
   const requireFrom = (name: string, baseDir?: string, ctx?: ModuleLoadContext): any => {
     const original = String(name);
     const key = original.replace(/^node:/, "");
     if (key === "worker_threads" && ctx && ctx.threadsModule) return ctx.threadsModule;
-    if (key in directModules) return directModules[key];
+    if (key in directModules) {
+      if (partialNodeModules.has(key) && !warnedModules.has(key)) {
+        warnedModules.add(key);
+        warn(`不支持的 Node 模块：${original}（仅提供兼容占位实现）`);
+      }
+      return directModules[key];
+    }
     const resolved = resolveModuleFile(key, baseDir);
     if (resolved) {
       try {

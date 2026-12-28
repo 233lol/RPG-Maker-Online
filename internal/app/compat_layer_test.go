@@ -1,0 +1,139 @@
+package app
+
+import (
+	"encoding/json"
+	"net/http"
+	"net/url"
+	"os"
+	"path/filepath"
+	"strings"
+	"testing"
+)
+
+func TestGameServiceWorkerEndpointAndBootVersion(t *testing.T) {
+	env := newTestEnv(t)
+	env.setupAndRegister()
+	host := env.game.Key + ".localhost"
+
+	// The service worker script is served with root scope permission and cache headers.
+	res := env.request(http.MethodGet, host, "/_rmo/sw.js?u=123&v=abc", nil, nil, nil)
+	if res.StatusCode != 200 {
+		t.Fatalf("sw status=%d body=%s", res.StatusCode, readBody(t, res))
+	}
+	if got := res.Header.Get("Service-Worker-Allowed"); got != "/" {
+		t.Fatalf("Service-Worker-Allowed = %q", got)
+	}
+	if ct := res.Header.Get("Content-Type"); !strings.Contains(ct, "javascript") {
+		t.Fatalf("sw content-type = %q", ct)
+	}
+	body := readBody(t, res)
+	for _, want := range []string{"rmo-clear-assets", "MAX_CACHE_ENTRIES", "caches.open", "cache.match", "isCacheable"} {
+		if !strings.Contains(body, want) {
+			t.Fatalf("service worker missing %q", want)
+		}
+	}
+
+	// Boot payload exposes the game update timestamp used to version caches.
+	loc, rt := env.launchRuntime()
+	_ = loc
+	u, _ := url.Parse("http://" + host + "/_rmo/boot.js")
+	req := env.request(http.MethodGet, host, u.RequestURI(), nil, []*http.Cookie{rt}, nil)
+	if req.StatusCode != 200 {
+		t.Fatalf("boot status=%d", req.StatusCode)
+	}
+	boot := readBody(t, req)
+	if !strings.Contains(boot, `"gameUpdatedAt":`) {
+		t.Fatalf("boot payload missing gameUpdatedAt: %s", boot[:min(len(boot), 200)])
+	}
+}
+
+func TestStaticNodeRequireCompatScan(t *testing.T) {
+	env := newTestEnv(t)
+	pluginDir := filepath.Join(env.gameDir, "www", "js", "plugins")
+	if err := os.MkdirAll(pluginDir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	plugin := `// compatibility probe
+const fs = require('fs');
+const fsp = require('node:fs/promises');
+const cp = require('child_process');
+const gw = require('greenworks');
+const rel = require('./local');
+const dyn = require("./local2");
+`
+	if err := os.WriteFile(filepath.Join(pluginDir, "Probe.js"), []byte(plugin), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(pluginDir, "Second.js"), []byte("require('fs'); require('child_process');"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	env.setupAndRegister()
+
+	res := env.request(http.MethodGet, "localhost", "/api/v1/admin/games/"+jsonNumber(env.game.ID)+"/compat", nil, []*http.Cookie{env.cookie}, nil)
+	if res.StatusCode != 200 {
+		t.Fatalf("compat status=%d body=%s", res.StatusCode, readBody(t, res))
+	}
+	var out struct {
+		MissingModules []CompatMissingModule `json:"missing_modules"`
+		StaticRequires []StaticRequire       `json:"static_requires"`
+	}
+	if err := json.NewDecoder(res.Body).Decode(&out); err != nil {
+		t.Fatal(err)
+	}
+	res.Body.Close()
+	byModule := map[string]StaticRequire{}
+	for _, r := range out.StaticRequires {
+		byModule[r.Module] = r
+	}
+	if _, ok := byModule["./local"]; ok {
+		t.Fatalf("relative require should be ignored: %+v", out.StaticRequires)
+	}
+	for mod, wantSupport := range map[string]string{
+		"fs":            "full",
+		"fs/promises":   "full",
+		"child_process": "partial",
+		"greenworks":    "unknown",
+	} {
+		r, ok := byModule[mod]
+		if !ok {
+			t.Fatalf("missing static require %q: %+v", mod, out.StaticRequires)
+		}
+		if r.Support != wantSupport {
+			t.Fatalf("%s support = %q, want %q", mod, r.Support, wantSupport)
+		}
+	}
+	if byModule["fs"].Count != 2 || len(byModule["fs"].Files) != 2 {
+		t.Fatalf("fs aggregation = %+v", byModule["fs"])
+	}
+	if byModule["child_process"].Count != 2 {
+		t.Fatalf("child_process aggregation = %+v", byModule["child_process"])
+	}
+	// Partial/unknown entries should sort before fully supported ones.
+	if out.StaticRequires[0].Module == "fs" {
+		t.Fatalf("expected non-full modules first: %+v", out.StaticRequires)
+	}
+}
+
+func TestCompatSummaryParsesPartialSuffix(t *testing.T) {
+	dir := testTempDir(t)
+	st, err := OpenStore(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer st.Close()
+	u, _ := st.CreateFirstAdmin("admin", "hash")
+	g, _ := st.CreateGame(Game{Key: "g1", Name: "Game", Engine: "mv", RootPath: "/tmp/g1", WebRoot: "/tmp/g1/www"})
+	st.AddEvent(g.ID, &u.ID, "warn", "不支持的 Node 模块：child_process（仅提供兼容占位实现）")
+	st.AddEvent(g.ID, &u.ID, "warn", "不支持的 Node 模块：`vm`（已使用空实现兜底）")
+	mods, err := st.CompatSummary(g.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	found := map[string]bool{}
+	for _, m := range mods {
+		found[m.Module] = true
+	}
+	if !found["child_process"] || !found["vm"] || len(mods) != 2 {
+		t.Fatalf("compat summary = %+v", mods)
+	}
+}

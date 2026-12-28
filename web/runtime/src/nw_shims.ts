@@ -426,3 +426,277 @@ export function makeDiagnosticsChannel() {
     }),
   };
 }
+
+export const RMO_UNSUPPORTED_CODE = "ERR_RMO_UNSUPPORTED";
+
+export function unsupportedNodeFeatureError(feature: string): Error & { code: string } {
+  const err = new Error(`${feature} is not supported in the browser runtime`) as Error & { code: string };
+  err.code = RMO_UNSUPPORTED_CODE;
+  return err;
+}
+
+class NullChildStream extends SimpleEmitter {
+  readable = true;
+  writable = true;
+  writableEnded = false;
+  destroyed = false;
+  setEncoding() {
+    return this;
+  }
+  write(_chunk?: any, _encoding?: any, cb?: any) {
+    const callback = typeof _encoding === "function" ? _encoding : cb;
+    if (typeof callback === "function") queueMicrotask(() => callback());
+    return false;
+  }
+  end(_chunk?: any, _encoding?: any, cb?: any) {
+    this.writableEnded = true;
+    const callback = typeof _chunk === "function" ? _chunk : typeof _encoding === "function" ? _encoding : cb;
+    if (typeof callback === "function") queueMicrotask(() => callback());
+    return this;
+  }
+  pipe(dest: any) {
+    return dest;
+  }
+  unpipe() {
+    return this;
+  }
+  pause() {
+    return this;
+  }
+  resume() {
+    return this;
+  }
+  destroy(err?: any) {
+    this.destroyed = true;
+    if (err) queueMicrotask(() => this.emit("error", err));
+    queueMicrotask(() => this.emit("close"));
+    return this;
+  }
+  ref() {
+    return this;
+  }
+  unref() {
+    return this;
+  }
+}
+
+// child_process cannot spawn native processes in the browser. Methods return a
+// Node-shaped ChildProcess that asynchronously emits an explicit
+// ERR_RMO_UNSUPPORTED error (and invokes exec callbacks) instead of failing
+// silently on a proxy stub.
+export function makeChildProcessModule() {
+  class ChildProcess extends SimpleEmitter {
+    pid = 0;
+    exitCode: number | null = null;
+    signalCode: string | null = null;
+    killed = false;
+    connected = false;
+    stdin: any = new NullChildStream();
+    stdout: any = new NullChildStream();
+    stderr: any = new NullChildStream();
+    kill(): boolean {
+      this.killed = true;
+      return false;
+    }
+    disconnect() {}
+    send(_message: any, _handle?: any, _options?: any, cb?: any) {
+      const callback = typeof _handle === "function" ? _handle : typeof _options === "function" ? _options : cb;
+      const err = unsupportedNodeFeatureError("child_process.send");
+      queueMicrotask(() => {
+        if (typeof callback === "function") callback(err);
+        this.emit("error", err);
+      });
+      return false;
+    }
+    ref() {
+      return this;
+    }
+    unref() {
+      return this;
+    }
+  }
+  const failChild = (method: string, callback?: any) => {
+    const cp = new ChildProcess();
+    queueMicrotask(() => {
+      const err = unsupportedNodeFeatureError(`child_process.${method}`);
+      if (typeof callback === "function") callback(err, "", "");
+      cp.emit("error", err);
+      cp.emit("exit", null, null);
+      cp.emit("close", null, null);
+    });
+    return cp;
+  };
+  return {
+    ChildProcess,
+    spawn(_file: string, _args?: any, _options?: any) {
+      return failChild("spawn");
+    },
+    fork(_modulePath: string, _args?: any, _options?: any) {
+      return failChild("fork");
+    },
+    exec(command: string, options?: any, callback?: any) {
+      if (typeof options === "function") {
+        callback = options;
+      }
+      void command;
+      return failChild("exec", callback);
+    },
+    execFile(file: string, args?: any, options?: any, callback?: any) {
+      void file;
+      if (typeof args === "function") {
+        callback = args;
+      } else if (typeof options === "function") {
+        callback = options;
+      }
+      return failChild("execFile", callback);
+    },
+    spawnSync(_command: string, _args?: any, _options?: any) {
+      throw unsupportedNodeFeatureError("child_process.spawnSync");
+    },
+    execSync(_command: string, _options?: any) {
+      throw unsupportedNodeFeatureError("child_process.execSync");
+    },
+    execFileSync(_file: string, _args?: any, _options?: any) {
+      throw unsupportedNodeFeatureError("child_process.execFileSync");
+    },
+  };
+}
+
+// UDP sockets are unavailable in browsers. This shim keeps the Node dgram
+// surface usable for feature detection and bind/close lifecycle, while send()
+// reports ERR_RMO_UNSUPPORTED to the callback (or an error listener).
+export function makeDgramModule() {
+  class Socket extends SimpleEmitter {
+    type: string;
+    private bound = false;
+    private closed = false;
+    private boundAddress: any = null;
+    constructor(type = "udp4") {
+      super();
+      this.type = type;
+    }
+    bind(portOrCb?: any, address?: any, cb?: any) {
+      let port = 0;
+      let addr = "0.0.0.0";
+      let callback: any;
+      if (typeof portOrCb === "function") {
+        callback = portOrCb;
+      } else if (typeof portOrCb === "number") {
+        port = portOrCb;
+        if (typeof address === "function") callback = address;
+        else {
+          if (typeof address === "string") addr = address;
+          if (typeof cb === "function") callback = cb;
+        }
+      } else if (portOrCb && typeof portOrCb === "object") {
+        port = Number(portOrCb.port) || 0;
+        if (typeof portOrCb.address === "string") addr = portOrCb.address;
+        if (typeof address === "function") callback = address;
+      }
+      queueMicrotask(() => {
+        if (this.closed) return;
+        this.bound = true;
+        this.boundAddress = { address: addr, family: this.type === "udp6" ? "IPv6" : "IPv4", port };
+        this.emit("listening");
+        if (typeof callback === "function") callback();
+      });
+      return this;
+    }
+    address() {
+      if (!this.bound || !this.boundAddress) {
+        const err: any = new Error("Socket is not bound");
+        err.code = "ERR_SOCKET_DGRAM_NOT_RUNNING";
+        throw err;
+      }
+      return { ...this.boundAddress };
+    }
+    send(_msg: any, ...args: any[]) {
+      const callback = [...args].reverse().find((a) => typeof a === "function");
+      queueMicrotask(() => {
+        const err = unsupportedNodeFeatureError("dgram.send");
+        if (typeof callback === "function") callback(err);
+        else if (this.listenerCount("error") > 0) this.emit("error", err);
+      });
+      return this;
+    }
+    close(callback?: any) {
+      if (this.closed) return this;
+      this.closed = true;
+      this.bound = false;
+      queueMicrotask(() => {
+        this.emit("close");
+        if (typeof callback === "function") callback();
+      });
+      return this;
+    }
+    addMembership() {
+      return this;
+    }
+    dropMembership() {
+      return this;
+    }
+    addSourceSpecificMembership() {
+      return this;
+    }
+    dropSourceSpecificMembership() {
+      return this;
+    }
+    setBroadcast() {
+      return this;
+    }
+    setTTL() {
+      return this;
+    }
+    setMulticastTTL() {
+      return this;
+    }
+    setMulticastLoopback() {
+      return this;
+    }
+    setMulticastInterface() {
+      return this;
+    }
+    ref() {
+      return this;
+    }
+    unref() {
+      return this;
+    }
+  }
+  return {
+    Socket,
+    createSocket(type?: any, callback?: any) {
+      const socket = new Socket(typeof type === "string" ? type : "udp4");
+      if (typeof callback === "function") socket.on("message", callback);
+      return socket;
+    },
+  };
+}
+
+export function makeReplModule() {
+  return {
+    start(options?: any) {
+      const rl: any = makeReadlineInterface({ input: options?.input, output: options?.output, prompt: options?.prompt });
+      rl.context = options?.useGlobal ? globalThis : options?.context || {};
+      rl.eval = (_code: string, _context: any, _filename: string, callback: (err: any, result: any) => void) => {
+        callback(null, undefined);
+      };
+      return rl;
+    },
+    REPLServer: function REPLServer() {},
+  };
+}
+
+export function makeWasiModule() {
+  class WASI {
+    wasiImport: Record<string, any> = {};
+    constructor() {}
+    start() {
+      throw unsupportedNodeFeatureError("wasi.start");
+    }
+    initialize() {
+      throw unsupportedNodeFeatureError("wasi.initialize");
+    }
+  }
+  return { WASI, wasiImport: {} };
+}

@@ -186,3 +186,7 @@ Service Worker（`/sw.js`）只在生产构建中注册：
 - 按键通过合成 DOM 键盘事件驱动引擎原生 `Input`，因此与键盘、手柄映射插件使用的输入链路一致。
 
 > 平板通过局域网访问时，`*.localhost` 只在平板本机解析，必须使用真实域名 + 泛域名解析（见“生产部署”），或在平板配置 hosts 指向服务器。管理器 `RMO_PUBLIC_URL` 也应为平板可访问的地址。若使用 `-game-routing=path`，直接通过该地址下的 `/play/<key>/` 访问即可，无需泛域名。
+
+## 游戏资源浏览器缓存
+
+运行时会在游戏源注册 `/_rmo/sw.js` Service Worker，把静态游戏资源写入浏览器 Cache Storage（`stale-while-revalidate`：优先返回缓存并在后台刷新）。`/_rmo/` 运行时接口、`/save/`、HTML 导航请求、带 `Range` 的音频/大文件请求与跨域资源都会直接透传；缓存按游戏基准路径与游戏更新时间（boot 中的 `gameUpdatedAt`）分区，资源更新后自动切换新缓存。可通过 `window.__RMO__.clearAssetCache()` 清理当前游戏的浏览器缓存。

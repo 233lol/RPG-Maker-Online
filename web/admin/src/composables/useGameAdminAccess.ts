@@ -26,6 +26,8 @@ export function useGameAdminAccess(gameId: () => number, options: GameAdminAcces
   const eventsLoading = ref(false);
 
   const compatModules = ref<{ module: string; count: number; last_at: number }[]>([]);
+  const compatRequires = ref<{ module: string; count: number; support: string; files?: string[] }[]>([]);
+  const compatWarnings = computed(() => compatRequires.value.filter((m) => m.support !== "full"));
   const compatLoading = ref(false);
   const compatSaving = ref(false);
   const compatDisableCheat = ref(false);
@@ -134,6 +136,7 @@ export function useGameAdminAccess(gameId: () => number, options: GameAdminAcces
     try {
       const res = await api<{
         missing_modules: { module: string; count: number; last_at: number }[];
+        static_requires?: { module: string; count: number; support: string; files?: string[] }[];
         runtime_config: {
           disable_cheat?: boolean;
           disable_saves?: boolean;
@@ -148,6 +151,7 @@ export function useGameAdminAccess(gameId: () => number, options: GameAdminAcces
         has_embedded_cheat?: boolean;
       }>(`/admin/games/${gameId()}/compat`);
       compatModules.value = res.missing_modules || [];
+      compatRequires.value = res.static_requires || [];
       compatDisableCheat.value = !!res.runtime_config?.disable_cheat;
       compatDisableSaves.value = !!res.runtime_config?.disable_saves;
       compatMaxSaveMB.value = Number(res.runtime_config?.max_save_mb) || 0;
@@ -288,6 +292,8 @@ export function useGameAdminAccess(gameId: () => number, options: GameAdminAcces
     eventsHasMore,
     eventsLoading,
     compatModules,
+    compatRequires,
+    compatWarnings,
     compatLoading,
     compatSaving,
     compatDisableCheat,

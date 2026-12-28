@@ -104,7 +104,7 @@
 | POST | `/api/v1/admin/games/{id}/refresh` | 重新读取游戏元数据 |
 | POST / DELETE | `/api/v1/admin/games/{id}/cover` | 上传自定义封面（multipart 字段 `cover` 或原始图片体，≤2 MB，PNG/JPEG/GIF/WebP）/ 移除封面 |
 | GET / PUT | `/api/v1/admin/games/{id}/access` | 读取 / 设置游戏访问权限（公开、受限、分组） |
-| GET / PATCH | `/api/v1/admin/games/{id}/compat` | 读取 / 更新运行兼容配置与不支持模块汇总 |
+| GET / PATCH | `/api/v1/admin/games/{id}/compat` | 读取/保存单游戏运行配置；GET 返回运行诊断聚合 `missing_modules`、插件脚本静态扫描 `static_requires`（`module`、`count`、`support`、`files`）与 `runtime_config` |
 | GET | `/api/v1/admin/games/{id}/check-storage` | 检查游戏存储可用性 |
 | POST | `/api/v1/admin/games/{id}/health` | 对单个游戏执行存储健康检查 |
 | GET | `/api/v1/admin/games/{id}/stats` | 查看该游戏统计 |

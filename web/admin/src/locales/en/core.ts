@@ -309,6 +309,14 @@ export const enCore: Record<string, string> = {
   删除评价失败: "Failed to delete review",
   "确定删除玩家“{name}”对游戏的评价吗？": "Delete {name}'s review for this game?",
   删除玩家评价: "Delete player review",
+  "静态扫描插件脚本中的 Node / 外部模块依赖（不包含运行期日志）：":
+    "Static scan of Node / external module dependencies in plugin scripts (excluding runtime logs):",
+  "静态扫描未发现需要关注的 Node 模块依赖": "No notable Node module dependencies found by static scan",
+  部分支持: "partial",
+  不支持: "unsupported",
+  外部依赖: "external",
+  已支持: "supported",
+
   想玩: "Want to play",
   在玩: "Playing",
   已通关: "Completed",

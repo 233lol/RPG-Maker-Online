@@ -903,6 +903,7 @@ const {
   eventsHasMore,
   eventsLoading,
   compatModules,
+  compatWarnings,
   compatLoading,
   compatSaving,
   compatDisableCheat,
@@ -932,6 +933,13 @@ const {
   setDetailEvents,
   refreshAccessIfClean,
 } = useGameAdminAccess(() => props.id, { onAccessChanged: () => emit("changed") });
+
+function staticSupportLabel(support: string) {
+  if (support === "partial") return t("部分支持");
+  if (support === "unsupported") return t("不支持");
+  if (support === "unknown") return t("外部依赖");
+  return t("已支持");
+}
 
 async function importLocalSaves() {
   try {
@@ -1358,6 +1366,21 @@ watch(
         <el-tag v-for="m in compatModules" :key="m.module" type="warning" effect="plain"> {{ m.module }} × {{ m.count }} </el-tag>
       </div>
       <div v-else class="compat-ok">{{ t("暂未发现缺失模块") }}</div>
+      <div class="compat-static">
+        <p class="compat-sub">{{ t("静态扫描插件脚本中的 Node / 外部模块依赖（不包含运行期日志）：") }}</p>
+        <div v-if="compatWarnings.length" class="compat-mods">
+          <el-tag
+            v-for="m in compatWarnings"
+            :key="m.module"
+            :type="m.support === 'unsupported' ? 'danger' : 'warning'"
+            effect="plain"
+            :title="m.files && m.files.length ? m.files.join('\n') : ''"
+          >
+            {{ m.module }} × {{ m.count }} · {{ staticSupportLabel(m.support) }}
+          </el-tag>
+        </div>
+        <div v-else class="compat-ok">{{ t("静态扫描未发现需要关注的 Node 模块依赖") }}</div>
+      </div>
       <div class="compat-toggle">
         <el-checkbox v-if="compatHasEmbeddedCheat" v-model="compatDisableCheat">{{ t("为此游戏禁用内置作弊 UI") }}</el-checkbox>
         <el-checkbox v-model="compatDisableSaves">{{ t("禁用该游戏的存档功能") }}</el-checkbox>

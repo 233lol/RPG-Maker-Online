@@ -329,6 +329,8 @@ func (a *App) buildBootPayloadWithGlobal(g Game, u User, managerURL, base, revis
 	}
 	buf = append(buf, `,"runtimeVersion":`...)
 	buf = appendJSONString(buf, revision)
+	buf = append(buf, `,"gameUpdatedAt":`...)
+	buf = appendJSONInt(buf, g.UpdatedAt)
 	buf = append(buf, "};"...)
 	return buf, nil
 }

@@ -24,6 +24,7 @@ import {
 import { installAudioUnlock } from "./audio_unlock";
 import { installAndroidAudioExtensionFix } from "./audio_compat";
 import { findRuntimeParentWindow, installShimsFromParentWindow } from "./child_shims";
+import { installGameAssetCache } from "./asset_cache";
 
 interface Boot {
   game: { id: number; key: string; name: string; engine: string };
@@ -47,6 +48,7 @@ interface Boot {
   maxSaveBytes: number;
   savesDisabled?: boolean;
   runtimeVersion?: string;
+  gameUpdatedAt?: number;
 }
 
 export interface RmoRuntimeMetrics {
@@ -82,6 +84,7 @@ export interface RmoRuntimeApi {
   metrics: () => RmoRuntimeMetrics;
   utf8Decode: (b: Uint8Array) => string;
   utf8Encode: (s: string) => Uint8Array;
+  clearAssetCache: () => Promise<boolean>;
 }
 
 declare global {
@@ -218,6 +221,11 @@ function installRecoveryStartGate(ready: Promise<void>) {
   installStorageScope(boot.game.key, boot.base);
   const assetBase = (boot.base || "").replace(/\/+$/, "");
   installPathModeAssetRewrite(assetBase);
+  const assetCache = installGameAssetCache({
+    base: assetBase,
+    runtimeVersion: boot.runtimeVersion || "",
+    gameUpdatedAt: boot.gameUpdatedAt || 0,
+  });
 
   if (boot.savesDisabled) {
     const showBanner = () => {
@@ -1091,5 +1099,6 @@ function installRecoveryStartGate(ready: Promise<void>) {
     },
     utf8Decode,
     utf8Encode,
+    clearAssetCache: () => assetCache.clear(),
   };
 })();
