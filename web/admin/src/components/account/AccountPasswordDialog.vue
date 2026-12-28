@@ -48,7 +48,7 @@ async function save() {
 </script>
 
 <template>
-  <el-dialog v-model="visible" :title="t('修改密码')" width="min(420px, 94vw)">
+  <el-dialog v-model="visible" :title="t('修改密码')" width="min(420px, 94vw)" append-to-body>
     <el-form label-position="top" @submit.prevent="save">
       <el-form-item :label="t('当前密码')">
         <el-input v-model="form.old_password" type="password" show-password autocomplete="current-password" />

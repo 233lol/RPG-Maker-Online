@@ -46,7 +46,7 @@ async function saveQuota() {
 </script>
 
 <template>
-  <el-dialog v-model="visible" :title="`${t('存档配额')} · ${target?.username || ''}`" width="min(420px, 94vw)">
+  <el-dialog v-model="visible" :title="`${t('存档配额')} · ${target?.username || ''}`" width="min(420px, 94vw)" append-to-body>
     <el-form label-position="top" @submit.prevent>
       <el-form-item :label="t('配额上限（MB，0 表示不限制）')">
         <el-input-number

@@ -48,7 +48,7 @@ async function revokeSession(s: ManagerSession) {
 </script>
 
 <template>
-  <el-dialog v-model="visible" :title="t('登录设备')" width="min(640px, 94vw)">
+  <el-dialog v-model="visible" :title="t('登录设备')" width="min(640px, 94vw)" append-to-body>
     <p class="dialog-hint sessions-hint">
       {{ t("以下为当前账号未过期的管理器登录会话。撤销后该设备需要重新登录；修改密码会退出其他全部设备及所有游戏运行会话。") }}
     </p>

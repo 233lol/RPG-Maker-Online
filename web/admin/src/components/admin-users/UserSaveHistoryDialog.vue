@@ -102,7 +102,7 @@ async function restoreRevision(rev: Revision) {
 </script>
 
 <template>
-  <el-dialog v-model="visible" :title="`${t('历史版本')} · ${file?.name || ''}`" width="min(760px, 94vw)">
+  <el-dialog v-model="visible" :title="`${t('历史版本')} · ${file?.name || ''}`" width="min(760px, 94vw)" append-to-body>
     <div v-loading="loading" class="history-body">
       <p class="history-tip">{{ t("恢复历史版本会把该版本内容写回目标用户的当前存档，并生成一个新的版本号；当前内容不会被丢弃。") }}</p>
       <div v-if="error && !loading" class="history-error" role="alert">

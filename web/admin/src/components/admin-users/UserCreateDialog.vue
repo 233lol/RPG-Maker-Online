@@ -47,7 +47,7 @@ async function createUser() {
 </script>
 
 <template>
-  <el-dialog v-model="visible" :title="t('新建用户')" width="min(440px, 94vw)">
+  <el-dialog v-model="visible" :title="t('新建用户')" width="min(440px, 94vw)" append-to-body>
     <el-form label-position="top" @submit.prevent>
       <el-form-item :label="t('用户名')">
         <el-input v-model="form.username" :placeholder="t('3-32 位字母、数字、下划线、横线或点')" maxlength="32" autocomplete="off" />

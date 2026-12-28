@@ -375,7 +375,7 @@ function retryDiff() {
       </template>
     </template>
 
-    <el-dialog v-model="diffVisible" :title="`${t('存档对比')} · ${diffTitle}`" width="min(860px, 96vw)">
+    <el-dialog v-model="diffVisible" :title="`${t('存档对比')} · ${diffTitle}`" width="min(860px, 96vw)" append-to-body>
       <div v-loading="diffLoading" class="diff-body">
         <div class="diff-stats">
           <el-tag type="success" effect="plain">{{ t("新增") }} {{ diffStats.added }}</el-tag>

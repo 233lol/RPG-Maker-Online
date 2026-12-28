@@ -227,7 +227,7 @@ async function removeAnnouncement(a: Announcement) {
       </div>
     </section>
 
-    <el-dialog v-model="dialogVisible" :title="editingId ? t('编辑公告') : t('发布公告')" width="min(560px, 94vw)">
+    <el-dialog v-model="dialogVisible" :title="editingId ? t('编辑公告') : t('发布公告')" width="min(560px, 94vw)" append-to-body>
       <el-form label-position="top" @submit.prevent>
         <el-form-item :label="t('公告标题')">
           <el-input v-model="form.title" maxlength="120" show-word-limit :placeholder="t('例如：新游戏上线 / 维护通知')" />

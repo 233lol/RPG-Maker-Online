@@ -27,7 +27,7 @@ watch(visible, async (open) => {
 </script>
 
 <template>
-  <el-dialog v-model="visible" :title="t('我的存储占用')" width="min(460px, 94vw)">
+  <el-dialog v-model="visible" :title="t('我的存储占用')" width="min(460px, 94vw)" append-to-body>
     <div v-if="loading && !usage" class="dialog-hint">{{ t("正在读取…") }}</div>
     <template v-else-if="usage">
       <p class="dialog-hint">

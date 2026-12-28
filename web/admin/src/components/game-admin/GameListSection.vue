@@ -839,7 +839,7 @@ defineExpose({ reload: loadGames });
     </div>
   </section>
 
-  <el-dialog v-model="batchVisible" :title="t('批量编辑游戏')" width="min(520px, 94vw)">
+  <el-dialog v-model="batchVisible" :title="t('批量编辑游戏')" width="min(520px, 94vw)" append-to-body>
     <p class="batch-tip">{{ t("将对选中的 {n} 个游戏应用以下修改。", { n: selectedGameIds.length }) }}</p>
     <el-form label-position="top">
       <el-form-item :label="t('启用状态')">
@@ -958,7 +958,7 @@ defineExpose({ reload: loadGames });
     </template>
   </el-dialog>
 
-  <el-dialog v-model="trashVisible" :title="t('游戏回收站')" width="min(720px, 96vw)">
+  <el-dialog v-model="trashVisible" :title="t('游戏回收站')" width="min(720px, 96vw)" append-to-body>
     <div v-loading="trashLoading">
       <el-table
         v-if="trashGames.length"
@@ -1006,7 +1006,7 @@ defineExpose({ reload: loadGames });
     </template>
   </el-dialog>
 
-  <el-dialog v-model="removeDialogVisible" :title="t('移除游戏登记')" width="min(520px, 94vw)">
+  <el-dialog v-model="removeDialogVisible" :title="t('移除游戏登记')" width="min(520px, 94vw)" append-to-body>
     <p class="remove-tip">
       {{
         deletePrimaryFiles && removeOnPrimary

@@ -42,7 +42,7 @@ async function saveReset() {
 </script>
 
 <template>
-  <el-dialog v-model="visible" :title="`${t('重置密码')} · ${target?.username || ''}`" width="min(420px, 94vw)">
+  <el-dialog v-model="visible" :title="`${t('重置密码')} · ${target?.username || ''}`" width="min(420px, 94vw)" append-to-body>
     <el-form label-position="top" @submit.prevent>
       <el-form-item :label="t('新密码')">
         <el-input v-model="password" type="password" show-password :placeholder="passwordPlaceholder" autocomplete="new-password" />

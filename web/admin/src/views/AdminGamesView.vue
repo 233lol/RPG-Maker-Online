@@ -346,7 +346,7 @@ async function onRestoreFileSelected(ev: Event) {
 
     <GameListSection ref="gameListRef" @removed="onGameRemoved" />
 
-    <el-dialog v-model="catalogPreviewVisible" :title="t('导入预览')" width="min(780px, 96vw)">
+    <el-dialog v-model="catalogPreviewVisible" :title="t('导入预览')" width="min(780px, 96vw)" append-to-body>
       <p class="catalog-preview-tip">{{ t("勾选要导入的游戏条目，失败或未匹配的条目不可选择。") }}</p>
       <el-table :data="catalogPreviewItems" size="small" max-height="420" style="width: 100%">
         <el-table-column width="42">

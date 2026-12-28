@@ -394,7 +394,7 @@ function compareWith(s: Snapshot) {
       <p>{{ t("在重要剧情节点或尝试危险操作前创建一个快照，之后可以一键把整套云端存档恢复到当时的状态。") }}</p>
     </div>
 
-    <el-dialog v-model="compareVisible" :title="t('对比快照')" width="min(520px, 94vw)">
+    <el-dialog v-model="compareVisible" :title="t('对比快照')" width="min(520px, 94vw)" append-to-body>
       <p class="history-tip">{{ t("选择两个快照，查看期间新增、移除或修改的存档文件及进度变化。") }}</p>
       <el-form label-width="72px">
         <el-form-item :label="t('较早快照')">
@@ -414,7 +414,7 @@ function compareWith(s: Snapshot) {
       </template>
     </el-dialog>
 
-    <el-dialog v-model="editVisible" :title="t('编辑快照')" width="min(520px, 94vw)">
+    <el-dialog v-model="editVisible" :title="t('编辑快照')" width="min(520px, 94vw)" append-to-body>
       <el-form label-position="top">
         <el-form-item :label="t('快照名称')">
           <el-input v-model="editCache.name" maxlength="120" show-word-limit />
@@ -432,7 +432,7 @@ function compareWith(s: Snapshot) {
       </template>
     </el-dialog>
 
-    <el-dialog v-model="dialogVisible" :title="t('创建存档快照')" width="min(520px, 94vw)">
+    <el-dialog v-model="dialogVisible" :title="t('创建存档快照')" width="min(520px, 94vw)" append-to-body>
       <el-form label-position="top" @submit.prevent>
         <el-form-item :label="t('快照名称（可选）')">
           <el-input v-model="form.name" maxlength="120" show-word-limit :placeholder="t('例如：第三章通关前（留空则按当前时间命名）')" />

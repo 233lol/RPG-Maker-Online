@@ -89,7 +89,7 @@ async function copyText(text: string) {
 </script>
 
 <template>
-  <el-dialog v-model="visible" :title="t('两步验证（TOTP）')" width="min(520px, 94vw)" @closed="resetState">
+  <el-dialog v-model="visible" :title="t('两步验证（TOTP）')" width="min(520px, 94vw)" @closed="resetState" append-to-body>
     <template v-if="recoveryCodes.length">
       <p class="dialog-hint">{{ t("请妥善保存以下恢复码。它们只能显示这一次；丢失验证器时可用恢复码登录，每个恢复码只能使用一次。") }}</p>
       <div class="recovery-codes">

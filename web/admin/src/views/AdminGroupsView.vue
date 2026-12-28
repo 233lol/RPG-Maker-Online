@@ -229,7 +229,7 @@ async function removeGroup(g: UserGroup) {
       </div>
     </section>
 
-    <el-dialog v-model="editorVisible" :title="editingId ? t('编辑用户分组') : t('新建用户分组')" width="min(480px, 94vw)">
+    <el-dialog v-model="editorVisible" :title="editingId ? t('编辑用户分组') : t('新建用户分组')" width="min(480px, 94vw)" append-to-body>
       <el-form label-position="top" @submit.prevent="saveEditor">
         <el-form-item :label="t('分组名称')">
           <el-input v-model="form.name" maxlength="64" show-word-limit :placeholder="t('例如：家人 / 联机小队')" />
@@ -251,7 +251,12 @@ async function removeGroup(g: UserGroup) {
       </template>
     </el-dialog>
 
-    <el-dialog v-model="membersVisible" :title="`${t('管理分组成员')} · ${membersTarget?.name || ''}`" width="min(620px, 94vw)">
+    <el-dialog
+      v-model="membersVisible"
+      :title="`${t('管理分组成员')} · ${membersTarget?.name || ''}`"
+      width="min(620px, 94vw)"
+      append-to-body
+    >
       <p class="dialog-hint">
         {{ t("选择属于该分组的玩家。取消成员后，该玩家会立即失去仅通过此分组获得的受限游戏访问权限，相关运行会话会失效。") }}
       </p>

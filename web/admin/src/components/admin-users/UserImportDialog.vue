@@ -53,7 +53,7 @@ async function submitImport() {
 </script>
 
 <template>
-  <el-dialog v-model="visible" :title="t('批量导入用户')" width="min(560px, 96vw)">
+  <el-dialog v-model="visible" :title="t('批量导入用户')" width="min(560px, 96vw)" append-to-body>
     <p class="batch-tip">
       {{ t("每行一个用户：username,password,role,quota_mb。role 可省略（默认 user），quota_mb 为 0 或省略表示不限。首行表头可保留。") }}
     </p>

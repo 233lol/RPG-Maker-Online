@@ -344,7 +344,7 @@ async function restoreRevision(rev: Revision) {
       <p>{{ t("点击“开始游戏”进入游戏并保存一次，存档就会自动同步到这里。也可以导入桌面版的原始存档文件。") }}</p>
     </div>
 
-    <el-dialog v-model="historyVisible" :title="`${t('历史版本')} · ${historyFile?.name || ''}`" width="min(760px, 94vw)">
+    <el-dialog v-model="historyVisible" :title="`${t('历史版本')} · ${historyFile?.name || ''}`" width="min(760px, 94vw)" append-to-body>
       <div v-loading="historyLoading" class="history-body">
         <p class="history-tip">{{ t("恢复历史版本会把该版本内容写回当前存档，并生成一个新的版本号；原当前内容不会被丢弃。") }}</p>
         <div v-if="historyError && !historyLoading" class="history-error" role="alert">

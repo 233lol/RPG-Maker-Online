@@ -74,7 +74,7 @@ async function submitBatch() {
 </script>
 
 <template>
-  <el-dialog v-model="visible" :title="t('批量编辑用户')" width="min(520px, 96vw)">
+  <el-dialog v-model="visible" :title="t('批量编辑用户')" width="min(520px, 96vw)" append-to-body>
     <p class="batch-tip">{{ t("将对选中的 {n} 个用户应用以下修改。", { n: selectedIds.length }) }}</p>
     <el-form label-position="top">
       <el-form-item :label="t('账号状态')">

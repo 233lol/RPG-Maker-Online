@@ -845,7 +845,7 @@ defineExpose({
     @select="onBrowserSelect"
   />
 
-  <el-dialog v-model="compareOpen" :title="t('扫描差异对比')" width="min(760px, 96vw)">
+  <el-dialog v-model="compareOpen" :title="t('扫描差异对比')" width="min(760px, 96vw)" append-to-body>
     <div class="compare-summary">
       <div>{{ t("基准扫描") }}：{{ compareBase ? historyJobLabel(compareBase) : "—" }}</div>
       <div>{{ t("目标扫描") }}：{{ compareTarget ? historyJobLabel(compareTarget) : "—" }}</div>
