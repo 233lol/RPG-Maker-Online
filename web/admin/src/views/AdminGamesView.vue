@@ -364,6 +364,7 @@ async function onRestoreFileSelected(ev: Event) {
         <el-button v-else-if="!archiveBusy" link type="primary" @click="archiveUpload = null">{{ t("关闭") }}</el-button>
       </div>
       <el-progress
+        :aria-label="t('上传进度')"
         :percentage="archivePercent"
         :status="archiveProgressStatus"
         :indeterminate="archiveUpload.phase === 'converting' || archiveUpload.phase === 'hashing'"

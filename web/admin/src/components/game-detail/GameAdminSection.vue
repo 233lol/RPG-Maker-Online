@@ -1243,6 +1243,7 @@ watch(
         <el-button v-if="packActive" size="small" :loading="packCanceling" @click="cancelPack">{{ t("取消任务") }}</el-button>
       </div>
       <el-progress
+        :aria-label="t('转换进度')"
         :percentage="packDone ? 100 : 0"
         :indeterminate="packActive"
         :duration="2"
@@ -1274,6 +1275,7 @@ watch(
         <el-button v-if="uploadActive" size="small" :loading="uploadCanceling" @click="cancelUpload">{{ t("取消上传任务") }}</el-button>
       </div>
       <el-progress
+        :aria-label="t('上传进度')"
         :percentage="uploadPercent"
         :status="uploadJob.status === 'done' ? 'success' : uploadJob.status === 'failed' || uploadCanceled ? 'exception' : undefined"
         :stroke-width="10"

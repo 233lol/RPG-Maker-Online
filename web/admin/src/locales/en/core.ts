@@ -138,6 +138,8 @@ export const enCore: Record<string, string> = {
   主导航: "Main navigation",
   页面导航: "Page navigation",
   悬停或聚焦柱状图查看数值: "Hover or focus a bar to see its value",
+  上传进度: "Upload progress",
+  转换进度: "Conversion progress",
   收起评价: "Show fewer reviews",
   "展开更多评价（还有 {n} 条）": "Show more reviews ({n} left)",
   向左滚动导航: "Scroll navigation left",
