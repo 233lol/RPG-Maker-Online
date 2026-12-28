@@ -97,6 +97,9 @@ type Store struct {
 	gamesByID       map[int64]Game
 	gamesByKey      map[string]Game
 	gamesByRoot     map[string]Game
+	detailMu        sync.RWMutex
+	detailVersions  map[int64]uint64
+	detailGlobalGen uint64
 	runtimeMu       sync.RWMutex
 	runtimeCache    map[runtimeSessionCacheKey]runtimeSessionCacheEntry
 	runtimeCacheGen uint64
@@ -601,6 +604,29 @@ func (s *Store) CleanupOrphanBlobs() error {
 			AND NOT EXISTS(SELECT 1 FROM save_snapshot_files sf WHERE sf.sha256=save_blobs.sha256)`)
 		return err
 	})
+}
+
+func (s *Store) bumpGameDetailCache(gameID int64) {
+	s.detailMu.Lock()
+	if s.detailVersions == nil {
+		s.detailVersions = map[int64]uint64{}
+	}
+	s.detailVersions[gameID]++
+	s.detailMu.Unlock()
+}
+
+func (s *Store) bumpAllGameDetailCaches() {
+	s.detailMu.Lock()
+	s.detailGlobalGen++
+	s.detailVersions = nil
+	s.detailMu.Unlock()
+}
+
+func (s *Store) gameDetailCacheParts(gameID int64) (uint64, uint64) {
+	s.detailMu.RLock()
+	gen, ver := s.detailGlobalGen, s.detailVersions[gameID]
+	s.detailMu.RUnlock()
+	return gen, ver
 }
 
 func now() int64 { return time.Now().Unix() }

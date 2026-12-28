@@ -154,6 +154,7 @@ func (s *Store) invalidateGameCache() {
 		delete(s.gamesByRoot, k)
 	}
 	s.gameMu.Unlock()
+	s.bumpAllGameDetailCaches()
 	s.invalidateBoot(0, 0)
 }
 

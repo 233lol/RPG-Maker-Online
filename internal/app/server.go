@@ -27,6 +27,7 @@ type App struct {
 	index                  []byte
 	summaryCache           *lruCache[string, SaveSummary]
 	gameDataCache          *lruCache[gameDataCacheKey, *gameData]
+	gameDetailCache        *lruCache[gameDetailCacheKey, gameDetailStatic]
 	bootCache              *lruCache[bootCacheKey, bootCacheEntry]
 	staticTextCache        *lruCache[string, []byte]
 	cheatFS                fs.FS
@@ -104,6 +105,9 @@ func (a *App) clearGameCaches() {
 	}
 	if a.gameDataCache != nil {
 		a.gameDataCache.Clear()
+	}
+	if a.gameDetailCache != nil {
+		a.gameDetailCache.Clear()
 	}
 	if a.staticTextCache != nil {
 		a.staticTextCache.Clear()
@@ -299,6 +303,7 @@ func NewApp(cfg Config, store *Store) (*App, error) {
 		metadataFetcher:       gamemeta.NewFetcher(cfg.MetadataProxy),
 		summaryCache:          newLRUCache[string, SaveSummary](2000, 0, ttl),
 		gameDataCache:         newLRUCache[gameDataCacheKey, *gameData](256, 0, 0),
+		gameDetailCache:       newLRUCache[gameDetailCacheKey, gameDetailStatic](512, 0, ttl),
 		bootCache:             newLRUCache[bootCacheKey, bootCacheEntry](0, bootCacheMaxTotal, ttl),
 		staticTextCache:       newLRUCache[string, []byte](256, 16<<20, 0),
 		cheatDetectCache:      newLRUCache[string, bool](512, 0, 0),

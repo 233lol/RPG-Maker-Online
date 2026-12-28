@@ -398,34 +398,30 @@ func (a *App) handleGameRoot(w http.ResponseWriter, r *http.Request, id int64) {
 		writeError(w, 500, "读取快照失败")
 		return
 	}
-	customCover := a.store.HasGameCover(id)
-	gallery, _ := a.store.ListGameImages(id)
-	if gallery == nil {
-		gallery = []GameGalleryImage{}
+	staticData := a.gameDetailStaticFor(g)
+	var myReview *GameReview
+	for i := range staticData.Reviews {
+		if staticData.Reviews[i].UserID == u.ID {
+			cp := staticData.Reviews[i]
+			myReview = &cp
+			break
+		}
 	}
-	ratingStats, _ := a.store.GetGameRatingStats(id)
-	reviews, _ := a.store.ListGameReviews(id, 50)
-	myReview, _ := a.store.GetUserReview(u.ID, id)
-	if reviews == nil {
-		reviews = []GameReview{}
+	if myReview == nil {
+		myReview, _ = a.store.GetUserReview(u.ID, id)
 	}
-	localizedTags, _ := a.store.GameTagsFor(g)
-	if localizedTags == nil {
-		localizedTags = []LocalizedTag{}
-	}
-	sourcePage, _, _ := a.store.GetGameSourcePage(id)
 	resp := map[string]any{
 		"game": gameOut, "favorite": st.Favorite, "last_played_at": st.LastPlayedAt, "play_count": st.PlayCount,
 		"playtime_seconds": st.PlaytimeSeconds,
 		"status":           st.Status, "status_updated_at": st.StatusUpdatedAt,
 		"saves": saveViews, "max_save_bytes": a.gameMaxSaveBytes(g), "is_admin": isAdmin,
-		"has_icon": g.IconPath != "" || customCover, "custom_cover": customCover, "history_keep": a.cfg.HistoryKeep,
+		"has_icon": g.IconPath != "" || staticData.CustomCover, "custom_cover": staticData.CustomCover, "history_keep": a.cfg.HistoryKeep,
 		"snapshots": snapshots, "snapshot_limit": a.cfg.SnapshotLimit,
 		"auto_snapshot_max_bytes": a.cfg.autoSnapshotMaxBytes(), "history_file_max_bytes": a.cfg.historyFileMaxBytes(),
-		"gallery":    gallery,
-		"rating_avg": ratingStats.Average, "rating_count": ratingStats.Count,
-		"my_review": myReview, "reviews": reviews,
-		"localized_tags": localizedTags, "source_page": sourcePage,
+		"gallery":    staticData.Gallery,
+		"rating_avg": staticData.RatingAvg, "rating_count": staticData.RatingCount,
+		"my_review": myReview, "reviews": staticData.Reviews,
+		"localized_tags": staticData.Tags, "source_page": staticData.SourcePage,
 		"dlsite_image_mode": a.dlsiteImageMode(),
 	}
 	if savesPaged {

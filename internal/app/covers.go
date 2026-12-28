@@ -28,6 +28,9 @@ func (s *Store) SetGameCover(gameID int64, data []byte, contentType string) erro
 	_, err := s.db.Exec(`INSERT INTO game_covers(game_id,data,content_type,size,updated_at) VALUES(?,?,?,?,?)
 		ON CONFLICT(game_id) DO UPDATE SET data=excluded.data, content_type=excluded.content_type, size=excluded.size, updated_at=excluded.updated_at`,
 		gameID, data, contentType, len(data), now())
+	if err == nil {
+		s.bumpGameDetailCache(gameID)
+	}
 	return err
 }
 
@@ -43,6 +46,9 @@ func (s *Store) GetGameCover(gameID int64) ([]byte, string, error) {
 
 func (s *Store) DeleteGameCover(gameID int64) error {
 	_, err := s.db.Exec(`DELETE FROM game_covers WHERE game_id=?`, gameID)
+	if err == nil {
+		s.bumpGameDetailCache(gameID)
+	}
 	return err
 }
 

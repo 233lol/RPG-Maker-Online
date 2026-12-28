@@ -54,6 +54,7 @@ func (s *Store) AddGameImage(gameID int64, data []byte, contentType, caption str
 		gameID, data, contentType, len(data), caption, img.CreatedAt).Scan(&img.ID); err != nil {
 		return img, err
 	}
+	s.bumpGameDetailCache(gameID)
 	return img, nil
 }
 
@@ -79,6 +80,9 @@ func (s *Store) UpdateGameImageCaption(gameID, imageID int64, caption string) (b
 		return false, err
 	}
 	n, _ := res.RowsAffected()
+	if n > 0 {
+		s.bumpGameDetailCache(gameID)
+	}
 	return n > 0, nil
 }
 
@@ -88,6 +92,9 @@ func (s *Store) DeleteGameImage(gameID, imageID int64) (bool, error) {
 		return false, err
 	}
 	n, _ := res.RowsAffected()
+	if n > 0 {
+		s.bumpGameDetailCache(gameID)
+	}
 	return n > 0, nil
 }
 

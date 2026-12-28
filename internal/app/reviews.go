@@ -123,6 +123,9 @@ func (s *Store) UpsertGameReview(userID, gameID int64, rating int, comment strin
 		ON CONFLICT(game_id,user_id) DO UPDATE SET
 			rating=excluded.rating, comment=excluded.comment, updated_at=excluded.updated_at`,
 		gameID, userID, rating, comment, ts, ts)
+	if err == nil {
+		s.bumpGameDetailCache(gameID)
+	}
 	return err
 }
 
@@ -132,6 +135,9 @@ func (s *Store) DeleteGameReview(gameID, userID int64) (bool, error) {
 		return false, err
 	}
 	n, _ := res.RowsAffected()
+	if n > 0 {
+		s.bumpGameDetailCache(gameID)
+	}
 	return n > 0, nil
 }
 
