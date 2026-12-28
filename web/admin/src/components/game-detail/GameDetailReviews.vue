@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { reactive, ref, watch } from "vue";
+import { computed, reactive, ref, watch } from "vue";
 import { ElMessage, ElMessageBox } from "element-plus";
 import { Delete, StarFilled } from "@element-plus/icons-vue";
 import { api, auth } from "../../api";
@@ -10,9 +10,21 @@ import { formatDateTime } from "../../format";
 const props = defineProps<{ detail: GameDetail; gameId: number }>();
 const emit = defineEmits<{ (e: "changed"): void }>();
 
+const REVIEW_PREVIEW_LIMIT = 5;
 const draft = reactive({ rating: 0, comment: "" });
 const saving = ref(false);
 const deletingReviewId = ref<number | null>(null);
+const reviewsExpanded = ref(false);
+const allReviews = computed(() => props.detail.reviews || []);
+const visibleReviews = computed(() => (reviewsExpanded.value ? allReviews.value : allReviews.value.slice(0, REVIEW_PREVIEW_LIMIT)));
+const hiddenReviewCount = computed(() => Math.max(0, allReviews.value.length - visibleReviews.value.length));
+
+watch(
+  () => props.gameId,
+  () => {
+    reviewsExpanded.value = false;
+  }
+);
 
 function syncDraft() {
   const mine = props.detail.my_review;
@@ -141,8 +153,8 @@ async function deleteReview(rev: GameReview) {
       </div>
     </div>
 
-    <div v-if="(detail.reviews || []).length" class="review-list">
-      <div v-for="rev in detail.reviews || []" :key="rev.user_id" class="review-item">
+    <div v-if="allReviews.length" class="review-list">
+      <div v-for="rev in visibleReviews" :key="rev.user_id" class="review-item">
         <div class="review-item-head">
           <span class="review-author">{{ rev.username || t("玩家") }}</span>
           <el-rate :model-value="rev.rating" disabled size="small" />
@@ -161,6 +173,11 @@ async function deleteReview(rev: GameReview) {
         </div>
         <p v-if="rev.comment" class="review-comment">{{ rev.comment }}</p>
         <p v-else class="review-comment muted">{{ t("该玩家只留下了评分。") }}</p>
+      </div>
+      <div v-if="allReviews.length > REVIEW_PREVIEW_LIMIT" class="review-more">
+        <el-button link type="primary" :aria-expanded="reviewsExpanded" @click="reviewsExpanded = !reviewsExpanded">
+          {{ reviewsExpanded ? t("收起评价") : t("展开更多评价（还有 {n} 条）", { n: hiddenReviewCount }) }}
+        </el-button>
       </div>
     </div>
     <div v-else class="empty-box small">
@@ -251,6 +268,11 @@ async function deleteReview(rev: GameReview) {
   display: flex;
   flex-direction: column;
   gap: 10px;
+}
+.review-more {
+  display: flex;
+  justify-content: center;
+  padding-top: 4px;
 }
 .review-item {
   padding: 12px 14px;

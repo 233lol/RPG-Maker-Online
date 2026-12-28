@@ -78,14 +78,26 @@ function onTabKeydown(event: KeyboardEvent, current: "overview" | "dlsite") {
   (activeTab.value === "overview" ? tabOverview : tabDlsite).value?.focus();
 }
 
+const favoriteBusy = ref(false);
+
 async function toggleFavorite() {
-  if (!detail.value) return;
+  if (!detail.value || favoriteBusy.value) return;
+  favoriteBusy.value = true;
   try {
     const res = await api<{ favorite: boolean }>(`/games/${id}/favorite`, { method: "POST" });
     detail.value.favorite = res.favorite;
   } catch (e: any) {
     ElMessage.error(e?.message || t("操作失败"));
+  } finally {
+    favoriteBusy.value = false;
   }
+}
+
+function scrollToSection(sectionId: string) {
+  const target = document.getElementById(sectionId);
+  if (!target) return;
+  const reduceMotion = typeof window.matchMedia === "function" && window.matchMedia("(prefers-reduced-motion: reduce)").matches;
+  target.scrollIntoView({ behavior: reduceMotion ? "auto" : "smooth", block: "start" });
 }
 
 /* ---------- cover upload (admin edit dialog) ---------- */
@@ -362,6 +374,7 @@ function retryDiff() {
         :detail="detail"
         :icon-failed="iconFailed"
         :cover-stamp="coverStamp"
+        :favorite-busy="favoriteBusy"
         @icon-error="iconFailed = true"
         @toggle-favorite="toggleFavorite"
         @edit="openEdit"
@@ -418,17 +431,40 @@ function retryDiff() {
         role="tabpanel"
         aria-labelledby="detail-tab-overview"
       >
-        <GameSavesSection :id="id" :detail="detail" @changed="load(true)" @compare="openDiff" />
+        <nav class="detail-section-nav panel" :aria-label="t('页面导航')">
+          <button type="button" class="detail-section-link" @click="scrollToSection('game-saves')">{{ t("云端存档") }}</button>
+          <button type="button" class="detail-section-link" @click="scrollToSection('game-snapshots')">{{ t("存档快照") }}</button>
+          <button type="button" class="detail-section-link" @click="scrollToSection('game-reviews')">{{ t("玩家评价") }}</button>
+          <template v-if="detail.is_admin">
+            <button type="button" class="detail-section-link" @click="scrollToSection('game-stats')">{{ t("游戏统计") }}</button>
+            <button type="button" class="detail-section-link" @click="scrollToSection('game-content')">{{ t("内容版本") }}</button>
+            <button type="button" class="detail-section-link" @click="scrollToSection('game-admin')">{{ t("管理员信息") }}</button>
+          </template>
+        </nav>
 
-        <GameSnapshotsSection :id="id" :detail="detail" @changed="load(true)" @compare="openDiff" />
+        <div id="game-saves" class="detail-section-anchor">
+          <GameSavesSection :id="id" :detail="detail" @changed="load(true)" @compare="openDiff" />
+        </div>
 
-        <GameDetailReviews :detail="detail" :game-id="id" @changed="load(true)" />
+        <div id="game-snapshots" class="detail-section-anchor">
+          <GameSnapshotsSection :id="id" :detail="detail" @changed="load(true)" @compare="openDiff" />
+        </div>
 
-        <GameStatsSection :id="id" :detail="detail" />
+        <div id="game-reviews" class="detail-section-anchor">
+          <GameDetailReviews :detail="detail" :game-id="id" @changed="load(true)" />
+        </div>
 
-        <GameContentSection :id="id" :detail="detail" @changed="load(true)" />
+        <div id="game-stats" class="detail-section-anchor">
+          <GameStatsSection :id="id" :detail="detail" />
+        </div>
 
-        <GameAdminSection :id="id" :detail="detail" @changed="load(true)" />
+        <div id="game-content" class="detail-section-anchor">
+          <GameContentSection :id="id" :detail="detail" @changed="load(true)" />
+        </div>
+
+        <div id="game-admin" class="detail-section-anchor">
+          <GameAdminSection :id="id" :detail="detail" @changed="load(true)" />
+        </div>
       </div>
     </template>
 
@@ -622,6 +658,47 @@ function retryDiff() {
   color: var(--accent-contrast);
   background: var(--accent-soft-strong);
   box-shadow: inset 0 0 0 1px var(--accent-border);
+}
+.detail-section-nav {
+  position: sticky;
+  top: 78px;
+  z-index: 8;
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px;
+  padding: 5px;
+  margin-bottom: 18px;
+  border-radius: 13px;
+  background: var(--panel-solid);
+  box-shadow: 0 10px 28px rgba(0, 0, 0, 0.22);
+}
+.detail-section-link {
+  padding: 6px 12px;
+  border: 0;
+  border-radius: 9px;
+  background: transparent;
+  color: var(--muted);
+  font: 500 12.5px var(--font);
+  cursor: pointer;
+  transition:
+    color 0.15s ease,
+    background 0.15s ease;
+}
+.detail-section-link:hover {
+  color: var(--text);
+  background: var(--surface-3);
+}
+.detail-section-anchor {
+  scroll-margin-top: 138px;
+}
+@media (max-width: 860px) {
+  .detail-section-nav {
+    position: static;
+    box-shadow: none;
+  }
+  .detail-section-anchor {
+    scroll-margin-top: 108px;
+  }
 }
 .diff-stats {
   display: flex;

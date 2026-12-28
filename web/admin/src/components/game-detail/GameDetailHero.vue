@@ -11,6 +11,7 @@ const props = defineProps<{
   detail: GameDetail;
   iconFailed: boolean;
   coverStamp: number;
+  favoriteBusy?: boolean;
 }>();
 
 const emit = defineEmits<{
@@ -88,7 +89,7 @@ watch(
         }}</span>
         <span v-else class="state-badge on">{{ t("可运行") }}</span>
         <span v-if="detail.favorite" class="state-badge fav">{{ t("已收藏") }}</span>
-        <span v-if="detail.rating_count" class="state-badge fav"
+        <span v-if="detail.rating_count" class="state-badge rating"
           >{{ (detail.rating_avg || 0).toFixed(1) }} ★ ({{ detail.rating_count }})</span
         >
       </div>
@@ -136,8 +137,8 @@ watch(
             <span>{{ t("开始游戏") }}</span>
           </button>
         </form>
-        <el-button size="large" @click="emit('toggle-favorite')">
-          <el-icon><StarFilled v-if="detail.favorite" /><Star v-else /></el-icon>
+        <el-button size="large" :loading="favoriteBusy" :disabled="favoriteBusy" @click="emit('toggle-favorite')">
+          <el-icon v-if="!favoriteBusy"><StarFilled v-if="detail.favorite" /><Star v-else /></el-icon>
           <span>{{ detail.favorite ? t("取消收藏") : t("收藏") }}</span>
         </el-button>
         <el-button v-if="detail.is_admin" size="large" @click="emit('edit')">
@@ -277,6 +278,11 @@ watch(
   color: var(--rating);
   background: var(--warn-soft);
   border: 1px solid var(--warn-border);
+}
+.state-badge.rating {
+  color: var(--tag-text);
+  background: var(--accent-soft);
+  border: 1px solid var(--accent-border);
 }
 .hero h1 {
   margin: 0;
@@ -449,9 +455,9 @@ watch(
   color: var(--faint);
   font-size: 12px;
 }
-@media (max-width: 960px) {
+@media (max-width: 1100px) {
   .stat-grid {
-    grid-template-columns: repeat(2, 1fr);
+    grid-template-columns: repeat(3, minmax(0, 1fr));
   }
 }
 @media (max-width: 700px) {
@@ -469,7 +475,18 @@ watch(
     font-size: 50px;
   }
   .stat-grid {
-    grid-template-columns: 1fr 1fr;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+  .stat-card:last-child {
+    grid-column: 1 / -1;
+  }
+}
+@media (max-width: 480px) {
+  .stat-grid {
+    grid-template-columns: minmax(0, 1fr);
+  }
+  .stat-card:last-child {
+    grid-column: auto;
   }
 }
 </style>
