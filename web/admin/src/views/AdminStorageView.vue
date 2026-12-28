@@ -8,6 +8,7 @@ import { t } from "../i18n";
 import PrimaryStoragePanel from "../components/PrimaryStoragePanel.vue";
 import PrimaryCachePanel from "../components/PrimaryCachePanel.vue";
 import StorageBackendDialog from "../components/StorageBackendDialog.vue";
+import StorageUsagePanel from "../components/StorageUsagePanel.vue";
 
 const items = ref<StorageBackendView[]>([]);
 const loading = ref(true);
@@ -340,6 +341,8 @@ async function checkBackend(row: StorageBackendView) {
       :backend-id="defaultBackendId"
       @changed="load(true)"
     />
+
+    <StorageUsagePanel />
 
     <section class="panel dlsite-image-panel">
       <h2>{{ t("DLsite 页面图片") }}</h2>

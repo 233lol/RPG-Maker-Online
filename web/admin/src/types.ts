@@ -213,6 +213,70 @@ export interface BackupStatus {
   last_verify_games?: number;
 }
 
+export interface StorageUsageTotals {
+  save_bytes: number;
+  save_count: number;
+  revision_bytes: number;
+  revision_count: number;
+  snapshot_bytes: number;
+  snapshot_count: number;
+  plugin_bytes: number;
+  plugin_count: number;
+  cover_bytes: number;
+  cover_count: number;
+  gallery_bytes: number;
+  gallery_count: number;
+  blob_bytes: number;
+  blob_count: number;
+  database_bytes: number;
+}
+
+export interface StorageUsageGame {
+  id: number;
+  name: string;
+  engine: string;
+  save_bytes: number;
+  save_count: number;
+  revision_bytes: number;
+  revision_count: number;
+  snapshot_bytes: number;
+  snapshot_count: number;
+  plugin_bytes: number;
+  plugin_count: number;
+  cover_bytes: number;
+  gallery_bytes: number;
+  gallery_count: number;
+  total_bytes: number;
+}
+
+export interface StorageUsageUser {
+  user_id: number;
+  username: string;
+  quota_bytes: number;
+  save_bytes: number;
+  save_count: number;
+  revision_bytes: number;
+  revision_count: number;
+  snapshot_bytes: number;
+  snapshot_count: number;
+  total_bytes: number;
+}
+
+export interface CleanupSuggestion {
+  id: string;
+  count: number;
+  bytes: number;
+  action?: string;
+}
+
+export interface StorageUsageReport {
+  totals: StorageUsageTotals;
+  games: StorageUsageGame[];
+  users: StorageUsageUser[];
+  suggestions: CleanupSuggestion[];
+  checked_at: number;
+}
+
 export interface CacheStats {
   entries: number;
   bytes: number;
