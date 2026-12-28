@@ -7,7 +7,7 @@
   --line-strong: rgba(255, 255, 255, 0.15);
   --text: #eef0f8;
   --muted: #9aa2ba;
-  --faint: #6f7791;
+  --faint: #8089a3;
   --accent: #8392ff;
   --accent-2: #5fe3c0;
   --warn: #ffb65c;
@@ -1212,7 +1212,7 @@ html[data-theme="light"] {
   --line-strong: rgba(25, 35, 70, 0.22);
   --text: #18203a;
   --muted: #5a6684;
-  --faint: #8a94ae;
+  --faint: #64708c;
   --accent: #5266e8;
   --accent-2: #12907a;
   --warn: #b97010;
