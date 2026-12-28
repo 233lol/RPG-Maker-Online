@@ -74,11 +74,15 @@ async function copyText(text: string) {
 
 async function revokeToken(token: AccessToken) {
   try {
-    await ElMessageBox.confirm(t("确定撤销访问令牌“{name}”吗？使用它的脚本或客户端将立即无法访问。", { name: token.name }), t("撤销访问令牌"), {
-      type: "warning",
-      confirmButtonText: t("撤销"),
-      cancelButtonText: t("取消"),
-    });
+    await ElMessageBox.confirm(
+      t("确定撤销访问令牌“{name}”吗？使用它的脚本或客户端将立即无法访问。", { name: token.name }),
+      t("撤销访问令牌"),
+      {
+        type: "warning",
+        confirmButtonText: t("撤销"),
+        cancelButtonText: t("取消"),
+      }
+    );
   } catch {
     return;
   }
@@ -153,7 +157,10 @@ function scopeLabel(scope: string) {
           </div>
           <div class="token-meta">
             <span>{{ t("创建：") }}{{ formatDateTime(token.created_at, { fallback: t("未知") }) }}</span>
-            <span>{{ t("最近使用：") }}{{ token.last_used_at ? formatDateTime(token.last_used_at, { fallback: t("未知") }) : t("从未使用") }}</span>
+            <span
+              >{{ t("最近使用：")
+              }}{{ token.last_used_at ? formatDateTime(token.last_used_at, { fallback: t("未知") }) : t("从未使用") }}</span
+            >
             <span>{{ t("到期：") }}{{ token.expires_at ? formatDateTime(token.expires_at, { fallback: t("未知") }) : t("永不过期") }}</span>
           </div>
         </div>

@@ -20,7 +20,11 @@ export function normalize(p: string): string {
         }
         if (c === 47) {
           const len = i - segStart;
-          if (len === 0 || (len === 1 && raw.charCodeAt(segStart) === 46) || (len === 2 && raw.charCodeAt(segStart) === 46 && raw.charCodeAt(segStart + 1) === 46)) {
+          if (
+            len === 0 ||
+            (len === 1 && raw.charCodeAt(segStart) === 46) ||
+            (len === 2 && raw.charCodeAt(segStart) === 46 && raw.charCodeAt(segStart + 1) === 46)
+          ) {
             simple = false;
             break;
           }

@@ -88,16 +88,6 @@ func (a *App) embeddedCheatEnabled() bool {
 	return a.cheatEmbedded && a.cheatFS != nil && !a.cfg.DisableCheat
 }
 
-func (a *App) gameHasCheat(ctx context.Context, gfs gameFS, webRel string) bool {
-	if a.cheatDirValid() {
-		return true
-	}
-	if a.localCheatExists(ctx, gfs, webRel) {
-		return true
-	}
-	return a.embeddedCheatEnabled()
-}
-
 func cheatAlreadyReferenced(raw []byte, gfs gameFS, webRel string) bool {
 	const needle = "cheat/init/import.js"
 	if strings.Contains(string(raw), needle) {

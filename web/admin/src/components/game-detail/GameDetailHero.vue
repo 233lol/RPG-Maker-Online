@@ -161,12 +161,7 @@ watch(
           :disabled="statusBusy"
           @update:model-value="onStatusChange"
         >
-          <el-option
-            v-for="status in GAME_STATUS_OPTIONS"
-            :key="status || 'none'"
-            :value="status"
-            :label="gameStatusLabel(status)"
-          />
+          <el-option v-for="status in GAME_STATUS_OPTIONS" :key="status || 'none'" :value="status" :label="gameStatusLabel(status)" />
         </el-select>
         <el-button v-if="detail.is_admin" size="large" @click="emit('edit')">
           <el-icon><Edit /></el-icon>

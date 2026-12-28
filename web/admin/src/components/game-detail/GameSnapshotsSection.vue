@@ -19,9 +19,7 @@ const emit = defineEmits<{
 const snapshots = computed(() => props.detail.snapshots || []);
 const activeSaves = computed(() => (props.detail.saves || []).filter((s) => !s.deleted));
 const activeSaveCount = computed(() => props.detail.saves_active_count ?? activeSaves.value.length);
-const activeSaveBytes = computed(
-  () => props.detail.saves_active_bytes ?? activeSaves.value.reduce((sum, s) => sum + s.size, 0)
-);
+const activeSaveBytes = computed(() => props.detail.saves_active_bytes ?? activeSaves.value.reduce((sum, s) => sum + s.size, 0));
 const local = usePagination(snapshots, 50);
 const serverPaged = computed(() => props.detail.snapshots_paged === true && typeof props.page === "number");
 const snapshotPage = computed({
@@ -38,9 +36,7 @@ const snapshotPageSize = computed({
     else local.pageSize.value = v;
   },
 });
-const snapshotTotal = computed(() =>
-  serverPaged.value ? (props.detail.snapshots_total ?? snapshots.value.length) : local.total.value
-);
+const snapshotTotal = computed(() => (serverPaged.value ? (props.detail.snapshots_total ?? snapshots.value.length) : local.total.value));
 const pagedSnapshots = computed(() => (serverPaged.value ? snapshots.value : local.paged.value));
 
 const dialogVisible = ref(false);

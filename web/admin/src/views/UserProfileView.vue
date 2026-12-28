@@ -79,7 +79,9 @@ onMounted(() => void load());
     </div>
 
     <div v-if="error && !profile" class="panel state-box state-error" role="alert">
-      <span class="state-icon"><el-icon><Warning /></el-icon></span>
+      <span class="state-icon"
+        ><el-icon><Warning /></el-icon
+      ></span>
       <div class="state-title">{{ t("读取用户资料失败") }}</div>
       <p class="state-desc">{{ error }}</p>
       <div class="state-actions">
@@ -130,42 +132,54 @@ onMounted(() => void load());
 
       <section class="profile-stats">
         <div class="stat-card panel">
-          <span class="stat-icon"><el-icon><Clock /></el-icon></span>
+          <span class="stat-icon"
+            ><el-icon><Clock /></el-icon
+          ></span>
           <div>
             <div class="stat-value small">{{ formatDuration(profile.stats.total_playtime_seconds) }}</div>
             <div class="stat-label">{{ t("累计游玩") }}</div>
           </div>
         </div>
         <div class="stat-card panel">
-          <span class="stat-icon green"><el-icon><VideoPlay /></el-icon></span>
+          <span class="stat-icon green"
+            ><el-icon><VideoPlay /></el-icon
+          ></span>
           <div>
             <div class="stat-value">{{ profile.stats.games_played }}</div>
             <div class="stat-label">{{ t("玩过的游戏") }}</div>
           </div>
         </div>
         <div class="stat-card panel">
-          <span class="stat-icon purple"><el-icon><Trophy /></el-icon></span>
+          <span class="stat-icon purple"
+            ><el-icon><Trophy /></el-icon
+          ></span>
           <div>
             <div class="stat-value">{{ profile.stats.games_completed }}</div>
             <div class="stat-label">{{ t("已通关") }}</div>
           </div>
         </div>
         <div class="stat-card panel">
-          <span class="stat-icon amber"><el-icon><StarFilled /></el-icon></span>
+          <span class="stat-icon amber"
+            ><el-icon><StarFilled /></el-icon
+          ></span>
           <div>
             <div class="stat-value">{{ profile.stats.favorites }}</div>
             <div class="stat-label">{{ t("收藏") }}</div>
           </div>
         </div>
         <div class="stat-card panel">
-          <span class="stat-icon"><el-icon><Files /></el-icon></span>
+          <span class="stat-icon"
+            ><el-icon><Files /></el-icon
+          ></span>
           <div>
             <div class="stat-value">{{ profile.stats.reviews }}</div>
             <div class="stat-label">{{ t("游戏评价") }}</div>
           </div>
         </div>
         <div class="stat-card panel">
-          <span class="stat-icon green"><el-icon><Trophy /></el-icon></span>
+          <span class="stat-icon green"
+            ><el-icon><Trophy /></el-icon
+          ></span>
           <div>
             <div class="stat-value">{{ profile.stats.achievements_unlocked }} / {{ profile.stats.achievements_total }}</div>
             <div class="stat-label">{{ t("成就") }}</div>
@@ -193,7 +207,9 @@ onMounted(() => void load());
               <div class="profile-game-meta">
                 <span class="engine-chip">{{ g.engine.toUpperCase() }}</span>
                 <span v-if="g.status" class="status-chip" :class="gameStatusTagType(g.status)">{{ gameStatusLabel(g.status) }}</span>
-                <span v-if="g.favorite" class="fav-mark" :title="t('已收藏')"><el-icon><StarFilled /></el-icon></span>
+                <span v-if="g.favorite" class="fav-mark" :title="t('已收藏')"
+                  ><el-icon><StarFilled /></el-icon
+                ></span>
                 <span>{{ t("游玩") }} {{ formatDuration(g.playtime_seconds) }}</span>
                 <span v-if="g.play_count">{{ t("启动") }} {{ g.play_count }}</span>
                 <span v-if="g.last_played_at">{{ t("最近") }} {{ formatDateTime(g.last_played_at) }}</span>
@@ -215,7 +231,9 @@ onMounted(() => void load());
           <article v-for="rev in profile.reviews" :key="rev.game_id" class="profile-review">
             <div class="profile-review-head">
               <router-link :to="`/games/${rev.game_id}`" class="profile-game-name">{{ rev.game_name }}</router-link>
-              <span class="review-stars" :aria-label="t('{n} 星评价', { n: rev.rating })">{{ "★".repeat(rev.rating) }}{{ "☆".repeat(Math.max(0, 5 - rev.rating)) }}</span>
+              <span class="review-stars" :aria-label="t('{n} 星评价', { n: rev.rating })"
+                >{{ "★".repeat(rev.rating) }}{{ "☆".repeat(Math.max(0, 5 - rev.rating)) }}</span
+              >
               <span class="review-date">{{ formatDateTime(rev.updated_at) }}</span>
             </div>
             <p v-if="rev.comment" class="review-text">{{ rev.comment }}</p>

@@ -25,8 +25,7 @@ func (a *App) handleAdminReplaceGameContent(w http.ResponseWriter, r *http.Reque
 		writePrimaryStorageError(w, err)
 		return
 	}
-	oldRel, oldRelOK := ps.storedRel(g.StorageKind, g.BackendID, g.RootPath)
-	if !oldRelOK {
+	if _, ok := ps.storedRel(g.StorageKind, g.BackendID, g.RootPath); !ok {
 		writeError(w, 400, "该游戏不在主存储后端上")
 		return
 	}
@@ -148,7 +147,7 @@ func (a *App) handleAdminReplaceGameContent(w http.ResponseWriter, r *http.Reque
 		writePrimaryStorageError(w, err)
 		return
 	}
-	oldRel, oldRelOK = ps.storedRel(g.StorageKind, g.BackendID, g.RootPath)
+	oldRel, oldRelOK := ps.storedRel(g.StorageKind, g.BackendID, g.RootPath)
 	if !oldRelOK {
 		writeError(w, 400, "该游戏不在主存储后端上")
 		return

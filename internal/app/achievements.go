@@ -199,9 +199,3 @@ func (a *App) handleGameProgress(w http.ResponseWriter, r *http.Request, id int6
 	}
 	writeJSON(w, 200, resp)
 }
-
-// achievementSummaryForProfile returns evaluated achievements without creating
-// a second API shape.
-func (a *App) achievementsForUser(userID int64) ([]AchievementProgress, error) {
-	return a.store.EvaluateAchievements(userID)
-}

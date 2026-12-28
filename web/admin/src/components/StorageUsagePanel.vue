@@ -147,18 +147,13 @@ onMounted(() => void load());
         <div v-if="!report.suggestions.length" class="usage-ok">{{ t("暂无清理建议，存储空间状况良好。") }}</div>
         <div v-for="s in report.suggestions" :key="s.id" class="usage-suggestion">
           <div class="usage-suggestion-main">
-            <strong>{{ suggestionTitle(s.id) }} <em>× {{ s.count }}</em></strong>
+            <strong
+              >{{ suggestionTitle(s.id) }} <em>× {{ s.count }}</em></strong
+            >
             <span>{{ formatBytes(s.bytes) }}</span>
             <p>{{ suggestionHint(s.id) }}</p>
           </div>
-          <el-button
-            v-if="s.action"
-            size="small"
-            type="warning"
-            plain
-            :loading="cleaning === s.action"
-            @click="runCleanup(s)"
-          >
+          <el-button v-if="s.action" size="small" type="warning" plain :loading="cleaning === s.action" @click="runCleanup(s)">
             {{ suggestionActionLabel(s) }}
           </el-button>
         </div>
@@ -184,7 +179,9 @@ onMounted(() => void load());
               <template #default="{ row }">{{ formatBytes(row.plugin_bytes) }}</template>
             </el-table-column>
             <el-table-column :label="t('合计')" width="100">
-              <template #default="{ row }"><strong>{{ formatBytes(row.total_bytes) }}</strong></template>
+              <template #default="{ row }"
+                ><strong>{{ formatBytes(row.total_bytes) }}</strong></template
+              >
             </el-table-column>
           </el-table>
           <div v-else class="usage-empty">{{ t("暂无游戏存储数据") }}</div>
@@ -205,7 +202,9 @@ onMounted(() => void load());
               <template #default="{ row }">{{ formatBytes(row.snapshot_bytes) }}</template>
             </el-table-column>
             <el-table-column :label="t('合计')" width="100">
-              <template #default="{ row }"><strong>{{ formatBytes(row.total_bytes) }}</strong></template>
+              <template #default="{ row }"
+                ><strong>{{ formatBytes(row.total_bytes) }}</strong></template
+              >
             </el-table-column>
           </el-table>
           <div v-else class="usage-empty">{{ t("暂无用户存储数据") }}</div>

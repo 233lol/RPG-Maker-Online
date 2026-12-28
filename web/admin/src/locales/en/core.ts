@@ -385,7 +385,8 @@ export const enCore: Record<string, string> = {
   编辑存档字段: "Edit save field",
 
   游戏画廊: "Gallery",
-  "管理员可以上传游戏截图画廊，玩家可在详情页查看大图。": "Admins can upload screenshots to the game gallery; players can view full-size images on the details page.",
+  "管理员可以上传游戏截图画廊，玩家可在详情页查看大图。":
+    "Admins can upload screenshots to the game gallery; players can view full-size images on the details page.",
   "截图说明（可选）": "Caption (optional)",
   上传截图: "Upload screenshot",
   截图已上传: "Screenshot uploaded",
@@ -451,8 +452,7 @@ export const enCore: Record<string, string> = {
   通关状态: "Completion status",
   我的资料: "My profile",
   用户资料: "User profile",
-  "查看玩家的游玩统计、个人成就、游玩过的游戏与评价记录。":
-    "View a player's playtime stats, achievements, played games and reviews.",
+  "查看玩家的游玩统计、个人成就、游玩过的游戏与评价记录。": "View a player's playtime stats, achievements, played games and reviews.",
   读取用户资料失败: "Failed to load user profile",
   这是你: "This is you",
   "加入时间：{time}": "Joined: {time}",
@@ -468,8 +468,8 @@ export const enCore: Record<string, string> = {
   游戏评价: "Game reviews",
   常玩的游戏: "Games played",
   "还没有可展示的游玩记录。": "No play activity to show yet.",
-  "启动": "Launched",
-  "最近": "Recently",
+  启动: "Launched",
+  最近: "Recently",
   "通关时间：{time}": "Completed: {time}",
   "还没有发表过游戏评价。": "No game reviews yet.",
   "{n} 星评价": "{n}-star review",

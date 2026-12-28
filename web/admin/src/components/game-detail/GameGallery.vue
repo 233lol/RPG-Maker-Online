@@ -112,7 +112,14 @@ async function editCaption(img: GameGalleryImage) {
       </div>
       <div v-if="detail.is_admin" class="gallery-actions">
         <el-input v-model="caption" size="small" maxlength="200" :placeholder="t('截图说明（可选）')" class="gallery-caption-input" />
-        <input ref="fileInput" type="file" accept="image/png,image/jpeg,image/gif,image/webp" class="sr-only" tabindex="-1" @change="onFileSelected" />
+        <input
+          ref="fileInput"
+          type="file"
+          accept="image/png,image/jpeg,image/gif,image/webp"
+          class="sr-only"
+          tabindex="-1"
+          @change="onFileSelected"
+        />
         <el-button size="small" type="primary" :loading="uploading" @click="pickImage">
           <el-icon><Upload /></el-icon>
           <span>{{ t("上传截图") }}</span>
@@ -130,19 +137,14 @@ async function editCaption(img: GameGalleryImage) {
             loading="lazy"
             @error="failed[img.id] = true"
           />
-          <span v-else class="gallery-fallback"><el-icon><Picture /></el-icon></span>
+          <span v-else class="gallery-fallback"
+            ><el-icon><Picture /></el-icon
+          ></span>
         </button>
         <figcaption v-if="img.caption" class="gallery-item-caption">{{ img.caption }}</figcaption>
         <div v-if="detail.is_admin" class="gallery-item-actions">
           <el-button size="small" link @click="editCaption(img)">{{ t("编辑说明") }}</el-button>
-          <el-button
-            size="small"
-            link
-            type="danger"
-            :loading="deletingId === img.id"
-            :aria-label="t('删除截图')"
-            @click="removeImage(img)"
-          >
+          <el-button size="small" link type="danger" :loading="deletingId === img.id" :aria-label="t('删除截图')" @click="removeImage(img)">
             <el-icon><Delete /></el-icon>
           </el-button>
         </div>

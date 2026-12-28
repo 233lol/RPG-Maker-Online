@@ -36,7 +36,9 @@ function percent(a: AchievementProgress): number {
         <h2>{{ t("个人成就") }}</h2>
         <p class="sub">{{ t("根据游玩时长、通关、收藏、评价与快照自动解锁，并记录首次解锁时间。") }}</p>
       </div>
-      <span v-if="!loading" class="achievement-count">{{ t("已解锁 {n} / {total}", { n: unlockedCount, total: achievements.length }) }}</span>
+      <span v-if="!loading" class="achievement-count">{{
+        t("已解锁 {n} / {total}", { n: unlockedCount, total: achievements.length })
+      }}</span>
     </div>
     <div v-if="loading && !achievements.length" class="achievement-empty">{{ t("正在读取…") }}</div>
     <div v-else-if="!achievements.length" class="achievement-empty">{{ t("暂无成就数据") }}</div>

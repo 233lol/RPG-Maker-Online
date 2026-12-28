@@ -253,13 +253,7 @@ function initialOf(g: GameSummary): string {
           {{ t("玩过") }} <em>{{ playedCount }}</em>
         </button>
       </div>
-      <el-select
-        v-model="statusFilter"
-        class="status-select"
-        size="large"
-        style="width: 150px"
-        :aria-label="t('按游玩状态筛选')"
-      >
+      <el-select v-model="statusFilter" class="status-select" size="large" style="width: 150px" :aria-label="t('按游玩状态筛选')">
         <el-option :label="t('全部状态')" value="" />
         <el-option :label="t('想玩')" value="want" />
         <el-option :label="t('在玩')" value="playing" />

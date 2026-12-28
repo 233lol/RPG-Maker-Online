@@ -54,14 +54,18 @@ function maybeFinish() {
 }
 
 const wrappedSetTimeout: any = (fn: any, ms?: number, ...args: any[]) => {
-  const id = nativeSetTimeout(() => {
-    activeTimers.delete(id);
-    try {
-      fn(...args);
-    } finally {
-      maybeFinish();
-    }
-  }, ms, ...args);
+  const id = nativeSetTimeout(
+    () => {
+      activeTimers.delete(id);
+      try {
+        fn(...args);
+      } finally {
+        maybeFinish();
+      }
+    },
+    ms,
+    ...args
+  );
   activeTimers.add(id);
   return id;
 };
@@ -335,14 +339,7 @@ function startWorker(msg: any) {
 
   const resolveLocal = (request: string, fromDir: string): string | null => {
     const base = request.startsWith("/") ? normalizePath(request) : joinPath(fromDir, request);
-    const candidates = [
-      base,
-      base + ".js",
-      base + ".cjs",
-      base + ".json",
-      base + "/index.js",
-      base + "/index.json",
-    ];
+    const candidates = [base, base + ".js", base + ".cjs", base + ".json", base + "/index.js", base + "/index.json"];
     // package.json main support inside bundled files.
     if (Object.prototype.hasOwnProperty.call(files, base + "/package.json")) {
       try {

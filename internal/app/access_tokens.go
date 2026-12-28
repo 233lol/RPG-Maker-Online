@@ -5,7 +5,6 @@ import (
 	"database/sql"
 	"errors"
 	"net/http"
-	"sort"
 	"strconv"
 	"strings"
 	"time"
@@ -343,14 +342,4 @@ func containsString(list []string, target string) bool {
 		}
 	}
 	return false
-}
-
-// sortedScopeList returns canonical scopes for API responses.
-func sortedScopeList(scopes map[string]bool) []string {
-	out := make([]string, 0, len(scopes))
-	for s := range scopes {
-		out = append(out, s)
-	}
-	sort.Strings(out)
-	return out
 }

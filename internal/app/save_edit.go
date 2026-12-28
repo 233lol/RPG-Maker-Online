@@ -139,8 +139,6 @@ func validateSaveEditValue(v any) bool {
 	}
 }
 
-var errSaveEditPath = errors.New("invalid save edit path")
-
 func setSaveEditPath(node any, segs []string, next any) (any, error) {
 	if len(segs) == 0 {
 		return next, nil

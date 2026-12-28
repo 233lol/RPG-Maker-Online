@@ -44,7 +44,10 @@ test("queryFromLibraryState preserves unrelated params and strips defaults", () 
   });
 
   assert.deepEqual(
-    queryFromLibraryState({ keep: "yes", q: "old", filter: "favorite", status: "want", sort: "name", tag: "RPG" }, libraryStateFromQuery({})),
+    queryFromLibraryState(
+      { keep: "yes", q: "old", filter: "favorite", status: "want", sort: "name", tag: "RPG" },
+      libraryStateFromQuery({})
+    ),
     { keep: "yes" }
   );
 });

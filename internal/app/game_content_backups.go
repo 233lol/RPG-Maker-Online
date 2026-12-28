@@ -256,8 +256,7 @@ func (a *App) handleAdminGameContentRollback(w http.ResponseWriter, r *http.Requ
 		writeError(w, 404, "内容备份文件不存在")
 		return
 	}
-	ps, err := a.resolvePrimaryStorage()
-	if err != nil {
+	if _, err := a.resolvePrimaryStorage(); err != nil {
 		writePrimaryStorageError(w, err)
 		return
 	}
@@ -274,7 +273,7 @@ func (a *App) handleAdminGameContentRollback(w http.ResponseWriter, r *http.Requ
 		writeError(w, 404, "游戏不存在")
 		return
 	}
-	ps, err = a.resolvePrimaryStorage()
+	ps, err := a.resolvePrimaryStorage()
 	if err != nil {
 		writePrimaryStorageError(w, err)
 		return

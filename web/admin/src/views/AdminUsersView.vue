@@ -54,9 +54,7 @@ async function load(silent = false) {
   error.value = "";
   try {
     const params = new URLSearchParams({ page: String(page.value), page_size: String(pageSize.value) });
-    const res = await api<{ users: User[]; total?: number; page?: number; page_size?: number }>(
-      `/admin/users?${params.toString()}`
-    );
+    const res = await api<{ users: User[]; total?: number; page?: number; page_size?: number }>(`/admin/users?${params.toString()}`);
     if (res.users.length === 0 && (res.total || 0) > 0 && page.value > 1) {
       page.value = Math.max(1, Math.ceil((res.total || 0) / pageSize.value));
       await load(silent);

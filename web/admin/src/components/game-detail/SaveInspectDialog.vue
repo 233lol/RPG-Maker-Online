@@ -151,12 +151,7 @@ watch(visible, (open) => {
 </script>
 
 <template>
-  <el-dialog
-    v-model="visible"
-    :title="`${t('存档查看器')} · ${save.name}`"
-    width="min(900px, 96vw)"
-    append-to-body
-  >
+  <el-dialog v-model="visible" :title="`${t('存档查看器')} · ${save.name}`" width="min(900px, 96vw)" append-to-body>
     <div v-loading="loading && !result" class="inspect-body">
       <div v-if="error && !result" class="inspect-error" role="alert">
         <span>{{ error }}</span>
@@ -277,7 +272,11 @@ watch(visible, (open) => {
   border: 1px solid var(--line);
   border-radius: 10px;
   background: var(--surface-sunken);
-  font: 12px/1.55 ui-monospace, SFMono-Regular, Consolas, monospace;
+  font:
+    12px/1.55 ui-monospace,
+    SFMono-Regular,
+    Consolas,
+    monospace;
   white-space: pre;
   word-break: normal;
 }

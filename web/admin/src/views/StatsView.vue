@@ -282,8 +282,8 @@ onMounted(() => void load());
     </template>
   </div>
 
-    <UserAchievements v-if="scope === 'me'" :achievements="achievements" :loading="achievementsLoading" />
-  </template>
+  <UserAchievements v-if="scope === 'me'" :achievements="achievements" :loading="achievementsLoading" />
+</template>
 
 <style scoped>
 .head-actions {

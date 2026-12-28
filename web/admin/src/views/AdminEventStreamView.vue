@@ -38,9 +38,7 @@ async function load(silent = false) {
   if (!silent) loading.value = true;
   error.value = "";
   try {
-    const res = await api<{ events: StreamEvent[]; has_more: boolean; next: StreamCursor | null }>(
-      `/admin/events/stream?${buildQuery()}`
-    );
+    const res = await api<{ events: StreamEvent[]; has_more: boolean; next: StreamCursor | null }>(`/admin/events/stream?${buildQuery()}`);
     events.value = res.events || [];
     hasMore.value = res.has_more;
     nextCursor.value = res.next;
@@ -190,7 +188,9 @@ onMounted(() => {
         <div class="muted">{{ t("正在读取…") }}</div>
       </div>
       <div v-else class="state-box compact">
-        <span class="state-icon"><el-icon><Document /></el-icon></span>
+        <span class="state-icon"
+          ><el-icon><Document /></el-icon
+        ></span>
         <div class="state-title">{{ t("暂无事件") }}</div>
         <p class="state-desc">{{ t("调整筛选条件或等待新的操作与运行诊断。") }}</p>
       </div>

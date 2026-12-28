@@ -165,10 +165,6 @@ func (a *App) handleGameEnter(w http.ResponseWriter, r *http.Request, g Game, ba
 	http.Redirect(w, r, base+"/", http.StatusSeeOther)
 }
 
-func (a *App) gameCheatInjectionEnabled(g Game) bool {
-	return a.cheatInjectionEnabledCached(g)
-}
-
 // serveInjectedIndex injects runtime scripts into index.html; the runtime
 // itself loads the cheat UI entry when the boot payload enables it.
 func (a *App) serveInjectedIndex(w http.ResponseWriter, r *http.Request, g Game, u User, base string) {

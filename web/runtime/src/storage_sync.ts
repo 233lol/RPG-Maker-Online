@@ -39,7 +39,14 @@ interface ServerEntry {
 
 function containsBlobValue(v: any, seen: Set<any> = new Set()): boolean {
   if (typeof Blob !== "undefined" && v instanceof Blob) return true;
-  if (v === null || typeof v !== "object" || v instanceof Date || v instanceof RegExp || v instanceof ArrayBuffer || ArrayBuffer.isView(v)) {
+  if (
+    v === null ||
+    typeof v !== "object" ||
+    v instanceof Date ||
+    v instanceof RegExp ||
+    v instanceof ArrayBuffer ||
+    ArrayBuffer.isView(v)
+  ) {
     return false;
   }
   if (seen.has(v)) return false;

@@ -1548,9 +1548,7 @@ export function installShims(boot: any, fsModule: any, hooks: ShimHooks): { nw: 
   };
   const workerTextDecoder = typeof TextDecoder !== "undefined" ? new TextDecoder("utf-8") : null;
   const canUseParallelWebWorker = () =>
-    typeof document !== "undefined" &&
-    typeof (globalThis as any).Worker === "function" &&
-    typeof (globalThis as any).URL === "function";
+    typeof document !== "undefined" && typeof (globalThis as any).Worker === "function" && typeof (globalThis as any).URL === "function";
   let nextWorkerThreadId = 1;
   const cloneWorkerMessage = (value: any) => {
     if (typeof structuredClone !== "function") return value;
@@ -1655,9 +1653,7 @@ export function installShims(boot: any, fsModule: any, hooks: ShimHooks): { nw: 
           return workerTextDecoder ? workerTextDecoder.decode(new Uint8Array(raw)) : null;
         }
         if (ArrayBuffer.isView(raw)) {
-          return workerTextDecoder
-            ? workerTextDecoder.decode(new Uint8Array(raw.buffer, raw.byteOffset, raw.byteLength))
-            : null;
+          return workerTextDecoder ? workerTextDecoder.decode(new Uint8Array(raw.buffer, raw.byteOffset, raw.byteLength)) : null;
         }
         return String(raw);
       } catch {
