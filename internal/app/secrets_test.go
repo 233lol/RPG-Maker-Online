@@ -218,3 +218,27 @@ func TestRestoreRejectsBackupWithDifferentStorageSecretsKey(t *testing.T) {
 		t.Fatalf("storage backend #%d was not reloaded after restore", rec.ID)
 	}
 }
+
+func TestSecretCipherPreservesWhitespace(t *testing.T) {
+	key := make([]byte, 32)
+	for i := range key {
+		key[i] = byte(i + 1)
+	}
+	c, err := newSecretCipher(key, "test")
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, value := range []string{" leading", "trailing ", " both "} {
+		enc, err := c.encrypt(value)
+		if err != nil {
+			t.Fatal(err)
+		}
+		got, err := c.decrypt(enc)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if got != value {
+			t.Fatalf("decrypt(encrypt(%q)) = %q", value, got)
+		}
+	}
+}

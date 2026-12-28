@@ -155,7 +155,6 @@ func ensurePrivateKeyFile(path string) {
 }
 
 func (c *secretCipher) encrypt(plain string) (string, error) {
-	plain = strings.TrimSpace(plain)
 	if plain == "" {
 		return "", nil
 	}
