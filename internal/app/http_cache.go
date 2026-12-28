@@ -35,6 +35,27 @@ const smallGzipThreshold = 256
 
 var gzipPool = sync.Pool{New: func() any { return gzip.NewWriter(io.Discard) }}
 
+// apiGzipPool uses BestSpeed because API responses are dynamic (no long-lived
+// compression cache), so low latency matters more than a few extra bytes.
+var apiGzipPool = sync.Pool{New: func() any {
+	gw, err := gzip.NewWriterLevel(io.Discard, gzip.BestSpeed)
+	if err != nil {
+		return gzip.NewWriter(io.Discard)
+	}
+	return gw
+}}
+
+func gzipBytesAPI(data []byte) []byte {
+	var buf bytes.Buffer
+	gz := apiGzipPool.Get().(*gzip.Writer)
+	gz.Reset(&buf)
+	_, _ = gz.Write(data)
+	_ = gz.Close()
+	gz.Reset(io.Discard)
+	apiGzipPool.Put(gz)
+	return buf.Bytes()
+}
+
 // gzipCache is a bounded LRU cache for compressed response bodies. Game assets
 // are immutable in practice, so caching the gzip stream avoids re-reading and
 // recompressing large JS/JSON files on every client request.

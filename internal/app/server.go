@@ -442,12 +442,14 @@ func (a *App) gameRouteFromPath(p string) (key, base, rest string, ok bool) {
 
 type localizedResponseWriter struct {
 	http.ResponseWriter
-	locale string
-	status int
-	bytes  int64
+	locale    string
+	status    int
+	bytes     int64
+	wantsGzip bool
 }
 
-func (w *localizedResponseWriter) Locale() string { return w.locale }
+func (w *localizedResponseWriter) Locale() string  { return w.locale }
+func (w *localizedResponseWriter) WantsGzip() bool { return w.wantsGzip }
 
 func (w *localizedResponseWriter) Unwrap() http.ResponseWriter { return w.ResponseWriter }
 
@@ -512,7 +514,7 @@ func (a *App) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	surface := a.requestSurface(r)
 	requestID := randomToken(9)
 	w.Header().Set("X-Request-ID", requestID)
-	lw := &localizedResponseWriter{ResponseWriter: w, locale: requestLocale(r)}
+	lw := &localizedResponseWriter{ResponseWriter: w, locale: requestLocale(r), wantsGzip: acceptsGzip(r)}
 	if a.metrics != nil {
 		a.metrics.requestStarted(surface)
 	}

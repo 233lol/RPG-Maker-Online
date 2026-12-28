@@ -118,7 +118,28 @@ func verifyPassword(password, encoded string) bool {
 	return subtle.ConstantTimeCompare(got, want) == 1
 }
 
+const apiGzipThreshold = 1024
+
 func writeJSON(w http.ResponseWriter, status int, v any) {
+	if gw, ok := w.(interface{ WantsGzip() bool }); ok && gw.WantsGzip() {
+		if data, err := json.Marshal(v); err == nil {
+			data = append(data, '\n')
+			h := w.Header()
+			h.Set("Content-Type", "application/json; charset=utf-8")
+			if len(data) >= apiGzipThreshold {
+				h.Set("Content-Encoding", "gzip")
+				if !strings.Contains(h.Get("Vary"), "Accept-Encoding") {
+					h.Add("Vary", "Accept-Encoding")
+				}
+				w.WriteHeader(status)
+				_, _ = w.Write(gzipBytesAPI(data))
+				return
+			}
+			w.WriteHeader(status)
+			_, _ = w.Write(data)
+			return
+		}
+	}
 	w.Header().Set("Content-Type", "application/json; charset=utf-8")
 	w.WriteHeader(status)
 	_ = json.NewEncoder(w).Encode(v)
