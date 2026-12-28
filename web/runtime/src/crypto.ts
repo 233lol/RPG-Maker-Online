@@ -548,77 +548,93 @@ function sha384(data: Uint8Array): Uint8Array {
   return sha512Core(data, t.h384Hi, t.h384Lo, 48);
 }
 
-const U64 = 0xffffffffffffffffn;
-const SHA3_RC = [
-  0x0000000000000001n,
-  0x0000000000008082n,
-  0x800000000000808an,
-  0x8000000080008000n,
-  0x000000000000808bn,
-  0x0000000080000001n,
-  0x8000000080008081n,
-  0x8000000000008009n,
-  0x000000000000008an,
-  0x0000000000000088n,
-  0x0000000080008009n,
-  0x000000008000000an,
-  0x000000008000808bn,
-  0x800000000000008bn,
-  0x8000000000008089n,
-  0x8000000000008003n,
-  0x8000000000008002n,
-  0x8000000000000080n,
-  0x000000000000800an,
-  0x800000008000000an,
-  0x8000000080008081n,
-  0x8000000000008080n,
-  0x0000000080000001n,
-  0x8000000080008008n,
-];
+const SHA3_RC_HI = new Uint32Array([
+  0x00000000, 0x00000000, 0x80000000, 0x80000000, 0x00000000, 0x00000000, 0x80000000, 0x80000000, 0x00000000, 0x00000000, 0x00000000, 0x00000000,
+  0x00000000, 0x80000000, 0x80000000, 0x80000000, 0x80000000, 0x80000000, 0x00000000, 0x80000000, 0x80000000, 0x80000000, 0x00000000, 0x80000000,
+]);
+const SHA3_RC_LO = new Uint32Array([
+  0x00000001, 0x00008082, 0x0000808a, 0x80008000, 0x0000808b, 0x80000001, 0x80008081, 0x00008009, 0x0000008a, 0x00000088, 0x80008009, 0x8000000a,
+  0x8000808b, 0x0000008b, 0x00008089, 0x00008003, 0x00008002, 0x00000080, 0x0000800a, 0x8000000a, 0x80008081, 0x00008080, 0x80000001, 0x80008008,
+]);
 const SHA3_ROT = [0, 1, 62, 28, 27, 36, 44, 6, 55, 20, 3, 10, 43, 25, 39, 41, 45, 15, 21, 8, 18, 2, 61, 56, 14];
 
-function rotl64(x: bigint, n: number): bigint {
-  if (n === 0) return x & U64;
-  const s = BigInt(n);
-  return ((x << s) | (x >> BigInt(64 - n))) & U64;
+function rotl64Hi(hi: number, lo: number, n: number): number {
+  if (n === 0) return hi;
+  if (n < 32) return ((hi << n) | (lo >>> (32 - n))) >>> 0;
+  if (n === 32) return lo;
+  return ((lo << (n - 32)) | (hi >>> (64 - n))) >>> 0;
 }
 
-function keccakF(state: bigint[]) {
-  const C = new Array<bigint>(5);
-  const D = new Array<bigint>(5);
-  const B = new Array<bigint>(25);
+function rotl64Lo(hi: number, lo: number, n: number): number {
+  if (n === 0) return lo;
+  if (n < 32) return ((lo << n) | (hi >>> (32 - n))) >>> 0;
+  if (n === 32) return hi;
+  return ((hi << (n - 32)) | (lo >>> (64 - n))) >>> 0;
+}
+
+function keccakF(stateHi: Uint32Array, stateLo: Uint32Array) {
+  const CHi = new Uint32Array(5);
+  const CLo = new Uint32Array(5);
+  const DHi = new Uint32Array(5);
+  const DLo = new Uint32Array(5);
+  const BHi = new Uint32Array(25);
+  const BLo = new Uint32Array(25);
   for (let round = 0; round < 24; round++) {
-    for (let x = 0; x < 5; x++) C[x] = state[x] ^ state[x + 5] ^ state[x + 10] ^ state[x + 15] ^ state[x + 20];
-    for (let x = 0; x < 5; x++) D[x] = C[(x + 4) % 5] ^ rotl64(C[(x + 1) % 5], 1);
-    for (let y = 0; y < 5; y++) for (let x = 0; x < 5; x++) state[x + 5 * y] ^= D[x];
+    for (let x = 0; x < 5; x++) {
+      CHi[x] = (stateHi[x] ^ stateHi[x + 5] ^ stateHi[x + 10] ^ stateHi[x + 15] ^ stateHi[x + 20]) >>> 0;
+      CLo[x] = (stateLo[x] ^ stateLo[x + 5] ^ stateLo[x + 10] ^ stateLo[x + 15] ^ stateLo[x + 20]) >>> 0;
+    }
+    for (let x = 0; x < 5; x++) {
+      const nx = (x + 1) % 5;
+      const px = (x + 4) % 5;
+      DHi[x] = (CHi[px] ^ rotl64Hi(CHi[nx], CLo[nx], 1)) >>> 0;
+      DLo[x] = (CLo[px] ^ rotl64Lo(CHi[nx], CLo[nx], 1)) >>> 0;
+    }
     for (let y = 0; y < 5; y++) {
       for (let x = 0; x < 5; x++) {
-        B[y + 5 * ((2 * x + 3 * y) % 5)] = rotl64(state[x + 5 * y], SHA3_ROT[x + 5 * y]);
+        const idx = x + 5 * y;
+        stateHi[idx] = (stateHi[idx] ^ DHi[x]) >>> 0;
+        stateLo[idx] = (stateLo[idx] ^ DLo[x]) >>> 0;
       }
     }
     for (let y = 0; y < 5; y++) {
       for (let x = 0; x < 5; x++) {
-        state[x + 5 * y] = B[x + 5 * y] ^ (~B[((x + 1) % 5) + 5 * y] & U64 & B[((x + 2) % 5) + 5 * y]);
+        const src = x + 5 * y;
+        const dst = y + 5 * ((2 * x + 3 * y) % 5);
+        const rot = SHA3_ROT[src];
+        BHi[dst] = rotl64Hi(stateHi[src], stateLo[src], rot);
+        BLo[dst] = rotl64Lo(stateHi[src], stateLo[src], rot);
       }
     }
-    state[0] ^= SHA3_RC[round];
+    for (let y = 0; y < 5; y++) {
+      for (let x = 0; x < 5; x++) {
+        const idx = x + 5 * y;
+        const next1 = ((x + 1) % 5) + 5 * y;
+        const next2 = ((x + 2) % 5) + 5 * y;
+        stateHi[idx] = (BHi[idx] ^ (~BHi[next1] & BHi[next2])) >>> 0;
+        stateLo[idx] = (BLo[idx] ^ (~BLo[next1] & BLo[next2])) >>> 0;
+      }
+    }
+    stateHi[0] = (stateHi[0] ^ SHA3_RC_HI[round]) >>> 0;
+    stateLo[0] = (stateLo[0] ^ SHA3_RC_LO[round]) >>> 0;
   }
 }
 
 function sha3(data: Uint8Array, rateBytes: number, outLen: number): Uint8Array {
-  const state = new Array<bigint>(25).fill(0n);
+  const stateHi = new Uint32Array(25);
+  const stateLo = new Uint32Array(25);
   const lanes = rateBytes / 8;
-  const absorb = (block: Uint8Array) => {
+  const absorb = (block: Uint8Array, offset: number) => {
     for (let i = 0; i < lanes; i++) {
-      let v = 0n;
-      for (let j = 0; j < 8; j++) v |= BigInt(block[i * 8 + j]) << BigInt(8 * j);
-      state[i] ^= v;
+      const p = offset + i * 8;
+      stateLo[i] = (stateLo[i] ^ (block[p] | (block[p + 1] << 8) | (block[p + 2] << 16) | (block[p + 3] << 24))) >>> 0;
+      stateHi[i] = (stateHi[i] ^ (block[p + 4] | (block[p + 5] << 8) | (block[p + 6] << 16) | (block[p + 7] << 24))) >>> 0;
     }
-    keccakF(state);
+    keccakF(stateHi, stateLo);
   };
   let off = 0;
   while (data.length - off >= rateBytes) {
-    absorb(data.subarray(off, off + rateBytes));
+    absorb(data, off);
     off += rateBytes;
   }
   const finalBlock = new Uint8Array(rateBytes);
@@ -626,10 +642,13 @@ function sha3(data: Uint8Array, rateBytes: number, outLen: number): Uint8Array {
   finalBlock.set(data.subarray(off), 0);
   finalBlock[rem] ^= 0x06;
   finalBlock[rateBytes - 1] ^= 0x80;
-  absorb(finalBlock);
+  absorb(finalBlock, 0);
   const out = new Uint8Array(outLen);
   for (let i = 0; i < outLen; i++) {
-    out[i] = Number((state[Math.floor(i / 8)] >> BigInt(8 * (i % 8))) & 0xffn);
+    const lane = Math.floor(i / 8);
+    const byte = i % 8;
+    const word = byte < 4 ? stateLo[lane] : stateHi[lane];
+    out[i] = (word >>> ((byte % 4) * 8)) & 0xff;
   }
   return out;
 }
