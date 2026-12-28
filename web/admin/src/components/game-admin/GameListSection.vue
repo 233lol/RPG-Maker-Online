@@ -765,6 +765,7 @@ defineExpose({ reload: loadGames });
           <el-switch
             :model-value="row.enabled"
             :loading="busyId === row.id"
+            :aria-label="`${t('启用')} ${row.name}`"
             @change="(v: string | number | boolean) => toggleEnabled(row, Boolean(v))"
           />
         </template>

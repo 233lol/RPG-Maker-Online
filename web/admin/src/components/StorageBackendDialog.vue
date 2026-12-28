@@ -192,7 +192,7 @@ async function saveBackend() {
         </el-form-item>
       </div>
       <el-form-item :label="t('启用')">
-        <el-switch v-model="form.enabled" />
+        <el-switch v-model="form.enabled" :aria-label="t('启用')" />
       </el-form-item>
 
       <template v-if="form.kind === 's3'">

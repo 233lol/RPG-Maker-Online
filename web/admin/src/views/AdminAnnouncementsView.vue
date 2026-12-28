@@ -201,6 +201,7 @@ async function removeAnnouncement(a: Announcement) {
             <el-switch
               :model-value="row.active"
               :loading="busyId === row.id"
+              :aria-label="`${t('启用')} ${row.title}`"
               @change="(v: string | number | boolean) => toggleActive(row, Boolean(v))"
             />
           </template>
@@ -255,7 +256,7 @@ async function removeAnnouncement(a: Announcement) {
           />
         </el-form-item>
         <el-form-item :label="t('启用')">
-          <el-switch v-model="form.active" />
+          <el-switch v-model="form.active" :aria-label="t('启用')" />
           <span class="form-hint">{{ t("停用后玩家界面不再显示，但仍保留在管理列表中。") }}</span>
         </el-form-item>
       </el-form>

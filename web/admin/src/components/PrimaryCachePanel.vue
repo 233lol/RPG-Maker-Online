@@ -151,7 +151,7 @@ watch(
       <div class="cache-settings">
         <div class="cache-setting">
           <label>{{ t("自动缓存") }}</label>
-          <el-switch v-model="autoCache" />
+          <el-switch v-model="autoCache" :aria-label="t('自动缓存')" />
           <span class="cache-setting-hint">{{ t("访问游戏文件时自动写入本地缓存") }}</span>
         </div>
         <div class="cache-setting">

@@ -245,6 +245,7 @@ async function forceLogout(u: User) {
               :model-value="row.role"
               size="small"
               style="width: 104px"
+              :aria-label="`${t('角色')} ${row.username}`"
               :disabled="row.id === auth.user?.id || row.id === 1 || busyId === row.id"
               @change="(v: string) => changeRole(row, v)"
             >
