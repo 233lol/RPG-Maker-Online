@@ -196,3 +196,28 @@ func (e *testEnv) appUserID(t *testing.T) int64 {
 	}
 	return u.ID
 }
+
+func TestBatchGameAvailabilityValidationIsAtomicPrefix(t *testing.T) {
+	env := newTestEnv(t)
+	env.setupAndRegister()
+	before, err := env.store.GetGame(env.game.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	res := env.request(http.MethodPost, "localhost", "/api/v1/admin/games/batch",
+		jsonBody(t, map[string]any{
+			"ids": []int64{env.game.ID}, "enabled": false, "tags_add": "should-not-apply",
+			"available_from": 200, "available_until": 100,
+		}), []*http.Cookie{env.cookie}, extraJSONHeaders)
+	if res.StatusCode != 400 {
+		t.Fatalf("invalid availability status=%d body=%s", res.StatusCode, readBody(t, res))
+	}
+	res.Body.Close()
+	after, err := env.store.GetGame(env.game.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if after.Enabled != before.Enabled || after.Tags != before.Tags {
+		t.Fatalf("partial batch update applied: before=%+v after=%+v", before, after)
+	}
+}

@@ -723,6 +723,25 @@ func (a *App) handleAdminBatchGames(w http.ResponseWriter, r *http.Request, admi
 		writeError(w, 400, "无效的开放时间范围")
 		return
 	}
+	if req.AvailableFrom != nil || req.AvailableUntil != nil {
+		for _, id := range req.IDs {
+			target, err := a.store.GetGame(id)
+			if err != nil {
+				continue
+			}
+			cfg := parseRuntimeConfig(target.RuntimeConfig)
+			if req.AvailableFrom != nil {
+				cfg.AvailableFrom = *req.AvailableFrom
+			}
+			if req.AvailableUntil != nil {
+				cfg.AvailableUntil = *req.AvailableUntil
+			}
+			if cfg.AvailableFrom > 0 && cfg.AvailableUntil > 0 && cfg.AvailableUntil <= cfg.AvailableFrom {
+				writeError(w, 400, "无效的开放时间范围")
+				return
+			}
+		}
+	}
 	coverAction := strings.ToLower(strings.TrimSpace(req.CoverAction))
 	if coverAction != "" && coverAction != "clear" && coverAction != "fill" && coverAction != "crop" {
 		writeError(w, 400, "无效的封面操作")
