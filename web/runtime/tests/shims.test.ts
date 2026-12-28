@@ -295,3 +295,22 @@ test("crypto.randomInt supports callback signatures", async () => {
     /RangeError/
   );
 });
+
+test("stream shim propagates pipeline errors and decodes split UTF-8", async () => {
+  const a = new PassThrough();
+  const b = new PassThrough();
+  const p = pipeline(a, b);
+  a.destroy(new Error("stream boom"));
+  await assert.rejects(p, /stream boom/);
+
+  const r = new Readable();
+  r.setEncoding("utf8");
+  const chars: string[] = [];
+  r.on("data", (c: any) => chars.push(String(c)));
+  const bytes = Buffer.from("你好世界");
+  r.push(bytes.subarray(0, 2));
+  r.push(bytes.subarray(2, 5));
+  r.push(bytes.subarray(5));
+  r.push(null);
+  assert.equal(chars.join(""), "你好世界");
+});

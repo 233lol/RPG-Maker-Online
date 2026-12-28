@@ -1,4 +1,5 @@
 // Minimal Node.js "stream" shim for plugins that require("stream").
+import { NodeStringDecoder } from "./nw_shims";
 
 type Listener = (...args: any[]) => void;
 
@@ -102,6 +103,7 @@ export class Readable extends Stream {
   private paused = false;
   private ended = false;
   private encoding: string | null = null;
+  private decoder: NodeStringDecoder | null = null;
   private needRead = false;
 
   constructor(options?: any) {
@@ -114,6 +116,7 @@ export class Readable extends Stream {
 
   setEncoding(enc: string) {
     this.encoding = enc;
+    this.decoder = new NodeStringDecoder(enc);
     return this;
   }
 
@@ -129,14 +132,21 @@ export class Readable extends Stream {
   push(chunk: any): boolean {
     if (this.destroyed) return false;
     if (chunk === null) {
+      if (this.decoder) {
+        const tail = this.decoder.end();
+        if (tail) this.buffer.push(tail);
+      }
       this.ended = true;
       this.pump();
       return false;
     }
     let data = chunk;
     if (this.encoding && chunk instanceof Uint8Array) {
-      const { Buffer } = requireBuffer();
-      data = Buffer.from(chunk).toString(this.encoding as any);
+      if (this.decoder) data = this.decoder.write(chunk);
+      else {
+        const { Buffer } = requireBuffer();
+        data = Buffer.from(chunk).toString(this.encoding as any);
+      }
     }
     this.buffer.push(data);
     if (this.flowing) this.pump();
@@ -528,6 +538,7 @@ export class PassThrough extends Transform {}
 
 export function finished(stream: any, callback: (err?: Error | null) => void) {
   let done = false;
+  let ended = false;
   const finish = (err?: Error | null) => {
     if (done) return;
     done = true;
@@ -537,10 +548,21 @@ export function finished(stream: any, callback: (err?: Error | null) => void) {
     queueMicrotask(() => finish(null));
     return () => {};
   }
+  const onEnd = () => {
+    ended = true;
+    finish(null);
+  };
   stream.on("error", (err: Error) => finish(err));
-  stream.on("finish", () => finish(null));
-  stream.on("end", () => finish(null));
-  stream.on("close", () => finish(null));
+  stream.on("finish", onEnd);
+  stream.on("end", onEnd);
+  stream.on("close", () => {
+    if (ended) finish(null);
+    else {
+      const err = new Error("Premature close") as Error & { code?: string };
+      err.code = "ERR_STREAM_PREMATURE_CLOSE";
+      finish(err);
+    }
+  });
   return () => {
     done = true;
   };
@@ -548,30 +570,63 @@ export function finished(stream: any, callback: (err?: Error | null) => void) {
 
 export function pipeline(...args: any[]) {
   const callback = typeof args[args.length - 1] === "function" ? args.pop() : null;
-  const streams = args;
-  if (!streams.length) {
-    callback?.(null);
-    return callback ? undefined : Promise.resolve();
-  }
-  for (let i = 0; i < streams.length - 1; i++) {
-    const src = streams[i];
-    const dest = streams[i + 1];
-    if (src && typeof src.pipe === "function") src.pipe(dest);
-  }
-  const last = streams[streams.length - 1];
-  const cleanup = finished(last, (err) => {
-    if (callback) callback(err ?? null);
-  });
-  if (!callback) {
-    return new Promise<void>((resolve, reject) => {
-      finished(last, (err) => {
-        cleanup();
+  const streams = args.filter(Boolean);
+  const promise = new Promise<void>((resolve, reject) => {
+    let settled = false;
+    const cleanups: Array<() => void> = [];
+    const finish = (err?: Error | null) => {
+      if (settled) return;
+      settled = true;
+      for (const cleanup of cleanups.splice(0)) {
+        try {
+          cleanup();
+        } catch {
+          /* ignore */
+        }
+      }
+      if (err) {
+        for (const s of streams) {
+          if (s && typeof s.destroy === "function" && !s.destroyed) {
+            try {
+              s.destroy(err);
+            } catch {
+              /* ignore */
+            }
+          }
+        }
+      }
+      if (callback) callback(err ?? null);
+      if (!callback) {
         if (err) reject(err);
         else resolve();
+      } else resolve();
+    };
+    if (!streams.length) {
+      queueMicrotask(() => finish(null));
+      return;
+    }
+    for (const s of streams) {
+      if (!s || typeof s.on !== "function") continue;
+      const onErr = (err: Error) => finish(err);
+      s.on("error", onErr);
+      cleanups.push(() => {
+        if (typeof s.off === "function") s.off("error", onErr);
+        else if (typeof s.removeListener === "function") s.removeListener("error", onErr);
       });
-    });
-  }
-  return undefined;
+    }
+    for (let i = 0; i < streams.length - 1; i++) {
+      const src = streams[i];
+      const dest = streams[i + 1];
+      if (src && typeof src.pipe === "function") src.pipe(dest);
+    }
+    const last = streams[streams.length - 1];
+    cleanups.push(
+      finished(last, (err) => {
+        finish(err);
+      })
+    );
+  });
+  return callback ? undefined : promise;
 }
 
 export const promises = { finished, pipeline };
