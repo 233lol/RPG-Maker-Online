@@ -280,6 +280,7 @@ class ClientRequest extends MiniEmitter implements ClientRequestLike {
     if (this.ended) return;
     this.ended = true;
     this.emit("finish");
+    if (this.aborted) return;
     void this.send();
   }
   abort() {
@@ -299,16 +300,14 @@ class ClientRequest extends MiniEmitter implements ClientRequestLike {
     return this;
   }
   private async send() {
+    if (this.aborted) return;
     this.controller = typeof AbortController !== "undefined" ? new AbortController() : null;
     let timer: any = null;
-    if (this.timeoutMs > 0 && this.controller) {
+    if (this.timeoutMs > 0) {
       timer = setTimeout(() => {
+        // Node ClientRequest only emits "timeout"; the caller decides whether
+        // to abort/retry the request.
         this.emit("timeout");
-        try {
-          this.controller?.abort();
-        } catch {
-          /* ignore */
-        }
       }, this.timeoutMs);
     }
     try {

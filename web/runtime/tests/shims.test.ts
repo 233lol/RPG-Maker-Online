@@ -314,3 +314,46 @@ test("stream shim propagates pipeline errors and decodes split UTF-8", async () 
   r.push(null);
   assert.equal(chars.join(""), "你好世界");
 });
+
+test("ClientRequest abort before end skips fetch and timeout does not abort", async () => {
+  const prevFetch = (globalThis as any).fetch;
+  let calls = 0;
+  (globalThis as any).fetch = async () => {
+    calls++;
+    return { ok: true, status: 200, statusText: "OK", headers: { forEach() {} }, arrayBuffer: async () => new ArrayBuffer(0) };
+  };
+  try {
+    const req = httpShim.request("http://example.com/abort", { method: "GET" });
+    req.on("error", () => {});
+    req.abort();
+    req.end();
+    await new Promise((r) => setTimeout(r, 10));
+    assert.equal(calls, 0);
+  } finally {
+    if (prevFetch === undefined) delete (globalThis as any).fetch;
+    else (globalThis as any).fetch = prevFetch;
+  }
+
+  let captured: any;
+  (globalThis as any).fetch = async (_url: string, init: any) => {
+    captured = init;
+    return await new Promise((_resolve, reject) => {
+      init?.signal?.addEventListener("abort", () => reject(new Error("Aborted")));
+    });
+  };
+  try {
+    const req = httpShim.request("http://example.com/slow", { method: "GET" });
+    let errors = 0;
+    req.on("error", () => errors++);
+    const timedOut = new Promise<void>((resolve) => req.setTimeout(10, resolve));
+    req.end();
+    await timedOut;
+    assert.equal(captured?.signal?.aborted, false);
+    req.abort();
+    await new Promise((r) => setTimeout(r, 10));
+    assert.equal(errors, 0);
+  } finally {
+    if (prevFetch === undefined) delete (globalThis as any).fetch;
+    else (globalThis as any).fetch = prevFetch;
+  }
+});
