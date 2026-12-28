@@ -355,7 +355,7 @@ func (s *Store) PutSaveFile(userID, gameID int64, name string, data []byte, sha 
 			if err := checkQuota(tx, userID, gameID, 0, int64(len(data))); err != nil {
 				return err
 			}
-			if err := putBlobTx(tx, sha, data); err != nil {
+			if err := s.putBlobTx(tx, sha, data); err != nil {
 				return err
 			}
 			newVersion := int64(1)
@@ -377,7 +377,7 @@ func (s *Store) PutSaveFile(userID, gameID int64, name string, data []byte, sha 
 			if err := checkQuota(tx, userID, gameID, id, int64(len(data))); err != nil {
 				return err
 			}
-			if err := putBlobTx(tx, sha, data); err != nil {
+			if err := s.putBlobTx(tx, sha, data); err != nil {
 				return err
 			}
 			newVersion := version + 1
@@ -615,7 +615,7 @@ func (s *Store) ManagerPutSave(userID, gameID int64, name string, data []byte, s
 			if err := checkQuota(tx, userID, gameID, 0, int64(len(data))); err != nil {
 				return err
 			}
-			if err := putBlobTx(tx, sha, data); err != nil {
+			if err := s.putBlobTx(tx, sha, data); err != nil {
 				return err
 			}
 			version = 1
@@ -629,7 +629,7 @@ func (s *Store) ManagerPutSave(userID, gameID int64, name string, data []byte, s
 			if err := checkQuota(tx, userID, gameID, id, int64(len(data))); err != nil {
 				return err
 			}
-			if err := putBlobTx(tx, sha, data); err != nil {
+			if err := s.putBlobTx(tx, sha, data); err != nil {
 				return err
 			}
 			version++

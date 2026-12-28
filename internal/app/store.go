@@ -388,6 +388,7 @@ const (
 	lockScopeUser   int64 = 1
 	lockScopeGame   int64 = 2
 	lockScopeAccess int64 = 3
+	lockScopeBlob   int64 = 4
 )
 
 // advisoryLockKey packs a scope and a positive resource id into one 64-bit
@@ -419,6 +420,26 @@ func (s *Store) lockGameTx(tx *sql.Tx, gameID int64) error {
 // membership and game access policy changes.
 func (s *Store) lockAccessTx(tx *sql.Tx) error {
 	return s.lockTx(tx, lockScopeAccess, 0)
+}
+
+// Blob writers take a shared advisory lock, while orphan cleanup takes it
+// exclusively. That lets save writes for different users run in parallel while
+// preventing cleanup from deleting a blob a concurrent writer just injected or
+// is about to reference.
+func (s *Store) lockBlobSharedTx(tx *sql.Tx) error {
+	if !s.isPostgres() {
+		return nil
+	}
+	_, err := tx.Exec(`SELECT pg_advisory_xact_lock_shared(?)`, advisoryLockKey(lockScopeBlob, 0))
+	return err
+}
+
+func (s *Store) lockBlobExclusiveTx(tx *sql.Tx) error {
+	if !s.isPostgres() {
+		return nil
+	}
+	_, err := tx.Exec(`SELECT pg_advisory_xact_lock(?)`, advisoryLockKey(lockScopeBlob, 0))
+	return err
 }
 
 // setBootInvalidator registers the callback used to drop cached boot payloads.
@@ -535,19 +556,28 @@ func (s *Store) BackupTo(path string) error {
 
 // putBlobTx stores content once per SHA-256. data may be truncated to zero
 // bytes in the referring row; read paths join save_blobs by sha256.
-func putBlobTx(tx *sql.Tx, sha string, data []byte) error {
+func (s *Store) putBlobTx(tx *sql.Tx, sha string, data []byte) error {
+	if err := s.lockBlobSharedTx(tx); err != nil {
+		return err
+	}
 	_, err := tx.Exec(`INSERT INTO save_blobs(sha256,data,size) VALUES(?,?,?) ON CONFLICT(sha256) DO NOTHING`, sha, data, len(data))
 	return err
 }
 
 // CleanupOrphanBlobs removes content blobs no longer referenced by any save,
-// revision or snapshot. It runs opportunistically after deletions.
+// revision or snapshot. It runs opportunistically after deletions and shares a
+// lock with putBlobTx so concurrent writers cannot race its reference check.
 func (s *Store) CleanupOrphanBlobs() error {
-	_, err := s.db.Exec(`DELETE FROM save_blobs WHERE
-		NOT EXISTS(SELECT 1 FROM save_files f WHERE f.sha256=save_blobs.sha256)
-		AND NOT EXISTS(SELECT 1 FROM save_revisions r WHERE r.sha256=save_blobs.sha256)
-		AND NOT EXISTS(SELECT 1 FROM save_snapshot_files sf WHERE sf.sha256=save_blobs.sha256)`)
-	return err
+	return s.withTx(func(tx *sql.Tx) error {
+		if err := s.lockBlobExclusiveTx(tx); err != nil {
+			return err
+		}
+		_, err := tx.Exec(`DELETE FROM save_blobs WHERE
+			NOT EXISTS(SELECT 1 FROM save_files f WHERE f.sha256=save_blobs.sha256)
+			AND NOT EXISTS(SELECT 1 FROM save_revisions r WHERE r.sha256=save_blobs.sha256)
+			AND NOT EXISTS(SELECT 1 FROM save_snapshot_files sf WHERE sf.sha256=save_blobs.sha256)`)
+		return err
+	})
 }
 
 func now() int64 { return time.Now().Unix() }

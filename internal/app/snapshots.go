@@ -240,7 +240,7 @@ func (s *Store) ImportSnapshot(userID, gameID int64, name, note string, files []
 			return err
 		}
 		for _, f := range prepared {
-			if err := putBlobTx(tx, f.sha, f.data); err != nil {
+			if err := s.putBlobTx(tx, f.sha, f.data); err != nil {
 				return err
 			}
 			if _, err := tx.Exec(`INSERT INTO save_snapshot_files(snapshot_id,name,size,sha256,version) VALUES(?,?,?,?,?)`,
