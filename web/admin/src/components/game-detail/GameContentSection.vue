@@ -369,9 +369,9 @@ watch(
         </li>
       </ul>
     </div>
-    <div v-else-if="error" class="content-state error">{{ error }}</div>
+    <div v-if="error" class="content-state error">{{ error }}</div>
     <div v-else-if="loading" class="content-state">{{ t("正在读取…") }}</div>
-    <div v-else class="content-state">{{ t("还没有记录过内容版本，点击“检查更新”创建基线。") }}</div>
+    <div v-else-if="!versions.length" class="content-state">{{ t("还没有记录过内容版本，点击“检查更新”创建基线。") }}</div>
 
     <div v-if="backups.length" class="backup-block">
       <h4>{{ t("压缩包备份") }}</h4>
