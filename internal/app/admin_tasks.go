@@ -221,11 +221,16 @@ func (a *App) handleAdminTasks(w http.ResponseWriter, r *http.Request, rest stri
 		canceled = a.cancelArchiveUploadJob(taskID)
 	case "pack":
 		gameID, err := strconv.ParseInt(taskID, 10, 64)
-		if err != nil || gameID <= 0 {
+		if err != nil || gameID <= 0 || len(parts) < 3 {
 			writeError(w, 400, "无效的任务 ID")
 			return
 		}
-		canceled = a.cancelPackJob(gameID)
+		startedAt, err := strconv.ParseInt(parts[2], 10, 64)
+		if err != nil || startedAt <= 0 {
+			writeError(w, 400, "无效的任务 ID")
+			return
+		}
+		canceled = a.cancelPackJobAt(gameID, startedAt)
 	case "health":
 		writeError(w, 400, "该任务不支持取消")
 		return

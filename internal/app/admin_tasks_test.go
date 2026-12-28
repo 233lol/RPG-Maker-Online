@@ -89,6 +89,18 @@ func TestAdminUnifiedTaskCenter(t *testing.T) {
 		t.Fatalf("scan status after cancel = %s", got.Status)
 	}
 
+	// A stale pack task ID must not cancel the currently running job.
+	res = env.request(http.MethodDelete, "localhost", "/api/v1/admin/tasks/pack:2:999", nil, []*http.Cookie{env.cookie}, extraJSONHeaders)
+	if res.StatusCode != 409 {
+		t.Fatalf("stale pack task cancel status=%d body=%s", res.StatusCode, readBody(t, res))
+	}
+	res.Body.Close()
+	select {
+	case <-packCtx.Done():
+		t.Fatal("stale pack task canceled current job")
+	default:
+	}
+
 	// Cancel a running pack job through its context.
 	res = env.request(http.MethodDelete, "localhost", "/api/v1/admin/tasks/pack:2:300", nil, []*http.Cookie{env.cookie}, extraJSONHeaders)
 	if res.StatusCode != 200 {

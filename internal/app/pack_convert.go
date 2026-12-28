@@ -143,6 +143,20 @@ func (a *App) cancelPackJob(gameID int64) bool {
 	return job.cancelJob()
 }
 
+func (a *App) cancelPackJobAt(gameID, startedAt int64) bool {
+	a.packMu.Lock()
+	job := a.packJobs[gameID]
+	a.packMu.Unlock()
+	if job == nil {
+		return false
+	}
+	snap := job.snapshot()
+	if snap.Status != "running" || snap.StartedAt != startedAt {
+		return false
+	}
+	return job.cancelJob()
+}
+
 // packDelivery describes where the freshly built .rmopk file is stored and how
 // the game row is switched after the build succeeds. Sources are never
 // modified or removed.
