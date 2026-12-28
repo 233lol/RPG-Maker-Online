@@ -4,7 +4,6 @@ import { useRoute, useRouter } from "vue-router";
 import { ElMessage, ElMessageBox } from "element-plus";
 import { ArrowLeft, Calendar, Clock, Download, Files, Refresh, Warning } from "@element-plus/icons-vue";
 import { api } from "../api";
-import { usePagination } from "../pagination";
 import type { SaveMeta, Snapshot } from "../types";
 import { t } from "../i18n";
 import { formatBytes, formatDateTime, formatDuration } from "../format";
@@ -45,6 +44,14 @@ interface SaveListView {
   save_bytes: number;
   playtime_seconds: number;
   last_played_at: number | null;
+  saves_paged?: boolean;
+  saves_total?: number;
+  saves_page?: number;
+  saves_page_size?: number;
+  snapshots_paged?: boolean;
+  snapshots_total?: number;
+  snapshots_page?: number;
+  snapshots_page_size?: number;
 }
 
 const route = useRoute();
@@ -66,9 +73,15 @@ let gamesSeq = 0;
 let detailSeq = 0;
 
 const saves = computed(() => detail.value?.saves || []);
-const { page: savePage, pageSize: savePageSize, total: saveTotal, paged: pagedSaves } = usePagination(saves, 50);
 const allSnapshots = computed(() => detail.value?.snapshots || []);
-const { page: snapPage, pageSize: snapPageSize, total: snapTotal, paged: pagedSnapshots } = usePagination(allSnapshots, 50);
+const savePage = ref(1);
+const savePageSize = ref(50);
+const saveTotal = ref(0);
+const snapPage = ref(1);
+const snapPageSize = ref(50);
+const snapTotal = ref(0);
+const pagedSaves = computed(() => saves.value);
+const pagedSnapshots = computed(() => allSnapshots.value);
 
 const historyVisible = ref(false);
 const historyTarget = ref<SaveMeta | null>(null);
@@ -96,6 +109,8 @@ function resetGameState() {
   selectedLockedSnaps.value = 0;
   savePage.value = 1;
   snapPage.value = 1;
+  saveTotal.value = 0;
+  snapTotal.value = 0;
   saveTable.value?.clearSelection();
   snapTable.value?.clearSelection();
   resetHistory();
@@ -134,9 +149,21 @@ async function loadDetail() {
   detailLoading.value = true;
   detailError.value = "";
   try {
-    const res = await api<SaveListView>(`/admin/users/${uid}/games/${id}/saves`);
+    const params = new URLSearchParams({
+      saves_page: String(savePage.value),
+      saves_page_size: String(savePageSize.value),
+      snapshots_page: String(snapPage.value),
+      snapshots_page_size: String(snapPageSize.value),
+    });
+    const res = await api<SaveListView>(`/admin/users/${uid}/games/${id}/saves?${params.toString()}`);
     if (seq !== detailSeq || gameId.value !== id) return;
     detail.value = res;
+    saveTotal.value = typeof res.saves_total === "number" ? res.saves_total : res.saves.length;
+    snapTotal.value = typeof res.snapshots_total === "number" ? res.snapshots_total : res.snapshots.length;
+    if (typeof res.saves_page === "number" && res.saves_page > 0) savePage.value = res.saves_page;
+    if (typeof res.saves_page_size === "number" && res.saves_page_size > 0) savePageSize.value = res.saves_page_size;
+    if (typeof res.snapshots_page === "number" && res.snapshots_page > 0) snapPage.value = res.snapshots_page;
+    if (typeof res.snapshots_page_size === "number" && res.snapshots_page_size > 0) snapPageSize.value = res.snapshots_page_size;
   } catch (e: any) {
     if (seq !== detailSeq || gameId.value !== id) return;
     detailError.value = e?.message || t("读取存档列表失败");
@@ -144,6 +171,37 @@ async function loadDetail() {
   } finally {
     if (seq === detailSeq) detailLoading.value = false;
   }
+}
+
+function onSavePageChange(next: number) {
+  if (next === savePage.value) return;
+  savePage.value = next;
+  selectedSaveIds.value = [];
+  saveTable.value?.clearSelection();
+  void loadDetail();
+}
+
+function onSavePageSizeChange(size: number) {
+  if (size === savePageSize.value) return;
+  savePageSize.value = size;
+  savePage.value = 1;
+  void loadDetail();
+}
+
+function onSnapPageChange(next: number) {
+  if (next === snapPage.value) return;
+  snapPage.value = next;
+  selectedSnapIds.value = [];
+  selectedLockedSnaps.value = 0;
+  snapTable.value?.clearSelection();
+  void loadDetail();
+}
+
+function onSnapPageSizeChange(size: number) {
+  if (size === snapPageSize.value) return;
+  snapPageSize.value = size;
+  snapPage.value = 1;
+  void loadDetail();
 }
 
 function onGameChange() {
@@ -498,13 +556,15 @@ onMounted(() => void loadGames(true));
           </el-table>
           <div v-if="saveTotal > 20" class="table-pager">
             <el-pagination
-              v-model:current-page="savePage"
-              v-model:page-size="savePageSize"
+              :current-page="savePage"
+              :page-size="savePageSize"
               :total="saveTotal"
               :page-sizes="[20, 50, 100, 200]"
               layout="total, sizes, prev, pager, next"
               background
               small
+              @current-change="onSavePageChange"
+              @size-change="onSavePageSizeChange"
             />
           </div>
           <div v-if="!detail.saves.length && detailLoading" class="empty-inline">{{ t("正在读取…") }}</div>
@@ -514,7 +574,7 @@ onMounted(() => void loadGames(true));
         <section class="panel panel-pad">
           <div class="section-head">
             <div>
-              <h2>{{ t("存档快照（{n} / {limit}）", { n: detail.snapshots.length, limit: detail.snapshot_limit }) }}</h2>
+              <h2>{{ t("存档快照（{n} / {limit}）", { n: snapTotal, limit: detail.snapshot_limit }) }}</h2>
               <p v-if="detail.auto_snapshot_max_bytes">
                 {{
                   t("自动快照总大小上限：{size}；超出时优先清理最旧的未锁定自动快照，始终保留最近一次自动快照。", {
@@ -568,13 +628,15 @@ onMounted(() => void loadGames(true));
           </el-table>
           <div v-if="snapTotal > 20" class="table-pager">
             <el-pagination
-              v-model:current-page="snapPage"
-              v-model:page-size="snapPageSize"
+              :current-page="snapPage"
+              :page-size="snapPageSize"
               :total="snapTotal"
               :page-sizes="[20, 50, 100, 200]"
               layout="total, sizes, prev, pager, next"
               background
               small
+              @current-change="onSnapPageChange"
+              @size-change="onSnapPageSizeChange"
             />
           </div>
           <div v-if="!detail.snapshots.length" class="empty-inline">{{ t("该用户在这个游戏下还没有快照。") }}</div>

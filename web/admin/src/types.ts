@@ -625,6 +625,16 @@ export interface GameDetail {
   status_updated_at?: number;
   saves: SaveMeta[];
   snapshots: Snapshot[];
+  saves_paged?: boolean;
+  saves_total?: number;
+  saves_page?: number;
+  saves_page_size?: number;
+  snapshots_paged?: boolean;
+  snapshots_total?: number;
+  snapshots_page?: number;
+  snapshots_page_size?: number;
+  saves_active_count?: number;
+  saves_active_bytes?: number;
   snapshot_limit: number;
   auto_snapshot_max_bytes?: number;
   history_file_max_bytes?: number;

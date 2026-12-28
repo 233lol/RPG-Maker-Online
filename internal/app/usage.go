@@ -2,6 +2,7 @@ package app
 
 import (
 	"net/http"
+	"strings"
 )
 
 // StorageUsage is the full-lifecycle per-user storage breakdown. Bytes are
@@ -45,6 +46,86 @@ func (s *Store) UserStorageUsage(userID int64) (StorageUsage, error) {
 	}
 	u.finalize()
 	return u, nil
+}
+
+// MapUserStorageUsageForIDs is the paginated variant of MapUserStorageUsage:
+// it only scans rows belonging to the requested user IDs.
+func (s *Store) MapUserStorageUsageForIDs(ids []int64) (map[int64]StorageUsage, error) {
+	out := map[int64]StorageUsage{}
+	if len(ids) == 0 {
+		return out, nil
+	}
+	const chunkSize = 500
+	for start := 0; start < len(ids); start += chunkSize {
+		end := start + chunkSize
+		if end > len(ids) {
+			end = len(ids)
+		}
+		chunk := ids[start:end]
+		placeholders := make([]string, len(chunk))
+		args := make([]any, len(chunk))
+		for i, id := range chunk {
+			placeholders[i] = "?"
+			args[i] = id
+		}
+		in := strings.Join(placeholders, ",")
+		run := func(q string, apply func(id, count, bytes int64)) error {
+			rows, err := s.rdb().Query(q, args...)
+			if err != nil {
+				return err
+			}
+			defer rows.Close()
+			for rows.Next() {
+				var id, count, bytes int64
+				if err := rows.Scan(&id, &count, &bytes); err != nil {
+					return err
+				}
+				apply(id, count, bytes)
+			}
+			return rows.Err()
+		}
+		if err := run(`SELECT user_id, COUNT(*), COALESCE(SUM(size),0) FROM save_files
+			WHERE deleted_at IS NULL AND user_id IN (`+in+`) GROUP BY user_id`,
+			func(id, count, bytes int64) {
+				u := out[id]
+				u.SaveCount, u.SaveBytes = count, bytes
+				out[id] = u
+			}); err != nil {
+			return nil, err
+		}
+		if err := run(`SELECT f.user_id, COUNT(*), COALESCE(SUM(r.size),0) FROM save_revisions r
+			JOIN save_files f ON f.id=r.save_file_id WHERE f.user_id IN (`+in+`) GROUP BY f.user_id`,
+			func(id, count, bytes int64) {
+				u := out[id]
+				u.RevisionCount, u.RevisionBytes = count, bytes
+				out[id] = u
+			}); err != nil {
+			return nil, err
+		}
+		if err := run(`SELECT user_id, COUNT(*), COALESCE(SUM(total_size),0) FROM save_snapshots
+			WHERE user_id IN (`+in+`) GROUP BY user_id`,
+			func(id, count, bytes int64) {
+				u := out[id]
+				u.SnapshotCount, u.SnapshotBytes = count, bytes
+				out[id] = u
+			}); err != nil {
+			return nil, err
+		}
+		if err := run(`SELECT user_id, COUNT(*), COALESCE(SUM(`+s.storageValueBytesExpr()+`),0) FROM game_storage
+			WHERE user_id IN (`+in+`) GROUP BY user_id`,
+			func(id, count, bytes int64) {
+				u := out[id]
+				u.PluginCount, u.PluginBytes = count, bytes
+				out[id] = u
+			}); err != nil {
+			return nil, err
+		}
+	}
+	for id, u := range out {
+		u.finalize()
+		out[id] = u
+	}
+	return out, nil
 }
 
 // MapUserStorageUsage returns full-lifecycle storage breakdowns for all users.

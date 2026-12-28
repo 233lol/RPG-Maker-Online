@@ -31,7 +31,8 @@ const heroTags = computed(() => {
 });
 
 const activeSaves = computed(() => (props.detail.saves || []).filter((s) => !s.deleted));
-const totalBytes = computed(() => activeSaves.value.reduce((sum, s) => sum + s.size, 0));
+const activeSaveCount = computed(() => props.detail.saves_active_count ?? activeSaves.value.length);
+const totalBytes = computed(() => props.detail.saves_active_bytes ?? activeSaves.value.reduce((sum, s) => sum + s.size, 0));
 
 function onStatusChange(status: string) {
   emit("set-status", status);
@@ -181,7 +182,7 @@ watch(
         ><el-icon><Files /></el-icon
       ></span>
       <div>
-        <div class="stat-value">{{ activeSaves.length }}</div>
+        <div class="stat-value">{{ activeSaveCount }}</div>
         <div class="stat-label">{{ t("云端存档文件") }}</div>
       </div>
     </div>

@@ -14,6 +14,9 @@ import UserQuotaDialog from "../components/admin-users/UserQuotaDialog.vue";
 import UserResetPasswordDialog from "../components/admin-users/UserResetPasswordDialog.vue";
 
 const users = ref<User[]>([]);
+const page = ref(1);
+const pageSize = ref(50);
+const total = ref(0);
 const router = useRouter();
 const loading = ref(false);
 const error = ref("");
@@ -50,13 +53,39 @@ async function load(silent = false) {
   if (!silent) loading.value = true;
   error.value = "";
   try {
-    const res = await api<{ users: User[] }>("/admin/users");
+    const params = new URLSearchParams({ page: String(page.value), page_size: String(pageSize.value) });
+    const res = await api<{ users: User[]; total?: number; page?: number; page_size?: number }>(
+      `/admin/users?${params.toString()}`
+    );
+    if (res.users.length === 0 && (res.total || 0) > 0 && page.value > 1) {
+      page.value = Math.max(1, Math.ceil((res.total || 0) / pageSize.value));
+      await load(silent);
+      return;
+    }
     users.value = res.users;
+    total.value = typeof res.total === "number" ? res.total : res.users.length;
+    if (typeof res.page === "number" && res.page > 0) page.value = res.page;
+    if (typeof res.page_size === "number" && res.page_size > 0) pageSize.value = res.page_size;
   } catch (e: any) {
     error.value = e?.message || t("读取用户列表失败");
   } finally {
     loading.value = false;
   }
+}
+
+function onPageChange(next: number) {
+  if (next === page.value) return;
+  page.value = next;
+  selectedUserIds.value = [];
+  void load(true);
+}
+
+function onPageSizeChange(size: number) {
+  if (size === pageSize.value) return;
+  pageSize.value = size;
+  page.value = 1;
+  selectedUserIds.value = [];
+  void load(true);
 }
 
 onMounted(() => void load());
@@ -331,6 +360,19 @@ async function forceLogout(u: User) {
         ></span>
         <div class="state-title">{{ t("还没有用户") }}</div>
         <p class="state-desc">{{ t("点击“新建用户”创建第一个玩家或管理员账号。") }}</p>
+      </div>
+      <div v-if="total > 20" class="table-pager">
+        <el-pagination
+          :current-page="page"
+          :page-size="pageSize"
+          :total="total"
+          :page-sizes="[20, 50, 100, 200]"
+          layout="total, sizes, prev, pager, next"
+          background
+          small
+          @current-change="onPageChange"
+          @size-change="onPageSizeChange"
+        />
       </div>
     </section>
 

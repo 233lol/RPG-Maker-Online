@@ -28,6 +28,10 @@ const loading = ref(true);
 const error = ref("");
 const refreshError = ref("");
 let loadSeq = 0;
+const savesPage = ref(1);
+const savesPageSize = ref(50);
+const snapshotsPage = ref(1);
+const snapshotsPageSize = ref(50);
 const activeTab = ref<"overview" | "dlsite">("overview");
 const tabOverview = ref<HTMLButtonElement | null>(null);
 const tabDlsite = ref<HTMLButtonElement | null>(null);
@@ -43,9 +47,19 @@ async function load(silent = false) {
     error.value = "";
   }
   try {
-    const res = await api<GameDetail>(`/games/${id}`);
+    const params = new URLSearchParams({
+      saves_page: String(savesPage.value),
+      saves_page_size: String(savesPageSize.value),
+      snapshots_page: String(snapshotsPage.value),
+      snapshots_page_size: String(snapshotsPageSize.value),
+    });
+    const res = await api<GameDetail>(`/games/${id}?${params.toString()}`);
     if (seq !== loadSeq) return;
     detail.value = res;
+    if (typeof res.saves_page === "number" && res.saves_page > 0) savesPage.value = res.saves_page;
+    if (typeof res.saves_page_size === "number" && res.saves_page_size > 0) savesPageSize.value = res.saves_page_size;
+    if (typeof res.snapshots_page === "number" && res.snapshots_page > 0) snapshotsPage.value = res.snapshots_page;
+    if (typeof res.snapshots_page_size === "number" && res.snapshots_page_size > 0) snapshotsPageSize.value = res.snapshots_page_size;
     error.value = "";
     refreshError.value = "";
   } catch (e: any) {
@@ -56,6 +70,28 @@ async function load(silent = false) {
   } finally {
     if (seq === loadSeq) loading.value = false;
   }
+}
+
+function onSavesPageChange(page: number) {
+  savesPage.value = page;
+  void load(true);
+}
+
+function onSavesPageSizeChange(size: number) {
+  savesPageSize.value = size;
+  savesPage.value = 1;
+  void load(true);
+}
+
+function onSnapshotsPageChange(page: number) {
+  snapshotsPage.value = page;
+  void load(true);
+}
+
+function onSnapshotsPageSizeChange(size: number) {
+  snapshotsPageSize.value = size;
+  snapshotsPage.value = 1;
+  void load(true);
 }
 
 onMounted(() => void load());
@@ -477,11 +513,29 @@ function retryDiff() {
         </div>
 
         <div id="game-saves" class="detail-section-anchor">
-          <GameSavesSection :id="id" :detail="detail" @changed="load(true)" @compare="openDiff" />
+          <GameSavesSection
+            :id="id"
+            :detail="detail"
+            :page="savesPage"
+            :page-size="savesPageSize"
+            @update:page="onSavesPageChange"
+            @update:page-size="onSavesPageSizeChange"
+            @changed="load(true)"
+            @compare="openDiff"
+          />
         </div>
 
         <div id="game-snapshots" class="detail-section-anchor">
-          <GameSnapshotsSection :id="id" :detail="detail" @changed="load(true)" @compare="openDiff" />
+          <GameSnapshotsSection
+            :id="id"
+            :detail="detail"
+            :page="snapshotsPage"
+            :page-size="snapshotsPageSize"
+            @update:page="onSnapshotsPageChange"
+            @update:page-size="onSnapshotsPageSizeChange"
+            @changed="load(true)"
+            @compare="openDiff"
+          />
         </div>
 
         <div id="game-reviews" class="detail-section-anchor">

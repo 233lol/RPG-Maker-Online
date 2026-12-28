@@ -13,9 +13,60 @@ type AdminUserView struct {
 	StorageUsage
 }
 
+func parsePagedQuery(r *http.Request, pageKey, sizeKey string, defaultSize, maxSize int) (page, size int, paged bool) {
+	q := r.URL.Query()
+	_, hasPage := q[pageKey]
+	_, hasSize := q[sizeKey]
+	if !hasPage && !hasSize {
+		return 1, 0, false
+	}
+	page = 1
+	if v, err := strconv.Atoi(strings.TrimSpace(q.Get(pageKey))); err == nil && v > 0 {
+		page = v
+	}
+	size = defaultSize
+	if v, err := strconv.Atoi(strings.TrimSpace(q.Get(sizeKey))); err == nil && v > 0 {
+		size = v
+	}
+	if maxSize > 0 && size > maxSize {
+		size = maxSize
+	}
+	if size < 1 {
+		size = 1
+	}
+	return page, size, true
+}
+
+func pagedOffset(page, size int) int {
+	offset := (page - 1) * size
+	if offset < 0 {
+		return 0
+	}
+	return offset
+}
+
 func (a *App) handleAdminUsers(w http.ResponseWriter, r *http.Request) {
 	switch r.Method {
 	case http.MethodGet:
+		page, pageSize, paged := parsePagedQuery(r, "page", "page_size", 50, 200)
+		if paged {
+			users, total, err := a.store.ListUsersPage(pageSize, pagedOffset(page, pageSize))
+			if err != nil {
+				writeError(w, 500, "读取用户失败")
+				return
+			}
+			ids := make([]int64, len(users))
+			for i, u := range users {
+				ids[i] = u.ID
+			}
+			usage, _ := a.store.MapUserStorageUsageForIDs(ids)
+			views := make([]AdminUserView, 0, len(users))
+			for _, u := range users {
+				views = append(views, AdminUserView{User: u, StorageUsage: usage[u.ID]})
+			}
+			writeJSON(w, 200, map[string]any{"users": views, "total": total, "page": page, "page_size": pageSize})
+			return
+		}
 		users, err := a.store.ListUsers()
 		if err != nil {
 			writeError(w, 500, "读取用户失败")
@@ -26,7 +77,7 @@ func (a *App) handleAdminUsers(w http.ResponseWriter, r *http.Request) {
 		for _, u := range users {
 			views = append(views, AdminUserView{User: u, StorageUsage: usage[u.ID]})
 		}
-		writeJSON(w, 200, map[string]any{"users": views})
+		writeJSON(w, 200, map[string]any{"users": views, "total": len(views)})
 	case http.MethodPost:
 		var req struct {
 			Username string `json:"username"`

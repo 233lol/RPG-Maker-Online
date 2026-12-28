@@ -309,7 +309,7 @@ describe("AdminUsersView", () => {
     ];
     mockedApi.mockImplementation(async (path: string, opts?: any) => {
       const method = opts?.method || "GET";
-      if (path === "/admin/users" && method === "GET") return { users } as any;
+      if (path.startsWith("/admin/users?") && method === "GET") return { users, total: users.length } as any;
       if (path === "/admin/users" && method === "POST") {
         const created = user({ id: 4, username: opts.body.username, role: opts.body.role });
         users = [...users, created];
@@ -717,7 +717,7 @@ describe("AdminUsersView", () => {
     const warning = vi.spyOn(ElMessage, "warning").mockImplementation(msg);
     const target = user({ id: 2, username: "other", role: "user" });
     mockedApi.mockImplementation(async (path: string) => {
-      if (path === "/admin/users") return { users: [target] } as any;
+      if (path.startsWith("/admin/users?")) return { users: [target], total: 1 } as any;
       throw new Error("unexpected " + path);
     });
     const wrapper = mount(AdminUsersView, { global: globalConfig });

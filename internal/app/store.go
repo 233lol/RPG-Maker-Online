@@ -671,7 +671,27 @@ func scanUser(row *sql.Row) (User, error) {
 }
 
 func (s *Store) ListUsers() ([]User, error) {
-	rows, err := s.rdb().Query(`SELECT ` + userCols + ` FROM users ORDER BY id`)
+	return s.listUsersQuery(`SELECT ` + userCols + ` FROM users ORDER BY id`)
+}
+
+// ListUsersPage returns one page of users plus the total user count.
+func (s *Store) ListUsersPage(limit, offset int) ([]User, int, error) {
+	var total int
+	if err := s.rdb().QueryRow(`SELECT COUNT(*) FROM users`).Scan(&total); err != nil {
+		return nil, 0, err
+	}
+	if limit <= 0 {
+		limit = 50
+	}
+	if offset < 0 {
+		offset = 0
+	}
+	users, err := s.listUsersQuery(`SELECT `+userCols+` FROM users ORDER BY id LIMIT ? OFFSET ?`, limit, offset)
+	return users, total, err
+}
+
+func (s *Store) listUsersQuery(query string, args ...any) ([]User, error) {
+	rows, err := s.rdb().Query(query, args...)
 	if err != nil {
 		return nil, err
 	}

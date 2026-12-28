@@ -48,6 +48,42 @@ func (s *Store) ListSaveMetas(userID, gameID int64) ([]SaveMeta, error) {
 	return out, rows.Err()
 }
 
+// ListSaveMetasPage returns one page of save metadata rows plus the total row count.
+func (s *Store) ListSaveMetasPage(userID, gameID int64, limit, offset int) ([]SaveMeta, int, error) {
+	var total int
+	if err := s.rdb().QueryRow(`SELECT COUNT(*) FROM save_files WHERE user_id=? AND game_id=?`, userID, gameID).Scan(&total); err != nil {
+		return nil, 0, err
+	}
+	if limit <= 0 {
+		limit = 50
+	}
+	if offset < 0 {
+		offset = 0
+	}
+	rows, err := s.rdb().Query(`SELECT id,name,size,sha256,version,deleted_at,created_at,updated_at FROM save_files
+		WHERE user_id=? AND game_id=? ORDER BY name LIMIT ? OFFSET ?`, userID, gameID, limit, offset)
+	if err != nil {
+		return nil, 0, err
+	}
+	defer rows.Close()
+	out := []SaveMeta{}
+	for rows.Next() {
+		m, err := scanSaveMeta(rows)
+		if err != nil {
+			return nil, 0, err
+		}
+		out = append(out, m)
+	}
+	return out, total, rows.Err()
+}
+
+// SaveActiveStats returns the active (non-deleted) save count and logical bytes for one user/game.
+func (s *Store) SaveActiveStats(userID, gameID int64) (count, bytes int64, err error) {
+	err = s.rdb().QueryRow(`SELECT COUNT(*), COALESCE(SUM(size),0) FROM save_files
+		WHERE user_id=? AND game_id=? AND deleted_at IS NULL`, userID, gameID).Scan(&count, &bytes)
+	return count, bytes, err
+}
+
 // SaveCounts returns per-game active save counts and total bytes for a user.
 func (s *Store) SaveCounts(userID int64) (map[int64][2]int64, error) {
 	rows, err := s.rdb().Query(`SELECT game_id, COUNT(*), COALESCE(SUM(size),0) FROM save_files WHERE user_id=? AND deleted_at IS NULL GROUP BY game_id`, userID)

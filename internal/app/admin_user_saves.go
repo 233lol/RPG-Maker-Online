@@ -73,12 +73,29 @@ func (a *App) handleAdminUserSaves(w http.ResponseWriter, r *http.Request, uid, 
 			writeError(w, 405, "method not allowed")
 			return
 		}
-		saves, err := a.store.ListSaveMetas(uid, gid)
+		savesPage, savesSize, savesPaged := parsePagedQuery(r, "saves_page", "saves_page_size", 50, 200)
+		snapPage, snapSize, snapPaged := parsePagedQuery(r, "snapshots_page", "snapshots_page_size", 50, 200)
+		var saves []SaveMeta
+		var savesTotal int
+		var err error
+		if savesPaged {
+			saves, savesTotal, err = a.store.ListSaveMetasPage(uid, gid, savesSize, pagedOffset(savesPage, savesSize))
+		} else {
+			saves, err = a.store.ListSaveMetas(uid, gid)
+			savesTotal = len(saves)
+		}
 		if err != nil {
 			writeError(w, 500, "读取存档失败")
 			return
 		}
-		snaps, err := a.store.ListSnapshots(uid, gid)
+		var snaps []Snapshot
+		var snapsTotal int
+		if snapPaged {
+			snaps, snapsTotal, err = a.store.ListSnapshotsPage(uid, gid, snapSize, pagedOffset(snapPage, snapSize))
+		} else {
+			snaps, err = a.store.ListSnapshots(uid, gid)
+			snapsTotal = len(snaps)
+		}
 		if err != nil {
 			writeError(w, 500, "读取快照失败")
 			return
@@ -86,7 +103,7 @@ func (a *App) handleAdminUserSaves(w http.ResponseWriter, r *http.Request, uid, 
 		counts, _ := a.store.SaveCounts(uid)
 		states, _ := a.store.MapUserGameStates(uid)
 		st := states[gid]
-		writeJSON(w, 200, map[string]any{
+		resp := map[string]any{
 			"user": map[string]any{
 				"id": target.ID, "username": target.Username, "role": target.Role,
 				"disabled": target.Disabled, "quota_bytes": target.QuotaBytes, "created_at": target.CreatedAt,
@@ -105,7 +122,26 @@ func (a *App) handleAdminUserSaves(w http.ResponseWriter, r *http.Request, uid, 
 			"save_bytes":              counts[gid][1],
 			"playtime_seconds":        st.PlaytimeSeconds,
 			"last_played_at":          st.LastPlayedAt,
-		})
+		}
+		if savesPaged {
+			resp["saves_paged"] = true
+			resp["saves_total"] = savesTotal
+			resp["saves_page"] = savesPage
+			resp["saves_page_size"] = savesSize
+		}
+		if snapPaged {
+			resp["snapshots_paged"] = true
+			resp["snapshots_total"] = snapsTotal
+			resp["snapshots_page"] = snapPage
+			resp["snapshots_page_size"] = snapSize
+		}
+		if savesPaged || snapPaged {
+			if activeCount, activeBytes, err := a.store.SaveActiveStats(uid, gid); err == nil {
+				resp["saves_active_count"] = activeCount
+				resp["saves_active_bytes"] = activeBytes
+			}
+		}
+		writeJSON(w, 200, resp)
 		return
 	}
 	detailPrefix := fmt.Sprintf("用户 %s / 游戏 %s", target.Username, game.Name)

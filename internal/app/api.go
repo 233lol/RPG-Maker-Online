@@ -359,7 +359,17 @@ func (a *App) handleGameRoot(w http.ResponseWriter, r *http.Request, id int64) {
 		return
 	}
 	st, _ := a.store.GetUserGameState(u.ID, id)
-	saves, err := a.store.ListSaveMetas(u.ID, id)
+	savesPage, savesSize, savesPaged := parsePagedQuery(r, "saves_page", "saves_page_size", 50, 200)
+	snapPage, snapSize, snapPaged := parsePagedQuery(r, "snapshots_page", "snapshots_page_size", 50, 200)
+	var saves []SaveMeta
+	var savesTotal int
+	var err error
+	if savesPaged {
+		saves, savesTotal, err = a.store.ListSaveMetasPage(u.ID, id, savesSize, pagedOffset(savesPage, savesSize))
+	} else {
+		saves, err = a.store.ListSaveMetas(u.ID, id)
+		savesTotal = len(saves)
+	}
 	if err != nil {
 		writeError(w, 500, "读取存档失败")
 		return
@@ -376,7 +386,14 @@ func (a *App) handleGameRoot(w http.ResponseWriter, r *http.Request, id int64) {
 		gameOut.BackendID = 0
 	}
 	saveViews := a.enrichSaveMetas(u.ID, g, saves)
-	snapshots, err := a.store.ListSnapshots(u.ID, id)
+	var snapshots []Snapshot
+	var snapshotsTotal int
+	if snapPaged {
+		snapshots, snapshotsTotal, err = a.store.ListSnapshotsPage(u.ID, id, snapSize, pagedOffset(snapPage, snapSize))
+	} else {
+		snapshots, err = a.store.ListSnapshots(u.ID, id)
+		snapshotsTotal = len(snapshots)
+	}
 	if err != nil {
 		writeError(w, 500, "读取快照失败")
 		return
@@ -410,6 +427,24 @@ func (a *App) handleGameRoot(w http.ResponseWriter, r *http.Request, id int64) {
 		"my_review": myReview, "reviews": reviews,
 		"localized_tags": localizedTags, "source_page": sourcePage,
 		"dlsite_image_mode": a.dlsiteImageMode(),
+	}
+	if savesPaged {
+		resp["saves_paged"] = true
+		resp["saves_total"] = savesTotal
+		resp["saves_page"] = savesPage
+		resp["saves_page_size"] = savesSize
+	}
+	if snapPaged {
+		resp["snapshots_paged"] = true
+		resp["snapshots_total"] = snapshotsTotal
+		resp["snapshots_page"] = snapPage
+		resp["snapshots_page_size"] = snapSize
+	}
+	if savesPaged || snapPaged {
+		if activeCount, activeBytes, err := a.store.SaveActiveStats(u.ID, id); err == nil {
+			resp["saves_active_count"] = activeCount
+			resp["saves_active_bytes"] = activeBytes
+		}
 	}
 	if isAdmin {
 		exists, statusErr := a.gameStorageStatus(g)

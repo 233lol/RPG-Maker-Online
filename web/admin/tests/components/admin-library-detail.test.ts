@@ -405,7 +405,7 @@ describe("GameDetailView", () => {
     let current = detailData();
     mockedApi.mockImplementation(async (path: string, opts?: any) => {
       const method = opts?.method || "GET";
-      if (path === "/games/5" && method === "GET") return current as any;
+      if (path.startsWith("/games/5?") && method === "GET") return current as any;
       if (path === "/games/5/favorite" && method === "POST") {
         current = { ...current, favorite: true };
         return { favorite: true } as any;
@@ -425,7 +425,7 @@ describe("GameDetailView", () => {
     });
     const wrapper = mount(GameDetailView, { global: detailGlobal });
     await flushPromises();
-    expect(mockedApi).toHaveBeenCalledWith("/games/5");
+    expect(mockedApi).toHaveBeenCalledWith(expect.stringContaining("/games/5?"));
     expect(wrapper.text()).toContain("Example Quest");
     expect(wrapper.findComponent({ name: "GameSavesSection" }).exists()).toBe(true);
     expect(wrapper.findComponent({ name: "GameSnapshotsSection" }).exists()).toBe(true);
@@ -487,7 +487,7 @@ describe("GameDetailView", () => {
       },
     });
     expect(success).toHaveBeenCalledWith("已保存");
-    expect(mockedApi.mock.calls.filter(([p]) => p === "/games/5").length).toBeGreaterThanOrEqual(2);
+    expect(mockedApi.mock.calls.filter(([p]) => String(p).startsWith("/games/5?")).length).toBeGreaterThanOrEqual(2);
 
     // Re-open edit dialog to exercise cover upload and removal.
     await wrapper
@@ -573,7 +573,7 @@ describe("GameDetailView", () => {
     };
     let failDiff = false;
     mockedApi.mockImplementation(async (path: string) => {
-      if (path === "/games/5") return detailData() as any;
+      if (path.startsWith("/games/5?")) return detailData() as any;
       if (path.includes("/diff")) {
         if (failDiff) throw new Error("diff failed");
         return diff as any;
@@ -629,7 +629,7 @@ describe("GameDetailView", () => {
 
     // Identical snapshots message.
     mockedApi.mockImplementation(async (path: string) => {
-      if (path === "/games/5") return detailData() as any;
+      if (path.startsWith("/games/5?")) return detailData() as any;
       if (path.includes("/diff")) {
         return {
           files: [{ name: "same.rpgsave", status: "unchanged", kind: "config", size_from: 1, size_to: 1, to: {} }],

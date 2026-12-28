@@ -179,7 +179,7 @@ describe("AdminUserSavesView", () => {
     mockedApi.mockImplementation(async (path: string, opts?: any) => {
       const method = opts?.method || "GET";
       if (path === "/admin/users/7/games" && method === "GET") return { user: adminUser, games: adminGames } as any;
-      if (path === "/admin/users/7/games/2/saves" && method === "GET") return detail as any;
+      if (path.startsWith("/admin/users/7/games/2/saves?") && method === "GET") return detail as any;
       if (path === "/admin/users/7/games/2/saves/11" && method === "DELETE") {
         detail = { ...detail, saves: detail.saves.map((s) => (s.id === 11 ? { ...s, deleted: true } : s)) };
         return { ok: true } as any;
@@ -200,7 +200,7 @@ describe("AdminUserSavesView", () => {
     const wrapper = mount(AdminUserSavesView, { global: globalConfig });
     await flushPromises();
     expect(mockedApi).toHaveBeenCalledWith("/admin/users/7/games");
-    expect(mockedApi).toHaveBeenCalledWith("/admin/users/7/games/2/saves");
+    expect(mockedApi).toHaveBeenCalledWith(expect.stringContaining("/admin/users/7/games/2/saves?"));
     expect(wrapper.text()).toContain("用户存档 · player1");
     expect(wrapper.text()).toContain("配额：2.9 KB / 1.00 MB");
     expect(wrapper.text()).toContain("有效云端存档");
@@ -260,7 +260,7 @@ describe("AdminUserSavesView", () => {
     expect(confirm).toHaveBeenCalled();
     expect(mockedApi).toHaveBeenCalledWith("/admin/users/7/games/2/saves/11", { method: "DELETE" });
     expect(success).toHaveBeenCalledWith("已删除该用户的存档");
-    expect(mockedApi.mock.calls.filter(([p]) => p === "/admin/users/7/games/2/saves").length).toBeGreaterThanOrEqual(2);
+    expect(mockedApi.mock.calls.filter(([p]) => String(p).startsWith("/admin/users/7/games/2/saves?")).length).toBeGreaterThanOrEqual(2);
 
     // Open history, inspect revisions, restore one.
     await saveRow("file1.rpgsave")
@@ -417,7 +417,7 @@ describe("AdminUserSavesView", () => {
     // Detail API failure surfaces an error message but keeps the page.
     mockedApi.mockImplementation(async (path: string) => {
       if (path === "/admin/users/7/games") return { user: adminUser, games: adminGames } as any;
-      if (path === "/admin/users/7/games/2/saves") throw new Error("detail broken");
+      if (path.startsWith("/admin/users/7/games/2/saves?")) throw new Error("detail broken");
       throw new Error("unexpected " + path);
     });
     const detailFail = mount(AdminUserSavesView, { global: globalConfig });
@@ -436,8 +436,8 @@ describe("AdminUserSavesView", () => {
     });
     mockedApi.mockImplementation(async (path: string) => {
       if (path === "/admin/users/7/games") return { user: adminUser, games: adminGames } as any;
-      if (path === "/admin/users/7/games/2/saves") return game2.promise as any;
-      if (path === "/admin/users/7/games/1/saves") return game1Detail as any;
+      if (path.startsWith("/admin/users/7/games/2/saves?")) return game2.promise as any;
+      if (path.startsWith("/admin/users/7/games/1/saves?")) return game1Detail as any;
       throw new Error("unexpected " + path);
     });
     const SelectStub = {
@@ -470,7 +470,7 @@ describe("AdminUserSavesView", () => {
     let detailCalls = 0;
     mockedApi.mockImplementation(async (path: string) => {
       if (path === "/admin/users/7/games") return { user: adminUser, games: adminGames } as any;
-      if (path === "/admin/users/7/games/2/saves") {
+      if (path.startsWith("/admin/users/7/games/2/saves?")) {
         detailCalls++;
         if (detailCalls === 1) throw new Error("detail down");
         return retryDetail.promise as any;
@@ -497,7 +497,7 @@ describe("AdminUserSavesView", () => {
     const gameHistory = deferred<any>();
     mockedApi.mockImplementation(async (path: string) => {
       if (path === "/admin/users/7/games") return { user: adminUser, games: adminGames } as any;
-      if (path === "/admin/users/7/games/2/saves") return detailData() as any;
+      if (path.startsWith("/admin/users/7/games/2/saves?")) return detailData() as any;
       if (path === "/admin/users/7/games/2/saves/11/revisions") return slowHistory.promise as any;
       if (path === "/admin/users/7/games/2/saves/13/revisions") return gameHistory.promise as any;
       throw new Error("unexpected " + path);
@@ -546,7 +546,7 @@ describe("AdminUserSavesView", () => {
     vi.spyOn(ElMessageBox, "confirm").mockResolvedValue("confirm" as any);
     mockedApi.mockImplementation(async (path: string) => {
       if (path === "/admin/users/7/games") return { user: adminUser, games: adminGames } as any;
-      if (path === "/admin/users/7/games/2/saves") return detailData() as any;
+      if (path.startsWith("/admin/users/7/games/2/saves?")) return detailData() as any;
       throw new Error("unexpected " + path);
     });
     const wrapper = mount(AdminUserSavesView, { global: globalConfig });

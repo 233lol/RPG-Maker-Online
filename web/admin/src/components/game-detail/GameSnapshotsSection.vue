@@ -8,15 +8,40 @@ import type { GameDetail, Snapshot } from "../../types";
 import { t } from "../../i18n";
 import { formatBytes, formatDateTime } from "../../format";
 
-const props = defineProps<{ id: number; detail: GameDetail }>();
+const props = defineProps<{ id: number; detail: GameDetail; page?: number; pageSize?: number }>();
 const emit = defineEmits<{
   (e: "changed"): void;
   (e: "compare", payload: { title: string; url: string }): void;
+  (e: "update:page", page: number): void;
+  (e: "update:page-size", pageSize: number): void;
 }>();
 
 const snapshots = computed(() => props.detail.snapshots || []);
-const activeSaveCount = computed(() => (props.detail.saves || []).filter((s) => !s.deleted).length);
-const { page: snapshotPage, pageSize: snapshotPageSize, total: snapshotTotal, paged: pagedSnapshots } = usePagination(snapshots, 50);
+const activeSaves = computed(() => (props.detail.saves || []).filter((s) => !s.deleted));
+const activeSaveCount = computed(() => props.detail.saves_active_count ?? activeSaves.value.length);
+const activeSaveBytes = computed(
+  () => props.detail.saves_active_bytes ?? activeSaves.value.reduce((sum, s) => sum + s.size, 0)
+);
+const local = usePagination(snapshots, 50);
+const serverPaged = computed(() => props.detail.snapshots_paged === true && typeof props.page === "number");
+const snapshotPage = computed({
+  get: () => (serverPaged.value ? props.page! : local.page.value),
+  set: (v: number) => {
+    if (serverPaged.value) emit("update:page", v);
+    else local.page.value = v;
+  },
+});
+const snapshotPageSize = computed({
+  get: () => (serverPaged.value ? (props.pageSize ?? props.detail.snapshots_page_size ?? 50) : local.pageSize.value),
+  set: (v: number) => {
+    if (serverPaged.value) emit("update:page-size", v);
+    else local.pageSize.value = v;
+  },
+});
+const snapshotTotal = computed(() =>
+  serverPaged.value ? (props.detail.snapshots_total ?? snapshots.value.length) : local.total.value
+);
+const pagedSnapshots = computed(() => (serverPaged.value ? snapshots.value : local.paged.value));
 
 const dialogVisible = ref(false);
 const saving = ref(false);
@@ -452,7 +477,7 @@ function compareWith(s: Snapshot) {
         {{
           t("将冻结当前的 {n} 个云端存档文件（共 {s}）。快照不会随历史版本清理而丢失。", {
             n: activeSaveCount,
-            s: formatBytes((detail.saves || []).filter((s) => !s.deleted).reduce((sum, s) => sum + s.size, 0)),
+            s: formatBytes(activeSaveBytes),
           })
         }}
       </p>

@@ -50,6 +50,38 @@ func (s *Store) ListSnapshots(userID, gameID int64) ([]Snapshot, error) {
 	return out, rows.Err()
 }
 
+// ListSnapshotsPage returns one page of snapshots plus the total count.
+func (s *Store) ListSnapshotsPage(userID, gameID int64, limit, offset int) ([]Snapshot, int, error) {
+	var total int
+	if err := s.rdb().QueryRow(`SELECT COUNT(*) FROM save_snapshots WHERE user_id=? AND game_id=?`, userID, gameID).Scan(&total); err != nil {
+		return nil, 0, err
+	}
+	if limit <= 0 {
+		limit = 50
+	}
+	if offset < 0 {
+		offset = 0
+	}
+	rows, err := s.rdb().Query(`SELECT id,name,note,file_count,total_size,auto,locked,created_at
+		FROM save_snapshots WHERE user_id=? AND game_id=? ORDER BY id DESC LIMIT ? OFFSET ?`, userID, gameID, limit, offset)
+	if err != nil {
+		return nil, 0, err
+	}
+	defer rows.Close()
+	out := []Snapshot{}
+	for rows.Next() {
+		var snap Snapshot
+		var auto, locked int
+		if err := rows.Scan(&snap.ID, &snap.Name, &snap.Note, &snap.FileCount, &snap.TotalSize, &auto, &locked, &snap.CreatedAt); err != nil {
+			return nil, 0, err
+		}
+		snap.Auto = auto != 0
+		snap.Locked = locked != 0
+		out = append(out, snap)
+	}
+	return out, total, rows.Err()
+}
+
 // GetSnapshotMeta loads a snapshot's metadata without reading any file data.
 func (s *Store) GetSnapshotMeta(userID, gameID, snapshotID int64) (Snapshot, error) {
 	var snap Snapshot

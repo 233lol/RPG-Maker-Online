@@ -10,10 +10,12 @@ import { formatBytes, formatDateTime } from "../../format";
 import { reasonLabel, saveSummary, slotLabel } from "../../save_labels";
 import SaveInspectDialog from "./SaveInspectDialog.vue";
 
-const props = defineProps<{ id: number; detail: GameDetail }>();
+const props = defineProps<{ id: number; detail: GameDetail; page?: number; pageSize?: number }>();
 const emit = defineEmits<{
   (e: "changed"): void;
   (e: "compare", payload: { title: string; url: string }): void;
+  (e: "update:page", page: number): void;
+  (e: "update:page-size", pageSize: number): void;
 }>();
 
 const fileInput = ref<HTMLInputElement | null>(null);
@@ -24,8 +26,26 @@ const selectedSaveIds = ref<number[]>([]);
 const saveTable = ref<{ clearSelection: () => void } | null>(null);
 
 const activeSaves = computed(() => (props.detail.saves || []).filter((s) => !s.deleted));
+const activeSaveCount = computed(() => props.detail.saves_active_count ?? activeSaves.value.length);
 const savesSource = computed(() => props.detail.saves || []);
-const { page: savePage, pageSize: savePageSize, total: saveTotal, paged: pagedSaves } = usePagination(savesSource, 50);
+const local = usePagination(savesSource, 50);
+const serverPaged = computed(() => props.detail.saves_paged === true && typeof props.page === "number");
+const savePage = computed({
+  get: () => (serverPaged.value ? props.page! : local.page.value),
+  set: (v: number) => {
+    if (serverPaged.value) emit("update:page", v);
+    else local.page.value = v;
+  },
+});
+const savePageSize = computed({
+  get: () => (serverPaged.value ? (props.pageSize ?? props.detail.saves_page_size ?? 50) : local.pageSize.value),
+  set: (v: number) => {
+    if (serverPaged.value) emit("update:page-size", v);
+    else local.pageSize.value = v;
+  },
+});
+const saveTotal = computed(() => (serverPaged.value ? (props.detail.saves_total ?? savesSource.value.length) : local.total.value));
+const pagedSaves = computed(() => (serverPaged.value ? savesSource.value : local.paged.value));
 
 function pickFiles() {
   fileInput.value?.click();
@@ -259,7 +279,7 @@ async function restoreRevision(rev: Revision) {
           <el-icon><Upload /></el-icon>
           <span>{{ t("导入存档 / zip") }}</span>
         </el-button>
-        <el-button :disabled="!activeSaves.length" @click="exportAll">
+        <el-button :disabled="!activeSaveCount" @click="exportAll">
           <el-icon><Download /></el-icon>
           <span>{{ t("导出全部") }}</span>
         </el-button>
