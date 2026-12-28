@@ -370,7 +370,7 @@ func (a *App) serveBootJS(w http.ResponseWriter, r *http.Request, g Game, u User
 			w.WriteHeader(http.StatusNotModified)
 			return
 		}
-		serveBytesCached(w, r, "boot.js", entry.payload, "text/javascript; charset=utf-8", "private, no-cache", entry.etag)
+		serveBytesCachedWithKey(w, r, "boot.js", entry.payload, "text/javascript; charset=utf-8", "private, no-cache", entry.etag, "boot|"+entry.etag)
 		return
 	}
 	metas, err := a.store.ListSaveMetas(u.ID, g.ID)
@@ -403,7 +403,7 @@ func (a *App) serveBootJS(w http.ResponseWriter, r *http.Request, g Game, u User
 	}
 
 	if entry, ok := a.bootCache.Get(key); ok && entry.sig == sig && entry.etag == etag {
-		serveBytesCached(w, r, "boot.js", entry.payload, "text/javascript; charset=utf-8", "private, no-cache", etag)
+		serveBytesCachedWithKey(w, r, "boot.js", entry.payload, "text/javascript; charset=utf-8", "private, no-cache", etag, "boot|"+etag)
 		return
 	}
 
@@ -432,5 +432,5 @@ func (a *App) serveBootJS(w http.ResponseWriter, r *http.Request, g Game, u User
 	if a.bootCacheSig(u.ID, g.ID) == sig && len(payload) <= bootCacheMaxEntry {
 		a.bootCache.Put(key, bootCacheEntry{etag: responseEtag, payload: payload, sig: sig}, int64(len(payload)))
 	}
-	serveBytesCached(w, r, "boot.js", payload, "text/javascript; charset=utf-8", "private, no-cache", responseEtag)
+	serveBytesCachedWithKey(w, r, "boot.js", payload, "text/javascript; charset=utf-8", "private, no-cache", responseEtag, "boot|"+responseEtag)
 }

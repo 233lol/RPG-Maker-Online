@@ -36,20 +36,20 @@ func (a *App) serveGameHost(w http.ResponseWriter, r *http.Request, key, base st
 	if p == "/_rmo/runtime.js" {
 		a.applySmallResponseTimeout(w)
 		b, hash := runtimeAsset()
-		serveBytesCached(w, r, "runtime.js", b, "text/javascript; charset=utf-8", "no-cache", `W/"`+hash+`"`)
+		serveBytesCachedWithKey(w, r, "runtime.js", b, "text/javascript; charset=utf-8", "no-cache", `W/"`+hash+`"`, "embedded|runtime.js|"+hash)
 		return
 	}
 	if p == "/_rmo/worker.js" {
 		a.applySmallResponseTimeout(w)
 		b, hash := workerAsset()
-		serveBytesCached(w, r, "worker.js", b, "text/javascript; charset=utf-8", "no-cache", `W/"`+hash+`"`)
+		serveBytesCachedWithKey(w, r, "worker.js", b, "text/javascript; charset=utf-8", "no-cache", `W/"`+hash+`"`, "embedded|worker.js|"+hash)
 		return
 	}
 	if p == "/_rmo/sw.js" {
 		a.applySmallResponseTimeout(w)
 		b, hash := gameServiceWorkerAsset()
 		w.Header().Set("Service-Worker-Allowed", "/")
-		serveBytesCached(w, r, "sw.js", b, "text/javascript; charset=utf-8", "no-cache", `W/"`+hash+`"`)
+		serveBytesCachedWithKey(w, r, "sw.js", b, "text/javascript; charset=utf-8", "no-cache", `W/"`+hash+`"`, "embedded|sw.js|"+hash)
 		return
 	}
 	if p == "/_rmo/enter" {

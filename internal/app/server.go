@@ -28,6 +28,7 @@ type App struct {
 	summaryCache           *lruCache[string, SaveSummary]
 	gameDataCache          *lruCache[gameDataCacheKey, *gameData]
 	bootCache              *lruCache[bootCacheKey, bootCacheEntry]
+	staticTextCache        *lruCache[string, []byte]
 	cheatFS                fs.FS
 	cheatEmbedded          bool
 	spaMu                  sync.RWMutex
@@ -103,6 +104,9 @@ func (a *App) clearGameCaches() {
 	}
 	if a.gameDataCache != nil {
 		a.gameDataCache.Clear()
+	}
+	if a.staticTextCache != nil {
+		a.staticTextCache.Clear()
 	}
 	if a.bootCache != nil {
 		a.bootGeneration.Add(1)
@@ -296,6 +300,7 @@ func NewApp(cfg Config, store *Store) (*App, error) {
 		summaryCache:          newLRUCache[string, SaveSummary](2000, 0, ttl),
 		gameDataCache:         newLRUCache[gameDataCacheKey, *gameData](256, 0, 0),
 		bootCache:             newLRUCache[bootCacheKey, bootCacheEntry](0, bootCacheMaxTotal, ttl),
+		staticTextCache:       newLRUCache[string, []byte](256, 16<<20, 0),
 		cheatDetectCache:      newLRUCache[string, bool](512, 0, 0),
 		cheatFS:               cheatFS,
 		cheatEmbedded:         cheatEmbedded,
@@ -670,7 +675,7 @@ func (a *App) serveSPA(w http.ResponseWriter, r *http.Request) {
 	if rel != "" && rel != "." {
 		asset, ok := a.cachedSPAAsset(rel, p)
 		if ok {
-			serveBytesCached(w, r, path.Base(rel), asset.data, asset.ct, spaCacheControl(p), asset.etag)
+			serveBytesCachedWithKey(w, r, path.Base(rel), asset.data, asset.ct, spaCacheControl(p), asset.etag, "spa|"+rel+"|"+asset.etag)
 			return
 		}
 		if strings.HasPrefix(p, "/assets/") || strings.HasPrefix(p, "/runtime/") {
@@ -678,7 +683,7 @@ func (a *App) serveSPA(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 	}
-	serveBytesCached(w, r, "index.html", a.indexAsset.data, a.indexAsset.ct, "no-cache", a.indexAsset.etag)
+	serveBytesCachedWithKey(w, r, "index.html", a.indexAsset.data, a.indexAsset.ct, "no-cache", a.indexAsset.etag, "spa|index.html|"+a.indexAsset.etag)
 }
 
 func spaCacheControl(p string) string {

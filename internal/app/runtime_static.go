@@ -141,6 +141,31 @@ func (a *App) serveStaticGameFile(w http.ResponseWriter, r *http.Request, gfs ga
 			cacheLimit = l
 		}
 	}
+	cacheControl := "private, max-age=300"
+	if specialHTML {
+		cacheControl = "private, no-cache"
+	}
+	// Answer conditional requests from metadata before reading (and potentially
+	// re-transforming) the file body.
+	if (r.Method == http.MethodGet || r.Method == http.MethodHead) && r.Header.Get("If-None-Match") != "" {
+		if st, err := gfs.Stat(ctx, rootRel); err == nil {
+			stETag := st.ETag
+			if stETag == "" {
+				stETag = fileETag(st.ModTime, st.Size)
+			}
+			if etagMatches(r.Header.Get("If-None-Match"), stETag) {
+				h := w.Header()
+				h.Set("Content-Type", ct)
+				h.Set("Cache-Control", cacheControl)
+				h.Set("ETag", stETag)
+				if isCompressibleContentType(ct) {
+					h.Add("Vary", "Accept-Encoding")
+				}
+				w.WriteHeader(http.StatusNotModified)
+				return
+			}
+		}
+	}
 	var info gameFileInfo
 	var prefetched []byte
 	havePrefetched := false
@@ -177,6 +202,12 @@ func (a *App) serveStaticGameFile(w http.ResponseWriter, r *http.Request, gfs ga
 	// nw/process/fs shims. The game's own index.html goes through
 	// serveInjectedIndex instead.
 	if specialHTML && info.Size <= 4<<20 {
+		transformKey := "html|" + cacheNS + "|" + rootRel + "|" + etag + "|b:" + base
+		if out, ok := a.staticTextCache.Get(transformKey); ok {
+			a.applySmallResponseTimeout(w)
+			serveBytesCachedWithKey(w, r, path.Base(displayName), out, ct, cacheControl, etag, "gz|"+transformKey)
+			return
+		}
 		raw := prefetched
 		var readErr error
 		if !havePrefetched {
@@ -190,11 +221,18 @@ func (a *App) serveStaticGameFile(w http.ResponseWriter, r *http.Request, gfs ga
 		if base != "" {
 			out = []byte(rewritePathModeHTML(string(out), base))
 		}
+		a.staticTextCache.Put(transformKey, out, int64(len(out)))
 		a.applySmallResponseTimeout(w)
-		serveBytesCached(w, r, path.Base(displayName), out, ct, "private, no-cache", etag)
+		serveBytesCachedWithKey(w, r, path.Base(displayName), out, ct, cacheControl, etag, "gz|"+transformKey)
 		return
 	}
 	if specialCSS && info.Size <= 4<<20 {
+		transformKey := "css|" + cacheNS + "|" + rootRel + "|" + etag + "|b:" + base
+		if out, ok := a.staticTextCache.Get(transformKey); ok {
+			a.applySmallResponseTimeout(w)
+			serveBytesCachedWithKey(w, r, path.Base(displayName), out, ct, cacheControl, etag, "gz|"+transformKey)
+			return
+		}
 		raw := prefetched
 		var readErr error
 		if !havePrefetched {
@@ -202,8 +240,9 @@ func (a *App) serveStaticGameFile(w http.ResponseWriter, r *http.Request, gfs ga
 		}
 		if readErr == nil {
 			out := []byte(rewritePathModeCSS(string(raw), base))
+			a.staticTextCache.Put(transformKey, out, int64(len(out)))
 			a.applySmallResponseTimeout(w)
-			serveBytesCached(w, r, path.Base(displayName), out, ct, "private, max-age=300", etag)
+			serveBytesCachedWithKey(w, r, path.Base(displayName), out, ct, cacheControl, etag, "gz|"+transformKey)
 			return
 		}
 		if isStorageUnavailable(readErr) {
@@ -223,7 +262,8 @@ func (a *App) serveStaticGameFile(w http.ResponseWriter, r *http.Request, gfs ga
 		}
 		if readErr == nil && int64(len(data)) == info.Size {
 			a.applySmallResponseTimeout(w)
-			serveBytesCached(w, r, path.Base(displayName), data, ct, "private, max-age=300", etag)
+			gzipKey := "static|" + cacheNS + "|" + rootRel + "|" + etag
+			serveBytesCachedWithKey(w, r, path.Base(displayName), data, ct, cacheControl, etag, gzipKey)
 			return
 		}
 		if readErr != nil {
@@ -355,14 +395,14 @@ func (a *App) serveEmbeddedCheatFile(w http.ResponseWriter, r *http.Request, nam
 			out = []byte(rewritePathModeHTML(string(out), base))
 		}
 		a.applySmallResponseTimeout(w)
-		serveBytesCached(w, r, path.Base(clean), out, ct, "private, no-cache", "")
+		serveBytesCachedWithKey(w, r, path.Base(clean), out, ct, "private, no-cache", "", "cheat|"+clean+"|"+base)
 		return
 	}
 	if base != "" && strings.EqualFold(strings.TrimSpace(strings.Split(ct, ";")[0]), "text/css") {
 		data = []byte(rewritePathModeCSS(string(data), base))
 	}
 	a.applySmallResponseTimeout(w)
-	serveBytesCached(w, r, path.Base(clean), data, ct, "private, max-age=3600", "")
+	serveBytesCachedWithKey(w, r, path.Base(clean), data, ct, "private, max-age=3600", "", "cheat|"+clean+"|"+base)
 }
 
 func (a *App) serveGameAsset(w http.ResponseWriter, r *http.Request, g Game, u User, base string, pathMode bool) {

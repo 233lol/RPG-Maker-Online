@@ -205,6 +205,14 @@ func gzipBytesCached(key string, data []byte) []byte {
 // serveBytesCached serves an in-memory response with ETag revalidation and
 // gzip negotiation. cacheControl must be a complete Cache-Control value.
 func serveBytesCached(w http.ResponseWriter, r *http.Request, name string, data []byte, ct, cacheControl, etag string) {
+	serveBytesCachedWithKey(w, r, name, data, ct, cacheControl, etag, "")
+}
+
+// serveBytesCachedWithKey is serveBytesCached with an explicit gzip cache key.
+// Callers that can derive a stable key from storage identity/path/ETag should
+// pass it to avoid hashing the whole body on every request. An empty gzipKey
+// falls back to a content hash.
+func serveBytesCachedWithKey(w http.ResponseWriter, r *http.Request, name string, data []byte, ct, cacheControl, etag, gzipKey string) {
 	h := w.Header()
 	h.Set("Content-Type", ct)
 	h.Set("Cache-Control", cacheControl)
@@ -216,9 +224,16 @@ func serveBytesCached(w http.ResponseWriter, r *http.Request, name string, data 
 	if compressible {
 		h.Add("Vary", "Accept-Encoding")
 	}
+	if (r.Method == http.MethodGet || r.Method == http.MethodHead) && etagMatches(r.Header.Get("If-None-Match"), etag) {
+		w.WriteHeader(http.StatusNotModified)
+		return
+	}
 	body := data
 	if compressible && len(data) >= smallGzipThreshold && acceptsGzip(r) && r.Header.Get("Range") == "" {
-		cacheKey := gzipContentCacheKey("bytes", ct, data)
+		cacheKey := gzipKey
+		if cacheKey == "" {
+			cacheKey = gzipContentCacheKey("bytes", ct, data)
+		}
 		body = gzipBytesCached(cacheKey, data)
 		h.Set("Content-Encoding", "gzip")
 	}
