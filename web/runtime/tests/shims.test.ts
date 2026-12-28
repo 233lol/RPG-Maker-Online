@@ -357,3 +357,21 @@ test("ClientRequest abort before end skips fetch and timeout does not abort", as
     else (globalThis as any).fetch = prevFetch;
   }
 });
+
+test("zlib supports concatenated gzip members and streaming flush", async () => {
+  const multi = Buffer.concat([nodeZlib.gzipSync(Buffer.from("one")), nodeZlib.gzipSync(Buffer.from("two"))]);
+  assert.equal(Buffer.from(zlibShim.gunzipSync(multi)).toString("utf8"), "onetwo");
+
+  const gz = zlibShim.createGzip();
+  const chunks: Buffer[] = [];
+  gz.on("data", (c: any) => chunks.push(Buffer.from(c)));
+  await new Promise<void>((resolve, reject) => {
+    gz.write("abc", () => {
+      const ret: any = gz.flush((err: any) => (err ? reject(err) : resolve()));
+      void ret;
+    });
+  });
+  assert.ok(chunks.length > 0, "flush should emit compressed data before end");
+  assert.equal(nodeZlib.gunzipSync(Buffer.concat(chunks)).toString("utf8"), "abc");
+  gz.end();
+});

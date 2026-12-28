@@ -337,7 +337,7 @@ class OutputBuffer {
   }
 }
 
-function inflateRaw(data: Uint8Array, start = 0, end = data.length): Uint8Array {
+function inflateRawWithEnd(data: Uint8Array, start = 0, end = data.length): { out: Uint8Array; next: number } {
   const br = new BitReader(data, start, end);
   const out = new OutputBuffer();
   let finalBlock = 0;
@@ -407,7 +407,11 @@ function inflateRaw(data: Uint8Array, start = 0, end = data.length): Uint8Array 
       throw new Error("invalid deflate block type");
     }
   }
-  return out.toBytes();
+  return { out: out.toBytes(), next: br.position };
+}
+
+function inflateRaw(data: Uint8Array, start = 0, end = data.length): Uint8Array {
+  return inflateRawWithEnd(data, start, end).out;
 }
 
 function u32be(bytes: Uint8Array, off: number): number {
@@ -472,9 +476,9 @@ export function inflateSync(data: any): Uint8Array {
   if ((cmf & 0x0f) !== 8 || ((cmf << 8) | flg) % 31 !== 0) throw new Error("incorrect header check");
   let start = 2;
   if (flg & 0x20) start += 4;
-  const out = inflateRaw(bytes, start);
-  if (bytes.length >= start + 4) {
-    const expected = u32be(bytes, bytes.length - 4);
+  const { out, next } = inflateRawWithEnd(bytes, start);
+  if (next + 4 <= bytes.length) {
+    const expected = u32be(bytes, next);
     if (expected !== adler32(out)) throw new Error("incorrect data check");
   }
   return out;
@@ -482,36 +486,42 @@ export function inflateSync(data: any): Uint8Array {
 
 export function gunzipSync(data: any): Uint8Array {
   const bytes = toBytes(data);
-  if (bytes.length < 18 || bytes[0] !== 0x1f || bytes[1] !== 0x8b || bytes[2] !== 0x08) {
-    throw new Error("incorrect header check");
-  }
-  const flags = bytes[3];
-  let off = 10;
-  if (flags & 0x04) {
-    if (off + 2 > bytes.length) throw new Error("unexpected end of gzip header");
-    const xlen = bytes[off] | (bytes[off + 1] << 8);
-    off += 2 + xlen;
-  }
-  if (flags & 0x08) {
-    while (off < bytes.length && bytes[off] !== 0) off++;
-    off++;
-  }
-  if (flags & 0x10) {
-    while (off < bytes.length && bytes[off] !== 0) off++;
-    off++;
-  }
-  if (flags & 0x02) off += 2;
-  if (off >= bytes.length) throw new Error("unexpected end of gzip header");
-  const out = inflateRaw(bytes, off);
-  if (bytes.length >= off + 8) {
-    const tail = bytes.length - 8;
-    const expectedCrc = (bytes[tail] | (bytes[tail + 1] << 8) | (bytes[tail + 2] << 16) | (bytes[tail + 3] << 24)) >>> 0;
-    const expectedSize = (bytes[tail + 4] | (bytes[tail + 5] << 8) | (bytes[tail + 6] << 16) | (bytes[tail + 7] << 24)) >>> 0;
+  if (bytes.length < 18) throw new Error("incorrect header check");
+  const outputs: Uint8Array[] = [];
+  let pos = 0;
+  while (pos < bytes.length) {
+    if (bytes.length - pos < 18 || bytes[pos] !== 0x1f || bytes[pos + 1] !== 0x8b || bytes[pos + 2] !== 0x08) {
+      throw new Error("incorrect header check");
+    }
+    const flags = bytes[pos + 3];
+    let off = pos + 10;
+    if (flags & 0x04) {
+      if (off + 2 > bytes.length) throw new Error("unexpected end of gzip header");
+      const xlen = bytes[off] | (bytes[off + 1] << 8);
+      off += 2 + xlen;
+    }
+    if (flags & 0x08) {
+      while (off < bytes.length && bytes[off] !== 0) off++;
+      off++;
+    }
+    if (flags & 0x10) {
+      while (off < bytes.length && bytes[off] !== 0) off++;
+      off++;
+    }
+    if (flags & 0x02) off += 2;
+    if (off >= bytes.length) throw new Error("unexpected end of gzip header");
+    const { out, next } = inflateRawWithEnd(bytes, off);
+    if (next + 8 > bytes.length) throw new Error("unexpected end of file");
+    const expectedCrc = (bytes[next] | (bytes[next + 1] << 8) | (bytes[next + 2] << 16) | (bytes[next + 3] << 24)) >>> 0;
+    const expectedSize = (bytes[next + 4] | (bytes[next + 5] << 8) | (bytes[next + 6] << 16) | (bytes[next + 7] << 24)) >>> 0;
     if (expectedCrc !== crc32(out) || expectedSize !== out.length >>> 0) {
       throw new Error("incorrect data check");
     }
+    outputs.push(out);
+    pos = next + 8;
   }
-  return out;
+  if (outputs.length === 1) return outputs[0];
+  return concat(outputs);
 }
 
 export function unzipSync(data: any): Uint8Array {
@@ -556,6 +566,21 @@ class ZlibTransform extends Transform {
       callback(null, Buffer.from(this.fn(concat(this.chunks))));
     } catch (e) {
       callback(e as Error);
+    }
+  }
+  flush(kindOrCb?: any, maybeCb?: any) {
+    const cb = typeof kindOrCb === "function" ? kindOrCb : typeof maybeCb === "function" ? maybeCb : undefined;
+    try {
+      if (this.chunks.length) {
+        const data = concat(this.chunks);
+        this.chunks = [];
+        const out = this.fn(data);
+        if (out.length) this.push(Buffer.from(out));
+      }
+      if (cb) queueMicrotask(() => cb(null));
+    } catch (e) {
+      if (cb) queueMicrotask(() => cb(e));
+      else this.emit("error", e as Error);
     }
   }
 }
