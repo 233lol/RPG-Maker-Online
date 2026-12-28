@@ -233,3 +233,15 @@ RMO 设计为**每个数据目录 / 数据库只运行一个进程**，不要在
 - iOS Safari 对非视频元素不提供标准全屏 API；可通过“添加到主屏幕”获得更沉浸的显示效果。横屏或全屏时请保持设备方向解锁。Android Chrome 在普通标签页中通过 Fullscreen API 进入全屏时会显示浏览器自带的底部“退出全屏”提示，网页无法隐藏；可“添加到主屏幕”后从主屏幕图标启动 PWA 全屏模式避开该提示。
 - 默认使用 SQLite（WAL，单写连接 + 可配置只读连接池），单机与中小规模多用户足够；需要外部数据库时可通过 `-database-url` 切换到 PostgreSQL，两种后端支持完整功能与备份恢复。SQLite 写事务在单连接上串行化；PostgreSQL 写事务通过按用户/游戏/权限域的事务级 advisory lock 保持版本号/配额/快照检查的原子性，并使用可配置写连接池（`-db-write-conns`，默认 4）让不同用户的写操作并行执行；纯读查询通过 `-db-read-conns`（默认 4）并发执行。
 - 未实现 OIDC / 反向代理单点登录、存档加密存储等高级安全功能；TOTP 两步验证为可选功能（未开启时仅需密码）。登录限流为单进程内存计数（重启后清零）；按账号维度的临时锁定可能被用于短期锁定指定账号（默认 5 分钟），反向代理后需配置 `-trusted-proxies` 才能按真实客户端 IP 计数，公网部署请放在 HTTPS 后并限制不必要的访问。
+
+## 命令行运维工具
+
+`rmo` 二进制同时提供离线运维命令（会读取与服务端相同的 `RMO_*` 环境变量/TOML 配置，也支持 `-data <dir>`、`-database-url <url>`、`-config <file>`）：
+
+- `rmo user list`：列出用户（ID、角色、禁用状态、配额、创建时间）。
+- `rmo user create <name> [-password <pw>] [-role admin|user] [-quota-mb N]`：创建用户；未提供 `-password` 时读取 `RMO_CLI_PASSWORD` 或标准输入。
+- `rmo user passwd <name> [-password <pw>]`：重置密码并吊销该用户的登录会话、运行会话与启动票据。
+- `rmo user disable|enable <name>`、`rmo user delete <name>`（拒绝删除最后一个可用管理员）。
+- `rmo backup [file] [-force]`：在线生成数据库备份（配置 `-backup-encryption-key` 时自动加密为 `.enc`），默认写入备份目录 `rmo-manual-时间戳.db`。
+- `rmo restore <backup.db[.enc]> [-yes]`：离线恢复前先执行隔离校验与迁移，再替换当前数据库并吊销所有登录会话；建议先停止服务进程。
+- `rmo doctor [-json]`：检查嵌入运行时资源、数据目录可写性、数据库连接与计数、游戏根目录、自动备份与加密配置，发现问题时返回非零退出码。

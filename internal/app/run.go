@@ -28,6 +28,14 @@ func Main() {
 			os.Exit(runPackCLI(os.Args[2:]))
 		case "node":
 			os.Exit(runNodeCLI(os.Args[2:]))
+		case "user":
+			os.Exit(runUserCLI(os.Args[2:]))
+		case "backup":
+			os.Exit(runBackupCLI(os.Args[2:]))
+		case "restore":
+			os.Exit(runRestoreCLI(os.Args[2:]))
+		case "doctor":
+			os.Exit(runDoctorCLI(os.Args[2:]))
 		}
 	}
 	cfg := loadConfig()
