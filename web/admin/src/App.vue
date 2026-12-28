@@ -279,161 +279,163 @@ watch(
     <div v-else class="shell">
       <a class="skip-link" href="#rmo-main" @click.prevent="focusMain">{{ t("跳到主要内容") }}</a>
       <header class="topbar">
-        <router-link to="/library" class="brand">
-          <span class="brand-mark">
-            <svg viewBox="0 0 24 24" width="21" height="21" aria-hidden="true">
-              <path
-                d="M7.2 7.5h9.6a4.2 4.2 0 0 1 4.1 3.4l.7 4.1a2.8 2.8 0 0 1-4.9 2.2l-1.1-1.2H8.4l-1.1 1.2a2.8 2.8 0 0 1-4.9-2.2l.7-4.1a4.2 4.2 0 0 1 4.1-3.4Zm.3 3v1.6H5.9v1.7h1.6v1.6h1.7v-1.6h1.6v-1.7H9.2V10.5H7.5Zm8.5.2a1 1 0 1 0 0 2 1 1 0 0 0 0-2Zm-2.2 2.4a1 1 0 1 0 0 2 1 1 0 0 0 0-2Z"
-                fill="currentColor"
-              />
-            </svg>
-          </span>
-          <span class="brand-text">
-            <strong>RPG Maker Online</strong>
-            <small>{{ t("云端游戏管理器") }}</small>
-          </span>
-        </router-link>
+        <div class="topbar-inner">
+          <router-link to="/library" class="brand">
+            <span class="brand-mark">
+              <svg viewBox="0 0 24 24" width="21" height="21" aria-hidden="true">
+                <path
+                  d="M7.2 7.5h9.6a4.2 4.2 0 0 1 4.1 3.4l.7 4.1a2.8 2.8 0 0 1-4.9 2.2l-1.1-1.2H8.4l-1.1 1.2a2.8 2.8 0 0 1-4.9-2.2l.7-4.1a4.2 4.2 0 0 1 4.1-3.4Zm.3 3v1.6H5.9v1.7h1.6v1.6h1.7v-1.6h1.6v-1.7H9.2V10.5H7.5Zm8.5.2a1 1 0 1 0 0 2 1 1 0 0 0 0-2Zm-2.2 2.4a1 1 0 1 0 0 2 1 1 0 0 0 0-2Z"
+                  fill="currentColor"
+                />
+              </svg>
+            </span>
+            <span class="brand-text">
+              <strong>RPG Maker Online</strong>
+              <small>{{ t("云端游戏管理器") }}</small>
+            </span>
+          </router-link>
 
-        <div class="nav-wrap">
-          <button
-            v-if="navCanScrollLeft"
-            type="button"
-            class="nav-scroll-btn nav-scroll-left"
-            :title="t('向左滚动导航')"
-            :aria-label="t('向左滚动导航')"
-            @click="scrollNav(-1)"
-          >
-            <el-icon><ArrowLeft /></el-icon>
-          </button>
-          <nav ref="navEl" class="nav" :aria-label="t('主导航')" @scroll.passive="updateNavOverflow">
-            <router-link
-              to="/library"
-              class="nav-link"
-              :class="{ 'router-link-active': route.path === '/library' || route.path.startsWith('/games/') }"
+          <div class="nav-wrap">
+            <button
+              v-if="navCanScrollLeft"
+              type="button"
+              class="nav-scroll-btn nav-scroll-left"
+              :title="t('向左滚动导航')"
+              :aria-label="t('向左滚动导航')"
+              @click="scrollNav(-1)"
             >
-              <el-icon><VideoPlay /></el-icon>
-              <span>{{ t("游戏库") }}</span>
-            </router-link>
-            <router-link to="/stats" class="nav-link">
-              <el-icon><TrendCharts /></el-icon>
-              <span>{{ t("游玩统计") }}</span>
-            </router-link>
-            <template v-if="auth.user?.role === 'admin'">
-              <router-link to="/admin/overview" class="nav-link">
-                <el-icon><DataAnalysis /></el-icon>
-                <span>{{ t("管理概览") }}</span>
-              </router-link>
-              <router-link to="/admin/tasks" class="nav-link">
-                <el-icon><Operation /></el-icon>
-                <span>{{ t("任务中心") }}</span>
-              </router-link>
-              <router-link to="/admin/games" class="nav-link">
-                <el-icon><Setting /></el-icon>
-                <span>{{ t("游戏管理") }}</span>
-              </router-link>
-              <router-link to="/admin/storage" class="nav-link">
-                <el-icon><Coin /></el-icon>
-                <span>{{ t("存储后端") }}</span>
-              </router-link>
-              <router-link to="/admin/announcements" class="nav-link">
-                <el-icon><Bell /></el-icon>
-                <span>{{ t("公告管理") }}</span>
-              </router-link>
-              <router-link to="/admin/users" class="nav-link">
-                <el-icon><User /></el-icon>
-                <span>{{ t("用户管理") }}</span>
-              </router-link>
-              <router-link to="/admin/groups" class="nav-link">
-                <el-icon><UserFilled /></el-icon>
-                <span>{{ t("用户分组") }}</span>
-              </router-link>
-              <router-link to="/admin/audit" class="nav-link">
-                <el-icon><Document /></el-icon>
-                <span>{{ t("审计日志") }}</span>
-              </router-link>
-            </template>
-          </nav>
-          <button
-            v-if="navCanScrollRight"
-            type="button"
-            class="nav-scroll-btn nav-scroll-right"
-            :title="t('向右滚动导航')"
-            :aria-label="t('向右滚动导航')"
-            @click="scrollNav(1)"
-          >
-            <el-icon><ArrowRight /></el-icon>
-          </button>
-        </div>
-
-        <div class="topbar-right">
-          <el-button
-            text
-            circle
-            class="topbar-icon-btn"
-            :title="t('快速跳转（Ctrl/⌘ + K）')"
-            :aria-label="t('快速跳转')"
-            aria-haspopup="dialog"
-            aria-controls="rmo-command-palette"
-            :aria-expanded="commandPaletteOpen"
-            @click="commandPaletteOpen = true"
-          >
-            <el-icon :size="17"><Search /></el-icon>
-          </el-button>
-          <el-button
-            text
-            circle
-            class="topbar-icon-btn lang-btn"
-            :title="t('切换界面语言')"
-            :aria-label="t('切换界面语言')"
-            @click="toggleLocale()"
-          >
-            <span class="lang-glyph">{{ locale === "zh" ? "EN" : "中" }}</span>
-          </el-button>
-          <el-button text circle class="topbar-icon-btn" :title="t('切换主题')" :aria-label="t('切换主题')" @click="toggleTheme()">
-            <el-icon :size="18"><Sunny v-if="theme === 'dark'" /><Moon v-else /></el-icon>
-          </el-button>
-
-          <el-dropdown trigger="click" popper-class="account-menu-popper" @command="onAccountCommand">
-            <button type="button" class="account-trigger" aria-haspopup="menu" :aria-label="t('账号菜单')">
-              <span class="avatar">{{ auth.user?.username?.slice(0, 1).toUpperCase() }}</span>
-              <span class="user-name">{{ auth.user?.username }}</span>
-              <span v-if="auth.user?.role === 'admin'" class="role-tag">{{ t("管理员") }}</span>
-              <el-icon class="account-caret"><ArrowDown /></el-icon>
+              <el-icon><ArrowLeft /></el-icon>
             </button>
-            <template #dropdown>
-              <el-dropdown-menu>
-                <div class="account-menu-head">
-                  <span class="avatar">{{ auth.user?.username?.slice(0, 1).toUpperCase() }}</span>
-                  <div class="account-menu-identity">
-                    <strong>{{ auth.user?.username }}</strong>
-                    <small>{{ auth.user?.role === "admin" ? t("管理员") : t("玩家") }}</small>
-                  </div>
-                </div>
-                <el-dropdown-item command="storage">
+            <nav ref="navEl" class="nav" :aria-label="t('主导航')" @scroll.passive="updateNavOverflow">
+              <router-link
+                to="/library"
+                class="nav-link"
+                :class="{ 'router-link-active': route.path === '/library' || route.path.startsWith('/games/') }"
+              >
+                <el-icon><VideoPlay /></el-icon>
+                <span>{{ t("游戏库") }}</span>
+              </router-link>
+              <router-link to="/stats" class="nav-link">
+                <el-icon><TrendCharts /></el-icon>
+                <span>{{ t("游玩统计") }}</span>
+              </router-link>
+              <template v-if="auth.user?.role === 'admin'">
+                <router-link to="/admin/overview" class="nav-link">
+                  <el-icon><DataAnalysis /></el-icon>
+                  <span>{{ t("管理概览") }}</span>
+                </router-link>
+                <router-link to="/admin/tasks" class="nav-link">
+                  <el-icon><Operation /></el-icon>
+                  <span>{{ t("任务中心") }}</span>
+                </router-link>
+                <router-link to="/admin/games" class="nav-link">
+                  <el-icon><Setting /></el-icon>
+                  <span>{{ t("游戏管理") }}</span>
+                </router-link>
+                <router-link to="/admin/storage" class="nav-link">
                   <el-icon><Coin /></el-icon>
-                  <span>{{ t("存储占用") }}</span>
-                </el-dropdown-item>
-                <el-dropdown-item command="sessions">
-                  <el-icon><Monitor /></el-icon>
-                  <span>{{ t("登录设备") }}</span>
-                </el-dropdown-item>
-                <el-dropdown-item command="password">
-                  <el-icon><Key /></el-icon>
-                  <span>{{ t("修改密码") }}</span>
-                </el-dropdown-item>
-                <el-dropdown-item command="totp">
-                  <el-icon><Lock /></el-icon>
-                  <span>{{ t("两步验证") }}</span>
-                  <span v-if="auth.user?.totp_enabled" class="menu-state on">{{ t("已启用") }}</span>
-                  <span v-else class="menu-state">{{ t("未启用") }}</span>
-                </el-dropdown-item>
-                <el-dropdown-item command="logout" divided>
-                  <el-icon><SwitchButton /></el-icon>
-                  <span>{{ t("退出") }}</span>
-                </el-dropdown-item>
-              </el-dropdown-menu>
-            </template>
-          </el-dropdown>
+                  <span>{{ t("存储后端") }}</span>
+                </router-link>
+                <router-link to="/admin/announcements" class="nav-link">
+                  <el-icon><Bell /></el-icon>
+                  <span>{{ t("公告管理") }}</span>
+                </router-link>
+                <router-link to="/admin/users" class="nav-link">
+                  <el-icon><User /></el-icon>
+                  <span>{{ t("用户管理") }}</span>
+                </router-link>
+                <router-link to="/admin/groups" class="nav-link">
+                  <el-icon><UserFilled /></el-icon>
+                  <span>{{ t("用户分组") }}</span>
+                </router-link>
+                <router-link to="/admin/audit" class="nav-link">
+                  <el-icon><Document /></el-icon>
+                  <span>{{ t("审计日志") }}</span>
+                </router-link>
+              </template>
+            </nav>
+            <button
+              v-if="navCanScrollRight"
+              type="button"
+              class="nav-scroll-btn nav-scroll-right"
+              :title="t('向右滚动导航')"
+              :aria-label="t('向右滚动导航')"
+              @click="scrollNav(1)"
+            >
+              <el-icon><ArrowRight /></el-icon>
+            </button>
+          </div>
+
+          <div class="topbar-right">
+            <el-button
+              text
+              circle
+              class="topbar-icon-btn"
+              :title="t('快速跳转（Ctrl/⌘ + K）')"
+              :aria-label="t('快速跳转')"
+              aria-haspopup="dialog"
+              aria-controls="rmo-command-palette"
+              :aria-expanded="commandPaletteOpen"
+              @click="commandPaletteOpen = true"
+            >
+              <el-icon :size="17"><Search /></el-icon>
+            </el-button>
+            <el-button
+              text
+              circle
+              class="topbar-icon-btn lang-btn"
+              :title="t('切换界面语言')"
+              :aria-label="t('切换界面语言')"
+              @click="toggleLocale()"
+            >
+              <span class="lang-glyph">{{ locale === "zh" ? "EN" : "中" }}</span>
+            </el-button>
+            <el-button text circle class="topbar-icon-btn" :title="t('切换主题')" :aria-label="t('切换主题')" @click="toggleTheme()">
+              <el-icon :size="18"><Sunny v-if="theme === 'dark'" /><Moon v-else /></el-icon>
+            </el-button>
+
+            <el-dropdown trigger="click" popper-class="account-menu-popper" @command="onAccountCommand">
+              <button type="button" class="account-trigger" aria-haspopup="menu" :aria-label="t('账号菜单')">
+                <span class="avatar">{{ auth.user?.username?.slice(0, 1).toUpperCase() }}</span>
+                <span class="user-name">{{ auth.user?.username }}</span>
+                <span v-if="auth.user?.role === 'admin'" class="role-tag">{{ t("管理员") }}</span>
+                <el-icon class="account-caret"><ArrowDown /></el-icon>
+              </button>
+              <template #dropdown>
+                <el-dropdown-menu>
+                  <div class="account-menu-head">
+                    <span class="avatar">{{ auth.user?.username?.slice(0, 1).toUpperCase() }}</span>
+                    <div class="account-menu-identity">
+                      <strong>{{ auth.user?.username }}</strong>
+                      <small>{{ auth.user?.role === "admin" ? t("管理员") : t("玩家") }}</small>
+                    </div>
+                  </div>
+                  <el-dropdown-item command="storage">
+                    <el-icon><Coin /></el-icon>
+                    <span>{{ t("存储占用") }}</span>
+                  </el-dropdown-item>
+                  <el-dropdown-item command="sessions">
+                    <el-icon><Monitor /></el-icon>
+                    <span>{{ t("登录设备") }}</span>
+                  </el-dropdown-item>
+                  <el-dropdown-item command="password">
+                    <el-icon><Key /></el-icon>
+                    <span>{{ t("修改密码") }}</span>
+                  </el-dropdown-item>
+                  <el-dropdown-item command="totp">
+                    <el-icon><Lock /></el-icon>
+                    <span>{{ t("两步验证") }}</span>
+                    <span v-if="auth.user?.totp_enabled" class="menu-state on">{{ t("已启用") }}</span>
+                    <span v-else class="menu-state">{{ t("未启用") }}</span>
+                  </el-dropdown-item>
+                  <el-dropdown-item command="logout" divided>
+                    <el-icon><SwitchButton /></el-icon>
+                    <span>{{ t("退出") }}</span>
+                  </el-dropdown-item>
+                </el-dropdown-menu>
+              </template>
+            </el-dropdown>
+          </div>
         </div>
       </header>
 

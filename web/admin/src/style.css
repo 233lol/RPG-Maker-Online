@@ -224,16 +224,19 @@ main:focus {
   position: sticky;
   top: 0;
   z-index: 50;
-  display: flex;
-  align-items: center;
-  gap: 22px;
-  height: calc(68px + env(safe-area-inset-top));
-  padding: env(safe-area-inset-top) 28px 0;
-  padding-left: max(28px, env(safe-area-inset-left));
-  padding-right: max(28px, env(safe-area-inset-right));
+  padding: env(safe-area-inset-top) max(28px, env(safe-area-inset-right)) 0 max(28px, env(safe-area-inset-left));
   background: rgba(11, 13, 21, 0.78);
   backdrop-filter: blur(18px);
   border-bottom: 1px solid var(--line);
+}
+.topbar-inner {
+  display: flex;
+  align-items: center;
+  gap: 22px;
+  width: 100%;
+  max-width: 1260px;
+  height: 68px;
+  margin: 0 auto;
 }
 
 .brand {
@@ -499,6 +502,9 @@ main:focus {
 }
 
 .footer {
+  width: 100%;
+  max-width: 1260px;
+  margin: 0 auto;
   padding: 22px 24px 26px;
   padding-bottom: max(26px, env(safe-area-inset-bottom));
   text-align: center;
@@ -995,10 +1001,12 @@ main:focus {
 
 @media (max-width: 860px) {
   .topbar {
+    padding: max(12px, env(safe-area-inset-top)) max(16px, env(safe-area-inset-right)) 12px max(16px, env(safe-area-inset-left));
+  }
+  .topbar-inner {
     height: auto;
     flex-wrap: wrap;
     gap: 10px 14px;
-    padding: max(12px, env(safe-area-inset-top)) max(16px, env(safe-area-inset-right)) 12px max(16px, env(safe-area-inset-left));
   }
   .nav-wrap {
     order: 3;
