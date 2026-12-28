@@ -631,6 +631,9 @@ func (f *smbOutputFile) ReadAt(p []byte, off int64) (int, error) {
 	if err != nil && !errors.Is(err, io.EOF) {
 		return n, f.noteErr(err)
 	}
+	if n < len(p) {
+		return n, io.EOF
+	}
 	return n, nil
 }
 
