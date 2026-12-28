@@ -110,7 +110,7 @@ describe("App", () => {
     }
     expect(wrapper.find(".account-trigger").text()).toContain("admin");
     expect(wrapper.find(".account-trigger").text()).toContain("管理员");
-    expect(wrapper.text()).toContain("原始游戏目录只读挂载 · 存档保存于服务端数据库");
+    expect(wrapper.text()).toContain("游戏原文件只读，存档保存于服务端数据库");
 
     // Dismissing an announcement persists it.
     await wrapper.find(".ann-close").trigger("click");
@@ -130,11 +130,11 @@ describe("App", () => {
 
     // Theme toggle.
     expect(theme.value).toBe("dark");
-    await wrapper.find('button[aria-label="切换主题"]').trigger("click");
+    await wrapper.find('button[aria-label="切换到浅色模式"]').trigger("click");
     expect(theme.value).toBe("light");
     expect(document.documentElement.dataset.theme).toBe("light");
     expect(localStorage.getItem("rmo_theme")).toBe("light");
-    await wrapper.find('button[aria-label="切换主题"]').trigger("click");
+    await wrapper.find('button[aria-label="切换到深色模式"]').trigger("click");
     expect(theme.value).toBe("dark");
 
     // Locale toggle.
@@ -256,7 +256,7 @@ describe("App", () => {
     expect(bare.find(".bare-shell").exists()).toBe(true);
     expect(bare.find(".topbar").exists()).toBe(false);
     expect(bare.find(".router-view").exists()).toBe(true);
-    expect(bare.find('.bare-controls button[aria-label="切换主题"]').exists()).toBe(true);
+    expect(bare.find('.bare-controls button[aria-label="切换到浅色模式"]').exists()).toBe(true);
     expect(bare.find('.bare-controls button[aria-label="切换界面语言"]').exists()).toBe(true);
     await bare.find(".bare-controls .lang-btn").trigger("click");
     expect(locale.value).toBe("en");

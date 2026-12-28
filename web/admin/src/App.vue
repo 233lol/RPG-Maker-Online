@@ -85,6 +85,7 @@ const pageTitle = computed(() => {
   const title = (route.meta.title as string) || "";
   return title ? t(title) : "";
 });
+const themeToggleLabel = computed(() => (theme.value === "dark" ? t("切换到浅色模式") : t("切换到深色模式")));
 watch(
   pageTitle,
   (title) => {
@@ -270,7 +271,7 @@ watch(
         >
           <span class="lang-glyph">{{ locale === "zh" ? "EN" : "中" }}</span>
         </el-button>
-        <el-button text circle class="topbar-icon-btn" :title="t('切换主题')" :aria-label="t('切换主题')" @click="toggleTheme()">
+        <el-button text circle class="topbar-icon-btn" :title="themeToggleLabel" :aria-label="themeToggleLabel" @click="toggleTheme()">
           <el-icon :size="18"><Sunny v-if="theme === 'dark'" /><Moon v-else /></el-icon>
         </el-button>
       </div>
@@ -390,7 +391,7 @@ watch(
             >
               <span class="lang-glyph">{{ locale === "zh" ? "EN" : "中" }}</span>
             </el-button>
-            <el-button text circle class="topbar-icon-btn" :title="t('切换主题')" :aria-label="t('切换主题')" @click="toggleTheme()">
+            <el-button text circle class="topbar-icon-btn" :title="themeToggleLabel" :aria-label="themeToggleLabel" @click="toggleTheme()">
               <el-icon :size="18"><Sunny v-if="theme === 'dark'" /><Moon v-else /></el-icon>
             </el-button>
 
@@ -465,7 +466,7 @@ watch(
         </router-view>
       </main>
 
-      <footer class="footer">RPG Maker Online · {{ t("原始游戏目录只读挂载 · 存档保存于服务端数据库") }}</footer>
+      <footer class="footer">RPG Maker Online · {{ t("游戏原文件只读，存档保存于服务端数据库") }}</footer>
 
       <div class="sr-only" aria-live="polite" aria-atomic="true">{{ pageAnnouncement }}</div>
 
