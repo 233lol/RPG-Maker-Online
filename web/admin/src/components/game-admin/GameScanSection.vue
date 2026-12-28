@@ -416,9 +416,9 @@ async function cancelScan() {
   const id = activeScanId.value;
   if (!id || cancelingScan.value) return;
   cancelingScan.value = true;
-  scanSeq++;
   try {
     await api(`/admin/scan/jobs/${encodeURIComponent(id)}`, { method: "DELETE" });
+    scanSeq++;
     activeScanId.value = null;
     scanProgress.value = null;
     scanning.value = false;
