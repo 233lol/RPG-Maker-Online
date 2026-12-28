@@ -352,13 +352,13 @@ watch(
     </el-table>
     <div v-if="versions.length >= 2" class="compare-picker">
       <span class="content-desc">{{ t("任意两版本对比") }}</span>
-      <select v-model="compareFromId" class="compare-select" :aria-label="t('基准版本')">
-        <option v-for="v in versions" :key="v.id" :value="v.id">{{ versionLabel(v) }}</option>
-      </select>
+      <el-select v-model="compareFromId" size="small" class="compare-select" :aria-label="t('基准版本')">
+        <el-option v-for="v in versions" :key="v.id" :label="versionLabel(v)" :value="v.id" />
+      </el-select>
       <span>→</span>
-      <select v-model="compareToId" class="compare-select" :aria-label="t('目标版本')">
-        <option v-for="v in versions" :key="v.id" :value="v.id">{{ versionLabel(v) }}</option>
-      </select>
+      <el-select v-model="compareToId" size="small" class="compare-select" :aria-label="t('目标版本')">
+        <el-option v-for="v in versions" :key="v.id" :label="versionLabel(v)" :value="v.id" />
+      </el-select>
       <el-button size="small" @click="compareVersions(compareFromId, compareToId)">{{ t("对比所选版本") }}</el-button>
     </div>
     <div v-if="compare" class="compare-block">
@@ -481,14 +481,7 @@ watch(
   font-size: 12px;
 }
 .compare-select {
-  max-width: 220px;
-  height: 28px;
-  border-radius: 7px;
-  border: 1px solid var(--line);
-  background: var(--surface-input, var(--surface-2));
-  color: var(--text);
-  font-size: 12px;
-  padding: 0 6px;
+  width: min(230px, 100%);
 }
 .content-state {
   padding: 14px 0;

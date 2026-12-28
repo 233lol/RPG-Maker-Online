@@ -667,13 +667,13 @@ defineExpose({
       </div>
       <div v-if="scanHistory.length >= 2" class="scan-compare-row">
         <span class="chips-label">{{ t("对比两次扫描") }}</span>
-        <select v-model="compareBaseId" class="scan-compare-select" :aria-label="t('基准扫描')">
-          <option v-for="job in scanHistory" :key="job.id" :value="job.id">{{ historyJobLabel(job) }}</option>
-        </select>
+        <el-select v-model="compareBaseId" size="small" class="scan-compare-select" :aria-label="t('基准扫描')">
+          <el-option v-for="job in scanHistory" :key="job.id" :label="historyJobLabel(job)" :value="job.id" />
+        </el-select>
         <span>→</span>
-        <select v-model="compareTargetId" class="scan-compare-select" :aria-label="t('目标扫描')">
-          <option v-for="job in scanHistory" :key="job.id" :value="job.id">{{ historyJobLabel(job) }}</option>
-        </select>
+        <el-select v-model="compareTargetId" size="small" class="scan-compare-select" :aria-label="t('目标扫描')">
+          <el-option v-for="job in scanHistory" :key="job.id" :label="historyJobLabel(job)" :value="job.id" />
+        </el-select>
         <el-button size="small" @click="openCompare">{{ t("查看差异") }}</el-button>
       </div>
     </div>
@@ -977,14 +977,7 @@ section {
   margin-top: 4px;
 }
 .scan-compare-select {
-  max-width: 230px;
-  height: 28px;
-  border-radius: 7px;
-  border: 1px solid var(--line);
-  background: var(--surface-input, var(--surface-2));
-  color: var(--text);
-  font-size: 12px;
-  padding: 0 6px;
+  width: min(240px, 100%);
 }
 .compare-summary {
   color: var(--muted);
