@@ -293,10 +293,7 @@ func checkQuota(tx *sql.Tx, userID, gameID, excludeFileID, addBytes int64) error
 			return err
 		}
 	}
-	gameQuota := int64(0)
-	if mb := parseRuntimeConfig(runtimeRaw).SaveQuotaMB; mb > 0 {
-		gameQuota = mb << 20
-	}
+	gameQuota := runtimeConfigMBBytes(parseRuntimeConfig(runtimeRaw).SaveQuotaMB)
 	if quota <= 0 && gameQuota <= 0 {
 		return nil
 	}

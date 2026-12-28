@@ -122,6 +122,37 @@ func TestSnapshotRestoreRespectsPerGameHistoryKeep(t *testing.T) {
 	}
 }
 
+func TestRuntimeConfigSizeLimitsRejectOverflow(t *testing.T) {
+	env := newTestEnv(t)
+	env.setupAndRegister()
+	if runtimeConfigMBBytes(1<<40) <= 0 {
+		t.Fatal("runtimeConfigMBBytes overflowed")
+	}
+	if runtimeConfigMBBytes(1<<40) != maxRuntimeConfigMB<<20 {
+		t.Fatalf("runtimeConfigMBBytes did not clamp: %d", runtimeConfigMBBytes(1<<40))
+	}
+	huge := int64(8796093022208)
+	gid := jsonNumber(env.game.ID)
+	res := env.request(http.MethodPatch, "localhost", "/api/v1/admin/games/"+gid+"/compat",
+		jsonBody(t, map[string]any{"save_quota_mb": huge}), []*http.Cookie{env.cookie}, extraJSONHeaders)
+	if res.StatusCode != 400 {
+		t.Fatalf("huge save_quota_mb status=%d body=%s", res.StatusCode, readBody(t, res))
+	}
+	res.Body.Close()
+	res = env.request(http.MethodPatch, "localhost", "/api/v1/admin/games/"+gid+"/compat",
+		jsonBody(t, map[string]any{"max_save_mb": huge}), []*http.Cookie{env.cookie}, extraJSONHeaders)
+	if res.StatusCode != 400 {
+		t.Fatalf("huge max_save_mb status=%d body=%s", res.StatusCode, readBody(t, res))
+	}
+	res.Body.Close()
+	res = env.request(http.MethodPost, "localhost", "/api/v1/admin/games/batch",
+		jsonBody(t, map[string]any{"ids": []int64{env.game.ID}, "save_quota_mb": huge}), []*http.Cookie{env.cookie}, extraJSONHeaders)
+	if res.StatusCode != 400 {
+		t.Fatalf("batch huge save_quota_mb status=%d body=%s", res.StatusCode, readBody(t, res))
+	}
+	res.Body.Close()
+}
+
 func TestSnapshotRestoreRespectsPerGameQuota(t *testing.T) {
 	env := newTestEnv(t)
 	env.setupAndRegister()

@@ -150,12 +150,28 @@ func (a *App) gameHistoryKeep(g Game) int {
 	return keep
 }
 
+const maxRuntimeConfigMB int64 = 1 << 20
+
+func runtimeConfigMBBytes(mb int64) int64 {
+	if mb <= 0 {
+		return 0
+	}
+	if mb > maxRuntimeConfigMB {
+		mb = maxRuntimeConfigMB
+	}
+	return mb << 20
+}
+
+func validRuntimeConfigMB(v int64) bool {
+	return v >= 0 && v <= maxRuntimeConfigMB
+}
+
 // gameMaxSaveBytes returns the effective per-save-file limit for g: the
 // global limit, optionally lowered by the game's max_save_mb override.
 func (a *App) gameMaxSaveBytes(g Game) int64 {
 	limit := a.cfg.MaxSaveBytes
 	if mb := parseRuntimeConfig(g.RuntimeConfig).MaxSaveMB; mb > 0 {
-		if override := mb << 20; override < limit {
+		if override := runtimeConfigMBBytes(mb); override < limit {
 			limit = override
 		}
 	}
@@ -252,14 +268,14 @@ func (a *App) handleAdminGameCompat(w http.ResponseWriter, r *http.Request, admi
 			cfg.DisableSaves = *req.DisableSaves
 		}
 		if req.MaxSaveMB != nil {
-			if *req.MaxSaveMB < 0 {
+			if !validRuntimeConfigMB(*req.MaxSaveMB) {
 				writeError(w, 400, "无效的存档上限")
 				return
 			}
 			cfg.MaxSaveMB = *req.MaxSaveMB
 		}
 		if req.SaveQuotaMB != nil {
-			if *req.SaveQuotaMB < 0 {
+			if !validRuntimeConfigMB(*req.SaveQuotaMB) {
 				writeError(w, 400, "无效的存档配额")
 				return
 			}

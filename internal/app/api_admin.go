@@ -698,7 +698,7 @@ func (a *App) handleAdminBatchGames(w http.ResponseWriter, r *http.Request, admi
 	hasRuntimeUpdate := req.AvailableFrom != nil || req.AvailableUntil != nil || req.SaveQuotaMB != nil ||
 		req.HistoryKeep != nil || req.MaxSaveMB != nil || req.DisableSaves != nil || req.DisableCheat != nil ||
 		req.ContentCheckFiles != nil
-	if req.SaveQuotaMB != nil && *req.SaveQuotaMB < 0 {
+	if req.SaveQuotaMB != nil && !validRuntimeConfigMB(*req.SaveQuotaMB) {
 		writeError(w, 400, "无效的存档配额")
 		return
 	}
@@ -706,7 +706,7 @@ func (a *App) handleAdminBatchGames(w http.ResponseWriter, r *http.Request, admi
 		writeError(w, 400, "无效的历史版本保留数")
 		return
 	}
-	if req.MaxSaveMB != nil && *req.MaxSaveMB < 0 {
+	if req.MaxSaveMB != nil && !validRuntimeConfigMB(*req.MaxSaveMB) {
 		writeError(w, 400, "无效的存档上限")
 		return
 	}
