@@ -138,3 +138,14 @@ test("fs utimesSync updates stable virtual mtimes", () => {
   fs.utimesSync(p, new Date(1000), new Date(5000));
   assert.equal(fs.statSync(p).mtimeMs, 5000);
 });
+
+test("fs.writeSync with explicit position does not advance fd offset", () => {
+  const { fs, vfs } = makeFS();
+  const p = "/rpg/www/save/pos.bin";
+  fs.writeFileSync(p, "abcdef");
+  const fd = fs.openSync(p, "r+");
+  assert.equal(fs.writeSync(fd, "XY", 2), 2);
+  assert.equal(fs.writeSync(fd, "Z"), 1);
+  fs.closeSync(fd);
+  assert.equal(new TextDecoder().decode(vfs.readFileBytes(p) || new Uint8Array()), "ZbXYef");
+});

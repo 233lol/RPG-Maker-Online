@@ -627,7 +627,7 @@ export function createFS(vfs: VirtualFS, _warn: (msg: string) => void) {
       out.set(current, 0);
       out.set(bytes, start);
       vfs.writeFileBytes(entry.path, out);
-      entry.pos = start + bytes.length;
+      if (position === null) entry.pos = start + bytes.length;
       return bytes.length;
     },
     fstatSync(fd: any, options?: any): any {
