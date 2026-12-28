@@ -57,7 +57,7 @@ func (s *Store) GameAdminStats(gameID int64) (GameAdminStats, error) {
 			(SELECT COUNT(*) FROM game_reviews WHERE game_id=?),
 			(SELECT COUNT(*) FROM game_content_versions WHERE game_id=?),
 			(SELECT COUNT(*) FROM game_storage WHERE game_id=?),
-			(SELECT COALESCE(SUM(length(value)),0) FROM game_storage WHERE game_id=?),
+			(SELECT COALESCE(SUM(`+s.storageValueBytesExpr()+`),0) FROM game_storage WHERE game_id=?),
 			(SELECT COUNT(*) FROM user_games WHERE game_id=? AND favorite<>0)
 	`, gameID, gameID, gameID, gameID, gameID, gameID, gameID, gameID, gameID, gameID, gameID, gameID, gameID, gameID, gameID, gameID).Scan(
 		&out.Players, &out.Favorites, &out.PlayCount, &out.PlaytimeSeconds,

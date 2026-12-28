@@ -52,3 +52,20 @@ func TestGameAdminStatsEndpoint(t *testing.T) {
 	}
 	res.Body.Close()
 }
+
+func TestGameAdminStatsCountsUTF8StorageBytes(t *testing.T) {
+	env := newTestEnv(t)
+	env.setupAndRegister()
+	uid := env.appUserID(t)
+	val := "你好世界"
+	if _, err := env.store.ApplyStorageChanges(uid, env.game.ID, []StorageChange{{Key: "ls:utf8", Value: &val, BaseVersion: 0}}); err != nil {
+		t.Fatal(err)
+	}
+	stats, err := env.store.GameAdminStats(env.game.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if stats.StorageBytes != int64(len(val)) {
+		t.Fatalf("storage bytes = %d, want %d", stats.StorageBytes, len(val))
+	}
+}
