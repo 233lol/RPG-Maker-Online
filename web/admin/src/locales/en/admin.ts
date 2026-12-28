@@ -528,6 +528,8 @@ export const enAdmin: Record<string, string> = {
   扫描任务: "Scan jobs",
   "统一查看扫描、健康检查、压缩包上传与转换任务，并可取消正在运行的任务。":
     "View scan, health check, archive upload and archive conversion jobs in one place, and cancel running jobs.",
+  "在后台执行扫描、健康检查或压缩包转换后，可在这里查看进度与结果。":
+    "Scan, health check and archive conversion jobs appear here with their progress and results.",
   耗时: "Duration",
   读取后台任务失败: "Failed to load background tasks",
   还没有后台任务记录: "No background task records yet",

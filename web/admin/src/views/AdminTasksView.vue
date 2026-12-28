@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { onBeforeUnmount, onMounted, ref } from "vue";
 import { ElMessage } from "element-plus";
-import { Refresh } from "@element-plus/icons-vue";
+import { Files, Monitor, Operation, Refresh, Search, Timer, Warning } from "@element-plus/icons-vue";
 import { api } from "../api";
 import type { AdminTask, AdminTasksResponse } from "../types";
 import { t } from "../i18n";
@@ -16,7 +16,8 @@ const statusFilter = ref("all");
 const cancelingId = ref("");
 let pollTimer: ReturnType<typeof setInterval> | null = null;
 
-async function load() {
+async function load(silent = false) {
+  if (!silent) loading.value = true;
   error.value = "";
   try {
     const params = new URLSearchParams();
@@ -75,7 +76,7 @@ async function cancelTask(task: AdminTask) {
   try {
     await api(`/admin/tasks/${encodeURIComponent(task.id)}`, { method: "DELETE" });
     ElMessage.success(t("已请求取消任务"));
-    await load();
+    await load(true);
   } catch (e: any) {
     ElMessage.error(e?.message || t("取消任务失败"));
   } finally {
@@ -86,7 +87,7 @@ async function cancelTask(task: AdminTask) {
 function startPolling() {
   stopPolling();
   pollTimer = setInterval(() => {
-    if (tasks.value.some((task) => task.status === "running")) void load();
+    if (tasks.value.some((task) => task.status === "running")) void load(true);
   }, 2500);
 }
 
@@ -105,178 +106,269 @@ onBeforeUnmount(stopPolling);
 
 <template>
   <div class="page tasks-page">
-    <div class="section-head">
+    <div class="page-head">
       <div>
+        <p class="eyebrow">ADMIN · TASKS</p>
         <h1>{{ t("后台任务中心") }}</h1>
-        <p>{{ t("统一查看扫描、健康检查、压缩包上传与转换任务，并可取消正在运行的任务。") }}</p>
+        <p class="sub">{{ t("统一查看扫描、健康检查、压缩包上传与转换任务，并可取消正在运行的任务。") }}</p>
       </div>
       <div class="head-actions">
-        <el-button :loading="loading" @click="load()">
+        <el-button :loading="loading" circle :title="t('刷新')" :aria-label="t('刷新')" @click="load()">
           <el-icon><Refresh /></el-icon>
-          <span>{{ t("刷新") }}</span>
         </el-button>
       </div>
     </div>
 
-    <div class="task-summary">
-      <div class="task-stat">
-        <span>{{ t("全部任务") }}</span><strong>{{ counts.total }}</strong>
-      </div>
-      <div class="task-stat running">
-        <span>{{ t("进行中") }}</span><strong>{{ counts.running }}</strong>
-      </div>
-      <div class="task-stat failed">
-        <span>{{ t("失败") }}</span><strong>{{ counts.failed }}</strong>
-      </div>
-      <div class="task-stat">
-        <span>{{ t("扫描任务") }}</span><strong>{{ counts.scan }}</strong>
-      </div>
-      <div class="task-stat">
-        <span>{{ t("健康检查") }}</span><strong>{{ counts.health }}</strong>
-      </div>
-      <div class="task-stat">
-        <span>{{ t("压缩包") }}</span><strong>{{ counts.pack + counts.upload }}</strong>
+    <div v-if="error && !tasks.length" class="panel state-box state-error" role="alert">
+      <span class="state-icon"
+        ><el-icon><Warning /></el-icon
+      ></span>
+      <div class="state-title">{{ t("读取后台任务失败") }}</div>
+      <p class="state-desc">{{ error }}</p>
+      <div class="state-actions">
+        <el-button type="primary" @click="load()">{{ t("重试") }}</el-button>
       </div>
     </div>
 
-    <div class="task-filters">
-      <label>
-        <span>{{ t("类型") }}</span>
-        <select v-model="kindFilter" @change="load()">
-          <option value="all">{{ t("全部类型") }}</option>
-          <option value="scan">{{ t("扫描任务") }}</option>
-          <option value="health">{{ t("健康检查") }}</option>
-          <option value="pack">{{ t("压缩包转换") }}</option>
-          <option value="upload">{{ t("压缩包上传") }}</option>
-        </select>
-      </label>
-      <label>
-        <span>{{ t("状态") }}</span>
-        <select v-model="statusFilter" @change="load()">
-          <option value="all">{{ t("全部状态") }}</option>
-          <option value="running">{{ t("进行中") }}</option>
-          <option value="done">{{ t("已完成") }}</option>
-          <option value="failed">{{ t("失败") }}</option>
-          <option value="canceled">{{ t("已取消") }}</option>
-        </select>
-      </label>
-    </div>
+    <template v-else>
+      <section class="stat-grid" :aria-label="t('后台任务中心')">
+        <div class="panel stat-card">
+          <span class="stat-icon"
+            ><el-icon><Operation /></el-icon
+          ></span>
+          <div class="stat-body">
+            <div class="stat-value">{{ counts.total }}</div>
+            <div class="stat-label">{{ t("全部任务") }}</div>
+          </div>
+        </div>
+        <div class="panel stat-card">
+          <span class="stat-icon amber"
+            ><el-icon><Timer /></el-icon
+          ></span>
+          <div class="stat-body">
+            <div class="stat-value">{{ counts.running }}</div>
+            <div class="stat-label">{{ t("进行中") }}</div>
+          </div>
+        </div>
+        <div class="panel stat-card">
+          <span class="stat-icon danger"
+            ><el-icon><Warning /></el-icon
+          ></span>
+          <div class="stat-body">
+            <div class="stat-value">{{ counts.failed }}</div>
+            <div class="stat-label">{{ t("失败") }}</div>
+          </div>
+        </div>
+        <div class="panel stat-card">
+          <span class="stat-icon green"
+            ><el-icon><Search /></el-icon
+          ></span>
+          <div class="stat-body">
+            <div class="stat-value">{{ counts.scan }}</div>
+            <div class="stat-label">{{ t("扫描任务") }}</div>
+          </div>
+        </div>
+        <div class="panel stat-card">
+          <span class="stat-icon purple"
+            ><el-icon><Monitor /></el-icon
+          ></span>
+          <div class="stat-body">
+            <div class="stat-value">{{ counts.health }}</div>
+            <div class="stat-label">{{ t("健康检查") }}</div>
+          </div>
+        </div>
+        <div class="panel stat-card">
+          <span class="stat-icon green"
+            ><el-icon><Files /></el-icon
+          ></span>
+          <div class="stat-body">
+            <div class="stat-value">{{ counts.pack + counts.upload }}</div>
+            <div class="stat-label">{{ t("压缩包") }}</div>
+          </div>
+        </div>
+      </section>
 
-    <div v-if="error" class="task-error" role="alert">{{ error }}</div>
-    <el-table v-loading="loading" :data="tasks" size="small" style="width: 100%">
-      <el-table-column :label="t('类型')" width="110">
-        <template #default="{ row }">{{ kindLabel(row.kind) }}</template>
-      </el-table-column>
-      <el-table-column :label="t('任务')" min-width="220">
-        <template #default="{ row }">
-          <div class="task-title">{{ row.title || "—" }}</div>
-          <div v-if="row.error" class="task-row-error">{{ row.error }}</div>
-        </template>
-      </el-table-column>
-      <el-table-column :label="t('状态')" width="100">
-        <template #default="{ row }">
-          <el-tag size="small" :type="statusType(row.status)" effect="plain">{{ statusLabel(row.status) }}</el-tag>
-        </template>
-      </el-table-column>
-      <el-table-column :label="t('进度')" width="110">
-        <template #default="{ row }">
-          <span>{{ progressText(row) }}</span>
-          <span v-if="row.failed" class="task-failed"> · {{ t("失败 {n}", { n: row.failed }) }}</span>
-        </template>
-      </el-table-column>
-      <el-table-column :label="t('开始时间')" width="160">
-        <template #default="{ row }">{{ formatDateTime(row.started_at) }}</template>
-      </el-table-column>
-      <el-table-column :label="t('耗时')" width="90">
-        <template #default="{ row }">{{ durationText(row) }}</template>
-      </el-table-column>
-      <el-table-column :label="t('操作')" width="100">
-        <template #default="{ row }">
-          <el-button
-            v-if="row.cancellable && row.status === 'running'"
-            link
-            type="danger"
-            :loading="cancelingId === row.id"
-            @click="cancelTask(row)"
-            >{{ t("取消") }}</el-button
-          >
-          <span v-else class="muted">—</span>
-        </template>
-      </el-table-column>
-    </el-table>
-    <div v-if="!loading && !error && !tasks.length" class="task-empty">{{ t("还没有后台任务记录") }}</div>
+      <div v-if="error" class="panel refresh-error" role="alert">
+        <span>{{ t("刷新失败：{error}", { error }) }}</span>
+        <el-button size="small" type="primary" plain @click="load()">{{ t("重试") }}</el-button>
+      </div>
+
+      <section class="panel tasks-panel">
+        <div class="task-toolbar">
+          <label class="task-filter">
+            <span>{{ t("类型") }}</span>
+            <el-select v-model="kindFilter" :aria-label="t('类型')" style="width: 170px" @change="load()">
+              <el-option value="all" :label="t('全部类型')" />
+              <el-option value="scan" :label="t('扫描任务')" />
+              <el-option value="health" :label="t('健康检查')" />
+              <el-option value="pack" :label="t('压缩包转换')" />
+              <el-option value="upload" :label="t('压缩包上传')" />
+            </el-select>
+          </label>
+          <label class="task-filter">
+            <span>{{ t("状态") }}</span>
+            <el-select v-model="statusFilter" :aria-label="t('状态')" style="width: 150px" @change="load()">
+              <el-option value="all" :label="t('全部状态')" />
+              <el-option value="running" :label="t('进行中')" />
+              <el-option value="done" :label="t('已完成')" />
+              <el-option value="failed" :label="t('失败')" />
+              <el-option value="canceled" :label="t('已取消')" />
+            </el-select>
+          </label>
+        </div>
+
+        <el-table v-if="tasks.length" v-loading="loading" :data="tasks" style="width: 100%">
+          <el-table-column :label="t('类型')" width="120">
+            <template #default="{ row }">{{ kindLabel(row.kind) }}</template>
+          </el-table-column>
+          <el-table-column :label="t('任务')" min-width="220">
+            <template #default="{ row }">
+              <div class="task-title">{{ row.title || "—" }}</div>
+              <div v-if="row.error" class="task-row-error">{{ row.error }}</div>
+            </template>
+          </el-table-column>
+          <el-table-column :label="t('状态')" width="100">
+            <template #default="{ row }">
+              <el-tag size="small" :type="statusType(row.status)" effect="plain">{{ statusLabel(row.status) }}</el-tag>
+            </template>
+          </el-table-column>
+          <el-table-column :label="t('进度')" width="120">
+            <template #default="{ row }">
+              <span>{{ progressText(row) }}</span>
+              <span v-if="row.failed" class="task-failed"> · {{ t("失败 {n}", { n: row.failed }) }}</span>
+            </template>
+          </el-table-column>
+          <el-table-column :label="t('开始时间')" width="170">
+            <template #default="{ row }">{{ formatDateTime(row.started_at) }}</template>
+          </el-table-column>
+          <el-table-column :label="t('耗时')" width="90">
+            <template #default="{ row }">{{ durationText(row) }}</template>
+          </el-table-column>
+          <el-table-column :label="t('操作')" width="100">
+            <template #default="{ row }">
+              <el-button
+                v-if="row.cancellable && row.status === 'running'"
+                link
+                type="danger"
+                :loading="cancelingId === row.id"
+                @click="cancelTask(row)"
+                >{{ t("取消") }}</el-button
+              >
+              <span v-else class="muted">—</span>
+            </template>
+          </el-table-column>
+        </el-table>
+        <div v-else-if="loading" class="state-box compact">
+          <el-icon class="is-loading" :size="24"><Refresh /></el-icon>
+          <div class="muted">{{ t("正在读取…") }}</div>
+        </div>
+        <div v-else class="state-box compact">
+          <span class="state-icon"
+            ><el-icon><Operation /></el-icon
+          ></span>
+          <div class="state-title">{{ t("还没有后台任务记录") }}</div>
+          <p class="state-desc">{{ t("在后台执行扫描、健康检查或压缩包转换后，可在这里查看进度与结果。") }}</p>
+        </div>
+      </section>
+    </template>
   </div>
 </template>
 
 <style scoped>
-.tasks-page {
-  padding: 22px 24px;
-}
-.section-head {
+.head-actions {
   display: flex;
-  align-items: flex-start;
+  align-items: center;
+  gap: 8px;
+}
+.stat-grid {
+  display: grid;
+  grid-template-columns: repeat(6, minmax(0, 1fr));
+  gap: 14px;
+  margin-bottom: 16px;
+}
+.stat-card {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  padding: 15px 16px;
+  min-width: 0;
+}
+.stat-icon {
+  display: grid;
+  place-items: center;
+  width: 38px;
+  height: 38px;
+  flex: none;
+  border-radius: 12px;
+  font-size: 18px;
+  color: var(--tag-text);
+  background: var(--accent-soft);
+  border: 1px solid var(--accent-border);
+}
+.stat-icon.green {
+  color: var(--success-text);
+  background: var(--success-soft);
+  border-color: var(--success-border);
+}
+.stat-icon.amber {
+  color: var(--rating);
+  background: var(--warn-soft);
+  border-color: var(--warn-border);
+}
+.stat-icon.purple {
+  color: var(--purple);
+  background: var(--purple-soft);
+  border-color: var(--purple-border);
+}
+.stat-icon.danger {
+  color: var(--danger);
+  background: var(--danger-soft);
+  border-color: var(--danger-border);
+}
+.stat-body {
+  min-width: 0;
+}
+.stat-value {
+  font-size: 21px;
+  font-weight: 700;
+  color: var(--text);
+  line-height: 1.25;
+  font-variant-numeric: tabular-nums;
+}
+.stat-label {
+  margin-top: 3px;
+  color: var(--muted);
+  font-size: 12px;
+}
+.refresh-error {
+  display: flex;
+  align-items: center;
   justify-content: space-between;
   gap: 12px;
   flex-wrap: wrap;
-  margin-bottom: 16px;
-}
-.section-head h1 {
-  margin: 0;
-  font-size: 20px;
-}
-.section-head p {
-  margin: 6px 0 0;
-  color: var(--muted);
-  font-size: 12.5px;
-}
-.task-summary {
-  display: grid;
-  grid-template-columns: repeat(auto-fit, minmax(120px, 1fr));
-  gap: 10px;
+  padding: 12px 16px;
   margin-bottom: 14px;
-}
-.task-stat {
-  border: 1px solid var(--line);
-  border-radius: 10px;
-  padding: 10px 12px;
-  background: var(--surface-2);
-  display: flex;
-  flex-direction: column;
-  gap: 4px;
-}
-.task-stat span {
-  color: var(--muted);
-  font-size: 12px;
-}
-.task-stat strong {
-  font-size: 20px;
-}
-.task-stat.running strong {
-  color: var(--warn-text);
-}
-.task-stat.failed strong {
   color: var(--danger-text);
+  font-size: 13px;
 }
-.task-filters {
+.tasks-panel {
+  padding: 12px 18px 18px;
+}
+.task-toolbar {
   display: flex;
   flex-wrap: wrap;
-  gap: 12px;
-  margin-bottom: 12px;
-  font-size: 12px;
-  color: var(--muted);
-}
-.task-filters label {
-  display: flex;
   align-items: center;
-  gap: 6px;
+  gap: 12px 18px;
+  padding: 4px 0 14px;
+  margin-bottom: 4px;
+  border-bottom: 1px solid var(--line);
 }
-.task-filters select {
-  height: 30px;
-  border-radius: 8px;
-  border: 1px solid var(--line);
-  background: var(--surface-input, var(--surface-2));
-  color: var(--text);
-  padding: 0 8px;
+.task-filter {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  color: var(--muted);
+  font-size: 12.5px;
 }
 .task-title {
   font-weight: 600;
@@ -292,16 +384,24 @@ onBeforeUnmount(stopPolling);
   color: var(--danger-text);
   font-size: 11.5px;
 }
-.task-error {
-  color: var(--danger-text);
-  padding: 14px 0;
+@media (max-width: 1120px) {
+  .stat-grid {
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+  }
 }
-.task-empty {
-  padding: 24px 0;
-  text-align: center;
-  color: var(--muted);
-}
-.muted {
-  color: var(--faint);
+@media (max-width: 600px) {
+  .stat-grid {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+  .tasks-panel {
+    padding: 10px 12px 14px;
+  }
+  .task-filter {
+    flex: 1 1 100%;
+  }
+  .task-filter :deep(.el-select) {
+    flex: 1;
+    width: auto !important;
+  }
 }
 </style>
