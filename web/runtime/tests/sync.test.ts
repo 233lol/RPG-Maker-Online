@@ -869,6 +869,64 @@ test("IndexedDB journal recovery does not overwrite saves modified after start",
   }
 });
 
+test("pending IDB markers prefer the newer journal over a stale local fallback", async () => {
+  const idb = installFakeIndexedDB();
+  const store = installLocalStorage();
+  const prefix = "__rmo_journal_v1__:";
+  const pending = "__rmo_journal_pending_idb__:";
+  const b64 = (arr: number[]) => Buffer.from(arr).toString("base64");
+  try {
+    const initial = [{ name: "newer.rpgsave", version: 1, bytes: new Uint8Array([1]) }];
+    // Open the journal DB via a real write so the fake store can be seeded.
+    const seedVfs = new VirtualFS("/rpg", "/rpg/www", initial, () => null);
+    const seedSyncer = new Syncer({ apiBase: "/_rmo/api" }, seedVfs, initial, []);
+    seedVfs.writeFileBytes("/rpg/www/save/seed.rpgsave", new Uint8Array([1]));
+    await (seedSyncer as any).writeJournal("seed.rpgsave");
+    await tick();
+    const entries = idb.entries();
+    entries.clear();
+    store.clear();
+
+    // Simulates a crash after the newer IDB record was written but before the
+    // older localStorage fallback was removed.
+    store.set(
+      prefix + "newer.rpgsave",
+      JSON.stringify({ name: "newer.rpgsave", deleted: false, baseVersion: 1, data: b64([5]), savedAt: 10 })
+    );
+    store.set(pending + "newer.rpgsave", "20");
+    entries.set("newer.rpgsave", {
+      name: "newer.rpgsave",
+      deleted: false,
+      baseVersion: 1,
+      bytes: new Uint8Array([9]).buffer,
+      savedAt: 20,
+    });
+    // No IDB record exists for fallback.rpgsave, so the local copy is used.
+    store.set(
+      prefix + "fallback.rpgsave",
+      JSON.stringify({ name: "fallback.rpgsave", deleted: false, baseVersion: 0, data: b64([4]), savedAt: 11 })
+    );
+    store.set(pending + "fallback.rpgsave", "11");
+
+    const vfs = new VirtualFS("/rpg", "/rpg/www", initial, () => null);
+    const syncer = new Syncer({ apiBase: "/_rmo/api" }, vfs, initial, []);
+    syncer.setPaused(true);
+    (syncer as any).recoverLocalJournal();
+    assert.deepEqual(Array.from(vfs.readFileBytes("/rpg/www/save/newer.rpgsave") || []), [1]);
+    await (syncer as any).recoverIDBJournal();
+    assert.deepEqual(Array.from(vfs.readFileBytes("/rpg/www/save/newer.rpgsave") || []), [9]);
+    assert.deepEqual(Array.from(vfs.readFileBytes("/rpg/www/save/fallback.rpgsave") || []), [4]);
+    assert.equal(store.has(prefix + "newer.rpgsave"), false);
+    assert.equal(store.has(pending + "newer.rpgsave"), false);
+    assert.equal(store.has(prefix + "fallback.rpgsave"), true);
+    assert.equal(store.has(pending + "fallback.rpgsave"), false);
+    assert.equal(entries.has("newer.rpgsave"), true);
+  } finally {
+    await tick();
+    idb.uninstall();
+  }
+});
+
 test("sync uses navigator.locks when available and tolerates failures", async () => {
   const descriptor = Object.getOwnPropertyDescriptor(globalThis, "navigator");
   const prevBC = (globalThis as any).BroadcastChannel;

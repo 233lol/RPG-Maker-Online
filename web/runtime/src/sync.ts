@@ -49,12 +49,22 @@ interface JournalRecord {
   baseVersion: number;
   data?: string;
   bytes?: ArrayBuffer;
+  /** Monotonic write stamp used to pick the newer of a local and IDB copy. */
+  savedAt?: number;
 }
 
 const LS_PREFIX = "__rmo_journal_v1__:";
+const LS_PENDING_IDB_PREFIX = "__rmo_journal_pending_idb__:";
 const IDB_NAME = "rmo-journal";
 const IDB_STORE = "entries";
 const LOCAL_JOURNAL_LIMIT = 1_000_000; // characters; larger payloads go to IndexedDB
+
+let lastJournalStamp = 0;
+function nextJournalStamp(): number {
+  const base = Date.now() * 1000;
+  lastJournalStamp = base > lastJournalStamp ? base : lastJournalStamp + 1;
+  return lastJournalStamp;
+}
 
 // Prefer the browser's native gzip (off-main-thread, better ratio) and only
 // fall back to the synchronous pure-JS encoder when unavailable.
@@ -156,18 +166,18 @@ async function idbDelete(name: string): Promise<void> {
   });
 }
 
-async function idbAll(): Promise<JournalRecord[]> {
+async function idbAll(): Promise<JournalRecord[] | null> {
   const db = await journalDB();
-  if (!db) return [];
-  return await new Promise<JournalRecord[]>((resolve) => {
+  if (!db) return null;
+  return await new Promise<JournalRecord[] | null>((resolve) => {
     try {
       const tx = db.transaction(IDB_STORE, "readonly");
       const req = tx.objectStore(IDB_STORE).getAll();
       req.onsuccess = () => resolve((req.result as JournalRecord[]) || []);
-      req.onerror = () => resolve([]);
+      req.onerror = () => resolve(null);
     } catch {
       journalDBPromise = null;
-      resolve([]);
+      resolve(null);
     }
   });
 }
@@ -205,6 +215,7 @@ export class Syncer {
   private recoveryDone = false;
   private recoveryReady: Promise<void> | null = null;
   private resolveRecovery: (() => void) | null = null;
+  private deferredLocalJournal = new Map<string, { rec: JournalRecord; bytes: Uint8Array | null }>();
   onRemoteFilesChanged?: (names: string[]) => void;
   onAutoMerged?: (name: string) => void;
   onWarn?: (message: string) => void;
@@ -500,7 +511,7 @@ export class Syncer {
       const keys: string[] = [];
       for (let i = 0; i < localStorage.length; i++) {
         const k = localStorage.key(i);
-        if (k && k.startsWith(LS_PREFIX)) keys.push(k);
+        if (k && (k.startsWith(LS_PREFIX) || k.startsWith(LS_PENDING_IDB_PREFIX))) keys.push(k);
       }
       for (const k of keys) localStorage.removeItem(k);
     } catch {
@@ -723,11 +734,16 @@ export class Syncer {
   private writeJournal(name: string): Promise<void> {
     const local = this.vfs.files.get(name);
     const baseVersion = this.synced.get(name)?.version ?? 0;
-    const rec: JournalRecord = { name, deleted: !local, baseVersion };
+    const rec: JournalRecord = { name, deleted: !local, baseVersion, savedAt: nextJournalStamp() };
     if (local && local.length <= LOCAL_JOURNAL_LIMIT) {
       rec.data = bytesToBase64(local);
       try {
         localStorage.setItem(LS_PREFIX + name, JSON.stringify(rec));
+        try {
+          localStorage.removeItem(LS_PENDING_IDB_PREFIX + name);
+        } catch {
+          /* ignore */
+        }
         return this.enqueueJournal(async () => {
           await idbDelete(name);
         });
@@ -738,15 +754,32 @@ export class Syncer {
       }
     }
     if (local) rec.bytes = local.buffer.slice(local.byteOffset, local.byteOffset + local.byteLength) as ArrayBuffer;
+    const stamp = String(rec.savedAt);
+    try {
+      localStorage.setItem(LS_PENDING_IDB_PREFIX + name, stamp);
+    } catch {
+      // If even the tiny marker cannot be stored, drop the older local record
+      // so it cannot shadow the IndexedDB copy after a reload.
+      try {
+        localStorage.removeItem(LS_PREFIX + name);
+        localStorage.setItem(LS_PENDING_IDB_PREFIX + name, stamp);
+      } catch {
+        /* ignore */
+      }
+    }
     return this.enqueueJournal(async () => {
       const ok = await idbPut(rec);
-      if (ok) {
-        try {
-          localStorage.removeItem(LS_PREFIX + name);
-        } catch {
-          /* ignore */
+      try {
+        // Only clear the local fallback/marker belonging to this write; a
+        // newer journal write may already have replaced them.
+        if (localStorage.getItem(LS_PENDING_IDB_PREFIX + name) === stamp) {
+          if (ok) localStorage.removeItem(LS_PREFIX + name);
+          localStorage.removeItem(LS_PENDING_IDB_PREFIX + name);
         }
-      } else {
+      } catch {
+        /* ignore */
+      }
+      if (!ok) {
         this.warnJournal("无法将待同步存档写入浏览器本地日志，请保持页面打开直到同步完成");
       }
     });
@@ -755,6 +788,7 @@ export class Syncer {
   private removeJournal(name: string) {
     try {
       localStorage.removeItem(LS_PREFIX + name);
+      localStorage.removeItem(LS_PENDING_IDB_PREFIX + name);
     } catch {
       /* ignore */
     }
@@ -834,6 +868,7 @@ export class Syncer {
   }
 
   private recoverLocalJournal() {
+    this.deferredLocalJournal.clear();
     try {
       const keys: string[] = [];
       for (let i = 0; i < localStorage.length; i++) {
@@ -848,6 +883,12 @@ export class Syncer {
             continue;
           }
           const bytes = rec.deleted ? null : base64ToBytes(rec.data || "");
+          // A pending-IDB marker means a newer IndexedDB record may supersede
+          // this local fallback; resolve both after IDB recovery completes.
+          if (localStorage.getItem(LS_PENDING_IDB_PREFIX + rec.name) !== null) {
+            this.deferredLocalJournal.set(rec.name, { rec, bytes });
+            continue;
+          }
           this.applyRecovered(rec, bytes);
         } catch {
           localStorage.removeItem(k);
@@ -858,26 +899,73 @@ export class Syncer {
     }
   }
 
+  private clearPendingMarker(name: string) {
+    try {
+      localStorage.removeItem(LS_PENDING_IDB_PREFIX + name);
+    } catch {
+      /* ignore */
+    }
+  }
+
   private async recoverIDBJournal() {
-    // Local journal entries are written synchronously and take precedence.
     const localNames = new Set<string>();
+    const pendingNames = new Set<string>();
     try {
       for (let i = 0; i < localStorage.length; i++) {
         const k = localStorage.key(i);
-        if (k && k.startsWith(LS_PREFIX)) localNames.add(k.slice(LS_PREFIX.length));
+        if (!k) continue;
+        if (k.startsWith(LS_PREFIX)) localNames.add(k.slice(LS_PREFIX.length));
+        else if (k.startsWith(LS_PENDING_IDB_PREFIX)) pendingNames.add(k.slice(LS_PENDING_IDB_PREFIX.length));
       }
     } catch {
       /* ignore */
     }
     const recs = await idbAll();
-    for (const rec of recs) {
-      if (!rec || typeof rec.name !== "string") continue;
-      if (localNames.has(rec.name)) continue;
-      // Never overwrite a save the game modified after startup began; the newer
-      // writeJournal call is already queued and will persist the current bytes.
-      if (this.touchedSinceStart.has(rec.name)) continue;
-      const bytes = rec.deleted ? null : new Uint8Array(rec.bytes || new ArrayBuffer(0));
-      this.applyRecovered(rec, bytes);
+    const handledPending = new Set<string>();
+    if (recs) {
+      for (const rec of recs) {
+        if (!rec || typeof rec.name !== "string") continue;
+        const pendingLocal = this.deferredLocalJournal.get(rec.name);
+        if (pendingLocal || pendingNames.has(rec.name)) {
+          handledPending.add(rec.name);
+          const localStamp = pendingLocal?.rec.savedAt ?? 0;
+          const idbStamp = rec.savedAt ?? 0;
+          if (pendingLocal && localStamp >= idbStamp) {
+            this.clearPendingMarker(rec.name);
+            this.applyRecovered(pendingLocal.rec, pendingLocal.bytes);
+          } else {
+            try {
+              localStorage.removeItem(LS_PREFIX + rec.name);
+            } catch {
+              /* ignore */
+            }
+            this.clearPendingMarker(rec.name);
+            if (this.touchedSinceStart.has(rec.name)) continue;
+            const bytes = rec.deleted ? null : new Uint8Array(rec.bytes || new ArrayBuffer(0));
+            this.applyRecovered(rec, bytes);
+          }
+          continue;
+        }
+        if (localNames.has(rec.name)) continue;
+        // Never overwrite a save the game modified after startup began; the newer
+        // writeJournal call is already queued and will persist the current bytes.
+        if (this.touchedSinceStart.has(rec.name)) continue;
+        const bytes = rec.deleted ? null : new Uint8Array(rec.bytes || new ArrayBuffer(0));
+        this.applyRecovered(rec, bytes);
+      }
+      // Pending markers with no IndexedDB record: fall back to the local copy.
+      for (const name of pendingNames) {
+        if (handledPending.has(name) || this.touchedSinceStart.has(name)) continue;
+        const local = this.deferredLocalJournal.get(name);
+        this.clearPendingMarker(name);
+        if (local) this.applyRecovered(local.rec, local.bytes);
+      }
+    } else {
+      // IndexedDB unavailable: recover the local fallback without discarding
+      // the marker so a later boot can still compare against the IDB copy.
+      for (const [name, local] of this.deferredLocalJournal) {
+        if (!this.touchedSinceStart.has(name)) this.applyRecovered(local.rec, local.bytes);
+      }
     }
     await this.journalQueue;
   }
