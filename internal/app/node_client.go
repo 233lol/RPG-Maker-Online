@@ -40,6 +40,12 @@ func nodeStorageErr(err error) error {
 	if err == nil {
 		return nil
 	}
+	// Already mapped errors must stay idempotent: callers at several layers
+	// wrap each other's results, and losing errGameFileNotFound would turn a
+	// missing remote file into a 503.
+	if errors.Is(err, errGameFileNotFound) || isStorageUnavailable(err) {
+		return err
+	}
 	var re *nodeproto.RPCError
 	if errors.As(err, &re) {
 		switch re.Code {
