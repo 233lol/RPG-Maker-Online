@@ -149,3 +149,26 @@ test("fs.writeSync with explicit position does not advance fd offset", () => {
   fs.closeSync(fd);
   assert.equal(new TextDecoder().decode(vfs.readFileBytes(p) || new Uint8Array()), "ZbXYef");
 });
+
+test("fs writeFileSync flags and write streams honor modes and start positions", () => {
+  const { fs, vfs } = createFSVfsForFlags();
+  const p = "/rpg/www/save/flags.bin";
+  fs.writeFileSync(p, "one");
+  fs.writeFileSync(p, "two", { flag: "a" });
+  assert.equal(new TextDecoder().decode(vfs.readFileBytes(p) || new Uint8Array()), "onetwo");
+  assert.throws(() => fs.writeFileSync(p, "x", { flag: "wx" }), /EEXIST/);
+  assert.throws(() => fs.writeFileSync("/rpg/www/save/missing.bin", "x", { flag: "r+" }), /ENOENT/);
+
+  const fd = fs.openSync(p, "r+");
+  const ws = fs.createWriteStream(p, { flags: "r+", start: 3 });
+  ws.write("TWO");
+  ws.end();
+  fs.closeSync(fd);
+  assert.equal(new TextDecoder().decode(vfs.readFileBytes(p) || new Uint8Array()), "oneTWO");
+});
+
+function createFSVfsForFlags() {
+  const vfs = new VirtualFS("/rpg", "/rpg/www", [], () => null);
+  const fs = createFS(vfs, () => {});
+  return { fs, vfs };
+}

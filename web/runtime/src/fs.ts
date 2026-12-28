@@ -443,19 +443,28 @@ export function createFS(vfs: VirtualFS, _warn: (msg: string) => void) {
     closed = false;
     private encoding: Encoding;
     private failed: Error | null = null;
+    private append = false;
+    private position = 0;
 
     constructor(p: string, options?: any) {
       super();
       this.path = String(p);
       const opts = typeof options === "string" ? { encoding: options } : options || {};
       this.encoding = (opts.encoding as Encoding) || "utf8";
-      const flags = typeof opts.flags === "string" ? opts.flags : "w";
       try {
-        if (flags.includes("x") && vfs.exists(this.path)) {
+        const spec = parseOpenFlags(opts.flags === undefined ? "w" : opts.flags);
+        if (spec.exclusive && vfs.exists(this.path)) {
           throw fsError("EEXIST", `EEXIST: file already exists, open '${this.path}'`);
         }
-        if (flags.includes("w")) vfs.writeFileBytes(this.path, new Uint8Array(0));
-        else if (flags.includes("a") && !vfs.exists(this.path)) vfs.writeFileBytes(this.path, new Uint8Array(0));
+        if (spec.truncate) vfs.writeFileBytes(this.path, new Uint8Array(0));
+        else if (!spec.create && !vfs.exists(this.path)) {
+          throw fsError("ENOENT", `ENOENT: no such file or directory, open '${this.path}'`);
+        } else if (spec.create && !vfs.exists(this.path)) {
+          vfs.writeFileBytes(this.path, new Uint8Array(0));
+        }
+        this.append = spec.append;
+        if (typeof opts.start === "number" && opts.start >= 0) this.position = opts.start;
+        else if (spec.append) this.position = vfs.readFileBytes(this.path)?.length ?? 0;
       } catch (e: any) {
         this.failed = e instanceof Error ? e : new Error(String(e));
         this.destroyed = true;
@@ -482,7 +491,13 @@ export function createFS(vfs: VirtualFS, _warn: (msg: string) => void) {
       }
       try {
         const bytes = toBytes(chunk, encoding);
-        vfs.appendFileBytes(this.path, bytes);
+        const current = vfs.readFileBytes(this.path) ?? new Uint8Array(0);
+        const start = this.append ? current.length : this.position;
+        const out = new Uint8Array(Math.max(current.length, start + bytes.length));
+        out.set(current, 0);
+        out.set(bytes, start);
+        vfs.writeFileBytes(this.path, out);
+        this.position = start + bytes.length;
         this.bytesWritten += bytes.length;
         if (callback) queueMicrotask(() => callback(null));
         return true;
@@ -661,7 +676,19 @@ export function createFS(vfs: VirtualFS, _warn: (msg: string) => void) {
         entry.pos = vfs.readFileBytes(entry.path)?.length ?? 0;
         return;
       }
-      vfs.writeFileBytes(String(p), toBytes(data, options));
+      const target = String(p);
+      const flag = options && typeof options === "object" && typeof options.flag === "string" ? options.flag : "w";
+      const spec = parseOpenFlags(flag);
+      if (!spec.write) throw fsError("EBADF", `EBADF: bad file descriptor, write '${target}'`);
+      if (spec.exclusive && vfs.exists(target)) {
+        throw fsError("EEXIST", `EEXIST: file already exists, writeFile '${target}'`);
+      }
+      if (!spec.create && !vfs.exists(target)) {
+        throw fsError("ENOENT", `ENOENT: no such file or directory, writeFile '${target}'`);
+      }
+      const bytes = toBytes(data, options);
+      if (spec.append) vfs.appendFileBytes(target, bytes);
+      else vfs.writeFileBytes(target, bytes);
     },
     appendFileSync(p: any, data: any, options?: Options): void {
       vfs.appendFileBytes(pathOf(p), toBytes(data, options));
