@@ -523,8 +523,10 @@ function initialOf(g: GameSummary): string {
 }
 .continue-actions {
   flex: 0 0 auto;
+  width: 108px;
   display: flex;
-  align-items: center;
+  flex-direction: column;
+  align-items: stretch;
   gap: 6px;
 }
 .continue-actions .launch-form {
@@ -539,21 +541,11 @@ function initialOf(g: GameSummary): string {
   white-space: nowrap;
 }
 .continue-actions .manage-btn {
-  display: none;
+  display: inline-flex;
   width: 100%;
   height: 36px;
   padding: 0 10px;
   font-size: 12.5px;
-}
-@media (min-width: 640px) {
-  .continue-actions {
-    width: 112px;
-    flex-direction: column;
-    align-items: stretch;
-  }
-  .continue-actions .manage-btn {
-    display: inline-flex;
-  }
 }
 .head-actions {
   display: flex;
@@ -872,7 +864,7 @@ function initialOf(g: GameSummary): string {
   display: -webkit-box;
   -webkit-line-clamp: 2;
   -webkit-box-orient: vertical;
-  min-height: 22px;
+  min-height: 2.8em;
 }
 .card-dev {
   margin-top: 3px;
@@ -886,8 +878,10 @@ function initialOf(g: GameSummary): string {
   display: flex;
   align-items: center;
   flex-wrap: wrap;
-  gap: 5px;
+  align-content: flex-start;
+  gap: 4px 5px;
   margin-top: 7px;
+  min-height: 38px;
   color: var(--muted);
   font-size: 12px;
 }
@@ -913,11 +907,17 @@ function initialOf(g: GameSummary): string {
 .tag-row {
   display: flex;
   flex-wrap: wrap;
+  align-content: flex-start;
   gap: 6px;
   margin-top: 12px;
-  min-height: 24px;
+  height: 52px;
+  overflow: hidden;
 }
 .tag-row .tag-pill {
+  max-width: 100%;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
   font-size: 11px;
   padding: 2px 8px;
 }
@@ -941,7 +941,8 @@ function initialOf(g: GameSummary): string {
   display: flex;
   align-items: center;
   gap: 9px;
-  margin-top: 16px;
+  margin-top: auto;
+  padding-top: 16px;
 }
 .launch-form {
   flex: 1;
