@@ -124,9 +124,12 @@ func TestTOTPEnrollmentAndLoginFlow(t *testing.T) {
 	}
 	res.Body.Close()
 
-	// Correct code completes login and issues a session cookie.
+	// Correct code completes login and issues a session cookie. Reuse the exact
+	// code string below so the replay assertion is not sensitive to a 30-second
+	// TOTP step boundary.
 	resetCounter()
-	res = post("/api/v1/login/totp", map[string]string{"challenge": challenge, "code": codeNow()}, nil)
+	loginCode := codeNow()
+	res = post("/api/v1/login/totp", map[string]string{"challenge": challenge, "code": loginCode}, nil)
 	if res.StatusCode != 200 {
 		t.Fatalf("totp login status=%d body=%s", res.StatusCode, readBody(t, res))
 	}
@@ -145,7 +148,7 @@ func TestTOTPEnrollmentAndLoginFlow(t *testing.T) {
 	res.Body.Close()
 
 	// Challenge is single-use.
-	res = post("/api/v1/login/totp", map[string]string{"challenge": challenge, "code": codeNow()}, nil)
+	res = post("/api/v1/login/totp", map[string]string{"challenge": challenge, "code": loginCode}, nil)
 	if res.StatusCode != 401 {
 		t.Fatalf("reused challenge status=%d body=%s", res.StatusCode, readBody(t, res))
 	}
@@ -157,7 +160,7 @@ func TestTOTPEnrollmentAndLoginFlow(t *testing.T) {
 		Challenge string `json:"challenge"`
 	}
 	decode(res, &replayResp)
-	res = post("/api/v1/login/totp", map[string]string{"challenge": replayResp.Challenge, "code": codeNow()}, nil)
+	res = post("/api/v1/login/totp", map[string]string{"challenge": replayResp.Challenge, "code": loginCode}, nil)
 	if res.StatusCode != 401 {
 		t.Fatalf("replayed TOTP code status=%d body=%s", res.StatusCode, readBody(t, res))
 	}
