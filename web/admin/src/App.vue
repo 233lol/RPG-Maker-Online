@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, defineAsyncComponent, nextTick, onBeforeUnmount, onMounted, ref, watch } from "vue";
+import { computed, defineAsyncComponent, nextTick, onBeforeUnmount, onMounted, ref, shallowRef, watch } from "vue";
 import { useRoute, useRouter } from "vue-router";
 import {
   ArrowDown,
@@ -26,11 +26,9 @@ import {
   Connection,
 } from "@element-plus/icons-vue";
 import zhCn from "element-plus/es/locale/lang/zh-cn";
-import zhTw from "element-plus/es/locale/lang/zh-tw";
-import enLocale from "element-plus/es/locale/lang/en";
 import { auth, api } from "./api";
 import type { Announcement } from "./types";
-import { t, locale, toggleLocale, setLocale, localeLabel, isLocale } from "./i18n";
+import { t, locale, toggleLocale, setLocale, localeLabel, isLocale, type Locale } from "./i18n";
 import { theme, toggleTheme } from "./theme";
 const CommandPalette = defineAsyncComponent(() => import("./components/CommandPalette.vue"));
 const AccountPasswordDialog = defineAsyncComponent(() => import("./components/account/AccountPasswordDialog.vue"));
@@ -42,11 +40,39 @@ const AccountTokensDialog = defineAsyncComponent(() => import("./components/acco
 const route = useRoute();
 const router = useRouter();
 const bare = computed(() => !!route.meta.bare);
-const elLocale = computed(() => (locale.value === "en" ? enLocale : locale.value === "zh-TW" ? zhTw : zhCn));
+type ElementLocale = typeof zhCn;
+const elLocale = shallowRef<ElementLocale>(zhCn);
+const elementLocales: Partial<Record<Locale, ElementLocale>> = { zh: zhCn };
+async function loadElementLocale(code: Locale): Promise<ElementLocale> {
+  const cached = elementLocales[code];
+  if (cached) return cached;
+  const mod =
+    code === "en"
+      ? await import("element-plus/es/locale/lang/en")
+      : await import("element-plus/es/locale/lang/zh-tw");
+  const loaded = (mod.default ?? mod) as ElementLocale;
+  elementLocales[code] = loaded;
+  return loaded;
+}
+watch(
+  locale,
+  (code) => {
+    if (code === "zh") {
+      elLocale.value = zhCn;
+      return;
+    }
+    void loadElementLocale(code)
+      .then((loaded) => {
+        if (locale.value === code) elLocale.value = loaded;
+      })
+      .catch(() => {});
+  },
+  { immediate: true }
+);
 
 function onLocaleSelect(ev: Event) {
   const value = (ev.target as HTMLSelectElement).value;
-  if (isLocale(value)) setLocale(value);
+  if (isLocale(value)) void setLocale(value);
 }
 const commandPaletteOpen = ref(false);
 const mainEl = ref<HTMLElement | null>(null);

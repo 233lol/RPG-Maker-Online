@@ -10,7 +10,6 @@ import { initLocale, t } from "./i18n";
 import "./style.css";
 
 initTheme();
-initLocale();
 
 onUnauthorized(() => {
   if (router.currentRoute.value.name !== "login") {
@@ -18,16 +17,21 @@ onUnauthorized(() => {
   }
 });
 
-const app = createApp(App);
-app.config.globalProperties.$t = t;
-app.use(router);
-app.mount("#app");
+async function bootstrap() {
+  await initLocale();
+  const app = createApp(App);
+  app.config.globalProperties.$t = t;
+  app.use(router);
+  app.mount("#app");
 
-// Installable tablet/desktop shell: register the service worker in production builds only.
-if (import.meta.env.PROD && "serviceWorker" in navigator) {
-  window.addEventListener("load", () => {
-    navigator.serviceWorker.register("/sw.js").catch(() => {
-      /* offline shell is an enhancement; ignore registration failures (e.g. non-secure origins) */
+  // Installable tablet/desktop shell: register the service worker in production builds only.
+  if (import.meta.env.PROD && "serviceWorker" in navigator) {
+    window.addEventListener("load", () => {
+      navigator.serviceWorker.register("/sw.js").catch(() => {
+        /* offline shell is an enhancement; ignore registration failures (e.g. non-secure origins) */
+      });
     });
-  });
+  }
 }
+
+void bootstrap();

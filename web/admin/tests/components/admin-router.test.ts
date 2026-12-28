@@ -106,7 +106,7 @@ describe("router guards and titles", () => {
     auth.user = { id: 1, username: "admin", role: "admin", disabled: false, created_at: 1 } as any;
     await router.push("/library");
     expect(document.title).toBe("游戏库 · RPG Maker Online");
-    setLocale("en");
+    await setLocale("en");
     await router.push("/stats");
     expect(document.title).toBe("Playtime Stats · RPG Maker Online");
     await router.push("/admin/audit");

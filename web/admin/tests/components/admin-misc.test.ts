@@ -30,21 +30,21 @@ afterEach(() => {
 });
 
 describe("i18n helpers", () => {
-  it("toggles and initializes locale, persists it and falls back for missing translations", () => {
+  it("toggles and initializes locale, persists it and falls back for missing translations", async () => {
     expect(locale.value).toBe("zh");
-    toggleLocale();
+    await toggleLocale();
     expect(locale.value).toBe("en");
     expect(localStorage.getItem("rmo_locale")).toBe("en");
     expect(document.documentElement.lang).toBe("en");
     expect(t("游戏库")).toBe("Library");
     expect(t("missing-key")).toBe("missing-key");
     expect(t("已导入 {n} 个存档文件", { n: 3 })).toContain("3");
-    toggleLocale();
+    await toggleLocale();
     expect(locale.value).toBe("zh");
     expect(document.documentElement.lang).toBe("zh-CN");
     localStorage.removeItem("rmo_locale");
-    setLocale("en");
-    initLocale();
+    await setLocale("en");
+    await initLocale();
     expect(document.documentElement.lang).toBe("en");
   });
 });

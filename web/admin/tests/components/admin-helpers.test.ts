@@ -49,7 +49,7 @@ describe("admin format helpers", () => {
     expect(formatBytes(2 * 1024 * 1024 * 1024)).toBe("2.00 GB");
   });
 
-  it("formats durations and timestamps with locale switching", () => {
+  it("formats durations and timestamps with locale switching", async () => {
     expect(formatDuration(0)).toBe("0 秒");
     expect(formatDuration(45)).toBe("45 秒");
     expect(formatDuration(120)).toBe("2 分钟");
@@ -62,7 +62,7 @@ describe("admin format helpers", () => {
     expect(formatDateTime(ts, { seconds: true }).length).toBeGreaterThan(0);
     expect(formatDate(ts).length).toBeGreaterThan(0);
     expect(formatDate(0, "none")).toBe("none");
-    setLocale("en");
+    await setLocale("en");
     expect(formatDuration(60)).toBe("1m");
     expect(formatBytes(1024)).toBe("1.0 KB");
   });
@@ -325,11 +325,11 @@ describe("library query and pagination helpers", () => {
 });
 
 describe("i18n runtime", () => {
-  it("interpolates variables and switches locales", () => {
-    setLocale("zh");
+  it("interpolates variables and switches locales", async () => {
+    await setLocale("zh");
     expect(locale.value).toBe("zh");
     expect(t("请求失败 ({status})", { status: 500 })).toContain("500");
-    setLocale("en");
+    await setLocale("en");
     expect(locale.value).toBe("en");
     expect(t("请求失败 ({status})", { status: 500 })).toContain("500");
     expect(t("登录")).toBe("Sign in");

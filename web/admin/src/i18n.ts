@@ -1,9 +1,4 @@
 import { ref } from "vue";
-// English translations live under ./locales/ so translation data stays separate
-// from locale state and lookup logic. Chinese source strings are the keys;
-// missing entries fall back to the Chinese source.
-import { en } from "./locales/en";
-import { zhTW } from "./locales/zh_tw";
 
 export type Locale = "zh" | "en" | "zh-TW";
 export const SUPPORTED_LOCALES: readonly Locale[] = ["zh", "en", "zh-TW"];
@@ -46,12 +41,50 @@ function readLocale(): Locale {
   return "zh";
 }
 
+type Dictionary = Record<string, string>;
+
+// Chinese source strings are the keys, so the default locale needs no
+// dictionary at all. English and Traditional Chinese dictionaries are split
+// into async chunks and loaded only when that locale is selected.
+const dictionaries: Partial<Record<Exclude<Locale, "zh">, Dictionary>> = {};
+const dictionaryLoads: Partial<Record<Exclude<Locale, "zh">, Promise<Dictionary>>> = {};
+const localeVersion = ref(0);
+
+async function loadDictionary(code: Exclude<Locale, "zh">): Promise<Dictionary | null> {
+  if (dictionaries[code]) return dictionaries[code]!;
+  let pending = dictionaryLoads[code];
+  if (!pending) {
+    pending =
+      code === "en"
+        ? import("./locales/en.ts").then((m) => m.en)
+        : import("./locales/zh_tw.ts").then((m) => m.zhTW);
+    dictionaryLoads[code] = pending;
+  }
+  try {
+    const dict = await pending;
+    dictionaries[code] = dict;
+    localeVersion.value++;
+    return dict;
+  } catch {
+    delete dictionaryLoads[code];
+    return null;
+  }
+}
+
+export function ensureLocale(code: Locale): Promise<void> {
+  if (code === "zh") return Promise.resolve();
+  return loadDictionary(code).then(() => undefined);
+}
+
 export const locale = ref<Locale>(readLocale());
 
 export function t(zh: string, vars?: Record<string, string | number>): string {
+  // Read the version ref so Vue re-renders translated templates once an
+  // asynchronously loaded dictionary arrives.
+  void localeVersion.value;
   let s = zh;
-  if (locale.value === "en") s = en[zh] || zh;
-  else if (locale.value === "zh-TW") s = zhTW[zh] || zh;
+  if (locale.value === "en") s = dictionaries.en?.[zh] || zh;
+  else if (locale.value === "zh-TW") s = dictionaries["zh-TW"]?.[zh] || zh;
   if (vars) {
     for (const k of Object.keys(vars)) {
       s = s.split("{" + k + "}").join(String(vars[k]));
@@ -60,7 +93,7 @@ export function t(zh: string, vars?: Record<string, string | number>): string {
   return s;
 }
 
-export function setLocale(next: Locale) {
+export function setLocale(next: Locale): Promise<void> {
   locale.value = next;
   try {
     localStorage.setItem(LOCALE_KEY, next);
@@ -68,18 +101,20 @@ export function setLocale(next: Locale) {
   } catch {
     /* ignore */
   }
+  return ensureLocale(next);
 }
 
-export function toggleLocale() {
-  setLocale(locale.value === "zh" ? "en" : "zh");
+export function toggleLocale(): Promise<void> {
+  return setLocale(locale.value === "zh" ? "en" : "zh");
 }
 
-export function initLocale() {
+export function initLocale(): Promise<void> {
   try {
     document.documentElement.lang = localeHtmlLang(locale.value);
   } catch {
     /* ignore */
   }
+  return ensureLocale(locale.value);
 }
 
 declare module "vue" {
