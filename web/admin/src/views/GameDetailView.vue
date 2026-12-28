@@ -25,6 +25,8 @@ const id = Number(route.params.id);
 const detail = ref<GameDetail | null>(null);
 const loading = ref(true);
 const error = ref("");
+const refreshError = ref("");
+let loadSeq = 0;
 const activeTab = ref<"overview" | "dlsite">("overview");
 const iconFailed = ref(false);
 const coverInput = ref<HTMLInputElement | null>(null);
@@ -32,14 +34,24 @@ const coverUploading = ref(false);
 const coverStamp = ref(Date.now());
 
 async function load(silent = false) {
-  if (!silent) loading.value = true;
-  error.value = "";
+  const seq = ++loadSeq;
+  if (!silent) {
+    loading.value = true;
+    error.value = "";
+  }
   try {
-    detail.value = await api<GameDetail>(`/games/${id}`);
+    const res = await api<GameDetail>(`/games/${id}`);
+    if (seq !== loadSeq) return;
+    detail.value = res;
+    error.value = "";
+    refreshError.value = "";
   } catch (e: any) {
-    error.value = e?.message || t("读取游戏详情失败");
+    if (seq !== loadSeq) return;
+    const msg = e?.message || t("读取游戏详情失败");
+    if (detail.value) refreshError.value = msg;
+    else error.value = msg;
   } finally {
-    loading.value = false;
+    if (seq === loadSeq) loading.value = false;
   }
 }
 
@@ -307,7 +319,7 @@ function retryDiff() {
       </button>
     </div>
 
-    <div v-if="error" class="panel state-box state-error" role="alert">
+    <div v-if="error && !detail" class="panel state-box state-error" role="alert">
       <span class="state-icon"
         ><el-icon><Warning /></el-icon
       ></span>
@@ -324,6 +336,16 @@ function retryDiff() {
     </div>
 
     <template v-else-if="detail">
+      <div v-if="refreshError" class="panel state-box state-error compact" role="alert">
+        <span class="state-icon"
+          ><el-icon><Warning /></el-icon
+        ></span>
+        <div class="state-title">{{ t("读取游戏详情失败") }}</div>
+        <p class="state-desc">{{ refreshError }}</p>
+        <div class="state-actions">
+          <el-button type="primary" @click="load(true)">{{ t("重试") }}</el-button>
+        </div>
+      </div>
       <GameDetailHero
         :id="id"
         :detail="detail"

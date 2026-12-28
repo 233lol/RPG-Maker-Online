@@ -63,6 +63,11 @@ const cacheStatus = ref<GamePrimaryCacheStatus | null>(null);
 const cacheBusy = ref(false);
 let uploadTimer: number | undefined;
 let packTimer: number | undefined;
+let adminUnmounted = false;
+let uploadPollSeq = 0;
+let uploadPollInFlight = false;
+let packPollSeq = 0;
+let packPollInFlight = false;
 
 const storageKind = computed(() => props.detail.game.storage_kind || "local");
 const isS3 = computed(() => storageKind.value === "s3");
@@ -357,6 +362,8 @@ async function loadStorageInfo() {
 }
 
 function stopUploadPolling() {
+  uploadPollSeq++;
+  uploadPollInFlight = false;
   if (uploadTimer !== undefined) {
     window.clearInterval(uploadTimer);
     uploadTimer = undefined;
@@ -365,10 +372,19 @@ function stopUploadPolling() {
 
 function startUploadPolling() {
   stopUploadPolling();
-  uploadTimer = window.setInterval(() => void pollUploadJob(), 1000);
+  const seq = uploadPollSeq;
+  uploadTimer = window.setInterval(() => {
+    if (uploadPollInFlight || adminUnmounted) return;
+    uploadPollInFlight = true;
+    void pollUploadJob(seq).finally(() => {
+      if (seq === uploadPollSeq) uploadPollInFlight = false;
+    });
+  }, 1000);
 }
 
 function stopPackPolling() {
+  packPollSeq++;
+  packPollInFlight = false;
   if (packTimer !== undefined) {
     window.clearInterval(packTimer);
     packTimer = undefined;
@@ -377,16 +393,25 @@ function stopPackPolling() {
 
 function startPackPolling() {
   stopPackPolling();
-  packTimer = window.setInterval(() => void pollPackJob(), 1000);
+  const seq = packPollSeq;
+  packTimer = window.setInterval(() => {
+    if (packPollInFlight || adminUnmounted) return;
+    packPollInFlight = true;
+    void pollPackJob(seq).finally(() => {
+      if (seq === packPollSeq) packPollInFlight = false;
+    });
+  }, 1000);
 }
 
-async function pollPackJob() {
+async function pollPackJob(seq = packPollSeq) {
+  let res: { job: PackJob | null };
   try {
-    const res = await api<{ job: PackJob | null }>(`/admin/games/${props.id}/pack`);
-    packJob.value = res.job;
+    res = await api<{ job: PackJob | null }>(`/admin/games/${props.id}/pack`);
   } catch {
     return;
   }
+  if (seq !== packPollSeq || adminUnmounted) return;
+  packJob.value = res.job;
   const j = packJob.value;
   if (!j) {
     stopPackPolling();
@@ -519,13 +544,15 @@ async function cancelUpload() {
   }
 }
 
-async function pollUploadJob() {
+async function pollUploadJob(seq = uploadPollSeq) {
+  let res: { job: S3UploadJob | null };
   try {
-    const res = await api<{ job: S3UploadJob | null }>(`/admin/games/${props.id}/upload-s3`);
-    uploadJob.value = res.job;
+    res = await api<{ job: S3UploadJob | null }>(`/admin/games/${props.id}/upload-s3`);
   } catch {
     return;
   }
+  if (seq !== uploadPollSeq || adminUnmounted) return;
+  uploadJob.value = res.job;
   const j = uploadJob.value;
   if (!j) {
     stopUploadPolling();
@@ -855,6 +882,7 @@ onMounted(() => {
   void loadPackJob();
 });
 onUnmounted(() => {
+  adminUnmounted = true;
   stopUploadPolling();
   stopPackPolling();
 });

@@ -21,6 +21,9 @@ export function useGameArchiveUpload(options: { maxBytes: ComputedRef<number>; o
   const archiveUpload = ref<ArchiveUploadState | null>(null);
   let archiveGeneration = 0;
   let archiveUploadXhr: XMLHttpRequest | null = null;
+  let archivePollSeq = 0;
+  let archivePollInFlight = false;
+  let archiveUnmounted = false;
   const archiveBusy = computed(() => {
     const p = archiveUpload.value?.phase;
     return p === "hashing" || p === "uploading" || p === "converting";
@@ -56,15 +59,24 @@ export function useGameArchiveUpload(options: { maxBytes: ComputedRef<number>; o
   }
 
   function stopArchivePolling() {
+    archivePollSeq++;
+    archivePollInFlight = false;
     if (archivePollTimer !== undefined) {
       window.clearInterval(archivePollTimer);
       archivePollTimer = undefined;
     }
   }
 
-  function startArchivePolling(id: string) {
+  function startArchivePolling(id: string, generation = archiveGeneration) {
     stopArchivePolling();
-    archivePollTimer = window.setInterval(() => void pollArchiveJob(id), 1000);
+    const seq = archivePollSeq;
+    archivePollTimer = window.setInterval(() => {
+      if (archivePollInFlight || archiveUnmounted || generation !== archiveGeneration) return;
+      archivePollInFlight = true;
+      void pollArchiveJob(id, seq, generation).finally(() => {
+        if (seq === archivePollSeq) archivePollInFlight = false;
+      });
+    }, 1000);
   }
 
   function pickGameArchive() {
@@ -271,33 +283,42 @@ export function useGameArchiveUpload(options: { maxBytes: ComputedRef<number>; o
     return complete.data;
   }
 
-  async function pollArchiveJob(id: string) {
+  async function pollArchiveJob(id: string, seq = archivePollSeq, generation = archiveGeneration) {
+    if (seq !== archivePollSeq || generation !== archiveGeneration || archiveUnmounted) return;
+    let res: { job: ArchiveUploadJob | null };
     try {
-      const res = await api<{ job: ArchiveUploadJob | null }>(`/admin/games/upload/${encodeURIComponent(id)}`);
-      const job = res.job;
-      const current = archiveUpload.value;
-      if (!job || !current) {
-        stopArchivePolling();
-        return;
-      }
-      if (job.status === "converting") {
-        archiveUpload.value = { ...current, filename: job.filename, phase: "converting", job };
-        return;
-      }
-      stopArchivePolling();
-      const phase = job.status === "done" ? "done" : "failed";
-      archiveUpload.value = { ...current, filename: job.filename, phase, job, error: job.error };
-      if (phase === "done") {
-        ElMessage.success(t("已上传并创建游戏：{name}", { name: job.game_name || job.filename }));
-        await onCreated();
-      } else {
-        ElMessage.error(job.error || t("上传压缩包失败"));
-      }
+      res = await api<{ job: ArchiveUploadJob | null }>(`/admin/games/upload/${encodeURIComponent(id)}`);
     } catch (e: any) {
+      // Transient poll failures keep the interval alive; eventual 4xx responses
+      // are surfaced once the job can no longer be queried.
+      if (seq !== archivePollSeq || generation !== archiveGeneration || archiveUnmounted) return;
+      if (typeof e?.status === "number" && e.status >= 400 && e.status < 500 && e.status !== 408 && e.status !== 429) {
+        stopArchivePolling();
+        const current = archiveUpload.value;
+        if (current) archiveUpload.value = { ...current, phase: "failed", error: e?.message || t("上传压缩包失败") };
+        ElMessage.error(e?.message || t("上传压缩包失败"));
+      }
+      return;
+    }
+    if (seq !== archivePollSeq || generation !== archiveGeneration || archiveUnmounted) return;
+    const job = res.job;
+    const current = archiveUpload.value;
+    if (!job || !current) {
       stopArchivePolling();
-      const current = archiveUpload.value;
-      if (current) archiveUpload.value = { ...current, phase: "failed", error: e?.message || t("上传压缩包失败") };
-      ElMessage.error(e?.message || t("上传压缩包失败"));
+      return;
+    }
+    if (job.status === "converting") {
+      archiveUpload.value = { ...current, filename: job.filename, phase: "converting", job };
+      return;
+    }
+    stopArchivePolling();
+    const phase = job.status === "done" ? "done" : "failed";
+    archiveUpload.value = { ...current, filename: job.filename, phase, job, error: job.error };
+    if (phase === "done") {
+      ElMessage.success(t("已上传并创建游戏：{name}", { name: job.game_name || job.filename }));
+      await onCreated();
+    } else {
+      ElMessage.error(job.error || t("上传压缩包失败"));
     }
   }
 
@@ -341,8 +362,8 @@ export function useGameArchiveUpload(options: { maxBytes: ComputedRef<number>; o
       );
       if (generation !== archiveGeneration) return;
       archiveUpload.value = { filename: res.job.filename, phase: "converting", uploadPercent: 100, job: res.job };
-      startArchivePolling(res.job.id);
-      void pollArchiveJob(res.job.id);
+      startArchivePolling(res.job.id, generation);
+      void pollArchiveJob(res.job.id, archivePollSeq, generation);
     } catch (e: any) {
       if (generation !== archiveGeneration) return;
       const msg = e?.message || t("上传压缩包失败");
@@ -369,6 +390,7 @@ export function useGameArchiveUpload(options: { maxBytes: ComputedRef<number>; o
   }
 
   onUnmounted(() => {
+    archiveUnmounted = true;
     archiveGeneration++;
     archiveUploadXhr?.abort();
     archiveUploadXhr = null;

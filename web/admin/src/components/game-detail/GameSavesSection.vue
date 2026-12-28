@@ -158,15 +158,14 @@ function resetHistory() {
   historyError.value = "";
 }
 
-watch(
-  () => [props.id, props.detail.game?.id],
-  () => {
-    selectedSaveIds.value = [];
-    savePage.value = 1;
-    saveTable.value?.clearSelection();
-    resetHistory();
-  }
-);
+const gameIdentity = computed(() => `${props.id}:${props.detail.game?.id ?? 0}`);
+watch(gameIdentity, (next, prev) => {
+  if (next === prev) return;
+  selectedSaveIds.value = [];
+  savePage.value = 1;
+  saveTable.value?.clearSelection();
+  resetHistory();
+});
 
 async function openHistory(s: SaveMeta) {
   const seq = ++historySeq;

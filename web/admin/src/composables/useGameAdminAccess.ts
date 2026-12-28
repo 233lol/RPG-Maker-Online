@@ -66,7 +66,10 @@ export function useGameAdminAccess(gameId: () => number, options: GameAdminAcces
         (!sameIds(accessUserIds.value, accessLoadedIds.value) || !sameIds(accessGroupIds.value, accessLoadedGroupIds.value)))
   );
 
+  let accessSeq = 0;
+  let eventsSeq = 0;
   async function loadAccess() {
+    const seq = ++accessSeq;
     accessLoading.value = true;
     try {
       const [access, userRes, groupRes] = await Promise.all([
@@ -74,8 +77,11 @@ export function useGameAdminAccess(gameId: () => number, options: GameAdminAcces
         api<{ users: User[] }>("/admin/users"),
         api<{ groups: UserGroup[] }>("/admin/groups"),
       ]);
+      if (seq !== accessSeq) return;
+      const wasDirty = accessDirty.value;
       accessUsers.value = userRes.users || [];
       accessGroups.value = groupRes.groups || [];
+      if (wasDirty) return;
       const mode = access.access_mode === "restricted" ? "restricted" : "public";
       const eligibleUsers = new Set(assignableUsers.value.map((u) => u.id));
       const eligibleGroups = new Set(accessGroups.value.map((g) => g.id));
@@ -88,9 +94,9 @@ export function useGameAdminAccess(gameId: () => number, options: GameAdminAcces
       accessLoadedIds.value = [...ids];
       accessLoadedGroupIds.value = [...groupIds];
     } catch (e: any) {
-      ElMessage.error(e?.message || t("读取访问权限失败"));
+      if (seq === accessSeq) ElMessage.error(e?.message || t("读取访问权限失败"));
     } finally {
-      accessLoading.value = false;
+      if (seq === accessSeq) accessLoading.value = false;
     }
   }
 
@@ -225,21 +231,24 @@ export function useGameAdminAccess(gameId: () => number, options: GameAdminAcces
   }
 
   async function loadEvents(more = false) {
+    const seq = ++eventsSeq;
+    const level = eventLevel.value;
+    const baseCount = events.value.length;
     eventsLoading.value = true;
     try {
-      const level = eventLevel.value;
       const params = new URLSearchParams({ limit: "20" });
       if (level !== "all") params.set("level", level);
       if (more && events.value.length) params.set("before_id", String(events.value[events.value.length - 1].id));
       const res = await api<{ events: EventItem[] }>(`/admin/games/${gameId()}/events?${params.toString()}`);
+      if (seq !== eventsSeq) return;
       const list = res.events || [];
-      if (more) events.value = [...events.value, ...list];
+      if (more) events.value = [...events.value.slice(0, baseCount), ...list];
       else events.value = list;
       eventsHasMore.value = list.length >= 20;
     } catch (e: any) {
-      ElMessage.error(e?.message || t("读取运行诊断失败"));
+      if (seq === eventsSeq) ElMessage.error(e?.message || t("读取运行诊断失败"));
     } finally {
-      eventsLoading.value = false;
+      if (seq === eventsSeq) eventsLoading.value = false;
     }
   }
 

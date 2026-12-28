@@ -20,7 +20,14 @@ function syncDraft() {
   draft.comment = mine?.comment || "";
 }
 
-watch(() => props.detail.my_review, syncDraft, { immediate: true });
+watch(
+  () => {
+    const mine = props.detail.my_review;
+    return [props.gameId, mine?.updated_at ?? 0, mine?.rating ?? 0, mine?.comment ?? ""].join("|");
+  },
+  syncDraft,
+  { immediate: true }
+);
 
 async function save() {
   if (draft.rating < 1 || draft.rating > 5) {
