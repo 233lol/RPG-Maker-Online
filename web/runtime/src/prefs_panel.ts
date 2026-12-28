@@ -153,6 +153,8 @@ export interface PrefsPanelActions {
   onCancelPendingFile?: (name: string) => void;
   onOpenCheat?: () => void;
   getStatus?: () => RuntimeStatusSnapshot;
+  confirm?: (title: string, message: string, confirmLabel: string, cancelLabel: string, danger?: boolean) => Promise<boolean>;
+  notify?: (message: string) => void;
 }
 
 export class PrefsPanel {
@@ -627,11 +629,13 @@ export class PrefsPanel {
       close();
       this.actions.onEditTouchLayout?.();
     });
-    modal.querySelector<HTMLButtonElement>('[data-action="clear-storage"]')?.addEventListener("click", () => {
-      if (
-        !window.confirm(t("Clear all plugin storage (localStorage/IndexedDB cloud data) for this account and game? This cannot be undone."))
-      )
-        return;
+    modal.querySelector<HTMLButtonElement>('[data-action="clear-storage"]')?.addEventListener("click", async () => {
+      const message = t("Clear all plugin storage (localStorage/IndexedDB cloud data) for this account and game? This cannot be undone.");
+      const confirm =
+        this.actions.confirm ??
+        ((_title: string, text: string) => Promise.resolve(typeof window !== "undefined" ? window.confirm(text) : false));
+      const ok = await confirm(t("Clear plugin storage"), message, t("Confirm"), t("Cancel"), true);
+      if (!ok) return;
       this.actions.onClearPluginStorage?.();
       close();
     });

@@ -59,6 +59,7 @@ const CSS = `
   word-break: break-all;
 }
 .actions { display: flex; flex-wrap: wrap; gap: 9px; margin-top: 16px; }
+.actions-danger { margin-top: 10px; padding-top: 10px; border-top: 1px solid rgba(255,255,255,.1); }
 button {
   font: 600 13px/1 "Microsoft YaHei", system-ui, sans-serif; color: #0e1020;
   padding: 10px 14px; border-radius: 9px; border: 0; cursor: pointer;
@@ -67,7 +68,7 @@ button {
 button:hover { filter: brightness(1.08); }
 button:active { transform: translateY(1px); }
 button.ghost { background: rgba(255,255,255,.1); color: #e9ecf5; }
-button.danger { background: #ffb35c; }
+button.danger { background: #ff8d8d; color: #2a0d10; }
 button:disabled { opacity: .4; cursor: not-allowed; }
 .hint { font-size: 12px; color: #8e95ad; margin-top: 12px; }
 .diff {
@@ -454,12 +455,21 @@ export class RuntimeUI {
         );
     const actions = document.createElement("div");
     actions.className = "actions";
+    const dangerActions = document.createElement("div");
+    dangerActions.className = "actions actions-danger";
 
     const btnOverwrite = document.createElement("button");
     btnOverwrite.className = "danger";
     btnOverwrite.textContent = t("Overwrite cloud with local version");
-    btnOverwrite.addEventListener("click", () => {
-      if (!window.confirm(t("Overwrite the cloud save with the local version from this page?"))) return;
+    btnOverwrite.addEventListener("click", async () => {
+      const ok = await this.confirmChoice(
+        t("Overwrite cloud with local version"),
+        t("Overwrite the cloud save with the local version from this page?"),
+        t("Confirm"),
+        t("Cancel"),
+        true
+      );
+      if (!ok) return;
       this.backdrop.classList.remove("show");
       this.syncer.resolveOverwrite();
     });
@@ -625,7 +635,14 @@ export class RuntimeUI {
     btnDiscard.className = "ghost";
     btnDiscard.textContent = t("Discard local changes and reload");
     btnDiscard.addEventListener("click", async () => {
-      if (!window.confirm(t("Discard unsynced changes from this page and reload?"))) return;
+      const ok = await this.confirmChoice(
+        t("Discard local changes and reload"),
+        t("Discard unsynced changes from this page and reload?"),
+        t("Confirm"),
+        t("Cancel"),
+        true
+      );
+      if (!ok) return;
       btnDiscard.disabled = true;
       (window as any).__rmoDiscarding = true;
       try {
@@ -636,7 +653,8 @@ export class RuntimeUI {
       window.location.reload();
     });
 
-    actions.append(btnOverwrite, btnDiff, btnServer, btnDownload, btnDiscard);
+    actions.append(btnDiff, btnServer, btnDownload);
+    dangerActions.append(btnDiscard, btnOverwrite);
     const hint = document.createElement("div");
     hint.className = "hint";
     hint.textContent =
@@ -644,9 +662,10 @@ export class RuntimeUI {
       t(
         "Tip: when multiple tabs play the same game, usually only the last page that saved can sync directly. Download the cloud version before overwriting if you want a backup."
       );
-    body.append(h, p1, code, p2, actions, hint);
+    body.append(h, p1, code, p2, actions, dangerActions, hint);
     try {
-      actions.querySelector<HTMLButtonElement>("button:not(:disabled)")?.focus({ preventScroll: true });
+      const focusTarget = [btnServer, btnDiff, btnDownload, btnDiscard, btnOverwrite].find((btn) => !btn.disabled);
+      focusTarget?.focus({ preventScroll: true });
     } catch {
       /* ignore */
     }
