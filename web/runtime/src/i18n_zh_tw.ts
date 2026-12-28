@@ -40,6 +40,11 @@ export const zh_tw: Record<MessageKey, string> = {
   "Cloud synced": "已與雲端同步",
   "Cloud version not found": "找不到雲端版本",
   Compare: "對比版本",
+  "Clear browser asset cache": "清除瀏覽器資源快取",
+  "Clear cached game assets in this browser? They will be downloaded again on next load.":
+    "清除瀏覽器中快取的遊戲資源？下次載入時會重新下載。",
+  "Browser asset cache cleared": "已清除瀏覽器資源快取",
+  "Failed to clear browser asset cache": "清除瀏覽器資源快取失敗",
   "Try three-way merge": "嘗試三方合併",
   "Merging…": "合併中…",
   "Merged changes uploaded": "已上傳合併結果",

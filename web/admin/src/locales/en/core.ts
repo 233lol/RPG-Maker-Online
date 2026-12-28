@@ -357,6 +357,8 @@ export const enCore: Record<string, string> = {
   "静态扫描插件脚本中的 Node / 外部模块依赖（不包含运行期日志）：":
     "Static scan of Node / external module dependencies in plugin scripts (excluding runtime logs):",
   "静态扫描未发现需要关注的 Node 模块依赖": "No notable Node module dependencies found by static scan",
+  "静态扫描发现 {n} 个需要关注的依赖（悬停标签查看涉及文件）":
+    "{n} dependencies need attention from static scan (hover a tag to see involved files)",
   部分支持: "partial",
   不支持: "unsupported",
   外部依赖: "external",

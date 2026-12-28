@@ -44,6 +44,11 @@ export const en = {
   "Cloud synced": "Cloud synced",
   "Cloud version not found": "Cloud version not found",
   Compare: "Compare",
+  "Clear browser asset cache": "Clear browser asset cache",
+  "Clear cached game assets in this browser? They will be downloaded again on next load.":
+    "Clear cached game assets in this browser? They will be downloaded again on next load.",
+  "Browser asset cache cleared": "Browser asset cache cleared",
+  "Failed to clear browser asset cache": "Failed to clear browser asset cache",
   "Try three-way merge": "Try three-way merge",
   "Merging…": "Merging…",
   "Merged changes uploaded": "Merged changes uploaded",
@@ -250,6 +255,11 @@ export const zh: Record<MessageKey, string> = {
   "Cloud synced": "云端已同步",
   "Cloud version not found": "云端版本不存在",
   Compare: "对比差异",
+  "Clear browser asset cache": "清除浏览器资源缓存",
+  "Clear cached game assets in this browser? They will be downloaded again on next load.":
+    "清除浏览器中缓存的游戏资源？下次加载时会重新下载。",
+  "Browser asset cache cleared": "已清除浏览器资源缓存",
+  "Failed to clear browser asset cache": "清除浏览器资源缓存失败",
   "Try three-way merge": "尝试三方合并",
   "Merging…": "合并中…",
   "Merged changes uploaded": "已上传合并结果",

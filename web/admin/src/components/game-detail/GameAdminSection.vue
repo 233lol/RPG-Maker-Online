@@ -1368,16 +1368,19 @@ watch(
       <div v-else class="compat-ok">{{ t("暂未发现缺失模块") }}</div>
       <div class="compat-static">
         <p class="compat-sub">{{ t("静态扫描插件脚本中的 Node / 外部模块依赖（不包含运行期日志）：") }}</p>
-        <div v-if="compatWarnings.length" class="compat-mods">
-          <el-tag
-            v-for="m in compatWarnings"
-            :key="m.module"
-            :type="m.support === 'unsupported' ? 'danger' : 'warning'"
-            effect="plain"
-            :title="m.files && m.files.length ? m.files.join('\n') : ''"
-          >
-            {{ m.module }} × {{ m.count }} · {{ staticSupportLabel(m.support) }}
-          </el-tag>
+        <div v-if="compatWarnings.length">
+          <div class="compat-mods">
+            <el-tag
+              v-for="m in compatWarnings"
+              :key="m.module"
+              :type="m.support === 'unsupported' ? 'danger' : 'warning'"
+              effect="plain"
+              :title="m.files && m.files.length ? m.files.join('\n') : ''"
+            >
+              {{ m.module }} × {{ m.count }} · {{ staticSupportLabel(m.support) }}
+            </el-tag>
+          </div>
+          <p class="compat-sub">{{ t("静态扫描发现 {n} 个需要关注的依赖（悬停标签查看涉及文件）", { n: compatWarnings.length }) }}</p>
         </div>
         <div v-else class="compat-ok">{{ t("静态扫描未发现需要关注的 Node 模块依赖") }}</div>
       </div>

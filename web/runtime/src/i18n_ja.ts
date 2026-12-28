@@ -41,6 +41,11 @@ export const ja: Record<MessageKey, string> = {
   "Cloud synced": "クラウド同期済み",
   "Cloud version not found": "クラウドバージョンが見つかりません",
   Compare: "比較",
+  "Clear browser asset cache": "ブラウザのアセットキャッシュを消去",
+  "Clear cached game assets in this browser? They will be downloaded again on next load.":
+    "このブラウザにキャッシュされたゲームアセットを消去しますか？次回読み込み時に再ダウンロードされます。",
+  "Browser asset cache cleared": "ブラウザのアセットキャッシュを消去しました",
+  "Failed to clear browser asset cache": "ブラウザのアセットキャッシュの消去に失敗しました",
   "Try three-way merge": "三方向マージを試行",
   "Merging…": "マージ中…",
   "Merged changes uploaded": "マージ結果をアップロードしました",

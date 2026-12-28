@@ -127,6 +127,55 @@ const dyn = require("./local2");
 	}
 }
 
+func TestStaticCompatScanRecursiveESMAndDynamicImport(t *testing.T) {
+	env := newTestEnv(t)
+	nested := filepath.Join(env.gameDir, "www", "js", "plugins", "sub")
+	if err := os.MkdirAll(nested, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	src := "import fs from 'node:fs';\nexport { x } from \"./local-esm.js\";\nconst cp = import('child_process');\nimport 'net';\n"
+	if err := os.WriteFile(filepath.Join(nested, "Nested.js"), []byte(src), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	// node_modules should be skipped to avoid noise from bundled libraries.
+	nm := filepath.Join(env.gameDir, "www", "js", "node_modules", "lib")
+	if err := os.MkdirAll(nm, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(nm, "index.js"), []byte("require('greenworks');"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(env.gameDir, "www", "js", "root.js"), []byte("const p = require('path');"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	env.setupAndRegister()
+	res := env.request(http.MethodGet, "localhost", "/api/v1/admin/games/"+jsonNumber(env.game.ID)+"/compat", nil, []*http.Cookie{env.cookie}, nil)
+	if res.StatusCode != 200 {
+		t.Fatalf("compat status=%d body=%s", res.StatusCode, readBody(t, res))
+	}
+	var out struct {
+		StaticRequires []StaticRequire `json:"static_requires"`
+	}
+	_ = json.NewDecoder(res.Body).Decode(&out)
+	res.Body.Close()
+	byMod := map[string]StaticRequire{}
+	for _, r := range out.StaticRequires {
+		byMod[r.Module] = r
+	}
+	if _, ok := byMod["greenworks"]; ok {
+		t.Fatalf("node_modules should be skipped: %+v", out.StaticRequires)
+	}
+	for mod, want := range map[string]string{"fs": "full", "child_process": "partial", "net": "full", "path": "full"} {
+		r, ok := byMod[mod]
+		if !ok || r.Support != want {
+			t.Fatalf("module %s = %+v, want support %s; all=%+v", mod, r, want, out.StaticRequires)
+		}
+	}
+	if byMod["fs"].Files[0] != "js/plugins/sub/Nested.js" {
+		t.Fatalf("nested file path = %+v", byMod["fs"].Files)
+	}
+}
+
 func TestCompatSummaryParsesPartialSuffix(t *testing.T) {
 	dir := testTempDir(t)
 	st, err := OpenStore(dir)

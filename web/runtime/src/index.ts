@@ -601,6 +601,12 @@ function installRecoveryStartGate(ready: Promise<void>) {
             () => ui?.notify(t("Failed to clear plugin storage"))
           );
         },
+        onClearAssetCache: () => {
+          void assetCache.clear().then(
+            (ok) => ui?.notify(ok ? t("Browser asset cache cleared") : t("Failed to clear browser asset cache")),
+            () => ui?.notify(t("Failed to clear browser asset cache"))
+          );
+        },
         onToggleSyncPause: () => {
           syncer.setPaused(!syncer.isPaused());
         },

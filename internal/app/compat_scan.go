@@ -17,7 +17,12 @@ type StaticRequire struct {
 	Files   []string `json:"files,omitempty"`
 }
 
-var staticRequirePattern = regexp.MustCompile(`(?:require\s*\(\s*['"]([^'"]+)['"]\s*\)|(?:from|import)\s*['"]([^'"]+)['"])`)
+var staticDependencyPatterns = []*regexp.Regexp{
+	regexp.MustCompile(`\brequire\s*\(\s*['"]([^'"]+)['"]\s*\)`),
+	regexp.MustCompile(`\bimport\s*\(\s*['"]([^'"]+)['"]\s*\)`),
+	regexp.MustCompile(`\bfrom\s*['"]([^'"]+)['"]`),
+	regexp.MustCompile(`(?:^|[;\n])\s*import\s*['"]([^'"]+)['"]`),
+}
 
 // runtimeNodeSupport mirrors the Node built-in modules exposed by the embedded
 // runtime (web/runtime/src/nw.ts). "partial" entries are compatibility shims
@@ -111,24 +116,19 @@ func classifyStaticNodeRequire(name string) (module, support string, ok bool) {
 	return mod, "unknown", true
 }
 
-// ScanStaticNodeRequires scans JS plugin files under js/plugins for bare
-// module requires/imports and classifies them against the embedded runtime.
+// ScanStaticNodeRequires recursively scans JS files under the game's js/
+// directory (including js/plugins and nested plugin folders) for CommonJS
+// require, ESM import/export-from and dynamic import() bare module references,
+// classifying them against the embedded runtime.
 func (a *App) ScanStaticNodeRequires(g Game) ([]StaticRequire, error) {
-	ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
+	ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
 	defer cancel()
 	gfs, err := a.gameStorageFor(g)
 	if err != nil {
 		return nil, err
 	}
-	pluginDir := joinGameRel(gameWebPrefix(g), "js/plugins")
-	entries, err := gfs.List(ctx, pluginDir)
-	if err != nil {
-		// A game without a js/plugins directory has nothing to scan.
-		if storageErrorIsNotFound(err) || isStorageUnavailable(err) {
-			return []StaticRequire{}, nil
-		}
-		return nil, err
-	}
+	webRel := gameWebPrefix(g)
+	scanRoot := joinGameRel(webRel, "js")
 	type acc struct {
 		count int
 		files []string
@@ -138,49 +138,82 @@ func (a *App) ScanStaticNodeRequires(g Game) ([]StaticRequire, error) {
 	found := map[string]*acc{}
 	scannedFiles := 0
 	totalBytes := 0
+	dirsScanned := 0
 	const maxFiles = 400
 	const maxFileBytes = 512 << 10
 	const maxTotalBytes = 16 << 20
-	for _, ent := range entries {
-		if ent.IsDir || !strings.HasSuffix(strings.ToLower(ent.Name), ".js") {
-			continue
-		}
-		if scannedFiles >= maxFiles || totalBytes >= maxTotalBytes {
-			break
-		}
-		rel := joinGameRel(pluginDir, ent.Name)
-		data, err := gfs.ReadFile(ctx, rel, maxFileBytes)
-		if err != nil || len(data) == 0 {
-			continue
-		}
-		scannedFiles++
-		totalBytes += len(data)
-		display := strings.TrimPrefix(rel, gameWebPrefix(g)+"/")
-		display = strings.TrimPrefix(display, "/")
-		if display == "" {
-			display = rel
-		}
-		for _, m := range staticRequirePattern.FindAllStringSubmatch(string(data), -1) {
-			raw := m[1]
-			if raw == "" {
-				raw = m[2]
-			}
-			mod, support, ok := classifyStaticNodeRequire(raw)
-			if !ok {
+	const maxDirs = 200
+	queue := []string{scanRoot}
+	for len(queue) > 0 && scannedFiles < maxFiles && dirsScanned < maxDirs {
+		dir := queue[0]
+		queue = queue[1:]
+		entries, err := gfs.List(ctx, dir)
+		if err != nil {
+			if storageErrorIsNotFound(err) {
 				continue
 			}
-			item := found[mod]
-			if item == nil {
-				item = &acc{seen: map[string]bool{}, supp: support}
-				found[mod] = item
+			if dir == scanRoot && isStorageUnavailable(err) {
+				return []StaticRequire{}, nil
 			}
-			if support != "full" && (item.supp == "full" || support == "unsupported") {
-				item.supp = support
+			continue
+		}
+		dirsScanned++
+		for _, ent := range entries {
+			if strings.HasPrefix(ent.Name, ".") {
+				continue
 			}
-			item.count++
-			if !item.seen[display] && len(item.files) < 5 {
-				item.seen[display] = true
-				item.files = append(item.files, display)
+			rel := joinGameRel(dir, ent.Name)
+			if ent.IsDir {
+				low := strings.ToLower(ent.Name)
+				if low == "node_modules" || low == "save" || low == "_rmo" {
+					continue
+				}
+				queue = append(queue, rel)
+				continue
+			}
+			lower := strings.ToLower(ent.Name)
+			if !strings.HasSuffix(lower, ".js") && !strings.HasSuffix(lower, ".mjs") && !strings.HasSuffix(lower, ".cjs") {
+				continue
+			}
+			if scannedFiles >= maxFiles || totalBytes >= maxTotalBytes {
+				break
+			}
+			data, err := gfs.ReadFile(ctx, rel, maxFileBytes)
+			if err != nil || len(data) == 0 {
+				continue
+			}
+			scannedFiles++
+			totalBytes += len(data)
+			display := strings.TrimPrefix(rel, webRel+"/")
+			display = strings.TrimPrefix(display, "/")
+			if display == "" {
+				display = rel
+			}
+			text := string(data)
+			for _, re := range staticDependencyPatterns {
+				for _, m := range re.FindAllStringSubmatch(text, -1) {
+					raw := ""
+					if len(m) > 1 {
+						raw = m[1]
+					}
+					mod, support, ok := classifyStaticNodeRequire(raw)
+					if !ok {
+						continue
+					}
+					item := found[mod]
+					if item == nil {
+						item = &acc{seen: map[string]bool{}, supp: support}
+						found[mod] = item
+					}
+					if support != "full" && (item.supp == "full" || support == "unsupported") {
+						item.supp = support
+					}
+					item.count++
+					if !item.seen[display] && len(item.files) < 5 {
+						item.seen[display] = true
+						item.files = append(item.files, display)
+					}
+				}
 			}
 		}
 	}

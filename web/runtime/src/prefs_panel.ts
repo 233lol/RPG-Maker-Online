@@ -148,6 +148,7 @@ export interface PrefsPanelActions {
   onReturnToManager?: () => void;
   onEditTouchLayout?: () => void;
   onClearPluginStorage?: () => void;
+  onClearAssetCache?: () => void;
   onToggleSyncPause?: () => void;
   isSyncPaused?: () => boolean;
   onCancelPendingFile?: (name: string) => void;
@@ -471,6 +472,7 @@ export class PrefsPanel {
         <button type="button" class="btn ghost" data-action="global-defaults">${t("Load global defaults")}</button>
         <button type="button" class="btn ghost" data-action="reset">${t("Reset defaults")}</button>
         <button type="button" class="btn ghost" data-action="clear-storage">${t("Clear plugin storage")}</button>
+        <button type="button" class="btn ghost" data-action="clear-asset-cache">${t("Clear browser asset cache")}</button>
       </div>
       <div class="tip">${t("Settings are saved per account and game in the cloud and restored on other devices. Key mappings only affect the runtime pads and never modify game files.")}</div>
       </div>
@@ -640,6 +642,15 @@ export class PrefsPanel {
       if (!ok) return;
       this.actions.onClearPluginStorage?.();
       close();
+    });
+    modal.querySelector<HTMLButtonElement>('[data-action="clear-asset-cache"]')?.addEventListener("click", async () => {
+      const message = t("Clear cached game assets in this browser? They will be downloaded again on next load.");
+      const confirm =
+        this.actions.confirm ??
+        ((_title: string, text: string) => Promise.resolve(typeof window !== "undefined" ? window.confirm(text) : false));
+      const ok = await confirm(t("Clear browser asset cache"), message, t("Confirm"), t("Cancel"), false);
+      if (!ok) return;
+      this.actions.onClearAssetCache?.();
     });
     modal.querySelector<HTMLButtonElement>('[data-action="orientation"]')?.addEventListener("click", async (e) => {
       const btn = e.currentTarget as HTMLButtonElement;
