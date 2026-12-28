@@ -184,6 +184,46 @@ func TestCopyTableRowsBranches(t *testing.T) {
 
 }
 
+func TestCopyBackupTablesIntoMigratedSQLiteReplacesMigrations(t *testing.T) {
+	src, err := OpenStore(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer src.Close()
+	dst, err := OpenStore(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer dst.Close()
+	if _, err := src.db.Exec(`INSERT INTO app_settings(key,value) VALUES('k','v')`); err != nil {
+		t.Fatal(err)
+	}
+	tx, err := dst.db.Begin()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := tx.Exec(`DELETE FROM schema_migrations`); err != nil {
+		t.Fatal(err)
+	}
+	for _, table := range backupTables {
+		if err := copyTableRows(src.db, false, tx, false, table); err != nil {
+			tx.Rollback()
+			t.Fatalf("copy %s: %v", table, err)
+		}
+	}
+	if err := tx.Commit(); err != nil {
+		t.Fatal(err)
+	}
+	var count int
+	if err := dst.db.QueryRow(`SELECT COUNT(*) FROM schema_migrations`).Scan(&count); err != nil || count != len(schemaMigrations) {
+		t.Fatalf("schema_migrations rows = %d err=%v", count, err)
+	}
+	var value string
+	if err := dst.db.QueryRow(`SELECT value FROM app_settings WHERE key='k'`).Scan(&value); err != nil || value != "v" {
+		t.Fatalf("app_settings copied = %q err=%v", value, err)
+	}
+}
+
 func TestBackupCrossEarlyErrors(t *testing.T) {
 	st, err := OpenStore(t.TempDir())
 	if err != nil {

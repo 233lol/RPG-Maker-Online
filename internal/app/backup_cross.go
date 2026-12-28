@@ -203,6 +203,13 @@ func (s *Store) backupPostgresToSQLite(path string) error {
 	if err != nil {
 		return err
 	}
+	// OpenStore already migrated the fresh SQLite destination and recorded the
+	// current schema version. Clear it so the source rows can be copied without
+	// a primary-key conflict and the backup keeps the source metadata.
+	if _, err := writeTx.Exec(`DELETE FROM schema_migrations`); err != nil {
+		writeTx.Rollback()
+		return err
+	}
 	for _, table := range backupTables {
 		if err := copyTableRows(readTx, true, writeTx, false, table); err != nil {
 			writeTx.Rollback()
