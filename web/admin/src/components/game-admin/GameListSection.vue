@@ -303,6 +303,7 @@ async function loadGames(silent = false) {
   } catch (e: any) {
     if (seq !== loadSeq) return;
     gamesError.value = e?.message || t("读取游戏列表失败");
+    if (!silent) games.value = [];
   } finally {
     if (seq === loadSeq) loadingGames.value = false;
   }
@@ -674,6 +675,16 @@ defineExpose({ reload: loadGames });
       <el-button v-if="showingFiltered" link type="primary" @click="resetFilters">{{ t("清除筛选") }}</el-button>
     </div>
 
+    <div v-if="gamesError && games.length" class="state-box compact state-error" role="alert">
+      <span class="state-icon"
+        ><el-icon><Warning /></el-icon
+      ></span>
+      <div class="state-title">{{ t("读取游戏列表失败") }}</div>
+      <p class="state-desc">{{ gamesError }}</p>
+      <div class="state-actions">
+        <el-button type="primary" @click="loadGames()">{{ t("重试") }}</el-button>
+      </div>
+    </div>
     <el-table
       v-if="games.length"
       :key="filterResetKey"
