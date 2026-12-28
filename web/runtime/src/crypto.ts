@@ -306,108 +306,246 @@ function icbrt(n: bigint): bigint {
   }
 }
 
-let sha512Tables: { k: bigint[]; h: bigint[]; h384: bigint[] } | null = null;
+// SHA-512/384 use pairs of 32-bit words instead of BigInt arithmetic: all
+// games run on the main thread here and BigInt made PBKDF2/HMAC-SHA512 orders
+// of magnitude slower than the 32-bit hashes.
+let sha512Tables: { kHi: Uint32Array; kLo: Uint32Array; hHi: Uint32Array; hLo: Uint32Array; h384Hi: Uint32Array; h384Lo: Uint32Array } | null =
+  null;
 function getSha512Tables() {
   if (sha512Tables) return sha512Tables;
   const primes = firstPrimes(80);
-  const k = primes.map((p) => icbrt(BigInt(p) << 192n) & MASK64);
-  const h = primes.slice(0, 8).map((p) => isqrt(BigInt(p) << 128n) & MASK64);
-  const h384 = primes.slice(8, 16).map((p) => isqrt(BigInt(p) << 128n) & MASK64);
-  sha512Tables = { k, h, h384 };
+  const split = (vals: bigint[]) => {
+    const hi = new Uint32Array(vals.length);
+    const lo = new Uint32Array(vals.length);
+    for (let i = 0; i < vals.length; i++) {
+      hi[i] = Number((vals[i] >> 32n) & 0xffffffffn) >>> 0;
+      lo[i] = Number(vals[i] & 0xffffffffn) >>> 0;
+    }
+    return { hi, lo };
+  };
+  const k = split(primes.map((p) => icbrt(BigInt(p) << 192n) & MASK64));
+  const h = split(primes.slice(0, 8).map((p) => isqrt(BigInt(p) << 128n) & MASK64));
+  const h384 = split(primes.slice(8, 16).map((p) => isqrt(BigInt(p) << 128n) & MASK64));
+  sha512Tables = { kHi: k.hi, kLo: k.lo, hHi: h.hi, hLo: h.lo, h384Hi: h384.hi, h384Lo: h384.lo };
   return sha512Tables;
 }
 
-function rotr64(x: bigint, n: number): bigint {
-  const s = BigInt(n);
-  return ((x >> s) | (x << (64n - s))) & MASK64;
+function rotr64Hi(hi: number, lo: number, n: number): number {
+  if (n === 0) return hi;
+  if (n < 32) return ((hi >>> n) | (lo << (32 - n))) >>> 0;
+  if (n === 32) return lo;
+  return ((lo >>> (n - 32)) | (hi << (64 - n))) >>> 0;
 }
 
-function sha512Core(data: Uint8Array, h: bigint[], outLen: number): Uint8Array {
-  const { k } = getSha512Tables();
+function rotr64Lo(hi: number, lo: number, n: number): number {
+  if (n === 0) return lo;
+  if (n < 32) return ((lo >>> n) | (hi << (32 - n))) >>> 0;
+  if (n === 32) return hi;
+  return ((hi >>> (n - 32)) | (lo << (64 - n))) >>> 0;
+}
+
+function shr64Lo(hi: number, lo: number, n: number): number {
+  if (n < 32) return ((lo >>> n) | (hi << (32 - n))) >>> 0;
+  if (n === 32) return hi;
+  if (n < 64) return (hi >>> (n - 32)) >>> 0;
+  return 0;
+}
+
+function sha512Core(data: Uint8Array, hHi: Uint32Array, hLo: Uint32Array, outLen: number): Uint8Array {
+  const { kHi, kLo } = getSha512Tables();
   const len = data.length;
   const blocks = Math.floor((len + 16) / 128) + 1;
   const total = blocks * 128;
   const msg = new Uint8Array(total);
   msg.set(data);
   msg[len] = 0x80;
-  let bits = BigInt(len) * 8n;
-  for (let i = 15; i >= 0 && bits > 0n; i--) {
-    msg[total - 16 + i] = Number(bits & 0xffn);
-    bits >>= 8n;
-  }
-  let h0 = h[0];
-  let h1 = h[1];
-  let h2 = h[2];
-  let h3 = h[3];
-  let h4 = h[4];
-  let h5 = h[5];
-  let h6 = h[6];
-  let h7 = h[7];
-  const w = new Array<bigint>(80).fill(0n);
+  const hiBits = Math.floor(len / 0x20000000) >>> 0;
+  const loBits = (len << 3) >>> 0;
+  msg[total - 8] = (hiBits >>> 24) & 0xff;
+  msg[total - 7] = (hiBits >>> 16) & 0xff;
+  msg[total - 6] = (hiBits >>> 8) & 0xff;
+  msg[total - 5] = hiBits & 0xff;
+  msg[total - 4] = (loBits >>> 24) & 0xff;
+  msg[total - 3] = (loBits >>> 16) & 0xff;
+  msg[total - 2] = (loBits >>> 8) & 0xff;
+  msg[total - 1] = loBits & 0xff;
+  let h0H = hHi[0],
+    h0L = hLo[0],
+    h1H = hHi[1],
+    h1L = hLo[1],
+    h2H = hHi[2],
+    h2L = hLo[2],
+    h3H = hHi[3],
+    h3L = hLo[3],
+    h4H = hHi[4],
+    h4L = hLo[4],
+    h5H = hHi[5],
+    h5L = hLo[5],
+    h6H = hHi[6],
+    h6L = hLo[6],
+    h7H = hHi[7],
+    h7L = hLo[7];
+  const wHi = new Uint32Array(80);
+  const wLo = new Uint32Array(80);
   for (let blk = 0; blk < blocks; blk++) {
     const off = blk * 128;
     for (let i = 0; i < 16; i++) {
-      let v = 0n;
-      for (let j = 0; j < 8; j++) v = (v << 8n) | BigInt(msg[off + i * 8 + j]);
-      w[i] = v;
+      const p = off + i * 8;
+      wHi[i] = ((msg[p] << 24) | (msg[p + 1] << 16) | (msg[p + 2] << 8) | msg[p + 3]) >>> 0;
+      wLo[i] = ((msg[p + 4] << 24) | (msg[p + 5] << 16) | (msg[p + 6] << 8) | msg[p + 7]) >>> 0;
     }
     for (let i = 16; i < 80; i++) {
-      const s0 = rotr64(w[i - 15], 1) ^ rotr64(w[i - 15], 8) ^ (w[i - 15] >> 7n);
-      const s1 = rotr64(w[i - 2], 19) ^ rotr64(w[i - 2], 61) ^ (w[i - 2] >> 6n);
-      w[i] = (w[i - 16] + s0 + w[i - 7] + s1) & MASK64;
+      const xH = wHi[i - 15],
+        xL = wLo[i - 15];
+      const s0H = (rotr64Hi(xH, xL, 1) ^ rotr64Hi(xH, xL, 8) ^ (xH >>> 7)) >>> 0;
+      const s0L = (rotr64Lo(xH, xL, 1) ^ rotr64Lo(xH, xL, 8) ^ shr64Lo(xH, xL, 7)) >>> 0;
+      const yH = wHi[i - 2],
+        yL = wLo[i - 2];
+      const s1H = (rotr64Hi(yH, yL, 19) ^ rotr64Hi(yH, yL, 61) ^ (yH >>> 6)) >>> 0;
+      const s1L = (rotr64Lo(yH, yL, 19) ^ rotr64Lo(yH, yL, 61) ^ shr64Lo(yH, yL, 6)) >>> 0;
+      let loSum = wLo[i - 16] + s0L;
+      let carry = loSum > 0xffffffff ? 1 : 0;
+      let hiSum = (wHi[i - 16] + s0H + carry) >>> 0;
+      loSum = (loSum >>> 0) + wLo[i - 7];
+      carry = loSum > 0xffffffff ? 1 : 0;
+      hiSum = (hiSum + wHi[i - 7] + carry) >>> 0;
+      loSum = (loSum >>> 0) + s1L;
+      carry = loSum > 0xffffffff ? 1 : 0;
+      hiSum = (hiSum + s1H + carry) >>> 0;
+      wHi[i] = hiSum;
+      wLo[i] = loSum >>> 0;
     }
-    let a = h0;
-    let b = h1;
-    let c = h2;
-    let d = h3;
-    let e = h4;
-    let f = h5;
-    let g = h6;
-    let hh = h7;
+    let aH = h0H,
+      aL = h0L,
+      bH = h1H,
+      bL = h1L,
+      cH = h2H,
+      cL = h2L,
+      dH = h3H,
+      dL = h3L,
+      eH = h4H,
+      eL = h4L,
+      fH = h5H,
+      fL = h5L,
+      gH = h6H,
+      gL = h6L,
+      hH = h7H,
+      hL = h7L;
     for (let i = 0; i < 80; i++) {
-      const S1 = rotr64(e, 14) ^ rotr64(e, 18) ^ rotr64(e, 41);
-      const ch = (e & f) ^ (~e & g);
-      const temp1 = (hh + S1 + ch + k[i] + w[i]) & MASK64;
-      const S0 = rotr64(a, 28) ^ rotr64(a, 34) ^ rotr64(a, 39);
-      const maj = (a & b) ^ (a & c) ^ (b & c);
-      const temp2 = (S0 + maj) & MASK64;
-      hh = g;
-      g = f;
-      f = e;
-      e = (d + temp1) & MASK64;
-      d = c;
-      c = b;
-      b = a;
-      a = (temp1 + temp2) & MASK64;
+      const S1H = (rotr64Hi(eH, eL, 14) ^ rotr64Hi(eH, eL, 18) ^ rotr64Hi(eH, eL, 41)) >>> 0;
+      const S1L = (rotr64Lo(eH, eL, 14) ^ rotr64Lo(eH, eL, 18) ^ rotr64Lo(eH, eL, 41)) >>> 0;
+      const chH = ((eH & fH) ^ (~eH & gH)) >>> 0;
+      const chL = ((eL & fL) ^ (~eL & gL)) >>> 0;
+      let lo = hL + S1L;
+      let carry = lo > 0xffffffff ? 1 : 0;
+      let hi = (hH + S1H + carry) >>> 0;
+      lo = (lo >>> 0) + chL;
+      carry = lo > 0xffffffff ? 1 : 0;
+      hi = (hi + chH + carry) >>> 0;
+      lo = (lo >>> 0) + kLo[i];
+      carry = lo > 0xffffffff ? 1 : 0;
+      hi = (hi + kHi[i] + carry) >>> 0;
+      lo = (lo >>> 0) + wLo[i];
+      carry = lo > 0xffffffff ? 1 : 0;
+      hi = (hi + wHi[i] + carry) >>> 0;
+      const t1H = hi;
+      const t1L = lo >>> 0;
+      const S0H = (rotr64Hi(aH, aL, 28) ^ rotr64Hi(aH, aL, 34) ^ rotr64Hi(aH, aL, 39)) >>> 0;
+      const S0L = (rotr64Lo(aH, aL, 28) ^ rotr64Lo(aH, aL, 34) ^ rotr64Lo(aH, aL, 39)) >>> 0;
+      const majH = ((aH & bH) ^ (aH & cH) ^ (bH & cH)) >>> 0;
+      const majL = ((aL & bL) ^ (aL & cL) ^ (bL & cL)) >>> 0;
+      const t2LoSum = S0L + majL;
+      const t2Carry = t2LoSum > 0xffffffff ? 1 : 0;
+      const t2H = (S0H + majH + t2Carry) >>> 0;
+      const t2L = t2LoSum >>> 0;
+      hH = gH;
+      hL = gL;
+      gH = fH;
+      gL = fL;
+      fH = eH;
+      fL = eL;
+      const eLoSum = dL + t1L;
+      const eCarry = eLoSum > 0xffffffff ? 1 : 0;
+      eH = (dH + t1H + eCarry) >>> 0;
+      eL = eLoSum >>> 0;
+      dH = cH;
+      dL = cL;
+      cH = bH;
+      cL = bL;
+      bH = aH;
+      bL = aL;
+      const aLoSum = t1L + t2L;
+      const aCarry = aLoSum > 0xffffffff ? 1 : 0;
+      aH = (t1H + t2H + aCarry) >>> 0;
+      aL = aLoSum >>> 0;
     }
-    h0 = (h0 + a) & MASK64;
-    h1 = (h1 + b) & MASK64;
-    h2 = (h2 + c) & MASK64;
-    h3 = (h3 + d) & MASK64;
-    h4 = (h4 + e) & MASK64;
-    h5 = (h5 + f) & MASK64;
-    h6 = (h6 + g) & MASK64;
-    h7 = (h7 + hh) & MASK64;
+    let lo = h0L + aL;
+    let carry = lo > 0xffffffff ? 1 : 0;
+    h0H = (h0H + aH + carry) >>> 0;
+    h0L = lo >>> 0;
+    lo = h1L + bL;
+    carry = lo > 0xffffffff ? 1 : 0;
+    h1H = (h1H + bH + carry) >>> 0;
+    h1L = lo >>> 0;
+    lo = h2L + cL;
+    carry = lo > 0xffffffff ? 1 : 0;
+    h2H = (h2H + cH + carry) >>> 0;
+    h2L = lo >>> 0;
+    lo = h3L + dL;
+    carry = lo > 0xffffffff ? 1 : 0;
+    h3H = (h3H + dH + carry) >>> 0;
+    h3L = lo >>> 0;
+    lo = h4L + eL;
+    carry = lo > 0xffffffff ? 1 : 0;
+    h4H = (h4H + eH + carry) >>> 0;
+    h4L = lo >>> 0;
+    lo = h5L + fL;
+    carry = lo > 0xffffffff ? 1 : 0;
+    h5H = (h5H + fH + carry) >>> 0;
+    h5L = lo >>> 0;
+    lo = h6L + gL;
+    carry = lo > 0xffffffff ? 1 : 0;
+    h6H = (h6H + gH + carry) >>> 0;
+    h6L = lo >>> 0;
+    lo = h7L + hL;
+    carry = lo > 0xffffffff ? 1 : 0;
+    h7H = (h7H + hH + carry) >>> 0;
+    h7L = lo >>> 0;
   }
   const out = new Uint8Array(outLen);
-  const vals = [h0, h1, h2, h3, h4, h5, h6, h7];
+  const outHi = [h0H, h1H, h2H, h3H, h4H, h5H, h6H, h7H];
+  const outLo = [h0L, h1L, h2L, h3L, h4L, h5L, h6L, h7L];
   for (let i = 0; i < Math.min(8, Math.ceil(outLen / 8)); i++) {
-    let v = vals[i];
     const base = i * 8;
-    for (let j = 7; j >= 0; j--) {
-      if (base + j < outLen) out[base + j] = Number(v & 0xffn);
-      v >>= 8n;
+    const hi = outHi[i];
+    const lo = outLo[i];
+    if (base + 7 < outLen) {
+      out[base] = (hi >>> 24) & 0xff;
+      out[base + 1] = (hi >>> 16) & 0xff;
+      out[base + 2] = (hi >>> 8) & 0xff;
+      out[base + 3] = hi & 0xff;
+      out[base + 4] = (lo >>> 24) & 0xff;
+      out[base + 5] = (lo >>> 16) & 0xff;
+      out[base + 6] = (lo >>> 8) & 0xff;
+      out[base + 7] = lo & 0xff;
+    } else {
+      for (let j = 0; j < 8 && base + j < outLen; j++) {
+        const b = j < 4 ? hi >>> (24 - j * 8) : lo >>> (24 - (j - 4) * 8);
+        out[base + j] = b & 0xff;
+      }
     }
   }
   return out;
 }
 
 function sha512(data: Uint8Array): Uint8Array {
-  return sha512Core(data, getSha512Tables().h, 64);
+  const t = getSha512Tables();
+  return sha512Core(data, t.hHi, t.hLo, 64);
 }
 
 function sha384(data: Uint8Array): Uint8Array {
-  return sha512Core(data, getSha512Tables().h384, 48);
+  const t = getSha512Tables();
+  return sha512Core(data, t.h384Hi, t.h384Lo, 48);
 }
 
 const U64 = 0xffffffffffffffffn;
@@ -657,6 +795,66 @@ function blockSizeFor(algorithm: string): number {
   return 64;
 }
 
+function hashOutputLength(algorithm: string): number {
+  const name = normalizeAlgorithm(algorithm);
+  switch (name) {
+    case "md5":
+      return 16;
+    case "sha1":
+      return 20;
+    case "sha256":
+      return 32;
+    case "sha384":
+      return 48;
+    case "sha512":
+      return 64;
+    case "sha3224":
+      return 28;
+    case "sha3256":
+      return 32;
+    case "sha3384":
+      return 48;
+    case "sha3512":
+      return 64;
+    default:
+      hashFnFor(algorithm);
+      return 32;
+  }
+}
+
+// Reusable HMAC state with precomputed key pads. The public Hmac class and
+// pbkdf2Sync share it so iterated KDFs do not rebuild the pads or allocate
+// intermediate buffers on every iteration.
+class HmacCore {
+  readonly fn: HashFn;
+  readonly blockSize: number;
+  private ipad: Uint8Array;
+  private opad: Uint8Array;
+  constructor(algorithm: string, key: Uint8Array) {
+    this.fn = hashFnFor(algorithm);
+    this.blockSize = blockSizeFor(algorithm);
+    let k = key;
+    if (k.length > this.blockSize) k = this.fn(k);
+    this.ipad = new Uint8Array(this.blockSize);
+    this.opad = new Uint8Array(this.blockSize);
+    for (let i = 0; i < this.blockSize; i++) {
+      const b = i < k.length ? k[i] : 0;
+      this.ipad[i] = b ^ 0x36;
+      this.opad[i] = b ^ 0x5c;
+    }
+  }
+  compute(data: Uint8Array): Uint8Array {
+    const innerInput = new Uint8Array(this.blockSize + data.length);
+    innerInput.set(this.ipad, 0);
+    innerInput.set(data, this.blockSize);
+    const inner = this.fn(innerInput);
+    const outerInput = new Uint8Array(this.blockSize + inner.length);
+    outerInput.set(this.opad, 0);
+    outerInput.set(inner, this.blockSize);
+    return this.fn(outerInput);
+  }
+}
+
 class Hash {
   private chunks: Uint8Array[] = [];
   private finalized = false;
@@ -684,17 +882,9 @@ class Hash {
 class Hmac {
   private chunks: Uint8Array[] = [];
   private finalized = false;
-  private key: Uint8Array;
-  private fn: HashFn;
-  private blockSize: number;
+  private core: HmacCore;
   constructor(algorithm: string, key: any) {
-    this.fn = hashFnFor(algorithm);
-    this.blockSize = blockSizeFor(algorithm);
-    let k = toBytes(key);
-    if (k.length > this.blockSize) k = this.fn(k);
-    const block = new Uint8Array(this.blockSize);
-    block.set(k);
-    this.key = block;
+    this.core = new HmacCore(algorithm, toBytes(key));
   }
   update(data: any, encoding?: string) {
     if (this.finalized) throw new Error("Digest already called");
@@ -704,14 +894,7 @@ class Hmac {
   digest(encoding?: string) {
     if (this.finalized) throw new Error("Digest already called");
     this.finalized = true;
-    const ipad = new Uint8Array(this.blockSize);
-    const opad = new Uint8Array(this.blockSize);
-    for (let i = 0; i < this.blockSize; i++) {
-      ipad[i] = this.key[i] ^ 0x36;
-      opad[i] = this.key[i] ^ 0x5c;
-    }
-    const inner = this.fn(concatBytes([ipad, concatBytes(this.chunks)]));
-    const out = this.fn(concatBytes([opad, inner]));
+    const out = this.core.compute(concatBytes(this.chunks));
     const buf = Buffer.from(out);
     return encoding ? buf.toString(encoding as any) : buf;
   }
@@ -744,11 +927,6 @@ function randomBytes(size: number, cb?: (err: Error | null, buf: Buffer) => void
   return buf;
 }
 
-function hmacBytes(algorithm: string, key: Uint8Array, data: Uint8Array): Uint8Array {
-  const out = new Hmac(algorithm, key).update(data).digest() as Buffer;
-  return new Uint8Array(out.buffer.slice(out.byteOffset, out.byteOffset + out.byteLength));
-}
-
 export function pbkdf2Sync(password: any, salt: any, iterations: number, keylen: number, digest = "sha1"): Buffer {
   const iter = Math.trunc(Number(iterations));
   if (!Number.isFinite(iter) || iter <= 0) throw new RangeError("iterations must be a positive integer");
@@ -757,29 +935,24 @@ export function pbkdf2Sync(password: any, salt: any, iterations: number, keylen:
   const algo = String(digest || "sha1");
   const pw = toBytes(password);
   const saltBytes = toBytes(salt);
-  const hashLen = (new Hmac(algo, pw).digest() as Buffer).length;
+  const core = new HmacCore(algo, pw);
+  const hashLen = hashOutputLength(algo);
   const blocks = Math.ceil(length / hashLen);
-  const parts: Uint8Array[] = [];
+  const total = new Uint8Array(blocks * hashLen);
+  const input = new Uint8Array(saltBytes.length + 4);
+  input.set(saltBytes, 0);
   for (let block = 1; block <= blocks; block++) {
-    const input = new Uint8Array(saltBytes.length + 4);
-    input.set(saltBytes, 0);
     input[saltBytes.length] = (block >>> 24) & 0xff;
     input[saltBytes.length + 1] = (block >>> 16) & 0xff;
     input[saltBytes.length + 2] = (block >>> 8) & 0xff;
     input[saltBytes.length + 3] = block & 0xff;
-    let u = hmacBytes(algo, pw, input);
+    let u = core.compute(input);
     const t = new Uint8Array(u);
     for (let i = 1; i < iter; i++) {
-      u = hmacBytes(algo, pw, u);
+      u = core.compute(u);
       for (let j = 0; j < t.length; j++) t[j] ^= u[j];
     }
-    parts.push(t);
-  }
-  const total = new Uint8Array(parts.length * hashLen);
-  let offset = 0;
-  for (const p of parts) {
-    total.set(p, offset);
-    offset += p.length;
+    total.set(t, (block - 1) * hashLen);
   }
   return Buffer.from(total.subarray(0, length));
 }
