@@ -2,7 +2,7 @@
 import { computed, onMounted, ref } from "vue";
 import { useRoute, useRouter } from "vue-router";
 import { ElMessage, ElMessageBox } from "element-plus";
-import { ArrowLeft, Files, Refresh, Warning } from "@element-plus/icons-vue";
+import { ArrowLeft, Calendar, Clock, Download, Files, Refresh, Warning } from "@element-plus/icons-vue";
 import { api } from "../api";
 import { usePagination } from "../pagination";
 import type { SaveMeta, Snapshot } from "../types";
@@ -401,20 +401,40 @@ onMounted(() => void loadGames(true));
       <template v-if="detail">
         <section class="stat-grid">
           <div class="panel stat-card">
-            <div class="stat-value">{{ saves.filter((s) => !s.deleted).length }}</div>
-            <div class="stat-label">{{ t("有效云端存档") }}</div>
+            <span class="stat-icon"
+              ><el-icon><Files /></el-icon
+            ></span>
+            <div class="stat-body">
+              <div class="stat-value">{{ saves.filter((s) => !s.deleted).length }}</div>
+              <div class="stat-label">{{ t("有效云端存档") }}</div>
+            </div>
           </div>
           <div class="panel stat-card">
-            <div class="stat-value">{{ formatBytes(detail.save_bytes) }}</div>
-            <div class="stat-label">{{ t("存档占用") }}</div>
+            <span class="stat-icon green"
+              ><el-icon><Download /></el-icon
+            ></span>
+            <div class="stat-body">
+              <div class="stat-value">{{ formatBytes(detail.save_bytes) }}</div>
+              <div class="stat-label">{{ t("存档占用") }}</div>
+            </div>
           </div>
           <div class="panel stat-card">
-            <div class="stat-value">{{ formatDuration(detail.playtime_seconds) }}</div>
-            <div class="stat-label">{{ t("累计游玩") }}</div>
+            <span class="stat-icon purple"
+              ><el-icon><Clock /></el-icon
+            ></span>
+            <div class="stat-body">
+              <div class="stat-value">{{ formatDuration(detail.playtime_seconds) }}</div>
+              <div class="stat-label">{{ t("累计游玩") }}</div>
+            </div>
           </div>
           <div class="panel stat-card">
-            <div class="stat-value">{{ formatDateTime(detail.last_played_at) }}</div>
-            <div class="stat-label">{{ t("最近游玩") }}</div>
+            <span class="stat-icon amber"
+              ><el-icon><Calendar /></el-icon
+            ></span>
+            <div class="stat-body">
+              <div class="stat-value">{{ formatDateTime(detail.last_played_at) }}</div>
+              <div class="stat-label">{{ t("最近游玩") }}</div>
+            </div>
           </div>
         </section>
 
@@ -634,26 +654,6 @@ onMounted(() => void loadGames(true));
   color: var(--muted);
   font-size: 12.5px;
 }
-@media (max-width: 700px) {
-  .stat-grid {
-    grid-template-columns: repeat(2, minmax(0, 1fr));
-  }
-  .toolbar-row label {
-    flex-basis: 100%;
-  }
-  .quota-text {
-    flex-basis: 100%;
-  }
-  .error-panel {
-    flex-direction: column;
-    align-items: flex-start;
-  }
-}
-@media (max-width: 460px) {
-  .stat-grid {
-    grid-template-columns: 1fr;
-  }
-}
 .stat-grid {
   display: grid;
   grid-template-columns: repeat(4, minmax(0, 1fr));
@@ -661,15 +661,51 @@ onMounted(() => void loadGames(true));
   margin-bottom: 16px;
 }
 .stat-card {
+  display: flex;
+  align-items: center;
+  gap: 12px;
   padding: 16px 18px;
+  min-width: 0;
+}
+.stat-icon {
+  display: grid;
+  place-items: center;
+  width: 40px;
+  height: 40px;
+  flex: none;
+  border-radius: 12px;
+  font-size: 19px;
+  color: var(--tag-text);
+  background: var(--accent-soft);
+  border: 1px solid var(--accent-border);
+}
+.stat-icon.green {
+  color: var(--success-text);
+  background: var(--success-soft);
+  border-color: var(--success-border);
+}
+.stat-icon.purple {
+  color: var(--purple);
+  background: var(--purple-soft);
+  border-color: var(--purple-border);
+}
+.stat-icon.amber {
+  color: var(--rating);
+  background: var(--warn-soft);
+  border-color: var(--warn-border);
+}
+.stat-body {
+  min-width: 0;
 }
 .stat-value {
   font-size: 19px;
   font-weight: 700;
   color: var(--text);
+  line-height: 1.35;
+  overflow-wrap: anywhere;
 }
 .stat-label {
-  margin-top: 4px;
+  margin-top: 3px;
   color: var(--muted);
   font-size: 12px;
 }
@@ -745,6 +781,23 @@ onMounted(() => void loadGames(true));
 @media (max-width: 960px) {
   .stat-grid {
     grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+}
+@media (max-width: 700px) {
+  .toolbar-row label {
+    flex-basis: 100%;
+  }
+  .quota-text {
+    flex-basis: 100%;
+  }
+  .error-panel {
+    flex-direction: column;
+    align-items: flex-start;
+  }
+}
+@media (max-width: 460px) {
+  .stat-grid {
+    grid-template-columns: minmax(0, 1fr);
   }
 }
 </style>
