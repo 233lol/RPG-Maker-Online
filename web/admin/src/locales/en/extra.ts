@@ -667,4 +667,5 @@ export const enExtra: Record<string, string> = {
   存储后端不存在: "Storage backend not found",
   存储后端已停用: "Storage backend is disabled",
   游戏存储不可用: "Game storage is unavailable",
+  "加载更多（剩余 {n} 个）": "Load more ({n} remaining)",
 };

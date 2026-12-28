@@ -11,6 +11,8 @@ export interface LibraryTagOption {
 
 export const LIBRARY_TAG_COLLAPSED_LIMIT = 12;
 
+const nameCollator = new Intl.Collator("zh-Hans-CN");
+
 export interface LibraryFilterState {
   search: string;
   filter: LibraryFilter;
@@ -19,8 +21,37 @@ export interface LibraryFilterState {
   selectedTags: string[];
 }
 
-function gameHasSelectedTag(game: GameSummary, selected: string): boolean {
-  return gameLocalizedTags(game).some((tag) => tagAliases(tag).has(selected));
+interface LibraryGameIndex {
+  search: string;
+  aliases: Set<string>;
+}
+
+const gameIndexCache = new WeakMap<GameSummary, LibraryGameIndex>();
+
+function gameIndex(game: GameSummary): LibraryGameIndex {
+  let cached = gameIndexCache.get(game);
+  if (cached) return cached;
+  const tags = gameLocalizedTags(game);
+  const aliases = new Set<string>();
+  for (const tag of tags) {
+    for (const alias of tagAliases(tag)) aliases.add(alias);
+  }
+  const search = [
+    game.name,
+    game.title,
+    game.description,
+    game.tags,
+    localizedTagSearchText(tags),
+    game.developer,
+    game.publisher,
+    game.engine,
+    game.version,
+  ]
+    .join(" ")
+    .toLowerCase();
+  cached = { search, aliases };
+  gameIndexCache.set(game, cached);
+  return cached;
 }
 
 /** Applies the library search box, filter tabs, tag chips and sort order. */
@@ -32,24 +63,14 @@ export function filterAndSortGames(games: GameSummary[], state: LibraryFilterSta
     if (state.filter === "played" && !g.last_played_at) return false;
     if (state.status === "none" && g.status) return false;
     if (state.status && state.status !== "none" && g.status !== state.status) return false;
-    if (selected.length && !selected.every((tag) => gameHasSelectedTag(g, tag))) return false;
+    if (selected.length) {
+      const idx = gameIndex(g);
+      if (!selected.every((tag) => idx.aliases.has(tag))) return false;
+    }
     if (!q) return true;
-    return [
-      g.name,
-      g.title,
-      g.description,
-      g.tags,
-      localizedTagSearchText(gameLocalizedTags(g)),
-      g.developer,
-      g.publisher,
-      g.engine,
-      g.version,
-    ]
-      .join(" ")
-      .toLowerCase()
-      .includes(q);
+    return gameIndex(g).search.includes(q);
   });
-  const byName = (a: GameSummary, b: GameSummary) => a.name.localeCompare(b.name, "zh-Hans-CN");
+  const byName = (a: GameSummary, b: GameSummary) => nameCollator.compare(a.name, b.name);
   const byRecent = (a: GameSummary, b: GameSummary) => (b.last_played_at || 0) - (a.last_played_at || 0);
   switch (state.sort) {
     case "name":
@@ -99,7 +120,7 @@ export function buildLibraryTagOptions(games: GameSummary[], locale: string): Li
       const tag: LocalizedTag = { key, names: group.names };
       return { key, names: group.names, label: localizedTagName(tag, locale), count: group.games.size };
     })
-    .sort((a, b) => b.count - a.count || a.label.localeCompare(b.label, "zh-Hans-CN"));
+    .sort((a, b) => b.count - a.count || nameCollator.compare(a.label, b.label));
 }
 
 /** Limits collapsed tag chips while keeping selected tags visible. */

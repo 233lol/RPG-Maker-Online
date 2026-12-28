@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, onMounted, ref, watch } from "vue";
+import { computed, onBeforeUnmount, onMounted, ref, watch } from "vue";
 import { useRoute, useRouter } from "vue-router";
 import { ElMessage } from "element-plus";
 import { Refresh, Search, Star, StarFilled, Setting, VideoPlay, Warning } from "@element-plus/icons-vue";
@@ -43,6 +43,8 @@ const sort = ref<LibrarySort>(initialQueryState.sort);
 const selectedTags = ref<string[]>(parseTagFilterValue(initialQueryState.tag));
 const tagsExpanded = ref(false);
 const TAG_COLLAPSED_LIMIT = LIBRARY_TAG_COLLAPSED_LIMIT;
+const GAME_PAGE_SIZE = 48;
+const visibleLimit = ref(GAME_PAGE_SIZE);
 const launchingId = ref<number | null>(null);
 const failedIcons = ref<Record<number, boolean>>({});
 let loadSeq = 0;
@@ -109,6 +111,16 @@ const filtered = computed(() =>
   })
 );
 
+const visibleFiltered = computed(() => filtered.value.slice(0, visibleLimit.value));
+const hasMoreGames = computed(() => filtered.value.length > visibleLimit.value);
+
+watch([search, filter, statusFilter, sort, selectedTags], () => {
+  visibleLimit.value = GAME_PAGE_SIZE;
+});
+watch(games, () => {
+  visibleLimit.value = GAME_PAGE_SIZE;
+});
+
 const tagOptions = computed(() => buildLibraryTagOptions(games.value, locale.value));
 
 const visibleTagOptions = computed(() =>
@@ -129,6 +141,33 @@ function resetFilters() {
   selectedTags.value = [];
   tagsExpanded.value = false;
 }
+
+function loadMoreGames() {
+  visibleLimit.value += GAME_PAGE_SIZE;
+}
+
+let loadMoreObserver: IntersectionObserver | null = null;
+const loadMoreEl = ref<HTMLElement | null>(null);
+watch(
+  loadMoreEl,
+  (el) => {
+    loadMoreObserver?.disconnect();
+    loadMoreObserver = null;
+    if (!el || typeof IntersectionObserver === "undefined" || !hasMoreGames.value) return;
+    loadMoreObserver = new IntersectionObserver(
+      (entries) => {
+        if (entries.some((entry) => entry.isIntersecting)) loadMoreGames();
+      },
+      { rootMargin: "300px" }
+    );
+    loadMoreObserver.observe(el);
+  },
+  { flush: "post" }
+);
+onBeforeUnmount(() => {
+  loadMoreObserver?.disconnect();
+  loadMoreObserver = null;
+});
 
 const favoriteCount = computed(() => libraryFavoriteCount(games.value));
 const playedCount = computed(() => libraryPlayedCount(games.value));
@@ -276,6 +315,8 @@ function initialOf(g: GameSummary): string {
               v-if="g.has_icon && !failedIcons[g.id]"
               :src="`/api/v1/games/${g.id}/icon`"
               :alt="g.name"
+              loading="lazy"
+              decoding="async"
               @error="failedIcons[g.id] = true"
             />
             <span v-else>{{ initialOf(g) }}</span>
@@ -369,7 +410,7 @@ function initialOf(g: GameSummary): string {
     </template>
 
     <div v-else-if="games.length > 0" class="game-grid">
-      <article v-for="g in filtered" :key="g.id" class="game-card" :class="{ disabled: !g.enabled }">
+      <article v-for="g in visibleFiltered" :key="g.id" class="game-card" :class="{ disabled: !g.enabled }">
         <div class="cover" :class="`v${g.id % 5}`">
           <img
             v-if="g.has_icon && !failedIcons[g.id]"
@@ -377,6 +418,7 @@ function initialOf(g: GameSummary): string {
             :src="`/api/v1/games/${g.id}/icon`"
             :alt="g.name"
             loading="lazy"
+            decoding="async"
             @error="failedIcons[g.id] = true"
           />
           <div v-else class="cover-fallback">
@@ -456,6 +498,11 @@ function initialOf(g: GameSummary): string {
           </div>
         </div>
       </article>
+    </div>
+    <div v-if="hasMoreGames && games.length > 0" ref="loadMoreEl" class="load-more-row">
+      <el-button type="primary" plain @click="loadMoreGames">
+        {{ t("加载更多（剩余 {n} 个）", { n: filtered.length - visibleFiltered.length }) }}
+      </el-button>
     </div>
   </div>
 </template>
