@@ -369,7 +369,6 @@ func (a *App) handleLogin(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if totp.Enabled && totp.Secret != "" {
-		a.loginLimit.Clear(ipKey, accountKey)
 		challenge := randomToken(32)
 		if err := a.store.CreateLoginChallenge(sha256hex(challenge), u.ID, loginChallengeTTL); err != nil {
 			writeError(w, 500, "创建登录验证失败")

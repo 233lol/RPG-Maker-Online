@@ -414,6 +414,59 @@ func TestTOTPLockoutAcrossIPs(t *testing.T) {
 	}
 }
 
+func TestTOTPPasswordLoginDoesNotResetFailureCounter(t *testing.T) {
+	env := newTestEnv(t)
+	env.setupAndRegister()
+	env.app.cfg.LoginMaxFails = 2
+	env.app.cfg.LoginLockMinutes = 5
+	admin, err := env.store.GetUserByUsername("admin")
+	if err != nil {
+		t.Fatal(err)
+	}
+	const secret = "GEZDGNBVGY3TQOJQGEZDGNBVGY3TQOJQ"
+	if err := env.store.SetUserTOTPSecret(admin.ID, secret); err != nil {
+		t.Fatal(err)
+	}
+	if err := env.store.EnableUserTOTP(admin.ID, "", 0); err != nil {
+		t.Fatal(err)
+	}
+	postJSON := func(remote string, path string, body map[string]string) *httptest.ResponseRecorder {
+		req := httptest.NewRequest(http.MethodPost, "http://localhost"+path, bytes.NewReader(jsonBody(t, body)))
+		req.Host = "localhost"
+		req.RemoteAddr = remote
+		req.Header.Set("Content-Type", "application/json")
+		req.Header.Set("Origin", "http://localhost")
+		rec := httptest.NewRecorder()
+		env.app.ServeHTTP(rec, req)
+		return rec
+	}
+	// One wrong TOTP code, then a valid password that reaches the TOTP step.
+	if rec := postJSON("192.0.2.10:4444", "/api/v1/login/totp", map[string]string{"challenge": "missing", "code": "000000"}); rec.Code != 401 {
+		t.Fatalf("missing challenge status=%d", rec.Code)
+	}
+	if err := env.store.CreateLoginChallenge(sha256hex("throttle-challenge"), admin.ID, 5*time.Minute); err != nil {
+		t.Fatal(err)
+	}
+	if rec := postJSON("192.0.2.10:4444", "/api/v1/login/totp", map[string]string{"challenge": "throttle-challenge", "code": "000000"}); rec.Code != 401 {
+		t.Fatalf("wrong totp status=%d", rec.Code)
+	}
+	loginRec := postJSON("192.0.2.10:4444", "/api/v1/login", map[string]string{"username": "admin", "password": "password123"})
+	if loginRec.Code != 200 || !strings.Contains(loginRec.Body.String(), "totp_required") {
+		t.Fatalf("password step status=%d body=%s", loginRec.Code, loginRec.Body.String())
+	}
+	// The failed TOTP count must still be active, so the next wrong code locks the account.
+	if rec := postJSON("192.0.2.10:4444", "/api/v1/login/totp", map[string]string{"challenge": "throttle-challenge", "code": "000000"}); rec.Code != 401 {
+		t.Fatalf("second wrong totp status=%d", rec.Code)
+	}
+	valid, err := otp.CodeAt(secret, time.Now())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if rec := postJSON("198.51.100.20:5555", "/api/v1/login/totp", map[string]string{"challenge": "throttle-challenge", "code": valid}); rec.Code != 429 {
+		t.Fatalf("locked totp status=%d body=%s", rec.Code, rec.Body.String())
+	}
+}
+
 func TestAdminResetTOTPAndChallengeCleanup(t *testing.T) {
 	env := newTestEnv(t)
 	env.setupAndRegister()
