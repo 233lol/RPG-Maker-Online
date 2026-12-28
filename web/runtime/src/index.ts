@@ -292,7 +292,10 @@ function installRecoveryStartGate(ready: Promise<void>) {
     return null;
   };
 
+  let syncerRef: Syncer | null = null;
+  const failedSaveLoads = new Set<string>();
   const saveLoader = (name: string) => {
+    if (failedSaveLoads.has(name)) return null;
     try {
       const xhr = new XMLHttpRequest();
       xhr.open("GET", boot.apiBase + "/files/" + encodeURIComponent(name), false);
@@ -302,6 +305,13 @@ function installRecoveryStartGate(ready: Promise<void>) {
         const bytes = new Uint8Array(xhr.response as ArrayBuffer);
         const v = Number(xhr.getResponseHeader("X-RMO-Version"));
         return { bytes, version: Number.isFinite(v) && v > 0 ? v : null };
+      }
+      if (xhr.status === 401) {
+        failedSaveLoads.add(name);
+        syncerRef?.markAuthExpired();
+      } else if (xhr.status >= 400 && xhr.status < 500 && xhr.status !== 408 && xhr.status !== 429) {
+        // Permanent missing/denied saves should not block the game on every read.
+        failedSaveLoads.add(name);
       }
     } catch {
       /* missing or blocked */
@@ -371,6 +381,7 @@ function installRecoveryStartGate(ready: Promise<void>) {
     /* ignore */
   }
   const syncer = new Syncer(boot, vfs, initial, boot.tombstones || []);
+  syncerRef = syncer;
   const storageSyncer = new StorageSyncer(boot);
   vfs.onLocalChange = (name) => syncer.markDirty(name);
   vfs.onSaveLoaded = (name, bytes, version) => syncer.setLoadedFromServer(name, bytes, version);

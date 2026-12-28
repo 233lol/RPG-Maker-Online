@@ -1506,6 +1506,13 @@ test("chunked upload failures surface invalid sessions, stalls and conflicts", a
   }
 });
 
+test("markAuthExpired transitions to auth state", () => {
+  const vfs = new VirtualFS("/rpg", "/rpg/www", [], () => null);
+  const syncer = new Syncer({ apiBase: "/_rmo/api" }, vfs, [], []);
+  syncer.markAuthExpired();
+  assert.equal(syncer.snapshot().state, "auth");
+});
+
 test("pause, cancelPending and retry transitions handle conflicts and lazy saves", async () => {
   const initial = [{ name: "lazy.rpgsave", version: 2 }];
   const loaderCalls: string[] = [];

@@ -345,6 +345,11 @@ export class Syncer {
     this.emit();
   }
 
+  /** Marks the runtime session as expired (e.g. a lazy save fetch returned 401). */
+  markAuthExpired() {
+    this.setState("auth", t("Runtime session expired; restart the game from the manager"));
+  }
+
   /** Starts journal recovery (synchronous localStorage part runs before game scripts). */
   start() {
     if (this.started) return;
