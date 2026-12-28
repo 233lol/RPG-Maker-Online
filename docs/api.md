@@ -7,7 +7,7 @@
 - **Base URL**：管理器接口挂载在 `/api/v1` 下；游戏运行时接口挂载在游戏源（`<key>.<game-base-domain>` 或 `/play/<key>/`）的 `/_rmo/api/` 下。
 - **请求体**：除文件上传/下载外均为 JSON（`Content-Type: application/json`），请求体上限 1 MiB（`readJSON` 使用 `io.LimitReader`）；存档和快照导入有各自更大的上限。
 - **响应**：JSON 响应为 `application/json; charset=utf-8`；所有 `/api/v1/*` 响应带 `Cache-Control: no-store`。
-- **登录态**：管理器接口通过 `rmo_session` Cookie（`HttpOnly`、`SameSite=Lax`、`Path=/`）认证；游戏运行时通过 `_rmo_rt` Cookie（仅对对应游戏子域、或路径模式下的该游戏前缀生效）认证。
+- **登录态**：管理器接口通过 `rmo_session` Cookie（`HttpOnly`、`SameSite=Lax`、`Path=/`）认证；也可在请求头携带 `Authorization: Bearer rmo_pat_…` 个人访问令牌（按 `read` / `write` / `admin` 权限范围校验，详见 `/api/v1/me/tokens`；令牌不能调用令牌管理、登录设备、修改密码、TOTP 与退出接口）。游戏运行时通过 `_rmo_rt` Cookie（仅对对应游戏子域、或路径模式下的该游戏前缀生效）认证。
 - **权限**：`/api/v1/me/*`、`/api/v1/games/*` 需要登录用户并受游戏访问权限约束；`/api/v1/admin/*` 需要管理员角色（`role=admin`）。具体接口可能还有额外限制（例如禁用用户的运行会话会被立即终止）。
 - **写操作与 CSRF**：浏览器发起的写请求会校验 `Origin` 与 `Host` 一致；没有 `Origin` 头的非浏览器客户端（curl、脚本）不受影响。同一规则也适用于运行时 API 的写操作（`heartbeat`、`events` 等）。
 - **错误格式**：`{"error": "人类可读消息", "code": "错误码"}`。设置了 `code` 的错误便于客户端分支判断；设置了 `Accept-Language: en*` 时，内置错误消息会返回英文翻译（见 `errors_i18n.go`）。
@@ -27,6 +27,8 @@
 | GET | `/api/v1/me` | 当前用户信息 |
 | POST | `/api/v1/me/password` | 修改密码，并吊销其他管理器会话与全部游戏运行会话 |
 | GET / DELETE | `/api/v1/me/sessions`、`/api/v1/me/sessions/{id}` | 列出 / 注销自己的登录设备 |
+| GET / POST | `/api/v1/me/tokens` | 列出 / 创建个人访问令牌（创建时返回一次完整令牌；请求体 `name`、`scopes`、`expires_in_days`） |
+| DELETE | `/api/v1/me/tokens/{id}` | 撤销自己的访问令牌 |
 | GET | `/api/v1/me/storage` | 当前用户存储用量明细 |
 | POST | `/api/v1/me/totp/setup` | 生成 TOTP 密钥与恢复码（尚未启用） |
 | POST | `/api/v1/me/totp/enable` | 校验验证码后启用 TOTP |

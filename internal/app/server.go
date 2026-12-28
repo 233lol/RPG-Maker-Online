@@ -391,7 +391,10 @@ func (a *App) serveManager(w http.ResponseWriter, r *http.Request) {
 	if strings.HasPrefix(p, "/api/v1/") {
 		h.Set("Cache-Control", "no-store")
 		a.applyAPIResponseTimeouts(w, r)
-		a.routeAPI(w, r)
+		if r2, ok := a.authorizeAccessToken(w, r); ok {
+			r = r2
+			a.routeAPI(w, r)
+		}
 		return
 	}
 	if strings.HasPrefix(p, "/launch/") {
@@ -434,6 +437,10 @@ func (a *App) routeAPI(w http.ResponseWriter, r *http.Request) {
 	}
 	if p == "/api/v1/me/sessions" || strings.HasPrefix(p, "/api/v1/me/sessions/") {
 		a.handleMeSessions(w, r)
+		return
+	}
+	if p == "/api/v1/me/tokens" || strings.HasPrefix(p, "/api/v1/me/tokens/") {
+		a.handleMeTokens(w, r)
 		return
 	}
 	if strings.HasPrefix(p, "/api/v1/me/totp/") {

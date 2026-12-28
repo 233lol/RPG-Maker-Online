@@ -16,6 +16,36 @@ type schemaMigration struct {
 
 var schemaMigrations = []schemaMigration{
 	{Version: 1, Name: "initial schema", Apply: (*Store).migrateBaseline},
+	{Version: 2, Name: "personal access tokens", Apply: func(s *Store, q sqlExecutor, pg bool) error {
+		return execMigrationStmts(q, pg, []string{
+			`CREATE TABLE IF NOT EXISTS access_tokens (
+				id INTEGER PRIMARY KEY AUTOINCREMENT,
+				user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+				name TEXT NOT NULL,
+				token_hash TEXT NOT NULL UNIQUE,
+				token_prefix TEXT NOT NULL DEFAULT '',
+				scopes TEXT NOT NULL DEFAULT 'read',
+				expires_at INTEGER NOT NULL DEFAULT 0,
+				last_used_at INTEGER NOT NULL DEFAULT 0,
+				created_at INTEGER NOT NULL
+			)`,
+			`CREATE INDEX IF NOT EXISTS idx_access_tokens_user ON access_tokens(user_id, id DESC)`,
+		})
+	}},
+}
+
+// execMigrationStmts runs schema statements in order, translating DDL for
+// PostgreSQL when needed.
+func execMigrationStmts(q sqlExecutor, pg bool, stmts []string) error {
+	for _, stmt := range stmts {
+		if pg {
+			stmt = postgresDDL(stmt)
+		}
+		if _, err := q.Exec(stmt); err != nil {
+			return fmt.Errorf("migrate: %w", err)
+		}
+	}
+	return nil
 }
 
 const schemaMigrationsDDL = `CREATE TABLE IF NOT EXISTS schema_migrations (

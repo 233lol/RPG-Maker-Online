@@ -193,8 +193,12 @@ func (a *App) gameRuntimeCookie(w http.ResponseWriter, token string, maxAge int,
 	})
 }
 
-// currentManagerUser resolves the logged-in manager user from the session cookie.
+// currentManagerUser resolves the logged-in manager user from a validated
+// personal access token (set by authorizeAccessToken) or the session cookie.
 func (a *App) currentManagerUser(r *http.Request) (User, bool) {
+	if info, ok := patAuthFromRequest(r); ok {
+		return info.User, true
+	}
 	tok := bearerOrCookie(r)
 	if tok == "" {
 		return User{}, false

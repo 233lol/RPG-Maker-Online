@@ -35,6 +35,7 @@ const AccountPasswordDialog = defineAsyncComponent(() => import("./components/ac
 const AccountTotpDialog = defineAsyncComponent(() => import("./components/account/AccountTotpDialog.vue"));
 const AccountStorageDialog = defineAsyncComponent(() => import("./components/account/AccountStorageDialog.vue"));
 const AccountSessionsDialog = defineAsyncComponent(() => import("./components/account/AccountSessionsDialog.vue"));
+const AccountTokensDialog = defineAsyncComponent(() => import("./components/account/AccountTokensDialog.vue"));
 
 const route = useRoute();
 const router = useRouter();
@@ -172,6 +173,7 @@ const passwordVisible = ref(false);
 const totpVisible = ref(false);
 const storageVisible = ref(false);
 const sessionsVisible = ref(false);
+const tokensVisible = ref(false);
 
 async function logout() {
   try {
@@ -190,6 +192,9 @@ function onAccountCommand(command: string) {
       break;
     case "sessions":
       sessionsVisible.value = true;
+      break;
+    case "tokens":
+      tokensVisible.value = true;
       break;
     case "password":
       passwordVisible.value = true;
@@ -419,6 +424,10 @@ watch(
                     <el-icon><Monitor /></el-icon>
                     <span>{{ t("登录设备") }}</span>
                   </el-dropdown-item>
+                  <el-dropdown-item command="tokens">
+                    <el-icon><Key /></el-icon>
+                    <span>{{ t("访问令牌") }}</span>
+                  </el-dropdown-item>
                   <el-dropdown-item command="password">
                     <el-icon><Key /></el-icon>
                     <span>{{ t("修改密码") }}</span>
@@ -474,6 +483,7 @@ watch(
       <AccountTotpDialog v-if="totpVisible" v-model="totpVisible" />
       <AccountStorageDialog v-if="storageVisible" v-model="storageVisible" />
       <AccountSessionsDialog v-if="sessionsVisible" v-model="sessionsVisible" />
+      <AccountTokensDialog v-if="tokensVisible" v-model="tokensVisible" />
       <CommandPalette v-model="commandPaletteOpen" />
     </div>
   </el-config-provider>

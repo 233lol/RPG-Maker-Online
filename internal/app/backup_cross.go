@@ -16,6 +16,7 @@ var backupTables = []string{
 	"app_settings",
 	"storage_backends",
 	"users",
+	"access_tokens",
 	"login_challenges",
 	"sessions",
 	"games",
@@ -53,6 +54,7 @@ var backupTables = []string{
 var sequenceIDTables = []string{
 	"storage_backends",
 	"users",
+	"access_tokens",
 	"games",
 	"game_sources",
 	"game_content_versions",

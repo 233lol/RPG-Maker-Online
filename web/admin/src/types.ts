@@ -368,6 +368,17 @@ export interface Snapshot {
   created_at: number;
 }
 
+export interface AccessToken {
+  id: number;
+  name: string;
+  prefix: string;
+  scopes: string[];
+  expires_at: number;
+  last_used_at: number;
+  created_at: number;
+  expired: boolean;
+}
+
 export interface ManagerSession {
   id: string;
   created_at: number;
