@@ -262,17 +262,18 @@ export class AesCipher {
     }
     if (this.mode === "ctr") {
       const out = new Uint8Array(inBytes.length);
-      let offset = 0;
-      while (offset < inBytes.length) {
-        const ks = encryptBlock(this.words, this.counter);
-        const n = Math.min(16, inBytes.length - offset);
-        for (let i = 0; i < n; i++) out[offset + i] = inBytes[offset + i] ^ ks[i];
-        offset += n;
-        // Increment 128-bit big-endian counter.
-        for (let i = 15; i >= 0; i--) {
-          this.counter[i] = (this.counter[i] + 1) & 0xff;
-          if (this.counter[i] !== 0) break;
+      for (let p = 0; p < inBytes.length; p++) {
+        if (this.streamPos >= 16) {
+          this.streamKs = encryptBlock(this.words, this.counter);
+          this.streamPos = 0;
+          // Increment 128-bit big-endian counter once per generated block.
+          for (let i = 15; i >= 0; i--) {
+            this.counter[i] = (this.counter[i] + 1) & 0xff;
+            if (this.counter[i] !== 0) break;
+          }
         }
+        out[p] = inBytes[p] ^ this.streamKs[this.streamPos];
+        this.streamPos++;
       }
       return outputBytes(out, outEnc);
     }

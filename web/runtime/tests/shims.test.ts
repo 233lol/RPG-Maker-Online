@@ -105,6 +105,19 @@ test("crypto AES cipher and pbkdf2 match Node crypto", () => {
     const od = cryptoShim.createDecipheriv(alg, key, iv);
     const dec = Buffer.concat([od.update(nodeOut), od.final()]);
     assert.equal(dec.toString("utf8"), plain.toString("utf8"), alg);
+    // Stream-style cipher modes must preserve keystream position across updates.
+    if (alg.endsWith("-ctr") || alg.endsWith("-cfb") || alg.endsWith("-cfb8") || alg.endsWith("-ofb")) {
+      const chunks = [plain.subarray(0, 5), plain.subarray(5, 19), plain.subarray(19)];
+      const chunked = cryptoShim.createCipheriv(alg, key, iv);
+      const chunkedOut = Buffer.concat([...chunks.map((chunk) => chunked.update(chunk)), chunked.final()]);
+      assert.equal(chunkedOut.toString("hex"), nodeOut.toString("hex"), alg + " chunked");
+      const dec2 = cryptoShim.createDecipheriv(alg, key, iv);
+      const offsets = [0, 5, 19, nodeOut.length];
+      const decChunks = [];
+      for (let i = 0; i < offsets.length - 1; i++) decChunks.push(dec2.update(nodeOut.subarray(offsets[i], offsets[i + 1])));
+      decChunks.push(dec2.final());
+      assert.equal(Buffer.concat(decChunks).toString("hex"), plain.toString("hex"), alg + " chunked decrypt");
+    }
   }
   for (const digest of ["sha1", "sha256", "sha512"]) {
     assert.equal(
