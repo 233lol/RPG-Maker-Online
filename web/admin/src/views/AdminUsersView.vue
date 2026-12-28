@@ -2,7 +2,7 @@
 import { onMounted, ref } from "vue";
 import { useRouter } from "vue-router";
 import { ElMessage, ElMessageBox } from "element-plus";
-import { Coin, Delete, Files, Key, Plus, Refresh, User as UserIcon, Warning } from "@element-plus/icons-vue";
+import { ArrowDown, Coin, Delete, Files, Key, Plus, Refresh, User as UserIcon, Warning } from "@element-plus/icons-vue";
 import { api, auth } from "../api";
 import type { User } from "../types";
 import { t } from "../i18n";
@@ -267,7 +267,7 @@ async function forceLogout(u: User) {
             <span class="status-tag" :class="row.disabled ? 'off' : 'on'">{{ row.disabled ? t("已禁用") : t("正常") }}</span>
           </template>
         </el-table-column>
-        <el-table-column :label="t('操作')" width="380" fixed="right" class-name="user-actions-col">
+        <el-table-column :label="t('操作')" width="260" fixed="right" class-name="user-actions-col">
           <template #default="{ row }">
             <el-button link type="primary" @click="router.push(`/admin/users/${row.id}/saves`)"
               ><el-icon><Files /></el-icon>{{ t("存档") }}</el-button
@@ -278,36 +278,45 @@ async function forceLogout(u: User) {
             <el-button link type="primary" @click="openReset(row)"
               ><el-icon><Key /></el-icon>{{ t("重置密码") }}</el-button
             >
-            <el-button
-              v-if="row.totp_enabled && row.id !== auth.user?.id"
-              link
-              type="warning"
-              :loading="busyId === row.id"
-              @click="resetTOTP(row)"
-            >
-              {{ t("重置两步验证") }}
-            </el-button>
-            <el-button v-if="row.id !== auth.user?.id" link type="warning" :loading="busyId === row.id" @click="forceLogout(row)">
-              {{ t("强制下线") }}
-            </el-button>
-            <el-button
-              v-if="row.id !== auth.user?.id"
-              link
-              :type="row.disabled ? 'success' : 'warning'"
-              :loading="busyId === row.id"
-              @click="toggleDisabled(row)"
-            >
-              {{ row.disabled ? t("启用") : t("禁用") }}
-            </el-button>
-            <el-button
-              v-if="row.id !== auth.user?.id && row.id !== 1"
-              link
-              type="danger"
-              :loading="busyId === row.id"
-              @click="removeUser(row)"
-            >
-              <el-icon><Delete /></el-icon>{{ t("删除") }}
-            </el-button>
+            <el-popover trigger="click" placement="bottom-end" :width="170" popper-class="row-more-popover">
+              <template #reference>
+                <el-button link type="primary">
+                  {{ t("更多") }}<el-icon class="el-icon--right"><ArrowDown /></el-icon>
+                </el-button>
+              </template>
+              <div class="row-more-menu">
+                <el-button
+                  v-if="row.totp_enabled && row.id !== auth.user?.id"
+                  link
+                  type="warning"
+                  :loading="busyId === row.id"
+                  @click="resetTOTP(row)"
+                >
+                  {{ t("重置两步验证") }}
+                </el-button>
+                <el-button v-if="row.id !== auth.user?.id" link type="warning" :loading="busyId === row.id" @click="forceLogout(row)">
+                  {{ t("强制下线") }}
+                </el-button>
+                <el-button
+                  v-if="row.id !== auth.user?.id"
+                  link
+                  :type="row.disabled ? 'success' : 'warning'"
+                  :loading="busyId === row.id"
+                  @click="toggleDisabled(row)"
+                >
+                  {{ row.disabled ? t("启用") : t("禁用") }}
+                </el-button>
+                <el-button
+                  v-if="row.id !== auth.user?.id && row.id !== 1"
+                  link
+                  type="danger"
+                  :loading="busyId === row.id"
+                  @click="removeUser(row)"
+                >
+                  <el-icon><Delete /></el-icon>{{ t("删除") }}
+                </el-button>
+              </div>
+            </el-popover>
           </template>
         </el-table-column>
       </el-table>
@@ -353,6 +362,19 @@ async function forceLogout(u: User) {
 .users-panel :deep(.user-actions-col .el-button.is-link) {
   height: auto;
   padding: 2px 0;
+}
+.users-panel :deep(.user-actions-col .cell) {
+  flex-wrap: nowrap;
+  white-space: nowrap;
+}
+.row-more-menu {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 2px;
+}
+.row-more-menu .el-button {
+  margin-left: 0;
 }
 .user-cell {
   display: flex;

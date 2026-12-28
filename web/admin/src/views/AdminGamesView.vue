@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { computed, onMounted, ref } from "vue";
 import { ElMessage, ElMessageBox } from "element-plus";
-import { Download, Upload } from "@element-plus/icons-vue";
+import { ArrowDown, Download, Upload } from "@element-plus/icons-vue";
 import { api } from "../api";
 import type { AdminInfo } from "../types";
 import { t } from "../i18n";
@@ -222,6 +222,26 @@ function pickRestoreBackup() {
   restoreInput.value?.click();
 }
 
+function onDataCommand(command: string) {
+  switch (command) {
+    case "backup":
+      downloadBackup();
+      break;
+    case "restore":
+      pickRestoreBackup();
+      break;
+    case "catalog-export":
+      exportCatalog();
+      break;
+    case "catalog-import":
+      pickCatalog(false);
+      break;
+    case "catalog-preview":
+      pickCatalog(true);
+      break;
+  }
+}
+
 async function onRestoreFileSelected(ev: Event) {
   const input = ev.target as HTMLInputElement;
   const files = Array.from(input.files || []);
@@ -268,13 +288,49 @@ async function onRestoreFileSelected(ev: Event) {
         </p>
       </div>
       <div class="backup-actions">
-        <el-button class="backup-btn" :title="t('下载包含全部账号、游戏、存档、历史版本与快照的 SQLite 在线备份')" @click="downloadBackup">
-          <el-icon><Download /></el-icon>
-          <span>{{ t("下载数据库备份") }}</span>
-        </el-button>
-        <el-button :loading="restoring" :title="t('上传 SQLite 备份文件并恢复数据库')" @click="pickRestoreBackup">
+        <el-dropdown trigger="click" @command="onDataCommand">
+          <el-button class="data-menu-btn" :loading="restoring || importingCatalog">
+            <el-icon><Download /></el-icon>
+            <span>{{ t("数据与备份") }}</span>
+            <el-icon class="el-icon--right"><ArrowDown /></el-icon>
+          </el-button>
+          <template #dropdown>
+            <el-dropdown-menu>
+              <el-dropdown-item command="backup" :title="t('下载包含全部账号、游戏、存档、历史版本与快照的 SQLite 在线备份')">
+                <el-icon><Download /></el-icon>
+                <span>{{ t("下载数据库备份") }}</span>
+              </el-dropdown-item>
+              <el-dropdown-item command="restore" :disabled="restoring" :title="t('上传 SQLite 备份文件并恢复数据库')">
+                <el-icon><Upload /></el-icon>
+                <span>{{ t("从备份恢复") }}</span>
+              </el-dropdown-item>
+              <el-dropdown-item command="catalog-export" divided :title="t('导出全部游戏的元数据为 JSON 目录文件')">
+                <el-icon><Download /></el-icon>
+                <span>{{ t("导出游戏目录") }}</span>
+              </el-dropdown-item>
+              <el-dropdown-item command="catalog-import" :disabled="importingCatalog" :title="t('从 JSON 目录文件按 Key 更新游戏元数据')">
+                <el-icon><Upload /></el-icon>
+                <span>{{ t("导入游戏目录") }}</span>
+              </el-dropdown-item>
+              <el-dropdown-item
+                command="catalog-preview"
+                :disabled="importingCatalog"
+                :title="t('校验目录文件并显示将更新的游戏数量，不写入数据')"
+              >
+                <el-icon><Upload /></el-icon>
+                <span>{{ t("预览导入目录") }}</span>
+              </el-dropdown-item>
+            </el-dropdown-menu>
+          </template>
+        </el-dropdown>
+        <el-button
+          type="primary"
+          :loading="archiveBusy"
+          :title="t('上传 zip / 7z 等游戏压缩包，转换为 .rmopk 并登记为游戏')"
+          @click="pickGameArchive"
+        >
           <el-icon><Upload /></el-icon>
-          <span>{{ t("从备份恢复") }}</span>
+          <span>{{ t("上传压缩包创建游戏") }}</span>
         </el-button>
         <input
           ref="restoreInput"
@@ -283,23 +339,7 @@ async function onRestoreFileSelected(ev: Event) {
           style="display: none"
           @change="onRestoreFileSelected"
         />
-        <el-button :title="t('导出全部游戏的元数据为 JSON 目录文件')" @click="exportCatalog">
-          <el-icon><Download /></el-icon>
-          <span>{{ t("导出游戏目录") }}</span>
-        </el-button>
-        <el-button :loading="importingCatalog" :title="t('从 JSON 目录文件按 Key 更新游戏元数据')" @click="pickCatalog(false)">
-          <el-icon><Upload /></el-icon>
-          <span>{{ t("导入游戏目录") }}</span>
-        </el-button>
-        <el-button :loading="importingCatalog" :title="t('校验目录文件并显示将更新的游戏数量，不写入数据')" @click="pickCatalog(true)">
-          <el-icon><Upload /></el-icon>
-          <span>{{ t("预览导入目录") }}</span>
-        </el-button>
         <input ref="catalogInput" type="file" accept=".json,application/json" style="display: none" @change="onCatalogSelected" />
-        <el-button :loading="archiveBusy" :title="t('上传 zip / 7z 等游戏压缩包，转换为 .rmopk 并登记为游戏')" @click="pickGameArchive">
-          <el-icon><Upload /></el-icon>
-          <span>{{ t("上传压缩包创建游戏") }}</span>
-        </el-button>
         <input
           ref="archiveInput"
           type="file"

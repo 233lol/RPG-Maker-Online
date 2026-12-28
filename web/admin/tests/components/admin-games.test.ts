@@ -32,6 +32,13 @@ const globalConfig = {
     RouterLink: { template: "<a><slot /></a>" },
     ElSelect: { template: "<div><slot /></div>" },
     ElOption: true,
+    ElDropdown: {
+      name: "ElDropdown",
+      emits: ["command"],
+      template: '<div class="el-dropdown-stub"><slot /><slot name="dropdown" /></div>',
+    },
+    ElDropdownMenu: { template: '<div class="el-dropdown-menu-stub"><slot /></div>' },
+    ElDropdownItem: { props: ["command"], template: '<div class="el-dropdown-item-stub"><slot /></div>' },
   },
 };
 
@@ -620,9 +627,12 @@ describe("AdminGamesView", () => {
     await emptyInput.trigger("change");
     expect(mockedSha).not.toHaveBeenCalled();
 
-    // Backup download sets window location.
-    const download = wrapper.findAll("button").find((b) => b.text().includes("下载数据库备份"))!;
-    expect(download.exists()).toBe(true);
+    // Backup actions are grouped in the data menu.
+    const dataMenuButton = wrapper.find(".data-menu-btn");
+    expect(dataMenuButton.exists()).toBe(true);
+    expect(dataMenuButton.text()).toContain("数据与备份");
+    expect(wrapper.find(".el-dropdown-stub").text()).toContain("下载数据库备份");
+    expect(wrapper.text()).toContain("上传压缩包创建游戏");
   });
 
   it("uploads a game archive in resumable chunks and polls conversion", async () => {

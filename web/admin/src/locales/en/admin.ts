@@ -33,6 +33,7 @@ export const enAdmin: Record<string, string> = {
   移除游戏封面: "Remove game cover",
   导入原目录存档: "Import local saves",
   下载数据库备份: "Download database backup",
+  数据与备份: "Data & backup",
   导入存档: "Import saves",
   导出存档: "Export saves",
   删除存档: "Delete save",
