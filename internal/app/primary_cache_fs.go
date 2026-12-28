@@ -200,6 +200,9 @@ func (p *primaryCachedGameFS) Open(ctx context.Context, rel string, offset, leng
 	if _, ok := cleanGameRel(rel); !ok {
 		return nil, gameFileInfo{}, errGameFileNotFound
 	}
+	if offset < 0 {
+		offset = 0
+	}
 	if path, info, ok := p.cachedFileValid(ctx, rel); ok {
 		if rc, info, err := openCachedRange(path, info, offset, length); err == nil {
 			return rc, info, nil
