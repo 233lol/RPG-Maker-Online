@@ -1,4 +1,4 @@
-import { decodeValue, encodeValueAsync, utf8ByteLength } from "./storage_codec";
+import { decodeValue, encodeValue, encodeValueAsync, utf8ByteLength } from "./storage_codec";
 export { decodeValue, encodeValue, encodeValueAsync, utf8ByteLength } from "./storage_codec";
 import { runtimeAcceptLanguage } from "./util";
 import { logicalIDBName } from "./scope_storage";
@@ -34,6 +34,35 @@ interface BootStorage {
 interface ServerEntry {
   value: string;
   version: number;
+  bytes?: number;
+}
+
+function containsBlobValue(v: any, seen: Set<any> = new Set()): boolean {
+  if (typeof Blob !== "undefined" && v instanceof Blob) return true;
+  if (v === null || typeof v !== "object" || v instanceof Date || v instanceof RegExp || v instanceof ArrayBuffer || ArrayBuffer.isView(v)) {
+    return false;
+  }
+  if (seen.has(v)) return false;
+  seen.add(v);
+  try {
+    if (v instanceof Map) {
+      for (const [k, val] of v) if (containsBlobValue(k, seen) || containsBlobValue(val, seen)) return true;
+      return false;
+    }
+    if (v instanceof Set) {
+      for (const val of v) if (containsBlobValue(val, seen)) return true;
+      return false;
+    }
+    if (Array.isArray(v)) return v.some((item) => containsBlobValue(item, seen));
+    for (const k of Object.keys(v)) if (containsBlobValue((v as any)[k], seen)) return true;
+    return false;
+  } finally {
+    seen.delete(v);
+  }
+}
+
+async function encodeScannedValue(v: any): Promise<any> {
+  return containsBlobValue(v) ? await encodeValueAsync(v) : encodeValue(v);
 }
 
 interface Change {
@@ -528,7 +557,11 @@ async function applyIDBBatch(
   return results;
 }
 
-async function scanLocalIDB(onlyStores?: Set<string>, maxValueBytes: number = MAX_VALUE_BYTES): Promise<IDBScanResult> {
+async function scanLocalIDB(
+  onlyStores?: Set<string>,
+  maxValueBytes: number = MAX_VALUE_BYTES,
+  skipValues?: (storageKey: string) => boolean
+): Promise<IDBScanResult> {
   const effectiveValueLimit = maxValueBytes > 0 ? maxValueBytes : MAX_VALUE_BYTES;
   const values = new Map<string, string>();
   const present = new Set<string>();
@@ -570,26 +603,69 @@ async function scanLocalIDB(onlyStores?: Set<string>, maxValueBytes: number = MA
             values.set(metaKey, meta);
             present.add(metaKey);
           }
-          // Issue both requests in the same task so older Safari versions do
-          // not deactivate the transaction before getAll() is queued.
-          const keysReq = store.getAllKeys();
-          const valsReq = store.getAll();
-          const [keys, vals] = await Promise.all([reqAll<any[]>(keysReq), reqAll<any[]>(valsReq)]);
-          for (let i = 0; i < keys.length; i++) {
-            let keyJson: string;
-            try {
-              keyJson = JSON.stringify(keys[i]);
-            } catch {
-              complete = false;
-              continue;
+          const valuesInStore = new Map<string, any>();
+          if (skipValues) {
+            const keys = await reqAll<any[]>(store.getAllKeys());
+            const needed: Array<{ skey: string; rawKey: any }> = [];
+            for (let i = 0; i < keys.length; i++) {
+              let keyJson: string;
+              try {
+                keyJson = JSON.stringify(keys[i]);
+              } catch {
+                complete = false;
+                continue;
+              }
+              if (keyJson === undefined) continue;
+              const skey = `${IDB_PREFIX}${enc(dbName)}/${enc(storeName)}/${encodeURIComponent(keyJson)}`;
+              if (skey.length > MAX_KEY_LEN) continue;
+              present.add(skey);
+              if (!skipValues(skey)) needed.push({ skey, rawKey: keys[i] });
             }
-            if (keyJson === undefined) continue;
-            const skey = `${IDB_PREFIX}${enc(dbName)}/${enc(storeName)}/${encodeURIComponent(keyJson)}`;
-            if (skey.length > MAX_KEY_LEN) continue;
-            present.add(skey);
+            if (needed.length) {
+              const readTx = db.transaction(storeName, "readonly");
+              const readStore = readTx.objectStore(storeName);
+              const fetched = await Promise.all(
+                needed.map(async (item) => {
+                  try {
+                    return { skey: item.skey, value: await reqAll<any>(readStore.get(item.rawKey)), ok: true };
+                  } catch {
+                    return { skey: item.skey, value: undefined, ok: false };
+                  }
+                })
+              );
+              for (const item of fetched) {
+                if (!item.ok) {
+                  complete = false;
+                  continue;
+                }
+                if (item.value !== undefined) valuesInStore.set(item.skey, item.value);
+              }
+            }
+          } else {
+            // Issue both requests in the same task so older Safari versions do
+            // not deactivate the transaction before getAll() is queued.
+            const keysReq = store.getAllKeys();
+            const valsReq = store.getAll();
+            const [keys, vals] = await Promise.all([reqAll<any[]>(keysReq), reqAll<any[]>(valsReq)]);
+            for (let i = 0; i < keys.length; i++) {
+              let keyJson: string;
+              try {
+                keyJson = JSON.stringify(keys[i]);
+              } catch {
+                complete = false;
+                continue;
+              }
+              if (keyJson === undefined) continue;
+              const skey = `${IDB_PREFIX}${enc(dbName)}/${enc(storeName)}/${encodeURIComponent(keyJson)}`;
+              if (skey.length > MAX_KEY_LEN) continue;
+              present.add(skey);
+              valuesInStore.set(skey, vals[i]);
+            }
+          }
+          for (const [skey, rawValue] of valuesInStore) {
             let serialized: string | undefined;
             try {
-              serialized = JSON.stringify(await encodeValueAsync(vals[i]));
+              serialized = JSON.stringify(await encodeScannedValue(rawValue));
             } catch {
               serialized = undefined;
             }
@@ -715,7 +791,7 @@ async function scanLocalIDBKeys(
             present.add(skey);
             let serialized: string | undefined;
             try {
-              serialized = JSON.stringify(await encodeValueAsync(value));
+              serialized = JSON.stringify(await encodeScannedValue(value));
             } catch {
               serialized = undefined;
             }
@@ -770,6 +846,10 @@ export class StorageSyncer {
   private restoringIDB = false;
   private restoreIDBProtectedAll = false;
   private idbFullScanNeeded = false;
+  private idbInitialReconcileNeeded = false;
+  private persistBatchDepth = 0;
+  private metaPersistPending = false;
+  private dirtyPersistPending = false;
   private idbHookInstalled = false;
   private lastIDBFullScanAt = 0;
   private started = false;
@@ -918,8 +998,8 @@ export class StorageSyncer {
     if (typeof limits.maxTotalBytes === "number" && limits.maxTotalBytes > 0) this.maxTotalBytes = Math.floor(limits.maxTotalBytes);
     if (typeof limits.maxEntries === "number" && limits.maxEntries > 0) this.maxEntries = Math.floor(limits.maxEntries);
     for (const e of boot.storage || []) {
-      this.server.set(e.key, { value: e.value, version: e.version });
-      this.serverBytes += utf8ByteLength(e.value);
+      this.server.set(e.key, { value: e.value, version: e.version, bytes: utf8ByteLength(e.value) });
+      this.serverBytes += this.server.get(e.key)!.bytes!;
     }
     this.meta = this.readMeta();
     this.priorMeta = { ...this.meta };
@@ -962,11 +1042,53 @@ export class StorageSyncer {
     }
   }
 
-  private persistMeta() {
+  private writeMetaNow() {
     try {
       localStorage.setItem(META_KEY, JSON.stringify(this.meta));
     } catch {
       /* ignore */
+    }
+  }
+
+  private writeDirtyNow() {
+    try {
+      if (Object.keys(this.dirty).length) localStorage.setItem(DIRTY_KEY, JSON.stringify(this.dirty));
+      else localStorage.removeItem(DIRTY_KEY);
+    } catch {
+      /* ignore */
+    }
+  }
+
+  private persistMeta() {
+    if (this.persistBatchDepth > 0) {
+      this.metaPersistPending = true;
+      return;
+    }
+    this.writeMetaNow();
+  }
+
+  private persistDirty() {
+    if (this.persistBatchDepth > 0) {
+      this.dirtyPersistPending = true;
+      return;
+    }
+    this.writeDirtyNow();
+  }
+
+  private beginPersistBatch() {
+    this.persistBatchDepth++;
+  }
+
+  private endPersistBatch() {
+    if (this.persistBatchDepth > 0) this.persistBatchDepth--;
+    if (this.persistBatchDepth > 0) return;
+    if (this.metaPersistPending) {
+      this.metaPersistPending = false;
+      this.writeMetaNow();
+    }
+    if (this.dirtyPersistPending) {
+      this.dirtyPersistPending = false;
+      this.writeDirtyNow();
     }
   }
 
@@ -985,15 +1107,6 @@ export class StorageSyncer {
       return out;
     } catch {
       return {};
-    }
-  }
-
-  private persistDirty() {
-    try {
-      if (Object.keys(this.dirty).length) localStorage.setItem(DIRTY_KEY, JSON.stringify(this.dirty));
-      else localStorage.removeItem(DIRTY_KEY);
-    } catch {
-      /* ignore */
     }
   }
 
@@ -1028,48 +1141,53 @@ export class StorageSyncer {
       /* ignore */
     }
     const nextMeta: Record<string, number> = {};
-    for (const [key, val] of this.server) {
-      nextMeta[key] = val.version;
-      if (!key.startsWith(LS_PREFIX)) continue;
-      const lk = key.slice(LS_PREFIX.length);
-      if (key in this.dirty) {
-        // A pending local edit or deletion exists. Preserve local state and
-        // let the next poll push it with the recorded base version so the
-        // server can detect a real conflict instead of losing local changes.
-        let readable = false;
-        let localVal: string | null = null;
-        try {
-          localVal = localStorage.getItem(lk);
-          readable = true;
-        } catch {
-          /* storage blocked */
+    this.beginPersistBatch();
+    try {
+      for (const [key, val] of this.server) {
+        nextMeta[key] = val.version;
+        if (!key.startsWith(LS_PREFIX)) continue;
+        const lk = key.slice(LS_PREFIX.length);
+        if (key in this.dirty) {
+          // A pending local edit or deletion exists. Preserve local state and
+          // let the next poll push it with the recorded base version so the
+          // server can detect a real conflict instead of losing local changes.
+          let readable = false;
+          let localVal: string | null = null;
+          try {
+            localVal = localStorage.getItem(lk);
+            readable = true;
+          } catch {
+            /* storage blocked */
+          }
+          if (!readable) {
+            this.unrestoredLS.add(key);
+            continue;
+          }
+          if (localVal === val.value) {
+            this.unrestoredLS.delete(key);
+            this.clearDirty(key);
+          } else {
+            this.unrestoredLS.delete(key);
+            continue;
+          }
         }
-        if (!readable) {
-          this.unrestoredLS.add(key);
-          continue;
+        let restored = false;
+        if ((val.bytes ?? utf8ByteLength(val.value)) <= this.maxValueBytes) {
+          try {
+            if (localStorage.getItem(lk) !== val.value) localStorage.setItem(lk, val.value);
+            restored = localStorage.getItem(lk) === val.value;
+          } catch {
+            /* quota or unavailable */
+          }
         }
-        if (localVal === val.value) {
-          this.unrestoredLS.delete(key);
-          this.clearDirty(key);
-        } else {
-          this.unrestoredLS.delete(key);
-          continue;
-        }
+        if (restored) this.unrestoredLS.delete(key);
+        else this.unrestoredLS.add(key);
       }
-      let restored = false;
-      if (utf8ByteLength(val.value) <= this.maxValueBytes) {
-        try {
-          if (localStorage.getItem(lk) !== val.value) localStorage.setItem(lk, val.value);
-          restored = localStorage.getItem(lk) === val.value;
-        } catch {
-          /* quota or unavailable */
-        }
-      }
-      if (restored) this.unrestoredLS.delete(key);
-      else this.unrestoredLS.add(key);
+    } finally {
+      this.meta = nextMeta;
+      this.persistMeta();
+      this.endPersistBatch();
     }
-    this.meta = nextMeta;
-    this.persistMeta();
   }
 
   start() {
@@ -1365,9 +1483,10 @@ export class StorageSyncer {
   private async initIDB() {
     await this.restoreIDB();
     this.idbReady = true;
-    // Sync any local-only records created before restore, then fall back to
-    // slower idle full scans (dirty writes are synced by key).
-    this.idbFullScanNeeded = true;
+    // Reconcile local-only records cheaply (keys first, fetch values only for
+    // records that are not already restored from the boot snapshot). Keep a
+    // slow idle full scan for writers that bypass the IndexedDB hook.
+    this.idbInitialReconcileNeeded = true;
     this.scheduleIDBPoll(800);
   }
 
@@ -1593,6 +1712,16 @@ export class StorageSyncer {
         }
         scan = await scanLocalIDB(undefined, this.maxValueBytes);
         this.lastIDBFullScanAt = Date.now();
+      } else if (this.idbInitialReconcileNeeded) {
+        this.idbInitialReconcileNeeded = false;
+        this.idbFullScanNeeded = false;
+        this.dirtyIDBStores.clear();
+        this.dirtyIDBKeys.clear();
+        scan = await scanLocalIDB(undefined, this.maxValueBytes, (skey) => {
+          const sv = this.server.get(skey);
+          return !!sv && !(skey in this.dirty);
+        });
+        this.lastIDBFullScanAt = Date.now();
       } else if (this.idbFullScanNeeded) {
         this.idbFullScanNeeded = false;
         this.dirtyIDBStores.clear();
@@ -1670,13 +1799,14 @@ export class StorageSyncer {
     this.unrestoredIDB.delete(e.key);
     this.clearDirty(e.key);
     const prev = this.server.get(e.key);
-    if (prev) this.serverBytes -= utf8ByteLength(prev.value);
+    if (prev) this.serverBytes -= prev.bytes ?? utf8ByteLength(prev.value);
     if (e.deleted) {
       this.server.delete(e.key);
       delete this.meta[e.key];
     } else {
-      this.server.set(e.key, { value: e.value, version: e.version });
-      this.serverBytes += utf8ByteLength(e.value);
+      const bytes = utf8ByteLength(e.value);
+      this.server.set(e.key, { value: e.value, version: e.version, bytes });
+      this.serverBytes += bytes;
       this.meta[e.key] = e.version;
     }
     if (this.serverBytes < 0) this.serverBytes = 0;
@@ -1686,7 +1816,9 @@ export class StorageSyncer {
   private async push(changes: Change[]) {
     if (!changes.length || this.pushing) return;
     const batch = changes.slice(0, MAX_CHANGES_PER_PUSH);
+    this.beginPersistBatch();
     for (const change of batch) this.markDirty(change.key, change.base_version);
+    this.endPersistBatch();
     this.pushing = true;
     try {
       const body = JSON.stringify({ changes: batch });
@@ -1716,58 +1848,63 @@ export class StorageSyncer {
       this.lastError = "";
       this.lastSyncedAt = Date.now();
       const data = (await res.json()) as { applied?: StorageEntry[]; conflicts?: StorageEntry[] };
-      for (const e of data.applied || []) this.applyServerState(e);
-      let conflictCount = 0;
-      let overrideCount = 0;
-      let retryChanges: Change[] | null = null;
-      const batchByKey = new Map(batch.map((c) => [c.key, c]));
-      for (const e of data.conflicts || []) {
-        conflictCount++;
-        const localChange = batchByKey.get(e.key);
-        let override = false;
-        if (this.onConflict && localChange) {
-          try {
-            const answer = this.onConflict({
-              key: e.key,
-              local: localChange.value === null ? null : localChange.value,
-              server: e,
-            });
-            override = answer && typeof (answer as any).then === "function" ? !!(await answer) : !!answer;
-          } catch {
-            override = false;
+      this.beginPersistBatch();
+      try {
+        for (const e of data.applied || []) this.applyServerState(e);
+        let conflictCount = 0;
+        let overrideCount = 0;
+        let retryChanges: Change[] | null = null;
+        const batchByKey = new Map(batch.map((c) => [c.key, c]));
+        for (const e of data.conflicts || []) {
+          conflictCount++;
+          const localChange = batchByKey.get(e.key);
+          let override = false;
+          if (this.onConflict && localChange) {
+            try {
+              const answer = this.onConflict({
+                key: e.key,
+                local: localChange.value === null ? null : localChange.value,
+                server: e,
+              });
+              override = answer && typeof (answer as any).then === "function" ? !!(await answer) : !!answer;
+            } catch {
+              override = false;
+            }
+          }
+          if (override && localChange) {
+            overrideCount++;
+            if (!retryChanges) retryChanges = [];
+            retryChanges.push({ key: e.key, value: localChange.value, base_version: e.version });
+            this.markDirty(e.key, e.version);
+            continue;
+          }
+          this.applyServerState(e);
+          if (e.key.startsWith(LS_PREFIX)) {
+            const lk = e.key.slice(LS_PREFIX.length);
+            try {
+              if (e.deleted) localStorage.removeItem(lk);
+              else if (localStorage.getItem(lk) !== e.value) localStorage.setItem(lk, e.value);
+            } catch {
+              /* ignore */
+            }
+          } else if (e.key.startsWith(IDB_PREFIX) || e.key.startsWith(IDB_META_PREFIX)) {
+            await applyIDBEntry(e, this.server);
           }
         }
-        if (override && localChange) {
-          overrideCount++;
-          if (!retryChanges) retryChanges = [];
-          retryChanges.push({ key: e.key, value: localChange.value, base_version: e.version });
-          this.markDirty(e.key, e.version);
-          continue;
-        }
-        this.applyServerState(e);
-        if (e.key.startsWith(LS_PREFIX)) {
-          const lk = e.key.slice(LS_PREFIX.length);
-          try {
-            if (e.deleted) localStorage.removeItem(lk);
-            else if (localStorage.getItem(lk) !== e.value) localStorage.setItem(lk, e.value);
-          } catch {
-            /* ignore */
+        if (conflictCount > 0) {
+          if (overrideCount > 0) {
+            this.warn(`插件存储有 ${conflictCount} 个键与云端冲突，其中 ${overrideCount} 个将用本地版本覆盖`);
           }
-        } else if (e.key.startsWith(IDB_PREFIX) || e.key.startsWith(IDB_META_PREFIX)) {
-          await applyIDBEntry(e, this.server);
+          if (overrideCount < conflictCount) {
+            this.warn(`插件存储有 ${conflictCount - overrideCount} 个键与云端冲突，已采用云端版本`);
+          }
         }
-      }
-      if (conflictCount > 0) {
-        if (overrideCount > 0) {
-          this.warn(`插件存储有 ${conflictCount} 个键与云端冲突，其中 ${overrideCount} 个将用本地版本覆盖`);
+        if (retryChanges && retryChanges.length) {
+          const retry = retryChanges;
+          setTimeout(() => void this.push(retry), 0);
         }
-        if (overrideCount < conflictCount) {
-          this.warn(`插件存储有 ${conflictCount - overrideCount} 个键与云端冲突，已采用云端版本`);
-        }
-      }
-      if (retryChanges && retryChanges.length) {
-        const retry = retryChanges;
-        setTimeout(() => void this.push(retry), 0);
+      } finally {
+        this.endPersistBatch();
       }
     } catch {
       this.lastError = "network";
