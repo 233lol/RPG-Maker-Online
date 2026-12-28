@@ -19,9 +19,10 @@ const CSS = `
   font: 500 12px/1.2 "Microsoft YaHei", system-ui, -apple-system, "Segoe UI", sans-serif;
   color: #eef1ff; background: rgba(20, 22, 34, .82); border: 1px solid rgba(255,255,255,.14);
   box-shadow: 0 4px 18px rgba(0,0,0,.28); backdrop-filter: blur(8px);
-  cursor: pointer; user-select: none; max-width: 320px; white-space: nowrap;
+  cursor: pointer; user-select: none; max-width: min(320px, calc(100vw - 28px)); white-space: nowrap;
   transition: opacity .25s ease, background .2s ease, border-color .2s ease;
 }
+.pill .label { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .pill:hover { opacity: 1 !important; }
 :host([data-touch="1"]) .pill {
   top: calc(10px + env(safe-area-inset-top)); bottom: auto; right: calc(12px + env(safe-area-inset-right));
