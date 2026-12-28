@@ -17,6 +17,7 @@ import GameDetailReviews from "../components/game-detail/GameDetailReviews.vue";
 import GameAdminSection from "../components/game-detail/GameAdminSection.vue";
 import GameContentSection from "../components/game-detail/GameContentSection.vue";
 import GameStatsSection from "../components/game-detail/GameStatsSection.vue";
+import GameGallery from "../components/game-detail/GameGallery.vue";
 
 const route = useRoute();
 const router = useRouter();
@@ -453,6 +454,14 @@ function retryDiff() {
         aria-labelledby="detail-tab-overview"
       >
         <nav class="detail-section-nav panel" :aria-label="t('页面导航')">
+          <button
+            v-if="(detail.gallery && detail.gallery.length > 0) || detail.is_admin"
+            type="button"
+            class="detail-section-link"
+            @click="scrollToSection('game-gallery')"
+          >
+            {{ t("游戏画廊") }}
+          </button>
           <button type="button" class="detail-section-link" @click="scrollToSection('game-saves')">{{ t("云端存档") }}</button>
           <button type="button" class="detail-section-link" @click="scrollToSection('game-snapshots')">{{ t("存档快照") }}</button>
           <button type="button" class="detail-section-link" @click="scrollToSection('game-reviews')">{{ t("玩家评价") }}</button>
@@ -462,6 +471,10 @@ function retryDiff() {
             <button type="button" class="detail-section-link" @click="scrollToSection('game-admin')">{{ t("管理员信息") }}</button>
           </template>
         </nav>
+
+        <div id="game-gallery" class="detail-section-anchor">
+          <GameGallery :id="id" :detail="detail" @changed="load(true)" />
+        </div>
 
         <div id="game-saves" class="detail-section-anchor">
           <GameSavesSection :id="id" :detail="detail" @changed="load(true)" @compare="openDiff" />

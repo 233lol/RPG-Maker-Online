@@ -521,6 +521,15 @@ export interface GameMetadata {
   page?: GameSourcePage;
 }
 
+export interface GameGalleryImage {
+  id: number;
+  game_id: number;
+  content_type: string;
+  size: number;
+  caption: string;
+  created_at: number;
+}
+
 export interface GameDetail {
   game: GameFull;
   localized_tags?: LocalizedTag[];
@@ -553,6 +562,7 @@ export interface GameDetail {
   rating_count?: number;
   my_review?: GameReview | null;
   reviews?: GameReview[];
+  gallery?: GameGalleryImage[];
 }
 
 export interface Candidate {

@@ -151,6 +151,19 @@ func (a *App) apiGame(w http.ResponseWriter, r *http.Request) {
 		a.handleFavorite(w, r, id)
 	case "progress":
 		a.handleGameProgress(w, r, id)
+	case "gallery":
+		if len(parts) == 3 {
+			if imageID, ok := parseID(parts[2]); ok {
+				if u, ok := a.requireUser(w, r); ok {
+					a.handleGameGalleryImage(w, r, id, imageID, u)
+					return
+				}
+				return
+			}
+			writeError(w, 400, "无效的截图 ID")
+			return
+		}
+		writeError(w, 404, "not found")
 	case "icon":
 		a.handleGameIcon(w, r, id)
 	case "review":
@@ -369,6 +382,10 @@ func (a *App) handleGameRoot(w http.ResponseWriter, r *http.Request, id int64) {
 		return
 	}
 	customCover := a.store.HasGameCover(id)
+	gallery, _ := a.store.ListGameImages(id)
+	if gallery == nil {
+		gallery = []GameGalleryImage{}
+	}
 	ratingStats, _ := a.store.GetGameRatingStats(id)
 	reviews, _ := a.store.ListGameReviews(id, 50)
 	myReview, _ := a.store.GetUserReview(u.ID, id)
@@ -388,6 +405,7 @@ func (a *App) handleGameRoot(w http.ResponseWriter, r *http.Request, id int64) {
 		"has_icon": g.IconPath != "" || customCover, "custom_cover": customCover, "history_keep": a.cfg.HistoryKeep,
 		"snapshots": snapshots, "snapshot_limit": a.cfg.SnapshotLimit,
 		"auto_snapshot_max_bytes": a.cfg.autoSnapshotMaxBytes(), "history_file_max_bytes": a.cfg.historyFileMaxBytes(),
+		"gallery":    gallery,
 		"rating_avg": ratingStats.Average, "rating_count": ratingStats.Count,
 		"my_review": myReview, "reviews": reviews,
 		"localized_tags": localizedTags, "source_page": sourcePage,

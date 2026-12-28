@@ -49,6 +49,20 @@ var schemaMigrations = []schemaMigration{
 			`ALTER TABLE users ADD COLUMN bio TEXT NOT NULL DEFAULT ''`,
 		})
 	}},
+	{Version: 5, Name: "game gallery images", Apply: func(s *Store, q sqlExecutor, pg bool) error {
+		return execMigrationStmts(q, pg, []string{
+			`CREATE TABLE IF NOT EXISTS game_images (
+				id INTEGER PRIMARY KEY AUTOINCREMENT,
+				game_id INTEGER NOT NULL REFERENCES games(id) ON DELETE CASCADE,
+				data BLOB NOT NULL,
+				content_type TEXT NOT NULL,
+				size INTEGER NOT NULL,
+				caption TEXT NOT NULL DEFAULT '',
+				created_at INTEGER NOT NULL
+			)`,
+			`CREATE INDEX IF NOT EXISTS idx_game_images_game ON game_images(game_id, id)`,
+		})
+	}},
 }
 
 // execMigrationStmts runs schema statements in order, translating DDL for

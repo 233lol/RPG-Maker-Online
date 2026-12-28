@@ -435,6 +435,10 @@ func (a *App) apiAdminGame(w http.ResponseWriter, r *http.Request, admin User, r
 		a.handleAdminGameCover(w, r, admin, id)
 		return
 	}
+	if len(parts) >= 2 && parts[1] == "gallery" {
+		a.handleAdminGameGallery(w, r, admin, id, parts[2:])
+		return
+	}
 	if len(parts) == 2 && parts[1] == "access" {
 		a.handleAdminGameAccess(w, r, admin, id)
 		return

@@ -48,6 +48,7 @@
 | PATCH | `/api/v1/games/{id}` | 管理员编辑游戏信息（名称、简介、标签、本地化标签、启用状态等） |
 | POST | `/api/v1/games/{id}/favorite` | 切换收藏状态，返回 `{favorite}` |
 | PUT / POST | `/api/v1/games/{id}/progress` | 设置个人游玩/通关状态：`{status}` 可为 `want` / `playing` / `completed` / `dropped` 或空字符串清除；返回 `status`、`status_updated_at`（通关时含 `completed_at`） |
+| GET | `/api/v1/games/{id}/gallery/{imageId}` | 读取游戏截图原图（需游戏访问权限） |
 | GET | `/api/v1/games/{id}/icon` | 游戏图标：优先自定义封面，其次游戏目录图标；支持 ETag / 304 |
 | POST / PUT / DELETE | `/api/v1/games/{id}/review` | 创建 / 更新 / 删除当前用户对游戏的评分评价 |
 | GET | `/api/v1/games/{id}/reviews` | 评价列表与统计 |
@@ -104,6 +105,9 @@
 | POST | `/api/v1/admin/games/{id}/refresh` | 重新读取游戏元数据 |
 | POST / DELETE | `/api/v1/admin/games/{id}/cover` | 上传自定义封面（multipart 字段 `cover` 或原始图片体，≤2 MB，PNG/JPEG/GIF/WebP）/ 移除封面 |
 | GET / PUT | `/api/v1/admin/games/{id}/access` | 读取 / 设置游戏访问权限（公开、受限、分组） |
+| GET | `/api/v1/admin/games/{id}/gallery` | 游戏截图画廊列表 |
+| POST | `/api/v1/admin/games/{id}/gallery` | 上传截图（multipart `image`，可选 `caption`；也支持原始图片请求体） |
+| PATCH / DELETE | `/api/v1/admin/games/{id}/gallery/{imageId}` | 修改截图说明 / 删除截图 |
 | GET / PATCH | `/api/v1/admin/games/{id}/compat` | 读取/保存单游戏运行配置；GET 返回运行诊断聚合 `missing_modules`、插件脚本静态扫描 `static_requires`（`module`、`count`、`support`、`files`）与 `runtime_config` |
 | GET | `/api/v1/admin/games/{id}/check-storage` | 检查游戏存储可用性 |
 | POST | `/api/v1/admin/games/{id}/health` | 对单个游戏执行存储健康检查 |

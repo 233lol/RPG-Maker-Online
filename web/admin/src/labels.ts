@@ -46,6 +46,8 @@ const actionLabels: Record<string, string> = {
   game_cover_update: "更新游戏封面",
   game_replace_content: "替换游戏内容",
   game_cover_delete: "移除游戏封面",
+  game_gallery_add: "添加游戏截图",
+  game_gallery_delete: "删除游戏截图",
   import_local_saves: "导入原目录存档",
   backup_download: "下载数据库备份",
   backup_auto: "自动备份数据库",
