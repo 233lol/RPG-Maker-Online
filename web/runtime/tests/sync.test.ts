@@ -829,6 +829,46 @@ test("journal recovery via IndexedDB skips local names and keeps stale records a
   }
 });
 
+test("IndexedDB journal recovery does not overwrite saves modified after start", async () => {
+  const idb = installFakeIndexedDB();
+  const store = installLocalStorage();
+  try {
+    const initial = [{ name: "race.rpgsave", version: 1, bytes: new Uint8Array([1]) }];
+    const seedVfs = new VirtualFS("/rpg", "/rpg/www", initial, () => null);
+    const seedSyncer = new Syncer({ apiBase: "/_rmo/api" }, seedVfs, initial, []);
+    seedVfs.writeFileBytes("/rpg/www/save/seed.rpgsave", new Uint8Array([1]));
+    await (seedSyncer as any).writeJournal("seed.rpgsave");
+    await tick();
+    const entries = idb.entries();
+    entries.clear();
+    store.clear();
+    entries.set("race.rpgsave", {
+      name: "race.rpgsave",
+      deleted: false,
+      baseVersion: 1,
+      bytes: new Uint8Array([9, 9]).buffer,
+    });
+    const vfs = new VirtualFS("/rpg", "/rpg/www", initial, () => null);
+    const syncer = new Syncer({ apiBase: "/_rmo/api" }, vfs, initial, []);
+    syncer.setPaused(true);
+    syncer.start();
+    // The game writes a newer save before asynchronous IDB recovery finishes.
+    vfs.writeFileBytes("/rpg/www/save/race.rpgsave", new Uint8Array([7, 7, 7]));
+    syncer.markDirty("race.rpgsave");
+    await syncer.whenRecovered();
+    await tick(10);
+    assert.deepEqual(Array.from(vfs.readFileBytes("/rpg/www/save/race.rpgsave") || []), [7, 7, 7]);
+    const journal = JSON.parse(store.get("__rmo_journal_v1__:race.rpgsave") || "null");
+    assert.equal(journal && journal.name, "race.rpgsave");
+    assert.deepEqual(Array.from(Buffer.from(journal.data, "base64")), [7, 7, 7]);
+    assert.equal(entries.has("race.rpgsave"), false);
+    assert.equal(syncer.snapshot().conflictCount, 0);
+  } finally {
+    await tick();
+    idb.uninstall();
+  }
+});
+
 test("sync uses navigator.locks when available and tolerates failures", async () => {
   const descriptor = Object.getOwnPropertyDescriptor(globalThis, "navigator");
   const prevBC = (globalThis as any).BroadcastChannel;

@@ -201,6 +201,10 @@ export class Syncer {
   private paused = false;
   private progress: { name: string; sent: number; total: number } | null = null;
   private lockName = "";
+  private touchedSinceStart = new Set<string>();
+  private recoveryDone = false;
+  private recoveryReady: Promise<void> | null = null;
+  private resolveRecovery: (() => void) | null = null;
   onRemoteFilesChanged?: (names: string[]) => void;
   onAutoMerged?: (name: string) => void;
   onWarn?: (message: string) => void;
@@ -334,16 +338,45 @@ export class Syncer {
   start() {
     if (this.started) return;
     this.started = true;
+    this.touchedSinceStart.clear();
     this.recoverLocalJournal();
     this.invalidateOps();
     // Recover large IndexedDB journal entries before the first network sync pass.
     void this.recoverIDBJournal().finally(() => {
       this.invalidateOps();
+      this.finishRecovery();
       if (this.pendingOps().length > 0) {
         this.setState("syncing");
         this.schedule(0);
       }
     });
+  }
+
+  private finishRecovery() {
+    if (this.recoveryDone) return;
+    this.recoveryDone = true;
+    try {
+      this.resolveRecovery?.();
+    } catch {
+      /* ignore */
+    }
+  }
+
+  /** Resolves once asynchronous IndexedDB journal recovery has completed. */
+  whenRecovered(timeoutMs = 5000): Promise<void> {
+    if (this.recoveryDone) return Promise.resolve();
+    if (!this.recoveryReady) {
+      this.recoveryReady = new Promise<void>((resolve) => {
+        this.resolveRecovery = resolve;
+      });
+    }
+    if (timeoutMs <= 0) return this.recoveryReady;
+    return Promise.race([
+      this.recoveryReady,
+      new Promise<void>((resolve) => {
+        setTimeout(resolve, timeoutMs);
+      }),
+    ]);
   }
 
   /** Called by VirtualFS after a lazily loaded save file arrives from the server. */
@@ -412,6 +445,7 @@ export class Syncer {
 
   /** Called by VirtualFS for each save-directory mutation. */
   markDirty(name: string) {
+    this.touchedSinceStart.add(name);
     if (!this.vfs.isLazySave(name)) this.lazyNames.delete(name);
     this.invalidateOps(name);
     this.writeJournal(name);
@@ -839,11 +873,11 @@ export class Syncer {
     for (const rec of recs) {
       if (!rec || typeof rec.name !== "string") continue;
       if (localNames.has(rec.name)) continue;
+      // Never overwrite a save the game modified after startup began; the newer
+      // writeJournal call is already queued and will persist the current bytes.
+      if (this.touchedSinceStart.has(rec.name)) continue;
       const bytes = rec.deleted ? null : new Uint8Array(rec.bytes || new ArrayBuffer(0));
-      const applied = this.applyRecovered(rec, bytes);
-      if (!applied && !rec.deleted) {
-        // applyRecovered already removed the journal when stale.
-      }
+      this.applyRecovered(rec, bytes);
     }
     await this.journalQueue;
   }

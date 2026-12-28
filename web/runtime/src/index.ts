@@ -95,6 +95,88 @@ declare global {
   }
 }
 
+function installRecoveryStartGate(ready: Promise<void>) {
+  if (typeof window === "undefined" || typeof document === "undefined") return;
+  let recovered = false;
+  const queue: Array<() => void> = [];
+  const run = (fn: () => void) => {
+    try {
+      fn();
+    } catch (err) {
+      // Surface listener errors asynchronously like normal event dispatch would.
+      setTimeout(() => {
+        throw err;
+      }, 0);
+    }
+  };
+  const defer = (fn: () => void) => {
+    if (recovered) run(fn);
+    else queue.push(fn);
+  };
+  const flush = () => {
+    if (recovered) return;
+    recovered = true;
+    for (const fn of queue.splice(0)) run(fn);
+  };
+  ready.then(flush, flush);
+
+  const wrapAddEventListener = (target: any, types: string[]) => {
+    try {
+      const orig = target && target.addEventListener;
+      if (typeof orig !== "function") return;
+      const watched = new Set(types);
+      const wrapped = function (this: any, type: string, listener: any, options?: any) {
+        if (!recovered && watched.has(type) && typeof listener === "function") {
+          const proxy = function (this: any, ev?: Event) {
+            defer(() => listener.call(this, ev));
+          };
+          return orig.call(target, type, proxy, options);
+        }
+        return orig.call(target, type, listener, options);
+      };
+      target.addEventListener = wrapped;
+    } catch {
+      /* ignore */
+    }
+  };
+  wrapAddEventListener(window, ["load", "pageshow"]);
+  wrapAddEventListener(document, ["DOMContentLoaded", "readystatechange"]);
+
+  try {
+    const proto = Object.getPrototypeOf(window);
+    const desc =
+      Object.getOwnPropertyDescriptor(window, "onload") ||
+      (proto && Object.getOwnPropertyDescriptor(proto, "onload")) ||
+      (typeof Window !== "undefined" && Object.getOwnPropertyDescriptor(Window.prototype, "onload"));
+    if (desc && typeof desc.set === "function") {
+      let pending: any = null;
+      Object.defineProperty(window, "onload", {
+        configurable: true,
+        enumerable: true,
+        get() {
+          return pending;
+        },
+        set(fn: any) {
+          pending = fn;
+          if (typeof fn !== "function") {
+            desc.set!.call(window, fn);
+            return;
+          }
+          if (recovered) {
+            desc.set!.call(window, fn);
+            return;
+          }
+          desc.set!.call(window, function (this: any, ev?: Event) {
+            defer(() => fn.call(this, ev));
+          });
+        },
+      });
+    }
+  } catch {
+    /* ignore */
+  }
+}
+
 (function bootstrap() {
   if (window.__RMO__) return;
   const startedAt = typeof performance !== "undefined" ? performance.now() : Date.now();
@@ -566,6 +648,10 @@ declare global {
 
   // ---------- start recovery + sync ----------
   syncer.start();
+  // MV/MZ start on window.onload / DOMContentLoaded. Delay those handlers until
+  // the IndexedDB save journal has been recovered so the game never observes a
+  // stale cloud save before pending local changes are applied.
+  installRecoveryStartGate(syncer.whenRecovered(3000));
   syncer.onAutoMerged = (name) => {
     ui?.notify(t("Auto-merged cloud and local changes: ") + name);
   };
