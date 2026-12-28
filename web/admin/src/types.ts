@@ -103,6 +103,8 @@ export interface GameSummary {
   last_played_at: number | null;
   play_count: number;
   playtime_seconds?: number;
+  status?: string;
+  status_updated_at?: number;
   save_count: number;
   save_bytes: number;
   rating_avg?: number;
@@ -389,6 +391,15 @@ export interface ManagerSession {
   current: boolean;
 }
 
+export interface AchievementProgress {
+  id: string;
+  progress: number;
+  target: number;
+  unit: string;
+  unlocked: boolean;
+  unlocked_at?: number;
+}
+
 export interface StreamEvent {
   source: "audit" | "runtime";
   id: number;
@@ -448,6 +459,7 @@ export interface PlaytimeReport {
   daily: PlaytimeDay[];
   games: GamePlaytime[];
   users?: UserPlaytime[];
+  achievements?: AchievementProgress[];
 }
 
 export interface GameMetadata {
@@ -472,6 +484,8 @@ export interface GameDetail {
   last_played_at: number | null;
   play_count: number;
   playtime_seconds?: number;
+  status?: string;
+  status_updated_at?: number;
   saves: SaveMeta[];
   snapshots: Snapshot[];
   snapshot_limit: number;

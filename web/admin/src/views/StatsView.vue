@@ -85,6 +85,9 @@ function showLabel(i: number, len: number): boolean {
   return i % step === 0 || i === len - 1;
 }
 
+const achievements = computed(() => report.value?.achievements || []);
+const achievementsLoading = computed(() => loading.value && scope.value === "me");
+
 watch([days, scope], () => void load());
 onMounted(() => void load());
 </script>
@@ -278,7 +281,9 @@ onMounted(() => void load());
       </section>
     </template>
   </div>
-</template>
+
+    <UserAchievements v-if="scope === 'me'" :achievements="achievements" :loading="achievementsLoading" />
+  </template>
 
 <style scoped>
 .head-actions {

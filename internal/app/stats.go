@@ -112,12 +112,13 @@ type UserPlaytime struct {
 }
 
 type PlaytimeReport struct {
-	Days         int            `json:"days"`
-	TotalSeconds int64          `json:"total_seconds"`
-	TodaySeconds int64          `json:"today_seconds"`
-	Daily        []PlaytimeDay  `json:"daily"`
-	Games        []GamePlaytime `json:"games"`
-	Users        []UserPlaytime `json:"users,omitempty"`
+	Days         int                   `json:"days"`
+	TotalSeconds int64                 `json:"total_seconds"`
+	TodaySeconds int64                 `json:"today_seconds"`
+	Daily        []PlaytimeDay         `json:"daily"`
+	Games        []GamePlaytime        `json:"games"`
+	Users        []UserPlaytime        `json:"users,omitempty"`
+	Achievements []AchievementProgress `json:"achievements,omitempty"`
 }
 
 func clampDays(days int) int {
@@ -295,6 +296,9 @@ func (a *App) handlePlaytimeStats(w http.ResponseWriter, r *http.Request) {
 	if err != nil {
 		writeError(w, 500, "读取游玩统计失败")
 		return
+	}
+	if ach, err := a.store.EvaluateAchievements(u.ID); err == nil {
+		rep.Achievements = ach
 	}
 	writeJSON(w, 200, rep)
 }

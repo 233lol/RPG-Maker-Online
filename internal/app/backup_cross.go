@@ -24,6 +24,7 @@ var backupTables = []string{
 	"game_tags",
 	"game_source_pages",
 	"user_games",
+	"user_achievements",
 	"game_access",
 	"user_groups",
 	"user_group_members",

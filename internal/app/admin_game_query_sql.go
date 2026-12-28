@@ -23,6 +23,7 @@ SELECT g.id,g.key,g.name,g.engine,g.root_path,g.web_root,g.title,g.version,g.ico
        g.enabled,g.runtime_config,g.access_mode,g.created_at,g.updated_at,
        g.storage_kind,g.s3_bucket,g.s3_prefix,g.web_prefix,g.storage_backend_id,
        COALESCE(ug.favorite,0), ug.last_played_at, COALESCE(ug.play_count,0), COALESCE(ug.playtime_seconds,0),
+       COALESCE(ug.status,''), COALESCE(ug.status_updated_at,0),
        COALESCE(sc.cnt,0), COALESCE(sc.bytes,0),
        CASE WHEN c.game_id IS NULL THEN 0 ELSE 1 END,
        COALESCE(r.avg,0), COALESCE(r.cnt,0)
@@ -100,6 +101,7 @@ func (s *Store) QueryAdminGameCards(userID int64, p gamequery.Params) ([]GameLis
 			&enabled, &e.RuntimeConfig, &e.AccessMode, &e.CreatedAt, &e.UpdatedAt,
 			&e.StorageKind, &e.S3Bucket, &e.S3Prefix, &e.WebPrefix, &e.BackendID,
 			&favorite, &lastPlayed, &e.PlayCount, &e.PlaytimeSeconds,
+			&e.Status, &e.StatusUpdatedAt,
 			&e.SaveCount, &e.SaveBytes, &hasCover, &e.RatingAvg, &e.RatingCount,
 		); err != nil {
 			return nil, 0, nil, 0, err

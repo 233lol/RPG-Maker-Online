@@ -5,6 +5,7 @@ import type { GameDetail } from "../../types";
 import { locale, t } from "../../i18n";
 import { formatBytes, formatDateTime, formatDuration } from "../../format";
 import { gameLocalizedTags, localizedTagName } from "../../tags";
+import { GAME_STATUS_OPTIONS, gameStatusLabel } from "../../game_status";
 
 const props = defineProps<{
   id: number;
@@ -12,11 +13,13 @@ const props = defineProps<{
   iconFailed: boolean;
   coverStamp: number;
   favoriteBusy?: boolean;
+  statusBusy?: boolean;
 }>();
 
 const emit = defineEmits<{
   (e: "icon-error"): void;
   (e: "toggle-favorite"): void;
+  (e: "set-status", status: string): void;
   (e: "edit"): void;
   (e: "tag-click", key: string): void;
 }>();
@@ -29,6 +32,10 @@ const heroTags = computed(() => {
 
 const activeSaves = computed(() => (props.detail.saves || []).filter((s) => !s.deleted));
 const totalBytes = computed(() => activeSaves.value.reduce((sum, s) => sum + s.size, 0));
+
+function onStatusChange(status: string) {
+  emit("set-status", status);
+}
 
 const descExpanded = ref(false);
 const descriptionText = computed(() => props.detail.game.description || "");
@@ -89,6 +96,10 @@ watch(
         }}</span>
         <span v-else class="state-badge on">{{ t("可运行") }}</span>
         <span v-if="detail.favorite" class="state-badge fav">{{ t("已收藏") }}</span>
+        <span v-if="detail.status === 'completed'" class="state-badge completed">{{ t("已通关") }}</span>
+        <span v-else-if="detail.status === 'playing'" class="state-badge playing">{{ t("在玩") }}</span>
+        <span v-else-if="detail.status === 'want'" class="state-badge wanting">{{ t("想玩") }}</span>
+        <span v-else-if="detail.status === 'dropped'" class="state-badge dropped">{{ t("搁置") }}</span>
         <span v-if="detail.rating_count" class="state-badge rating"
           >{{ (detail.rating_avg || 0).toFixed(1) }} ★ ({{ detail.rating_count }})</span
         >
@@ -141,6 +152,21 @@ watch(
           <el-icon v-if="!favoriteBusy"><StarFilled v-if="detail.favorite" /><Star v-else /></el-icon>
           <span>{{ detail.favorite ? t("取消收藏") : t("收藏") }}</span>
         </el-button>
+        <el-select
+          :model-value="detail.status || ''"
+          class="hero-status-select"
+          :aria-label="t('通关状态')"
+          :loading="statusBusy"
+          :disabled="statusBusy"
+          @update:model-value="onStatusChange"
+        >
+          <el-option
+            v-for="status in GAME_STATUS_OPTIONS"
+            :key="status || 'none'"
+            :value="status"
+            :label="gameStatusLabel(status)"
+          />
+        </el-select>
         <el-button v-if="detail.is_admin" size="large" @click="emit('edit')">
           <el-icon><Edit /></el-icon>
           <span>{{ t("编辑信息") }}</span>
@@ -279,6 +305,26 @@ watch(
   background: var(--warn-soft);
   border: 1px solid var(--warn-border);
 }
+.state-badge.completed {
+  color: var(--success-text);
+  background: var(--success-soft);
+  border: 1px solid var(--success-border);
+}
+.state-badge.playing {
+  color: var(--tag-text);
+  background: var(--accent-soft);
+  border: 1px solid var(--accent-border);
+}
+.state-badge.wanting {
+  color: var(--muted);
+  background: var(--surface-sunken);
+  border: 1px solid var(--line);
+}
+.state-badge.dropped {
+  color: var(--warn-text, #b88230);
+  background: var(--warn-soft);
+  border: 1px solid var(--warn-border);
+}
 .state-badge.rating {
   color: var(--tag-text);
   background: var(--accent-soft);
@@ -372,6 +418,13 @@ watch(
 }
 .hero-actions form {
   display: flex;
+}
+.hero-status-select {
+  width: 148px;
+}
+.hero-status-select :deep(.el-select__wrapper) {
+  min-height: 40px;
+  border-radius: 10px;
 }
 .play-btn {
   display: inline-flex;

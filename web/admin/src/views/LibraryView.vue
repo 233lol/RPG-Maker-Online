@@ -5,6 +5,7 @@ import { ElMessage } from "element-plus";
 import { Refresh, Search, Star, StarFilled, Setting, VideoPlay, Warning } from "@element-plus/icons-vue";
 import { api, auth } from "../api";
 import type { GameListResponse, GameSummary, LocalizedTag } from "../types";
+import { gameStatusLabel } from "../game_status";
 import { locale, t } from "../i18n";
 import { formatBytes, formatDuration, formatTimeAgo } from "../format";
 import { libraryStateFromQuery, queryFromLibraryState, sameLibraryQuery, type LibraryFilter, type LibrarySort } from "../library_query";
@@ -398,6 +399,7 @@ function initialOf(g: GameSummary): string {
           </div>
           <p class="desc">{{ g.description || t("在浏览器中直接运行，存档自动保存到云端数据库。") }}</p>
           <div class="tag-row">
+            <span v-if="g.status" class="tag-pill status-tag" :class="g.status">{{ gameStatusLabel(g.status) }}</span>
             <span v-if="g.version" class="tag-pill">v{{ g.version }}</span>
             <button
               v-for="tag in gameTagList(g)"

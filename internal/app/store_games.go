@@ -31,6 +31,8 @@ type GameListEntry struct {
 	LastPlayedAt    *int64
 	PlayCount       int
 	PlaytimeSeconds int64
+	Status          string
+	StatusUpdatedAt int64
 	SaveCount       int64
 	SaveBytes       int64
 	HasCover        bool
@@ -63,6 +65,7 @@ func (s *Store) ListGameCards(userID int64, admin bool) ([]GameListEntry, error)
 		       g.enabled,g.runtime_config,g.access_mode,g.created_at,g.updated_at,
 		       g.storage_kind,g.s3_bucket,g.s3_prefix,g.web_prefix,g.storage_backend_id,
 		       COALESCE(ug.favorite,0), ug.last_played_at, COALESCE(ug.play_count,0), COALESCE(ug.playtime_seconds,0),
+		       COALESCE(ug.status,''), COALESCE(ug.status_updated_at,0),
 		       COALESCE(sc.cnt,0), COALESCE(sc.bytes,0),
 		       CASE WHEN c.game_id IS NULL THEN 0 ELSE 1 END,
 		       COALESCE(r.avg,0), COALESCE(r.cnt,0)
@@ -95,6 +98,7 @@ func (s *Store) ListGameCards(userID int64, admin bool) ([]GameListEntry, error)
 			&enabled, &e.RuntimeConfig, &e.AccessMode, &e.CreatedAt, &e.UpdatedAt,
 			&e.StorageKind, &e.S3Bucket, &e.S3Prefix, &e.WebPrefix, &e.BackendID,
 			&favorite, &lastPlayed, &e.PlayCount, &e.PlaytimeSeconds,
+			&e.Status, &e.StatusUpdatedAt,
 			&e.SaveCount, &e.SaveBytes, &hasCover, &e.RatingAvg, &e.RatingCount,
 		); err != nil {
 			return nil, err
@@ -684,13 +688,19 @@ type UserGameState struct {
 	LastPlayedAt    *int64
 	PlayCount       int
 	PlaytimeSeconds int64
+	Status          string
+	StatusUpdatedAt int64
 }
+
+// validGameStatuses lists the per-user completion/progress statuses a player
+// can set for a game. Empty string clears the status.
+var validGameStatuses = map[string]bool{"": true, "want": true, "playing": true, "completed": true, "dropped": true}
 
 func (s *Store) GetUserGameState(userID, gameID int64) (UserGameState, error) {
 	var st UserGameState
 	var fav int
 	var lp sql.NullInt64
-	err := s.rdb().QueryRow(`SELECT favorite,last_played_at,play_count,playtime_seconds FROM user_games WHERE user_id=? AND game_id=?`, userID, gameID).Scan(&fav, &lp, &st.PlayCount, &st.PlaytimeSeconds)
+	err := s.rdb().QueryRow(`SELECT favorite,last_played_at,play_count,playtime_seconds,status,status_updated_at FROM user_games WHERE user_id=? AND game_id=?`, userID, gameID).Scan(&fav, &lp, &st.PlayCount, &st.PlaytimeSeconds, &st.Status, &st.StatusUpdatedAt)
 	if errors.Is(err, sql.ErrNoRows) {
 		return st, nil
 	}
@@ -706,7 +716,7 @@ func (s *Store) GetUserGameState(userID, gameID int64) (UserGameState, error) {
 }
 
 func (s *Store) MapUserGameStates(userID int64) (map[int64]UserGameState, error) {
-	rows, err := s.rdb().Query(`SELECT game_id,favorite,last_played_at,play_count,playtime_seconds FROM user_games WHERE user_id=?`, userID)
+	rows, err := s.rdb().Query(`SELECT game_id,favorite,last_played_at,play_count,playtime_seconds,status,status_updated_at FROM user_games WHERE user_id=?`, userID)
 	if err != nil {
 		return nil, err
 	}
@@ -718,10 +728,12 @@ func (s *Store) MapUserGameStates(userID int64) (map[int64]UserGameState, error)
 		var lp sql.NullInt64
 		var cnt int
 		var pts int64
-		if err := rows.Scan(&gid, &fav, &lp, &cnt, &pts); err != nil {
+		var status string
+		var statusAt int64
+		if err := rows.Scan(&gid, &fav, &lp, &cnt, &pts, &status, &statusAt); err != nil {
 			return nil, err
 		}
-		st := UserGameState{Favorite: fav != 0, PlayCount: cnt, PlaytimeSeconds: pts}
+		st := UserGameState{Favorite: fav != 0, PlayCount: cnt, PlaytimeSeconds: pts, Status: status, StatusUpdatedAt: statusAt}
 		if lp.Valid {
 			v := lp.Int64
 			st.LastPlayedAt = &v
@@ -729,6 +741,27 @@ func (s *Store) MapUserGameStates(userID int64) (map[int64]UserGameState, error)
 		out[gid] = st
 	}
 	return out, rows.Err()
+}
+
+// SetUserGameStatus updates a player's completion/progress mark for a game and
+// returns the resulting user game state.
+func (s *Store) SetUserGameStatus(userID, gameID int64, status string) (UserGameState, error) {
+	if !validGameStatuses[status] {
+		return UserGameState{}, errors.New("invalid game status")
+	}
+	ts := now()
+	if status == "" {
+		ts = 0
+	}
+	_, err := s.db.Exec(`INSERT INTO user_games(user_id,game_id,status,status_updated_at) VALUES(?,?,?,?)
+		ON CONFLICT(user_id,game_id) DO UPDATE SET
+			status=CASE WHEN user_games.status=excluded.status THEN user_games.status ELSE excluded.status END,
+			status_updated_at=CASE WHEN user_games.status=excluded.status THEN user_games.status_updated_at ELSE excluded.status_updated_at END`,
+		userID, gameID, status, ts)
+	if err != nil {
+		return UserGameState{}, err
+	}
+	return s.GetUserGameState(userID, gameID)
 }
 
 func (s *Store) ToggleFavorite(userID, gameID int64) (bool, error) {

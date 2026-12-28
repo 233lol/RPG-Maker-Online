@@ -32,6 +32,18 @@ var schemaMigrations = []schemaMigration{
 			`CREATE INDEX IF NOT EXISTS idx_access_tokens_user ON access_tokens(user_id, id DESC)`,
 		})
 	}},
+	{Version: 3, Name: "game status and achievements", Apply: func(s *Store, q sqlExecutor, pg bool) error {
+		return execMigrationStmts(q, pg, []string{
+			`ALTER TABLE user_games ADD COLUMN status TEXT NOT NULL DEFAULT ''`,
+			`ALTER TABLE user_games ADD COLUMN status_updated_at INTEGER NOT NULL DEFAULT 0`,
+			`CREATE TABLE IF NOT EXISTS user_achievements (
+				user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+				achievement_id TEXT NOT NULL,
+				unlocked_at INTEGER NOT NULL,
+				PRIMARY KEY (user_id, achievement_id)
+			)`,
+		})
+	}},
 }
 
 // execMigrationStmts runs schema statements in order, translating DDL for

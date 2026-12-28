@@ -79,6 +79,25 @@ function onTabKeydown(event: KeyboardEvent, current: "overview" | "dlsite") {
 }
 
 const favoriteBusy = ref(false);
+const statusBusy = ref(false);
+
+async function setGameStatus(status: string) {
+  if (!detail.value || statusBusy.value) return;
+  statusBusy.value = true;
+  try {
+    const res = await api<{ status: string; status_updated_at: number }>(`/games/${id}/progress`, {
+      method: "PUT",
+      body: { status },
+    });
+    detail.value.status = res.status;
+    detail.value.status_updated_at = res.status_updated_at;
+    ElMessage.success(t("已更新游玩状态"));
+  } catch (e: any) {
+    ElMessage.error(e?.message || t("操作失败"));
+  } finally {
+    statusBusy.value = false;
+  }
+}
 
 async function toggleFavorite() {
   if (!detail.value || favoriteBusy.value) return;
@@ -375,8 +394,10 @@ function retryDiff() {
         :icon-failed="iconFailed"
         :cover-stamp="coverStamp"
         :favorite-busy="favoriteBusy"
+        :status-busy="statusBusy"
         @icon-error="iconFailed = true"
         @toggle-favorite="toggleFavorite"
+        @set-status="setGameStatus"
         @edit="openEdit"
         @tag-click="openTagFilter"
       />

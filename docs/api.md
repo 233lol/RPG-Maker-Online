@@ -33,7 +33,8 @@
 | POST | `/api/v1/me/totp/setup` | 生成 TOTP 密钥与恢复码（尚未启用） |
 | POST | `/api/v1/me/totp/enable` | 校验验证码后启用 TOTP |
 | POST | `/api/v1/me/totp/disable` | 校验当前密码后关闭 TOTP |
-| GET | `/api/v1/stats/playtime?days=` | 当前用户按天游玩统计 |
+| GET | `/api/v1/stats/playtime?days=` | 当前用户按天游玩统计（含已评估的个人成就列表 `achievements`） |
+| GET | `/api/v1/me/achievements` | 当前用户个人成就评估结果（`id`、`progress`、`target`、`unit`、`unlocked`、`unlocked_at`） |
 | GET | `/api/v1/announcements` | 当前有效的站点公告（最多 5 条） |
 
 ## 游戏库与游戏详情
@@ -44,6 +45,7 @@
 | GET | `/api/v1/games/{id}` | 游戏详情（普通用户不会返回 `root_path` / `web_root`） |
 | PATCH | `/api/v1/games/{id}` | 管理员编辑游戏信息（名称、简介、标签、本地化标签、启用状态等） |
 | POST | `/api/v1/games/{id}/favorite` | 切换收藏状态，返回 `{favorite}` |
+| PUT / POST | `/api/v1/games/{id}/progress` | 设置个人游玩/通关状态：`{status}` 可为 `want` / `playing` / `completed` / `dropped` 或空字符串清除；返回 `status`、`status_updated_at`（通关时含 `completed_at`） |
 | GET | `/api/v1/games/{id}/icon` | 游戏图标：优先自定义封面，其次游戏目录图标；支持 ETag / 304 |
 | POST / PUT / DELETE | `/api/v1/games/{id}/review` | 创建 / 更新 / 删除当前用户对游戏的评分评价 |
 | GET | `/api/v1/games/{id}/reviews` | 评价列表与统计 |

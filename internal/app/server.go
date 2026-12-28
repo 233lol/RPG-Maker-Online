@@ -478,6 +478,10 @@ func (a *App) routeAPI(w http.ResponseWriter, r *http.Request) {
 		a.handlePlaytimeStats(w, r)
 		return
 	}
+	if p == "/api/v1/me/achievements" {
+		a.handleMeAchievements(w, r)
+		return
+	}
 	if p == "/api/v1/announcements" {
 		a.handleAnnouncements(w, r)
 		return

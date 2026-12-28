@@ -127,7 +127,8 @@ func gameCardItem(card GameListEntry, locTags []LocalizedTag) map[string]any {
 			(normalizeStorageKind(g.StorageKind) == storageKindLocal() && isSMBLocalPath(g.RootPath))),
 		"favorite": card.Favorite, "last_played_at": card.LastPlayedAt, "play_count": card.PlayCount,
 		"playtime_seconds": card.PlaytimeSeconds,
-		"save_count":       card.SaveCount, "save_bytes": card.SaveBytes,
+		"status":           card.Status, "status_updated_at": card.StatusUpdatedAt,
+		"save_count": card.SaveCount, "save_bytes": card.SaveBytes,
 		"rating_avg": card.RatingAvg, "rating_count": card.RatingCount,
 		"created_at": g.CreatedAt, "updated_at": g.UpdatedAt,
 	}
@@ -148,6 +149,8 @@ func (a *App) apiGame(w http.ResponseWriter, r *http.Request) {
 	switch parts[1] {
 	case "favorite":
 		a.handleFavorite(w, r, id)
+	case "progress":
+		a.handleGameProgress(w, r, id)
 	case "icon":
 		a.handleGameIcon(w, r, id)
 	case "review":
@@ -380,7 +383,8 @@ func (a *App) handleGameRoot(w http.ResponseWriter, r *http.Request, id int64) {
 	resp := map[string]any{
 		"game": gameOut, "favorite": st.Favorite, "last_played_at": st.LastPlayedAt, "play_count": st.PlayCount,
 		"playtime_seconds": st.PlaytimeSeconds,
-		"saves":            saveViews, "max_save_bytes": a.gameMaxSaveBytes(g), "is_admin": isAdmin,
+		"status":           st.Status, "status_updated_at": st.StatusUpdatedAt,
+		"saves": saveViews, "max_save_bytes": a.gameMaxSaveBytes(g), "is_admin": isAdmin,
 		"has_icon": g.IconPath != "" || customCover, "custom_cover": customCover, "history_keep": a.cfg.HistoryKeep,
 		"snapshots": snapshots, "snapshot_limit": a.cfg.SnapshotLimit,
 		"auto_snapshot_max_bytes": a.cfg.autoSnapshotMaxBytes(), "history_file_max_bytes": a.cfg.historyFileMaxBytes(),
