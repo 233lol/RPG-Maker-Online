@@ -15,6 +15,12 @@ export interface AssetDirEntry {
   dir: boolean;
 }
 export type AssetDirLoader = (relUrlPath: string) => AssetDirEntry[] | null;
+export interface AssetMeta {
+  exists: boolean;
+  dir: boolean;
+  size: number;
+}
+export type AssetMetaLoader = (relUrlPath: string) => AssetMeta | null;
 export interface LoadedSaveFile {
   bytes: Uint8Array;
   version: number | null;
@@ -98,6 +104,8 @@ export class VirtualFS {
   private assetDirs = new Map<string, AssetDirEntry[]>();
   private assetDirMaxEntries = 512;
   private missingDirs = new Set<string>();
+  private assetMeta = new Map<string, AssetMeta>();
+  private missingMeta = new Set<string>();
   private missingMaxEntries = 4096;
   private symlinks = new Map<string, string>();
   private saveSubdirCounts = new Map<string, number>();
@@ -106,6 +114,7 @@ export class VirtualFS {
   private mtimes = new Map<string, number>();
   private loader: AssetLoader;
   private dirLoader?: AssetDirLoader;
+  private metaLoader?: AssetMetaLoader;
   private saveLoader?: SaveFileLoader;
   private storageWarned = false;
   private warnedNestedSave = new Set<string>();
@@ -124,7 +133,8 @@ export class VirtualFS {
     initial: InitialFile[],
     loader: AssetLoader,
     dirLoader?: AssetDirLoader,
-    saveLoader?: SaveFileLoader
+    saveLoader?: SaveFileLoader,
+    metaLoader?: AssetMetaLoader
   ) {
     this.root = path.normalize(root);
     this.webroot = path.normalize(webroot);
@@ -132,6 +142,7 @@ export class VirtualFS {
     this.settingsDir = path.join(this.webroot, "cheat-settings");
     this.loader = loader;
     this.dirLoader = dirLoader;
+    this.metaLoader = metaLoader;
     this.saveLoader = saveLoader;
     const now = Date.now();
     for (const f of initial) {
@@ -265,8 +276,10 @@ export class VirtualFS {
     if (this.isDirectoryRaw(n)) return true;
     const name = this.saveNameOf(n);
     if (name) return this.files.has(name) || this.lazySaves.has(name) || this.saveSubdirExists(name);
-    if (this.readFileBytesRaw(n) !== null) return true;
-    return false;
+    if (this.settingsRelOf(n) !== null) return false;
+    const rel = this.webRelOf(n);
+    if (rel === null) return false;
+    return this.assetMetadata(rel) !== null;
   }
 
   isLazySave(name: string): boolean {
@@ -585,16 +598,55 @@ export class VirtualFS {
     };
   }
 
+  private assetMetadata(rel: string): AssetMeta | null {
+    if (rel === "") return { exists: true, dir: true, size: 0 };
+    const cachedBytes = this.assetCache.get(rel);
+    if (cachedBytes) return { exists: true, dir: false, size: cachedBytes.length };
+    const cached = this.assetMeta.get(rel);
+    if (cached) return cached;
+    if (this.missingMeta.has(rel)) return null;
+    let meta: AssetMeta | null = null;
+    if (this.metaLoader) {
+      try {
+        meta = this.metaLoader(rel);
+      } catch {
+        meta = null;
+      }
+    } else if (this.dirLoader) {
+      const slash = rel.lastIndexOf("/");
+      const parentRel = slash >= 0 ? rel.slice(0, slash) : "";
+      const name = slash >= 0 ? rel.slice(slash + 1) : rel;
+      const list = this.loadAssetDir(parentRel);
+      const entry = list?.find((e) => e.name === name);
+      if (entry) {
+        meta = { exists: true, dir: entry.dir, size: typeof (entry as any).size === "number" ? (entry as any).size : 0 };
+      }
+    } else {
+      // Legacy loader-only VirtualFS instances (tests/embedders without the
+      // directory or metadata backend) keep the old probe behavior.
+      const data = this.loadAsset(this.webroot + "/" + rel);
+      if (data) meta = { exists: true, dir: false, size: data.length };
+    }
+    if (meta) {
+      if (this.assetMeta.size >= 4096) {
+        const oldest = this.assetMeta.keys().next().value as string | undefined;
+        if (oldest !== undefined) this.assetMeta.delete(oldest);
+      }
+      this.assetMeta.set(rel, meta);
+      this.missingMeta.delete(rel);
+      return meta;
+    }
+    this.rememberMissing(this.missingMeta, rel);
+    return null;
+  }
+
   private assetIsDirectory(n: string): boolean {
-    if (!this.dirLoader) return false;
+    if (this.settingsRelOf(n) !== null) return false;
     const rel = this.webRelOf(n);
-    if (rel === null || rel === "") return rel === "";
-    const slash = rel.lastIndexOf("/");
-    const parentRel = slash >= 0 ? rel.slice(0, slash) : "";
-    const name = slash >= 0 ? rel.slice(slash + 1) : rel;
-    if (!name) return true;
-    const list = this.loadAssetDir(parentRel);
-    return !!list && list.some((e) => e.dir && e.name === name);
+    if (rel === null) return false;
+    if (rel === "") return true;
+    const meta = this.assetMetadata(rel);
+    return !!meta && meta.dir;
   }
 
   readFileBytes(p: string): Uint8Array | null {
@@ -916,8 +968,24 @@ export class VirtualFS {
   stat(p: string): StatInfo {
     const n = this.resolvePath(p, true);
     if (this.isDirectoryRaw(n)) return statDir(this.mtimeOf(n), this.modeOf(n, 0o040755));
-    const data = this.readFileBytesRaw(n);
-    if (data !== null) return statFile(data.length, this.mtimeOf(n), this.modeOf(n, 0o100644));
+    const saveName = this.saveNameOf(n);
+    if (saveName) {
+      const data = this.readFileBytesRaw(n);
+      if (data !== null) return statFile(data.length, this.mtimeOf(n), this.modeOf(n, 0o100644));
+      throw fsError("ENOENT", `ENOENT: no such file or directory, stat '${p}'`);
+    }
+    const scratch = this.scratch.get(n);
+    if (scratch) return statFile(scratch.length, this.mtimeOf(n), this.modeOf(n, 0o100644));
+    if (this.settingsRelOf(n) === null) {
+      const rel = this.webRelOf(n);
+      if (rel !== null) {
+        const meta = this.assetMetadata(rel);
+        if (meta) {
+          if (meta.dir) return statDir(this.mtimeOf(n), this.modeOf(n, 0o040755));
+          return statFile(meta.size, this.mtimeOf(n), this.modeOf(n, 0o100644));
+        }
+      }
+    }
     throw fsError("ENOENT", `ENOENT: no such file or directory, stat '${p}'`);
   }
 
@@ -996,7 +1064,19 @@ export class VirtualFS {
       this.unlink(n);
       return;
     }
-    if (this.readFileBytesRaw(n) !== null) {
+    let isFile = false;
+    if (lazyName) {
+      isFile = this.files.has(lazyName);
+    } else if (this.scratch.has(n)) {
+      isFile = true;
+    } else if (this.settingsRelOf(n) === null) {
+      const rel = this.webRelOf(n);
+      if (rel !== null) {
+        const meta = this.assetMetadata(rel);
+        isFile = !!meta && !meta.dir;
+      }
+    }
+    if (isFile) {
       this.unlink(n);
       return;
     }

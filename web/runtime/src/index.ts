@@ -10,7 +10,7 @@ import { PrefsPanel, createPrefsLauncher, type PrefsLauncher } from "./prefs_pan
 import { utf8Decode, utf8Encode } from "./util";
 import { t } from "./i18n";
 import { DiagnosticsReporter, FpsMeter, installConsoleCapture } from "./diagnostics";
-import { VirtualFS } from "./vfs";
+import { VirtualFS, type AssetMeta } from "./vfs";
 import { installStorageScope } from "./scope_storage";
 import { installPathModeAssetRewrite } from "./url_base";
 import {
@@ -300,6 +300,24 @@ function installRecoveryStartGate(ready: Promise<void>) {
     return null;
   };
 
+  const assetMetaLoader = (rel: string): AssetMeta | null => {
+    try {
+      const url = boot.apiBase + "/assets?path=" + encodeURIComponent(rel);
+      const xhr = new XMLHttpRequest();
+      xhr.open("GET", url, false);
+      xhr.send();
+      if (xhr.status >= 200 && xhr.status < 300 && xhr.responseText) {
+        const data = JSON.parse(xhr.responseText);
+        if (data && data.exists) {
+          return { exists: true, dir: !!data.dir, size: Number(data.size) || 0 };
+        }
+      }
+    } catch {
+      /* metadata lookup unavailable */
+    }
+    return null;
+  };
+
   let syncerRef: Syncer | null = null;
   const failedSaveLoads = new Set<string>();
   const saveLoader = (name: string) => {
@@ -326,7 +344,7 @@ function installRecoveryStartGate(ready: Promise<void>) {
     }
     return null;
   };
-  const vfs = new VirtualFS(boot.virtual.root, boot.virtual.webroot, initial, assetLoader, assetDirLoader, saveLoader);
+  const vfs = new VirtualFS(boot.virtual.root, boot.virtual.webroot, initial, assetLoader, assetDirLoader, saveLoader, assetMetaLoader);
   // Warm common asset directory listings asynchronously so later fs.readdir /
   // stat calls do not need a blocking synchronous XHR. Wait for the load event
   // and browser idle time so warming does not compete with first-screen assets.

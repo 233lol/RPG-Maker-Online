@@ -1093,3 +1093,36 @@ test("GamepadController polls buttons, sticks, triggers, visibility and vibratio
     else delete (globalThis as any).navigator;
   }
 });
+
+test("VirtualFS exists/stat use metadata without downloading asset content", () => {
+  let contentLoads = 0;
+  let metaCalls = 0;
+  const vfs = new VirtualFS(
+    "/rpg",
+    "/rpg/www",
+    [],
+    () => {
+      contentLoads++;
+      return new Uint8Array([1, 2, 3]);
+    },
+    undefined,
+    undefined,
+    (rel) => {
+      metaCalls++;
+      if (rel === "img/hero.png") return { exists: true, dir: false, size: 12345 };
+      if (rel === "data") return { exists: true, dir: true, size: 0 };
+      return null;
+    }
+  );
+  assert.equal(vfs.exists("/rpg/www/img/hero.png"), true);
+  assert.equal(vfs.exists("/rpg/www/img/hero.png"), true);
+  assert.equal(vfs.stat("/rpg/www/img/hero.png").size, 12345);
+  assert.equal(vfs.stat("/rpg/www/img/hero.png").isFile(), true);
+  assert.equal(vfs.isDirectory("/rpg/www/data"), true);
+  assert.equal(vfs.exists("/rpg/www/missing.png"), false);
+  assert.equal(vfs.exists("/rpg/www/missing.png"), false);
+  assert.equal(contentLoads, 0, "probing assets must not download their content");
+  assert.equal(metaCalls, 3, "metadata results should be cached");
+  assert.equal(vfs.readFileBytes("/rpg/www/img/hero.png")?.length, 3);
+  assert.equal(contentLoads, 1);
+});

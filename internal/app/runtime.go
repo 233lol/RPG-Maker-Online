@@ -126,36 +126,80 @@ func (a *App) handleRuntimeAPI(w http.ResponseWriter, r *http.Request, g Game) {
 			writeError(w, 405, "method not allowed")
 			return
 		}
-		dir := strings.TrimSpace(r.URL.Query().Get("dir"))
-		dir = strings.TrimPrefix(strings.ReplaceAll(dir, "\\", "/"), "/")
-		if strings.ContainsRune(dir, 0) {
-			writeError(w, 400, "非法目录路径")
-			return
-		}
-		for _, seg := range strings.Split(dir, "/") {
-			if seg == ".." {
+		validateRel := func(raw string) (string, bool) {
+			raw = strings.TrimPrefix(strings.ReplaceAll(raw, "\\", "/"), "/")
+			if strings.ContainsRune(raw, 0) {
 				writeError(w, 400, "非法目录路径")
+				return "", false
+			}
+			for _, seg := range strings.Split(raw, "/") {
+				if seg == ".." {
+					writeError(w, 400, "非法目录路径")
+					return "", false
+				}
+			}
+			clean := path.Clean("/" + raw)
+			clean = strings.TrimPrefix(clean, "/")
+			if clean == "." {
+				clean = ""
+			}
+			if unsafePath("/" + clean) {
+				writeError(w, 400, "非法目录路径")
+				return "", false
+			}
+			for _, seg := range strings.Split(clean, "/") {
+				if seg == "" {
+					continue
+				}
+				low := strings.ToLower(seg)
+				if strings.HasPrefix(seg, ".") || low == "save" || low == "_rmo" {
+					writeError(w, 404, "not found")
+					return "", false
+				}
+			}
+			return clean, true
+		}
+		// Lightweight metadata lookup used by the runtime fs.exists/stat shims
+		// so probing assets does not download their full content.
+		if rawPath := strings.TrimSpace(r.URL.Query().Get("path")); rawPath != "" {
+			clean, ok := validateRel(rawPath)
+			if !ok {
 				return
 			}
-		}
-		clean := path.Clean("/" + dir)
-		clean = strings.TrimPrefix(clean, "/")
-		if clean == "." {
-			clean = ""
-		}
-		if unsafePath("/" + clean) {
-			writeError(w, 400, "非法目录路径")
+			if clean == "" {
+				writeJSON(w, 200, map[string]any{"exists": true, "dir": true, "size": 0})
+				return
+			}
+			gfs, err := a.gameStorageFor(g)
+			if err != nil {
+				if isStorageUnavailable(err) {
+					log.Printf("game storage unavailable for %s: %v", g.Key, err)
+					writeError(w, 503, "无法访问该存储源")
+					return
+				}
+				writeError(w, 404, "游戏目录不可用")
+				return
+			}
+			rel := joinGameRel(gameWebPrefix(g), clean)
+			if info, err := gfs.Stat(r.Context(), rel); err == nil {
+				writeJSON(w, 200, map[string]any{"exists": true, "dir": false, "size": info.Size})
+				return
+			}
+			if _, err := gfs.List(r.Context(), rel); err == nil {
+				writeJSON(w, 200, map[string]any{"exists": true, "dir": true, "size": 0})
+				return
+			} else if isStorageUnavailable(err) {
+				log.Printf("game storage unavailable for %s: %v", g.Key, err)
+				writeError(w, 503, "无法访问该存储源")
+				return
+			}
+			w.WriteHeader(http.StatusNoContent)
 			return
 		}
-		for _, seg := range strings.Split(clean, "/") {
-			if seg == "" {
-				continue
-			}
-			low := strings.ToLower(seg)
-			if strings.HasPrefix(seg, ".") || low == "save" || low == "_rmo" {
-				writeError(w, 404, "not found")
-				return
-			}
+		dir := strings.TrimSpace(r.URL.Query().Get("dir"))
+		clean, ok := validateRel(dir)
+		if !ok {
+			return
 		}
 		gfs, err := a.gameStorageFor(g)
 		if err != nil {
