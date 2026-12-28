@@ -123,6 +123,43 @@ function createScopedStorage(native: Storage, prefix: string, isLocal: boolean):
   } catch {
     /* ignore */
   }
+  if (isLocal) {
+    try {
+      if (typeof window !== "undefined") {
+        const win: any = window;
+        const invalidate = () => {
+          cachedKeys = null;
+          cachedNativeLength = -1;
+        };
+        let storedOnStorage: any = null;
+        try {
+          storedOnStorage = win.onstorage;
+        } catch {
+          /* ignore */
+        }
+        const wrappedOnStorage = function (this: any, ev: any) {
+          invalidate();
+          if (typeof storedOnStorage === "function") return storedOnStorage.call(this, ev);
+          return undefined;
+        };
+        try {
+          Object.defineProperty(win, "onstorage", {
+            configurable: true,
+            get() {
+              return wrappedOnStorage;
+            },
+            set(fn: any) {
+              storedOnStorage = typeof fn === "function" ? fn : null;
+            },
+          });
+        } catch {
+          if (!win.onstorage) win.onstorage = wrappedOnStorage;
+        }
+      }
+    } catch {
+      /* storage event bridge unavailable */
+    }
+  }
   const proxy = new Proxy(target, {
     get(t, prop) {
       if (typeof prop === "string" && !(prop in t)) {

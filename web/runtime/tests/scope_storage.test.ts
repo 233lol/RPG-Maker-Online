@@ -197,6 +197,28 @@ test("scoped storage caches key enumeration and keeps it fresh across mutations"
   }
 });
 
+test("scoped storage invalidates key cache on cross-tab storage events", () => {
+  const raw = fakeStorage();
+  const win: any = { dispatchEvent: () => true, localStorage: raw, sessionStorage: raw };
+  const prevWindow = (globalThis as any).window;
+  (globalThis as any).window = win;
+  try {
+    installStorageScope("gc2", "/play/gc2");
+    const local: any = win.localStorage;
+    local.setItem("a", "1");
+    assert.deepEqual(Object.keys(local), ["a"]);
+    // Another tab replaces one prefixed key with another, keeping native length.
+    raw.map.delete("rmo:g:gc2:a");
+    raw.map.set("rmo:g:gc2:b", "2");
+    win.onstorage({ key: "rmo:g:gc2:b" });
+    assert.deepEqual(Object.keys(local), ["b"]);
+    assert.equal(local.getItem("a"), null);
+  } finally {
+    if (prevWindow === undefined) delete (globalThis as any).window;
+    else (globalThis as any).window = prevWindow;
+  }
+});
+
 function settledRequest(req: any): Promise<any> {
   return new Promise((resolve, reject) => {
     req.onsuccess = () => resolve(req);
