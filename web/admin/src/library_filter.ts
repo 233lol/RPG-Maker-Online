@@ -14,6 +14,7 @@ export const LIBRARY_TAG_COLLAPSED_LIMIT = 12;
 export interface LibraryFilterState {
   search: string;
   filter: LibraryFilter;
+  status?: string;
   sort: LibrarySort;
   selectedTags: string[];
 }
@@ -29,6 +30,8 @@ export function filterAndSortGames(games: GameSummary[], state: LibraryFilterSta
   const list = games.filter((g) => {
     if (state.filter === "favorite" && !g.favorite) return false;
     if (state.filter === "played" && !g.last_played_at) return false;
+    if (state.status === "none" && g.status) return false;
+    if (state.status && state.status !== "none" && g.status !== state.status) return false;
     if (selected.length && !selected.every((tag) => gameHasSelectedTag(g, tag))) return false;
     if (!q) return true;
     return [
@@ -116,6 +119,10 @@ export function libraryFavoriteCount(games: GameSummary[]): number {
 
 export function libraryPlayedCount(games: GameSummary[]): number {
   return games.filter((g) => g.last_played_at).length;
+}
+
+export function libraryCompletedCount(games: GameSummary[]): number {
+  return games.filter((g) => g.status === "completed").length;
 }
 
 /** Returns the most recently played enabled games for the "continue" row. */

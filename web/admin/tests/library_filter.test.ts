@@ -4,6 +4,7 @@ import {
   buildLibraryTagOptions,
   filterAndSortGames,
   gameCardTags,
+  libraryCompletedCount,
   libraryFavoriteCount,
   libraryPlayedCount,
   recentContinueGames,
@@ -42,6 +43,7 @@ const fixtures: GameSummary[] = [
     rating_avg: 3.5,
     rating_count: 2,
     tags: "RPG, Action",
+    status: "completed",
     developer: "North Studio",
     localized_tags: [
       { key: "rpg", names: { "zh-CN": "角色扮演", "en-US": "RPG" } },
@@ -57,6 +59,7 @@ const fixtures: GameSummary[] = [
     rating_avg: 4.8,
     rating_count: 1,
     tags: "Puzzle",
+    status: "playing",
     localized_tags: [{ key: "puzzle", names: { "zh-CN": "解谜", "en-US": "Puzzle" } }],
   }),
   game(3, {
@@ -84,6 +87,19 @@ test("filterAndSortGames filters by favorite, played, search and tags", () => {
   assert.deepEqual(
     filterAndSortGames(fixtures, { ...base, filter: "played" }).map((g) => g.name),
     ["Alpha Puzzle", "Beta Idle", "Zeta Quest"]
+  );
+  // Play status filters include "none" for games without a status.
+  assert.deepEqual(
+    filterAndSortGames(fixtures, { ...base, status: "completed" }).map((g) => g.name),
+    ["Zeta Quest"]
+  );
+  assert.deepEqual(
+    filterAndSortGames(fixtures, { ...base, status: "playing" }).map((g) => g.name),
+    ["Alpha Puzzle"]
+  );
+  assert.deepEqual(
+    filterAndSortGames(fixtures, { ...base, status: "none" }).map((g) => g.name),
+    ["Beta Idle"]
   );
   // Search matches localized tag names and developer metadata case-insensitively.
   assert.deepEqual(
@@ -163,6 +179,7 @@ test("visibleLibraryTagOptions collapses extra tags but keeps selected ones", ()
 test("library counters and continue row ignore disabled games", () => {
   assert.equal(libraryFavoriteCount(fixtures), 2);
   assert.equal(libraryPlayedCount(fixtures), 3);
+  assert.equal(libraryCompletedCount(fixtures), 1);
   assert.deepEqual(
     recentContinueGames(fixtures).map((g) => g.name),
     ["Alpha Puzzle", "Zeta Quest"]

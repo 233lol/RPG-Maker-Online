@@ -1,16 +1,19 @@
 import type { LocationQuery } from "vue-router";
 
 export type LibraryFilter = "all" | "favorite" | "played";
+export type LibraryStatusFilter = "" | "want" | "playing" | "completed" | "dropped" | "none";
 export type LibrarySort = "recent" | "name" | "favorite" | "saves" | "rating" | "playtime";
 
 export interface LibraryQueryState {
   search: string;
   filter: LibraryFilter;
+  status: LibraryStatusFilter;
   sort: LibrarySort;
   tag: string;
 }
 
 const FILTERS: LibraryFilter[] = ["all", "favorite", "played"];
+const STATUS_FILTERS: LibraryStatusFilter[] = ["", "want", "playing", "completed", "dropped", "none"];
 const SORTS: LibrarySort[] = ["recent", "name", "favorite", "saves", "rating", "playtime"];
 
 export function libraryQueryText(query: LocationQuery, key: string): string {
@@ -22,6 +25,10 @@ export function libraryQueryText(query: LocationQuery, key: string): string {
 
 export function parseLibraryFilter(value: string): LibraryFilter {
   return (FILTERS as string[]).includes(value) ? (value as LibraryFilter) : "all";
+}
+
+export function parseLibraryStatus(value: string): LibraryStatusFilter {
+  return (STATUS_FILTERS as string[]).includes(value) ? (value as LibraryStatusFilter) : "";
 }
 
 export function parseLibrarySort(value: string): LibrarySort {
@@ -41,6 +48,7 @@ export function libraryStateFromQuery(query: LocationQuery): LibraryQueryState {
   return {
     search: libraryQueryText(query, "q"),
     filter: parseLibraryFilter(libraryQueryText(query, "filter")),
+    status: parseLibraryStatus(libraryQueryText(query, "status")),
     sort: parseLibrarySort(libraryQueryText(query, "sort")),
     tag: libraryTagsQueryText(query),
   };
@@ -74,6 +82,7 @@ export function queryFromLibraryState(current: LocationQuery, state: LibraryQuer
   };
   setOrDelete("q", state.search, "");
   setOrDelete("filter", state.filter, "all");
+  setOrDelete("status", state.status, "");
   setOrDelete("sort", state.sort, "recent");
   setOrDelete("tag", state.tag, "");
   return query;

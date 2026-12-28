@@ -342,6 +342,8 @@ export const enCore: Record<string, string> = {
   已支持: "supported",
 
   想玩: "Want to play",
+  按游玩状态筛选: "Filter by play status",
+  个已通关: "completed",
   在玩: "Playing",
   已通关: "Completed",
   搁置: "Dropped",

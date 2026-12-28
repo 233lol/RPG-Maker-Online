@@ -8,12 +8,20 @@ import type { GameListResponse, GameSummary, LocalizedTag } from "../types";
 import { gameStatusLabel } from "../game_status";
 import { locale, t } from "../i18n";
 import { formatBytes, formatDuration, formatTimeAgo } from "../format";
-import { libraryStateFromQuery, queryFromLibraryState, sameLibraryQuery, type LibraryFilter, type LibrarySort } from "../library_query";
+import {
+  libraryStateFromQuery,
+  queryFromLibraryState,
+  sameLibraryQuery,
+  type LibraryFilter,
+  type LibrarySort,
+  type LibraryStatusFilter,
+} from "../library_query";
 import {
   buildLibraryTagOptions,
   filterAndSortGames,
   gameCardTags,
   LIBRARY_TAG_COLLAPSED_LIMIT,
+  libraryCompletedCount,
   libraryFavoriteCount,
   libraryPlayedCount,
   recentContinueGames,
@@ -30,6 +38,7 @@ const loading = ref(true);
 const error = ref("");
 const search = ref(initialQueryState.search);
 const filter = ref<LibraryFilter>(initialQueryState.filter);
+const statusFilter = ref<LibraryStatusFilter>(initialQueryState.status);
 const sort = ref<LibrarySort>(initialQueryState.sort);
 const selectedTags = ref<string[]>(parseTagFilterValue(initialQueryState.tag));
 const tagsExpanded = ref(false);
@@ -42,6 +51,7 @@ function currentQueryState() {
   return {
     search: search.value,
     filter: filter.value,
+    status: statusFilter.value,
     sort: sort.value,
     tag: selectedTags.value.join(","),
   };
@@ -51,12 +61,13 @@ function applyQueryState() {
   const next = libraryStateFromQuery(route.query);
   if (next.search !== search.value) search.value = next.search;
   if (next.filter !== filter.value) filter.value = next.filter;
+  if (next.status !== statusFilter.value) statusFilter.value = next.status;
   if (next.sort !== sort.value) sort.value = next.sort;
   const nextTags = parseTagFilterValue(next.tag);
   if (nextTags.join(",") !== selectedTags.value.join(",")) selectedTags.value = nextTags;
 }
 
-watch([search, filter, sort, selectedTags], () => {
+watch([search, filter, statusFilter, sort, selectedTags], () => {
   const next = queryFromLibraryState(route.query, currentQueryState());
   if (!sameLibraryQuery(next, route.query)) void router.replace({ path: route.path, query: next });
 });
@@ -92,6 +103,7 @@ const filtered = computed(() =>
   filterAndSortGames(games.value, {
     search: search.value,
     filter: filter.value,
+    status: statusFilter.value,
     sort: sort.value,
     selectedTags: selectedTags.value,
   })
@@ -113,12 +125,14 @@ function toggleTag(tag: string) {
 function resetFilters() {
   search.value = "";
   filter.value = "all";
+  statusFilter.value = "";
   selectedTags.value = [];
   tagsExpanded.value = false;
 }
 
 const favoriteCount = computed(() => libraryFavoriteCount(games.value));
 const playedCount = computed(() => libraryPlayedCount(games.value));
+const completedCount = computed(() => libraryCompletedCount(games.value));
 const continueGames = computed(() => recentContinueGames(games.value));
 
 function gameTagList(g: GameSummary): LocalizedTag[] {
@@ -160,7 +174,8 @@ function initialOf(g: GameSummary): string {
         <p class="eyebrow">LIBRARY</p>
         <h1>{{ t("我的游戏库") }}</h1>
         <p class="sub">
-          {{ t("共 {n} 个游戏", { n: games.length }) }} · {{ favoriteCount }} {{ t("个收藏") }} · {{ playedCount }} {{ t("个玩过") }}
+          {{ t("共 {n} 个游戏", { n: games.length }) }} · {{ favoriteCount }} {{ t("个收藏") }} · {{ playedCount }} {{ t("个玩过") }} ·
+          {{ completedCount }} {{ t("个已通关") }}
           <template v-if="auth.user?.role === 'admin'"> · {{ t("原始目录只读挂载，原文件不会被修改") }}</template>
         </p>
       </div>
@@ -199,6 +214,20 @@ function initialOf(g: GameSummary): string {
           {{ t("玩过") }} <em>{{ playedCount }}</em>
         </button>
       </div>
+      <el-select
+        v-model="statusFilter"
+        class="status-select"
+        size="large"
+        style="width: 150px"
+        :aria-label="t('按游玩状态筛选')"
+      >
+        <el-option :label="t('全部状态')" value="" />
+        <el-option :label="t('想玩')" value="want" />
+        <el-option :label="t('在玩')" value="playing" />
+        <el-option :label="t('已通关')" value="completed" />
+        <el-option :label="t('搁置')" value="dropped" />
+        <el-option :label="t('未标记')" value="none" />
+      </el-select>
       <el-select v-model="sort" class="sort-select" size="large" style="width: 150px" :aria-label="t('排序方式')">
         <el-option :label="t('最近游玩')" value="recent" />
         <el-option :label="t('收藏优先')" value="favorite" />

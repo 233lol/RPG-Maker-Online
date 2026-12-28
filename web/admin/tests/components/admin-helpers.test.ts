@@ -286,18 +286,21 @@ describe("library query and pagination helpers", () => {
     expect(parseLibraryFilter("bogus")).toBe("all");
     expect(parseLibrarySort("playtime")).toBe("playtime");
     expect(parseLibrarySort("bogus")).toBe("recent");
-    expect(libraryStateFromQuery({ q: "x", filter: "favorite", sort: "rating", tag: "t" })).toEqual({
+    expect(libraryStateFromQuery({ q: "x", filter: "favorite", status: "completed", sort: "rating", tag: "t" })).toEqual({
       search: "x",
       filter: "favorite",
+      status: "completed",
       sort: "rating",
       tag: "t",
     });
-    expect(libraryStateFromQuery({})).toEqual({ search: "", filter: "all", sort: "recent", tag: "" });
+    expect(libraryStateFromQuery({})).toEqual({ search: "", filter: "all", status: "", sort: "recent", tag: "" });
     expect(sameLibraryQuery({ q: "x", filter: "" }, { filter: "", q: "x" })).toBe(true);
     expect(sameLibraryQuery({ q: "x" }, { q: "y" })).toBe(false);
     expect(sameLibraryQuery({ q: ["x"] }, { q: "x" })).toBe(true);
     expect(sameLibraryQuery({ q: "x" }, { q: "x", tag: "t" })).toBe(false);
-    expect(queryFromLibraryState({ keep: "1", q: "old" }, { search: "new", filter: "all", sort: "recent", tag: "" })).toEqual({
+    expect(
+      queryFromLibraryState({ keep: "1", q: "old", status: "want" }, { search: "new", filter: "all", status: "", sort: "recent", tag: "" })
+    ).toEqual({
       keep: "1",
       q: "new",
     });
