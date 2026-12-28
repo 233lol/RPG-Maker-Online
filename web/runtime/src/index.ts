@@ -568,6 +568,7 @@ function installRecoveryStartGate(ready: Promise<void>) {
         onSyncNow: () => syncer.syncNow(),
         confirm: (title, message, confirmLabel, cancelLabel, danger) =>
           ui ? ui.confirmChoice(title, message, confirmLabel, cancelLabel, danger) : Promise.resolve(window.confirm(message)),
+        notify: (message) => ui?.notify(message),
         onOpenCheat: () => {
           const ok = openCheatMenu(window as any);
           if (!ok) {

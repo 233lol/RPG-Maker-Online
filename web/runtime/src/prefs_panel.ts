@@ -361,58 +361,59 @@ export class PrefsPanel {
         </div>
       </div>
       <div class="panel" id="tab-panel-general" data-panel="general" role="tabpanel">
-      <div class="row"><label>${t("Touch controls")}</label>
-        <select data-field="touch">
+      <div class="row"><label for="rmo-pref-touch">${t("Touch controls")}</label>
+        <select id="rmo-pref-touch" data-field="touch">
           <option value="auto"${touchVal === "auto" ? " selected" : ""}>${t("Auto")}</option>
           <option value="on"${touchVal === "on" ? " selected" : ""}>${t("Always on")}</option>
           <option value="off"${touchVal === "off" ? " selected" : ""}>${t("Hidden")}</option>
         </select>
       </div>
-      <div class="row"><label>${t("Pad layout")}</label>
-        <select data-field="layout">
+      <div class="row"><label for="rmo-pref-layout">${t("Pad layout")}</label>
+        <select id="rmo-pref-layout" data-field="layout">
           <option value="default"${layoutVal === "default" ? " selected" : ""}>${t("prefs.layout.dpadLeft")}</option>
           <option value="left"${layoutVal === "left" ? " selected" : ""}>${t("D-pad right (left-handed)")}</option>
         </select>
       </div>
-      <div class="row"><label>${t("Touch control size")}</label>
-        <select data-field="touchScale">
+      <div class="row"><label for="rmo-pref-touch-scale">${t("Touch control size")}</label>
+        <select id="rmo-pref-touch-scale" data-field="touchScale">
           <option value="small"${scaleVal === "small" ? " selected" : ""}>${t("Small")}</option>
           <option value="medium"${scaleVal === "medium" ? " selected" : ""}>${t("Medium")}</option>
           <option value="large"${scaleVal === "large" ? " selected" : ""}>${t("Large")}</option>
         </select>
       </div>
-      <div class="row"><label>${t("Touch control opacity")}</label>
-        <select data-field="touchOpacity">
+      <div class="row"><label for="rmo-pref-touch-opacity">${t("Touch control opacity")}</label>
+        <select id="rmo-pref-touch-opacity" data-field="touchOpacity">
           <option value="low"${opacityVal === "low" ? " selected" : ""}>${t("Low")}</option>
           <option value="normal"${opacityVal === "normal" ? " selected" : ""}>${t("Normal")}</option>
           <option value="high"${opacityVal === "high" ? " selected" : ""}>${t("High")}</option>
         </select>
       </div>
-      <div class="row"><label>${t("Hide sync status pill")}</label>
-        <input type="checkbox" data-field="hideStatus"${hideStatusVal ? " checked" : ""} />
+      <div class="row"><label for="rmo-pref-hide-status">${t("Hide sync status pill")}</label>
+        <input id="rmo-pref-hide-status" type="checkbox" data-field="hideStatus"${hideStatusVal ? " checked" : ""} />
       </div>
-      <div class="row"><label>${t("Hide settings gear (immersive)")}</label>
-        <input type="checkbox" data-field="hideGear"${hideGearVal ? " checked" : ""} />
+      <div class="row"><label for="rmo-pref-hide-gear">${t("Hide settings gear (immersive)")}</label>
+        <input id="rmo-pref-hide-gear" type="checkbox" data-field="hideGear"${hideGearVal ? " checked" : ""} />
       </div>
-      <div class="row"><label>${t("Show F5/F8 debug keys")}</label>
-        <input type="checkbox" data-field="showDebugKeys"${debugKeysVal ? " checked" : ""} />
+      <div class="row"><label for="rmo-pref-show-debug">${t("Show F5/F8 debug keys")}</label>
+        <input id="rmo-pref-show-debug" type="checkbox" data-field="showDebugKeys"${debugKeysVal ? " checked" : ""} />
       </div>
-      <div class="row"><label>${t("Also save as default for all games")}</label>
-        <input type="checkbox" data-field="saveGlobal" />
+      <div class="row"><label for="rmo-pref-save-global">${t("Also save as default for all games")}</label>
+        <input id="rmo-pref-save-global" type="checkbox" data-field="saveGlobal" />
       </div>
       </div>
       <div class="panel" id="tab-panel-touch" data-panel="touch" role="tabpanel" hidden>
       <div class="section-title">${t("Touch key mapping")}</div>
       <div class="keys">
         ${BUTTON_LABELS.map(
-          (b) => `<div class="row"><label>${t(b.label)}</label><select data-key="${b.id}">${keyOptions(keys[b.id])}</select></div>`
+          (b) =>
+            `<div class="row"><label for="rmo-pref-key-${b.id}">${t(b.label)}</label><select id="rmo-pref-key-${b.id}" data-key="${b.id}">${keyOptions(keys[b.id])}</select></div>`
         ).join("")}
       </div>
       <div class="section-title">${t("Touch button sizes")}</div>
       <div class="keys">
         ${BUTTON_LABELS.map((b) => {
           const val = buttonSizes[b.id] || "normal";
-          return `<div class="row"><label>${t(b.label)}</label><select data-btnsize="${b.id}">
+          return `<div class="row"><label for="rmo-pref-size-${b.id}">${t(b.label)}</label><select id="rmo-pref-size-${b.id}" data-btnsize="${b.id}">
             <option value="xsmall"${val === "xsmall" ? " selected" : ""}>${t("XS")}</option>
             <option value="small"${val === "small" ? " selected" : ""}>${t("Small")}</option>
             <option value="normal"${val === "normal" ? " selected" : ""}>${t("Normal")}</option>
@@ -421,28 +422,29 @@ export class PrefsPanel {
           </select></div>`;
         }).join("")}
       </div>
-      <div class="row"><label>${t("Custom extra keys (code:label, comma separated)")}</label>
-        <input type="text" data-field="extraKeys" value="${extraKeysText.replace(/"/g, "&quot;")}" placeholder="117:F6, 118:F7" />
+      <div class="row"><label for="rmo-pref-extra-keys">${t("Custom extra keys (code:label, comma separated)")}</label>
+        <input id="rmo-pref-extra-keys" type="text" data-field="extraKeys" value="${extraKeysText.replace(/"/g, "&quot;")}" placeholder="117:F6, 118:F7" />
       </div>
       </div>
       <div class="panel" id="tab-panel-gamepad" data-panel="gamepad" role="tabpanel" hidden>
-      <div class="row"><label>${t("Native gamepad (Gamepad API)")}</label>
-        <input type="checkbox" data-field="gamepad"${gamepadVal ? " checked" : ""} />
+      <div class="row"><label for="rmo-pref-gamepad">${t("Native gamepad (Gamepad API)")}</label>
+        <input id="rmo-pref-gamepad" type="checkbox" data-field="gamepad"${gamepadVal ? " checked" : ""} />
       </div>
-      <div class="row"><label>${t("Gamepad stick deadzone")}</label>
-        <select data-field="gamepadDeadzone">
+      <div class="row"><label for="rmo-pref-deadzone">${t("Gamepad stick deadzone")}</label>
+        <select id="rmo-pref-deadzone" data-field="gamepadDeadzone">
           <option value="low"${deadzoneVal === "low" ? " selected" : ""}>${t("Small (more sensitive)")}</option>
           <option value="medium"${deadzoneVal === "medium" ? " selected" : ""}>${t("Medium")}</option>
           <option value="high"${deadzoneVal === "high" ? " selected" : ""}>${t("Large (less drift)")}</option>
         </select>
       </div>
-      <div class="row"><label>${t("Gamepad vibration")}</label>
-        <input type="checkbox" data-field="gamepadVibration"${vibrationVal ? " checked" : ""} />
+      <div class="row"><label for="rmo-pref-vibration">${t("Gamepad vibration")}</label>
+        <input id="rmo-pref-vibration" type="checkbox" data-field="gamepadVibration"${vibrationVal ? " checked" : ""} />
       </div>
       <div class="section-title">${t("Native gamepad mapping (overrides touch keys)")}</div>
       <div class="keys">
         ${GAMEPAD_KEY_LABELS.map(
-          (b) => `<div class="row"><label>${t(b.label)}</label><select data-gkey="${b.id}">${keyOptions(gkeys[b.id])}</select></div>`
+          (b) =>
+            `<div class="row"><label for="rmo-pref-gkey-${b.id}">${t(b.label)}</label><select id="rmo-pref-gkey-${b.id}" data-gkey="${b.id}">${keyOptions(gkeys[b.id])}</select></div>`
         ).join("")}
       </div>
       </div>
@@ -459,7 +461,7 @@ export class PrefsPanel {
         <button type="button" class="btn ghost" data-action="manager">${t("Return to manager")}</button>
       </div>
       <div class="section-title">${t("Import / export settings")}</div>
-      <textarea data-field="preset" rows="3" placeholder="${t("Click Export saved settings to generate text, or paste a preset and click Apply (only fields present in the preset are overwritten)")}"></textarea>
+      <textarea data-field="preset" aria-label="${t("Import / export settings")}" rows="3" placeholder="${t("Click Export saved settings to generate text, or paste a preset and click Apply (only fields present in the preset are overwritten)")}"></textarea>
       <div class="preset-actions">
         <button type="button" class="btn ghost" data-action="export-preset">${t("Export saved settings")}</button>
         <button type="button" class="btn ghost" data-action="apply-preset">${t("Apply pasted settings")}</button>
@@ -660,7 +662,13 @@ export class PrefsPanel {
         btn.textContent = t("Lock failed (fullscreen required)");
       }
     });
-    modal.querySelector<HTMLButtonElement>('[data-action="reset"]')?.addEventListener("click", () => {
+    const confirmAction = (title: string, message: string, danger = false): Promise<boolean> => {
+      if (this.actions.confirm) return this.actions.confirm(title, message, t("Confirm"), t("Cancel"), danger);
+      return Promise.resolve(typeof window !== "undefined" ? window.confirm(message) : false);
+    };
+    modal.querySelector<HTMLButtonElement>('[data-action="reset"]')?.addEventListener("click", async () => {
+      const ok = await confirmAction(t("Reset defaults"), t("Reset all settings for this game to their defaults?"), true);
+      if (!ok) return;
       this.store.update({
         touch: "auto",
         layout: "default",
@@ -682,8 +690,10 @@ export class PrefsPanel {
       this.onChange(this.store.prefs);
       close();
     });
-    modal.querySelector<HTMLButtonElement>('[data-action="global-defaults"]')?.addEventListener("click", (e) => {
+    modal.querySelector<HTMLButtonElement>('[data-action="global-defaults"]')?.addEventListener("click", async (e) => {
       const btn = e.currentTarget as HTMLButtonElement;
+      const ok = await confirmAction(t("Load global defaults"), t("Replace this game's settings with the saved global defaults?"));
+      if (!ok) return;
       if (this.store.resetToGlobalDefaults()) {
         this.onChange(this.store.prefs);
         close();
@@ -806,7 +816,12 @@ export class PrefsPanel {
       this.store.update(next);
       this.onChange(this.store.prefs);
       const saveGlobal = !!modal.querySelector<HTMLInputElement>('input[data-field="saveGlobal"]')?.checked;
-      if (saveGlobal) void this.store.saveGlobal();
+      if (saveGlobal) {
+        void this.store.saveGlobal().then(
+          (ok) => this.actions.notify?.(ok ? t("Saved global defaults") : t("Failed to save global defaults")),
+          () => this.actions.notify?.(t("Failed to save global defaults"))
+        );
+      }
       close();
     });
   }
