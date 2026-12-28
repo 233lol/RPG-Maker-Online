@@ -116,9 +116,14 @@ func gameAvailableNow(g Game, nowUnix int64) bool {
 
 func parseRuntimeConfig(raw string) RuntimeConfig {
 	var cfg RuntimeConfig
-	if strings.TrimSpace(raw) != "" {
-		_ = json.Unmarshal([]byte(raw), &cfg)
+	if raw == "" {
+		return cfg
 	}
+	trimmed := strings.TrimSpace(raw)
+	if trimmed == "" || trimmed == "{}" || trimmed == "null" {
+		return cfg
+	}
+	_ = json.Unmarshal([]byte(trimmed), &cfg)
 	return cfg
 }
 
