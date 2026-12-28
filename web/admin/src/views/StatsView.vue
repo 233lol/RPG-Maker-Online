@@ -49,6 +49,31 @@ const avgDaily = computed(() => {
   const sum = c.daily.reduce((acc, d) => acc + d.seconds, 0);
   return Math.round(sum / c.days);
 });
+const todayKey = computed(() => {
+  const now = new Date();
+  const pad = (n: number) => String(n).padStart(2, "0");
+  return `${now.getFullYear()}-${pad(now.getMonth() + 1)}-${pad(now.getDate())}`;
+});
+const peakDay = computed(() => {
+  const daily = current.value?.daily || [];
+  let day = "";
+  let max = 0;
+  for (const d of daily) {
+    if (d.seconds > max) {
+      max = d.seconds;
+      day = d.day;
+    }
+  }
+  return day;
+});
+const yTicks = computed(() => {
+  const max = maxDaily.value;
+  return [
+    { value: max, pct: 100 },
+    { value: Math.round(max / 2), pct: 50 },
+    { value: 0, pct: 0 },
+  ];
+});
 
 function barHeight(sec: number): string {
   if (sec <= 0) return "0%";
@@ -160,15 +185,34 @@ onMounted(() => void load());
             <h2>{{ t("每日游玩时长") }}</h2>
             <p>{{ t("最近 {n} 天，按服务器本地日期汇总", { n: current?.days || days }) }}</p>
           </div>
+          <span class="chart-hint">{{ t("悬停或聚焦柱状图查看数值") }}</span>
         </div>
-        <div class="bar-chart">
-          <div v-for="(d, i) in current?.daily || []" :key="d.day" class="bar-col" :title="`${d.day} · ${formatDuration(d.seconds)}`">
-            <div class="bar-track">
-              <div class="bar-fill" :style="{ height: barHeight(d.seconds) }"></div>
+        <div v-if="(current?.daily || []).length" class="chart-wrap">
+          <div class="chart-axis" aria-hidden="true">
+            <span v-for="tick in yTicks" :key="tick.pct" :style="{ bottom: `${tick.pct}%` }">{{ formatDuration(tick.value) }}</span>
+          </div>
+          <div class="bar-chart" role="group" :aria-label="t('每日游玩时长')">
+            <div class="chart-grid" aria-hidden="true">
+              <span v-for="tick in yTicks" :key="tick.pct" :style="{ bottom: `${tick.pct}%` }"></span>
             </div>
-            <span class="bar-label">{{ showLabel(i, (current?.daily || []).length) ? d.day.slice(5) : "" }}</span>
+            <div
+              v-for="(d, i) in current?.daily || []"
+              :key="d.day"
+              class="bar-col"
+              :class="{ today: d.day === todayKey, peak: d.day === peakDay && d.seconds > 0 }"
+              tabindex="0"
+              role="img"
+              :aria-label="`${d.day}: ${formatDuration(d.seconds)}`"
+            >
+              <span class="bar-tip" aria-hidden="true">{{ d.day }} · {{ formatDuration(d.seconds) }}</span>
+              <div class="bar-track">
+                <div class="bar-fill" :style="{ height: barHeight(d.seconds) }"></div>
+              </div>
+              <span class="bar-label">{{ showLabel(i, (current?.daily || []).length) ? d.day.slice(5) : "" }}</span>
+            </div>
           </div>
         </div>
+        <div v-else class="empty-inline">{{ t("暂无游玩记录") }}</div>
       </section>
 
       <section class="panel table-panel">
@@ -339,15 +383,63 @@ onMounted(() => void load());
   color: var(--muted);
   font-size: 12px;
 }
+.chart-hint {
+  color: var(--faint);
+  font-size: 11.5px;
+  white-space: nowrap;
+}
+.chart-wrap {
+  display: flex;
+  align-items: flex-start;
+  gap: 8px;
+}
+.chart-axis {
+  position: relative;
+  flex: none;
+  width: 58px;
+  height: 170px;
+  margin-top: 28px;
+  margin-bottom: 20px;
+}
+.chart-axis span {
+  position: absolute;
+  right: 0;
+  transform: translateY(50%);
+  color: var(--faint);
+  font-size: 10px;
+  line-height: 1;
+  white-space: nowrap;
+}
 .bar-chart {
+  position: relative;
+  flex: 1;
+  min-width: 0;
   display: flex;
   align-items: stretch;
   gap: 4px;
-  height: 190px;
-  padding: 8px 2px 0;
+  height: 218px;
+  padding: 28px 2px 0;
   overflow-x: auto;
+  overflow-y: hidden;
+  scrollbar-width: thin;
+}
+.chart-grid {
+  position: absolute;
+  top: 28px;
+  right: 0;
+  bottom: 20px;
+  left: 0;
+  pointer-events: none;
+}
+.chart-grid span {
+  position: absolute;
+  left: 0;
+  right: 0;
+  border-top: 1px dashed var(--line);
 }
 .bar-col {
+  position: relative;
+  z-index: 1;
   flex: 1 0 10px;
   min-width: 10px;
   display: flex;
@@ -355,6 +447,8 @@ onMounted(() => void load());
   align-items: center;
   gap: 6px;
   height: 100%;
+  outline-offset: 3px;
+  border-radius: 6px;
 }
 .bar-track {
   flex: 1;
@@ -372,11 +466,48 @@ onMounted(() => void load());
   background: var(--chart-bar);
   transition: height 0.25s ease;
 }
+.bar-col.today .bar-fill {
+  background: linear-gradient(180deg, #78e6c8, #2bbf9e);
+}
+.bar-col.peak .bar-label {
+  color: var(--rating);
+  font-weight: 700;
+}
+.bar-col.today .bar-label {
+  color: var(--accent);
+  font-weight: 700;
+}
 .bar-label {
   height: 14px;
   font-size: 10px;
   color: var(--faint);
   white-space: nowrap;
+}
+.bar-tip {
+  position: absolute;
+  left: 50%;
+  bottom: calc(100% + 4px);
+  z-index: 3;
+  padding: 3px 7px;
+  border-radius: 6px;
+  border: 1px solid var(--line-strong);
+  background: var(--panel-solid);
+  color: var(--text);
+  font-size: 11px;
+  line-height: 1.3;
+  white-space: nowrap;
+  pointer-events: none;
+  opacity: 0;
+  transform: translate(-50%, 3px);
+  transition:
+    opacity 0.12s ease,
+    transform 0.12s ease;
+  box-shadow: 0 6px 18px rgba(0, 0, 0, 0.24);
+}
+.bar-col:hover .bar-tip,
+.bar-col:focus-visible .bar-tip {
+  opacity: 1;
+  transform: translate(-50%, 0);
 }
 .empty-inline {
   padding: 26px 0;
@@ -403,6 +534,17 @@ onMounted(() => void load());
 @media (max-width: 960px) {
   .stat-grid {
     grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+}
+@media (max-width: 700px) {
+  .chart-hint {
+    display: none;
+  }
+  .chart-axis {
+    width: 46px;
+  }
+  .chart-axis span {
+    font-size: 9px;
   }
 }
 @media (max-width: 480px) {

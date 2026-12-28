@@ -33,6 +33,22 @@ const loading = ref(false);
 const error = ref("");
 
 const maxDaily = computed(() => Math.max(1, ...(stats.value?.daily_playtime || []).map((d) => d.seconds)));
+const todayKey = computed(() => {
+  const now = new Date();
+  const pad = (n: number) => String(n).padStart(2, "0");
+  return `${now.getFullYear()}-${pad(now.getMonth() + 1)}-${pad(now.getDate())}`;
+});
+const peakDay = computed(() => {
+  let day = "";
+  let max = 0;
+  for (const d of stats.value?.daily_playtime || []) {
+    if (d.seconds > max) {
+      max = d.seconds;
+      day = d.day;
+    }
+  }
+  return day;
+});
 
 async function load() {
   if (!props.detail.is_admin) return;
@@ -114,15 +130,27 @@ watch(
         </div>
       </div>
       <div v-if="stats.daily_playtime.length" class="trend">
-        <span class="trend-label">{{ t("近 30 天游玩时长") }}</span>
-        <div class="trend-bars">
+        <div class="trend-head">
+          <span class="trend-label">{{ t("近 30 天游玩时长") }}</span>
+          <span class="trend-hint">{{ t("悬停或聚焦柱状图查看数值") }}</span>
+        </div>
+        <div class="trend-bars" role="group" :aria-label="t('近 30 天游玩时长')">
           <div
             v-for="d in stats.daily_playtime"
             :key="d.day"
-            class="trend-bar"
-            :style="{ height: `${Math.max(4, Math.round((d.seconds / maxDaily) * 100))}%` }"
-            :title="`${d.day}: ${formatDuration(d.seconds)}`"
-          />
+            class="trend-col"
+            :class="{ today: d.day === todayKey, peak: d.day === peakDay && d.seconds > 0 }"
+            tabindex="0"
+            role="img"
+            :aria-label="`${d.day}: ${formatDuration(d.seconds)}`"
+          >
+            <span class="trend-tip" aria-hidden="true">{{ d.day }} · {{ formatDuration(d.seconds) }}</span>
+            <div class="trend-bar" :style="{ height: `${Math.max(4, Math.round((d.seconds / maxDaily) * 100))}%` }" />
+          </div>
+        </div>
+        <div class="trend-dates" aria-hidden="true">
+          <span>{{ stats.daily_playtime[0].day.slice(5) }}</span>
+          <span>{{ stats.daily_playtime[stats.daily_playtime.length - 1].day.slice(5) }}</span>
         </div>
       </div>
     </template>
@@ -197,25 +225,99 @@ watch(
   height: 100%;
   background: var(--tag-text, #7c8cff);
 }
+.trend-head {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 8px;
+  margin-bottom: 4px;
+}
 .trend-label {
   display: block;
   color: var(--muted);
   font-size: 12px;
-  margin-bottom: 6px;
+}
+.trend-hint {
+  color: var(--faint);
+  font-size: 11px;
 }
 .trend-bars {
   display: flex;
   align-items: flex-end;
-  gap: 4px;
-  height: 64px;
+  gap: 3px;
+  height: 82px;
+  padding-top: 22px;
+  overflow-x: auto;
+  overflow-y: hidden;
+  scrollbar-width: thin;
 }
-.trend-bar {
-  flex: 1;
+.trend-col {
+  position: relative;
+  flex: 1 0 4px;
   min-width: 4px;
   max-width: 18px;
+  height: 100%;
+  display: flex;
+  align-items: flex-end;
+  border-radius: 3px;
+  outline-offset: 2px;
+}
+.trend-bar {
+  width: 100%;
   border-radius: 3px 3px 0 0;
   background: var(--tag-text, #7c8cff);
   opacity: 0.85;
+  transition: height 0.25s ease;
+}
+.trend-col.today .trend-bar {
+  background: var(--accent-2);
+  opacity: 1;
+}
+.trend-col.peak:not(.today) .trend-bar {
+  background: var(--rating);
+  opacity: 1;
+}
+.trend-col:hover .trend-bar,
+.trend-col:focus-visible .trend-bar {
+  opacity: 1;
+}
+.trend-tip {
+  position: absolute;
+  left: 50%;
+  bottom: calc(100% + 4px);
+  z-index: 2;
+  padding: 3px 7px;
+  border-radius: 6px;
+  border: 1px solid var(--line-strong);
+  background: var(--panel-solid);
+  color: var(--text);
+  font-size: 11px;
+  line-height: 1.3;
+  white-space: nowrap;
+  pointer-events: none;
+  opacity: 0;
+  transform: translate(-50%, 3px);
+  transition:
+    opacity 0.12s ease,
+    transform 0.12s ease;
+  box-shadow: 0 6px 18px rgba(0, 0, 0, 0.24);
+}
+.trend-col:hover .trend-tip,
+.trend-col:focus-visible .trend-tip {
+  opacity: 1;
+  transform: translate(-50%, 0);
+}
+.trend-dates {
+  display: flex;
+  justify-content: space-between;
+  margin-top: 4px;
+  color: var(--faint);
+  font-size: 10.5px;
+}
+@media (max-width: 620px) {
+  .trend-hint {
+    display: none;
+  }
 }
 @media (max-width: 620px) {
   .stats-panel {
