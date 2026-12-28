@@ -29,9 +29,21 @@ type bootCacheKey struct {
 }
 
 type bootCacheEntry struct {
-	etag       string
-	payload    []byte
-	generation uint64
+	etag    string
+	payload []byte
+	sig     bootCacheSig
+}
+
+type bootCacheScope struct {
+	userID int64
+	gameID int64
+}
+
+type bootCacheSig struct {
+	global uint64
+	user   uint64
+	game   uint64
+	pair   uint64
 }
 
 func storageLimitError(l StorageLimits) string {
@@ -227,7 +239,7 @@ func (a *App) buildBootPayloadWithGlobal(g Game, u User, managerURL, base, revis
 		buf = append(buf, `,"base":`...)
 		buf = appendJSONString(buf, base)
 	}
-	if a.gameCheatInjectionEnabled(g) {
+	if a.cheatInjectionEnabledCached(g) {
 		buf = append(buf, `,"cheat":true`...)
 	}
 	buf = append(buf, `,"apiBase":`...)
@@ -339,7 +351,7 @@ func (a *App) serveBootJS(w http.ResponseWriter, r *http.Request, g Game, u User
 	managerURL := a.managerURLForGame(r, pathMode)
 	_, revision := runtimeAsset()
 	limits := a.store.StorageLimits()
-	cheat := a.gameCheatInjectionEnabled(g)
+	cheat := a.cheatInjectionEnabledCached(g)
 	maxSave := a.gameMaxSaveBytes(g)
 	savesDisabled := a.gameSavesDisabled(g)
 	key := bootCacheKey{
@@ -347,10 +359,10 @@ func (a *App) serveBootJS(w http.ResponseWriter, r *http.Request, g Game, u User
 		revision: revision, limits: limits, maxSave: maxSave, savesDisabled: savesDisabled, cheat: cheat,
 		gameUpdatedAt: g.UpdatedAt,
 	}
-	// Capture the cache generation before reading any data so a concurrent
+	// Capture the scoped cache versions before reading any data so a concurrent
 	// invalidating write cannot be overwritten by a stale cache entry.
-	generation := a.bootGeneration.Load()
-	if entry, ok := a.bootCache.Get(key); ok && entry.generation == generation {
+	sig := a.bootCacheSig(u.ID, g.ID)
+	if entry, ok := a.bootCache.Get(key); ok && entry.sig == sig {
 		if etagMatches(r.Header.Get("If-None-Match"), entry.etag) {
 			w.Header().Set("ETag", entry.etag)
 			w.Header().Set("Cache-Control", "private, no-cache")
@@ -390,7 +402,7 @@ func (a *App) serveBootJS(w http.ResponseWriter, r *http.Request, g Game, u User
 		return
 	}
 
-	if entry, ok := a.bootCache.Get(key); ok && entry.generation == generation && entry.etag == etag {
+	if entry, ok := a.bootCache.Get(key); ok && entry.sig == sig && entry.etag == etag {
 		serveBytesCached(w, r, "boot.js", entry.payload, "text/javascript; charset=utf-8", "private, no-cache", etag)
 		return
 	}
@@ -417,8 +429,8 @@ func (a *App) serveBootJS(w http.ResponseWriter, r *http.Request, g Game, u User
 		http.Error(w, "生成启动数据失败", http.StatusInternalServerError)
 		return
 	}
-	if a.bootGeneration.Load() == generation && len(payload) <= bootCacheMaxEntry {
-		a.bootCache.Put(key, bootCacheEntry{etag: responseEtag, payload: payload, generation: generation}, int64(len(payload)))
+	if a.bootCacheSig(u.ID, g.ID) == sig && len(payload) <= bootCacheMaxEntry {
+		a.bootCache.Put(key, bootCacheEntry{etag: responseEtag, payload: payload, sig: sig}, int64(len(payload)))
 	}
 	serveBytesCached(w, r, "boot.js", payload, "text/javascript; charset=utf-8", "private, no-cache", responseEtag)
 }

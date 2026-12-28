@@ -1,7 +1,6 @@
 package app
 
 import (
-	"context"
 	"fmt"
 	"html"
 	"log"
@@ -167,23 +166,7 @@ func (a *App) handleGameEnter(w http.ResponseWriter, r *http.Request, g Game, ba
 }
 
 func (a *App) gameCheatInjectionEnabled(g Game) bool {
-	if a.gameCheatDisabled(g) {
-		return false
-	}
-	gfs, err := a.gameStorageFor(g)
-	if err != nil {
-		return false
-	}
-	ctx := context.Background()
-	webRel := gameWebPrefix(g)
-	if !a.gameHasCheat(ctx, gfs, webRel) {
-		return false
-	}
-	raw, err := gfs.ReadFile(ctx, joinGameRel(webRel, "index.html"), 8<<20)
-	if err != nil {
-		return false
-	}
-	return !cheatAlreadyReferenced(raw, gfs, webRel)
+	return a.cheatInjectionEnabledCached(g)
 }
 
 // serveInjectedIndex injects runtime scripts into index.html; the runtime

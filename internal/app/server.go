@@ -1,6 +1,7 @@
 package app
 
 import (
+	"context"
 	"errors"
 	"fmt"
 	"io/fs"
@@ -64,6 +65,9 @@ type App struct {
 	jobWG                  sync.WaitGroup
 	restoreEpoch           atomic.Uint64
 	bootGeneration         atomic.Uint64
+	bootScopeMu            sync.Mutex
+	bootScopes             map[bootCacheScope]uint64
+	cheatDetectCache       *lruCache[string, bool]
 	metadataFetcher        *gamemeta.Fetcher
 	dlsiteImageFlight      flightGroup[[]byte]
 	metrics                *metricsRegistry
@@ -102,6 +106,9 @@ func (a *App) clearGameCaches() {
 	}
 	if a.bootCache != nil {
 		a.bootGeneration.Add(1)
+		a.bootScopeMu.Lock()
+		a.bootScopes = nil
+		a.bootScopeMu.Unlock()
 		a.bootCache.Clear()
 	}
 	if a.s3 != nil {
@@ -117,6 +124,130 @@ func (a *App) clearGameCaches() {
 	if a.packCache != nil {
 		a.packCache.clear()
 	}
+}
+
+func (a *App) clearCheatDetectCache() {
+	if a.cheatDetectCache != nil {
+		a.cheatDetectCache.Clear()
+	}
+}
+
+// invalidateBootCache drops cached boot payloads affected by a write. Both
+// zero clears everything; a single zero acts as a wildcard for that user or
+// game. Unrelated users/games keep their cached payloads because invalidation
+// is tracked per scope instead of bumping one global generation.
+func (a *App) invalidateBootCache(userID, gameID int64) {
+	if userID == 0 && gameID == 0 {
+		a.bootGeneration.Add(1)
+		a.bootScopeMu.Lock()
+		a.bootScopes = nil
+		a.bootScopeMu.Unlock()
+		if a.bootCache != nil {
+			a.bootCache.Clear()
+		}
+		return
+	}
+	a.bootScopeMu.Lock()
+	if a.bootScopes == nil {
+		a.bootScopes = map[bootCacheScope]uint64{}
+	}
+	a.bootScopes[bootCacheScope{userID: userID, gameID: gameID}]++
+	a.bootScopeMu.Unlock()
+	if a.bootCache == nil {
+		return
+	}
+	a.bootCache.DeleteFunc(func(k bootCacheKey) bool {
+		if userID != 0 && k.userID != userID {
+			return false
+		}
+		if gameID != 0 && k.gameID != gameID {
+			return false
+		}
+		return true
+	})
+}
+
+func (a *App) bootScopeVersion(userID, gameID int64) uint64 {
+	if userID == 0 && gameID == 0 {
+		return 0
+	}
+	a.bootScopeMu.Lock()
+	v := a.bootScopes[bootCacheScope{userID: userID, gameID: gameID}]
+	a.bootScopeMu.Unlock()
+	return v
+}
+
+// bootCacheSig captures every scope that can invalidate a given user/game boot
+// payload so a concurrent refill cannot store a stale entry.
+func (a *App) bootCacheSig(userID, gameID int64) bootCacheSig {
+	return bootCacheSig{
+		global: a.bootGeneration.Load(),
+		user:   a.bootScopeVersion(userID, 0),
+		game:   a.bootScopeVersion(0, gameID),
+		pair:   a.bootScopeVersion(userID, gameID),
+	}
+}
+
+func (a *App) cheatInjectionEnabledCached(g Game) bool {
+	gfs, err := a.gameStorageFor(g)
+	if err != nil {
+		return false
+	}
+	ctx := context.Background()
+	webRel := gameWebPrefix(g)
+	disabled := a.gameCheatDisabled(g)
+	cheatDir := a.cheatDirValid()
+	embedded := a.embeddedCheatEnabled()
+	if a.cheatDetectCache == nil {
+		return a.computeGameCheatInjectionEnabled(g, gfs, ctx, webRel, disabled, cheatDir, embedded)
+	}
+	var b strings.Builder
+	fmt.Fprintf(&b, "g:%d:%s:%s:%t:%t:%t;", g.ID, gameStorageIdentity(g), webRel, disabled, cheatDir, embedded)
+	for _, rel := range []string{
+		joinGameRel(webRel, "cheat", "init", "import.js"),
+		joinGameRel(webRel, "index.html"),
+		joinGameRel(webRel, "js", "main.js"),
+		joinGameRel(webRel, "FOSSILindex.html"),
+	} {
+		info, err := gfs.Stat(ctx, rel)
+		if err != nil {
+			if isStorageUnavailable(err) {
+				return false
+			}
+			b.WriteString("m|")
+			continue
+		}
+		fmt.Fprintf(&b, "%s:%d:%d:%s|", rel, info.Size, info.ModTime.UnixNano(), info.ETag)
+	}
+	key := b.String()
+	if cached, ok := a.cheatDetectCache.Get(key); ok {
+		return cached
+	}
+	enabled := a.computeGameCheatInjectionEnabled(g, gfs, ctx, webRel, disabled, cheatDir, embedded)
+	a.cheatDetectCache.Put(key, enabled, 0)
+	return enabled
+}
+
+func (a *App) computeGameCheatInjectionEnabled(g Game, gfs gameFS, ctx context.Context, webRel string, disabled, cheatDir, embedded bool) bool {
+	if disabled {
+		return false
+	}
+	hasCheat := cheatDir
+	if !hasCheat {
+		info, err := gfs.Stat(ctx, joinGameRel(webRel, "cheat", "init", "import.js"))
+		hasCheat = err == nil && info.Size >= 0
+	}
+	if !hasCheat {
+		hasCheat = embedded
+	}
+	if !hasCheat {
+		return false
+	}
+	raw, err := gfs.ReadFile(ctx, joinGameRel(webRel, "index.html"), 8<<20)
+	if err != nil {
+		return false
+	}
+	return !cheatAlreadyReferenced(raw, gfs, webRel)
 }
 
 // encryptStoredSavesAsync encrypts any save blobs that are still plaintext
@@ -147,28 +278,9 @@ func (a *App) encryptStoredSavesAsync() {
 	})
 }
 
-func (a *App) invalidateBootCache(userID, gameID int64) {
-	a.bootGeneration.Add(1)
-	if a.bootCache == nil {
-		return
-	}
-	if userID == 0 && gameID == 0 {
-		a.bootCache.Clear()
-		return
-	}
-	a.bootCache.DeleteFunc(func(k bootCacheKey) bool {
-		if userID != 0 && k.userID != userID {
-			return false
-		}
-		if gameID != 0 && k.gameID != gameID {
-			return false
-		}
-		return true
-	})
-}
-
 func (a *App) clearCaches() {
 	a.clearGameCaches()
+	a.clearCheatDetectCache()
 	a.loginLimit.Reset()
 	a.registerLimit.Reset()
 }
@@ -184,6 +296,7 @@ func NewApp(cfg Config, store *Store) (*App, error) {
 		summaryCache:          newLRUCache[string, SaveSummary](2000, 0, ttl),
 		gameDataCache:         newLRUCache[gameDataCacheKey, *gameData](256, 0, 0),
 		bootCache:             newLRUCache[bootCacheKey, bootCacheEntry](0, bootCacheMaxTotal, ttl),
+		cheatDetectCache:      newLRUCache[string, bool](512, 0, 0),
 		cheatFS:               cheatFS,
 		cheatEmbedded:         cheatEmbedded,
 		loginLimit:            ratelimit.NewLoginLimiter(),

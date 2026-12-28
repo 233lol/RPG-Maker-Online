@@ -46,6 +46,33 @@ func TestBootCacheGenerationAdvancesOnInvalidation(t *testing.T) {
 	}
 }
 
+func TestBootCacheScopedInvalidation(t *testing.T) {
+	env := newTestEnv(t)
+	gen := env.app.bootGeneration.Load()
+	other := env.app.bootCacheSig(2, 2)
+	pair := env.app.bootCacheSig(1, 1)
+	env.app.invalidateBootCache(1, 1)
+	if env.app.bootCacheSig(1, 1) == pair {
+		t.Fatal("exact scope signature did not change")
+	}
+	if env.app.bootCacheSig(2, 2) != other {
+		t.Fatal("unrelated user/game signature changed")
+	}
+	if env.app.bootGeneration.Load() != gen {
+		t.Fatal("scoped invalidation must not advance the global generation")
+	}
+	userScope := env.app.bootCacheSig(3, 7)
+	env.app.invalidateBootCache(3, 0)
+	if env.app.bootCacheSig(3, 7) == userScope {
+		t.Fatal("user wildcard invalidation did not affect game entry")
+	}
+	gameScope := env.app.bootCacheSig(8, 7)
+	env.app.invalidateBootCache(0, 7)
+	if env.app.bootCacheSig(8, 7) == gameScope {
+		t.Fatal("game wildcard invalidation did not affect user entry")
+	}
+}
+
 func TestBootJSEtagRevalidationAndInvalidation(t *testing.T) {
 	env := newTestEnv(t)
 	env.setupAndRegister()
