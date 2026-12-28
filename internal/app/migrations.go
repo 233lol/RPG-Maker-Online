@@ -63,6 +63,16 @@ var schemaMigrations = []schemaMigration{
 			`CREATE INDEX IF NOT EXISTS idx_game_images_game ON game_images(game_id, id)`,
 		})
 	}},
+	{Version: 6, Name: "game-scoped query indexes", Apply: func(s *Store, q sqlExecutor, pg bool) error {
+		return execMigrationStmts(q, pg, []string{
+			`CREATE INDEX IF NOT EXISTS idx_playtime_game_day ON playtime_daily(game_id, day)`,
+			`CREATE INDEX IF NOT EXISTS idx_user_games_game ON user_games(game_id)`,
+			`CREATE INDEX IF NOT EXISTS idx_saves_game_active ON save_files(game_id, deleted_at, size)`,
+			`CREATE INDEX IF NOT EXISTS idx_snapshots_game ON save_snapshots(game_id)`,
+			`CREATE INDEX IF NOT EXISTS idx_game_storage_game ON game_storage(game_id)`,
+			`CREATE INDEX IF NOT EXISTS idx_events_created ON game_events(created_at)`,
+		})
+	}},
 }
 
 // execMigrationStmts runs schema statements in order, translating DDL for
