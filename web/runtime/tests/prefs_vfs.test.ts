@@ -1,8 +1,8 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { DEFAULT_KEYS, PrefsStore, normalizePrefs, parsePreset, serializePreset } from "../src/prefs.ts";
+import { DEFAULT_KEYS, DEFAULT_GAMEPAD_KEYS, PrefsStore, normalizePrefs, parsePreset, serializePreset } from "../src/prefs.ts";
 import { VirtualFS } from "../src/vfs.ts";
-import { KEY_INFO, dispatchKey } from "../src/input.ts";
+import { KEY_INFO, KEY_OPTIONS, dispatchKey } from "../src/input.ts";
 import { GAMEPAD_BUTTONS, GamepadController, deadzoneFor, gamepadKeyMap } from "../src/gamepad.ts";
 
 test("normalizePrefs keeps valid fields and drops invalid key codes", () => {
@@ -208,6 +208,14 @@ test("PrefsStore applies prefs changes from other tabs via storage events", () =
   } finally {
     if (prevWindow === undefined) delete (globalThis as any).window;
     else (globalThis as any).window = prevWindow;
+  }
+});
+
+test("all default key codes have selectable options and key info", () => {
+  const optionCodes = new Set(KEY_OPTIONS.map((o) => o.code));
+  for (const code of [...Object.values(DEFAULT_KEYS), ...Object.values(DEFAULT_GAMEPAD_KEYS)]) {
+    assert.ok(optionCodes.has(code), `missing KEY_OPTIONS entry for ${code}`);
+    assert.ok(KEY_INFO[code], `missing KEY_INFO entry for ${code}`);
   }
 });
 

@@ -346,8 +346,15 @@ export class PrefsPanel {
     // immersive; requesting DOM fullscreen there would trigger the browser's
     // native fullscreen toast/UI again, so hide the in-game fullscreen toggle.
     const displayFullscreen = isDisplayFullscreen();
-    const keyOptions = (selected: number) =>
-      KEY_OPTIONS.map((o) => `<option value="${o.code}"${o.code === selected ? " selected" : ""}>${o.label}</option>`).join("");
+    const keyOptions = (selected: number) => {
+      let options = KEY_OPTIONS;
+      if (selected > 0 && !KEY_OPTIONS.some((o) => o.code === selected)) {
+        // Preserve unknown/custom key codes instead of letting the browser
+        // fall back to the first option when the user saves the panel.
+        options = [...KEY_OPTIONS, { code: selected, label: `#${selected}` }];
+      }
+      return options.map((o) => `<option value="${o.code}"${o.code === selected ? " selected" : ""}>${o.label}</option>`).join("");
+    };
     modal.innerHTML = `
       <div class="modal-head">
         <div class="modal-title-row">
