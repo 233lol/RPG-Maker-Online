@@ -301,6 +301,233 @@ interface IDBScanResult {
   oversized: string[];
 }
 
+function createMissingStores(db: IDBDatabase, stores: Map<string, IDBStoreMeta | null>) {
+  for (const [storeName, meta] of stores) {
+    if (db.objectStoreNames.contains(storeName)) continue;
+    const opts: any = {};
+    if (meta && meta.keyPath !== null && meta.keyPath !== undefined) opts.keyPath = meta.keyPath;
+    if (meta && meta.autoIncrement) opts.autoIncrement = true;
+    try {
+      db.createObjectStore(storeName, opts);
+    } catch {
+      try {
+        db.createObjectStore(storeName);
+      } catch {
+        /* ignore */
+      }
+    }
+  }
+}
+
+// ensureStores opens a database once and creates every required object store
+// in a single upgrade transaction instead of opening/upgrading per entry.
+async function ensureStoresForBatch(dbName: string, stores: Map<string, IDBStoreMeta | null>): Promise<IDBDatabase | null> {
+  const existing = await openExistingDB(dbName);
+  let missing = true;
+  if (existing) {
+    missing = false;
+    for (const storeName of stores.keys()) {
+      if (!existing.objectStoreNames.contains(storeName)) {
+        missing = true;
+        break;
+      }
+    }
+    if (!missing) return existing;
+  }
+  const version = existing ? existing.version + 1 : 1;
+  if (existing) {
+    try {
+      existing.close();
+    } catch {
+      /* ignore */
+    }
+  }
+  return await new Promise((resolve) => {
+    try {
+      const req = indexedDB.open(dbName, version);
+      req.onupgradeneeded = () => createMissingStores(req.result, stores);
+      req.onsuccess = () => resolve(req.result);
+      req.onerror = () => resolve(null);
+      req.onblocked = () => resolve(null);
+    } catch {
+      resolve(null);
+    }
+  });
+}
+
+type IDBBatchStatus = "ok" | "fail" | "skipped";
+
+interface IDBBatchOp {
+  index: number;
+  key: string;
+  kind: "meta" | "delete" | "put";
+  db: string;
+  store: string;
+  meta: IDBStoreMeta | null;
+  pk?: any;
+  decoded?: any;
+}
+
+// applyIDBBatch applies a set of restored IDB entries grouped by database and
+// object store: each database is opened once and each store gets one
+// readwrite transaction containing all its puts/deletes.
+async function applyIDBBatch(
+  entries: StorageEntry[],
+  server: Map<string, ServerEntry>,
+  isProtected?: (key: string) => boolean
+): Promise<IDBBatchStatus[]> {
+  const results: IDBBatchStatus[] = new Array(entries.length).fill("ok");
+  if (typeof indexedDB === "undefined") return entries.map(() => "fail");
+  interface DBPlan {
+    stores: Map<string, IDBStoreMeta | null>;
+    ops: IDBBatchOp[];
+  }
+  const plans = new Map<string, DBPlan>();
+  const planFor = (db: string): DBPlan => {
+    let plan = plans.get(db);
+    if (!plan) {
+      plan = { stores: new Map(), ops: [] };
+      plans.set(db, plan);
+    }
+    return plan;
+  };
+  const requireStore = (plan: DBPlan, store: string, meta: IDBStoreMeta | null) => {
+    if (!plan.stores.has(store) || (meta && plan.stores.get(store) == null)) plan.stores.set(store, meta);
+  };
+
+  entries.forEach((entry, index) => {
+    const parsed = parseStorageKey(entry.key);
+    if (!parsed) {
+      results[index] = "fail";
+      return;
+    }
+    const plan = planFor(parsed.db);
+    if (parsed.meta) {
+      if (entry.deleted) return;
+      let meta: IDBStoreMeta | null = null;
+      try {
+        meta = JSON.parse(entry.value);
+      } catch {
+        meta = null;
+      }
+      requireStore(plan, parsed.store, meta);
+      plan.ops.push({ index, key: entry.key, kind: "meta", db: parsed.db, store: parsed.store, meta });
+      return;
+    }
+    if (entry.deleted) {
+      plan.ops.push({ index, key: entry.key, kind: "delete", db: parsed.db, store: parsed.store, meta: null, pk: parsed.pk });
+      return;
+    }
+    let decoded: any;
+    try {
+      decoded = decodeValue(JSON.parse(entry.value));
+    } catch {
+      results[index] = "fail";
+      return;
+    }
+    let meta: IDBStoreMeta | null = null;
+    const metaEntry = server.get(`${IDB_META_PREFIX}${enc(parsed.db)}/${enc(parsed.store)}`);
+    if (metaEntry) {
+      try {
+        meta = JSON.parse(metaEntry.value);
+      } catch {
+        meta = null;
+      }
+    }
+    requireStore(plan, parsed.store, meta);
+    plan.ops.push({ index, key: entry.key, kind: "put", db: parsed.db, store: parsed.store, meta, pk: parsed.pk, decoded });
+  });
+
+  for (const [dbName, plan] of plans) {
+    const db = await ensureStoresForBatch(dbName, plan.stores);
+    if (!db) {
+      for (const op of plan.ops) if (op.kind !== "delete") results[op.index] = "fail";
+      continue;
+    }
+    try {
+      const byStore = new Map<string, IDBBatchOp[]>();
+      for (const op of plan.ops) {
+        if (isProtected?.(op.key)) {
+          results[op.index] = "skipped";
+          continue;
+        }
+        const list = byStore.get(op.store);
+        if (list) list.push(op);
+        else byStore.set(op.store, [op]);
+      }
+      for (const [storeName, ops] of byStore) {
+        if (!db.objectStoreNames.contains(storeName)) {
+          // A delete on a missing store is a no-op success; other operations fail.
+          for (const op of ops) results[op.index] = op.kind === "delete" ? "ok" : "fail";
+          continue;
+        }
+        const writeOps = ops.filter((op) => op.kind !== "meta");
+        for (const op of ops) if (op.kind === "meta") results[op.index] = "ok";
+        if (!writeOps.length) continue;
+        const ok = await new Promise<boolean>((resolve) => {
+          try {
+            const tx = db.transaction(storeName, "readwrite");
+            const store = tx.objectStore(storeName);
+            const pending: IDBBatchOp[] = [];
+            for (const op of writeOps) {
+              if (op.kind === "delete") {
+                try {
+                  store.delete(op.pk);
+                  pending.push(op);
+                } catch {
+                  results[op.index] = "fail";
+                }
+                continue;
+              }
+              let wrote = false;
+              try {
+                if (store.keyPath !== null && store.keyPath !== undefined) store.put(op.decoded);
+                else store.put(op.decoded, op.pk);
+                wrote = true;
+              } catch {
+                try {
+                  store.put(op.decoded, op.pk);
+                  wrote = true;
+                } catch {
+                  /* ignore incompatible value */
+                }
+              }
+              if (wrote) pending.push(op);
+              else results[op.index] = "fail";
+            }
+            if (!pending.length) {
+              resolve(true);
+              return;
+            }
+            tx.oncomplete = () => {
+              for (const op of pending) results[op.index] = "ok";
+              resolve(true);
+            };
+            tx.onerror = () => {
+              for (const op of pending) results[op.index] = "fail";
+              resolve(false);
+            };
+            tx.onabort = () => {
+              for (const op of pending) results[op.index] = "fail";
+              resolve(false);
+            };
+          } catch {
+            resolve(false);
+          }
+        });
+        void ok;
+      }
+    } finally {
+      try {
+        db.close();
+      } catch {
+        /* ignore */
+      }
+    }
+  }
+  return results;
+}
+
 async function scanLocalIDB(onlyStores?: Set<string>, maxValueBytes: number = MAX_VALUE_BYTES): Promise<IDBScanResult> {
   const effectiveValueLimit = maxValueBytes > 0 ? maxValueBytes : MAX_VALUE_BYTES;
   const values = new Map<string, string>();
@@ -1166,32 +1393,33 @@ export class StorageSyncer {
     this.restoringIDB = true;
     this.restoreIDBProtectedAll = false;
     try {
-      const metas: StorageEntry[] = [];
-      const data: StorageEntry[] = [];
+      const pending: StorageEntry[] = [];
       for (const [key, val] of this.server) {
-        const entry: StorageEntry = { key, value: val.value, version: val.version };
-        if (key.startsWith(IDB_META_PREFIX)) metas.push(entry);
-        else if (key.startsWith(IDB_PREFIX)) data.push(entry);
+        if (key.startsWith(IDB_META_PREFIX) || key.startsWith(IDB_PREFIX)) {
+          pending.push({ key, value: val.value, version: val.version });
+        }
       }
-      const apply = async (e: StorageEntry) => {
-        if (this.isIDBProtectedDuringRestore(e.key)) {
+      const cleanup: StorageEntry[] = [];
+      for (const key of Object.keys(this.priorMeta)) {
+        if (key.startsWith(IDB_PREFIX) && !this.server.has(key) && !this.isIDBProtectedDuringRestore(key)) {
+          cleanup.push({ key, value: "", version: 0, deleted: true });
+        }
+      }
+      const all = [...pending, ...cleanup];
+      const results = await applyIDBBatch(all, this.server, (key) => this.isIDBProtectedDuringRestore(key));
+      for (let i = 0; i < pending.length; i++) {
+        const e = pending[i];
+        const status = results[i];
+        if (status === "skipped") {
           // Preserve unsynced local IndexedDB data (or writes made during the
           // asynchronous restore); pollIDB will push it with its recorded base
           // version for conflict detection.
           this.unrestoredIDB.delete(e.key);
-          return;
+          continue;
         }
-        const ok = await applyIDBEntry(e, this.server);
         if (e.deleted) this.unrestoredIDB.delete(e.key);
-        else if (ok) this.unrestoredIDB.delete(e.key);
+        else if (status === "ok") this.unrestoredIDB.delete(e.key);
         else this.unrestoredIDB.add(e.key);
-      };
-      for (const e of metas) await apply(e);
-      for (const e of data) await apply(e);
-      for (const key of Object.keys(this.priorMeta)) {
-        if (key.startsWith(IDB_PREFIX) && !this.server.has(key) && !this.isIDBProtectedDuringRestore(key)) {
-          await applyIDBEntry({ key, value: "", version: 0, deleted: true }, this.server);
-        }
       }
     } finally {
       this.restoringIDB = false;
