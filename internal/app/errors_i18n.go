@@ -32,7 +32,7 @@ var errorTranslations = map[string]string{
 	`请输入元数据链接`:             `Please enter a metadata URL`,
 	`元数据链接过长`:              `Metadata URL is too long`,
 	`元数据链接无效`:              `Invalid metadata URL`,
-	`不支持的元数据来源（支持 bgm.tv、DLsite、Steam 和 VNDB 链接）`: "Unsupported metadata source (supports bgm.tv, DLsite, Steam and VNDB URLs)",
+	`不支持的元数据来源（支持 bgm.tv、DLsite、Steam、VNDB、Getchu 和 FANZA 链接）`: "Unsupported metadata source (supports bgm.tv, DLsite, Steam, VNDB, Getchu and FANZA URLs)",
 	`元数据代理配置无效`:         `Invalid metadata proxy configuration`,
 	`解析元数据失败`:           `Failed to parse metadata`,
 	`页面内容太大`:            `Page content is too large`,

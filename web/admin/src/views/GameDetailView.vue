@@ -539,7 +539,7 @@ function retryDiff() {
           @click="activeTab = 'dlsite'"
           @keydown="onTabKeydown($event, 'dlsite')"
         >
-          {{ t("DLsite 页面") }}
+          {{ t("来源页面") }}
         </button>
       </div>
 
@@ -717,17 +717,17 @@ function retryDiff() {
             </div>
           </div>
         </el-form-item>
-        <el-form-item :label="t('元数据链接（bgm.tv / DLsite / Steam / VNDB）')">
+        <el-form-item :label="t('元数据链接（bgm.tv / DLsite / Steam / VNDB / Getchu / FANZA）')">
           <div class="meta-fetch-row">
             <el-input
               v-model="editForm.sourceUrl"
               clearable
-              placeholder="https://bgm.tv/subject/12345 / https://store.steampowered.com/app/123 / https://vndb.org/v12345"
+              placeholder="https://bgm.tv/subject/12345 / https://store.steampowered.com/app/123 / https://vndb.org/v12345 / https://www.getchu.com/soft.phtml?id=12345"
               @keyup.enter="fetchMetadata"
             />
             <el-button :loading="metaFetching" @click="fetchMetadata">{{ t("自动获取") }}</el-button>
           </div>
-          <span class="meta-fetch-hint">{{ t("填入 bgm.tv、DLsite、Steam 或 VNDB 作品页链接自动获取信息，获取后可继续修改再保存") }}</span>
+          <span class="meta-fetch-hint">{{ t("填入 bgm.tv、DLsite、Steam、VNDB、Getchu 或 FANZA 作品页链接自动获取信息，获取后可继续修改再保存") }}</span>
         </el-form-item>
         <el-form-item :label="t('显示名称')">
           <el-input v-model="editForm.name" maxlength="120" show-word-limit />

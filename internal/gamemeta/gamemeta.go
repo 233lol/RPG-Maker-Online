@@ -101,7 +101,7 @@ func validRedirectTarget(u *url.URL) bool {
 	if host == "" || net.ParseIP(host) != nil {
 		return false
 	}
-	return isBangumiHost(host) || isDLsiteHost(host) || isSteamHost(host) || isVNDBHost(host)
+	return isBangumiHost(host) || isDLsiteHost(host) || isSteamHost(host) || isVNDBHost(host) || isGetchuHost(host) || isFANZAHost(host)
 }
 
 func newTransport(proxyRaw string) (*http.Transport, error) {
@@ -159,6 +159,10 @@ func (f *Fetcher) Fetch(ctx context.Context, rawURL string) (Result, error) {
 		return f.fetchSteam(ctx, client, id)
 	case "vndb":
 		return f.fetchVNDB(ctx, client, id)
+	case "getchu":
+		return f.fetchGenericCatalog(ctx, client, "getchu", id, target)
+	case "fanza":
+		return f.fetchGenericCatalog(ctx, client, "fanza", id, target)
 	default:
 		return Result{}, ErrUnsupportedSource
 	}
@@ -189,6 +193,16 @@ func parseSource(rawURL string) (source, id, target string, err error) {
 	if isVNDBBareOrURL(raw) {
 		if id, target, ok := parseVNDBSource(raw); ok {
 			return "vndb", id, target, nil
+		}
+	}
+	if isGetchuBareOrURL(raw) {
+		if id, target, ok := parseGetchuSource(raw); ok {
+			return "getchu", id, target, nil
+		}
+	}
+	if isFANZABareOrURL(raw) {
+		if id, target, ok := parseFANZASource(raw); ok {
+			return "fanza", id, target, nil
 		}
 	}
 	u, err := url.Parse(raw)
@@ -588,4 +602,36 @@ func isVNDBBareOrURL(raw string) bool {
 		return false
 	}
 	return isVNDBHost(strings.ToLower(strings.TrimSuffix(u.Hostname(), ".")))
+}
+
+func isGetchuBareOrURL(raw string) bool {
+	raw = strings.TrimSpace(raw)
+	low := strings.ToLower(raw)
+	if strings.HasPrefix(low, "getchu:") {
+		return true
+	}
+	if !strings.ContainsAny(raw, "./:") {
+		return getchuBareRe.MatchString(raw)
+	}
+	u, err := url.Parse(raw)
+	if err != nil || u.Host == "" {
+		return false
+	}
+	return isGetchuHost(strings.ToLower(strings.TrimSuffix(u.Hostname(), ".")))
+}
+
+func isFANZABareOrURL(raw string) bool {
+	raw = strings.TrimSpace(raw)
+	low := strings.ToLower(raw)
+	if strings.HasPrefix(low, "fanza:") || strings.HasPrefix(low, "dmm:") {
+		return true
+	}
+	if !strings.ContainsAny(raw, "./:") {
+		return fanzaBareRe.MatchString(raw)
+	}
+	u, err := url.Parse(raw)
+	if err != nil || u.Host == "" {
+		return false
+	}
+	return isFANZAHost(strings.ToLower(strings.TrimSuffix(u.Hostname(), ".")))
 }

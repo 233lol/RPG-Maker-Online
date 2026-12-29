@@ -53,7 +53,7 @@ func (a *App) handleAdminMetadataFetch(w http.ResponseWriter, r *http.Request, a
 		case errors.Is(err, gamemeta.ErrInvalidURL):
 			writeError(w, 400, "元数据链接无效")
 		case errors.Is(err, gamemeta.ErrUnsupportedSource):
-			writeError(w, 400, "不支持的元数据来源（支持 bgm.tv、DLsite、Steam 和 VNDB 链接）")
+			writeError(w, 400, "不支持的元数据来源（支持 bgm.tv、DLsite、Steam、VNDB、Getchu 和 FANZA 链接）")
 		case errors.Is(err, gamemeta.ErrInvalidProxy):
 			writeError(w, 500, "元数据代理配置无效")
 		case errors.Is(err, gamemeta.ErrParseFailed):
@@ -84,7 +84,7 @@ func (a *App) handleGameDlsite(w http.ResponseWriter, r *http.Request, id int64,
 			writeError(w, 500, "读取游戏页面失败")
 			return
 		}
-		if !exists || page == nil || page.Source != "dlsite" {
+		if !exists || page == nil {
 			writeError(w, 404, "游戏页面不存在")
 			return
 		}

@@ -2004,4 +2004,8 @@ export const ja: Record<string, string> = {
   "更新于 {time}": "{time} に更新",
   "清单中还没有可见的游戏": "このリストには表示できるゲームがありません",
   "读取游戏清单失败": "ゲームリストの読み込みに失敗しました",
+  "元数据链接（bgm.tv / DLsite / Steam / VNDB / Getchu / FANZA）": "メタデータリンク（bgm.tv / DLsite / Steam / VNDB / Getchu / FANZA）",
+  "填入 bgm.tv、DLsite、Steam、VNDB、Getchu 或 FANZA 作品页链接自动获取信息，获取后可继续修改再保存": "bgm.tv、DLsite、Steam、VNDB、Getchu または FANZA の作品ページ URL を入力するとメタデータを自動取得します。保存前に編集できます",
+  "查看来源页面": "出典ページを見る",
+  "该游戏还没有可用的来源页面内容。": "このゲームにはまだ利用できる出典ページの内容がありません。",
 };

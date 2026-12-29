@@ -1975,4 +1975,8 @@ export const ko: Record<string, string> = {
   "更新于 {time}": "{time} 업데이트",
   "清单中还没有可见的游戏": "컬렉션에 표시할 수 있는 게임이 없습니다",
   "读取游戏清单失败": "게임 컬렉션을 불러오지 못했습니다",
+  "元数据链接（bgm.tv / DLsite / Steam / VNDB / Getchu / FANZA）": "메타데이터 링크(bgm.tv / DLsite / Steam / VNDB / Getchu / FANZA)",
+  "填入 bgm.tv、DLsite、Steam、VNDB、Getchu 或 FANZA 作品页链接自动获取信息，获取后可继续修改再保存": "bgm.tv, DLsite, Steam, VNDB, Getchu 또는 FANZA 페이지 링크를 입력하면 메타데이터를 자동으로 가져옵니다. 저장 전에 수정할 수 있습니다",
+  "查看来源页面": "출처 페이지 보기",
+  "该游戏还没有可用的来源页面内容。": "이 게임에는 아직 사용할 수 있는 출처 페이지 콘텐츠가 없습니다.",
 };

@@ -1932,4 +1932,8 @@ export const zhTW: Record<string, string> = {
   "更新于 {time}": "更新於 {time}",
   "清单中还没有可见的游戏": "清單中還沒有可見的遊戲",
   "读取游戏清单失败": "讀取遊戲清單失敗",
+  "元数据链接（bgm.tv / DLsite / Steam / VNDB / Getchu / FANZA）": "中繼資料連結（bgm.tv / DLsite / Steam / VNDB / Getchu / FANZA）",
+  "填入 bgm.tv、DLsite、Steam、VNDB、Getchu 或 FANZA 作品页链接自动获取信息，获取后可继续修改再保存": "填入 bgm.tv、DLsite、Steam、VNDB、Getchu 或 FANZA 作品頁連結即可自動取得資訊，取得後可繼續修改再儲存",
+  "查看来源页面": "檢視來源頁面",
+  "该游戏还没有可用的来源页面内容。": "該遊戲還沒有可用的來源頁面內容。",
 };

@@ -11,6 +11,7 @@ import (
 	"regexp"
 	"sort"
 	"strings"
+	"time"
 )
 
 var (
@@ -222,31 +223,83 @@ func parseVNDB(body []byte, id string) (Result, error) {
 	}, nil
 }
 
-func (f *Fetcher) fetchSteam(ctx context.Context, client *http.Client, id string) (Result, error) {
+var steamLocales = []struct {
+	Query string
+	Lang  string
+}{
+	{"english", LangEnUS},
+	{"schinese", LangZhCN},
+	{"tchinese", LangZhTW},
+	{"japanese", LangJaJP},
+	{"koreana", LangKoKR},
+}
+
+func (f *Fetcher) fetchSteamLocale(ctx context.Context, client *http.Client, id, locale string) ([]byte, error) {
 	base := strings.TrimRight(strings.TrimSpace(f.SteamAPIBase), "/")
 	if base == "" {
 		base = "https://store.steampowered.com"
 	}
-	endpoint := base + "/api/appdetails?appids=" + url.QueryEscape(id) + "&l=english&cc=us"
+	endpoint := base + "/api/appdetails?appids=" + url.QueryEscape(id) + "&l=" + url.QueryEscape(locale) + "&cc=us"
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, endpoint, nil)
 	if err != nil {
-		return Result{}, err
+		return nil, err
 	}
 	req.Header.Set("User-Agent", dlsiteUserAgent)
 	req.Header.Set("Accept", "application/json")
 	resp, err := client.Do(req)
 	if err != nil {
-		return Result{}, err
+		return nil, err
 	}
 	defer resp.Body.Close()
 	body, err := readLimited(resp.Body)
 	if err != nil {
-		return Result{}, err
+		return nil, err
 	}
 	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
-		return Result{}, fmt.Errorf("steam returned HTTP %d", resp.StatusCode)
+		return nil, fmt.Errorf("steam returned HTTP %d", resp.StatusCode)
 	}
-	return parseSteam(body, id)
+	return body, nil
+}
+
+func (f *Fetcher) fetchSteam(ctx context.Context, client *http.Client, id string) (Result, error) {
+	body, err := f.fetchSteamLocale(ctx, client, id, "english")
+	if err != nil {
+		return Result{}, err
+	}
+	result, err := parseSteam(body, id)
+	if err != nil {
+		return Result{}, err
+	}
+	// Collect localized descriptions for the source page viewer so users can
+	// read Steam metadata in their own language.
+	languages := map[string]LanguageContent{}
+	for _, loc := range steamLocales {
+		raw := body
+		if loc.Query != "english" {
+			if b, lerr := f.fetchSteamLocale(ctx, client, id, loc.Query); lerr == nil {
+				raw = b
+			} else {
+				continue
+			}
+		}
+		parsed, perr := parseSteam(raw, id)
+		if perr != nil || parsed.Title == "" {
+			continue
+		}
+		tags := append([]string(nil), parsed.Tags...)
+		languages[loc.Lang] = LanguageContent{
+			Title: parsed.Title, Description: parsed.Description,
+			Developer: parsed.Developer, Publisher: parsed.Publisher,
+			ReleaseDate: parsed.ReleaseDate, Tags: tags,
+		}
+	}
+	if len(languages) > 0 {
+		result.Page = &Page{
+			Source: "steam", SourceKey: "steam:" + id, SourceURL: result.SourceURL,
+			FetchedAt: time.Now().Unix(), Languages: languages,
+		}
+	}
+	return result, nil
 }
 
 func (f *Fetcher) fetchVNDB(ctx context.Context, client *http.Client, id string) (Result, error) {

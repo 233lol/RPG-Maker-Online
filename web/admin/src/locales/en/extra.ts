@@ -723,4 +723,8 @@ export const enExtra: Record<string, string> = {
   "更新于 {time}": "Updated {time}",
   清单中还没有可见的游戏: "No visible games in this collection yet",
   读取游戏清单失败: "Failed to read game collection",
+  "元数据链接（bgm.tv / DLsite / Steam / VNDB / Getchu / FANZA）": "Metadata URL (bgm.tv / DLsite / Steam / VNDB / Getchu / FANZA)",
+  "填入 bgm.tv、DLsite、Steam、VNDB、Getchu 或 FANZA 作品页链接自动获取信息，获取后可继续修改再保存": "Enter a bgm.tv, DLsite, Steam, VNDB, Getchu or FANZA page URL to fetch metadata automatically; you can edit it before saving",
+  查看来源页面: "View source page",
+  "该游戏还没有可用的来源页面内容。": "No source page content is available for this game yet.",
 };

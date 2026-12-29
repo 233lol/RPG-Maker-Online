@@ -41,7 +41,7 @@ const availableLanguages = computed(() => Object.keys(page.value?.languages || {
   <section v-if="content" class="dlsite-page panel">
     <header class="dlsite-head">
       <div class="dlsite-title-wrap">
-        <p class="eyebrow">DLsite</p>
+        <p class="eyebrow">{{ (page?.source || "dlsite").toUpperCase() }}</p>
         <h2>{{ content.title || detail.game.name }}</h2>
       </div>
       <div class="dlsite-head-actions">
@@ -133,7 +133,7 @@ const availableLanguages = computed(() => Object.keys(page.value?.languages || {
     </div>
   </section>
   <section v-else class="dlsite-page panel empty-box">
-    <p>{{ t("该游戏还没有可用的 DLsite 页面内容。") }}</p>
+    <p>{{ t("该游戏还没有可用的来源页面内容。") }}</p>
   </section>
 </template>
 
