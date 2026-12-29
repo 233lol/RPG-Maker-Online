@@ -628,6 +628,9 @@ func (a *App) clearRuntimeJobsAfterRestore() {
 	a.healthJobsMu.Lock()
 	a.healthJobs = map[string]*gameHealthJob{}
 	a.healthJobsMu.Unlock()
+	a.metaJobsMu.Lock()
+	a.metaJobs = map[string]*metadataRefreshJob{}
+	a.metaJobsMu.Unlock()
 }
 
 func schemaColumns(ctx context.Context, q interface {

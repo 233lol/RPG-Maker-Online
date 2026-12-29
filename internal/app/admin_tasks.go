@@ -74,6 +74,21 @@ func (a *App) collectAdminTasks() []AdminTask {
 		})
 	}
 
+	a.metaJobsMu.Lock()
+	metaJobs := make([]*metadataRefreshJob, 0, len(a.metaJobs))
+	for _, job := range a.metaJobs {
+		metaJobs = append(metaJobs, job)
+	}
+	a.metaJobsMu.Unlock()
+	for _, job := range metaJobs {
+		snap := job.snapshot()
+		out = append(out, AdminTask{
+			ID: "metadata:" + snap.ID, Kind: "metadata", Title: "批量刷新游戏元数据",
+			Status: normalizeTaskStatus(snap.Status), Processed: snap.Processed, Total: snap.Total,
+			Failed: snap.Failed, StartedAt: snap.StartedAt, FinishedAt: snap.FinishedAt, Error: snap.Error,
+		})
+	}
+
 	packSeen := map[string]bool{}
 	for _, job := range a.recentPackJobs(50) {
 		id := "pack:" + strconv.FormatInt(job.GameID, 10) + ":" + strconv.FormatInt(job.StartedAt, 10)
@@ -167,7 +182,7 @@ func (a *App) handleAdminTasks(w http.ResponseWriter, r *http.Request, rest stri
 		all := a.collectAdminTasks()
 		counts := map[string]any{
 			"total": len(all), "running": 0, "failed": 0,
-			"scan": 0, "health": 0, "pack": 0, "upload": 0,
+			"scan": 0, "health": 0, "pack": 0, "upload": 0, "metadata": 0,
 		}
 		for _, t := range all {
 			if t.Status == "running" {

@@ -266,6 +266,8 @@ func (a *App) apiAdmin(w http.ResponseWriter, r *http.Request) {
 		a.handleAdminMetadataFetch(w, r, u)
 	case rest == "dlsite-settings":
 		a.handleAdminDlsiteSettings(w, r, u)
+	case rest == "games/metadata/refresh" || strings.HasPrefix(rest, "games/metadata/refresh/"):
+		a.handleAdminMetadataRefresh(w, r, strings.TrimPrefix(rest, "games/metadata/refresh"))
 	case rest == "games/batch" && r.Method == http.MethodPost:
 		a.handleAdminBatchGames(w, r, u)
 	case rest == "games/upload" && r.Method == http.MethodPost:

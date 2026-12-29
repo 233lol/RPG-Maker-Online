@@ -58,6 +58,8 @@ type Result struct {
 type Fetcher struct {
 	Client         *http.Client
 	BangumiAPIBase string
+	SteamAPIBase   string
+	VNDBAPIBase    string
 	initErr        error
 }
 
@@ -83,6 +85,8 @@ func NewFetcher(proxyRaw string) *Fetcher {
 			},
 		},
 		BangumiAPIBase: "https://api.bgm.tv",
+		SteamAPIBase:   "https://store.steampowered.com",
+		VNDBAPIBase:    "https://api.vndb.org/kana",
 	}
 }
 
@@ -97,7 +101,7 @@ func validRedirectTarget(u *url.URL) bool {
 	if host == "" || net.ParseIP(host) != nil {
 		return false
 	}
-	return isBangumiHost(host) || isDLsiteHost(host)
+	return isBangumiHost(host) || isDLsiteHost(host) || isSteamHost(host) || isVNDBHost(host)
 }
 
 func newTransport(proxyRaw string) (*http.Transport, error) {
@@ -151,6 +155,10 @@ func (f *Fetcher) Fetch(ctx context.Context, rawURL string) (Result, error) {
 		return f.fetchBangumi(ctx, client, id)
 	case "dlsite":
 		return f.fetchDLsiteLocalized(ctx, client, id, target)
+	case "steam":
+		return f.fetchSteam(ctx, client, id)
+	case "vndb":
+		return f.fetchVNDB(ctx, client, id)
 	default:
 		return Result{}, ErrUnsupportedSource
 	}
@@ -172,6 +180,16 @@ func parseSource(rawURL string) (source, id, target string, err error) {
 	if m := dlsiteBareIDRe.FindStringSubmatch(raw); m != nil {
 		id = strings.ToUpper(m[1])
 		return "dlsite", id, "https://www.dlsite.com/maniax/work/=/product_id/" + id + ".html", nil
+	}
+	if isSteamBareOrURL(raw) {
+		if id, target, ok := parseSteamSource(raw); ok {
+			return "steam", id, target, nil
+		}
+	}
+	if isVNDBBareOrURL(raw) {
+		if id, target, ok := parseVNDBSource(raw); ok {
+			return "vndb", id, target, nil
+		}
 	}
 	u, err := url.Parse(raw)
 	if err != nil || u.Host == "" || (u.Scheme != "http" && u.Scheme != "https") {
@@ -542,4 +560,32 @@ func truncateBytes(s string, max int) string {
 		cut = cut[:len(cut)-size]
 	}
 	return cut + ellipsis
+}
+
+func isSteamBareOrURL(raw string) bool {
+	raw = strings.TrimSpace(raw)
+	if strings.HasPrefix(strings.ToLower(raw), "steam:") {
+		return true
+	}
+	if m := steamBareIDRe.FindStringSubmatch(raw); m != nil && !strings.ContainsAny(raw, "./:") {
+		return true
+	}
+	u, err := url.Parse(raw)
+	if err != nil || u.Host == "" {
+		return false
+	}
+	return isSteamHost(strings.ToLower(strings.TrimSuffix(u.Hostname(), ".")))
+}
+
+func isVNDBBareOrURL(raw string) bool {
+	raw = strings.TrimSpace(raw)
+	low := strings.ToLower(raw)
+	if strings.HasPrefix(low, "vndb:") || (strings.HasPrefix(low, "v") && vndbBareIDRe.MatchString(raw)) {
+		return true
+	}
+	u, err := url.Parse(raw)
+	if err != nil || u.Host == "" {
+		return false
+	}
+	return isVNDBHost(strings.ToLower(strings.TrimSuffix(u.Hostname(), ".")))
 }

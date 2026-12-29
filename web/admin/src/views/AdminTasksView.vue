@@ -11,7 +11,7 @@ import { formatDateTime } from "../format";
 const loading = ref(true);
 const error = ref("");
 const tasks = ref<AdminTask[]>([]);
-const counts = ref<AdminTasksResponse["counts"]>({ total: 0, running: 0, failed: 0, scan: 0, health: 0, pack: 0, upload: 0 });
+const counts = ref<AdminTasksResponse["counts"]>({ total: 0, running: 0, failed: 0, scan: 0, health: 0, pack: 0, upload: 0, metadata: 0 });
 const kindFilter = ref("all");
 const statusFilter = ref("all");
 const cancelingId = ref("");
@@ -99,6 +99,7 @@ function kindLabel(kind: string): string {
   if (kind === "health") return t("健康检查");
   if (kind === "pack") return t("压缩包转换");
   if (kind === "upload") return t("压缩包上传");
+  if (kind === "metadata") return t("元数据刷新");
   return kind;
 }
 

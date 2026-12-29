@@ -49,6 +49,7 @@ let loadSeq = 0;
 const busyId = ref<number | null>(null);
 const healthBusyId = ref<number | null>(null);
 const healthChecking = ref(false);
+const metadataRefreshing = ref(false);
 const failedIcons = ref<Record<number, boolean>>({});
 const selectedGameIds = ref<number[]>([]);
 const batchVisible = ref(false);
@@ -209,6 +210,32 @@ async function submitBatch() {
     ElMessage.error(e?.message || t("批量更新失败"));
   } finally {
     batchSaving.value = false;
+  }
+}
+
+async function refreshAllMetadata() {
+  const ids = selectedGameIds.value.slice();
+  const scope = ids.length
+    ? t("选中的 {n} 个游戏", { n: ids.length })
+    : t("所有已设置来源链接的游戏");
+  try {
+    await ElMessageBox.confirm(
+      t("将按来源链接刷新{scope}的元数据，任务将在后台运行，可在任务中心查看进度。", { scope }),
+      t("批量刷新元数据"),
+      { confirmButtonText: t("开始刷新"), cancelButtonText: t("取消") }
+    );
+  } catch {
+    return;
+  }
+  metadataRefreshing.value = true;
+  try {
+    const body = ids.length ? { ids } : {};
+    await api("/admin/games/metadata/refresh", { method: "POST", body });
+    ElMessage.success(t("已在后台开始刷新元数据，可在任务中心查看进度"));
+  } catch (e: any) {
+    ElMessage.error(e?.message || t("启动元数据刷新任务失败"));
+  } finally {
+    metadataRefreshing.value = false;
   }
 }
 
@@ -605,6 +632,14 @@ defineExpose({ reload: loadGames });
           {{ t("批量操作") }} ({{ selectedGameIds.length }})
         </el-button>
         <el-button :title="t('查看回收站中的游戏并恢复或彻底删除')" @click="openTrash">{{ t("回收站") }}</el-button>
+        <el-button
+          :loading="metadataRefreshing"
+          :title="t('按来源链接批量刷新游戏元数据')"
+          @click="refreshAllMetadata"
+        >
+          <el-icon><Refresh /></el-icon>
+          <span>{{ t("批量刷新元数据") }}</span>
+        </el-button>
         <el-button :loading="healthChecking" :title="t('检查全部游戏的存储可用性')" @click="checkAllHealth">
           <el-icon><Monitor /></el-icon>
           <span>{{ t("全部健康检查") }}</span>

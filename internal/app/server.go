@@ -61,6 +61,8 @@ type App struct {
 	scanJobs               map[string]*gameScanJob
 	healthJobsMu           sync.Mutex
 	healthJobs             map[string]*gameHealthJob
+	metaJobsMu             sync.Mutex
+	metaJobs               map[string]*metadataRefreshJob
 	uploadSessionMu        sync.Mutex
 	uploadSessionLocks     map[string]*uploadSessionLock
 	maintenanceMu          sync.Mutex
@@ -319,6 +321,7 @@ func NewApp(cfg Config, store *Store) (*App, error) {
 		archiveUploadSessions: map[string]*archiveUploadSession{},
 		scanJobs:              map[string]*gameScanJob{},
 		healthJobs:            map[string]*gameHealthJob{},
+		metaJobs:              map[string]*metadataRefreshJob{},
 		metrics:               newMetricsRegistry(),
 	}
 	if cfg.s3Configured() {

@@ -731,7 +731,16 @@ export interface AdminTask {
 
 export interface AdminTasksResponse {
   tasks: AdminTask[];
-  counts: { total: number; running: number; failed: number; scan: number; health: number; pack: number; upload: number };
+  counts: {
+    total: number;
+    running: number;
+    failed: number;
+    scan: number;
+    health: number;
+    pack: number;
+    upload: number;
+    metadata?: number;
+  };
 }
 
 export interface PackJob {

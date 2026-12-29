@@ -53,7 +53,7 @@ func (a *App) handleAdminMetadataFetch(w http.ResponseWriter, r *http.Request, a
 		case errors.Is(err, gamemeta.ErrInvalidURL):
 			writeError(w, 400, "元数据链接无效")
 		case errors.Is(err, gamemeta.ErrUnsupportedSource):
-			writeError(w, 400, "不支持的元数据来源（支持 bgm.tv 和 DLsite 链接）")
+			writeError(w, 400, "不支持的元数据来源（支持 bgm.tv、DLsite、Steam 和 VNDB 链接）")
 		case errors.Is(err, gamemeta.ErrInvalidProxy):
 			writeError(w, 500, "元数据代理配置无效")
 		case errors.Is(err, gamemeta.ErrParseFailed):
