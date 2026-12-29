@@ -32,6 +32,9 @@ type nodeClient interface {
 	PackDelete(ctx context.Context, id string) error
 	PackStream(ctx context.Context, id string) (io.ReadCloser, error)
 	PackDownload(ctx context.Context, id string, offset int64) (io.ReadCloser, int64, error)
+	Write(ctx context.Context, root, path string, offset int64, truncate bool, data []byte) error
+	Delete(ctx context.Context, root, path string) error
+	Move(ctx context.Context, root, from, to string) error
 }
 
 // nodeStorageErr maps protocol/transport failures onto the storage error
@@ -201,7 +204,7 @@ func (c *httpNodeClient) List(ctx context.Context, root, path string) ([]gameDir
 	}
 	entries := make([]gameDirEntry, 0, len(out.Entries))
 	for _, e := range out.Entries {
-		entries = append(entries, gameDirEntry{Name: e.Name, IsDir: e.IsDir})
+		entries = append(entries, gameDirEntry{Name: e.Name, IsDir: e.IsDir, Size: e.Size, ModTime: time.Unix(0, e.ModTime)})
 	}
 	return entries, nil
 }
@@ -301,6 +304,21 @@ func (c *httpNodeClient) PackDownload(ctx context.Context, id string, offset int
 	return resp.Body, parseInt64(resp.Header.Get("X-Rmo-Size")), nil
 }
 
+func (c *httpNodeClient) Write(ctx context.Context, root, path string, offset int64, truncate bool, data []byte) error {
+	req := nodeproto.WriteParams{Root: root, Path: path, Offset: offset, Truncate: truncate, Data: data}
+	return nodeStorageErr(c.callJSON(ctx, http.MethodPost, "/v1/fs/write", nil, req, nil))
+}
+
+func (c *httpNodeClient) Delete(ctx context.Context, root, path string) error {
+	req := nodeproto.DeleteParams{Root: root, Path: path}
+	return nodeStorageErr(c.callJSON(ctx, http.MethodPost, "/v1/fs/delete", nil, req, nil))
+}
+
+func (c *httpNodeClient) Move(ctx context.Context, root, from, to string) error {
+	req := nodeproto.MoveParams{Root: root, From: from, To: to}
+	return nodeStorageErr(c.callJSON(ctx, http.MethodPost, "/v1/fs/move", nil, req, nil))
+}
+
 func parseInt64(s string) int64 {
 	n, _ := strconv.ParseInt(strings.TrimSpace(s), 10, 64)
 	return n
@@ -325,7 +343,7 @@ func (w *wsNodeClient) List(ctx context.Context, root, path string) ([]gameDirEn
 	}
 	entries := make([]gameDirEntry, 0, len(out.Entries))
 	for _, e := range out.Entries {
-		entries = append(entries, gameDirEntry{Name: e.Name, IsDir: e.IsDir})
+		entries = append(entries, gameDirEntry{Name: e.Name, IsDir: e.IsDir, Size: e.Size, ModTime: time.Unix(0, e.ModTime)})
 	}
 	return entries, nil
 }
@@ -402,4 +420,23 @@ func (w *wsNodeClient) PackDownload(ctx context.Context, id string, offset int64
 	return st, meta.Size, nil
 }
 
+func (w *wsNodeClient) Write(ctx context.Context, root, path string, offset int64, truncate bool, data []byte) error {
+	var out struct{}
+	err := w.c.Call(ctx, nodeproto.MethodWrite, nodeproto.WriteParams{Root: root, Path: path, Offset: offset, Truncate: truncate, Data: data}, &out)
+	return nodeStorageErr(err)
+}
+
+func (w *wsNodeClient) Delete(ctx context.Context, root, path string) error {
+	var out struct{}
+	err := w.c.Call(ctx, nodeproto.MethodDelete, nodeproto.DeleteParams{Root: root, Path: path}, &out)
+	return nodeStorageErr(err)
+}
+
+func (w *wsNodeClient) Move(ctx context.Context, root, from, to string) error {
+	var out struct{}
+	err := w.c.Call(ctx, nodeproto.MethodMove, nodeproto.MoveParams{Root: root, From: from, To: to}, &out)
+	return nodeStorageErr(err)
+}
+
 var _ nodeClient = (*httpNodeClient)(nil)
+var _ nodeClient = (*wsNodeClient)(nil)

@@ -267,6 +267,9 @@ func (a *App) buildRemoteGameCandidate(ctx context.Context, target *remoteTarget
 	if rel == "" {
 		dirName = target.backendName
 	}
+	if kind := directArchiveKindForPath(rel); kind != "" {
+		return a.buildRemoteArchiveCandidate(ctx, target, client, rel, kind)
+	}
 	meta, ok := detectGameFS(ctx, newRemoteGameFS(client, target.rootName(), rel, "", target.backendID), dirName)
 	if !ok {
 		return GameCandidate{}, false
@@ -315,6 +318,14 @@ func (a *App) registerRemoteGame(backendID int64, rel string) (Game, GameCandida
 	}
 	webPrefix := webPrefixFromWebRoot(c.WebRoot)
 	rootPath := canonicalRemoteRoot(backendID, rel)
+	storageKind := normalizeStorageKind(c.StorageKind)
+	if c.StorageKind == "" {
+		storageKind = storageKindRemote()
+	}
+	webRoot := canonicalRemoteWebRoot(backendID, rel, webPrefix)
+	if isArchiveStorageKind(storageKind) {
+		webRoot = packPathDisplay(rootPath, webPrefix)
+	}
 	var g Game
 	for i := 0; i < 8; i++ {
 		key := randomGameKey()
@@ -326,12 +337,12 @@ func (a *App) registerRemoteGame(backendID int64, rel string) (Game, GameCandida
 			Name:        c.Name,
 			Engine:      c.Engine,
 			RootPath:    rootPath,
-			WebRoot:     canonicalRemoteWebRoot(backendID, rel, webPrefix),
+			WebRoot:     webRoot,
 			Title:       c.Title,
 			Version:     c.Version,
 			IconPath:    c.IconPath,
 			Enabled:     true,
-			StorageKind: storageKindRemote(),
+			StorageKind: storageKind,
 			BackendID:   backendID,
 			WebPrefix:   webPrefix,
 			CreatedAt:   now(),
@@ -393,7 +404,19 @@ func (a *App) ScanRemoteBackendGames(backendID int64, rel string) ([]GameCandida
 				return nil, nodeStorageErr(err)
 			}
 			for _, entry := range entries {
-				if !entry.IsDir || skipScanDirName(entry.Name) {
+				if !entry.IsDir {
+					if kind := directArchiveKindForPath(entry.Name); kind != "" {
+						fp := joinGameRel(node, entry.Name)
+						if c, ok := a.buildRemoteArchiveCandidate(ctx, target, client, fp, kind); ok {
+							if !seen[c.Path] {
+								seen[c.Path] = true
+								out = append(out, c)
+							}
+						}
+					}
+					continue
+				}
+				if skipScanDirName(entry.Name) {
 					continue
 				}
 				if depth < 2 {
@@ -460,6 +483,8 @@ func remoteSupportsStream(delivery *packDelivery) bool {
 		return true
 	case storageBackendKindSMB:
 		return !delivery.smbLocalTemp
+	case storageBackendKindRemote:
+		return delivery.remote != nil
 	default:
 		return false
 	}

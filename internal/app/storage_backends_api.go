@@ -206,10 +206,6 @@ func (a *App) setDefaultStorageBackend(w http.ResponseWriter, r *http.Request, a
 			writeError(w, 400, "存储后端已停用")
 			return
 		}
-		if normalizeStorageBackendKind(rt.rec.Kind) == storageBackendKindRemote {
-			writeError(w, 400, "远程存储后端暂不支持设为主存储")
-			return
-		}
 	}
 	if err := a.setDefaultStorageBackendID(id); err != nil {
 		writeError(w, 500, "保存主存储后端失败")

@@ -309,6 +309,9 @@ func (a *App) handleAdminGameContentRollback(w http.ResponseWriter, r *http.Requ
 	case storageBackendKindS3:
 		newRoot = canonicalS3Root(ps.bucket, ps.s3FullKey(targetRel))
 		newWebRoot = packPathDisplay(newRoot, webPrefix)
+	case storageBackendKindRemote:
+		newRoot = canonicalRemoteRoot(ps.backendID, targetRel)
+		newWebRoot = packPathDisplay(newRoot, webPrefix)
 	}
 	oldSrc := gameSourceFromGame(g)
 	activeLabel := ""

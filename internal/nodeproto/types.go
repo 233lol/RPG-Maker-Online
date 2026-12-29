@@ -19,6 +19,9 @@ const (
 	MethodPackDelete   = "pack.delete"
 	MethodPackStream   = "pack.stream"
 	MethodPackDownload = "pack.download"
+	MethodWrite        = "fs.write"
+	MethodDelete       = "fs.delete"
+	MethodMove         = "fs.move"
 )
 
 // RPC error codes. Main maps these onto storage errors.
@@ -73,8 +76,10 @@ type Info struct {
 }
 
 type Entry struct {
-	Name  string `json:"name"`
-	IsDir bool   `json:"is_dir"`
+	Name    string `json:"name"`
+	IsDir   bool   `json:"is_dir"`
+	Size    int64  `json:"size,omitempty"`
+	ModTime int64  `json:"mod_time,omitempty"`
 }
 
 type FileMeta struct {
@@ -105,6 +110,25 @@ type ReadParams struct {
 
 type ReadResult struct {
 	Data []byte `json:"data"`
+}
+
+type WriteParams struct {
+	Root     string `json:"root"`
+	Path     string `json:"path"`
+	Offset   int64  `json:"offset,omitempty"`
+	Truncate bool   `json:"truncate,omitempty"`
+	Data     []byte `json:"data"`
+}
+
+type DeleteParams struct {
+	Root string `json:"root"`
+	Path string `json:"path"`
+}
+
+type MoveParams struct {
+	Root string `json:"root"`
+	From string `json:"from"`
+	To   string `json:"to"`
 }
 
 type OpenParams struct {

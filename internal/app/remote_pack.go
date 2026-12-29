@@ -1,6 +1,7 @@
 package app
 
 import (
+	"bytes"
 	"context"
 	"errors"
 	"fmt"
@@ -203,10 +204,124 @@ func (a *App) newRemotePackSink(ctx context.Context, delivery *packDelivery, bui
 		return newLocalPackSink(buildPath)
 	case storageBackendKindSMB:
 		return newSMBPackSink(ctx, delivery)
+	case storageBackendKindRemote:
+		if delivery.remote == nil {
+			return nil, errors.New("远程打包目标缺少存储节点配置")
+		}
+		client, err := delivery.remote.client(a)
+		if err != nil {
+			return nil, err
+		}
+		return newRemoteNodePackSink(ctx, a, client, delivery), nil
 	default:
 		return nil, fmt.Errorf("打包目标 %s 不支持直接写入", delivery.kind)
 	}
 }
+
+// remoteNodePackSink streams bytes into a staging file on a remote storage
+// node using bounded chunked writes, then atomically moves it into place.
+type remoteNodePackSink struct {
+	ctx       context.Context
+	client    nodeClient
+	app       *App
+	target    *remoteTarget
+	root      string
+	tmpKey    string
+	finalKey  string
+	buf       bytes.Buffer
+	written   int64
+	started   bool
+	closed    bool
+	committed bool
+}
+
+func newRemoteNodePackSink(ctx context.Context, app *App, client nodeClient, delivery *packDelivery) *remoteNodePackSink {
+	return &remoteNodePackSink{
+		ctx: ctx, client: client, app: app, target: delivery.remote, root: delivery.remote.rootName(),
+		tmpKey: delivery.remoteKey + ".tmp", finalKey: delivery.remoteKey,
+	}
+}
+
+func (s *remoteNodePackSink) flush() error {
+	if s.buf.Len() == 0 {
+		return nil
+	}
+	data := append([]byte(nil), s.buf.Bytes()...)
+	if err := s.client.Write(s.ctx, s.root, s.tmpKey, s.written, !s.started, data); err != nil {
+		return err
+	}
+	s.started = true
+	s.written += int64(len(data))
+	s.buf.Reset()
+	return nil
+}
+
+func (s *remoteNodePackSink) Write(p []byte) (int, error) {
+	const chunkSize = 512 << 10
+	n, err := s.buf.Write(p)
+	if err != nil {
+		return n, err
+	}
+	for s.buf.Len() >= chunkSize {
+		if err := s.flush(); err != nil {
+			return n, err
+		}
+	}
+	return n, nil
+}
+
+func (s *remoteNodePackSink) PatchHeader(header []byte) error {
+	if len(header) != packHeaderSize {
+		return fmt.Errorf("压缩包文件头长度无效（%d）", len(header))
+	}
+	if err := s.flush(); err != nil {
+		return err
+	}
+	if err := s.client.Write(s.ctx, s.root, s.tmpKey, 0, false, header); err != nil {
+		return err
+	}
+	s.closed = true
+	return nil
+}
+
+func (s *remoteNodePackSink) Finalize() error {
+	if s.closed {
+		return nil
+	}
+	if err := s.flush(); err != nil {
+		return err
+	}
+	s.closed = true
+	return nil
+}
+
+func (s *remoteNodePackSink) PackSource() packSource {
+	return newRemotePackSource(s.target, s.client, s.root, s.tmpKey)
+}
+
+func (s *remoteNodePackSink) Commit(ctx context.Context) error {
+	if !s.closed {
+		if err := s.Finalize(); err != nil {
+			return err
+		}
+	}
+	if err := s.client.Move(ctx, s.root, s.tmpKey, s.finalKey); err != nil {
+		return fmt.Errorf("提交压缩包到存储节点失败：%w", nodeStorageErr(err))
+	}
+	s.committed = true
+	return nil
+}
+
+func (s *remoteNodePackSink) Abort() {
+	if s.committed {
+		return
+	}
+	rmCtx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+	defer cancel()
+	_ = s.client.Delete(rmCtx, s.root, s.tmpKey)
+}
+
+func (s *remoteNodePackSink) PackPath() string { return s.finalKey }
 
 // chooseRemotePackMode implements the automatic transfer-mode selection:
 // targets that accept direct random-access writes use streaming; S3 and
@@ -515,6 +630,10 @@ func (a *App) runRemoteCachedPack(ctx context.Context, g Game, job *packJob, cli
 		if err := a.deliverRemoteCachedToSMB(ctx, g, client, jobID, delivery, &st); err != nil {
 			return nodeproto.PackJob{}, err
 		}
+	case storageBackendKindRemote:
+		if err := a.deliverRemoteCachedToRemote(ctx, g, client, jobID, delivery, &st); err != nil {
+			return nodeproto.PackJob{}, err
+		}
 	case storageBackendKindLocal:
 		sink, err := newLocalPackSink(buildPath)
 		if err != nil {
@@ -553,6 +672,74 @@ func (a *App) runRemoteCachedPack(ctx context.Context, g Game, job *packJob, cli
 		return nodeproto.PackJob{}, fmt.Errorf("打包目标 %s 不支持后端缓存传输", delivery.kind)
 	}
 	return st, nil
+}
+
+func (a *App) deliverRemoteCachedToRemote(ctx context.Context, g Game, srcClient nodeClient, jobID string, delivery *packDelivery, st *nodeproto.PackJob) error {
+	if delivery.remote == nil {
+		return errors.New("远程打包目标缺少存储节点配置")
+	}
+	targetClient, err := delivery.remote.client(a)
+	if err != nil {
+		return err
+	}
+	rc, total, err := srcClient.PackDownload(ctx, jobID, 0)
+	if err != nil {
+		return fmt.Errorf("下载存储节点打包缓存失败：%w", err)
+	}
+	if total > 0 && total != st.Size {
+		_ = rc.Close()
+		return fmt.Errorf("存储节点打包缓存大小不一致（%d/%d）", total, st.Size)
+	}
+	root := delivery.remote.rootName()
+	tmpKey := delivery.remoteKey + ".tmp"
+	cleanup := func() {
+		rmCtx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+		defer cancel()
+		_ = targetClient.Delete(rmCtx, root, tmpKey)
+	}
+	written, upErr := writeRemoteStream(ctx, targetClient, root, tmpKey, rc)
+	_ = rc.Close()
+	if upErr != nil {
+		cleanup()
+		return fmt.Errorf("上传压缩包到存储节点失败：%w", nodeStorageErr(upErr))
+	}
+	if st.Size > 0 && written != st.Size {
+		cleanup()
+		return fmt.Errorf("上传压缩包到存储节点大小不一致（期望 %d，实际 %d）", st.Size, written)
+	}
+	verifyCtx, verifyCancel := context.WithTimeout(ctx, 2*time.Minute)
+	defer verifyCancel()
+	src := newRemotePackSource(delivery.remote, targetClient, root, tmpKey)
+	idx, verifyErr := loadPackIndexUncached(verifyCtx, src)
+	if verifyErr != nil {
+		cleanup()
+		return fmt.Errorf("核对上传压缩包失败：%w", verifyErr)
+	}
+	if st.Files > 0 && len(idx.Entries) != st.Files {
+		cleanup()
+		return fmt.Errorf("远端条目数不一致（期望 %d，实际 %d）", st.Files, len(idx.Entries))
+	}
+	var remoteTotal int64
+	for i := range idx.Entries {
+		remoteTotal += idx.Entries[i].Size
+	}
+	if st.TotalBytes > 0 && remoteTotal != st.TotalBytes {
+		cleanup()
+		return fmt.Errorf("远端总大小不一致（期望 %d，实际 %d）", st.TotalBytes, remoteTotal)
+	}
+	if _, ok := detectGameFS(verifyCtx, newPackGameFS(src, a.packCache, "", int64(localPackCacheFileLimit)), path.Base(delivery.remoteKey)); !ok {
+		cleanup()
+		return errors.New("上传的文件不是可识别的游戏压缩包")
+	}
+	if err := targetClient.Move(verifyCtx, root, tmpKey, delivery.remoteKey); err != nil {
+		cleanup()
+		return fmt.Errorf("提交压缩包到存储节点失败：%w", nodeStorageErr(err))
+	}
+	webRoot := packPathDisplay(delivery.rootPath, st.WebPrefix)
+	if err := a.store.SwitchGameStorageArchiveBackend(g.ID, delivery.backendID, storageKindPack(), delivery.rootPath, webRoot, st.WebPrefix); err != nil {
+		return fmt.Errorf("保存存储切换失败：%w", err)
+	}
+	return nil
 }
 
 func (a *App) deliverRemoteCachedToS3(ctx context.Context, g Game, client nodeClient, jobID string, delivery *packDelivery, st *nodeproto.PackJob) error {

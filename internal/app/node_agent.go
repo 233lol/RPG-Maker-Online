@@ -332,6 +332,94 @@ func nodeErr(err error) error {
 	return nodeproto.Errorf(nodeproto.CodeInternal, "%v", err)
 }
 
+func nodeRelPath(rootPath, rel string, allowRoot bool) (string, error) {
+	clean, ok := cleanGameRel(rel)
+	if !ok || (!allowRoot && clean == "") {
+		return "", nodeproto.Errorf(nodeproto.CodeInvalid, "路径无效")
+	}
+	if clean == "" {
+		return rootPath, nil
+	}
+	return filepath.Join(rootPath, filepath.FromSlash(clean)), nil
+}
+
+func nodeWriteFile(rootPath, rel string, offset int64, truncate bool, data []byte) error {
+	abs, err := nodeRelPath(rootPath, rel, false)
+	if err != nil {
+		return err
+	}
+	if offset < 0 {
+		return nodeproto.Errorf(nodeproto.CodeInvalid, "写入偏移无效")
+	}
+	if err := os.MkdirAll(filepath.Dir(abs), 0o755); err != nil {
+		return nodeErr(fmt.Errorf("%w: %v", errStorageUnavailable, err))
+	}
+	flags := os.O_CREATE | os.O_WRONLY
+	if truncate {
+		flags |= os.O_TRUNC
+	}
+	f, err := os.OpenFile(abs, flags, 0o644)
+	if err != nil {
+		return nodeErr(fmt.Errorf("%w: %v", errStorageUnavailable, err))
+	}
+	_, werr := f.WriteAt(data, offset)
+	cerr := f.Close()
+	if werr != nil {
+		return nodeErr(fmt.Errorf("%w: %v", errStorageUnavailable, werr))
+	}
+	if cerr != nil {
+		return nodeErr(fmt.Errorf("%w: %v", errStorageUnavailable, cerr))
+	}
+	return nil
+}
+
+func nodeDeletePath(rootPath, rel string) error {
+	abs, err := nodeRelPath(rootPath, rel, false)
+	if err != nil {
+		return err
+	}
+	if _, err := os.Lstat(abs); err != nil {
+		if os.IsNotExist(err) {
+			return nodeproto.Errorf(nodeproto.CodeNotFound, "文件或目录不存在")
+		}
+		return nodeErr(fmt.Errorf("%w: %v", errStorageUnavailable, err))
+	}
+	if err := os.RemoveAll(abs); err != nil {
+		return nodeErr(fmt.Errorf("%w: %v", errStorageUnavailable, err))
+	}
+	return nil
+}
+
+func nodeMovePath(rootPath, from, to string) error {
+	src, err := nodeRelPath(rootPath, from, false)
+	if err != nil {
+		return err
+	}
+	dst, err := nodeRelPath(rootPath, to, false)
+	if err != nil {
+		return err
+	}
+	if src == dst {
+		return nodeproto.Errorf(nodeproto.CodeInvalid, "源路径和目标路径相同")
+	}
+	if strings.HasPrefix(dst, src+string(os.PathSeparator)) {
+		return nodeproto.Errorf(nodeproto.CodeInvalid, "不能移动到自身或其子目录")
+	}
+	if _, err := os.Lstat(src); err != nil {
+		if os.IsNotExist(err) {
+			return nodeproto.Errorf(nodeproto.CodeNotFound, "源文件或目录不存在")
+		}
+		return nodeErr(fmt.Errorf("%w: %v", errStorageUnavailable, err))
+	}
+	if err := os.MkdirAll(filepath.Dir(dst), 0o755); err != nil {
+		return nodeErr(fmt.Errorf("%w: %v", errStorageUnavailable, err))
+	}
+	if err := os.Rename(src, dst); err != nil {
+		return nodeErr(fmt.Errorf("%w: %v", errStorageUnavailable, err))
+	}
+	return nil
+}
+
 func (a *nodeAgent) Unary(ctx context.Context, method string, params json.RawMessage) (any, error) {
 	switch method {
 	case nodeproto.MethodInfo:
@@ -351,7 +439,12 @@ func (a *nodeAgent) Unary(ctx context.Context, method string, params json.RawMes
 		}
 		out := nodeproto.ListResult{Entries: make([]nodeproto.Entry, 0, len(entries))}
 		for _, e := range entries {
-			out.Entries = append(out.Entries, nodeproto.Entry{Name: e.Name, IsDir: e.IsDir})
+			entry := nodeproto.Entry{Name: e.Name, IsDir: e.IsDir}
+			if info, err := fs.Stat(ctx, joinGameRel(p.Path, e.Name)); err == nil {
+				entry.Size = info.Size
+				entry.ModTime = info.ModTime.UnixNano()
+			}
+			out.Entries = append(out.Entries, entry)
 		}
 		return out, nil
 	case nodeproto.MethodStat:
@@ -382,6 +475,45 @@ func (a *nodeAgent) Unary(ctx context.Context, method string, params json.RawMes
 			return nil, nodeErr(err)
 		}
 		return nodeproto.ReadResult{Data: data}, nil
+	case nodeproto.MethodWrite:
+		var p nodeproto.WriteParams
+		if err := json.Unmarshal(params, &p); err != nil {
+			return nil, nodeproto.Errorf(nodeproto.CodeInvalid, "请求格式错误")
+		}
+		_, rootPath, _, err := a.resolveRoot(p.Root)
+		if err != nil {
+			return nil, err
+		}
+		if err := nodeWriteFile(rootPath, p.Path, p.Offset, p.Truncate, p.Data); err != nil {
+			return nil, err
+		}
+		return struct{}{}, nil
+	case nodeproto.MethodDelete:
+		var p nodeproto.DeleteParams
+		if err := json.Unmarshal(params, &p); err != nil {
+			return nil, nodeproto.Errorf(nodeproto.CodeInvalid, "请求格式错误")
+		}
+		_, rootPath, _, err := a.resolveRoot(p.Root)
+		if err != nil {
+			return nil, err
+		}
+		if err := nodeDeletePath(rootPath, p.Path); err != nil {
+			return nil, err
+		}
+		return struct{}{}, nil
+	case nodeproto.MethodMove:
+		var p nodeproto.MoveParams
+		if err := json.Unmarshal(params, &p); err != nil {
+			return nil, nodeproto.Errorf(nodeproto.CodeInvalid, "请求格式错误")
+		}
+		_, rootPath, _, err := a.resolveRoot(p.Root)
+		if err != nil {
+			return nil, err
+		}
+		if err := nodeMovePath(rootPath, p.From, p.To); err != nil {
+			return nil, err
+		}
+		return struct{}{}, nil
 	case nodeproto.MethodPackStart:
 		var p nodeproto.PackRequest
 		if err := json.Unmarshal(params, &p); err != nil {
@@ -567,6 +699,48 @@ func (a *nodeAgent) httpHandler() http.Handler {
 		}
 		w.WriteHeader(http.StatusOK)
 		_, _ = io.Copy(w, body)
+	})
+	handle("/v1/fs/write", func(w http.ResponseWriter, r *http.Request) {
+		if r.Method != http.MethodPost {
+			writeNodeHTTPError(w, http.StatusMethodNotAllowed, nodeproto.Errorf(nodeproto.CodeInvalid, "method not allowed"))
+			return
+		}
+		var req nodeproto.WriteParams
+		if err := json.NewDecoder(io.LimitReader(r.Body, 16<<20)).Decode(&req); err != nil {
+			writeNodeHTTPError(w, http.StatusBadRequest, nodeproto.Errorf(nodeproto.CodeInvalid, "请求格式错误"))
+			return
+		}
+		raw, _ := json.Marshal(req)
+		res, err := a.Unary(r.Context(), nodeproto.MethodWrite, raw)
+		writeNodeHTTPJSON(w, res, err)
+	})
+	handle("/v1/fs/delete", func(w http.ResponseWriter, r *http.Request) {
+		if r.Method != http.MethodPost {
+			writeNodeHTTPError(w, http.StatusMethodNotAllowed, nodeproto.Errorf(nodeproto.CodeInvalid, "method not allowed"))
+			return
+		}
+		var req nodeproto.DeleteParams
+		if err := json.NewDecoder(io.LimitReader(r.Body, 1<<20)).Decode(&req); err != nil {
+			writeNodeHTTPError(w, http.StatusBadRequest, nodeproto.Errorf(nodeproto.CodeInvalid, "请求格式错误"))
+			return
+		}
+		raw, _ := json.Marshal(req)
+		res, err := a.Unary(r.Context(), nodeproto.MethodDelete, raw)
+		writeNodeHTTPJSON(w, res, err)
+	})
+	handle("/v1/fs/move", func(w http.ResponseWriter, r *http.Request) {
+		if r.Method != http.MethodPost {
+			writeNodeHTTPError(w, http.StatusMethodNotAllowed, nodeproto.Errorf(nodeproto.CodeInvalid, "method not allowed"))
+			return
+		}
+		var req nodeproto.MoveParams
+		if err := json.NewDecoder(io.LimitReader(r.Body, 1<<20)).Decode(&req); err != nil {
+			writeNodeHTTPError(w, http.StatusBadRequest, nodeproto.Errorf(nodeproto.CodeInvalid, "请求格式错误"))
+			return
+		}
+		raw, _ := json.Marshal(req)
+		res, err := a.Unary(r.Context(), nodeproto.MethodMove, raw)
+		writeNodeHTTPJSON(w, res, err)
 	})
 	handle("/v1/pack/start", func(w http.ResponseWriter, r *http.Request) {
 		if r.Method != http.MethodPost {

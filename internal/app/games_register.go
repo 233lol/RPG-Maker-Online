@@ -67,8 +67,8 @@ func (a *App) RegisterGameWithBackend(dir string, backendID int64) (Game, GameCa
 	}
 	if strings.HasPrefix(low, "remote://") {
 		refID, rel, ok := parseRemoteRef(trimmed)
-		if !ok || directArchiveKindForPath(rel) != "" {
-			return Game{}, GameCandidate{}, errors.New("无效的远程存储地址（仅支持游戏目录）")
+		if !ok || rel == "" {
+			return Game{}, GameCandidate{}, errors.New("无效的远程存储地址")
 		}
 		if backendID > 0 && backendID != refID {
 			return Game{}, GameCandidate{}, errors.New("远程存储地址与所选存储后端不匹配")
@@ -477,6 +477,34 @@ func (a *App) RefreshGame(id int64) (Game, error) {
 			}
 			webPrefix = meta.WebPrefix
 			absWeb = packPathDisplay(canonicalSMBRoot(refID, rel), webPrefix)
+		} else if isRemoteRootPath(g.RootPath) {
+			refID, rel, refOK := parseRemoteRef(g.RootPath)
+			if !refOK || rel == "" {
+				return g, errors.New("远程压缩包地址无效")
+			}
+			if g.BackendID > 0 && g.BackendID != refID {
+				return g, fmt.Errorf("%w: remote backend mismatch", errStorageUnavailable)
+			}
+			target, resolveErr := a.resolveRemoteTarget(refID)
+			if resolveErr != nil {
+				return g, resolveErr
+			}
+			client, clientErr := target.client(a)
+			if clientErr != nil {
+				return g, clientErr
+			}
+			ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+			defer cancel()
+			src := newRemotePackSource(target, client, target.rootName(), rel)
+			found, err := detectArchive(ctx, src, path.Base(rel))
+			if err != nil {
+				return g, err
+			}
+			if !found {
+				return g, errors.New("远程存储节点上已找不到可识别的游戏压缩包")
+			}
+			webPrefix = meta.WebPrefix
+			absWeb = packPathDisplay(canonicalRemoteRoot(refID, rel), webPrefix)
 		} else {
 			root, err := canonicalPath(g.RootPath)
 			if err != nil {

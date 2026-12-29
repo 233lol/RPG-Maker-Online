@@ -180,6 +180,9 @@ func (a *App) handleAdminReplaceGameContent(w http.ResponseWriter, r *http.Reque
 	case storageBackendKindS3:
 		newRoot = canonicalS3Root(ps.bucket, ps.s3FullKey(targetRel))
 		newWebRoot = packPathDisplay(newRoot, webPrefix)
+	case storageBackendKindRemote:
+		newRoot = canonicalRemoteRoot(ps.backendID, targetRel)
+		newWebRoot = packPathDisplay(newRoot, webPrefix)
 	}
 	oldSrc := gameSourceFromGame(g)
 	activeLabel := ""
@@ -330,6 +333,24 @@ func (a *App) deliverReplacePack(ctx context.Context, ps *primaryStorage, localF
 		if err := ps.smb.svc.Rename(ctx, tmpRel, targetRel); err != nil {
 			_ = ps.smb.svc.Remove(context.Background(), tmpRel)
 			return classifySMBError(err)
+		}
+		return nil
+	case storageBackendKindRemote:
+		client, root, err := ps.remoteClient()
+		if err != nil {
+			return err
+		}
+		tmpRel := targetRel + ".replace.tmp"
+		if _, err := f.Seek(0, io.SeekStart); err != nil {
+			return err
+		}
+		if _, err := writeRemoteStream(ctx, client, root, tmpRel, f); err != nil {
+			_ = client.Delete(context.Background(), root, tmpRel)
+			return nodeStorageErr(err)
+		}
+		if err := client.Move(ctx, root, tmpRel, targetRel); err != nil {
+			_ = client.Delete(context.Background(), root, tmpRel)
+			return nodeStorageErr(err)
 		}
 		return nil
 	default:

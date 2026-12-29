@@ -173,6 +173,9 @@ type packDelivery struct {
 	s3           *s3Target
 	s3Bucket     string
 	s3Key        string
+	remote       *remoteTarget
+	remoteRoot   string
+	remoteKey    string
 
 	rootPath    string
 	displayPath string
@@ -192,7 +195,17 @@ func (a *App) resolvePackDelivery(g Game) (*packDelivery, error) {
 		}
 		switch normalizeStorageBackendKind(rt.rec.Kind) {
 		case storageBackendKindRemote:
-			return nil, errors.New("远程存储后端暂不支持作为打包目标")
+			target, err := a.resolveRemoteTarget(rt.rec.ID)
+			if err != nil {
+				return nil, err
+			}
+			key := g.Key + ".rmopk"
+			rootURL := canonicalRemoteRoot(target.backendID, key)
+			return &packDelivery{
+				kind: storageBackendKindRemote, backendID: target.backendID, backendKind: storageBackendKindRemote,
+				backendName: target.backendName, remote: target, remoteRoot: target.rootName(), remoteKey: key,
+				rootPath: rootURL, displayPath: rootURL,
+			}, nil
 		case storageBackendKindLocal:
 			target, err := a.resolveLocalBackendTarget(rt.rec.ID)
 			if err != nil {
@@ -415,6 +428,25 @@ func (a *App) existingPackDelivery(g Game) (*packDelivery, error) {
 		return &packDelivery{
 			kind: storageBackendKindSMB, backendID: target.backendID, backendKind: storageBackendKindSMB,
 			backendName: target.backendName, smb: target, smbKey: rel, smbLocalTemp: smbLocalTemp,
+			rootPath: rootURL, displayPath: rootURL,
+		}, nil
+	}
+	if isRemoteRootPath(root) {
+		refID, rel, ok := parseRemoteRef(root)
+		if !ok || rel == "" {
+			return nil, errors.New("远程压缩包地址无效")
+		}
+		if g.BackendID > 0 && g.BackendID != refID {
+			return nil, fmt.Errorf("%w: remote backend mismatch", errStorageUnavailable)
+		}
+		target, err := a.resolveRemoteTarget(refID)
+		if err != nil {
+			return nil, err
+		}
+		rootURL := canonicalRemoteRoot(refID, rel)
+		return &packDelivery{
+			kind: storageBackendKindRemote, backendID: target.backendID, backendKind: storageBackendKindRemote,
+			backendName: target.backendName, remote: target, remoteRoot: target.rootName(), remoteKey: rel,
 			rootPath: rootURL, displayPath: rootURL,
 		}, nil
 	}
@@ -776,6 +808,15 @@ func (a *App) runPackJob(job *packJob, g Game, admin User, ip, buildPath string,
 			fail(err)
 			return
 		}
+	case storageBackendKindRemote:
+		if err := a.deliverPackToRemote(ctx, g, delivery, buildPath, res); err != nil {
+			if errors.Is(ctx.Err(), context.Canceled) {
+				markCanceled()
+				return
+			}
+			fail(err)
+			return
+		}
 	default:
 		webRoot := res.WebRoot
 		if err := a.store.SwitchGameStorageArchiveBackend(g.ID, delivery.backendID, storageKindPack(), delivery.localPath, webRoot, res.WebPrefix); err != nil {
@@ -881,6 +922,76 @@ func (a *App) deliverPackToSMB(ctx context.Context, g Game, d *packDelivery, loc
 		return fmt.Errorf("上传压缩包 %s 失败：%w", d.smbKey, uploadErr)
 	}
 	return a.finishSMBPackDelivery(ctx, g, d, res, size)
+}
+
+// deliverPackToRemote uploads a locally built .rmopk to a storage node's
+// staging path, verifies its index, then atomically renames it into place.
+func (a *App) deliverPackToRemote(ctx context.Context, g Game, d *packDelivery, localPath string, res packBuildResult) error {
+	f, err := os.Open(localPath)
+	if err != nil {
+		return fmt.Errorf("读取本地压缩包失败：%w", err)
+	}
+	st, err := f.Stat()
+	if err != nil || !st.Mode().IsRegular() {
+		f.Close()
+		return errors.New("压缩包文件不存在或不是普通文件")
+	}
+	size := st.Size()
+	client, err := d.remote.client(a)
+	if err != nil {
+		f.Close()
+		return err
+	}
+	root := d.remote.rootName()
+	tmpKey := d.remoteKey + ".tmp"
+	cleanup := func() {
+		rmCtx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+		defer cancel()
+		_ = client.Delete(rmCtx, root, tmpKey)
+	}
+	written, uploadErr := writeRemoteStream(ctx, client, root, tmpKey, f)
+	f.Close()
+	if uploadErr != nil {
+		cleanup()
+		return fmt.Errorf("上传压缩包到存储节点 %s 失败：%w", d.remote.cfg.NodeID, nodeStorageErr(uploadErr))
+	}
+	if written != size {
+		cleanup()
+		return fmt.Errorf("上传压缩包到存储节点大小不一致（本地 %d，远端 %d）", size, written)
+	}
+	verifyCtx, verifyCancel := context.WithTimeout(ctx, 2*time.Minute)
+	defer verifyCancel()
+	src := newRemotePackSource(d.remote, client, root, tmpKey)
+	idx, verifyErr := loadPackIndexUncached(verifyCtx, src)
+	if verifyErr != nil {
+		cleanup()
+		return fmt.Errorf("核对上传压缩包失败：%w", verifyErr)
+	}
+	if len(idx.Entries) != res.Files {
+		cleanup()
+		return fmt.Errorf("核对上传压缩包失败：远端条目数不一致（本地 %d，远端 %d）", res.Files, len(idx.Entries))
+	}
+	var remoteTotal int64
+	for i := range idx.Entries {
+		remoteTotal += idx.Entries[i].Size
+	}
+	if remoteTotal != res.TotalBytes {
+		cleanup()
+		return fmt.Errorf("核对上传压缩包失败：远端总大小不一致（本地 %d，远端 %d）", res.TotalBytes, remoteTotal)
+	}
+	if _, ok := detectGameFS(ctx, newPackGameFS(src, a.packCache, "", int64(localPackCacheFileLimit)), path.Base(d.remoteKey)); !ok {
+		cleanup()
+		return errors.New("核对上传压缩包失败：上传的文件不是可识别的游戏压缩包")
+	}
+	if err := client.Move(verifyCtx, root, tmpKey, d.remoteKey); err != nil {
+		cleanup()
+		return fmt.Errorf("提交压缩包到存储节点失败：%w", nodeStorageErr(err))
+	}
+	webRoot := packPathDisplay(d.rootPath, res.WebPrefix)
+	if err := a.store.SwitchGameStorageArchiveBackend(g.ID, d.backendID, storageKindPack(), d.rootPath, webRoot, res.WebPrefix); err != nil {
+		return fmt.Errorf("保存存储切换失败：%w", err)
+	}
+	return nil
 }
 
 func (a *App) verifySMBPackDelivery(ctx context.Context, d *packDelivery, res packBuildResult, expectedSize int64) error {

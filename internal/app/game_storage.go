@@ -23,8 +23,10 @@ type gameFileInfo struct {
 
 // gameDirEntry is one direct child of a directory listing.
 type gameDirEntry struct {
-	Name  string
-	IsDir bool
+	Name    string
+	IsDir   bool
+	Size    int64
+	ModTime time.Time
 }
 
 var (
@@ -457,7 +459,7 @@ func gameStorageIdentity(g Game) string {
 		return fmt.Sprintf("remote|%d|%s|%s", g.BackendID, g.RootPath, g.WebPrefix)
 	}
 	if isArchiveStorageKind(kind) {
-		if isPackRootPath(g.RootPath) || isSMBRootPath(g.RootPath) {
+		if isPackRootPath(g.RootPath) || isSMBRootPath(g.RootPath) || isRemoteRootPath(g.RootPath) {
 			return fmt.Sprintf("%s|%d|%s|%s", kind, g.BackendID, g.RootPath, g.WebPrefix)
 		}
 		if st, err := os.Stat(g.RootPath); err == nil && st.Mode().IsRegular() {
@@ -513,6 +515,29 @@ func (a *App) gameStorageFor(g Game) (gameFS, error) {
 			}
 			fileLimit = int64(localPackCacheFileLimit)
 			src := newSMBPackSource(target.svc, rel)
+			return newArchiveGameFSForKind(kind, src, a.packCache, webPrefix, fileLimit), nil
+		}
+		if isRemoteRootPath(root) {
+			refID, rel, ok := parseRemoteRef(root)
+			if !ok || rel == "" {
+				return nil, errGameFileNotFound
+			}
+			if g.BackendID > 0 && g.BackendID != refID {
+				return nil, errStorageUnavailable
+			}
+			target, err := a.resolveRemoteTarget(refID)
+			if err != nil {
+				return nil, err
+			}
+			client, err := target.client(a)
+			if err != nil {
+				return nil, err
+			}
+			fileLimit = int64(localPackCacheFileLimit)
+			if limit := a.cfg.s3CacheEntryLimit(); limit > 0 && limit < fileLimit {
+				fileLimit = limit
+			}
+			src := newRemotePackSource(target, client, target.rootName(), rel)
 			return newArchiveGameFSForKind(kind, src, a.packCache, webPrefix, fileLimit), nil
 		}
 		if st, err := os.Stat(root); err != nil || !st.Mode().IsRegular() {

@@ -241,7 +241,7 @@ async function checkBackend(row: StorageBackendView) {
             :key="b.id"
             :label="`${b.name} · ${kindLabel(b.kind)}`"
             :value="b.id"
-            :disabled="!b.enabled || b.kind === 'remote'"
+            :disabled="!b.enabled"
           />
         </el-select>
       </div>

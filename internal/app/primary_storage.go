@@ -52,6 +52,8 @@ type primaryStorage struct {
 	prefix    string // S3 backend prefix
 	smb       *smbTarget
 	s3        *s3Target
+	app       *App
+	remote    *remoteTarget
 }
 
 func (a *App) resolvePrimaryStorage() (*primaryStorage, error) {
@@ -86,6 +88,13 @@ func (a *App) resolvePrimaryStorage() (*primaryStorage, error) {
 			return nil, err
 		}
 		ps.bucket, ps.prefix, ps.s3 = target.bucket, normalizeObjectPrefix(target.defaultPrefix), target
+	case storageBackendKindRemote:
+		target, err := a.resolveRemoteTarget(id)
+		if err != nil {
+			return nil, err
+		}
+		ps.remote = target
+		ps.app = a
 	default:
 		return nil, errStorageBackendNotFound
 	}
@@ -112,6 +121,17 @@ func (ps *primaryStorage) localAbs(rel string) (string, error) {
 		return "", errors.New("路径必须位于主存储后端根目录内")
 	}
 	return abs, nil
+}
+
+func (ps *primaryStorage) remoteClient() (nodeClient, string, error) {
+	if ps.remote == nil || ps.app == nil {
+		return nil, "", errStorageUnavailable
+	}
+	client, err := ps.remote.client(ps.app)
+	if err != nil {
+		return nil, "", err
+	}
+	return client, ps.remote.rootName(), nil
 }
 
 func (ps *primaryStorage) s3FullKey(rel string) string {
@@ -180,6 +200,16 @@ func (ps *primaryStorage) readFile(ctx context.Context, rel string, limit int64)
 				return nil, errGameFileNotFound
 			}
 			return nil, classifySMBError(err)
+		}
+		return data, nil
+	case storageBackendKindRemote:
+		client, root, err := ps.remoteClient()
+		if err != nil {
+			return nil, err
+		}
+		data, err := client.ReadFile(ctx, root, clean, limit)
+		if err != nil {
+			return nil, nodeStorageErr(err)
 		}
 		return data, nil
 	default:
@@ -258,6 +288,20 @@ func (ps *primaryStorage) writeFile(ctx context.Context, rel string, data []byte
 			return classifySMBError(err)
 		}
 		return nil
+	case storageBackendKindRemote:
+		client, root, err := ps.remoteClient()
+		if err != nil {
+			return err
+		}
+		tmpRel := clean + ".rmo-tmp-" + randomToken(6)
+		if err := writeRemoteBytes(ctx, client, root, tmpRel, data); err != nil {
+			return nodeStorageErr(err)
+		}
+		if err := client.Move(ctx, root, tmpRel, clean); err != nil {
+			_ = client.Delete(context.Background(), root, tmpRel)
+			return nodeStorageErr(err)
+		}
+		return nil
 	default:
 		key := ps.s3FullKey(clean)
 		if err := ps.s3.svc.Upload(ctx, ps.bucket, key, bytes.NewReader(data), int64(len(data))); err != nil {
@@ -291,6 +335,28 @@ func (ps *primaryStorage) exists(ctx context.Context, rel string) (bool, error) 
 			return false, nil
 		}
 		return false, classifySMBError(err)
+	case storageBackendKindRemote:
+		client, root, err := ps.remoteClient()
+		if err != nil {
+			return false, err
+		}
+		clean, err := ps.cleanRel(rel)
+		if err != nil {
+			return false, err
+		}
+		if clean == "" {
+			_, err := client.List(ctx, root, "")
+			return err == nil, nodeStorageErr(err)
+		}
+		if _, err = client.Stat(ctx, root, clean); err == nil {
+			return true, nil
+		} else if _, lerr := client.List(ctx, root, clean); lerr == nil {
+			return true, nil
+		} else if storageErrorIsNotFound(nodeStorageErr(err)) && storageErrorIsNotFound(nodeStorageErr(lerr)) {
+			return false, nil
+		} else {
+			return false, nodeStorageErr(err)
+		}
 	default:
 		objs, err := ps.s3ObjectsAt(ctx, rel)
 		if err != nil {
@@ -372,6 +438,29 @@ func (ps *primaryStorage) list(ctx context.Context, rel string) ([]PrimaryStorag
 			}
 			entries = append(entries, entry)
 		}
+	case storageBackendKindRemote:
+		client, root, err := ps.remoteClient()
+		if err != nil {
+			return nil, err
+		}
+		clean, err := ps.cleanRel(rel)
+		if err != nil {
+			return nil, err
+		}
+		list, err := client.List(ctx, root, clean)
+		if err != nil {
+			mapped := nodeStorageErr(err)
+			if storageErrorIsNotFound(mapped) {
+				return nil, errors.New("目录不存在")
+			}
+			return nil, mapped
+		}
+		for _, e := range list {
+			entries = append(entries, PrimaryStorageEntry{
+				Name: e.Name, Path: joinGameRel(clean, e.Name), IsDir: e.IsDir, Size: e.Size,
+				ModTime: e.ModTime.Unix(),
+			})
+		}
 	}
 	sort.Slice(entries, func(i, j int) bool {
 		if entries[i].IsDir != entries[j].IsDir {
@@ -414,6 +503,23 @@ func (ps *primaryStorage) deletePath(ctx context.Context, rel string) error {
 			return classifySMBError(err)
 		}
 		return classifySMBError(ps.smb.svc.RemoveAll(ctx, rel))
+	case storageBackendKindRemote:
+		client, root, err := ps.remoteClient()
+		if err != nil {
+			return err
+		}
+		clean, err := ps.cleanRel(rel)
+		if err != nil {
+			return err
+		}
+		if err := client.Delete(ctx, root, clean); err != nil {
+			mapped := nodeStorageErr(err)
+			if storageErrorIsNotFound(mapped) {
+				return errors.New("文件或目录不存在")
+			}
+			return mapped
+		}
+		return nil
 	default:
 		objs, err := ps.s3ObjectsAt(ctx, rel)
 		if err != nil {
@@ -483,6 +589,27 @@ func (ps *primaryStorage) movePath(ctx context.Context, from, to string) error {
 			}
 		}
 		return classifySMBError(ps.smb.svc.Rename(ctx, from, to))
+	case storageBackendKindRemote:
+		client, root, err := ps.remoteClient()
+		if err != nil {
+			return err
+		}
+		cleanFrom, err := ps.cleanRel(from)
+		if err != nil {
+			return err
+		}
+		cleanTo, err := ps.cleanRel(to)
+		if err != nil {
+			return err
+		}
+		if err := client.Move(ctx, root, cleanFrom, cleanTo); err != nil {
+			mapped := nodeStorageErr(err)
+			if storageErrorIsNotFound(mapped) {
+				return errors.New("源文件或目录不存在")
+			}
+			return mapped
+		}
+		return nil
 	default:
 		objs, err := ps.s3ObjectsAt(ctx, from)
 		if err != nil {
@@ -584,6 +711,15 @@ func (ps *primaryStorage) storedRel(kind string, backendID int64, rootPath strin
 			return "", false
 		}
 		return strings.TrimPrefix(key, ps.prefix+"/"), true
+	case storageBackendKindRemote:
+		if backendID != ps.backendID {
+			return "", false
+		}
+		refID, rel, ok := parseRemoteRef(rootPath)
+		if !ok || refID != ps.backendID {
+			return "", false
+		}
+		return rel, true
 	}
 	return "", false
 }
@@ -646,6 +782,14 @@ func (ps *primaryStorage) relocatedSource(src GameSource, from, to string) (Game
 		} else {
 			out.S3Bucket, out.S3Prefix = ps.bucket, newKey
 			out.WebRoot = canonicalS3WebRoot(ps.bucket, newKey, webPrefix)
+		}
+	case storageBackendKindRemote:
+		newRoot := canonicalRemoteRoot(ps.backendID, newRel)
+		out.RootPath = newRoot
+		if isArchiveStorageKind(kind) {
+			out.WebRoot = packPathDisplay(newRoot, webPrefix)
+		} else {
+			out.WebRoot = canonicalRemoteWebRoot(ps.backendID, newRel, webPrefix)
 		}
 	}
 	out.StorageKind = kind

@@ -112,6 +112,9 @@ func (a *App) archiveSourceForGame(g Game) (packSource, error) {
 		}
 		return newSMBPackSource(target.svc, rel), nil
 	}
+	if isRemoteRootPath(root) {
+		return a.openRemotePackSource(root, g.BackendID)
+	}
 	st, err := os.Stat(root)
 	if err != nil {
 		if os.IsNotExist(err) {
