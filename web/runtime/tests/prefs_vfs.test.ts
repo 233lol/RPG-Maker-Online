@@ -11,6 +11,7 @@ test("normalizePrefs keeps valid fields and drops invalid key codes", () => {
     layout: "left",
     touchScale: "large",
     touchOpacity: "low",
+    touchPadMode: "joystick",
     touchVibration: false,
     hideStatus: true,
     hideGear: true,
@@ -31,6 +32,7 @@ test("normalizePrefs keeps valid fields and drops invalid key codes", () => {
     layout: "left",
     touchScale: "large",
     touchOpacity: "low",
+    touchPadMode: "joystick",
     touchVibration: false,
     hideStatus: true,
     hideGear: true,
@@ -48,7 +50,7 @@ test("normalizePrefs keeps valid fields and drops invalid key codes", () => {
     keys: { a: 67 },
     gamepadKeys: { a: 65, shoulderL: 81 },
   });
-  assert.deepEqual(normalizePrefs({ touchScale: "huge", touchOpacity: "max", gamepadDeadzone: "off" }), {});
+  assert.deepEqual(normalizePrefs({ touchScale: "huge", touchOpacity: "max", touchPadMode: "wheel", gamepadDeadzone: "off" }), {});
 });
 
 test("normalizePrefs rejects malformed input and restores defaults", () => {

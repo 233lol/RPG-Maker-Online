@@ -12,6 +12,7 @@ import {
   type TouchButtonSize,
   type TouchLayout,
   type TouchOpacity,
+  type TouchPadMode,
   type TouchScale,
   type TouchVisibility,
 } from "./prefs";
@@ -327,6 +328,7 @@ export class PrefsPanel {
     modal.className = "modal";
     const touchVal = p.touch || "auto";
     const layoutVal = p.layout || "default";
+    const padModeVal = p.touchPadMode === "joystick" ? "joystick" : "buttons";
     const scaleVal = p.touchScale || "medium";
     const opacityVal = p.touchOpacity || "normal";
     const touchVibrationVal = p.touchVibration !== false;
@@ -382,6 +384,12 @@ export class PrefsPanel {
         <select id="rmo-pref-layout" data-field="layout">
           <option value="default"${layoutVal === "default" ? " selected" : ""}>${t("prefs.layout.dpadLeft")}</option>
           <option value="left"${layoutVal === "left" ? " selected" : ""}>${t("D-pad right (left-handed)")}</option>
+        </select>
+      </div>
+      <div class="row"><label for="rmo-pref-pad-mode">${t("D-pad style")}</label>
+        <select id="rmo-pref-pad-mode" data-field="touchPadMode">
+          <option value="buttons"${padModeVal === "buttons" ? " selected" : ""}>${t("Four buttons")}</option>
+          <option value="joystick"${padModeVal === "joystick" ? " selected" : ""}>${t("Virtual joystick")}</option>
         </select>
       </div>
       <div class="row"><label for="rmo-pref-touch-scale">${t("Touch control size")}</label>
@@ -727,6 +735,7 @@ export class PrefsPanel {
         layout: "default",
         touchScale: "medium",
         touchOpacity: "normal",
+        touchPadMode: "buttons",
         touchVibration: true,
         hideStatus: false,
         hideGear: false,
@@ -812,6 +821,7 @@ export class PrefsPanel {
       const layout = (sel("layout") || "default") as TouchLayout;
       const touchScale = (sel("touchScale") || "medium") as TouchScale;
       const touchOpacity = (sel("touchOpacity") || "normal") as TouchOpacity;
+      const touchPadMode = (sel("touchPadMode") === "joystick" ? "joystick" : "buttons") as TouchPadMode;
       const touchVibration = !!modal.querySelector<HTMLInputElement>('input[data-field="touchVibration"]')?.checked;
       const hideStatus = !!modal.querySelector<HTMLInputElement>('input[data-field="hideStatus"]')?.checked;
       const hideGear = !!modal.querySelector<HTMLInputElement>('input[data-field="hideGear"]')?.checked;
@@ -857,6 +867,7 @@ export class PrefsPanel {
         layout,
         touchScale,
         touchOpacity,
+        touchPadMode,
         touchVibration,
         hideStatus,
         hideGear,

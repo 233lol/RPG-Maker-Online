@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { TouchControls } from "../src/touch.ts";
+import { TouchControls, joystickDirectionIds } from "../src/touch.ts";
 
 function makeElement() {
   const classes = new Set<string>();
@@ -158,6 +158,39 @@ test("touch layout editing stays visible when preferences are off or auto hides 
     touch.applyPreference("on");
     assert.equal(touch.isShown, true);
     assert.equal(env.layer.classList.contains("hidden"), false);
+  } finally {
+    if (prevWindow === undefined) delete (globalThis as any).window;
+    else (globalThis as any).window = prevWindow;
+    if (prevDocument === undefined) delete (globalThis as any).document;
+    else (globalThis as any).document = prevDocument;
+  }
+});
+
+test("joystickDirectionIds maps stick offsets to four or eight directions with a deadzone", () => {
+  assert.deepEqual(joystickDirectionIds(0, 0, 72), []);
+  assert.deepEqual(joystickDirectionIds(10, 8, 72), []);
+  assert.deepEqual(joystickDirectionIds(0, -72, 72), ["up"]);
+  assert.deepEqual(joystickDirectionIds(0, 72, 72), ["down"]);
+  assert.deepEqual(joystickDirectionIds(-72, 0, 72), ["left"]);
+  assert.deepEqual(joystickDirectionIds(72, 0, 72), ["right"]);
+  assert.deepEqual(joystickDirectionIds(50, -50, 72), ["up", "right"]);
+  assert.deepEqual(joystickDirectionIds(-50, 50, 72), ["down", "left"]);
+  // Near the cardinal axis with a slight diagonal component stays cardinal.
+  assert.deepEqual(joystickDirectionIds(70, -12, 72), ["right"]);
+});
+
+test("pad mode toggles the joystick class and releases keys when switching back", () => {
+  const prevWindow = (globalThis as any).window;
+  const prevDocument = (globalThis as any).document;
+  const env = makeEnv();
+  (globalThis as any).window = env.win;
+  (globalThis as any).document = env.doc;
+  try {
+    const touch = new TouchControls(env.root, () => {});
+    touch.applyPadMode("joystick");
+    assert.equal(env.layer.classList.contains("joystick"), true);
+    touch.applyPadMode("buttons");
+    assert.equal(env.layer.classList.contains("joystick"), false);
   } finally {
     if (prevWindow === undefined) delete (globalThis as any).window;
     else (globalThis as any).window = prevWindow;

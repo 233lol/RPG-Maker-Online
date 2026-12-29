@@ -7,6 +7,7 @@ export type TouchVisibility = "auto" | "on" | "off";
 export type TouchLayout = "default" | "left";
 export type TouchScale = "small" | "medium" | "large";
 export type TouchOpacity = "low" | "normal" | "high";
+export type TouchPadMode = "buttons" | "joystick";
 export type TouchButtonSize = "xsmall" | "small" | "normal" | "large" | "xlarge";
 export type GamepadDeadzone = "low" | "medium" | "high";
 export interface ExtraTouchKey {
@@ -40,6 +41,7 @@ export interface RuntimePrefs {
   layout?: TouchLayout;
   touchScale?: TouchScale;
   touchOpacity?: TouchOpacity;
+  touchPadMode?: TouchPadMode;
   touchVibration?: boolean;
   hideStatus?: boolean;
   hideGear?: boolean;
@@ -93,6 +95,7 @@ export function normalizePrefs(input: any): RuntimePrefs {
   if (raw.layout === "default" || raw.layout === "left") out.layout = raw.layout;
   if (raw.touchScale === "small" || raw.touchScale === "medium" || raw.touchScale === "large") out.touchScale = raw.touchScale;
   if (raw.touchOpacity === "low" || raw.touchOpacity === "normal" || raw.touchOpacity === "high") out.touchOpacity = raw.touchOpacity;
+  if (raw.touchPadMode === "buttons" || raw.touchPadMode === "joystick") out.touchPadMode = raw.touchPadMode;
   if (typeof raw.touchVibration === "boolean") out.touchVibration = raw.touchVibration;
   if (typeof raw.hideStatus === "boolean") out.hideStatus = raw.hideStatus;
   if (typeof raw.hideGear === "boolean") out.hideGear = raw.hideGear;
