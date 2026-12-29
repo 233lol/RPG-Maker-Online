@@ -52,6 +52,9 @@ func PackGameFSToFile(ctx context.Context, gfs gameFS, outPath string, opts pack
 	if err != nil {
 		return packBuildResult{}, err
 	}
+	if err := os.MkdirAll(filepath.Dir(outAbs), 0o755); err != nil {
+		return packBuildResult{}, err
+	}
 	if opts.Target == nil {
 		if _, err := os.Stat(outAbs); err == nil && !opts.Force {
 			return packBuildResult{}, fmt.Errorf("输出文件已存在：%s（使用 -force 覆盖）", outAbs)

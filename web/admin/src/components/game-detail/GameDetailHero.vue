@@ -100,15 +100,17 @@ watch(
             ? t("对象存储")
             : detail.game.storage_kind === "remote"
               ? t("远程存储节点")
-              : detail.game.storage_kind === "pack"
-                ? t("压缩包")
-                : detail.game.storage_kind === "tar"
-                  ? t("TAR 压缩包")
-                  : detail.game.storage_kind === "zip"
-                    ? t("ZIP 压缩包")
-                    : detail.game.storage_kind === "7z"
-                      ? t("7Z 压缩包")
-                      : t("本地目录")
+              : detail.game.storage_kind === "smb"
+                ? t("SMB 网络共享")
+                : detail.game.storage_kind === "pack"
+                  ? t("压缩包")
+                  : detail.game.storage_kind === "tar"
+                    ? t("TAR 压缩包")
+                    : detail.game.storage_kind === "zip"
+                      ? t("ZIP 压缩包")
+                      : detail.game.storage_kind === "7z"
+                        ? t("7Z 压缩包")
+                        : t("本地目录")
         }}</span>
         <span v-if="detail.game.version" class="tag-pill">v{{ detail.game.version }}</span>
         <span v-if="!detail.game.enabled" class="state-badge off">{{ t("已停用") }}</span>
@@ -117,12 +119,14 @@ watch(
             ? t("对象存储资源不可用")
             : detail.game.storage_kind === "remote"
               ? t("存储节点无法访问")
-              : detail.game.storage_kind === "pack" ||
-                  detail.game.storage_kind === "tar" ||
-                  detail.game.storage_kind === "zip" ||
-                  detail.game.storage_kind === "7z"
-                ? t("压缩包资源不可用")
-                : t("原目录丢失")
+              : detail.game.storage_kind === "smb"
+                ? t("存储资源不可用")
+                : detail.game.storage_kind === "pack" ||
+                    detail.game.storage_kind === "tar" ||
+                    detail.game.storage_kind === "zip" ||
+                    detail.game.storage_kind === "7z"
+                  ? t("压缩包资源不可用")
+                  : t("原目录丢失")
         }}</span>
         <span v-else class="state-badge on">{{ t("可运行") }}</span>
         <span v-if="detail.favorite" class="state-badge fav">{{ t("已收藏") }}</span>

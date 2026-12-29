@@ -684,7 +684,7 @@ defineExpose({
     <p v-if="scanSource === 's3'" class="hint">
       {{ t("配置项") }} <code>RMO_S3_ENDPOINT</code> / <code>RMO_S3_BUCKET</code> / <code>RMO_S3_PREFIX</code>
       {{ t("用于限定对象存储范围；密钥只通过运行时环境变量或启动参数提供，不会返回给管理端。") }}
-      {{ t("也可以在“存储后端”页面在线添加多个对象存储或 SMB 共享。") }}
+      {{ t("也可以在“存储后端”页面在线添加多个对象存储、SMB 共享或远程存储节点。") }}
     </p>
     <p v-else-if="scanSource === 'remote'" class="hint">
       <template v-if="currentRemote">
@@ -780,6 +780,7 @@ defineExpose({
                 s3: row.storage_kind === 's3',
                 pack: row.storage_kind === 'pack' || row.storage_kind === 'tar' || row.storage_kind === 'zip' || row.storage_kind === '7z',
                 smb: row.storage_kind === 'smb' || (row.storage_kind === 'local' && looksLikeSMBPath(row.path)),
+                remote: row.storage_kind === 'remote',
               }"
               >{{
                 row.storage_kind === "s3"
@@ -1121,7 +1122,8 @@ section {
   border-color: var(--success-border);
   background: var(--success-soft);
 }
-.storage-pill.smb {
+.storage-pill.smb,
+.storage-pill.remote {
   color: var(--warn-text);
   border-color: var(--warn-border);
   background: var(--warn-soft);

@@ -112,6 +112,8 @@ function kindLabel(entry: PrimaryCacheEntry): string {
   if (entry.archive) return t("压缩包");
   if (entry.storage_kind === "smb") return t("SMB 共享");
   if (entry.storage_kind === "s3") return t("对象存储");
+  if (entry.storage_kind === "remote") return t("远程存储节点");
+  if (entry.storage_kind === "local") return t("本地目录");
   return entry.storage_kind.toUpperCase();
 }
 

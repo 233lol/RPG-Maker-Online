@@ -171,12 +171,12 @@ func (a *App) handleAdminUploadS3(w http.ResponseWriter, r *http.Request, admin 
 		return
 	}
 	kind := normalizeStorageKind(g.StorageKind)
-	if kind == storageKindS3() || kind == storageKindSMB() {
+	if kind == storageKindS3() || kind == storageKindSMB() || kind == storageKindRemote() {
 		writeError(w, 409, "游戏已在远程存储中")
 		return
 	}
 	isArchiveUpload := isArchiveStorageKind(kind)
-	if isArchiveUpload && (isPackRootPath(g.RootPath) || isSMBRootPath(g.RootPath)) {
+	if isArchiveUpload && (isPackRootPath(g.RootPath) || isSMBRootPath(g.RootPath) || isRemoteRootPath(g.RootPath)) {
 		writeError(w, 409, "游戏压缩包已在远程存储中")
 		return
 	}

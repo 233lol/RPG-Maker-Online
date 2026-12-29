@@ -423,7 +423,7 @@ func (a *App) resolveGameSourceConfig(g Game, in gameSourceInput) (GameSource, e
 		rootPath = canonicalSMBRoot(backendID, rel)
 	case kind == storageKindRemote():
 		refID, rel, ok := parseRemoteRef(root)
-		if !ok || rel == "" {
+		if !ok {
 			return GameSource{}, errors.New("无效的远程存储地址")
 		}
 		if backendID > 0 && backendID != refID {
@@ -465,6 +465,19 @@ func (a *App) resolveGameSourceConfig(g Game, in gameSourceInput) (GameSource, e
 				return GameSource{}, err
 			}
 			rootPath = canonicalSMBRoot(backendID, rel)
+		case strings.HasPrefix(low, "remote://"):
+			refID, rel, ok := parseRemoteRef(root)
+			if !ok || rel == "" {
+				return GameSource{}, errors.New("无效的远程存储地址")
+			}
+			if backendID > 0 && backendID != refID {
+				return GameSource{}, errors.New("远程存储地址与所选存储后端不匹配")
+			}
+			backendID = refID
+			if _, err := a.resolveRemoteTarget(backendID); err != nil {
+				return GameSource{}, err
+			}
+			rootPath = canonicalRemoteRoot(backendID, rel)
 		default:
 			canonical, err := canonicalPath(root)
 			if err != nil {
@@ -570,6 +583,9 @@ func sourceBaseName(kind, rootPath string) string {
 	}
 	if strings.HasPrefix(strings.ToLower(rootPath), "remote://") {
 		if _, rel, ok := parseRemoteRef(rootPath); ok {
+			if rel == "" {
+				return path.Base(strings.TrimSuffix(rootPath, "/"))
+			}
 			return path.Base(rel)
 		}
 	}

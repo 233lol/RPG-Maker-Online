@@ -176,7 +176,7 @@ export interface GameSummary {
   source_url?: string;
   enabled: boolean;
   access_mode?: "public" | "restricted" | string;
-  storage_kind?: "local" | "s3" | "smb" | "pack" | "tar" | "zip" | "7z" | string;
+  storage_kind?: "local" | "s3" | "smb" | "remote" | "pack" | "tar" | "zip" | "7z" | string;
   storage_backend_id?: number;
   smb?: boolean;
   has_icon: boolean;
@@ -456,7 +456,7 @@ export interface GameFull {
   source_url?: string;
   enabled: boolean;
   access_mode?: string;
-  storage_kind?: "local" | "s3" | "smb" | "pack" | "tar" | "zip" | "7z" | string;
+  storage_kind?: "local" | "s3" | "smb" | "remote" | "pack" | "tar" | "zip" | "7z" | string;
   s3_bucket?: string;
   s3_prefix?: string;
   web_prefix?: string;
@@ -728,7 +728,7 @@ export interface Candidate {
   game_id?: number;
   game_key?: string;
   directory: string;
-  storage_kind?: "local" | "s3" | "smb" | "pack" | "tar" | "zip" | "7z" | string;
+  storage_kind?: "local" | "s3" | "smb" | "remote" | "pack" | "tar" | "zip" | "7z" | string;
   s3_bucket?: string;
   s3_prefix?: string;
   storage_backend_id?: number;

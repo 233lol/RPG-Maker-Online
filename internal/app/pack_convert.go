@@ -580,7 +580,7 @@ func (a *App) handleAdminPackGame(w http.ResponseWriter, r *http.Request, admin 
 			return
 		}
 	} else {
-		if isArchiveStorageKind(sourceKind) && !isPackRootPath(sourceGame.RootPath) && !isSMBRootPath(sourceGame.RootPath) {
+		if isArchiveStorageKind(sourceKind) && !isPackRootPath(sourceGame.RootPath) && !isSMBRootPath(sourceGame.RootPath) && !isRemoteRootPath(sourceGame.RootPath) {
 			if st, statErr := os.Stat(sourceGame.RootPath); statErr != nil || !st.Mode().IsRegular() {
 				writeError(w, 409, "原游戏压缩包已不存在："+sourceGame.RootPath)
 				return

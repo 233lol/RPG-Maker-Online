@@ -115,6 +115,13 @@ func TestWhereFiltersAndArgs(t *testing.T) {
 	if len(s3args) != 1 || s3args[0] != "s3" {
 		t.Fatalf("s3 args = %v", s3args)
 	}
+	if p := Parse(url.Values{"storage": {" Remote "}}); p.Storage != "remote" {
+		t.Fatalf("remote storage filter = %q", p.Storage)
+	}
+	remoteWhere, remoteArgs := Where(Parse(url.Values{"storage": {"remote"}}), false)
+	if !strings.Contains(remoteWhere, "('remote','node','agent')") || len(remoteArgs) != 1 || remoteArgs[0] != "remote" {
+		t.Fatalf("remote where=%q args=%v", remoteWhere, remoteArgs)
+	}
 
 	accessOnly := Parse(url.Values{"access": {"restricted"}})
 	if w, _ := Where(accessOnly, false); strings.Contains(w, "access_mode") {

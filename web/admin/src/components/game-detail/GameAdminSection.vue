@@ -74,6 +74,7 @@ let packPollInFlight = false;
 const storageKind = computed(() => props.detail.game.storage_kind || "local");
 const isS3 = computed(() => storageKind.value === "s3");
 const isSmb = computed(() => storageKind.value === "smb");
+const isRemote = computed(() => storageKind.value === "remote");
 const isPack = computed(() => storageKind.value === "pack");
 const isTar = computed(() => storageKind.value === "tar");
 const isZip = computed(() => storageKind.value === "zip");
@@ -89,7 +90,8 @@ const isSmbLocal = computed(() => {
 });
 const packOnS3 = computed(() => isArchive.value && (props.detail.game.root_path || "").toLowerCase().startsWith("s3://"));
 const packOnSMB = computed(() => isArchive.value && (props.detail.game.root_path || "").toLowerCase().startsWith("smb://"));
-const packOnRemote = computed(() => packOnS3.value || packOnSMB.value);
+const packOnRemoteNode = computed(() => isArchive.value && (props.detail.game.root_path || "").toLowerCase().startsWith("remote://"));
+const packOnRemote = computed(() => packOnS3.value || packOnSMB.value || packOnRemoteNode.value);
 interface UploadBackendOption {
   id: number;
   kind: string;
@@ -111,7 +113,7 @@ const uploadBackends = computed<UploadBackendOption[]>(() => {
     });
   }
   for (const b of backends.value) {
-    if (!b.enabled || b.kind === "local") continue;
+    if (!b.enabled || b.kind === "local" || b.kind === "remote") continue;
     out.push({
       id: b.id,
       kind: b.kind,
@@ -147,17 +149,19 @@ watch(
 const storageKindLabel = computed(() =>
   isS3.value
     ? t("对象存储")
-    : isPack.value
-      ? t("压缩包")
-      : isTar.value
-        ? t("TAR 压缩包")
-        : isZip.value
-          ? t("ZIP 压缩包")
-          : is7z.value
-            ? t("7Z 压缩包")
-            : isSmbLocal.value
-              ? t("SMB 网络共享")
-              : t("本地目录")
+    : isRemote.value
+      ? t("远程存储节点")
+      : isPack.value
+        ? t("压缩包")
+        : isTar.value
+          ? t("TAR 压缩包")
+          : isZip.value
+            ? t("ZIP 压缩包")
+            : is7z.value
+              ? t("7Z 压缩包")
+              : isSmbLocal.value
+                ? t("SMB 网络共享")
+                : t("本地目录")
 );
 const enabledBackends = computed(() => backends.value.filter((b) => b.enabled));
 interface SourceBackendOption {
@@ -193,6 +197,12 @@ const addSourceBackendOptions = computed<SourceBackendOption[]>(() => {
     }
     return out;
   }
+  if (kind === "remote") {
+    for (const b of enabledBackends.value) {
+      if (b.kind === "remote") out.push({ id: b.id, kind: "remote", name: b.name, bucket: "", prefix: "", label: b.name });
+    }
+    return out;
+  }
   if (kind === "local") {
     out.push({ id: 0, kind: "local", name: "", bucket: "", prefix: "", label: t("不指定（直接输入服务器路径）") });
     for (const b of enabledBackends.value) {
@@ -211,7 +221,8 @@ const addSourceBackendOptions = computed<SourceBackendOption[]>(() => {
   }
   out.push({ id: 0, kind: "", name: "", bucket: "", prefix: "", label: t("不指定（直接输入服务器路径）") });
   for (const b of enabledBackends.value) {
-    const kindText = b.kind === "smb" ? t("SMB 共享") : b.kind === "s3" ? t("对象存储") : t("本地目录");
+    const kindText =
+      b.kind === "smb" ? t("SMB 共享") : b.kind === "s3" ? t("对象存储") : b.kind === "remote" ? t("远程存储节点") : t("本地目录");
     out.push({ id: b.id, kind: b.kind, name: b.name, bucket: b.bucket || "", prefix: b.prefix || "", label: `${b.name} · ${kindText}` });
   }
   return out;
@@ -233,7 +244,7 @@ watch(addSourceKind, () => {
 const canBrowseAddSource = computed(() => {
   if (addSourceKind.value === "local") return true;
   if (addSourceKind.value === "s3") return !!selectedAddSourceBackend.value;
-  if (addSourceKind.value === "smb") return (selectedAddSourceBackend.value?.id || 0) > 0;
+  if (addSourceKind.value === "smb" || addSourceKind.value === "remote") return (selectedAddSourceBackend.value?.id || 0) > 0;
   return false;
 });
 const sourceBrowserBackendId = computed(() => selectedAddSourceBackend.value?.id || 0);
@@ -243,6 +254,8 @@ const addSourcePlaceholder = computed(() => {
       return t("例如 s3://bucket/prefix");
     case "smb":
       return t("例如 smb://1/游戏目录");
+    case "remote":
+      return t("例如 remote://1/游戏目录");
     case "pack":
       return t("例如 /data/game.rmopk 或 s3://bucket/game.rmopk");
     case "tar":
@@ -258,7 +271,9 @@ const addSourcePlaceholder = computed(() => {
 const addSourcePathHint = computed(() => {
   if (addSourceKind.value === "s3") return t("填写 s3://桶/前缀；如使用非默认对象存储后端请先选择对应后端。");
   if (addSourceKind.value === "smb") return t("填写 smb://后端 ID/共享内目录；或选择 SMB 后端后点击浏览目录。");
-  if (["pack", "tar", "zip", "7z"].includes(addSourceKind.value)) return t("支持本地压缩包路径，或 s3:// / smb:// 开头的远程压缩包地址。");
+  if (addSourceKind.value === "remote") return t("填写 remote://后端 ID/节点内目录；或选择远程存储节点后点击浏览目录。");
+  if (["pack", "tar", "zip", "7z"].includes(addSourceKind.value))
+    return t("支持本地压缩包路径，或 s3:// / smb:// / remote:// 开头的远程压缩包地址。");
   return t("填写服务器上的游戏目录；如选择了本地存储后端，目录必须位于该后端根目录内。");
 });
 function packSourceOptionLabel(s: GameSourceView): string {
@@ -273,6 +288,8 @@ function sourceKindLabel(kind: string): string {
       return t("对象存储");
     case "smb":
       return t("SMB 网络共享");
+    case "remote":
+      return t("远程存储节点");
     case "pack":
       return t("压缩包");
     case "tar":
@@ -449,14 +466,32 @@ const packConfirmMessage = computed(() => {
   if (isS3.value) {
     return t("将把对象存储中的游戏目录打包为 .rmopk 单个对象并切换到压缩包读取；原对象目录会保留，打包和上传期间请勿关闭服务。");
   }
+  if (isSmb.value) {
+    return t("将把 SMB 共享上的游戏目录打包为 .rmopk 并切换到压缩包读取；共享中的原目录会保留并作为可切换的存储源。");
+  }
+  if (isRemote.value) {
+    return t("将把远程存储节点上的游戏目录打包为 .rmopk 并切换到压缩包读取；节点上的原目录会保留并作为可切换的存储源。");
+  }
   if (isTar.value && packOnS3.value) {
     return t("将从对象存储中的 .tar 压缩包重新打包为 .rmopk 单个对象并切换到压缩包读取；原 .tar 对象会保留。");
+  }
+  if (isTar.value && packOnSMB.value) {
+    return t("将把 SMB 共享中的 .tar 压缩包重新打包为 .rmopk 并切换到压缩包存储；原 .tar 压缩包会保留。");
+  }
+  if (isTar.value && packOnRemoteNode.value) {
+    return t("将把远程存储节点中的 .tar 压缩包重新打包为 .rmopk 并切换到压缩包存储；原 .tar 压缩包会保留。");
   }
   if (isTar.value) {
     return t("将把本地 .tar 压缩包重新打包为 .rmopk 并切换到压缩包存储；原 .tar 文件会保留。");
   }
   if (isZipOr7z.value && packOnS3.value) {
     return t("将从对象存储中的 .zip / .7z 压缩包重新打包为 .rmopk 单个对象并切换到压缩包读取；原压缩包对象会保留。");
+  }
+  if (isZipOr7z.value && packOnSMB.value) {
+    return t("将把 SMB 共享中的 .zip / .7z 压缩包重新打包为 .rmopk 并切换到压缩包存储；原压缩包文件会保留。");
+  }
+  if (isZipOr7z.value && packOnRemoteNode.value) {
+    return t("将把远程存储节点中的 .zip / .7z 压缩包重新打包为 .rmopk 并切换到压缩包存储；原压缩包文件会保留。");
   }
   if (isZipOr7z.value) {
     return t("将把本地 .zip / .7z 压缩包重新打包为 .rmopk 并切换到压缩包存储；原压缩包文件会保留。");
@@ -798,6 +833,11 @@ function onSourceBrowserSelect(path: string) {
   if (kind === "smb") {
     const id = selectedAddSourceBackend.value?.id || addSourceBackendId.value;
     addSourcePath.value = path ? `smb://${id}/${path}` : `smb://${id}`;
+    return;
+  }
+  if (kind === "remote") {
+    const id = selectedAddSourceBackend.value?.id || addSourceBackendId.value;
+    addSourcePath.value = path ? `remote://${id}/${path}` : `remote://${id}`;
   }
 }
 
@@ -1050,8 +1090,8 @@ watch(
           type="primary"
           plain
           :loading="importingLocal"
-          :disabled="detail.root_exists === false || isS3 || isSmb || isArchive"
-          :title="isS3 || isSmb || isArchive ? t('已切换到对象存储或压缩包后不能再从本地原目录导入存档') : ''"
+          :disabled="detail.root_exists === false || isS3 || isSmb || isRemote || isArchive"
+          :title="isS3 || isSmb || isRemote || isArchive ? t('已切换到远程存储或压缩包后不能再从本地原目录导入存档') : ''"
           @click="importLocalSaves"
         >
           <el-icon><FolderOpened /></el-icon>
@@ -1081,7 +1121,7 @@ watch(
           <span>{{ t("重新生成压缩包") }}</span>
         </el-button>
         <el-button
-          v-if="!isS3 && !isSmb && !packOnRemote"
+          v-if="!isS3 && !isSmb && !isRemote && !packOnRemote"
           type="primary"
           plain
           :loading="uploadStarting"
@@ -1139,7 +1179,7 @@ watch(
         <strong class="pack-target">{{ packTargetText }}</strong>
       </template>
     </div>
-    <div v-if="canUpload && !isS3 && !isSmb && !packOnRemote" class="pack-options storage-target-options">
+    <div v-if="canUpload && !isS3 && !isSmb && !isRemote && !packOnRemote" class="pack-options storage-target-options">
       <span>{{ t("上传到") }}</span>
       <el-select v-model="uploadBackendId" size="small" :disabled="uploadActive" style="min-width: 220px">
         <el-option v-for="b in uploadBackends" :key="b.id" :label="b.label" :value="b.id" />
@@ -1149,12 +1189,22 @@ watch(
       <div>
         <dt>{{ t("存储类型") }}</dt>
         <dd>
-          <span class="storage-pill" :class="{ s3: isS3, pack: isArchive, smb: isSmbLocal }">{{ storageKindLabel }}</span>
+          <span class="storage-pill" :class="{ s3: isS3, pack: isArchive, smb: isSmbLocal, remote: isRemote }">{{ storageKindLabel }}</span>
         </dd>
       </div>
       <div>
         <dt>
-          {{ isS3 || packOnS3 ? t("对象存储地址") : isSmb || packOnSMB ? t("SMB 地址") : isArchive ? t("压缩包路径") : t("原始目录") }}
+          {{
+            isS3 || packOnS3
+              ? t("对象存储地址")
+              : isSmb || packOnSMB
+                ? t("SMB 地址")
+                : isRemote || packOnRemoteNode
+                  ? t("远程存储地址")
+                  : isArchive
+                    ? t("压缩包路径")
+                    : t("原始目录")
+          }}
         </dt>
         <dd class="mono">{{ detail.game.root_path }}</dd>
       </div>
@@ -1193,6 +1243,7 @@ watch(
                   s3: s.storage_kind === 's3',
                   pack: ['pack', 'tar', 'zip', '7z'].includes(s.storage_kind),
                   smb: s.storage_kind === 'smb',
+                  remote: s.storage_kind === 'remote',
                 }"
                 >{{ sourceKindLabel(s.storage_kind) }}</span
               >
@@ -1266,11 +1317,17 @@ watch(
     <p v-else-if="isSmb" class="storage-switch-note">
       {{ t("该游戏当前从 SMB 共享读取文件资源；云端存档仍保存在服务器数据库中。") }}
     </p>
+    <p v-else-if="isRemote" class="storage-switch-note">
+      {{ t("该游戏当前从远程存储节点读取文件资源；云端存档仍保存在服务器数据库中。") }}
+    </p>
     <p v-else-if="packOnS3" class="storage-switch-note">
       {{ t("该游戏当前从对象存储中的单个压缩包按需读取文件资源；云端存档仍保存在服务器数据库中。") }}
     </p>
     <p v-else-if="packOnSMB" class="storage-switch-note">
       {{ t("该游戏当前从 SMB 共享中的单个压缩包按需读取文件资源；云端存档仍保存在服务器数据库中。") }}
+    </p>
+    <p v-else-if="packOnRemoteNode" class="storage-switch-note">
+      {{ t("该游戏当前从远程存储节点中的单个压缩包按需读取文件资源；云端存档仍保存在服务器数据库中。") }}
     </p>
     <p v-else-if="isPack" class="storage-switch-note">
       {{ t("该游戏当前从本地 .rmopk 压缩包读取文件资源；原目录已保留但不再被读取，云端存档仍保存在服务器数据库中。") }}
@@ -1568,6 +1625,7 @@ watch(
             <el-option value="local" :label="t('本地目录')" />
             <el-option value="s3" :label="t('对象存储目录')" />
             <el-option value="smb" :label="t('SMB 共享目录')" />
+            <el-option value="remote" :label="t('远程存储节点')" />
             <el-option value="pack" :label="t('.rmopk 压缩包')" />
             <el-option value="tar" :label="t('.tar 压缩包')" />
             <el-option value="zip" :label="t('.zip 压缩包')" />
@@ -1597,7 +1655,7 @@ watch(
     </el-dialog>
     <StorageBrowserDialog
       v-model="sourceBrowserVisible"
-      :source="addSourceKind === 's3' ? 's3' : addSourceKind === 'smb' ? 'smb' : 'local'"
+      :source="addSourceKind === 's3' ? 's3' : addSourceKind === 'smb' ? 'smb' : addSourceKind === 'remote' ? 'remote' : 'local'"
       :backend-id="sourceBrowserBackendId"
       :initial-path="sourceBrowserInitialPath"
       @select="onSourceBrowserSelect"
@@ -1677,7 +1735,8 @@ watch(
   border-color: var(--success-border);
   background: var(--success-soft);
 }
-.storage-pill.smb {
+.storage-pill.smb,
+.storage-pill.remote {
   color: var(--warn-text);
   border-color: var(--warn-border);
   background: var(--warn-soft);

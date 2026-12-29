@@ -476,6 +476,7 @@ export const enExtra: Record<string, string> = {
   添加: "Add",
   "例如 s3://bucket/prefix": "e.g. s3://bucket/prefix",
   "例如 smb://1/游戏目录": "e.g. smb://1/game-folder",
+  "例如 remote://1/游戏目录": "e.g. remote://1/game-folder",
   "例如 /data/game.rmopk 或 s3://bucket/game.rmopk": "e.g. /data/game.rmopk or s3://bucket/game.rmopk",
   "例如 /data/game.tar 或 s3://bucket/game.tar": "e.g. /data/game.tar or s3://bucket/game.tar",
   "例如 /data/game.zip 或 s3://bucket/game.zip": "e.g. /data/game.zip or s3://bucket/game.zip",
@@ -485,10 +486,40 @@ export const enExtra: Record<string, string> = {
     "Enter s3://bucket/prefix; select the matching backend first when using a non-default object storage backend.",
   "填写 smb://后端 ID/共享内目录；或选择 SMB 后端后点击浏览目录。":
     "Enter smb://backend-id/share-folder, or select an SMB backend and browse folders.",
+  "填写 remote://后端 ID/节点内目录；或选择远程存储节点后点击浏览目录。":
+    "Enter remote://backend-id/node-folder, or select a remote storage node and browse folders.",
   "支持本地压缩包路径，或 s3:// / smb:// 开头的远程压缩包地址。":
     "Supports a local archive path, or a remote archive address starting with s3:// or smb://.",
   "填写服务器上的游戏目录；如选择了本地存储后端，目录必须位于该后端根目录内。":
     "Enter a game folder on the server; when a local storage backend is selected, the folder must be inside its root.",
+  "支持本地压缩包路径，或 s3:// / smb:// / remote:// 开头的远程压缩包地址。":
+    "Supports a local archive path, or a remote archive address starting with s3://, smb:// or remote://.",
+  "将把 SMB 共享上的游戏目录打包为 .rmopk 并切换到压缩包读取；共享中的原目录会保留并作为可切换的存储源。":
+    "The game directory on the SMB share will be packed into .rmopk and switched to pack storage; the original directory on the share is kept as a switchable storage source.",
+  "将把远程存储节点上的游戏目录打包为 .rmopk 并切换到压缩包读取；节点上的原目录会保留并作为可切换的存储源。":
+    "The game directory on the remote storage node will be packed into .rmopk and switched to pack storage; the original directory on the node is kept as a switchable storage source.",
+  "将把 SMB 共享中的 .tar 压缩包重新打包为 .rmopk 并切换到压缩包存储；原 .tar 压缩包会保留。":
+    "The .tar archive on the SMB share will be repacked into .rmopk and switched to pack storage; the original .tar archive is kept.",
+  "将把远程存储节点中的 .tar 压缩包重新打包为 .rmopk 并切换到压缩包存储；原 .tar 压缩包会保留。":
+    "The .tar archive on the remote storage node will be repacked into .rmopk and switched to pack storage; the original .tar archive is kept.",
+  "将把 SMB 共享中的 .zip / .7z 压缩包重新打包为 .rmopk 并切换到压缩包存储；原压缩包文件会保留。":
+    "The .zip / .7z archive on the SMB share will be repacked into .rmopk and switched to pack storage; the original archive file is kept.",
+  "将把远程存储节点中的 .zip / .7z 压缩包重新打包为 .rmopk 并切换到压缩包存储；原压缩包文件会保留。":
+    "The .zip / .7z archive on the remote storage node will be repacked into .rmopk and switched to pack storage; the original archive file is kept.",
+  已切换到远程存储或压缩包后不能再从本地原目录导入存档: "Local saves cannot be imported after switching to remote storage or a pack",
+  远程存储地址: "Remote storage address",
+  "该游戏当前从远程存储节点读取文件资源；云端存档仍保存在服务器数据库中。":
+    "This game currently reads files from the remote storage node; cloud saves remain in the server database.",
+  "该游戏当前从远程存储节点中的单个压缩包按需读取文件资源；云端存档仍保存在服务器数据库中。":
+    "This game currently reads files on demand from a single archive on the remote storage node; cloud saves remain in the server database.",
+  "在线添加多个对象存储（S3 兼容）、SMB/CIFS 共享、本地目录或远程存储节点，登记和上传游戏时可以选择任意已启用的存储后端；凭据只保存在服务器端，不会返回到浏览器。":
+    "Add multiple S3-compatible object storage backends, SMB/CIFS shares, local directories or remote storage nodes online; any enabled backend can be selected when scanning/registering and uploading games. Credentials are stored only on the server and never returned to the browser.",
+  "系统自有的主存储位置：转换压缩包时优先写入该后端，也可在下方管理其上的游戏文件（重命名/移动/删除），删除游戏时可选择一并清理文件。未设置时保留原存储位置（本地目录与远程存储节点仍用内置 pack 目录，S3 / SMB 仍上传到当前后端）。":
+    "System-owned primary storage location: pack conversions prefer writing here, and files on it can be managed below (rename/move/delete); deleting a game can optionally clean up its files. When unset, the original behavior is kept (local directories and remote storage nodes still use the built-in pack directory; S3 / SMB still upload to their current backend).",
+  "点击“添加存储后端”配置一个或多个 S3 兼容对象存储、SMB 共享、本地目录或远程存储节点；也可以在启动参数中继续使用原有的环境变量对象存储配置。":
+    "Click “Add storage backend” to configure one or more S3-compatible object storage backends, SMB shares, local directories or remote storage nodes; you can also keep using the environment-configured object storage from startup flags.",
+  "也可以在“存储后端”页面在线添加多个对象存储、SMB 共享或远程存储节点。":
+    "Multiple object storage backends, SMB shares or remote storage nodes can also be added online on the Storage backends page.",
   请填写存储源路径: "Please enter a storage source path",
   已添加存储源: "Storage source added",
   添加存储源失败: "Failed to add storage source",

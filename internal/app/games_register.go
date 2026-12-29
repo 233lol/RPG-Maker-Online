@@ -53,7 +53,7 @@ func (a *App) RegisterGameWithBackend(dir string, backendID int64) (Game, GameCa
 	}
 	if strings.HasPrefix(low, "remote://") {
 		refID, rel, ok := parseRemoteRef(trimmed)
-		if !ok || rel == "" {
+		if !ok {
 			return Game{}, GameCandidate{}, errors.New("无效的远程存储地址")
 		}
 		if backendID > 0 && backendID != refID {

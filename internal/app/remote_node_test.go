@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"fmt"
 	"io"
 	"net/http"
 	"net/http/httptest"
@@ -253,6 +254,55 @@ func (s *remoteTestSetup) runPack(t *testing.T) PackJob {
 			t.Fatalf("pack job timeout: %+v", payload.Job)
 		}
 		time.Sleep(50 * time.Millisecond)
+	}
+}
+
+func TestRemoteGameSourceArchiveAndGuards(t *testing.T) {
+	s := newRemoteTestSetup(t, "forward", "auto")
+	cookie := []*http.Cookie{s.env.cookie}
+	headers := jsonHeaders()
+
+	// Remote archive files can be added as switchable storage sources.
+	zipPath := filepath.Join(filepath.Dir(s.env.gameDir), "remote-source.zip")
+	if err := os.WriteFile(zipPath, makeGameZip(t, "remote-source-marker"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	root := fmt.Sprintf("remote://%d/remote-source.zip", s.backend)
+	res := s.env.request(http.MethodPost, "localhost", "/api/v1/admin/games/"+strconv.FormatInt(s.game.ID, 10)+"/sources",
+		jsonBody(t, map[string]any{"storage_kind": "zip", "storage_backend_id": s.backend, "root_path": root, "label": "Remote zip"}), cookie, headers)
+	body := readBody(t, res)
+	if res.StatusCode != 200 {
+		t.Fatalf("add remote archive source status=%d body=%s", res.StatusCode, body)
+	}
+	var added gameSourcesTestResponse
+	if err := json.Unmarshal([]byte(body), &added); err != nil {
+		t.Fatalf("decode remote source: %v body=%s", err, body)
+	}
+	if added.Source.ID == 0 || added.Source.StorageKind != storageKindZip() || added.Source.RootPath != root || added.Source.Active {
+		t.Fatalf("added remote archive source = %+v", added.Source)
+	}
+
+	// Remote games reject local save import and upload-to-S3 actions clearly.
+	res = s.env.request(http.MethodPost, "localhost", "/api/v1/admin/games/"+strconv.FormatInt(s.game.ID, 10)+"/import-local-saves", nil, cookie, headers)
+	body = readBody(t, res)
+	if res.StatusCode != 400 || !strings.Contains(body, "不能从原目录导入存档") {
+		t.Fatalf("remote import-local-saves status=%d body=%s", res.StatusCode, body)
+	}
+	res = s.env.request(http.MethodPost, "localhost", "/api/v1/admin/games/"+strconv.FormatInt(s.game.ID, 10)+"/upload-s3", jsonBody(t, map[string]any{}), cookie, headers)
+	body = readBody(t, res)
+	if res.StatusCode != 409 || !strings.Contains(body, "游戏已在远程存储中") {
+		t.Fatalf("remote upload-s3 status=%d body=%s", res.StatusCode, body)
+	}
+
+	// Selecting the remote archive source and converting it to .rmopk works.
+	res = s.env.request(http.MethodPost, "localhost", "/api/v1/admin/games/"+strconv.FormatInt(s.game.ID, 10)+"/sources/"+jsonNumber(added.Source.ID)+"/select", nil, cookie, headers)
+	body = readBody(t, res)
+	if res.StatusCode != 200 {
+		t.Fatalf("select remote archive source status=%d body=%s", res.StatusCode, body)
+	}
+	job := s.runPack(t)
+	if job.Status != "done" {
+		t.Fatalf("remote archive pack job = %+v", job)
 	}
 }
 

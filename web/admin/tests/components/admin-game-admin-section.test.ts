@@ -741,6 +741,25 @@ describe("GameAdminSection", () => {
         detail: detailData({}, { storage_kind: "local", root_path: "\\\\server\\share\\game", web_root: "\\\\server\\share\\game\\www" }),
         expect: ["SMB 网络共享", "原始目录"],
       },
+      {
+        name: "remote",
+        detail: detailData({}, { storage_kind: "remote", root_path: "remote://1/FixtureGame", web_root: "remote://1/FixtureGame/www" }),
+        expect: ["远程存储节点", "远程存储地址", "该游戏当前从远程存储节点读取文件资源"],
+        absent: ["上传到对象存储"],
+      },
+      {
+        name: "remote-tar",
+        detail: detailData(
+          {},
+          {
+            storage_kind: "tar",
+            root_path: "remote://1/archive.tar",
+            web_root: "remote://1/archive.tar!/",
+          }
+        ),
+        expect: ["TAR 压缩包", "远程存储地址", "该游戏当前从远程存储节点中的单个压缩包按需读取文件资源"],
+        absent: ["上传到对象存储"],
+      },
     ];
     for (const v of variants) {
       const wrapper = mount(GameAdminSection, { props: { id: 5, detail: v.detail }, global: globalConfig });
@@ -772,6 +791,24 @@ describe("GameAdminSection", () => {
           .trigger("click");
         await flushPromises();
         expect(String(confirm.mock.calls.at(-1)![0])).toContain("本地 .zip / .7z 压缩包重新打包为 .rmopk");
+      }
+      if (v.name === "remote") {
+        const importBtn = wrapper.findAll("button").find((b) => b.text().includes("导入原目录存档"))!;
+        expect((importBtn.element as HTMLButtonElement).disabled).toBe(true);
+        await wrapper
+          .findAll("button")
+          .find((b) => b.text().includes("转换为压缩包"))!
+          .trigger("click");
+        await flushPromises();
+        expect(String(confirm.mock.calls.at(-1)![0])).toContain("远程存储节点上的游戏目录打包为 .rmopk");
+      }
+      if (v.name === "remote-tar") {
+        await wrapper
+          .findAll("button")
+          .find((b) => b.text().includes("转换为压缩包"))!
+          .trigger("click");
+        await flushPromises();
+        expect(String(confirm.mock.calls.at(-1)![0])).toContain("远程存储节点中的 .tar 压缩包重新打包为 .rmopk");
       }
       if (v.name === "pack") {
         await wrapper

@@ -51,7 +51,8 @@ func localSaveDirs(g Game) []string {
 // the user's cloud saves. The original files are only read, never modified.
 func (a *App) ImportLocalSaves(user User, g Game) (localImportResult, error) {
 	res := localImportResult{Imported: []string{}, Unchanged: []string{}, Skipped: []localImportSkip{}}
-	if normalizeStorageKind(g.StorageKind) == storageKindS3() || normalizeStorageKind(g.StorageKind) == storageKindSMB() {
+	kind := normalizeStorageKind(g.StorageKind)
+	if kind == storageKindS3() || kind == storageKindSMB() || kind == storageKindRemote() {
 		return res, errors.New("游戏已切换到远程存储，不能从原目录导入存档；请在切换前完成导入")
 	}
 	if isArchiveStorageKind(g.StorageKind) {

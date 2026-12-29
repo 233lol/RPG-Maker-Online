@@ -669,6 +669,7 @@ defineExpose({ reload: loadGames });
         <el-option value="local" :label="t('本地')" />
         <el-option value="smb" label="SMB" />
         <el-option value="s3" label="S3" />
+        <el-option value="remote" :label="t('远程')" />
         <el-option value="archive" :label="t('压缩包')" />
       </el-select>
       <el-select v-model="statusFilter" class="filter-select" :aria-label="t('按状态筛选')" @change="applyFilter">
@@ -754,6 +755,7 @@ defineExpose({ reload: loadGames });
                     pack:
                       row.storage_kind === 'pack' || row.storage_kind === 'tar' || row.storage_kind === 'zip' || row.storage_kind === '7z',
                     smb: row.smb,
+                    remote: row.storage_kind === 'remote',
                   }"
                   >{{
                     row.storage_kind === "s3"
@@ -1295,7 +1297,8 @@ section {
   border-color: var(--success-border);
   background: var(--success-soft);
 }
-.storage-pill.smb {
+.storage-pill.smb,
+.storage-pill.remote {
   color: var(--warn-text);
   border-color: var(--warn-border);
   background: var(--warn-soft);

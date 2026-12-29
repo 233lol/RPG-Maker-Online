@@ -51,7 +51,7 @@ func Parse(qv url.Values) Params {
 		p.Engine = "all"
 	}
 	switch p.Storage {
-	case "local", "smb", "s3", "pack", "tar", "zip", "7z", "archive":
+	case "local", "smb", "s3", "remote", "pack", "tar", "zip", "7z", "archive":
 	default:
 		p.Storage = "all"
 	}
@@ -100,6 +100,7 @@ func (p Params) HasFilter() bool {
 const bucketSQL = `CASE
 	WHEN LOWER(TRIM(COALESCE(g.storage_kind,''))) = 's3' THEN 's3'
 	WHEN LOWER(TRIM(COALESCE(g.storage_kind,''))) IN ('smb','cifs') THEN 'smb'
+	WHEN LOWER(TRIM(COALESCE(g.storage_kind,''))) IN ('remote','node','agent') THEN 'remote'
 	WHEN LOWER(TRIM(COALESCE(g.storage_kind,''))) IN ('pack','archive','rmopk') THEN 'pack'
 	WHEN LOWER(TRIM(COALESCE(g.storage_kind,''))) = 'tar' THEN 'tar'
 	WHEN LOWER(TRIM(COALESCE(g.storage_kind,''))) = 'zip' THEN 'zip'
