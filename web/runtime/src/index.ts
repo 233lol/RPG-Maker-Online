@@ -9,7 +9,7 @@ import { PrefsStore, type RuntimePrefs } from "./prefs";
 import { PrefsPanel, createPrefsLauncher, type PrefsLauncher } from "./prefs_panel";
 import { utf8Decode, utf8Encode } from "./util";
 import { t } from "./i18n";
-import { DiagnosticsReporter, FpsMeter, installConsoleCapture } from "./diagnostics";
+import { DiagnosticsReporter, FpsMeter, formatRuntimeDiagnostics, installConsoleCapture } from "./diagnostics";
 import { VirtualFS, type AssetMeta } from "./vfs";
 import { installStorageScope } from "./scope_storage";
 import { installAssetUrlRewrite } from "./url_base";
@@ -663,6 +663,19 @@ function installRecoveryStartGate(ready: Promise<void>) {
         isSyncPaused: () => syncer.isPaused(),
         onCancelPendingFile: (name) => {
           syncer.cancelPending(name);
+        },
+        getDiagnostics: () => {
+          const api = window.__RMO__;
+          const metrics = api ? api.metrics() : {};
+          const nav: any = typeof navigator !== "undefined" ? navigator : null;
+          const scr = typeof screen !== "undefined" ? screen : null;
+          return formatRuntimeDiagnostics(metrics, {
+            userAgent: nav && nav.userAgent,
+            language: nav && (nav.language || (nav.languages && nav.languages[0])),
+            deviceMemory: nav && typeof nav.deviceMemory === "number" ? nav.deviceMemory : null,
+            hardwareConcurrency: nav && typeof nav.hardwareConcurrency === "number" ? nav.hardwareConcurrency : null,
+            screen: scr ? `${scr.width}x${scr.height}` : null,
+          } as any);
         },
         getStatus: () => {
           const snap = syncer.snapshot();

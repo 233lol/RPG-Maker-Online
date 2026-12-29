@@ -216,3 +216,31 @@ export class FpsMeter {
     this.fps = 0;
   }
 }
+
+
+export interface RuntimeDiagnosticsEnvironment {
+  userAgent?: string;
+  language?: string;
+  deviceMemory?: number | null;
+  hardwareConcurrency?: number | null;
+  screen?: string;
+}
+
+export function formatRuntimeDiagnostics(metrics: any, env: RuntimeDiagnosticsEnvironment = {}): string {
+  const report: Record<string, any> = {
+    runtimeVersion: (env as any).runtimeVersion ?? metrics?.version,
+    ...metrics,
+    environment: {
+      userAgent: env.userAgent ?? null,
+      language: env.language ?? null,
+      deviceMemory: env.deviceMemory ?? null,
+      hardwareConcurrency: env.hardwareConcurrency ?? null,
+      screen: env.screen ?? null,
+    },
+  };
+  try {
+    return JSON.stringify(report, null, 2);
+  } catch {
+    return String(report);
+  }
+}

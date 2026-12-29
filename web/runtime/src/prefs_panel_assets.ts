@@ -115,6 +115,7 @@ textarea[data-field=preset] {
 .tip { color: #8e95ad; font-size: 12px; margin-top: 12px; line-height: 1.55; }
 .section-title { margin: 16px 0 6px; padding-top: 12px; border-top: 1px solid rgba(255,255,255,.08); color: #dfe3f5; font-weight: 700; font-size: 13px; }
 .status { margin-top: 12px; padding: 10px 12px; border-radius: 9px; background: rgba(255,255,255,.05); color: #c3c8dc; font-size: 12px; line-height: 1.6; white-space: pre-line; }
+.status.diagnostics { max-height: 220px; overflow: auto; white-space: pre; font: 11px/1.5 ui-monospace, Consolas, monospace; word-break: normal; }
 .pending { margin-top: 8px; display: flex; flex-direction: column; gap: 6px; }
 .pending .pending-row { display: flex; align-items: center; justify-content: space-between; gap: 10px; font-size: 12px; color: #c3c8dc; }
 .pending button { font: 600 11px/1 inherit; padding: 5px 9px; border-radius: 7px; border: 1px solid rgba(255,255,255,.16); background: rgba(255,255,255,.08); color: #e9ecf5; cursor: pointer; }

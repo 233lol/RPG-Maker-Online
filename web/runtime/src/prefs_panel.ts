@@ -154,6 +154,7 @@ export interface PrefsPanelActions {
   onCancelPendingFile?: (name: string) => void;
   onOpenCheat?: () => void;
   getStatus?: () => RuntimeStatusSnapshot;
+  getDiagnostics?: () => string;
   confirm?: (title: string, message: string, confirmLabel: string, cancelLabel: string, danger?: boolean) => Promise<boolean>;
   notify?: (message: string) => void;
 }
@@ -472,6 +473,11 @@ export class PrefsPanel {
         ${displayFullscreen ? "" : `<button type="button" class="btn ghost" data-action="fullscreen">${document.fullscreenElement ? t("Exit fullscreen") : t("Enter fullscreen")}</button>`}
         <button type="button" class="btn ghost" data-action="manager">${t("Return to manager")}</button>
       </div>
+      <div class="section-title">${t("Runtime diagnostics")}</div>
+      <pre class="status diagnostics" data-field="diagnostics">${t("Loading runtime status…")}</pre>
+      <div class="preset-actions">
+        <button type="button" class="btn ghost" data-action="copy-diagnostics">${t("Copy diagnostics")}</button>
+      </div>
       <div class="section-title">${t("Import / export settings")}</div>
       <textarea data-field="preset" aria-label="${t("Import / export settings")}" rows="3" placeholder="${t("Click Export saved settings to generate text, or paste a preset and click Apply (only fields present in the preset are overwritten)")}"></textarea>
       <div class="preset-actions">
@@ -563,11 +569,13 @@ export class PrefsPanel {
     }
     const statusEl = modal.querySelector<HTMLElement>('[data-field="status"]');
     const pendingEl = modal.querySelector<HTMLElement>('[data-field="pending"]');
+    const diagEl = modal.querySelector<HTMLElement>('[data-field="diagnostics"]');
     const renderStatus = () => {
       if (!statusEl || !this.actions.getStatus) return;
       try {
         const s = this.actions.getStatus();
         statusEl.textContent = `${t("Save sync")}: ${s.sync}\n${t("Plugin storage")}: ${s.storage}\n${t("Gamepads")}: ${s.gamepads}`;
+        if (diagEl && this.actions.getDiagnostics) diagEl.textContent = this.actions.getDiagnostics();
         if (pendingEl) {
           const files = s.pendingFiles || [];
           const key = files.join("\n");
@@ -598,6 +606,29 @@ export class PrefsPanel {
     renderStatus();
     if (this.statusTimer !== null) clearInterval(this.statusTimer);
     this.statusTimer = window.setInterval(renderStatus, 500);
+    modal.querySelector<HTMLButtonElement>('[data-action="copy-diagnostics"]')?.addEventListener("click", (e) => {
+      const btn = e.currentTarget as HTMLButtonElement;
+      const text = diagEl ? diagEl.textContent || "" : "";
+      const done = (label: string) => {
+        btn.textContent = label;
+        setTimeout(() => {
+          if (btn.isConnected) btn.textContent = t("Copy diagnostics");
+        }, 1600);
+      };
+      try {
+        const clip = typeof navigator !== "undefined" ? (navigator as any).clipboard : null;
+        if (clip && typeof clip.writeText === "function") {
+          void clip.writeText(text).then(
+            () => done(t("Copied to clipboard")),
+            () => done(t("Copy failed — select the text manually"))
+          );
+        } else {
+          done(t("Copy failed — select the text manually"));
+        }
+      } catch {
+        done(t("Copy failed — select the text manually"));
+      }
+    });
     modal.querySelector<HTMLButtonElement>('[data-action="close-top"]')?.addEventListener("click", close);
     modal.querySelector<HTMLButtonElement>('[data-action="cancel"]')?.addEventListener("click", close);
     modal.querySelector<HTMLButtonElement>('[data-action="sync"]')?.addEventListener("click", (e) => {

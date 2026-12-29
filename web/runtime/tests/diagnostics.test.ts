@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { DiagnosticsReporter, FpsMeter, formatConsoleArgs, installConsoleCapture } from "../src/diagnostics.ts";
+import { DiagnosticsReporter, formatRuntimeDiagnostics, FpsMeter, formatConsoleArgs, installConsoleCapture } from "../src/diagnostics.ts";
 
 test("DiagnosticsReporter dedupes, batches and retries failed flushes", async () => {
   const calls: any[] = [];
@@ -114,4 +114,18 @@ test("FpsMeter computes frames per second", () => {
   assert.equal(meter.value, 60);
   meter.reset();
   assert.equal(meter.value, 0);
+});
+
+
+test("formatRuntimeDiagnostics combines metrics and environment", () => {
+  const text = formatRuntimeDiagnostics(
+    { version: "1.2.3", bootMs: 12, fps: 60, syncState: "synced" },
+    { userAgent: "UA", language: "zh", deviceMemory: 4, hardwareConcurrency: 8, screen: "1920x1080" }
+  );
+  const parsed = JSON.parse(text);
+  assert.equal(parsed.runtimeVersion, "1.2.3");
+  assert.equal(parsed.fps, 60);
+  assert.equal(parsed.environment.userAgent, "UA");
+  assert.equal(parsed.environment.deviceMemory, 4);
+  assert.equal(parsed.environment.screen, "1920x1080");
 });
