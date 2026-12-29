@@ -285,6 +285,8 @@ export class PrefsPanel {
   setGearVisible(visible: boolean) {
     this.gearHidden = !visible;
     this.gear.classList.toggle("hidden-gear", !visible);
+    this.gear.tabIndex = visible ? 0 : -1;
+    this.gear.setAttribute("aria-hidden", visible ? "false" : "true");
     this.updateCheatButton();
   }
 
@@ -323,6 +325,14 @@ export class PrefsPanel {
   }
 
   private open() {
+    if (this.backdrop.classList.contains("show")) {
+      try {
+        this.backdrop.querySelector<HTMLButtonElement>('[data-action="close-top"]')?.focus({ preventScroll: true });
+      } catch {
+        /* ignore */
+      }
+      return;
+    }
     const p = this.store.prefs;
     const modal = document.createElement("div");
     modal.className = "modal";
@@ -561,14 +571,18 @@ export class PrefsPanel {
       }
       this.backdrop.classList.remove("show");
       this.backdrop.innerHTML = "";
-      try {
-        this.gear?.focus({ preventScroll: true });
-      } catch {
-        /* ignore */
+      if (!this.gearHidden) {
+        try {
+          this.gear?.focus({ preventScroll: true });
+        } catch {
+          /* ignore */
+        }
       }
     };
     keyTarget = typeof window !== "undefined" ? window : typeof document !== "undefined" ? document : null;
     onModalKeydown = (e: Event) => {
+      // A nested confirmation dialog is topmost and owns Escape/Tab.
+      if (this.root.querySelector(".choice-backdrop")) return;
       const active = (this.root.activeElement as Element | null) || null;
       handlePrefsModalKeydown(e as KeyboardEvent, modal, active, close);
     };
@@ -582,12 +596,26 @@ export class PrefsPanel {
     const statusEl = modal.querySelector<HTMLElement>('[data-field="status"]');
     const pendingEl = modal.querySelector<HTMLElement>('[data-field="pending"]');
     const diagEl = modal.querySelector<HTMLElement>('[data-field="diagnostics"]');
+    const syncPanel = modal.querySelector<HTMLElement>('[data-panel="sync"]');
+    let lastStatusText = "";
+    let lastDiagText = "";
     const renderStatus = () => {
       if (!statusEl || !this.actions.getStatus) return;
+      if (syncPanel && syncPanel.hidden) return;
       try {
         const s = this.actions.getStatus();
-        statusEl.textContent = `${t("Save sync")}: ${s.sync}\n${t("Plugin storage")}: ${s.storage}\n${t("Gamepads")}: ${s.gamepads}`;
-        if (diagEl && this.actions.getDiagnostics) diagEl.textContent = this.actions.getDiagnostics();
+        const statusText = `${t("Save sync")}: ${s.sync}\n${t("Plugin storage")}: ${s.storage}\n${t("Gamepads")}: ${s.gamepads}`;
+        if (statusText !== lastStatusText) {
+          lastStatusText = statusText;
+          statusEl.textContent = statusText;
+        }
+        if (diagEl && this.actions.getDiagnostics) {
+          const diagText = this.actions.getDiagnostics();
+          if (diagText !== lastDiagText) {
+            lastDiagText = diagText;
+            diagEl.textContent = diagText;
+          }
+        }
         if (pendingEl) {
           const files = s.pendingFiles || [];
           const key = files.join("\n");

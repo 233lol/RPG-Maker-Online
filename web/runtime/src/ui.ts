@@ -164,6 +164,7 @@ export class RuntimeUI {
   private syncer: Syncer;
   private managerUrl: string;
   private lastConflictKey = "";
+  private choiceStack: Array<{ wrap: HTMLElement; cancel: () => void }> = [];
   private live: HTMLElement;
   private isOnline = typeof navigator === "undefined" || navigator.onLine !== false;
   private observedBody: HTMLElement | null = null;
@@ -344,14 +345,20 @@ export class RuntimeUI {
         actions.append(cancel, confirm);
         modal.append(h, p, actions);
         wrap.appendChild(modal);
-        const previousFocus = document.activeElement as HTMLElement | null;
+        const previousFocus =
+          ((this.root && (this.root as any).activeElement) || document.activeElement) as HTMLElement | null;
         this.root.appendChild(wrap);
         try {
           cancel.focus({ preventScroll: true });
         } catch {
           /* ignore */
         }
+        let finished = false;
         const finish = (value: boolean) => {
+          if (finished) return;
+          finished = true;
+          const idx = this.choiceStack.findIndex((entry) => entry.wrap === wrap);
+          if (idx >= 0) this.choiceStack.splice(idx, 1);
           try {
             document.removeEventListener("keydown", onKey, true);
           } catch {
@@ -363,22 +370,31 @@ export class RuntimeUI {
             /* ignore */
           }
           try {
-            previousFocus?.focus?.({ preventScroll: true });
+            if (previousFocus && previousFocus.isConnected !== false) {
+              previousFocus.focus?.({ preventScroll: true });
+            }
           } catch {
             /* ignore */
           }
           resolve(value);
         };
+        const entry = { wrap, cancel: () => finish(false) };
+        this.choiceStack.push(entry);
         const onKey = (e: KeyboardEvent) => {
-          if (e.key === "Escape") finish(false);
+          if (e.key !== "Escape") return;
+          if (this.choiceStack[this.choiceStack.length - 1]?.wrap !== wrap) return;
+          e.preventDefault();
+          e.stopPropagation();
+          finish(false);
         };
         cancel.addEventListener("click", () => finish(false));
         confirm.addEventListener("click", () => finish(true));
         wrap.addEventListener("keydown", (e) => {
           e.stopPropagation();
           if (e.key === "Tab") {
+            const active = ((this.root && (this.root as any).activeElement) || document.activeElement) as HTMLElement | null;
             const next = e.shiftKey ? cancel : confirm;
-            if (document.activeElement !== next) {
+            if (active !== next) {
               e.preventDefault();
               next.focus();
             }

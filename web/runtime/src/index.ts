@@ -586,7 +586,11 @@ function installRecoveryStartGate(ready: Promise<void>) {
     }
     const showGear = !prefs.hideGear;
     prefsPanel?.setGearVisible(showGear);
-    prefsLauncher?.gear.classList.toggle("hidden-gear", !showGear);
+    if (prefsLauncher) {
+      prefsLauncher.gear.classList.toggle("hidden-gear", !showGear);
+      prefsLauncher.gear.tabIndex = showGear ? 0 : -1;
+      prefsLauncher.gear.setAttribute("aria-hidden", showGear ? "false" : "true");
+    }
     gamepad.setKeyMap(prefs.keys, prefs.gamepadKeys);
     gamepad.setDeadzone(prefs.gamepadDeadzone || "medium");
     gamepad.setVibration(prefs.gamepadVibration !== false);
@@ -726,6 +730,8 @@ function installRecoveryStartGate(ready: Promise<void>) {
   // then only the lightweight gear launcher is present.
   prefsLauncher = createPrefsLauncher(ui.root, () => initPrefsPanel(true));
   prefsLauncher.gear.classList.toggle("hidden-gear", !!prefsStore.prefs.hideGear);
+  prefsLauncher.gear.tabIndex = prefsStore.prefs.hideGear ? -1 : 0;
+  prefsLauncher.gear.setAttribute("aria-hidden", prefsStore.prefs.hideGear ? "true" : "false");
   ui.touch.onToggle = (visible) => {
     prefsStore.update({ touch: visible ? "on" : "off" });
     prefsPanel?.setTouchVisible(visible);

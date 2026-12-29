@@ -217,6 +217,8 @@ export class TouchControls {
   private onVisibility: (visible: boolean) => void;
   private preference: TouchVisibility = "auto";
   private defaultVisible = false;
+  private autoDefaultVisible = false;
+  private activeDragEnd: (() => void) | null = null;
   private padEl: HTMLElement;
   private actionsEl: HTMLElement;
   private debugEl: HTMLElement;
@@ -312,9 +314,22 @@ export class TouchControls {
     });
     this.setupGroupDrag(this.padEl, "pad");
     this.setupGroupDrag(this.actionsEl, "actions");
-    window.addEventListener("keydown", (e) => {
-      if (e.key === "Escape" && this.editMode) this.setEditMode(false);
-    });
+    window.addEventListener(
+      "keydown",
+      (e) => {
+        if (e.key !== "Escape" || !this.editMode) return;
+        e.preventDefault();
+        e.stopPropagation();
+        this.setEditMode(false);
+      },
+      true
+    );
+    const onWindowPointerEnd = (e: PointerEvent) => {
+      if (e && this.pointers.has(e.pointerId)) this.release(e);
+      if (this.stickPointer !== null && e && e.pointerId === this.stickPointer) this.onStickEnd(e);
+    };
+    window.addEventListener("pointerup", onWindowPointerEnd, true);
+    window.addEventListener("pointercancel", onWindowPointerEnd, true);
 
     this.toggleBtn = document.createElement("button");
     this.toggleBtn.type = "button";
@@ -333,7 +348,8 @@ export class TouchControls {
     const saved = readStored();
     // Default: show on devices whose primary pointer is touch. Touchscreen
     // laptops keep the controls hidden but can enable them with the toggle.
-    this.defaultVisible = saved === "1" ? true : saved === "0" ? false : coarse || (anyCoarse && !hasHover);
+    this.autoDefaultVisible = coarse || (anyCoarse && !hasHover);
+    this.defaultVisible = saved === "1" ? true : saved === "0" ? false : this.autoDefaultVisible;
     this.visible = this.defaultVisible;
     this.apply();
     this.toggleBtn.addEventListener("click", (e) => {
@@ -366,7 +382,11 @@ export class TouchControls {
     }
     if (mode === "on") this.setVisible(true, false, true);
     else if (mode === "off") this.setVisible(false, false, true);
-    else this.setVisible(this.defaultVisible, false, true);
+    else {
+      const saved = readStored();
+      this.defaultVisible = saved === "1" ? true : saved === "0" ? false : this.autoDefaultVisible;
+      this.setVisible(this.defaultVisible, false, true);
+    }
   }
 
   applyLayout(layout: TouchLayout) {
@@ -423,7 +443,10 @@ export class TouchControls {
   applyExtraKeys(keys: ExtraTouchKey[]) {
     this.extraKeys = Array.isArray(keys) ? keys.slice(0, 16) : [];
     if (!this.debugEl) return;
-    this.debugEl.querySelectorAll(".extra-key").forEach((el) => el.remove());
+    this.debugEl.querySelectorAll(".extra-key").forEach((el) => {
+      this.releasePointersFor(el as HTMLButtonElement);
+      el.remove();
+    });
     for (const key of this.extraKeys) {
       const btn = document.createElement("button");
       btn.type = "button";
@@ -494,19 +517,20 @@ export class TouchControls {
       if (!this.editMode) return;
       e.preventDefault();
       e.stopPropagation();
+      if (this.activeDragEnd) {
+        const previous = this.activeDragEnd;
+        this.activeDragEnd = null;
+        previous();
+      }
       const startX = e.clientX;
       const startY = e.clientY;
       const orig = kind === "pad" ? { ...this.padOffset } : { ...this.actionsOffset };
       const rect = typeof el.getBoundingClientRect === "function" ? el.getBoundingClientRect() : null;
       const vw = typeof window !== "undefined" ? window.innerWidth || document.documentElement?.clientWidth || 0 : 0;
       const vh = typeof window !== "undefined" ? window.innerHeight || document.documentElement?.clientHeight || 0 : 0;
-      try {
-        el.setPointerCapture(e.pointerId);
-      } catch {
-        /* ignore */
-      }
+      let active = true;
       const move = (ev: PointerEvent) => {
-        if (!this.editMode) return;
+        if (!active || !this.editMode) return;
         let dx = Math.round(ev.clientX - startX);
         let dy = Math.round(ev.clientY - startY);
         if (rect && rect.width > 0 && rect.height > 0 && (vw > 0 || vh > 0)) {
@@ -522,30 +546,46 @@ export class TouchControls {
         else this.actionsOffset = { x: nx, y: ny };
         this.applyOffsetToEl(el, nx, ny);
       };
-      const up = () => {
-        el.removeEventListener("pointermove", move);
-        el.removeEventListener("pointerup", up);
-        el.removeEventListener("pointercancel", up);
+      const finish = (commit: boolean) => {
+        if (!active) return;
+        active = false;
+        target.removeEventListener("pointermove", move);
+        target.removeEventListener("pointerup", onUp);
+        target.removeEventListener("pointercancel", onCancel);
         try {
           el.releasePointerCapture?.(e.pointerId);
         } catch {
           /* ignore */
         }
-        this.onOffsetsChange?.({ ...this.padOffset }, { ...this.actionsOffset });
+        if (this.activeDragEnd === endDrag) this.activeDragEnd = null;
+        if (commit) this.onOffsetsChange?.({ ...this.padOffset }, { ...this.actionsOffset });
       };
-      el.addEventListener("pointermove", move);
-      el.addEventListener("pointerup", up);
-      el.addEventListener("pointercancel", up);
+      const onUp = () => finish(true);
+      const onCancel = () => finish(false);
+      const endDrag = () => finish(true);
+      const target: any = typeof window !== "undefined" && typeof window.addEventListener === "function" ? window : el;
+      try {
+        el.setPointerCapture(e.pointerId);
+      } catch {
+        /* ignore */
+      }
+      this.activeDragEnd = endDrag;
+      target.addEventListener("pointermove", move);
+      target.addEventListener("pointerup", onUp);
+      target.addEventListener("pointercancel", onCancel);
     });
   }
 
   setEditMode(editing: boolean) {
     if (!this.supported || this.editMode === editing) return;
-    this.editMode = editing;
-    if (editing) {
-      this.releaseAll();
-      if (!this.visible) this.setVisible(true, false);
+    if (!editing && this.activeDragEnd) {
+      const end = this.activeDragEnd;
+      this.activeDragEnd = null;
+      end();
     }
+    this.editMode = editing;
+    this.releaseAll();
+    if (editing && !this.visible) this.setVisible(true, false);
     this.layer.classList.toggle("editing", editing);
     if (!editing) this.applyPreference(this.preference);
   }
@@ -607,13 +647,33 @@ export class TouchControls {
     e.preventDefault();
     e.stopPropagation();
     this.pointers.delete(e.pointerId);
-    rec.btn.classList.remove("pressed");
-    const count = (this.keyCounts.get(rec.kc) || 1) - 1;
-    if (count <= 0) {
-      this.keyCounts.delete(rec.kc);
-      dispatchKey("keyup", rec.kc);
-    } else {
-      this.keyCounts.set(rec.kc, count);
+    try {
+      rec.btn.releasePointerCapture?.(e.pointerId);
+    } catch {
+      /* ignore */
+    }
+    let stillOnButton = false;
+    for (const other of this.pointers.values()) {
+      if (other.btn === rec.btn) {
+        stillOnButton = true;
+        break;
+      }
+    }
+    if (!stillOnButton) rec.btn.classList.remove("pressed");
+    this.releaseKey(rec.kc);
+  }
+
+  private releasePointersFor(btn: HTMLButtonElement) {
+    for (const [id, rec] of Array.from(this.pointers)) {
+      if (rec.btn !== btn) continue;
+      this.pointers.delete(id);
+      try {
+        btn.releasePointerCapture?.(id);
+      } catch {
+        /* ignore */
+      }
+      btn.classList.remove("pressed");
+      this.releaseKey(rec.kc);
     }
   }
 
@@ -724,13 +784,27 @@ export class TouchControls {
   }
 
   private releaseAll() {
-    const keys = Array.from(this.keyCounts.keys());
-    this.keyCounts.clear();
-    for (const rec of this.pointers.values()) rec.btn.classList.remove("pressed");
-    this.pointers.clear();
-    this.stickKeys.clear();
+    const keys = new Set(this.keyCounts.keys());
+    for (const [id, rec] of Array.from(this.pointers)) {
+      this.pointers.delete(id);
+      try {
+        rec.btn.releasePointerCapture?.(id);
+      } catch {
+        /* ignore */
+      }
+      rec.btn.classList.remove("pressed");
+    }
+    if (this.stickPointer !== null) {
+      try {
+        this.padEl.releasePointerCapture?.(this.stickPointer);
+      } catch {
+        /* ignore */
+      }
+    }
     this.stickPointer = null;
+    this.stickKeys.clear();
     if (this.stickKnob) this.stickKnob.style.transform = "translate(0px, 0px)";
+    this.keyCounts.clear();
     for (const kc of keys) dispatchKey("keyup", kc);
   }
 }

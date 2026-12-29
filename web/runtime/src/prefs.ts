@@ -88,6 +88,31 @@ export const DEFAULT_GAMEPAD_KEYS: Record<GamepadAction, number> = {
 };
 
 const LOCAL_KEY = "__rmo_runtime_prefs__";
+const DIRTY_KEY = "__rmo_runtime_prefs_dirty__";
+
+function readDirtyFlag(): boolean {
+  try {
+    return typeof localStorage !== "undefined" && localStorage.getItem(DIRTY_KEY) === "1";
+  } catch {
+    return false;
+  }
+}
+
+function writeDirtyFlag(): void {
+  try {
+    if (typeof localStorage !== "undefined") localStorage.setItem(DIRTY_KEY, "1");
+  } catch {
+    /* ignore */
+  }
+}
+
+function clearDirtyFlag(): void {
+  try {
+    if (typeof localStorage !== "undefined") localStorage.removeItem(DIRTY_KEY);
+  } catch {
+    /* ignore */
+  }
+}
 
 export function normalizePrefs(input: any): RuntimePrefs {
   const raw = input && typeof input === "object" ? input : {};
@@ -202,6 +227,22 @@ export class PrefsStore {
   private retry = () => {
     if (this.dirty && !this.saving) void this.push();
   };
+  private onPageHide = () => {
+    if (!this.dirty) return;
+    try {
+      if (typeof fetch !== "function") return;
+      writeDirtyFlag();
+      void fetch(this.apiBase + "/prefs", {
+        method: "POST",
+        credentials: "same-origin",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ prefs: this.prefs }),
+        keepalive: true,
+      }).catch(() => {});
+    } catch {
+      /* best effort during unload */
+    }
+  };
   private onStorage = (ev: StorageEvent) => {
     try {
       if (ev.key !== LOCAL_KEY && ev.key !== null) return;
@@ -234,24 +275,33 @@ export class PrefsStore {
     this.globalPrefs = normalizePrefs(bootGlobalPrefs);
     const base = { ...this.gameDefaults, ...this.globalPrefs };
     const gameRaw = bootPrefs && typeof bootPrefs === "object" ? bootPrefs : {};
-    if (this.version > 0) {
-      this.prefs = normalizePrefs({ ...base, ...gameRaw });
-    } else {
-      let local: any = null;
+    let local: any = null;
+    const hasPendingLocal = this.version > 0 ? readDirtyFlag() : true;
+    if (hasPendingLocal) {
       try {
         const raw = localStorage.getItem(LOCAL_KEY);
         if (raw) local = JSON.parse(raw);
       } catch {
         /* ignore */
       }
+    }
+    if (this.version > 0 && !local) {
+      this.prefs = normalizePrefs({ ...base, ...gameRaw });
+    } else {
       this.prefs = normalizePrefs(local ? { ...base, ...local } : { ...base, ...gameRaw });
-      // Adopt legacy local prefs into the cloud on first boot when present.
-      if (local) void this.push();
+      // Adopt unsent local prefs from a previous session / first boot.
+      if (local) {
+        this.dirty = true;
+        writeDirtyFlag();
+        void this.push();
+      }
     }
     try {
       if (typeof window !== "undefined") {
         window.addEventListener("online", this.retry);
         window.addEventListener("storage", this.onStorage);
+        window.addEventListener("pagehide", this.onPageHide);
+        window.addEventListener("beforeunload", this.onPageHide);
       }
       if (typeof document !== "undefined") {
         document.addEventListener("visibilitychange", () => {
@@ -270,6 +320,7 @@ export class PrefsStore {
     } catch {
       /* ignore */
     }
+    writeDirtyFlag();
     this.dirty = true;
     void this.push();
   }
@@ -310,6 +361,7 @@ export class PrefsStore {
     } catch {
       /* ignore */
     }
+    writeDirtyFlag();
     this.dirty = true;
     void this.push();
     return true;
@@ -322,15 +374,30 @@ export class PrefsStore {
     }
     this.saving = true;
     this.dirty = true;
+    const controller = typeof AbortController !== "undefined" ? new AbortController() : null;
+    const timeout =
+      controller && typeof setTimeout === "function"
+        ? setTimeout(() => {
+            try {
+              controller.abort();
+            } catch {
+              /* ignore */
+            }
+          }, 15000)
+        : null;
     try {
       const res = await fetch(this.apiBase + "/prefs", {
         method: "POST",
         credentials: "same-origin",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ prefs: this.prefs }),
+        signal: controller?.signal,
       });
       if (res.ok) {
-        if (!this.pending) this.dirty = false;
+        if (!this.pending) {
+          this.dirty = false;
+          clearDirtyFlag();
+        }
         try {
           const data = await res.json();
           if (typeof data.version === "number") this.version = data.version;
@@ -341,6 +408,7 @@ export class PrefsStore {
     } catch {
       /* offline: local copy remains; retried on online/visibility or next change */
     } finally {
+      if (timeout !== null) clearTimeout(timeout);
       this.saving = false;
       if (this.pending) {
         this.pending = false;

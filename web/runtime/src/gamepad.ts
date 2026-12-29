@@ -87,6 +87,7 @@ export class GamepadController {
   private vibration = true;
   private lastVibrationAt = 0;
   private activePads: Gamepad[] = [];
+  private focused = true;
   private connectedIds: string[] = [];
   private connectedKey = "";
   private connectedStatus: GamepadStatusEntry[] = [];
@@ -126,14 +127,17 @@ export class GamepadController {
     if (this.enabled === enabled) return;
     this.enabled = enabled;
     if (enabled) {
+      this.focused = true;
       this.scheduleNext(GAMEPAD_ACTIVE_POLL_MS);
-      window.addEventListener("blur", this.releaseAll);
+      window.addEventListener("blur", this.onWindowBlur);
+      window.addEventListener("focus", this.onWindowFocus);
       window.addEventListener("gamepadconnected", this.onGamepadConnected);
       window.addEventListener("gamepaddisconnected", this.onGamepadDisconnected);
       document.addEventListener("visibilitychange", this.onVisibility);
     } else {
       this.scheduleNext(null);
-      window.removeEventListener("blur", this.releaseAll);
+      window.removeEventListener("blur", this.onWindowBlur);
+      window.removeEventListener("focus", this.onWindowFocus);
       window.removeEventListener("gamepadconnected", this.onGamepadConnected);
       window.removeEventListener("gamepaddisconnected", this.onGamepadDisconnected);
       document.removeEventListener("visibilitychange", this.onVisibility);
@@ -178,6 +182,16 @@ export class GamepadController {
     }, delay);
   }
 
+  private onWindowBlur = () => {
+    this.focused = false;
+    this.releaseAll();
+  };
+
+  private onWindowFocus = () => {
+    this.focused = true;
+    if (this.enabled) this.scheduleNext(0);
+  };
+
   private onGamepadConnected = () => {
     if (this.enabled) this.scheduleNext(0);
   };
@@ -197,7 +211,7 @@ export class GamepadController {
 
   /** Returns true when at least one gamepad is connected (poll faster). */
   private poll(): boolean {
-    if (!this.enabled) return false;
+    if (!this.enabled || !this.focused) return false;
     let pads: (Gamepad | null)[];
     try {
       pads = navigator.getGamepads ? Array.from(navigator.getGamepads()) : [];

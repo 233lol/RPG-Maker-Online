@@ -1077,6 +1077,11 @@ test("GamepadController polls buttons, sticks, triggers, visibility and vibratio
     keyEvents.length = 0;
     for (const fn of winListeners.get("blur") || []) fn();
     assert.ok(keyEvents.some((e) => e.type === "keyup"));
+    keyEvents.length = 0;
+    intervalFn!();
+    assert.equal(keyEvents.length, 0, "a blurred window is not polled back into pressed state");
+    for (const fn of winListeners.get("focus") || []) fn();
+    intervalFn!();
 
     // Navigator errors and disconnected pads are handled.
     throwPads = true;
@@ -1168,4 +1173,53 @@ test("VirtualFS cross-root directory renames and symlink targets", () => {
   vfs.rename("/rpg/www/save/link", "/rpg/www/save/link2");
   assert.equal(vfs.isSymbolicLink("/rpg/www/save/link"), false);
   assert.equal(vfs.readlink("/rpg/www/save/link2"), "a.rpgsave");
+});
+
+test("PrefsStore recovers unsent local prefs and flushes keepalive on pagehide", async () => {
+  const prevWindow = (globalThis as any).window;
+  const prevDoc = (globalThis as any).document;
+  const prevFetch = (globalThis as any).fetch;
+  const prevLS = (globalThis as any).localStorage;
+  const env = installPrefsEnv();
+  const { store } = installPrefsStorage();
+  (globalThis as any).window = env.win;
+  (globalThis as any).document = env.doc;
+  const calls: any[] = [];
+  let mode = "offline";
+  (globalThis as any).fetch = async (url: string, init?: any) => {
+    const body = init?.body ? JSON.parse(init.body) : null;
+    calls.push({ url, body, keepalive: !!init?.keepalive });
+    if (mode === "offline") throw new Error("offline");
+    return { ok: true, status: 200, json: async () => ({ version: 4 }) };
+  };
+  try {
+    const store1 = new PrefsStore("/_rmo/api", { touch: "off" }, 2, {}, 0);
+    store1.update({ touch: "on", layout: "left" });
+    await new Promise((r) => setTimeout(r, 0));
+    assert.equal(store.get("__rmo_runtime_prefs_dirty__"), "1");
+
+    // The page is closed before the failed request succeeds; pagehide sends a keepalive copy.
+    env.fire("pagehide");
+    assert.ok(calls.some((c) => c.keepalive && c.url === "/_rmo/api/prefs" && c.body.prefs.touch === "on"));
+
+    // Next boot must not discard the still-pending local prefs in favor of the older cloud copy.
+    mode = "ok";
+    const before = calls.length;
+    const recovered = new PrefsStore("/_rmo/api", { touch: "off" }, 2, {}, 0);
+    assert.equal(recovered.prefs.touch, "on");
+    assert.equal(recovered.prefs.layout, "left");
+    await new Promise((r) => setTimeout(r, 0));
+    assert.ok(calls.length > before);
+    assert.equal(store.has("__rmo_runtime_prefs_dirty__"), false);
+    assert.equal(recovered.version, 4);
+  } finally {
+    if (prevWindow === undefined) delete (globalThis as any).window;
+    else (globalThis as any).window = prevWindow;
+    if (prevDoc === undefined) delete (globalThis as any).document;
+    else (globalThis as any).document = prevDoc;
+    if (prevFetch === undefined) delete (globalThis as any).fetch;
+    else (globalThis as any).fetch = prevFetch;
+    if (prevLS === undefined) delete (globalThis as any).localStorage;
+    else (globalThis as any).localStorage = prevLS;
+  }
 });

@@ -198,3 +198,87 @@ test("pad mode toggles the joystick class and releases keys when switching back"
     else (globalThis as any).document = prevDocument;
   }
 });
+
+test("touch keeps multi-pointer key counts, releases on window pointer end and captures edit Escape", () => {
+  const prevWindow = (globalThis as any).window;
+  const prevDocument = (globalThis as any).document;
+  const env = makeEnv();
+  const winListeners = new Map<string, { fn: Function; capture?: boolean }[]>();
+  const win: any = {
+    ...env.win,
+    addEventListener(type: string, fn: Function, opts?: any) {
+      winListeners.set(type, [...(winListeners.get(type) || []), { fn, capture: !!(opts && opts.capture) || opts === true }]);
+    },
+    removeEventListener() {},
+  };
+  const events: any[] = [];
+  const doc = {
+    ...env.doc,
+    dispatchEvent(ev: any) {
+      events.push({ type: ev.type, keyCode: (ev as any).keyCode });
+      return true;
+    },
+  };
+  (globalThis as any).window = win;
+  (globalThis as any).document = doc;
+  try {
+    const touch = new TouchControls(env.root, () => {});
+    const btn1 = makeElement();
+    const btn2 = makeElement();
+    btn1.dataset.key = "90";
+    btn2.dataset.key = "90";
+    let capturesReleased = 0;
+    btn1.releasePointerCapture = () => {
+      capturesReleased++;
+    };
+    const pointer = (id: number) => ({
+      pointerId: id,
+      preventDefault() {},
+      stopPropagation() {},
+    });
+    (touch as any).press(btn1, pointer(1));
+    (touch as any).press(btn2, pointer(2));
+    assert.equal(events.filter((e) => e.type === "keydown" && e.keyCode === 90).length, 1);
+    assert.equal(btn1.classList.contains("pressed"), true);
+    (touch as any).release(pointer(1));
+    assert.equal(events.filter((e) => e.type === "keyup").length, 0);
+    assert.equal(btn1.classList.contains("pressed"), false);
+    assert.equal(btn2.classList.contains("pressed"), true);
+    assert.equal((touch as any).keyCounts.get(90), 1);
+    (touch as any).release(pointer(2));
+    assert.equal(events.filter((e) => e.type === "keyup").length, 1);
+    assert.equal((touch as any).keyCounts.size, 0);
+    assert.equal(capturesReleased, 1);
+
+    // A pointerup delivered only to window releases a button whose capture failed.
+    (touch as any).press(btn1, pointer(3));
+    const windowUp = (winListeners.get("pointerup") || [])[0];
+    assert.ok(windowUp);
+    windowUp!.fn(pointer(3));
+    assert.equal((touch as any).keyCounts.size, 0);
+
+    // Escape leaving layout editing is captured before game handlers see it.
+    touch.beginEdit();
+    const keydown = (winListeners.get("keydown") || []).find((l) => l.capture);
+    assert.ok(keydown);
+    let prevented = false;
+    let stopped = false;
+    keydown!.fn({
+      key: "Escape",
+      preventDefault() {
+        prevented = true;
+      },
+      stopPropagation() {
+        stopped = true;
+      },
+    });
+    assert.equal(prevented, true);
+    assert.equal(stopped, true);
+    assert.equal(touch.isEditing, false);
+  } finally {
+    if (prevWindow === undefined) delete (globalThis as any).window;
+    else (globalThis as any).window = prevWindow;
+    if (prevDocument === undefined) delete (globalThis as any).document;
+    else (globalThis as any).document = prevDocument;
+  }
+});
