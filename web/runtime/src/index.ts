@@ -7,7 +7,7 @@ import { RuntimeUI } from "./ui";
 import { GamepadController } from "./gamepad";
 import { PrefsStore, type RuntimePrefs } from "./prefs";
 import { PrefsPanel, createPrefsLauncher, type PrefsLauncher } from "./prefs_panel";
-import { utf8Decode, utf8Encode } from "./util";
+import { runtimeAcceptLanguage, utf8Decode, utf8Encode } from "./util";
 import { t } from "./i18n";
 import { DiagnosticsReporter, FpsMeter, formatRuntimeDiagnostics, installConsoleCapture } from "./diagnostics";
 import { VirtualFS, type AssetMeta } from "./vfs";
@@ -27,6 +27,7 @@ import { findRuntimeParentWindow, installShimsFromParentWindow } from "./child_s
 import { assetCacheVersion, installGameAssetCache } from "./asset_cache";
 import { installMapPrefetch } from "./map_prefetch";
 import { applyPixelatedRendering } from "./display_opts";
+import { prefetchLazySaves } from "./save_prefetch";
 
 interface Boot {
   game: { id: number; key: string; name: string; engine: string };
@@ -742,6 +743,46 @@ function installRecoveryStartGate(ready: Promise<void>) {
 
   // ---------- start recovery + sync ----------
   syncer.start();
+  // Warm deferred cloud saves asynchronously while the title screen is idle so
+  // the first in-game load menu does not hit a blocking synchronous XHR.
+  const scheduleSaveWarm = () => {
+    const names = (boot.files || []).filter((f) => !f.data).map((f) => f.name);
+    if (!names.length || typeof fetch !== "function") return;
+    const run = () => {
+      void syncer
+        .whenRecovered(3000)
+        .then(() =>
+          prefetchLazySaves({
+            apiBase: boot.apiBase,
+            names,
+            fetchFn: fetch,
+            language: runtimeAcceptLanguage(),
+            isPending: (name) => vfs.isLazySave(name),
+            store: (name, bytes, version) => vfs.seedLazySave(name, bytes, version),
+            onAuthExpired: () => syncer.markAuthExpired(),
+            concurrency: 2,
+            maxFiles: 20,
+            maxTotalBytes: 16 * 1024 * 1024,
+          })
+        )
+        .catch(() => {});
+    };
+    try {
+      window.setTimeout(() => {
+        const ric = (window as any).requestIdleCallback;
+        if (typeof ric === "function") ric(() => run(), { timeout: 4000 });
+        else run();
+      }, 1500);
+    } catch {
+      /* ignore */
+    }
+  };
+  try {
+    if (document.readyState === "complete") scheduleSaveWarm();
+    else window.addEventListener("load", scheduleSaveWarm, { once: true });
+  } catch {
+    /* ignore */
+  }
   // MV/MZ start on window.onload / DOMContentLoaded. Delay those handlers until
   // the IndexedDB save journal has been recovered so the game never observes a
   // stale cloud save before pending local changes are applied.

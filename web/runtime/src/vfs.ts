@@ -316,6 +316,26 @@ export class VirtualFS {
     return this.lazySaves.has(name);
   }
 
+  /** Names of save files whose bytes are still deferred. */
+  lazySaveNames(): string[] {
+    return Array.from(this.lazySaves.keys());
+  }
+
+  /** Accepts asynchronously prefetched bytes for a still-lazy save. */
+  seedLazySave(name: string, bytes: Uint8Array, version: number | null): boolean {
+    if (!this.lazySaves.has(name) || this.files.has(name)) return false;
+    this.lazySaves.delete(name);
+    this.lazyBase64.delete(name);
+    this.files.set(name, bytes);
+    this.mtimes.set(this.saveDir + "/" + name, Date.now());
+    try {
+      this.onSaveLoaded(name, bytes, version);
+    } catch {
+      /* ignore listener errors */
+    }
+    return true;
+  }
+
   private loadLazySave(name: string): Uint8Array | null {
     if (!this.lazySaves.has(name)) return null;
     const version = this.lazySaves.get(name) ?? 0;
