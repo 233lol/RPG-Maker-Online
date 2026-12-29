@@ -946,7 +946,7 @@ section {
 }
 .scan-history {
   display: flex;
-  align-items: flex-start;
+  align-items: center;
   flex-wrap: wrap;
   gap: 7px;
   margin-top: 10px;
