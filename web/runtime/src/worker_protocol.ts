@@ -43,18 +43,36 @@ export const RMO_WORKER_TERMINATE = "rmo-worker-terminate";
 export const RMO_WORKER_WARN = "rmo-worker-warn";
 export const RMO_WORKER_SAVE = "rmo-worker-save";
 
+// Extracts every module specifier referenced by CommonJS require() calls and
+// ESM static import/export declarations (plus literal dynamic import()).
+export function workerModuleSpecifiers(source: string): string[] {
+  const out: string[] = [];
+  const seen = new Set<string>();
+  const push = (spec: string) => {
+    if (!spec || seen.has(spec)) return;
+    seen.add(spec);
+    out.push(spec);
+  };
+  for (const match of source.matchAll(/\brequire\s*\(\s*['"`]([^'"`]+)['"`]\s*\)/g)) push(match[1]);
+  for (const match of source.matchAll(/\bimport\s*\(\s*['"`]([^'"`]+)['"`]\s*\)/g)) push(match[1]);
+  for (const match of source.matchAll(/\bimport\s+([^;'"]*?)\s+from\s*["']([^"']+)["']/g)) push(match[2]);
+  for (const match of source.matchAll(/\bimport\s*["']([^"']+)["']/g)) push(match[1]);
+  for (const match of source.matchAll(/\bexport\s+([^;'"]*?)\s+from\s*["']([^"']+)["']/g)) push(match[2]);
+  return out;
+}
+
 // Returns the reason a worker script cannot run in the parallel Web Worker
 // runtime, or null when it can. Parallel workers provide a virtual fs replica
 // (assets via same-origin sync XHR, save mutations forwarded to the main
-// thread), so fs-only scripts no longer need the main-thread fallback.
+// thread) and transform ESM to CommonJS, so fs and ESM scripts no longer need
+// the main-thread fallback.
 export function workerParallelBlocker(source: string): string | null {
-  if (/\b(?:import|export)\s/.test(source) || /\bimport\s*\(/.test(source)) return "脚本使用 ESM import/export";
   if (/\b(?:window|document|nw)\s*[.[]/.test(source)) return "脚本访问 window/document/nw";
   if (/\bnew\s+Worker\s*\(/.test(source)) return "脚本创建嵌套 Worker";
   // Dynamic require/import specifiers cannot be statically bundled.
   if (/\brequire\s*\(\s*(?!['"`])/.test(source)) return "脚本使用动态 require()";
-  for (const match of source.matchAll(/\brequire\s*\(\s*['"`]([^'"`]+)['"`]\s*\)/g)) {
-    const spec = match[1];
+  if (/\bimport\s*\(\s*(?!['"`])/.test(source)) return "脚本使用动态 import()";
+  for (const spec of workerModuleSpecifiers(source)) {
     if (spec.startsWith(".") || spec.startsWith("/")) continue;
     const key = spec.replace(/^node:/, "");
     if (!WORKER_PURE_MODULE_SET.has(key)) return `不支持的 Node 模块：${spec}`;
@@ -67,10 +85,5 @@ export function workerSourceParallelSafe(source: string): boolean {
 }
 
 export function workerDependencySpecifiers(source: string): string[] {
-  const out: string[] = [];
-  for (const match of source.matchAll(/\brequire\s*\(\s*['"`]([^'"`]+)['"`]\s*\)/g)) {
-    const spec = match[1];
-    if (spec.startsWith(".") || spec.startsWith("/")) out.push(spec);
-  }
-  return out;
+  return workerModuleSpecifiers(source).filter((spec) => spec.startsWith(".") || spec.startsWith("/"));
 }

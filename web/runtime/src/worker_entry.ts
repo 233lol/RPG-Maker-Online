@@ -5,6 +5,7 @@ import { zlibShim } from "./zlib";
 import { querystringShim, urlShim } from "./url_shim";
 import * as streamShim from "./stream";
 import { createWorkerVirtualFS } from "./worker_vfs";
+import { hasEsmSyntax, transformEsmToCommonJs } from "./esm_transform";
 import { NodeStringDecoder, SimpleEmitter, deepEqualValues, inspectValue, makeAssertModule, utilFormat } from "./nw_shims";
 import {
   RMO_WORKER_ERROR,
@@ -561,7 +562,7 @@ function startWorker(msg: any) {
     if (Object.prototype.hasOwnProperty.call(cache, key)) return cache[key].exports;
     const mod: any = { id: key, filename: key, exports: {}, loaded: false };
     cache[key] = mod;
-    const code = readFileSyncText(key);
+    let code = readFileSyncText(key);
     if (key.endsWith(".json")) {
       try {
         mod.exports = JSON.parse(code);
@@ -572,6 +573,7 @@ function startWorker(msg: any) {
       mod.loaded = true;
       return mod.exports;
     }
+    if (hasEsmSyntax(code)) code = transformEsmToCommonJs(code);
     const dir = dirnameOf(key);
     const localRequire: any = (name: string) => requireFrom(name, dir);
     localRequire.resolve = (name: string) => {
@@ -583,6 +585,12 @@ function startWorker(msg: any) {
       return spec;
     };
     localRequire.cache = cache;
+    const localImport = (spec: any) => Promise.resolve().then(() => requireFrom(String(spec), dir));
+    const localResolve = (spec: any) => {
+      const resolved = resolveLocal(String(spec), dir);
+      return resolved ? "file://" + resolved : String(spec);
+    };
+    const localMeta = { url: "file://" + key, dirname: dir, filename: key, resolve: localResolve, env: processShim.env };
     currentDir = dir;
     const fn = new Function(
       "exports",
@@ -599,6 +607,9 @@ function startWorker(msg: any) {
       "clearInterval",
       "setImmediate",
       "clearImmediate",
+      "__rmoImport",
+      "__rmoResolve",
+      "__rmoMeta",
       code + "\n//# sourceURL=" + key
     );
     try {
@@ -617,7 +628,10 @@ function startWorker(msg: any) {
         wrappedSetInterval,
         wrappedClearInterval,
         timersModule.setImmediate,
-        timersModule.clearImmediate
+        timersModule.clearImmediate,
+        localImport,
+        localResolve,
+        localMeta
       );
     } catch (e) {
       delete cache[key];

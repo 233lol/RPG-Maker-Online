@@ -46,6 +46,16 @@ fs.writeFileSync(
     "parentPort.postMessage({ fallback: true, moduleType: typeof cp });",
   ].join("\n")
 );
+fs.writeFileSync(path.join(fixtures.mvRoot, "www/js/esm_worker_dep.mjs"), "export const factor = 4;\n");
+fs.writeFileSync(
+  path.join(fixtures.mvRoot, "www/js/esm_worker.mjs"),
+  [
+    'import { parentPort, workerData } from "worker_threads";',
+    'import { factor as f } from "./esm_worker_dep.mjs";',
+    "export const doubled = workerData.n * f;",
+    "parentPort.postMessage({ esm: true, value: doubled, filename: import.meta.filename, dirname: import.meta.dirname, url: import.meta.url });",
+  ].join("\n")
+);
 
 let logs = "";
 function startServer() {
@@ -623,6 +633,35 @@ async function main() {
   }, expectedWorkerSave);
   assert.equal(syncedWorkerSave, true, "parallel worker save synced to the server");
   console.log("  parallel fs worker + save sync OK");
+
+  // ESM worker scripts (static import/export and import.meta) run in parallel too.
+  const esmWorker = await gp.evaluate(
+    () =>
+      new Promise((resolve, reject) => {
+        const { Worker } = window.require("worker_threads");
+        const w = new Worker("/rpg/www/js/esm_worker.mjs", { workerData: { n: 21 } });
+        let message = null;
+        let workerError = null;
+        w.on("message", (m) => {
+          message = m;
+        });
+        w.on("error", (e) => {
+          workerError = String((e && e.message) || e);
+        });
+        w.on("exit", (code) => resolve({ message, workerError, code }));
+        setTimeout(() => reject(new Error("esm worker timeout")), 10000);
+      })
+  );
+  assert.equal(esmWorker.workerError, null, `esm worker error: ${esmWorker.workerError}`);
+  assert.equal(esmWorker.code, 0, "esm worker exited cleanly");
+  assert.deepEqual(esmWorker.message, {
+    esm: true,
+    value: 84,
+    filename: "/rpg/www/js/esm_worker.mjs",
+    dirname: "/rpg/www/js",
+    url: "file:///rpg/www/js/esm_worker.mjs",
+  });
+  console.log("  parallel ESM worker OK");
 
   // A script needing an unsupported Node module still falls back to the main
   // thread and reports a user-visible compatibility diagnostic.

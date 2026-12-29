@@ -3,6 +3,7 @@ import assert from "node:assert/strict";
 import {
   WORKER_PURE_MODULE_SET,
   workerDependencySpecifiers,
+  workerModuleSpecifiers,
   workerParallelBlocker,
   workerSourceParallelSafe,
 } from "../src/worker_protocol.ts";
@@ -31,7 +32,11 @@ test("parallel worker compatibility classifier accepts pure compute and virtual-
     true
   );
   assert.equal(workerSourceParallelSafe(`const fs = require("fs"); fs.readFileSync("x");`), true);
-  assert.equal(workerSourceParallelSafe(`import { x } from "./mod.js"; parentPort.postMessage(x);`), false);
+  assert.equal(workerSourceParallelSafe(`import { x } from "./mod.js"; parentPort.postMessage(x);`), true);
+  assert.equal(workerSourceParallelSafe(`import fs from "node:fs"; import { join } from "path"; export const out = join("a", "b");`), true);
+  assert.equal(workerSourceParallelSafe(`const mod = await import("./mod.js"); parentPort.postMessage(mod.x);`), true);
+  assert.equal(workerSourceParallelSafe(`import cp from "node:child_process";`), false);
+  assert.equal(workerSourceParallelSafe(`import(name);`), false);
   assert.equal(workerSourceParallelSafe(`const name = Math.random() > 2 ? "fs" : "crypto"; require(name);`), false);
   assert.equal(workerSourceParallelSafe(`window.document.title = "x";`), false);
   assert.equal(workerSourceParallelSafe(`const cp = require("child_process");`), false);
@@ -41,11 +46,20 @@ test("parallel worker compatibility classifier accepts pure compute and virtual-
     "../b.js",
     "/abs/c.js",
   ]);
+  assert.deepEqual(
+    workerDependencySpecifiers(
+      `import x from "./esm-a.js"; export { y } from "./esm-b.js"; import "./side.js"; const z = await import("./dyn.js");`
+    ).sort(),
+    ["./dyn.js", "./esm-a.js", "./esm-b.js", "./side.js"]
+  );
+  assert.ok(workerModuleSpecifiers(`import crypto from "node:crypto";`).includes("node:crypto"));
 });
 
 test("parallel worker blocker explains why a script falls back to the main thread", () => {
   assert.equal(workerParallelBlocker(`const fs = require("fs");`), null);
-  assert.match(String(workerParallelBlocker(`import x from "./x.js";`)), /ESM/);
+  assert.equal(workerParallelBlocker(`import x from "./x.js";`), null);
+  assert.match(String(workerParallelBlocker(`import cp from "node:child_process";`)), /child_process/);
+  assert.match(String(workerParallelBlocker(`import(name);`)), /动态 import/);
   assert.match(String(workerParallelBlocker(`document.title = "x";`)), /window\/document\/nw/);
   assert.match(String(workerParallelBlocker(`require(name);`)), /动态 require/);
   assert.match(String(workerParallelBlocker(`require("child_process");`)), /child_process/);
