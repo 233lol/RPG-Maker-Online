@@ -10,14 +10,14 @@ function qsDecode(s: string): string {
 
 export const querystringShim = {
   parse(str: string, sep = "&", eq = "=") {
-    const out: Record<string, any> = {};
+    const out: Record<string, any> = Object.create(null);
     if (typeof str !== "string" || !str) return out;
     for (const part of str.split(sep)) {
       if (!part) continue;
       const idx = part.indexOf(eq);
       const key = qsDecode(idx >= 0 ? part.slice(0, idx) : part);
       const val = qsDecode(idx >= 0 ? part.slice(idx + eq.length) : "");
-      if (key in out) {
+      if (Object.prototype.hasOwnProperty.call(out, key)) {
         if (Array.isArray(out[key])) out[key].push(val);
         else out[key] = [out[key], val];
       } else {
@@ -158,14 +158,26 @@ export const urlShim = {
   resolve(from: string, to: string): string {
     const toStr = String(to ?? "");
     const fromStr = String(from ?? "");
+    const hasScheme = (s: string) => /^[a-zA-Z][a-zA-Z0-9+.-]*:/.test(s);
     try {
-      const base = new URL(fromStr, "http://rmo.local/");
+      if (hasScheme(toStr)) return new URL(toStr).toString();
+      const fromAbsolute = hasScheme(fromStr);
+      const fromProtocolRelative = fromStr.startsWith("//");
+      if (fromAbsolute || fromProtocolRelative) {
+        const base = new URL(fromProtocolRelative ? "http:" + fromStr : fromStr, "http://rmo.local/");
+        const res = new URL(toStr, base);
+        if (fromProtocolRelative && !toStr.startsWith("//") && res.protocol === "http:") {
+          return "//" + res.host + res.pathname + res.search + res.hash;
+        }
+        return res.toString();
+      }
+      const fromRooted = fromStr.startsWith("/");
+      const base = new URL(fromRooted ? fromStr || "/" : "/" + fromStr, "http://rmo.local/");
       const res = new URL(toStr, base);
-      const fromAbsolute = /^[a-zA-Z][a-zA-Z0-9+.-]*:/.test(fromStr);
-      const toAbsolute = /^[a-zA-Z][a-zA-Z0-9+.-]*:/.test(toStr) || toStr.startsWith("//");
-      if (fromAbsolute || toAbsolute) return res.toString();
-      if (res.origin === "http://rmo.local") return (res.pathname || "/") + res.search + res.hash;
-      return res.toString();
+      if (toStr.startsWith("//")) return "//" + res.host + res.pathname + res.search + res.hash;
+      if (toStr.startsWith("/")) return res.pathname + res.search + res.hash;
+      const pathname = fromRooted ? res.pathname : res.pathname.replace(/^\//, "");
+      return pathname + res.search + res.hash;
     } catch {
       return toStr;
     }

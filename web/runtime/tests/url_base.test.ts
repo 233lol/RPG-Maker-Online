@@ -521,3 +521,29 @@ test("versioned asset rewrite tags relative and root-absolute URLs", () => {
   const css = rewriteGameAssetCss(`.a{background:url(../img/a.png)}`, "", "42");
   assert.equal(css, `.a{background:url(../img/a.png?rmo_v=42)}`);
 });
+
+test("url_base handles whitespace, dot segments, srcset edge cases and HTML attribute boundaries", () => {
+  const base = "/play/key";
+  assert.equal(rewritePathModeAssetUrl(" /img/a.png", base), "/play/key/img/a.png");
+  assert.equal(rewritePathModeAssetUrl("/img/../../../api/v1/status", base), "/img/../../../api/v1/status");
+  assert.equal(rewritePathModeAssetUrl("/img/../../play/key/img/a.png", base), "/play/key/img/a.png");
+  assert.equal(rewritePathModeSrcset("/a.png, /b.png", base), "/play/key/a.png, /play/key/b.png");
+  assert.equal(
+    rewritePathModeSrcset("data:image/png;base64,AAAA, /img/b.png 2x", base),
+    "data:image/png;base64,AAAA, /play/key/img/b.png 2x"
+  );
+  assert.equal(rewritePathModeSrcset(" /img/a.png 1x", base), "/play/key/img/a.png 1x");
+  const html = rewritePathModeHtml(
+    '<img data-src="/img/keep.png" src="/img/a.png" data-poster="/img/p.png">' +
+      '<div title="src=\'/img/text.png\'"></div>' +
+      '<div style="background:url(/img/bg.png)"></div>',
+    base
+  );
+  assert.ok(html.includes('data-src="/img/keep.png"'));
+  assert.ok(html.includes('data-poster="/img/p.png"'));
+  assert.ok(html.includes('title="src=\'/img/text.png\'"'));
+  assert.ok(html.includes('src="/play/key/img/a.png"'));
+  assert.ok(html.includes("url(/play/key/img/bg.png)"));
+  const versioned = rewriteGameAssetHtml('<script src="/play/key/_rmo/runtime.js"></script>', base, "42");
+  assert.equal(versioned, '<script src="/play/key/_rmo/runtime.js"></script>');
+});

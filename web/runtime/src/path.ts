@@ -60,6 +60,12 @@ export function join(...parts: string[]): string {
   return normalize(filtered.join("/"));
 }
 
+function stripTrailingSlashes(p: string): string {
+  let end = p.length;
+  while (end > 1 && p.charCodeAt(end - 1) === 47) end--;
+  return p.slice(0, end);
+}
+
 export function resolve(...parts: string[]): string {
   let resolved = "";
   let absolute = false;
@@ -67,31 +73,31 @@ export function resolve(...parts: string[]): string {
     const seg = String(parts[i] ?? "");
     if (!seg) continue;
     resolved = seg + (resolved ? "/" + resolved : "");
-    if (seg.startsWith("/") || seg.startsWith("\\")) {
+    if (isAbsolute(seg)) {
       absolute = true;
       break;
     }
   }
-  if (!absolute) {
-    resolved = (cwd || "/") + "/" + resolved;
-  }
-  return normalize(resolved);
+  if (!resolved) return normalize(cwd || "/");
+  if (!absolute) resolved = (cwd || "/") + "/" + resolved;
+  const out = normalize(resolved);
+  if (out.length > 1 && out.endsWith("/") && !/^[A-Za-z]:[/\\]$/.test(out)) return out.slice(0, -1);
+  return out;
 }
 
 export function dirname(p: string): string {
-  p = normalize(String(p ?? ""));
+  p = stripTrailingSlashes(normalize(String(p ?? "")));
   if (p === "/") return "/";
   const idx = p.lastIndexOf("/");
   if (idx < 0) return ".";
   if (idx === 0) return "/";
-  let d = p.slice(0, idx);
-  // normalize may have added trailing slash; strip it
-  while (d.length > 1 && d.endsWith("/")) d = d.slice(0, -1);
-  return d;
+  return stripTrailingSlashes(p.slice(0, idx)) || "/";
 }
 
 export function basename(p: string, ext?: string): string {
-  p = normalize(String(p ?? ""));
+  const raw = String(p ?? "");
+  if (raw === "") return "";
+  p = stripTrailingSlashes(normalize(raw));
   if (p === "/") return "";
   let b = p.slice(p.lastIndexOf("/") + 1);
   if (ext && b.endsWith(ext) && b !== ext) b = b.slice(0, -ext.length);
@@ -106,7 +112,8 @@ export function extname(p: string): string {
 }
 
 export function isAbsolute(p: string): boolean {
-  return String(p ?? "").startsWith("/") || /^[A-Za-z]:[\\/]/.test(String(p ?? ""));
+  const s = String(p ?? "");
+  return s.startsWith("/") || s.startsWith("\\") || /^[A-Za-z]:[\\/]/.test(s);
 }
 
 export function relative(from: string, to: string): string {
@@ -129,8 +136,15 @@ export function parse(p: string) {
 export function format(obj: { root?: string; dir?: string; base?: string; name?: string; ext?: string }): string {
   const base = obj.base || (obj.name ? obj.name + (obj.ext || "") : "");
   const dir = obj.dir || "";
+  const root = obj.root || "";
   if (dir && base) return normalize(dir + "/" + base);
-  return normalize(dir || base || obj.root || ".");
+  if (base) {
+    if (root === "/") return normalize("/" + base);
+    if (/^[A-Za-z]:[\\/]$/.test(root)) return normalize(root + base);
+    if (root && root !== "/") return normalize(root + "/" + base);
+    return normalize(base);
+  }
+  return normalize(dir || root || ".");
 }
 
 export let cwd = "/rpg";

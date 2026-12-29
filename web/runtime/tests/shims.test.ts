@@ -261,13 +261,13 @@ test("url and querystring shims parse/format common inputs", () => {
   assert.equal(u.pathname, "/a/b");
   assert.equal(u.search, "?x=1&y=2");
   assert.equal(u.hash, "#h");
-  assert.deepEqual(u.query, { x: "1", y: "2" });
+  assert.deepEqual({ ...u.query }, { x: "1", y: "2" });
   assert.equal(u.href, "https://user:pw@example.com:8080/a/b?x=1&y=2#h");
   const rel = urlShim.parse("/foo/bar?q=hi");
   assert.equal(rel.pathname, "/foo/bar");
   assert.equal(rel.query, "q=hi");
   assert.equal(urlShim.resolve("http://example.com/a/b", "../c d"), "http://example.com/c%20d");
-  assert.deepEqual(querystringShim.parse("a=1&a=2&b=hello+world&c=%E4%BD%A0"), {
+  assert.deepEqual({ ...querystringShim.parse("a=1&a=2&b=hello+world&c=%E4%BD%A0") }, {
     a: ["1", "2"],
     b: "hello world",
     c: "你",
@@ -374,4 +374,33 @@ test("zlib supports concatenated gzip members and streaming flush", async () => 
   assert.ok(chunks.length > 0, "flush should emit compressed data before end");
   assert.equal(nodeZlib.gunzipSync(Buffer.concat(chunks)).toString("utf8"), "abc");
   gz.end();
+});
+
+test("querystring and url.resolve match Node semantics for prototype keys and relative bases", async () => {
+  const parsed = querystringShim.parse("toString=1&__proto__=x&a=1&a=2");
+  assert.equal(Object.getPrototypeOf(parsed), null);
+  assert.equal(parsed.toString, "1");
+  assert.equal(parsed.__proto__, "x");
+  assert.deepEqual(parsed.a, ["1", "2"]);
+
+  assert.equal(urlShim.resolve("data/Map.json", "Map001.json"), "data/Map001.json");
+  assert.equal(urlShim.resolve("a/b", "../c"), "c");
+  assert.equal(urlShim.resolve("/a/b", "c"), "/a/c");
+  assert.equal(urlShim.resolve("data/a", "/x"), "/x");
+  assert.equal(urlShim.resolve("a", "b"), "b");
+  assert.equal(urlShim.resolve("a/b", "//example.com/b"), "//example.com/b");
+  assert.equal(urlShim.resolve("//example.com/a/b", "c"), "//example.com/a/c");
+  assert.equal(urlShim.resolve("http://x/a/b", "//y/z"), "http://y/z");
+
+  const path = await import("../src/path.ts");
+  assert.equal(path.dirname("/foo/bar/"), "/foo");
+  assert.equal(path.dirname("a/"), ".");
+  assert.equal(path.basename("/foo/bar/"), "bar");
+  assert.equal(path.basename(""), "");
+  assert.equal(path.extname("a.js/"), ".js");
+  assert.equal(path.format({ root: "/", base: "foo" }), "/foo");
+  assert.equal(path.format({ root: "/", name: "foo", ext: ".js" }), "/foo.js");
+  path.setCwd("/rpg");
+  assert.equal(path.resolve(), "/rpg");
+  assert.equal(path.resolve("/foo/bar/"), "/foo/bar");
 });

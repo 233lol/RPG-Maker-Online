@@ -31,6 +31,38 @@ function makeRewriteContext(base: string, version = ""): RewriteContext | null {
   return { root, rootSlash: root ? root + "/" : "", routePrefix, routeSlash: routePrefix ? routePrefix + "/" : "", version: ver };
 }
 
+function isReservedRuntimeSuffix(rest: string): boolean {
+  for (const prefix of RESERVED_PREFIXES) {
+    if (rest === prefix.slice(0, -1) || rest.startsWith(prefix)) return true;
+  }
+  return false;
+}
+
+function normalizeUrlPath(path: string): string {
+  if (!path || path === "/" || path.startsWith("//")) return path;
+  const absolute = path.startsWith("/");
+  const trailing = path.length > 1 && path.endsWith("/");
+  const parts = path.split("/");
+  const out: string[] = [];
+  for (let i = 0; i < parts.length; i++) {
+    const seg = parts[i];
+    if (i === 0 && absolute) continue;
+    if (!seg) continue;
+    const dots = seg.replace(/%2e/gi, ".");
+    if (dots === ".") continue;
+    if (dots === "..") {
+      if (out.length && out[out.length - 1] !== "..") out.pop();
+      else if (!absolute) out.push("..");
+      continue;
+    }
+    out.push(seg);
+  }
+  let res = (absolute ? "/" : "") + out.join("/");
+  if (!res) res = absolute ? "/" : "";
+  if (trailing && !res.endsWith("/")) res += "/";
+  return res;
+}
+
 function isReservedPath(path: string, ctx: RewriteContext): boolean {
   for (const prefix of RESERVED_PREFIXES) {
     if (path === prefix.slice(0, -1) || path.startsWith(prefix)) return true;
@@ -56,8 +88,10 @@ function withAssetVersion(suffix: string, version: string): string {
 
 function rewriteAsset(raw: string, ctx: RewriteContext): string {
   if (!raw) return raw;
-  if (raw[0] === "#" || raw[0] === "?") return raw;
-  let url = raw;
+  const input = raw.replace(/^[\s\u0000-\u001f]+|[\s\u0000-\u001f]+$/g, "");
+  if (!input) return raw;
+  if (input[0] === "#" || input[0] === "?") return raw;
+  let url = input;
   let originPrefix = "";
   if (/^[a-zA-Z][a-zA-Z0-9+.-]*:/.test(url) || url.startsWith("//")) {
     if (!/^https?:/i.test(url)) {
@@ -82,6 +116,7 @@ function rewriteAsset(raw: string, ctx: RewriteContext): string {
   if (!path) return raw;
   if (path.startsWith("/") && !path.startsWith("//")) {
     if (path === "/") return raw;
+    path = normalizeUrlPath(path);
     if (ctx.root) {
       const underRoot = path === ctx.root || path.startsWith(ctx.rootSlash);
       if (!underRoot) {
@@ -91,8 +126,12 @@ function rewriteAsset(raw: string, ctx: RewriteContext): string {
     } else if (isReservedPath(path, ctx)) {
       return raw;
     }
+  } else if (!path.startsWith("//")) {
+    path = normalizeUrlPath(path);
   }
-  if (ctx.version && !path.endsWith("/")) suffix = withAssetVersion(suffix, ctx.version);
+  const underReservedRuntime =
+    !!ctx.root && path.startsWith(ctx.rootSlash) && isReservedRuntimeSuffix(path.slice(ctx.root.length));
+  if (ctx.version && !path.endsWith("/") && !underReservedRuntime) suffix = withAssetVersion(suffix, ctx.version);
   return originPrefix + path + suffix;
 }
 
@@ -111,7 +150,7 @@ export function rewritePathModeRequestUrl(raw: string, base: string): string {
 // prefixed URLs are left untouched (rewriteAsset returns them as-is).
 function rewriteCssText(css: string, ctx: RewriteContext): string {
   if (!css) return css;
-  if (!ctx.version && !/url\(\s*["']?\/|@import\s+["']\//i.test(css)) return css;
+  if (!/url\(/i.test(css) && !/@import\b/i.test(css)) return css;
   let out = css.replace(/url\(\s*("(?:[^"\\]|\\.)*"|'(?:[^'\\]|\\.)*'|[^)]*?)\s*\)/gi, (m, token: string) => {
     const inner = token.trim();
     if (!inner) return m;
@@ -156,30 +195,32 @@ function parseSrcsetCandidates(value: string): SrcsetCandidate[] {
       url = url.slice(0, -1);
       trailingComma = true;
     }
-    if (!url) continue;
+    if (!url) {
+      if (!trailingComma && i >= n) break;
+      continue;
+    }
     const descriptors: string[] = [];
-    while (i < n) {
-      while (i < n && ws.test(value[i])) i++;
-      if (i >= n) break;
-      if (value[i] === ",") {
-        i++;
-        break;
+    if (!trailingComma) {
+      while (i < n) {
+        while (i < n && ws.test(value[i])) i++;
+        if (i >= n) break;
+        if (value[i] === ",") {
+          i++;
+          break;
+        }
+        const start = i;
+        while (i < n && !ws.test(value[i]) && value[i] !== ",") i++;
+        descriptors.push(value.slice(start, i));
       }
-      const start = i;
-      while (i < n && !ws.test(value[i]) && value[i] !== ",") i++;
-      descriptors.push(value.slice(start, i));
     }
     out.push({ url, descriptors: descriptors.join(" ") });
-    if (trailingComma && i < n && !ws.test(value[i]) && value[i] !== ",") {
-      // URL ended with a comma separator; the next token is a new candidate.
-    }
   }
   return out;
 }
 
 function rewriteSrcsetValue(value: string, ctx: RewriteContext): string {
   if (!value) return value;
-  if (!ctx.version && !/(?:^|,)\s*\//.test(value)) return value;
+  if (!ctx.version && !/(?:^|,)\s*\//.test(value) && !/^\s*\//.test(value)) return value;
   const candidates = parseSrcsetCandidates(value);
   if (!candidates.length) return value;
   return candidates
@@ -196,32 +237,132 @@ export function rewritePathModeSrcset(value: string, base: string): string {
   return ctx ? rewriteSrcsetValue(value, ctx) : value;
 }
 
-const htmlAssetAttrRe = /(\b(?:src|poster)\s*=\s*)(["'])([^"']*)/gi;
-const htmlLinkHrefRe = /(<link\b[^>]*?\bhref\s*=\s*)(["'])([^"']*)/gi;
-const htmlSrcsetAttrRe = /(\bsrcset\s*=\s*)(["'])([^"']*)/gi;
+function rewriteHtmlAttr(tagName: string, attr: string, value: string, ctx: RewriteContext): string {
+  if (attr === "src" || attr === "poster") return rewriteAsset(value, ctx);
+  if (attr === "href" && tagName === "link") return rewriteAsset(value, ctx);
+  if (attr === "srcset") return rewriteSrcsetValue(value, ctx);
+  if (attr === "style") return rewriteCssText(value, ctx);
+  return value;
+}
+
+function rewriteHtmlTag(tag: string, ctx: RewriteContext): string {
+  const nameMatch = /^<\s*([a-zA-Z][^\s/>]*)/.exec(tag);
+  const tagName = nameMatch ? nameMatch[1].toLowerCase() : "";
+  const n = tag.length;
+  let out = "";
+  let i = 0;
+  if (tag[0] === "<") {
+    out += "<";
+    i = 1;
+  }
+  if (tag[i] === "/") {
+    out += "/";
+    i++;
+  }
+  while (i < n && /\s/.test(tag[i])) out += tag[i++];
+  while (i < n && !/[\s/>]/.test(tag[i])) out += tag[i++];
+  while (i < n) {
+    const ch = tag[i];
+    if (/\s/.test(ch)) {
+      out += ch;
+      i++;
+      continue;
+    }
+    if (ch === ">" || ch === "/") {
+      out += tag.slice(i);
+      break;
+    }
+    // Attribute name.
+    const nameStart = i;
+    while (i < n && !/[\s=/>]/.test(tag[i])) i++;
+    const rawName = tag.slice(nameStart, i);
+    out += rawName;
+    const lower = rawName.toLowerCase();
+    while (i < n && /\s/.test(tag[i])) out += tag[i++];
+    if (tag[i] !== "=") continue;
+    out += "=";
+    i++;
+    while (i < n && /\s/.test(tag[i])) out += tag[i++];
+    if (i >= n) break;
+    const quote = tag[i] === '"' || tag[i] === "'" ? tag[i] : "";
+    if (quote) {
+      i++;
+      const valStart = i;
+      while (i < n && tag[i] !== quote) i++;
+      const value = tag.slice(valStart, i);
+      out += quote + rewriteHtmlAttr(tagName, lower, value, ctx) + quote;
+      if (i < n) i++;
+    } else {
+      const valStart = i;
+      while (i < n && !/[\s>]/.test(tag[i])) i++;
+      const value = tag.slice(valStart, i);
+      out += rewriteHtmlAttr(tagName, lower, value, ctx);
+    }
+  }
+  return out;
+}
 
 function rewriteHtmlText(html: string, ctx: RewriteContext): string {
   if (!html) return html;
-  let out = html;
-  if (ctx.version || /(\b(?:src|poster)\s*=\s*)(["'])\//i.test(out)) {
-    out = out.replace(htmlAssetAttrRe, (m: string, prefix: string, quote: string, value: string) => {
-      const next = rewriteAsset(value, ctx);
-      return next === value ? m : prefix + quote + next;
-    });
+  let out = "";
+  let i = 0;
+  const n = html.length;
+  while (i < n) {
+    const lt = html.indexOf("<", i);
+    if (lt < 0) {
+      out += html.slice(i);
+      break;
+    }
+    out += html.slice(i, lt);
+    if (html.startsWith("<!--", lt)) {
+      const close = html.indexOf("-->", lt + 4);
+      if (close < 0) {
+        out += html.slice(lt);
+        break;
+      }
+      out += html.slice(lt, close + 3);
+      i = close + 3;
+      continue;
+    }
+    const next = html[lt + 1] || "";
+    if (!(next === "/" || next === "!" || /[a-zA-Z]/.test(next))) {
+      out += "<";
+      i = lt + 1;
+      continue;
+    }
+    let j = lt + 1;
+    let quote = "";
+    while (j < n) {
+      const c = html[j];
+      if (quote) {
+        if (c === quote) quote = "";
+      } else if (c === '"' || c === "'") {
+        quote = c;
+      } else if (c === ">") {
+        break;
+      }
+      j++;
+    }
+    if (j >= n) {
+      out += html.slice(lt);
+      break;
+    }
+    const tag = html.slice(lt, j + 1);
+    out += rewriteHtmlTag(tag, ctx);
+    i = j + 1;
+    const nameMatch = /^<\s*([a-zA-Z][^\s/>]*)/.exec(tag);
+    const tagName = nameMatch ? nameMatch[1].toLowerCase() : "";
+    if (tagName === "script" || tagName === "style") {
+      const closeRe = new RegExp(`</${tagName}\\s*>`, "ig");
+      closeRe.lastIndex = i;
+      const match = closeRe.exec(html);
+      const closeAt = match ? match.index : n;
+      const body = html.slice(i, closeAt);
+      out += tagName === "style" ? rewriteCssText(body, ctx) : body;
+      i = closeAt;
+    }
   }
-  if (ctx.version || /(<link\b[^>]*?\bhref\s*=\s*)(["'])\//i.test(out)) {
-    out = out.replace(htmlLinkHrefRe, (m: string, prefix: string, quote: string, value: string) => {
-      const next = rewriteAsset(value, ctx);
-      return next === value ? m : prefix + quote + next;
-    });
-  }
-  if (/(\bsrcset\s*=\s*)(["'])/i.test(out)) {
-    out = out.replace(htmlSrcsetAttrRe, (m: string, prefix: string, quote: string, value: string) => {
-      const next = rewriteSrcsetValue(value, ctx);
-      return next === value ? m : prefix + quote + next;
-    });
-  }
-  return rewriteCssText(out, ctx);
+  return out;
 }
 
 // Rewrites root-absolute asset attributes inside an HTML fragment. Used for
@@ -268,7 +409,7 @@ export function installAssetUrlRewrite(options: AssetUrlRewriteOptions = {}): vo
   const rewriteSrcset = (raw: string) => rewriteSrcsetValue(raw, ctx);
   const rewriteCssValue = (value: any) => {
     if (typeof value !== "string" || !value) return value;
-    if (!ctx.version && !/url\(/i.test(value)) return value;
+    if (!/url\(/i.test(value)) return value;
     return rewriteCssText(value, ctx);
   };
   try {
