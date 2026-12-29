@@ -1733,3 +1733,56 @@ test("BroadcastChannel peer messages and journal ack refresh handle edge cases",
     else (globalThis as any).fetch = prevFetch;
   }
 });
+
+test("batch conflict resolution adopts cloud versions for all queued conflicts", async () => {
+  const posts: string[] = [];
+  (globalThis as any).fetch = async (url: string, init: any = {}) => {
+    if (init.method === "POST" || init.method === "PUT") {
+      posts.push(String(url));
+      return fakeResponse(409, { version: 2, deleted: false });
+    }
+    if (init.method === "GET" || !init.method) {
+      return fakeResponse(200, new Uint8Array([9]), { "X-RMO-Version": "3" });
+    }
+    return fakeResponse(200, { version: 1 });
+  };
+  const vfs = new VirtualFS("/rpg", "/rpg/www", [], () => null);
+  const syncer = new Syncer({ apiBase: "/_rmo/api" }, vfs, [], []);
+  vfs.writeFileBytes("/rpg/www/save/a.rpgsave", new Uint8Array([1]));
+  vfs.writeFileBytes("/rpg/www/save/b.rpgsave", new Uint8Array([2]));
+  await (syncer as any).run();
+  assert.equal(syncer.snapshot().conflictCount, 2);
+  const ok = await syncer.resolveUseServerAll();
+  assert.equal(ok, true);
+  const snap = syncer.snapshot();
+  assert.equal(snap.conflictCount, 0);
+  assert.equal(snap.conflict, null);
+  assert.equal(snap.state, "synced");
+  assert.deepEqual(Array.from(vfs.files.get("a.rpgsave") || []), [9]);
+  assert.deepEqual(Array.from(vfs.files.get("b.rpgsave") || []), [9]);
+  assert.ok(posts.length >= 2);
+});
+
+test("batch conflict resolution overwrites the cloud with all local versions", async () => {
+  const posts: string[] = [];
+  (globalThis as any).fetch = async (url: string, init: any = {}) => {
+    if (init.method === "POST" || init.method === "PUT") {
+      posts.push(String(url));
+      if (posts.length <= 2) return fakeResponse(409, { version: 2, deleted: false });
+      return fakeResponse(200, { version: 3 });
+    }
+    return fakeResponse(200, { files: [] });
+  };
+  const vfs = new VirtualFS("/rpg", "/rpg/www", [], () => null);
+  const syncer = new Syncer({ apiBase: "/_rmo/api" }, vfs, [], []);
+  vfs.writeFileBytes("/rpg/www/save/a.rpgsave", new Uint8Array([1]));
+  vfs.writeFileBytes("/rpg/www/save/b.rpgsave", new Uint8Array([2]));
+  await (syncer as any).run();
+  assert.equal(syncer.snapshot().conflictCount, 2);
+  syncer.resolveOverwriteAll();
+  await syncer.waitIdle(1000);
+  const snap = syncer.snapshot();
+  assert.equal(snap.conflictCount, 0);
+  assert.equal(snap.state, "synced");
+  assert.equal(posts.length, 4);
+});

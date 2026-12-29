@@ -729,6 +729,44 @@ export class RuntimeUI {
     });
 
     actions.append(btnMerge, btnDiff, btnServer, btnDownload);
+    if (snap.conflictCount > 1) {
+      const btnServerAll = document.createElement("button");
+      btnServerAll.className = "ghost";
+      btnServerAll.textContent = t("Use cloud versions for all ({count})", { count: snap.conflictCount });
+      btnServerAll.addEventListener("click", async () => {
+        const ok = await this.confirmChoice(
+          t("Use cloud versions for all ({count})", { count: snap.conflictCount }),
+          t("Use the cloud version for all queued save conflicts? Local changes to these files will be dropped."),
+          t("Confirm"),
+          t("Cancel"),
+          true
+        );
+        if (!ok) return;
+        btnServerAll.disabled = true;
+        const done = await this.syncer.resolveUseServerAll();
+        if (!done) {
+          btnServerAll.disabled = false;
+          mergeStatus.textContent = t("Failed to fetch cloud versions; conflicts were kept");
+        }
+      });
+      const btnOverwriteAll = document.createElement("button");
+      btnOverwriteAll.className = "danger";
+      btnOverwriteAll.textContent = t("Overwrite cloud with all local versions ({count})", { count: snap.conflictCount });
+      btnOverwriteAll.addEventListener("click", async () => {
+        const ok = await this.confirmChoice(
+          t("Overwrite cloud with all local versions ({count})", { count: snap.conflictCount }),
+          t("Overwrite the cloud save files with the local versions from this page?"),
+          t("Confirm"),
+          t("Cancel"),
+          true
+        );
+        if (!ok) return;
+        this.backdrop.classList.remove("show");
+        this.syncer.resolveOverwriteAll();
+      });
+      actions.append(btnServerAll);
+      dangerActions.append(btnOverwriteAll);
+    }
     dangerActions.append(btnDiscard, btnOverwrite);
     const hint = document.createElement("div");
     hint.className = "hint";

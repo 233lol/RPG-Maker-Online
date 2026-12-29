@@ -508,6 +508,79 @@ export class Syncer {
     this.schedule(0);
   }
 
+  /** Resolve every queued conflict by overwriting the cloud with local copies. */
+  resolveOverwriteAll() {
+    const list = this.conflicts.splice(0, this.conflicts.length);
+    if (!list.length) return;
+    for (const c of list) {
+      this.conflicted.delete(c.name);
+      this.forceOps.set(c.name, c.serverVersion);
+      this.invalidateOps(c.name);
+    }
+    this.retryDelay = 1000;
+    this.setState("syncing");
+    this.schedule(0);
+  }
+
+  /**
+   * Resolve every queued conflict by adopting the current cloud versions.
+   * Fetches all remote copies first so a network failure leaves the conflict
+   * list untouched instead of applying a partial resolution.
+   */
+  async resolveUseServerAll(): Promise<boolean> {
+    if (!this.conflicts.length) return true;
+    const pending = this.conflicts.slice();
+    const resolved: { c: ConflictInfo; bytes: Uint8Array | null; version: number }[] = [];
+    for (const c of pending) {
+      if (c.serverDeleted) {
+        resolved.push({ c, bytes: null, version: c.serverVersion });
+        continue;
+      }
+      let fetched: { bytes: Uint8Array; version: number | null } | null;
+      try {
+        fetched = await this.fetchRemoteFileWithTimeout(c.name);
+      } catch {
+        if ((this.state as SyncState) === "auth") return false;
+        return false;
+      }
+      if ((this.state as SyncState) === "auth") return false;
+      if (!fetched) {
+        // The cloud file was deleted after the conflict was recorded.
+        resolved.push({ c, bytes: null, version: c.serverVersion });
+        continue;
+      }
+      resolved.push({
+        c,
+        bytes: fetched.bytes,
+        version: Number(fetched.version ?? c.serverVersion) || c.serverVersion,
+      });
+    }
+    for (const r of resolved) {
+      const idx = this.conflicts.indexOf(r.c);
+      if (idx >= 0) this.conflicts.splice(idx, 1);
+      this.conflicted.delete(r.c.name);
+      this.forceOps.delete(r.c.name);
+      this.removeJournal(r.c.name);
+      if (r.bytes) {
+        this.lazyNames.delete(r.c.name);
+        this.vfs.setLocalFile(r.c.name, r.bytes);
+        this.synced.set(r.c.name, { version: r.version, bytes: r.bytes, deleted: false });
+      } else {
+        this.lazyNames.delete(r.c.name);
+        this.vfs.deleteLocalFile(r.c.name);
+        this.synced.set(r.c.name, { version: r.version, deleted: true });
+      }
+      this.invalidateOps(r.c.name);
+    }
+    this.retryDelay = 1000;
+    if (this.conflicts.length) this.syncConflictState();
+    else if (this.pendingOps().length) this.setState("syncing");
+    else this.setState("synced");
+    this.emit();
+    if (this.pendingOps().length) this.schedule(0);
+    return true;
+  }
+
   /**
    * Drops all locally journaled changes without uploading them. Used by the
    * "discard local changes and reload" conflict action so the startup journal
