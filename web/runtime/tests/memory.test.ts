@@ -295,7 +295,8 @@ test("VirtualFS persists cheat-settings and survives storage failures", () => {
     assert.equal(vfs.readFileBytes("/rpg/www/cheat-settings/nocontent.json"), null);
     vfs.writeFileBytes("/rpg/www/cheat-settings/new.json", new Uint8Array([1, 2]));
     assert.ok(map.has("__rmo_cheat_settings_v1__:new.json"));
-    vfs.rmdir("/rpg/www/cheat-settings");
+    assert.throws(() => vfs.rmdir("/rpg/www/cheat-settings"), /ENOTEMPTY/);
+    vfs.rm("/rpg/www/cheat-settings", true);
     assert.equal(map.has("__rmo_cheat_settings_v1__:saved.json"), false);
     failSet = true;
     vfs.writeFileBytes("/rpg/www/cheat-settings/fail.json", new Uint8Array([3]));

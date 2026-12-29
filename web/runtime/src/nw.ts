@@ -25,7 +25,7 @@ import {
   workerSourceParallelSafe,
 } from "./worker_protocol";
 import { Buffer } from "buffer";
-import pathModule from "./path";
+import pathModule, { setCwd as setPathCwd } from "./path";
 import { cryptoShim } from "./crypto";
 import { querystringShim, urlShim } from "./url_shim";
 import * as streamShim from "./stream";
@@ -874,7 +874,8 @@ export function installShims(boot: any, fsModule: any, hooks: ShimHooks): { nw: 
       return this;
     },
   });
-  let cwdPath = "/rpg";
+  let cwdPath = String(boot?.virtual?.root || "/rpg");
+  setPathCwd(cwdPath);
   const processObj: any = {
     title: "browser",
     browser: false,
@@ -926,7 +927,25 @@ export function installShims(boot: any, fsModule: any, hooks: ShimHooks): { nw: 
         warn(`process.chdir blocked outside virtual root: ${raw}`);
         return;
       }
+      if (!fsModule.existsSync(next)) {
+        const err: any = new Error(`ENOENT: no such file or directory, chdir '${raw}'`);
+        err.code = "ENOENT";
+        throw err;
+      }
+      let isDir = false;
+      try {
+        const st = fsModule.statSync(next);
+        isDir = !!st && typeof st.isDirectory === "function" && st.isDirectory();
+      } catch {
+        isDir = false;
+      }
+      if (!isDir) {
+        const err: any = new Error(`ENOTDIR: not a directory, chdir '${raw}'`);
+        err.code = "ENOTDIR";
+        throw err;
+      }
       cwdPath = next;
+      setPathCwd(next);
     },
     nextTick: (fn: Function, ...args: any[]) => queueMicrotask(() => fn(...args)),
     exit: () => hooks.quit(),

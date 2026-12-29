@@ -55,6 +55,7 @@ test("node shims cover string_decoder, util, assert, os, process and helper modu
   try {
     const vfs = new VirtualFS("/rpg", "/rpg/www", [], () => null);
     const fs = createFS(vfs, () => {});
+    fs.mkdirSync("/rpg/js", { recursive: true });
     const warnings: string[] = [];
     const { process, require } = installShims({ game: { name: "G" }, virtual: { root: "/rpg", webroot: "/rpg/www" } }, fs, {
       quit() {},
@@ -95,6 +96,11 @@ test("node shims cover string_decoder, util, assert, os, process and helper modu
 
     assert.equal(process.version, "v18.18.0");
     process.chdir("js");
+    assert.equal(process.cwd(), "/rpg/js");
+    assert.equal(require("path").resolve("data/Map001.json"), "/rpg/js/data/Map001.json");
+    require("fs").writeFileSync("relative.txt", "ok");
+    assert.equal(vfs.readFileBytes("/rpg/js/relative.txt")![0], 111);
+    assert.throws(() => process.chdir("/rpg/missing"), /ENOENT/);
     assert.equal(process.cwd(), "/rpg/js");
     process.chdir("/etc");
     assert.equal(process.cwd(), "/rpg/js");

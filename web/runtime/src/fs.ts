@@ -38,6 +38,11 @@ function asBytesView(data: any): Uint8Array {
   throw fsError("ERR_INVALID_ARG_TYPE", 'The "buffer" argument must be of type Buffer or Uint8Array');
 }
 
+function resolveInput(p: any): string {
+  const raw = String(p);
+  return pathModule.isAbsolute(raw) ? pathModule.normalize(raw) : pathModule.resolve(raw);
+}
+
 function toTimeMs(value: any): number {
   if (value instanceof Date) return value.getTime();
   const n = Number(value);
@@ -147,6 +152,24 @@ export function createFS(vfs: VirtualFS, _warn: (msg: string) => void) {
     throw fsError("EINVAL", `EINVAL: invalid flags '${flag}'`);
   }
   const openFiles = new Map<number, OpenFile>();
+
+  function writeEntryBytes(entry: OpenFile, bytes: Uint8Array, position: number | null): number {
+    const current = vfs.readFileBytes(entry.path);
+    const curLen = current ? current.length : 0;
+    const start = entry.append ? curLen : position !== null ? position : entry.pos;
+    if (start < 0) throw fsError("ERR_OUT_OF_RANGE", 'The value of "position" is out of range');
+    let out: Uint8Array;
+    if (start === 0 && bytes.length >= curLen) {
+      out = bytes.slice();
+    } else {
+      out = new Uint8Array(Math.max(curLen, start + bytes.length));
+      if (current) out.set(current, 0);
+      out.set(bytes, start);
+    }
+    vfs.writeFileBytes(entry.path, out);
+    if (position === null) entry.pos = start + bytes.length;
+    return bytes.length;
+  }
 
   interface WatchEntry {
     path: string;
@@ -320,7 +343,7 @@ export function createFS(vfs: VirtualFS, _warn: (msg: string) => void) {
 
     constructor(p: string, options?: any) {
       super();
-      this.path = String(p);
+      this.path = resolveInput(p);
       const opts = typeof options === "string" ? { encoding: options } : options || {};
       if (opts.encoding) this.encoding = opts.encoding;
       if (typeof opts.start === "number" && opts.start > 0) this.start = opts.start;
@@ -449,7 +472,7 @@ export function createFS(vfs: VirtualFS, _warn: (msg: string) => void) {
 
     constructor(p: string, options?: any) {
       super();
-      this.path = String(p);
+      this.path = resolveInput(p);
       const opts = typeof options === "string" ? { encoding: options } : options || {};
       this.encoding = (opts.encoding as Encoding) || "utf8";
       try {
@@ -567,7 +590,7 @@ export function createFS(vfs: VirtualFS, _warn: (msg: string) => void) {
       if (!vfs.exists(String(p))) throw fsError("ENOENT", `ENOENT: no such file or directory, access '${p}'`);
     },
     openSync(p: any, flags: any = "r", _mode?: any): number {
-      const filePath = String(p);
+      const filePath = resolveInput(p);
       const spec = parseOpenFlags(flags);
       const exists = vfs.exists(filePath);
       const isDir = exists && vfs.isDirectory(filePath);
@@ -636,22 +659,7 @@ export function createFS(vfs: VirtualFS, _warn: (msg: string) => void) {
         position = typeof args[2] === "number" ? args[2] : null;
         bytes = view.subarray(offset, offset + length);
       }
-      const current = vfs.readFileBytes(entry.path);
-      const curLen = current ? current.length : 0;
-      const start = entry.append ? curLen : position !== null ? position : entry.pos;
-      if (start < 0) throw fsError("ERR_OUT_OF_RANGE", 'The value of "position" is out of range');
-      let out: Uint8Array;
-      if (start === 0 && bytes.length >= curLen) {
-        // Full overwrite past the current end: no need to copy the old file.
-        out = bytes.slice();
-      } else {
-        out = new Uint8Array(Math.max(curLen, start + bytes.length));
-        if (current) out.set(current, 0);
-        out.set(bytes, start);
-      }
-      vfs.writeFileBytes(entry.path, out);
-      if (position === null) entry.pos = start + bytes.length;
-      return bytes.length;
+      return writeEntryBytes(entry, bytes, position);
     },
     fstatSync(fd: any, options?: any): any {
       return makeStats(vfs, pathOf(fd), { bigint: !!(options && typeof options === "object" && options.bigint) });
@@ -663,44 +671,101 @@ export function createFS(vfs: VirtualFS, _warn: (msg: string) => void) {
       const out = new Uint8Array(Math.max(0, Number(len) || 0));
       out.set(data.subarray(0, Math.min(out.length, data.length)));
       vfs.writeFileBytes(entry.path, out);
-      entry.pos = Math.min(entry.pos, out.length);
     },
     readFileSync(p: any, options?: Options): any {
-      const filePath = pathOf(p);
+      const enc = encOf(options);
+      const format = (data: Uint8Array) => {
+        if (enc === "utf8" || enc === "utf-8") return utf8Decode(data);
+        const buf = Buffer.from(data);
+        if (enc) return buf.toString(enc as any);
+        return buf;
+      };
+      if (typeof p === "number") {
+        const entry = entryOf(p);
+        if (!entry.read) throw fsError("EBADF", `EBADF: bad file descriptor, read '${entry.path}'`);
+        const data = vfs.readFileBytes(entry.path);
+        if (data === null) {
+          if (vfs.isDirectory(entry.path)) throw fsError("EISDIR", `EISDIR: illegal operation on a directory, read '${entry.path}'`);
+          throw fsError("ENOENT", `ENOENT: no such file or directory, read '${entry.path}'`);
+        }
+        const start = Math.max(0, Math.min(entry.pos, data.length));
+        entry.pos = data.length;
+        return format(data.subarray(start));
+      }
+      const filePath = resolveInput(p);
+      if (vfs.isDirectory(filePath)) {
+        throw fsError("EISDIR", `EISDIR: illegal operation on a directory, read '${filePath}'`);
+      }
       const data = vfs.readFileBytes(filePath);
       if (!data) throw fsError("ENOENT", `ENOENT: no such file or directory, open '${filePath}'`);
-      const enc = encOf(options);
-      if (enc === "utf8" || enc === "utf-8") return utf8Decode(data);
-      const buf = Buffer.from(data);
-      if (enc) return buf.toString(enc as any);
-      return buf;
+      return format(data);
     },
     writeFileSync(p: any, data: any, options?: Options): void {
       if (typeof p === "number") {
         const entry = entryOf(p);
         if (!entry.write) throw fsError("EBADF", `EBADF: bad file descriptor, write '${entry.path}'`);
         const bytes = toBytes(data, options);
-        if (entry.append) vfs.appendFileBytes(entry.path, bytes);
-        else vfs.writeFileBytes(entry.path, bytes);
-        entry.pos = vfs.readFileBytes(entry.path)?.length ?? 0;
+        writeEntryBytes(entry, bytes, null);
         return;
       }
-      const target = String(p);
+      const target = resolveInput(p);
       const flag = options && typeof options === "object" && typeof options.flag === "string" ? options.flag : "w";
       const spec = parseOpenFlags(flag);
-      if (!spec.write) throw fsError("EBADF", `EBADF: bad file descriptor, write '${target}'`);
+      if (!spec.write) throw fsError("EBADF", `EBADF: bad file descriptor, writeFile '${target}'`);
       if (spec.exclusive && vfs.exists(target)) {
         throw fsError("EEXIST", `EEXIST: file already exists, writeFile '${target}'`);
+      }
+      if (vfs.isDirectory(target)) {
+        throw fsError("EISDIR", `EISDIR: illegal operation on a directory, writeFile '${target}'`);
       }
       if (!spec.create && !vfs.exists(target)) {
         throw fsError("ENOENT", `ENOENT: no such file or directory, writeFile '${target}'`);
       }
       const bytes = toBytes(data, options);
-      if (spec.append) vfs.appendFileBytes(target, bytes);
-      else vfs.writeFileBytes(target, bytes);
+      if (spec.append) {
+        vfs.appendFileBytes(target, bytes);
+      } else if (spec.truncate) {
+        vfs.writeFileBytes(target, bytes);
+      } else {
+        const existing = vfs.readFileBytes(target) ?? new Uint8Array(0);
+        const out = new Uint8Array(Math.max(existing.length, bytes.length));
+        out.set(existing, 0);
+        out.set(bytes, 0);
+        vfs.writeFileBytes(target, out);
+      }
     },
     appendFileSync(p: any, data: any, options?: Options): void {
-      vfs.appendFileBytes(pathOf(p), toBytes(data, options));
+      const bytes = toBytes(data, options);
+      if (typeof p === "number") {
+        const entry = entryOf(p);
+        if (!entry.write) throw fsError("EBADF", `EBADF: bad file descriptor, write '${entry.path}'`);
+        writeEntryBytes(entry, bytes, null);
+        return;
+      }
+      const target = resolveInput(p);
+      const flag = options && typeof options === "object" && typeof options.flag === "string" ? options.flag : "a";
+      const spec = parseOpenFlags(flag);
+      if (!spec.write) throw fsError("EBADF", `EBADF: bad file descriptor, writeFile '${target}'`);
+      if (spec.exclusive && vfs.exists(target)) {
+        throw fsError("EEXIST", `EEXIST: file already exists, writeFile '${target}'`);
+      }
+      if (vfs.isDirectory(target)) {
+        throw fsError("EISDIR", `EISDIR: illegal operation on a directory, writeFile '${target}'`);
+      }
+      if (!spec.create && !vfs.exists(target)) {
+        throw fsError("ENOENT", `ENOENT: no such file or directory, writeFile '${target}'`);
+      }
+      if (spec.append) {
+        vfs.appendFileBytes(target, bytes);
+      } else if (spec.truncate) {
+        vfs.writeFileBytes(target, bytes);
+      } else {
+        const existing = vfs.readFileBytes(target) ?? new Uint8Array(0);
+        const out = new Uint8Array(Math.max(existing.length, bytes.length));
+        out.set(existing, 0);
+        out.set(bytes, 0);
+        vfs.writeFileBytes(target, out);
+      }
     },
     copyFileSync(src: any, dest: any, mode?: number): void {
       if ((Number(mode) || 0) & 1 && vfs.exists(String(dest))) {
@@ -904,12 +969,44 @@ export function createFS(vfs: VirtualFS, _warn: (msg: string) => void) {
     unlinkSync(p: any): void {
       vfs.unlink(String(p));
     },
-    rmdirSync(p: any): void {
-      vfs.rmdir(String(p));
+    rmdirSync(p: any, options?: any): void {
+      const recursive = !!(options && typeof options === "object" && options.recursive);
+      if (recursive) vfs.rm(resolveInput(p), true, true);
+      else vfs.rmdir(resolveInput(p));
     },
     mkdirSync(p: any, options?: any): string | undefined {
-      vfs.mkdir(String(p));
-      return options && options.recursive ? String(p) : undefined;
+      const target = resolveInput(p);
+      const recursive = !!(options && typeof options === "object" && options.recursive);
+      if (vfs.exists(target)) {
+        if (!vfs.isDirectory(target)) throw fsError("EEXIST", `EEXIST: file already exists, mkdir '${target}'`);
+        if (!recursive) throw fsError("EEXIST", `EEXIST: file already exists, mkdir '${target}'`);
+        return undefined;
+      }
+      let firstCreated: string | undefined;
+      if (!recursive) {
+        const parent = pathModule.dirname(target);
+        if (parent !== target && parent !== "/" && !vfs.exists(parent)) {
+          throw fsError("ENOENT", `ENOENT: no such file or directory, mkdir '${target}'`);
+        }
+        if (parent !== target && parent !== "/" && !vfs.isDirectory(parent)) {
+          throw fsError("ENOTDIR", `ENOTDIR: not a directory, mkdir '${target}'`);
+        }
+      } else {
+        const chain: string[] = [];
+        let cur = target;
+        while (cur && cur !== "/" && !vfs.exists(cur)) {
+          chain.unshift(cur);
+          const parent = pathModule.dirname(cur);
+          if (parent === cur) break;
+          cur = parent;
+        }
+        if (cur && cur !== "/" && cur !== "." && !vfs.isDirectory(cur)) {
+          throw fsError("ENOTDIR", `ENOTDIR: not a directory, mkdir '${target}'`);
+        }
+        firstCreated = chain[0];
+      }
+      vfs.mkdir(target);
+      return recursive ? firstCreated : undefined;
     },
     readdirSync(p: any, options?: Options): any {
       const base = pathModule.normalize(String(p));

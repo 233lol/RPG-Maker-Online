@@ -30,7 +30,10 @@ test("fs.promises.open returns a FileHandle", async () => {
   const { fs } = makeFS();
   const fh = await fs.promises.open("/rpg/www/config.rpgsave", "w+");
   await fh.writeFile("abc", "utf8");
-  assert.equal(await fh.readFile("utf8"), "abc");
+  assert.equal(await fh.readFile("utf8"), "");
+  const fhRead = await fs.promises.open("/rpg/www/config.rpgsave", "r");
+  assert.equal(await fhRead.readFile("utf8"), "abc");
+  await fhRead.close();
   await fh.truncate(1);
   assert.equal((await fh.stat()).size, 1);
   await fh.close();
@@ -172,3 +175,58 @@ function createFSVfsForFlags() {
   const fs = createFS(vfs, () => {});
   return { fs, vfs };
 }
+
+test("fs write fd/r+/append semantics and directory errors match Node", () => {
+  const { fs, vfs } = makeFS();
+  const p = "/rpg/www/save/semantics.txt";
+  fs.writeFileSync(p, "abcdef");
+  fs.writeFileSync(p, "XY", { flag: "r+" });
+  assert.equal(fs.readFileSync(p, "utf8"), "XYcdef");
+
+  const fd = fs.openSync(p, "r+");
+  fs.writeFileSync(fd, "Q");
+  assert.equal(fs.readFileSync(p, "utf8"), "QYcdef");
+  assert.equal(fs.readFileSync(fd, "utf8"), "Ycdef");
+  fs.writeFileSync(fd, "ZZ");
+  assert.equal(fs.readFileSync(p, "utf8"), "QYcdefZZ");
+  fs.closeSync(fd);
+
+  fs.writeFileSync(p, "abcdef");
+  fs.appendFileSync(p, "XY", { flag: "w" });
+  assert.equal(fs.readFileSync(p, "utf8"), "XY");
+  fs.appendFileSync(p, "Z");
+  assert.equal(fs.readFileSync(p, "utf8"), "XYZ");
+
+  const dir = "/rpg/www/save/adir";
+  fs.mkdirSync(dir, { recursive: true });
+  assert.throws(() => fs.writeFileSync(dir, "x"), /EISDIR/);
+  assert.throws(() => fs.readFileSync(dir), /EISDIR/);
+  assert.throws(() => fs.appendFileSync(dir, "x"), /EISDIR/);
+  assert.throws(() => fs.copyFileSync(p, dir), /EISDIR/);
+  void vfs;
+});
+
+test("fs mkdirSync recursive/non-recursive and rmdir non-empty semantics", () => {
+  const { fs } = makeFS();
+  assert.throws(() => fs.mkdirSync("/rpg/www/newdir/child"), /ENOENT/);
+  fs.mkdirSync("/rpg/www/newdir", { recursive: true });
+  assert.throws(() => fs.mkdirSync("/rpg/www/newdir"), /EEXIST/);
+  assert.equal(fs.mkdirSync("/rpg/www/newdir", { recursive: true }), undefined);
+  assert.equal(fs.mkdirSync("/rpg/www/newdir/a/b", { recursive: true }), "/rpg/www/newdir/a");
+  fs.writeFileSync("/rpg/www/newdir/a/b/file.txt", "x");
+  assert.throws(() => fs.rmdirSync("/rpg/www/newdir/a"), /ENOTEMPTY/);
+  fs.unlinkSync("/rpg/www/newdir/a/b/file.txt");
+  fs.rmdirSync("/rpg/www/newdir/a/b");
+  fs.rmdirSync("/rpg/www/newdir/a");
+});
+
+test("fs resolves relative paths against the process cwd", async () => {
+  const { setCwd } = await import("../src/path.ts");
+  const { fs, vfs } = makeFS();
+  setCwd("/rpg");
+  fs.mkdirSync("/rpg/data", { recursive: true });
+  fs.writeFileSync("data/rel.txt", "hello");
+  assert.equal(new TextDecoder().decode(vfs.readFileBytes("/rpg/data/rel.txt")!), "hello");
+  assert.equal(fs.readFileSync("data/rel.txt", "utf8"), "hello");
+  setCwd("/rpg");
+});

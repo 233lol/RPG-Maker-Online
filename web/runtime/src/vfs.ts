@@ -193,7 +193,8 @@ export class VirtualFS {
   }
 
   private normalizeCached(p: string): string {
-    const key = String(p ?? "");
+    const raw = String(p ?? "");
+    const key = raw && !path.isAbsolute(raw) ? path.resolve(raw) : raw;
     let normalized = this.normCache.get(key);
     if (normalized !== undefined) return normalized;
     normalized = path.normalize(key);
@@ -720,6 +721,9 @@ export class VirtualFS {
 
   writeFileBytes(p: string, bytes: Uint8Array): void {
     const n = this.resolvePath(p, true);
+    if (this.isDirectoryRaw(n)) {
+      throw fsError("EISDIR", `EISDIR: illegal operation on a directory, open '${p}'`);
+    }
     const name = this.saveNameOf(n);
     if (name) {
       const existed = this.files.has(name) || this.lazySaves.has(name);
@@ -841,7 +845,10 @@ export class VirtualFS {
     }
     const linkA = this.symlinks.get(a);
     if (linkA !== undefined) {
-      if (this.symlinks.has(b) || this.scratch.has(b) || this.saveNameOf(b)) {
+      if (this.existsRaw(b) || this.symlinks.has(b)) {
+        if (this.isDirectoryRaw(b)) {
+          throw fsError("EISDIR", `EISDIR: illegal operation on a directory, rename '${oldP}' -> '${newP}'`);
+        }
         this.unlink(b);
       }
       this.symlinks.delete(a);
@@ -856,46 +863,8 @@ export class VirtualFS {
     const nameA = this.saveNameOf(a);
     const nameB = this.saveNameOf(b);
     if (nameA && nameB) {
-      if (this.saveSubdirExists(nameA) && !this.files.has(nameA)) {
-        // Renaming a save subdirectory: move every loaded and lazy file under it.
-        const prefix = nameA + "/";
-        // Materialize lazy files first so their bytes are not looked up under the
-        // renamed path on the server.
-        for (const key of Array.from(this.lazySaves.keys())) {
-          if (key.startsWith(prefix)) this.loadLazySave(key);
-        }
-        const moved: [string, string, Uint8Array][] = [];
-        for (const [key, val] of Array.from(this.files)) {
-          if (key.startsWith(prefix)) moved.push([key, nameB + "/" + key.slice(prefix.length), val]);
-        }
-        for (const [from, to, val] of moved) {
-          this.files.delete(from);
-          this.unindexSaveName(from);
-          this.lazySaves.delete(to);
-          this.lazyBase64.delete(to);
-          this.files.set(to, val);
-          this.indexSaveName(to);
-          this.onLocalChange(from);
-          this.onLocalChange(to);
-        }
-        const movedLazy: [string, string, number, string | undefined][] = [];
-        for (const [key, version] of Array.from(this.lazySaves)) {
-          if (key.startsWith(prefix)) {
-            movedLazy.push([key, nameB + "/" + key.slice(prefix.length), version, this.lazyBase64.get(key)]);
-          }
-        }
-        for (const [from, to, version, inline] of movedLazy) {
-          this.lazySaves.delete(from);
-          this.lazyBase64.delete(from);
-          this.unindexSaveName(from);
-          this.files.delete(to);
-          this.lazySaves.set(to, version);
-          this.indexSaveName(to);
-          if (inline !== undefined) this.lazyBase64.set(to, inline);
-          else this.lazyBase64.delete(to);
-          this.onLocalChange(from);
-          this.onLocalChange(to);
-        }
+      if (this.isDirectoryRaw(a)) {
+        this.renameDirectory(a, b, oldP, newP);
         return;
       }
       let data = this.files.get(nameA);
@@ -903,15 +872,22 @@ export class VirtualFS {
         data = this.loadLazySave(nameA) ?? undefined;
       }
       if (!data) throw fsError("ENOENT", `ENOENT: no such file, rename '${oldP}'`);
+      if (this.isDirectoryRaw(b)) {
+        throw fsError("EISDIR", `EISDIR: illegal operation on a directory, rename '${oldP}' -> '${newP}'`);
+      }
       const mtime = this.mtimeOf(a);
-      this.lazySaves.delete(nameB);
-      this.lazyBase64.delete(nameB);
+      if (this.files.has(nameB) || this.lazySaves.has(nameB)) {
+        this.files.delete(nameB);
+        this.lazySaves.delete(nameB);
+        this.lazyBase64.delete(nameB);
+        this.unindexSaveName(nameB);
+      }
+      this.lazySaves.delete(nameA);
+      this.lazyBase64.delete(nameA);
       this.files.set(nameB, data);
       this.files.delete(nameA);
-      if (nameA !== nameB) {
-        this.unindexSaveName(nameA);
-        this.indexSaveName(nameB);
-      }
+      this.unindexSaveName(nameA);
+      this.indexSaveName(nameB);
       this.mtimes.delete(a);
       this.mtimes.set(b, mtime);
       this.onLocalChange(nameA);
@@ -923,65 +899,7 @@ export class VirtualFS {
     const data = this.readFileBytes(a);
     if (data === null) {
       if (this.isDirectory(a)) {
-        if (a === "/" || a === this.root || a === this.webroot || a === this.saveDir || a === this.settingsDir) {
-          throw fsError("EPERM", `EPERM: cannot rename protected directory '${oldP}'`);
-        }
-        if (this.existsRaw(b) || this.symlinks.has(b)) {
-          const replaceableEmpty = this.scratchDirs.has(b) && !this.saveNameOf(b) && !this.scratchDirHasEntries(b);
-          if (!replaceableEmpty) {
-            throw fsError("ENOTEMPTY", `ENOTEMPTY: directory not empty, rename '${oldP}' -> '${newP}'`);
-          }
-          this.scratchDirs.delete(b);
-          this.mtimes.delete(b);
-          this.modes.delete(b);
-        }
-        const aPrefix = a + "/";
-        const movedFiles = Array.from(this.scratch.entries()).filter(([key]) => key.startsWith(aPrefix));
-        for (const [oldPath, bytes] of movedFiles) {
-          const newPath = b + oldPath.slice(a.length);
-          const mtime = this.mtimes.get(oldPath);
-          const mode = this.modes.get(oldPath);
-          this.scratch.delete(oldPath);
-          this.mtimes.delete(oldPath);
-          this.modes.delete(oldPath);
-          this.scratch.set(newPath, bytes);
-          this.mtimes.set(newPath, mtime ?? Date.now());
-          if (mode !== undefined) this.modes.set(newPath, mode);
-          this.removeSetting(oldPath);
-          this.persistSetting(newPath, bytes);
-          this.onPathChange(oldPath, "rename");
-          this.onPathChange(newPath, "rename");
-        }
-        const movedLinks = Array.from(this.symlinks.keys()).filter((key) => key.startsWith(aPrefix));
-        for (const oldPath of movedLinks) {
-          const target = this.symlinks.get(oldPath)!;
-          const newPath = b + oldPath.slice(a.length);
-          const mtime = this.mtimes.get(oldPath);
-          const mode = this.modes.get(oldPath);
-          this.symlinks.delete(oldPath);
-          this.mtimes.delete(oldPath);
-          this.modes.delete(oldPath);
-          this.symlinks.set(newPath, target);
-          this.mtimes.set(newPath, mtime ?? Date.now());
-          if (mode !== undefined) this.modes.set(newPath, mode);
-          this.onPathChange(oldPath, "rename");
-          this.onPathChange(newPath, "rename");
-        }
-        const oldDirs = Array.from(this.scratchDirs).filter((dir) => dir === a || dir.startsWith(aPrefix));
-        for (const dir of oldDirs) this.scratchDirs.delete(dir);
-        this.scratchDirs.add(b);
-        for (const dir of oldDirs) {
-          if (dir !== a) this.scratchDirs.add(b + dir.slice(a.length));
-        }
-        this.ensureScratchParent(b + "/x");
-        const dirMtime = this.mtimes.get(a);
-        const dirMode = this.modes.get(a);
-        this.mtimes.delete(a);
-        this.modes.delete(a);
-        this.mtimes.set(b, dirMtime ?? Date.now());
-        if (dirMode !== undefined) this.modes.set(b, dirMode);
-        this.onPathChange(a, "rename");
-        this.onPathChange(b, "rename");
+        this.renameDirectory(a, b, oldP, newP);
         return;
       }
       throw fsError("ENOENT", `ENOENT: no such file, rename '${oldP}'`);
@@ -990,12 +908,184 @@ export class VirtualFS {
     this.unlink(a);
   }
 
+  private renameDirectory(a: string, b: string, oldP: string, newP: string): void {
+    if (a === "/" || a === this.root || a === this.webroot || a === this.saveDir || a === this.settingsDir) {
+      throw fsError("EPERM", `EPERM: cannot rename protected directory '${oldP}'`);
+    }
+    if (b === "/" || b === this.root || b === this.webroot || b === this.saveDir || b === this.settingsDir) {
+      throw fsError("EPERM", `EPERM: cannot replace protected directory '${newP}'`);
+    }
+    if (this.existsRaw(b) || this.symlinks.has(b)) {
+      const replaceableEmpty = this.isDirectoryRaw(b) && !this.scratchDirHasEntries(b);
+      if (!replaceableEmpty) {
+        throw fsError("ENOTEMPTY", `ENOTEMPTY: directory not empty, rename '${oldP}' -> '${newP}'`);
+      }
+      this.scratchDirs.delete(b);
+      this.mtimes.delete(b);
+      this.modes.delete(b);
+    }
+    const aPrefix = a + "/";
+    const aIsSave = a.startsWith(this.saveDir + "/");
+    const bIsSave = b.startsWith(this.saveDir + "/");
+    const nameA = aIsSave ? this.saveNameOf(a) : null;
+    const nameB = bIsSave ? this.saveNameOf(b) : null;
+
+    if (aIsSave && nameA) {
+      const relPrefix = nameA + "/";
+      // Materialize lazy saves first so their bytes move with the directory and
+      // are not later fetched under the old server-side path.
+      for (const key of Array.from(this.lazySaves.keys())) {
+        if (key.startsWith(relPrefix)) this.loadLazySave(key);
+      }
+      if (!bIsSave) {
+        const remainingLazy = Array.from(this.lazySaves.keys()).some((key) => key.startsWith(relPrefix));
+        if (remainingLazy) {
+          throw fsError("EIO", `EIO: cannot move unloaded lazy saves out of '${oldP}'`);
+        }
+      }
+      const movedFiles = new Map<string, Uint8Array>();
+      for (const [key, val] of Array.from(this.files)) {
+        if (!key.startsWith(relPrefix)) continue;
+        movedFiles.set(key, val);
+        this.files.delete(key);
+        this.unindexSaveName(key);
+      }
+      for (const [fromRel, val] of movedFiles) {
+        const rest = fromRel.slice(relPrefix.length);
+        const oldFull = this.saveDir + "/" + fromRel;
+        const mtime = this.mtimes.get(oldFull);
+        const mode = this.modes.get(oldFull);
+        this.mtimes.delete(oldFull);
+        this.modes.delete(oldFull);
+        if (bIsSave && nameB) {
+          const toRel = nameB + "/" + rest;
+          if (this.files.has(toRel)) {
+            this.files.delete(toRel);
+            this.unindexSaveName(toRel);
+          }
+          this.lazySaves.delete(toRel);
+          this.lazyBase64.delete(toRel);
+          this.files.set(toRel, val);
+          this.indexSaveName(toRel);
+          const newFull = this.saveDir + "/" + toRel;
+          this.mtimes.set(newFull, mtime ?? Date.now());
+          if (mode !== undefined) this.modes.set(newFull, mode);
+          this.onLocalChange(fromRel);
+          this.onLocalChange(toRel);
+          this.onPathChange(oldFull, "rename");
+          this.onPathChange(newFull, "rename");
+        } else {
+          const newFull = b + oldFull.slice(a.length);
+          this.scratch.set(newFull, val);
+          this.mtimes.set(newFull, mtime ?? Date.now());
+          if (mode !== undefined) this.modes.set(newFull, mode);
+          this.removeSetting(oldFull);
+          this.persistSetting(newFull, val);
+          this.onLocalChange(fromRel);
+          this.onPathChange(oldFull, "rename");
+          this.onPathChange(newFull, "rename");
+        }
+      }
+      if (bIsSave && nameB) {
+        const movedLazy: [string, string, number, string | undefined][] = [];
+        for (const [key, version] of Array.from(this.lazySaves)) {
+          if (!key.startsWith(relPrefix)) continue;
+          const toRel = nameB + "/" + key.slice(relPrefix.length);
+          movedLazy.push([key, toRel, version, this.lazyBase64.get(key)]);
+        }
+        for (const [fromRel, toRel, version, inline] of movedLazy) {
+          this.lazySaves.delete(fromRel);
+          this.lazyBase64.delete(fromRel);
+          this.unindexSaveName(fromRel);
+          this.files.delete(toRel);
+          this.lazySaves.set(toRel, version);
+          this.indexSaveName(toRel);
+          if (inline !== undefined) this.lazyBase64.set(toRel, inline);
+          else this.lazyBase64.delete(toRel);
+          this.onLocalChange(fromRel);
+          this.onLocalChange(toRel);
+        }
+      }
+    }
+
+    const movedScratch = Array.from(this.scratch.entries()).filter(([key]) => key.startsWith(aPrefix));
+    for (const [oldPath, bytes] of movedScratch) {
+      const rest = oldPath.slice(a.length);
+      const newPath = b + rest;
+      const mtime = this.mtimes.get(oldPath);
+      const mode = this.modes.get(oldPath);
+      this.scratch.delete(oldPath);
+      this.mtimes.delete(oldPath);
+      this.modes.delete(oldPath);
+      this.removeSetting(oldPath);
+      if (bIsSave && nameB) {
+        const rel = nameB + rest;
+        if (this.files.has(rel)) {
+          this.files.delete(rel);
+          this.unindexSaveName(rel);
+        }
+        this.lazySaves.delete(rel);
+        this.lazyBase64.delete(rel);
+        this.files.set(rel, bytes);
+        this.indexSaveName(rel);
+        const newFull = this.saveDir + "/" + rel;
+        this.mtimes.set(newFull, mtime ?? Date.now());
+        if (mode !== undefined) this.modes.set(newFull, mode);
+        this.onLocalChange(rel);
+        this.onPathChange(oldPath, "rename");
+        this.onPathChange(newFull, "rename");
+      } else {
+        this.scratch.set(newPath, bytes);
+        this.mtimes.set(newPath, mtime ?? Date.now());
+        if (mode !== undefined) this.modes.set(newPath, mode);
+        this.persistSetting(newPath, bytes);
+        this.onPathChange(oldPath, "rename");
+        this.onPathChange(newPath, "rename");
+      }
+    }
+
+    const movedLinks = Array.from(this.symlinks.keys()).filter((key) => key.startsWith(aPrefix));
+    for (const oldPath of movedLinks) {
+      const target = this.symlinks.get(oldPath)!;
+      const newPath = b + oldPath.slice(a.length);
+      const mtime = this.mtimes.get(oldPath);
+      const mode = this.modes.get(oldPath);
+      this.symlinks.delete(oldPath);
+      this.mtimes.delete(oldPath);
+      this.modes.delete(oldPath);
+      this.symlinks.set(newPath, target);
+      this.mtimes.set(newPath, mtime ?? Date.now());
+      if (mode !== undefined) this.modes.set(newPath, mode);
+      this.onPathChange(oldPath, "rename");
+      this.onPathChange(newPath, "rename");
+    }
+
+    const oldDirs = Array.from(this.scratchDirs).filter((dir) => dir === a || dir.startsWith(aPrefix));
+    for (const dir of oldDirs) this.scratchDirs.delete(dir);
+    this.scratchDirs.add(b);
+    for (const dir of oldDirs) {
+      if (dir !== a) this.scratchDirs.add(b + dir.slice(a.length));
+    }
+    this.ensureScratchParent(b + "/x");
+    const dirMtime = this.mtimes.get(a);
+    const dirMode = this.modes.get(a);
+    this.mtimes.delete(a);
+    this.modes.delete(a);
+    this.mtimes.set(b, dirMtime ?? Date.now());
+    if (dirMode !== undefined) this.modes.set(b, dirMode);
+    this.onPathChange(a, "rename");
+    this.onPathChange(b, "rename");
+  }
+
   private scratchDirHasEntries(dir: string): boolean {
     const prefix = dir.endsWith("/") ? dir : dir + "/";
     for (const key of this.scratch.keys()) if (key.startsWith(prefix)) return true;
     for (const key of this.symlinks.keys()) if (key.startsWith(prefix)) return true;
     for (const d of this.scratchDirs) if (d !== dir && d.startsWith(prefix)) return true;
     for (const key of this.files.keys()) {
+      if ((this.saveDir + "/" + key).startsWith(prefix)) return true;
+    }
+    for (const key of this.lazySaves.keys()) {
       if ((this.saveDir + "/" + key).startsWith(prefix)) return true;
     }
     return false;
@@ -1078,6 +1168,9 @@ export class VirtualFS {
 
   mkdir(p: string): void {
     const n = this.resolvePath(p, false);
+    if (this.symlinks.has(n)) {
+      throw fsError("EEXIST", `EEXIST: file already exists, mkdir '${p}'`);
+    }
     if (this.existsRaw(n)) {
       if (this.isDirectoryRaw(n)) return;
       throw fsError("EEXIST", `EEXIST: file already exists, mkdir '${p}'`);
@@ -1085,13 +1178,13 @@ export class VirtualFS {
     if (n === this.saveDir || n.startsWith(this.saveDir + "/")) {
       // Save subdirectories are implicit in the file paths; mark them as
       // directories in scratch space for stat()/exists().
+      this.ensureScratchParent(n);
       this.scratchDirs.add(n);
-      this.ensureScratchParent(n + "/x");
       this.onPathChange(n, "rename");
       return;
     }
+    this.ensureScratchParent(n);
     this.scratchDirs.add(n);
-    this.ensureScratchParent(n + "/x");
     this.onPathChange(n, "rename");
   }
 
@@ -1100,9 +1193,19 @@ export class VirtualFS {
     if (n === this.saveDir || n === this.webroot || n === this.root) {
       throw fsError("EPERM", `EPERM: cannot remove virtual root '${p}'`);
     }
-    if (!this.scratchDirs.has(n)) throw fsError("ENOENT", `ENOENT: no such directory, rmdir '${p}'`);
+    if (this.symlinks.has(n)) {
+      throw fsError("ENOTDIR", `ENOTDIR: not a directory, rmdir '${p}'`);
+    }
+    if (!this.isDirectoryRaw(n)) {
+      if (this.existsRaw(n)) throw fsError("ENOTDIR", `ENOTDIR: not a directory, rmdir '${p}'`);
+      throw fsError("ENOENT", `ENOENT: no such directory, rmdir '${p}'`);
+    }
+    if (this.scratchDirHasEntries(n)) {
+      throw fsError("ENOTEMPTY", `ENOTEMPTY: directory not empty, rmdir '${p}'`);
+    }
     this.scratchDirs.delete(n);
     this.mtimes.delete(n);
+    this.modes.delete(n);
     const rel = this.settingsRelOf(n);
     if (rel !== null) this.removeSettingTree(rel);
     this.onPathChange(n, "rename");
@@ -1186,10 +1289,12 @@ export class VirtualFS {
     this.scratch.clear();
     this.symlinks.clear();
     this.modes.clear();
+    this.mtimes.clear();
     this.scratchDirs.clear();
     this.scratchDirs.add("/");
     this.scratchDirs.add(this.root);
     this.scratchDirs.add(this.webroot);
     this.scratchDirs.add(this.saveDir);
+    this.scratchDirs.add(this.settingsDir);
   }
 }

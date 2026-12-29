@@ -745,7 +745,8 @@ test("VirtualFS persists cheat-settings and survives storage failures", () => {
 
     reloaded.mkdir("/rpg/www/cheat-settings/nested2");
     reloaded.writeFileBytes("/rpg/www/cheat-settings/nested2/b.json", new Uint8Array([4]));
-    reloaded.rmdir("/rpg/www/cheat-settings/nested2");
+    assert.throws(() => reloaded.rmdir("/rpg/www/cheat-settings/nested2"), /ENOTEMPTY/);
+    reloaded.rm("/rpg/www/cheat-settings/nested2", true);
     assert.equal(map.has("__rmo_cheat_settings_v1__:nested2%2Fb.json"), false);
 
     reloaded.unlink("/rpg/www/cheat-settings/nested/a.json");
@@ -1139,4 +1140,32 @@ test("VirtualFS exists/stat use metadata without downloading asset content", () 
   assert.equal(metaCalls, 3, "metadata results should be cached");
   assert.equal(vfs.readFileBytes("/rpg/www/img/hero.png")?.length, 3);
   assert.equal(contentLoads, 1);
+});
+
+test("VirtualFS cross-root directory renames and symlink targets", () => {
+  const vfs = new VirtualFS("/rpg", "/rpg/www", [], () => null);
+  const changed: string[] = [];
+  vfs.onLocalChange = (name) => changed.push(name);
+
+  vfs.writeFileBytes("/rpg/www/save/move/a.rpgsave", new Uint8Array([1, 2]));
+  vfs.rename("/rpg/www/save/move", "/rpg/www/scratch/moved");
+  assert.equal(vfs.exists("/rpg/www/save/move"), false);
+  assert.deepEqual(Array.from(vfs.readFileBytes("/rpg/www/scratch/moved/a.rpgsave") || []), [1, 2]);
+  assert.ok(changed.includes("move/a.rpgsave"));
+
+  vfs.writeFileBytes("/rpg/www/scratch/src/b.rpgsave", new Uint8Array([3, 4]));
+  vfs.rename("/rpg/www/scratch/src", "/rpg/www/save/dest");
+  assert.equal(vfs.exists("/rpg/www/scratch/src"), false);
+  assert.deepEqual(Array.from(vfs.readFileBytes("/rpg/www/save/dest/b.rpgsave") || []), [3, 4]);
+  assert.ok(changed.includes("dest/b.rpgsave"));
+
+  vfs.mkdir("/rpg/www/save/empty");
+  vfs.rename("/rpg/www/save/empty", "/rpg/www/save/empty2");
+  assert.equal(vfs.exists("/rpg/www/save/empty"), false);
+  assert.equal(vfs.isDirectory("/rpg/www/save/empty2"), true);
+
+  vfs.symlink("a.rpgsave", "/rpg/www/save/link");
+  vfs.rename("/rpg/www/save/link", "/rpg/www/save/link2");
+  assert.equal(vfs.isSymbolicLink("/rpg/www/save/link"), false);
+  assert.equal(vfs.readlink("/rpg/www/save/link2"), "a.rpgsave");
 });
