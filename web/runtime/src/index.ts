@@ -427,16 +427,44 @@ function installRecoveryStartGate(ready: Promise<void>) {
   vfs.onWarn = (message) => warn(message);
   syncer.onWarn = warn;
   const fpsMeter = new FpsMeter();
-  let pageLoadMs: number | null = null;
-  try {
-    const raf = (window as any).requestAnimationFrame;
-    if (typeof raf === "function") {
+  let fpsSampling = false;
+  let fpsSampledAt = 0;
+  const sampleFpsOnDemand = () => {
+    if (fpsSampling) return;
+    const now = typeof performance !== "undefined" ? performance.now() : Date.now();
+    if (now - fpsSampledAt < 5000) return;
+    try {
+      if (document.hidden) return;
+      const raf = (window as any).requestAnimationFrame;
+      if (typeof raf !== "function") return;
+      fpsSampling = true;
+      fpsMeter.reset();
+      const started = now;
+      let safety = 0;
       const loop = () => {
-        fpsMeter.tick();
+        const t = typeof performance !== "undefined" ? performance.now() : Date.now();
+        if (document.hidden || t - started >= 1100) {
+          fpsMeter.tick(t);
+          fpsSampling = false;
+          fpsSampledAt = t;
+          if (safety) window.clearTimeout(safety);
+          return;
+        }
+        fpsMeter.tick(t);
         raf(loop);
       };
+      // rAF stops while a tab is hidden; make sure sampling can restart later.
+      safety = window.setTimeout(() => {
+        fpsSampling = false;
+        fpsSampledAt = typeof performance !== "undefined" ? performance.now() : Date.now();
+      }, 2000);
       raf(loop);
+    } catch {
+      fpsSampling = false;
     }
+  };
+  let pageLoadMs: number | null = null;
+  try {
     window.addEventListener("load", () => {
       try {
         pageLoadMs =
@@ -1042,7 +1070,20 @@ function installRecoveryStartGate(ready: Promise<void>) {
         pendingSync = false;
       }
     };
+    let cheatPollTimer: number | null = null;
+    let cheatPollAttempts = 0;
+    const queueCheatIdlePoll = (delay: number) => {
+      if (cheatPollTimer !== null) window.clearTimeout(cheatPollTimer);
+      cheatPollTimer = window.setTimeout(() => {
+        cheatPollTimer = null;
+        cheatIdlePoll();
+      }, delay);
+    };
     const cheatIdlePoll = () => {
+      if (document.hidden) {
+        queueCheatIdlePoll(3000);
+        return;
+      }
       syncCheatIdle(true);
       // Only watch the document once the cheat UI has actually applied; games
       // without the plugin (or with injection disabled) pay nothing.
@@ -1057,9 +1098,26 @@ function installRecoveryStartGate(ready: Promise<void>) {
           /* ignore */
         }
       }
+      if (!(window as any).__CHEAT_APPLIED__) {
+        cheatPollAttempts++;
+        // Probe quickly while the dynamic cheat bundle is loading, then back
+        // off so a disabled/broken plugin does not keep a hot timer forever.
+        queueCheatIdlePoll(cheatPollAttempts < 20 ? 500 : 5000);
+      } else {
+        cheatPollAttempts = 0;
+        // Child mutations are handled by the observer; this slower timer only
+        // catches attribute-only modal changes and hidden/visible transitions.
+        queueCheatIdlePoll(1500);
+      }
     };
+    document.addEventListener("visibilitychange", () => {
+      if (!document.hidden && cheatPollTimer !== null) {
+        window.clearTimeout(cheatPollTimer);
+        cheatPollTimer = null;
+        cheatIdlePoll();
+      }
+    });
     cheatIdlePoll();
-    window.setInterval(cheatIdlePoll, 500);
   }
 
   // ---------- error reporting ----------
@@ -1105,6 +1163,7 @@ function installRecoveryStartGate(ready: Promise<void>) {
     flush: (ms = 5000) => syncer.waitIdle(ms),
     status: () => syncer.snapshot(),
     metrics: () => {
+      sampleFpsOnDemand();
       const snap = syncer.snapshot();
       const mem = (performance as any)?.memory;
       return {
