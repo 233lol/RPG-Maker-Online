@@ -1812,3 +1812,86 @@ test("non-ASCII localStorage keys over the UTF-8 byte limit are skipped", async 
   await (syncer as any).pollLocalStorage();
   assert.equal(calls.length, 0);
 });
+
+test("local change hooks persist dirty immediately and observe cursor writes", () => {
+  const { store } = installLocalStorage();
+  const syncer = new StorageSyncer({
+    apiBase: "/_rmo/api",
+    storage: [
+      { key: "ls:a", value: "1", version: 3 },
+      { key: "idb:db/st/%22k%22", value: JSON.stringify(encodeValue("v")), version: 2 },
+    ],
+  });
+  (syncer as any).onLocalChanged({ detail: { key: "a" } });
+  let dirty = JSON.parse(store.get("__rmo_storage_dirty_v1__") || "{}");
+  assert.equal(dirty["ls:a"], 3);
+  (syncer as any).onIDBChanged({ detail: { db: "db", store: "st", keys: ["k"] } });
+  dirty = JSON.parse(store.get("__rmo_storage_dirty_v1__") || "{}");
+  assert.equal(dirty["idb:db/st/%22k%22"], 2);
+
+  const prevWindow = (globalThis as any).window;
+  const prevStore = (globalThis as any).IDBObjectStore;
+  const prevCursor = (globalThis as any).IDBCursor;
+  const events: any[] = [];
+  class FakeStore {
+    put() {
+      return 1;
+    }
+    add() {
+      return 1;
+    }
+    delete() {
+      return 1;
+    }
+    clear() {
+      return 1;
+    }
+  }
+  class FakeCursor {
+    source = { name: "st" };
+    transaction = { db: { name: "db" } };
+    key = "k2";
+    update(v: any) {
+      return v;
+    }
+    delete() {
+      return 1;
+    }
+  }
+  (globalThis as any).window = {
+    dispatchEvent(ev: any) {
+      if (ev.type === "__rmo-idb-changed") events.push(ev.detail);
+      return true;
+    },
+  };
+  (globalThis as any).IDBObjectStore = FakeStore;
+  (globalThis as any).IDBCursor = FakeCursor;
+  try {
+    const hooked = new StorageSyncer({ apiBase: "/_rmo/api", storage: [] });
+    (hooked as any).installIDBHook();
+    const cursor = new FakeCursor();
+    cursor.update({});
+    cursor.delete();
+    assert.deepEqual(
+      events.map((e) => ({ db: e.db, store: e.store, keys: e.keys })),
+      [
+        { db: "db", store: "st", keys: ["k2"] },
+        { db: "db", store: "st", keys: ["k2"] },
+      ]
+    );
+  } finally {
+    if (prevWindow === undefined) delete (globalThis as any).window;
+    else (globalThis as any).window = prevWindow;
+    if (prevStore === undefined) delete (globalThis as any).IDBObjectStore;
+    else (globalThis as any).IDBObjectStore = prevStore;
+    if (prevCursor === undefined) delete (globalThis as any).IDBCursor;
+    else (globalThis as any).IDBCursor = prevCursor;
+  }
+});
+
+test("storage codec rejects non-typed-array constructor names", () => {
+  const payload = JSON.stringify({ $rmo: "ta", c: "Function", v: Buffer.from("return 1").toString("base64") });
+  const decoded = decodeValue(JSON.parse(payload));
+  assert.ok(decoded instanceof Uint8Array);
+  assert.equal(typeof decoded, "object");
+});

@@ -126,6 +126,17 @@ const IDB_POLL_MIN = 8000;
 const IDB_POLL_MAX = 30000;
 const IDB_IDLE_FULL_SCAN_MS = 60000;
 
+let suppressIDBHook = false;
+function suppressHook<T>(fn: () => T): T {
+  const prev = suppressIDBHook;
+  suppressIDBHook = true;
+  try {
+    return fn();
+  } finally {
+    suppressIDBHook = prev;
+  }
+}
+
 function isInternalKey(key: string): boolean {
   return key.startsWith("__rmo_");
 }
@@ -359,7 +370,7 @@ async function applyIDBEntry(entry: StorageEntry, server: Map<string, ServerEntr
         return await new Promise<boolean>((resolve) => {
           try {
             const tx = db.transaction(parsed.store, "readwrite");
-            tx.objectStore(parsed.store).delete(parsed.pk);
+            suppressHook(() => tx.objectStore(parsed.store).delete(parsed.pk));
             tx.oncomplete = () => resolve(true);
             tx.onerror = () => resolve(false);
             tx.onabort = () => resolve(false);
@@ -401,12 +412,12 @@ async function applyIDBEntry(entry: StorageEntry, server: Map<string, ServerEntr
         const store = tx.objectStore(parsed.store);
         let wrote = false;
         try {
-          if (store.keyPath !== null && store.keyPath !== undefined) store.put(decoded);
-          else store.put(decoded, parsed.pk);
+          if (store.keyPath !== null && store.keyPath !== undefined) suppressHook(() => store.put(decoded));
+          else suppressHook(() => store.put(decoded, parsed.pk));
           wrote = true;
         } catch {
           try {
-            store.put(decoded, parsed.pk);
+            suppressHook(() => store.put(decoded, parsed.pk));
             wrote = true;
           } catch {
             /* ignore incompatible value */
@@ -626,7 +637,7 @@ async function applyIDBBatch(
             for (const op of writeOps) {
               if (op.kind === "delete") {
                 try {
-                  store.delete(op.pk);
+                  suppressHook(() => store.delete(op.pk));
                   pending.push(op);
                 } catch {
                   results[op.index] = "fail";
@@ -635,12 +646,12 @@ async function applyIDBBatch(
               }
               let wrote = false;
               try {
-                if (store.keyPath !== null && store.keyPath !== undefined) store.put(op.decoded);
-                else store.put(op.decoded, op.pk);
+                if (store.keyPath !== null && store.keyPath !== undefined) suppressHook(() => store.put(op.decoded));
+                else suppressHook(() => store.put(op.decoded, op.pk));
                 wrote = true;
               } catch {
                 try {
-                  store.put(op.decoded, op.pk);
+                  suppressHook(() => store.put(op.decoded, op.pk));
                   wrote = true;
                 } catch {
                   /* ignore incompatible value */
@@ -961,6 +972,7 @@ export class StorageSyncer {
   private keyMutation = new Map<string, number>();
   private tokenMutation = new Map<string, number>();
   private globalMutation = 0;
+  private applyingRemote = false;
   // Cloud entries whose initial restore into localStorage/IndexedDB failed.
   // Never treat their absence locally as a deletion until they are restored.
   private unrestoredLS = new Set<string>();
@@ -1048,15 +1060,23 @@ export class StorageSyncer {
     if (!this.started || this.isHidden()) return;
     const rawKey = ev && typeof (ev as StorageEvent).key === "string" ? (ev as StorageEvent).key : null;
     if (rawKey === null) this.bumpMutation();
-    else if (!isInternalKey(rawKey)) this.bumpMutation(LS_PREFIX + rawKey);
+    else if (!isInternalKey(rawKey)) {
+      const skey = LS_PREFIX + rawKey;
+      this.markLocalDirty(skey);
+      this.bumpMutation(skey);
+    }
     this.requestLocalStorageScan(rawKey);
   };
   private onLocalChanged = (ev?: Event) => {
+    if (this.applyingRemote) return;
     const detail = ev && (ev as CustomEvent).detail;
     const key = detail && typeof detail.key === "string" && detail.key ? detail.key : null;
     if (key && isInternalKey(key)) return;
-    if (key) this.bumpMutation(LS_PREFIX + key);
-    else this.bumpMutation();
+    if (key) {
+      const skey = LS_PREFIX + key;
+      this.markLocalDirty(skey);
+      this.bumpMutation(skey);
+    } else this.bumpMutation();
     if (this.started && !this.isHidden()) this.requestLocalStorageScan(key);
     this.notifyPeers("ls");
   };
@@ -1067,13 +1087,20 @@ export class StorageSyncer {
       if (!detail.clear && Array.isArray(detail.keys) && detail.keys.length) {
         for (const key of detail.keys) {
           const skey = idbStorageKey(String(detail.db), String(detail.store), key);
-          if (skey) this.bumpMutation(skey);
-          else this.bumpMutation(undefined, token);
+          if (skey) {
+            this.markLocalDirty(skey);
+            this.bumpMutation(skey);
+          } else {
+            this.markIDBTokenDirty(token);
+            this.bumpMutation(undefined, token);
+          }
         }
       } else {
+        this.markIDBTokenDirty(token);
         this.bumpMutation(undefined, token);
       }
     } else {
+      this.markAllIDBDirty();
       this.bumpMutation();
     }
     if (this.restoringIDB && !detail) {
@@ -1303,6 +1330,36 @@ export class StorageSyncer {
     this.persistDirty();
   }
 
+  private markLocalDirty(key: string) {
+    if (key in this.dirty) return;
+    const server = this.server.get(key);
+    this.markDirty(key, server ? server.version : 0);
+  }
+
+  private markIDBTokenDirty(token: string) {
+    for (const key of this.server.keys()) {
+      if (!key.startsWith(IDB_PREFIX) && !key.startsWith(IDB_META_PREFIX)) continue;
+      if (storeTokenOfKey(key) !== token) continue;
+      this.markLocalDirty(key);
+    }
+  }
+
+  private markAllIDBDirty() {
+    for (const key of this.server.keys()) {
+      if (key.startsWith(IDB_PREFIX) || key.startsWith(IDB_META_PREFIX)) this.markLocalDirty(key);
+    }
+  }
+
+  private writeLocalQuietly(fn: () => void) {
+    const prev = this.applyingRemote;
+    this.applyingRemote = true;
+    try {
+      fn();
+    } finally {
+      this.applyingRemote = prev;
+    }
+  }
+
   private clearDirty(key: string) {
     if (!(key in this.dirty)) return;
     delete this.dirty[key];
@@ -1480,6 +1537,7 @@ export class StorageSyncer {
         if (typeof original !== "function") continue;
         proto[method] = function (this: any, ...args: any[]) {
           const result = original.apply(this, args);
+          if (suppressIDBHook) return result;
           if (method === "clear") {
             try {
               if (typeof window !== "undefined") window.dispatchEvent(new Event("__rmo-idb-cleared"));
@@ -1542,6 +1600,45 @@ export class StorageSyncer {
           }
           return result;
         };
+      }
+      if (typeof IDBCursor !== "undefined") {
+        const cursorProto: any = (IDBCursor as any).prototype;
+        if (cursorProto && !cursorProto.__rmoHooked) {
+          for (const method of ["update", "delete"]) {
+            const cursorOriginal = cursorProto[method];
+            if (typeof cursorOriginal !== "function") continue;
+            cursorProto[method] = function (this: any, ...args: any[]) {
+              const result = cursorOriginal.apply(this, args);
+              if (suppressIDBHook) return result;
+              try {
+                let dbName = "";
+                let storeName = "";
+                try {
+                  const source: any = this.source;
+                  dbName = logicalIDBName(String(this.transaction?.db?.name || ""));
+                  storeName = String(source?.name || source?.objectStore?.name || "");
+                } catch {
+                  /* ignore */
+                }
+                if (dbName && storeName && typeof window !== "undefined") {
+                  const detail: { db: string; store: string; clear: boolean; keys?: any[] } = {
+                    db: dbName,
+                    store: storeName,
+                    clear: false,
+                  };
+                  if (this.key !== undefined) detail.keys = [this.key];
+                  window.dispatchEvent(new CustomEvent("__rmo-idb-changed", { detail }));
+                } else {
+                  notify();
+                }
+              } catch {
+                notify();
+              }
+              return result;
+            };
+          }
+          cursorProto.__rmoHooked = true;
+        }
       }
       proto.__rmoHooked = true;
       this.idbHookInstalled = true;
@@ -2144,12 +2241,14 @@ export class StorageSyncer {
           this.applyServerState(e);
           if (e.key.startsWith(LS_PREFIX)) {
             const lk = e.key.slice(LS_PREFIX.length);
-            try {
-              if (e.deleted) localStorage.removeItem(lk);
-              else if (localStorage.getItem(lk) !== e.value) localStorage.setItem(lk, e.value);
-            } catch {
-              /* ignore */
-            }
+            this.writeLocalQuietly(() => {
+              try {
+                if (e.deleted) localStorage.removeItem(lk);
+                else if (localStorage.getItem(lk) !== e.value) localStorage.setItem(lk, e.value);
+              } catch {
+                /* ignore */
+              }
+            });
           } else if (e.key.startsWith(IDB_PREFIX) || e.key.startsWith(IDB_META_PREFIX)) {
             await applyIDBEntry(e, this.server);
           }
