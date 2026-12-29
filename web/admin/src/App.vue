@@ -165,6 +165,20 @@ function isEditableTarget(target: EventTarget | null): boolean {
   return !!el.closest('[contenteditable="true"], [role="textbox"]');
 }
 
+function isElementVisible(el: HTMLElement): boolean {
+  for (let node: HTMLElement | null = el; node; node = node.parentElement) {
+    if (node.hasAttribute("hidden") || node.getAttribute("aria-hidden") === "true") return false;
+    if (node.style.display === "none") return false;
+    try {
+      const style = window.getComputedStyle?.(node);
+      if (style && (style.display === "none" || style.visibility === "hidden")) return false;
+    } catch {
+      /* ignore */
+    }
+  }
+  return true;
+}
+
 function hasOpenOverlay(): boolean {
   let overlays: HTMLElement[];
   try {
@@ -173,15 +187,7 @@ function hasOpenOverlay(): boolean {
     return false;
   }
   for (const el of overlays) {
-    if (el.hasAttribute("hidden") || el.getAttribute("aria-hidden") === "true") continue;
-    if (el.style.display === "none") continue;
-    try {
-      const style = window.getComputedStyle?.(el);
-      if (style && (style.display === "none" || style.visibility === "hidden")) continue;
-    } catch {
-      /* ignore */
-    }
-    return true;
+    if (isElementVisible(el)) return true;
   }
   return false;
 }

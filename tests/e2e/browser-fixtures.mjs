@@ -238,7 +238,12 @@ async function main() {
   await page.locator(".el-message").filter({ hasText: "密码至少需要 8 位" }).waitFor({ timeout: 5000 });
   assert.equal(await pwDlg.isVisible(), true, "short password keeps dialog open");
   await pwDlg.getByRole("button", { name: "取消" }).click();
-  await page.waitForTimeout(250);
+  await pwDlg.waitFor({ state: "hidden", timeout: 10000 });
+  await page.waitForFunction(
+    () => !Array.from(document.querySelectorAll(".el-overlay")).some((el) => getComputedStyle(el).display !== "none"),
+    null,
+    { timeout: 10000 }
+  );
 
   // Library search state survives a reload via URL query params.
   const searchInput = page.locator(".toolbar-search input");
@@ -492,7 +497,15 @@ async function main() {
   await gp.waitForSelector("#rmo-sync-host .backdrop.show .modal", { timeout: 5000 });
   await gp.locator('#rmo-sync-host button[data-tab="sync"]').click();
   await gp.waitForSelector('#rmo-sync-host .panel[data-panel="sync"]:not([hidden])', { timeout: 5000 });
-  const statusText = await gp.locator("#rmo-sync-host .modal .status").innerText();
+  await gp.waitForFunction(
+    () => {
+      const el = document.querySelector("#rmo-sync-host")?.shadowRoot?.querySelector('.modal .status[data-field="status"]');
+      return /存档同步|Save sync/.test(el?.textContent || "");
+    },
+    null,
+    { timeout: 5000 }
+  );
+  const statusText = await gp.locator('#rmo-sync-host .modal .status[data-field="status"]').innerText();
   assert.match(statusText, /存档同步|Save sync/);
   assert.match(statusText, /插件存储|Plugin storage/);
   assert.match(statusText, /\d+\/\d+ (项|entries)/, `storage count/limit: ${statusText}`);

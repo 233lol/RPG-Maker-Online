@@ -200,6 +200,24 @@ describe("App", () => {
     expect(blocked.defaultPrevented).toBe(false);
     expect(palette().props("modelValue")).toBe(false);
     overlay.remove();
+    const hiddenOverlay = document.createElement("div");
+    hiddenOverlay.className = "el-overlay";
+    hiddenOverlay.style.display = "none";
+    const hiddenDialog = document.createElement("div");
+    hiddenDialog.setAttribute("role", "dialog");
+    hiddenDialog.setAttribute("aria-modal", "true");
+    hiddenDialog.style.display = "block";
+    hiddenOverlay.appendChild(hiddenDialog);
+    document.body.appendChild(hiddenOverlay);
+    const afterHidden = new KeyboardEvent("keydown", { key: "k", metaKey: true, cancelable: true });
+    window.dispatchEvent(afterHidden);
+    await nextTick();
+    expect(afterHidden.defaultPrevented).toBe(true);
+    expect(palette().props("modelValue")).toBe(true);
+    window.dispatchEvent(new KeyboardEvent("keydown", { key: "k", ctrlKey: true }));
+    await nextTick();
+    expect(palette().props("modelValue")).toBe(false);
+    hiddenOverlay.remove();
     input.remove();
 
     // Skip link focuses main without navigation.
