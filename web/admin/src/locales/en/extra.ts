@@ -755,4 +755,5 @@ export const enExtra: Record<string, string> = {
   导入插件存储失败: "Failed to import plugin storage",
   恢复插件存储历史失败: "Failed to restore plugin storage history",
   读取插件存储失败: "Failed to read plugin storage",
+  同步上传存档: "Sync upload save",
 };

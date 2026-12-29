@@ -47,6 +47,51 @@ func (a *App) handleSaves(w http.ResponseWriter, r *http.Request, gameID int64, 
 		}
 		return
 	}
+	if parts[0] == "file" && (r.Method == http.MethodPut || r.Method == http.MethodPost) {
+		name := strings.TrimSpace(r.URL.Query().Get("name"))
+		if !validSaveName(name) {
+			writeError(w, 400, "非法存档文件名")
+			return
+		}
+		baseVersion, _ := strconv.ParseInt(strings.TrimSpace(r.URL.Query().Get("base_version")), 10, 64)
+		if baseVersion < 0 {
+			baseVersion = 0
+		}
+		maxSave := a.gameMaxSaveBytes(game)
+		if !a.checkDiskSpace(w, a.cfg.DataDir, requestContentLengthNeed(r)) {
+			return
+		}
+		r.Body = http.MaxBytesReader(w, r.Body, maxSave+1)
+		data, err := io.ReadAll(io.LimitReader(r.Body, maxSave+1))
+		if err != nil {
+			writeError(w, 400, "读取存档内容失败")
+			return
+		}
+		if int64(len(data)) > maxSave {
+			writeError(w, 413, "存档过大")
+			return
+		}
+		meta, err := a.store.PutSaveFile(u.ID, gameID, name, data, sha256bytes(data), baseVersion, "import", a.gameHistoryKeep(game))
+		if errors.Is(err, errConflict) {
+			writeError(w, 409, "存档版本已变化，请刷新后重试")
+			return
+		}
+		if errors.Is(err, errQuotaExceeded) {
+			writeError(w, 413, "超出账号存储配额")
+			return
+		}
+		if err != nil {
+			writeError(w, 500, "保存存档失败")
+			return
+		}
+		a.audit(r, &u, "", "save_sync_upload", game.Name+" / "+name)
+		writeJSON(w, 200, map[string]any{"save": meta})
+		return
+	}
+	if parts[0] == "export" && r.Method == http.MethodGet {
+		a.exportSaves(w, r, u, gameID)
+		return
+	}
 	if parts[0] == "export" && r.Method == http.MethodGet {
 		a.exportSaves(w, r, u, gameID)
 		return

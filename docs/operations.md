@@ -245,3 +245,4 @@ RMO 设计为**每个数据目录 / 数据库只运行一个进程**，不要在
 - `rmo backup [file] [-force]`：在线生成数据库备份（配置 `-backup-encryption-key` 时自动加密为 `.enc`），默认写入备份目录 `rmo-manual-时间戳.db`。
 - `rmo restore <backup.db[.enc]> [-yes]`：离线恢复前先执行隔离校验与迁移，再替换当前数据库并吊销所有登录会话；建议先停止服务进程。
 - `rmo doctor [-json]`：检查嵌入运行时资源、数据目录可写性、数据库连接与计数、游戏根目录、自动备份与加密配置，发现问题时返回非零退出码。
+- `rmo sync -server <url> -token <rmo_pat_...> -game <key|id> -dir <save 目录> [-mode both|push|pull] [-prefer local|remote] [-dry-run]`：使用个人访问令牌在桌面版 `save/` 目录与云端存档之间双向同步（本地新增/修改上传、云端新增下载；双方不同默认报告冲突并按非零退出码返回，可用 `-prefer` 选择保留本地或云端；也可用 `RMO_SYNC_SERVER` / `RMO_SYNC_TOKEN` 提供默认值），适合配合任务计划/定时任务实现桌面存档自动直传。

@@ -36,6 +36,8 @@ func Main() {
 			os.Exit(runRestoreCLI(os.Args[2:]))
 		case "doctor":
 			os.Exit(runDoctorCLI(os.Args[2:]))
+		case "sync":
+			os.Exit(runSyncCLI(os.Args[2:]))
 		}
 	}
 	cfg := loadConfig()
