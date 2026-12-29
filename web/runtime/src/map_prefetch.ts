@@ -1,10 +1,13 @@
-// Warms the next map's data, tileset/parallax images and BGM while the
-// transfer fade is still playing. Everything here is best-effort: it never
+// Warms the next map's data, tileset/parallax/character images and BGM while
+// the transfer fade is still playing. Everything here is best-effort: it never
 // mutates game state and all errors are swallowed so a failed prefetch cannot
 // break map transitions.
 
+import { hasManagedImageCache, isManagedImageCached, prefetchManagedImage } from "./image_cache";
+
 const RECENT_PREFETCH_MS = 30_000;
 const MAX_RECENT = 16;
+const MAX_PREFETCH_IMAGES = 72;
 const MAX_KEPT_IMAGES = 18;
 const MAX_KEPT_AUDIO = 4;
 
@@ -34,7 +37,20 @@ export function mapDependencyPaths(mapData: any, tilesets: any, audioExt: string
   }
 
   if (typeof mapData.parallaxName === "string" && mapData.parallaxName) {
-    images.add("img/parallax/" + mapData.parallaxName + ".png");
+    images.add("img/parallaxes/" + mapData.parallaxName + ".png");
+  }
+
+  // Event character sheets are loaded synchronously with the new map. Map
+  // pages may reference unused/missing files, so managed prefetches discard
+  // failed images unless the game actually requests them.
+  if (Array.isArray(mapData.events)) {
+    for (const event of mapData.events) {
+      if (!event || !Array.isArray(event.pages)) continue;
+      for (const page of event.pages) {
+        const name = page && page.image && page.image.characterName;
+        if (typeof name === "string" && name) images.add("img/characters/" + name + ".png");
+      }
+    }
   }
 
   const bgmName = mapData.bgm && typeof mapData.bgm === "object" ? mapData.bgm.name : "";
@@ -67,6 +83,7 @@ function resolveAudioExt(win: any): string {
 export class MapPrefetcher {
   private readonly win: any;
   private recent = new Map<number, number>();
+  private recentImages = new Map<number, string[]>();
   private inFlight = new Set<number>();
   private generation = 0;
   private keepImages: any[] = [];
@@ -82,7 +99,12 @@ export class MapPrefetcher {
     if (!path) return;
     const now = Date.now();
     const seen = this.recent.get(mapId);
-    if (seen !== undefined && now - seen < RECENT_PREFETCH_MS) return;
+    if (seen !== undefined && now - seen < RECENT_PREFETCH_MS) {
+      const cachedImages = this.recentImages.get(mapId) || [];
+      const stale =
+        cachedImages.length > 0 && hasManagedImageCache(this.win) && cachedImages.some((url) => !isManagedImageCached(this.win, url));
+      if (!stale) return;
+    }
     if (this.inFlight.has(mapId)) return;
     const fetchFn = this.win && this.win.fetch;
     if (typeof fetchFn !== "function") return;
@@ -104,15 +126,21 @@ export class MapPrefetcher {
       .then((data: any) => {
         this.inFlight.delete(mapId);
         if (generation !== this.generation) return;
-        this.remember(mapId, Date.now());
         const plan = mapDependencyPaths(data, this.win && this.win.$dataTilesets, resolveAudioExt(this.win));
-        // Encrypted assets are fetched through the engine's decrypter (an
-        // XHR to "<name>_") and decoded in JS; plain HTMLImageElement /
-        // HTMLAudioElement prefetch URLs would miss the "_" suffix and
-        // produce noisy 404s, so leave them to the normal loader.
-        if (!this.assetsEncrypted("images")) {
-          for (const url of plan.images) this.preloadImage(url);
+        const images = plan.images.slice(0, MAX_PREFETCH_IMAGES);
+        this.remember(mapId, Date.now(), images);
+        const encryptedImages = this.assetsEncrypted("images");
+        for (const url of images) {
+          // Prefer the engine's ImageManager so encrypted MZ images go through
+          // the real decryptor and decoded bitmaps can be reused after the
+          // transfer clear. Plain HTMLImageElement prefetch is only a fallback
+          // for unencrypted games (it would 404 on MV/MZ encrypted files).
+          if (prefetchManagedImage(this.win, url)) continue;
+          if (!encryptedImages) this.preloadImage(url);
         }
+        // Encrypted audio is fetched through the engine's decrypter (an XHR
+        // to "<name>_" or ".rpgmvo"); plain HTMLAudioElement prefetch URLs
+        // would miss the encrypted file name and produce noisy 404s.
         if (!this.assetsEncrypted("audio")) {
           for (const url of plan.audio) this.preloadAudio(url);
         }
@@ -138,13 +166,16 @@ export class MapPrefetcher {
     return false;
   }
 
-  private remember(mapId: number, now: number): void {
+  private remember(mapId: number, now: number, images: string[]): void {
     this.recent.delete(mapId);
     this.recent.set(mapId, now);
+    this.recentImages.delete(mapId);
+    this.recentImages.set(mapId, images);
     while (this.recent.size > MAX_RECENT) {
       const oldest = this.recent.keys().next().value as number | undefined;
       if (oldest === undefined) break;
       this.recent.delete(oldest);
+      this.recentImages.delete(oldest);
     }
   }
 

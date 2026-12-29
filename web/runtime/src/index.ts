@@ -27,6 +27,7 @@ import { installAndroidAudioExtensionFix } from "./audio_compat";
 import { findRuntimeParentWindow, installShimsFromParentWindow } from "./child_shims";
 import { assetCacheVersion, installGameAssetCache } from "./asset_cache";
 import { installMapPrefetch } from "./map_prefetch";
+import { installImageCache } from "./image_cache";
 import { applyPixelatedRendering } from "./display_opts";
 import { prefetchLazySaves } from "./save_prefetch";
 import { planAssetPrefetch, prefetchAssetCache, type AssetDirEntry } from "./asset_prefetch";
@@ -227,6 +228,7 @@ function installRecoveryStartGate(ready: Promise<void>) {
   const assetBase = (boot.base || "").replace(/\/+$/, "");
   const assetVersion = assetCacheVersion(boot.gameUpdatedAt);
   installAssetUrlRewrite({ base: assetBase, version: assetVersion });
+  installImageCache(window);
   installMapPrefetch(window);
   const assetCache = installGameAssetCache({
     base: assetBase,
