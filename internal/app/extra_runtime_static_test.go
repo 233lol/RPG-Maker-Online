@@ -79,7 +79,7 @@ func TestServeStaticGameFileBranches(t *testing.T) {
 			req.Header.Set(k, v)
 		}
 		rec := httptest.NewRecorder()
-		app.serveStaticGameFile(rec, req, lfs, rel, rel, "test", "/play/g")
+		app.serveStaticGameFile(rec, req, lfs, rel, rel, "test", "/play/g", "")
 		return rec
 	}
 
@@ -165,7 +165,7 @@ func TestServeStaticGameFileBranches(t *testing.T) {
 	fail := func(mode string, method, rel string) int {
 		req := httptest.NewRequest(method, "/"+rel, nil)
 		rec := httptest.NewRecorder()
-		app.serveStaticGameFile(rec, req, fakeGameFS{identity: "fake", mode: mode}, rel, rel, "fake", "")
+		app.serveStaticGameFile(rec, req, fakeGameFS{identity: "fake", mode: mode}, rel, rel, "fake", "", "")
 		return rec.Code
 	}
 	if code := fail("stat-unavailable", http.MethodGet, "a.txt"); code != 503 {
@@ -719,7 +719,7 @@ func TestServeStaticGameFileHeadDoesNotReadBody(t *testing.T) {
 		req := httptest.NewRequest(http.MethodHead, "/"+rel, nil)
 		req.Header.Set("Accept-Encoding", "gzip")
 		rec := httptest.NewRecorder()
-		app.serveStaticGameFile(rec, req, fs, rel, rel, "test", "/play/g")
+		app.serveStaticGameFile(rec, req, fs, rel, rel, "test", "/play/g", "")
 		if rec.Code != http.StatusOK || rec.Body.Len() != 0 {
 			t.Fatalf("HEAD %s code=%d len=%d", rel, rec.Code, rec.Body.Len())
 		}
@@ -734,10 +734,10 @@ func TestServeStaticGameFileHeadDoesNotReadBody(t *testing.T) {
 	for _, rel := range []string{"page.html", "style.css"} {
 		headReq := httptest.NewRequest(http.MethodHead, "/"+rel, nil)
 		headRec := httptest.NewRecorder()
-		app.serveStaticGameFile(headRec, headReq, fs, rel, rel, "test", "/play/g")
+		app.serveStaticGameFile(headRec, headReq, fs, rel, rel, "test", "/play/g", "")
 		getReq := httptest.NewRequest(http.MethodGet, "/"+rel, nil)
 		getRec := httptest.NewRecorder()
-		app.serveStaticGameFile(getRec, getReq, fs, rel, rel, "test", "/play/g")
+		app.serveStaticGameFile(getRec, getReq, fs, rel, rel, "test", "/play/g", "")
 		if headRec.Header().Get("Content-Length") != getRec.Header().Get("Content-Length") {
 			t.Fatalf("%s HEAD Content-Length=%q GET=%q", rel, headRec.Header().Get("Content-Length"), getRec.Header().Get("Content-Length"))
 		}
@@ -769,7 +769,7 @@ func TestServeStaticGameFilePackServingReader(t *testing.T) {
 	} {
 		req := httptest.NewRequest(tc.method, "/"+tc.rel, nil)
 		rec := httptest.NewRecorder()
-		app.serveStaticGameFile(rec, req, gfs, tc.rel, filepath.Base(tc.rel), "pack", "")
+		app.serveStaticGameFile(rec, req, gfs, tc.rel, filepath.Base(tc.rel), "pack", "", "")
 		if rec.Code != http.StatusOK {
 			t.Fatalf("%s %s code=%d", tc.method, tc.rel, rec.Code)
 		}
@@ -811,7 +811,7 @@ func TestServeStaticGameFileUsesDirectFileForNonCompressibleAssets(t *testing.T)
 			req.Header.Set(k, v)
 		}
 		rec := httptest.NewRecorder()
-		app.serveStaticGameFile(rec, req, fs, "img/picture.png", "img/picture.png", "test", "/play/g")
+		app.serveStaticGameFile(rec, req, fs, "img/picture.png", "img/picture.png", "test", "/play/g", "")
 		return rec
 	}
 
@@ -841,5 +841,78 @@ func TestServeStaticGameFileUsesDirectFileForNonCompressibleAssets(t *testing.T)
 	rec = serve(http.MethodHead, nil)
 	if rec.Code != 200 || rec.Body.Len() != 0 || rec.Header().Get("Content-Length") != strconv.Itoa(len(payload)) {
 		t.Fatalf("HEAD direct response code=%d len=%d cl=%q", rec.Code, rec.Body.Len(), rec.Header().Get("Content-Length"))
+	}
+}
+
+func TestGameAssetVersionRewritesAndImmutableCache(t *testing.T) {
+	if got := rewriteGameResource("/img/a.png", "/play/g", "42"); got != "/play/g/img/a.png?rmo_v=42" {
+		t.Fatalf("root rewrite = %q", got)
+	}
+	if got := rewriteGameResource("img/a.png?x=1#frag", "", "42"); got != "img/a.png?x=1&rmo_v=42#frag" {
+		t.Fatalf("relative rewrite = %q", got)
+	}
+	if got := rewriteGameResource("img/a.png?rmo_v=9&x=1", "", "42"); got != "img/a.png?x=1&rmo_v=42" {
+		t.Fatalf("version replacement = %q", got)
+	}
+	if got := rewriteGameResource("/api/v1/status", "/play/g", "42"); got != "/api/v1/status" {
+		t.Fatalf("reserved rewrite = %q", got)
+	}
+	if got := rewriteGameResource("data:image/png;base64,AA", "", "42"); got != "data:image/png;base64,AA" {
+		t.Fatalf("data URL rewrite = %q", got)
+	}
+	html := rewriteGameHTML(`<script src="js/a.js"></script><link rel="stylesheet" href="css/a.css"><img srcset="img/a.png 1x, /img/b.png 2x"><style>.x{background:url(img/bg.png)}</style>`, "", "42")
+	for _, want := range []string{
+		`src="js/a.js?rmo_v=42"`,
+		`href="css/a.css?rmo_v=42"`,
+		`img/a.png?rmo_v=42 1x`,
+		`/img/b.png?rmo_v=42 2x`,
+		`url(img/bg.png?rmo_v=42)`,
+	} {
+		if !strings.Contains(html, want) {
+			t.Fatalf("HTML rewrite missing %q in %s", want, html)
+		}
+	}
+	css := rewriteGameCSS(`.a{background:url(../img/a.png)}@import "theme.css";`, "/play/g", "42")
+	if !strings.Contains(css, `url(../img/a.png?rmo_v=42)`) || !strings.Contains(css, `@import "theme.css?rmo_v=42"`) {
+		t.Fatalf("CSS rewrite = %s", css)
+	}
+
+	root := t.TempDir()
+	writeTestFile(t, root, "img/a.png", []byte("\x89PNG\r\n\x1a\npayload"))
+	writeTestFile(t, root, "css/a.css", []byte(`.x{background:url(../img/a.png)}`))
+	fs := newLocalGameFS(root, "")
+	app := &App{}
+	serve := func(rel, rawQuery string) *httptest.ResponseRecorder {
+		req := httptest.NewRequest(http.MethodGet, "/"+rel+rawQuery, nil)
+		rec := httptest.NewRecorder()
+		app.serveStaticGameFile(rec, req, fs, rel, rel, "test", "", "42")
+		return rec
+	}
+	rec := serve("img/a.png", "?rmo_v=42")
+	if got := rec.Header().Get("Cache-Control"); got != "private, max-age=31536000, immutable" {
+		t.Fatalf("versioned Cache-Control = %q", got)
+	}
+	rec = serve("img/a.png", "")
+	if got := rec.Header().Get("Cache-Control"); got != "private, max-age=300" {
+		t.Fatalf("unversioned Cache-Control = %q", got)
+	}
+	rec = serve("css/a.css", "?rmo_v=42")
+	if got := rec.Header().Get("Cache-Control"); got != "private, max-age=31536000, immutable" {
+		t.Fatalf("versioned CSS Cache-Control = %q", got)
+	}
+	if !strings.Contains(rec.Body.String(), `../img/a.png?rmo_v=42`) {
+		t.Fatalf("CSS response not rewritten: %s", rec.Body.String())
+	}
+	// HTML stays revalidated even when requested with a version query.
+	writeTestFile(t, root, "child.html", []byte(`<html lang="zh"><head><script src="js/a.js"></script></head></html>`))
+	htmlFS := &countingServingFS{localGameFS: fs}
+	req := httptest.NewRequest(http.MethodGet, "/child.html?rmo_v=42", nil)
+	rec = httptest.NewRecorder()
+	app.serveStaticGameFile(rec, req, htmlFS, "child.html", "child.html", "test", "", "42")
+	if got := rec.Header().Get("Cache-Control"); got != "private, no-cache" {
+		t.Fatalf("HTML Cache-Control = %q", got)
+	}
+	if !strings.Contains(rec.Body.String(), `src="js/a.js?rmo_v=42"`) {
+		t.Fatalf("HTML response not rewritten: %s", rec.Body.String())
 	}
 }

@@ -17,8 +17,8 @@
 - **存档查看器与轻量编辑**：在游戏详情的存档列表可打开存档查看器，解码 MV/MZ JsonEx 存档并只读预览完整 JSON/文本/十六进制内容；对可编辑的 JsonEx 存档可按字段路径搜索并修改已存在的字符串、数字或布尔标量字段（带版本校验与历史保留，记录 `save_edit` 审计）。
 - **存档对比与快照保护**：支持对比同一存档的历史版本或任意两个快照；快照可编辑名称/备注并锁定，锁定后不会被自动清理、自动快照数量上限或手动淘汰移除。
 - **`worker_threads` 并行计算**：纯计算型 Worker 脚本（仅使用纯 Node 模块与相对 CommonJS 依赖）会在独立浏览器 Web Worker 中真正并行执行，不阻塞游戏主线程；依赖虚拟文件系统、DOM/NW 或 ESM 的脚本自动回退到协作式模拟保持兼容。
-- **兼容层增强**：静态兼容性扫描递归遍历 `js/` 下所有插件与子目录（跳过 `node_modules`），识别 CommonJS `require`、ESM `import`/`export ... from` 与动态 `import()` 的 Node/外部模块依赖，并在管理端按 `full / partial / unsupported / unknown` 分类展示文件来源；运行设置面板新增“清除浏览器资源缓存”操作，可手动清理当前游戏的 Cache Storage 资源缓存。
-- **游戏资源浏览器缓存与兼容层**：运行时在游戏源注册 Service Worker（`/_rmo/sw.js`），用 Cache Storage 以缓存优先方式缓存静态游戏资源，并复用已打开的缓存句柄；自动跳过 `/_rmo` 接口、`/save`、JSON/地图数据、HTML 导航、Range 请求、超过 8 MB 的响应与跨域资源，缓存名按游戏更新时间分区；Node 兼容层补齐 `child_process` / `dgram` / `repl` / `wasi` 的形状化占位实现（明确返回 `ERR_RMO_UNSUPPORTED`）并补全 `fs/promises`、`path/posix`、`util/types` 等内置模块名；管理端兼容性诊断新增插件脚本静态扫描，预先列出 `full` / `partial` / `unsupported` / `unknown` 的 Node 与外部模块依赖。
+- **兼容层增强**：静态兼容性扫描递归遍历 `js/` 下所有插件与子目录（跳过 `node_modules`），识别 CommonJS `require`、ESM `import`/`export ... from` 与动态 `import()` 的 Node/外部模块依赖，并在管理端按 `full / partial / unsupported / unknown` 分类展示文件来源；运行设置面板新增“清除浏览器资源缓存”操作，可手动推进本地缓存代次并清理旧版 Cache Storage 缓存。
+- **游戏资源浏览器缓存与兼容层**：运行时为静态资源 URL 追加游戏内容版本参数（`rmo_v`），后端对当前版本返回长期 `immutable` 浏览器 HTTP 缓存，游戏更新或手动清理缓存后自动切换 URL 版本；切图淡出期间会预取目标地图 JSON、图块/远景与 BGM，旧版 `/_rmo/sw.js` 不再注册并在启动时清理；Node 兼容层补齐 `child_process` / `dgram` / `repl` / `wasi` 的形状化占位实现（明确返回 `ERR_RMO_UNSUPPORTED`）并补全 `fs/promises`、`path/posix`、`util/types` 等内置模块名；管理端兼容性诊断新增插件脚本静态扫描，预先列出 `full` / `partial` / `unsupported` / `unknown` 的 Node 与外部模块依赖。
 - **运行时云端偏好**：每用户+游戏的运行设置（触屏手柄显示/布局、按键映射、原生手柄开关）云端同步；支持 Web Gamepad API 原生手柄。
 
 ## 账号、安全与管理

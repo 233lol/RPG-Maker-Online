@@ -5,6 +5,7 @@ import (
 	"html"
 	"io"
 	"mime"
+	"net/url"
 	"os"
 	"path/filepath"
 	"regexp"
@@ -152,48 +153,106 @@ func pathModeReservedPath(p, base string) bool {
 // base ("/play/<key>") while leaving URLs that already carry the base or point
 // at manager/runtime endpoints untouched.
 func rewritePathModeResource(raw, base string) string {
-	if base == "" || raw == "" || raw[0] != '/' || strings.HasPrefix(raw, "//") {
+	return rewriteGameResource(raw, base, "")
+}
+
+// rewriteGameResource prefixes root-absolute game paths for path mode and,
+// when version is set, tags the URL with the current game content revision so
+// the browser can keep it in its long-lived HTTP cache.
+func rewriteGameResource(raw, base, version string) string {
+	if raw == "" || raw[0] == '#' || raw[0] == '?' {
+		return raw
+	}
+	lower := strings.ToLower(raw)
+	for _, prefix := range []string{"data:", "blob:", "javascript:", "mailto:", "tel:", "about:"} {
+		if strings.HasPrefix(lower, prefix) {
+			return raw
+		}
+	}
+	// Absolute URLs (including protocol-relative and cross-origin ones) are
+	// left to the browser/runtime request wrapper.
+	if strings.HasPrefix(raw, "//") || strings.Contains(raw[:min(len(raw), 8)], "://") {
 		return raw
 	}
 	pathPart, suffix := splitURLPathSuffix(raw)
-	if pathPart == base || strings.HasPrefix(pathPart, base+"/") {
+	if pathPart == "" {
 		return raw
 	}
-	if pathModeReservedPath(pathPart, base) {
-		return raw
+	if strings.HasPrefix(pathPart, "/") {
+		if pathPart == "/" {
+			return raw
+		}
+		if base != "" {
+			if pathPart != base && !strings.HasPrefix(pathPart, base+"/") {
+				if pathModeReservedPath(pathPart, base) {
+					return raw
+				}
+				pathPart = base + pathPart
+			}
+		} else if pathModeReservedPath(pathPart, "") {
+			return raw
+		}
 	}
-	return base + pathPart + suffix
+	if version != "" && !strings.HasSuffix(pathPart, "/") {
+		suffix = withAssetVersion(suffix, version)
+	}
+	return pathPart + suffix
+}
+
+func withAssetVersion(suffix, version string) string {
+	rest := suffix
+	hash := ""
+	if i := strings.IndexByte(rest, '#'); i >= 0 {
+		hash = rest[i:]
+		rest = rest[:i]
+	}
+	query := strings.TrimPrefix(rest, "?")
+	parts := make([]string, 0, 2)
+	if query != "" {
+		for _, part := range strings.Split(query, "&") {
+			if part == "" || part == "rmo_v" || strings.HasPrefix(part, "rmo_v=") {
+				continue
+			}
+			parts = append(parts, part)
+		}
+	}
+	parts = append(parts, "rmo_v="+url.QueryEscape(version))
+	return "?" + strings.Join(parts, "&") + hash
 }
 
 var (
-	htmlSrcAttrRe     = regexp.MustCompile(`(?i)(\b(?:src|poster)\s*=\s*)(["'])(/[^"']*)`)
-	htmlLinkHrefRe    = regexp.MustCompile(`(?i)(<link\b[^>]*?\bhref\s*=\s*)(["'])(/[^"']*)`)
+	htmlSrcAttrRe     = regexp.MustCompile(`(?i)(\b(?:src|poster)\s*=\s*)(["'])([^"']*)`)
+	htmlLinkHrefRe    = regexp.MustCompile(`(?i)(<link\b[^>]*?\bhref\s*=\s*)(["'])([^"']*)`)
 	htmlSrcsetRe      = regexp.MustCompile(`(?i)(\bsrcset\s*=\s*)(["'])([^"']*)`)
-	cssURLQuotedRe    = regexp.MustCompile(`(?i)(url\(\s*)(["'])(/[^"']*)`)
-	cssURLUnquotedRe  = regexp.MustCompile(`(?i)(url\(\s*)(/[^)'"\s]*)`)
-	cssImportQuotedRe = regexp.MustCompile(`(?i)(@import\s+)(["'])(/[^"']*)`)
+	cssURLQuotedRe    = regexp.MustCompile(`(?i)(url\(\s*)(["'])([^"']*)`)
+	cssURLUnquotedRe  = regexp.MustCompile(`(?i)(url\(\s*)([^)'"\s]*)`)
+	cssImportQuotedRe = regexp.MustCompile(`(?i)(@import\s+)(["'])([^"']*)`)
 )
 
-func rewritePathModeCSS(s, base string) string {
-	if base == "" || s == "" {
+func rewriteGameCSS(s, base, version string) string {
+	if s == "" || (base == "" && version == "") {
 		return s
 	}
 	s = cssURLQuotedRe.ReplaceAllStringFunc(s, func(m string) string {
 		sub := cssURLQuotedRe.FindStringSubmatch(m)
-		return sub[1] + sub[2] + rewritePathModeResource(sub[3], base)
+		return sub[1] + sub[2] + rewriteGameResource(sub[3], base, version)
 	})
 	s = cssURLUnquotedRe.ReplaceAllStringFunc(s, func(m string) string {
 		sub := cssURLUnquotedRe.FindStringSubmatch(m)
-		return sub[1] + rewritePathModeResource(sub[2], base)
+		return sub[1] + rewriteGameResource(sub[2], base, version)
 	})
 	s = cssImportQuotedRe.ReplaceAllStringFunc(s, func(m string) string {
 		sub := cssImportQuotedRe.FindStringSubmatch(m)
-		return sub[1] + sub[2] + rewritePathModeResource(sub[3], base)
+		return sub[1] + sub[2] + rewriteGameResource(sub[3], base, version)
 	})
 	return s
 }
 
-func rewriteSrcset(value, base string) string {
+func rewritePathModeCSS(s, base string) string {
+	return rewriteGameCSS(s, base, "")
+}
+
+func rewriteSrcset(value, base, version string) string {
 	parts := strings.Split(value, ",")
 	for i, part := range parts {
 		trimmed := strings.TrimSpace(part)
@@ -204,29 +263,33 @@ func rewriteSrcset(value, base string) string {
 		if len(fields) == 0 {
 			continue
 		}
-		fields[0] = rewritePathModeResource(fields[0], base)
+		fields[0] = rewriteGameResource(fields[0], base, version)
 		parts[i] = strings.Join(fields, " ")
 	}
 	return strings.Join(parts, ", ")
 }
 
-func rewritePathModeHTML(s, base string) string {
-	if base == "" || s == "" {
+func rewriteGameHTML(s, base, version string) string {
+	if s == "" || (base == "" && version == "") {
 		return s
 	}
 	s = htmlSrcAttrRe.ReplaceAllStringFunc(s, func(m string) string {
 		sub := htmlSrcAttrRe.FindStringSubmatch(m)
-		return sub[1] + sub[2] + rewritePathModeResource(sub[3], base)
+		return sub[1] + sub[2] + rewriteGameResource(sub[3], base, version)
 	})
 	s = htmlLinkHrefRe.ReplaceAllStringFunc(s, func(m string) string {
 		sub := htmlLinkHrefRe.FindStringSubmatch(m)
-		return sub[1] + sub[2] + rewritePathModeResource(sub[3], base)
+		return sub[1] + sub[2] + rewriteGameResource(sub[3], base, version)
 	})
 	s = htmlSrcsetRe.ReplaceAllStringFunc(s, func(m string) string {
 		sub := htmlSrcsetRe.FindStringSubmatch(m)
-		return sub[1] + sub[2] + rewriteSrcset(sub[3], base)
+		return sub[1] + sub[2] + rewriteSrcset(sub[3], base, version)
 	})
-	return rewritePathModeCSS(s, base)
+	return rewriteGameCSS(s, base, version)
+}
+
+func rewritePathModeHTML(s, base string) string {
+	return rewriteGameHTML(s, base, "")
 }
 
 var mimeByExt = map[string]string{

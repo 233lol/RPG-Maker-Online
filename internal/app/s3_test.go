@@ -285,8 +285,9 @@ func TestS3ScanRegisterServeAndSync(t *testing.T) {
 		t.Fatalf("S3 save path status=%d, want 404", res.StatusCode)
 	}
 	res = env.request(http.MethodGet, host, "/css/style.css", nil, rc, nil)
-	if res.StatusCode != 200 || readBody(t, res) != cssContent {
-		t.Fatalf("CSS from S3 mismatch")
+	cssBody := readBody(t, res)
+	if res.StatusCode != 200 || !strings.HasPrefix(cssBody, "body{background:url(/img/pics/a.png?rmo_v=") || !strings.HasSuffix(cssBody, ")}") {
+		t.Fatalf("CSS from S3 mismatch: %q", cssBody)
 	}
 
 	// Directory listing simulates directories from S3 prefixes.

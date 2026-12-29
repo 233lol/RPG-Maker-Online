@@ -5,6 +5,7 @@ import (
 	"html"
 	"log"
 	"net/http"
+	"strconv"
 	"strings"
 )
 
@@ -200,7 +201,11 @@ func (a *App) serveInjectedIndex(w http.ResponseWriter, r *http.Request, g Game,
 		srcETag = fileETag(info.ModTime, info.Size)
 	}
 	_, runtimeHash := runtimeAsset()
-	transformKey := "index|" + gfs.Identity() + "|" + idxRel + "|" + srcETag + "|b:" + base + "|rt:" + runtimeHash
+	assetVersion := strconv.FormatInt(g.UpdatedAt, 10)
+	if assetVersion == "0" {
+		assetVersion = ""
+	}
+	transformKey := "index|" + gfs.Identity() + "|" + idxRel + "|" + srcETag + "|b:" + base + "|rt:" + runtimeHash + "|v:" + assetVersion
 	if out, ok := a.staticTextCache.Get(transformKey); ok {
 		a.applySmallResponseTimeout(w)
 		serveBytesCachedWithKey(w, r, "index.html", out, "text/html; charset=utf-8", "no-store, max-age=0", "", "gz|"+transformKey)
@@ -227,7 +232,9 @@ func (a *App) serveInjectedIndex(w http.ResponseWriter, r *http.Request, g Game,
 	// payload enables it, avoiding inline scripts in the game HTML.
 	inject := bootScriptTagFor(base) + runtimeScriptTagFor(base)
 	out := []byte(injectGameHTML(raw, inject))
-	out = []byte(rewritePathModeHTML(string(out), base))
+	if base != "" || assetVersion != "" {
+		out = []byte(rewriteGameHTML(string(out), base, assetVersion))
+	}
 	a.staticTextCache.Put(transformKey, out, int64(len(out)))
 	a.applySmallResponseTimeout(w)
 	serveBytesCachedWithKey(w, r, "index.html", out, "text/html; charset=utf-8", "no-store, max-age=0", "", "gz|"+transformKey)

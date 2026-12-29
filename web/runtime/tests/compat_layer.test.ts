@@ -66,7 +66,7 @@ test("partial compat shims expose shaped fallbacks and diagnostics", async () =>
   }
 });
 
-test("asset cache registration builds host/path-mode URLs and clears via worker message", async () => {
+test("asset cache registration builds legacy URLs and retires the old worker", async () => {
   const host = buildAssetCacheRegistration({
     base: "",
     runtimeVersion: "abc",
@@ -84,39 +84,56 @@ test("asset cache registration builds host/path-mode URLs and clears via worker 
   assert.equal(pathMode.url, "https://rmo.example.test/play/g1/_rmo/sw.js?u=123&v=abc");
   assert.equal(pathMode.scope, "https://rmo.example.test/play/g1/");
 
-  const registered: any[] = [];
-  let cleared = 0;
-  const worker = {
-    postMessage(msg: any, ports?: any[]) {
-      if (msg.type === "rmo-clear-assets") {
-        cleared++;
-        ports?.[0]?.postMessage({ ok: true });
-      }
+  let registered = 0;
+  let unregistered = 0;
+  const deleted: string[] = [];
+  const legacy = {
+    scope: "https://rmo.example.test/play/g1/",
+    active: { scriptURL: "https://rmo.example.test/play/g1/_rmo/sw.js?u=123&v=abc" },
+    unregister: async () => {
+      unregistered++;
+      return true;
+    },
+  };
+  const manager = {
+    scope: "https://rmo.example.test/",
+    active: { scriptURL: "https://rmo.example.test/sw.js" },
+    unregister: async () => {
+      throw new Error("manager worker must not be unregistered");
     },
   };
   const fakeNavigator = {
     serviceWorker: {
-      register: async (url: string, opts: any) => {
-        registered.push({ url, opts });
-        return { active: worker };
+      register: async () => {
+        registered++;
+        return legacy;
       },
-      getRegistration: async () => ({ active: worker }),
+      getRegistrations: async () => [manager, legacy],
     },
   };
-  const cache = installGameAssetCache({
-    base: "/play/g1",
-    runtimeVersion: "abc",
-    gameUpdatedAt: 123,
-    navigatorObject: fakeNavigator,
-    locationObject: { origin: "https://rmo.example.test" },
-  });
-  assert.equal(cache.supported, true);
-  await cache.registrationPromise;
-  assert.equal(registered.length, 1);
-  assert.equal(registered[0].opts.scope, "https://rmo.example.test/play/g1/");
-  assert.equal(await cache.clear(), true);
-  assert.equal(cleared, 1);
-  const unsupported = installGameAssetCache({ navigatorObject: {} });
-  assert.equal(unsupported.supported, false);
-  assert.equal(await unsupported.clear(), false);
+  (globalThis as any).caches = {
+    keys: async () => ["rmo-game-assets:/play/g1:123:abc", "other-cache"],
+    delete: async (key: string) => {
+      deleted.push(key);
+      return true;
+    },
+  };
+  try {
+    const cache = installGameAssetCache({
+      base: "/play/g1",
+      runtimeVersion: "abc",
+      gameUpdatedAt: 123,
+      navigatorObject: fakeNavigator,
+      locationObject: { origin: "https://rmo.example.test" },
+    });
+    assert.equal(cache.supported, true);
+    await cache.registrationPromise;
+    assert.equal(registered, 0);
+    assert.equal(unregistered, 1);
+    assert.deepEqual(deleted, ["rmo-game-assets:/play/g1:123:abc"]);
+    assert.equal(await cache.clear(), true);
+  } finally {
+    delete (globalThis as any).caches;
+  }
+  assert.equal(await installGameAssetCache({ navigatorObject: {}, locationObject: { origin: "https://x.test" } }).clear(), false);
 });

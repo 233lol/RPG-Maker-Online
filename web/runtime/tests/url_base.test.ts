@@ -6,6 +6,9 @@ import {
   rewritePathModeHtml,
   rewritePathModeSrcset,
   installPathModeAssetRewrite,
+  installAssetUrlRewrite,
+  rewriteGameAssetHtml,
+  rewriteGameAssetCss,
 } from "../src/url_base.ts";
 
 test("rewritePathModeCss prefixes root-absolute url() and @import references", () => {
@@ -470,4 +473,51 @@ test("installPathModeAssetRewrite rewrites URL objects and preserves Image argum
     if (prevLocation === undefined) delete (globalThis as any).location;
     else (globalThis as any).location = prevLocation;
   }
+});
+
+test("versioned asset rewrite tags relative and root-absolute URLs", () => {
+  const prevWindow = (globalThis as any).window;
+  const prevLocation = (globalThis as any).location;
+  const calls: string[] = [];
+  (globalThis as any).location = { href: "http://game.local/index.html" };
+  class FakeXHR {
+    open(_method: string, url: any) {
+      calls.push(String(url));
+    }
+  }
+  (globalThis as any).XMLHttpRequest = FakeXHR;
+  (globalThis as any).window = { fetch: async () => ({ ok: true }) };
+  try {
+    installAssetUrlRewrite({ version: "42" });
+    const xhr = new FakeXHR();
+    xhr.open("GET", "data/Map001.json", true);
+    xhr.open("GET", "/img/a.png?x=1#f", true);
+    xhr.open("GET", "/api/v1/status", true);
+    xhr.open("GET", "data/System.json?rmo_v=1", true);
+    xhr.open("GET", "https://cdn.example.com/a.png", true);
+    assert.deepEqual(calls, [
+      "data/Map001.json?rmo_v=42",
+      "/img/a.png?x=1&rmo_v=42#f",
+      "/api/v1/status",
+      "data/System.json?rmo_v=42",
+      "https://cdn.example.com/a.png",
+    ]);
+  } finally {
+    delete (globalThis as any).XMLHttpRequest;
+    if (prevWindow === undefined) delete (globalThis as any).window;
+    else (globalThis as any).window = prevWindow;
+    if (prevLocation === undefined) delete (globalThis as any).location;
+    else (globalThis as any).location = prevLocation;
+  }
+  const html = rewriteGameAssetHtml(
+    `<script src="js/a.js"></script><link rel="stylesheet" href="css/a.css"><img srcset="img/a.png 1x, /img/b.png 2x">`,
+    "",
+    "42"
+  );
+  assert.ok(html.includes(`src="js/a.js?rmo_v=42"`));
+  assert.ok(html.includes(`href="css/a.css?rmo_v=42"`));
+  assert.ok(html.includes(`img/a.png?rmo_v=42 1x`));
+  assert.ok(html.includes(`/img/b.png?rmo_v=42 2x`));
+  const css = rewriteGameAssetCss(`.a{background:url(../img/a.png)}`, "", "42");
+  assert.equal(css, `.a{background:url(../img/a.png?rmo_v=42)}`);
 });

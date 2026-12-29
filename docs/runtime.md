@@ -193,4 +193,4 @@ Service Worker（`/sw.js`）只在生产构建中注册：
 
 ## 游戏资源浏览器缓存
 
-运行时会在游戏源注册 `/_rmo/sw.js` Service Worker，把静态游戏资源写入浏览器 Cache Storage（缓存优先：命中直接返回，未命中时请求网络并写入缓存）。`/_rmo/` 运行时接口、`/save/`、地图/插件 JSON、HTML 导航请求、带 `Range` 的音频/大文件请求、超过 8 MB 的响应与跨域资源都会直接透传；缓存按游戏基准路径与游戏更新时间（boot 中的 `gameUpdatedAt`）分区，资源更新后自动切换新缓存，不会在每次请求时后台重新拉取。可通过 `window.__RMO__.clearAssetCache()` 清理当前游戏的浏览器缓存。
+静态游戏资源（相对与根路径的 XHR、fetch、图片、音频、字体、样式与 HTML/CSS 内引用）会在 URL 上附带 `rmo_v` 版本参数；后端仅在参数匹配当前游戏更新时间（或带客户端缓存代次后缀）时返回一年期 `private, immutable` 缓存，其余仍为短期缓存。游戏内容更新后所有 URL 版本自动变化，无需 Service Worker 拦截每个请求。HTML 与 CSS 响应会在服务端补写版本参数，运行时再包装动态 URL；旧版 `/_rmo/sw.js` 与 `rmo-game-assets:` Cache Storage 会在启动时清理旧缓存。切图调用 `reserveTransfer` 后，淡出期间会预取目标 `data/MapXXX.json` 并预热其图块、远景与 BGM。`window.__RMO__.clearAssetCache()` 会清理旧的缓存存储并推进本地缓存代次，使后续请求使用新的 URL 版本。

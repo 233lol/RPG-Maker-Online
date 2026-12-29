@@ -11,6 +11,7 @@ interface RewriteContext {
   rootSlash: string;
   routePrefix: string;
   routeSlash: string;
+  version: string;
 }
 
 // The configured game route prefix is the parent segment of the game base
@@ -22,11 +23,12 @@ function routePrefixForBase(root: string): string {
   return i > 0 ? root.slice(0, i) : "";
 }
 
-function makeRewriteContext(base: string): RewriteContext | null {
+function makeRewriteContext(base: string, version = ""): RewriteContext | null {
   const root = String(base || "").replace(/\/+$/, "");
-  if (!root) return null;
+  const ver = String(version || "");
+  if (!root && !ver) return null;
   const routePrefix = routePrefixForBase(root);
-  return { root, rootSlash: root + "/", routePrefix, routeSlash: routePrefix ? routePrefix + "/" : "" };
+  return { root, rootSlash: root ? root + "/" : "", routePrefix, routeSlash: routePrefix ? routePrefix + "/" : "", version: ver };
 }
 
 function isReservedPath(path: string, ctx: RewriteContext): boolean {
@@ -37,11 +39,30 @@ function isReservedPath(path: string, ctx: RewriteContext): boolean {
   return false;
 }
 
+function withAssetVersion(suffix: string, version: string): string {
+  if (!version) return suffix;
+  let rest = suffix || "";
+  let hash = "";
+  const hi = rest.indexOf("#");
+  if (hi >= 0) {
+    hash = rest.slice(hi);
+    rest = rest.slice(0, hi);
+  }
+  const query = rest.startsWith("?") ? rest.slice(1) : "";
+  const parts = query ? query.split("&").filter((part) => part && !/^rmo_v(?:=|$)/.test(part)) : [];
+  parts.push("rmo_v=" + encodeURIComponent(version));
+  return "?" + parts.join("&") + hash;
+}
+
 function rewriteAsset(raw: string, ctx: RewriteContext): string {
   if (!raw) return raw;
+  if (raw[0] === "#" || raw[0] === "?") return raw;
   let url = raw;
   let originPrefix = "";
   if (/^[a-zA-Z][a-zA-Z0-9+.-]*:/.test(url) || url.startsWith("//")) {
+    if (!/^https?:/i.test(url)) {
+      if (!url.startsWith("//")) return raw;
+    }
     try {
       const hereHref = typeof location !== "undefined" && location && location.href ? location.href : "";
       if (!hereHref) return raw;
@@ -54,13 +75,25 @@ function rewriteAsset(raw: string, ctx: RewriteContext): string {
       return raw;
     }
   }
-  if (!url.startsWith("/") || url.startsWith("//")) return raw;
+  if (!url) return raw;
   const cut = url.search(/[?#]/);
-  const path = cut >= 0 ? url.slice(0, cut) : url;
-  const suffix = cut >= 0 ? url.slice(cut) : "";
-  if (path === ctx.root || path.startsWith(ctx.rootSlash)) return raw;
-  if (isReservedPath(path, ctx)) return raw;
-  return originPrefix + ctx.root + path + suffix;
+  let path = cut >= 0 ? url.slice(0, cut) : url;
+  let suffix = cut >= 0 ? url.slice(cut) : "";
+  if (!path) return raw;
+  if (path.startsWith("/") && !path.startsWith("//")) {
+    if (path === "/") return raw;
+    if (ctx.root) {
+      const underRoot = path === ctx.root || path.startsWith(ctx.rootSlash);
+      if (!underRoot) {
+        if (isReservedPath(path, ctx)) return raw;
+        path = ctx.root + path;
+      }
+    } else if (isReservedPath(path, ctx)) {
+      return raw;
+    }
+  }
+  if (ctx.version && !path.endsWith("/")) suffix = withAssetVersion(suffix, ctx.version);
+  return originPrefix + path + suffix;
 }
 
 export function rewritePathModeAssetUrl(raw: string, base: string): string {
@@ -78,7 +111,7 @@ export function rewritePathModeRequestUrl(raw: string, base: string): string {
 // prefixed URLs are left untouched (rewriteAsset returns them as-is).
 function rewriteCssText(css: string, ctx: RewriteContext): string {
   if (!css) return css;
-  if (!/url\(\s*["']?\/|@import\s+["']\//i.test(css)) return css;
+  if (!ctx.version && !/url\(\s*["']?\/|@import\s+["']\//i.test(css)) return css;
   let out = css.replace(/url\(\s*("(?:[^"\\]|\\.)*"|'(?:[^'\\]|\\.)*'|[^)]*?)\s*\)/gi, (m, token: string) => {
     const inner = token.trim();
     if (!inner) return m;
@@ -146,7 +179,7 @@ function parseSrcsetCandidates(value: string): SrcsetCandidate[] {
 
 function rewriteSrcsetValue(value: string, ctx: RewriteContext): string {
   if (!value) return value;
-  if (!/(?:^|,)\s*\//.test(value)) return value;
+  if (!ctx.version && !/(?:^|,)\s*\//.test(value)) return value;
   const candidates = parseSrcsetCandidates(value);
   if (!candidates.length) return value;
   return candidates
@@ -163,20 +196,20 @@ export function rewritePathModeSrcset(value: string, base: string): string {
   return ctx ? rewriteSrcsetValue(value, ctx) : value;
 }
 
-const htmlAssetAttrRe = /(\b(?:src|poster)\s*=\s*)(["'])(\/[^"']*)/gi;
-const htmlLinkHrefRe = /(<link\b[^>]*?\bhref\s*=\s*)(["'])(\/[^"']*)/gi;
+const htmlAssetAttrRe = /(\b(?:src|poster)\s*=\s*)(["'])([^"']*)/gi;
+const htmlLinkHrefRe = /(<link\b[^>]*?\bhref\s*=\s*)(["'])([^"']*)/gi;
 const htmlSrcsetAttrRe = /(\bsrcset\s*=\s*)(["'])([^"']*)/gi;
 
 function rewriteHtmlText(html: string, ctx: RewriteContext): string {
   if (!html) return html;
   let out = html;
-  if (/(\b(?:src|poster)\s*=\s*)(["'])\//i.test(out)) {
+  if (ctx.version || /(\b(?:src|poster)\s*=\s*)(["'])\//i.test(out)) {
     out = out.replace(htmlAssetAttrRe, (m: string, prefix: string, quote: string, value: string) => {
       const next = rewriteAsset(value, ctx);
       return next === value ? m : prefix + quote + next;
     });
   }
-  if (/(<link\b[^>]*?\bhref\s*=\s*)(["'])\//i.test(out)) {
+  if (ctx.version || /(<link\b[^>]*?\bhref\s*=\s*)(["'])\//i.test(out)) {
     out = out.replace(htmlLinkHrefRe, (m: string, prefix: string, quote: string, value: string) => {
       const next = rewriteAsset(value, ctx);
       return next === value ? m : prefix + quote + next;
@@ -209,14 +242,35 @@ function rewritePathModeCssValue(value: any, ctx: RewriteContext): any {
 // Installs runtime-side URL rewriting for path mode. Covers XMLHttpRequest
 // (used by RPG Maker's ResourceHandler and most plugins), fetch, DOM src
 // properties and dynamically inserted CSS (<style>, CSSOM insertRule/replace).
-export function installPathModeAssetRewrite(base: string): void {
-  const ctx = makeRewriteContext(base);
+export interface AssetUrlRewriteOptions {
+  base?: string;
+  version?: string;
+}
+
+export function rewriteGameAssetHtml(html: string, base: string, version = ""): string {
+  if (!html) return html;
+  const ctx = makeRewriteContext(base, version);
+  return ctx ? rewriteHtmlText(html, ctx) : html;
+}
+
+export function rewriteGameAssetCss(css: string, base: string, version = ""): string {
+  if (!css) return css;
+  const ctx = makeRewriteContext(base, version);
+  return ctx ? rewriteCssText(css, ctx) : css;
+}
+
+export function installAssetUrlRewrite(options: AssetUrlRewriteOptions = {}): void {
+  const ctx = makeRewriteContext(options.base || "", options.version || "");
   if (!ctx || typeof window === "undefined") return;
   const rewriteUrl = (raw: string) => rewriteAsset(raw, ctx);
   const rewriteHtml = (raw: string) => rewriteHtmlText(raw, ctx);
   const rewriteCss = (raw: string) => rewriteCssText(raw, ctx);
   const rewriteSrcset = (raw: string) => rewriteSrcsetValue(raw, ctx);
-  const rewriteCssValue = (value: any) => rewritePathModeCssValue(value, ctx);
+  const rewriteCssValue = (value: any) => {
+    if (typeof value !== "string" || !value) return value;
+    if (!ctx.version && !/url\(/i.test(value)) return value;
+    return rewriteCssText(value, ctx);
+  };
   try {
     const proto: any = typeof XMLHttpRequest !== "undefined" ? XMLHttpRequest.prototype : null;
     if (proto && typeof proto.open === "function" && !proto.__rmoPathBaseWrapped) {
@@ -593,4 +647,8 @@ export function installPathModeAssetRewrite(base: string): void {
   } catch {
     /* ignore */
   }
+}
+
+export function installPathModeAssetRewrite(base: string): void {
+  installAssetUrlRewrite({ base });
 }

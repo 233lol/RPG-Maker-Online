@@ -128,11 +128,19 @@ type gameFSServingReader interface {
 	ReadFileForServing(ctx context.Context, rel string, limit int64) ([]byte, gameFileInfo, error)
 }
 
-func (a *App) serveStaticGameFile(w http.ResponseWriter, r *http.Request, gfs gameFS, rootRel, displayName, cacheNS, base string) {
+func assetVersionMatches(query, version string) bool {
+	if version == "" {
+		return false
+	}
+	return query == version || strings.HasPrefix(query, version+".")
+}
+
+func (a *App) serveStaticGameFile(w http.ResponseWriter, r *http.Request, gfs gameFS, rootRel, displayName, cacheNS, base, assetVersion string) {
 	ctx := r.Context()
 	ct := contentTypeFor(displayName)
 	specialHTML := strings.HasPrefix(strings.ToLower(ct), "text/html")
-	specialCSS := base != "" && strings.EqualFold(strings.TrimSpace(strings.Split(ct, ";")[0]), "text/css")
+	specialCSS := (base != "" || assetVersion != "") && strings.EqualFold(strings.TrimSpace(strings.Split(ct, ";")[0]), "text/css")
+	immutable := assetVersionMatches(r.URL.Query().Get("rmo_v"), assetVersion)
 	// Cached backends (S3) advertise how large an object they can keep in
 	// memory; local files keep the smaller streaming threshold.
 	cacheLimit := int64(1 << 20)
@@ -142,6 +150,9 @@ func (a *App) serveStaticGameFile(w http.ResponseWriter, r *http.Request, gfs ga
 		}
 	}
 	cacheControl := "private, max-age=300"
+	if immutable {
+		cacheControl = "private, max-age=31536000, immutable"
+	}
 	if specialHTML {
 		cacheControl = "private, no-cache"
 	}
@@ -229,7 +240,7 @@ func (a *App) serveStaticGameFile(w http.ResponseWriter, r *http.Request, gfs ga
 	// nw/process/fs shims. The game's own index.html goes through
 	// serveInjectedIndex instead.
 	if specialHTML && info.Size <= 4<<20 {
-		transformKey := "html|" + cacheNS + "|" + rootRel + "|" + etag + "|b:" + base
+		transformKey := "html|" + cacheNS + "|" + rootRel + "|" + etag + "|b:" + base + "|v:" + assetVersion
 		if out, ok := a.staticTextCache.Get(transformKey); ok {
 			a.applySmallResponseTimeout(w)
 			serveBytesCachedWithKey(w, r, path.Base(displayName), out, ct, cacheControl, etag, "gz|"+transformKey)
@@ -245,8 +256,8 @@ func (a *App) serveStaticGameFile(w http.ResponseWriter, r *http.Request, gfs ga
 			return
 		}
 		out := injectHeadScript(raw, runtimeScriptTagFor(base))
-		if base != "" {
-			out = []byte(rewritePathModeHTML(string(out), base))
+		if base != "" || assetVersion != "" {
+			out = []byte(rewriteGameHTML(string(out), base, assetVersion))
 		}
 		a.staticTextCache.Put(transformKey, out, int64(len(out)))
 		a.applySmallResponseTimeout(w)
@@ -254,7 +265,7 @@ func (a *App) serveStaticGameFile(w http.ResponseWriter, r *http.Request, gfs ga
 		return
 	}
 	if specialCSS && info.Size <= 4<<20 {
-		transformKey := "css|" + cacheNS + "|" + rootRel + "|" + etag + "|b:" + base
+		transformKey := "css|" + cacheNS + "|" + rootRel + "|" + etag + "|b:" + base + "|v:" + assetVersion
 		if out, ok := a.staticTextCache.Get(transformKey); ok {
 			a.applySmallResponseTimeout(w)
 			serveBytesCachedWithKey(w, r, path.Base(displayName), out, ct, cacheControl, etag, "gz|"+transformKey)
@@ -266,7 +277,7 @@ func (a *App) serveStaticGameFile(w http.ResponseWriter, r *http.Request, gfs ga
 			raw, readErr = gfs.ReadFile(ctx, rootRel, 4<<20)
 		}
 		if readErr == nil {
-			out := []byte(rewritePathModeCSS(string(raw), base))
+			out := []byte(rewriteGameCSS(string(raw), base, assetVersion))
 			a.staticTextCache.Put(transformKey, out, int64(len(out)))
 			a.applySmallResponseTimeout(w)
 			serveBytesCachedWithKey(w, r, path.Base(displayName), out, ct, cacheControl, etag, "gz|"+transformKey)
@@ -307,7 +318,7 @@ func (a *App) serveStaticGameFile(w http.ResponseWriter, r *http.Request, gfs ga
 	}
 	h := w.Header()
 	h.Set("Content-Type", ct)
-	h.Set("Cache-Control", "private, max-age=300")
+	h.Set("Cache-Control", cacheControl)
 	h.Set("X-Content-Type-Options", "nosniff")
 	h.Set("ETag", etag)
 	h.Set("Accept-Ranges", "bytes")
@@ -462,10 +473,14 @@ func (a *App) serveGameAsset(w http.ResponseWriter, r *http.Request, g Game, u U
 	ctx := r.Context()
 	// /cheat/* precedence: explicit -cheat-dir override > cheat folder inside the
 	// game > bundled embedded cheat UI. The game's own files are never modified.
+	assetVersion := strconv.FormatInt(g.UpdatedAt, 10)
+	if assetVersion == "0" {
+		assetVersion = ""
+	}
 	if strings.HasPrefix(relURL, "cheat/") {
 		if a.cheatDirValid() {
 			cheatFS := newLocalGameFS(a.cfg.CheatDir, "")
-			a.serveStaticGameFile(w, r, cheatFS, strings.TrimPrefix(relURL, "cheat/"), relURL, "cheatdir|"+a.cfg.CheatDir, base)
+			a.serveStaticGameFile(w, r, cheatFS, strings.TrimPrefix(relURL, "cheat/"), relURL, "cheatdir|"+a.cfg.CheatDir, base, assetVersion)
 			return
 		}
 		if !a.localCheatExists(ctx, gfs, webRel) && a.embeddedCheatEnabled() && !a.gameCheatDisabled(g) {
@@ -474,7 +489,7 @@ func (a *App) serveGameAsset(w http.ResponseWriter, r *http.Request, g Game, u U
 		}
 	}
 	full := joinGameRel(webRel, relURL)
-	a.serveStaticGameFile(w, r, gfs, full, relURL, "game|"+gfs.Identity(), base)
+	a.serveStaticGameFile(w, r, gfs, full, relURL, "game|"+gfs.Identity(), base, assetVersion)
 }
 
 func (a *App) runtimeUser(w http.ResponseWriter, r *http.Request, g Game, touch bool) (User, bool) {

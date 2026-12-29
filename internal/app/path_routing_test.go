@@ -160,7 +160,7 @@ func TestPathRoutingServesGameUnderPlayPrefix(t *testing.T) {
 		t.Fatal(err)
 	}
 	res = env.request(http.MethodGet, "localhost", base+"/css/game.css", nil, []*http.Cookie{rt}, nil)
-	if body := readBody(t, res); res.StatusCode != 200 || !strings.Contains(body, "url("+base+"/img/bg.png)") {
+	if body := readBody(t, res); res.StatusCode != 200 || !strings.Contains(body, "url("+base+"/img/bg.png?rmo_v=") {
 		t.Fatalf("path-mode css rewrite = %d %q", res.StatusCode, body)
 	}
 	res = env.request(http.MethodGet, "localhost", base+"/save/file9.rpgsave", nil, []*http.Cookie{rt}, nil)

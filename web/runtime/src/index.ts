@@ -12,7 +12,7 @@ import { t } from "./i18n";
 import { DiagnosticsReporter, FpsMeter, installConsoleCapture } from "./diagnostics";
 import { VirtualFS, type AssetMeta } from "./vfs";
 import { installStorageScope } from "./scope_storage";
-import { installPathModeAssetRewrite } from "./url_base";
+import { installAssetUrlRewrite } from "./url_base";
 import {
   cheatDiagnostics,
   installCheatInputGuard,
@@ -24,7 +24,7 @@ import {
 import { installAudioUnlock } from "./audio_unlock";
 import { installAndroidAudioExtensionFix } from "./audio_compat";
 import { findRuntimeParentWindow, installShimsFromParentWindow } from "./child_shims";
-import { installGameAssetCache } from "./asset_cache";
+import { assetCacheVersion, installGameAssetCache } from "./asset_cache";
 import { installMapPrefetch } from "./map_prefetch";
 
 interface Boot {
@@ -213,7 +213,7 @@ function installRecoveryStartGate(ready: Promise<void>) {
       const inferred = inferRouteFromScript();
       if (inferred) {
         installStorageScope(inferred.key, inferred.base);
-        installPathModeAssetRewrite(inferred.base);
+        installAssetUrlRewrite({ base: inferred.base });
       }
     }
     return;
@@ -221,7 +221,8 @@ function installRecoveryStartGate(ready: Promise<void>) {
 
   installStorageScope(boot.game.key, boot.base);
   const assetBase = (boot.base || "").replace(/\/+$/, "");
-  installPathModeAssetRewrite(assetBase);
+  const assetVersion = assetCacheVersion(boot.gameUpdatedAt);
+  installAssetUrlRewrite({ base: assetBase, version: assetVersion });
   installMapPrefetch(window);
   const assetCache = installGameAssetCache({
     base: assetBase,
