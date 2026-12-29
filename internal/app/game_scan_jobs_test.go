@@ -149,3 +149,68 @@ func TestGameScanJobAsyncDiffAndMissing(t *testing.T) {
 		t.Fatalf("failed job = %+v", failed)
 	}
 }
+
+func TestGameScanHistoryCollapsesRegistrationStateOnlyChanges(t *testing.T) {
+	env := newTestEnv(t)
+	env.setupAndRegister()
+	root := testTempDir(t)
+	freshDir := filepath.Join(root, "FreshGame")
+	copyGameDir(t, env.gameDir, freshDir)
+
+	startJob := func() GameScanJob {
+		t.Helper()
+		res := env.request(http.MethodPost, "localhost", "/api/v1/admin/scan/jobs", jsonBody(t, map[string]any{"source": "local", "path": root}), []*http.Cookie{env.cookie}, extraJSONHeaders)
+		if res.StatusCode != 202 {
+			t.Fatalf("start job status=%d body=%s", res.StatusCode, readBody(t, res))
+		}
+		var out struct {
+			Job GameScanJob `json:"job"`
+		}
+		mustJSON(t, res, &out)
+		deadline := time.Now().Add(5 * time.Second)
+		for out.Job.Status == "running" {
+			if time.Now().After(deadline) {
+				t.Fatalf("job %s did not finish", out.Job.ID)
+			}
+			time.Sleep(10 * time.Millisecond)
+			res = env.request(http.MethodGet, "localhost", "/api/v1/admin/scan/jobs/"+out.Job.ID, nil, []*http.Cookie{env.cookie}, nil)
+			mustJSON(t, res, &out)
+		}
+		return out.Job
+	}
+
+	first := startJob()
+	if first.Status != "done" || len(first.Candidates) != 1 || first.Candidates[0].Already {
+		t.Fatalf("first scan = %+v", first)
+	}
+	if _, _, err := env.app.RegisterGame(freshDir); err != nil {
+		t.Fatalf("register fresh game: %v", err)
+	}
+	second := startJob()
+	if second.Status != "done" || len(second.Candidates) != 1 || !second.Candidates[0].Already {
+		t.Fatalf("second scan = %+v", second)
+	}
+
+	res := env.request(http.MethodGet, "localhost", "/api/v1/admin/scan/jobs", nil, []*http.Cookie{env.cookie}, nil)
+	if res.StatusCode != 200 {
+		t.Fatalf("list jobs status=%d body=%s", res.StatusCode, readBody(t, res))
+	}
+	var history struct {
+		Jobs []GameScanJob `json:"jobs"`
+	}
+	mustJSON(t, res, &history)
+	if len(history.Jobs) != 1 || history.Jobs[0].ID != second.ID || !history.Jobs[0].Candidates[0].Already {
+		t.Fatalf("history should collapse registration-only changes: %+v", history.Jobs)
+	}
+	deadline := time.Now().Add(5 * time.Second)
+	for {
+		persisted := env.app.loadGameScanJobHistory()
+		if len(persisted) == 1 && persisted[0].ID == second.ID {
+			break
+		}
+		if time.Now().After(deadline) {
+			t.Fatalf("persisted history should collapse registration-only changes: %+v", persisted)
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+}

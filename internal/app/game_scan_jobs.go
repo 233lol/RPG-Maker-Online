@@ -9,6 +9,7 @@ import (
 	"sort"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 )
 
@@ -20,6 +21,29 @@ const (
 	gameScanJobHistoryMax = 20
 )
 
+var gameScanJobSeq atomic.Uint64
+
+// gameScanJobSignature identifies a scan job's result while ignoring
+// registration bookkeeping (game ID/key and already-registered state) and
+// timestamps. Re-registering a game or refreshing a scan right after
+// registering/removing a game therefore updates the existing history entry
+// instead of adding a visually identical duplicate.
+func gameScanJobSignature(job GameScanJob) string {
+	normalized := job
+	normalized.ID = ""
+	normalized.StartedAt = 0
+	normalized.FinishedAt = 0
+	normalized.Scanned = 0
+	normalized.Candidates = append([]GameCandidate(nil), job.Candidates...)
+	for i := range normalized.Candidates {
+		normalized.Candidates[i].Already = false
+		normalized.Candidates[i].GameID = 0
+		normalized.Candidates[i].GameKey = ""
+	}
+	b, _ := json.Marshal(normalized)
+	return string(b)
+}
+
 func (a *App) recordGameScanJobHistory(job GameScanJob) {
 	job.Candidates = append([]GameCandidate(nil), job.Candidates...)
 	if len(job.Candidates) > 100 {
@@ -28,11 +52,17 @@ func (a *App) recordGameScanJobHistory(job GameScanJob) {
 	history := a.loadGameScanJobHistory()
 	out := make([]GameScanJob, 0, len(history)+1)
 	out = append(out, job)
+	lastSig := gameScanJobSignature(job)
 	for _, h := range history {
 		if h.ID == job.ID {
 			continue
 		}
+		sig := gameScanJobSignature(h)
+		if sig == lastSig {
+			continue
+		}
 		out = append(out, h)
+		lastSig = sig
 	}
 	if len(out) > gameScanJobHistoryMax {
 		out = out[:gameScanJobHistoryMax]
@@ -60,10 +90,13 @@ func (a *App) listGameScanJobs() []GameScanJob {
 		byID[id] = job.snapshot()
 	}
 	a.scanJobsMu.Unlock()
-	for _, h := range a.loadGameScanJobHistory() {
+	for idx, h := range a.loadGameScanJobHistory() {
 		if _, ok := byID[h.ID]; ok {
 			continue
 		}
+		// Preserve newest-first persisted order when timestamps have
+		// one-second resolution, while in-memory jobs (seq > 0) win ties.
+		h.seq = -int64(idx)
 		byID[h.ID] = h
 	}
 	out := make([]GameScanJob, 0, len(byID))
@@ -72,10 +105,24 @@ func (a *App) listGameScanJobs() []GameScanJob {
 	}
 	sort.Slice(out, func(i, j int) bool {
 		if out[i].StartedAt == out[j].StartedAt {
+			if out[i].seq != out[j].seq {
+				return out[i].seq > out[j].seq
+			}
 			return out[i].ID < out[j].ID
 		}
 		return out[i].StartedAt > out[j].StartedAt
 	})
+	deduped := make([]GameScanJob, 0, len(out))
+	lastSig := ""
+	for _, job := range out {
+		sig := gameScanJobSignature(job)
+		if len(deduped) > 0 && sig == lastSig {
+			continue
+		}
+		deduped = append(deduped, job)
+		lastSig = sig
+	}
+	out = deduped
 	if len(out) > gameScanJobMaxKept {
 		out = out[:gameScanJobMaxKept]
 	}
@@ -125,6 +172,8 @@ type GameScanJob struct {
 	Candidates []GameCandidate   `json:"candidates"`
 	Missing    []GameScanMissing `json:"missing"`
 	Error      string            `json:"error,omitempty"`
+
+	seq int64
 }
 
 type gameScanJob struct {
@@ -501,6 +550,7 @@ func (a *App) startGameScanJob(req gameScanRequest) GameScanJob {
 			Prefix:     strings.TrimSpace(req.Prefix),
 			BackendID:  req.normalizedBackendID(),
 			StartedAt:  nowTS,
+			seq:        int64(gameScanJobSeq.Add(1)),
 			Candidates: []GameCandidate{},
 			Missing:    []GameScanMissing{},
 		},
