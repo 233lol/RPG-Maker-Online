@@ -1,0 +1,207 @@
+// Warms the next map's data, tileset/parallax images and BGM while the
+// transfer fade is still playing. Everything here is best-effort: it never
+// mutates game state and all errors are swallowed so a failed prefetch cannot
+// break map transitions.
+
+const RECENT_PREFETCH_MS = 30_000;
+const MAX_RECENT = 16;
+const MAX_KEPT_IMAGES = 18;
+const MAX_KEPT_AUDIO = 4;
+
+export interface MapDependencyPaths {
+  images: string[];
+  audio: string[];
+}
+
+export function mapDataPath(mapId: number): string | null {
+  const id = Math.floor(Number(mapId));
+  if (!Number.isFinite(id) || id <= 0) return null;
+  return "data/Map" + String(id).padStart(3, "0") + ".json";
+}
+
+export function mapDependencyPaths(mapData: any, tilesets: any, audioExt: string): MapDependencyPaths {
+  const images = new Set<string>();
+  const audio = new Set<string>();
+  if (!mapData || typeof mapData !== "object") return { images: [], audio: [] };
+
+  const tilesetId = Number(mapData.tilesetId);
+  if (tilesetId > 0 && tilesets && typeof tilesets === "object") {
+    const tileset = tilesets[tilesetId];
+    const names = tileset && Array.isArray(tileset.tilesetNames) ? tileset.tilesetNames : [];
+    for (const name of names) {
+      if (typeof name === "string" && name) images.add("img/tilesets/" + name + ".png");
+    }
+  }
+
+  if (typeof mapData.parallaxName === "string" && mapData.parallaxName) {
+    images.add("img/parallax/" + mapData.parallaxName + ".png");
+  }
+
+  const bgmName = mapData.bgm && typeof mapData.bgm === "object" ? mapData.bgm.name : "";
+  if (typeof bgmName === "string" && bgmName && audioExt) {
+    const ext = audioExt.startsWith(".") ? audioExt : "." + audioExt;
+    audio.add("audio/bgm/" + bgmName + ext);
+  }
+
+  return { images: [...images], audio: [...audio] };
+}
+
+function resolveAudioExt(win: any): string {
+  try {
+    const am = win && win.AudioManager;
+    if (am && typeof am.audioFileExt === "function") {
+      const ext = am.audioFileExt();
+      if (typeof ext === "string" && ext) return ext.startsWith(".") ? ext : "." + ext;
+    }
+  } catch {
+    /* ignore */
+  }
+  return "";
+}
+
+export class MapPrefetcher {
+  private readonly win: any;
+  private recent = new Map<number, number>();
+  private inFlight = new Set<number>();
+  private generation = 0;
+  private keepImages: any[] = [];
+  private keepAudio: any[] = [];
+
+  constructor(win: any) {
+    this.win = win;
+  }
+
+  reserve(rawMapId: number): void {
+    const mapId = Math.floor(Number(rawMapId));
+    const path = mapDataPath(mapId);
+    if (!path) return;
+    const now = Date.now();
+    const seen = this.recent.get(mapId);
+    if (seen !== undefined && now - seen < RECENT_PREFETCH_MS) return;
+    if (this.inFlight.has(mapId)) return;
+    const fetchFn = this.win && this.win.fetch;
+    if (typeof fetchFn !== "function") return;
+
+    this.inFlight.add(mapId);
+    const generation = ++this.generation;
+    let pending: any;
+    try {
+      pending = fetchFn.call(this.win, path, { credentials: "same-origin" });
+    } catch {
+      this.inFlight.delete(mapId);
+      return;
+    }
+    Promise.resolve(pending)
+      .then((res: any) => {
+        if (!res || !res.ok) throw new Error("map prefetch failed");
+        return res.json();
+      })
+      .then((data: any) => {
+        this.inFlight.delete(mapId);
+        this.remember(mapId, now);
+        if (generation !== this.generation) return;
+        const plan = mapDependencyPaths(data, this.win && this.win.$dataTilesets, resolveAudioExt(this.win));
+        for (const url of plan.images) this.preloadImage(url);
+        for (const url of plan.audio) this.preloadAudio(url);
+      })
+      .catch(() => {
+        this.inFlight.delete(mapId);
+      });
+  }
+
+  private remember(mapId: number, now: number): void {
+    this.recent.delete(mapId);
+    this.recent.set(mapId, now);
+    while (this.recent.size > MAX_RECENT) {
+      const oldest = this.recent.keys().next().value as number | undefined;
+      if (oldest === undefined) break;
+      this.recent.delete(oldest);
+    }
+  }
+
+  private preloadImage(url: string): void {
+    try {
+      const Ctor = this.win && this.win.Image;
+      if (typeof Ctor !== "function") return;
+      const img = new Ctor();
+      try {
+        img.decoding = "async";
+      } catch {
+        /* ignore */
+      }
+      img.src = url;
+      this.keepImages.push(img);
+      if (this.keepImages.length > MAX_KEPT_IMAGES) this.keepImages.shift();
+    } catch {
+      /* ignore */
+    }
+  }
+
+  private preloadAudio(url: string): void {
+    try {
+      const Ctor = this.win && this.win.Audio;
+      if (typeof Ctor !== "function") return;
+      const audio = new Ctor();
+      audio.preload = "auto";
+      audio.src = url;
+      if (typeof audio.load === "function") audio.load();
+      this.keepAudio.push(audio);
+      if (this.keepAudio.length > MAX_KEPT_AUDIO) this.keepAudio.shift();
+    } catch {
+      /* ignore */
+    }
+  }
+}
+
+export function installMapPrefetch(win: any = typeof window !== "undefined" ? window : null): boolean {
+  if (!win || win.__rmoMapPrefetchHooked) return false;
+  win.__rmoMapPrefetchHooked = true;
+
+  const patch = (): boolean => {
+    try {
+      const GamePlayer = win.Game_Player;
+      const proto = GamePlayer && GamePlayer.prototype;
+      if (!proto || typeof proto.reserveTransfer !== "function") return false;
+      if (proto.reserveTransfer.__rmoMapPrefetchWrapped) return true;
+      const prefetcher = new MapPrefetcher(win);
+      const original = proto.reserveTransfer;
+      const wrapped = function (this: any, mapId: any, ...rest: any[]) {
+        try {
+          prefetcher.reserve(mapId);
+        } catch {
+          /* prefetch must never affect the game */
+        }
+        return original.call(this, mapId, ...rest);
+      };
+      wrapped.__rmoMapPrefetchWrapped = true;
+      proto.reserveTransfer = wrapped;
+      return true;
+    } catch {
+      return false;
+    }
+  };
+
+  if (patch()) return true;
+  let retries = 0;
+  const retry = () => {
+    if (patch()) return;
+    if (retries++ >= 20) return;
+    try {
+      (win.setTimeout || setTimeout)(retry, 250);
+    } catch {
+      /* ignore */
+    }
+  };
+  try {
+    if (win.document && win.document.readyState === "complete") retry();
+    else if (typeof win.addEventListener === "function") {
+      win.addEventListener("load", retry, { once: true });
+      // Game scripts are normally ready before load; this also covers pages
+      // loaded from the back/forward cache or dynamically injected scripts.
+      (win.setTimeout || setTimeout)(retry, 1500);
+    } else retry();
+  } catch {
+    /* ignore */
+  }
+  return false;
+}

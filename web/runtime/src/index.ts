@@ -25,6 +25,7 @@ import { installAudioUnlock } from "./audio_unlock";
 import { installAndroidAudioExtensionFix } from "./audio_compat";
 import { findRuntimeParentWindow, installShimsFromParentWindow } from "./child_shims";
 import { installGameAssetCache } from "./asset_cache";
+import { installMapPrefetch } from "./map_prefetch";
 
 interface Boot {
   game: { id: number; key: string; name: string; engine: string };
@@ -221,6 +222,7 @@ function installRecoveryStartGate(ready: Promise<void>) {
   installStorageScope(boot.game.key, boot.base);
   const assetBase = (boot.base || "").replace(/\/+$/, "");
   installPathModeAssetRewrite(assetBase);
+  installMapPrefetch(window);
   const assetCache = installGameAssetCache({
     base: assetBase,
     runtimeVersion: boot.runtimeVersion || "",

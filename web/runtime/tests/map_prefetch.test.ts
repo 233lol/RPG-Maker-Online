@@ -1,0 +1,108 @@
+import test from "node:test";
+import assert from "node:assert/strict";
+import { installMapPrefetch, mapDataPath, mapDependencyPaths } from "../src/map_prefetch.ts";
+
+test("mapDataPath pads three digits and rejects invalid ids", () => {
+  assert.equal(mapDataPath(1), "data/Map001.json");
+  assert.equal(mapDataPath(42), "data/Map042.json");
+  assert.equal(mapDataPath(1234), "data/Map1234.json");
+  assert.equal(mapDataPath(0), null);
+  assert.equal(mapDataPath(-1), null);
+  assert.equal(mapDataPath(Number.NaN), null);
+});
+
+test("mapDependencyPaths collects tileset, parallax and bgm paths without duplicates", () => {
+  const tilesets = {
+    7: { tilesetNames: ["A1", "A2", "", "A4", "A5", "B", "C", "D", "E"] },
+  };
+  const plan = mapDependencyPaths(
+    {
+      tilesetId: 7,
+      parallaxName: "Clouds",
+      bgm: { name: "Field", pan: 0, pitch: 100, volume: 80 },
+    },
+    tilesets,
+    ".ogg"
+  );
+  assert.deepEqual(plan.images, [
+    "img/tilesets/A1.png",
+    "img/tilesets/A2.png",
+    "img/tilesets/A4.png",
+    "img/tilesets/A5.png",
+    "img/tilesets/B.png",
+    "img/tilesets/C.png",
+    "img/tilesets/D.png",
+    "img/tilesets/E.png",
+    "img/parallax/Clouds.png",
+  ]);
+  assert.deepEqual(plan.audio, ["audio/bgm/Field.ogg"]);
+
+  const noAudio = mapDependencyPaths({ tilesetId: 7, bgm: { name: "Field" } }, tilesets, "");
+  assert.deepEqual(noAudio.audio, []);
+  const empty = mapDependencyPaths({ tilesetId: 999 }, tilesets, ".m4a");
+  assert.deepEqual(empty, { images: [], audio: [] });
+});
+
+test("installMapPrefetch warms the reserved target map during transfer", async () => {
+  const fetched: string[] = [];
+  const images: string[] = [];
+  const audio: string[] = [];
+  let originalCall: any = null;
+
+  class FakeImage {
+    decoding = "";
+    set src(value: string) {
+      images.push(value);
+    }
+  }
+  class FakeAudio {
+    preload = "";
+    src = "";
+    load() {
+      audio.push(this.src);
+    }
+  }
+  function FakeGamePlayer() {}
+  FakeGamePlayer.prototype.reserveTransfer = function (this: any, mapId: number, x: number, y: number, d: number, fade: number) {
+    originalCall = { self: this, mapId, x, y, d, fade };
+    return "reserved";
+  };
+
+  const win: any = {
+    Game_Player: FakeGamePlayer,
+    $dataTilesets: { 2: { tilesetNames: ["A1", "", "", "", "", "B", "", "", ""] } },
+    AudioManager: { audioFileExt: () => ".ogg" },
+    Image: FakeImage,
+    Audio: FakeAudio,
+    fetch: (url: string) => {
+      fetched.push(url);
+      return Promise.resolve({
+        ok: true,
+        json: () =>
+          Promise.resolve({
+            tilesetId: 2,
+            parallaxName: "Sky",
+            bgm: { name: "Town" },
+          }),
+      });
+    },
+  };
+
+  installMapPrefetch(win);
+  const player = new FakeGamePlayer();
+  const result = (player as any).reserveTransfer(12, 3, 4, 2, 0);
+  assert.equal(result, "reserved");
+  assert.deepEqual(originalCall, { self: player, mapId: 12, x: 3, y: 4, d: 2, fade: 0 });
+
+  await new Promise((r) => setTimeout(r, 0));
+  assert.deepEqual(fetched, ["data/Map012.json"]);
+  assert.deepEqual(images, ["img/tilesets/A1.png", "img/tilesets/B.png", "img/parallax/Sky.png"]);
+  assert.deepEqual(audio, ["audio/bgm/Town.ogg"]);
+
+  // A repeated reserve for the same map within the recent window does not
+  // issue another prefetch, but the original game method still runs.
+  originalCall = null;
+  (player as any).reserveTransfer(12, 5, 6, 0, 2);
+  assert.equal(originalCall.mapId, 12);
+  assert.equal(fetched.length, 1);
+});
