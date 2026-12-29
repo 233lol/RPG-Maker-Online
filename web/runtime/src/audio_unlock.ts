@@ -90,25 +90,43 @@ export function installAudioUnlock(win: any, doc: any, getHint: () => AudioHintT
     }
   };
 
+  const forgetMedia = (el: any) => {
+    try {
+      const idx = pendingMedia.indexOf(el);
+      if (idx >= 0) pendingMedia.splice(idx, 1);
+    } catch {
+      /* ignore */
+    }
+  };
   try {
     const mediaProto: any = win.HTMLMediaElement ? win.HTMLMediaElement.prototype : null;
     if (mediaProto && typeof mediaProto.play === "function" && !mediaProto.__rmoWrapped) {
       const originalPlay = mediaProto.play;
       mediaProto.play = function (this: any, ...args: any[]) {
         const result = originalPlay.apply(this, args);
-        if (result && typeof result.catch === "function") {
-          result.catch((err: any) => {
-            if (isNotAllowedError(err)) {
-              try {
-                if (!pendingMedia.includes(this)) pendingMedia.push(this);
-              } catch {
-                /* ignore */
+        if (result && typeof result.then === "function") {
+          result.then(
+            () => forgetMedia(this),
+            (err: any) => {
+              if (isNotAllowedError(err)) {
+                try {
+                  if (!pendingMedia.includes(this)) pendingMedia.push(this);
+                } catch {
+                  /* ignore */
+                }
               }
             }
-          });
+          );
         }
         return result;
       };
+      if (typeof mediaProto.pause === "function") {
+        const originalPause = mediaProto.pause;
+        mediaProto.pause = function (this: any, ...args: any[]) {
+          forgetMedia(this);
+          return originalPause.apply(this, args);
+        };
+      }
       mediaProto.__rmoWrapped = true;
     }
   } catch {
@@ -229,6 +247,7 @@ export function installAudioUnlock(win: any, doc: any, getHint: () => AudioHintT
   };
 
   const onGesture = (e?: any) => {
+    if (e && e.isTrusted === false) return;
     // Activation for mouse happens on pointerdown, but touch/pen activation
     // only happens on pointerup/touchend. Don't consume the gesture early.
     if (e && e.type === "pointerdown" && e.pointerType && e.pointerType !== "mouse") return;
@@ -253,11 +272,15 @@ export function installAudioUnlock(win: any, doc: any, getHint: () => AudioHintT
       const hint = getHint();
       if (!hint) return;
       if (isLocked()) {
-        hintVisible = true;
-        hint.showAudioHint();
+        if (!hintVisible) {
+          hintVisible = true;
+          hint.showAudioHint();
+        }
       } else {
-        hintVisible = false;
-        hint.hideAudioHint();
+        if (hintVisible) {
+          hintVisible = false;
+          hint.hideAudioHint();
+        }
         if (gestureSeen) stopHintPolling();
       }
     } catch {

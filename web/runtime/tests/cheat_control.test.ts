@@ -168,3 +168,18 @@ test("openCheatMenu fixes keyCode on browser KeyboardEvent objects", () => {
     assert.equal(ev.ctrlKey, true);
   }
 });
+
+test("cheat input guard stops keyboard events from editable fields", () => {
+  const listeners = new Map<string, (ev: any) => void>();
+  const app = {
+    addEventListener(type: string, fn: (ev: any) => void) {
+      listeners.set(type, fn);
+    },
+  };
+  assert.equal(installCheatInputGuard(app), true);
+  assert.ok(listeners.has("keydown"));
+  let stopped = 0;
+  listeners.get("keydown")!({ target: { tagName: "INPUT" }, stopPropagation: () => stopped++ });
+  listeners.get("keydown")!({ target: { tagName: "DIV" }, stopPropagation: () => stopped++ });
+  assert.equal(stopped, 1);
+});

@@ -181,6 +181,7 @@ export function openCheatMenu(win: any = typeof window !== "undefined" ? window 
 // game's document/window listeners (target handlers inside #app still run
 // first, so buttons, sliders, drag and native scrolling keep working).
 const CHEAT_INPUT_GUARD_EVENTS = ["touchstart", "pointerdown", "mousedown", "click", "dblclick", "wheel"] as const;
+const CHEAT_KEYBOARD_GUARD_EVENTS = ["keydown", "keyup", "keypress"] as const;
 
 export function installCheatInputGuard(app: any): boolean {
   if (!app || typeof app.addEventListener !== "function") return false;
@@ -195,6 +196,21 @@ export function installCheatInputGuard(app: any): boolean {
   };
   for (const type of CHEAT_INPUT_GUARD_EVENTS) {
     app.addEventListener(type, stop, false);
+  }
+  const stopEditableKey = (ev: Event) => {
+    try {
+      const target: any = ev.target;
+      if (!target || !target.tagName) return;
+      const tag = String(target.tagName).toUpperCase();
+      if (tag === "INPUT" || tag === "TEXTAREA" || tag === "SELECT" || target.isContentEditable) {
+        ev.stopPropagation();
+      }
+    } catch {
+      /* ignore */
+    }
+  };
+  for (const type of CHEAT_KEYBOARD_GUARD_EVENTS) {
+    app.addEventListener(type, stopEditableKey, false);
   }
   return true;
 }

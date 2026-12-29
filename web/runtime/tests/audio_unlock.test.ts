@@ -240,3 +240,24 @@ test("blocked HTMLMediaElement.play is retried after a gesture and hint tracks s
   timeouts[timeouts.length - 1]();
   assert.equal(hint.hides, 1);
 });
+
+test("audio unlock ignores untrusted gestures and avoids duplicate hint calls", async () => {
+  const { doc, win, intervals, hint } = makeEnv();
+  let resumeCalls = 0;
+  class FakeAudioContext {
+    state = "suspended";
+    resume() {
+      resumeCalls++;
+      this.state = "running";
+      return Promise.resolve();
+    }
+  }
+  win.AudioContext = FakeAudioContext;
+  installAudioUnlock(win, doc, () => hint);
+  new win.AudioContext();
+  doc.fire("pointerdown", { pointerType: "mouse", isTrusted: false });
+  assert.equal(resumeCalls, 0);
+  intervals[0]();
+  intervals[0]();
+  assert.equal(hint.shows, 1);
+});
