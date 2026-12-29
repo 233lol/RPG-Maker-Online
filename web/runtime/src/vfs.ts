@@ -614,6 +614,15 @@ export class VirtualFS {
     return data;
   }
 
+  /** Seeds the asset cache from an async prefetch (no synchronous XHR). */
+  seedAsset(rel: string, bytes: Uint8Array): boolean {
+    const clean = String(rel || "").replace(/^\/+|\/+$/g, "");
+    if (!clean || !bytes || bytes.byteLength === 0) return false;
+    this.missingAssets.delete(clean);
+    this.storeAssetCache(clean, bytes);
+    return true;
+  }
+
   /** Warms the directory cache from an async prefetch (no synchronous XHR). */
   seedAssetDir(rel: string, entries: AssetDirEntry[]): void {
     const key = String(rel || "").replace(/^\/+|\/+$/g, "");

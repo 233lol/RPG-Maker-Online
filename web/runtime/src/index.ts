@@ -28,6 +28,7 @@ import { assetCacheVersion, installGameAssetCache } from "./asset_cache";
 import { installMapPrefetch } from "./map_prefetch";
 import { applyPixelatedRendering } from "./display_opts";
 import { prefetchLazySaves } from "./save_prefetch";
+import { planAssetPrefetch, prefetchAssetCache, type AssetDirEntry } from "./asset_prefetch";
 
 interface Boot {
   game: { id: number; key: string; name: string; engine: string };
@@ -355,8 +356,10 @@ function installRecoveryStartGate(ready: Promise<void>) {
   // and browser idle time so warming does not compete with first-screen assets.
   const warmAssets = () => {
     try {
-      for (const dir of ["", "data", "js", "img", "audio"]) {
-        void fetch(boot.apiBase + "/assets?dir=" + encodeURIComponent(dir), {
+      const wantedDirs = ["", "data", "js", "js/plugins", "img", "img/system", "audio"];
+      const listings: Record<string, AssetDirEntry[]> = {};
+      const dirJobs = wantedDirs.map((dir) =>
+        fetch(boot.apiBase + "/assets?dir=" + encodeURIComponent(dir), {
           credentials: "same-origin",
         })
           .then((res) => (res.status === 204 || res.status === 404 ? null : res.ok ? res.json() : null))
@@ -366,32 +369,27 @@ function installRecoveryStartGate(ready: Promise<void>) {
                 .filter((e: any) => e && typeof e.name === "string")
                 .map((e: any) => ({ name: e.name, dir: !!e.dir }));
               vfs.seedAssetDir(dir, entries);
+              listings[dir] = entries;
             }
           })
-          .catch(() => {});
-      }
-      // Warm the HTTP cache for common JSON data files that plugins often read
-      // through the synchronous fs shim.
-      for (const file of [
-        "data/System.json",
-        "data/MapInfos.json",
-        "data/Actors.json",
-        "data/Classes.json",
-        "data/Skills.json",
-        "data/Items.json",
-        "data/Weapons.json",
-        "data/Armors.json",
-        "data/Enemies.json",
-        "data/States.json",
-        "data/Tilesets.json",
-        "data/CommonEvents.json",
-        "data/Animations.json",
-        "data/Troops.json",
-        "js/plugins.js",
-        "package.json",
-      ]) {
-        void fetch(assetBase + "/" + file, { credentials: "same-origin" }).catch(() => {});
-      }
+          .catch(() => {})
+      );
+      void Promise.all(dirJobs).then(() => {
+        const paths = planAssetPrefetch(listings, 80);
+        if (!paths.length) return;
+        void prefetchAssetCache({
+          base: assetBase,
+          paths,
+          fetchFn: fetch,
+          seed: (rel, bytes) => {
+            // Asset cache is keyed relative to the game webroot.
+            vfs.seedAsset(rel, bytes);
+          },
+          concurrency: 4,
+          maxTotalBytes: 12 * 1024 * 1024,
+          maxFileBytes: 4 * 1024 * 1024,
+        }).catch(() => {});
+      });
     } catch {
       /* ignore */
     }
