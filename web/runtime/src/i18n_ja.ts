@@ -140,6 +140,7 @@ export const ja: Record<MessageKey, string> = {
   "Pad layout": "パッド配置",
   "Pause sync": "同期を一時停止",
   Paused: "一時停止中",
+  "Offline · changes will sync when reconnected": "オフライン · 再接続時に自動同期します",
   Pending: "同期待ち",
   "Plugin storage": "プラグインストレージ",
   "Plugin storage cleared": "プラグインストレージを消去しました",

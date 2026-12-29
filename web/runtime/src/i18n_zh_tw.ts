@@ -138,6 +138,7 @@ export const zh_tw: Record<MessageKey, string> = {
   "Pad layout": "手把配置",
   "Pause sync": "暫停同步",
   Paused: "已暫停",
+  "Offline · changes will sync when reconnected": "離線 · 重新連線後會自動同步",
   Pending: "待上傳",
   "Plugin storage": "外掛儲存",
   "Plugin storage cleared": "已清除外掛儲存",

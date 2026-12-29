@@ -38,6 +38,8 @@ const CSS = `
 .pill[data-state="auth"] .dot { background: #ff7b7b; }
 .pill[data-state="paused"] { opacity: 1; border-color: rgba(180,190,230,.45); background: rgba(34,38,58,.94); }
 .pill[data-state="paused"] .dot { background: #b4bef0; box-shadow: none; }
+.pill[data-state="offline"] { opacity: 1; border-color: rgba(180,190,230,.45); background: rgba(34,38,58,.94); }
+.pill[data-state="offline"] .dot { background: #b4bef0; box-shadow: none; }
 @keyframes pulse { 0%,100% { opacity: 1; } 50% { opacity: .35; } }
 .backdrop {
   position: fixed; inset: 0; z-index: 2147483646; display: none; pointer-events: auto;
@@ -161,6 +163,7 @@ export class RuntimeUI {
   private syncer: Syncer;
   private managerUrl: string;
   private lastConflictKey = "";
+  private isOnline = typeof navigator === "undefined" || navigator.onLine !== false;
   private observedBody: HTMLElement | null = null;
   private domObserver: MutationObserver | null = null;
   readonly touch: TouchControls;
@@ -229,6 +232,12 @@ export class RuntimeUI {
       this.host.addEventListener(ev, (e) => e.stopPropagation());
     }
     this.pill.addEventListener("click", () => this.onPillClick());
+    const onConnectivityChange = () => {
+      this.isOnline = typeof navigator === "undefined" || navigator.onLine !== false;
+      this.update(this.syncer.snapshot());
+    };
+    window.addEventListener("online", onConnectivityChange);
+    window.addEventListener("offline", onConnectivityChange);
     document.addEventListener("fullscreenchange", () => this.reattach());
     document.addEventListener("visibilitychange", () => {
       if (document.visibilityState !== "hidden") this.reattach();
@@ -411,8 +420,12 @@ export class RuntimeUI {
   }
 
   update(snap: SyncSnapshot) {
-    if (this.pill.dataset.state !== snap.state) this.pill.dataset.state = snap.state;
+    const showOffline =
+      !this.isOnline && snap.state !== "auth" && snap.state !== "conflict" && snap.state !== "paused";
+    const visualState = showOffline ? "offline" : snap.state;
+    if (this.pill.dataset.state !== visualState) this.pill.dataset.state = visualState;
     let text = t("Cloud synced");
+    if (showOffline) text = t("Offline · changes will sync when reconnected");
     if (snap.state === "syncing")
       text =
         snap.pending > 0
@@ -432,7 +445,7 @@ export class RuntimeUI {
     else if (snap.state === "auth") text = t("Session expired · Return to manager");
     else if (snap.state === "paused") text = t("Sync paused · Click to resume");
     if (this.label.textContent !== text) this.label.textContent = text;
-    let title = snap.message || t("Cloud save status");
+    let title = showOffline ? t("Offline · changes will sync when reconnected") : snap.message || t("Cloud save status");
     if (snap.state === "syncing" && snap.pendingNames.length > 0) {
       const shown = snap.pendingNames.slice(0, 8).join(", ");
       const more = snap.pendingNames.length > 8 ? ` … (+${snap.pendingNames.length - 8})` : "";
