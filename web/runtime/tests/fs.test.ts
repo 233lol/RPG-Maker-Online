@@ -220,6 +220,29 @@ test("fs mkdirSync recursive/non-recursive and rmdir non-empty semantics", () =>
   fs.rmdirSync("/rpg/www/newdir/a");
 });
 
+test("fs treats trailing-slash directories as existing for MV/MZ save paths", () => {
+  const { fs } = makeFS();
+  const saveDir = "/rpg/www/save/";
+  assert.equal(fs.existsSync(saveDir), true);
+  assert.equal(fs.statSync(saveDir).isDirectory(), true);
+  assert.deepEqual(fs.readdirSync(saveDir), []);
+  assert.throws(() => fs.mkdirSync(saveDir), /EEXIST/);
+  assert.equal(fs.mkdirSync(saveDir, { recursive: true }), undefined);
+
+  // Simulate StorageManager.saveToLocalFile: existsSync(dir) skips mkdirSync,
+  // then writes the save file built by concatenating the trailing-slash dir.
+  if (!fs.existsSync(saveDir)) fs.mkdirSync(saveDir);
+  fs.writeFileSync(saveDir + "file1.rpgsave", "save-data");
+  assert.equal(fs.existsSync(saveDir + "file1.rpgsave"), true);
+  assert.equal(fs.readFileSync(saveDir + "file1.rpgsave", "utf8"), "save-data");
+
+  fs.mkdirSync("/rpg/www/tmp/", { recursive: true });
+  assert.equal(fs.existsSync("/rpg/www/tmp/"), true);
+  assert.equal(fs.statSync("/rpg/www/tmp/").isDirectory(), true);
+  assert.throws(() => fs.mkdirSync("/rpg/www/tmp/"), /EEXIST/);
+  assert.deepEqual(fs.readdirSync("/rpg/www/tmp/"), []);
+});
+
 test("fs resolves relative paths against the process cwd", async () => {
   const { setCwd } = await import("../src/path.ts");
   const { fs, vfs } = makeFS();

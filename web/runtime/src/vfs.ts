@@ -42,6 +42,18 @@ function fsError(code: string, message: string): Error {
   return e;
 }
 
+function normalizeVirtualPath(p: string): string {
+  let normalized = path.normalize(p);
+  // Virtual paths identify the same file or directory with or without a
+  // trailing slash. RPG Maker's StorageManager calls existsSync() and
+  // mkdirSync() on the save directory constructed with path.join(..., "save/"),
+  // so keeping the slash would make existsSync() miss existing directories.
+  if (normalized.length > 1 && normalized.endsWith("/") && !/^[A-Za-z]:\/$/.test(normalized)) {
+    normalized = normalized.slice(0, -1);
+  }
+  return normalized;
+}
+
 function statFile(size: number, mtimeMs: number, mode = 0o100644): StatInfo {
   return {
     isDirectory: () => false,
@@ -156,8 +168,8 @@ export class VirtualFS {
     saveLoader?: SaveFileLoader,
     metaLoader?: AssetMetaLoader
   ) {
-    this.root = path.normalize(root);
-    this.webroot = path.normalize(webroot);
+    this.root = normalizeVirtualPath(root);
+    this.webroot = normalizeVirtualPath(webroot);
     try {
       const nav: any = typeof navigator !== "undefined" ? navigator : null;
       if (nav) {
@@ -197,7 +209,7 @@ export class VirtualFS {
     const key = raw && !path.isAbsolute(raw) ? path.resolve(raw) : raw;
     let normalized = this.normCache.get(key);
     if (normalized !== undefined) return normalized;
-    normalized = path.normalize(key);
+    normalized = normalizeVirtualPath(key);
     if (this.normCache.size >= 2048) {
       let drop = 512;
       for (const k of this.normCache.keys()) {
