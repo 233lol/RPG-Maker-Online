@@ -1,6 +1,7 @@
 import { Buffer } from "buffer";
 import * as pathModule from "./path";
 import { utf8Decode } from "./util";
+import { NodeStringDecoder } from "./nw_shims";
 import { VirtualFS } from "./vfs";
 
 type Encoding = "utf8" | "utf16le" | "ucs2" | "latin1" | "binary" | "base64" | "base64url" | "hex" | "ascii" | string;
@@ -40,7 +41,8 @@ function asBytesView(data: any): Uint8Array {
 
 function resolveInput(p: any): string {
   const raw = String(p);
-  return pathModule.isAbsolute(raw) ? pathModule.normalize(raw) : pathModule.resolve(raw);
+  const norm = pathModule.isAbsolute(raw) ? pathModule.normalize(raw) : pathModule.resolve(raw);
+  return norm.length > 1 && norm.endsWith("/") && !/^[A-Za-z]:[/\\]$/.test(norm) ? norm.slice(0, -1) : norm;
 }
 
 function toTimeMs(value: any): number {
@@ -222,8 +224,9 @@ export function createFS(vfs: VirtualFS, _warn: (msg: string) => void) {
       let filename: string | null = null;
       if (w.isDir) {
         if (w.recursive) {
-          if (changed !== w.path && !changed.startsWith(w.path + "/")) continue;
-          filename = w.path === "/" ? changed.slice(1) : changed.slice(w.path.length + 1);
+          const prefix = w.path.endsWith("/") ? w.path : w.path + "/";
+          if (changed !== w.path && !changed.startsWith(prefix)) continue;
+          filename = w.path === "/" ? changed.slice(1) : changed.slice(prefix.length);
         } else {
           if (pathModule.dirname(changed) !== w.path) continue;
           filename = pathModule.basename(changed);
@@ -340,12 +343,16 @@ export function createFS(vfs: VirtualFS, _warn: (msg: string) => void) {
     private paused = false;
     private flowing = false;
     private timer: any = null;
+    private decoder: NodeStringDecoder | null = null;
 
     constructor(p: string, options?: any) {
       super();
       this.path = resolveInput(p);
       const opts = typeof options === "string" ? { encoding: options } : options || {};
-      if (opts.encoding) this.encoding = opts.encoding;
+      if (opts.encoding) {
+        this.encoding = opts.encoding;
+        this.decoder = new NodeStringDecoder(String(opts.encoding));
+      }
       if (typeof opts.start === "number" && opts.start > 0) this.start = opts.start;
       if (typeof opts.end === "number") this.end = opts.end;
       if (typeof opts.highWaterMark === "number" && opts.highWaterMark > 0) this.chunkSize = opts.highWaterMark;
@@ -434,6 +441,9 @@ export function createFS(vfs: VirtualFS, _warn: (msg: string) => void) {
       if (this.destroyed || !this.flowing || this.paused || !this.data) return;
       if (this.offset >= this.data.length) {
         if (!this.readableEnded) {
+          const tail = this.decoder ? this.decoder.end() : "";
+          if (tail) this.emit("data", tail);
+          if (this.destroyed || this.paused) return;
           this.readableEnded = true;
           this.readable = false;
           this.emit("end");
@@ -444,8 +454,12 @@ export function createFS(vfs: VirtualFS, _warn: (msg: string) => void) {
       const next = this.data.subarray(this.offset, Math.min(this.offset + this.chunkSize, this.data.length));
       this.offset += next.length;
       this.bytesRead += next.length;
-      const chunk = this.encoding ? Buffer.from(next).toString(this.encoding as any) : Buffer.from(next);
-      this.emit("data", chunk);
+      const chunk = this.encoding
+        ? this.decoder
+          ? this.decoder.write(next)
+          : Buffer.from(next).toString(this.encoding as any)
+        : Buffer.from(next);
+      if (chunk) this.emit("data", chunk);
       if (this.offset >= this.data.length) {
         this.pump();
       } else if (!this.paused && !this.destroyed) {
@@ -783,10 +797,14 @@ export function createFS(vfs: VirtualFS, _warn: (msg: string) => void) {
       vfs.copyFile(String(existingPath), String(newPath));
     },
     cpSync(src: any, dest: any, options?: any): void {
-      const a = pathModule.normalize(String(src));
-      const b = pathModule.normalize(String(dest));
+      const a = resolveInput(src);
+      const b = resolveInput(dest);
       const recursive = !!(options && typeof options === "object" && options.recursive);
-      if (!vfs.exists(a)) throw fsError("ENOENT", `ENOENT: no such file or directory, cp '${src}'`);
+      if (!vfs.exists(a) && !vfs.isSymbolicLink(a)) throw fsError("ENOENT", `ENOENT: no such file or directory, cp '${src}'`);
+      if (vfs.isSymbolicLink(a)) {
+        vfs.symlink(vfs.readlink(a), b);
+        return;
+      }
       if (vfs.isDirectory(a)) {
         if (!recursive) throw fsError("ERR_FS_EISDIR", `ERR_FS_EISDIR: path is a directory, cp '${src}'`);
         vfs.mkdir(b);
@@ -801,7 +819,7 @@ export function createFS(vfs: VirtualFS, _warn: (msg: string) => void) {
       vfs.copyFile(a, b);
     },
     opendirSync(p: any): any {
-      const dirPath = pathModule.normalize(String(p));
+      const dirPath = resolveInput(p);
       if (!vfs.exists(dirPath)) throw fsError("ENOENT", `ENOENT: no such file or directory, scandir '${p}'`);
       if (!vfs.isDirectory(dirPath)) throw fsError("ENOTDIR", `ENOTDIR: not a directory, scandir '${p}'`);
       const entries = vfs.readdir(dirPath).map((name) => {
@@ -846,7 +864,7 @@ export function createFS(vfs: VirtualFS, _warn: (msg: string) => void) {
       return dir;
     },
     mkdtempSync(prefix: any): string {
-      const base = pathModule.normalize(String(prefix));
+      const base = resolveInput(prefix);
       for (let i = 0; i < 20; i++) {
         let suffix = "";
         for (let j = 0; j < 6; j++) suffix += "abcdefghijklmnopqrstuvwxyz0123456789"[Math.floor(Math.random() * 36)];
@@ -859,7 +877,7 @@ export function createFS(vfs: VirtualFS, _warn: (msg: string) => void) {
       throw fsError("EEXIST", `EEXIST: could not create temporary directory under '${prefix}'`);
     },
     watch(p: any, optionsOrListener?: any, maybeListener?: any): any {
-      const watchPath = pathModule.normalize(String(p));
+      const watchPath = resolveInput(p);
       let options: any = {};
       let listener: any;
       if (typeof optionsOrListener === "function") listener = optionsOrListener;
@@ -915,10 +933,21 @@ export function createFS(vfs: VirtualFS, _warn: (msg: string) => void) {
         },
       };
       vfsWatchers.add(entry);
+      try {
+        const signal = options && options.signal;
+        if (signal) {
+          if (signal.aborted) watcher.close();
+          else if (typeof signal.addEventListener === "function") {
+            signal.addEventListener("abort", () => watcher.close(), { once: true });
+          }
+        }
+      } catch {
+        /* ignore */
+      }
       return watcher;
     },
     watchFile(p: any, optionsOrListener?: any, maybeListener?: any): any {
-      const watchPath = pathModule.normalize(String(p));
+      const watchPath = resolveInput(p);
       const listener = typeof optionsOrListener === "function" ? optionsOrListener : maybeListener;
       if (typeof listener !== "function") throw fsError("ERR_INVALID_ARG_TYPE", "watchFile listener must be a function");
       const entry: WatchFileEntry = { listener, prev: safeStats(watchPath), closed: false };
@@ -953,7 +982,7 @@ export function createFS(vfs: VirtualFS, _warn: (msg: string) => void) {
       return watcher;
     },
     unwatchFile(p: any, listener?: Function): void {
-      const watchPath = pathModule.normalize(String(p));
+      const watchPath = resolveInput(p);
       const set = fileWatchers.get(watchPath);
       if (!set) return;
       for (const entry of Array.from(set)) {
@@ -1009,7 +1038,7 @@ export function createFS(vfs: VirtualFS, _warn: (msg: string) => void) {
       return recursive ? firstCreated : undefined;
     },
     readdirSync(p: any, options?: Options): any {
-      const base = pathModule.normalize(String(p));
+      const base = resolveInput(p);
       const recursive = !!(options && typeof options === "object" && (options as any).recursive);
       const withFileTypes = !!(options && typeof options === "object" && (options as any).withFileTypes);
       const out: any[] = [];
@@ -1027,7 +1056,7 @@ export function createFS(vfs: VirtualFS, _warn: (msg: string) => void) {
           const rel = prefix ? prefix + "/" + name : name;
           if (withFileTypes) out.push(makeDirent(rel, full, base));
           else out.push(rel);
-          if (recursive && vfs.isDirectory(full)) walk(full, rel);
+          if (recursive && vfs.isDirectory(full) && !vfs.isSymbolicLink(full)) walk(full, rel);
         }
       };
       walk(base, "");
@@ -1048,9 +1077,7 @@ export function createFS(vfs: VirtualFS, _warn: (msg: string) => void) {
       });
     },
     realpathSync(p: any): string {
-      const s = pathOf(p);
-      if (s.startsWith("/")) return s;
-      return vfs.root + "/" + s;
+      return vfs.realpath(pathOf(p));
     },
     chmodSync(p: any, mode: any): void {
       vfs.chmod(pathOf(p), Number(mode) || 0);

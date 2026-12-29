@@ -230,3 +230,54 @@ test("fs resolves relative paths against the process cwd", async () => {
   assert.equal(fs.readFileSync("data/rel.txt", "utf8"), "hello");
   setCwd("/rpg");
 });
+
+test("fs realpath resolves symlinks and rejects missing targets", async () => {
+  const { fs } = makeFS();
+  const { setCwd } = await import("../src/path.ts");
+  fs.mkdirSync("/rpg/www/save", { recursive: true });
+  fs.writeFileSync("/rpg/www/save/real.txt", "hello");
+  fs.symlinkSync("real.txt", "/rpg/www/save/link.txt");
+  assert.equal(fs.realpathSync("/rpg/www/save/link.txt"), "/rpg/www/save/real.txt");
+  assert.equal(fs.realpathSync("/rpg/www/save/real.txt"), "/rpg/www/save/real.txt");
+  assert.throws(() => fs.realpathSync("/rpg/www/save/missing.txt"), /ENOENT/);
+  setCwd("/rpg");
+  fs.writeFileSync("rel.txt", "x");
+  assert.equal(fs.realpathSync("./rel.txt"), "/rpg/rel.txt");
+  setCwd("/rpg");
+});
+
+test("fs streams decode split UTF-8, skip symlink loops and watch root/trailing paths", async () => {
+  const { fs, vfs } = makeFS();
+  const p = "/rpg/www/save/utf8.txt";
+  const text = "你好世界ab";
+  fs.writeFileSync(p, text);
+  const chunks: string[] = [];
+  await new Promise<void>((resolve, reject) => {
+    const rs = fs.createReadStream(p, { encoding: "utf8", highWaterMark: 2 });
+    rs.on("error", reject);
+    rs.on("data", (c: any) => chunks.push(String(c)));
+    rs.on("end", () => resolve());
+  });
+  assert.equal(chunks.join(""), text);
+
+  const { NodeStringDecoder } = await import("../src/nw_shims.ts");
+  assert.equal(new NodeStringDecoder("latin1").write(new Uint8Array([0x80, 0xff])), "\u0080\u00ff");
+  assert.equal(new NodeStringDecoder("ascii").write(new Uint8Array([0xc1])), "A");
+  const bom = new Uint8Array([0xef, 0xbb, 0xbf, 0x61]);
+  assert.equal(new NodeStringDecoder("utf8").end(bom), "\ufeffa");
+
+  // Symlink cycle must not hang recursive readdir or cpSync.
+  vfs.mkdir("/rpg/www/scratch/loop");
+  vfs.symlink("..", "/rpg/www/scratch/loop/up");
+  const entries = fs.readdirSync("/rpg/www/scratch/loop", { recursive: true, withFileTypes: true }) as any[];
+  assert.ok(entries.some((e) => e.name === "up"));
+  fs.cpSync("/rpg/www/scratch/loop", "/rpg/www/scratch/loop-copy", { recursive: true });
+  assert.equal(fs.lstatSync("/rpg/www/scratch/loop-copy/up").isSymbolicLink(), true);
+
+  const events: string[] = [];
+  const watch = fs.watch("/", { recursive: true }, (_ev: string, name: string) => events.push(name));
+  fs.writeFileSync("/rpg/www/scratch/trailing.txt", "x");
+  await new Promise((r) => setTimeout(r, 5));
+  watch.close();
+  assert.ok(events.some((n) => n.endsWith("trailing.txt")));
+});

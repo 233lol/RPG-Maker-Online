@@ -1138,6 +1138,14 @@ export class VirtualFS {
     throw fsError("ENOENT", `ENOENT: no such file or directory, stat '${p}'`);
   }
 
+  realpath(p: string): string {
+    const n = this.resolvePath(p, true);
+    if (!this.existsRaw(n) && !this.symlinks.has(n)) {
+      throw fsError("ENOENT", `ENOENT: no such file or directory, realpath '${p}'`);
+    }
+    return n;
+  }
+
   readdir(p: string): string[] {
     const n = this.resolvePath(p, true);
     if (!this.existsRaw(n)) throw fsError("ENOENT", `ENOENT: no such file or directory, scandir '${p}'`);
@@ -1157,6 +1165,7 @@ export class VirtualFS {
       for (const k of this.lazySaves.keys()) add(this.saveDir + "/" + k);
     }
     for (const k of this.scratch.keys()) add(k);
+    for (const k of this.symlinks.keys()) add(k);
     for (const k of this.scratchDirs) add(k);
     const rel = this.webRelOf(n);
     if (rel !== null && this.dirLoader) {

@@ -893,7 +893,7 @@ test("VirtualFS renames non-empty scratch directories and persists moved setting
     assert.deepEqual(Array.from(vfs.readFileBytes("/rpg/www/scratch/dst/a.txt") || []), [1, 2]);
     assert.deepEqual(Array.from(vfs.readFileBytes("/rpg/www/scratch/dst/sub/b.txt") || []), [3]);
     assert.equal(vfs.readlink("/rpg/www/scratch/dst/link"), "a.txt");
-    assert.deepEqual(vfs.readdir("/rpg/www/scratch/dst").sort(), ["a.txt", "sub"]);
+    assert.deepEqual(vfs.readdir("/rpg/www/scratch/dst").sort(), ["a.txt", "link", "sub"]);
     // Renaming a directory onto a non-empty destination is rejected.
     vfs.mkdir("/rpg/www/scratch/other");
     vfs.writeFileBytes("/rpg/www/scratch/other/x.txt", new Uint8Array([9]));

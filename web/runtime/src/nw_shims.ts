@@ -310,16 +310,24 @@ export function makeAssertModule() {
 }
 
 export class NodeStringDecoder {
-  private decoder: TextDecoder;
+  private kind: "latin1" | "ascii" | "text";
+  private decoder: TextDecoder | null = null;
   constructor(encoding = "utf8") {
     let label = String(encoding || "utf8").toLowerCase();
     if (label === "ucs2" || label === "ucs-2" || label === "utf16le" || label === "utf-16le") label = "utf-16le";
     else if (label === "binary") label = "latin1";
     else if (label === "utf8" || label === "utf-8") label = "utf-8";
-    try {
-      this.decoder = new TextDecoder(label);
-    } catch {
-      this.decoder = new TextDecoder("utf-8");
+    if (label === "latin1") {
+      this.kind = "latin1";
+    } else if (label === "ascii") {
+      this.kind = "ascii";
+    } else {
+      this.kind = "text";
+      try {
+        this.decoder = new TextDecoder(label, { ignoreBOM: true });
+      } catch {
+        this.decoder = new TextDecoder("utf-8", { ignoreBOM: true });
+      }
     }
   }
   private bytesOf(input: any): Uint8Array {
@@ -329,11 +337,25 @@ export class NodeStringDecoder {
     return new Uint8Array(0);
   }
   write(input: any): string {
-    return this.decoder.decode(this.bytesOf(input), { stream: true });
+    const bytes = this.bytesOf(input);
+    if (this.kind === "latin1") {
+      let out = "";
+      for (let i = 0; i < bytes.length; i++) out += String.fromCharCode(bytes[i]);
+      return out;
+    }
+    if (this.kind === "ascii") {
+      let out = "";
+      for (let i = 0; i < bytes.length; i++) out += String.fromCharCode(bytes[i] & 0x7f);
+      return out;
+    }
+    return this.decoder!.decode(bytes, { stream: true });
   }
   end(input?: any): string {
-    const tail = input === undefined ? "" : this.write(input);
-    return tail + this.decoder.decode();
+    if (this.kind === "latin1" || this.kind === "ascii") {
+      return input === undefined ? "" : this.write(input);
+    }
+    const tail = input === undefined ? "" : this.decoder!.decode(this.bytesOf(input), { stream: true });
+    return tail + this.decoder!.decode();
   }
 }
 
