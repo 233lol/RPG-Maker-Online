@@ -38,12 +38,12 @@ pnpm --dir web/runtime test        # 运行时纯逻辑单测（偏好规范化�
 pnpm --dir web/admin test          # 管理端单测（i18n 完整性、存档/快照表格分页与页码收敛、Vue 组件交互）
 ```
 
-`scripts/check-go-coverage.mjs` 在全局 70% 语句覆盖率之外，对自包含纯模块执行更高的按包门槛：`savemeta` 95%、`packfmt` 82%、`backupcrypto` 78%、`gamemeta` 72%，以及 `otp` 88%、`clientip` / `localpath` 94%、`lrucache` / `gamequery` 95%、`ratelimit` 82%、`singleflight` 98%、`quickack` 80%、`savecrypto` 86%、`nodeproto` 45%、`diskfree` 60%；新增/修改这些模块后请在本地跑 `pnpm run test:coverage` 确认不退化。
+`scripts/check-go-coverage.mjs` 在全局 70% 语句覆盖率之外，对自包含纯模块执行更高的按包门槛：`savemeta` 95%、`packfmt` 82%、`backupcrypto` 78%、`gamemeta` 72%，以及 `otp` 88%、`clientip` / `localpath` 94%、`lrucache` / `gamequery` 95%、`ratelimit` 82%、`singleflight` 98%、`quickack` 80%、`savecrypto` 86%、`nodeproto` 75%、`diskfree` 80%；新增/修改这些模块后请在本地跑 `pnpm run test:coverage` 确认不退化。
 
 Go fuzz 目标（正常 `go test ./...` 会执行它们的种子语料；`-fuzz` 模式用于持续变异，CI 对每个目标跑 3 秒冒烟）：
 
 - `internal/packfmt`：`FuzzParseHeader`、`FuzzParseFooter`、`FuzzParseIndex`、`FuzzNormalizeEntryName`、`FuzzChunkedReader`（分块 zstd 读取）；
-- `internal/app`：`FuzzWalkSaveZip`（存档 zip 上传/导入的条目校验与解压上限）、`FuzzDirectArchiveIndexes`（直接读取的 zip/tar 游戏压缩包索引）；
+- `internal/app`：`FuzzWalkSaveZip`（存档 zip 上传/导入的条目校验与解压上限）、`FuzzDirectArchiveIndexes`（直接读取的 zip/7z/tar 游戏压缩包索引）；
 - `internal/backupcrypto`：`FuzzDecryptBackupFrames`（解密帧长度/认证/尾部校验）；
 - `internal/savemeta`：`FuzzLZDecompressBase64`、`FuzzDecodeSaveJSON`、`FuzzSummarizeSaveJSON`；
 - `internal/gamemeta`：`FuzzParseBangumi`、`FuzzParseDLsite`、`FuzzParseGenericCatalog`、`FuzzParseSteamAndVNDB`。

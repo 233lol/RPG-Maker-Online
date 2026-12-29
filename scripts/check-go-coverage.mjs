@@ -23,8 +23,8 @@ const PACKAGE_MINIMUMS = {
   "internal/quickack": 80,
   "internal/gamequery": 95,
   "internal/savecrypto": 86,
-  "internal/nodeproto": 45,
-  "internal/diskfree": 60,
+  "internal/nodeproto": 75,
+  "internal/diskfree": 80,
 };
 
 const profile = process.argv[2] || "coverage.out";

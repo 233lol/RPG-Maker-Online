@@ -5,6 +5,7 @@ import (
 	"archive/zip"
 	"bytes"
 	"context"
+	"encoding/base64"
 	"fmt"
 	"io"
 	"testing"
@@ -107,6 +108,10 @@ func FuzzDirectArchiveIndexes(f *testing.F) {
 		f.Fatal(err)
 	}
 	f.Add(tbuf.Bytes())
+	const sample7z = "N3q8ryccAAR7IT/OEQAAAAAAAABqAAAAAAAAAOVlZDgBAAw8aHRtbD48L2h0bWw+AAEEBgABCREABwsBAAEhIQEADA0ACAoBH4cbYAAABQEZDAAAAAAAAAAAAAAAABEfAHcAdwB3AC8AaQBuAGQAZQB4AC4AaAB0AG0AbAAAABkEAAAAABQKAQD+On0Bb5fdARUGAQAggKSBAAA="
+	if sevenZ, err := base64.StdEncoding.DecodeString(sample7z); err == nil {
+		f.Add(sevenZ)
+	}
 	f.Add([]byte{})
 	f.Add([]byte("PK\\x03\\x04"))
 	f.Fuzz(func(t *testing.T, data []byte) {
@@ -119,6 +124,11 @@ func FuzzDirectArchiveIndexes(f *testing.F) {
 		if idx, err := loadTarIndexUncached(context.Background(), src); err == nil {
 			if len(idx.Entries) == 0 {
 				t.Fatalf("tar index has no entries")
+			}
+		}
+		if idx, err := load7zIndexUncached(context.Background(), src); err == nil {
+			if len(idx.Entries) == 0 {
+				t.Fatalf("7z index has no entries")
 			}
 		}
 	})
