@@ -278,12 +278,12 @@ export class AesCipher {
       return outputBytes(out, outEnc);
     }
     this.buffer = concat(this.buffer, inBytes);
-    const outBlocks: Uint8Array[] = [];
     const blockSize = 16;
     // For decrypt with padding, hold back the final full block until final().
     let usable = this.buffer.length;
     if (!this.encrypt && this.autoPadding && usable > 0 && usable % blockSize === 0) usable -= blockSize;
     usable -= usable % blockSize;
+    const out = new Uint8Array(usable);
     let offset = 0;
     while (offset < usable) {
       const block = this.buffer.subarray(offset, offset + blockSize);
@@ -291,22 +291,20 @@ export class AesCipher {
         const xored = new Uint8Array(blockSize);
         for (let i = 0; i < blockSize; i++) xored[i] = block[i] ^ this.prev[i];
         const enc = encryptBlock(this.words, xored);
-        outBlocks.push(enc);
+        out.set(enc, offset);
         this.prev = enc;
         if (this.mode === "ecb") this.prev = new Uint8Array(blockSize);
       } else {
         const dec = decryptBlock(this.words, block);
         const prev = this.prev;
         for (let i = 0; i < blockSize; i++) dec[i] ^= prev[i];
-        outBlocks.push(dec);
+        out.set(dec, offset);
         this.prev = new Uint8Array(block);
         if (this.mode === "ecb") this.prev = new Uint8Array(blockSize);
       }
       offset += blockSize;
     }
     this.buffer = new Uint8Array(this.buffer.subarray(offset));
-    let out: Uint8Array = new Uint8Array(0);
-    for (const b of outBlocks) out = concat(out, b);
     return outputBytes(out, outEnc);
   }
 
@@ -328,27 +326,26 @@ export class AesCipher {
       } else if (data.length % blockSize !== 0) {
         throw new Error("data not multiple of block length");
       }
-      const blocks: Uint8Array[] = [];
+      out = new Uint8Array(data.length);
       for (let off = 0; off < data.length; off += blockSize) {
         const block = data.subarray(off, off + blockSize);
         if (this.mode === "cbc") {
           const xored = new Uint8Array(blockSize);
           for (let i = 0; i < blockSize; i++) xored[i] = block[i] ^ this.prev[i];
           const enc = encryptBlock(this.words, xored);
-          blocks.push(enc);
+          out.set(enc, off);
           this.prev = enc;
         } else {
-          blocks.push(encryptBlock(this.words, block));
+          out.set(encryptBlock(this.words, block), off);
         }
       }
-      for (const b of blocks) out = concat(out, b);
       this.buffer = new Uint8Array(0);
       return outputBytes(out, outEnc);
     }
     // Decrypt remaining buffered blocks.
     if (this.buffer.length > 0) {
       if (this.buffer.length % blockSize !== 0) throw new Error("data not multiple of block length");
-      let decoded: Uint8Array = new Uint8Array(0);
+      let decoded = new Uint8Array(this.buffer.length);
       for (let off = 0; off < this.buffer.length; off += blockSize) {
         const block = this.buffer.subarray(off, off + blockSize);
         const dec = decryptBlock(this.words, block);
@@ -356,7 +353,7 @@ export class AesCipher {
           for (let i = 0; i < blockSize; i++) dec[i] ^= this.prev[i];
           this.prev = new Uint8Array(block);
         }
-        decoded = concat(decoded, dec);
+        decoded.set(dec, off);
       }
       this.buffer = new Uint8Array(0);
       if (this.autoPadding) {
@@ -370,7 +367,7 @@ export class AesCipher {
       }
       out = decoded;
     } else if (this.autoPadding && this.encrypt === false) {
-      // If all blocks were already emitted (autoPadding false) nothing to do.
+      throw new Error("bad decrypt");
     }
     return outputBytes(out, outEnc);
   }

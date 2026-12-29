@@ -419,7 +419,7 @@ function u32be(bytes: Uint8Array, off: number): number {
 }
 
 export function deflateRawSync(data: any): Uint8Array {
-  return rawDeflate(toBytes(data));
+  return Buffer.from(rawDeflate(toBytes(data)));
 }
 
 export function deflateSync(data: any): Uint8Array {
@@ -434,7 +434,7 @@ export function deflateSync(data: any): Uint8Array {
   out[out.length - 3] = (adler >>> 16) & 0xff;
   out[out.length - 2] = (adler >>> 8) & 0xff;
   out[out.length - 1] = adler & 0xff;
-  return out;
+  return Buffer.from(out);
 }
 
 export function gzipSync(data: any): Uint8Array {
@@ -460,12 +460,12 @@ export function gzipSync(data: any): Uint8Array {
   out[off + 5] = (size >>> 8) & 0xff;
   out[off + 6] = (size >>> 16) & 0xff;
   out[off + 7] = (size >>> 24) & 0xff;
-  return out;
+  return Buffer.from(out);
 }
 
 export function inflateRawSync(data: any): Uint8Array {
   const bytes = toBytes(data);
-  return inflateRaw(bytes);
+  return Buffer.from(inflateRaw(bytes));
 }
 
 export function inflateSync(data: any): Uint8Array {
@@ -477,11 +477,10 @@ export function inflateSync(data: any): Uint8Array {
   let start = 2;
   if (flg & 0x20) start += 4;
   const { out, next } = inflateRawWithEnd(bytes, start);
-  if (next + 4 <= bytes.length) {
-    const expected = u32be(bytes, next);
-    if (expected !== adler32(out)) throw new Error("incorrect data check");
-  }
-  return out;
+  if (next + 4 > bytes.length) throw new Error("unexpected end of file");
+  const expected = u32be(bytes, next);
+  if (expected !== adler32(out)) throw new Error("incorrect data check");
+  return Buffer.from(out);
 }
 
 export function gunzipSync(data: any): Uint8Array {
@@ -520,8 +519,8 @@ export function gunzipSync(data: any): Uint8Array {
     outputs.push(out);
     pos = next + 8;
   }
-  if (outputs.length === 1) return outputs[0];
-  return concat(outputs);
+  if (outputs.length === 1) return Buffer.from(outputs[0]);
+  return Buffer.from(concat(outputs));
 }
 
 export function unzipSync(data: any): Uint8Array {
@@ -539,11 +538,17 @@ function asyncOp(fn: (data: any) => Uint8Array) {
     try {
       const out = fn(data);
       const buf = Buffer.from(out);
-      if (typeof cb === "function") queueMicrotask(() => cb(null, buf));
+      if (typeof cb === "function") {
+        queueMicrotask(() => cb(null, buf));
+        return undefined;
+      }
       return out;
     } catch (e) {
-      if (typeof cb === "function") queueMicrotask(() => cb(e));
-      else throw e;
+      if (typeof cb === "function") {
+        queueMicrotask(() => cb(e));
+        return undefined;
+      }
+      throw e;
     }
   };
 }

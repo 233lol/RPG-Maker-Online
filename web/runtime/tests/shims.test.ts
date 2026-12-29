@@ -404,3 +404,75 @@ test("querystring and url.resolve match Node semantics for prototype keys and re
   assert.equal(path.resolve(), "/rpg");
   assert.equal(path.resolve("/foo/bar/"), "/foo/bar");
 });
+
+test("stream shim serializes async writes, emits paused read end and propagates iterator errors", async () => {
+  const order: string[] = [];
+  let active = 0;
+  let maxActive = 0;
+  const w = new Writable({
+    write(chunk: any, _enc: string, cb: (err?: Error | null) => void) {
+      active++;
+      maxActive = Math.max(maxActive, active);
+      const delay = String(chunk) === "a" ? 10 : 1;
+      setTimeout(() => {
+        active--;
+        order.push(String(chunk));
+        cb();
+      }, delay);
+    },
+  });
+  await new Promise<void>((resolve, reject) => {
+    w.on("error", reject);
+    w.write("a");
+    w.write("b");
+    w.end(() => resolve());
+  });
+  assert.deepEqual(order, ["a", "b"]);
+  assert.equal(maxActive, 1);
+
+  const r = new Readable();
+  r.push("x");
+  r.push(null);
+  let ended = 0;
+  let closed = 0;
+  r.on("end", () => ended++);
+  r.on("close", () => closed++);
+  assert.equal(r.read(), "x");
+  assert.equal(r.read(), null);
+  assert.equal(ended, 1);
+  await new Promise((resolve) => setTimeout(resolve, 0));
+  assert.equal(closed, 1);
+
+  const errReadable = new Readable();
+  const it = errReadable[Symbol.asyncIterator]();
+  errReadable.destroy(new Error("iterator boom"));
+  await assert.rejects(it.next(), /iterator boom/);
+
+  const endErr = new Writable({
+    write(_chunk: any, _enc: string, cb: (err?: Error | null) => void) {
+      setTimeout(() => cb(new Error("write boom")), 1);
+    },
+  });
+  const errors: Error[] = [];
+  endErr.on("error", (err: Error) => errors.push(err));
+  const cbErr = await new Promise<any>((resolve) => {
+    endErr.write("x");
+    endErr.end((err: any) => resolve(err));
+  });
+  assert.match(String(cbErr), /write boom/);
+  assert.equal(errors.length, 1);
+});
+
+test("zlib sync APIs return Buffers and reject truncated checksums", () => {
+  const payload = new TextEncoder().encode("hello zlib");
+  const compressed = zlibShim.deflateSync(payload);
+  const gz = zlibShim.gzipSync(payload);
+  assert.ok(Buffer.isBuffer(compressed));
+  assert.ok(Buffer.isBuffer(gz));
+  assert.ok(Buffer.isBuffer(zlibShim.inflateSync(compressed)));
+  assert.ok(Buffer.isBuffer(zlibShim.gunzipSync(gz)));
+  assert.ok(Buffer.isBuffer(zlibShim.deflateRawSync(payload)));
+  assert.ok(Buffer.isBuffer(zlibShim.inflateRawSync(zlibShim.deflateRawSync(payload))));
+  const truncated = new Uint8Array(compressed.subarray(0, compressed.length - 2));
+  assert.throws(() => zlibShim.inflateSync(truncated), /unexpected end|incorrect data check/);
+});

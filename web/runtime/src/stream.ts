@@ -56,14 +56,16 @@ class Emitter {
     return 0;
   }
   emit(event: string, ...args: any[]) {
-    for (const fn of [...(this.listeners.get(event) || [])]) {
-      try {
-        fn(...args);
-      } catch (e) {
-        console.error(e);
+    const list = this.listeners.get(event) || [];
+    if (!list.length) {
+      if (event === "error") {
+        const err = args[0] instanceof Error ? args[0] : new Error(String(args[0] ?? "Unhandled stream error"));
+        throw err;
       }
+      return false;
     }
-    return (this.listeners.get(event) || []).length > 0;
+    for (const fn of [...list]) fn(...args);
+    return true;
   }
 }
 
@@ -77,9 +79,22 @@ export class Stream extends Emitter {
   readable = false;
   writable = false;
   destroyed = false;
+  protected closeEmitted = false;
+  protected emitCloseOnce() {
+    if (this.closeEmitted) return;
+    this.closeEmitted = true;
+    this.emit("close");
+  }
+  protected onDestroy(_err?: Error) {}
   pipe<T extends any>(dest: T, _options?: any): T {
     const d: any = dest;
-    this.on("data", (chunk: any) => d.write?.(chunk));
+    this.on("data", (chunk: any) => {
+      const ok = d.write?.(chunk);
+      if (ok === false && typeof (this as any).pause === "function") {
+        (this as any).pause();
+        if (d && typeof d.once === "function") d.once("drain", () => (this as any).resume?.());
+      }
+    });
     this.on("end", () => d.end?.());
     if (d && typeof d.on === "function") {
       d.on("error", (err: Error) => this.destroy(err));
@@ -89,8 +104,9 @@ export class Stream extends Emitter {
   destroy(err?: Error) {
     if (this.destroyed) return this;
     this.destroyed = true;
+    this.onDestroy(err);
     if (err) this.emit("error", err);
-    queueMicrotask(() => this.emit("close"));
+    queueMicrotask(() => this.emitCloseOnce());
     return this;
   }
 }
@@ -150,7 +166,16 @@ export class Readable extends Stream {
     }
     this.buffer.push(data);
     if (this.flowing) this.pump();
+    else if (this.listenerCount("readable") > 0) this.emit("readable");
     return true;
+  }
+
+  private finishReadable() {
+    if (this.readableEnded || this.destroyed) return;
+    this.readableEnded = true;
+    this.readable = false;
+    this.emit("end");
+    this.emitCloseOnce();
   }
 
   unshift(chunk: any) {
@@ -170,7 +195,13 @@ export class Readable extends Stream {
         }
       }
     }
-    return this.buffer.length ? this.buffer.shift() : null;
+    if (!this.buffer.length) {
+      if (this.ended && !this.readableEnded) this.finishReadable();
+      return null;
+    }
+    const chunk = this.buffer.shift();
+    if (this.buffer.length === 0 && this.ended && !this.readableEnded) this.finishReadable();
+    return chunk;
   }
 
   pause() {
@@ -197,8 +228,18 @@ export class Readable extends Stream {
         this.needRead = true;
         try {
           const ret: any = (this._read as any)();
-          if (ret && typeof ret.then === "function") ret.finally(() => (this.needRead = false));
-          else this.needRead = false;
+          if (ret && typeof ret.then === "function") {
+            ret.then(
+              () => {
+                this.needRead = false;
+                if (!this.destroyed) this.pump();
+              },
+              (err: any) => {
+                this.needRead = false;
+                this.destroy(err instanceof Error ? err : new Error(String(err)));
+              }
+            );
+          } else this.needRead = false;
         } catch (e) {
           this.needRead = false;
           this.destroy(e as Error);
@@ -206,40 +247,55 @@ export class Readable extends Stream {
         }
       }
     }
-    while (this.flowing && !this.paused && this.buffer.length > 0) {
+    while (this.flowing && !this.paused && !this.destroyed && this.buffer.length > 0) {
       const chunk = this.buffer.shift();
       this.emit("data", chunk);
     }
-    if (this.ended && this.buffer.length === 0 && !this.readableEnded) {
-      this.readableEnded = true;
-      this.emit("end");
-      this.emit("close");
+    if (this.ended && this.buffer.length === 0 && !this.paused && !this.destroyed && !this.readableEnded) {
+      this.finishReadable();
     }
   }
 
   [Symbol.asyncIterator]() {
     const queue: any[] = [];
-    const waiters: ((v: IteratorResult<any>) => void)[] = [];
+    const waiters: Array<{ resolve: (v: IteratorResult<any>) => void; reject: (err: any) => void }> = [];
     let done = this.readableEnded;
-    const finish = () => {
-      done = true;
-      while (waiters.length) waiters.shift()!({ value: undefined, done: true });
+    let error: any = null;
+    const cleanup = () => {
+      this.off("end", onEnd);
+      this.off("error", onError);
+      this.off("data", onData);
     };
-    this.on("end", finish);
-    this.on("error", finish);
-    this.on("data", (chunk: any) => {
+    const settleDone = () => {
+      done = true;
+      cleanup();
+      while (waiters.length) waiters.shift()!.resolve({ value: undefined, done: true });
+    };
+    const onEnd = () => settleDone();
+    const onError = (err: any) => {
+      error = err instanceof Error ? err : new Error(String(err));
+      done = true;
+      cleanup();
+      while (waiters.length) waiters.shift()!.reject(error);
+    };
+    const onData = (chunk: any) => {
       const w = waiters.shift();
-      if (w) w({ value: chunk, done: false });
+      if (w) w.resolve({ value: chunk, done: false });
       else queue.push(chunk);
-    });
+    };
+    this.on("end", onEnd);
+    this.on("error", onError);
+    this.on("data", onData);
     return {
       next: () =>
-        new Promise<IteratorResult<any>>((resolve) => {
+        new Promise<IteratorResult<any>>((resolve, reject) => {
           if (queue.length) resolve({ value: queue.shift(), done: false });
+          else if (error) reject(error);
           else if (done) resolve({ value: undefined, done: true });
-          else waiters.push(resolve);
+          else waiters.push({ resolve, reject });
         }),
       return: async () => {
+        settleDone();
         this.destroy();
         return { value: undefined, done: true };
       },
@@ -249,10 +305,12 @@ export class Readable extends Stream {
   static from(source: any, options?: any) {
     const r = new Readable(options);
     const pushNext = (it: Iterator<any> | AsyncIterator<any>) => {
+      if (r.destroyed) return;
       const step = (it as any).next();
       if (step && typeof step.then === "function") {
         step.then(
           (res: IteratorResult<any>) => {
+            if (r.destroyed) return;
             if (res.done) r.push(null);
             else {
               r.push(res.value);
@@ -262,6 +320,7 @@ export class Readable extends Stream {
           (err: any) => r.destroy(err instanceof Error ? err : new Error(String(err)))
         );
       } else {
+        if (r.destroyed) return;
         if (step.done) r.push(null);
         else {
           r.push(step.value);
@@ -291,6 +350,10 @@ export class Writable extends Stream {
   private pending = 0;
   private corked = false;
   private corkQueue: (() => void)[] = [];
+  private orderedQueue: (() => void)[] = [];
+  private inFlight = false;
+  private finalizing = false;
+  private endCallbacks: Array<(err?: Error | null) => void> = [];
 
   constructor(options?: any) {
     super();
@@ -306,6 +369,36 @@ export class Writable extends Stream {
     callback(null);
   }
 
+  protected onDestroy(err?: Error) {
+    this.inFlight = false;
+    this.orderedQueue = [];
+    this.corkQueue = [];
+    this.pending = 0;
+    this.flushEndCallbacks(err ?? null);
+  }
+
+  private flushEndCallbacks(err: Error | null) {
+    const cbs = this.endCallbacks.splice(0);
+    for (const cb of cbs) {
+      try {
+        cb(err);
+      } catch {
+        /* ignore callback errors */
+      }
+    }
+  }
+
+  private drainQueue() {
+    if (this.inFlight || this.destroyed) return;
+    const next = this.orderedQueue.shift();
+    if (!next) {
+      this.maybeFinish();
+      return;
+    }
+    this.inFlight = true;
+    next();
+  }
+
   cork() {
     this.corked = true;
   }
@@ -313,7 +406,12 @@ export class Writable extends Stream {
   uncork() {
     this.corked = false;
     const q = this.corkQueue.splice(0);
-    for (const fn of q) fn();
+    if (!q.length) {
+      this.drainQueue();
+      return;
+    }
+    for (const fn of q) this.orderedQueue.push(fn);
+    this.drainQueue();
   }
 
   write(chunk: any, encodingOrCb?: any, cb?: any): boolean {
@@ -331,14 +429,30 @@ export class Writable extends Stream {
       return true;
     }
     this.pending++;
+    let settled = false;
     const done = (err?: Error | null) => {
+      if (settled) return;
+      settled = true;
       this.pending--;
       if (callback) callback(err ?? null);
-      if (err) this.destroy(err);
-      else this.emit("drain");
+      if (this.destroyed) return;
+      if (err) {
+        this.destroy(err);
+        return;
+      }
+      this.inFlight = false;
+      if (this.orderedQueue.length) {
+        this.drainQueue();
+        return;
+      }
+      this.emit("drain");
       this.maybeFinish();
     };
     const run = () => {
+      if (this.destroyed) {
+        done(new Error("Cannot call write after a stream was destroyed"));
+        return;
+      }
       try {
         this._write(data, encoding, done);
       } catch (e) {
@@ -346,7 +460,10 @@ export class Writable extends Stream {
       }
     };
     if (this.corked) this.corkQueue.push(run);
-    else run();
+    else {
+      this.orderedQueue.push(run);
+      this.drainQueue();
+    }
     return true;
   }
 
@@ -362,28 +479,35 @@ export class Writable extends Stream {
       encoding = encodingOrCb;
     }
     if (chunk !== undefined && chunk !== null) this.write(chunk, encoding);
-    if (this.writableEnded) return this;
+    if (this.writableEnded) {
+      if (callback) queueMicrotask(() => callback(null));
+      return this;
+    }
     this.writableEnded = true;
-    if (callback) queueMicrotask(() => callback(null));
-    this.uncorkIfNeeded();
+    if (callback) this.endCallbacks.push(callback);
+    if (this.corked) this.uncork();
+    this.drainQueue();
     this.maybeFinish();
     return this;
   }
 
-  private uncorkIfNeeded() {
-    if (this.corked) this.uncork();
-  }
-
   private maybeFinish() {
-    if (!this.writableEnded || this.writableFinished || this.pending > 0) return;
+    if (!this.writableEnded || this.writableFinished || this.finalizing || this.destroyed) return;
+    if (this.pending > 0 || this.inFlight || this.orderedQueue.length > 0 || this.corked) return;
+    this.finalizing = true;
     this._final((err) => {
+      this.finalizing = false;
+      if (this.destroyed) return;
       if (err) {
         this.destroy(err);
         return;
       }
+      if (this.writableFinished) return;
       this.writableFinished = true;
+      this.writable = false;
       this.emit("finish");
-      this.emit("close");
+      this.emitCloseOnce();
+      this.flushEndCallbacks(null);
     });
   }
 }
@@ -395,6 +519,10 @@ export class Duplex extends Readable {
   private pending = 0;
   private corked = false;
   private corkQueue: (() => void)[] = [];
+  private orderedQueue: (() => void)[] = [];
+  private inFlight = false;
+  private finalizing = false;
+  private endCallbacks: Array<(err?: Error | null) => void> = [];
 
   constructor(options?: any) {
     super(options);
@@ -410,13 +538,49 @@ export class Duplex extends Readable {
     callback(null);
   }
 
+  protected onDestroy(err?: Error) {
+    this.inFlight = false;
+    this.orderedQueue = [];
+    this.corkQueue = [];
+    this.pending = 0;
+    this.flushEndCallbacks(err ?? null);
+  }
+
+  private flushEndCallbacks(err: Error | null) {
+    const cbs = this.endCallbacks.splice(0);
+    for (const cb of cbs) {
+      try {
+        cb(err);
+      } catch {
+        /* ignore callback errors */
+      }
+    }
+  }
+
+  private drainQueue() {
+    if (this.inFlight || this.destroyed) return;
+    const next = this.orderedQueue.shift();
+    if (!next) {
+      this.maybeFinish();
+      return;
+    }
+    this.inFlight = true;
+    next();
+  }
+
   cork() {
     this.corked = true;
   }
 
   uncork() {
     this.corked = false;
-    for (const fn of this.corkQueue.splice(0)) fn();
+    const q = this.corkQueue.splice(0);
+    if (!q.length) {
+      this.drainQueue();
+      return;
+    }
+    for (const fn of q) this.orderedQueue.push(fn);
+    this.drainQueue();
   }
 
   write(chunk: any, encodingOrCb?: any, cb?: any): boolean {
@@ -434,14 +598,30 @@ export class Duplex extends Readable {
       return true;
     }
     this.pending++;
+    let settled = false;
     const done = (err?: Error | null) => {
+      if (settled) return;
+      settled = true;
       this.pending--;
       if (callback) callback(err ?? null);
-      if (err) this.destroy(err);
-      else this.emit("drain");
+      if (this.destroyed) return;
+      if (err) {
+        this.destroy(err);
+        return;
+      }
+      this.inFlight = false;
+      if (this.orderedQueue.length) {
+        this.drainQueue();
+        return;
+      }
+      this.emit("drain");
       this.maybeFinish();
     };
     const run = () => {
+      if (this.destroyed) {
+        done(new Error("Cannot call write after a stream was destroyed"));
+        return;
+      }
       try {
         this._write(data, encoding, done);
       } catch (e) {
@@ -449,7 +629,10 @@ export class Duplex extends Readable {
       }
     };
     if (this.corked) this.corkQueue.push(run);
-    else run();
+    else {
+      this.orderedQueue.push(run);
+      this.drainQueue();
+    }
     return true;
   }
 
@@ -465,24 +648,35 @@ export class Duplex extends Readable {
       encoding = encodingOrCb;
     }
     if (chunk !== undefined && chunk !== null) this.write(chunk, encoding);
-    if (this.writableEnded) return this;
+    if (this.writableEnded) {
+      if (callback) queueMicrotask(() => callback(null));
+      return this;
+    }
     this.writableEnded = true;
-    if (callback) queueMicrotask(() => callback(null));
+    if (callback) this.endCallbacks.push(callback);
     if (this.corked) this.uncork();
+    this.drainQueue();
     this.maybeFinish();
     return this;
   }
 
   private maybeFinish() {
-    if (!this.writableEnded || this.writableFinished || this.pending > 0) return;
+    if (!this.writableEnded || this.writableFinished || this.finalizing || this.destroyed) return;
+    if (this.pending > 0 || this.inFlight || this.orderedQueue.length > 0 || this.corked) return;
+    this.finalizing = true;
     this._final((err) => {
+      this.finalizing = false;
+      if (this.destroyed) return;
       if (err) {
         this.destroy(err);
         return;
       }
+      if (this.writableFinished) return;
       this.writableFinished = true;
+      this.writable = false;
       this.emit("finish");
-      this.emit("close");
+      this.emitCloseOnce();
+      this.flushEndCallbacks(null);
     });
   }
 }
@@ -525,8 +719,8 @@ export class Transform extends Duplex {
           return;
         }
         if (data !== undefined && data !== null) this.push(data);
-        this.push(null);
         callback(null);
+        this.push(null);
       });
     } catch (e) {
       callback(e as Error);
@@ -538,33 +732,72 @@ export class PassThrough extends Transform {}
 
 export function finished(stream: any, callback: (err?: Error | null) => void) {
   let done = false;
-  let ended = false;
+  let readableDone = false;
+  let writableDone = false;
+  const cleanups: Array<() => void> = [];
+  const cleanup = () => {
+    for (const fn of cleanups.splice(0)) {
+      try {
+        fn();
+      } catch {
+        /* ignore */
+      }
+    }
+  };
   const finish = (err?: Error | null) => {
     if (done) return;
     done = true;
+    cleanup();
     callback(err ?? null);
   };
   if (!stream || typeof stream.on !== "function") {
     queueMicrotask(() => finish(null));
     return () => {};
   }
-  const onEnd = () => {
-    ended = true;
-    finish(null);
+  const needReadable = !!stream.readable && typeof stream.read === "function";
+  const needWritable = !!stream.writable;
+  readableDone = !needReadable || !!stream.readableEnded;
+  writableDone = !needWritable || !!stream.writableFinished;
+  if (readableDone && writableDone) {
+    queueMicrotask(() => finish(null));
+    return () => {};
+  }
+  const maybeDone = () => {
+    if (readableDone && writableDone) finish(null);
   };
-  stream.on("error", (err: Error) => finish(err));
-  stream.on("finish", onEnd);
-  stream.on("end", onEnd);
-  stream.on("close", () => {
-    if (ended) finish(null);
-    else {
-      const err = new Error("Premature close") as Error & { code?: string };
-      err.code = "ERR_STREAM_PREMATURE_CLOSE";
-      finish(err);
+  const onError = (err: Error) => finish(err);
+  const onEnd = () => {
+    readableDone = true;
+    maybeDone();
+  };
+  const onFinish = () => {
+    writableDone = true;
+    maybeDone();
+  };
+  const onClose = () => {
+    if (done) return;
+    if (readableDone && writableDone) {
+      finish(null);
+      return;
     }
-  });
+    const err = new Error("Premature close") as Error & { code?: string };
+    err.code = "ERR_STREAM_PREMATURE_CLOSE";
+    finish(err);
+  };
+  const add = (event: string, fn: (arg?: any) => void) => {
+    stream.on(event, fn);
+    cleanups.push(() => {
+      if (typeof stream.off === "function") stream.off(event, fn);
+      else if (typeof stream.removeListener === "function") stream.removeListener(event, fn);
+    });
+  };
+  add("error", onError);
+  if (needReadable) add("end", onEnd);
+  if (needWritable) add("finish", onFinish);
+  add("close", onClose);
   return () => {
     done = true;
+    cleanup();
   };
 }
 
