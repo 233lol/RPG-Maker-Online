@@ -278,6 +278,41 @@ func localFileETag(st os.FileInfo) string {
 	return fileETagWithChange(st.ModTime(), st.Size(), fileChangeTime(st))
 }
 
+// localServingFile keeps the game root open for the lifetime of a direct file
+// response so path isolation (os.Root) remains enforced while net/http reads
+// and seeks the descriptor.
+type localServingFile struct {
+	f    *os.File
+	root *os.Root
+}
+
+func (f *localServingFile) Read(p []byte) (int, error) { return f.f.Read(p) }
+func (f *localServingFile) Seek(offset int64, whence int) (int64, error) {
+	return f.f.Seek(offset, whence)
+}
+func (f *localServingFile) Close() error {
+	err1 := f.f.Close()
+	err2 := f.root.Close()
+	if err1 != nil {
+		return err1
+	}
+	return err2
+}
+
+// gameServingFS is implemented by local-style backends that can hand a seekable
+// file descriptor to net/http for sendfile-backed streaming responses.
+type gameServingFS interface {
+	OpenServing(ctx context.Context, rel string) (io.ReadSeekCloser, gameFileInfo, error)
+}
+
+func (l *localGameFS) OpenServing(ctx context.Context, rel string) (io.ReadSeekCloser, gameFileInfo, error) {
+	f, root, info, err := l.openFile(rel)
+	if err != nil {
+		return nil, gameFileInfo{}, err
+	}
+	return &localServingFile{f: f, root: root}, info, nil
+}
+
 func (l *localGameFS) Stat(ctx context.Context, rel string) (gameFileInfo, error) {
 	f, root, info, err := l.openFile(rel)
 	if err != nil {

@@ -145,6 +145,33 @@ func (a *App) serveStaticGameFile(w http.ResponseWriter, r *http.Request, gfs ga
 	if specialHTML {
 		cacheControl = "private, no-cache"
 	}
+	// Non-compressible assets (images, audio, video) do not benefit from the
+	// in-memory/gzip response cache. For local-like storage, serve a seekable
+	// descriptor directly so net/http can stream/sendfile without allocating a
+	// full-file copy on every map load.
+	if opener, ok := gfs.(gameServingFS); ok && !isCompressibleContentType(ct) {
+		f, info, err := opener.OpenServing(ctx, rootRel)
+		if err != nil {
+			writeStorageError(w, r, rootRel, err)
+			return
+		}
+		defer f.Close()
+		etag := info.ETag
+		if etag == "" {
+			etag = fileETag(info.ModTime, info.Size)
+		}
+		h := w.Header()
+		h.Set("Content-Type", ct)
+		h.Set("Cache-Control", cacheControl)
+		h.Set("X-Content-Type-Options", "nosniff")
+		h.Set("ETag", etag)
+		if etagMatches(r.Header.Get("If-None-Match"), etag) {
+			w.WriteHeader(http.StatusNotModified)
+			return
+		}
+		http.ServeContent(w, r, path.Base(displayName), info.ModTime, f)
+		return
+	}
 	// Answer conditional requests from metadata before reading (and potentially
 	// re-transforming) the file body.
 	if (r.Method == http.MethodGet || r.Method == http.MethodHead) && r.Header.Get("If-None-Match") != "" {

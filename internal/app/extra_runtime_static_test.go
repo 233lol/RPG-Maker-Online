@@ -11,6 +11,7 @@ import (
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"sync/atomic"
 	"testing"
@@ -779,5 +780,66 @@ func TestServeStaticGameFilePackServingReader(t *testing.T) {
 		if tc.want != "" && !strings.Contains(body, tc.want) {
 			t.Fatalf("%s %s body missing %q: %q", tc.method, tc.rel, tc.want, body)
 		}
+	}
+}
+
+type countingServingFS struct {
+	*localGameFS
+	opens int
+	reads int
+}
+
+func (c *countingServingFS) OpenServing(ctx context.Context, rel string) (io.ReadSeekCloser, gameFileInfo, error) {
+	c.opens++
+	return c.localGameFS.OpenServing(ctx, rel)
+}
+
+func (c *countingServingFS) ReadFileForServing(ctx context.Context, rel string, limit int64) ([]byte, gameFileInfo, error) {
+	c.reads++
+	return c.localGameFS.ReadFileForServing(ctx, rel, limit)
+}
+
+func TestServeStaticGameFileUsesDirectFileForNonCompressibleAssets(t *testing.T) {
+	root := t.TempDir()
+	payload := append([]byte{0x89, 'P', 'N', 'G', 0x0d, 0x0a, 0x1a, 0x0a}, bytes.Repeat([]byte{0xab}, 4096)...)
+	writeTestFile(t, root, "img/picture.png", payload)
+	fs := &countingServingFS{localGameFS: newLocalGameFS(root, "")}
+	app := &App{}
+	serve := func(method string, headers map[string]string) *httptest.ResponseRecorder {
+		req := httptest.NewRequest(method, "/img/picture.png", nil)
+		for k, v := range headers {
+			req.Header.Set(k, v)
+		}
+		rec := httptest.NewRecorder()
+		app.serveStaticGameFile(rec, req, fs, "img/picture.png", "img/picture.png", "test", "/play/g")
+		return rec
+	}
+
+	rec := serve(http.MethodGet, nil)
+	if rec.Code != 200 || !bytes.Equal(rec.Body.Bytes(), payload) {
+		t.Fatalf("direct file response code=%d len=%d", rec.Code, rec.Body.Len())
+	}
+	if got := rec.Header().Get("Content-Type"); !strings.HasPrefix(got, "image/png") {
+		t.Fatalf("Content-Type = %q, want image/png", got)
+	}
+	etag := rec.Header().Get("ETag")
+	if etag == "" {
+		t.Fatal("direct file response missing ETag")
+	}
+	if fs.opens != 1 || fs.reads != 0 {
+		t.Fatalf("expected direct OpenServing only, opens=%d reads=%d", fs.opens, fs.reads)
+	}
+
+	rec = serve(http.MethodGet, map[string]string{"If-None-Match": etag})
+	if rec.Code != http.StatusNotModified || rec.Body.Len() != 0 {
+		t.Fatalf("conditional direct response code=%d len=%d", rec.Code, rec.Body.Len())
+	}
+	rec = serve(http.MethodGet, map[string]string{"Range": "bytes=8-15"})
+	if rec.Code != http.StatusPartialContent || !bytes.Equal(rec.Body.Bytes(), payload[8:16]) {
+		t.Fatalf("range direct response code=%d body=%x", rec.Code, rec.Body.Bytes())
+	}
+	rec = serve(http.MethodHead, nil)
+	if rec.Code != 200 || rec.Body.Len() != 0 || rec.Header().Get("Content-Length") != strconv.Itoa(len(payload)) {
+		t.Fatalf("HEAD direct response code=%d len=%d cl=%q", rec.Code, rec.Body.Len(), rec.Header().Get("Content-Length"))
 	}
 }
