@@ -91,12 +91,16 @@ async function deleteReview(rev: GameReview) {
     return;
   }
   try {
-    await ElMessageBox.confirm(t("确定删除玩家“{name}”对游戏的评价吗？", { name: rev.display_name || rev.username || `#${rev.user_id}` }), t("删除玩家评价"), {
-      type: "warning",
-      confirmButtonText: t("删除评价"),
-      cancelButtonText: t("取消"),
-      confirmButtonClass: "el-button--danger",
-    });
+    await ElMessageBox.confirm(
+      t("确定删除玩家“{name}”对游戏的评价吗？", { name: rev.display_name || rev.username || `#${rev.user_id}` }),
+      t("删除玩家评价"),
+      {
+        type: "warning",
+        confirmButtonText: t("删除评价"),
+        cancelButtonText: t("取消"),
+        confirmButtonClass: "el-button--danger",
+      }
+    );
   } catch {
     return;
   }
@@ -156,9 +160,7 @@ async function deleteReview(rev: GameReview) {
     <div v-if="allReviews.length" class="review-list">
       <div v-for="rev in visibleReviews" :key="rev.user_id" class="review-item">
         <div class="review-item-head">
-          <router-link class="review-author" :to="`/users/${rev.user_id}`">{{
-            rev.display_name || rev.username || t("玩家")
-          }}</router-link>
+          <router-link class="review-author" :to="`/users/${rev.user_id}`">{{ rev.display_name || rev.username || t("玩家") }}</router-link>
           <el-rate :model-value="rev.rating" disabled size="small" />
           <span class="review-time">{{ formatDateTime(rev.updated_at) }}</span>
           <el-button

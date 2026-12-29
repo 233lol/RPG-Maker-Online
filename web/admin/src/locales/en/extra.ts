@@ -1,6 +1,6 @@
 // English translations: extra UI strings, object storage, pack format and SMB.
 export const enExtra: Record<string, string> = {
-  "请输入新的清单说明": "Enter a new collection description",
+  请输入新的清单说明: "Enter a new collection description",
   "{h} 小时": "{h}h",
   "{h} 小时 {m} 分": "{h}h {m}m",
   "{m} 分钟": "{m}m",
@@ -705,10 +705,14 @@ export const enExtra: Record<string, string> = {
   "不支持：{list}": "Unsupported: {list}",
   "部分支持：{list}": "Partial support: {list}",
   "外部依赖：{list}": "External dependencies: {list}",
-  "运行日志显示插件请求了尚未实现的 Node 模块，请结合具体插件检查功能是否退化。": "Runtime logs show plugins requested unimplemented Node modules; check the affected plugins for degraded features.",
-  "插件使用了部分支持的 Node 模块或仅提供占位实现，相关功能可能不可用。": "Plugins use partially supported Node modules or placeholders; related features may be unavailable.",
-  "脚本使用 worker_threads；依赖虚拟文件系统、DOM 或 ESM 的 Worker 会回退到主线程执行。": "Scripts use worker_threads; workers that depend on the virtual filesystem, DOM or ESM fall back to the main thread.",
-  "插件依赖外部模块或浏览器无法加载的模块，可能需要游戏内置的浏览器替代实现。": "Plugins depend on external modules that browsers cannot load; a browser-compatible replacement may be required.",
+  "运行日志显示插件请求了尚未实现的 Node 模块，请结合具体插件检查功能是否退化。":
+    "Runtime logs show plugins requested unimplemented Node modules; check the affected plugins for degraded features.",
+  "插件使用了部分支持的 Node 模块或仅提供占位实现，相关功能可能不可用。":
+    "Plugins use partially supported Node modules or placeholders; related features may be unavailable.",
+  "脚本使用 worker_threads；依赖虚拟文件系统、DOM 或 ESM 的 Worker 会回退到主线程执行。":
+    "Scripts use worker_threads; workers that depend on the virtual filesystem, DOM or ESM fall back to the main thread.",
+  "插件依赖外部模块或浏览器无法加载的模块，可能需要游戏内置的浏览器替代实现。":
+    "Plugins depend on external modules that browsers cannot load; a browser-compatible replacement may be required.",
   筛选: "Filter",
   复制链接: "Copy link",
   已复制清单链接: "Collection link copied",
@@ -724,7 +728,8 @@ export const enExtra: Record<string, string> = {
   清单中还没有可见的游戏: "No visible games in this collection yet",
   读取游戏清单失败: "Failed to read game collection",
   "元数据链接（bgm.tv / DLsite / Steam / VNDB / Getchu / FANZA）": "Metadata URL (bgm.tv / DLsite / Steam / VNDB / Getchu / FANZA)",
-  "填入 bgm.tv、DLsite、Steam、VNDB、Getchu 或 FANZA 作品页链接自动获取信息，获取后可继续修改再保存": "Enter a bgm.tv, DLsite, Steam, VNDB, Getchu or FANZA page URL to fetch metadata automatically; you can edit it before saving",
+  "填入 bgm.tv、DLsite、Steam、VNDB、Getchu 或 FANZA 作品页链接自动获取信息，获取后可继续修改再保存":
+    "Enter a bgm.tv, DLsite, Steam, VNDB, Getchu or FANZA page URL to fetch metadata automatically; you can edit it before saving",
   查看来源页面: "View source page",
   "该游戏还没有可用的来源页面内容。": "No source page content is available for this game yet.",
   "旧令牌（轮换期间兼容，每行一个）": "Old tokens (accepted during rotation, one per line)",
@@ -739,7 +744,8 @@ export const enExtra: Record<string, string> = {
   "每游戏手动快照上限（0 使用服务器默认）": "Per-game manual snapshot limit (0 uses server default)",
   插件存储历史: "Plugin storage history",
   键: "Key",
-  "插件写入 localStorage / IndexedDB 的云端数据；可导出为 JSON，或从导出文件导入、恢复任意历史版本。": "Cloud data written by plugins to localStorage / IndexedDB; export as JSON, import from an export file, or restore any historical version.",
+  "插件写入 localStorage / IndexedDB 的云端数据；可导出为 JSON，或从导出文件导入、恢复任意历史版本。":
+    "Cloud data written by plugins to localStorage / IndexedDB; export as JSON, import from an export file, or restore any historical version.",
   "{n} 个键 · {size}": "{n} keys · {size}",
   导入插件存储: "Import plugin storage",
   导出插件存储: "Export plugin storage",
@@ -747,10 +753,12 @@ export const enExtra: Record<string, string> = {
   "最近 {n} 条": "Latest {n}",
   "还没有插件存储历史记录。": "No plugin storage history yet.",
   导入文件中没有插件存储条目: "No plugin storage entries in the import file",
-  "将导入 {n} 个插件存储条目并覆盖同名键，未出现在文件中的键保持不变。": "Import {n} plugin storage entries and overwrite matching keys; keys not in the file are kept.",
+  "将导入 {n} 个插件存储条目并覆盖同名键，未出现在文件中的键保持不变。":
+    "Import {n} plugin storage entries and overwrite matching keys; keys not in the file are kept.",
   插件存储已导入: "Plugin storage imported",
   恢复插件存储历史: "Restore plugin storage history",
-  "确定将键“{key}”恢复到历史版本 v{v} 吗？当前内容会作为新版本保存，不影响其他键。": "Restore key \"{key}\" to historical version v{v}? The current value is saved as a new version and other keys are untouched.",
+  "确定将键“{key}”恢复到历史版本 v{v} 吗？当前内容会作为新版本保存，不影响其他键。":
+    'Restore key "{key}" to historical version v{v}? The current value is saved as a new version and other keys are untouched.',
   已恢复插件存储历史版本: "Plugin storage history restored",
   导入插件存储失败: "Failed to import plugin storage",
   恢复插件存储历史失败: "Failed to restore plugin storage history",

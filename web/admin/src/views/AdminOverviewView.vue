@@ -417,9 +417,7 @@ async function verifyBackup() {
             </template>
           </el-table-column>
           <el-table-column :label="t('模式')" width="130">
-            <template #default="{ row }">
-              {{ row.connect_mode || "auto" }} / {{ row.pack_mode || "auto" }}
-            </template>
+            <template #default="{ row }"> {{ row.connect_mode || "auto" }} / {{ row.pack_mode || "auto" }} </template>
           </el-table-column>
         </el-table>
       </section>

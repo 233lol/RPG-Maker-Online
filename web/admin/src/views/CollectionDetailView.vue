@@ -45,12 +45,11 @@ onMounted(() => void load());
         <p class="eyebrow">COLLECTION</p>
         <h1>{{ collection?.name || t("游戏清单") }}</h1>
         <p v-if="collection" class="sub">
-          <router-link v-if="collection.username" :to="`/users/${collection.user_id}`" class="owner-link">@{{
-            collection.username
-          }}</router-link>
-          · {{ t("{n} 个游戏", { n: games.length }) }}
-          · {{ collection.is_public ? t("公开") : t("私有") }}
-          · {{ t("更新于 {time}", { time: formatDateTime(collection.updated_at) }) }}
+          <router-link v-if="collection.username" :to="`/users/${collection.user_id}`" class="owner-link"
+            >@{{ collection.username }}</router-link
+          >
+          · {{ t("{n} 个游戏", { n: games.length }) }} · {{ collection.is_public ? t("公开") : t("私有") }} ·
+          {{ t("更新于 {time}", { time: formatDateTime(collection.updated_at) }) }}
         </p>
       </div>
       <div class="head-actions">
@@ -61,7 +60,9 @@ onMounted(() => void load());
     </div>
 
     <div v-if="error && !collection" class="panel state-box state-error" role="alert">
-      <span class="state-icon"><el-icon><Warning /></el-icon></span>
+      <span class="state-icon"
+        ><el-icon><Warning /></el-icon
+      ></span>
       <div class="state-title">{{ t("读取游戏清单失败") }}</div>
       <p class="state-desc">{{ error }}</p>
       <div class="state-actions">

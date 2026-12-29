@@ -146,9 +146,7 @@ watch(
       <div>
         <h2>{{ t("插件存储") }}</h2>
         <p>
-          {{
-            t("插件写入 localStorage / IndexedDB 的云端数据；可导出为 JSON，或从导出文件导入、恢复任意历史版本。")
-          }}
+          {{ t("插件写入 localStorage / IndexedDB 的云端数据；可导出为 JSON，或从导出文件导入、恢复任意历史版本。") }}
         </p>
         <p v-if="entries.length" class="storage-summary">
           {{ t("{n} 个键 · {size}", { n: entries.length, size: formatBytes(totalBytes) }) }}
