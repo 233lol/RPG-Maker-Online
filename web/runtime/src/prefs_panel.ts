@@ -328,6 +328,7 @@ export class PrefsPanel {
     const layoutVal = p.layout || "default";
     const scaleVal = p.touchScale || "medium";
     const opacityVal = p.touchOpacity || "normal";
+    const touchVibrationVal = p.touchVibration !== false;
     const hideStatusVal = !!p.hideStatus;
     const hideGearVal = !!p.hideGear;
     const debugKeysVal = !!p.showDebugKeys;
@@ -395,6 +396,9 @@ export class PrefsPanel {
           <option value="normal"${opacityVal === "normal" ? " selected" : ""}>${t("Normal")}</option>
           <option value="high"${opacityVal === "high" ? " selected" : ""}>${t("High")}</option>
         </select>
+      </div>
+      <div class="row"><label for="rmo-pref-touch-vibration">${t("Touch vibration feedback")}</label>
+        <input id="rmo-pref-touch-vibration" type="checkbox" data-field="touchVibration"${touchVibrationVal ? " checked" : ""} />
       </div>
       <div class="row"><label for="rmo-pref-hide-status">${t("Hide sync status pill")}</label>
         <input id="rmo-pref-hide-status" type="checkbox" data-field="hideStatus"${hideStatusVal ? " checked" : ""} />
@@ -692,6 +696,7 @@ export class PrefsPanel {
         layout: "default",
         touchScale: "medium",
         touchOpacity: "normal",
+        touchVibration: true,
         hideStatus: false,
         hideGear: false,
         showDebugKeys: false,
@@ -776,6 +781,7 @@ export class PrefsPanel {
       const layout = (sel("layout") || "default") as TouchLayout;
       const touchScale = (sel("touchScale") || "medium") as TouchScale;
       const touchOpacity = (sel("touchOpacity") || "normal") as TouchOpacity;
+      const touchVibration = !!modal.querySelector<HTMLInputElement>('input[data-field="touchVibration"]')?.checked;
       const hideStatus = !!modal.querySelector<HTMLInputElement>('input[data-field="hideStatus"]')?.checked;
       const hideGear = !!modal.querySelector<HTMLInputElement>('input[data-field="hideGear"]')?.checked;
       const showDebugKeys = !!modal.querySelector<HTMLInputElement>('input[data-field="showDebugKeys"]')?.checked;
@@ -820,6 +826,7 @@ export class PrefsPanel {
         layout,
         touchScale,
         touchOpacity,
+        touchVibration,
         hideStatus,
         hideGear,
         showDebugKeys,

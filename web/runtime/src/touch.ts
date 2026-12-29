@@ -199,6 +199,7 @@ export class TouchControls {
   private showDebug = false;
   private extraKeys: ExtraTouchKey[] = [];
   private buttonSizes: Partial<Record<TouchButtonId, TouchButtonSize>> = {};
+  private vibration = true;
   onToggle?: (visible: boolean) => void;
   onOffsetsChange?: (pad: PointOffset, actions: PointOffset) => void;
 
@@ -337,6 +338,10 @@ export class TouchControls {
       this.toggleBtn.classList.toggle("scale-small", scale === "small");
       this.toggleBtn.classList.toggle("scale-large", scale === "large");
     }
+  }
+
+  applyVibration(enabled: boolean) {
+    this.vibration = enabled !== false;
   }
 
   applyOpacity(opacity: TouchOpacity) {
@@ -541,6 +546,7 @@ export class TouchControls {
     }
     this.pointers.set(e.pointerId, { btn, kc });
     const count = this.keyCounts.get(kc) || 0;
+    if (count === 0) this.vibrate();
     this.keyCounts.set(kc, count + 1);
     btn.classList.add("pressed");
     if (count === 0) dispatchKey("keydown", kc);
@@ -559,6 +565,16 @@ export class TouchControls {
       dispatchKey("keyup", rec.kc);
     } else {
       this.keyCounts.set(rec.kc, count);
+    }
+  }
+
+  private vibrate() {
+    if (!this.vibration) return;
+    try {
+      const nav: any = typeof navigator !== "undefined" ? navigator : null;
+      if (nav && typeof nav.vibrate === "function") nav.vibrate(10);
+    } catch {
+      /* unsupported or blocked by the browser */
     }
   }
 

@@ -201,6 +201,7 @@ export const en = {
   "Tip: when multiple tabs play the same game, usually only the last page that saved can sync directly. Download the cloud version before overwriting if you want a backup.":
     "Tip: when multiple tabs play the same game, usually only the last page that saved can sync directly. Download the cloud version before overwriting if you want a backup.",
   "Touch button sizes": "Touch button sizes",
+  "Touch vibration feedback": "Touch vibration feedback",
   "Touch control opacity": "Touch control opacity",
   "Touch control size": "Touch control size",
   "Touch controls": "Touch controls",
@@ -412,6 +413,7 @@ export const zh: Record<MessageKey, string> = {
   "Tip: when multiple tabs play the same game, usually only the last page that saved can sync directly. Download the cloud version before overwriting if you want a backup.":
     "提示：多个标签页同时游玩同一游戏时，通常只有最后保存的页面能直接同步成功。覆盖前可先下载云端版本备份。",
   "Touch button sizes": "触屏单键大小",
+  "Touch vibration feedback": "触屏按键震动反馈",
   "Touch control opacity": "触屏按键透明度",
   "Touch control size": "触屏按键大小",
   "Touch controls": "触屏手柄",

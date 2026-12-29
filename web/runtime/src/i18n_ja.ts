@@ -200,6 +200,7 @@ export const ja: Record<MessageKey, string> = {
   "Tip: when multiple tabs play the same game, usually only the last page that saved can sync directly. Download the cloud version before overwriting if you want a backup.":
     "ヒント: 複数のタブで同じゲームをプレイする場合、通常は最後に保存したページのみ直接同期できます。バックアップが必要な場合は、上書きする前にクラウドバージョンをダウンロードしてください。",
   "Touch button sizes": "タッチボタンのサイズ",
+  "Touch vibration feedback": "タッチ操作の振動フィードバック",
   "Touch control opacity": "タッチ操作の不透明度",
   "Touch control size": "タッチ操作のサイズ",
   "Touch controls": "タッチ操作",
