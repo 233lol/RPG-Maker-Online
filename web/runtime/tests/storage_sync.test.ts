@@ -1716,3 +1716,99 @@ test("storage sync scheduling backs off and reacts to broadcasts", async () => {
     idb.uninstall();
   }
 });
+
+test("storage push sends all changes in batches and orders deletes before puts", async () => {
+  installLocalStorage();
+  const bodies: any[] = [];
+  (globalThis as any).fetch = async (_url: string, init: any) => {
+    const body = JSON.parse(init.body);
+    bodies.push(body);
+    return {
+      ok: true,
+      json: async () => ({
+        applied: body.changes.map((c: any) => ({
+          key: c.key,
+          value: c.value ?? "",
+          version: c.base_version + 1,
+          deleted: c.value === null,
+        })),
+        conflicts: [],
+      }),
+    };
+  };
+  const syncer = new StorageSyncer({ apiBase: "/_rmo/api", storage: [] });
+  const changes = [
+    { key: "ls:delete-me", value: null, base_version: 1 },
+    ...Array.from({ length: 104 }, (_, i) => ({ key: `ls:k${i}`, value: `v${i}`, base_version: 0 })),
+  ];
+  await (syncer as any).push(changes);
+  assert.deepEqual(bodies.map((b) => b.changes.length), [100, 5]);
+  assert.equal(bodies[0].changes[0].key, "ls:delete-me");
+  assert.equal(syncer.status().entries, 104);
+});
+
+test("local writes during an in-flight push stay dirty and are not overwritten", async () => {
+  const { store } = installLocalStorage();
+  store.set("a", "v1");
+  let release: (() => void) | null = null;
+  (globalThis as any).fetch = async () =>
+    await new Promise((resolve) => {
+      release = () =>
+        resolve({
+          ok: true,
+          json: async () => ({
+            applied: [{ key: "ls:a", value: "v1", version: 2 }],
+            conflicts: [],
+          }),
+        });
+    });
+  const syncer = new StorageSyncer({ apiBase: "/_rmo/api", storage: [] });
+  const pending = (syncer as any).push([{ key: "ls:a", value: "v1", base_version: 1 }]);
+  await microtask();
+  store.set("a", "v2");
+  (syncer as any).onLocalChanged({ detail: { key: "a" } });
+  release!();
+  await pending;
+  assert.equal(store.get("a"), "v2");
+  assert.equal((syncer as any).dirty["ls:a"], 2);
+  assert.equal((syncer as any).server.get("ls:a").version, 2);
+});
+
+test("IDB probes do not create missing databases and fresh stores start at version 1", async () => {
+  const idb = installFakeIDB();
+  installLocalStorage();
+  try {
+    const syncer = new StorageSyncer({
+      apiBase: "/_rmo/api",
+      storage: [
+        {
+          key: "idbmeta:newdb/kv",
+          value: JSON.stringify({ keyPath: null, autoIncrement: false }),
+          version: 1,
+        },
+      ],
+    });
+    (syncer as any).priorMeta = { "idb:ghost/kv/%22k1%22": 1 };
+    await (syncer as any).restoreIDB();
+    assert.equal(idb.factory.dbs.has("ghost"), false);
+    const db = idb.factory.dbs.get("newdb");
+    assert.ok(db);
+    assert.equal(db.version, 1);
+    assert.ok(db.objectStoreNames.contains("kv"));
+  } finally {
+    idb.uninstall();
+  }
+});
+
+test("non-ASCII localStorage keys over the UTF-8 byte limit are skipped", async () => {
+  const { store } = installLocalStorage();
+  store.set("中".repeat(200), "value");
+  const calls: any[] = [];
+  (globalThis as any).fetch = async (url: string) => {
+    calls.push(url);
+    return { ok: true, json: async () => ({ applied: [], conflicts: [] }) };
+  };
+  const syncer = new StorageSyncer({ apiBase: "/_rmo/api", storage: [] });
+  await (syncer as any).pollLocalStorage();
+  assert.equal(calls.length, 0);
+});

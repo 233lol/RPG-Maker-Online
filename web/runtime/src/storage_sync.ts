@@ -95,11 +95,30 @@ const DIRTY_KEY = "__rmo_storage_dirty_v1__";
 const LS_PREFIX = "ls:";
 const IDB_PREFIX = "idb:";
 const IDB_META_PREFIX = "idbmeta:";
-const MAX_KEY_LEN = 500;
+// The server validates storage keys as UTF-8 bytes (512), not UTF-16 codes.
+const MAX_KEY_BYTES = 512;
 // Server limit is 256 KiB of UTF-8 per value; JS string length (UTF-16 code
 // units) underestimates non-ASCII payloads, so always measure encoded bytes.
 const MAX_VALUE_BYTES = 256 * 1024;
 const MAX_CHANGES_PER_PUSH = 100;
+
+function validStorageKey(key: string): boolean {
+  return key.length > 0 && utf8ByteLength(key) <= MAX_KEY_BYTES;
+}
+
+function idbStorageKey(db: string, store: string, rawKey: any): string | null {
+  try {
+    const json = JSON.stringify(rawKey);
+    if (json === undefined) return null;
+    return `${IDB_PREFIX}${enc(db)}/${enc(store)}/${encodeURIComponent(json)}`;
+  } catch {
+    return null;
+  }
+}
+
+function orderChanges(changes: Change[]): Change[] {
+  return [...changes.filter((c) => c.value === null), ...changes.filter((c) => c.value !== null)];
+}
 const LS_POLL_MIN = 2000;
 const LS_POLL_MAX = 10000;
 const LS_IDLE_FULL_SCAN_MS = 60000;
@@ -137,16 +156,84 @@ function reqAll<T>(req: IDBRequest): Promise<T> {
   });
 }
 
-function openExistingDB(name: string): Promise<IDBDatabase | null> {
-  return new Promise((resolve) => {
+async function openExistingDB(name: string): Promise<IDBDatabase | null> {
+  if (typeof indexedDB === "undefined") return null;
+  // Avoid indexedDB.open() creating a brand-new database just to probe it.
+  try {
+    const anyIDB: any = indexedDB;
+    if (typeof anyIDB.databases === "function") {
+      const list = await anyIDB.databases();
+      if (Array.isArray(list) && !list.some((d: any) => d && d.name === name)) return null;
+    }
+  } catch {
+    /* fall through to open */
+  }
+  return await new Promise((resolve) => {
+    let settled = false;
+    let probeCreated = false;
+    const finish = (db: IDBDatabase | null) => {
+      if (settled) {
+        if (db) {
+          try {
+            db.close();
+          } catch {
+            /* ignore */
+          }
+        }
+        return;
+      }
+      settled = true;
+      if (db) {
+        try {
+          db.addEventListener("versionchange", () => {
+            try {
+              db.close();
+            } catch {
+              /* ignore */
+            }
+          });
+        } catch {
+          /* ignore */
+        }
+      }
+      resolve(db);
+    };
     try {
-      if (typeof indexedDB === "undefined") return resolve(null);
       const req = indexedDB.open(name);
-      req.onsuccess = () => resolve(req.result);
-      req.onerror = () => resolve(null);
-      req.onblocked = () => resolve(null);
+      req.onupgradeneeded = () => {
+        probeCreated = true;
+        // Opening without a version must not create a missing database.
+        try {
+          const tx = (req as any).transaction;
+          if (tx && typeof tx.abort === "function") {
+            tx.abort();
+            return;
+          }
+        } catch {
+          /* fall through to delete below */
+        }
+      };
+      req.onsuccess = () => {
+        if (probeCreated) {
+          try {
+            req.result.close();
+          } catch {
+            /* ignore */
+          }
+          try {
+            if (typeof (indexedDB as any).deleteDatabase === "function") (indexedDB as any).deleteDatabase(name);
+          } catch {
+            /* ignore */
+          }
+          finish(null);
+          return;
+        }
+        finish(req.result);
+      };
+      req.onerror = () => finish(null);
+      req.onblocked = () => finish(null);
     } catch {
-      resolve(null);
+      finish(null);
     }
   });
 }
@@ -163,6 +250,21 @@ async function ensureStore(dbName: string, storeName: string, meta: IDBStoreMeta
     }
   }
   return await new Promise((resolve) => {
+    let settled = false;
+    const finish = (result: IDBDatabase | null) => {
+      if (settled) {
+        if (result) {
+          try {
+            result.close();
+          } catch {
+            /* ignore */
+          }
+        }
+        return;
+      }
+      settled = true;
+      resolve(result);
+    };
     try {
       const req = indexedDB.open(dbName, version);
       req.onupgradeneeded = () => {
@@ -182,11 +284,11 @@ async function ensureStore(dbName: string, storeName: string, meta: IDBStoreMeta
           }
         }
       };
-      req.onsuccess = () => resolve(req.result);
-      req.onerror = () => resolve(null);
-      req.onblocked = () => resolve(null);
+      req.onsuccess = () => finish(req.result);
+      req.onerror = () => finish(null);
+      req.onblocked = () => finish(null);
     } catch {
-      resolve(null);
+      finish(null);
     }
   });
 }
@@ -359,6 +461,7 @@ function createMissingStores(db: IDBDatabase, stores: Map<string, IDBStoreMeta |
 // in a single upgrade transaction instead of opening/upgrading per entry.
 async function ensureStoresForBatch(dbName: string, stores: Map<string, IDBStoreMeta | null>): Promise<IDBDatabase | null> {
   const existing = await openExistingDB(dbName);
+  if (stores.size === 0) return existing;
   let missing = true;
   if (existing) {
     missing = false;
@@ -379,14 +482,29 @@ async function ensureStoresForBatch(dbName: string, stores: Map<string, IDBStore
     }
   }
   return await new Promise((resolve) => {
+    let settled = false;
+    const finish = (result: IDBDatabase | null) => {
+      if (settled) {
+        if (result) {
+          try {
+            result.close();
+          } catch {
+            /* ignore */
+          }
+        }
+        return;
+      }
+      settled = true;
+      resolve(result);
+    };
     try {
       const req = indexedDB.open(dbName, version);
       req.onupgradeneeded = () => createMissingStores(req.result, stores);
-      req.onsuccess = () => resolve(req.result);
-      req.onerror = () => resolve(null);
-      req.onblocked = () => resolve(null);
+      req.onsuccess = () => finish(req.result);
+      req.onerror = () => finish(null);
+      req.onblocked = () => finish(null);
     } catch {
-      resolve(null);
+      finish(null);
     }
   });
 }
@@ -605,7 +723,7 @@ async function scanLocalIDB(
           const tx = db.transaction(storeName, "readonly");
           const store = tx.objectStore(storeName);
           const metaKey = `${IDB_META_PREFIX}${enc(dbName)}/${enc(storeName)}`;
-          if (metaKey.length <= MAX_KEY_LEN) {
+          if (validStorageKey(metaKey)) {
             const meta = JSON.stringify({ keyPath: store.keyPath ?? null, autoIncrement: !!store.autoIncrement });
             values.set(metaKey, meta);
             present.add(metaKey);
@@ -624,7 +742,7 @@ async function scanLocalIDB(
               }
               if (keyJson === undefined) continue;
               const skey = `${IDB_PREFIX}${enc(dbName)}/${enc(storeName)}/${encodeURIComponent(keyJson)}`;
-              if (skey.length > MAX_KEY_LEN) continue;
+              if (!validStorageKey(skey)) continue;
               present.add(skey);
               if (!skipValues(skey)) needed.push({ skey, rawKey: keys[i] });
             }
@@ -664,7 +782,7 @@ async function scanLocalIDB(
               }
               if (keyJson === undefined) continue;
               const skey = `${IDB_PREFIX}${enc(dbName)}/${enc(storeName)}/${encodeURIComponent(keyJson)}`;
-              if (skey.length > MAX_KEY_LEN) continue;
+              if (!validStorageKey(skey)) continue;
               present.add(skey);
               valuesInStore.set(skey, vals[i]);
             }
@@ -763,7 +881,7 @@ async function scanLocalIDBKeys(
           const tx = db.transaction(storeName, "readonly");
           const store = tx.objectStore(storeName);
           const metaKey = `${IDB_META_PREFIX}${token}`;
-          if (metaKey.length <= MAX_KEY_LEN) {
+          if (validStorageKey(metaKey)) {
             const meta = JSON.stringify({ keyPath: store.keyPath ?? null, autoIncrement: !!store.autoIncrement });
             values.set(metaKey, meta);
             present.add(metaKey);
@@ -772,7 +890,7 @@ async function scanLocalIDBKeys(
           const entries: Array<{ skey: string; req: IDBRequest }> = [];
           for (const [signature, rawKey] of keys) {
             const skey = `${IDB_PREFIX}${token}/${encodeURIComponent(signature)}`;
-            if (skey.length > MAX_KEY_LEN) continue;
+            if (!validStorageKey(skey)) continue;
             checked.add(skey);
             try {
               entries.push({ skey, req: store.get(rawKey) });
@@ -837,6 +955,12 @@ export class StorageSyncer {
   // Persisted so a boot-time cloud restore cannot silently overwrite unsynced
   // localStorage/IndexedDB changes after a failed or interrupted push.
   private dirty: Record<string, number> = {};
+  // Local mutation tracking so in-flight push acknowledgements do not clear
+  // dirty state or overwrite values changed while the request was pending.
+  private mutationCounter = 0;
+  private keyMutation = new Map<string, number>();
+  private tokenMutation = new Map<string, number>();
+  private globalMutation = 0;
   // Cloud entries whose initial restore into localStorage/IndexedDB failed.
   // Never treat their absence locally as a deletion until they are restored.
   private unrestoredLS = new Set<string>();
@@ -923,17 +1047,35 @@ export class StorageSyncer {
   private onLocalStorageEvent = (ev?: Event) => {
     if (!this.started || this.isHidden()) return;
     const rawKey = ev && typeof (ev as StorageEvent).key === "string" ? (ev as StorageEvent).key : null;
+    if (rawKey === null) this.bumpMutation();
+    else if (!isInternalKey(rawKey)) this.bumpMutation(LS_PREFIX + rawKey);
     this.requestLocalStorageScan(rawKey);
   };
   private onLocalChanged = (ev?: Event) => {
     const detail = ev && (ev as CustomEvent).detail;
     const key = detail && typeof detail.key === "string" && detail.key ? detail.key : null;
     if (key && isInternalKey(key)) return;
+    if (key) this.bumpMutation(LS_PREFIX + key);
+    else this.bumpMutation();
     if (this.started && !this.isHidden()) this.requestLocalStorageScan(key);
     this.notifyPeers("ls");
   };
   private onIDBChanged = (ev?: Event) => {
     const detail = ev && (ev as CustomEvent).detail;
+    if (detail && detail.db && detail.store) {
+      const token = `${enc(String(detail.db))}/${enc(String(detail.store))}`;
+      if (!detail.clear && Array.isArray(detail.keys) && detail.keys.length) {
+        for (const key of detail.keys) {
+          const skey = idbStorageKey(String(detail.db), String(detail.store), key);
+          if (skey) this.bumpMutation(skey);
+          else this.bumpMutation(undefined, token);
+        }
+      } else {
+        this.bumpMutation(undefined, token);
+      }
+    } else {
+      this.bumpMutation();
+    }
     if (this.restoringIDB && !detail) {
       // An unknown store changed while cloud restore was applying entries; be
       // conservative and leave all IDB records alone for the rest of the restore.
@@ -1117,6 +1259,43 @@ export class StorageSyncer {
     }
   }
 
+  private bumpMutation(key?: string, token?: string) {
+    const stamp = ++this.mutationCounter;
+    if (key) this.keyMutation.set(key, stamp);
+    else if (token) this.tokenMutation.set(token, stamp);
+    else this.globalMutation = stamp;
+    if (this.keyMutation.size > 4000) {
+      const oldest = this.keyMutation.keys().next().value as string | undefined;
+      if (oldest !== undefined) this.keyMutation.delete(oldest);
+    }
+    if (this.tokenMutation.size > 1000) {
+      const oldest = this.tokenMutation.keys().next().value as string | undefined;
+      if (oldest !== undefined) this.tokenMutation.delete(oldest);
+    }
+  }
+
+  private mutationStamp(key: string): number {
+    let stamp = this.globalMutation;
+    if (key.startsWith(IDB_PREFIX) || key.startsWith(IDB_META_PREFIX)) {
+      const token = storeTokenOfKey(key);
+      if (token) stamp = Math.max(stamp, this.tokenMutation.get(token) ?? 0);
+    }
+    return Math.max(stamp, this.keyMutation.get(key) ?? 0);
+  }
+
+  private localChangedSince(change: Change, stampAtSend: number): boolean {
+    if (this.mutationStamp(change.key) !== stampAtSend) return true;
+    if (this.lsHookInstalled && change.key.startsWith(LS_PREFIX)) {
+      try {
+        const current = localStorage.getItem(change.key.slice(LS_PREFIX.length));
+        if (current !== change.value) return true;
+      } catch {
+        return true;
+      }
+    }
+    return false;
+  }
+
   private markDirty(key: string, baseVersion: number) {
     const base = Math.max(0, Math.floor(baseVersion));
     if (this.dirty[key] === base) return;
@@ -1212,10 +1391,12 @@ export class StorageSyncer {
       window.addEventListener("__rmo-idb-changed", this.onIDBChanged);
       window.addEventListener("__rmo-localstorage-cleared", () => {
         this.sawClear = true;
+        this.bumpMutation();
       });
       window.addEventListener("__rmo-idb-cleared", () => {
         this.sawIDBClear = true;
         this.idbFullScanNeeded = true;
+        this.bumpMutation();
       });
       this.installLocalStorageHook();
       this.installIDBHook();
@@ -1598,7 +1779,7 @@ export class StorageSyncer {
       for (const key of keys) {
         if (isInternalKey(key)) continue;
         const skey = LS_PREFIX + key;
-        if (skey.length > MAX_KEY_LEN) continue;
+        if (!validStorageKey(skey)) continue;
         let value: string | null;
         try {
           value = localStorage.getItem(key);
@@ -1668,7 +1849,7 @@ export class StorageSyncer {
     const oversized: string[] = [];
     for (const [key, value] of local) {
       const skey = LS_PREFIX + key;
-      if (skey.length > MAX_KEY_LEN) continue;
+      if (!validStorageKey(skey)) continue;
       present.add(skey);
       this.unrestoredLS.delete(skey);
       const sv = this.server.get(skey);
@@ -1801,10 +1982,9 @@ export class StorageSyncer {
     }
   }
 
-  private applyServerState(e: StorageEntry) {
+  private recordServerState(e: StorageEntry) {
     this.unrestoredLS.delete(e.key);
     this.unrestoredIDB.delete(e.key);
-    this.clearDirty(e.key);
     const prev = this.server.get(e.key);
     if (prev) this.serverBytes -= prev.bytes ?? utf8ByteLength(prev.value);
     if (e.deleted) {
@@ -1820,13 +2000,62 @@ export class StorageSyncer {
     this.persistMeta();
   }
 
+  private applyServerState(e: StorageEntry) {
+    this.recordServerState(e);
+    this.clearDirty(e.key);
+  }
+
+  private requestRescanFor(keys: string[]) {
+    let needLSCheck = false;
+    let needIDBCheck = false;
+    for (const key of keys) {
+      if (key.startsWith(LS_PREFIX)) {
+        this.pendingLSKeys.add(key.slice(LS_PREFIX.length));
+        needLSCheck = true;
+      } else if (key.startsWith(IDB_PREFIX) || key.startsWith(IDB_META_PREFIX)) {
+        this.idbFullScanNeeded = true;
+        needIDBCheck = true;
+      }
+    }
+    if (needLSCheck) {
+      this.lsScanRequested = true;
+      if (this.started && !this.isHidden()) this.scheduleLocalStorage(120);
+    }
+    if (needIDBCheck && this.started && this.idbReady && !this.isHidden()) {
+      this.scheduleIDBPoll(250);
+    }
+  }
+
   private async push(changes: Change[]) {
     if (!changes.length || this.pushing) return;
-    const batch = changes.slice(0, MAX_CHANGES_PER_PUSH);
+    const ordered = orderChanges(changes);
+    const stamps = new Map<string, number>();
+    for (const change of ordered) stamps.set(change.key, this.mutationStamp(change.key));
     this.beginPersistBatch();
-    for (const change of batch) this.markDirty(change.key, change.base_version);
+    for (const change of ordered) this.markDirty(change.key, change.base_version);
     this.endPersistBatch();
     this.pushing = true;
+    try {
+      const retryChanges: Change[] = [];
+      const pending = ordered;
+      for (let offset = 0; offset < pending.length; offset += MAX_CHANGES_PER_PUSH) {
+        const batch = pending.slice(offset, offset + MAX_CHANGES_PER_PUSH);
+        const result = await this.pushBatch(batch, stamps);
+        if (result.retries.length) retryChanges.push(...result.retries);
+        if (!result.ok) break;
+      }
+      if (retryChanges.length) {
+        const retry = retryChanges;
+        setTimeout(() => void this.push(retry), 0);
+      }
+    } finally {
+      this.pushing = false;
+      this.wakeIdleWaiters();
+    }
+  }
+
+  private async pushBatch(batch: Change[], stamps: Map<string, number>): Promise<{ ok: boolean; retries: Change[] }> {
+    const retries: Change[] = [];
     try {
       const body = JSON.stringify({ changes: batch });
       const init: RequestInit = {
@@ -1850,21 +2079,44 @@ export class StorageSyncer {
         } else if (res.status >= 400) {
           this.warn(`插件存储同步失败（HTTP ${res.status}），将在稍后重试`);
         }
-        return;
+        return { ok: false, retries };
       }
       this.lastError = "";
       this.lastSyncedAt = Date.now();
       const data = (await res.json()) as { applied?: StorageEntry[]; conflicts?: StorageEntry[] };
       this.beginPersistBatch();
       try {
-        for (const e of data.applied || []) this.applyServerState(e);
+        const batchByKey = new Map(batch.map((c) => [c.key, c]));
+        const changedSince = (localChange: Change | undefined): boolean => {
+          if (!localChange) return false;
+          const stamp = stamps.get(localChange.key) ?? 0;
+          return this.localChangedSince(localChange, stamp);
+        };
+        for (const e of data.applied || []) {
+          const localChange = batchByKey.get(e.key);
+          if (localChange && changedSince(localChange)) {
+            // The server accepted the old copy while the game kept writing.
+            // Keep the newer local value and push it on top of the new version.
+            this.recordServerState(e);
+            this.markDirty(e.key, e.version);
+            this.requestRescanFor([e.key]);
+            continue;
+          }
+          this.applyServerState(e);
+        }
         let conflictCount = 0;
         let overrideCount = 0;
-        let retryChanges: Change[] | null = null;
-        const batchByKey = new Map(batch.map((c) => [c.key, c]));
         for (const e of data.conflicts || []) {
           conflictCount++;
           const localChange = batchByKey.get(e.key);
+          if (localChange && changedSince(localChange)) {
+            // Local value changed again after this conflict snapshot; keep the
+            // original base so the next push re-surfaces the conflict with the
+            // latest local value instead of overwriting it.
+            this.recordServerState(e);
+            this.requestRescanFor([e.key]);
+            continue;
+          }
           let override = false;
           if (this.onConflict && localChange) {
             try {
@@ -1878,10 +2130,14 @@ export class StorageSyncer {
               override = false;
             }
           }
+          if (localChange && changedSince(localChange)) {
+            this.recordServerState(e);
+            this.requestRescanFor([e.key]);
+            continue;
+          }
           if (override && localChange) {
             overrideCount++;
-            if (!retryChanges) retryChanges = [];
-            retryChanges.push({ key: e.key, value: localChange.value, base_version: e.version });
+            retries.push({ key: e.key, value: localChange.value, base_version: e.version });
             this.markDirty(e.key, e.version);
             continue;
           }
@@ -1903,22 +2159,17 @@ export class StorageSyncer {
             this.warn(`插件存储有 ${conflictCount} 个键与云端冲突，其中 ${overrideCount} 个将用本地版本覆盖`);
           }
           if (overrideCount < conflictCount) {
-            this.warn(`插件存储有 ${conflictCount - overrideCount} 个键与云端冲突，已采用云端版本`);
+            this.warn(`插件存储有 ${conflictCount} 个键与云端冲突，已采用云端版本`);
           }
         }
-        if (retryChanges && retryChanges.length) {
-          const retry = retryChanges;
-          setTimeout(() => void this.push(retry), 0);
-        }
+        return { ok: true, retries };
       } finally {
         this.endPersistBatch();
       }
     } catch {
       this.lastError = "network";
       /* retry on next poll */
-    } finally {
-      this.pushing = false;
-      this.wakeIdleWaiters();
+      return { ok: false, retries };
     }
   }
 
