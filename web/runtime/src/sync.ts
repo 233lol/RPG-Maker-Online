@@ -211,6 +211,7 @@ export class Syncer {
   private tabId = Math.random().toString(36).slice(2);
   private peerChanged = false;
   private paused = false;
+  private discarding = false;
   private progress: { name: string; sent: number; total: number } | null = null;
   private lockName = "";
   private touchedSinceStart = new Set<string>();
@@ -318,6 +319,7 @@ export class Syncer {
   }
 
   private syncConflictState() {
+    if (this.state === "auth") return;
     const c = this.conflicts[0];
     if (c) this.setState("conflict", this.conflictMessage(c));
   }
@@ -463,8 +465,11 @@ export class Syncer {
 
   /** Called by VirtualFS for each save-directory mutation. */
   markDirty(name: string) {
+    if (this.discarding) return;
     this.touchedSinceStart.add(name);
     if (!this.vfs.isLazySave(name)) this.lazyNames.delete(name);
+    const conflict = this.conflicts.find((c) => c.name === name);
+    if (conflict) conflict.local = this.vfs.files.get(name) ?? null;
     this.invalidateOps(name);
     this.writeJournal(name);
     if (this.state === "auth") {
@@ -497,6 +502,7 @@ export class Syncer {
 
   /** Resolve a conflict by overwriting the server with the local version. */
   resolveOverwrite() {
+    if (this.state === "auth") return;
     const c = this.conflicts.shift();
     if (!c) return;
     this.conflicted.delete(c.name);
@@ -510,6 +516,7 @@ export class Syncer {
 
   /** Resolve every queued conflict by overwriting the cloud with local copies. */
   resolveOverwriteAll() {
+    if (this.state === "auth") return;
     const list = this.conflicts.splice(0, this.conflicts.length);
     if (!list.length) return;
     for (const c of list) {
@@ -530,10 +537,12 @@ export class Syncer {
   async resolveUseServerAll(): Promise<boolean> {
     if (!this.conflicts.length) return true;
     const pending = this.conflicts.slice();
-    const resolved: { c: ConflictInfo; bytes: Uint8Array | null; version: number }[] = [];
+    const resolved: { c: ConflictInfo; localBefore: Uint8Array | null; bytes: Uint8Array | null; version: number }[] = [];
+    let blocked = false;
     for (const c of pending) {
+      const localBefore = this.vfs.files.get(c.name) ?? null;
       if (c.serverDeleted) {
-        resolved.push({ c, bytes: null, version: c.serverVersion });
+        resolved.push({ c, localBefore, bytes: null, version: c.serverVersion });
         continue;
       }
       let fetched: { bytes: Uint8Array; version: number | null } | null;
@@ -544,18 +553,28 @@ export class Syncer {
         return false;
       }
       if ((this.state as SyncState) === "auth") return false;
+      if (!this.sameLocal(c.name, localBefore)) {
+        blocked = true;
+        continue;
+      }
       if (!fetched) {
         // The cloud file was deleted after the conflict was recorded.
-        resolved.push({ c, bytes: null, version: c.serverVersion });
+        resolved.push({ c, localBefore, bytes: null, version: c.serverVersion });
         continue;
       }
       resolved.push({
         c,
+        localBefore,
         bytes: fetched.bytes,
         version: Number(fetched.version ?? c.serverVersion) || c.serverVersion,
       });
     }
     for (const r of resolved) {
+      if (!this.conflicts.includes(r.c)) continue;
+      if (!this.sameLocal(r.c.name, r.localBefore)) {
+        blocked = true;
+        continue;
+      }
       const idx = this.conflicts.indexOf(r.c);
       if (idx >= 0) this.conflicts.splice(idx, 1);
       this.conflicted.delete(r.c.name);
@@ -578,7 +597,13 @@ export class Syncer {
     else this.setState("synced");
     this.emit();
     if (this.pendingOps().length) this.schedule(0);
-    return true;
+    return !blocked;
+  }
+
+  private sameLocal(name: string, before: Uint8Array | null): boolean {
+    const current = this.vfs.files.get(name) ?? null;
+    if (before === null || current === null) return before === current;
+    return bytesEqual(current, before);
   }
 
   /**
@@ -587,34 +612,37 @@ export class Syncer {
    * recovery cannot re-apply the discarded writes after the reload.
    */
   async discardPending(): Promise<void> {
-    try {
-      const keys: string[] = [];
-      for (let i = 0; i < localStorage.length; i++) {
-        const k = localStorage.key(i);
-        if (k && (k.startsWith(LS_PREFIX) || k.startsWith(LS_PENDING_IDB_PREFIX))) keys.push(k);
+    this.discarding = true;
+    await this.enqueueJournal(async () => {
+      try {
+        const keys: string[] = [];
+        for (let i = 0; i < localStorage.length; i++) {
+          const k = localStorage.key(i);
+          if (k && (k.startsWith(LS_PREFIX) || k.startsWith(LS_PENDING_IDB_PREFIX))) keys.push(k);
+        }
+        for (const k of keys) localStorage.removeItem(k);
+      } catch {
+        /* localStorage unavailable */
       }
-      for (const k of keys) localStorage.removeItem(k);
-    } catch {
-      /* localStorage unavailable */
-    }
-    try {
-      const db = await journalDB();
-      if (db) {
-        await new Promise<void>((resolve) => {
-          try {
-            const tx = db.transaction(IDB_STORE, "readwrite");
-            tx.objectStore(IDB_STORE).clear();
-            tx.oncomplete = () => resolve();
-            tx.onerror = () => resolve();
-            tx.onabort = () => resolve();
-          } catch {
-            resolve();
-          }
-        });
+      try {
+        const db = await journalDB();
+        if (db) {
+          await new Promise<void>((resolve) => {
+            try {
+              const tx = db.transaction(IDB_STORE, "readwrite");
+              tx.objectStore(IDB_STORE).clear();
+              tx.oncomplete = () => resolve();
+              tx.onerror = () => resolve();
+              tx.onabort = () => resolve();
+            } catch {
+              resolve();
+            }
+          });
+        }
+      } catch {
+        /* IndexedDB unavailable */
       }
-    } catch {
-      /* IndexedDB unavailable */
-    }
+    });
   }
 
   private hasLocalChange(name: string): boolean {
@@ -818,6 +846,7 @@ export class Syncer {
   }
 
   private writeJournal(name: string): Promise<void> {
+    if (this.discarding) return Promise.resolve();
     const local = this.vfs.files.get(name);
     const baseVersion = this.synced.get(name)?.version ?? 0;
     const rec: JournalRecord = { name, deleted: !local, baseVersion, savedAt: nextJournalStamp() };
@@ -1011,6 +1040,12 @@ export class Syncer {
     if (recs) {
       for (const rec of recs) {
         if (!rec || typeof rec.name !== "string") continue;
+        if (this.touchedSinceStart.has(rec.name)) {
+          // A newer write occurred while IndexedDB was opening; its journal
+          // write is authoritative and must not be replaced or cleaned up by
+          // the older recovered snapshot.
+          continue;
+        }
         const pendingLocal = this.deferredLocalJournal.get(rec.name);
         if (pendingLocal || pendingNames.has(rec.name)) {
           handledPending.add(rec.name);
@@ -1019,6 +1054,9 @@ export class Syncer {
           if (pendingLocal && localStamp >= idbStamp) {
             this.clearPendingMarker(rec.name);
             this.applyRecovered(pendingLocal.rec, pendingLocal.bytes);
+            void this.enqueueJournal(async () => {
+              await idbDelete(rec.name);
+            });
           } else {
             try {
               localStorage.removeItem(LS_PREFIX + rec.name);
@@ -1026,7 +1064,6 @@ export class Syncer {
               /* ignore */
             }
             this.clearPendingMarker(rec.name);
-            if (this.touchedSinceStart.has(rec.name)) continue;
             const bytes = rec.deleted ? null : new Uint8Array(rec.bytes || new ArrayBuffer(0));
             this.applyRecovered(rec, bytes);
           }
@@ -1035,7 +1072,6 @@ export class Syncer {
         if (localNames.has(rec.name)) continue;
         // Never overwrite a save the game modified after startup began; the newer
         // writeJournal call is already queued and will persist the current bytes.
-        if (this.touchedSinceStart.has(rec.name)) continue;
         const bytes = rec.deleted ? null : new Uint8Array(rec.bytes || new ArrayBuffer(0));
         this.applyRecovered(rec, bytes);
       }
@@ -1213,6 +1249,7 @@ export class Syncer {
       this.forceOps.delete(op.name);
       if (op.kind === "put" && !info.deleted) {
         const merged = await this.tryAutoMergeWithServer(op.name, info.version || 0);
+        if ((this.state as SyncState) === "auth") return false;
         if (merged) {
           this.synced.set(op.name, { version: merged.serverVersion, bytes: merged.serverBytes, deleted: false });
           this.vfs.setLocalFile(op.name, merged.mergedBytes);
@@ -1376,7 +1413,7 @@ export class Syncer {
       });
       if (chunkRes.status === 409) {
         const j = (await chunkRes.json().catch(() => ({}))) as { received?: number; code?: string };
-        if (typeof j.received === "number" && j.received >= 0 && j.received <= data.length) {
+        if (typeof j.received === "number" && j.received > offset && j.received <= data.length) {
           offset = j.received;
           continue;
         }
@@ -1417,7 +1454,10 @@ export class Syncer {
     } catch {
       return null;
     }
+    if ((this.state as SyncState) === "auth") return null;
     if (!fetched || !fetched.bytes.length) return null;
+    // The game may have saved again while the server copy was being fetched.
+    if (!this.sameLocal(name, localBytes)) return null;
     const serverBytes = fetched.bytes;
     const serverVersion = fetched.version ?? serverVersionHint;
     if (!serverVersion) return null;
@@ -1433,7 +1473,9 @@ export class Syncer {
    */
   async resolveMergedConflict(): Promise<boolean> {
     const c = this.conflicts[0];
-    if (!c || !c.local || c.serverDeleted) return false;
+    if (!c || c.serverDeleted || this.state === "auth") return false;
+    const localBytes = this.vfs.files.get(c.name) ?? null;
+    if (!localBytes) return false;
     const base = c.base || this.synced.get(c.name)?.bytes || null;
     if (!base || !base.length) return false;
     let fetched: { bytes: Uint8Array; version: number | null } | null;
@@ -1442,13 +1484,21 @@ export class Syncer {
     } catch {
       return false;
     }
+    if ((this.state as SyncState) === "auth") return false;
     if (!fetched || !fetched.bytes.length) return false;
+    if (this.conflicts[0] !== c || !this.conflicted.has(c.name)) return false;
+    if (!this.sameLocal(c.name, localBytes)) {
+      c.local = this.vfs.files.get(c.name) ?? null;
+      this.emit();
+      return false;
+    }
     const serverVersion = Number(fetched.version ?? c.serverVersion) || 0;
-    const merged = mergeSaveThreeWay(base, c.local, fetched.bytes);
+    const merged = mergeSaveThreeWay(base, localBytes, fetched.bytes);
     if (!merged) return false;
     this.synced.set(c.name, { version: serverVersion, bytes: fetched.bytes, deleted: false });
     this.vfs.setLocalFile(c.name, merged);
-    this.conflicts.shift();
+    const idx = this.conflicts.indexOf(c);
+    if (idx >= 0) this.conflicts.splice(idx, 1);
     this.conflicted.delete(c.name);
     this.forceOps.set(c.name, serverVersion);
     this.writeJournal(c.name);

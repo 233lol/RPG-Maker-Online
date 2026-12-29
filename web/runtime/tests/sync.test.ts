@@ -885,6 +885,54 @@ test("IndexedDB journal recovery does not overwrite saves modified after start",
   }
 });
 
+test("pending IDB recovery does not overwrite saves modified during recovery", async () => {
+  const idb = installFakeIndexedDB();
+  const store = installLocalStorage();
+  const prefix = "__rmo_journal_v1__:";
+  const pending = "__rmo_journal_pending_idb__:";
+  const b64 = (arr: number[]) => Buffer.from(arr).toString("base64");
+  try {
+    const initial = [{ name: "race.rpgsave", version: 1, bytes: new Uint8Array([1]) }];
+    const seedVfs = new VirtualFS("/rpg", "/rpg/www", initial, () => null);
+    const seedSyncer = new Syncer({ apiBase: "/_rmo/api" }, seedVfs, initial, []);
+    seedVfs.writeFileBytes("/rpg/www/save/seed.rpgsave", new Uint8Array([1]));
+    await (seedSyncer as any).writeJournal("seed.rpgsave");
+    await tick();
+    const entries = idb.entries();
+    entries.clear();
+    store.clear();
+    // Newer pending LS fallback and an older IDB record would overwrite a fresh
+    // game save if recovery ignored touched-since-start.
+    store.set(
+      prefix + "race.rpgsave",
+      JSON.stringify({ name: "race.rpgsave", deleted: false, baseVersion: 1, data: b64([5]), savedAt: 30 })
+    );
+    store.set(pending + "race.rpgsave", "30");
+    entries.set("race.rpgsave", {
+      name: "race.rpgsave",
+      deleted: false,
+      baseVersion: 1,
+      bytes: new Uint8Array([9]).buffer,
+      savedAt: 20,
+    });
+    const vfs = new VirtualFS("/rpg", "/rpg/www", initial, () => null);
+    const syncer = new Syncer({ apiBase: "/_rmo/api" }, vfs, initial, []);
+    syncer.setPaused(true);
+    syncer.start();
+    vfs.writeFileBytes("/rpg/www/save/race.rpgsave", new Uint8Array([7, 7, 7]));
+    syncer.markDirty("race.rpgsave");
+    await syncer.whenRecovered();
+    await tick(10);
+    assert.deepEqual(Array.from(vfs.readFileBytes("/rpg/www/save/race.rpgsave") || []), [7, 7, 7]);
+    const journal = JSON.parse(store.get(prefix + "race.rpgsave") || "null");
+    assert.deepEqual(Array.from(Buffer.from(journal.data, "base64")), [7, 7, 7]);
+    assert.equal(entries.has("race.rpgsave"), false);
+  } finally {
+    await tick();
+    idb.uninstall();
+  }
+});
+
 test("pending IDB markers prefer the newer journal over a stale local fallback", async () => {
   const idb = installFakeIndexedDB();
   const store = installLocalStorage();
@@ -1500,6 +1548,105 @@ test("chunked upload failures surface invalid sessions, stalls and conflicts", a
       clearTimeout((syncer as any).timer);
       (syncer as any).timer = null;
     }
+  } finally {
+    if (prevFetch === undefined) delete (globalThis as any).fetch;
+    else (globalThis as any).fetch = prevFetch;
+  }
+});
+
+test("auth failure during conflict auto-merge keeps auth state", async () => {
+  const prevFetch = (globalThis as any).fetch;
+  try {
+    (globalThis as any).fetch = async (_url: string, init: any = {}) => {
+      if (init.method === "PUT") return fakeResponse(409, { version: 2, deleted: false });
+      if (init.method === "GET") return fakeResponse(401, {});
+      return fakeResponse(404, {});
+    };
+    const enc = (s: string) => new TextEncoder().encode(s);
+    const initial = [{ name: "a.rpgsave", version: 1, bytes: enc("a\nb\nc\n") }];
+    const vfs = new VirtualFS("/rpg", "/rpg/www", initial, () => null);
+    const syncer = new Syncer({ apiBase: "/_rmo/api" }, vfs, initial, []);
+    vfs.writeFileBytes("/rpg/www/save/a.rpgsave", enc("a\nb\nc\nL\n"));
+    await (syncer as any).run();
+    const snap = syncer.snapshot();
+    assert.equal(snap.state, "auth");
+    assert.equal(snap.conflictCount, 0);
+    if ((syncer as any).timer !== null) clearTimeout((syncer as any).timer);
+  } finally {
+    if (prevFetch === undefined) delete (globalThis as any).fetch;
+    else (globalThis as any).fetch = prevFetch;
+  }
+});
+
+test("conflict snapshot tracks local saves and async merge does not clobber them", async () => {
+  const prevFetch = (globalThis as any).fetch;
+  try {
+    const enc = (s: string) => new TextEncoder().encode(s);
+    const initial = [{ name: "a.rpgsave", version: 1, bytes: enc("a\nb\nc\n") }];
+    const vfs = new VirtualFS("/rpg", "/rpg/www", initial, () => null);
+    const syncer = new Syncer({ apiBase: "/_rmo/api" }, vfs, initial, []);
+    (globalThis as any).fetch = async (_url: string, init: any = {}) => {
+      if (init.method === "PUT") return fakeResponse(409, { version: 2, deleted: false });
+      return fakeResponse(404, {});
+    };
+    vfs.writeFileBytes("/rpg/www/save/a.rpgsave", enc("a\nb\nc\nL\n"));
+    await (syncer as any).run();
+    assert.equal(syncer.snapshot().state, "conflict");
+    assert.equal(new TextDecoder().decode(syncer.snapshot().conflict!.local!), "a\nb\nc\nL\n");
+
+    // Game saves again while the conflict modal is open.
+    vfs.writeFileBytes("/rpg/www/save/a.rpgsave", enc("a\nb\nc\nNEW\n"));
+    syncer.markDirty("a.rpgsave");
+    assert.equal(new TextDecoder().decode(syncer.snapshot().conflict!.local!), "a\nb\nc\nNEW\n");
+    if ((syncer as any).timer !== null) {
+      clearTimeout((syncer as any).timer);
+      (syncer as any).timer = null;
+    }
+
+    let releaseGet: ((res: any) => void) | null = null;
+    (globalThis as any).fetch = async (_url: string, init: any = {}) => {
+      if (init.method === "GET" || !init.method) {
+        return await new Promise((resolve) => {
+          releaseGet = resolve;
+        });
+      }
+      return fakeResponse(404, {});
+    };
+    const pending = syncer.resolveMergedConflict();
+    await tick(0);
+    assert.ok(releaseGet);
+    // Save once more while the cloud copy is being downloaded for merging.
+    vfs.writeFileBytes("/rpg/www/save/a.rpgsave", enc("a\nb\nc\nLATEST\n"));
+    syncer.markDirty("a.rpgsave");
+    releaseGet!(fakeResponse(200, enc("S\na\nb\nc\n"), { "X-RMO-Version": "3" }));
+    assert.equal(await pending, false);
+    assert.equal(new TextDecoder().decode(vfs.readFileBytes("/rpg/www/save/a.rpgsave")!), "a\nb\nc\nLATEST\n");
+    if ((syncer as any).timer !== null) clearTimeout((syncer as any).timer);
+  } finally {
+    if (prevFetch === undefined) delete (globalThis as any).fetch;
+    else (globalThis as any).fetch = prevFetch;
+  }
+});
+
+test("chunk upload 409 without offset progress stops instead of looping", async () => {
+  const prevFetch = (globalThis as any).fetch;
+  try {
+    let chunks = 0;
+    (globalThis as any).fetch = async (url: string) => {
+      if (url.endsWith("/uploads")) return fakeResponse(200, { id: "up", received: 0 });
+      if (url.includes("/uploads/")) {
+        chunks++;
+        return fakeResponse(409, { received: 0 });
+      }
+      return fakeResponse(404, {});
+    };
+    const vfs = new VirtualFS("/rpg", "/rpg/www", [], () => null);
+    const syncer = new Syncer({ apiBase: "/_rmo/api" }, vfs, [], []);
+    vfs.writeFileBytes("/rpg/www/save/big.rpgsave", new Uint8Array(520 * 1024));
+    await (syncer as any).run();
+    assert.equal(chunks, 1);
+    assert.equal(syncer.snapshot().state, "conflict");
+    if ((syncer as any).timer !== null) clearTimeout((syncer as any).timer);
   } finally {
     if (prevFetch === undefined) delete (globalThis as any).fetch;
     else (globalThis as any).fetch = prevFetch;
