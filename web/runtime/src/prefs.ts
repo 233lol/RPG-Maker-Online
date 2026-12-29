@@ -43,6 +43,7 @@ export interface RuntimePrefs {
   touchOpacity?: TouchOpacity;
   touchPadMode?: TouchPadMode;
   touchVibration?: boolean;
+  pixelated?: boolean;
   hideStatus?: boolean;
   hideGear?: boolean;
   showDebugKeys?: boolean;
@@ -97,6 +98,7 @@ export function normalizePrefs(input: any): RuntimePrefs {
   if (raw.touchOpacity === "low" || raw.touchOpacity === "normal" || raw.touchOpacity === "high") out.touchOpacity = raw.touchOpacity;
   if (raw.touchPadMode === "buttons" || raw.touchPadMode === "joystick") out.touchPadMode = raw.touchPadMode;
   if (typeof raw.touchVibration === "boolean") out.touchVibration = raw.touchVibration;
+  if (typeof raw.pixelated === "boolean") out.pixelated = raw.pixelated;
   if (typeof raw.hideStatus === "boolean") out.hideStatus = raw.hideStatus;
   if (typeof raw.hideGear === "boolean") out.hideGear = raw.hideGear;
   if (typeof raw.showDebugKeys === "boolean") out.showDebugKeys = raw.showDebugKeys;

@@ -151,6 +151,7 @@ export const zh_tw: Record<MessageKey, string> = {
   "D-pad style": "方向鍵樣式",
   "Four buttons": "四向按鈕",
   "Virtual joystick": "虛擬搖桿",
+  "Pixelated scaling (pixel-art games)": "像素化縮放（像素風遊戲）",
   Pending: "待上傳",
   "Plugin storage": "外掛儲存",
   "Plugin storage cleared": "已清除外掛儲存",

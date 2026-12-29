@@ -26,6 +26,7 @@ import { installAndroidAudioExtensionFix } from "./audio_compat";
 import { findRuntimeParentWindow, installShimsFromParentWindow } from "./child_shims";
 import { assetCacheVersion, installGameAssetCache } from "./asset_cache";
 import { installMapPrefetch } from "./map_prefetch";
+import { applyPixelatedRendering } from "./display_opts";
 
 interface Boot {
   game: { id: number; key: string; name: string; engine: string };
@@ -572,6 +573,7 @@ function installRecoveryStartGate(ready: Promise<void>) {
       ui?.touch.applyScale(prefs.touchScale || "medium");
       ui?.touch.applyOpacity(prefs.touchOpacity || "normal");
       ui?.touch.applyPadMode(prefs.touchPadMode === "joystick" ? "joystick" : "buttons");
+      applyPixelatedRendering(document, !!prefs.pixelated);
       ui?.touch.applyVibration(prefs.touchVibration !== false);
       ui?.touch.applyButtonSizes(prefs.buttonSizes);
       ui?.touch.applyExtraKeys(prefs.extraKeys || []);

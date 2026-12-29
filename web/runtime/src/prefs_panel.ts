@@ -332,6 +332,7 @@ export class PrefsPanel {
     const scaleVal = p.touchScale || "medium";
     const opacityVal = p.touchOpacity || "normal";
     const touchVibrationVal = p.touchVibration !== false;
+    const pixelatedVal = !!p.pixelated;
     const hideStatusVal = !!p.hideStatus;
     const hideGearVal = !!p.hideGear;
     const debugKeysVal = !!p.showDebugKeys;
@@ -408,6 +409,9 @@ export class PrefsPanel {
       </div>
       <div class="row"><label for="rmo-pref-touch-vibration">${t("Touch vibration feedback")}</label>
         <input id="rmo-pref-touch-vibration" type="checkbox" data-field="touchVibration"${touchVibrationVal ? " checked" : ""} />
+      </div>
+      <div class="row"><label for="rmo-pref-pixelated">${t("Pixelated scaling (pixel-art games)")}</label>
+        <input id="rmo-pref-pixelated" type="checkbox" data-field="pixelated"${pixelatedVal ? " checked" : ""} />
       </div>
       <div class="row"><label for="rmo-pref-hide-status">${t("Hide sync status pill")}</label>
         <input id="rmo-pref-hide-status" type="checkbox" data-field="hideStatus"${hideStatusVal ? " checked" : ""} />
@@ -737,6 +741,7 @@ export class PrefsPanel {
         touchOpacity: "normal",
         touchPadMode: "buttons",
         touchVibration: true,
+        pixelated: false,
         hideStatus: false,
         hideGear: false,
         showDebugKeys: false,
@@ -823,6 +828,7 @@ export class PrefsPanel {
       const touchOpacity = (sel("touchOpacity") || "normal") as TouchOpacity;
       const touchPadMode = (sel("touchPadMode") === "joystick" ? "joystick" : "buttons") as TouchPadMode;
       const touchVibration = !!modal.querySelector<HTMLInputElement>('input[data-field="touchVibration"]')?.checked;
+      const pixelated = !!modal.querySelector<HTMLInputElement>('input[data-field="pixelated"]')?.checked;
       const hideStatus = !!modal.querySelector<HTMLInputElement>('input[data-field="hideStatus"]')?.checked;
       const hideGear = !!modal.querySelector<HTMLInputElement>('input[data-field="hideGear"]')?.checked;
       const showDebugKeys = !!modal.querySelector<HTMLInputElement>('input[data-field="showDebugKeys"]')?.checked;
@@ -869,6 +875,7 @@ export class PrefsPanel {
         touchOpacity,
         touchPadMode,
         touchVibration,
+        pixelated,
         hideStatus,
         hideGear,
         showDebugKeys,

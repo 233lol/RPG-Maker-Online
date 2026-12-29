@@ -154,6 +154,7 @@ export const ja: Record<MessageKey, string> = {
   "D-pad style": "方向パッドのスタイル",
   "Four buttons": "4方向ボタン",
   "Virtual joystick": "仮想スティック",
+  "Pixelated scaling (pixel-art games)": "ピクセル表示（ドット絵向け）",
   Pending: "同期待ち",
   "Plugin storage": "プラグインストレージ",
   "Plugin storage cleared": "プラグインストレージを消去しました",
