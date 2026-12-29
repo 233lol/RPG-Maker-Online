@@ -492,3 +492,29 @@ test("worker_threads.Worker runs worker modules with workerData and messages", a
     else (globalThis as any).window = prevWindow;
   }
 });
+
+test("nw process env, os.cpus and hrtime expose virtualized values", () => {
+  const prevWindow = (globalThis as any).window;
+  (globalThis as any).window = { innerWidth: 640, innerHeight: 480 };
+  try {
+    const vfs = new VirtualFS("/rpg", "/rpg/www", [], () => null);
+    const fs = createFS(vfs, () => {});
+    const { process, require } = installShims({ game: { name: "G" }, virtual: { root: "/rpg", webroot: "/rpg/www" } }, fs, {
+      quit() {},
+      warn() {},
+    });
+    assert.match(String(process.env.APPDATA), /\/rpg\/www\/cheat-settings\//);
+    assert.match(String(process.env.LOCALAPPDATA), /\/rpg\/www\/cheat-settings\//);
+    const os = require("os");
+    assert.ok(os.cpus().length >= 1);
+    const t0 = process.hrtime();
+    const delta = process.hrtime(t0);
+    assert.equal(delta[0] >= 0, true);
+    assert.equal(delta[1] >= 0, true);
+    const b0 = process.hrtime.bigint();
+    assert.ok(process.hrtime.bigint(b0) >= 0n);
+  } finally {
+    if (prevWindow === undefined) delete (globalThis as any).window;
+    else (globalThis as any).window = prevWindow;
+  }
+});

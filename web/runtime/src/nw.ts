@@ -876,6 +876,16 @@ export function installShims(boot: any, fsModule: any, hooks: ShimHooks): { nw: 
   });
   let cwdPath = String(boot?.virtual?.root || "/rpg");
   setPathCwd(cwdPath);
+  const virtualHome = String(boot?.virtual?.webroot || "/rpg/www").replace(/\/+$/, "") + "/cheat-settings/home";
+  const virtualEnv = {
+    NODE_ENV: "production",
+    HOME: virtualHome,
+    USERPROFILE: virtualHome,
+    APPDATA: virtualHome + "/AppData/Roaming",
+    LOCALAPPDATA: virtualHome + "/AppData/Local",
+    TEMP: virtualHome + "/Temp",
+    TMP: virtualHome + "/Temp",
+  };
   const processObj: any = {
     title: "browser",
     browser: false,
@@ -886,7 +896,7 @@ export function installShims(boot: any, fsModule: any, hooks: ShimHooks): { nw: 
     argv0: "nw",
     execArgv: [],
     execPath: "rmo-browser",
-    env: { NODE_ENV: "production" },
+    env: virtualEnv,
     pid: 1,
     ppid: 0,
     version: "v18.18.0",
@@ -975,11 +985,27 @@ export function installShims(boot: any, fsModule: any, hooks: ShimHooks): { nw: 
     cpuUsage: () => ({ user: 0, system: 0 }),
     resourceUsage: () => ({ maxRSS: 0, userCPUTime: 0, systemCPUTime: 0 }),
     hrtime: Object.assign(
-      (_prev?: [number, number]) => {
+      (prev?: [number, number]) => {
         const t = performance.now() / 1000;
-        return [Math.floor(t), Math.floor((t % 1) * 1e9)];
+        const nowSec = Math.floor(t);
+        const nowNs = Math.floor((t % 1) * 1e9);
+        if (Array.isArray(prev)) {
+          let s = nowSec - Number(prev[0] || 0);
+          let ns = nowNs - Number(prev[1] || 0);
+          if (ns < 0) {
+            s -= 1;
+            ns += 1e9;
+          }
+          return [s, ns];
+        }
+        return [nowSec, nowNs];
       },
-      { bigint: () => BigInt(Math.floor(performance.now() * 1e6)) }
+      {
+        bigint: (prev?: bigint) => {
+          const now = BigInt(Math.floor(performance.now() * 1e6));
+          return typeof prev === "bigint" ? now - prev : now;
+        },
+      }
     ),
     memoryUsage: () => ({ rss: 0, heapTotal: 0, heapUsed: 0, external: 0, arrayBuffers: 0 }),
     uptime: () => performance.now() / 1000,
@@ -995,8 +1021,13 @@ export function installShims(boot: any, fsModule: any, hooks: ShimHooks): { nw: 
     version: () => "10.0.19045",
     machine: () => "x86_64",
     tmpdir: () => "/tmp",
-    homedir: () => "/home/player",
-    cpus: () => [],
+    homedir: () => virtualHome,
+    cpus: () =>
+      Array.from({ length: 8 }, (_, i) => ({
+        model: "Virtual CPU " + (i + 1),
+        speed: 2400,
+        times: { user: 0, nice: 0, sys: 0, idle: 0, irq: 0 },
+      })),
     totalmem: () => 8 * 1024 ** 3,
     freemem: () => 4 * 1024 ** 3,
     hostname: () => "browser",
@@ -1005,7 +1036,7 @@ export function installShims(boot: any, fsModule: any, hooks: ShimHooks): { nw: 
     uptime: () => performance.now() / 1000,
     availableParallelism: () => 4,
     networkInterfaces: () => ({}),
-    userInfo: () => ({ username: "player", uid: 1000, gid: 1000, shell: null, homedir: "/home/player" }),
+    userInfo: () => ({ username: "player", uid: 1000, gid: 1000, shell: null, homedir: virtualHome }),
     constants: { signals: { SIGHUP: 1, SIGINT: 2, SIGQUIT: 3, SIGKILL: 9, SIGTERM: 15 } },
   };
   const utilTypes = {
