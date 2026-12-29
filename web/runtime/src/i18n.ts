@@ -144,10 +144,12 @@ export const en = {
   Paused: "Paused",
   "Offline · changes will sync when reconnected": "Offline · changes will sync when reconnected",
   "Use cloud versions for all ({count})": "Use cloud versions for all ({count})",
-  "Use the cloud version for all queued save conflicts? Local changes to these files will be dropped.": "Use the cloud version for all queued save conflicts? Local changes to these files will be dropped.",
+  "Use the cloud version for all queued save conflicts? Local changes to these files will be dropped.":
+    "Use the cloud version for all queued save conflicts? Local changes to these files will be dropped.",
   "Failed to fetch cloud versions; conflicts were kept": "Failed to fetch cloud versions; conflicts were kept",
   "Overwrite cloud with all local versions ({count})": "Overwrite cloud with all local versions ({count})",
-  "Overwrite the cloud save files with the local versions from this page?": "Overwrite the cloud save files with the local versions from this page?",
+  "Overwrite the cloud save files with the local versions from this page?":
+    "Overwrite the cloud save files with the local versions from this page?",
   "Runtime diagnostics": "Runtime diagnostics",
   "Copy diagnostics": "Copy diagnostics",
   "Copy failed — select the text manually": "Copy failed — select the text manually",
@@ -365,7 +367,8 @@ export const zh: Record<MessageKey, string> = {
   Paused: "已暂停",
   "Offline · changes will sync when reconnected": "离线 · 重新联网后会自动同步",
   "Use cloud versions for all ({count})": "全部采用云端版本（{count}）",
-  "Use the cloud version for all queued save conflicts? Local changes to these files will be dropped.": "所有排队的存档冲突都采用云端版本？这些文件的本地改动将被丢弃。",
+  "Use the cloud version for all queued save conflicts? Local changes to these files will be dropped.":
+    "所有排队的存档冲突都采用云端版本？这些文件的本地改动将被丢弃。",
   "Failed to fetch cloud versions; conflicts were kept": "获取云端版本失败，冲突已保留",
   "Overwrite cloud with all local versions ({count})": "用本地版本覆盖全部云端存档（{count}）",
   "Overwrite the cloud save files with the local versions from this page?": "用本页的本地版本覆盖全部云端存档吗？",

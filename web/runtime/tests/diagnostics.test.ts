@@ -116,7 +116,6 @@ test("FpsMeter computes frames per second", () => {
   assert.equal(meter.value, 0);
 });
 
-
 test("formatRuntimeDiagnostics combines metrics and environment", () => {
   const text = formatRuntimeDiagnostics(
     { version: "1.2.3", bootMs: 12, fps: 60, syncState: "synced" },

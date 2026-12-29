@@ -217,7 +217,6 @@ export class FpsMeter {
   }
 }
 
-
 export interface RuntimeDiagnosticsEnvironment {
   userAgent?: string;
   language?: string;

@@ -142,10 +142,12 @@ export const ja: Record<MessageKey, string> = {
   Paused: "一時停止中",
   "Offline · changes will sync when reconnected": "オフライン · 再接続時に自動同期します",
   "Use cloud versions for all ({count})": "すべてクラウド版を使用 ({count})",
-  "Use the cloud version for all queued save conflicts? Local changes to these files will be dropped.": "待機中のすべてのセーブ競合でクラウド版を使用しますか？これらのファイルのローカル変更は破棄されます。",
+  "Use the cloud version for all queued save conflicts? Local changes to these files will be dropped.":
+    "待機中のすべてのセーブ競合でクラウド版を使用しますか？これらのファイルのローカル変更は破棄されます。",
   "Failed to fetch cloud versions; conflicts were kept": "クラウド版を取得できませんでした。競合は保持されています",
   "Overwrite cloud with all local versions ({count})": "すべてローカル版でクラウドを上書き ({count})",
-  "Overwrite the cloud save files with the local versions from this page?": "このページのローカル版ですべてのクラウドセーブを上書きしますか？",
+  "Overwrite the cloud save files with the local versions from this page?":
+    "このページのローカル版ですべてのクラウドセーブを上書きしますか？",
   "Runtime diagnostics": "ランタイム診断",
   "Copy diagnostics": "診断情報をコピー",
   "Copy failed — select the text manually": "コピーできませんでした。テキストを手動で選択してください",

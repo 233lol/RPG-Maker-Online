@@ -382,7 +382,6 @@ test("VirtualFS cache limits and directory loader failures", () => {
   assert.equal(vfs.isDirectory("/rpg/www"), true);
 });
 
-
 test("asset cache limits adapt to low-memory devices and data-saver mode", () => {
   assert.deepEqual(defaultAssetCacheLimits(undefined, false), { maxBytes: 32 * 1024 * 1024, maxEntries: 1024 });
   assert.deepEqual(defaultAssetCacheLimits(8, false), { maxBytes: 32 * 1024 * 1024, maxEntries: 1024 });

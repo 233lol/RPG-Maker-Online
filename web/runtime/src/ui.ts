@@ -437,8 +437,7 @@ export class RuntimeUI {
   }
 
   update(snap: SyncSnapshot) {
-    const showOffline =
-      !this.isOnline && snap.state !== "auth" && snap.state !== "conflict" && snap.state !== "paused";
+    const showOffline = !this.isOnline && snap.state !== "auth" && snap.state !== "conflict" && snap.state !== "paused";
     const visualState = showOffline ? "offline" : snap.state;
     if (this.pill.dataset.state !== visualState) this.pill.dataset.state = visualState;
     let text = t("Cloud synced");
