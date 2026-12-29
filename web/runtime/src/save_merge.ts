@@ -3,15 +3,14 @@
 // non-overlapping edits. Supports generic UTF-8 line text and JSON values.
 
 function decodeText(bytes: Uint8Array): string | null {
-  let bad = 0;
-  const sample = Math.min(bytes.length, 4096);
-  for (let i = 0; i < sample; i++) {
+  // Scan the whole payload: binary data with a short text header must not be
+  // treated as text, and invalid UTF-8 must never be replaced and re-encoded.
+  for (let i = 0; i < bytes.length; i++) {
     const b = bytes[i];
-    if (b < 9 || (b > 13 && b < 32)) bad++;
+    if (b === 0 || (b < 32 && b !== 9 && b !== 10 && b !== 13)) return null;
   }
-  if (sample > 0 && bad > sample * 0.02) return null;
   try {
-    return new TextDecoder("utf-8", { fatal: false }).decode(bytes);
+    return new TextDecoder("utf-8", { fatal: true, ignoreBOM: true }).decode(bytes);
   } catch {
     return null;
   }
@@ -152,21 +151,64 @@ function deepEqualJson(a: any, b: any): boolean {
 const MISSING = Symbol("missing");
 type MergeVal = any | typeof MISSING;
 
+function hasOwn(obj: Record<string, any>, key: string): boolean {
+  return Object.prototype.hasOwnProperty.call(obj, key);
+}
+
+function setJsonKey(obj: Record<string, any>, key: string, value: any): void {
+  Object.defineProperty(obj, key, { value, enumerable: true, writable: true, configurable: true });
+}
+
+function hasUnsafeJsonNumbers(text: string): boolean {
+  let i = 0;
+  const n = text.length;
+  while (i < n) {
+    const c = text[i];
+    if (c === '"') {
+      i++;
+      while (i < n) {
+        if (text[i] === "\\") i += 2;
+        else if (text[i] === '"') {
+          i++;
+          break;
+        } else i++;
+      }
+      continue;
+    }
+    if (c === "-" || (c >= "0" && c <= "9")) {
+      let start = i;
+      i++;
+      while (i < n && /[0-9eE+.-]/.test(text[i])) i++;
+      const token = text.slice(start, i);
+      const value = Number(token);
+      if (!Number.isFinite(value)) return true;
+      if (Number.isInteger(value) && !Number.isSafeInteger(value)) return true;
+      continue;
+    }
+    i++;
+  }
+  return false;
+}
+
 function mergeJsonValue(base: MergeVal, local: MergeVal, server: MergeVal): { ok: boolean; value?: MergeVal } {
   if (deepEqualJson(local, server)) return { ok: true, value: local };
   if (deepEqualJson(local, base)) return { ok: true, value: server };
   if (deepEqualJson(server, base)) return { ok: true, value: local };
   if (isPlainObject(local) && isPlainObject(server)) {
-    const baseObj = isPlainObject(base) ? base : {};
+    if (base !== MISSING && !isPlainObject(base)) return { ok: false };
+    const baseObj: Record<string, any> | null = isPlainObject(base) ? base : null;
     const merged: Record<string, any> = {};
-    const keys = new Set([...Object.keys(baseObj), ...Object.keys(local), ...Object.keys(server)]);
+    const keys = new Set<string>();
+    if (baseObj) for (const k of Object.keys(baseObj)) keys.add(k);
+    for (const k of Object.keys(local)) keys.add(k);
+    for (const k of Object.keys(server)) keys.add(k);
     for (const key of keys) {
-      const b = key in baseObj ? baseObj[key] : MISSING;
-      const l = key in local ? local[key] : MISSING;
-      const s = key in server ? server[key] : MISSING;
+      const b = baseObj && hasOwn(baseObj, key) ? baseObj[key] : MISSING;
+      const l = hasOwn(local, key) ? local[key] : MISSING;
+      const s = hasOwn(server, key) ? server[key] : MISSING;
       const res = mergeJsonValue(b, l, s);
       if (!res.ok) return { ok: false };
-      if (res.value !== MISSING) merged[key] = res.value;
+      if (res.value !== MISSING) setJsonKey(merged, key, res.value);
     }
     return { ok: true, value: merged };
   }
@@ -176,6 +218,7 @@ function mergeJsonValue(base: MergeVal, local: MergeVal, server: MergeVal): { ok
 function mergeJson(baseText: string, localText: string, serverText: string): string | null {
   const trimAll = [baseText, localText, serverText].map((t) => t.trim());
   if (!trimAll.some((t) => t.startsWith("{") || t.startsWith("["))) return null;
+  if (hasUnsafeJsonNumbers(baseText) || hasUnsafeJsonNumbers(localText) || hasUnsafeJsonNumbers(serverText)) return null;
   let b: any, l: any, s: any;
   try {
     b = JSON.parse(baseText);

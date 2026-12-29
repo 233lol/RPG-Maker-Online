@@ -65,3 +65,33 @@ test("syncer auto-merges multi-hunk conflicts without user action", async () => 
   assert.equal(dec(vfs.readFileBytes("/rpg/www/save/multi.rpgsave")), "A\nb\nC\nd\nE\n");
   assert.equal(puts, 2);
 });
+
+test("three-way merge rejects binary payloads and unsafe JSON numbers", () => {
+  const bin = new Uint8Array([...enc("a\nb\n"), 0x80, 0xff]);
+  const local = new Uint8Array([...enc("A\nb\n"), 0x80, 0xff]);
+  const server = new Uint8Array([...enc("a\nb\nC\n"), 0x80, 0xff]);
+  assert.equal(mergeSaveThreeWay(bin, local, server), null);
+
+  const base = enc('{"id":1,"x":1}');
+  const localNum = enc('{"id":9007199254740993,"x":1}');
+  const serverNum = enc('{"id":1,"x":2}');
+  assert.equal(mergeSaveThreeWay(base, localNum, serverNum), null);
+});
+
+test("JSON merge preserves own prototype-like keys and rejects scalar-to-object hybrids", () => {
+  const base = enc('{"a":1,"__proto__":{"safe":true}}');
+  const local = enc('{"a":1,"__proto__":{"safe":true},"constructor":{"v":1}}');
+  const server = enc('{"a":1,"__proto__":{"safe":true},"toString":{"v":2}}');
+  const out = mergeSaveThreeWay(base, local, server);
+  assert.ok(out);
+  const parsed = JSON.parse(dec(out)!);
+  assert.equal(Object.getPrototypeOf(parsed), Object.prototype);
+  assert.deepEqual(parsed.constructor, { v: 1 });
+  assert.deepEqual(parsed.toString, { v: 2 });
+  assert.equal(Object.getOwnPropertyDescriptor(parsed, "__proto__")?.value?.safe, true);
+
+  const scalarBase = enc('{"v":1}');
+  const objLocal = enc('{"v":{"a":1}}');
+  const objServer = enc('{"v":{"b":2}}');
+  assert.equal(mergeSaveThreeWay(scalarBase, objLocal, objServer), null);
+});
