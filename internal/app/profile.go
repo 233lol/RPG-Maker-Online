@@ -46,6 +46,7 @@ type ProfileReview struct {
 type UserProfile struct {
 	ID              int64                 `json:"id"`
 	Username        string                `json:"username"`
+	DisplayName     string                `json:"display_name,omitempty"`
 	Role            string                `json:"role"`
 	Bio             string                `json:"bio"`
 	AvatarUpdatedAt int64                 `json:"avatar_updated_at,omitempty"`
@@ -59,8 +60,8 @@ type UserProfile struct {
 // BuildUserProfile assembles the public profile data of one user.
 func (s *Store) BuildUserProfile(userID int64) (UserProfile, error) {
 	var p UserProfile
-	err := s.rdb().QueryRow(`SELECT id,username,role,bio,avatar_updated_at,created_at FROM users WHERE id=?`, userID).
-		Scan(&p.ID, &p.Username, &p.Role, &p.Bio, &p.AvatarUpdatedAt, &p.CreatedAt)
+	err := s.rdb().QueryRow(`SELECT id,username,display_name,role,bio,avatar_updated_at,created_at FROM users WHERE id=?`, userID).
+		Scan(&p.ID, &p.Username, &p.DisplayName, &p.Role, &p.Bio, &p.AvatarUpdatedAt, &p.CreatedAt)
 	if errors.Is(err, sql.ErrNoRows) {
 		return p, errNotFound
 	}
@@ -173,23 +174,38 @@ func (a *App) handleMeProfile(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	var req struct {
-		Bio string `json:"bio"`
+		Bio         *string `json:"bio"`
+		DisplayName *string `json:"display_name"`
 	}
 	if err := readJSON(r, &req); err != nil {
 		writeError(w, 400, "请求格式错误")
 		return
 	}
-	bio := strings.TrimSpace(req.Bio)
-	if utf8.RuneCountInString(bio) > profileBioMaxRunes {
-		writeError(w, 400, "个人简介不能超过 500 个字符")
-		return
+	if req.Bio != nil {
+		bio := strings.TrimSpace(*req.Bio)
+		if utf8.RuneCountInString(bio) > profileBioMaxRunes {
+			writeError(w, 400, "个人简介不能超过 500 个字符")
+			return
+		}
+		if err := a.store.UpdateUserBio(u.ID, bio); err != nil {
+			writeError(w, 500, "保存个人简介失败")
+			return
+		}
+		u.Bio = bio
 	}
-	if err := a.store.UpdateUserBio(u.ID, bio); err != nil {
-		writeError(w, 500, "保存个人简介失败")
-		return
+	if req.DisplayName != nil {
+		name, msg := normalizeDisplayName(*req.DisplayName)
+		if msg != "" {
+			writeError(w, 400, msg)
+			return
+		}
+		if err := a.store.UpdateUserDisplayName(u.ID, name); err != nil {
+			writeError(w, 500, "保存显示名称失败")
+			return
+		}
+		u.DisplayName = name
 	}
-	u.Bio = bio
-	a.audit(r, &u, "", "profile_update", "更新个人简介")
+	a.audit(r, &u, "", "profile_update", "更新个人资料")
 	writeJSON(w, 200, map[string]any{"user": u})
 }
 

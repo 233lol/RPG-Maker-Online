@@ -107,6 +107,11 @@ var schemaMigrations = []schemaMigration{
 			`CREATE INDEX IF NOT EXISTS idx_game_collection_items_game ON game_collection_items(game_id)`,
 		})
 	}},
+	{Version: 9, Name: "user display names", Apply: func(s *Store, q sqlExecutor, pg bool) error {
+		return execMigrationStmts(q, pg, []string{
+			`ALTER TABLE users ADD COLUMN display_name TEXT NOT NULL DEFAULT ''`,
+		})
+	}},
 }
 
 // execMigrationStmts runs schema statements in order, translating DDL for

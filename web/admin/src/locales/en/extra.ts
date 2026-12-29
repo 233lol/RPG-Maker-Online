@@ -697,4 +697,5 @@ export const enExtra: Record<string, string> = {
   恢复快照文件失败: "Failed to restore snapshot file",
   快照中没有存档文件: "No save files in this snapshot",
   文件名: "File name",
+  "显示名称（可选，最多 50 个字符）": "Display name (optional, up to 50 characters)",
 };

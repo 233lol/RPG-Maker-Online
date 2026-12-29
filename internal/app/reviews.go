@@ -19,13 +19,14 @@ const (
 // GameReview is a player's rating and optional comment for a game. Each user
 // has at most one review per game; posting again updates it.
 type GameReview struct {
-	GameID    int64  `json:"game_id"`
-	UserID    int64  `json:"user_id"`
-	Username  string `json:"username,omitempty"`
-	Rating    int    `json:"rating"`
-	Comment   string `json:"comment"`
-	CreatedAt int64  `json:"created_at"`
-	UpdatedAt int64  `json:"updated_at"`
+	GameID      int64  `json:"game_id"`
+	UserID      int64  `json:"user_id"`
+	Username    string `json:"username,omitempty"`
+	DisplayName string `json:"display_name,omitempty"`
+	Rating      int    `json:"rating"`
+	Comment     string `json:"comment"`
+	CreatedAt   int64  `json:"created_at"`
+	UpdatedAt   int64  `json:"updated_at"`
 }
 
 // GameRatingStats is the aggregate rating shown on library cards/details.
@@ -75,10 +76,10 @@ func (s *Store) GetGameRatingStats(gameID int64) (GameRatingStats, error) {
 func (s *Store) GetUserReview(userID, gameID int64) (*GameReview, error) {
 	var r GameReview
 	err := s.rdb().QueryRow(`
-		SELECT r.game_id, r.user_id, COALESCE(u.username,''), r.rating, r.comment, r.created_at, r.updated_at
+		SELECT r.game_id, r.user_id, COALESCE(u.username,''), COALESCE(u.display_name,''), r.rating, r.comment, r.created_at, r.updated_at
 		FROM game_reviews r LEFT JOIN users u ON u.id=r.user_id
 		WHERE r.user_id=? AND r.game_id=?`, userID, gameID).
-		Scan(&r.GameID, &r.UserID, &r.Username, &r.Rating, &r.Comment, &r.CreatedAt, &r.UpdatedAt)
+		Scan(&r.GameID, &r.UserID, &r.Username, &r.DisplayName, &r.Rating, &r.Comment, &r.CreatedAt, &r.UpdatedAt)
 	if errors.Is(err, sql.ErrNoRows) {
 		return nil, nil
 	}
@@ -96,7 +97,7 @@ func (s *Store) ListGameReviews(gameID int64, limit int) ([]GameReview, error) {
 		limit = reviewListMax
 	}
 	rows, err := s.rdb().Query(`
-		SELECT r.game_id, r.user_id, COALESCE(u.username,''), r.rating, r.comment, r.created_at, r.updated_at
+		SELECT r.game_id, r.user_id, COALESCE(u.username,''), COALESCE(u.display_name,''), r.rating, r.comment, r.created_at, r.updated_at
 		FROM game_reviews r LEFT JOIN users u ON u.id=r.user_id
 		WHERE r.game_id=?
 		ORDER BY r.updated_at DESC, r.user_id ASC LIMIT ?`, gameID, limit)
@@ -107,7 +108,7 @@ func (s *Store) ListGameReviews(gameID int64, limit int) ([]GameReview, error) {
 	out := []GameReview{}
 	for rows.Next() {
 		var r GameReview
-		if err := rows.Scan(&r.GameID, &r.UserID, &r.Username, &r.Rating, &r.Comment, &r.CreatedAt, &r.UpdatedAt); err != nil {
+		if err := rows.Scan(&r.GameID, &r.UserID, &r.Username, &r.DisplayName, &r.Rating, &r.Comment, &r.CreatedAt, &r.UpdatedAt); err != nil {
 			return nil, err
 		}
 		out = append(out, r)

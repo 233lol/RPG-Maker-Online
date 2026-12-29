@@ -17,6 +17,7 @@ const loading = ref(true);
 const error = ref("");
 const editing = ref(false);
 const bioDraft = ref("");
+const displayNameDraft = ref("");
 const savingBio = ref(false);
 const failedIcons = ref<Record<number, boolean>>({});
 const avatarInput = ref<HTMLInputElement | null>(null);
@@ -24,7 +25,7 @@ const avatarUploading = ref(false);
 
 const isSelf = computed(() => auth.user?.id === userId);
 const roleLabel = computed(() => (profile.value?.role === "admin" ? t("管理员") : t("玩家")));
-const initial = computed(() => (profile.value?.username || "?").slice(0, 1).toUpperCase());
+const initial = computed(() => (profile.value?.display_name || profile.value?.username || "?").slice(0, 1).toUpperCase());
 
 async function load() {
   loading.value = true;
@@ -40,6 +41,7 @@ async function load() {
 
 function startEditBio() {
   bioDraft.value = profile.value?.bio || "";
+  displayNameDraft.value = profile.value?.display_name || "";
   editing.value = true;
 }
 
@@ -50,9 +52,18 @@ function cancelEditBio() {
 async function saveBio() {
   savingBio.value = true;
   try {
-    const res = await api<{ user: { bio: string } }>("/me/profile", { method: "PATCH", body: { bio: bioDraft.value } });
-    if (profile.value) profile.value.bio = res.user.bio;
-    if (auth.user) auth.user.bio = res.user.bio;
+    const res = await api<{ user: { bio: string; display_name?: string } }>("/me/profile", {
+      method: "PATCH",
+      body: { bio: bioDraft.value, display_name: displayNameDraft.value },
+    });
+    if (profile.value) {
+      profile.value.bio = res.user.bio;
+      profile.value.display_name = res.user.display_name || "";
+    }
+    if (auth.user) {
+      auth.user.bio = res.user.bio;
+      auth.user.display_name = res.user.display_name || "";
+    }
     editing.value = false;
     ElMessage.success(t("个人简介已保存"));
   } catch (e: any) {
@@ -170,7 +181,8 @@ onMounted(() => void load());
         </div>
         <div class="profile-main">
           <div class="profile-title">
-            <h2>{{ profile.username }}</h2>
+            <h2>{{ profile.display_name || profile.username }}</h2>
+            <span v-if="profile.display_name" class="profile-handle">@{{ profile.username }}</span>
             <span class="profile-role" :class="{ admin: profile.role === 'admin' }">{{ roleLabel }}</span>
             <span v-if="isSelf" class="profile-me">{{ t("这是你") }}</span>
           </div>
@@ -184,6 +196,14 @@ onMounted(() => void load());
             </el-button>
           </template>
           <template v-else>
+            <el-input
+              v-model="displayNameDraft"
+              maxlength="50"
+              show-word-limit
+              class="display-name-input"
+              :aria-label="t('显示名称')"
+              :placeholder="t('显示名称（可选，最多 50 个字符）')"
+            />
             <el-input
               v-model="bioDraft"
               type="textarea"
@@ -634,5 +654,13 @@ onMounted(() => void load());
   .profile-stats {
     grid-template-columns: repeat(2, minmax(0, 1fr));
   }
+}
+
+.profile-handle {
+  color: var(--faint);
+  font-size: 12.5px;
+}
+.display-name-input {
+  margin-bottom: 8px;
 }
 </style>

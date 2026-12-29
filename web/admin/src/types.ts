@@ -19,6 +19,7 @@ export interface User extends Partial<StorageUsage> {
   totp_enabled?: boolean;
   created_at: number;
   bio?: string;
+  display_name?: string;
   avatar_updated_at?: number;
 }
 
@@ -58,6 +59,7 @@ export interface ProfileReview {
 export interface UserProfile {
   id: number;
   username: string;
+  display_name?: string;
   role: string;
   bio: string;
   avatar_updated_at?: number;
@@ -196,6 +198,7 @@ export interface GameReview {
   game_id: number;
   user_id: number;
   username: string;
+  display_name?: string;
   rating: number;
   comment: string;
   created_at: number;

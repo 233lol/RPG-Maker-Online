@@ -142,6 +142,7 @@ type User struct {
 	Disabled        bool   `json:"disabled"`
 	QuotaBytes      int64  `json:"quota_bytes"`
 	Bio             string `json:"bio"`
+	DisplayName     string `json:"display_name,omitempty"`
 	TOTPEnabled     bool   `json:"totp_enabled"`
 	AvatarUpdatedAt int64  `json:"avatar_updated_at,omitempty"`
 	CreatedAt       int64  `json:"created_at"`
@@ -675,7 +676,7 @@ func (s *Store) CreateFirstAdmin(username, hash string) (User, error) {
 	return u, nil
 }
 
-const userCols = `id,username,password_hash,role,disabled,quota_bytes,totp_enabled,created_at,bio,avatar_updated_at`
+const userCols = `id,username,password_hash,role,disabled,quota_bytes,totp_enabled,created_at,bio,avatar_updated_at,display_name`
 
 func (s *Store) GetUserByUsername(username string) (User, error) {
 	return scanUser(s.rdb().QueryRow(`SELECT `+userCols+` FROM users WHERE LOWER(username)=LOWER(?)`, username))
@@ -688,7 +689,7 @@ func (s *Store) GetUser(id int64) (User, error) {
 func scanUser(row *sql.Row) (User, error) {
 	var u User
 	var disabled, totpEnabled int
-	err := row.Scan(&u.ID, &u.Username, &u.PasswordHash, &u.Role, &disabled, &u.QuotaBytes, &totpEnabled, &u.CreatedAt, &u.Bio, &u.AvatarUpdatedAt)
+	err := row.Scan(&u.ID, &u.Username, &u.PasswordHash, &u.Role, &disabled, &u.QuotaBytes, &totpEnabled, &u.CreatedAt, &u.Bio, &u.AvatarUpdatedAt, &u.DisplayName)
 	if errors.Is(err, sql.ErrNoRows) {
 		return u, errNotFound
 	}
@@ -727,7 +728,7 @@ func (s *Store) listUsersQuery(query string, args ...any) ([]User, error) {
 	for rows.Next() {
 		var u User
 		var disabled, totpEnabled int
-		if err := rows.Scan(&u.ID, &u.Username, &u.PasswordHash, &u.Role, &disabled, &u.QuotaBytes, &totpEnabled, &u.CreatedAt, &u.Bio, &u.AvatarUpdatedAt); err != nil {
+		if err := rows.Scan(&u.ID, &u.Username, &u.PasswordHash, &u.Role, &disabled, &u.QuotaBytes, &totpEnabled, &u.CreatedAt, &u.Bio, &u.AvatarUpdatedAt, &u.DisplayName); err != nil {
 			return nil, err
 		}
 		u.Disabled = disabled != 0
@@ -756,6 +757,16 @@ func (s *Store) UpdateUserBio(id int64, bio string) error {
 	_, err := s.db.Exec(`UPDATE users SET bio=? WHERE id=?`, bio, id)
 	if err == nil {
 		s.clearManagerSessionCache()
+	}
+	return err
+}
+
+// UpdateUserDisplayName stores the self-service display name.
+func (s *Store) UpdateUserDisplayName(id int64, name string) error {
+	_, err := s.db.Exec(`UPDATE users SET display_name=? WHERE id=?`, name, id)
+	if err == nil {
+		s.clearManagerSessionCache()
+		s.clearRuntimeSessionCache()
 	}
 	return err
 }

@@ -124,3 +124,36 @@ func TestUserProfileAndBio(t *testing.T) {
 		t.Fatalf("basic profile fields missing: %+v", other)
 	}
 }
+
+func TestUserDisplayNameUpdateAndProfile(t *testing.T) {
+	env := newTestEnv(t)
+	env.setupAndRegister()
+	hdr := map[string]string{"Origin": "http://localhost", "Content-Type": "application/json"}
+	res := env.request(http.MethodPatch, "localhost", "/api/v1/me/profile",
+		jsonBody(t, map[string]string{"display_name": "  冒险者小明  "}), []*http.Cookie{env.cookie}, hdr)
+	if res.StatusCode != 200 {
+		t.Fatalf("update display name status=%d body=%s", res.StatusCode, readBody(t, res))
+	}
+	var updated struct {
+		User User `json:"user"`
+	}
+	_ = json.NewDecoder(res.Body).Decode(&updated)
+	res.Body.Close()
+	if updated.User.DisplayName != "冒险者小明" {
+		t.Fatalf("display_name = %q", updated.User.DisplayName)
+	}
+	long := strings.Repeat("啊", displayNameMaxRunes+1)
+	res = env.request(http.MethodPatch, "localhost", "/api/v1/me/profile",
+		jsonBody(t, map[string]string{"display_name": long}), []*http.Cookie{env.cookie}, hdr)
+	if res.StatusCode != 400 {
+		t.Fatalf("long display name status=%d", res.StatusCode)
+	}
+	res.Body.Close()
+	res = env.request(http.MethodGet, "localhost", "/api/v1/users/1/profile", nil, []*http.Cookie{env.cookie}, nil)
+	var profile UserProfile
+	_ = json.NewDecoder(res.Body).Decode(&profile)
+	res.Body.Close()
+	if profile.DisplayName != "冒险者小明" {
+		t.Fatalf("profile display_name = %q", profile.DisplayName)
+	}
+}

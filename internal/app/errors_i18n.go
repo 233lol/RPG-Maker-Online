@@ -386,6 +386,8 @@ var errorTranslations = map[string]string{
 	`存储后端暂时不可用`:                               `Storage backend is temporarily unavailable`,
 	`存储后端类型创建后不能修改`:                           `Storage backend kind cannot be changed after creation`,
 	`不支持的存储后端类型`:                              `Unsupported storage backend kind`,
+	`显示名称不能超过 50 个字符`:                         "Display name must be 50 characters or fewer",
+	`保存显示名称失败`:                                "Failed to save display name",
 	`读取快照文件失败`:                                "Failed to read snapshot files",
 	`无效的存档文件名`:                                "Invalid save file name",
 	`快照中不存在该存档文件`:                             "Save file not found in snapshot",

@@ -41,6 +41,8 @@ const AccountTokensDialog = defineAsyncComponent(() => import("./components/acco
 const route = useRoute();
 const router = useRouter();
 const bare = computed(() => !!route.meta.bare);
+const selfName = computed(() => auth.user?.display_name || auth.user?.username || "");
+const selfInitial = computed(() => (selfName.value || "?").slice(0, 1).toUpperCase());
 type ElementLocale = typeof zhCn;
 const elLocale = shallowRef<ElementLocale>(zhCn);
 const elementLocales: Partial<Record<Locale, ElementLocale>> = { zh: zhCn };
@@ -468,9 +470,9 @@ watch(
                     :src="`/api/v1/users/${auth.user.id}/avatar?v=${auth.user.avatar_updated_at}`"
                     alt=""
                   />
-                  <template v-else>{{ auth.user?.username?.slice(0, 1).toUpperCase() }}</template>
+                  <template v-else>{{ selfInitial }}</template>
                 </span>
-                <span class="user-name">{{ auth.user?.username }}</span>
+                <span class="user-name">{{ selfName }}</span>
                 <span v-if="auth.user?.role === 'admin'" class="role-tag">{{ t("管理员") }}</span>
                 <el-icon class="account-caret"><ArrowDown /></el-icon>
               </button>
@@ -483,10 +485,11 @@ watch(
                         :src="`/api/v1/users/${auth.user.id}/avatar?v=${auth.user.avatar_updated_at}`"
                         alt=""
                       />
-                      <template v-else>{{ auth.user?.username?.slice(0, 1).toUpperCase() }}</template>
+                      <template v-else>{{ selfInitial }}</template>
                     </span>
                     <div class="account-menu-identity">
-                      <strong>{{ auth.user?.username }}</strong>
+                      <strong>{{ selfName }}</strong>
+                      <small v-if="auth.user?.display_name">@{{ auth.user?.username }} · </small>
                       <small>{{ auth.user?.role === "admin" ? t("管理员") : t("玩家") }}</small>
                     </div>
                   </div>
