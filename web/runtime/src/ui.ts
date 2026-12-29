@@ -23,6 +23,7 @@ const CSS = `
   transition: opacity .25s ease, background .2s ease, border-color .2s ease;
 }
 .pill .label { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.live { position: absolute; width: 1px; height: 1px; padding: 0; margin: -1px; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; border: 0; }
 .pill:hover { opacity: 1 !important; }
 :host([data-touch="1"]) .pill {
   top: calc(10px + env(safe-area-inset-top)); bottom: auto; right: calc(12px + env(safe-area-inset-right));
@@ -163,6 +164,7 @@ export class RuntimeUI {
   private syncer: Syncer;
   private managerUrl: string;
   private lastConflictKey = "";
+  private live: HTMLElement;
   private isOnline = typeof navigator === "undefined" || navigator.onLine !== false;
   private observedBody: HTMLElement | null = null;
   private domObserver: MutationObserver | null = null;
@@ -181,7 +183,8 @@ export class RuntimeUI {
 
     this.pill = document.createElement("div");
     this.pill.className = "pill";
-    this.pill.setAttribute("role", "status");
+    this.pill.setAttribute("role", "button");
+    this.pill.setAttribute("tabindex", "0");
     this.pill.title = t("Cloud save status");
     this.dot = document.createElement("span");
     this.dot.className = "dot";
@@ -195,7 +198,7 @@ export class RuntimeUI {
     this.backdrop.className = "backdrop";
     this.backdrop.setAttribute("role", "dialog");
     this.backdrop.setAttribute("aria-modal", "true");
-    this.backdrop.setAttribute("aria-label", t("Save sync conflict"));
+    this.backdrop.setAttribute("aria-labelledby", "rmo-conflict-title");
     this.modalBody = document.createElement("div");
     this.modalBody.className = "modal";
     this.backdrop.appendChild(this.modalBody);
@@ -208,6 +211,8 @@ export class RuntimeUI {
 
     this.audioHint = document.createElement("div");
     this.audioHint.className = "audio-hint";
+    this.audioHint.setAttribute("role", "status");
+    this.audioHint.setAttribute("aria-live", "polite");
     this.audioHint.textContent = t("Click anywhere to enable sound");
     this.root.appendChild(this.audioHint);
 
@@ -232,6 +237,18 @@ export class RuntimeUI {
       this.host.addEventListener(ev, (e) => e.stopPropagation());
     }
     this.pill.addEventListener("click", () => this.onPillClick());
+    this.pill.addEventListener("keydown", (e) => {
+      if (e.key !== "Enter" && e.key !== " ") return;
+      e.preventDefault();
+      e.stopPropagation();
+      this.onPillClick();
+    });
+    this.live = document.createElement("div");
+    this.live.className = "live";
+    this.live.setAttribute("role", "status");
+    this.live.setAttribute("aria-live", "polite");
+    this.live.setAttribute("aria-atomic", "true");
+    this.root.appendChild(this.live);
     const onConnectivityChange = () => {
       this.isOnline = typeof navigator === "undefined" || navigator.onLine !== false;
       this.update(this.syncer.snapshot());
@@ -444,7 +461,11 @@ export class RuntimeUI {
           : t("Save conflict · Click to resolve");
     else if (snap.state === "auth") text = t("Session expired · Return to manager");
     else if (snap.state === "paused") text = t("Sync paused · Click to resume");
-    if (this.label.textContent !== text) this.label.textContent = text;
+    if (this.label.textContent !== text) {
+      this.label.textContent = text;
+      this.live.textContent = text;
+      this.pill.setAttribute("aria-label", text);
+    }
     let title = showOffline ? t("Offline · changes will sync when reconnected") : snap.message || t("Cloud save status");
     if (snap.state === "syncing" && snap.pendingNames.length > 0) {
       const shown = snap.pendingNames.slice(0, 8).join(", ");
@@ -492,6 +513,7 @@ export class RuntimeUI {
     const body = this.modalBody;
     body.innerHTML = "";
     const h = document.createElement("h3");
+    h.id = "rmo-conflict-title";
     h.textContent = t("Save sync conflict") + (snap.conflictCount > 1 ? ` (${snap.conflictCount})` : "");
     const p1 = document.createElement("p");
     p1.textContent = t(

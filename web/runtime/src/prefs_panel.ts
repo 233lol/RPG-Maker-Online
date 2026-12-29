@@ -212,7 +212,7 @@ export class PrefsPanel {
     this.backdrop.className = "backdrop";
     this.backdrop.setAttribute("role", "dialog");
     this.backdrop.setAttribute("aria-modal", "true");
-    this.backdrop.setAttribute("aria-label", t("Runtime settings"));
+    this.backdrop.setAttribute("aria-labelledby", "rmo-prefs-title");
     this.root.appendChild(this.backdrop);
     gear.addEventListener("click", () => this.open());
 
@@ -360,17 +360,17 @@ export class PrefsPanel {
     modal.innerHTML = `
       <div class="modal-head">
         <div class="modal-title-row">
-          <h3>${t("Runtime settings")}</h3>
+          <h3 id="rmo-prefs-title">${t("Runtime settings")}</h3>
           <button type="button" class="modal-close" data-action="close-top" aria-label="${t("Close")}" title="${t("Close")}">×</button>
         </div>
         <div class="tabs" role="tablist" aria-label="${t("Settings categories")}">
-          <button type="button" class="tab active" role="tab" data-tab="general" aria-controls="tab-panel-general" aria-selected="true">${t("General")}</button>
-          <button type="button" class="tab" role="tab" data-tab="touch" aria-controls="tab-panel-touch" aria-selected="false" tabindex="-1">${t("Touch keys")}</button>
-          <button type="button" class="tab" role="tab" data-tab="gamepad" aria-controls="tab-panel-gamepad" aria-selected="false" tabindex="-1">${t("Gamepad")}</button>
-          <button type="button" class="tab" role="tab" data-tab="sync" aria-controls="tab-panel-sync" aria-selected="false" tabindex="-1">${t("Sync & config")}</button>
+          <button type="button" class="tab active" role="tab" id="rmo-prefs-tab-general" data-tab="general" aria-controls="tab-panel-general" aria-selected="true">${t("General")}</button>
+          <button type="button" class="tab" role="tab" id="rmo-prefs-tab-touch" data-tab="touch" aria-controls="tab-panel-touch" aria-selected="false" tabindex="-1">${t("Touch keys")}</button>
+          <button type="button" class="tab" role="tab" id="rmo-prefs-tab-gamepad" data-tab="gamepad" aria-controls="tab-panel-gamepad" aria-selected="false" tabindex="-1">${t("Gamepad")}</button>
+          <button type="button" class="tab" role="tab" id="rmo-prefs-tab-sync" data-tab="sync" aria-controls="tab-panel-sync" aria-selected="false" tabindex="-1">${t("Sync & config")}</button>
         </div>
       </div>
-      <div class="panel" id="tab-panel-general" data-panel="general" role="tabpanel">
+      <div class="panel" id="tab-panel-general" data-panel="general" role="tabpanel" aria-labelledby="rmo-prefs-tab-general">
       <div class="row"><label for="rmo-pref-touch">${t("Touch controls")}</label>
         <select id="rmo-pref-touch" data-field="touch">
           <option value="auto"${touchVal === "auto" ? " selected" : ""}>${t("Auto")}</option>
@@ -414,7 +414,7 @@ export class PrefsPanel {
         <input id="rmo-pref-save-global" type="checkbox" data-field="saveGlobal" />
       </div>
       </div>
-      <div class="panel" id="tab-panel-touch" data-panel="touch" role="tabpanel" hidden>
+      <div class="panel" id="tab-panel-touch" data-panel="touch" role="tabpanel" aria-labelledby="rmo-prefs-tab-touch" hidden>
       <div class="section-title">${t("Touch key mapping")}</div>
       <div class="keys">
         ${BUTTON_LABELS.map(
@@ -439,7 +439,7 @@ export class PrefsPanel {
         <input id="rmo-pref-extra-keys" type="text" data-field="extraKeys" value="${extraKeysText.replace(/"/g, "&quot;")}" placeholder="117:F6, 118:F7" />
       </div>
       </div>
-      <div class="panel" id="tab-panel-gamepad" data-panel="gamepad" role="tabpanel" hidden>
+      <div class="panel" id="tab-panel-gamepad" data-panel="gamepad" role="tabpanel" aria-labelledby="rmo-prefs-tab-gamepad" hidden>
       <div class="row"><label for="rmo-pref-gamepad">${t("Native gamepad (Gamepad API)")}</label>
         <input id="rmo-pref-gamepad" type="checkbox" data-field="gamepad"${gamepadVal ? " checked" : ""} />
       </div>
@@ -461,7 +461,7 @@ export class PrefsPanel {
         ).join("")}
       </div>
       </div>
-      <div class="panel" id="tab-panel-sync" data-panel="sync" role="tabpanel" hidden>
+      <div class="panel" id="tab-panel-sync" data-panel="sync" role="tabpanel" aria-labelledby="rmo-prefs-tab-sync" hidden>
       <div class="status" data-field="status">${t("Loading runtime status…")}</div>
       <div class="pending" data-field="pending"></div>
       <div class="section-title">${t("Sync and display")}</div>
