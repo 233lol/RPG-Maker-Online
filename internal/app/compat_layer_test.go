@@ -27,7 +27,10 @@ func TestGameServiceWorkerEndpointAndBootVersion(t *testing.T) {
 		t.Fatalf("sw content-type = %q", ct)
 	}
 	body := readBody(t, res)
-	for _, want := range []string{"rmo-clear-assets", "MAX_CACHE_ENTRIES", "caches.open", "cache.match", "isCacheable"} {
+	for _, want := range []string{
+		"rmo-clear-assets", "MAX_CACHE_ENTRIES", "MAX_CACHE_ENTRY_BYTES", "TRIM_EVERY_PUTS",
+		"openAssetCache", "caches.open", "cache.match", "isCacheable", `endsWith(".json")`,
+	} {
 		if !strings.Contains(body, want) {
 			t.Fatalf("service worker missing %q", want)
 		}
