@@ -10,7 +10,7 @@ RMO_TEST_PG_URL='postgres://user:pass@127.0.0.1:5432/rmo_test?sslmode=disable' g
 go test -race ./...                 # Go 竞态检测（CI 同款，耗时较长）
 go test ./... -count=1 -covermode=atomic -coverprofile=coverage.out
 go tool cover -func=coverage.out | tail -1   # Go 覆盖率摘要（当前约 77%）
-RMO_GO_COVERAGE_MIN=70 node scripts/check-go-coverage.mjs coverage.out  # 覆盖率门禁（CI 同款阈值）
+RMO_GO_COVERAGE_MIN=70 node scripts/check-go-coverage.mjs coverage.out  # 覆盖率门禁（CI 同款：全局 70% + 各纯模块更高门槛）
 go test ./internal/packfmt -run='^$' -fuzz='^FuzzParseIndex$' -fuzztime=30s      # 压缩包索引解析 fuzz
 go test ./internal/app -run='^$' -fuzz='^FuzzWalkSaveZip$' -fuzztime=30s                  # 存档 zip 导入校验 fuzz
 go test ./internal/backupcrypto -run='^$' -fuzz='^FuzzDecryptBackupFrames$' -fuzztime=30s  # 加密备份帧解析 fuzz
@@ -37,6 +37,8 @@ node tests/e2e/perf-browser.mjs     # 自包含真实浏览器响应耗时：合
 pnpm --dir web/runtime test        # 运行时纯逻辑单测（偏好规范化、虚拟文件系统、合成按键事件、路径模式 URL/CSS 重写）
 pnpm --dir web/admin test          # 管理端单测（i18n 完整性、存档/快照表格分页与页码收敛、Vue 组件交互）
 ```
+
+`scripts/check-go-coverage.mjs` 在全局 70% 语句覆盖率之外，对自包含纯模块执行更高的按包门槛：`savemeta` 95%、`packfmt` 82%、`backupcrypto` 78%、`gamemeta` 72%，以及 `otp` 88%、`clientip` / `localpath` 94%、`lrucache` / `gamequery` 95%、`ratelimit` 82%、`singleflight` 98%、`quickack` 80%、`savecrypto` 86%、`nodeproto` 45%、`diskfree` 60%；新增/修改这些模块后请在本地跑 `pnpm run test:coverage` 确认不退化。
 
 Go fuzz 目标（正常 `go test ./...` 会执行它们的种子语料；`-fuzz` 模式用于持续变异，CI 对每个目标跑 3 秒冒烟）：
 
