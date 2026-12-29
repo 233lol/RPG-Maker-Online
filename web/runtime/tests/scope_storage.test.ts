@@ -551,3 +551,59 @@ test("storage scope includes the user id so accounts sharing an origin stay isol
     delete (globalThis as any).window;
   }
 });
+
+test("scoped storage filters null-key clears and bridges onstorage/object listeners", () => {
+  const prevWindow = (globalThis as any).window;
+  const listeners = new Map<string, Function[]>();
+  const win: any = {
+    localStorage: fakeStorage(),
+    addEventListener(type: string, fn: Function) {
+      listeners.set(type, [...(listeners.get(type) || []), fn]);
+    },
+    removeEventListener(type: string, fn: Function) {
+      listeners.set(
+        type,
+        (listeners.get(type) || []).filter((f) => f !== fn)
+      );
+    },
+  };
+  (globalThis as any).window = win;
+  try {
+    installStorageScope("g1", "/play/g1");
+    const seen: string[] = [];
+    const listener = (ev: any) => seen.push(String(ev && ev.key));
+    win.addEventListener("storage", listener);
+    const native = listeners.get("storage") || [];
+    assert.equal(native.length, 1);
+    native[0]({ key: "rmo:g:g1:a" });
+    native[0]({ key: null });
+    native[0]({ key: "rmo:g:g2:a" });
+    assert.deepEqual(seen, ["a"]);
+
+    const objSeen: string[] = [];
+    const obj = {
+      handleEvent(ev: any) {
+        objSeen.push(String(ev && ev.key));
+      },
+    };
+    win.addEventListener("storage", obj);
+    const native2 = listeners.get("storage") || [];
+    assert.equal(native2.length, 2);
+    native2[1]({ key: "rmo:g:g1:b" });
+    native2[1]({ key: null });
+    assert.deepEqual(objSeen, ["b"]);
+    win.removeEventListener("storage", obj);
+    assert.equal((listeners.get("storage") || []).length, 1);
+
+    const onSeen: string[] = [];
+    win.onstorage = (ev: any) => onSeen.push(String(ev.key));
+    const wrapped = win.onstorage;
+    wrapped({ key: "rmo:g:g1:c" });
+    wrapped({ key: null });
+    wrapped({ key: "rmo:g:g2:c" });
+    assert.deepEqual(onSeen, ["c"]);
+  } finally {
+    if (prevWindow === undefined) delete (globalThis as any).window;
+    else (globalThis as any).window = prevWindow;
+  }
+});

@@ -141,8 +141,10 @@ function createScopedStorage(native: Storage, prefix: string, isLocal: boolean):
         }
         const wrappedOnStorage = function (this: any, ev: any) {
           invalidate();
-          if (typeof storedOnStorage === "function") return storedOnStorage.call(this, ev);
-          return undefined;
+          if (typeof storedOnStorage !== "function") return undefined;
+          const rewritten = scopedStorageEvent(ev, prefix);
+          if (!rewritten) return undefined;
+          return storedOnStorage.call(this, rewritten);
         };
         try {
           Object.defineProperty(win, "onstorage", {
@@ -351,7 +353,8 @@ function scopedStorageEvent(ev: any, prefix: string): any | null {
   } catch {
     return ev;
   }
-  if (key === null || key === undefined) return ev;
+  if (key === null) return null;
+  if (key === undefined) return ev;
   if (typeof key !== "string" || !prefix || !key.startsWith(prefix)) return null;
   const logicalKey = key.slice(prefix.length);
   try {
@@ -387,28 +390,42 @@ function installScopedStorageEventBridge(win: any): void {
   if (typeof win.addEventListener !== "function" || typeof win.removeEventListener !== "function") return;
   const origAdd = win.addEventListener.bind(win);
   const origRemove = win.removeEventListener.bind(win);
-  const storageWrappers = new Map<Function, Function>();
+  const storageWrappers = new Map<any, Array<{ wrapped: Function; capture: boolean }>>();
+  const isStorageListener = (listener: any) =>
+    typeof listener === "function" || (listener && typeof listener.handleEvent === "function");
+  const captureOf = (options: any) => (typeof options === "object" && options ? !!options.capture : !!options);
   win.addEventListener = function (type: string, listener: any, options?: any) {
-    if (type === "storage" && typeof listener === "function") {
-      let wrapped = storageWrappers.get(listener);
-      if (!wrapped) {
-        wrapped = function (this: any, ev: any) {
-          const rewritten = scopedStorageEvent(ev, activePrefix || "");
-          if (rewritten) return listener.call(this, rewritten);
-          return undefined;
-        };
-        storageWrappers.set(listener, wrapped);
+    if (type === "storage" && isStorageListener(listener)) {
+      const capture = captureOf(options);
+      let entries = storageWrappers.get(listener);
+      if (!entries) {
+        entries = [];
+        storageWrappers.set(listener, entries);
       }
-      return origAdd(type, wrapped, options);
+      let existing = entries.find((e) => e.capture === capture);
+      if (!existing) {
+        const wrapped = function (this: any, ev: any) {
+          const rewritten = scopedStorageEvent(ev, activePrefix || "");
+          if (!rewritten) return undefined;
+          if (typeof listener === "function") return listener.call(this, rewritten);
+          return listener.handleEvent(rewritten);
+        };
+        existing = { wrapped, capture };
+        entries.push(existing);
+      }
+      return origAdd(type, existing.wrapped, options);
     }
     return origAdd(type, listener, options);
   };
   win.removeEventListener = function (type: string, listener: any, options?: any) {
-    if (type === "storage" && typeof listener === "function") {
-      const wrapped = storageWrappers.get(listener);
-      if (wrapped) {
-        storageWrappers.delete(listener);
-        return origRemove(type, wrapped, options);
+    if (type === "storage" && isStorageListener(listener)) {
+      const capture = captureOf(options);
+      const entries = storageWrappers.get(listener);
+      const entry = entries?.find((e) => e.capture === capture);
+      if (entry) {
+        entries!.splice(entries!.indexOf(entry), 1);
+        if (!entries!.length) storageWrappers.delete(listener);
+        return origRemove(type, entry.wrapped, options);
       }
     }
     return origRemove(type, listener, options);

@@ -177,11 +177,29 @@ export function decodeValue(v: any): any {
       }
       case "ta": {
         const bytes = base64ToBytes(v.v || "");
-        try {
-          const Ctor = (globalThis as any)[v.c];
-          if (typeof Ctor === "function") return new Ctor(bytes.buffer.slice(bytes.byteOffset, bytes.byteOffset + bytes.byteLength));
-        } catch {
-          /* fall through */
+        const allowed = new Set([
+          "Int8Array",
+          "Uint8Array",
+          "Uint8ClampedArray",
+          "Int16Array",
+          "Uint16Array",
+          "Int32Array",
+          "Uint32Array",
+          "Float32Array",
+          "Float64Array",
+          "BigInt64Array",
+          "BigUint64Array",
+          "DataView",
+        ]);
+        if (allowed.has(v.c)) {
+          try {
+            const Ctor = (globalThis as any)[v.c];
+            if (typeof Ctor === "function") {
+              return new Ctor(bytes.buffer.slice(bytes.byteOffset, bytes.byteOffset + bytes.byteLength));
+            }
+          } catch {
+            /* fall through */
+          }
         }
         return bytes;
       }
