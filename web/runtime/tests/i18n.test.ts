@@ -6,6 +6,7 @@ import { fileURLToPath } from "node:url";
 import { en, zh, t, setRuntimeLocale, registerMessageCatalog, detectRuntimeLocale, type MessageKey } from "../src/i18n.ts";
 import { ja } from "../src/i18n_ja.ts";
 import { zh_tw as zhTW } from "../src/i18n_zh_tw.ts";
+import { ko as koCatalog } from "../src/i18n_ko.ts";
 
 const placeholders = (text: string) => [...text.matchAll(/\{(\w+)\}/g)].map((m) => m[1]).sort();
 
@@ -14,6 +15,7 @@ test("runtime catalogs stay in sync", () => {
     ["zh", zh],
     ["ja", ja],
     ["zh-TW", zhTW],
+    ["ko", koCatalog],
   ];
   const enKeys = Object.keys(en).sort();
   for (const [name, catalog] of catalogs) {
@@ -29,9 +31,9 @@ test("runtime catalogs stay in sync", () => {
 
 test("runtime locale source files define no duplicate keys", () => {
   const dir = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "../src");
-  for (const file of ["i18n.ts", "i18n_ja.ts", "i18n_zh_tw.ts"]) {
+  for (const file of ["i18n.ts", "i18n_ja.ts", "i18n_zh_tw.ts", "i18n_ko.ts"]) {
     const source = fs.readFileSync(path.join(dir, file), "utf8");
-    for (const block of source.matchAll(/^(?:export )?const (en|zh|ja|zh_tw)\b[^=\n]*=\s*\{/gm)) {
+    for (const block of source.matchAll(/^(?:export )?const (en|zh|ja|zh_tw|ko)\b[^=\n]*=\s*\{/gm)) {
       const start = block.index! + block[0].length;
       const endConst = source.indexOf("\n} as const;", start);
       const endPlain = source.indexOf("\n};", start);
@@ -59,6 +61,8 @@ test("switching locales and registering additional catalogs", () => {
     assert.equal(t("Runtime settings"), "ランタイム設定");
     setRuntimeLocale("zh-TW");
     assert.equal(t("Runtime settings"), "運行設定");
+    setRuntimeLocale("ko-KR");
+    assert.equal(t("Runtime settings"), "런타임 설정");
     setRuntimeLocale("zh-Hant-HK");
     assert.equal(t("Runtime settings"), "運行設定");
 
@@ -70,7 +74,7 @@ test("switching locales and registering additional catalogs", () => {
   } finally {
     setRuntimeLocale(null);
   }
-  assert.ok(["zh", "en", "ja", "zh-TW"].includes(detectRuntimeLocale()));
+  assert.ok(["zh", "en", "ja", "zh-TW", "ko"].includes(detectRuntimeLocale()));
 });
 
 test("detectRuntimeLocale maps browser languages to shipped locales", () => {
@@ -81,6 +85,7 @@ test("detectRuntimeLocale maps browser languages to shipped locales", () => {
     [["zh-Hant-HK"], "zh-TW"],
     [["zh-CN"], "zh"],
     [["en-GB"], "en"],
+    [["ko-KR"], "ko"],
     [["fr-FR"], "zh"],
   ];
   try {

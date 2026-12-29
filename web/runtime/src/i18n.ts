@@ -3,6 +3,7 @@
 // registerMessageCatalog at startup). Placeholders use {name} interpolation.
 import { ja } from "./i18n_ja";
 import { zh_tw as zhTW } from "./i18n_zh_tw";
+import { ko } from "./i18n_ko";
 
 export const en = {
   " bytes (binary content)": " bytes (binary content)",
@@ -456,7 +457,7 @@ export const zh: Record<MessageKey, string> = {
   XS: "特小",
 };
 
-const catalogs: Record<string, Record<string, string>> = { en, zh, ja, "zh-tw": zhTW };
+const catalogs: Record<string, Record<string, string>> = { en, zh, ja, "zh-tw": zhTW, ko };
 let overrideLocale: string | null = null;
 
 function normalizeLocale(locale: string): string {
@@ -487,6 +488,7 @@ export function detectRuntimeLocale(): string {
       const lower = normalizeLocale(String(lang || ""));
       if (lower.startsWith("zh")) return isTraditionalChinese(lower) ? "zh-TW" : "zh";
       if (lower.startsWith("ja")) return "ja";
+      if (lower.startsWith("ko")) return "ko";
       if (lower.startsWith("en")) return "en";
     }
   } catch {

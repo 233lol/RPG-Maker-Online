@@ -3,6 +3,7 @@ import assert from "node:assert/strict";
 import { en } from "../src/locales/en.ts";
 import { ja } from "../src/locales/ja.ts";
 import { zhTW } from "../src/locales/zh_tw.ts";
+import { ko } from "../src/locales/ko.ts";
 
 const placeholders = (text: string) => [...text.matchAll(/\{([A-Za-z0-9_]+)\}/g)].map((m) => m[1]).sort();
 
@@ -33,4 +34,8 @@ test("Traditional Chinese locale covers every source key with matching placehold
 
 test("Japanese locale covers every source key with matching placeholders", () => {
   assertLocaleCoverage("Japanese", ja, "游戏库", "ゲームライブラリ");
+});
+
+test("Korean locale covers every source key with matching placeholders", () => {
+  assertLocaleCoverage("Korean", ko, "游戏库", "게임 라이브러리");
 });

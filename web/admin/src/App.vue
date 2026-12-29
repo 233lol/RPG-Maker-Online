@@ -52,7 +52,9 @@ async function loadElementLocale(code: Locale): Promise<ElementLocale> {
       ? await import("element-plus/es/locale/lang/en")
       : code === "ja"
         ? await import("element-plus/es/locale/lang/ja")
-        : await import("element-plus/es/locale/lang/zh-tw");
+        : code === "ko"
+          ? await import("element-plus/es/locale/lang/ko")
+          : await import("element-plus/es/locale/lang/zh-tw");
   const loaded = (mod.default ?? mod) as ElementLocale;
   elementLocales[code] = loaded;
   return loaded;
