@@ -57,4 +57,3 @@ func embeddedCheatFS() (fs.FS, bool) {
 	}
 	return sub, true
 }
-

@@ -584,7 +584,7 @@ class Reader {
         const err: any = new Error("");
         this.refs.push(err);
         let name = "Error";
-        let next = this.peekTag();
+        const next = this.peekTag();
         if (next !== 0x6d && next !== 0x73 && next !== 0x2e) {
           const typeChar = String.fromCharCode(this.nextTag());
           if (ERROR_CHAR_NAMES[typeChar]) name = ERROR_CHAR_NAMES[typeChar];

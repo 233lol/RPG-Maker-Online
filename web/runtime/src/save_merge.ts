@@ -176,7 +176,7 @@ function hasUnsafeJsonNumbers(text: string): boolean {
       continue;
     }
     if (c === "-" || (c >= "0" && c <= "9")) {
-      let start = i;
+      const start = i;
       i++;
       while (i < n && /[0-9eE+.-]/.test(text[i])) i++;
       const token = text.slice(start, i);

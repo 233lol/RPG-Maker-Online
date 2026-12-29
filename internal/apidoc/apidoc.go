@@ -569,4 +569,3 @@ func BuildMarkdown() string {
 	b.WriteString("运行时存档写入支持 `Content-Encoding: gzip` 或 `X-RMO-Encoding: gzip`，可选 `X-RMO-Reason` 记录来源（默认 `game`）；超过单文件上限返回 `413`，超过用户配额同样返回 `413`。完整同步协议（启动快照、版本号、tombstone、冲突处理）见 [`runtime.md`](runtime.md)。\n")
 	return b.String()
 }
-
