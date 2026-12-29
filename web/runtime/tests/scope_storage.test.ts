@@ -518,3 +518,36 @@ test("scoped storage tolerates throwing backends, dispatch errors and missing wi
     else (globalThis as any).window = prevWindow;
   }
 });
+
+test("storage scope includes the user id so accounts sharing an origin stay isolated", () => {
+  const env = makeEnv();
+  try {
+    installStorageScope("g1", "/play/g1", 7);
+    const local: any = env.win.localStorage;
+    local.setItem("pluginKey", "user7");
+    assert.equal(env.rawLocal.map.get("rmo:g:g1:u:7:pluginKey"), "user7");
+
+    env.reset();
+    installStorageScope("g1", "/play/g1", 8);
+    const local2: any = env.win.localStorage;
+    assert.equal(local2.getItem("pluginKey"), null);
+    local2.setItem("pluginKey", "user8");
+    assert.equal(env.rawLocal.map.get("rmo:g:g1:u:8:pluginKey"), "user8");
+    assert.equal(env.rawLocal.map.get("rmo:g:g1:u:7:pluginKey"), "user7");
+
+    const idb: any = env.win.indexedDB;
+    idb.open("prefs");
+    assert.deepEqual(env.rawIDB.calls[env.rawIDB.calls.length - 1], ["open", "rmo:g:g1:u:8:prefs", undefined]);
+
+    // Host mode is still scoped when a user id is known.
+    env.reset();
+    const nativeLocal = env.win.localStorage;
+    installStorageScope("g1", "", 9);
+    assert.notEqual(env.win.localStorage, nativeLocal);
+    const hostLocal: any = env.win.localStorage;
+    hostLocal.setItem("k", "v9");
+    assert.equal(env.rawLocal.map.get("rmo:g:g1:u:9:k"), "v9");
+  } finally {
+    delete (globalThis as any).window;
+  }
+});

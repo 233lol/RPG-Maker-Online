@@ -30,7 +30,7 @@ export function installShimsFromParentWindow(win: any, source: any): boolean {
   try {
     const parent = source && source.__RMO__;
     if (!parent) return false;
-    installStorageScope(parent.boot?.game?.key, parent.boot?.base);
+    installStorageScope(parent.boot?.game?.key, parent.boot?.base, parent.boot?.user?.id);
     installPathModeAssetRewrite((parent.boot?.base || "").replace(/\/+$/, ""));
     for (const key of ["require", "process", "nw", "Buffer"]) {
       try {

@@ -1,10 +1,12 @@
 // Path-mode games share their origin with the manager UI and with other
-// games. localStorage/sessionStorage/IndexedDB are origin-scoped (not path
-// scoped), so path mode installs scoped facades in the game window before any
-// game script runs:
-// - storage keys are prefixed with "rmo:g:<game-key>:"
+// games, and multiple accounts may launch the same game on one origin. Local
+// storage namespaces must therefore be scoped per game and user. The runtime
+// installs scoped facades in the game window before any game script runs:
+// - storage keys are prefixed with "rmo:g:<game-key>:u:<user-id>:" when a user
+//   id is known (or legacy "rmo:g:<game-key>:" for callers without one)
 // - IndexedDB database names are prefixed the same way
-// Host-mode games keep using native, unprefixed storage for compatibility.
+// This isolates plugin localStorage, save journals and caches between accounts.
+// Host-mode games without a known user id keep native storage untouched.
 
 let activePrefix: string | null = null;
 
@@ -432,11 +434,15 @@ function installWindowProperty(name: string, value: unknown): boolean {
   }
 }
 
-export function installStorageScope(gameKey: string, base?: string): void {
-  // Host-mode games have their own origin, so native storage is already
-  // isolated per game and no prefix is needed.
-  if (!base || !gameKey) return;
-  const prefix = "rmo:g:" + gameKey + ":";
+export function installStorageScope(gameKey: string, base?: string, userId?: number | string | null): void {
+  if (!gameKey) return;
+  const hasUser = userId !== undefined && userId !== null && String(userId) !== "";
+  // Host-mode games without a user id have their own origin, so native
+  // storage is already isolated per game and no prefix is needed. Once a user
+  // id is known, scope even host mode so accounts sharing an origin cannot
+  // read each other's journals or plugin storage.
+  if (!base && !hasUser) return;
+  const prefix = hasUser ? `rmo:g:${gameKey}:u:${userId}:` : "rmo:g:" + gameKey + ":";
   activePrefix = prefix;
   try {
     installScopedStorageEventBridge(window as any);

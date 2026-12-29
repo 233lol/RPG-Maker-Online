@@ -222,7 +222,7 @@ function installRecoveryStartGate(ready: Promise<void>) {
     return;
   }
 
-  installStorageScope(boot.game.key, boot.base);
+  installStorageScope(boot.game.key, boot.base, boot.user?.id);
   const assetBase = (boot.base || "").replace(/\/+$/, "");
   const assetVersion = assetCacheVersion(boot.gameUpdatedAt);
   installAssetUrlRewrite({ base: assetBase, version: assetVersion });
