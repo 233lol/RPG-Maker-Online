@@ -74,8 +74,31 @@ func TestOpenAPIStructure(t *testing.T) {
 				t.Fatalf("duplicate operationId %q for %s %s and %s", id, method, path, prev)
 			}
 			seenIDs[id] = method + " " + path
-			if _, ok := obj["responses"]; !ok {
+			responses, ok := obj["responses"].(map[string]any)
+			if !ok {
 				t.Fatalf("%s %s missing responses", method, path)
+			}
+			if _, ok := responses["200"]; !ok {
+				t.Fatalf("%s %s missing 200 response", method, path)
+			}
+			if _, ok := responses["default"]; !ok {
+				t.Fatalf("%s %s missing default error response", method, path)
+			}
+			var expectedParams []string
+			for _, part := range strings.Split(path, "/") {
+				if strings.HasPrefix(part, "{") && strings.HasSuffix(part, "}") {
+					expectedParams = append(expectedParams, strings.TrimSuffix(strings.TrimPrefix(part, "{"), "}"))
+				}
+			}
+			rawParams, _ := obj["parameters"].([]any)
+			if len(rawParams) != len(expectedParams) {
+				t.Fatalf("%s %s has %d parameters, want %d", method, path, len(rawParams), len(expectedParams))
+			}
+			for i, param := range rawParams {
+				pm := param.(map[string]any)
+				if pm["name"] != expectedParams[i] || pm["in"] != "path" || pm["required"] != true {
+					t.Fatalf("%s %s parameter %d = %#v", method, path, i, pm)
+				}
 			}
 			if path == "" || !strings.HasPrefix(path, "/") {
 				t.Fatalf("invalid path %q", path)

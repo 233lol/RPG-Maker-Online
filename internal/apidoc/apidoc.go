@@ -393,17 +393,33 @@ func BuildOpenAPI() ([]byte, error) {
 		if o.Admin {
 			desc += "（需要管理员）"
 		}
+		responses := map[string]any{
+			"200": map[string]any{"description": "成功"},
+			"400": map[string]any{"$ref": "#/components/responses/BadRequest"},
+			"default": map[string]any{
+				"$ref": "#/components/responses/Error",
+			},
+		}
+		if o.Security != SecPublic {
+			responses["401"] = map[string]any{"$ref": "#/components/responses/Unauthorized"}
+			responses["403"] = map[string]any{"$ref": "#/components/responses/Forbidden"}
+		}
+		if o.Method == "POST" || o.Method == "PUT" || o.Method == "PATCH" || o.Method == "DELETE" {
+			responses["409"] = map[string]any{"$ref": "#/components/responses/Conflict"}
+			responses["413"] = map[string]any{"$ref": "#/components/responses/TooLarge"}
+		}
+		if o.Path == "/api/v1/login" || o.Path == "/api/v1/login/totp" || o.Path == "/api/v1/register" {
+			responses["429"] = map[string]any{"$ref": "#/components/responses/TooManyRequests"}
+		}
 		opObj := map[string]any{
 			"tags":        []string{o.Tag},
 			"summary":     o.Summary,
 			"operationId": operationID(o),
 			"security":    security,
-			"responses": map[string]any{
-				"200": map[string]any{"description": "成功"},
-				"default": map[string]any{
-					"$ref": "#/components/responses/Error",
-				},
-			},
+			"responses":   responses,
+		}
+		if params := pathParameters(o.Path); len(params) > 0 {
+			opObj["parameters"] = params
 		}
 		if o.Admin {
 			opObj["description"] = desc
@@ -455,14 +471,13 @@ func BuildOpenAPI() ([]byte, error) {
 				},
 			},
 			"responses": map[string]any{
-				"Error": map[string]any{
-					"description": "错误响应（400/401/403/404/405/409/413/429 等）",
-					"content": map[string]any{
-						"application/json": map[string]any{
-							"schema": map[string]any{"$ref": "#/components/schemas/Error"},
-						},
-					},
-				},
+				"Error":           errorResponse("错误响应（400/401/403/404/405/409/413/429 等）"),
+				"BadRequest":      errorResponse("请求参数或请求体格式错误"),
+				"Unauthorized":    errorResponse("未登录或会话失效"),
+				"Forbidden":       errorResponse("无权限、需要管理员或跨站请求被拒绝"),
+				"Conflict":        errorResponse("资源冲突（例如存档版本冲突、重名、锁定）"),
+				"TooLarge":        errorResponse("超出大小限制或账号存储配额"),
+				"TooManyRequests": errorResponse("登录/注册频率限制，响应带 Retry-After"),
 			},
 		},
 	}
@@ -471,6 +486,39 @@ func BuildOpenAPI() ([]byte, error) {
 		return nil, err
 	}
 	return append(b, '\n'), nil
+}
+
+func errorResponse(description string) map[string]any {
+	return map[string]any{
+		"description": description,
+		"content": map[string]any{
+			"application/json": map[string]any{
+				"schema": map[string]any{"$ref": "#/components/schemas/Error"},
+			},
+		},
+	}
+}
+
+func pathParameters(path string) []any {
+	var params []any
+	seen := map[string]bool{}
+	for _, part := range strings.Split(path, "/") {
+		if !strings.HasPrefix(part, "{") || !strings.HasSuffix(part, "}") {
+			continue
+		}
+		name := strings.TrimSuffix(strings.TrimPrefix(part, "{"), "}")
+		if name == "" || seen[name] {
+			continue
+		}
+		seen[name] = true
+		params = append(params, map[string]any{
+			"name":     name,
+			"in":       "path",
+			"required": true,
+			"schema":   map[string]any{"type": "string"},
+		})
+	}
+	return params
 }
 
 func operationID(o Operation) string {
