@@ -1,6 +1,19 @@
 <script setup lang="ts">
 import { computed, ref, watch } from "vue";
-import { ArrowDown, ArrowUp, Check, Clock, Download, Edit, Files, Folder, Plus, Star, StarFilled, VideoPlay } from "@element-plus/icons-vue";
+import {
+  ArrowDown,
+  ArrowUp,
+  Check,
+  Clock,
+  Download,
+  Edit,
+  Files,
+  Folder,
+  Plus,
+  Star,
+  StarFilled,
+  VideoPlay,
+} from "@element-plus/icons-vue";
 import type { GameCollectionBrief, GameDetail } from "../../types";
 import { locale, t } from "../../i18n";
 import { formatBytes, formatDateTime, formatDuration } from "../../format";
@@ -198,7 +211,13 @@ watch(
               <span>{{ c.name }}</span>
             </button>
             <div v-if="!(collections || []).length" class="collection-menu-empty">{{ t("还没有游戏清单") }}</div>
-            <button type="button" class="collection-menu-item new" role="menuitem" :disabled="collectionBusy" @click="onCollectionCommand('new', $event)">
+            <button
+              type="button"
+              class="collection-menu-item new"
+              role="menuitem"
+              :disabled="collectionBusy"
+              @click="onCollectionCommand('new', $event)"
+            >
               <el-icon><Plus /></el-icon>
               <span>{{ t("新建清单并加入") }}</span>
             </button>

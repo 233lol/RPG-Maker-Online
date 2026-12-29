@@ -4,7 +4,16 @@ import { useRoute, useRouter } from "vue-router";
 import { ElMessage, ElMessageBox } from "element-plus";
 import { ArrowLeft, Refresh, Warning } from "@element-plus/icons-vue";
 import { api } from "../api";
-import type { GameCollectionBrief, GameDetail, GameMetadata, GameSourcePage, LocalizedTag, SaveDiffEntry, SaveDiffResponse, SaveSummary } from "../types";
+import type {
+  GameCollectionBrief,
+  GameDetail,
+  GameMetadata,
+  GameSourcePage,
+  LocalizedTag,
+  SaveDiffEntry,
+  SaveDiffResponse,
+  SaveSummary,
+} from "../types";
 import { t } from "../i18n";
 import { formatBytes } from "../format";
 import { kindLabel } from "../save_labels";

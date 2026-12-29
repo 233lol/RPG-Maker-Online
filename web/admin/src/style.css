@@ -403,8 +403,7 @@ main:focus {
   display: flex;
   flex-direction: column;
   gap: 14px;
-  padding: max(16px, env(safe-area-inset-top)) 14px max(24px, env(safe-area-inset-bottom))
-    max(14px, env(safe-area-inset-left));
+  padding: max(16px, env(safe-area-inset-top)) 14px max(24px, env(safe-area-inset-bottom)) max(14px, env(safe-area-inset-left));
   background: var(--dialog-bg);
   border-right: 1px solid var(--line-strong);
   box-shadow: 20px 0 60px rgba(0, 0, 0, 0.35);

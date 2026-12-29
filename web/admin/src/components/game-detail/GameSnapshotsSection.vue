@@ -132,9 +132,7 @@ async function openSnapshotFiles(s: Snapshot) {
   filesVisible.value = true;
   filesLoading.value = true;
   try {
-    const res = await api<{ files: { name: string; size: number; version: number }[] }>(
-      `/games/${props.id}/snapshots/${s.id}/files`
-    );
+    const res = await api<{ files: { name: string; size: number; version: number }[] }>(`/games/${props.id}/snapshots/${s.id}/files`);
     snapshotFiles.value = res.files || [];
   } catch (e: any) {
     ElMessage.error(e?.message || t("读取快照文件失败"));
@@ -170,10 +168,10 @@ async function restoreSnapshotFile(file: { name: string; size: number; version: 
   }
   fileBusy.value = file.name;
   try {
-    const res = await api<{ restored: boolean; version: number }>(
-      `/games/${props.id}/snapshots/${s.id}/restore-file`,
-      { method: "POST", body: { name: file.name } }
-    );
+    const res = await api<{ restored: boolean; version: number }>(`/games/${props.id}/snapshots/${s.id}/restore-file`, {
+      method: "POST",
+      body: { name: file.name },
+    });
     if (res.restored) {
       ElMessage.success(t("已恢复存档文件：{name} (v{version})", { name: file.name, version: res.version }));
     } else {

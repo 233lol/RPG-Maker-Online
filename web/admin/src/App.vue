@@ -545,12 +545,7 @@ watch(
               <el-icon><TrendCharts /></el-icon>
               <span>{{ t("游玩统计") }}</span>
             </router-link>
-            <router-link
-              v-if="auth.user"
-              :to="`/users/${auth.user.id}`"
-              class="mobile-nav-link"
-              @click="mobileNavOpen = false"
-            >
+            <router-link v-if="auth.user" :to="`/users/${auth.user.id}`" class="mobile-nav-link" @click="mobileNavOpen = false">
               <el-icon><UserFilled /></el-icon>
               <span>{{ t("我的资料") }}</span>
             </router-link>

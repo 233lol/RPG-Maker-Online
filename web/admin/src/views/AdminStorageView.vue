@@ -236,13 +236,7 @@ async function checkBackend(row: StorageBackendView) {
         </div>
         <el-select :model-value="defaultBackendId" :loading="defaultSaving" style="min-width: 240px" @change="setDefaultBackend">
           <el-option :label="t('未设置')" :value="0" />
-          <el-option
-            v-for="b in items"
-            :key="b.id"
-            :label="`${b.name} · ${kindLabel(b.kind)}`"
-            :value="b.id"
-            :disabled="!b.enabled"
-          />
+          <el-option v-for="b in items" :key="b.id" :label="`${b.name} · ${kindLabel(b.kind)}`" :value="b.id" :disabled="!b.enabled" />
         </el-select>
       </div>
       <p v-if="secretsKeyFingerprint" class="key-line">

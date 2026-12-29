@@ -538,8 +538,8 @@ export const enCore: Record<string, string> = {
   头像已移除: "Avatar removed",
   更新头像失败: "Failed to update avatar",
   移除头像失败: "Failed to remove avatar",
-  "更新用户头像": "Update user avatar",
-  "移除用户头像": "Remove user avatar",
+  更新用户头像: "Update user avatar",
+  移除用户头像: "Remove user avatar",
   加入清单: "Add to collection",
   还没有游戏清单: "No collections yet",
   新建清单并加入: "New collection and add",
@@ -566,5 +566,5 @@ export const enCore: Record<string, string> = {
   重命名清单: "Rename collection",
   请输入新的清单名称: "New collection name",
   删除清单: "Delete collection",
-  "确定删除清单“{name}”吗？": "Delete collection \"{name}\"?",
+  "确定删除清单“{name}”吗？": 'Delete collection "{name}"?',
 };

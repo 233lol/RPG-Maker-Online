@@ -645,9 +645,7 @@ function initialOf(g: GameSummary): string {
           <div class="collection-actions">
             <el-button size="small" @click="viewCollection(c)">{{ t("查看") }}</el-button>
             <el-button size="small" @click="renameCollection(c)">{{ t("重命名") }}</el-button>
-            <el-button size="small" @click="toggleCollectionPublic(c)">{{
-              c.is_public ? t("设为私有") : t("设为公开")
-            }}</el-button>
+            <el-button size="small" @click="toggleCollectionPublic(c)">{{ c.is_public ? t("设为私有") : t("设为公开") }}</el-button>
             <el-button size="small" type="danger" plain @click="deleteCollection(c)">{{ t("删除") }}</el-button>
           </div>
         </li>

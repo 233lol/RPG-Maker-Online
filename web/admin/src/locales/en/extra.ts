@@ -669,10 +669,12 @@ export const enExtra: Record<string, string> = {
   游戏存储不可用: "Game storage is unavailable",
   "加载更多（剩余 {n} 个）": "Load more ({n} remaining)",
   "元数据链接（bgm.tv / DLsite / Steam / VNDB）": "Metadata URL (bgm.tv / DLsite / Steam / VNDB)",
-  "填入 bgm.tv、DLsite、Steam 或 VNDB 作品页链接自动获取信息，获取后可继续修改再保存": "Enter a bgm.tv, DLsite, Steam or VNDB page URL to fetch metadata automatically; you can edit it before saving",
+  "填入 bgm.tv、DLsite、Steam 或 VNDB 作品页链接自动获取信息，获取后可继续修改再保存":
+    "Enter a bgm.tv, DLsite, Steam or VNDB page URL to fetch metadata automatically; you can edit it before saving",
   "选中的 {n} 个游戏": "the {n} selected games",
   所有已设置来源链接的游戏: "all games with a source URL",
-  "将按来源链接刷新{scope}的元数据，任务将在后台运行，可在任务中心查看进度。": "Refresh metadata from source URLs for {scope}. The task runs in the background; check progress in Task Center.",
+  "将按来源链接刷新{scope}的元数据，任务将在后台运行，可在任务中心查看进度。":
+    "Refresh metadata from source URLs for {scope}. The task runs in the background; check progress in Task Center.",
   批量刷新元数据: "Batch refresh metadata",
   开始刷新: "Start refresh",
   "已在后台开始刷新元数据，可在任务中心查看进度": "Metadata refresh started in the background; check progress in Task Center",
@@ -684,10 +686,12 @@ export const enExtra: Record<string, string> = {
   管理: "Administration",
   恢复快照中的单个存档: "Restore one save file from snapshot",
   快照文件: "Snapshot files",
-  "查看快照中的存档文件，可单独下载或恢复到当前云端存档。": "View save files in the snapshot; download or restore them to your current cloud saves individually.",
+  "查看快照中的存档文件，可单独下载或恢复到当前云端存档。":
+    "View save files in the snapshot; download or restore them to your current cloud saves individually.",
   读取快照文件失败: "Failed to read snapshot files",
   恢复单个存档文件: "Restore single save file",
-  "确定把快照“{name}”中的 {file} 恢复为当前存档吗？将生成一个新版本，其他存档不受影响。": "Restore {file} from snapshot \"{name}\" as the current save? A new version will be created; other saves are untouched.",
+  "确定把快照“{name}”中的 {file} 恢复为当前存档吗？将生成一个新版本，其他存档不受影响。":
+    'Restore {file} from snapshot "{name}" as the current save? A new version will be created; other saves are untouched.',
   "已恢复存档文件：{name} (v{version})": "Restored save file: {name} (v{version})",
   存档内容与快照一致: "Save content already matches the snapshot",
   恢复快照文件失败: "Failed to restore snapshot file",

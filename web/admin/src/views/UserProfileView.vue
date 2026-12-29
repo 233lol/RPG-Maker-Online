@@ -144,11 +144,7 @@ onMounted(() => void load());
       <section class="panel profile-header">
         <div class="profile-avatar-wrap">
           <span class="profile-avatar" aria-hidden="true">
-            <img
-              v-if="profile.avatar_updated_at"
-              :src="`/api/v1/users/${profile.id}/avatar?v=${profile.avatar_updated_at}`"
-              alt=""
-            />
+            <img v-if="profile.avatar_updated_at" :src="`/api/v1/users/${profile.id}/avatar?v=${profile.avatar_updated_at}`" alt="" />
             <template v-else>{{ initial }}</template>
           </span>
           <template v-if="isSelf">
@@ -165,14 +161,7 @@ onMounted(() => void load());
                 <el-icon><Upload /></el-icon>
                 <span>{{ profile.avatar_updated_at ? t("更换头像") : t("上传头像") }}</span>
               </el-button>
-              <el-button
-                v-if="profile.avatar_updated_at"
-                size="small"
-                type="danger"
-                plain
-                :loading="avatarUploading"
-                @click="removeAvatar"
-              >
+              <el-button v-if="profile.avatar_updated_at" size="small" type="danger" plain :loading="avatarUploading" @click="removeAvatar">
                 <el-icon><Delete /></el-icon>
                 <span>{{ t("移除头像") }}</span>
               </el-button>
