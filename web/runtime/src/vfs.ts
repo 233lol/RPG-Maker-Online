@@ -86,6 +86,26 @@ function statLink(size: number, mtimeMs: number): StatInfo {
 // game, so keys cannot leak between games).
 const PERSISTED_SETTINGS_PREFIX = "__rmo_cheat_settings_v1__:";
 
+export function defaultAssetCacheLimits(deviceMemory?: number, saveData?: boolean): { maxBytes: number; maxEntries: number } {
+  const mem = Number(deviceMemory);
+  let maxBytes = 32 * 1024 * 1024;
+  let maxEntries = 1024;
+  if (Number.isFinite(mem) && mem > 0) {
+    if (mem <= 2) {
+      maxBytes = 8 * 1024 * 1024;
+      maxEntries = 256;
+    } else if (mem <= 4) {
+      maxBytes = 16 * 1024 * 1024;
+      maxEntries = 512;
+    }
+  }
+  if (saveData) {
+    maxBytes = Math.max(4 * 1024 * 1024, Math.round(maxBytes / 2));
+    maxEntries = Math.max(128, Math.round(maxEntries / 2));
+  }
+  return { maxBytes, maxEntries };
+}
+
 export class VirtualFS {
   readonly root: string;
   readonly webroot: string;
@@ -138,6 +158,16 @@ export class VirtualFS {
   ) {
     this.root = path.normalize(root);
     this.webroot = path.normalize(webroot);
+    try {
+      const nav: any = typeof navigator !== "undefined" ? navigator : null;
+      if (nav) {
+        const limits = defaultAssetCacheLimits(nav.deviceMemory, !!(nav.connection && nav.connection.saveData));
+        this.assetCacheMaxBytes = limits.maxBytes;
+        this.assetCacheMaxEntries = limits.maxEntries;
+      }
+    } catch {
+      /* keep default limits */
+    }
     this.saveDir = path.join(this.webroot, "save");
     this.settingsDir = path.join(this.webroot, "cheat-settings");
     this.loader = loader;

@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { VirtualFS } from "../src/vfs.ts";
+import { VirtualFS, defaultAssetCacheLimits } from "../src/vfs.ts";
 
 test("VirtualFS asset caches are bounded and report memory stats", () => {
   const assets: Record<string, Uint8Array> = {
@@ -380,4 +380,14 @@ test("VirtualFS cache limits and directory loader failures", () => {
   // Empty webroot relative path handling.
   assert.equal(vfs.readFileBytes("/rpg/www"), null);
   assert.equal(vfs.isDirectory("/rpg/www"), true);
+});
+
+
+test("asset cache limits adapt to low-memory devices and data-saver mode", () => {
+  assert.deepEqual(defaultAssetCacheLimits(undefined, false), { maxBytes: 32 * 1024 * 1024, maxEntries: 1024 });
+  assert.deepEqual(defaultAssetCacheLimits(8, false), { maxBytes: 32 * 1024 * 1024, maxEntries: 1024 });
+  assert.deepEqual(defaultAssetCacheLimits(4, false), { maxBytes: 16 * 1024 * 1024, maxEntries: 512 });
+  assert.deepEqual(defaultAssetCacheLimits(2, false), { maxBytes: 8 * 1024 * 1024, maxEntries: 256 });
+  assert.deepEqual(defaultAssetCacheLimits(2, true), { maxBytes: 4 * 1024 * 1024, maxEntries: 128 });
+  assert.deepEqual(defaultAssetCacheLimits(undefined, true), { maxBytes: 16 * 1024 * 1024, maxEntries: 512 });
 });
