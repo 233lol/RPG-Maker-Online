@@ -35,6 +35,7 @@ export async function prefetchLazySaves(opts: SavePrefetchOptions): Promise<Save
   let next = 0;
   let started = 0;
   let stopped = false;
+  let committedBytes = 0;
   let reservedBytes = 0;
 
   const worker = async () => {
@@ -50,18 +51,33 @@ export async function prefetchLazySaves(opts: SavePrefetchOptions): Promise<Save
         result.skipped++;
         continue;
       }
+      if (stopped) return;
       started++;
       let res: Response;
+      const controller = typeof AbortController !== "undefined" ? new AbortController() : null;
+      const timeout =
+        controller && typeof setTimeout === "function"
+          ? setTimeout(() => {
+              try {
+                controller.abort();
+              } catch {
+                /* ignore */
+              }
+            }, 30000)
+          : null;
       try {
         const headers: Record<string, string> = {};
         if (opts.language) headers["Accept-Language"] = opts.language;
         res = await opts.fetchFn(`${opts.apiBase}/files/${encodeURIComponent(name)}`, {
           credentials: "same-origin",
           headers,
+          signal: controller?.signal,
         });
       } catch {
         result.failed++;
         continue;
+      } finally {
+        if (timeout !== null) clearTimeout(timeout);
       }
       if (res.status === 401) {
         stopped = true;
@@ -73,18 +89,80 @@ export async function prefetchLazySaves(opts: SavePrefetchOptions): Promise<Save
         continue;
       }
       const declared = Number(res.headers?.get?.("Content-Length") || 0);
-      if (declared > 0 && result.bytes + reservedBytes + declared > maxTotalBytes) {
+      if (declared > maxTotalBytes || declared > 0 && committedBytes + reservedBytes + declared > maxTotalBytes) {
         result.skipped++;
+        try {
+          await res.body?.cancel?.();
+        } catch {
+          /* ignore */
+        }
         continue;
       }
+      if (declared > 0) reservedBytes += declared;
+      const body: any = (res as any).body;
       let bytes: Uint8Array;
+      let tooLarge = false;
       try {
-        bytes = new Uint8Array(await res.arrayBuffer());
+        if (body && typeof body.getReader === "function") {
+          const reader = body.getReader();
+          const chunks: Uint8Array[] = [];
+          let total = 0;
+          try {
+            for (;;) {
+              const { done, value } = await reader.read();
+              if (done) break;
+              if (!value) continue;
+              const chunk = value instanceof Uint8Array ? value : new Uint8Array(value);
+              total += chunk.byteLength;
+              const extra = Math.max(0, total - Math.max(declared, 0));
+              if (
+                total > maxTotalBytes ||
+                committedBytes + reservedBytes + extra > maxTotalBytes
+              ) {
+                tooLarge = true;
+                try {
+                  await reader.cancel();
+                } catch {
+                  /* ignore */
+                }
+                break;
+              }
+              chunks.push(chunk);
+            }
+          } finally {
+            try {
+              reader.releaseLock?.();
+            } catch {
+              /* ignore */
+            }
+          }
+          if (tooLarge) {
+            bytes = new Uint8Array(0);
+          } else if (chunks.length === 1) {
+            bytes = chunks[0];
+          } else {
+            const out = new Uint8Array(total);
+            let off = 0;
+            for (const chunk of chunks) {
+              out.set(chunk, off);
+              off += chunk.byteLength;
+            }
+            bytes = out;
+          }
+        } else {
+          bytes = new Uint8Array(await res.arrayBuffer());
+        }
       } catch {
+        if (declared > 0) reservedBytes = Math.max(0, reservedBytes - declared);
         result.failed++;
         continue;
       }
-      if (bytes.byteLength === 0 || result.bytes + reservedBytes + bytes.byteLength > maxTotalBytes) {
+      if (declared > 0) reservedBytes = Math.max(0, reservedBytes - declared);
+      if (
+        tooLarge ||
+        bytes.byteLength === 0 ||
+        committedBytes + reservedBytes + bytes.byteLength > maxTotalBytes
+      ) {
         result.skipped++;
         continue;
       }
@@ -99,13 +177,14 @@ export async function prefetchLazySaves(opts: SavePrefetchOptions): Promise<Save
         if (opts.store(name, bytes, version)) {
           result.loaded++;
           result.bytes += bytes.byteLength;
+          committedBytes += bytes.byteLength;
         } else {
           result.skipped++;
-          reservedBytes -= bytes.byteLength;
         }
       } catch {
         result.failed++;
-        reservedBytes -= bytes.byteLength;
+      } finally {
+        reservedBytes = Math.max(0, reservedBytes - bytes.byteLength);
       }
     }
   };

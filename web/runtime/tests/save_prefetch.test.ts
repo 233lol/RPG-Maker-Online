@@ -93,3 +93,19 @@ test("VirtualFS seedLazySave accepts prefetched bytes once and updates sync base
   assert.deepEqual(Array.from(vfs.readFileBytes("/rpg/www/save/lazy.rpgsave") || []), [4, 5]);
   assert.deepEqual(loaded, [{ name: "lazy.rpgsave", version: 9 }]);
 });
+
+test("prefetchLazySaves uses the full shared byte budget across files", async () => {
+  const bytes = (n: number) => new Uint8Array(n);
+  const res = await prefetchLazySaves({
+    apiBase: "/api",
+    names: ["a", "b"],
+    fetchFn: (async () => response(bytes(5))) as typeof fetch,
+    isPending: () => true,
+    store: () => true,
+    maxTotalBytes: 10,
+    concurrency: 1,
+  });
+  assert.equal(res.loaded, 2);
+  assert.equal(res.bytes, 10);
+  assert.equal(res.skipped, 0);
+});

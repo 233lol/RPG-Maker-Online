@@ -92,21 +92,133 @@ function assetUrl(base: string, rel: string): string {
   );
 }
 
+function safeRelativeAsset(rel: string): string | null {
+  const clean = rel.replace(/^\/+|\/+$/g, "");
+  if (!clean) return null;
+  const parts = clean.split(/[\\/]/);
+  for (const part of parts) {
+    if (!part || part === "." || part === "..") return null;
+  }
+  return parts.join("/");
+}
+
+function concatChunks(chunks: Uint8Array[], total: number): Uint8Array {
+  if (chunks.length === 1) return chunks[0];
+  const out = new Uint8Array(total);
+  let offset = 0;
+  for (const chunk of chunks) {
+    out.set(chunk, offset);
+    offset += chunk.byteLength;
+  }
+  return out;
+}
+
 export async function prefetchAssetCache(opts: AssetPrefetchOptions): Promise<AssetPrefetchResult> {
   const result: AssetPrefetchResult = { loaded: 0, failed: 0, skipped: 0, bytes: 0 };
-  const paths = opts.paths.filter((p) => typeof p === "string" && p.length > 0);
+  const seen = new Set<string>();
+  const paths: string[] = [];
+  for (const p of opts.paths) {
+    if (typeof p !== "string" || !p.length) continue;
+    const safe = safeRelativeAsset(p);
+    if (!safe) {
+      result.skipped++;
+      continue;
+    }
+    if (seen.has(safe)) continue;
+    seen.add(safe);
+    paths.push(safe);
+  }
   if (!paths.length || typeof opts.fetchFn !== "function") return result;
   const maxTotal = opts.maxTotalBytes && opts.maxTotalBytes > 0 ? opts.maxTotalBytes : 12 * 1024 * 1024;
   const maxFile = opts.maxFileBytes && opts.maxFileBytes > 0 ? opts.maxFileBytes : 4 * 1024 * 1024;
   const concurrency = Math.max(1, Math.min(6, Math.floor(opts.concurrency || 4)));
   let next = 0;
+  let committed = 0;
   let reserved = 0;
+
+  const tryReserve = (amount: number): boolean => {
+    if (amount <= 0) return true;
+    if (committed + reserved + amount > maxTotal) return false;
+    reserved += amount;
+    return true;
+  };
+  const release = (amount: number) => {
+    if (amount > 0) reserved = Math.max(0, reserved - amount);
+  };
+
+  const readBody = async (res: Response, initialReserved: number): Promise<Uint8Array | null> => {
+    let reservedHere = initialReserved;
+    const reserveMore = (amount: number): boolean => {
+      if (amount <= 0) return true;
+      if (!tryReserve(amount)) return false;
+      reservedHere += amount;
+      return true;
+    };
+    const cleanup = () => {
+      if (reservedHere > 0) {
+        release(reservedHere);
+        reservedHere = 0;
+      }
+    };
+    try {
+      const body: any = (res as any).body;
+      let bytes: Uint8Array;
+      if (body && typeof body.getReader === "function") {
+        const reader = body.getReader();
+        const chunks: Uint8Array[] = [];
+        let total = 0;
+        let tooBig = false;
+        try {
+          for (;;) {
+            const { done, value } = await reader.read();
+            if (done) break;
+            if (!value) continue;
+            const chunk = value instanceof Uint8Array ? value : new Uint8Array(value);
+            total += chunk.byteLength;
+            if (total > maxFile || !reserveMore(total - reservedHere)) {
+              tooBig = true;
+              try {
+                await reader.cancel();
+              } catch {
+                /* ignore */
+              }
+              break;
+            }
+            chunks.push(chunk);
+          }
+        } finally {
+          try {
+            reader.releaseLock?.();
+          } catch {
+            /* ignore */
+          }
+        }
+        if (tooBig) {
+          cleanup();
+          return null;
+        }
+        bytes = concatChunks(chunks, total);
+      } else {
+        bytes = new Uint8Array(await res.arrayBuffer());
+        if (bytes.byteLength > maxFile || !reserveMore(bytes.byteLength - reservedHere)) {
+          cleanup();
+          return null;
+        }
+      }
+      cleanup();
+      committed += bytes.byteLength;
+      return bytes;
+    } catch (err) {
+      cleanup();
+      throw err;
+    }
+  };
 
   const worker = async () => {
     for (;;) {
       const rel = paths[next++];
       if (!rel) return;
-      if (reserved >= maxTotal) {
+      if (committed + reserved >= maxTotal) {
         result.skipped++;
         continue;
       }
@@ -122,9 +234,8 @@ export async function prefetchAssetCache(opts: AssetPrefetchOptions): Promise<As
         continue;
       }
       const declared = Number(res.headers?.get?.("Content-Length") || 0);
-      if (declared > maxFile || reserved + declared > maxTotal) {
+      if (declared > maxFile || declared > maxTotal) {
         result.skipped++;
-        // Cancel unread bodies so large skipped files do not keep downloading.
         try {
           await res.body?.cancel?.();
         } catch {
@@ -132,18 +243,30 @@ export async function prefetchAssetCache(opts: AssetPrefetchOptions): Promise<As
         }
         continue;
       }
-      let bytes: Uint8Array;
+      let initialReserved = 0;
+      if (declared > 0) {
+        if (!tryReserve(declared)) {
+          result.skipped++;
+          try {
+            await res.body?.cancel?.();
+          } catch {
+            /* ignore */
+          }
+          continue;
+        }
+        initialReserved = declared;
+      }
+      let bytes: Uint8Array | null;
       try {
-        bytes = new Uint8Array(await res.arrayBuffer());
+        bytes = await readBody(res, initialReserved);
       } catch {
         result.failed++;
         continue;
       }
-      if (bytes.byteLength > maxFile || reserved + bytes.byteLength > maxTotal) {
+      if (!bytes) {
         result.skipped++;
         continue;
       }
-      reserved += bytes.byteLength;
       result.bytes += bytes.byteLength;
       result.loaded++;
       try {
