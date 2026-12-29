@@ -16,6 +16,7 @@ import (
 	"unicode/utf8"
 
 	"rpgmaker-online/internal/gamemeta"
+	"rpgmaker-online/internal/httpcache"
 )
 
 func parseID(s string) (int64, bool) {
@@ -421,7 +422,7 @@ func (a *App) handleGameRoot(w http.ResponseWriter, r *http.Request, id int64) {
 		"saves": saveViews, "max_save_bytes": a.gameMaxSaveBytes(g), "is_admin": isAdmin,
 		"has_icon": g.IconPath != "" || staticData.CustomCover, "custom_cover": staticData.CustomCover, "history_keep": a.cfg.HistoryKeep,
 		"snapshots": snapshots, "snapshot_limit": a.gameSnapshotLimit(g),
-		"auto_snapshot_max_bytes": a.cfg.autoSnapshotMaxBytes(), "history_file_max_bytes": a.cfg.historyFileMaxBytes(),
+		"auto_snapshot_max_bytes": a.cfg.AutoSnapshotMaxBytes(), "history_file_max_bytes": a.cfg.HistoryFileMaxBytes(),
 		"gallery":    staticData.Gallery,
 		"rating_avg": staticData.RatingAvg, "rating_count": staticData.RatingCount,
 		"my_review": myReview, "reviews": staticData.Reviews,
@@ -551,7 +552,7 @@ func (a *App) handleGameIcon(w http.ResponseWriter, r *http.Request, id int64) {
 		return
 	}
 	if cover, ct, err := a.store.GetGameCover(id); err == nil {
-		serveBytesCached(w, r, "cover", cover, ct, "private, max-age=300", "")
+		httpcache.ServeBytesCached(w, r, "cover", cover, ct, "private, max-age=300", "")
 		return
 	}
 	if g.IconPath == "" {
@@ -596,7 +597,7 @@ func (a *App) handleGameIcon(w http.ResponseWriter, r *http.Request, id int64) {
 	if ct == "" {
 		ct = "image/png"
 	}
-	serveBytesCached(w, r, path.Base(g.IconPath), data, ct, "private, max-age=300", info.ETag)
+	httpcache.ServeBytesCached(w, r, path.Base(g.IconPath), data, ct, "private, max-age=300", info.ETag)
 }
 
 func (a *App) handleLaunch(w http.ResponseWriter, r *http.Request) {
@@ -675,7 +676,7 @@ func (a *App) handleLaunch(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	target := a.gameOrigin(r, g.Key) + "/_rmo/enter?ticket=" + ticket
-	if a.cfg.pathRoutingEnabled() {
+	if a.cfg.PathRoutingEnabled() {
 		target = a.gamePathBase(g.Key) + "/_rmo/enter?ticket=" + ticket
 	}
 	w.Header().Set("Cache-Control", "no-store")

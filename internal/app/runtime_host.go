@@ -5,6 +5,10 @@ import (
 	"html"
 	"log"
 	"net/http"
+	"rpgmaker-online/internal/config"
+	"rpgmaker-online/internal/httpcache"
+	"rpgmaker-online/internal/securityheaders"
+	"rpgmaker-online/internal/webassets"
 	"strconv"
 	"strings"
 )
@@ -20,7 +24,7 @@ type runtimeStorageUsage struct {
 	Bytes int64 `json:"bytes"`
 }
 
-const bootLazyBytesThreshold = 2 << 20
+const bootLazyBytesThreshold = config.BootLazyBytesThreshold
 
 // serveGameHost handles all requests for a game, either on its per-game
 // subdomain (base == "", pathMode == false) or below its path prefix
@@ -31,26 +35,26 @@ func (a *App) serveGameHost(w http.ResponseWriter, r *http.Request, key, base st
 		http.Error(w, "游戏不存在或已停用", http.StatusNotFound)
 		return
 	}
-	applyGameSecurityHeaders(w.Header(), a.requestSecure(r))
+	securityheaders.ApplyGameSecurityHeaders(w.Header(), a.requestSecure(r))
 
 	p := r.URL.Path
 	if p == "/_rmo/runtime.js" {
 		a.applySmallResponseTimeout(w)
-		b, hash := runtimeAsset()
-		serveBytesCachedWithKey(w, r, "runtime.js", b, "text/javascript; charset=utf-8", "no-cache", `W/"`+hash+`"`, "embedded|runtime.js|"+hash)
+		b, hash := webassets.RuntimeAsset()
+		httpcache.ServeBytesCachedWithKey(w, r, "runtime.js", b, "text/javascript; charset=utf-8", "no-cache", `W/"`+hash+`"`, "embedded|runtime.js|"+hash)
 		return
 	}
 	if p == "/_rmo/worker.js" {
 		a.applySmallResponseTimeout(w)
-		b, hash := workerAsset()
-		serveBytesCachedWithKey(w, r, "worker.js", b, "text/javascript; charset=utf-8", "no-cache", `W/"`+hash+`"`, "embedded|worker.js|"+hash)
+		b, hash := webassets.WorkerAsset()
+		httpcache.ServeBytesCachedWithKey(w, r, "worker.js", b, "text/javascript; charset=utf-8", "no-cache", `W/"`+hash+`"`, "embedded|worker.js|"+hash)
 		return
 	}
 	if p == "/_rmo/sw.js" {
 		a.applySmallResponseTimeout(w)
-		b, hash := gameServiceWorkerAsset()
+		b, hash := webassets.ServiceWorkerAsset()
 		w.Header().Set("Service-Worker-Allowed", "/")
-		serveBytesCachedWithKey(w, r, "sw.js", b, "text/javascript; charset=utf-8", "no-cache", `W/"`+hash+`"`, "embedded|sw.js|"+hash)
+		httpcache.ServeBytesCachedWithKey(w, r, "sw.js", b, "text/javascript; charset=utf-8", "no-cache", `W/"`+hash+`"`, "embedded|sw.js|"+hash)
 		return
 	}
 	if p == "/_rmo/enter" {
@@ -77,7 +81,7 @@ func (a *App) serveGameHost(w http.ResponseWriter, r *http.Request, key, base st
 		a.runtimeUnauthorized(w, r, base, pathMode)
 		return
 	}
-	u, err := a.store.GetRuntimeSession(sha256hex(tok.Value), g.ID, a.cfg.runtimeTTL(), false)
+	u, err := a.store.GetRuntimeSession(sha256hex(tok.Value), g.ID, a.cfg.RuntimeTTL(), false)
 	if err != nil {
 		a.runtimeUnauthorized(w, r, base, pathMode)
 		return
@@ -157,11 +161,11 @@ func (a *App) handleGameEnter(w http.ResponseWriter, r *http.Request, g Game, ba
 		return
 	}
 	token := randomToken(32)
-	if err := a.store.CreateRuntimeSession(sha256hex(token), userID, g.ID, a.cfg.runtimeTTL()); err != nil {
+	if err := a.store.CreateRuntimeSession(sha256hex(token), userID, g.ID, a.cfg.RuntimeTTL()); err != nil {
 		http.Error(w, "创建运行会话失败", http.StatusInternalServerError)
 		return
 	}
-	a.gameRuntimeCookie(w, token, int(a.cfg.runtimeTTL().Seconds()), gameCookiePath(base))
+	a.gameRuntimeCookie(w, token, int(a.cfg.RuntimeTTL().Seconds()), gameCookiePath(base))
 	w.Header().Set("Cache-Control", "no-store")
 	http.Redirect(w, r, base+"/", http.StatusSeeOther)
 }
@@ -198,9 +202,9 @@ func (a *App) serveInjectedIndex(w http.ResponseWriter, r *http.Request, g Game,
 	}
 	srcETag := info.ETag
 	if srcETag == "" {
-		srcETag = fileETag(info.ModTime, info.Size)
+		srcETag = httpcache.FileETag(info.ModTime, info.Size)
 	}
-	_, runtimeHash := runtimeAsset()
+	_, runtimeHash := webassets.RuntimeAsset()
 	assetVersion := strconv.FormatInt(g.UpdatedAt, 10)
 	if assetVersion == "0" {
 		assetVersion = ""
@@ -208,7 +212,7 @@ func (a *App) serveInjectedIndex(w http.ResponseWriter, r *http.Request, g Game,
 	transformKey := "index|" + gfs.Identity() + "|" + idxRel + "|" + srcETag + "|b:" + base + "|rt:" + runtimeHash + "|v:" + assetVersion
 	if out, ok := a.staticTextCache.Get(transformKey); ok {
 		a.applySmallResponseTimeout(w)
-		serveBytesCachedWithKey(w, r, "index.html", out, "text/html; charset=utf-8", "no-store, max-age=0", "", "gz|"+transformKey)
+		httpcache.ServeBytesCachedWithKey(w, r, "index.html", out, "text/html; charset=utf-8", "no-store, max-age=0", "", "gz|"+transformKey)
 		return
 	}
 	raw, err := gfs.ReadFile(r.Context(), idxRel, 8<<20)
@@ -237,5 +241,5 @@ func (a *App) serveInjectedIndex(w http.ResponseWriter, r *http.Request, g Game,
 	}
 	a.staticTextCache.Put(transformKey, out, int64(len(out)))
 	a.applySmallResponseTimeout(w)
-	serveBytesCachedWithKey(w, r, "index.html", out, "text/html; charset=utf-8", "no-store, max-age=0", "", "gz|"+transformKey)
+	httpcache.ServeBytesCachedWithKey(w, r, "index.html", out, "text/html; charset=utf-8", "no-store, max-age=0", "", "gz|"+transformKey)
 }

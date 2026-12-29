@@ -5,6 +5,7 @@ import (
 	"errors"
 	"io"
 	"net/http"
+	"rpgmaker-online/internal/httpcache"
 	"strings"
 )
 
@@ -176,5 +177,5 @@ func (a *App) handleUserAvatar(w http.ResponseWriter, r *http.Request, viewer Us
 		writeError(w, 404, "no avatar")
 		return
 	}
-	serveBytesCached(w, r, "avatar", data, ct, "private, max-age=300", "")
+	httpcache.ServeBytesCached(w, r, "avatar", data, ct, "private, max-age=300", "")
 }

@@ -16,6 +16,9 @@ import (
 	"strings"
 	"time"
 	"unicode/utf8"
+
+	"rpgmaker-online/internal/errmsg"
+	"rpgmaker-online/internal/httpcache"
 )
 
 const (
@@ -132,7 +135,7 @@ func writeJSON(w http.ResponseWriter, status int, v any) {
 					h.Add("Vary", "Accept-Encoding")
 				}
 				w.WriteHeader(status)
-				_, _ = w.Write(gzipBytesAPI(data))
+				_, _ = w.Write(httpcache.GzipBytesAPI(data))
 				return
 			}
 			w.WriteHeader(status)
@@ -143,6 +146,10 @@ func writeJSON(w http.ResponseWriter, status int, v any) {
 	w.Header().Set("Content-Type", "application/json; charset=utf-8")
 	w.WriteHeader(status)
 	_ = json.NewEncoder(w).Encode(v)
+}
+
+func localizeError(msg string) (code, english string) {
+	return errmsg.Localize(msg)
 }
 
 func writeError(w http.ResponseWriter, status int, msg string) {
@@ -348,10 +355,10 @@ func requestUserAgent(r *http.Request) string {
 
 func (a *App) startManagerSession(w http.ResponseWriter, r *http.Request, userID int64) error {
 	tok := randomToken(32)
-	if err := a.store.CreateSession(sha256hex(tok), userID, now()+int64(a.cfg.sessionTTL().Seconds()), a.clientIP(r), requestUserAgent(r)); err != nil {
+	if err := a.store.CreateSession(sha256hex(tok), userID, now()+int64(a.cfg.SessionTTL().Seconds()), a.clientIP(r), requestUserAgent(r)); err != nil {
 		return err
 	}
-	a.setSessionCookie(w, tok, int(a.cfg.sessionTTL().Seconds()))
+	a.setSessionCookie(w, tok, int(a.cfg.SessionTTL().Seconds()))
 	return nil
 }
 

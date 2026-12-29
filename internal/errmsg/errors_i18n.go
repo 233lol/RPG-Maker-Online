@@ -1,6 +1,8 @@
-package app
+package errmsg
 
 import (
+	"crypto/sha256"
+	"encoding/hex"
 	"fmt"
 	"regexp"
 	"strings"
@@ -613,8 +615,17 @@ var errorPatterns = []errorPattern{
 }
 
 func errorCodeFor(key string) string {
-	return "E_" + strings.ToUpper(sha256bytes([]byte(key))[:8])
+	sum := sha256.Sum256([]byte(key))
+	return "E_" + strings.ToUpper(hex.EncodeToString(sum[:])[:8])
 }
+
+// CodeFor returns the stable machine-readable code for a catalog key.
+func CodeFor(key string) string { return errorCodeFor(key) }
+
+// Localize returns the stable error code and English translation for a
+// server-side error message. An empty translation means the message has no
+// catalog entry yet.
+func Localize(msg string) (code, english string) { return localizeError(msg) }
 
 func localizeError(msg string) (code, english string) {
 	if en, ok := errorTranslations[msg]; ok {

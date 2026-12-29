@@ -99,7 +99,7 @@ func TestPackS3DirectoryGameToS3Pack(t *testing.T) {
 	if err != nil || !strings.Contains(string(raw), "S3 Dir Game") {
 		t.Fatalf("pack content = %q, %v", raw, err)
 	}
-	if _, err := os.Stat(filepath.Join(env.app.cfg.packDir(), stored.Key+".rmopk")); !os.IsNotExist(err) {
+	if _, err := os.Stat(filepath.Join(env.app.cfg.PackDirectory(), stored.Key+".rmopk")); !os.IsNotExist(err) {
 		t.Fatalf("temporary local pack should be removed: %v", err)
 	}
 }
@@ -162,7 +162,7 @@ func TestPackS3ArchiveDirectWithoutLocalTemp(t *testing.T) {
 				t.Fatalf("read from converted pack = %q, %v", data, err)
 			}
 			for _, pat := range []string{".rmo-tar-*.src", ".rmo-archive-*"} {
-				matches, _ := filepath.Glob(filepath.Join(env.app.cfg.packDir(), pat))
+				matches, _ := filepath.Glob(filepath.Join(env.app.cfg.PackDirectory(), pat))
 				if len(matches) != 0 {
 					t.Fatalf("direct S3 %s conversion left local source temps: %v", kind, matches)
 				}

@@ -982,7 +982,7 @@ func (a *App) handlePrimaryDelete(w http.ResponseWriter, r *http.Request, admin 
 		writeError(w, 409, "该路径仍被游戏使用，无法删除："+strings.Join(refs, "、"))
 		return
 	}
-	ctx, cancel := context.WithTimeout(r.Context(), a.cfg.longOperationTimeout())
+	ctx, cancel := context.WithTimeout(r.Context(), a.cfg.LongOperationTimeout())
 	defer cancel()
 	if err := ps.deletePath(ctx, rel); err != nil {
 		writePrimaryStorageError(w, err)
@@ -1122,7 +1122,7 @@ func (a *App) handlePrimaryMove(w http.ResponseWriter, r *http.Request, admin Us
 	// Move only after all affected rows were read and the update plan is known;
 	// database read failures must not leave the storage tree moved with stale
 	// game/source paths.
-	ctx, cancel := context.WithTimeout(r.Context(), a.cfg.longOperationTimeout())
+	ctx, cancel := context.WithTimeout(r.Context(), a.cfg.LongOperationTimeout())
 	defer cancel()
 	if err := ps.movePath(ctx, from, to); err != nil {
 		writePrimaryStorageError(w, err)

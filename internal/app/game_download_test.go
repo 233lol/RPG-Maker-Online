@@ -174,7 +174,7 @@ func TestAdminDownloadGameZipAndPack(t *testing.T) {
 			t.Fatalf("source file modified during download: %s", rel)
 		}
 	}
-	if entries, err := os.ReadDir(env.app.cfg.packDir()); err == nil {
+	if entries, err := os.ReadDir(env.app.cfg.PackDirectory()); err == nil {
 		for _, e := range entries {
 			if strings.HasPrefix(e.Name(), ".rmo-download-") {
 				t.Fatalf("temporary download file left behind: %s", e.Name())
@@ -226,7 +226,7 @@ func TestAdminDownloadGameFromS3SourceAndValidation(t *testing.T) {
 		res.Header.Get("Content-Length") != "" {
 		t.Fatalf("head pack download status=%d headers=%v", res.StatusCode, res.Header)
 	}
-	if matches, _ := filepath.Glob(filepath.Join(env.app.cfg.packDir(), ".rmo-download-*")); len(matches) != 0 {
+	if matches, _ := filepath.Glob(filepath.Join(env.app.cfg.PackDirectory(), ".rmo-download-*")); len(matches) != 0 {
 		t.Fatalf("HEAD pack download left temporary files: %v", matches)
 	}
 

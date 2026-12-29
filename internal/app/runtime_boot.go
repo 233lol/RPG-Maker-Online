@@ -5,6 +5,8 @@ import (
 	"encoding/json"
 	"fmt"
 	"net/http"
+	"rpgmaker-online/internal/httpcache"
+	"rpgmaker-online/internal/webassets"
 	"strconv"
 	"strings"
 	"unicode/utf8"
@@ -82,22 +84,7 @@ func bootStateETag(g Game, u User, managerURL, base string, maxSave int64, saves
 }
 
 func etagMatches(header, etag string) bool {
-	if header == "" {
-		return false
-	}
-	norm := func(v string) string {
-		v = strings.TrimSpace(v)
-		v = strings.TrimPrefix(v, "W/")
-		return v
-	}
-	want := norm(etag)
-	for _, part := range strings.Split(header, ",") {
-		part = strings.TrimSpace(part)
-		if part == "*" || norm(part) == want {
-			return true
-		}
-	}
-	return false
+	return httpcache.EtagMatches(header, etag)
 }
 
 func appendJSONString(dst []byte, s string) []byte {
@@ -192,7 +179,7 @@ func (a *App) buildBootPayloadWithGlobal(g Game, u User, managerURL, base, revis
 	for _, f := range files {
 		totalSaveBytes += int64(len(f.Data))
 	}
-	lazySaveData := totalSaveBytes > a.cfg.bootLazyBytes()
+	lazySaveData := totalSaveBytes > a.cfg.BootLazyBytes()
 	tombstones := make([]SnapshotTombstone, 0)
 	for _, m := range metas {
 		if m.Deleted {
@@ -349,7 +336,7 @@ func (a *App) buildBootPayloadWithGlobal(g Game, u User, managerURL, base, revis
 
 func (a *App) serveBootJS(w http.ResponseWriter, r *http.Request, g Game, u User, base string, pathMode bool) {
 	managerURL := a.managerURLForGame(r, pathMode)
-	_, revision := runtimeAsset()
+	_, revision := webassets.RuntimeAsset()
 	limits := a.store.StorageLimits()
 	cheat := a.cheatInjectionEnabledCached(g)
 	maxSave := a.gameMaxSaveBytes(g)
@@ -370,7 +357,7 @@ func (a *App) serveBootJS(w http.ResponseWriter, r *http.Request, g Game, u User
 			w.WriteHeader(http.StatusNotModified)
 			return
 		}
-		serveBytesCachedWithKey(w, r, "boot.js", entry.payload, "text/javascript; charset=utf-8", "private, no-cache", entry.etag, "boot|"+entry.etag)
+		httpcache.ServeBytesCachedWithKey(w, r, "boot.js", entry.payload, "text/javascript; charset=utf-8", "private, no-cache", entry.etag, "boot|"+entry.etag)
 		return
 	}
 	metas, err := a.store.ListSaveMetas(u.ID, g.ID)
@@ -403,7 +390,7 @@ func (a *App) serveBootJS(w http.ResponseWriter, r *http.Request, g Game, u User
 	}
 
 	if entry, ok := a.bootCache.Get(key); ok && entry.sig == sig && entry.etag == etag {
-		serveBytesCachedWithKey(w, r, "boot.js", entry.payload, "text/javascript; charset=utf-8", "private, no-cache", etag, "boot|"+etag)
+		httpcache.ServeBytesCachedWithKey(w, r, "boot.js", entry.payload, "text/javascript; charset=utf-8", "private, no-cache", etag, "boot|"+etag)
 		return
 	}
 
@@ -432,5 +419,5 @@ func (a *App) serveBootJS(w http.ResponseWriter, r *http.Request, g Game, u User
 	if a.bootCacheSig(u.ID, g.ID) == sig && len(payload) <= bootCacheMaxEntry {
 		a.bootCache.Put(key, bootCacheEntry{etag: responseEtag, payload: payload, sig: sig}, int64(len(payload)))
 	}
-	serveBytesCachedWithKey(w, r, "boot.js", payload, "text/javascript; charset=utf-8", "private, no-cache", responseEtag, "boot|"+responseEtag)
+	httpcache.ServeBytesCachedWithKey(w, r, "boot.js", payload, "text/javascript; charset=utf-8", "private, no-cache", responseEtag, "boot|"+responseEtag)
 }

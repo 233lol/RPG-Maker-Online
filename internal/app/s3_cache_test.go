@@ -149,25 +149,25 @@ func TestAdminS3Stats(t *testing.T) {
 
 func TestS3CacheConfigHelpers(t *testing.T) {
 	var cfg Config
-	if got := cfg.s3CacheBytes(); got != int64(s3FileCacheDefaultMB)<<20 {
+	if got := cfg.S3CacheBytes(); got != int64(s3FileCacheDefaultMB)<<20 {
 		t.Fatalf("default cache bytes = %d", got)
 	}
-	if got := cfg.s3CacheEntryLimit(); got != int64(s3FileCacheDefaultEntryMB)<<20 {
+	if got := cfg.S3CacheEntryLimit(); got != int64(s3FileCacheDefaultEntryMB)<<20 {
 		t.Fatalf("default entry limit = %d", got)
 	}
-	if got := cfg.s3CacheTTL(); got != time.Duration(s3FileCacheDefaultTTLMin)*time.Minute {
+	if got := cfg.S3CacheTTL(); got != time.Duration(s3FileCacheDefaultTTLMin)*time.Minute {
 		t.Fatalf("default ttl = %v", got)
 	}
 	cfg.S3CacheMB = 32
 	cfg.S3CacheEntryMB = 64
 	cfg.S3CacheTTLMinutes = 15
-	if got := cfg.s3CacheBytes(); got != 32<<20 {
+	if got := cfg.S3CacheBytes(); got != 32<<20 {
 		t.Fatalf("configured cache bytes = %d", got)
 	}
-	if got := cfg.s3CacheEntryLimit(); got != 32<<20 {
+	if got := cfg.S3CacheEntryLimit(); got != 32<<20 {
 		t.Fatalf("entry limit should clamp to total cache: %d", got)
 	}
-	if got := cfg.s3CacheTTL(); got != 15*time.Minute {
+	if got := cfg.S3CacheTTL(); got != 15*time.Minute {
 		t.Fatalf("configured ttl = %v", got)
 	}
 }

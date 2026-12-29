@@ -1,4 +1,4 @@
-package app
+package webassets
 
 import (
 	"crypto/sha256"
@@ -26,25 +26,25 @@ func SetEmbeddedAssets(a Assets) {
 	embeddedAssets = a
 }
 
-func embeddedCheatFS() (fs.FS, bool) {
+func CheatFS() (fs.FS, bool) {
 	return embeddedAssets.CheatFS, embeddedAssets.CheatEmbedded
 }
 
-func adminDistFS() fs.FS {
+func AdminDistFS() fs.FS {
 	if embeddedAssets.AdminDist == nil {
 		panic("embedded admin assets were not initialized")
 	}
 	return embeddedAssets.AdminDist
 }
 
-func runtimeJS() []byte {
+func RuntimeJS() []byte {
 	if len(embeddedAssets.RuntimeJS) == 0 {
 		panic("embedded runtime bundle was not initialized")
 	}
 	return embeddedAssets.RuntimeJS
 }
 
-func workerJS() []byte {
+func WorkerJS() []byte {
 	if len(embeddedAssets.WorkerJS) == 0 {
 		panic("embedded worker bundle was not initialized")
 	}
@@ -55,12 +55,12 @@ var runtimeAssetOnce sync.Once
 var runtimeAssetBytes []byte
 var runtimeAssetHash string
 
-// runtimeAsset returns the embedded runtime bundle and its content hash. The
+// RuntimeAsset returns the embedded runtime bundle and its content hash. The
 // hash is used both as the boot revision and as the HTTP ETag/cache key so it
 // stays stable across restarts until the bundle is rebuilt.
-func runtimeAsset() ([]byte, string) {
+func RuntimeAsset() ([]byte, string) {
 	runtimeAssetOnce.Do(func() {
-		b := runtimeJS()
+		b := RuntimeJS()
 		sum := sha256.Sum256(b)
 		runtimeAssetBytes = b
 		runtimeAssetHash = hex.EncodeToString(sum[:8])
@@ -72,12 +72,17 @@ var workerAssetOnce sync.Once
 var workerAssetBytes []byte
 var workerAssetHash string
 
-func workerAsset() ([]byte, string) {
+func WorkerAsset() ([]byte, string) {
 	workerAssetOnce.Do(func() {
-		b := workerJS()
+		b := WorkerJS()
 		sum := sha256.Sum256(b)
 		workerAssetBytes = b
 		workerAssetHash = hex.EncodeToString(sum[:8])
 	})
 	return workerAssetBytes, workerAssetHash
+}
+
+// HasRuntimeBundles reports whether both embedded runtime bundles are present.
+func HasRuntimeBundles() bool {
+	return len(embeddedAssets.RuntimeJS) > 0 && len(embeddedAssets.WorkerJS) > 0
 }

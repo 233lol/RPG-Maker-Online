@@ -8,6 +8,7 @@ import (
 	"math/rand"
 	"os"
 	"path/filepath"
+	"rpgmaker-online/internal/config"
 	"sort"
 	"testing"
 	"time"
@@ -193,7 +194,7 @@ func ensureRealBenchFixture(tb testing.TB) realBenchFixture {
 	dir := filepath.Join(root, "game")
 	marker := filepath.Join(root, ".ready")
 	specs := buildRealBenchSpec()
-	rebuild := envBool("RMO_BENCH_REBUILD", false)
+	rebuild := config.EnvBool("RMO_BENCH_REBUILD", false)
 	_, markerErr := os.Stat(marker)
 	if rebuild || markerErr != nil {
 		if err := os.RemoveAll(root); err != nil {
@@ -298,7 +299,7 @@ func ensureRealBenchArtifacts(tb testing.TB, fx realBenchFixture) realBenchArtif
 		packAutoPath:  filepath.Join(root, "game-auto.rmopk"),
 		tarPath:       filepath.Join(root, "game.tar"),
 	}
-	rebuild := envBool("RMO_BENCH_REBUILD", false)
+	rebuild := config.EnvBool("RMO_BENCH_REBUILD", false)
 	exists := func(p string) bool {
 		st, err := os.Stat(p)
 		return err == nil && st.Size() > 0

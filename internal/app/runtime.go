@@ -96,7 +96,7 @@ func (a *App) handleRuntimeAPI(w http.ResponseWriter, r *http.Request, g Game) {
 		if idle > 86400 {
 			idle = 86400
 		}
-		added, err := a.store.RecordPlayHeartbeat(sha256hex(tok.Value), g.ID, a.cfg.runtimeTTL(), 180, idle)
+		added, err := a.store.RecordPlayHeartbeat(sha256hex(tok.Value), g.ID, a.cfg.RuntimeTTL(), 180, idle)
 		if errors.Is(err, errNotFound) {
 			writeError(w, 401, "运行会话已失效，请从管理器重新启动游戏")
 			return

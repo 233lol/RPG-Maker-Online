@@ -9,6 +9,8 @@ import (
 	"os"
 	"path"
 	"path/filepath"
+	"rpgmaker-online/internal/config"
+	"rpgmaker-online/internal/httpcache"
 	"strings"
 	"syscall"
 	"time"
@@ -116,7 +118,7 @@ func normalizeExtensionPath(p string) string {
 // normalizeObjectPrefix normalizes an S3 object key prefix (no leading or
 // trailing slash, forward slashes, no traversal segments).
 func normalizeObjectPrefix(p string) string {
-	return normalizeExtensionPath(p)
+	return config.NormalizeObjectPrefix(p)
 }
 
 func storageKindLocal() string { return "local" }
@@ -277,7 +279,7 @@ func (l *localGameFS) openFile(rel string) (*os.File, *os.Root, gameFileInfo, er
 }
 
 func localFileETag(st os.FileInfo) string {
-	return fileETagWithChange(st.ModTime(), st.Size(), fileChangeTime(st))
+	return httpcache.FileETagWithChange(st.ModTime(), st.Size(), httpcache.FileChangeTime(st))
 }
 
 // localServingFile keeps the game root open for the lifetime of a direct file
@@ -495,8 +497,8 @@ func (a *App) gameStorageFor(g Game) (gameFS, error) {
 			if !strings.EqualFold(bucket, target.bucket) {
 				return nil, errStorageUnavailable
 			}
-			if a.cfg.s3CacheEntryLimit() > 0 {
-				fileLimit = a.cfg.s3CacheEntryLimit()
+			if a.cfg.S3CacheEntryLimit() > 0 {
+				fileLimit = a.cfg.S3CacheEntryLimit()
 			}
 			src := newS3PackSource(target.svc, bucket, key)
 			return newArchiveGameFSForKind(kind, src, a.packCache, webPrefix, fileLimit), nil
@@ -534,7 +536,7 @@ func (a *App) gameStorageFor(g Game) (gameFS, error) {
 				return nil, err
 			}
 			fileLimit = int64(localPackCacheFileLimit)
-			if limit := a.cfg.s3CacheEntryLimit(); limit > 0 && limit < fileLimit {
+			if limit := a.cfg.S3CacheEntryLimit(); limit > 0 && limit < fileLimit {
 				fileLimit = limit
 			}
 			src := newRemotePackSource(target, client, target.rootName(), rel)
@@ -545,7 +547,7 @@ func (a *App) gameStorageFor(g Game) (gameFS, error) {
 		}
 		src := newLocalPackSource(root)
 		fileLimit = int64(localPackCacheFileLimit)
-		if limit := a.cfg.s3CacheEntryLimit(); limit > 0 && limit < fileLimit {
+		if limit := a.cfg.S3CacheEntryLimit(); limit > 0 && limit < fileLimit {
 			fileLimit = limit
 		}
 		return newArchiveGameFSForKind(kind, src, a.packCache, webPrefix, fileLimit), nil

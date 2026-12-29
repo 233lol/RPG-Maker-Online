@@ -6,14 +6,15 @@ import (
 	"net/url"
 	"os"
 	"path/filepath"
+	"rpgmaker-online/internal/config"
 	"strings"
 	"testing"
 )
 
 func TestNormalizeGameRoutingAndPathPrefix(t *testing.T) {
 	for in, want := range map[string]string{"": "host", "HOST": "host", "path": "path", " Both ": "both", "weird": "host"} {
-		if got := normalizeGameRouting(in); got != want {
-			t.Fatalf("normalizeGameRouting(%q) = %q, want %q", in, got, want)
+		if got := config.NormalizeGameRouting(in); got != want {
+			t.Fatalf("config.NormalizeGameRouting(%q) = %q, want %q", in, got, want)
 		}
 	}
 	for in, want := range map[string]string{
@@ -28,8 +29,8 @@ func TestNormalizeGameRoutingAndPathPrefix(t *testing.T) {
 		"/_rmo":     "/play",
 		"/bad path": "/play",
 	} {
-		if got := normalizeGamePathPrefix(in); got != want {
-			t.Fatalf("normalizeGamePathPrefix(%q) = %q, want %q", in, got, want)
+		if got := config.NormalizeGamePathPrefix(in); got != want {
+			t.Fatalf("config.NormalizeGamePathPrefix(%q) = %q, want %q", in, got, want)
 		}
 	}
 }

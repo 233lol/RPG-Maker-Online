@@ -9,6 +9,7 @@ import (
 	"io"
 	"os"
 	"path/filepath"
+	"rpgmaker-online/internal/config"
 	"strconv"
 	"strings"
 	"sync"
@@ -33,24 +34,24 @@ type s3IOFixture struct {
 
 func s3IOSetup(tb testing.TB) s3IOFixture {
 	tb.Helper()
-	endpoint := strings.TrimSpace(env("RMO_TEST_S3_ENDPOINT", ""))
-	bucket := strings.TrimSpace(env("RMO_TEST_S3_BUCKET", ""))
-	access := strings.TrimSpace(env("RMO_TEST_S3_ACCESS_KEY", ""))
-	secret := strings.TrimSpace(env("RMO_TEST_S3_SECRET_KEY", ""))
+	endpoint := strings.TrimSpace(config.Env("RMO_TEST_S3_ENDPOINT", ""))
+	bucket := strings.TrimSpace(config.Env("RMO_TEST_S3_BUCKET", ""))
+	access := strings.TrimSpace(config.Env("RMO_TEST_S3_ACCESS_KEY", ""))
+	secret := strings.TrimSpace(config.Env("RMO_TEST_S3_SECRET_KEY", ""))
 	if endpoint == "" || bucket == "" || access == "" || secret == "" {
 		tb.Skip("set RMO_TEST_S3_ENDPOINT/BUCKET/ACCESS_KEY/SECRET_KEY to run S3 I/O benchmarks")
 	}
 	cfg := Config{
-		S3Endpoint: strings.TrimRight(endpoint, "/"), S3Region: env("RMO_TEST_S3_REGION", "garage"),
+		S3Endpoint: strings.TrimRight(endpoint, "/"), S3Region: config.Env("RMO_TEST_S3_REGION", "garage"),
 		S3Bucket: bucket, S3AccessKey: access, S3SecretKey: secret,
-		S3PathStyle: envBool("RMO_TEST_S3_PATH_STYLE", true),
+		S3PathStyle: config.EnvBool("RMO_TEST_S3_PATH_STYLE", true),
 		S3CacheMB:   128, S3CacheEntryMB: 8, S3CacheTTLMinutes: 5,
 	}
 	svc, err := newS3Service(cfg)
 	if err != nil {
 		tb.Fatalf("newS3Service: %v", err)
 	}
-	basePrefix := normalizeObjectPrefix(env("RMO_TEST_S3_PREFIX", "rmo-io-bench"))
+	basePrefix := normalizeObjectPrefix(config.Env("RMO_TEST_S3_PREFIX", "rmo-io-bench"))
 	var rnd [4]byte
 	_, _ = rand.Read(rnd[:])
 	prefix := normalizeObjectPrefix(basePrefix + "/io-" + strconv.FormatInt(time.Now().UnixNano(), 36) + "-" + hex.EncodeToString(rnd[:]))
@@ -232,9 +233,9 @@ func BenchmarkS3PackIO(b *testing.B) {
 
 	dirFS := newS3GameFS(svc, bucket, s.dirPrefix, "www")
 	packCache := newPackRuntimeCache(s.cfg)
-	packFS := newPackGameFS(newS3PackSource(svc, bucket, s.packKey), packCache, "www", s.cfg.s3CacheEntryLimit())
+	packFS := newPackGameFS(newS3PackSource(svc, bucket, s.packKey), packCache, "www", s.cfg.S3CacheEntryLimit())
 	storeCache := newPackRuntimeCache(s.cfg)
-	storeFS := newPackGameFS(newS3PackSource(svc, bucket, s.storeKey), storeCache, "www", s.cfg.s3CacheEntryLimit())
+	storeFS := newPackGameFS(newS3PackSource(svc, bucket, s.storeKey), storeCache, "www", s.cfg.S3CacheEntryLimit())
 	resetAll := func() {
 		svc.clearCaches()
 		packCache.clear()

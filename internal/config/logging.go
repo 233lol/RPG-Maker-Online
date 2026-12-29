@@ -1,4 +1,4 @@
-package app
+package config
 
 import (
 	"io"
@@ -43,7 +43,7 @@ func parseLogLevel(s string) slog.Level {
 	}
 }
 
-func newLogHandler(cfg Config, w io.Writer) slog.Handler {
+func NewLogHandler(cfg Config, w io.Writer) slog.Handler {
 	opts := &slog.HandlerOptions{Level: parseLogLevel(cfg.LogLevel)}
 	if normalizeLogFormat(cfg.LogFormat) == "json" {
 		return slog.NewJSONHandler(w, opts)
@@ -51,10 +51,10 @@ func newLogHandler(cfg Config, w io.Writer) slog.Handler {
 	return slog.NewTextHandler(w, opts)
 }
 
-// configureLogging installs the structured logger and routes legacy log.Printf
+// ConfigureLogging installs the structured logger and routes legacy log.Printf
 // calls through the same handler so every line shares one output format.
-func configureLogging(cfg Config) {
-	handler := newLogHandler(cfg, os.Stderr)
+func ConfigureLogging(cfg Config) {
+	handler := NewLogHandler(cfg, os.Stderr)
 	slog.SetDefault(slog.New(handler))
 	log.SetFlags(0)
 	log.SetOutput(slog.NewLogLogger(handler, slog.LevelInfo).Writer())

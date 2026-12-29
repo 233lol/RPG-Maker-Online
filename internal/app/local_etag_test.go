@@ -3,6 +3,7 @@ package app
 import (
 	"os"
 	"path/filepath"
+	"rpgmaker-online/internal/httpcache"
 	"testing"
 	"time"
 )
@@ -21,7 +22,7 @@ func TestLocalFileETagChangesWhenContentReplacedWithSameMtimeAndSize(t *testing.
 	if err != nil {
 		t.Fatal(err)
 	}
-	if fileChangeTime(st1).IsZero() {
+	if httpcache.FileChangeTime(st1).IsZero() {
 		t.Skip("platform does not expose a file change time")
 	}
 	fs := newLocalGameFS(root, "")

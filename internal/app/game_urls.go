@@ -20,7 +20,7 @@ func (a *App) managerURLFromGameHost(r *http.Request) string {
 			port = p
 		}
 	}
-	return a.cfg.managerFallback(port)
+	return a.cfg.ManagerFallback(port)
 }
 
 // managerURLForGame returns the manager URL for a runtime request. Path-mode
@@ -36,7 +36,7 @@ func (a *App) managerURLForGame(r *http.Request, pathMode bool) string {
 // gamePathBase returns the URL prefix of a game in path mode (without a
 // trailing slash), e.g. "/play/gabcdefg".
 func (a *App) gamePathBase(key string) string {
-	return a.cfg.gamePathPrefix() + "/" + key
+	return a.cfg.EffectiveGamePathPrefix() + "/" + key
 }
 
 // gameCookiePath is the cookie Path scope for a game's runtime session.

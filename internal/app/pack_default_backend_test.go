@@ -179,7 +179,7 @@ func TestPackConversionFromS3DirectoryToDefaultLocalBackendKeepsSource(t *testin
 		}
 	}
 	// The resulting game reads from the local pack and keeps the S3 source path intact in DB history only.
-	tmpPath := filepath.Join(env.cfg.packDir(), stored.Key+".rmopk")
+	tmpPath := filepath.Join(env.cfg.PackDirectory(), stored.Key+".rmopk")
 	if _, err := os.Stat(tmpPath); !os.IsNotExist(err) {
 		t.Fatalf("local temp pack for S3 source should not exist: %v", err)
 	}

@@ -81,7 +81,7 @@ func TestPackChunkedZstdRangeReads(t *testing.T) {
 
 	cfg := Config{S3CacheMB: 8, S3CacheEntryMB: 2, S3CacheTTLMinutes: 5}
 	cache := newPackRuntimeCache(cfg)
-	gfs := newPackGameFS(newLocalPackSource(out), cache, "", cfg.s3CacheEntryLimit())
+	gfs := newPackGameFS(newLocalPackSource(out), cache, "", cfg.S3CacheEntryLimit())
 	ctx := context.Background()
 	got, err := gfs.ReadFile(ctx, "www/data/BigMap.json", 4<<20)
 	if err != nil || !bytes.Equal(got, big) {

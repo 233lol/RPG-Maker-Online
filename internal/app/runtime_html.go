@@ -9,6 +9,7 @@ import (
 	"os"
 	"path/filepath"
 	"regexp"
+	"rpgmaker-online/internal/webassets"
 	"strings"
 )
 
@@ -19,12 +20,12 @@ var viewportMetaRe = regexp.MustCompile(`(?i)<meta\b[^>]*\bname\s*=\s*["']viewpo
 const gameViewportMeta = `<meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no, viewport-fit=cover">`
 
 func runtimeScriptTagFor(base string) string {
-	_, hash := runtimeAsset()
+	_, hash := webassets.RuntimeAsset()
 	return `<script src="` + html.EscapeString(base) + `/_rmo/runtime.js?v=` + hash + `"></script>`
 }
 
 func bootScriptTagFor(base string) string {
-	_, hash := runtimeAsset()
+	_, hash := webassets.RuntimeAsset()
 	return `<script src="` + html.EscapeString(base) + `/_rmo/boot.js?v=` + hash + `"></script>`
 }
 

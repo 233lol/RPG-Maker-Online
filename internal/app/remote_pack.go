@@ -346,7 +346,7 @@ func chooseRemotePackMode(target *remoteTarget, delivery *packDelivery) (string,
 }
 
 func (a *App) runRemotePackJob(job *packJob, g Game, admin User, ip, buildPath string, target *remoteTarget, client nodeClient, root, rel string, delivery *packDelivery, writeOpts packWriteOptions, chunkKB int) {
-	ctx, cancel := context.WithTimeout(context.Background(), a.cfg.longOperationTimeout())
+	ctx, cancel := context.WithTimeout(context.Background(), a.cfg.LongOperationTimeout())
 	job.setCancel(cancel)
 	defer cancel()
 
@@ -384,8 +384,8 @@ func (a *App) runRemotePackJob(job *packJob, g Game, admin User, ip, buildPath s
 	req := nodeproto.PackRequest{
 		Root: root, Path: rel, Compress: writeOpts.Compress,
 		ChunkKB: chunkKB, Level: writeOpts.Level, Mode: mode,
-		PrefetchWorkers: a.cfg.packPrefetchWorkers(),
-		PrefetchMaxKB:   int(a.cfg.packPrefetchMaxFile() >> 10),
+		PrefetchWorkers: a.cfg.EffectivePackPrefetchWorkers(),
+		PrefetchMaxKB:   int(a.cfg.PackPrefetchMaxFile() >> 10),
 	}
 	nj, err := client.PackStart(ctx, req)
 	if err != nil {

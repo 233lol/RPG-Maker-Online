@@ -4,7 +4,7 @@ import (
 	"embed"
 	"io/fs"
 
-	"rpgmaker-online/internal/app"
+	"rpgmaker-online/internal/webassets"
 )
 
 //go:embed all:web/admin/dist web/runtime/dist
@@ -22,8 +22,8 @@ var cheatEmbedFS embed.FS
 const cheatEmbedRoot = "third_party/cheat-ui/cheat-engine/www/cheat"
 
 // loadEmbeddedAssets wires the root-relative //go:embed results into the
-// internal/app package.
-func loadEmbeddedAssets() app.Assets {
+// internal/webassets package.
+func loadEmbeddedAssets() webassets.Assets {
 	adminDist, err := fs.Sub(embeddedFS, "web/admin/dist")
 	if err != nil {
 		panic(err)
@@ -37,7 +37,7 @@ func loadEmbeddedAssets() app.Assets {
 		panic(err)
 	}
 	cheatFS, cheatEmbedded := embeddedCheatFS()
-	return app.Assets{
+	return webassets.Assets{
 		AdminDist:     adminDist,
 		RuntimeJS:     runtimeJS,
 		WorkerJS:      workerJS,
@@ -57,3 +57,4 @@ func embeddedCheatFS() (fs.FS, bool) {
 	}
 	return sub, true
 }
+

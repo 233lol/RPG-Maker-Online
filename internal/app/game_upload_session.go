@@ -153,7 +153,7 @@ func (a *App) handleInitArchiveUpload(w http.ResponseWriter, r *http.Request, ad
 		writeError(w, 400, "仅支持上传 zip、7z、tar 等游戏压缩包")
 		return
 	}
-	maxBytes := a.cfg.archiveUploadBytes()
+	maxBytes := a.cfg.ArchiveUploadBytes()
 	if req.Size <= 0 {
 		writeError(w, 400, "无效的上传参数")
 		return

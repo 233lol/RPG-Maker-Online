@@ -108,10 +108,10 @@ func TestApplySmallResponseTimeout(t *testing.T) {
 }
 
 func TestGameStreamIdleTimeout(t *testing.T) {
-	if got := (Config{}).gameStreamIdleTimeout(); got != 0 {
+	if got := (Config{}).GameStreamIdleTimeout(); got != 0 {
 		t.Fatalf("default stream idle timeout = %v, want 0", got)
 	}
-	if got := (Config{GameStreamIdleTimeoutMinutes: 7}).gameStreamIdleTimeout(); got != 7*time.Minute {
+	if got := (Config{GameStreamIdleTimeoutMinutes: 7}).GameStreamIdleTimeout(); got != 7*time.Minute {
 		t.Fatalf("stream idle timeout = %v", got)
 	}
 	dw := &deadlineWriter{ResponseRecorder: httptest.NewRecorder()}

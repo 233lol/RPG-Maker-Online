@@ -279,7 +279,7 @@ func (a *App) resolvePackDelivery(g Game) (*packDelivery, error) {
 			rootPath: rootURL, displayPath: rootURL,
 		}, nil
 	}
-	localPath := filepath.Join(a.cfg.packDir(), g.Key+".rmopk")
+	localPath := filepath.Join(a.cfg.PackDirectory(), g.Key+".rmopk")
 	return &packDelivery{
 		kind: storageBackendKindLocal, backendName: "内置 pack 目录",
 		localPath: localPath, rootPath: localPath, displayPath: localPath,
@@ -629,7 +629,7 @@ func (a *App) handleAdminPackGame(w http.ResponseWriter, r *http.Request, admin 
 		}
 		remoteSrc, remoteClient, remoteRoot, remoteRel = target, client, root, rel
 	}
-	buildPath := filepath.Join(a.cfg.packDir(), g.Key+".rmopk")
+	buildPath := filepath.Join(a.cfg.PackDirectory(), g.Key+".rmopk")
 	if delivery.kind == storageBackendKindLocal {
 		buildPath = delivery.localPath
 	}
@@ -701,7 +701,7 @@ func (a *App) s3ArchiveDirectForGame(g Game) bool {
 }
 
 func (a *App) runPackJob(job *packJob, g Game, admin User, ip, buildPath string, gfs gameFS, sourceIsLocalDir bool, delivery *packDelivery, writeOpts packWriteOptions) {
-	ctx, cancel := context.WithTimeout(context.Background(), a.cfg.longOperationTimeout())
+	ctx, cancel := context.WithTimeout(context.Background(), a.cfg.LongOperationTimeout())
 	job.setCancel(cancel)
 	defer cancel()
 	smbLocalTemp := delivery.kind == storageBackendKindSMB && delivery.smbLocalTemp
@@ -752,8 +752,8 @@ func (a *App) runPackJob(job *packJob, g Game, admin User, ip, buildPath string,
 	opts := packBuildOptions{
 		Write:           writeOpts,
 		Force:           true,
-		PrefetchWorkers: a.cfg.packPrefetchWorkers(),
-		PrefetchMaxFile: a.cfg.packPrefetchMaxFile(),
+		PrefetchWorkers: a.cfg.EffectivePackPrefetchWorkers(),
+		PrefetchMaxFile: a.cfg.PackPrefetchMaxFile(),
 		ArchiveDirect:   a.s3ArchiveDirectForGame(g),
 		Target:          target,
 		Progress: func(files int, bytes int64) {

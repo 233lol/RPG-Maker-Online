@@ -14,6 +14,7 @@ import (
 	"rpgmaker-online/internal/savecrypto"
 
 	_ "modernc.org/sqlite"
+	"rpgmaker-online/internal/config"
 )
 
 var (
@@ -26,11 +27,7 @@ var (
 )
 
 // StorageLimits bounds plugin storage per user and game.
-type StorageLimits struct {
-	MaxValueBytes int
-	MaxTotalBytes int
-	MaxEntries    int
-}
+type StorageLimits = config.StorageLimits
 
 func defaultStorageLimits() StorageLimits {
 	return StorageLimits{
@@ -41,10 +38,10 @@ func defaultStorageLimits() StorageLimits {
 }
 
 const (
-	defaultDBReadConns  = 4
-	maxDBReadConns      = 64
-	defaultDBWriteConns = 4
-	maxDBWriteConns     = 32
+	defaultDBReadConns  = config.DefaultDBReadConns
+	maxDBReadConns      = config.MaxDBReadConns
+	defaultDBWriteConns = config.DefaultDBWriteConns
+	maxDBWriteConns     = config.MaxDBWriteConns
 )
 
 // StoreOptions tunes optional store behavior such as the connection pools.
@@ -61,10 +58,7 @@ type StoreOptions struct {
 
 // RetentionLimits caps storage consumed by automatic snapshots and revision
 // history. Zero or negative values disable the corresponding cap.
-type RetentionLimits struct {
-	AutoSnapshotMaxBytes int64 // total logical size of automatic snapshots per user+game
-	HistoryFileMaxBytes  int64 // total revision history size per save file
-}
+type RetentionLimits = config.RetentionLimits
 
 type Store struct {
 	db     *sql.DB

@@ -75,8 +75,8 @@ func (t *s3MetricsTransport) RoundTrip(req *http.Request) (*http.Response, error
 func (s *s3Service) stats() S3Stats {
 	st := S3Stats{
 		Configured:           true,
-		CacheLimitBytes:      s.cfg.s3CacheBytes(),
-		CacheEntryLimitBytes: s.cfg.s3CacheEntryLimit(),
+		CacheLimitBytes:      s.cfg.S3CacheBytes(),
+		CacheEntryLimitBytes: s.cfg.S3CacheEntryLimit(),
 	}
 	if s.metrics != nil {
 		st.Requests = s.metrics.requests.Load()

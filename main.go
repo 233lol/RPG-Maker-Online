@@ -1,8 +1,11 @@
 package main
 
-import "rpgmaker-online/internal/app"
+import (
+	"rpgmaker-online/internal/app"
+	"rpgmaker-online/internal/webassets"
+)
 
 func main() {
-	app.SetEmbeddedAssets(loadEmbeddedAssets())
+	webassets.SetEmbeddedAssets(loadEmbeddedAssets())
 	app.Main()
 }

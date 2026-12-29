@@ -9,6 +9,7 @@ import (
 	"net/http"
 	"os"
 	"path/filepath"
+	"rpgmaker-online/internal/config"
 	"strings"
 	"sync"
 	"time"
@@ -16,19 +17,12 @@ import (
 
 // defaultMaxArchiveUploadBytes caps the compressed archive size accepted from
 // the admin web upload.
-const defaultMaxArchiveUploadBytes int64 = 4 << 30
+const defaultMaxArchiveUploadBytes int64 = config.DefaultMaxArchiveUploadBytes
 
 const (
 	archiveUploadJobRetention = time.Hour
 	archiveUploadTempTTL      = 24 * time.Hour
 )
-
-func (c Config) archiveUploadBytes() int64 {
-	if c.MaxArchiveUploadMB < 1 {
-		return defaultMaxArchiveUploadBytes
-	}
-	return int64(c.MaxArchiveUploadMB) << 20
-}
 
 var archiveUploadExts = []string{".zip", ".7z", ".tar", ".tar.gz", ".tgz", ".tar.zst", ".tzst", ".tar.bz2", ".tbz2"}
 
@@ -174,7 +168,7 @@ func (a *App) cleanupExpiredArchiveUploadJobs() {
 
 func (a *App) newArchiveOutPath() string {
 	for i := 0; i < 8; i++ {
-		cand := filepath.Join(a.cfg.packDir(), randomGameKey()+".rmopk")
+		cand := filepath.Join(a.cfg.PackDirectory(), randomGameKey()+".rmopk")
 		if _, err := os.Stat(cand); err == nil {
 			continue
 		}
@@ -195,7 +189,7 @@ func (a *App) handleAdminUploadGameArchive(w http.ResponseWriter, r *http.Reques
 	if !a.checkDiskSpace(w, a.cfg.DataDir, requestContentLengthNeed(r)) {
 		return
 	}
-	maxBytes := a.diskLimitedUploadBytes(a.cfg.DataDir, a.cfg.archiveUploadBytes())
+	maxBytes := a.diskLimitedUploadBytes(a.cfg.DataDir, a.cfg.ArchiveUploadBytes())
 	if maxBytes <= 0 {
 		writeError(w, 507, "服务器磁盘空间不足，请清理空间后重试")
 		return
@@ -354,7 +348,7 @@ func (a *App) cancelArchiveUploadJob(id string) bool {
 
 func (a *App) runArchiveUploadJob(job *archiveUploadJob, tmpDir, tmpPath, filename, outPath string, uploadedBytes int64, admin User, ip string) {
 	defer os.RemoveAll(tmpDir)
-	ctx, cancel := context.WithTimeout(context.Background(), a.cfg.longOperationTimeout())
+	ctx, cancel := context.WithTimeout(context.Background(), a.cfg.LongOperationTimeout())
 	job.setCancel(cancel)
 	defer cancel()
 	fail := func(err error) {

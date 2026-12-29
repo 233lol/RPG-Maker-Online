@@ -8,7 +8,7 @@ import (
 	"os"
 	"path"
 	"path/filepath"
-	"regexp"
+	"rpgmaker-online/internal/savepath"
 	"strings"
 	"time"
 )
@@ -25,22 +25,8 @@ func randomGameKey() string {
 	return "g" + string(b)
 }
 
-var saveNameRe = regexp.MustCompile(`^[\p{L}\p{N}][\p{L}\p{N}._-]{0,127}$`)
-
 func validSaveName(name string) bool {
-	if name == "" || len(name) > 512 || strings.HasPrefix(name, "/") || strings.HasSuffix(name, "/") {
-		return false
-	}
-	segments := strings.Split(name, "/")
-	if len(segments) > 8 {
-		return false
-	}
-	for _, seg := range segments {
-		if seg == "." || seg == ".." || !saveNameRe.MatchString(seg) {
-			return false
-		}
-	}
-	return true
+	return savepath.ValidSaveName(name)
 }
 
 // RegisterGame registers a game directory (or an s3://bucket/prefix object
@@ -419,7 +405,7 @@ func (a *App) RefreshGame(id int64) (Game, error) {
 			a.packCache.clear()
 		}
 		detectArchive := func(ctx context.Context, src packSource, dirName string) (bool, error) {
-			gfs := newArchiveGameFSForKind(kind, src, a.packCache, "", a.cfg.s3CacheEntryLimit())
+			gfs := newArchiveGameFSForKind(kind, src, a.packCache, "", a.cfg.S3CacheEntryLimit())
 			if kind == storageKindPack() {
 				meta, ok = detectGameFS(ctx, gfs, dirName)
 				return ok, nil

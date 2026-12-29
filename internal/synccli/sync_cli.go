@@ -1,4 +1,4 @@
-package app
+package synccli
 
 import (
 	"crypto/sha256"
@@ -12,6 +12,7 @@ import (
 	"net/url"
 	"os"
 	"path/filepath"
+	"rpgmaker-online/internal/savepath"
 	"sort"
 	"strconv"
 	"strings"
@@ -44,7 +45,7 @@ type syncLocalSave struct {
 	SHA256 string
 }
 
-func runSyncCLI(args []string) int {
+func Run(args []string) int {
 	fs := flag.NewFlagSet("sync", flag.ContinueOnError)
 	fs.SetOutput(os.Stderr)
 	var opts syncCLIOptions
@@ -190,7 +191,7 @@ func syncReadLocalSaves(dir string) (map[string]syncLocalSave, error) {
 			return nil
 		}
 		name := filepath.ToSlash(rel)
-		if !validSaveName(name) {
+		if !savepath.ValidSaveName(name) {
 			fmt.Fprintf(os.Stderr, "warning: skipping invalid save name %q\n", name)
 			return nil
 		}

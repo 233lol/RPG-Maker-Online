@@ -288,7 +288,7 @@ func (a *App) handleAdminGameContentRollback(w http.ResponseWriter, r *http.Requ
 		writePrimaryStorageError(w, err)
 		return
 	}
-	ctx, cancel := context.WithTimeout(r.Context(), a.cfg.longOperationTimeout())
+	ctx, cancel := context.WithTimeout(r.Context(), a.cfg.LongOperationTimeout())
 	defer cancel()
 	a.maintenanceMu.Lock()
 	defer a.maintenanceMu.Unlock()

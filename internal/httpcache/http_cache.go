@@ -1,4 +1,4 @@
-package app
+package httpcache
 
 import (
 	"bytes"
@@ -14,16 +14,44 @@ import (
 	"strings"
 	"sync"
 	"time"
+
+	"rpgmaker-online/internal/singleflight"
 )
 
-func fileETag(mod time.Time, size int64) string {
-	return fileETagWithChange(mod, size, time.Time{})
+// EtagMatches reports whether an If-None-Match header matches etag using weak
+// comparison and wildcard support.
+func EtagMatches(header, etag string) bool {
+	if header == "" {
+		return false
+	}
+	norm := func(v string) string {
+		v = strings.TrimSpace(v)
+		v = strings.TrimPrefix(v, "W/")
+		return v
+	}
+	want := norm(etag)
+	for _, part := range strings.Split(header, ",") {
+		part = strings.TrimSpace(part)
+		if part == "*" || norm(part) == want {
+			return true
+		}
+	}
+	return false
 }
 
-// fileETagWithChange includes the platform change time when available so a
+// CachedGzip returns a cached compressed response body for key.
+func CachedGzip(key string) ([]byte, bool) {
+	return responseGzipCache.get(key)
+}
+
+func FileETag(mod time.Time, size int64) string {
+	return FileETagWithChange(mod, size, time.Time{})
+}
+
+// FileETagWithChange includes the platform change time when available so a
 // file whose content was replaced while preserving size and mtime still gets a
 // new ETag and does not reuse stale cached data.
-func fileETagWithChange(mod time.Time, size int64, change time.Time) string {
+func FileETagWithChange(mod time.Time, size int64, change time.Time) string {
 	if change.IsZero() {
 		return fmt.Sprintf(`W/"%x-%x"`, mod.UnixNano(), size)
 	}
@@ -31,7 +59,9 @@ func fileETagWithChange(mod time.Time, size int64, change time.Time) string {
 }
 
 // smallGzipThreshold avoids compressing tiny payloads where gzip overhead wins.
-const smallGzipThreshold = 256
+const SmallGzipThreshold = 256
+
+const smallGzipThreshold = SmallGzipThreshold
 
 var gzipPool = sync.Pool{New: func() any { return gzip.NewWriter(io.Discard) }}
 
@@ -45,7 +75,7 @@ var apiGzipPool = sync.Pool{New: func() any {
 	return gw
 }}
 
-func gzipBytesAPI(data []byte) []byte {
+func GzipBytesAPI(data []byte) []byte {
 	var buf bytes.Buffer
 	gz := apiGzipPool.Get().(*gzip.Writer)
 	gz.Reset(&buf)
@@ -127,7 +157,7 @@ var responseGzipCache = newGzipCache(gzipCacheMaxBytes, gzipCacheMaxEntry)
 
 // responseGzipFlight coalesces concurrent gzip cache misses for the same
 // content so a burst of requests does not compress the same asset repeatedly.
-var responseGzipFlight flightGroup[[]byte]
+var responseGzipFlight singleflight.Group[[]byte]
 
 // gzipContentCacheKey derives a cache key from the actual bytes rather than
 // from an ETag. File ETags are often only mtime+size, which can collide across
@@ -137,9 +167,9 @@ func gzipContentCacheKey(prefix, ct string, data []byte) string {
 	return prefix + "|" + ct + "|" + strconv.Itoa(len(data)) + "|" + hex.EncodeToString(sum[:])
 }
 
-// acceptsGzip reports whether the client explicitly accepts gzip (honoring q=0
+// AcceptsGzip reports whether the client explicitly accepts gzip (honoring q=0
 // and wildcard encodings).
-func acceptsGzip(r *http.Request) bool {
+func AcceptsGzip(r *http.Request) bool {
 	header := r.Header.Get("Accept-Encoding")
 	if header == "" {
 		return false
@@ -173,7 +203,7 @@ func acceptsGzip(r *http.Request) bool {
 	return wildcard
 }
 
-func isCompressibleContentType(ct string) bool {
+func IsCompressibleContentType(ct string) bool {
 	if i := strings.IndexByte(ct, ';'); i >= 0 {
 		ct = ct[:i]
 	}
@@ -190,14 +220,14 @@ func isCompressibleContentType(ct string) bool {
 	return false
 }
 
-func dataETag(data []byte) string {
+func DataETag(data []byte) string {
 	h := fnv.New64a()
 	_, _ = h.Write(data)
 	return `W/"` + strconv.FormatUint(h.Sum64(), 16) + `"`
 }
 
-// gzipBytes returns gzipped data using a pooled writer.
-func gzipBytes(data []byte) []byte {
+// GzipBytes returns gzipped data using a pooled writer.
+func GzipBytes(data []byte) []byte {
 	var buf bytes.Buffer
 	gz := gzipPool.Get().(*gzip.Writer)
 	gz.Reset(&buf)
@@ -208,9 +238,9 @@ func gzipBytes(data []byte) []byte {
 	return buf.Bytes()
 }
 
-// gzipBytesCached returns a cached gzip stream for key, compressing and caching
+// GzipBytesCached returns a cached gzip stream for key, compressing and caching
 // data on a miss. Keys must uniquely identify the uncompressed content.
-func gzipBytesCached(key string, data []byte) []byte {
+func GzipBytesCached(key string, data []byte) []byte {
 	if gz, ok := responseGzipCache.get(key); ok {
 		return gz
 	}
@@ -218,44 +248,44 @@ func gzipBytesCached(key string, data []byte) []byte {
 		if cached, ok := responseGzipCache.get(key); ok {
 			return cached, nil
 		}
-		return responseGzipCache.put(key, gzipBytes(data)), nil
+		return responseGzipCache.put(key, GzipBytes(data)), nil
 	})
 	return gz
 }
 
-// serveBytesCached serves an in-memory response with ETag revalidation and
+// ServeBytesCached serves an in-memory response with ETag revalidation and
 // gzip negotiation. cacheControl must be a complete Cache-Control value.
-func serveBytesCached(w http.ResponseWriter, r *http.Request, name string, data []byte, ct, cacheControl, etag string) {
-	serveBytesCachedWithKey(w, r, name, data, ct, cacheControl, etag, "")
+func ServeBytesCached(w http.ResponseWriter, r *http.Request, name string, data []byte, ct, cacheControl, etag string) {
+	ServeBytesCachedWithKey(w, r, name, data, ct, cacheControl, etag, "")
 }
 
-// serveBytesCachedWithKey is serveBytesCached with an explicit gzip cache key.
+// ServeBytesCachedWithKey is ServeBytesCached with an explicit gzip cache key.
 // Callers that can derive a stable key from storage identity/path/ETag should
 // pass it to avoid hashing the whole body on every request. An empty gzipKey
 // falls back to a content hash.
-func serveBytesCachedWithKey(w http.ResponseWriter, r *http.Request, name string, data []byte, ct, cacheControl, etag, gzipKey string) {
+func ServeBytesCachedWithKey(w http.ResponseWriter, r *http.Request, name string, data []byte, ct, cacheControl, etag, gzipKey string) {
 	h := w.Header()
 	h.Set("Content-Type", ct)
 	h.Set("Cache-Control", cacheControl)
 	if etag == "" {
-		etag = dataETag(data)
+		etag = DataETag(data)
 	}
 	h.Set("ETag", etag)
-	compressible := isCompressibleContentType(ct)
+	compressible := IsCompressibleContentType(ct)
 	if compressible {
 		h.Add("Vary", "Accept-Encoding")
 	}
-	if (r.Method == http.MethodGet || r.Method == http.MethodHead) && etagMatches(r.Header.Get("If-None-Match"), etag) {
+	if (r.Method == http.MethodGet || r.Method == http.MethodHead) && EtagMatches(r.Header.Get("If-None-Match"), etag) {
 		w.WriteHeader(http.StatusNotModified)
 		return
 	}
 	body := data
-	if compressible && len(data) >= smallGzipThreshold && acceptsGzip(r) && r.Header.Get("Range") == "" {
+	if compressible && len(data) >= smallGzipThreshold && AcceptsGzip(r) && r.Header.Get("Range") == "" {
 		cacheKey := gzipKey
 		if cacheKey == "" {
 			cacheKey = gzipContentCacheKey("bytes", ct, data)
 		}
-		body = gzipBytesCached(cacheKey, data)
+		body = GzipBytesCached(cacheKey, data)
 		h.Set("Content-Encoding", "gzip")
 	}
 	http.ServeContent(w, r, name, time.Time{}, bytes.NewReader(body))

@@ -6,6 +6,7 @@ import (
 	"io"
 	"log"
 	"net/http"
+	"rpgmaker-online/internal/httpcache"
 	"strconv"
 	"strings"
 	"unicode/utf8"
@@ -254,5 +255,5 @@ func (a *App) handleGameGalleryImage(w http.ResponseWriter, r *http.Request, gam
 		return
 	}
 	etag := `"` + strconv.FormatInt(img.ID, 10) + `-` + strconv.FormatInt(img.CreatedAt, 10) + `-` + strconv.FormatInt(img.Size, 10) + `"`
-	serveBytesCached(w, r, "gallery", img.Data, img.ContentType, "private, max-age=300", etag)
+	httpcache.ServeBytesCached(w, r, "gallery", img.Data, img.ContentType, "private, max-age=300", etag)
 }

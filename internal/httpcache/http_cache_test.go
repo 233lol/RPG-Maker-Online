@@ -1,4 +1,4 @@
-package app
+package httpcache
 
 import (
 	"bytes"
@@ -51,7 +51,7 @@ func TestServeBytesCachedGzipDoesNotCollideOnSameETag(t *testing.T) {
 		rec := httptest.NewRecorder()
 		req := httptest.NewRequest(http.MethodGet, "/asset", nil)
 		req.Header.Set("Accept-Encoding", "gzip")
-		serveBytesCached(rec, req, "asset.js", want, "application/javascript", "private, max-age=300", etag)
+		ServeBytesCached(rec, req, "asset.js", want, "application/javascript", "private, max-age=300", etag)
 		if got := rec.Header().Get("Content-Encoding"); got != "gzip" {
 			t.Fatalf("request %d: Content-Encoding = %q, want gzip", i, got)
 		}
@@ -71,8 +71,8 @@ func TestServeBytesCachedGzipDoesNotCollideOnSameETag(t *testing.T) {
 
 func TestGzipCacheCompressesAndReuses(t *testing.T) {
 	orig := bytes.Repeat([]byte("compressible game asset block;"), 64)
-	gz1 := gzipBytesCached("http-cache-test-key", orig)
-	gz2 := gzipBytesCached("http-cache-test-key", orig)
+	gz1 := GzipBytesCached("http-cache-test-key", orig)
+	gz2 := GzipBytesCached("http-cache-test-key", orig)
 	if &gz1[0] != &gz2[0] {
 		t.Fatal("second call did not reuse cached gzip bytes")
 	}

@@ -62,7 +62,7 @@ func TestLocalPackDecodedFileCache(t *testing.T) {
 	cfg := Config{S3CacheMB: 4, S3CacheEntryMB: 1, S3CacheTTLMinutes: 5}
 	cache := newPackRuntimeCache(cfg)
 	src := &localCacheCountingSource{localPackSource: newLocalPackSource(out)}
-	gfs := newPackGameFS(src, cache, "", cfg.s3CacheEntryLimit())
+	gfs := newPackGameFS(src, cache, "", cfg.S3CacheEntryLimit())
 	ctx := context.Background()
 	idx, err := loadPackIndex(ctx, src, cache)
 	if err != nil {
@@ -78,7 +78,7 @@ func TestLocalPackDecodedFileCache(t *testing.T) {
 		t.Fatal(err)
 	}
 	_ = src.takeLengths()
-	got, err := gfs.ReadFile(ctx, rel, cfg.s3CacheEntryLimit())
+	got, err := gfs.ReadFile(ctx, rel, cfg.S3CacheEntryLimit())
 	if err != nil || !bytes.Equal(got, want) {
 		t.Fatalf("first ReadFile: len=%d err=%v", len(got), err)
 	}
@@ -87,7 +87,7 @@ func TestLocalPackDecodedFileCache(t *testing.T) {
 		t.Fatalf("first local read ranges = %v, want single exact compressed range %d", first, e.CompSize)
 	}
 	// Second read is served from the decoded cache without reopening the pack.
-	got, err = gfs.ReadFile(ctx, rel, cfg.s3CacheEntryLimit())
+	got, err = gfs.ReadFile(ctx, rel, cfg.S3CacheEntryLimit())
 	if err != nil || !bytes.Equal(got, want) {
 		t.Fatalf("cached ReadFile: len=%d err=%v", len(got), err)
 	}
@@ -95,7 +95,7 @@ func TestLocalPackDecodedFileCache(t *testing.T) {
 		t.Fatalf("cached read hit source again: ranges=%v", lengths)
 	}
 	// Cache keys are normalized: an equivalent path reuses the same entry.
-	got, err = gfs.ReadFile(ctx, "./"+rel, cfg.s3CacheEntryLimit())
+	got, err = gfs.ReadFile(ctx, "./"+rel, cfg.S3CacheEntryLimit())
 	if err != nil || !bytes.Equal(got, want) {
 		t.Fatalf("normalized ReadFile: len=%d err=%v", len(got), err)
 	}
@@ -129,11 +129,11 @@ func TestLocalPackCacheHonorsLimit(t *testing.T) {
 	src := &localCacheCountingSource{localPackSource: newLocalPackSource(out)}
 	gfs := newPackGameFS(src, cache, "", 1<<10)
 	ctx := context.Background()
-	if _, err := gfs.ReadFile(ctx, "www/data/big.json", cfg.s3CacheEntryLimit()); err != nil {
+	if _, err := gfs.ReadFile(ctx, "www/data/big.json", cfg.S3CacheEntryLimit()); err != nil {
 		t.Fatal(err)
 	}
 	_ = src.takeLengths()
-	if _, err := gfs.ReadFile(ctx, "www/data/big.json", cfg.s3CacheEntryLimit()); err != nil {
+	if _, err := gfs.ReadFile(ctx, "www/data/big.json", cfg.S3CacheEntryLimit()); err != nil {
 		t.Fatal(err)
 	}
 	if lengths := src.takeLengths(); len(lengths) == 0 {

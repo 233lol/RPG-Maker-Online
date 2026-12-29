@@ -115,8 +115,8 @@ func (a *App) handleAdminUserSaves(w http.ResponseWriter, r *http.Request, uid, 
 			"snapshots":               snaps,
 			"snapshot_limit":          a.cfg.SnapshotLimit,
 			"history_keep":            a.cfg.HistoryKeep,
-			"auto_snapshot_max_bytes": a.cfg.autoSnapshotMaxBytes(),
-			"history_file_max_bytes":  a.cfg.historyFileMaxBytes(),
+			"auto_snapshot_max_bytes": a.cfg.AutoSnapshotMaxBytes(),
+			"history_file_max_bytes":  a.cfg.HistoryFileMaxBytes(),
 			"max_save_bytes":          a.cfg.MaxSaveBytes,
 			"save_count":              counts[gid][0],
 			"save_bytes":              counts[gid][1],
@@ -319,7 +319,7 @@ func (a *App) handleAdminUserSnapshots(w http.ResponseWriter, r *http.Request, u
 		writeJSON(w, 200, map[string]any{
 			"snapshots":               snaps,
 			"snapshot_limit":          a.cfg.SnapshotLimit,
-			"auto_snapshot_max_bytes": a.cfg.autoSnapshotMaxBytes(),
+			"auto_snapshot_max_bytes": a.cfg.AutoSnapshotMaxBytes(),
 		})
 		return
 	}

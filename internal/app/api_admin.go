@@ -36,17 +36,17 @@ func (a *App) apiAdmin(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, 200, map[string]any{
 			"library_roots": roots, "max_save_mb": a.cfg.MaxSaveBytes >> 20,
 			"history_keep": a.cfg.HistoryKeep, "game_domain": a.cfg.GameBaseDomain,
-			"game_routing": a.cfg.gameRoutingMode(), "game_path_prefix": a.cfg.gamePathPrefix(),
+			"game_routing": a.cfg.GameRoutingMode(), "game_path_prefix": a.cfg.EffectiveGamePathPrefix(),
 			"allow_registration": a.cfg.AllowOpenRegistr, "snapshot_limit": a.cfg.SnapshotLimit,
 			"password_min_length":        a.cfg.PasswordMinLength,
-			"s3_configured":              a.cfg.s3Configured() && a.s3 != nil,
+			"s3_configured":              a.cfg.S3Configured() && a.s3 != nil,
 			"s3_endpoint":                a.cfg.S3Endpoint,
 			"s3_region":                  a.cfg.S3Region,
 			"s3_bucket":                  a.cfg.S3Bucket,
 			"s3_prefix":                  normalizeObjectPrefix(a.cfg.S3Prefix),
 			"s3_path_style":              a.cfg.S3PathStyle,
-			"pack_dir":                   a.cfg.packDir(),
-			"max_archive_upload_mb":      a.cfg.archiveUploadBytes() >> 20,
+			"pack_dir":                   a.cfg.PackDirectory(),
+			"max_archive_upload_mb":      a.cfg.ArchiveUploadBytes() >> 20,
 			"database_driver":            a.store.DatabaseDriver(),
 			"default_storage_backend_id": a.defaultStorageBackendID(),
 			"primary_storage_backend_id": a.defaultStorageBackendID(),
@@ -563,7 +563,7 @@ func (a *App) apiAdminGame(w http.ResponseWriter, r *http.Request, admin User, r
 				writeError(w, 409, "该存储位置仍被其他游戏引用，无法删除文件："+strings.Join(refs, "、"))
 				return
 			}
-			ctx, cancel := context.WithTimeout(r.Context(), a.cfg.longOperationTimeout())
+			ctx, cancel := context.WithTimeout(r.Context(), a.cfg.LongOperationTimeout())
 			err = ps.deletePath(ctx, rel)
 			cancel()
 			if err != nil {

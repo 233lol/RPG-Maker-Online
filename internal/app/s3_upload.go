@@ -538,7 +538,7 @@ func uploadManifestHas(manifest []uploadManifestFile, rel string) bool {
 }
 
 func (a *App) runSMBUpload(job *s3UploadJob, g Game, admin User, ip string, target *smbTarget, targetRel string, isArchive bool) {
-	ctx, cancel := context.WithTimeout(context.Background(), a.cfg.longOperationTimeout())
+	ctx, cancel := context.WithTimeout(context.Background(), a.cfg.LongOperationTimeout())
 	job.setCancel(cancel)
 	defer cancel()
 	fail := func(err error) {
@@ -691,7 +691,7 @@ func (a *App) runSMBUpload(job *s3UploadJob, g Game, admin User, ip string, targ
 	}
 	jobs := make(chan uploadManifestFile)
 	var wg sync.WaitGroup
-	workers := a.cfg.s3UploadWorkers()
+	workers := a.cfg.EffectiveS3UploadWorkers()
 	for i := 0; i < workers; i++ {
 		wg.Add(1)
 		go func() {
@@ -816,7 +816,7 @@ sendLoop:
 }
 
 func (a *App) runS3Upload(job *s3UploadJob, g Game, admin User, ip string, target *s3Target) {
-	ctx, cancel := context.WithTimeout(context.Background(), a.cfg.longOperationTimeout())
+	ctx, cancel := context.WithTimeout(context.Background(), a.cfg.LongOperationTimeout())
 	job.setCancel(cancel)
 	defer cancel()
 	fail := func(err error) {
@@ -965,7 +965,7 @@ func (a *App) runS3Upload(job *s3UploadJob, g Game, admin User, ip string, targe
 
 	jobs := make(chan uploadManifestFile)
 	var wg sync.WaitGroup
-	workers := a.cfg.s3UploadWorkers()
+	workers := a.cfg.EffectiveS3UploadWorkers()
 	for i := 0; i < workers; i++ {
 		wg.Add(1)
 		go func() {
@@ -1137,7 +1137,7 @@ func (u *uploadProgressReader) Read(p []byte) (int, error) {
 // the game to reading that archive via HTTP Range requests.
 func (a *App) runArchiveS3Upload(job *s3UploadJob, g Game, admin User, ip, objectKey string, target *s3Target) {
 	kind := normalizeStorageKind(g.StorageKind)
-	ctx, cancel := context.WithTimeout(context.Background(), a.cfg.longOperationTimeout())
+	ctx, cancel := context.WithTimeout(context.Background(), a.cfg.LongOperationTimeout())
 	job.setCancel(cancel)
 	defer cancel()
 	fail := func(err error) {
@@ -1217,9 +1217,9 @@ func (a *App) runArchiveS3Upload(job *s3UploadJob, g Game, admin User, ip, objec
 	var metaGame scannedMeta
 	var ok bool
 	if kind == storageKindPack() {
-		metaGame, ok = detectGameFS(verifyCtx, newPackGameFS(src, cache, "", a.cfg.s3CacheEntryLimit()), filepath.Base(objectKey))
+		metaGame, ok = detectGameFS(verifyCtx, newPackGameFS(src, cache, "", a.cfg.S3CacheEntryLimit()), filepath.Base(objectKey))
 	} else {
-		metaGame, ok, err = detectDirectArchiveGameFS(verifyCtx, newArchiveGameFSForKind(kind, src, cache, "", a.cfg.s3CacheEntryLimit()), filepath.Base(objectKey))
+		metaGame, ok, err = detectDirectArchiveGameFS(verifyCtx, newArchiveGameFSForKind(kind, src, cache, "", a.cfg.S3CacheEntryLimit()), filepath.Base(objectKey))
 		if err != nil {
 			fail(fmt.Errorf("校验已上传压缩包失败：%w", err))
 			return
@@ -1270,7 +1270,7 @@ func (a *App) handleAdminCheckStorage(w http.ResponseWriter, r *http.Request, ad
 func (a *App) checkGameStorage(ctx context.Context, g Game) StorageCheck {
 	kind := normalizeStorageKind(g.StorageKind)
 	resp := StorageCheck{StorageKind: kind, RootPath: g.RootPath}
-	if kind == storageKindS3() && g.BackendID == 0 && (!a.cfg.s3Configured() || a.s3 == nil) {
+	if kind == storageKindS3() && g.BackendID == 0 && (!a.cfg.S3Configured() || a.s3 == nil) {
 		resp.Error = "对象存储未配置"
 		return resp
 	}

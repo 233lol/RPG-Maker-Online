@@ -159,10 +159,10 @@ func TestCleanupExpiredArchiveUploadJobs(t *testing.T) {
 }
 
 func TestArchiveUploadSizeLimitIsConfigurable(t *testing.T) {
-	if got := (Config{}).archiveUploadBytes(); got != defaultMaxArchiveUploadBytes {
+	if got := (Config{}).ArchiveUploadBytes(); got != defaultMaxArchiveUploadBytes {
 		t.Fatalf("default archive upload limit = %d", got)
 	}
-	if got := (Config{MaxArchiveUploadMB: 2}).archiveUploadBytes(); got != 2<<20 {
+	if got := (Config{MaxArchiveUploadMB: 2}).ArchiveUploadBytes(); got != 2<<20 {
 		t.Fatalf("configured archive upload limit = %d", got)
 	}
 	env := newTestEnv(t)

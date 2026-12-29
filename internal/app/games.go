@@ -320,7 +320,7 @@ func (a *App) buildS3DirectArchiveCandidateTarget(ctx context.Context, target *s
 	kind = normalizeStorageKind(kind)
 	rootURL := canonicalS3Root(bucket, key)
 	src := newS3PackSource(target.svc, bucket, key)
-	gfs := newArchiveGameFSForKind(kind, src, a.packCache, "", a.cfg.s3CacheEntryLimit())
+	gfs := newArchiveGameFSForKind(kind, src, a.packCache, "", a.cfg.S3CacheEntryLimit())
 	meta, ok, err := detectDirectArchiveGameFS(ctx, gfs, path.Base(key))
 	if err != nil || !ok {
 		return GameCandidate{}, false
@@ -352,7 +352,7 @@ func (a *App) buildS3PackCandidateTarget(ctx context.Context, target *s3Target, 
 		return GameCandidate{}, false
 	}
 	rootURL := canonicalS3Root(bucket, key)
-	gfs := newPackGameFS(newS3PackSource(target.svc, bucket, key), a.packCache, "", a.cfg.s3CacheEntryLimit())
+	gfs := newPackGameFS(newS3PackSource(target.svc, bucket, key), a.packCache, "", a.cfg.S3CacheEntryLimit())
 	meta, ok := detectGameFS(ctx, gfs, path.Base(key))
 	if !ok {
 		return GameCandidate{}, false

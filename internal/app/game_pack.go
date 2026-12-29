@@ -15,6 +15,8 @@ import (
 	"time"
 
 	"github.com/klauspost/compress/zstd"
+	"rpgmaker-online/internal/config"
+	"rpgmaker-online/internal/httpcache"
 )
 
 var errPackChanged = errors.New("压缩包在读取期间被替换")
@@ -67,7 +69,7 @@ func (s *localPackSource) stat() (os.FileInfo, error) {
 
 func localPackCacheVersion(path string, st os.FileInfo) string {
 	v := fmt.Sprintf("localpack|%s|%d|%d", path, st.Size(), st.ModTime().UnixNano())
-	if change := fileChangeTime(st); !change.IsZero() {
+	if change := httpcache.FileChangeTime(st); !change.IsZero() {
 		v += fmt.Sprintf("|%d", change.UnixNano())
 	}
 	return v
@@ -233,23 +235,23 @@ type packRuntimeCache struct {
 }
 
 func newPackRuntimeCache(cfg Config) *packRuntimeCache {
-	totalBytes := cfg.s3CacheBytes()
+	totalBytes := cfg.S3CacheBytes()
 	blockBytes := totalBytes / 4
 	if blockBytes < 1<<20 {
 		blockBytes = 1 << 20
 	}
-	sevenz := newLRUCache[string, *sevenzipArchive](64, 0, cfg.s3CacheTTL())
+	sevenz := newLRUCache[string, *sevenzipArchive](64, 0, cfg.S3CacheTTL())
 	sevenz.OnRemove = func(a *sevenzipArchive) {
 		_ = a.release()
 	}
 	return &packRuntimeCache{
-		indexes:            newLRUCache[string, *packIndex](128, int64(packMaxIndexBytes), cfg.s3CacheTTL()),
-		sourceVersions:     newLRUCache[string, string](512, 0, cfg.s3CacheTTL()),
-		files:              newLRUCache[string, []byte](8192, totalBytes, cfg.s3CacheTTL()),
-		blocks:             newLRUCache[string, []byte](4096, blockBytes, cfg.s3CacheTTL()),
-		blockSkip:          newLRUCache[string, struct{}](8192, 0, cfg.s3CacheTTL()),
+		indexes:            newLRUCache[string, *packIndex](128, int64(packMaxIndexBytes), cfg.S3CacheTTL()),
+		sourceVersions:     newLRUCache[string, string](512, 0, cfg.S3CacheTTL()),
+		files:              newLRUCache[string, []byte](8192, totalBytes, cfg.S3CacheTTL()),
+		blocks:             newLRUCache[string, []byte](4096, blockBytes, cfg.S3CacheTTL()),
+		blockSkip:          newLRUCache[string, struct{}](8192, 0, cfg.S3CacheTTL()),
 		sevenz:             sevenz,
-		readAheadBlockSize: cfg.packReadAheadBlockSize(),
+		readAheadBlockSize: cfg.PackReadAheadBlockSize(),
 		decoders:           map[string]*sync.Pool{},
 	}
 }
@@ -1143,7 +1145,7 @@ const (
 	// aligned block covering neighboring entries when at least two cacheable
 	// entries fit inside it. This turns the many small Range GETs issued while
 	// an RPG Maker engine loads its data files into a few block requests.
-	defaultPackReadAheadKB   = 256
+	defaultPackReadAheadKB   = config.DefaultPackReadAheadKB
 	packS3ReadAheadBlockSize = defaultPackReadAheadKB << 10
 	packS3ReadAheadMinFiles  = 2
 )

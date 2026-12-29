@@ -14,6 +14,7 @@ import (
 	"time"
 
 	"github.com/bodgit/sevenzip"
+	"rpgmaker-online/internal/config"
 )
 
 func isS3PackLocation(loc string) bool {
@@ -28,7 +29,7 @@ func openCliPackSource(location string) (packSource, error) {
 	if !ok || bucket == "" || key == "" {
 		return nil, fmt.Errorf("无效的对象存储压缩包路径：%s", location)
 	}
-	cfg := loadEnvConfig()
+	cfg := config.LoadEnvConfig()
 	if cfg.S3Endpoint == "" || cfg.S3AccessKey == "" || cfg.S3SecretKey == "" {
 		return nil, errors.New("对象存储未配置（需要 RMO_S3_ENDPOINT / RMO_S3_ACCESS_KEY / RMO_S3_SECRET_KEY）")
 	}

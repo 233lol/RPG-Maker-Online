@@ -8,18 +8,12 @@ import (
 	"strings"
 	"time"
 
+	"rpgmaker-online/internal/config"
 	"rpgmaker-online/internal/gamemeta"
 )
 
 func validHTTPURL(raw string) bool {
-	u, err := url.Parse(strings.TrimSpace(raw))
-	if err != nil {
-		return false
-	}
-	if u.Scheme != "http" && u.Scheme != "https" {
-		return false
-	}
-	return u.Host != ""
+	return config.ValidHTTPURL(raw)
 }
 
 // handleAdminMetadataFetch accepts a bgm.tv or DLsite URL and returns the

@@ -468,12 +468,12 @@ func (a *App) reloadBackends() error {
 			svc, err := newSMBService(smbBackendConfig{
 				Host: cfg.Host, Port: cfg.Port, Share: cfg.Share, BasePath: cfg.BasePath,
 				Username: cfg.Username, Password: cfg.Password, Domain: cfg.Domain,
-			}, rec.ID, a.cfg.smbPoolSize())
+			}, rec.ID, a.cfg.EffectiveSMBPoolSize())
 			if err != nil {
 				rt.initErr = err
 				log.Printf("storage backend #%d (%s) SMB init failed: %v", rec.ID, rec.Name, err)
 			} else {
-				svc.streamIdleTimeout = a.cfg.smbStreamIdleTimeout()
+				svc.streamIdleTimeout = a.cfg.SMBStreamIdleTimeout()
 				rt.smb = svc
 			}
 		case storageBackendKindRemote:
@@ -522,7 +522,7 @@ func (a *App) backendRuntimeByID(id int64) (*backendRuntime, bool) {
 // or an online-managed S3 backend record.
 func (a *App) resolveS3Target(backendID int64) (*s3Target, error) {
 	if backendID <= 0 {
-		if a.s3 == nil || !a.cfg.s3Configured() {
+		if a.s3 == nil || !a.cfg.S3Configured() {
 			return nil, errObjectStorageNotConfigured
 		}
 		return &s3Target{

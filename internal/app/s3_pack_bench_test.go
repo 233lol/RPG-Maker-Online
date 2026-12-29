@@ -9,6 +9,7 @@ import (
 	"io"
 	"os"
 	"path/filepath"
+	"rpgmaker-online/internal/config"
 	"sort"
 	"strconv"
 	"strings"
@@ -35,20 +36,20 @@ type s3BenchSetupResult struct {
 // object. Everything lives under a unique prefix and is deleted afterwards.
 func s3BenchSetup(tb testing.TB) s3BenchSetupResult {
 	tb.Helper()
-	endpoint := strings.TrimSpace(env("RMO_TEST_S3_ENDPOINT", ""))
-	bucket := strings.TrimSpace(env("RMO_TEST_S3_BUCKET", ""))
-	access := strings.TrimSpace(env("RMO_TEST_S3_ACCESS_KEY", ""))
-	secret := strings.TrimSpace(env("RMO_TEST_S3_SECRET_KEY", ""))
+	endpoint := strings.TrimSpace(config.Env("RMO_TEST_S3_ENDPOINT", ""))
+	bucket := strings.TrimSpace(config.Env("RMO_TEST_S3_BUCKET", ""))
+	access := strings.TrimSpace(config.Env("RMO_TEST_S3_ACCESS_KEY", ""))
+	secret := strings.TrimSpace(config.Env("RMO_TEST_S3_SECRET_KEY", ""))
 	if endpoint == "" || bucket == "" || access == "" || secret == "" {
 		tb.Skip("set RMO_TEST_S3_ENDPOINT/BUCKET/ACCESS_KEY/SECRET_KEY to run S3 pack benchmarks")
 	}
 	cfg := Config{
 		S3Endpoint:        strings.TrimRight(endpoint, "/"),
-		S3Region:          env("RMO_TEST_S3_REGION", "garage"),
+		S3Region:          config.Env("RMO_TEST_S3_REGION", "garage"),
 		S3Bucket:          bucket,
 		S3AccessKey:       access,
 		S3SecretKey:       secret,
-		S3PathStyle:       envBool("RMO_TEST_S3_PATH_STYLE", true),
+		S3PathStyle:       config.EnvBool("RMO_TEST_S3_PATH_STYLE", true),
 		S3CacheMB:         128,
 		S3CacheEntryMB:    8,
 		S3CacheTTLMinutes: 5,
@@ -57,7 +58,7 @@ func s3BenchSetup(tb testing.TB) s3BenchSetupResult {
 	if err != nil {
 		tb.Fatalf("newS3Service: %v", err)
 	}
-	basePrefix := normalizeObjectPrefix(env("RMO_TEST_S3_PREFIX", "rmo-bench"))
+	basePrefix := normalizeObjectPrefix(config.Env("RMO_TEST_S3_PREFIX", "rmo-bench"))
 	var rnd [4]byte
 	_, _ = rand.Read(rnd[:])
 	prefix := normalizeObjectPrefix(basePrefix + "/bench-" + strconv.FormatInt(time.Now().UnixNano(), 36) + "-" + hex.EncodeToString(rnd[:]))
@@ -139,7 +140,7 @@ func s3BenchSetup(tb testing.TB) s3BenchSetupResult {
 		tb.Fatalf("upload store pack object: %v", err)
 	}
 	tb.Logf("S3 bench backend=%s endpoint=%s bucket=%s prefix=%s files=%d pack_auto_bytes=%d pack_store_bytes=%d original_bytes=%d",
-		env("RMO_TEST_S3_PREFIX", "rmo-bench"), cfg.S3Endpoint, bucket, prefix, len(fx.files), len(packData), len(packStoreData), packRes.TotalBytes)
+		config.Env("RMO_TEST_S3_PREFIX", "rmo-bench"), cfg.S3Endpoint, bucket, prefix, len(fx.files), len(packData), len(packStoreData), packRes.TotalBytes)
 	return s3BenchSetupResult{
 		cfg: cfg, svc: svc, fx: fx, dirPrefix: dirPrefix, packKey: packKey, packStoreKey: packStoreKey,
 		smallRel: fx.smallRel, mediaRel: fx.mediaRel, smallFiles: smallFiles, batchBytes: batchBytes,
@@ -159,8 +160,8 @@ func BenchmarkS3PackVsDirectory(b *testing.B) {
 	packCache := newPackRuntimeCache(cfg)
 	packStoreCache := newPackRuntimeCache(cfg)
 	dirFS := newS3GameFS(s.svc, bucket, s.dirPrefix, "www")
-	packFS := newPackGameFS(newS3PackSource(s.svc, bucket, s.packKey), packCache, "www", cfg.s3CacheEntryLimit())
-	packStoreFS := newPackGameFS(newS3PackSource(s.svc, bucket, s.packStoreKey), packStoreCache, "www", cfg.s3CacheEntryLimit())
+	packFS := newPackGameFS(newS3PackSource(s.svc, bucket, s.packKey), packCache, "www", cfg.S3CacheEntryLimit())
+	packStoreFS := newPackGameFS(newS3PackSource(s.svc, bucket, s.packStoreKey), packStoreCache, "www", cfg.S3CacheEntryLimit())
 	smallLen := len(s.fx.files[s.smallRel])
 	mediaLen := len(s.fx.files[s.mediaRel])
 

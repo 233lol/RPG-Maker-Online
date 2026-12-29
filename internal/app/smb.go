@@ -14,6 +14,8 @@ import (
 	"time"
 
 	"github.com/cloudsoda/go-smb2"
+	"rpgmaker-online/internal/config"
+	"rpgmaker-online/internal/httpcache"
 )
 
 type smbBackendConfig struct {
@@ -97,8 +99,8 @@ type smbService struct {
 }
 
 const (
-	defaultSMBPoolSize = 6
-	maxSMBPoolSize     = 64
+	defaultSMBPoolSize = config.DefaultSMBPoolSize
+	maxSMBPoolSize     = config.MaxSMBPoolSize
 )
 
 var errSMBServiceClosed = fmt.Errorf("%w: SMB 存储后端已关闭", errStorageUnavailable)
@@ -338,7 +340,7 @@ func smbFileETag(st os.FileInfo) string {
 	if fs, ok := st.Sys().(*smb2.FileStat); ok && fs != nil {
 		change = fs.ChangeTime
 	}
-	return fileETagWithChange(st.ModTime(), st.Size(), change)
+	return httpcache.FileETagWithChange(st.ModTime(), st.Size(), change)
 }
 
 func smbGameFileInfo(st os.FileInfo) gameFileInfo {

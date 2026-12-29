@@ -315,7 +315,7 @@ func TestRemoteNodeTokenRotationAndStatus(t *testing.T) {
 	if len(overview.RemoteNodes) != 1 || !overview.RemoteNodes[0].Online || overview.RemoteNodes[0].NodeID != "node-test" {
 		t.Fatalf("remote node overview = %+v", overview.RemoteNodes)
 	}
-	if overview.RemoteNodes[0].CacheMaxBytes == 0 || overview.RemoteNodes[0].LatencyMs <= 0 {
+	if overview.RemoteNodes[0].CacheMaxBytes == 0 || overview.RemoteNodes[0].LatencyMs < 0 || overview.RemoteNodes[0].LastCheckedAt == 0 {
 		t.Fatalf("remote node probe details = %+v", overview.RemoteNodes[0])
 	}
 	var metrics strings.Builder

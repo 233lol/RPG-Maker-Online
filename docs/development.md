@@ -7,7 +7,7 @@
 ├─ main.go / embed.go                  入口与 go:embed（注入管理端、运行时与内置作弊 UI）
 ├─ internal/
 │  ├─ app/                             主应用包（业务源码与测试）
-│  │  ├─ server.go / run.go / config.go / config_flags.go / client_ip.go   入口、配置加载与校验、Host/路径路由、SPA 服务与客户端 IP 解析
+│  │  ├─ server.go / run.go / client_ip.go   入口、配置加载与校验、Host/路径路由、SPA 服务与客户端 IP 解析
 │  │  ├─ store.go / store_postgres.go / store_auth.go / store_games.go / store_saves.go / store_events.go / store_archive_uploads.go   核心存储、数据库连接与按领域拆分的查询
 │  │  ├─ migrations.go                            版本化数据库迁移（schema_migrations 表与有序迁移列表）
 │  │  ├─ backup.go / backup_cross.go / store_settings.go   在线备份/恢复、自动备份、S3 异地备份与 PostgreSQL↔SQLite 导出导入
@@ -21,11 +21,11 @@
 │  │  ├─ api.go / api_saves.go / api_admin.go / admin_user_saves.go / admin_tasks.go / admin_game_query*.go   管理器与管理员 HTTP API
 │  │  ├─ snapshots.go / snapshots_api.go / savediff.go / save_zip.go / saves_meta.go / batch_ops.go   存档快照、历史差异、导出导入与批量操作
 │  │  ├─ reviews.go / announcements.go / overview.go / stats.go / usage.go / covers.go / dlsite_images.go / metadata.go   社区、统计、封面与元数据
-│  │  ├─ security_headers.go / secrets.go / compat.go / disk_guard.go / maintenance.go / audit.go / errors_i18n.go   安全头、凭据加密、兼容策略、磁盘保护、维护任务、审计与错误本地化
-│  │  ├─ logging.go / observability.go / metrics.go   结构化日志、访问日志与 Prometheus 指标
+│  │  ├─ secrets.go / compat.go / disk_guard.go / maintenance.go / audit.go   安全头、凭据加密、兼容策略、磁盘保护、维护任务、审计与错误本地化
+│  │  ├─ observability.go / metrics.go   结构化日志、访问日志与 Prometheus 指标
 │  │  └─ app_test.go 等 *_test.go                  Go 单元/集成测试与基准
 │  ├─ apidoc/                                         HTTP API 操作目录与 OpenAPI/Markdown 生成
-│  ├─ packfmt / savemeta / backupcrypto / otp / clientip / localpath / diskfree / quickack / singleflight / lrucache / ratelimit / gamequery / gamemeta
+│  ├─ config / errmsg / httpcache / savepath / securityheaders / synccli / webassets / packfmt / savemeta / backupcrypto / otp / clientip / localpath / diskfree / quickack / singleflight / lrucache / ratelimit / gamequery / gamemeta
 ├─ web/
 │  ├─ admin/                           Vue 3 + Element Plus 管理端
 │  │  └─ public/                       manifest、Service Worker、PWA 图标
@@ -59,3 +59,7 @@
 ## 后续可扩展方向
 
 - OIDC / 反向代理单点登录。
+
+
+
+

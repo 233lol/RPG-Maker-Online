@@ -12,12 +12,12 @@ const slowRequestLogThreshold = 2 * time.Second
 // requestSurface classifies a request before routing so metrics and access
 // logs use a bounded label.
 func (a *App) requestSurface(r *http.Request) string {
-	if a.cfg.hostRoutingEnabled() {
+	if a.cfg.HostRoutingEnabled() {
 		if _, ok := a.gameKeyFromHost(r.Host); ok {
 			return "game"
 		}
 	}
-	if a.cfg.pathRoutingEnabled() {
+	if a.cfg.PathRoutingEnabled() {
 		if _, _, _, ok := a.gameRouteFromPath(r.URL.Path); ok {
 			return "game"
 		}

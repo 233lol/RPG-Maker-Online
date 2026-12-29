@@ -6,28 +6,28 @@ import (
 )
 
 func TestMaintenanceInterval(t *testing.T) {
-	if got := (Config{}).maintenanceInterval(); got != 0 {
+	if got := (Config{}).MaintenanceInterval(); got != 0 {
 		t.Fatalf("zero config interval = %v, want 0 (disabled)", got)
 	}
-	if got := (Config{MaintenanceMinutes: -5}).maintenanceInterval(); got != 0 {
+	if got := (Config{MaintenanceMinutes: -5}).MaintenanceInterval(); got != 0 {
 		t.Fatalf("negative interval = %v, want 0", got)
 	}
-	if got := (Config{MaintenanceMinutes: 1}).maintenanceInterval(); got != time.Minute {
+	if got := (Config{MaintenanceMinutes: 1}).MaintenanceInterval(); got != time.Minute {
 		t.Fatalf("1 minute interval = %v", got)
 	}
-	if got := (Config{MaintenanceMinutes: 45}).maintenanceInterval(); got != 45*time.Minute {
+	if got := (Config{MaintenanceMinutes: 45}).MaintenanceInterval(); got != 45*time.Minute {
 		t.Fatalf("45 minute interval = %v", got)
 	}
-	if got := (Config{SnapshotCheckMinutes: 5}).snapshotCheckInterval(); got != 5*time.Minute {
+	if got := (Config{SnapshotCheckMinutes: 5}).SnapshotCheckInterval(); got != 5*time.Minute {
 		t.Fatalf("snapshot check interval = %v", got)
 	}
-	if got := (Config{}).snapshotCheckInterval(); got != 0 {
+	if got := (Config{}).SnapshotCheckInterval(); got != 0 {
 		t.Fatalf("zero snapshot check interval = %v", got)
 	}
-	if got := (Config{BackupCheckMinutes: 15}).backupCheckInterval(); got != 15*time.Minute {
+	if got := (Config{BackupCheckMinutes: 15}).BackupCheckInterval(); got != 15*time.Minute {
 		t.Fatalf("backup check interval = %v", got)
 	}
-	if got := (Config{BackupCheckMinutes: -1}).backupCheckInterval(); got != 0 {
+	if got := (Config{BackupCheckMinutes: -1}).BackupCheckInterval(); got != 0 {
 		t.Fatalf("negative backup check interval = %v", got)
 	}
 }

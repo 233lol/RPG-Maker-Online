@@ -10,7 +10,7 @@
 - **登录态**：管理器接口通过 `rmo_session` Cookie（`HttpOnly`、`SameSite=Lax`、`Path=/`）认证；也可在请求头携带 `Authorization: Bearer rmo_pat_…` 个人访问令牌（按 `read` / `write` / `admin` 权限范围校验，详见 `/api/v1/me/tokens`；令牌不能调用令牌管理、登录设备、修改密码、TOTP 与退出接口）。游戏运行时通过 `_rmo_rt` Cookie（仅对对应游戏子域、或路径模式下的该游戏前缀生效）认证。
 - **权限**：`/api/v1/me/*`、`/api/v1/games/*` 需要登录用户并受游戏访问权限约束；标有“（需要管理员）”的接口需要管理员角色（`role=admin`）。具体接口可能还有额外限制（例如禁用用户的运行会话会被立即终止）。
 - **写操作与 CSRF**：浏览器发起的写请求会校验 `Origin` 与 `Host` 一致；没有 `Origin` 头的非浏览器客户端（curl、脚本）不受影响。同一规则也适用于运行时 API 的写操作（`heartbeat`、`events` 等）。
-- **错误格式**：`{"error": "人类可读消息", "code": "错误码"}`。设置了 `code` 的错误便于客户端分支判断；设置了 `Accept-Language: en*` 时，内置错误消息会返回英文翻译（见 `errors_i18n.go`）。
+- **错误格式**：`{"error": "人类可读消息", "code": "错误码"}`。设置了 `code` 的错误便于客户端分支判断；设置了 `Accept-Language: en*` 时，内置错误消息会返回英文翻译（见 `internal/errmsg/errors_i18n.go`）。
 - **常见状态码**：`400` 参数/请求格式错误，`401` 未登录或会话失效，`403` 无权限 / 跨站请求 / 账号禁用，`404` 资源不存在，`405` 方法不支持，`409` 冲突（例如 `SAVE_CONFLICT` 版本冲突、快照数量上限），`413` 超出配额/大小限制，`429` 登录失败次数过多（响应带 `Retry-After` 秒数）。
 - **登录限流**：`POST /api/v1/login` 与 `POST /api/v1/login/totp` 失败会按来源 IP 和账号两个维度累计，达到 `-login-max-fails` 后临时锁定。被锁定时返回 `429`。
 - **文档校验**：`internal/app` 中的测试会向每个已记录操作发起请求，确认路由与方法真实存在；`internal/apidoc` 测试会检查本文件与 `openapi.json` 是否与目录同步。

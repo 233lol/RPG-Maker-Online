@@ -9,6 +9,7 @@ import (
 	"log"
 	"net/http"
 	"path"
+	"rpgmaker-online/internal/httpcache"
 	"strconv"
 	"strings"
 	"time"
@@ -117,7 +118,7 @@ func (w *idleWriteDeadlineWriter) Write(p []byte) (int, error) {
 }
 
 func (a *App) streamingGameWriter(w http.ResponseWriter) http.ResponseWriter {
-	idle := a.cfg.gameStreamIdleTimeout()
+	idle := a.cfg.GameStreamIdleTimeout()
 	if idle <= 0 {
 		return w
 	}
@@ -160,7 +161,7 @@ func (a *App) serveStaticGameFile(w http.ResponseWriter, r *http.Request, gfs ga
 	// in-memory/gzip response cache. For local-like storage, serve a seekable
 	// descriptor directly so net/http can stream/sendfile without allocating a
 	// full-file copy on every map load.
-	if opener, ok := gfs.(gameServingFS); ok && !isCompressibleContentType(ct) {
+	if opener, ok := gfs.(gameServingFS); ok && !httpcache.IsCompressibleContentType(ct) {
 		f, info, err := opener.OpenServing(ctx, rootRel)
 		if err != nil {
 			writeStorageError(w, r, rootRel, err)
@@ -169,7 +170,7 @@ func (a *App) serveStaticGameFile(w http.ResponseWriter, r *http.Request, gfs ga
 		defer f.Close()
 		etag := info.ETag
 		if etag == "" {
-			etag = fileETag(info.ModTime, info.Size)
+			etag = httpcache.FileETag(info.ModTime, info.Size)
 		}
 		h := w.Header()
 		h.Set("Content-Type", ct)
@@ -189,14 +190,14 @@ func (a *App) serveStaticGameFile(w http.ResponseWriter, r *http.Request, gfs ga
 		if st, err := gfs.Stat(ctx, rootRel); err == nil {
 			stETag := st.ETag
 			if stETag == "" {
-				stETag = fileETag(st.ModTime, st.Size)
+				stETag = httpcache.FileETag(st.ModTime, st.Size)
 			}
 			if etagMatches(r.Header.Get("If-None-Match"), stETag) {
 				h := w.Header()
 				h.Set("Content-Type", ct)
 				h.Set("Cache-Control", cacheControl)
 				h.Set("ETag", stETag)
-				if isCompressibleContentType(ct) {
+				if httpcache.IsCompressibleContentType(ct) {
 					h.Add("Vary", "Accept-Encoding")
 				}
 				w.WriteHeader(http.StatusNotModified)
@@ -233,7 +234,7 @@ func (a *App) serveStaticGameFile(w http.ResponseWriter, r *http.Request, gfs ga
 	}
 	etag := info.ETag
 	if etag == "" {
-		etag = fileETag(info.ModTime, info.Size)
+		etag = httpcache.FileETag(info.ModTime, info.Size)
 	}
 	// Every HTML page served from the game host (cheat standalone/map windows,
 	// FOSSIL frames, ...) gets runtime.js so child windows inherit the opener's
@@ -243,7 +244,7 @@ func (a *App) serveStaticGameFile(w http.ResponseWriter, r *http.Request, gfs ga
 		transformKey := "html|" + cacheNS + "|" + rootRel + "|" + etag + "|b:" + base + "|v:" + assetVersion
 		if out, ok := a.staticTextCache.Get(transformKey); ok {
 			a.applySmallResponseTimeout(w)
-			serveBytesCachedWithKey(w, r, path.Base(displayName), out, ct, cacheControl, etag, "gz|"+transformKey)
+			httpcache.ServeBytesCachedWithKey(w, r, path.Base(displayName), out, ct, cacheControl, etag, "gz|"+transformKey)
 			return
 		}
 		raw := prefetched
@@ -261,14 +262,14 @@ func (a *App) serveStaticGameFile(w http.ResponseWriter, r *http.Request, gfs ga
 		}
 		a.staticTextCache.Put(transformKey, out, int64(len(out)))
 		a.applySmallResponseTimeout(w)
-		serveBytesCachedWithKey(w, r, path.Base(displayName), out, ct, cacheControl, etag, "gz|"+transformKey)
+		httpcache.ServeBytesCachedWithKey(w, r, path.Base(displayName), out, ct, cacheControl, etag, "gz|"+transformKey)
 		return
 	}
 	if specialCSS && info.Size <= 4<<20 {
 		transformKey := "css|" + cacheNS + "|" + rootRel + "|" + etag + "|b:" + base + "|v:" + assetVersion
 		if out, ok := a.staticTextCache.Get(transformKey); ok {
 			a.applySmallResponseTimeout(w)
-			serveBytesCachedWithKey(w, r, path.Base(displayName), out, ct, cacheControl, etag, "gz|"+transformKey)
+			httpcache.ServeBytesCachedWithKey(w, r, path.Base(displayName), out, ct, cacheControl, etag, "gz|"+transformKey)
 			return
 		}
 		raw := prefetched
@@ -280,7 +281,7 @@ func (a *App) serveStaticGameFile(w http.ResponseWriter, r *http.Request, gfs ga
 			out := []byte(rewriteGameCSS(string(raw), base, assetVersion))
 			a.staticTextCache.Put(transformKey, out, int64(len(out)))
 			a.applySmallResponseTimeout(w)
-			serveBytesCachedWithKey(w, r, path.Base(displayName), out, ct, cacheControl, etag, "gz|"+transformKey)
+			httpcache.ServeBytesCachedWithKey(w, r, path.Base(displayName), out, ct, cacheControl, etag, "gz|"+transformKey)
 			return
 		}
 		if isStorageUnavailable(readErr) {
@@ -301,7 +302,7 @@ func (a *App) serveStaticGameFile(w http.ResponseWriter, r *http.Request, gfs ga
 		if readErr == nil && int64(len(data)) == info.Size {
 			a.applySmallResponseTimeout(w)
 			gzipKey := "static|" + cacheNS + "|" + rootRel + "|" + etag
-			serveBytesCachedWithKey(w, r, path.Base(displayName), data, ct, cacheControl, etag, gzipKey)
+			httpcache.ServeBytesCachedWithKey(w, r, path.Base(displayName), data, ct, cacheControl, etag, gzipKey)
 			return
 		}
 		if readErr != nil {
@@ -322,7 +323,7 @@ func (a *App) serveStaticGameFile(w http.ResponseWriter, r *http.Request, gfs ga
 	h.Set("X-Content-Type-Options", "nosniff")
 	h.Set("ETag", etag)
 	h.Set("Accept-Ranges", "bytes")
-	compressible := isCompressibleContentType(ct)
+	compressible := httpcache.IsCompressibleContentType(ct)
 	if compressible {
 		h.Add("Vary", "Accept-Encoding")
 	}
@@ -333,19 +334,19 @@ func (a *App) serveStaticGameFile(w http.ResponseWriter, r *http.Request, gfs ga
 		w.WriteHeader(http.StatusNotModified)
 		return
 	}
-	if compressible && info.Size >= smallGzipThreshold && info.Size <= 32<<20 &&
-		acceptsGzip(r) && rangeHeader == "" && r.Method == http.MethodGet {
+	if compressible && info.Size >= httpcache.SmallGzipThreshold && info.Size <= 32<<20 &&
+		httpcache.AcceptsGzip(r) && rangeHeader == "" && r.Method == http.MethodGet {
 		// The key includes the storage identity, path and stat ETag so two
 		// different files never share a cached stream.
 		cacheKey := "static|" + cacheNS + "|" + rootRel + "|" + etag
-		if gz, ok := responseGzipCache.get(cacheKey); ok {
+		if gz, ok := httpcache.CachedGzip(cacheKey); ok {
 			h.Set("Content-Encoding", "gzip")
 			http.ServeContent(w, r, path.Base(displayName), info.ModTime, bytes.NewReader(gz))
 			return
 		}
 		raw, readErr := gfs.ReadFile(ctx, rootRel, 32<<20)
 		if readErr == nil && int64(len(raw)) == info.Size {
-			gz := gzipBytesCached(cacheKey, raw)
+			gz := httpcache.GzipBytesCached(cacheKey, raw)
 			h.Set("Content-Encoding", "gzip")
 			http.ServeContent(w, r, path.Base(displayName), info.ModTime, bytes.NewReader(gz))
 			return
@@ -433,14 +434,14 @@ func (a *App) serveEmbeddedCheatFile(w http.ResponseWriter, r *http.Request, nam
 			out = []byte(rewritePathModeHTML(string(out), base))
 		}
 		a.applySmallResponseTimeout(w)
-		serveBytesCachedWithKey(w, r, path.Base(clean), out, ct, "private, no-cache", "", "cheat|"+clean+"|"+base)
+		httpcache.ServeBytesCachedWithKey(w, r, path.Base(clean), out, ct, "private, no-cache", "", "cheat|"+clean+"|"+base)
 		return
 	}
 	if base != "" && strings.EqualFold(strings.TrimSpace(strings.Split(ct, ";")[0]), "text/css") {
 		data = []byte(rewritePathModeCSS(string(data), base))
 	}
 	a.applySmallResponseTimeout(w)
-	serveBytesCachedWithKey(w, r, path.Base(clean), data, ct, "private, max-age=3600", "", "cheat|"+clean+"|"+base)
+	httpcache.ServeBytesCachedWithKey(w, r, path.Base(clean), data, ct, "private, max-age=3600", "", "cheat|"+clean+"|"+base)
 }
 
 func (a *App) serveGameAsset(w http.ResponseWriter, r *http.Request, g Game, u User, base string, pathMode bool) {
@@ -498,7 +499,7 @@ func (a *App) runtimeUser(w http.ResponseWriter, r *http.Request, g Game, touch 
 		writeError(w, 401, "运行会话已失效，请从管理器重新启动游戏")
 		return User{}, false
 	}
-	u, err := a.store.GetRuntimeSession(sha256hex(tok.Value), g.ID, a.cfg.runtimeTTL(), touch)
+	u, err := a.store.GetRuntimeSession(sha256hex(tok.Value), g.ID, a.cfg.RuntimeTTL(), touch)
 	if err != nil {
 		writeError(w, 401, "运行会话已失效，请从管理器重新启动游戏")
 		return User{}, false

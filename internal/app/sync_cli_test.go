@@ -7,6 +7,7 @@ import (
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"rpgmaker-online/internal/synccli"
 	"testing"
 )
 
@@ -58,7 +59,7 @@ func TestSaveSyncUploadEndpointAndCLI(t *testing.T) {
 		t.Fatal(err)
 	}
 	args := []string{"-server", srv.URL, "-token", tok.Token, "-game", env.game.Key, "-dir", dir}
-	if code := runSyncCLI(args); code != 0 {
+	if code := synccli.Run(args); code != 0 {
 		t.Fatalf("cli sync exit=%d", code)
 	}
 	sf, err := env.store.GetSaveFileByName(1, env.game.ID, "file1.rpgsave")
@@ -70,7 +71,7 @@ func TestSaveSyncUploadEndpointAndCLI(t *testing.T) {
 	if _, err := env.store.PutSaveFile(1, env.game.ID, "cloud.rpgsave", []byte("from-cloud"), sha256hex("from-cloud"), 0, "game", 5); err != nil {
 		t.Fatal(err)
 	}
-	if code := runSyncCLI(args); code != 0 {
+	if code := synccli.Run(args); code != 0 {
 		t.Fatalf("cli pull exit=%d", code)
 	}
 	if data, err := os.ReadFile(filepath.Join(dir, "cloud.rpgsave")); err != nil || string(data) != "from-cloud" {
@@ -84,10 +85,10 @@ func TestSaveSyncUploadEndpointAndCLI(t *testing.T) {
 	if _, err := env.store.PutSaveFile(1, env.game.ID, "file1.rpgsave", []byte("cloud-changed"), sha256hex("cloud-changed"), sf.Version, "game", 5); err != nil {
 		t.Fatal(err)
 	}
-	if code := runSyncCLI(args); code != 1 {
+	if code := synccli.Run(args); code != 1 {
 		t.Fatalf("conflicting sync exit=%d, want 1", code)
 	}
-	if code := runSyncCLI(append(args, "-prefer", "local")); code != 0 {
+	if code := synccli.Run(append(args, "-prefer", "local")); code != 0 {
 		t.Fatalf("prefer local sync exit=%d", code)
 	}
 	sf, err = env.store.GetSaveFileByName(1, env.game.ID, "file1.rpgsave")

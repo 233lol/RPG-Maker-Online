@@ -13,11 +13,12 @@ import (
 	"rpgmaker-online/internal/diskfree"
 
 	"github.com/klauspost/compress/zstd"
+	"rpgmaker-online/internal/config"
 )
 
 const (
-	defaultPackPrefetchWorkers = 4
-	defaultPackPrefetchMaxFile = 8 << 20
+	defaultPackPrefetchWorkers = config.DefaultPackPrefetchWorkers
+	defaultPackPrefetchMaxFile = config.DefaultPackPrefetchMaxFile
 )
 
 type packFSFile struct {

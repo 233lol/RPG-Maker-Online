@@ -7,6 +7,8 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"rpgmaker-online/internal/config"
+	"rpgmaker-online/internal/webassets"
 	"strings"
 	"time"
 	"unicode/utf8"
@@ -47,7 +49,7 @@ func parseOpsCommon(args []string) (Config, []string, error) {
 	if cfgPath != "" {
 		cfgArgs = append(cfgArgs, "-config", cfgPath)
 	}
-	cfg, err := loadConfigArgs(cfgArgs)
+	cfg, err := config.LoadConfigArgs(cfgArgs)
 	if err != nil {
 		return Config{}, nil, err
 	}
@@ -573,7 +575,7 @@ func runDoctorCLI(args []string) int {
 			rep.Failures++
 		}
 	}
-	if len(embeddedAssets.RuntimeJS) > 0 && len(embeddedAssets.WorkerJS) > 0 {
+	if webassets.HasRuntimeBundles() {
 		add("runtime assets", "ok", "embedded runtime and worker bundles present")
 	} else {
 		add("runtime assets", "fail", "embedded runtime bundles missing; rebuild with pnpm run build")

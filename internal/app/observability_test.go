@@ -6,6 +6,7 @@ import (
 	"log/slog"
 	"net/http"
 	"net/http/httptest"
+	"rpgmaker-online/internal/config"
 	"strings"
 	"testing"
 )
@@ -147,7 +148,7 @@ func TestRequestAccessLogJSON(t *testing.T) {
 
 func TestLogHandlerFormatsAndLevels(t *testing.T) {
 	var jsonBuf bytes.Buffer
-	jsonLogger := slog.New(newLogHandler(Config{LogFormat: "json", LogLevel: "warn"}, &jsonBuf))
+	jsonLogger := slog.New(config.NewLogHandler(Config{LogFormat: "json", LogLevel: "warn"}, &jsonBuf))
 	jsonLogger.Info("hidden info")
 	jsonLogger.Warn("visible warning", "count", 2)
 	out := jsonBuf.String()
@@ -163,7 +164,7 @@ func TestLogHandlerFormatsAndLevels(t *testing.T) {
 	}
 
 	var textBuf bytes.Buffer
-	debugLogger := slog.New(newLogHandler(Config{LogFormat: "text", LogLevel: "debug"}, &textBuf))
+	debugLogger := slog.New(config.NewLogHandler(Config{LogFormat: "text", LogLevel: "debug"}, &textBuf))
 	debugLogger.Debug("detail", "key", "value")
 	if !strings.Contains(textBuf.String(), "level=DEBUG") || !strings.Contains(textBuf.String(), "msg=detail") {
 		t.Errorf("unexpected text log: %q", textBuf.String())
@@ -171,21 +172,18 @@ func TestLogHandlerFormatsAndLevels(t *testing.T) {
 }
 
 func TestObservabilityConfigNormalization(t *testing.T) {
+	t.Setenv("RMO_CONFIG", "")
 	t.Setenv("RMO_LOG_FORMAT", "JSON")
 	t.Setenv("RMO_LOG_LEVEL", "WARNING")
-	cf := newConfigFlags("rmo-test")
-	var cfg Config
-	var roots, trusted string
-	registerConfigFlags(cf, &cfg, &roots, &trusted)
-	if err := cf.fs.Parse([]string{"-metrics-addr", " 127.0.0.1:6061 "}); err != nil {
+	got, err := config.LoadConfigArgs([]string{"-metrics-addr", " 127.0.0.1:6061 "})
+	if err != nil {
 		t.Fatal(err)
 	}
-	got := normalizeConfig(cfg, roots, trusted)
 	if got.LogFormat != "json" || got.LogLevel != "warn" || got.MetricsAddr != "127.0.0.1:6061" {
 		t.Errorf("normalized observability config = format %q level %q metrics %q", got.LogFormat, got.LogLevel, got.MetricsAddr)
 	}
 
-	fallback := normalizeConfig(Config{DataDir: t.TempDir(), LogFormat: "bogus", LogLevel: "verbose"}, "", "")
+	fallback := config.NormalizeConfig(Config{DataDir: t.TempDir(), LogFormat: "bogus", LogLevel: "verbose"}, "", "")
 	if fallback.LogFormat != "text" || fallback.LogLevel != "info" {
 		t.Errorf("invalid log config fallback = format %q level %q", fallback.LogFormat, fallback.LogLevel)
 	}

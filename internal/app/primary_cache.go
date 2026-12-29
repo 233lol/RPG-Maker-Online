@@ -10,6 +10,7 @@ import (
 	"net/http"
 	"os"
 	"path/filepath"
+	"rpgmaker-online/internal/httpcache"
 	"sort"
 	"strconv"
 	"strings"
@@ -372,7 +373,7 @@ func (a *App) primaryCacheApplies(g Game) (key, backendKind string, ok bool) {
 func cacheFileInfo(fm primaryCacheFileMeta) gameFileInfo {
 	info := gameFileInfo{Size: fm.Size, ModTime: time.Unix(fm.ModTime, 0).UTC(), ETag: fm.ETag}
 	if info.ETag == "" {
-		info.ETag = fileETag(info.ModTime, info.Size)
+		info.ETag = httpcache.FileETag(info.ModTime, info.Size)
 	}
 	return info
 }
@@ -838,7 +839,7 @@ func (a *App) handleAdminGamePrimaryCache(w http.ResponseWriter, r *http.Request
 			writeError(w, 400, "该游戏不在主存储后端上")
 			return
 		}
-		ctx, cancel := context.WithTimeout(r.Context(), a.cfg.longOperationTimeout())
+		ctx, cancel := context.WithTimeout(r.Context(), a.cfg.LongOperationTimeout())
 		defer cancel()
 		if err := a.manualPrimaryCache(ctx, g, key, ps.kind); err != nil {
 			if errors.Is(err, errStorageUnavailable) || isStorageUnavailable(err) {

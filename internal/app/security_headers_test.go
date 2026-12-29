@@ -4,6 +4,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"net/netip"
+	"rpgmaker-online/internal/securityheaders"
 	"strings"
 	"testing"
 )
@@ -27,8 +28,8 @@ func TestManagerSecurityHeaders(t *testing.T) {
 		if got := h.Get("Permissions-Policy"); !strings.Contains(got, "camera=()") || !strings.Contains(got, "microphone=()") {
 			t.Errorf("%s Permissions-Policy = %q", path, got)
 		}
-		if got := h.Get("Content-Security-Policy"); got != managerCSP {
-			t.Errorf("%s CSP = %q, want %q", path, got, managerCSP)
+		if got := h.Get("Content-Security-Policy"); got != securityheaders.ManagerCSP {
+			t.Errorf("%s CSP = %q, want %q", path, got, securityheaders.ManagerCSP)
 		}
 		csp := h.Get("Content-Security-Policy")
 		for _, want := range []string{"default-src 'self'", "script-src 'self';", "style-src 'self' 'unsafe-inline'", "img-src 'self' data: blob:", "frame-ancestors 'none'", "object-src 'none'", "base-uri 'self'", "form-action 'self'"} {
@@ -76,8 +77,8 @@ func TestSecurityHeadersHSTSOnlyForHTTPSOrTrustedProxy(t *testing.T) {
 	env.app.cfg.TrustedProxies = []netip.Prefix{netip.MustParsePrefix("192.0.2.0/24")}
 	res = env.request(http.MethodGet, "localhost", "/api/v1/status", nil, nil, map[string]string{"X-Forwarded-Proto": "https"})
 	res.Body.Close()
-	if got := res.Header.Get("Strict-Transport-Security"); got != hstsHeaderValue {
-		t.Fatalf("trusted proxy HSTS = %q, want %q", got, hstsHeaderValue)
+	if got := res.Header.Get("Strict-Transport-Security"); got != securityheaders.HSTSHeaderValue {
+		t.Fatalf("trusted proxy HSTS = %q, want %q", got, securityheaders.HSTSHeaderValue)
 	}
 
 	// A direct TLS connection also gets HSTS without any proxy header.
@@ -85,8 +86,8 @@ func TestSecurityHeadersHSTSOnlyForHTTPSOrTrustedProxy(t *testing.T) {
 	req.Host = "localhost"
 	rec := httptest.NewRecorder()
 	env.app.ServeHTTP(rec, req)
-	if got := rec.Result().Header.Get("Strict-Transport-Security"); got != hstsHeaderValue {
-		t.Fatalf("TLS HSTS = %q, want %q", got, hstsHeaderValue)
+	if got := rec.Result().Header.Get("Strict-Transport-Security"); got != securityheaders.HSTSHeaderValue {
+		t.Fatalf("TLS HSTS = %q, want %q", got, securityheaders.HSTSHeaderValue)
 	}
 }
 
@@ -114,7 +115,7 @@ func TestGameSecurityHeaders(t *testing.T) {
 	env.app.cfg.TrustedProxies = []netip.Prefix{netip.MustParsePrefix("192.0.2.0/24")}
 	res = env.request(http.MethodGet, host, "/", nil, nil, map[string]string{"X-Forwarded-Proto": "https"})
 	res.Body.Close()
-	if got := res.Header.Get("Strict-Transport-Security"); got != hstsHeaderValue {
-		t.Errorf("game HSTS = %q, want %q", got, hstsHeaderValue)
+	if got := res.Header.Get("Strict-Transport-Security"); got != securityheaders.HSTSHeaderValue {
+		t.Errorf("game HSTS = %q, want %q", got, securityheaders.HSTSHeaderValue)
 	}
 }

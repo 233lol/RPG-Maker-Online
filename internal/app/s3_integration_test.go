@@ -11,6 +11,7 @@ import (
 	"net/http"
 	"os"
 	"path/filepath"
+	"rpgmaker-online/internal/config"
 	"strconv"
 	"strings"
 	"testing"
@@ -29,9 +30,9 @@ func TestS3IntegrationGarage(t *testing.T) {
 	if endpoint == "" || bucket == "" || accessKey == "" || secretKey == "" {
 		t.Skip("set RMO_TEST_S3_ENDPOINT, RMO_TEST_S3_BUCKET, RMO_TEST_S3_ACCESS_KEY and RMO_TEST_S3_SECRET_KEY to run S3 integration tests")
 	}
-	region := env("RMO_TEST_S3_REGION", "garage")
-	pathStyle := envBool("RMO_TEST_S3_PATH_STYLE", true)
-	basePrefix := normalizeObjectPrefix(env("RMO_TEST_S3_PREFIX", "rmo-test"))
+	region := config.Env("RMO_TEST_S3_REGION", "garage")
+	pathStyle := config.EnvBool("RMO_TEST_S3_PATH_STYLE", true)
+	basePrefix := normalizeObjectPrefix(config.Env("RMO_TEST_S3_PREFIX", "rmo-test"))
 	var rnd [4]byte
 	_, _ = rand.Read(rnd[:])
 	testPrefix := normalizeObjectPrefix(basePrefix + "/it-" + strconv.FormatInt(time.Now().UnixNano(), 36) + "-" + hex.EncodeToString(rnd[:]))

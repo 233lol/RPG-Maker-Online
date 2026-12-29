@@ -15,10 +15,19 @@ import (
 	"sync/atomic"
 	"time"
 
+	"rpgmaker-online/internal/clientip"
+	"rpgmaker-online/internal/config"
 	"rpgmaker-online/internal/gamemeta"
+	"rpgmaker-online/internal/httpcache"
 	"rpgmaker-online/internal/ratelimit"
 	"rpgmaker-online/internal/savecrypto"
+	"rpgmaker-online/internal/securityheaders"
+	"rpgmaker-online/internal/webassets"
 )
+
+// Config holds all runtime configuration; the implementation lives in
+// internal/config and the alias keeps the app vocabulary stable.
+type Config = config.Config
 
 type App struct {
 	cfg                    Config
@@ -298,12 +307,12 @@ func (a *App) clearCaches() {
 }
 
 func NewApp(cfg Config, store *Store) (*App, error) {
-	store.SetStorageLimits(cfg.storageLimits())
-	store.SetRetentionLimits(cfg.retentionLimits())
-	cheatFS, cheatEmbedded := embeddedCheatFS()
+	store.SetStorageLimits(cfg.StorageLimits())
+	store.SetRetentionLimits(cfg.RetentionLimits())
+	cheatFS, cheatEmbedded := webassets.CheatFS()
 	ttl := time.Duration(cfg.CacheTTLMinutes) * time.Minute
 	a := &App{
-		cfg: cfg, store: store, web: adminDistFS(),
+		cfg: cfg, store: store, web: webassets.AdminDistFS(),
 		metadataFetcher:       gamemeta.NewFetcher(cfg.MetadataProxy),
 		summaryCache:          newLRUCache[string, SaveSummary](2000, 0, ttl),
 		gameDataCache:         newLRUCache[gameDataCacheKey, *gameData](256, 0, 0),
@@ -327,7 +336,7 @@ func NewApp(cfg Config, store *Store) (*App, error) {
 		nodeProbes:            map[int64]remoteNodeProbe{},
 		metrics:               newMetricsRegistry(),
 	}
-	if cfg.s3Configured() {
+	if cfg.S3Configured() {
 		svc, err := newS3Service(cfg)
 		if err != nil {
 			log.Printf("S3 storage unavailable: %v", err)
@@ -335,7 +344,7 @@ func NewApp(cfg Config, store *Store) (*App, error) {
 			a.s3 = svc
 		}
 	}
-	if cfg.backupS3Configured() {
+	if cfg.BackupS3Configured() {
 		if strings.TrimSpace(cfg.S3Endpoint) == "" || strings.TrimSpace(cfg.S3AccessKey) == "" || strings.TrimSpace(cfg.S3SecretKey) == "" {
 			return nil, errors.New("backup S3 target requires -s3-endpoint, -s3-access-key and -s3-secret-key")
 		}
@@ -387,7 +396,7 @@ func NewApp(cfg Config, store *Store) (*App, error) {
 		return nil, err
 	}
 	a.index = idx
-	a.indexAsset = spaAsset{data: idx, ct: "text/html; charset=utf-8", etag: dataETag(idx)}
+	a.indexAsset = spaAsset{data: idx, ct: "text/html; charset=utf-8", etag: httpcache.DataETag(idx)}
 	a.spaAssets = map[string]spaAsset{}
 	a.loadPersistedArchiveUploadSessions()
 	store.setBootInvalidator(a.invalidateBootCache)
@@ -435,7 +444,7 @@ func validGameRouteKey(key string) bool {
 // the request omitted the trailing slash (the caller redirects so relative
 // asset URLs resolve inside the game prefix).
 func (a *App) gameRouteFromPath(p string) (key, base, rest string, ok bool) {
-	prefix := a.cfg.gamePathPrefix()
+	prefix := a.cfg.EffectiveGamePathPrefix()
 	if !strings.HasPrefix(p, prefix+"/") {
 		return "", "", "", false
 	}
@@ -488,23 +497,23 @@ func (w *localizedResponseWriter) Write(b []byte) (int, error) {
 // without cutting off large streamed game file downloads.
 func (a *App) applySmallResponseTimeout(w http.ResponseWriter) {
 	rc := http.NewResponseController(w)
-	deadline := time.Now().Add(a.cfg.apiTimeout())
+	deadline := time.Now().Add(a.cfg.APITimeout())
 	_ = rc.SetReadDeadline(deadline)
 	_ = rc.SetWriteDeadline(deadline)
 }
 
 func (a *App) applyAPIResponseTimeouts(w http.ResponseWriter, r *http.Request) {
-	readTimeout, writeTimeout := a.cfg.apiTimeout(), a.cfg.apiTimeout()
+	readTimeout, writeTimeout := a.cfg.APITimeout(), a.cfg.APITimeout()
 	switch r.URL.Path {
 	case "/api/v1/admin/restore":
-		readTimeout, writeTimeout = a.cfg.longOperationTimeout(), a.cfg.apiTimeout()
+		readTimeout, writeTimeout = a.cfg.LongOperationTimeout(), a.cfg.APITimeout()
 	case "/api/v1/admin/games/upload":
-		readTimeout, writeTimeout = a.cfg.archiveUploadTimeout(), a.cfg.longOperationTimeout()
+		readTimeout, writeTimeout = a.cfg.ArchiveUploadTimeout(), a.cfg.LongOperationTimeout()
 	case "/api/v1/admin/backup":
-		readTimeout, writeTimeout = a.cfg.apiTimeout(), a.cfg.longOperationTimeout()
+		readTimeout, writeTimeout = a.cfg.APITimeout(), a.cfg.LongOperationTimeout()
 	default:
 		if strings.HasPrefix(r.URL.Path, "/api/v1/admin/games/") && strings.HasSuffix(r.URL.Path, "/download") {
-			readTimeout, writeTimeout = a.cfg.apiTimeout(), a.cfg.longOperationTimeout()
+			readTimeout, writeTimeout = a.cfg.APITimeout(), a.cfg.LongOperationTimeout()
 		}
 	}
 	rc := http.NewResponseController(w)
@@ -525,7 +534,7 @@ func (a *App) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	surface := a.requestSurface(r)
 	requestID := randomToken(9)
 	w.Header().Set("X-Request-ID", requestID)
-	lw := &localizedResponseWriter{ResponseWriter: w, locale: requestLocale(r), wantsGzip: acceptsGzip(r)}
+	lw := &localizedResponseWriter{ResponseWriter: w, locale: requestLocale(r), wantsGzip: httpcache.AcceptsGzip(r)}
 	if a.metrics != nil {
 		a.metrics.requestStarted(surface)
 	}
@@ -541,13 +550,13 @@ func (a *App) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		a.logRequest(r, surface, requestID, status, lw.bytes, dur)
 	}()
 	w = lw
-	if a.cfg.hostRoutingEnabled() {
+	if a.cfg.HostRoutingEnabled() {
 		if key, ok := a.gameKeyFromHost(r.Host); ok {
 			a.serveGameHost(w, r, key, "", false)
 			return
 		}
 	}
-	if a.cfg.pathRoutingEnabled() {
+	if a.cfg.PathRoutingEnabled() {
 		if key, base, rest, ok := a.gameRouteFromPath(r.URL.Path); ok {
 			if rest == "" {
 				target := base + "/"
@@ -569,7 +578,7 @@ func (a *App) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 
 func (a *App) serveManager(w http.ResponseWriter, r *http.Request) {
 	h := w.Header()
-	applyManagerSecurityHeaders(h, a.requestSecure(r))
+	securityheaders.ApplyManagerSecurityHeaders(h, a.requestSecure(r))
 	p := r.URL.Path
 	if strings.HasPrefix(p, "/api/v1/") {
 		h.Set("Cache-Control", "no-store")
@@ -695,7 +704,7 @@ func (a *App) serveSPA(w http.ResponseWriter, r *http.Request) {
 	if rel != "" && rel != "." {
 		asset, ok := a.cachedSPAAsset(rel, p)
 		if ok {
-			serveBytesCachedWithKey(w, r, path.Base(rel), asset.data, asset.ct, spaCacheControl(p), asset.etag, "spa|"+rel+"|"+asset.etag)
+			httpcache.ServeBytesCachedWithKey(w, r, path.Base(rel), asset.data, asset.ct, spaCacheControl(p), asset.etag, "spa|"+rel+"|"+asset.etag)
 			return
 		}
 		if strings.HasPrefix(p, "/assets/") || strings.HasPrefix(p, "/runtime/") {
@@ -703,7 +712,7 @@ func (a *App) serveSPA(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 	}
-	serveBytesCachedWithKey(w, r, "index.html", a.indexAsset.data, a.indexAsset.ct, "no-cache", a.indexAsset.etag, "spa|index.html|"+a.indexAsset.etag)
+	httpcache.ServeBytesCachedWithKey(w, r, "index.html", a.indexAsset.data, a.indexAsset.ct, "no-cache", a.indexAsset.etag, "spa|index.html|"+a.indexAsset.etag)
 }
 
 func spaCacheControl(p string) string {
@@ -726,7 +735,7 @@ func (a *App) cachedSPAAsset(rel, p string) (spaAsset, bool) {
 	if err != nil {
 		return spaAsset{}, false
 	}
-	asset = spaAsset{data: b, ct: contentTypeFor(rel), etag: dataETag(b)}
+	asset = spaAsset{data: b, ct: contentTypeFor(rel), etag: httpcache.DataETag(b)}
 	a.spaMu.Lock()
 	if a.spaAssets == nil {
 		a.spaAssets = map[string]spaAsset{}
@@ -746,4 +755,24 @@ func portOf(addr string) string {
 		return "8080"
 	}
 	return p
+}
+
+// requestSecure reports whether the client reached us over HTTPS. Forwarded
+// proto headers are honored only when the direct peer is a trusted proxy.
+func (a *App) requestSecure(r *http.Request) bool {
+	if r.TLS != nil {
+		return true
+	}
+	if len(a.cfg.TrustedProxies) == 0 {
+		return false
+	}
+	remote, ok := clientip.ParseAddrToken(r.RemoteAddr)
+	if !ok || !clientip.IsTrustedProxy(remote, a.cfg.TrustedProxies) {
+		return false
+	}
+	proto := r.Header.Get("X-Forwarded-Proto")
+	if i := strings.LastIndex(proto, ","); i >= 0 {
+		proto = proto[i+1:]
+	}
+	return strings.EqualFold(strings.TrimSpace(proto), "https")
 }

@@ -1,4 +1,4 @@
-package app
+package webassets
 
 import (
 	"crypto/sha256"
@@ -176,7 +176,7 @@ var swAssetOnce sync.Once
 var swAssetBytes []byte
 var swAssetHash string
 
-func gameServiceWorkerAsset() ([]byte, string) {
+func ServiceWorkerAsset() ([]byte, string) {
 	swAssetOnce.Do(func() {
 		swAssetBytes = []byte(gameServiceWorkerJS)
 		sum := sha256.Sum256(swAssetBytes)

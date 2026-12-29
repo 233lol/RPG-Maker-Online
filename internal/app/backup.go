@@ -222,7 +222,7 @@ func (a *App) runScheduledBackup(at time.Time) (string, error) {
 	fileName := filepath.Base(path)
 	offsiteKey := ""
 	var offsiteErr error
-	if a.cfg.backupS3Configured() && a.backupS3 != nil {
+	if a.cfg.BackupS3Configured() && a.backupS3 != nil {
 		ctx, cancel := context.WithTimeout(context.Background(), 10*time.Minute)
 		offsiteKey, offsiteErr = a.uploadBackupOffsite(ctx, path, fileName)
 		cancel()
@@ -271,7 +271,7 @@ func (a *App) recordBackupResult(at time.Time, path string, encrypted bool, offs
 	st.LastSuccessBytes = size
 	st.LastSuccessEncrypted = encrypted
 	st.LastError = ""
-	if a.cfg.backupS3Configured() {
+	if a.cfg.BackupS3Configured() {
 		st.OffsiteLastAt = at.Unix()
 		st.OffsiteLastKey = offsiteKey
 		st.OffsiteLastError = ""
@@ -294,7 +294,7 @@ func (a *App) backupStatusView() BackupStatus {
 		LastBackupEncrypted: st.LastSuccessEncrypted,
 		LastBackupError:     st.LastError,
 		EncryptionEnabled:   strings.TrimSpace(a.cfg.BackupEncryptionKey) != "",
-		OffsiteEnabled:      a.cfg.backupS3Configured(),
+		OffsiteEnabled:      a.cfg.BackupS3Configured(),
 		OffsiteBucket:       a.cfg.BackupS3Bucket,
 		OffsitePrefix:       normalizeObjectPrefix(a.cfg.BackupS3Prefix),
 		OffsiteLastAt:       st.OffsiteLastAt,

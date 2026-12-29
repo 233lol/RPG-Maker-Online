@@ -92,7 +92,7 @@ func TestS3PackIndexPrefixCoversDictionary(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	gfs := newPackGameFS(newS3PackSource(svc, "bucket", key), newPackRuntimeCache(cfg), "", cfg.s3CacheEntryLimit())
+	gfs := newPackGameFS(newS3PackSource(svc, "bucket", key), newPackRuntimeCache(cfg), "", cfg.S3CacheEntryLimit())
 	ctx := context.Background()
 	if _, err := gfs.Stat(ctx, "package.json"); err != nil {
 		t.Fatal(err)
@@ -156,7 +156,7 @@ func TestS3PackCacheVersionFollowsETag(t *testing.T) {
 		t.Fatal(err)
 	}
 	cache := newPackRuntimeCache(cfg)
-	gfs := newPackGameFS(newS3PackSource(svc, "bucket", key), cache, "", cfg.s3CacheEntryLimit())
+	gfs := newPackGameFS(newS3PackSource(svc, "bucket", key), cache, "", cfg.S3CacheEntryLimit())
 	ctx := context.Background()
 	got, err := gfs.ReadFile(ctx, "www/version.txt", 1<<20)
 	if err != nil || string(got) != "first" {
@@ -166,7 +166,7 @@ func TestS3PackCacheVersionFollowsETag(t *testing.T) {
 	// Simulate the version cache TTL expiring while the decoded file cache is
 	// still populated under the old version.
 	cache.sourceVersions.Clear()
-	gfs2 := newPackGameFS(newS3PackSource(svc, "bucket", key), cache, "", cfg.s3CacheEntryLimit())
+	gfs2 := newPackGameFS(newS3PackSource(svc, "bucket", key), cache, "", cfg.S3CacheEntryLimit())
 	got, err = gfs2.ReadFile(ctx, "www/version.txt", 1<<20)
 	if err != nil || string(got) != "second-version" {
 		t.Fatalf("v2 read = %q err=%v (stale cache returned?)", got, err)
@@ -214,7 +214,7 @@ func TestS3PackReadVersionMismatchRejected(t *testing.T) {
 		t.Fatal(err)
 	}
 	cache := newPackRuntimeCache(cfg)
-	gfs := newPackGameFS(newS3PackSource(svc, "bucket", key), cache, "", cfg.s3CacheEntryLimit())
+	gfs := newPackGameFS(newS3PackSource(svc, "bucket", key), cache, "", cfg.S3CacheEntryLimit())
 	ctx := context.Background()
 	// Warm the index version without caching the file data.
 	if _, err := gfs.Stat(ctx, "www/data/Map.json"); err != nil {

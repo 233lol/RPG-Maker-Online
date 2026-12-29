@@ -4,6 +4,7 @@ import (
 	"io/fs"
 	"os"
 	"path/filepath"
+	"rpgmaker-online/internal/webassets"
 	"testing"
 )
 
@@ -27,7 +28,7 @@ func TestMain(m *testing.M) {
 		cheatFS = os.DirFS(cheatRoot)
 		cheatEmbedded = true
 	}
-	SetEmbeddedAssets(Assets{
+	webassets.SetEmbeddedAssets(webassets.Assets{
 		AdminDist:     os.DirFS(filepath.Join(root, "web", "admin", "dist")),
 		RuntimeJS:     runtimeJS,
 		WorkerJS:      workerJS,

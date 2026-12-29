@@ -22,17 +22,6 @@ type DiskStatus struct {
 
 var errDiskSpaceLow = errors.New("insufficient disk space")
 
-func (c Config) minFreeDiskBytes() int64 {
-	mb := c.MinFreeDiskMB
-	if mb <= 0 {
-		return 0
-	}
-	if mb > 1<<30 {
-		mb = 1 << 30
-	}
-	return int64(mb) << 20
-}
-
 // diskFreeBytesFor queries the nearest existing ancestor so callers can check
 // directories before creating them.
 func diskFreeBytesFor(dir string) (uint64, bool) {
@@ -54,7 +43,7 @@ func diskFreeBytesFor(dir string) (uint64, bool) {
 }
 
 func (a *App) diskStatus() DiskStatus {
-	minBytes := a.cfg.minFreeDiskBytes()
+	minBytes := a.cfg.MinFreeDiskBytes()
 	st := DiskStatus{MinFreeBytes: minBytes}
 	free, ok := diskFreeBytesFor(a.cfg.DataDir)
 	if !ok {
@@ -74,7 +63,7 @@ func (a *App) ensureDiskSpaceAt(dir string, need int64) error {
 	if need < 0 {
 		need = 0
 	}
-	minBytes := a.cfg.minFreeDiskBytes()
+	minBytes := a.cfg.MinFreeDiskBytes()
 	if minBytes == 0 && need == 0 {
 		return nil
 	}
@@ -116,7 +105,7 @@ func (a *App) diskLimitedUploadBytes(dir string, maxAllowed int64) int64 {
 	if maxAllowed < 0 {
 		maxAllowed = 0
 	}
-	minBytes := a.cfg.minFreeDiskBytes()
+	minBytes := a.cfg.MinFreeDiskBytes()
 	if minBytes == 0 {
 		return maxAllowed
 	}

@@ -38,7 +38,7 @@ func (a *App) handleSnapshots(w http.ResponseWriter, r *http.Request, gameID int
 			writeJSON(w, 200, map[string]any{
 				"snapshots":               snaps,
 				"limit":                   a.gameSnapshotLimit(game),
-				"auto_snapshot_max_bytes": a.cfg.autoSnapshotMaxBytes(),
+				"auto_snapshot_max_bytes": a.cfg.AutoSnapshotMaxBytes(),
 			})
 		case http.MethodPost:
 			a.createSnapshot(w, r, u, game, gameID)

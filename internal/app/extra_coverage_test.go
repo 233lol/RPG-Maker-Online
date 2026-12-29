@@ -10,6 +10,8 @@ import (
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"rpgmaker-online/internal/config"
+	"rpgmaker-online/internal/httpcache"
 	"strings"
 	"testing"
 	"time"
@@ -22,44 +24,44 @@ func TestConfigEnvHelpers(t *testing.T) {
 	t.Setenv("RMO_TEST_INT", "17")
 	t.Setenv("RMO_TEST_ZERO", "0")
 
-	if got := env("RMO_TEST_STR", "fallback"); got != "value" {
-		t.Fatalf("env() = %q", got)
+	if got := config.Env("RMO_TEST_STR", "fallback"); got != "value" {
+		t.Fatalf("config.Env() = %q", got)
 	}
-	if got := env("RMO_TEST_MISSING", "fallback"); got != "fallback" {
+	if got := config.Env("RMO_TEST_MISSING", "fallback"); got != "fallback" {
 		t.Fatalf("env fallback = %q", got)
 	}
-	if !envBool("RMO_TEST_BOOL", false) || !envBool("RMO_TEST_MISSING", true) {
+	if !config.EnvBool("RMO_TEST_BOOL", false) || !config.EnvBool("RMO_TEST_MISSING", true) {
 		t.Fatal("envBool unexpected result")
 	}
 	t.Setenv("RMO_TEST_BOOL", "not-a-bool")
-	if !envBool("RMO_TEST_BOOL", true) {
+	if !config.EnvBool("RMO_TEST_BOOL", true) {
 		t.Fatal("invalid envBool should use fallback")
 	}
-	if got := envInt("RMO_TEST_INT", 3); got != 17 {
-		t.Fatalf("envInt() = %d", got)
+	if got := config.EnvInt("RMO_TEST_INT", 3); got != 17 {
+		t.Fatalf("config.EnvInt() = %d", got)
 	}
-	if got := envInt("RMO_TEST_ZERO", 3); got != 3 {
+	if got := config.EnvInt("RMO_TEST_ZERO", 3); got != 3 {
 		t.Fatalf("envInt zero should fall back, got %d", got)
 	}
-	if got := envNonNegInt("RMO_TEST_ZERO", 9); got != 0 {
+	if got := config.EnvNonNegInt("RMO_TEST_ZERO", 9); got != 0 {
 		t.Fatalf("envNonNegInt zero = %d", got)
 	}
 	t.Setenv("RMO_TEST_NEG", "-5")
-	if got := envNonNegInt("RMO_TEST_NEG", 9); got != 9 {
+	if got := config.EnvNonNegInt("RMO_TEST_NEG", 9); got != 9 {
 		t.Fatalf("envNonNegInt negative = %d", got)
 	}
 
 	cfg := Config{S3UploadWorkers: 100, BootLazyMiB: 0}
-	if got := cfg.s3UploadWorkers(); got != s3UploadMaxWorkers {
+	if got := cfg.EffectiveS3UploadWorkers(); got != s3UploadMaxWorkers {
 		t.Fatalf("s3UploadWorkers clamp = %d", got)
 	}
-	if got := (Config{S3UploadWorkers: -1}).s3UploadWorkers(); got != s3UploadDefaultWorkers {
+	if got := (Config{S3UploadWorkers: -1}).EffectiveS3UploadWorkers(); got != s3UploadDefaultWorkers {
 		t.Fatalf("s3UploadWorkers default = %d", got)
 	}
-	if got := (Config{S3UploadWorkers: 3}).s3UploadWorkers(); got != 3 {
+	if got := (Config{S3UploadWorkers: 3}).EffectiveS3UploadWorkers(); got != 3 {
 		t.Fatalf("s3UploadWorkers explicit = %d", got)
 	}
-	if got := cfg.bootLazyBytes(); got != bootLazyBytesThreshold {
+	if got := cfg.BootLazyBytes(); got != bootLazyBytesThreshold {
 		t.Fatalf("bootLazyBytes default = %d", got)
 	}
 }
@@ -524,8 +526,8 @@ func TestRatingsTombstonesGzipAndCovers(t *testing.T) {
 	for _, tc := range cases {
 		r := httptest.NewRequest(http.MethodGet, "/", nil)
 		r.Header.Set("Accept-Encoding", tc.header)
-		if got := acceptsGzip(r); got != tc.want {
-			t.Errorf("acceptsGzip(%q) = %v, want %v", tc.header, got, tc.want)
+		if got := httpcache.AcceptsGzip(r); got != tc.want {
+			t.Errorf("httpcache.AcceptsGzip(%q) = %v, want %v", tc.header, got, tc.want)
 		}
 	}
 }

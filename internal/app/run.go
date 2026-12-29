@@ -12,6 +12,8 @@ import (
 	"net/http/pprof"
 	"os"
 	"os/signal"
+	"rpgmaker-online/internal/config"
+	"rpgmaker-online/internal/synccli"
 	"sync"
 	"syscall"
 	"time"
@@ -37,11 +39,11 @@ func Main() {
 		case "doctor":
 			os.Exit(runDoctorCLI(os.Args[2:]))
 		case "sync":
-			os.Exit(runSyncCLI(os.Args[2:]))
+			os.Exit(synccli.Run(os.Args[2:]))
 		}
 	}
-	cfg := loadConfig()
-	configureLogging(cfg)
+	cfg := config.LoadConfig()
+	config.ConfigureLogging(cfg)
 	if err := os.MkdirAll(cfg.DataDir, 0o755); err != nil {
 		log.Fatalf("create data dir: %v", err)
 	}
@@ -158,15 +160,15 @@ func Main() {
 			}
 		}()
 	}
-	startTask("cleanup", cfg.maintenanceInterval(), app.runCleanupMaintenance)
+	startTask("cleanup", cfg.MaintenanceInterval(), app.runCleanupMaintenance)
 	if cfg.AutoSnapshotHours > 0 {
-		startTask("auto-snapshot", cfg.snapshotCheckInterval(), app.runAutoSnapshotMaintenance)
+		startTask("auto-snapshot", cfg.SnapshotCheckInterval(), app.runAutoSnapshotMaintenance)
 	}
 	if cfg.BackupHours > 0 {
-		startTask("backup", cfg.backupCheckInterval(), app.runBackupMaintenance)
+		startTask("backup", cfg.BackupCheckInterval(), app.runBackupMaintenance)
 	}
 	if cfg.HealthCheckHours > 0 {
-		startTask("health-check", cfg.maintenanceInterval(), app.runHealthCheckMaintenance)
+		startTask("health-check", cfg.MaintenanceInterval(), app.runHealthCheckMaintenance)
 	}
 	janitorDone := make(chan struct{})
 	go func() {

@@ -3,6 +3,7 @@ package app
 import (
 	"database/sql"
 	"errors"
+	"rpgmaker-online/internal/config"
 	"strings"
 )
 
@@ -13,9 +14,9 @@ var (
 
 const (
 	storageMaxKeyLen     = 512
-	storageMaxValueBytes = 256 << 10
-	storageMaxEntries    = 500
-	storageMaxTotalBytes = 4 << 20
+	storageMaxValueBytes = config.StorageMaxValueBytes
+	storageMaxEntries    = config.StorageMaxEntries
+	storageMaxTotalBytes = config.StorageMaxTotalBytes
 )
 
 // StorageEntry is a single synced plugin storage key/value pair.

@@ -32,7 +32,7 @@ func (a *App) handleAdminReplaceGameContent(w http.ResponseWriter, r *http.Reque
 	if !a.checkDiskSpace(w, a.cfg.DataDir, requestContentLengthNeed(r)) {
 		return
 	}
-	maxBytes := a.diskLimitedUploadBytes(a.cfg.DataDir, a.cfg.archiveUploadBytes())
+	maxBytes := a.diskLimitedUploadBytes(a.cfg.DataDir, a.cfg.ArchiveUploadBytes())
 	if maxBytes <= 0 {
 		writeError(w, 507, "服务器磁盘空间不足，请清理空间后重试")
 		return
@@ -108,7 +108,7 @@ func (a *App) handleAdminReplaceGameContent(w http.ResponseWriter, r *http.Reque
 		return
 	}
 
-	ctx, cancel := context.WithTimeout(r.Context(), a.cfg.longOperationTimeout())
+	ctx, cancel := context.WithTimeout(r.Context(), a.cfg.LongOperationTimeout())
 	defer cancel()
 	outPath := filepath.Join(tmpDir, "new.rmopk")
 	res, err := PackToFile(ctx, tmpPath, outPath, packBuildOptions{Write: packWriteOptions{Compress: "auto"}})

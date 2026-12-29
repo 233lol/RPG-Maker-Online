@@ -29,16 +29,16 @@ func TestNewSMBServiceHonorsConfiguredPoolSize(t *testing.T) {
 	if cap(svc.pool) != 3 || cap(svc.slots) != 3 {
 		t.Fatalf("pool sizes = %d/%d, want 3/3", cap(svc.pool), cap(svc.slots))
 	}
-	if got := (&Config{SMBPoolSize: 1000}).smbPoolSize(); got != maxSMBPoolSize {
+	if got := (&Config{SMBPoolSize: 1000}).EffectiveSMBPoolSize(); got != maxSMBPoolSize {
 		t.Fatalf("clamped pool size = %d, want %d", got, maxSMBPoolSize)
 	}
-	if got := (&Config{}).smbPoolSize(); got != defaultSMBPoolSize {
+	if got := (&Config{}).EffectiveSMBPoolSize(); got != defaultSMBPoolSize {
 		t.Fatalf("default pool size = %d, want %d", got, defaultSMBPoolSize)
 	}
-	if got := (&Config{}).smbStreamIdleTimeout(); got != 0 {
+	if got := (&Config{}).SMBStreamIdleTimeout(); got != 0 {
 		t.Fatalf("zero config stream idle timeout = %v, want 0", got)
 	}
-	if got := (&Config{SMBStreamIdleTimeoutMinutes: 3}).smbStreamIdleTimeout(); got != 3*time.Minute {
+	if got := (&Config{SMBStreamIdleTimeoutMinutes: 3}).SMBStreamIdleTimeout(); got != 3*time.Minute {
 		t.Fatalf("stream idle timeout = %v, want 3m", got)
 	}
 }

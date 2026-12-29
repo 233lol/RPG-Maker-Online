@@ -474,7 +474,7 @@ func TestPackS3SmallFileReadAhead(t *testing.T) {
 		t.Fatal(err)
 	}
 	cache := newPackRuntimeCache(cfg)
-	gfs := newPackGameFS(newS3PackSource(svc, "bucket", key), cache, "", cfg.s3CacheEntryLimit())
+	gfs := newPackGameFS(newS3PackSource(svc, "bucket", key), cache, "", cfg.S3CacheEntryLimit())
 	ctx := context.Background()
 	// Warm the index so request deltas measure only file/block reads.
 	if _, err := gfs.Stat(ctx, "package.json"); err != nil {
@@ -488,7 +488,7 @@ func TestPackS3SmallFileReadAhead(t *testing.T) {
 	}
 	before := fake.keyRequestCount(key)
 	firstRel := "www/data/small/item-000.json"
-	got, err := gfs.ReadFile(ctx, firstRel, cfg.s3CacheEntryLimit())
+	got, err := gfs.ReadFile(ctx, firstRel, cfg.S3CacheEntryLimit())
 	if err != nil || !bytes.Equal(got, expected[firstRel]) {
 		t.Fatalf("first small read: len=%d err=%v", len(got), err)
 	}
@@ -497,7 +497,7 @@ func TestPackS3SmallFileReadAhead(t *testing.T) {
 		t.Fatalf("first small read issued %d S3 requests, want 1 read-ahead block GET", delta)
 	}
 	for rel, want := range expected {
-		got, err := gfs.ReadFile(ctx, rel, cfg.s3CacheEntryLimit())
+		got, err := gfs.ReadFile(ctx, rel, cfg.S3CacheEntryLimit())
 		if err != nil || !bytes.Equal(got, want) {
 			t.Fatalf("small read %s: len=%d err=%v", rel, len(got), err)
 		}
@@ -506,7 +506,7 @@ func TestPackS3SmallFileReadAhead(t *testing.T) {
 		t.Fatalf("neighboring small files hit S3 again: requests=%d after first=%d", got, afterFirst)
 	}
 	// Re-reads are served from the decoded file cache too.
-	if got, err := gfs.ReadFile(ctx, firstRel, cfg.s3CacheEntryLimit()); err != nil || !bytes.Equal(got, expected[firstRel]) {
+	if got, err := gfs.ReadFile(ctx, firstRel, cfg.S3CacheEntryLimit()); err != nil || !bytes.Equal(got, expected[firstRel]) {
 		t.Fatalf("repeat small read: len=%d err=%v", len(got), err)
 	}
 	if got := fake.keyRequestCount(key); got != afterFirst {
@@ -568,13 +568,13 @@ func TestPackReadAheadRequiresNeighbors(t *testing.T) {
 	cfg := Config{S3CacheMB: 4, S3CacheEntryMB: 1, S3CacheTTLMinutes: 5}
 	cache := newPackRuntimeCache(cfg)
 	src := &readAheadCountingSource{localPackSource: newLocalPackSource(out)}
-	gfs := newPackGameFS(src, cache, "", cfg.s3CacheEntryLimit())
+	gfs := newPackGameFS(src, cache, "", cfg.S3CacheEntryLimit())
 	ctx := context.Background()
 	if _, err := gfs.Stat(ctx, "package.json"); err != nil {
 		t.Fatal(err)
 	}
 	_ = src.takeLengths()
-	got, err := gfs.ReadFile(ctx, "www/z_solo.json", cfg.s3CacheEntryLimit())
+	got, err := gfs.ReadFile(ctx, "www/z_solo.json", cfg.S3CacheEntryLimit())
 	if err != nil || !bytes.Equal(got, solo) {
 		t.Fatalf("isolated small read: len=%d err=%v", len(got), err)
 	}
@@ -708,9 +708,9 @@ func TestPackGameDictionary(t *testing.T) {
 	}
 	cfg := Config{S3CacheMB: 4, S3CacheEntryMB: 1, S3CacheTTLMinutes: 5}
 	src := &readAheadCountingSource{localPackSource: newLocalPackSource(out)}
-	cachedFS := newPackGameFS(src, newPackRuntimeCache(cfg), "", cfg.s3CacheEntryLimit())
+	cachedFS := newPackGameFS(src, newPackRuntimeCache(cfg), "", cfg.S3CacheEntryLimit())
 	for rel, want := range expected {
-		got, err := cachedFS.ReadFile(context.Background(), rel, cfg.s3CacheEntryLimit())
+		got, err := cachedFS.ReadFile(context.Background(), rel, cfg.S3CacheEntryLimit())
 		if err != nil || !bytes.Equal(got, want) {
 			t.Fatalf("cached dict ReadFile %s: len=%d err=%v", rel, len(got), err)
 		}

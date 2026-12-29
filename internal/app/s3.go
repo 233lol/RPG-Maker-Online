@@ -20,13 +20,15 @@ import (
 	"github.com/aws/aws-sdk-go-v2/service/s3/types"
 	"github.com/aws/smithy-go"
 
+	"rpgmaker-online/internal/config"
+	"rpgmaker-online/internal/httpcache"
 	"rpgmaker-online/internal/quickack"
 )
 
 const (
-	s3FileCacheDefaultMB      = 128
-	s3FileCacheDefaultEntryMB = 8
-	s3FileCacheDefaultTTLMin  = 5
+	s3FileCacheDefaultMB      = config.S3FileCacheDefaultMB
+	s3FileCacheDefaultEntryMB = config.S3FileCacheDefaultEntryMB
+	s3FileCacheDefaultTTLMin  = config.S3FileCacheDefaultTTLMin
 	s3MetaCacheMaxEntries     = 8192
 	s3MetaCacheTTL            = 5 * time.Minute
 	s3MissingCacheMax         = 4096
@@ -35,8 +37,8 @@ const (
 	s3DirCacheTTL             = 60 * time.Second
 	s3UploadPartSize          = 8 << 20
 	s3UploadConcurrency       = 2
-	s3UploadDefaultWorkers    = 8
-	s3UploadMaxWorkers        = 32
+	s3UploadDefaultWorkers    = config.S3UploadDefaultWorkers
+	s3UploadMaxWorkers        = config.S3UploadMaxWorkers
 	s3HeadJSONReadLimit       = 4 << 20
 	s3ManifestListMaxKeys     = 1000
 )
@@ -112,7 +114,7 @@ func newS3Service(cfg Config) (*s3Service, error) {
 		cfg:      cfg,
 		client:   client,
 		uploader: uploader,
-		files:    newLRUCache[string, s3CachedFile](8192, cfg.s3CacheBytes(), cfg.s3CacheTTL()),
+		files:    newLRUCache[string, s3CachedFile](8192, cfg.S3CacheBytes(), cfg.S3CacheTTL()),
 		dirs:     newLRUCache[string, []gameDirEntry](s3DirCacheMaxEntries, 0, s3DirCacheTTL),
 		meta:     newLRUCache[string, s3ObjectMeta](s3MetaCacheMaxEntries, 0, s3MetaCacheTTL),
 		missing:  newLRUCache[string, struct{}](s3MissingCacheMax, 0, s3MissingCacheTTL),
@@ -436,7 +438,7 @@ func newS3GameFS(svc *s3Service, bucket, prefix, webPrefix string) *s3GameFS {
 func (s *s3GameFS) Identity() string { return s.identity }
 
 // CachedFileLimit is the largest object size the S3 backend can cache.
-func (s *s3GameFS) CachedFileLimit() int64 { return s.svc.cfg.s3CacheEntryLimit() }
+func (s *s3GameFS) CachedFileLimit() int64 { return s.svc.cfg.S3CacheEntryLimit() }
 
 func (s *s3GameFS) objectKey(rel string) string {
 	if rel == "" {
@@ -493,7 +495,7 @@ func (s *s3GameFS) statMeta(ctx context.Context, clean string) (s3ObjectMeta, er
 func s3FileInfo(meta s3ObjectMeta) gameFileInfo {
 	etag := meta.ETag
 	if etag == "" {
-		etag = fileETag(meta.ModTime, meta.Size)
+		etag = httpcache.FileETag(meta.ModTime, meta.Size)
 	}
 	return gameFileInfo{Size: meta.Size, ModTime: meta.ModTime, ETag: etag}
 }
@@ -578,7 +580,7 @@ func (s *s3GameFS) ReadFile(ctx context.Context, rel string, limit int64) ([]byt
 	}
 	info := s3FileInfo(meta)
 	key := s.objectKey(clean)
-	if meta.Size <= limit && meta.Size <= s.svc.cfg.s3CacheEntryLimit() {
+	if meta.Size <= limit && meta.Size <= s.svc.cfg.S3CacheEntryLimit() {
 		data, err := s.svc.readFlight.Do(cacheKey, func() ([]byte, error) {
 			if entry, hit := s.svc.files.Get(cacheKey); hit {
 				return entry.data, nil

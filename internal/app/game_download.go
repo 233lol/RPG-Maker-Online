@@ -300,15 +300,15 @@ func (a *App) streamGamePackDownload(w http.ResponseWriter, r *http.Request, g G
 		w.WriteHeader(200)
 		return
 	}
-	if err := os.MkdirAll(a.cfg.packDir(), 0o755); err != nil {
+	if err := os.MkdirAll(a.cfg.PackDirectory(), 0o755); err != nil {
 		writeError(w, 500, "创建下载临时目录失败")
 		return
 	}
-	if err := a.ensureDiskSpaceAt(a.cfg.packDir(), 0); err != nil {
+	if err := a.ensureDiskSpaceAt(a.cfg.PackDirectory(), 0); err != nil {
 		writeError(w, 507, "服务器磁盘空间不足，请清理空间后重试")
 		return
 	}
-	tmp, err := os.CreateTemp(a.cfg.packDir(), ".rmo-download-*.rmopk")
+	tmp, err := os.CreateTemp(a.cfg.PackDirectory(), ".rmo-download-*.rmopk")
 	if err != nil {
 		writeError(w, 500, "创建下载临时文件失败")
 		return
@@ -321,7 +321,7 @@ func (a *App) streamGamePackDownload(w http.ResponseWriter, r *http.Request, g G
 	}
 	defer os.Remove(tmpPath)
 
-	ctx, cancel := context.WithTimeout(r.Context(), a.cfg.longOperationTimeout())
+	ctx, cancel := context.WithTimeout(r.Context(), a.cfg.LongOperationTimeout())
 	defer cancel()
 	kind := normalizeStorageKind(g.StorageKind)
 	opts := packBuildOptions{
@@ -331,8 +331,8 @@ func (a *App) streamGamePackDownload(w http.ResponseWriter, r *http.Request, g G
 			Level:     level,
 		},
 		Force:           true,
-		PrefetchWorkers: a.cfg.packPrefetchWorkers(),
-		PrefetchMaxFile: a.cfg.packPrefetchMaxFile(),
+		PrefetchWorkers: a.cfg.EffectivePackPrefetchWorkers(),
+		PrefetchMaxFile: a.cfg.PackPrefetchMaxFile(),
 	}
 	var res packBuildResult
 	if kind == storageKindLocal() && dirExists(g.RootPath) {
