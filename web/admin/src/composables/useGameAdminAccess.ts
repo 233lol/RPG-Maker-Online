@@ -48,6 +48,14 @@ export function useGameAdminAccess(gameId: () => number, options: GameAdminAcces
   let loadedAvailableFrom = 0;
   let loadedAvailableUntil = 0;
   const compatHasEmbeddedCheat = ref(false);
+  const compatProfile = ref<{
+    level: string;
+    missing_modules: string[];
+    unsupported_modules: string[];
+    partial_modules: string[];
+    external_modules: string[];
+    recommendations: string[];
+  } | null>(null);
 
   const accessMode = ref<"public" | "restricted">("public");
   const accessUserIds = ref<number[]>([]);
@@ -169,9 +177,11 @@ export function useGameAdminAccess(gameId: () => number, options: GameAdminAcces
           default_prefs?: Record<string, unknown>;
         };
         has_embedded_cheat?: boolean;
+        profile?: typeof compatProfile.value;
       }>(`/admin/games/${gameId()}/compat`);
       compatModules.value = res.missing_modules || [];
       compatRequires.value = res.static_requires || [];
+      compatProfile.value = res.profile || null;
       compatDisableCheat.value = !!res.runtime_config?.disable_cheat;
       compatDisableSaves.value = !!res.runtime_config?.disable_saves;
       compatMaxSaveMB.value = Number(res.runtime_config?.max_save_mb) || 0;
@@ -314,6 +324,7 @@ export function useGameAdminAccess(gameId: () => number, options: GameAdminAcces
     compatModules,
     compatRequires,
     compatWarnings,
+    compatProfile,
     compatLoading,
     compatSaving,
     compatDisableCheat,

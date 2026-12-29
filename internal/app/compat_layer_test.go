@@ -92,6 +92,7 @@ const dyn = require("./local2");
 	var out struct {
 		MissingModules []CompatMissingModule `json:"missing_modules"`
 		StaticRequires []StaticRequire       `json:"static_requires"`
+		Profile        CompatProfile         `json:"profile"`
 	}
 	if err := json.NewDecoder(res.Body).Decode(&out); err != nil {
 		t.Fatal(err)
@@ -123,6 +124,19 @@ const dyn = require("./local2");
 	}
 	if byModule["child_process"].Count != 2 {
 		t.Fatalf("child_process aggregation = %+v", byModule["child_process"])
+	}
+	if out.Profile.Level != "partial" || len(out.Profile.PartialModules) != 1 || len(out.Profile.ExternalModules) != 1 {
+		t.Fatalf("compat profile = %+v", out.Profile)
+	}
+	if out.Profile.ExternalModules[0] != "greenworks" {
+		t.Fatalf("external modules = %+v", out.Profile.ExternalModules)
+	}
+	foundRec := map[string]bool{}
+	for _, code := range out.Profile.Recommendations {
+		foundRec[code] = true
+	}
+	if !foundRec["partial_shims"] || !foundRec["external_modules"] {
+		t.Fatalf("recommendations = %+v", out.Profile.Recommendations)
 	}
 	// Partial/unknown entries should sort before fully supported ones.
 	if out.StaticRequires[0].Module == "fs" {

@@ -902,6 +902,7 @@ const {
   eventsLoading,
   compatModules,
   compatWarnings,
+  compatProfile,
   compatLoading,
   compatSaving,
   compatDisableCheat,
@@ -931,6 +932,35 @@ const {
   setDetailEvents,
   refreshAccessIfClean,
 } = useGameAdminAccess(() => props.id, { onAccessChanged: () => emit("changed") });
+
+function compatLevelLabel(level?: string) {
+  if (level === "full") return t("兼容性良好");
+  if (level === "limited") return t("兼容性受限");
+  if (level === "partial") return t("部分兼容");
+  return t("未知");
+}
+
+function compatLevelType(level?: string): "success" | "warning" | "danger" | "info" {
+  if (level === "full") return "success";
+  if (level === "limited") return "danger";
+  if (level === "partial") return "warning";
+  return "info";
+}
+
+function compatRecommendationLabel(code: string) {
+  switch (code) {
+    case "runtime_missing_modules":
+      return t("运行日志显示插件请求了尚未实现的 Node 模块，请结合具体插件检查功能是否退化。");
+    case "partial_shims":
+      return t("插件使用了部分支持的 Node 模块或仅提供占位实现，相关功能可能不可用。");
+    case "worker_threads_fallback":
+      return t("脚本使用 worker_threads；依赖虚拟文件系统、DOM 或 ESM 的 Worker 会回退到主线程执行。");
+    case "external_modules":
+      return t("插件依赖外部模块或浏览器无法加载的模块，可能需要游戏内置的浏览器替代实现。");
+    default:
+      return code;
+  }
+}
 
 function staticSupportLabel(support: string) {
   if (support === "partial") return t("部分支持");
@@ -1373,6 +1403,21 @@ watch(
         </div>
         <el-button size="small" :loading="compatLoading" @click="loadCompat">{{ t("刷新") }}</el-button>
       </div>
+      <div v-if="compatProfile" class="compat-profile">
+        <el-tag :type="compatLevelType(compatProfile.level)" size="small" effect="dark">{{ compatLevelLabel(compatProfile.level) }}</el-tag>
+        <span v-if="compatProfile.unsupported_modules.length" class="compat-profile-item">
+          {{ t("不支持：{list}", { list: compatProfile.unsupported_modules.join("、") }) }}
+        </span>
+        <span v-if="compatProfile.partial_modules.length" class="compat-profile-item">
+          {{ t("部分支持：{list}", { list: compatProfile.partial_modules.join("、") }) }}
+        </span>
+        <span v-if="compatProfile.external_modules.length" class="compat-profile-item">
+          {{ t("外部依赖：{list}", { list: compatProfile.external_modules.join("、") }) }}
+        </span>
+      </div>
+      <ul v-if="compatProfile?.recommendations?.length" class="compat-advice">
+        <li v-for="code in compatProfile.recommendations" :key="code">{{ compatRecommendationLabel(code) }}</li>
+      </ul>
       <div v-if="compatModules.length" class="compat-mods">
         <el-tag v-for="m in compatModules" :key="m.module" type="warning" effect="plain"> {{ m.module }} × {{ m.count }} </el-tag>
       </div>
@@ -2028,5 +2073,24 @@ watch(
   .event-time {
     display: none;
   }
+}
+
+.compat-profile {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px 12px;
+  margin: 8px 0;
+  font-size: 12.5px;
+}
+.compat-profile-item {
+  color: var(--muted);
+}
+.compat-advice {
+  margin: 6px 0 10px;
+  padding-left: 18px;
+  color: var(--muted);
+  font-size: 12.5px;
+  line-height: 1.7;
 }
 </style>

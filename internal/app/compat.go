@@ -237,6 +237,67 @@ func (s *Store) CompatSummary(gameID int64) ([]CompatMissingModule, error) {
 	return out, nil
 }
 
+// CompatProfile is a per-game compatibility summary derived from runtime
+// diagnostics and the static plugin scan.
+type CompatProfile struct {
+	Level              string   `json:"level"` // full | partial | limited
+	MissingModules     []string `json:"missing_modules"`
+	UnsupportedModules []string `json:"unsupported_modules"`
+	PartialModules     []string `json:"partial_modules"`
+	ExternalModules    []string `json:"external_modules"`
+	Recommendations    []string `json:"recommendations"`
+}
+
+func buildCompatProfile(missing []CompatMissingModule, requires []StaticRequire) CompatProfile {
+	profile := CompatProfile{
+		Level:              "full",
+		MissingModules:     []string{},
+		UnsupportedModules: []string{},
+		PartialModules:     []string{},
+		ExternalModules:    []string{},
+		Recommendations:    []string{},
+	}
+	seenMissing := map[string]bool{}
+	for _, m := range missing {
+		if m.Module != "" && !seenMissing[m.Module] {
+			seenMissing[m.Module] = true
+			profile.MissingModules = append(profile.MissingModules, m.Module)
+		}
+	}
+	for _, req := range requires {
+		switch req.Support {
+		case "unsupported":
+			profile.UnsupportedModules = append(profile.UnsupportedModules, req.Module)
+		case "partial":
+			profile.PartialModules = append(profile.PartialModules, req.Module)
+		case "unknown":
+			profile.ExternalModules = append(profile.ExternalModules, req.Module)
+		}
+	}
+	switch {
+	case len(profile.MissingModules) > 0 || len(profile.UnsupportedModules) > 0:
+		profile.Level = "limited"
+	case len(profile.PartialModules) > 0 || len(profile.ExternalModules) > 0:
+		profile.Level = "partial"
+	}
+	if len(profile.MissingModules) > 0 {
+		profile.Recommendations = append(profile.Recommendations, "runtime_missing_modules")
+	}
+	if len(profile.UnsupportedModules) > 0 || len(profile.PartialModules) > 0 {
+		profile.Recommendations = append(profile.Recommendations, "partial_shims")
+	}
+	for _, mod := range profile.PartialModules {
+		if mod == "worker_threads" {
+			profile.Recommendations = append(profile.Recommendations, "worker_threads_fallback")
+			break
+		}
+	}
+	if len(profile.ExternalModules) > 0 {
+		profile.Recommendations = append(profile.Recommendations, "external_modules")
+	}
+	return profile
+}
+
 func (a *App) handleAdminGameCompat(w http.ResponseWriter, r *http.Request, admin User, id int64) {
 	g, err := a.store.GetGame(id)
 	if err != nil {
@@ -254,6 +315,7 @@ func (a *App) handleAdminGameCompat(w http.ResponseWriter, r *http.Request, admi
 		writeJSON(w, 200, map[string]any{
 			"missing_modules":    modules,
 			"static_requires":    staticRequires,
+			"profile":            buildCompatProfile(modules, staticRequires),
 			"runtime_config":     parseRuntimeConfig(g.RuntimeConfig),
 			"has_embedded_cheat": a.embeddedCheatEnabled(),
 		})
