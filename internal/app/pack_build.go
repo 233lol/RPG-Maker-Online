@@ -588,7 +588,13 @@ func packZip(ctx context.Context, w *packWriter, srcAbs string, opts packBuildOp
 	return prefix, nil
 }
 
-func pack7z(ctx context.Context, w *packWriter, srcAbs string, opts packBuildOptions) (string, error) {
+func pack7z(ctx context.Context, w *packWriter, srcAbs string, opts packBuildOptions) (prefix string, err error) {
+	defer func() {
+		if r := recover(); r != nil {
+			prefix = ""
+			err = fmt.Errorf("7z archive parser panic: %v", r)
+		}
+	}()
 	zr, err := sevenzip.OpenReader(srcAbs)
 	if err != nil {
 		return "", err
@@ -611,7 +617,7 @@ func pack7z(ctx context.Context, w *packWriter, srcAbs string, opts packBuildOpt
 		items = append(items, item{file: f, name: clean})
 		rawNames = append(rawNames, clean)
 	}
-	prefix := detectPackRootPrefix(rawNames)
+	prefix = detectPackRootPrefix(rawNames)
 	selected := make([]packPipelineItem, 0, len(items))
 	for _, it := range items {
 		rel, ok := stripArchivePrefix(it.name, prefix)
@@ -621,7 +627,7 @@ func pack7z(ctx context.Context, w *packWriter, srcAbs string, opts packBuildOpt
 		file := it.file
 		selected = append(selected, packPipelineItem{
 			name: rel, size: file.FileInfo().Size(), modTime: file.Modified,
-			open: file.Open,
+			open: func() (io.ReadCloser, error) { return openSevenzipFile(file) },
 		})
 	}
 	sort.Slice(selected, func(i, j int) bool { return selected[i].name < selected[j].name })

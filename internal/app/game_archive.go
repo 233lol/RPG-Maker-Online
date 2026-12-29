@@ -391,8 +391,37 @@ type sevenzipArchive struct {
 	closeErr error
 }
 
-func newSevenzipArchive(zr *sevenzip.Reader, closer io.Closer) *sevenzipArchive {
-	return &sevenzipArchive{reader: zr, files: buildSevenzipArchiveIndex(zr), closer: closer, refs: 1}
+func openSevenzipReader(ra io.ReaderAt, size int64) (zr *sevenzip.Reader, err error) {
+	defer func() {
+		if r := recover(); r != nil {
+			zr = nil
+			err = fmt.Errorf("7z archive parser panic: %v", r)
+		}
+	}()
+	return sevenzip.NewReader(ra, size)
+}
+
+func openSevenzipFile(f *sevenzip.File) (rc io.ReadCloser, err error) {
+	defer func() {
+		if r := recover(); r != nil {
+			rc = nil
+			err = fmt.Errorf("7z archive parser panic: %v", r)
+		}
+	}()
+	if f == nil {
+		return nil, errPackCorrupt
+	}
+	return f.Open()
+}
+
+func newSevenzipArchive(zr *sevenzip.Reader, closer io.Closer) (archive *sevenzipArchive, err error) {
+	defer func() {
+		if r := recover(); r != nil {
+			archive = nil
+			err = fmt.Errorf("7z archive parser panic: %v", r)
+		}
+	}()
+	return &sevenzipArchive{reader: zr, files: buildSevenzipArchiveIndex(zr), closer: closer, refs: 1}, nil
 }
 
 // acquire takes a reference to the archive. It returns false when the archive
@@ -456,7 +485,13 @@ func load7zIndex(ctx context.Context, src packSource, cache *packRuntimeCache) (
 	return loadDirectArchiveIndex(ctx, "7z", src, cache, load7zIndexUncached)
 }
 
-func load7zIndexUncached(ctx context.Context, src packSource) (*packIndex, error) {
+func load7zIndexUncached(ctx context.Context, src packSource) (idx *packIndex, err error) {
+	defer func() {
+		if r := recover(); r != nil {
+			idx = nil
+			err = normalizeIndexError(fmt.Errorf("7z archive parser panic: %v", r))
+		}
+	}()
 	meta, err := src.ReadMeta(ctx)
 	if err != nil {
 		return nil, err
@@ -469,7 +504,7 @@ func load7zIndexUncached(ctx context.Context, src packSource) (*packIndex, error
 		return nil, err
 	}
 	defer closer.Close()
-	zr, err := sevenzip.NewReader(ra, meta.Size)
+	zr, err := openSevenzipReader(ra, meta.Size)
 	if err != nil {
 		return nil, normalizeIndexError(err)
 	}
@@ -522,12 +557,16 @@ func (p *packGameFS) sevenzipArchive(ctx context.Context, idx *packIndex) (*seve
 		if err != nil {
 			return nil, nil, err
 		}
-		zr, err := sevenzip.NewReader(ra, meta.Size)
+		zr, err := openSevenzipReader(ra, meta.Size)
 		if err != nil {
 			_ = closer.Close()
 			return nil, nil, normalizeIndexError(err)
 		}
-		archive := newSevenzipArchive(zr, closer)
+		archive, err := newSevenzipArchive(zr, closer)
+		if err != nil {
+			_ = closer.Close()
+			return nil, nil, normalizeIndexError(err)
+		}
 		archive.acquire() // cache ownership reference
 		p.cache.sevenz.Put(key, archive, 1)
 		return archive, func() error { return archive.release() }, nil
@@ -536,12 +575,16 @@ func (p *packGameFS) sevenzipArchive(ctx context.Context, idx *packIndex) (*seve
 	if err != nil {
 		return nil, nil, err
 	}
-	zr, err := sevenzip.NewReader(ra, meta.Size)
+	zr, err := openSevenzipReader(ra, meta.Size)
 	if err != nil {
 		_ = closer.Close()
 		return nil, nil, normalizeIndexError(err)
 	}
-	archive := newSevenzipArchive(zr, closer)
+	archive, err := newSevenzipArchive(zr, closer)
+	if err != nil {
+		_ = closer.Close()
+		return nil, nil, normalizeIndexError(err)
+	}
 	return archive, func() error { return archive.release() }, nil
 }
 
@@ -555,7 +598,7 @@ func open7zArchiveEntry(ctx context.Context, p *packGameFS, idx *packIndex, e *p
 		_ = closeArchive()
 		return nil, errGameFileNotFound
 	}
-	fr, err := f.Open()
+	fr, err := openSevenzipFile(f)
 	if err != nil {
 		_ = closeArchive()
 		return nil, normalizeIndexError(err)

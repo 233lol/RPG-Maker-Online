@@ -112,6 +112,11 @@ Remote s3:// paths use RMO_S3_ENDPOINT / RMO_S3_ACCESS_KEY / RMO_S3_SECRET_KEY (
 }
 
 func estimatePackSource(src string) (files int, totalBytes int64) {
+	defer func() {
+		if r := recover(); r != nil {
+			files, totalBytes = 0, 0
+		}
+	}()
 	st, err := os.Stat(src)
 	if err != nil {
 		return 0, 0

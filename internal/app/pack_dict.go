@@ -248,7 +248,12 @@ func samplePackDictionaryZip(ctx context.Context, srcAbs string) []byte {
 	return sampler.build()
 }
 
-func samplePackDictionary7z(ctx context.Context, srcAbs string) []byte {
+func samplePackDictionary7z(ctx context.Context, srcAbs string) (out []byte) {
+	defer func() {
+		if r := recover(); r != nil {
+			out = nil
+		}
+	}()
 	zr, err := sevenzip.OpenReader(srcAbs)
 	if err != nil {
 		return nil
@@ -280,7 +285,7 @@ func samplePackDictionary7z(ctx context.Context, srcAbs string) []byte {
 		if ctx.Err() != nil || sampler.full() {
 			break
 		}
-		rc, err := it.file.Open()
+		rc, err := openSevenzipFile(it.file)
 		if err != nil {
 			continue
 		}

@@ -6,6 +6,7 @@ import (
 	"context"
 	"encoding/base64"
 	"encoding/json"
+	"errors"
 	"io"
 	"net/http"
 	"os"
@@ -241,6 +242,39 @@ func TestZipDirectLocalScanRegisterServeRefreshConvert(t *testing.T) {
 	resp = env.request(http.MethodGet, converted.Key+".localhost", "/js/plugin.js", nil, []*http.Cookie{rt2}, nil)
 	if resp.StatusCode != 200 || readBody(t, resp) != "console.log('plugin');" {
 		t.Fatalf("converted zip pack asset status=%d", resp.StatusCode)
+	}
+}
+
+type panicReaderAt struct{}
+
+func (panicReaderAt) ReadAt([]byte, int64) (int, error) {
+	panic("boom")
+}
+
+type panickingPackSource struct{}
+
+func (panickingPackSource) Identity() string { return "panic" }
+func (panickingPackSource) CacheVersion(context.Context) (string, error) {
+	return "1", nil
+}
+func (panickingPackSource) ReadMeta(context.Context) (packSourceMeta, error) {
+	return packSourceMeta{Size: 64, ETag: "panic"}, nil
+}
+func (panickingPackSource) OpenRange(context.Context, int64, int64) (io.ReadCloser, error) {
+	panic("boom")
+}
+func (panickingPackSource) CacheFiles() bool      { return false }
+func (panickingPackSource) ReadAheadBlocks() bool { return false }
+
+func TestSevenzipParserPanicsAreRecovered(t *testing.T) {
+	if _, err := openSevenzipReader(panicReaderAt{}, 64); err == nil {
+		t.Fatal("openSevenzipReader did not return an error for a panicking reader")
+	}
+	if _, err := openSevenzipFile(nil); err == nil {
+		t.Fatal("openSevenzipFile accepted a nil file")
+	}
+	if _, err := load7zIndexUncached(context.Background(), panickingPackSource{}); err == nil || !errors.Is(err, errPackCorrupt) {
+		t.Fatalf("load7zIndexUncached panic error = %v, want errPackCorrupt", err)
 	}
 }
 
