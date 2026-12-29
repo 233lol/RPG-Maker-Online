@@ -128,3 +128,31 @@ test("formatRuntimeDiagnostics combines metrics and environment", () => {
   assert.equal(parsed.environment.deviceMemory, 4);
   assert.equal(parsed.environment.screen, "1920x1080");
 });
+
+test("DiagnosticsReporter restores events when beacon fails and avoids oversized keepalive", async () => {
+  const reporter = new DiagnosticsReporter("/_rmo/api", {
+    beacon: () => false,
+  });
+  reporter.report("error", "kept");
+  assert.equal(reporter.flushBeacon(), false);
+  assert.equal(reporter.pendingCount(), 1);
+  const okReporter = new DiagnosticsReporter("/_rmo/api", { beacon: () => true });
+  okReporter.report("error", "sent");
+  assert.equal(okReporter.flushBeacon(), true);
+  assert.equal(okReporter.pendingCount(), 0);
+
+  const seen: any[] = [];
+  const big = new DiagnosticsReporter("/_rmo/api", {
+    maxUnique: 200,
+    maxQueue: 200,
+    batchSize: 200,
+    fetchImpl: (async (_url: string, init: any) => {
+      seen.push(init);
+      return { ok: true, status: 200 };
+    }) as any,
+  });
+  for (let i = 0; i < 120; i++) big.report("warn", "x".repeat(1000) + i);
+  await big.flush();
+  assert.equal(seen.length >= 1, true);
+  if (seen.length) assert.equal(seen[0].keepalive, undefined);
+});

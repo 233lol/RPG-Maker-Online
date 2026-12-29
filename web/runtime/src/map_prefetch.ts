@@ -38,9 +38,14 @@ export function mapDependencyPaths(mapData: any, tilesets: any, audioExt: string
   }
 
   const bgmName = mapData.bgm && typeof mapData.bgm === "object" ? mapData.bgm.name : "";
-  if (typeof bgmName === "string" && bgmName && audioExt) {
+  if (typeof bgmName === "string" && bgmName && audioExt && mapData.autoplayBgm !== false) {
     const ext = audioExt.startsWith(".") ? audioExt : "." + audioExt;
     audio.add("audio/bgm/" + bgmName + ext);
+  }
+  const bgsName = mapData.bgs && typeof mapData.bgs === "object" ? mapData.bgs.name : "";
+  if (typeof bgsName === "string" && bgsName && audioExt && mapData.autoplayBgs !== false) {
+    const ext = audioExt.startsWith(".") ? audioExt : "." + audioExt;
+    audio.add("audio/bgs/" + bgsName + ext);
   }
 
   return { images: [...images], audio: [...audio] };
@@ -98,8 +103,8 @@ export class MapPrefetcher {
       })
       .then((data: any) => {
         this.inFlight.delete(mapId);
-        this.remember(mapId, now);
         if (generation !== this.generation) return;
+        this.remember(mapId, Date.now());
         const plan = mapDependencyPaths(data, this.win && this.win.$dataTilesets, resolveAudioExt(this.win));
         for (const url of plan.images) this.preloadImage(url);
         for (const url of plan.audio) this.preloadAudio(url);
@@ -131,7 +136,14 @@ export class MapPrefetcher {
       }
       img.src = url;
       this.keepImages.push(img);
-      if (this.keepImages.length > MAX_KEPT_IMAGES) this.keepImages.shift();
+      if (this.keepImages.length > MAX_KEPT_IMAGES) {
+        const old: any = this.keepImages.shift();
+        try {
+          old.src = "";
+        } catch {
+          /* ignore */
+        }
+      }
     } catch {
       /* ignore */
     }
@@ -146,7 +158,17 @@ export class MapPrefetcher {
       audio.src = url;
       if (typeof audio.load === "function") audio.load();
       this.keepAudio.push(audio);
-      if (this.keepAudio.length > MAX_KEPT_AUDIO) this.keepAudio.shift();
+      if (this.keepAudio.length > MAX_KEPT_AUDIO) {
+        const old: any = this.keepAudio.shift();
+        try {
+          old.pause?.();
+          old.removeAttribute?.("src");
+          old.src = "";
+          old.load?.();
+        } catch {
+          /* ignore */
+        }
+      }
     } catch {
       /* ignore */
     }
@@ -187,7 +209,7 @@ export function installMapPrefetch(win: any = typeof window !== "undefined" ? wi
     if (patch()) return;
     if (retries++ >= 20) return;
     try {
-      (win.setTimeout || setTimeout)(retry, 250);
+      (win.setTimeout ? win.setTimeout.bind(win) : setTimeout)(retry, 250);
     } catch {
       /* ignore */
     }
@@ -198,7 +220,7 @@ export function installMapPrefetch(win: any = typeof window !== "undefined" ? wi
       win.addEventListener("load", retry, { once: true });
       // Game scripts are normally ready before load; this also covers pages
       // loaded from the back/forward cache or dynamically injected scripts.
-      (win.setTimeout || setTimeout)(retry, 1500);
+      (win.setTimeout ? win.setTimeout.bind(win) : setTimeout)(retry, 1500);
     } else retry();
   } catch {
     /* ignore */

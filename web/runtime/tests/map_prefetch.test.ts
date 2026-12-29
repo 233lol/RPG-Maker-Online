@@ -106,3 +106,19 @@ test("installMapPrefetch warms the reserved target map during transfer", async (
   assert.equal(originalCall.mapId, 12);
   assert.equal(fetched.length, 1);
 });
+
+test("mapDependencyPaths honors autoplay flags and includes BGS", () => {
+  const tilesets = { 1: { tilesetNames: ["A1"] } };
+  const plan = mapDependencyPaths(
+    {
+      tilesetId: 1,
+      autoplayBgm: false,
+      bgm: { name: "Ignored" },
+      autoplayBgs: true,
+      bgs: { name: "Rain" },
+    },
+    tilesets,
+    ".ogg"
+  );
+  assert.deepEqual(plan.audio, ["audio/bgs/Rain.ogg"]);
+});

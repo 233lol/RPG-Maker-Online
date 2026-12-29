@@ -24,6 +24,23 @@ export interface GameAssetCacheHandle {
 
 const LEGACY_CACHE_PREFIX = "rmo-game-assets:";
 const ASSET_CACHE_EPOCH_KEY = "__rmo_asset_cache_epoch__";
+const ASSET_CACHE_CLEANUP_KEY = "__rmo_asset_cache_cleanup_v1__";
+
+function readCleanupDone(): boolean {
+  try {
+    return typeof localStorage !== "undefined" && localStorage.getItem(ASSET_CACHE_CLEANUP_KEY) === "1";
+  } catch {
+    return false;
+  }
+}
+
+function markCleanupDone(): void {
+  try {
+    if (typeof localStorage !== "undefined") localStorage.setItem(ASSET_CACHE_CLEANUP_KEY, "1");
+  } catch {
+    /* ignore */
+  }
+}
 
 function readCacheEpoch(): number {
   try {
@@ -123,9 +140,12 @@ export function installGameAssetCache(options: GameAssetCacheOptions = {}): Game
   // after unregister(); versioned asset URLs still avoid their old cache, and
   // the registration disappears on the next navigation.
   let startupCleanup: Promise<boolean> = Promise.resolve(false);
-  if (container || cacheStorage) {
+  if ((container || cacheStorage) && !readCleanupDone()) {
     startupCleanup = cleanup().then(
-      (r) => r.ok,
+      (r) => {
+        if (r.ok) markCleanupDone();
+        return r.ok;
+      },
       () => false
     );
   }
@@ -133,8 +153,9 @@ export function installGameAssetCache(options: GameAssetCacheOptions = {}): Game
   const clear = async (): Promise<boolean> => {
     if (!container && !cacheStorage) return false;
     const r = await cleanup().catch(() => ({ ok: false, acted: false }));
+    if (r.ok) markCleanupDone();
     try {
-      localStorage.setItem(ASSET_CACHE_EPOCH_KEY, String(readCacheEpoch() + 1));
+      if (r.ok) localStorage.setItem(ASSET_CACHE_EPOCH_KEY, String(readCacheEpoch() + 1));
     } catch {
       /* localStorage unavailable */
     }

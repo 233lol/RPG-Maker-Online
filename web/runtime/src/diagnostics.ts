@@ -21,6 +21,7 @@ export class DiagnosticsReporter {
   private queue: DiagEvent[] = [];
   private timer: any = null;
   private retryDelay = 0;
+  private flushing = false;
 
   constructor(
     private apiBase: string,
@@ -61,29 +62,43 @@ export class DiagnosticsReporter {
       clearTimeout(this.timer);
       this.timer = null;
     }
-    if (!this.queue.length) return;
-    const batch = this.queue.splice(0, this.queue.length);
-    const fetchImpl = this.options.fetchImpl || (typeof fetch !== "undefined" ? (fetch as any).bind(globalThis) : null);
-    if (!fetchImpl) return;
+    if (!this.queue.length || this.flushing) return;
+    this.flushing = true;
     try {
-      const res = await fetchImpl(this.apiBase + "/events", {
-        method: "POST",
-        credentials: "same-origin",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ events: batch }),
-        keepalive: true,
-      });
-      if (res && res.ok === false) throw new Error(`HTTP ${res.status}`);
-      this.retryDelay = 0;
-    } catch {
-      // Best-effort: requeue without duplicating beyond the queue cap.
-      const maxQueue = this.options.maxQueue ?? 200;
-      for (const ev of batch) {
-        if (this.queue.length >= maxQueue) break;
-        this.queue.push(ev);
+      while (this.queue.length) {
+        const batch = this.queue.splice(0, this.queue.length);
+        const fetchImpl = this.options.fetchImpl || (typeof fetch !== "undefined" ? (fetch as any).bind(globalThis) : null);
+        if (!fetchImpl) {
+          this.queue.unshift(...batch);
+          return;
+        }
+        try {
+          const payload = JSON.stringify({ events: batch });
+          const init: RequestInit = {
+            method: "POST",
+            credentials: "same-origin",
+            headers: { "Content-Type": "application/json" },
+            body: payload,
+          };
+          if (payload.length < 60 * 1024) (init as any).keepalive = true;
+          const res = await fetchImpl(this.apiBase + "/events", init);
+          if (res && res.ok === false) throw new Error(`HTTP ${res.status}`);
+          this.retryDelay = 0;
+        } catch {
+          const maxQueue = this.options.maxQueue ?? 200;
+          const remaining = this.queue.splice(0, this.queue.length);
+          this.queue = [];
+          for (const ev of [...batch, ...remaining]) {
+            if (this.queue.length >= maxQueue) break;
+            this.queue.push(ev);
+          }
+          this.retryDelay = Math.min(Math.max(1000, this.retryDelay * 2), 15000);
+          this.schedule(this.retryDelay);
+          return;
+        }
       }
-      this.retryDelay = Math.min(Math.max(1000, this.retryDelay * 2), 15000);
-      this.schedule(this.retryDelay);
+    } finally {
+      this.flushing = false;
     }
   }
 
@@ -95,15 +110,25 @@ export class DiagnosticsReporter {
     if (!this.queue.length) return false;
     const events = this.queue.splice(0, this.queue.length);
     const payload = JSON.stringify({ events });
+    let delivered = false;
     try {
-      if (this.options.beacon) return !!this.options.beacon(this.apiBase + "/events", payload);
-      const nav: any = typeof navigator !== "undefined" ? navigator : null;
-      if (!nav || typeof nav.sendBeacon !== "function") return false;
-      const blob = typeof Blob !== "undefined" ? new Blob([payload], { type: "application/json" }) : payload;
-      return !!nav.sendBeacon(this.apiBase + "/events", blob);
+      if (this.options.beacon) delivered = !!this.options.beacon(this.apiBase + "/events", payload);
+      else {
+        const nav: any = typeof navigator !== "undefined" ? navigator : null;
+        if (nav && typeof nav.sendBeacon === "function") {
+          const blob = typeof Blob !== "undefined" ? new Blob([payload], { type: "application/json" }) : payload;
+          delivered = !!nav.sendBeacon(this.apiBase + "/events", blob);
+        }
+      }
     } catch {
-      return false;
+      delivered = false;
     }
+    if (!delivered) {
+      const maxQueue = this.options.maxQueue ?? 200;
+      const restored = [...events, ...this.queue].slice(0, maxQueue);
+      this.queue = restored;
+    }
+    return delivered;
   }
 
   reset() {
@@ -112,6 +137,8 @@ export class DiagnosticsReporter {
       this.timer = null;
     }
     this.queue = [];
+    this.seen.clear();
+    this.retryDelay = 0;
   }
 }
 
