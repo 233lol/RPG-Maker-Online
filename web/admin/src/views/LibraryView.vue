@@ -53,6 +53,8 @@ const collectionDialog = ref(false);
 const newCollectionName = ref("");
 const newCollectionDescription = ref("");
 const collectionBusy = ref(false);
+const publicCollections = ref<GameCollection[]>([]);
+const publicCollectionsLoading = ref(false);
 let loadSeq = 0;
 
 function currentQueryState() {
@@ -164,6 +166,7 @@ async function toggleCollectionPublic(c: GameCollection) {
   try {
     await api(`/collections/${c.id}`, { method: "PATCH", body: { is_public: !c.is_public } });
     await loadCollections();
+    if (collectionDialog.value) void loadPublicCollections();
   } catch (e: any) {
     ElMessage.error(e?.message || t("操作失败"));
   }
@@ -191,6 +194,64 @@ async function deleteCollection(c: GameCollection) {
 function viewCollection(c: GameCollection) {
   selectedCollectionId.value = c.id;
   collectionDialog.value = false;
+}
+
+function openCollectionDialog() {
+  collectionDialog.value = true;
+  void loadPublicCollections();
+}
+
+async function loadPublicCollections() {
+  publicCollectionsLoading.value = true;
+  try {
+    const res = await api<{ collections: GameCollection[] }>("/collections/public");
+    publicCollections.value = res.collections || [];
+  } catch {
+    /* optional overlay */
+  } finally {
+    publicCollectionsLoading.value = false;
+  }
+}
+
+async function editCollectionDescription(c: GameCollection) {
+  try {
+    const res = await ElMessageBox.prompt(t("请输入新的清单说明"), t("编辑清单说明"), {
+      confirmButtonText: t("保存"),
+      cancelButtonText: t("取消"),
+      inputValue: c.description || "",
+    });
+    const description = ((res as { value: string }).value || "").trim();
+    await api(`/collections/${c.id}`, { method: "PATCH", body: { description } });
+    await loadCollections();
+    if (collectionDialog.value) void loadPublicCollections();
+    ElMessage.success(t("清单说明已更新"));
+  } catch (e: any) {
+    if (e !== "cancel" && e !== "close") ElMessage.error(e?.message || t("操作失败"));
+  }
+}
+
+async function copyCollectionLink(c: GameCollection) {
+  const url = `${window.location.origin}/collections/${c.id}`;
+  try {
+    if (navigator.clipboard && typeof navigator.clipboard.writeText === "function") {
+      await navigator.clipboard.writeText(url);
+    } else {
+      const input = document.createElement("input");
+      input.value = url;
+      document.body.appendChild(input);
+      input.select();
+      document.execCommand("copy");
+      input.remove();
+    }
+    ElMessage.success(t("已复制清单链接"));
+  } catch {
+    ElMessage.error(t("复制链接失败"));
+  }
+}
+
+function openCollectionDetail(c: { id: number }) {
+  collectionDialog.value = false;
+  void router.push(`/collections/${c.id}`);
 }
 
 const refreshing = computed(() => loading.value && games.value.length > 0);
@@ -322,7 +383,7 @@ function initialOf(g: GameSummary): string {
         </p>
       </div>
       <div class="head-actions">
-        <el-button @click="collectionDialog = true">
+        <el-button @click="openCollectionDialog">
           <el-icon><FolderOpened /></el-icon>
           <span>{{ t("游戏清单") }}</span>
         </el-button>
@@ -643,13 +704,36 @@ function initialOf(g: GameSummary): string {
             </small>
           </div>
           <div class="collection-actions">
-            <el-button size="small" @click="viewCollection(c)">{{ t("查看") }}</el-button>
+            <el-button size="small" @click="viewCollection(c)">{{ t("筛选") }}</el-button>
+            <el-button size="small" @click="openCollectionDetail(c)">{{ t("详情") }}</el-button>
             <el-button size="small" @click="renameCollection(c)">{{ t("重命名") }}</el-button>
+            <el-button size="small" @click="editCollectionDescription(c)">{{ t("编辑说明") }}</el-button>
+            <el-button size="small" @click="copyCollectionLink(c)">{{ t("复制链接") }}</el-button>
             <el-button size="small" @click="toggleCollectionPublic(c)">{{ c.is_public ? t("设为私有") : t("设为公开") }}</el-button>
             <el-button size="small" type="danger" plain @click="deleteCollection(c)">{{ t("删除") }}</el-button>
           </div>
         </li>
       </ul>
+      <div class="public-collections">
+        <h4>{{ t("公开清单") }}</h4>
+        <div v-if="publicCollectionsLoading" class="collection-empty">{{ t("正在读取…") }}</div>
+        <div v-else-if="!publicCollections.length" class="collection-empty">{{ t("暂无公开清单") }}</div>
+        <ul v-else class="collection-list">
+          <li v-for="c in publicCollections" :key="c.id" class="collection-row">
+            <div class="collection-info">
+              <strong>{{ c.name }}</strong>
+              <small>
+                @{{ c.username || `#${c.user_id}` }} · {{ t("{n} 个游戏", { n: c.game_ids.length }) }}
+                <template v-if="c.description"> · {{ c.description }}</template>
+              </small>
+            </div>
+            <div class="collection-actions">
+              <el-button size="small" @click="openCollectionDetail(c)">{{ t("详情") }}</el-button>
+              <el-button size="small" @click="copyCollectionLink(c)">{{ t("复制链接") }}</el-button>
+            </div>
+          </li>
+        </ul>
+      </div>
     </el-dialog>
   </div>
 </template>
@@ -1343,5 +1427,16 @@ function initialOf(g: GameSummary): string {
   .collection-create {
     grid-template-columns: 1fr;
   }
+}
+
+.public-collections {
+  margin-top: 18px;
+  padding-top: 14px;
+  border-top: 1px solid var(--line);
+}
+.public-collections h4 {
+  margin: 0 0 10px;
+  font-size: 13px;
+  color: var(--muted);
 }
 </style>

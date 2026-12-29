@@ -29,6 +29,7 @@ type CollectionGame struct {
 type GameCollection struct {
 	ID          int64            `json:"id"`
 	UserID      int64            `json:"user_id"`
+	Username    string           `json:"username,omitempty"`
 	Name        string           `json:"name"`
 	Description string           `json:"description"`
 	IsPublic    bool             `json:"is_public"`
@@ -93,8 +94,9 @@ func (s *Store) collectionGames(collectionID, viewerID int64) ([]int64, []Collec
 func (s *Store) GetGameCollection(id int64) (GameCollection, error) {
 	var c GameCollection
 	var public int
-	err := s.rdb().QueryRow(`SELECT id,user_id,name,description,is_public,created_at,updated_at FROM game_collections WHERE id=?`, id).
-		Scan(&c.ID, &c.UserID, &c.Name, &c.Description, &public, &c.CreatedAt, &c.UpdatedAt)
+	err := s.rdb().QueryRow(`SELECT c.id,c.user_id,COALESCE(u.username,''),c.name,c.description,c.is_public,c.created_at,c.updated_at
+		FROM game_collections c LEFT JOIN users u ON u.id=c.user_id WHERE c.id=?`, id).
+		Scan(&c.ID, &c.UserID, &c.Username, &c.Name, &c.Description, &public, &c.CreatedAt, &c.UpdatedAt)
 	if errors.Is(err, sql.ErrNoRows) {
 		return c, errNotFound
 	}
@@ -134,6 +136,32 @@ func (s *Store) ListUserCollections(userID int64) ([]GameCollection, error) {
 		out[i].Games = games
 	}
 	return out, nil
+}
+
+// ListPublicCollections returns public collections across users, newest first.
+func (s *Store) ListPublicCollections(limit int) ([]GameCollection, error) {
+	if limit <= 0 || limit > 100 {
+		limit = 100
+	}
+	rows, err := s.rdb().Query(`SELECT c.id,c.user_id,COALESCE(u.username,''),c.name,c.description,c.is_public,c.created_at,c.updated_at
+		FROM game_collections c LEFT JOIN users u ON u.id=c.user_id
+		WHERE c.is_public=1 AND u.disabled=0
+		ORDER BY c.updated_at DESC, c.id DESC LIMIT ?`, limit)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	out := []GameCollection{}
+	for rows.Next() {
+		var c GameCollection
+		var public int
+		if err := rows.Scan(&c.ID, &c.UserID, &c.Username, &c.Name, &c.Description, &public, &c.CreatedAt, &c.UpdatedAt); err != nil {
+			return nil, err
+		}
+		c.IsPublic = public != 0
+		out = append(out, c)
+	}
+	return out, rows.Err()
 }
 
 // UserCollectionBriefs returns the caller's collections annotated with whether
@@ -331,6 +359,26 @@ func (a *App) handleCollections(w http.ResponseWriter, r *http.Request) {
 		default:
 			writeError(w, 405, "method not allowed")
 		}
+		return
+	case len(parts) == 1 && parts[0] == "public":
+		if r.Method != http.MethodGet {
+			writeError(w, 405, "method not allowed")
+			return
+		}
+		cols, err := a.store.ListPublicCollections(100)
+		if err != nil {
+			writeError(w, 500, "读取公开游戏清单失败")
+			return
+		}
+		for i := range cols {
+			ids, games, err := a.store.collectionGames(cols[i].ID, u.ID)
+			if err != nil {
+				continue
+			}
+			cols[i].GameIDs, cols[i].Games = ids, games
+			a.filterCollectionForViewer(&cols[i], u)
+		}
+		writeJSON(w, 200, map[string]any{"collections": cols})
 		return
 	case len(parts) == 1:
 		id, ok := parseID(parts[0])

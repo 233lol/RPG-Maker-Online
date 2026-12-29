@@ -1,6 +1,7 @@
 // Traditional Chinese translations generated from the Chinese source keys.
 // Keys are Simplified Chinese source strings; missing entries fall back to Chinese.
 export const zhTW: Record<string, string> = {
+  "请输入新的清单说明": "請輸入新的清單說明",
   游戏库: "遊戲庫",
   界面语言: "介面語言",
   游玩统计: "遊玩統計",
@@ -1917,4 +1918,18 @@ export const zhTW: Record<string, string> = {
   "插件使用了部分支持的 Node 模块或仅提供占位实现，相关功能可能不可用。": "外掛使用了部分支援的 Node 模組或僅提供佔位實作，相關功能可能無法使用。",
   "脚本使用 worker_threads；依赖虚拟文件系统、DOM 或 ESM 的 Worker 会回退到主线程执行。": "腳本使用 worker_threads；依賴虛擬檔案系統、DOM 或 ESM 的 Worker 會回退到主執行緒執行。",
   "插件依赖外部模块或浏览器无法加载的模块，可能需要游戏内置的浏览器替代实现。": "外掛依賴外部模組或瀏覽器無法載入的模組，可能需要遊戲內建的瀏覽器替代實作。",
+  "筛选": "篩選",
+  "复制链接": "複製連結",
+  "已复制清单链接": "已複製清單連結",
+  "复制链接失败": "複製連結失敗",
+  "输入新的清单说明": "請輸入新的清單說明",
+  "编辑清单说明": "編輯清單說明",
+  "清单说明已更新": "清單說明已更新",
+  "公开清单": "公開清單",
+  "暂无公开清单": "暫無公開清單",
+  "返回": "返回",
+  "私有": "私有",
+  "更新于 {time}": "更新於 {time}",
+  "清单中还没有可见的游戏": "清單中還沒有可見的遊戲",
+  "读取游戏清单失败": "讀取遊戲清單失敗",
 };

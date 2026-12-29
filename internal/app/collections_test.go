@@ -96,6 +96,22 @@ func TestGameCollectionsCRUDAndVisibility(t *testing.T) {
 	if viewed.Collection.Name != "公开清单" || len(viewed.Collection.GameIDs) != 1 || viewed.Collection.GameIDs[0] != env.game.ID {
 		t.Fatalf("unexpected public collection: %+v", viewed.Collection)
 	}
+	if viewed.Collection.Username != "admin" {
+		t.Fatalf("public collection username = %q", viewed.Collection.Username)
+	}
+	// Public collections list exposes the collection to other signed-in users.
+	res = env.request(http.MethodGet, "localhost", "/api/v1/collections/public", nil, []*http.Cookie{playerCookie}, nil)
+	if res.StatusCode != 200 {
+		t.Fatalf("public collections status=%d body=%s", res.StatusCode, readBody(t, res))
+	}
+	var pub struct {
+		Collections []GameCollection `json:"collections"`
+	}
+	_ = json.NewDecoder(res.Body).Decode(&pub)
+	res.Body.Close()
+	if len(pub.Collections) != 1 || pub.Collections[0].ID != cid || pub.Collections[0].Username != "admin" || len(pub.Collections[0].GameIDs) != 1 {
+		t.Fatalf("unexpected public collections list: %+v", pub.Collections)
+	}
 
 	// Player cannot edit or delete the collection.
 	res = env.request(http.MethodDelete, "localhost", "/api/v1/collections/"+jsonNumber(cid), nil,

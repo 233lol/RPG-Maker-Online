@@ -84,6 +84,7 @@ export interface CollectionGame {
 export interface GameCollection {
   id: number;
   user_id: number;
+  username?: string;
   name: string;
   description: string;
   is_public: boolean;

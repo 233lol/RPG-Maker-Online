@@ -1,5 +1,6 @@
 // English translations: extra UI strings, object storage, pack format and SMB.
 export const enExtra: Record<string, string> = {
+  "请输入新的清单说明": "Enter a new collection description",
   "{h} 小时": "{h}h",
   "{h} 小时 {m} 分": "{h}h {m}m",
   "{m} 分钟": "{m}m",
@@ -708,4 +709,18 @@ export const enExtra: Record<string, string> = {
   "插件使用了部分支持的 Node 模块或仅提供占位实现，相关功能可能不可用。": "Plugins use partially supported Node modules or placeholders; related features may be unavailable.",
   "脚本使用 worker_threads；依赖虚拟文件系统、DOM 或 ESM 的 Worker 会回退到主线程执行。": "Scripts use worker_threads; workers that depend on the virtual filesystem, DOM or ESM fall back to the main thread.",
   "插件依赖外部模块或浏览器无法加载的模块，可能需要游戏内置的浏览器替代实现。": "Plugins depend on external modules that browsers cannot load; a browser-compatible replacement may be required.",
+  筛选: "Filter",
+  复制链接: "Copy link",
+  已复制清单链接: "Collection link copied",
+  复制链接失败: "Failed to copy link",
+  输入新的清单说明: "New collection description",
+  编辑清单说明: "Edit collection description",
+  清单说明已更新: "Collection description updated",
+  公开清单: "Public collections",
+  暂无公开清单: "No public collections yet",
+  返回: "Back",
+  私有: "Private",
+  "更新于 {time}": "Updated {time}",
+  清单中还没有可见的游戏: "No visible games in this collection yet",
+  读取游戏清单失败: "Failed to read game collection",
 };
