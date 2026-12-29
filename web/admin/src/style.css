@@ -1040,12 +1040,15 @@ main:focus {
   }
 }
 
-/* page transition */
-.page-enter-active,
-.page-leave-active {
+/* page transition: keep the enter fade but let the old view unmount
+   immediately so route components mount and fetch data without a 180ms delay */
+.page-enter-active {
   transition:
     opacity 0.18s ease,
     transform 0.18s ease;
+}
+.page-leave-active {
+  transition: none;
 }
 .page-enter-from {
   opacity: 0;

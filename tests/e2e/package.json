@@ -14,7 +14,8 @@
     "snapshots": "node snapshots.mjs",
     "reviews": "node reviews-announcements.mjs",
     "shots": "node ui-shots.mjs",
-    "browser-fixtures": "node browser-fixtures.mjs"
+    "browser-fixtures": "node browser-fixtures.mjs",
+    "perf-browser": "node perf-browser.mjs"
   },
   "devDependencies": {
     "playwright-core": "^1.66.1"

@@ -25,6 +25,7 @@
     "package": "node scripts/package.mjs",
     "e2e:fixtures": "node tests/e2e/api-fixtures.mjs",
     "e2e:browser-fixtures": "node tests/e2e/browser-fixtures.mjs",
+    "e2e:perf": "node tests/e2e/perf-browser.mjs",
     "test:runtime": "pnpm --dir web/runtime test",
     "test:admin": "pnpm --dir web/admin test",
     "bench": "go test -run \"^$\" -bench . -benchmem ./...",

@@ -26,6 +26,7 @@ node tests/e2e/reviews-announcements.mjs  # 评价提交/修改/管理员删除�
 node tests/e2e/ui-shots.mjs         # 可选：截取管理器各页面用于目视检查
 node tests/e2e/api-fixtures.mjs     # 自包含 API 回归：用 tests/fixtures/games.mjs 生成合成 MV/MZ 夹具并自启服务，无需真实游戏或浏览器（含管理概览磁盘状态与存储密钥指纹）
 node tests/e2e/browser-fixtures.mjs # 自包含浏览器 E2E：用合成夹具验证初始化、扫描登记、详情页分页/跨页勾选、游戏管理/概览/存储页、路径模式游戏运行、设置/全局默认/预设导出与插件存储同步（CI 使用）
+node tests/e2e/perf-browser.mjs     # 自包含真实浏览器响应耗时：合成夹具 + 预置数据，测量管理端/运行时 API、冷/热启动缓存、gzip、304、页面导航与 SPA 点击耗时（需浏览器，见下）
 pnpm --dir web/runtime test        # 运行时纯逻辑单测（偏好规范化、虚拟文件系统、合成按键事件、路径模式 URL/CSS 重写）
 pnpm --dir web/admin test          # 管理端单测（i18n 完整性、存档/快照表格分页与页码收敛、Vue 组件交互）
 ```
@@ -68,3 +69,36 @@ BenchmarkImportSavesZip-6          1781464 ns/op     289297 B/op  1366 allocs/op
 ```
 
 需要实时剖析时启动服务时加 `-pprof-addr 127.0.0.1:6060`（或 `RMO_PPROF_ADDR=127.0.0.1:6060`），然后访问 `http://127.0.0.1:6060/debug/pprof/` 获取 goroutine、heap、CPU profile。该端口独立于管理器站点，不要直接暴露到公网。
+
+### 真实浏览器后端响应耗时测试
+
+`tests/e2e/perf-browser.mjs` 面向真实浏览器端到端路径，而不是进程内 `httptest`：自动生成合成 MV/MZ 夹具并启动独立服务进程，预置 20 个普通用户（共 21 个账号）、66 个存档（含修订与运行时存档）、4 个快照、80 条插件存储和 200 条诊断事件，再用无头 Chromium 的真实 `fetch` / 页面导航读取 `PerformanceResourceTiming`，拆出首字节（`responseStart - requestStart`）、下载与总耗时（`responseEnd - startTime`），覆盖：
+
+- 管理端 API：状态、游戏库/详情分页、存档列表/下载、快照、评价、统计、管理概览、用户/游戏分页、审计、事件流、存储用量等；
+- 运行时平台：注入后的 index.html、`boot.js`（缓存冷/热）、`runtime.js`、`worker.js`、`sw.js`、gzip 压缩 JSON、1 MiB 二进制资源与路径模式 CSS 重写；
+- 运行时 API：存档文件读写、资源列表/元数据探测、插件存储读写、运行偏好读写、心跳、诊断批量上报；
+- 服务重启后的冷启动首请求、`If-None-Match` 304 条件请求，游戏库/详情/管理页面的真实导航 TTFB、页面完成耗时与页面内 API 子请求统计；
+- 真实 SPA 点击：从游戏库点击侧边导航进入游戏管理/存储后端，从浏览器 `click` 事件计时到目标数据可见并完成两帧绘制，拆分点击到首个 API 返回、页面内 API 请求、路由懒加载 chunk 与长任务耗时（首次点击前清空浏览器缓存）。
+
+```bash
+go build -o rmo .
+RMO_BIN=./rmo RMO_BROWSER=/path/to/chrome node tests/e2e/perf-browser.mjs
+# 可选：RMO_PERF_SAMPLES=12（默认）、RMO_PERF_BUDGET_SCALE=1.5、RMO_PERF_JSON=1、RMO_PERF_PORT=18092
+# 也可通过 pnpm run e2e:perf 运行（需先设置 RMO_BIN/RMO_BROWSER）
+```
+
+每个热路径用例先预热 2 次再采样（默认 12 轮），取中位数与 p95 并与内置预算比较，失败时退出码为 1；`RMO_PERF_JSON=1` 输出完整 JSON 供对比。所有请求使用 `cache: 'no-store'` 且禁用 Service Worker，避免浏览器缓存掩盖后端耗时；冷启动用例在重启服务进程后仅请求一次。示例基线（Linux / i5-12500 / Chromium 156 / 12 轮，仅作参考）：
+
+```text
+冷启动 boot.js（767 KB gzip）        首字节 4.80 ms   总耗时 6.20 ms
+管理端 /api/v1/games/{id}（65 存档）  首字节 7.15 ms   总耗时 7.90 ms
+管理端 /api/v1/admin/overview        首字节 0.70 ms   总耗时 1.20 ms
+运行时 boot.js 热缓存                首字节 0.40 ms   总耗时 1.50 ms
+运行时 Map001.json 热 gzip           首字节 0.65 ms   总耗时 1.55 ms
+运行时 1 MiB 二进制资源              首字节 0.80 ms   总耗时 2.20 ms
+ETag 304（boot.js）                  首字节 0.40 ms   总耗时 1.05 ms
+真实 SPA 点击 游戏管理（首次/中位）  214 ms / 164 ms  （点击到数据可见，API 5 条最长 2.4 ms）
+真实 SPA 点击 存储后端（首次/中位）  147 ms / 132 ms  （点击到数据可见，API 2 条最长 3.1 ms）
+```
+
+这组基线用于发现后端缓存、gzip、分页、存档/快照等平台组件的延迟回归；不同机器与磁盘应使用 `RMO_PERF_BUDGET_SCALE` 调整预算。SPA 点击耗时包含路由组件懒加载、首次渲染和页面内 API 往返，不等同于后端接口响应耗时（管理端接口本身在表中通常为 1–3 ms；点击链路还曾包含 180 ms 页面离场过渡与路由守卫强制 `/status` 请求，已在管理端改为离场即时卸载并仅在未就绪时拉取状态）。

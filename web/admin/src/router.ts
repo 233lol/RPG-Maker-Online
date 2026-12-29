@@ -56,7 +56,9 @@ const router = createRouter({
 
 router.beforeEach(async (to) => {
   try {
-    await refreshStatus(auth.ready);
+    // Do not pass auth.ready as the force flag: once the session is loaded,
+    // subsequent navigations must not block on an extra /status request.
+    await refreshStatus(false);
   } catch {
     if (to.name !== "login" && to.name !== "setup") return { name: "login" };
     return true;
