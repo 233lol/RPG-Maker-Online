@@ -35,6 +35,7 @@ export function useGameAdminAccess(gameId: () => number, options: GameAdminAcces
   const compatMaxSaveMB = ref(0);
   const compatSaveQuotaMB = ref(0);
   const compatHistoryKeep = ref(0);
+  const compatSnapshotLimit = ref(0);
   const compatContentFiles = ref("");
   const compatAvailableFrom = ref<number | null>(null);
   const compatAvailableUntil = ref<number | null>(null);
@@ -44,6 +45,7 @@ export function useGameAdminAccess(gameId: () => number, options: GameAdminAcces
   let loadedMaxSaveMB = 0;
   let loadedSaveQuotaMB = 0;
   let loadedHistoryKeep = 0;
+  let loadedSnapshotLimit = 0;
   let loadedContentFiles = "";
   let loadedAvailableFrom = 0;
   let loadedAvailableUntil = 0;
@@ -171,6 +173,7 @@ export function useGameAdminAccess(gameId: () => number, options: GameAdminAcces
           max_save_mb?: number;
           save_quota_mb?: number;
           history_keep?: number;
+          snapshot_limit?: number;
           content_check_files?: string[];
           available_from?: number;
           available_until?: number;
@@ -191,6 +194,8 @@ export function useGameAdminAccess(gameId: () => number, options: GameAdminAcces
       loadedMaxSaveMB = compatMaxSaveMB.value;
       loadedSaveQuotaMB = compatSaveQuotaMB.value;
       loadedHistoryKeep = compatHistoryKeep.value;
+      compatSnapshotLimit.value = Number(res.runtime_config?.snapshot_limit) || 0;
+      loadedSnapshotLimit = compatSnapshotLimit.value;
       compatContentFiles.value = (res.runtime_config?.content_check_files || []).join("\n");
       loadedContentFiles = compatContentFiles.value;
       loadedAvailableFrom = Number(res.runtime_config?.available_from) || 0;
@@ -219,6 +224,8 @@ export function useGameAdminAccess(gameId: () => number, options: GameAdminAcces
       if (saveQuotaMB !== loadedSaveQuotaMB) body.save_quota_mb = saveQuotaMB;
       const historyKeep = Math.max(0, Math.floor(Number(compatHistoryKeep.value) || 0));
       if (historyKeep !== loadedHistoryKeep) body.history_keep = historyKeep;
+      const snapshotLimit = Math.max(0, Math.floor(Number(compatSnapshotLimit.value) || 0));
+      if (snapshotLimit !== loadedSnapshotLimit) body.snapshot_limit = snapshotLimit;
       const contentFiles = compatContentFiles.value
         .split(/[\n,]/)
         .map((s) => s.trim())
@@ -256,6 +263,8 @@ export function useGameAdminAccess(gameId: () => number, options: GameAdminAcces
       compatSaveQuotaMB.value = saveQuotaMB;
       loadedHistoryKeep = historyKeep;
       compatHistoryKeep.value = historyKeep;
+      loadedSnapshotLimit = snapshotLimit;
+      compatSnapshotLimit.value = snapshotLimit;
       ElMessage.success(t("运行配置已保存"));
     } catch (e: any) {
       ElMessage.error(e?.message || t("保存失败"));
@@ -332,6 +341,7 @@ export function useGameAdminAccess(gameId: () => number, options: GameAdminAcces
     compatMaxSaveMB,
     compatSaveQuotaMB,
     compatHistoryKeep,
+    compatSnapshotLimit,
     compatContentFiles,
     compatAvailableFrom,
     compatAvailableUntil,

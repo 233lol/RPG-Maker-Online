@@ -37,11 +37,11 @@ func (a *App) handleSnapshots(w http.ResponseWriter, r *http.Request, gameID int
 			}
 			writeJSON(w, 200, map[string]any{
 				"snapshots":               snaps,
-				"limit":                   a.cfg.SnapshotLimit,
+				"limit":                   a.gameSnapshotLimit(game),
 				"auto_snapshot_max_bytes": a.cfg.autoSnapshotMaxBytes(),
 			})
 		case http.MethodPost:
-			a.createSnapshot(w, r, u, gameID)
+			a.createSnapshot(w, r, u, game, gameID)
 		default:
 			writeError(w, 405, "method not allowed")
 		}
@@ -52,7 +52,7 @@ func (a *App) handleSnapshots(w http.ResponseWriter, r *http.Request, gameID int
 			writeError(w, 405, "method not allowed")
 			return
 		}
-		a.importSnapshot(w, r, u, gameID)
+		a.importSnapshot(w, r, u, game, gameID)
 		return
 	}
 	if parts[0] == "batch-delete" && len(parts) == 1 {
@@ -245,7 +245,7 @@ func (a *App) handleSnapshots(w http.ResponseWriter, r *http.Request, gameID int
 	}
 }
 
-func (a *App) createSnapshot(w http.ResponseWriter, r *http.Request, u User, gameID int64) {
+func (a *App) createSnapshot(w http.ResponseWriter, r *http.Request, u User, game Game, gameID int64) {
 	if !a.checkDiskSpace(w, a.cfg.DataDir, 0) {
 		return
 	}
@@ -270,13 +270,13 @@ func (a *App) createSnapshot(w http.ResponseWriter, r *http.Request, u User, gam
 		writeError(w, 400, "快照备注不能超过 500 个字符")
 		return
 	}
-	snap, err := a.store.CreateSnapshot(u.ID, gameID, name, note, a.cfg.SnapshotLimit)
+	snap, err := a.store.CreateSnapshot(u.ID, gameID, name, note, a.gameSnapshotLimit(game))
 	if errors.Is(err, errNoSaves) {
 		writeError(w, 400, "当前没有可快照的云端存档")
 		return
 	}
 	if errors.Is(err, errSnapshotLimit) {
-		writeError(w, 409, "快照数量已达上限（"+strconv.Itoa(a.cfg.SnapshotLimit)+" 个），请先删除旧快照")
+		writeError(w, 409, "快照数量已达上限（"+strconv.Itoa(a.gameSnapshotLimit(game))+" 个），请先删除旧快照")
 		return
 	}
 	if err != nil {
@@ -290,7 +290,7 @@ func (a *App) createSnapshot(w http.ResponseWriter, r *http.Request, u User, gam
 // importSnapshot accepts a multipart upload containing a snapshot zip (the
 // same format as the snapshot download endpoint) and creates a new manual
 // snapshot from its save files.
-func (a *App) importSnapshot(w http.ResponseWriter, r *http.Request, u User, gameID int64) {
+func (a *App) importSnapshot(w http.ResponseWriter, r *http.Request, u User, game Game, gameID int64) {
 	if !a.checkDiskSpace(w, a.cfg.DataDir, requestContentLengthNeed(r)) {
 		return
 	}
@@ -377,9 +377,9 @@ func (a *App) importSnapshot(w http.ResponseWriter, r *http.Request, u User, gam
 		writeError(w, 400, "快照备注不能超过 500 个字符")
 		return
 	}
-	snap, err := a.store.ImportSnapshot(u.ID, gameID, name, note, files, a.cfg.SnapshotLimit)
+	snap, err := a.store.ImportSnapshot(u.ID, gameID, name, note, files, a.gameSnapshotLimit(game))
 	if errors.Is(err, errSnapshotLimit) {
-		writeError(w, 409, "快照数量已达上限（"+strconv.Itoa(a.cfg.SnapshotLimit)+" 个），请先删除旧快照")
+		writeError(w, 409, "快照数量已达上限（"+strconv.Itoa(a.gameSnapshotLimit(game))+" 个），请先删除旧快照")
 		return
 	}
 	if err != nil {

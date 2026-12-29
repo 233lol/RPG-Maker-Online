@@ -12,6 +12,7 @@ import (
 	"path"
 	"path/filepath"
 	"strconv"
+	"time"
 )
 
 const gameContentBackupKeep = 10
@@ -38,24 +39,51 @@ func gameContentBackupDir(dataDir string, gameID int64) string {
 	return filepath.Join(dataDir, "game-backups", strconv.FormatInt(gameID, 10))
 }
 
+func (a *App) openPrimaryArchiveSource(ps *primaryStorage, rel string) (packSource, error) {
+	switch ps.kind {
+	case storageBackendKindLocal:
+		abs, err := ps.localAbs(rel)
+		if err != nil {
+			return nil, err
+		}
+		return newLocalPackSource(abs), nil
+	case storageBackendKindSMB:
+		return newSMBPackSource(ps.smb.svc, rel), nil
+	case storageBackendKindS3:
+		return newS3PackSource(ps.s3.svc, ps.bucket, ps.s3FullKey(rel)), nil
+	case storageBackendKindRemote:
+		client, root, err := ps.remoteClient()
+		if err != nil {
+			return nil, err
+		}
+		return newRemotePackSource(ps.remote, client, root, rel), nil
+	default:
+		return nil, errors.New("不支持的主存储后端")
+	}
+}
+
 func (a *App) backupReplacedArchive(g Game, oldRel string) {
 	if oldRel == "" || !isArchiveStorageKind(g.StorageKind) {
 		return
 	}
 	ps, err := a.resolvePrimaryStorage()
-	if err != nil || ps.kind != storageBackendKindLocal {
-		return
-	}
-	abs, err := ps.localAbs(oldRel)
 	if err != nil {
 		log.Printf("backup replaced archive for game #%d failed: %v", g.ID, err)
 		return
 	}
-	st, err := os.Stat(abs)
-	if err != nil || !st.Mode().IsRegular() {
-		log.Printf("backup replaced archive for game #%d: source missing", g.ID)
+	src, err := a.openPrimaryArchiveSource(ps, oldRel)
+	if err != nil {
+		log.Printf("backup replaced archive for game #%d: %v", g.ID, err)
 		return
 	}
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Minute)
+	defer cancel()
+	meta, err := src.ReadMeta(ctx)
+	if err != nil {
+		log.Printf("backup replaced archive for game #%d failed: %v", g.ID, err)
+		return
+	}
+	size := meta.Size
 	dir := gameContentBackupDir(a.cfg.DataDir, g.ID)
 	if err := os.MkdirAll(dir, 0o700); err != nil {
 		log.Printf("backup replaced archive for game #%d failed: %v", g.ID, err)
@@ -70,18 +98,18 @@ func (a *App) backupReplacedArchive(g Game, oldRel string) {
 			break
 		}
 	}
-	src, err := os.Open(abs)
+	rc, err := src.OpenRange(ctx, 0, -1)
 	if err != nil {
 		log.Printf("backup replaced archive for game #%d failed: %v", g.ID, err)
 		return
 	}
-	defer src.Close()
+	defer rc.Close()
 	tmp, err := os.CreateTemp(dir, ".backup-*")
 	if err != nil {
 		log.Printf("backup replaced archive for game #%d failed: %v", g.ID, err)
 		return
 	}
-	if _, err := io.Copy(tmp, src); err != nil {
+	if _, err := io.Copy(tmp, rc); err != nil {
 		tmp.Close()
 		_ = os.Remove(tmp.Name())
 		log.Printf("backup replaced archive for game #%d failed: %v", g.ID, err)
@@ -99,7 +127,7 @@ func (a *App) backupReplacedArchive(g Game, oldRel string) {
 	backup := GameContentBackup{
 		GameID: g.ID, StorageKind: normalizeStorageKind(g.StorageKind),
 		RootPath: g.RootPath, WebRoot: g.WebRoot, WebPrefix: g.WebPrefix, BackendID: g.BackendID,
-		File: name, Size: st.Size(), CreatedAt: now(),
+		File: name, Size: size, CreatedAt: now(),
 	}
 	if latest, ok, err := a.store.LatestGameContentVersion(g.ID); err == nil && ok {
 		backup.SourceVersion = latest.Version

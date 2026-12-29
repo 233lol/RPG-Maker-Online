@@ -418,7 +418,7 @@ func (a *App) handleGameRoot(w http.ResponseWriter, r *http.Request, id int64) {
 		"status":           st.Status, "status_updated_at": st.StatusUpdatedAt,
 		"saves": saveViews, "max_save_bytes": a.gameMaxSaveBytes(g), "is_admin": isAdmin,
 		"has_icon": g.IconPath != "" || staticData.CustomCover, "custom_cover": staticData.CustomCover, "history_keep": a.cfg.HistoryKeep,
-		"snapshots": snapshots, "snapshot_limit": a.cfg.SnapshotLimit,
+		"snapshots": snapshots, "snapshot_limit": a.gameSnapshotLimit(g),
 		"auto_snapshot_max_bytes": a.cfg.autoSnapshotMaxBytes(), "history_file_max_bytes": a.cfg.historyFileMaxBytes(),
 		"gallery":    staticData.Gallery,
 		"rating_avg": staticData.RatingAvg, "rating_count": staticData.RatingCount,

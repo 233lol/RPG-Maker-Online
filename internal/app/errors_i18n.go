@@ -388,6 +388,7 @@ var errorTranslations = map[string]string{
 	`不支持的存储后端类型`:                              `Unsupported storage backend kind`,
 	`显示名称不能超过 50 个字符`:                         "Display name must be 50 characters or fewer",
 	`保存显示名称失败`:                                "Failed to save display name",
+	`无效的快照上限`:                                 "Invalid snapshot limit",
 	`读取公开游戏清单失败`:                              "Failed to read public game collections",
 	`读取快照文件失败`:                                "Failed to read snapshot files",
 	`无效的存档文件名`:                                "Invalid save file name",

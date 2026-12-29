@@ -910,6 +910,7 @@ const {
   compatMaxSaveMB,
   compatSaveQuotaMB,
   compatHistoryKeep,
+  compatSnapshotLimit,
   compatContentFiles,
   compatAvailableFrom,
   compatAvailableUntil,
@@ -1454,6 +1455,10 @@ watch(
         <label class="compat-limit">
           <span>{{ t("历史版本保留数（0 使用服务器默认）") }}</span>
           <el-input-number v-model="compatHistoryKeep" :min="0" :max="1000" :step="1" size="small" controls-position="right" />
+        </label>
+        <label class="compat-limit">
+          <span>{{ t("每游戏手动快照上限（0 使用服务器默认）") }}</span>
+          <el-input-number v-model="compatSnapshotLimit" :min="0" :max="1000" :step="1" size="small" controls-position="right" />
         </label>
         <el-button size="small" type="primary" plain :loading="compatSaving" @click="saveCompatConfig">{{ t("保存运行配置") }}</el-button>
         <el-input

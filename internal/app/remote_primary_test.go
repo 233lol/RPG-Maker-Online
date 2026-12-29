@@ -117,6 +117,13 @@ func TestRemoteNodePrimaryStorageAndPack(t *testing.T) {
 	if err != nil {
 		t.Fatalf("archiveSourceForGame: %v", err)
 	}
+	// Replacing remote content creates a local content backup for rollback.
+	relKey := strings.TrimPrefix(g.RootPath, fmt.Sprintf("remote://%d/", s.backend))
+	s.env.app.backupReplacedArchive(g, relKey)
+	backups, err := s.env.store.ListGameContentBackups(g.ID)
+	if err != nil || len(backups) != 1 || backups[0].Size <= 0 {
+		t.Fatalf("remote content backup = %+v err=%v", backups, err)
+	}
 	head, err := src.OpenRange(ctx, 0, 12)
 	if err != nil {
 		t.Fatalf("archive range open: %v", err)

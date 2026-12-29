@@ -105,3 +105,32 @@ func TestSnapshotFileListDownloadAndRestore(t *testing.T) {
 	}
 	res.Body.Close()
 }
+
+func TestPerGameSnapshotLimit(t *testing.T) {
+	env := newTestEnv(t)
+	env.setupAndRegister()
+	cookie := []*http.Cookie{env.cookie}
+	headers := jsonHeaders()
+	data := []byte("slot")
+	if _, err := env.store.PutSaveFile(1, env.game.ID, "file1.rpgsave", data, sha256hex(string(data)), 0, "game", 5); err != nil {
+		t.Fatal(err)
+	}
+	res := env.request(http.MethodPatch, "localhost", "/api/v1/admin/games/"+jsonNumber(env.game.ID)+"/compat",
+		jsonBody(t, map[string]any{"snapshot_limit": 1}), cookie, headers)
+	if res.StatusCode != 200 {
+		t.Fatalf("set snapshot limit status=%d body=%s", res.StatusCode, readBody(t, res))
+	}
+	res.Body.Close()
+	res = env.request(http.MethodPost, "localhost", "/api/v1/games/"+jsonNumber(env.game.ID)+"/snapshots",
+		jsonBody(t, map[string]any{"name": "first"}), cookie, headers)
+	if res.StatusCode != 201 {
+		t.Fatalf("first snapshot status=%d body=%s", res.StatusCode, readBody(t, res))
+	}
+	res.Body.Close()
+	res = env.request(http.MethodPost, "localhost", "/api/v1/games/"+jsonNumber(env.game.ID)+"/snapshots",
+		jsonBody(t, map[string]any{"name": "second"}), cookie, headers)
+	if res.StatusCode != 409 {
+		t.Fatalf("second snapshot status=%d body=%s", res.StatusCode, readBody(t, res))
+	}
+	res.Body.Close()
+}

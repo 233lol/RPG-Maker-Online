@@ -736,4 +736,5 @@ export const enExtra: Record<string, string> = {
   延迟: "Latency",
   打包缓存: "Pack cache",
   模式: "Mode",
+  "每游戏手动快照上限（0 使用服务器默认）": "Per-game manual snapshot limit (0 uses server default)",
 };

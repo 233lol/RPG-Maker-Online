@@ -16,6 +16,7 @@ type RuntimeConfig struct {
 	MaxSaveMB         int64          `json:"max_save_mb,omitempty"`
 	SaveQuotaMB       int64          `json:"save_quota_mb,omitempty"`
 	HistoryKeep       int            `json:"history_keep,omitempty"`
+	SnapshotLimit     int            `json:"snapshot_limit,omitempty"`
 	ContentCheckFiles []string       `json:"content_check_files,omitempty"`
 	AvailableFrom     int64          `json:"available_from,omitempty"`
 	AvailableUntil    int64          `json:"available_until,omitempty"`
@@ -169,6 +170,15 @@ func runtimeConfigMBBytes(mb int64) int64 {
 
 func validRuntimeConfigMB(v int64) bool {
 	return v >= 0 && v <= maxRuntimeConfigMB
+}
+
+// gameSnapshotLimit returns the effective manual snapshot limit for g,
+// honoring the per-game override when set.
+func (a *App) gameSnapshotLimit(g Game) int {
+	if v := parseRuntimeConfig(g.RuntimeConfig).SnapshotLimit; v > 0 {
+		return v
+	}
+	return a.cfg.SnapshotLimit
 }
 
 // gameMaxSaveBytes returns the effective per-save-file limit for g: the
@@ -326,6 +336,7 @@ func (a *App) handleAdminGameCompat(w http.ResponseWriter, r *http.Request, admi
 			MaxSaveMB         *int64          `json:"max_save_mb"`
 			SaveQuotaMB       *int64          `json:"save_quota_mb"`
 			HistoryKeep       *int            `json:"history_keep"`
+			SnapshotLimit     *int            `json:"snapshot_limit"`
 			ContentCheckFiles *[]string       `json:"content_check_files"`
 			AvailableFrom     *int64          `json:"available_from"`
 			AvailableUntil    *int64          `json:"available_until"`
@@ -362,6 +373,13 @@ func (a *App) handleAdminGameCompat(w http.ResponseWriter, r *http.Request, admi
 				return
 			}
 			cfg.HistoryKeep = *req.HistoryKeep
+		}
+		if req.SnapshotLimit != nil {
+			if *req.SnapshotLimit < 0 || *req.SnapshotLimit > 1000 {
+				writeError(w, 400, "无效的快照上限")
+				return
+			}
+			cfg.SnapshotLimit = *req.SnapshotLimit
 		}
 		if req.ContentCheckFiles != nil {
 			files, ok := normalizeGameContentCheckFiles(*req.ContentCheckFiles)
