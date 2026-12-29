@@ -8,6 +8,7 @@ import { GamepadController } from "./gamepad";
 import { PrefsStore, type RuntimePrefs } from "./prefs";
 import { PrefsPanel, createPrefsLauncher, type PrefsLauncher } from "./prefs_panel";
 import { runtimeAcceptLanguage, utf8Decode, utf8Encode } from "./util";
+import { syncXhrRequest } from "./sync_xhr";
 import { t } from "./i18n";
 import { DiagnosticsReporter, FpsMeter, formatRuntimeDiagnostics, installConsoleCapture } from "./diagnostics";
 import { VirtualFS, type AssetMeta } from "./vfs";
@@ -274,13 +275,8 @@ function installRecoveryStartGate(ready: Promise<void>) {
   const assetLoader = (rel: string): Uint8Array | null => {
     try {
       const url = assetBase + "/" + rel.split("/").map(encodeURIComponent).join("/");
-      const xhr = new XMLHttpRequest();
-      xhr.open("GET", url, false);
-      xhr.responseType = "arraybuffer";
-      xhr.send();
-      if (xhr.status >= 200 && xhr.status < 300 && xhr.response) {
-        return new Uint8Array(xhr.response as ArrayBuffer);
-      }
+      const res = syncXhrRequest(url, { binary: true });
+      if (res.status >= 200 && res.status < 300 && res.bytes) return res.bytes;
     } catch {
       /* missing asset or blocked sync XHR */
     }
@@ -329,19 +325,15 @@ function installRecoveryStartGate(ready: Promise<void>) {
   const saveLoader = (name: string) => {
     if (failedSaveLoads.has(name)) return null;
     try {
-      const xhr = new XMLHttpRequest();
-      xhr.open("GET", boot.apiBase + "/files/" + encodeURIComponent(name), false);
-      xhr.responseType = "arraybuffer";
-      xhr.send();
-      if (xhr.status >= 200 && xhr.status < 300 && xhr.response) {
-        const bytes = new Uint8Array(xhr.response as ArrayBuffer);
-        const v = Number(xhr.getResponseHeader("X-RMO-Version"));
-        return { bytes, version: Number.isFinite(v) && v > 0 ? v : null };
+      const res = syncXhrRequest(boot.apiBase + "/files/" + encodeURIComponent(name), { binary: true });
+      if (res.status >= 200 && res.status < 300 && res.bytes) {
+        const v = Number(res.versionHeader);
+        return { bytes: res.bytes, version: Number.isFinite(v) && v > 0 ? v : null };
       }
-      if (xhr.status === 401) {
+      if (res.status === 401) {
         failedSaveLoads.add(name);
         syncerRef?.markAuthExpired();
-      } else if (xhr.status >= 400 && xhr.status < 500 && xhr.status !== 408 && xhr.status !== 429) {
+      } else if (res.status >= 400 && res.status < 500 && res.status !== 408 && res.status !== 429) {
         // Permanent missing/denied saves should not block the game on every read.
         failedSaveLoads.add(name);
       }

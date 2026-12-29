@@ -5,6 +5,7 @@
 
 import { createFS } from "./fs";
 import { VirtualFS } from "./vfs";
+import { syncXhrRequest } from "./sync_xhr";
 import { RMO_WORKER_SAVE } from "./worker_protocol";
 
 export interface WorkerVirtualFSConfig {
@@ -19,33 +20,6 @@ export interface WorkerVirtualFSIO {
   postMessage: (msg: any) => void;
   xhr?: any;
   postWarn: (message: string) => void;
-}
-
-interface XhrResult {
-  status: number;
-  response: any;
-  text: string;
-  versionHeader: string | null;
-}
-
-function syncXhrRequest(xhrCtor: any, url: string, responseType: string): XhrResult {
-  try {
-    if (!xhrCtor) return { status: 0, response: null, text: "", versionHeader: null };
-    const xhr = new xhrCtor();
-    xhr.open("GET", url, false);
-    if (responseType) xhr.responseType = responseType;
-    xhr.send();
-    const text = responseType ? "" : typeof xhr.responseText === "string" ? xhr.responseText : "";
-    let versionHeader: string | null = null;
-    try {
-      versionHeader = xhr.getResponseHeader("X-RMO-Version");
-    } catch {
-      /* ignore */
-    }
-    return { status: xhr.status, response: xhr.response, text, versionHeader };
-  } catch {
-    return { status: 0, response: null, text: "", versionHeader: null };
-  }
 }
 
 export function createWorkerVirtualFS(cfg: WorkerVirtualFSConfig | undefined, io: WorkerVirtualFSIO): { vfs: VirtualFS; fs: any } {
@@ -68,10 +42,8 @@ export function createWorkerVirtualFS(cfg: WorkerVirtualFSConfig | undefined, io
   const assetLoader = (rel: string): Uint8Array | null => {
     try {
       const url = base + "/" + rel.split("/").map(encodeURIComponent).join("/");
-      const res = syncXhrRequest(xhrCtor, url, "arraybuffer");
-      if (res.status >= 200 && res.status < 300 && res.response) {
-        return new Uint8Array(res.response as ArrayBuffer);
-      }
+      const res = syncXhrRequest(url, { binary: true, xhr: xhrCtor });
+      if (res.status >= 200 && res.status < 300 && res.bytes) return res.bytes;
     } catch {
       /* missing asset or blocked sync XHR */
     }
@@ -79,7 +51,7 @@ export function createWorkerVirtualFS(cfg: WorkerVirtualFSConfig | undefined, io
   };
   const assetDirLoader = (rel: string) => {
     try {
-      const res = syncXhrRequest(xhrCtor, apiBase + "/assets?dir=" + encodeURIComponent(rel), "");
+      const res = syncXhrRequest(apiBase + "/assets?dir=" + encodeURIComponent(rel), { xhr: xhrCtor });
       if (res.status >= 200 && res.status < 300 && res.text) {
         const data = JSON.parse(res.text);
         if (data && Array.isArray(data.entries)) {
@@ -94,7 +66,7 @@ export function createWorkerVirtualFS(cfg: WorkerVirtualFSConfig | undefined, io
   };
   const assetMetaLoader = (rel: string) => {
     try {
-      const res = syncXhrRequest(xhrCtor, apiBase + "/assets?path=" + encodeURIComponent(rel), "");
+      const res = syncXhrRequest(apiBase + "/assets?path=" + encodeURIComponent(rel), { xhr: xhrCtor });
       if (res.status >= 200 && res.status < 300 && res.text) {
         const data = JSON.parse(res.text);
         if (data && data.exists) {
@@ -109,11 +81,10 @@ export function createWorkerVirtualFS(cfg: WorkerVirtualFSConfig | undefined, io
   const saveLoader = (name: string) => {
     if (failedSaveLoads.has(name)) return null;
     try {
-      const res = syncXhrRequest(xhrCtor, apiBase + "/files/" + encodeURIComponent(name), "arraybuffer");
-      if (res.status >= 200 && res.status < 300 && res.response) {
-        const bytes = new Uint8Array(res.response as ArrayBuffer);
+      const res = syncXhrRequest(apiBase + "/files/" + encodeURIComponent(name), { binary: true, xhr: xhrCtor });
+      if (res.status >= 200 && res.status < 300 && res.bytes) {
         const v = Number(res.versionHeader);
-        return { bytes, version: Number.isFinite(v) && v > 0 ? v : null };
+        return { bytes: res.bytes, version: Number.isFinite(v) && v > 0 ? v : null };
       }
       if (res.status === 401 || (res.status >= 400 && res.status < 500 && res.status !== 408 && res.status !== 429)) {
         failedSaveLoads.add(name);

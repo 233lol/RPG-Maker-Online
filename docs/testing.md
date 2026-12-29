@@ -32,7 +32,7 @@ node tests/e2e/snapshots.mjs        # 存档快照、用户配额、自助修改
 node tests/e2e/reviews-announcements.mjs  # 评价提交/修改/管理员删除、游戏库标签筛选与评分、公告发布/关闭/编辑重显/停用/删除、管理概览（默认 8090）
 node tests/e2e/ui-shots.mjs         # 可选：截取管理器各页面用于目视检查
 node tests/e2e/api-fixtures.mjs     # 自包含 API 回归：用 tests/fixtures/games.mjs 生成合成 MV/MZ 夹具并自启服务，无需真实游戏或浏览器（含管理概览磁盘状态与存储密钥指纹）
-node tests/e2e/browser-fixtures.mjs # 自包含浏览器 E2E：用合成夹具验证初始化、扫描登记、详情页分页/跨页勾选、游戏管理/概览/存储页、路径模式游戏运行、设置/全局默认/预设导出与插件存储同步（CI 使用）
+node tests/e2e/browser-fixtures.mjs # 自包含浏览器 E2E：用合成夹具验证初始化、扫描登记、详情页分页/跨页勾选、游戏管理/概览/存储页、路径模式游戏运行、设置/全局默认/预设导出、插件存储同步、并行 worker_threads 虚拟 fs 与回退诊断（CI 使用）
 node tests/e2e/perf-browser.mjs     # 自包含真实浏览器响应耗时：合成夹具 + 预置数据，测量管理端/运行时 API、冷/热启动缓存、gzip、304、页面导航与 SPA 点击耗时（需浏览器，见下）
 pnpm --dir web/runtime test        # 运行时纯逻辑单测（偏好规范化、虚拟文件系统、合成按键事件、路径模式 URL/CSS 重写）
 pnpm --dir web/admin test          # 管理端单测（i18n 完整性、存档/快照表格分页与页码收敛、Vue 组件交互）

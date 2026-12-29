@@ -26,6 +26,27 @@ const tmp = fs.mkdtempSync(path.join(os.tmpdir(), "rmo-browser-fixture-"));
 const fixtures = createFixtureGames(path.join(tmp, "games"));
 const dataDir = path.join(tmp, "data");
 
+// Worker scripts used by the parallel worker_threads + virtual fs regression.
+fs.writeFileSync(
+  path.join(fixtures.mvRoot, "www/js/fs_worker.js"),
+  [
+    'const fs = require("fs");',
+    'const { parentPort, workerData } = require("worker_threads");',
+    'const system = JSON.parse(fs.readFileSync("/rpg/www/data/System.json", "utf8"));',
+    'const extra = fs.existsSync("/rpg/www/js/rpg_core.js") ? "core" : "missing";',
+    'fs.writeFileSync("/rpg/www/save/worker-result.rpgsave", "parallel-worker-save:" + system.gameTitle + ":" + workerData.tag);',
+    "parentPort.postMessage({ title: system.gameTitle, tag: workerData.tag, sum: workerData.a + workerData.b, extra });",
+  ].join("\n")
+);
+fs.writeFileSync(
+  path.join(fixtures.mvRoot, "www/js/fallback_worker.js"),
+  [
+    'const cp = require("child_process");',
+    'const { parentPort } = require("worker_threads");',
+    "parentPort.postMessage({ fallback: true, moduleType: typeof cp });",
+  ].join("\n")
+);
+
 let logs = "";
 function startServer() {
   const child = spawn(
@@ -394,8 +415,10 @@ async function main() {
   const gp = await gameContext.newPage();
   const gameErrors = [];
   const assetRequests = [];
+  const workerUrls = [];
   gp.on("dialog", (d) => d.accept().catch(() => {}));
   gp.on("pageerror", (e) => gameErrors.push(e.message));
+  gp.on("worker", (w) => workerUrls.push(w.url()));
   gp.on("request", (r) => {
     if (r.url().includes("/img/pixel.png")) assetRequests.push(r.url());
   });
@@ -534,6 +557,98 @@ async function main() {
   });
   const entry = (stored.entries || []).find((e) => e.key === "ls:ci_plugin_key");
   assert.ok(entry && entry.value === "ci-value", "plugin storage synced to server");
+
+  // worker_threads + virtual fs runs in a real parallel Web Worker: reads game
+  // assets, writes a save (forwarded to the main thread) and reports online.
+  console.log("[5] parallel worker_threads virtual fs + fallback diagnostic");
+  const parallel = await gp.evaluate(
+    () =>
+      new Promise((resolve, reject) => {
+        const { Worker } = window.require("worker_threads");
+        const w = new Worker("/rpg/www/js/fs_worker.js", { workerData: { a: 20, b: 22, tag: "e2e" } });
+        let message = null;
+        let workerError = null;
+        w.on("message", (m) => {
+          message = m;
+        });
+        w.on("error", (e) => {
+          workerError = String((e && e.message) || e);
+        });
+        w.on("exit", (code) => resolve({ message, workerError, code }));
+        setTimeout(() => reject(new Error("parallel fs worker timeout")), 15000);
+      })
+  );
+  assert.equal(parallel.workerError, null, `parallel worker error: ${parallel.workerError}`);
+  assert.equal(parallel.code, 0, "parallel worker exited cleanly");
+  assert.deepEqual(parallel.message, { title: "Fixture MV", tag: "e2e", sum: 42, extra: "core" });
+  assert.ok(
+    workerUrls.some((u) => u.includes("/_rmo/worker.js")),
+    `parallel worker URL not observed: ${workerUrls.join(", ")}`
+  );
+  const expectedWorkerSave = "parallel-worker-save:Fixture MV:e2e";
+  await gp.waitForFunction(
+    (expected) => {
+      try {
+        return window.__RMO__.fs.readFileSync("/rpg/www/save/worker-result.rpgsave", "utf8") === expected;
+      } catch {
+        return false;
+      }
+    },
+    expectedWorkerSave,
+    { timeout: 10000 }
+  );
+  const syncedWorkerSave = await gp.evaluate(async (expected) => {
+    const deadline = Date.now() + 10000;
+    while (Date.now() < deadline) {
+      const res = await fetch(window.__RMO__.boot.apiBase + "/files/worker-result.rpgsave", {
+        credentials: "same-origin",
+      });
+      if (res.ok && (await res.text()) === expected) return true;
+      await new Promise((r) => setTimeout(r, 100));
+    }
+    return false;
+  }, expectedWorkerSave);
+  assert.equal(syncedWorkerSave, true, "parallel worker save synced to the server");
+  console.log("  parallel fs worker + save sync OK");
+
+  // A script needing an unsupported Node module still falls back to the main
+  // thread and reports a user-visible compatibility diagnostic.
+  const workersBeforeFallback = workerUrls.length;
+  const fallback = await gp.evaluate(
+    () =>
+      new Promise((resolve, reject) => {
+        const { Worker } = window.require("worker_threads");
+        const w = new Worker("/rpg/www/js/fallback_worker.js");
+        let message = null;
+        let workerError = null;
+        w.on("message", (m) => {
+          message = m;
+        });
+        w.on("error", (e) => {
+          workerError = String((e && e.message) || e);
+        });
+        w.on("exit", (code) => resolve({ message, workerError, code }));
+        setTimeout(() => reject(new Error("fallback worker timeout")), 10000);
+      })
+  );
+  assert.equal(fallback.workerError, null, `fallback worker error: ${fallback.workerError}`);
+  assert.equal(fallback.code, 0, "fallback worker exited cleanly");
+  assert.deepEqual(fallback.message, { fallback: true, moduleType: "object" });
+  assert.equal(workerUrls.length, workersBeforeFallback, "unsupported script did not spawn a parallel worker");
+  await gp.evaluate(() => window.__RMO__.diagnostics.flush());
+  let fallbackEventFound = false;
+  for (let i = 0; i < 30 && !fallbackEventFound; i++) {
+    const eventsRes = await req.get(`${BASE}/api/v1/admin/games/${mv.id}/events?limit=50`);
+    assert.equal(eventsRes.status(), 200, "read runtime diagnostics");
+    const eventsBody = await eventsRes.json();
+    fallbackEventFound = (eventsBody.events || []).some(
+      (ev) =>
+        typeof ev.message === "string" && ev.message.includes("worker_threads 回退到主线程协作执行") && ev.message.includes("child_process")
+    );
+    if (!fallbackEventFound) await new Promise((r) => setTimeout(r, 200));
+  }
+  assert.equal(fallbackEventFound, true, "worker fallback diagnostic recorded on server");
+  console.log("  worker fallback diagnostic OK");
 
   assert.deepEqual(gameErrors, [], `game page errors: ${gameErrors.join("; ")}`);
   assert.deepEqual(pageErrors, [], `manager page errors: ${pageErrors.join("; ")}`);
