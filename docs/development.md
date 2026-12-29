@@ -54,7 +54,7 @@
 
 ## HTTP API 文档与校验
 
-`internal/apidoc/apidoc.go` 是 HTTP API 操作目录的单一数据源，`go run ./scripts/gen-openapi` 会生成 `docs/openapi.json`（OpenAPI 3.0）和 `docs/api.md` 的接口表格；请勿手工编辑这两个生成文件。`go test ./...` 会运行两项校验：`internal/apidoc` 检查文档是否与目录同步；`internal/app` 的 `TestOpenAPIDocumentedRoutesMatchRouter` 会对 OpenAPI 中每个操作向实际路由发起探测，发现路由/方法不存在或退回通用 404/405 即失败。新增或修改接口时请同步更新 `internal/apidoc` 并重新生成文档。
+`internal/apidoc/apidoc.go` 是 HTTP API 操作目录的单一数据源，`go run ./scripts/gen-openapi` 会生成 `docs/openapi.json`（OpenAPI 3.0）和 `docs/api.md` 的接口表格；请勿手工编辑这两个生成文件。`go test ./...` 会运行三项校验：`internal/apidoc` 检查文档是否与目录同步；`internal/app` 的 `TestOpenAPIDocumentedRoutesMatchRouter` 会对 OpenAPI 中每个操作向实际路由发起探测，发现路由/方法不存在或退回通用 404/405 即失败；`TestOpenAPICoversRouter` 反向扫描路由源码中的路径字面量与分发分支标签，发现未写入 OpenAPI 的路由即失败。新增或修改接口时请同步更新 `internal/apidoc` 并重新生成文档。
 
 ## 后续可扩展方向
 
