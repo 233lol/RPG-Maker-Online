@@ -679,4 +679,7 @@ export const enExtra: Record<string, string> = {
   启动元数据刷新任务失败: "Failed to start metadata refresh task",
   按来源链接批量刷新游戏元数据: "Batch refresh game metadata from source URLs",
   元数据刷新: "Metadata refresh",
+  打开导航菜单: "Open navigation menu",
+  关闭导航菜单: "Close navigation menu",
+  管理: "Administration",
 };

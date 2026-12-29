@@ -108,6 +108,15 @@ describe("App", () => {
     for (const label of ["游戏库", "游玩统计", "管理概览", "游戏管理", "公告管理", "用户管理", "用户分组", "审计日志"]) {
       expect(wrapper.find(".nav").text()).toContain(label);
     }
+    expect(wrapper.find(".mobile-nav-toggle").exists()).toBe(true);
+    await wrapper.find('button[aria-label="打开导航菜单"]').trigger("click");
+    await nextTick();
+    expect(wrapper.find(".mobile-nav-panel").exists()).toBe(true);
+    expect(wrapper.find(".mobile-nav-panel").text()).toContain("游戏管理");
+    expect(wrapper.find(".mobile-nav-panel").text()).toContain("游玩统计");
+    window.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape" }));
+    await nextTick();
+    expect(wrapper.find(".mobile-nav-panel").exists()).toBe(false);
     expect(wrapper.find(".account-trigger").text()).toContain("admin");
     expect(wrapper.find(".account-trigger").text()).toContain("管理员");
     expect(wrapper.text()).toContain("游戏原文件只读，存档保存于服务端数据库");

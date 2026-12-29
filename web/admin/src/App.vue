@@ -18,6 +18,7 @@ import {
   TrendCharts,
   Sunny,
   Moon,
+  Menu,
   DataAnalysis,
   Bell,
   Close,
@@ -77,6 +78,8 @@ function onLocaleSelect(ev: Event) {
   if (isLocale(value)) void setLocale(value);
 }
 const commandPaletteOpen = ref(false);
+const mobileNavOpen = ref(false);
+const mobileNavEl = ref<HTMLElement | null>(null);
 const mainEl = ref<HTMLElement | null>(null);
 const navEl = ref<HTMLElement | null>(null);
 const navCanScrollLeft = ref(false);
@@ -140,6 +143,7 @@ function focusMain() {
 watch(
   () => route.path,
   () => {
+    mobileNavOpen.value = false;
     if (bare.value) return;
     void nextTick(() => {
       focusMain();
@@ -178,7 +182,18 @@ function hasOpenOverlay(): boolean {
   return false;
 }
 
+function openMobileNav() {
+  mobileNavOpen.value = true;
+  void nextTick(() => {
+    mobileNavEl.value?.querySelector<HTMLElement>("a,button")?.focus();
+  });
+}
+
 function onGlobalKeydown(event: KeyboardEvent) {
+  if (event.key === "Escape" && mobileNavOpen.value) {
+    mobileNavOpen.value = false;
+    return;
+  }
   if (!(event.ctrlKey || event.metaKey) || event.altKey || event.shiftKey) return;
   if (event.isComposing || event.keyCode === 229) return;
   if (event.key.toLowerCase() !== "k") return;
@@ -333,6 +348,17 @@ watch(
               <small>{{ t("云端游戏管理器") }}</small>
             </span>
           </router-link>
+
+          <button
+            type="button"
+            class="mobile-nav-toggle"
+            :aria-label="t('打开导航菜单')"
+            aria-controls="rmo-mobile-nav"
+            :aria-expanded="mobileNavOpen"
+            @click="openMobileNav"
+          >
+            <el-icon :size="20"><Menu /></el-icon>
+          </button>
 
           <div class="nav-wrap">
             <button
@@ -499,6 +525,75 @@ watch(
         </div>
       </header>
 
+      <div v-if="mobileNavOpen" class="mobile-nav-overlay" @click.self="mobileNavOpen = false">
+        <nav id="rmo-mobile-nav" ref="mobileNavEl" class="mobile-nav-panel" :aria-label="t('主导航')">
+          <div class="mobile-nav-head">
+            <strong>RPG Maker Online</strong>
+            <button type="button" class="mobile-nav-close" :aria-label="t('关闭导航菜单')" @click="mobileNavOpen = false">
+              <el-icon :size="18"><Close /></el-icon>
+            </button>
+          </div>
+          <div class="mobile-nav-group">
+            <span class="mobile-nav-group-title">{{ t("玩家") }}</span>
+            <router-link to="/library" class="mobile-nav-link" @click="mobileNavOpen = false">
+              <el-icon><VideoPlay /></el-icon>
+              <span>{{ t("游戏库") }}</span>
+            </router-link>
+            <router-link to="/stats" class="mobile-nav-link" @click="mobileNavOpen = false">
+              <el-icon><TrendCharts /></el-icon>
+              <span>{{ t("游玩统计") }}</span>
+            </router-link>
+            <router-link
+              v-if="auth.user"
+              :to="`/users/${auth.user.id}`"
+              class="mobile-nav-link"
+              @click="mobileNavOpen = false"
+            >
+              <el-icon><UserFilled /></el-icon>
+              <span>{{ t("我的资料") }}</span>
+            </router-link>
+          </div>
+          <div v-if="auth.user?.role === 'admin'" class="mobile-nav-group">
+            <span class="mobile-nav-group-title">{{ t("管理") }}</span>
+            <router-link to="/admin/overview" class="mobile-nav-link" @click="mobileNavOpen = false">
+              <el-icon><DataAnalysis /></el-icon>
+              <span>{{ t("管理概览") }}</span>
+            </router-link>
+            <router-link to="/admin/tasks" class="mobile-nav-link" @click="mobileNavOpen = false">
+              <el-icon><Operation /></el-icon>
+              <span>{{ t("任务中心") }}</span>
+            </router-link>
+            <router-link to="/admin/events" class="mobile-nav-link" @click="mobileNavOpen = false">
+              <el-icon><Connection /></el-icon>
+              <span>{{ t("事件流") }}</span>
+            </router-link>
+            <router-link to="/admin/games" class="mobile-nav-link" @click="mobileNavOpen = false">
+              <el-icon><Setting /></el-icon>
+              <span>{{ t("游戏管理") }}</span>
+            </router-link>
+            <router-link to="/admin/storage" class="mobile-nav-link" @click="mobileNavOpen = false">
+              <el-icon><Coin /></el-icon>
+              <span>{{ t("存储后端") }}</span>
+            </router-link>
+            <router-link to="/admin/announcements" class="mobile-nav-link" @click="mobileNavOpen = false">
+              <el-icon><Bell /></el-icon>
+              <span>{{ t("公告管理") }}</span>
+            </router-link>
+            <router-link to="/admin/users" class="mobile-nav-link" @click="mobileNavOpen = false">
+              <el-icon><User /></el-icon>
+              <span>{{ t("用户管理") }}</span>
+            </router-link>
+            <router-link to="/admin/groups" class="mobile-nav-link" @click="mobileNavOpen = false">
+              <el-icon><UserFilled /></el-icon>
+              <span>{{ t("用户分组") }}</span>
+            </router-link>
+            <router-link to="/admin/audit" class="mobile-nav-link" @click="mobileNavOpen = false">
+              <el-icon><Document /></el-icon>
+              <span>{{ t("审计日志") }}</span>
+            </router-link>
+          </div>
+        </nav>
+      </div>
       <main id="rmo-main" ref="mainEl" class="main" tabindex="-1">
         <div v-if="visibleAnnouncements.length" class="announcement-stack">
           <div
