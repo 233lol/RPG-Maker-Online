@@ -6,6 +6,8 @@
 # 节点标识与令牌：必须与主程序管理端“存储后端 -> 远程存储节点”中填写的一致。
 node_id = "node-1"
 token = "change-me"
+# 可选：令牌轮换期间同时接受的旧令牌（每项一个，HTTP 认证与主程序反向连接均可兼容）
+# old_tokens = ["previous-token"]
 
 # 连接方式（listen 和 main_url 至少配置一个）：
 # 正向模式：主程序主动连接节点（HTTP/HTTPS）。配置 tls_cert 与 tls_key 后改用 https。

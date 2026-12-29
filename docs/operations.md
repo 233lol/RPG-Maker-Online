@@ -190,7 +190,7 @@ RMO 的数据库迁移是**只向前、不可逆**的：新版本启动时会把
 ## 运维与日志监控
 
 - **日志**：使用 `-log-format json` 输出结构化日志（`-log-level` 控制级别），API/页面/游戏启动请求默认记录 `request_id`、`surface`、`method`、`path`、`status`、`bytes`、`duration_ms`、`client_ip`，静态资源仅在出错或慢请求（≥2s）时记录；响应头带 `X-Request-ID`。systemd 下用 `journalctl -u rmo` 查看，Compose 下用 `docker compose logs -f rmo`。
-- **指标与健康检查**：配置 `-metrics-addr`（或 `RMO_METRICS_ADDR`）后，独立监听端口提供 Prometheus 文本格式的 `/metrics`（HTTP 请求计数/耗时/在途请求/5xx、构建信息、运行时间、goroutine/堆、数据库大小与用户数、最近备份与维护时间戳）以及 `/healthz`（存活）与 `/readyz`（数据库连通性）。`/metrics` 与 `pprof` 默认仅绑定本机地址，公网部署请勿直接暴露。
+- **指标与健康检查**：配置 `-metrics-addr`（或 `RMO_METRICS_ADDR`）后，独立监听端口提供 Prometheus 文本格式的 `/metrics`（HTTP 请求计数/耗时/在途请求/5xx、构建信息、运行时间、goroutine/堆、数据库大小与用户数、最近备份与维护时间戳、远程存储节点在线状态/延迟/打包缓存占用）以及 `/healthz`（存活）与 `/readyz`（数据库连通性）。`/metrics` 与 `pprof` 默认仅绑定本机地址，公网部署请勿直接暴露。
 - **配置与密钥**：生产环境推荐用 `-config /etc/rmo/rmo.toml`（或 `RMO_CONFIG`）保存非敏感配置，用 `/etc/rmo/rmo.env`（systemd `EnvironmentFile`）或 Compose `.env` 注入密码与密钥；配置文件与环境文件权限设为 `600`，并确保备份加密口令、`RMO_STORAGE_SECRETS_KEY`、S3 Secret Key 不进入版本库或日志。
 - **数据与备份**：数据目录（`rmo.db`、WAL 文件、`backups/`）需要可写并纳入备份；内置自动备份默认每 24 小时写入 `<data>/backups` 并保留 7 份，可配置 `-backup-encryption-key` 加密与 `-backup-s3-*` 异地上传。游戏目录以只读方式挂载/授权给服务进程即可，程序从不写入游戏目录。
 - **网络部署提示**：若通过局域网 IP 直接访问，`*.localhost` 无法从其他设备解析；请使用真实域名 + 泛域名解析，或在各客户端配置 hosts，或改用路径模式（`-game-routing=path`）。`RMO_PUBLIC_URL` 必须设置为玩家实际访问管理器的地址。

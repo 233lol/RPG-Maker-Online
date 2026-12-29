@@ -241,3 +241,79 @@ func TestRemoteNodePrimaryStorageReverseWrites(t *testing.T) {
 		t.Fatalf("deletePath over reverse: %v", err)
 	}
 }
+
+func TestRemoteNodeTokenRotationAndStatus(t *testing.T) {
+	s := newRemoteTestSetup(t, "forward", "auto")
+	// Node now accepts both the new token and the previous token.
+	s.agent.cfg.Token = "new-token"
+	s.agent.cfg.OldTokens = []string{"secret-token"}
+	// Existing backend still uses the old token: old_tokens keeps it working.
+	target, err := s.env.app.resolveRemoteTarget(s.backend)
+	if err != nil {
+		t.Fatal(err)
+	}
+	client, err := target.client(s.env.app)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := client.Info(context.Background()); err != nil {
+		t.Fatalf("old token should still work: %v", err)
+	}
+	// Update the backend to the new token and keep the old one on the hub side
+	// (also exercises old_tokens round-tripping through encrypted config).
+	rec, err := s.env.store.GetStorageBackend(s.backend)
+	if err != nil {
+		t.Fatal(err)
+	}
+	cfg, err := s.env.app.decodeBackendConfig(rec)
+	if err != nil {
+		t.Fatal(err)
+	}
+	cfg.Token = "new-token"
+	cfg.OldTokens = []string{"secret-token"}
+	encoded, err := s.env.app.encodeBackendConfig(cfg)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := s.env.store.UpdateStorageBackend(rec.ID, rec.Name, rec.Kind, rec.Enabled, encoded); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.env.app.reloadBackends(); err != nil {
+		t.Fatal(err)
+	}
+	target, err = s.env.app.resolveRemoteTarget(s.backend)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(target.cfg.OldTokens) != 1 || target.cfg.OldTokens[0] != "secret-token" {
+		t.Fatalf("decoded old tokens = %+v", target.cfg.OldTokens)
+	}
+	if _, ok := s.env.app.nodeHub.matchBackend("node-test", "secret-token"); !ok {
+		t.Fatalf("hub should accept old token during rotation")
+	}
+	if _, ok := s.env.app.nodeHub.matchBackend("node-test", "wrong-token"); ok {
+		t.Fatalf("hub accepted invalid token")
+	}
+	res := s.env.request(http.MethodGet, "localhost", "/api/v1/admin/overview", nil, []*http.Cookie{s.env.cookie}, nil)
+	if res.StatusCode != 200 {
+		t.Fatalf("overview status=%d body=%s", res.StatusCode, readBody(t, res))
+	}
+	var overview struct {
+		RemoteNodes []RemoteNodeStatus `json:"remote_nodes"`
+	}
+	if err := json.NewDecoder(res.Body).Decode(&overview); err != nil {
+		t.Fatal(err)
+	}
+	res.Body.Close()
+	if len(overview.RemoteNodes) != 1 || !overview.RemoteNodes[0].Online || overview.RemoteNodes[0].NodeID != "node-test" {
+		t.Fatalf("remote node overview = %+v", overview.RemoteNodes)
+	}
+	if overview.RemoteNodes[0].CacheMaxBytes == 0 || overview.RemoteNodes[0].LatencyMs <= 0 {
+		t.Fatalf("remote node probe details = %+v", overview.RemoteNodes[0])
+	}
+	var metrics strings.Builder
+	s.env.app.writeMetrics(&metrics)
+	if !strings.Contains(metrics.String(), "rmo_remote_nodes_online 1") || !strings.Contains(metrics.String(), "rmo_remote_node_cache_max_bytes") {
+		t.Fatalf("metrics missing remote node data: %s", metrics.String())
+	}
+}

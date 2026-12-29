@@ -186,6 +186,41 @@ func (a *App) writeMetrics(b *strings.Builder) {
 
 	prometheusMetricHeader(b, "rmo_maintenance_last_success_timestamp_seconds", "Unix timestamp of the last completed maintenance pass.", "gauge")
 	fmt.Fprintf(b, "rmo_maintenance_last_success_timestamp_seconds %d\n", a.lastMaintenanceSuccess.Load())
+
+	if a.store != nil {
+		nodes := a.remoteNodeStatuses(false)
+		online := 0
+		for _, n := range nodes {
+			if n.Online {
+				online++
+			}
+		}
+		prometheusMetricHeader(b, "rmo_remote_nodes_total", "Configured remote storage nodes.", "gauge")
+		fmt.Fprintf(b, "rmo_remote_nodes_total %d\n", len(nodes))
+		prometheusMetricHeader(b, "rmo_remote_nodes_online", "Remote storage nodes currently online.", "gauge")
+		fmt.Fprintf(b, "rmo_remote_nodes_online %d\n", online)
+		prometheusMetricHeader(b, "rmo_remote_node_online", "Remote storage node reachability (1 online, 0 offline).", "gauge")
+		prometheusMetricHeader(b, "rmo_remote_node_latency_seconds", "Last measured remote node Info latency.", "gauge")
+		prometheusMetricHeader(b, "rmo_remote_node_cache_bytes", "Remote node pack cache bytes.", "gauge")
+		prometheusMetricHeader(b, "rmo_remote_node_cache_max_bytes", "Remote node pack cache capacity bytes.", "gauge")
+		prometheusMetricHeader(b, "rmo_remote_node_cache_files", "Remote node pack cache file count.", "gauge")
+		for _, n := range nodes {
+			up := 0
+			if n.Online {
+				up = 1
+			}
+			fmt.Fprintf(b, "rmo_remote_node_online{backend_id=%q,node_id=%q,name=%q} %d\n",
+				strconv.FormatInt(n.BackendID, 10), n.NodeID, n.Name, up)
+			fmt.Fprintf(b, "rmo_remote_node_latency_seconds{backend_id=%q,node_id=%q,name=%q} %.6f\n",
+				strconv.FormatInt(n.BackendID, 10), n.NodeID, n.Name, n.LatencyMs/1000)
+			fmt.Fprintf(b, "rmo_remote_node_cache_bytes{backend_id=%q,node_id=%q,name=%q} %d\n",
+				strconv.FormatInt(n.BackendID, 10), n.NodeID, n.Name, n.CacheBytes)
+			fmt.Fprintf(b, "rmo_remote_node_cache_max_bytes{backend_id=%q,node_id=%q,name=%q} %d\n",
+				strconv.FormatInt(n.BackendID, 10), n.NodeID, n.Name, n.CacheMaxBytes)
+			fmt.Fprintf(b, "rmo_remote_node_cache_files{backend_id=%q,node_id=%q,name=%q} %d\n",
+				strconv.FormatInt(n.BackendID, 10), n.NodeID, n.Name, n.CacheFiles)
+		}
+	}
 }
 
 func (a *App) handleMetrics(w http.ResponseWriter, r *http.Request) {

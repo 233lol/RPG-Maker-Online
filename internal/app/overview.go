@@ -39,6 +39,7 @@ type AdminOverview struct {
 	ArchiveUploadJobs     []ArchiveUploadJob `json:"archive_upload_jobs,omitempty"`
 	Disk                  *DiskStatus        `json:"disk,omitempty"`
 	Health                *OverviewHealth    `json:"health,omitempty"`
+	RemoteNodes           []RemoteNodeStatus `json:"remote_nodes,omitempty"`
 }
 
 // OverviewHealth summarizes the latest recorded storage health checks.
@@ -212,6 +213,7 @@ func (a *App) handleAdminOverview(w http.ResponseWriter, r *http.Request) {
 	overview.ArchiveUploadJobs = a.recentArchiveUploadJobs(10)
 	backupStatus := a.backupStatusView()
 	overview.Backup = &backupStatus
+	overview.RemoteNodes = a.remoteNodeStatuses(false)
 	diskStatus := a.diskStatus()
 	overview.Disk = &diskStatus
 	writeJSON(w, 200, overview)

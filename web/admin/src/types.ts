@@ -344,6 +344,25 @@ export interface DiskStatus {
   low: boolean;
 }
 
+export interface RemoteNodeStatus {
+  backend_id: number;
+  name: string;
+  node_id: string;
+  enabled: boolean;
+  online: boolean;
+  connect_mode?: string;
+  pack_mode?: string;
+  reverse_online: boolean;
+  reverse_connected_at?: number;
+  latency_ms?: number;
+  last_checked_at?: number;
+  last_error?: string;
+  version?: string;
+  cache_files?: number;
+  cache_bytes?: number;
+  cache_max_bytes?: number;
+}
+
 export interface AdminOverview {
   users: number;
   admins: number;
@@ -378,6 +397,7 @@ export interface AdminOverview {
   archive_upload_jobs?: ArchiveUploadJob[];
   disk?: DiskStatus;
   health?: OverviewHealth;
+  remote_nodes?: RemoteNodeStatus[];
 }
 
 export interface TrashGame {
@@ -946,6 +966,7 @@ export interface StorageBackendView {
   proxy?: string;
   tls_insecure_skip_verify?: boolean;
   has_token?: boolean;
+  old_tokens_count?: number;
   reverse_online?: boolean;
   reverse_connected_at?: number;
   game_count: number;
@@ -976,6 +997,7 @@ export interface StorageBackendInput {
   root_path?: string;
   node_id?: string;
   token?: string;
+  old_tokens?: string[];
   root?: string;
   connect_mode?: string;
   pack_mode?: string;

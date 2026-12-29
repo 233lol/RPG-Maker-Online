@@ -12,33 +12,34 @@ import (
 )
 
 type storageBackendInput struct {
-	Name          string `json:"name"`
-	Kind          string `json:"kind"`
-	Enabled       *bool  `json:"enabled"`
-	Endpoint      string `json:"endpoint"`
-	Region        string `json:"region"`
-	Bucket        string `json:"bucket"`
-	Prefix        string `json:"prefix"`
-	AccessKey     string `json:"access_key"`
-	SecretKey     string `json:"secret_key"`
-	PathStyle     *bool  `json:"path_style"`
-	ArchiveDirect *bool  `json:"archive_direct"`
-	Host          string `json:"host"`
-	Port          int    `json:"port"`
-	Share         string `json:"share"`
-	BasePath      string `json:"base_path"`
-	Username      string `json:"username"`
-	Password      string `json:"password"`
-	Domain        string `json:"domain"`
-	PackLocalTemp *bool  `json:"pack_local_temp"`
-	RootPath      string `json:"root_path"`
-	NodeID        string `json:"node_id"`
-	Token         string `json:"token"`
-	Root          string `json:"root"`
-	ConnectMode   string `json:"connect_mode"`
-	PackMode      string `json:"pack_mode"`
-	Proxy         string `json:"proxy"`
-	TLSInsecure   *bool  `json:"tls_insecure_skip_verify"`
+	Name          string    `json:"name"`
+	Kind          string    `json:"kind"`
+	Enabled       *bool     `json:"enabled"`
+	Endpoint      string    `json:"endpoint"`
+	Region        string    `json:"region"`
+	Bucket        string    `json:"bucket"`
+	Prefix        string    `json:"prefix"`
+	AccessKey     string    `json:"access_key"`
+	SecretKey     string    `json:"secret_key"`
+	PathStyle     *bool     `json:"path_style"`
+	ArchiveDirect *bool     `json:"archive_direct"`
+	Host          string    `json:"host"`
+	Port          int       `json:"port"`
+	Share         string    `json:"share"`
+	BasePath      string    `json:"base_path"`
+	Username      string    `json:"username"`
+	Password      string    `json:"password"`
+	Domain        string    `json:"domain"`
+	PackLocalTemp *bool     `json:"pack_local_temp"`
+	RootPath      string    `json:"root_path"`
+	NodeID        string    `json:"node_id"`
+	Token         string    `json:"token"`
+	OldTokens     *[]string `json:"old_tokens"`
+	Root          string    `json:"root"`
+	ConnectMode   string    `json:"connect_mode"`
+	PackMode      string    `json:"pack_mode"`
+	Proxy         string    `json:"proxy"`
+	TLSInsecure   *bool     `json:"tls_insecure_skip_verify"`
 }
 
 func (in storageBackendInput) applyTo(base StorageBackendConfig, kind string) StorageBackendConfig {
@@ -86,6 +87,9 @@ func (in storageBackendInput) applyTo(base StorageBackendConfig, kind string) St
 		cfg.NodeID = in.NodeID
 		if strings.TrimSpace(in.Token) != "" {
 			cfg.Token = in.Token
+		}
+		if in.OldTokens != nil {
+			cfg.OldTokens = append([]string(nil), (*in.OldTokens)...)
 		}
 		cfg.Endpoint = in.Endpoint
 		cfg.Root = in.Root

@@ -33,6 +33,7 @@ const form = reactive({
   root_path: "",
   node_id: "",
   token: "",
+  old_tokens: "",
   root: "",
   connect_mode: "auto",
   pack_mode: "auto",
@@ -70,6 +71,7 @@ watch(visible, (open) => {
       root_path: "",
       node_id: "",
       token: "",
+      old_tokens: "",
       root: "",
       connect_mode: "auto",
       pack_mode: "auto",
@@ -102,6 +104,7 @@ watch(visible, (open) => {
     root_path: row.root_path || "",
     node_id: row.node_id || "",
     token: "",
+    old_tokens: "",
     root: row.root || "",
     connect_mode: row.connect_mode || "auto",
     pack_mode: row.pack_mode || "auto",
@@ -121,6 +124,12 @@ function buildInput(): StorageBackendInput {
   } else if (form.kind === "remote") {
     body.node_id = form.node_id.trim();
     body.token = form.token;
+    if (form.old_tokens.trim()) {
+      body.old_tokens = form.old_tokens
+        .split(/\r?\n/)
+        .map((line) => line.trim())
+        .filter(Boolean);
+    }
     body.endpoint = form.endpoint.trim();
     body.root = form.root.trim();
     body.connect_mode = form.connect_mode;
@@ -250,6 +259,18 @@ async function saveBackend() {
             autocomplete="new-password"
             :placeholder="backend?.has_token && editingId ? t('已保存，留空表示保持不变') : ''"
           />
+        </el-form-item>
+        <el-form-item :label="t('旧令牌（轮换期间兼容，每行一个）')">
+          <el-input
+            v-model="form.old_tokens"
+            type="textarea"
+            :rows="2"
+            autocomplete="off"
+            :placeholder="t('可选；填写后会替换已保存的旧令牌，留空保持不变')"
+          />
+          <p v-if="backend?.old_tokens_count" class="form-hint">
+            {{ t("当前已保存 {n} 个旧令牌", { n: backend.old_tokens_count }) }}
+          </p>
         </el-form-item>
         <el-form-item :label="t('节点地址（主程序连后端）')">
           <el-input v-model="form.endpoint" :placeholder="t('http://192.168.1.5:9443 或 https://...')" />

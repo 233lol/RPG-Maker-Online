@@ -2,7 +2,6 @@ package app
 
 import (
 	"context"
-	"crypto/subtle"
 	"encoding/json"
 	"io"
 	"net/http"
@@ -56,11 +55,16 @@ func (h *nodeHub) matchBackend(nodeID, token string) (*backendRuntime, bool) {
 		if !rt.rec.Enabled || rt.cfg.NodeID != nodeID {
 			continue
 		}
-		want := rt.cfg.Token
-		if want == "" || len(token) != len(want) {
-			continue
+		matched := constantTimeTokenEqual(token, rt.cfg.Token)
+		if !matched {
+			for _, old := range rt.cfg.OldTokens {
+				if constantTimeTokenEqual(token, old) {
+					matched = true
+					break
+				}
+			}
 		}
-		if subtle.ConstantTimeCompare([]byte(token), []byte(want)) != 1 {
+		if !matched {
 			continue
 		}
 		return rt, true

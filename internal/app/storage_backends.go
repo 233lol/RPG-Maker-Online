@@ -68,13 +68,14 @@ type StorageBackendConfig struct {
 	RootPath string `json:"root_path,omitempty"`
 
 	// Remote storage node (rmo node serve)
-	NodeID                string `json:"node_id,omitempty"`
-	Token                 string `json:"token,omitempty"`
-	Root                  string `json:"root,omitempty"`
-	ConnectMode           string `json:"connect_mode,omitempty"`
-	PackMode              string `json:"pack_mode,omitempty"`
-	Proxy                 string `json:"proxy,omitempty"`
-	TLSInsecureSkipVerify bool   `json:"tls_insecure_skip_verify,omitempty"`
+	NodeID                string   `json:"node_id,omitempty"`
+	Token                 string   `json:"token,omitempty"`
+	OldTokens             []string `json:"old_tokens,omitempty"`
+	Root                  string   `json:"root,omitempty"`
+	ConnectMode           string   `json:"connect_mode,omitempty"`
+	PackMode              string   `json:"pack_mode,omitempty"`
+	Proxy                 string   `json:"proxy,omitempty"`
+	TLSInsecureSkipVerify bool     `json:"tls_insecure_skip_verify,omitempty"`
 }
 
 func (c StorageBackendConfig) usesPathStyle() bool {
@@ -94,41 +95,42 @@ func effectiveBackendBool(v *bool, fallback bool) bool {
 
 // StorageBackendView is the admin-facing view; secrets are never returned.
 type StorageBackendView struct {
-	ID            int64  `json:"id"`
-	Name          string `json:"name"`
-	Kind          string `json:"kind"`
-	Enabled       bool   `json:"enabled"`
-	Endpoint      string `json:"endpoint,omitempty"`
-	Region        string `json:"region,omitempty"`
-	Bucket        string `json:"bucket,omitempty"`
-	Prefix        string `json:"prefix,omitempty"`
-	AccessKey     string `json:"access_key,omitempty"`
-	PathStyle     bool   `json:"path_style"`
-	ArchiveDirect bool   `json:"archive_direct"`
-	HasSecretKey  bool   `json:"has_secret_key,omitempty"`
-	Host          string `json:"host,omitempty"`
-	Port          int    `json:"port,omitempty"`
-	Share         string `json:"share,omitempty"`
-	BasePath      string `json:"base_path,omitempty"`
-	Username      string `json:"username,omitempty"`
-	Domain        string `json:"domain,omitempty"`
-	PackLocalTemp bool   `json:"pack_local_temp"`
-	HasPassword   bool   `json:"has_password,omitempty"`
-	RootPath      string `json:"root_path,omitempty"`
-	NodeID        string `json:"node_id,omitempty"`
-	Root          string `json:"root,omitempty"`
-	ConnectMode   string `json:"connect_mode,omitempty"`
-	PackMode      string `json:"pack_mode,omitempty"`
-	Proxy         string `json:"proxy,omitempty"`
-	HasToken      bool   `json:"has_token,omitempty"`
-	TLSInsecure   bool   `json:"tls_insecure_skip_verify,omitempty"`
-	ReverseOnline bool   `json:"reverse_online,omitempty"`
-	ReverseSince  int64  `json:"reverse_connected_at,omitempty"`
-	IsDefault     bool   `json:"is_default,omitempty"`
-	IsPrimary     bool   `json:"is_primary,omitempty"`
-	GameCount     int    `json:"game_count"`
-	CreatedAt     int64  `json:"created_at"`
-	UpdatedAt     int64  `json:"updated_at"`
+	ID             int64  `json:"id"`
+	Name           string `json:"name"`
+	Kind           string `json:"kind"`
+	Enabled        bool   `json:"enabled"`
+	Endpoint       string `json:"endpoint,omitempty"`
+	Region         string `json:"region,omitempty"`
+	Bucket         string `json:"bucket,omitempty"`
+	Prefix         string `json:"prefix,omitempty"`
+	AccessKey      string `json:"access_key,omitempty"`
+	PathStyle      bool   `json:"path_style"`
+	ArchiveDirect  bool   `json:"archive_direct"`
+	HasSecretKey   bool   `json:"has_secret_key,omitempty"`
+	Host           string `json:"host,omitempty"`
+	Port           int    `json:"port,omitempty"`
+	Share          string `json:"share,omitempty"`
+	BasePath       string `json:"base_path,omitempty"`
+	Username       string `json:"username,omitempty"`
+	Domain         string `json:"domain,omitempty"`
+	PackLocalTemp  bool   `json:"pack_local_temp"`
+	HasPassword    bool   `json:"has_password,omitempty"`
+	RootPath       string `json:"root_path,omitempty"`
+	NodeID         string `json:"node_id,omitempty"`
+	Root           string `json:"root,omitempty"`
+	ConnectMode    string `json:"connect_mode,omitempty"`
+	PackMode       string `json:"pack_mode,omitempty"`
+	Proxy          string `json:"proxy,omitempty"`
+	HasToken       bool   `json:"has_token,omitempty"`
+	TLSInsecure    bool   `json:"tls_insecure_skip_verify,omitempty"`
+	OldTokensCount int    `json:"old_tokens_count,omitempty"`
+	ReverseOnline  bool   `json:"reverse_online,omitempty"`
+	ReverseSince   int64  `json:"reverse_connected_at,omitempty"`
+	IsDefault      bool   `json:"is_default,omitempty"`
+	IsPrimary      bool   `json:"is_primary,omitempty"`
+	GameCount      int    `json:"game_count"`
+	CreatedAt      int64  `json:"created_at"`
+	UpdatedAt      int64  `json:"updated_at"`
 }
 
 type s3Target struct {
@@ -236,6 +238,20 @@ func (c StorageBackendConfig) normalize(kind string) (StorageBackendConfig, erro
 		if c.Token == "" {
 			return c, errors.New("节点令牌不能为空")
 		}
+		seenOld := map[string]bool{c.Token: true}
+		oldTokens := make([]string, 0, len(c.OldTokens))
+		for _, tok := range c.OldTokens {
+			tok = strings.TrimSpace(tok)
+			if tok == "" || seenOld[tok] {
+				continue
+			}
+			seenOld[tok] = true
+			oldTokens = append(oldTokens, tok)
+			if len(oldTokens) >= 8 {
+				break
+			}
+		}
+		c.OldTokens = oldTokens
 		c.Endpoint = strings.TrimRight(strings.TrimSpace(c.Endpoint), "/")
 		if c.Endpoint != "" {
 			u, err := url.Parse(c.Endpoint)
@@ -315,6 +331,20 @@ func (a *App) encodeBackendConfig(cfg StorageBackendConfig) (string, error) {
 		}
 		stored.Token = enc
 	}
+	if len(stored.OldTokens) > 0 {
+		encrypted := make([]string, 0, len(stored.OldTokens))
+		for _, tok := range stored.OldTokens {
+			if tok == "" {
+				continue
+			}
+			enc, err := a.secretCipher.encrypt(tok)
+			if err != nil {
+				return "", err
+			}
+			encrypted = append(encrypted, enc)
+		}
+		stored.OldTokens = encrypted
+	}
 	b, err := json.Marshal(stored)
 	if err != nil {
 		return "", err
@@ -350,6 +380,20 @@ func (a *App) decodeBackendConfig(rec StorageBackendRecord) (StorageBackendConfi
 		}
 		cfg.Token = plain
 	}
+	if len(cfg.OldTokens) > 0 {
+		plainOld := make([]string, 0, len(cfg.OldTokens))
+		for _, enc := range cfg.OldTokens {
+			if enc == "" {
+				continue
+			}
+			plain, err := a.secretCipher.decrypt(enc)
+			if err != nil {
+				return cfg, err
+			}
+			plainOld = append(plainOld, plain)
+		}
+		cfg.OldTokens = plainOld
+	}
 	return cfg, nil
 }
 
@@ -380,6 +424,7 @@ func (a *App) backendView(rec StorageBackendRecord, cfg StorageBackendConfig, co
 		v.PackMode = cfg.PackMode
 		v.Proxy = cfg.Proxy
 		v.HasToken = cfg.Token != ""
+		v.OldTokensCount = len(cfg.OldTokens)
 		v.TLSInsecure = cfg.TLSInsecureSkipVerify
 		if a.nodeHub != nil {
 			if since, _, ok := a.nodeHub.sessionStatus(cfg.NodeID); ok {

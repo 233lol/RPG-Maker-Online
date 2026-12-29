@@ -39,6 +39,7 @@ import (
 type nodeAgentConfig struct {
 	NodeID        string            `toml:"node_id"`
 	Token         string            `toml:"token"`
+	OldTokens     []string          `toml:"old_tokens"`
 	Listen        string            `toml:"listen"`
 	TLSCert       string            `toml:"tls_cert"`
 	TLSKey        string            `toml:"tls_key"`
@@ -64,6 +65,17 @@ func loadNodeAgentConfig(path string) (nodeAgentConfig, error) {
 	base := filepath.Dir(path)
 	cfg.NodeID = strings.TrimSpace(cfg.NodeID)
 	cfg.Token = strings.TrimSpace(cfg.Token)
+	seenTokens := map[string]bool{}
+	nextOld := []string{}
+	for _, tok := range cfg.OldTokens {
+		tok = strings.TrimSpace(tok)
+		if tok == "" || tok == cfg.Token || seenTokens[tok] {
+			continue
+		}
+		seenTokens[tok] = true
+		nextOld = append(nextOld, tok)
+	}
+	cfg.OldTokens = nextOld
 	cfg.Listen = strings.TrimSpace(cfg.Listen)
 	cfg.MainURL = strings.TrimSpace(cfg.MainURL)
 	cfg.Proxy = strings.TrimSpace(cfg.Proxy)
@@ -423,7 +435,11 @@ func nodeMovePath(rootPath, from, to string) error {
 func (a *nodeAgent) Unary(ctx context.Context, method string, params json.RawMessage) (any, error) {
 	switch method {
 	case nodeproto.MethodInfo:
-		return nodeproto.Info{NodeID: a.cfg.NodeID, Version: currentBuildInfo().Version, Roots: a.rootList}, nil
+		files, bytes := a.packCacheUsage()
+		return nodeproto.Info{
+			NodeID: a.cfg.NodeID, Version: currentBuildInfo().Version, Roots: a.rootList,
+			CacheFiles: files, CacheBytes: bytes, CacheMaxBytes: int64(a.cfg.CacheMaxMB) << 20,
+		}, nil
 	case nodeproto.MethodList:
 		var p nodeproto.ListParams
 		if err := json.Unmarshal(params, &p); err != nil {
@@ -608,6 +624,44 @@ func (a *nodeAgent) Stream(ctx context.Context, method string, params json.RawMe
 	}
 }
 
+func constantTimeTokenEqual(got, want string) bool {
+	if want == "" || len(got) != len(want) {
+		return false
+	}
+	return subtle.ConstantTimeCompare([]byte(got), []byte(want)) == 1
+}
+
+func (a *nodeAgent) tokenAccepted(token string) bool {
+	if constantTimeTokenEqual(token, a.cfg.Token) {
+		return true
+	}
+	for _, old := range a.cfg.OldTokens {
+		if constantTimeTokenEqual(token, old) {
+			return true
+		}
+	}
+	return false
+}
+
+func (a *nodeAgent) packCacheUsage() (int, int64) {
+	entries, err := os.ReadDir(a.cfg.CacheDir)
+	if err != nil {
+		return 0, 0
+	}
+	files := 0
+	var total int64
+	for _, e := range entries {
+		if e.IsDir() || strings.HasPrefix(e.Name(), ".") {
+			continue
+		}
+		if info, err := e.Info(); err == nil && info.Mode().IsRegular() {
+			files++
+			total += info.Size()
+		}
+	}
+	return files, total
+}
+
 // authHTTP checks the shared bearer token on the forward HTTP API.
 func (a *nodeAgent) authHTTP(r *http.Request) bool {
 	auth := strings.TrimSpace(r.Header.Get("Authorization"))
@@ -616,10 +670,7 @@ func (a *nodeAgent) authHTTP(r *http.Request) bool {
 		return false
 	}
 	token := strings.TrimSpace(auth[len(prefix):])
-	if len(token) != len(a.cfg.Token) {
-		return false
-	}
-	return subtle.ConstantTimeCompare([]byte(token), []byte(a.cfg.Token)) == 1
+	return a.tokenAccepted(token)
 }
 
 func (a *nodeAgent) httpHandler() http.Handler {

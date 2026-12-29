@@ -382,6 +382,48 @@ async function verifyBackup() {
         </div>
       </section>
 
+      <section v-if="overview.remote_nodes?.length" class="panel table-panel remote-nodes-card">
+        <div class="section-head">
+          <div>
+            <h2>{{ t("远程存储节点") }}</h2>
+            <p>{{ t("节点在线状态、延迟与打包缓存占用。") }}</p>
+          </div>
+        </div>
+        <el-table :data="overview.remote_nodes" style="width: 100%" size="small">
+          <el-table-column :label="t('名称')" min-width="140">
+            <template #default="{ row }">
+              <strong>{{ row.name }}</strong>
+              <div v-if="row.last_error && !row.online" class="node-error">{{ row.last_error }}</div>
+            </template>
+          </el-table-column>
+          <el-table-column prop="node_id" :label="t('节点 ID')" min-width="120" />
+          <el-table-column :label="t('状态')" width="96">
+            <template #default="{ row }">
+              <el-tag :type="!row.enabled ? 'info' : row.online ? 'success' : 'danger'" size="small" effect="plain">
+                {{ !row.enabled ? t("已停用") : row.online ? t("在线") : t("离线") }}
+              </el-tag>
+            </template>
+          </el-table-column>
+          <el-table-column :label="t('延迟')" width="90">
+            <template #default="{ row }">{{ row.latency_ms ? row.latency_ms.toFixed(1) + " ms" : "—" }}</template>
+          </el-table-column>
+          <el-table-column :label="t('打包缓存')" min-width="170">
+            <template #default="{ row }">
+              <template v-if="row.cache_max_bytes">
+                {{ formatBytes(row.cache_bytes || 0) }} / {{ formatBytes(row.cache_max_bytes) }}
+                <small class="node-cache-files">{{ t("{n} 个文件", { n: row.cache_files || 0 }) }}</small>
+              </template>
+              <template v-else>—</template>
+            </template>
+          </el-table-column>
+          <el-table-column :label="t('模式')" width="130">
+            <template #default="{ row }">
+              {{ row.connect_mode || "auto" }} / {{ row.pack_mode || "auto" }}
+            </template>
+          </el-table-column>
+        </el-table>
+      </section>
+
       <div class="overview-grid">
         <section class="panel table-panel">
           <div class="section-head">
@@ -764,5 +806,20 @@ async function verifyBackup() {
   .stat-card {
     align-items: center;
   }
+}
+
+.remote-nodes-card {
+  margin-bottom: 18px;
+}
+.node-error {
+  margin-top: 2px;
+  color: var(--danger-text);
+  font-size: 11.5px;
+  word-break: break-word;
+}
+.node-cache-files {
+  display: block;
+  color: var(--faint);
+  font-size: 11.5px;
 }
 </style>

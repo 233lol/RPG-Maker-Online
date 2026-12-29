@@ -70,9 +70,12 @@ type RootInfo struct {
 }
 
 type Info struct {
-	NodeID  string     `json:"node_id"`
-	Version string     `json:"version"`
-	Roots   []RootInfo `json:"roots"`
+	NodeID        string     `json:"node_id"`
+	Version       string     `json:"version"`
+	Roots         []RootInfo `json:"roots"`
+	CacheFiles    int        `json:"cache_files,omitempty"`
+	CacheBytes    int64      `json:"cache_bytes,omitempty"`
+	CacheMaxBytes int64      `json:"cache_max_bytes,omitempty"`
 }
 
 type Entry struct {
