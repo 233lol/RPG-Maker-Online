@@ -9,6 +9,7 @@ import {
   installAssetUrlRewrite,
   rewriteGameAssetHtml,
   rewriteGameAssetCss,
+  stripAssetVersion,
 } from "../src/url_base.ts";
 
 test("rewritePathModeCss prefixes root-absolute url() and @import references", () => {
@@ -520,6 +521,36 @@ test("versioned asset rewrite tags relative and root-absolute URLs", () => {
   assert.ok(html.includes(`/img/b.png?rmo_v=42 2x`));
   const css = rewriteGameAssetCss(`.a{background:url(../img/a.png)}`, "", "42");
   assert.equal(css, `.a{background:url(../img/a.png?rmo_v=42)}`);
+});
+
+test("versioned script URLs keep document.currentScript.src compatible", () => {
+  const prevWindow = (globalThis as any).window;
+  class FakeScript {
+    value = "";
+    get src() {
+      return this.value;
+    }
+    set src(v: string) {
+      this.value = v;
+    }
+  }
+  (globalThis as any).window = { HTMLScriptElement: FakeScript };
+  try {
+    installAssetUrlRewrite({ version: "42" });
+    const script = new FakeScript();
+    script.src = "/js/plugins/Example.js";
+    assert.equal(script.src, "/js/plugins/Example.js");
+    script.value = "http://game.local/js/plugins/Example.js?rmo_v=42";
+    assert.equal(script.src, "http://game.local/js/plugins/Example.js");
+    script.value = "http://game.local/js/plugins/Example.js?x=1&rmo_v=42#frag";
+    assert.equal(script.src, "http://game.local/js/plugins/Example.js?x=1#frag");
+  } finally {
+    if (prevWindow === undefined) delete (globalThis as any).window;
+    else (globalThis as any).window = prevWindow;
+  }
+  assert.equal(stripAssetVersion("js/a.js?rmo_v=42"), "js/a.js");
+  assert.equal(stripAssetVersion("js/a.js?rmo_v=42&x=1"), "js/a.js?x=1");
+  assert.equal(stripAssetVersion("js/a.js?x=1"), "js/a.js?x=1");
 });
 
 test("url_base handles whitespace, dot segments, srcset edge cases and HTML attribute boundaries", () => {

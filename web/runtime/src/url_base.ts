@@ -86,6 +86,20 @@ function withAssetVersion(suffix: string, version: string): string {
   return "?" + parts.join("&") + hash;
 }
 
+export function stripAssetVersion(raw: string): string {
+  if (!raw || !raw.includes("rmo_v=")) return raw;
+  const hi = raw.indexOf("#");
+  const hash = hi >= 0 ? raw.slice(hi) : "";
+  const beforeHash = hi >= 0 ? raw.slice(0, hi) : raw;
+  const qi = beforeHash.indexOf("?");
+  if (qi < 0) return raw;
+  const base = beforeHash.slice(0, qi);
+  const parts = beforeHash.slice(qi + 1).split("&");
+  const kept = parts.filter((part) => part && !/^rmo_v(?:=|$)/.test(part));
+  if (kept.length === parts.length) return raw;
+  return base + (kept.length ? "?" + kept.join("&") : "") + hash;
+}
+
 function rewriteAsset(raw: string, ctx: RewriteContext): string {
   if (!raw) return raw;
   const input = raw.replace(/^[\s\u0000-\u001f]+|[\s\u0000-\u001f]+$/g, "");
@@ -461,7 +475,13 @@ export function installAssetUrlRewrite(options: AssetUrlRewriteOptions = {}): vo
   } catch {
     /* ignore */
   }
-  const wrapSrcProperty = (globalName: string, protoName: string, prop: string, transform?: (v: string) => string) => {
+  const wrapSrcProperty = (
+    globalName: string,
+    protoName: string,
+    prop: string,
+    transform?: (v: string) => string,
+    readTransform?: (v: string) => string
+  ) => {
     try {
       const Ctor: any = (window as any)[globalName];
       const proto: any = Ctor && Ctor.prototype ? Ctor.prototype : (window as any)[protoName]?.prototype;
@@ -469,6 +489,13 @@ export function installAssetUrlRewrite(options: AssetUrlRewriteOptions = {}): vo
       const desc = Object.getOwnPropertyDescriptor(proto, prop);
       if (!desc || typeof desc.set !== "function" || typeof desc.get !== "function" || desc.configurable === false) return;
       if ((desc.set as any).__rmoPathBaseWrapped) return;
+      const origGet = desc.get;
+      const wrappedGet = readTransform
+        ? function (this: any) {
+            const value = origGet.call(this);
+            return typeof value === "string" ? readTransform(value) : value;
+          }
+        : origGet;
       const wrappedSet = function (this: any, value: any) {
         let next = value;
         try {
@@ -486,7 +513,7 @@ export function installAssetUrlRewrite(options: AssetUrlRewriteOptions = {}): vo
       Object.defineProperty(proto, prop, {
         configurable: desc.configurable,
         enumerable: desc.enumerable,
-        get: desc.get,
+        get: wrappedGet,
         set: wrappedSet,
       });
     } catch {
@@ -495,7 +522,7 @@ export function installAssetUrlRewrite(options: AssetUrlRewriteOptions = {}): vo
   };
   wrapSrcProperty("HTMLImageElement", "HTMLImageElement", "src");
   wrapSrcProperty("HTMLMediaElement", "HTMLMediaElement", "src");
-  wrapSrcProperty("HTMLScriptElement", "HTMLScriptElement", "src");
+  wrapSrcProperty("HTMLScriptElement", "HTMLScriptElement", "src", undefined, stripAssetVersion);
   wrapSrcProperty("HTMLSourceElement", "HTMLSourceElement", "src");
   wrapSrcProperty("HTMLIFrameElement", "HTMLIFrameElement", "src");
   wrapSrcProperty("HTMLInputElement", "HTMLInputElement", "src");
@@ -618,6 +645,26 @@ export function installAssetUrlRewrite(options: AssetUrlRewriteOptions = {}): vo
       };
       (wrappedSetAttribute as any).__rmoPathBaseWrapped = true;
       proto.setAttribute = wrappedSetAttribute;
+    }
+    if (proto && typeof proto.getAttribute === "function" && !proto.getAttribute.__rmoPathBaseWrapped) {
+      const origGetAttribute = proto.getAttribute;
+      const wrappedGetAttribute = function (this: any, name: any) {
+        const value = origGetAttribute.call(this, name);
+        try {
+          if (
+            typeof value === "string" &&
+            String(name || "").toLowerCase() === "src" &&
+            String(this.tagName || "").toUpperCase() === "SCRIPT"
+          ) {
+            return stripAssetVersion(value);
+          }
+        } catch {
+          /* keep original value */
+        }
+        return value;
+      };
+      (wrappedGetAttribute as any).__rmoPathBaseWrapped = true;
+      proto.getAttribute = wrappedGetAttribute;
     }
   } catch {
     /* ignore */
