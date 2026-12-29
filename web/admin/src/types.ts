@@ -68,6 +68,36 @@ export interface UserProfile {
   reviews: ProfileReview[];
 }
 
+export interface CollectionGame {
+  id: number;
+  name: string;
+  engine: string;
+  has_icon: boolean;
+  enabled: boolean;
+  favorite: boolean;
+  status: string;
+  playtime_seconds: number;
+}
+
+export interface GameCollection {
+  id: number;
+  user_id: number;
+  name: string;
+  description: string;
+  is_public: boolean;
+  created_at: number;
+  updated_at: number;
+  game_ids: number[];
+  games: CollectionGame[];
+}
+
+export interface GameCollectionBrief {
+  id: number;
+  name: string;
+  is_public: boolean;
+  has_game: boolean;
+}
+
 export interface UserGroup {
   id: number;
   name: string;
@@ -615,6 +645,7 @@ export interface GameGalleryImage {
 }
 
 export interface GameDetail {
+  collections?: GameCollectionBrief[];
   game: GameFull;
   localized_tags?: LocalizedTag[];
   source_page?: GameSourcePage | null;

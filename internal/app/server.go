@@ -654,6 +654,10 @@ func (a *App) routeAPI(w http.ResponseWriter, r *http.Request) {
 		a.handleUserProfile(w, r)
 		return
 	}
+	if p == "/api/v1/collections" || strings.HasPrefix(p, "/api/v1/collections/") {
+		a.handleCollections(w, r)
+		return
+	}
 	if strings.HasPrefix(p, "/api/v1/admin/") {
 		a.apiAdmin(w, r)
 		return

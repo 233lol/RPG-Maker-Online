@@ -1,10 +1,10 @@
 <script setup lang="ts">
 import { computed, onMounted, reactive, ref, watch } from "vue";
 import { useRoute, useRouter } from "vue-router";
-import { ElMessage } from "element-plus";
+import { ElMessage, ElMessageBox } from "element-plus";
 import { ArrowLeft, Refresh, Warning } from "@element-plus/icons-vue";
 import { api } from "../api";
-import type { GameDetail, GameMetadata, GameSourcePage, LocalizedTag, SaveDiffEntry, SaveDiffResponse, SaveSummary } from "../types";
+import type { GameCollectionBrief, GameDetail, GameMetadata, GameSourcePage, LocalizedTag, SaveDiffEntry, SaveDiffResponse, SaveSummary } from "../types";
 import { t } from "../i18n";
 import { formatBytes } from "../format";
 import { kindLabel } from "../save_labels";
@@ -146,6 +146,64 @@ async function toggleFavorite() {
     ElMessage.error(e?.message || t("操作失败"));
   } finally {
     favoriteBusy.value = false;
+  }
+}
+
+const collectionBusy = ref(false);
+
+async function toggleCollection(collectionId: number) {
+  if (!detail.value || collectionBusy.value) return;
+  const list = detail.value.collections || [];
+  const target = list.find((c: GameCollectionBrief) => c.id === collectionId);
+  if (!target) return;
+  collectionBusy.value = true;
+  try {
+    if (target.has_game) {
+      await api(`/collections/${collectionId}/games/${id}`, { method: "DELETE" });
+      target.has_game = false;
+    } else {
+      await api(`/collections/${collectionId}/games/${id}`, { method: "PUT" });
+      target.has_game = true;
+    }
+  } catch (e: any) {
+    ElMessage.error(e?.message || t("操作失败"));
+  } finally {
+    collectionBusy.value = false;
+  }
+}
+
+async function createCollectionWithGame() {
+  if (!detail.value || collectionBusy.value) return;
+  let name = "";
+  try {
+    const res = await ElMessageBox.prompt(t("请输入清单名称"), t("新建游戏清单"), {
+      confirmButtonText: t("创建"),
+      cancelButtonText: t("取消"),
+      inputValidator: (value: string) => (value && value.trim() ? true : t("清单名称不能为空")),
+    });
+    name = ((res as { value: string }).value || "").trim();
+  } catch {
+    return;
+  }
+  if (!name) return;
+  collectionBusy.value = true;
+  try {
+    const created = await api<{ collection: { id: number; name: string; is_public: boolean } }>("/collections", {
+      method: "POST",
+      body: { name, is_public: false },
+    });
+    await api(`/collections/${created.collection.id}/games/${id}`, { method: "PUT" });
+    if (detail.value) {
+      detail.value.collections = [
+        ...(detail.value.collections || []),
+        { id: created.collection.id, name: created.collection.name, is_public: created.collection.is_public, has_game: true },
+      ];
+    }
+    ElMessage.success(t("已加入清单"));
+  } catch (e: any) {
+    ElMessage.error(e?.message || t("操作失败"));
+  } finally {
+    collectionBusy.value = false;
   }
 }
 
@@ -432,11 +490,15 @@ function retryDiff() {
         :cover-stamp="coverStamp"
         :favorite-busy="favoriteBusy"
         :status-busy="statusBusy"
+        :collections="detail.collections"
+        :collection-busy="collectionBusy"
         @icon-error="iconFailed = true"
         @toggle-favorite="toggleFavorite"
         @set-status="setGameStatus"
         @edit="openEdit"
         @tag-click="openTagFilter"
+        @toggle-collection="toggleCollection"
+        @new-collection="createCollectionWithGame"
       />
 
       <div v-if="detail.source_page" class="detail-tabs panel" role="tablist" :aria-label="t('页面切换')">

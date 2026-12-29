@@ -1,10 +1,10 @@
 <script setup lang="ts">
 import { computed, onBeforeUnmount, onMounted, ref, watch } from "vue";
 import { useRoute, useRouter } from "vue-router";
-import { ElMessage } from "element-plus";
-import { Refresh, Search, Star, StarFilled, Setting, VideoPlay, Warning } from "@element-plus/icons-vue";
+import { ElMessage, ElMessageBox } from "element-plus";
+import { Refresh, Search, Star, StarFilled, Setting, VideoPlay, Warning, FolderOpened, Plus } from "@element-plus/icons-vue";
 import { api, auth } from "../api";
-import type { GameListResponse, GameSummary, LocalizedTag } from "../types";
+import type { GameCollection, GameListResponse, GameSummary, LocalizedTag } from "../types";
 import { gameStatusLabel } from "../game_status";
 import { locale, t } from "../i18n";
 import { formatBytes, formatDuration, formatTimeAgo } from "../format";
@@ -47,6 +47,12 @@ const GAME_PAGE_SIZE = 48;
 const visibleLimit = ref(GAME_PAGE_SIZE);
 const launchingId = ref<number | null>(null);
 const failedIcons = ref<Record<number, boolean>>({});
+const collections = ref<GameCollection[]>([]);
+const selectedCollectionId = ref<number | "">("");
+const collectionDialog = ref(false);
+const newCollectionName = ref("");
+const newCollectionDescription = ref("");
+const collectionBusy = ref(false);
 let loadSeq = 0;
 
 function currentQueryState() {
@@ -97,24 +103,120 @@ async function load(silent = false) {
   }
 }
 
-onMounted(() => void load());
+async function loadCollections() {
+  try {
+    const res = await api<{ collections: GameCollection[] }>("/collections");
+    collections.value = res.collections;
+    if (selectedCollectionId.value !== "" && !res.collections.some((c) => c.id === selectedCollectionId.value)) {
+      selectedCollectionId.value = "";
+    }
+  } catch {
+    /* collections are an optional overlay on the library */
+  }
+}
+
+onMounted(() => {
+  void load();
+  void loadCollections();
+});
+
+async function createCollection() {
+  const name = newCollectionName.value.trim();
+  if (!name) {
+    ElMessage.error(t("清单名称不能为空"));
+    return;
+  }
+  collectionBusy.value = true;
+  try {
+    await api("/collections", {
+      method: "POST",
+      body: { name, description: newCollectionDescription.value.trim(), is_public: false },
+    });
+    newCollectionName.value = "";
+    newCollectionDescription.value = "";
+    await loadCollections();
+    ElMessage.success(t("游戏清单已创建"));
+  } catch (e: any) {
+    ElMessage.error(e?.message || t("创建游戏清单失败"));
+  } finally {
+    collectionBusy.value = false;
+  }
+}
+
+async function renameCollection(c: GameCollection) {
+  try {
+    const res = await ElMessageBox.prompt(t("请输入新的清单名称"), t("重命名清单"), {
+      confirmButtonText: t("保存"),
+      cancelButtonText: t("取消"),
+      inputValue: c.name,
+      inputValidator: (value: string) => (value && value.trim() ? true : t("清单名称不能为空")),
+    });
+    const name = ((res as { value: string }).value || "").trim();
+    if (!name || name === c.name) return;
+    await api(`/collections/${c.id}`, { method: "PATCH", body: { name } });
+    await loadCollections();
+  } catch (e: any) {
+    if (e !== "cancel" && e !== "close") ElMessage.error(e?.message || t("操作失败"));
+  }
+}
+
+async function toggleCollectionPublic(c: GameCollection) {
+  try {
+    await api(`/collections/${c.id}`, { method: "PATCH", body: { is_public: !c.is_public } });
+    await loadCollections();
+  } catch (e: any) {
+    ElMessage.error(e?.message || t("操作失败"));
+  }
+}
+
+async function deleteCollection(c: GameCollection) {
+  try {
+    await ElMessageBox.confirm(t("确定删除清单“{name}”吗？", { name: c.name }), t("删除清单"), {
+      confirmButtonText: t("删除"),
+      cancelButtonText: t("取消"),
+      type: "warning",
+    });
+  } catch {
+    return;
+  }
+  try {
+    await api(`/collections/${c.id}`, { method: "DELETE" });
+    if (selectedCollectionId.value === c.id) selectedCollectionId.value = "";
+    await loadCollections();
+  } catch (e: any) {
+    ElMessage.error(e?.message || t("操作失败"));
+  }
+}
+
+function viewCollection(c: GameCollection) {
+  selectedCollectionId.value = c.id;
+  collectionDialog.value = false;
+}
 
 const refreshing = computed(() => loading.value && games.value.length > 0);
 
-const filtered = computed(() =>
-  filterAndSortGames(games.value, {
+const selectedCollection = computed(() =>
+  selectedCollectionId.value === "" ? null : collections.value.find((c) => c.id === selectedCollectionId.value) || null
+);
+
+const filtered = computed(() => {
+  const base = filterAndSortGames(games.value, {
     search: search.value,
     filter: filter.value,
     status: statusFilter.value,
     sort: sort.value,
     selectedTags: selectedTags.value,
-  })
-);
+  });
+  const active = selectedCollection.value;
+  if (!active) return base;
+  const ids = new Set(active.game_ids);
+  return base.filter((g) => ids.has(g.id));
+});
 
 const visibleFiltered = computed(() => filtered.value.slice(0, visibleLimit.value));
 const hasMoreGames = computed(() => filtered.value.length > visibleLimit.value);
 
-watch([search, filter, statusFilter, sort, selectedTags], () => {
+watch([search, filter, statusFilter, sort, selectedTags, selectedCollectionId], () => {
   visibleLimit.value = GAME_PAGE_SIZE;
 });
 watch(games, () => {
@@ -139,6 +241,7 @@ function resetFilters() {
   filter.value = "all";
   statusFilter.value = "";
   selectedTags.value = [];
+  selectedCollectionId.value = "";
   tagsExpanded.value = false;
 }
 
@@ -219,6 +322,10 @@ function initialOf(g: GameSummary): string {
         </p>
       </div>
       <div class="head-actions">
+        <el-button @click="collectionDialog = true">
+          <el-icon><FolderOpened /></el-icon>
+          <span>{{ t("游戏清单") }}</span>
+        </el-button>
         <el-button v-if="auth.user?.role === 'admin'" @click="router.push('/admin/games')">
           <el-icon><Setting /></el-icon>
           <span>{{ t("管理游戏") }}</span>
@@ -260,6 +367,17 @@ function initialOf(g: GameSummary): string {
         <el-option :label="t('已通关')" value="completed" />
         <el-option :label="t('搁置')" value="dropped" />
         <el-option :label="t('未标记')" value="none" />
+      </el-select>
+      <el-select
+        v-model="selectedCollectionId"
+        class="collection-select"
+        size="large"
+        style="width: 170px"
+        clearable
+        :placeholder="t('全部清单')"
+        :aria-label="t('按游戏清单筛选')"
+      >
+        <el-option v-for="c in collections" :key="c.id" :label="`${c.name} (${c.game_ids.length})`" :value="c.id" />
       </el-select>
       <el-select v-model="sort" class="sort-select" size="large" style="width: 150px" :aria-label="t('排序方式')">
         <el-option :label="t('最近游玩')" value="recent" />
@@ -498,6 +616,43 @@ function initialOf(g: GameSummary): string {
         {{ t("加载更多（剩余 {n} 个）", { n: filtered.length - visibleFiltered.length }) }}
       </el-button>
     </div>
+
+    <el-dialog v-model="collectionDialog" :title="t('管理游戏清单')" width="min(560px, 94vw)" append-to-body>
+      <div class="collection-create">
+        <el-input v-model="newCollectionName" maxlength="100" :placeholder="t('新清单名称')" :aria-label="t('新清单名称')" />
+        <el-input
+          v-model="newCollectionDescription"
+          maxlength="1000"
+          :placeholder="t('清单说明（可选）')"
+          :aria-label="t('清单说明（可选）')"
+        />
+        <el-button type="primary" :loading="collectionBusy" @click="createCollection">
+          <el-icon><Plus /></el-icon>
+          <span>{{ t("创建清单") }}</span>
+        </el-button>
+      </div>
+      <div v-if="!collections.length" class="collection-empty">{{ t("还没有游戏清单，先创建一个吧。") }}</div>
+      <ul v-else class="collection-list">
+        <li v-for="c in collections" :key="c.id" class="collection-row">
+          <div class="collection-info">
+            <strong>{{ c.name }}</strong>
+            <small>
+              {{ t("{n} 个游戏", { n: c.game_ids.length }) }}
+              <template v-if="c.description"> · {{ c.description }}</template>
+              <template v-if="c.is_public"> · {{ t("公开") }}</template>
+            </small>
+          </div>
+          <div class="collection-actions">
+            <el-button size="small" @click="viewCollection(c)">{{ t("查看") }}</el-button>
+            <el-button size="small" @click="renameCollection(c)">{{ t("重命名") }}</el-button>
+            <el-button size="small" @click="toggleCollectionPublic(c)">{{
+              c.is_public ? t("设为私有") : t("设为公开")
+            }}</el-button>
+            <el-button size="small" type="danger" plain @click="deleteCollection(c)">{{ t("删除") }}</el-button>
+          </div>
+        </li>
+      </ul>
+    </el-dialog>
   </div>
 </template>
 
@@ -1133,6 +1288,61 @@ function initialOf(g: GameSummary): string {
     width: 128px !important;
   }
   .game-grid {
+    grid-template-columns: 1fr;
+  }
+}
+
+.collection-create {
+  display: grid;
+  grid-template-columns: 1fr 1fr auto;
+  gap: 8px;
+  margin-bottom: 14px;
+}
+.collection-empty {
+  color: var(--muted);
+  font-size: 13px;
+  padding: 12px 0;
+}
+.collection-list {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+.collection-row {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  align-items: center;
+  justify-content: space-between;
+  padding: 10px 12px;
+  border: 1px solid var(--line);
+  border-radius: 10px;
+  background: var(--surface-1);
+}
+.collection-info {
+  min-width: 0;
+  flex: 1 1 180px;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+.collection-info small {
+  color: var(--muted);
+  font-size: 12px;
+}
+.collection-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+.collection-actions .el-button + .el-button {
+  margin-left: 0;
+}
+@media (max-width: 640px) {
+  .collection-create {
     grid-template-columns: 1fr;
   }
 }

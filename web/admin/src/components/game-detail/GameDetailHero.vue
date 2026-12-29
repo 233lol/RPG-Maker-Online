@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { computed, ref, watch } from "vue";
-import { ArrowDown, ArrowUp, Clock, Download, Edit, Files, Star, StarFilled, VideoPlay } from "@element-plus/icons-vue";
-import type { GameDetail } from "../../types";
+import { ArrowDown, ArrowUp, Check, Clock, Download, Edit, Files, Folder, Plus, Star, StarFilled, VideoPlay } from "@element-plus/icons-vue";
+import type { GameCollectionBrief, GameDetail } from "../../types";
 import { locale, t } from "../../i18n";
 import { formatBytes, formatDateTime, formatDuration } from "../../format";
 import { gameLocalizedTags, localizedTagName } from "../../tags";
@@ -14,6 +14,8 @@ const props = defineProps<{
   coverStamp: number;
   favoriteBusy?: boolean;
   statusBusy?: boolean;
+  collections?: GameCollectionBrief[];
+  collectionBusy?: boolean;
 }>();
 
 const emit = defineEmits<{
@@ -22,6 +24,8 @@ const emit = defineEmits<{
   (e: "set-status", status: string): void;
   (e: "edit"): void;
   (e: "tag-click", key: string): void;
+  (e: "toggle-collection", collectionId: number): void;
+  (e: "new-collection"): void;
 }>();
 
 const heroTags = computed(() => {
@@ -36,6 +40,18 @@ const totalBytes = computed(() => props.detail.saves_active_bytes ?? activeSaves
 
 function onStatusChange(status: string) {
   emit("set-status", status);
+}
+
+function onCollectionCommand(command: string, event?: Event) {
+  (event?.currentTarget as HTMLElement | null)?.closest("details")?.removeAttribute("open");
+  if (command === "new") {
+    emit("new-collection");
+    return;
+  }
+  if (command.startsWith("toggle:")) {
+    const id = Number(command.slice("toggle:".length));
+    if (Number.isFinite(id)) emit("toggle-collection", id);
+  }
 }
 
 const descExpanded = ref(false);
@@ -163,6 +179,31 @@ watch(
         >
           <el-option v-for="status in GAME_STATUS_OPTIONS" :key="status || 'none'" :value="status" :label="gameStatusLabel(status)" />
         </el-select>
+        <details class="collection-menu">
+          <summary class="collection-menu-trigger">
+            <el-icon><Folder /></el-icon>
+            <span>{{ t("加入清单") }}</span>
+          </summary>
+          <div class="collection-menu-list" role="menu">
+            <button
+              v-for="c in collections || []"
+              :key="c.id"
+              type="button"
+              class="collection-menu-item"
+              role="menuitem"
+              :disabled="collectionBusy"
+              @click="onCollectionCommand(`toggle:${c.id}`, $event)"
+            >
+              <el-icon><Check v-if="c.has_game" /></el-icon>
+              <span>{{ c.name }}</span>
+            </button>
+            <div v-if="!(collections || []).length" class="collection-menu-empty">{{ t("还没有游戏清单") }}</div>
+            <button type="button" class="collection-menu-item new" role="menuitem" :disabled="collectionBusy" @click="onCollectionCommand('new', $event)">
+              <el-icon><Plus /></el-icon>
+              <span>{{ t("新建清单并加入") }}</span>
+            </button>
+          </div>
+        </details>
         <el-button v-if="detail.is_admin" size="large" @click="emit('edit')">
           <el-icon><Edit /></el-icon>
           <span>{{ t("编辑信息") }}</span>
@@ -537,5 +578,78 @@ watch(
   .stat-card:last-child {
     grid-column: auto;
   }
+}
+
+.collection-menu {
+  position: relative;
+  display: inline-block;
+}
+.collection-menu-trigger {
+  list-style: none;
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  height: 40px;
+  padding: 0 16px;
+  border-radius: 6px;
+  border: 1px solid var(--el-border-color);
+  background: var(--el-bg-color);
+  color: var(--el-text-color-regular);
+  cursor: pointer;
+  font-size: 14px;
+  user-select: none;
+}
+.collection-menu-trigger::-webkit-details-marker {
+  display: none;
+}
+.collection-menu-trigger:hover {
+  border-color: var(--el-color-primary);
+  color: var(--el-color-primary);
+}
+.collection-menu-list {
+  position: absolute;
+  z-index: 20;
+  top: calc(100% + 6px);
+  left: 0;
+  min-width: 200px;
+  max-height: 280px;
+  overflow: auto;
+  padding: 6px;
+  border-radius: 10px;
+  border: 1px solid var(--line);
+  background: var(--surface-2, var(--surface-1));
+  box-shadow: 0 10px 28px rgba(0, 0, 0, 0.22);
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+.collection-menu-item {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  width: 100%;
+  padding: 8px 10px;
+  border: none;
+  border-radius: 6px;
+  background: transparent;
+  color: inherit;
+  font: inherit;
+  font-size: 13px;
+  text-align: left;
+  cursor: pointer;
+}
+.collection-menu-item:hover {
+  background: var(--surface-1);
+}
+.collection-menu-item.new {
+  border-top: 1px solid var(--line);
+  border-radius: 0 0 6px 6px;
+  margin-top: 4px;
+  padding-top: 10px;
+}
+.collection-menu-empty {
+  padding: 6px 10px;
+  color: var(--muted);
+  font-size: 12px;
 }
 </style>

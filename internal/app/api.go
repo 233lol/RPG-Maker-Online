@@ -410,8 +410,10 @@ func (a *App) handleGameRoot(w http.ResponseWriter, r *http.Request, id int64) {
 	if myReview == nil {
 		myReview, _ = a.store.GetUserReview(u.ID, id)
 	}
+	collectionBriefs, _ := a.store.UserCollectionBriefs(u.ID, id)
 	resp := map[string]any{
-		"game": gameOut, "favorite": st.Favorite, "last_played_at": st.LastPlayedAt, "play_count": st.PlayCount,
+		"collections": collectionBriefs,
+		"game":        gameOut, "favorite": st.Favorite, "last_played_at": st.LastPlayedAt, "play_count": st.PlayCount,
 		"playtime_seconds": st.PlaytimeSeconds,
 		"status":           st.Status, "status_updated_at": st.StatusUpdatedAt,
 		"saves": saveViews, "max_save_bytes": a.gameMaxSaveBytes(g), "is_admin": isAdmin,

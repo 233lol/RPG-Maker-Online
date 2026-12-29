@@ -85,6 +85,28 @@ var schemaMigrations = []schemaMigration{
 			)`,
 		})
 	}},
+	{Version: 8, Name: "game collections", Apply: func(s *Store, q sqlExecutor, pg bool) error {
+		return execMigrationStmts(q, pg, []string{
+			`CREATE TABLE IF NOT EXISTS game_collections (
+				id INTEGER PRIMARY KEY AUTOINCREMENT,
+				user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+				name TEXT NOT NULL,
+				description TEXT NOT NULL DEFAULT '',
+				is_public INTEGER NOT NULL DEFAULT 0,
+				created_at INTEGER NOT NULL,
+				updated_at INTEGER NOT NULL
+			)`,
+			`CREATE UNIQUE INDEX IF NOT EXISTS idx_game_collections_user_name ON game_collections(user_id, LOWER(name))`,
+			`CREATE INDEX IF NOT EXISTS idx_game_collections_user ON game_collections(user_id, updated_at DESC)`,
+			`CREATE TABLE IF NOT EXISTS game_collection_items (
+				collection_id INTEGER NOT NULL REFERENCES game_collections(id) ON DELETE CASCADE,
+				game_id INTEGER NOT NULL REFERENCES games(id) ON DELETE CASCADE,
+				added_at INTEGER NOT NULL,
+				PRIMARY KEY (collection_id, game_id)
+			)`,
+			`CREATE INDEX IF NOT EXISTS idx_game_collection_items_game ON game_collection_items(game_id)`,
+		})
+	}},
 }
 
 // execMigrationStmts runs schema statements in order, translating DDL for
