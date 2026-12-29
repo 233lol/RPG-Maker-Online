@@ -66,18 +66,24 @@ class IncomingMessage extends MiniEmitter {
   complete = true;
   aborted = false;
   readableEnded = false;
-  private body: Uint8Array = new Uint8Array(0);
-  private offset = 0;
+  private chunks: Uint8Array[] = [];
+  private pendingBytes = 0;
+  private consumed = 0;
   private encoding: string | null = null;
   private paused = false;
   private flowing = false;
-  private started = false;
+  private inputEnded = false;
 
   constructor(private init: { status: number; statusText?: string; headers?: any; body?: Uint8Array }) {
     super();
     this.statusCode = init.status;
     this.statusMessage = init.statusText || "";
-    this.body = init.body || new Uint8Array(0);
+    this.complete = false;
+    if (init.body && init.body.length) {
+      this.chunks.push(init.body);
+      this.pendingBytes = init.body.length;
+    }
+    if (init.body !== undefined) this.inputEnded = true;
     const hdrs: any = init.headers;
     if (hdrs && typeof hdrs.forEach === "function") {
       hdrs.forEach((value: string, key: string) => {
@@ -97,6 +103,26 @@ class IncomingMessage extends MiniEmitter {
     return out;
   }
 
+  _pushBody(chunk: Uint8Array) {
+    if (!chunk || !chunk.length || this.inputEnded) return;
+    this.chunks.push(chunk);
+    this.pendingBytes += chunk.length;
+    if (this.flowing && !this.paused && !this.aborted) this.pump();
+    else if (!this.flowing && this.listenerCount("readable") > 0) this.emit("readable");
+  }
+
+  _endBody() {
+    if (this.inputEnded) return;
+    this.inputEnded = true;
+    this.complete = true;
+    if (this.flowing && !this.aborted) this.pump();
+    else if (!this.flowing && this.pendingBytes === 0 && this.listenerCount("end") > 0) {
+      this.readableEnded = true;
+      this.emit("end");
+      this.emit("close");
+    }
+  }
+
   setEncoding(enc: string) {
     this.encoding = enc;
     return this;
@@ -106,6 +132,10 @@ class IncomingMessage extends MiniEmitter {
     if (event === "data") {
       this.flowing = true;
       queueMicrotask(() => this.pump());
+    } else if (event === "readable") {
+      queueMicrotask(() => {
+        if (this.pendingBytes > 0) this.emit("readable");
+      });
     }
     return this;
   }
@@ -122,16 +152,42 @@ class IncomingMessage extends MiniEmitter {
   isPaused() {
     return this.paused;
   }
-  read() {
-    if (this.offset >= this.body.length) return null;
-    const next = this.body.subarray(this.offset);
-    this.offset = this.body.length;
-    return this.encoding ? Buffer.from(next).toString(this.encoding as any) : Buffer.from(next);
+  private take(size?: number): Uint8Array {
+    const want = size === undefined || size < 0 ? this.pendingBytes : Math.min(Math.floor(size), this.pendingBytes);
+    if (want <= 0) return new Uint8Array(0);
+    const out = new Uint8Array(want);
+    let filled = 0;
+    while (filled < want && this.chunks.length) {
+      const head = this.chunks[0];
+      const n = Math.min(want - filled, head.length);
+      out.set(head.subarray(0, n), filled);
+      filled += n;
+      if (n === head.length) this.chunks.shift();
+      else this.chunks[0] = head.subarray(n);
+    }
+    this.pendingBytes -= filled;
+    this.consumed += filled;
+    return filled === want ? out : out.subarray(0, filled);
+  }
+  read(size?: number) {
+    const bytes = this.take(size);
+    if (!bytes.length) return null;
+    return this.encoding ? Buffer.from(bytes).toString(this.encoding as any) : Buffer.from(bytes);
   }
   pipe<T extends any>(dest: T): T {
-    this.on("data", (chunk: any) => (dest as any).write?.(chunk));
+    this.on("data", (chunk: any) => {
+      const ok = (dest as any).write?.(chunk);
+      if (ok === false) this.pause();
+    });
     this.on("end", () => (dest as any).end?.());
-    this.on("error", (err: Error) => (dest as any).destroy?.(err) ?? (dest as any).emit?.("error", err));
+    this.on("error", (err: Error) => {
+      if (typeof (dest as any).destroy === "function") (dest as any).destroy(err);
+      else (dest as any).emit?.("error", err);
+    });
+    if (dest && typeof (dest as any).on === "function") {
+      (dest as any).on("drain", () => this.resume());
+      (dest as any).on("error", (err: Error) => this.destroy(err));
+    }
     return dest;
   }
   destroy(err?: Error) {
@@ -142,17 +198,15 @@ class IncomingMessage extends MiniEmitter {
     return this;
   }
   private pump() {
-    if (!this.flowing || this.paused) return;
-    if (!this.started) {
-      this.started = true;
-      if (this.body.length > 0) {
-        const chunk = this.encoding ? Buffer.from(this.body).toString(this.encoding as any) : Buffer.from(this.body);
-        this.emit("data", chunk);
-      }
+    if (!this.flowing || this.paused || this.aborted) return;
+    if (this.pendingBytes > 0) {
+      const bytes = this.take();
+      const chunk = this.encoding ? Buffer.from(bytes).toString(this.encoding as any) : Buffer.from(bytes);
+      this.emit("data", chunk);
+      if (!this.flowing || this.paused || this.aborted) return;
     }
-    if (!this.readableEnded) {
+    if (this.inputEnded && this.pendingBytes === 0 && !this.readableEnded) {
       this.readableEnded = true;
-      this.offset = this.body.length;
       this.emit("end");
       this.emit("close");
     }
@@ -204,11 +258,21 @@ function parseRequestArgs(defaultProtocol: string, args: any[]) {
   }
   const protocol = String(options.protocol || defaultProtocol).replace(/^([a-z]+):?$/i, "$1:");
   let hostname = options.hostname || options.host || "localhost";
-  if (typeof hostname === "string" && hostname.includes(":") && !hostname.startsWith("[")) {
-    const idx = hostname.lastIndexOf(":");
-    if (/^\d+$/.test(hostname.slice(idx + 1))) {
-      if (!options.port) options.port = hostname.slice(idx + 1);
-      hostname = hostname.slice(0, idx);
+  if (typeof hostname === "string") {
+    if (hostname.startsWith("[")) {
+      const end = hostname.indexOf("]");
+      if (end >= 0) {
+        const rest = hostname.slice(end + 1);
+        if (!options.port && rest.startsWith(":")) options.port = rest.slice(1);
+        hostname = hostname.slice(1, end);
+      }
+    } else if (hostname.includes(":")) {
+      const firstColon = hostname.indexOf(":");
+      const lastColon = hostname.lastIndexOf(":");
+      if (firstColon === lastColon && /^\d+$/.test(hostname.slice(lastColon + 1))) {
+        if (!options.port) options.port = hostname.slice(lastColon + 1);
+        hostname = hostname.slice(0, lastColon);
+      }
     }
   }
   const port = options.port ? String(options.port) : "";
@@ -225,7 +289,7 @@ function parseRequestArgs(defaultProtocol: string, args: any[]) {
   }
   const hostForUrl = hostname.includes(":") && !hostname.startsWith("[") ? `[${hostname}]` : hostname;
   const url = `${protocol}//${hostForUrl}${port ? ":" + port : ""}${path}`;
-  return { url, method, headers, path, protocol, hostname, port, callback };
+  return { url, method, headers, path, protocol, hostname, port, callback, timeout: options.timeout };
 }
 
 class ClientRequest extends MiniEmitter implements ClientRequestLike {
@@ -237,13 +301,43 @@ class ClientRequest extends MiniEmitter implements ClientRequestLike {
   protected ended = false;
   protected controller: AbortController | null = null;
   protected timeoutMs = 0;
+  protected timer: any = null;
+  protected responseDone = false;
+  protected closeEmitted = false;
 
   constructor(protected parsed: ReturnType<typeof parseRequestArgs>) {
     super();
     this.method = parsed.method;
     this.path = parsed.path;
     this.headers = parsed.headers;
+    if (parsed.timeout) {
+      const t = Number(parsed.timeout);
+      if (Number.isFinite(t) && t > 0) this.timeoutMs = t;
+    }
     if (parsed.callback) this.once("response", parsed.callback as any);
+  }
+  private emitClose() {
+    if (this.closeEmitted) return;
+    this.closeEmitted = true;
+    this.emit("close");
+  }
+  private armTimeout() {
+    if (this.timer !== null) {
+      clearTimeout(this.timer);
+      this.timer = null;
+    }
+    if (this.timeoutMs > 0 && !this.aborted && !this.responseDone) {
+      this.timer = setTimeout(() => {
+        this.timer = null;
+        if (!this.aborted && !this.responseDone) this.emit("timeout");
+      }, this.timeoutMs);
+    }
+  }
+  private clearTimer() {
+    if (this.timer !== null) {
+      clearTimeout(this.timer);
+      this.timer = null;
+    }
   }
   setHeader(name: string, value: any) {
     this.headers[String(name).toLowerCase()] = value;
@@ -260,11 +354,17 @@ class ClientRequest extends MiniEmitter implements ClientRequestLike {
   setTimeout(ms: number, cb?: Function) {
     this.timeoutMs = Number(ms) || 0;
     if (cb) this.once("timeout", cb as any);
+    if (this.ended && !this.responseDone) this.armTimeout();
     return this;
   }
-  write(chunk: any, encoding?: any) {
+  write(chunk: any, encoding?: any, cb?: any) {
+    if (typeof encoding === "function") {
+      cb = encoding;
+      encoding = undefined;
+    }
     if (this.ended) throw new Error("write after end");
     this.chunks.push(toBytes(chunk, encoding));
+    if (typeof cb === "function") queueMicrotask(() => cb(null));
     return true;
   }
   end(chunk?: any, encoding?: any, cb?: any) {
@@ -286,13 +386,14 @@ class ClientRequest extends MiniEmitter implements ClientRequestLike {
   abort() {
     if (this.aborted) return;
     this.aborted = true;
+    this.clearTimer();
     try {
       this.controller?.abort();
     } catch {
       /* ignore */
     }
     this.emit("abort");
-    this.emit("close");
+    this.emitClose();
   }
   destroy(err?: Error) {
     if (err) this.emit("error", err);
@@ -302,14 +403,7 @@ class ClientRequest extends MiniEmitter implements ClientRequestLike {
   private async send() {
     if (this.aborted) return;
     this.controller = typeof AbortController !== "undefined" ? new AbortController() : null;
-    let timer: any = null;
-    if (this.timeoutMs > 0) {
-      timer = setTimeout(() => {
-        // Node ClientRequest only emits "timeout"; the caller decides whether
-        // to abort/retry the request.
-        this.emit("timeout");
-      }, this.timeoutMs);
-    }
+    this.armTimeout();
     try {
       const method = this.method;
       const body = this.chunks.length ? concatBytes(this.chunks) : undefined;
@@ -324,7 +418,6 @@ class ClientRequest extends MiniEmitter implements ClientRequestLike {
         (init as any).body = "";
       }
       const res = await fetch(this.parsed.url, init);
-      if (timer !== null) clearTimeout(timer);
       if (this.aborted) return;
       const headerObj: Record<string, string> = {};
       try {
@@ -332,16 +425,67 @@ class ClientRequest extends MiniEmitter implements ClientRequestLike {
       } catch {
         /* ignore */
       }
-      const buf =
-        method === "HEAD" || res.status === 204 || res.status === 304 ? new Uint8Array(0) : new Uint8Array(await res.arrayBuffer());
-      const incoming = new IncomingMessage({ status: res.status, statusText: res.statusText, headers: headerObj, body: buf });
+      const noBody = method === "HEAD" || res.status === 204 || res.status === 304;
+      const incoming = new IncomingMessage({ status: res.status, statusText: res.statusText, headers: headerObj });
       this.emit("response", incoming);
+      try {
+        const stream: any = (res as any).body;
+        if (noBody) {
+          incoming._endBody();
+        } else if (stream && typeof stream.getReader === "function") {
+          const reader = stream.getReader();
+          try {
+            for (;;) {
+              const { done, value } = await reader.read();
+              if (done) break;
+              if (this.aborted) {
+                try {
+                  await reader.cancel();
+                } catch {
+                  /* ignore */
+                }
+                return;
+              }
+              if (value) incoming._pushBody(value instanceof Uint8Array ? value : new Uint8Array(value));
+            }
+          } finally {
+            try {
+              reader.releaseLock?.();
+            } catch {
+              /* ignore */
+            }
+          }
+          if (this.aborted) return;
+          incoming._endBody();
+        } else {
+          const buf = new Uint8Array(await res.arrayBuffer());
+          if (this.aborted) return;
+          if (buf.length) incoming._pushBody(buf);
+          incoming._endBody();
+        }
+        this.responseDone = true;
+        this.clearTimer();
+        this.emitClose();
+      } catch (bodyErr: any) {
+        if (this.aborted) return;
+        const err = bodyErr instanceof Error ? bodyErr : new Error(String(bodyErr));
+        try {
+          incoming.destroy(err);
+        } catch {
+          /* ignore */
+        }
+        this.emit("error", err);
+        this.responseDone = true;
+        this.clearTimer();
+        this.emitClose();
+      }
     } catch (e: any) {
-      if (timer !== null) clearTimeout(timer);
+      this.clearTimer();
       if (this.aborted) return;
       const err = e instanceof Error ? e : new Error(String(e));
       this.emit("error", err);
-      this.emit("close");
+      this.responseDone = true;
+      this.emitClose();
     }
   }
 }
@@ -504,11 +648,14 @@ export const netShim = {
   isIPv6(host: any): boolean {
     return netShim.isIP(host) === 6;
   },
-  connect(..._args: any[]) {
-    return new Socket().connect();
+  connect(...args: any[]) {
+    const socket = new Socket();
+    const cb = args.find((a) => typeof a === "function");
+    if (cb) socket.once("connect", () => cb());
+    return socket.connect();
   },
-  createConnection(..._args: any[]) {
-    return new Socket().connect();
+  createConnection(...args: any[]) {
+    return netShim.connect(...args);
   },
   createServer(_options?: any, _listener?: any) {
     const server = new MiniEmitter() as any;
@@ -525,8 +672,8 @@ export const netShim = {
 
 export const tlsShim = {
   ...netShim,
-  connect(..._args: any[]) {
-    return new Socket().connect();
+  connect(...args: any[]) {
+    return netShim.connect(...args);
   },
   createSecureContext: (options?: any) => options || {},
   DEFAULT_MIN_VERSION: "TLSv1.2",

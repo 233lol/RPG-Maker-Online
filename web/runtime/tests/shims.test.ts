@@ -518,3 +518,97 @@ test("crypto.randomInt uses rejection sampling, supports large ranges and fails 
     if (failDesc) Object.defineProperty(globalThis, "crypto", failDesc);
   }
 });
+
+test("net shim streams responses, honors pause and read without duplicate data", async () => {
+  const prevFetch = (globalThis as any).fetch;
+  const body = new ReadableStream({
+    start(controller) {
+      controller.enqueue(new TextEncoder().encode("hello"));
+      controller.close();
+    },
+  });
+  (globalThis as any).fetch = async () => ({
+    status: 200,
+    statusText: "OK",
+    headers: { forEach() {} },
+    body,
+  });
+  try {
+    let endedEarly = false;
+    let ended = false;
+    const paused = await new Promise<string>((resolve, reject) => {
+      let out = "";
+      let pausedOnce = false;
+      const req = httpShim.request("http://example.com/pause", (res: any) => {
+        res.on("error", reject);
+        res.on("data", (chunk: any) => {
+          out += String(chunk);
+          if (!pausedOnce) {
+            pausedOnce = true;
+            res.pause();
+            setTimeout(() => {
+              if (ended) endedEarly = true;
+              res.resume();
+            }, 10);
+          }
+        });
+        res.on("end", () => {
+          ended = true;
+          resolve(out);
+        });
+      });
+      req.on("error", reject);
+      req.end();
+    });
+    assert.equal(paused, "hello");
+    assert.equal(endedEarly, false);
+  } finally {
+    if (prevFetch === undefined) delete (globalThis as any).fetch;
+    else (globalThis as any).fetch = prevFetch;
+  }
+
+  let requestClosed = 0;
+  (globalThis as any).fetch = async () => ({
+    status: 200,
+    statusText: "OK",
+    headers: { forEach() {} },
+    arrayBuffer: async () => new TextEncoder().encode("hello").buffer,
+  });
+  try {
+    const dataEvents: string[] = [];
+    await new Promise<void>((resolve, reject) => {
+      const req = httpShim.request("http://example.com/read", (res: any) => {
+        res.on("error", reject);
+        res.once("readable", () => {
+          const first = res.read();
+          assert.equal(Buffer.from(first).toString(), "hello");
+          res.on("data", (chunk: any) => dataEvents.push(String(chunk)));
+          res.on("end", () => resolve());
+        });
+      });
+      req.on("error", reject);
+      req.on("close", () => requestClosed++);
+      req.end();
+    });
+    assert.deepEqual(dataEvents, []);
+    assert.equal(requestClosed, 1);
+  } finally {
+    if (prevFetch === undefined) delete (globalThis as any).fetch;
+    else (globalThis as any).fetch = prevFetch;
+  }
+});
+
+test("url shim formats IPv6/file URLs and resolves relative file paths", async () => {
+  const parsed = urlShim.parse("http://[::1]:8080/a");
+  assert.equal(parsed.hostname, "::1");
+  assert.equal(parsed.host, "[::1]:8080");
+  assert.equal(urlShim.format({ protocol: "mailto:", hostname: "x" }), "mailto:x");
+  assert.equal(urlShim.format({ protocol: "http:", hostname: "::1", port: "8080", pathname: "/a" }), "http://[::1]:8080/a");
+  const u = urlShim.pathToFileURL("/tmp/a#b?c");
+  assert.equal(u.href, "file:///tmp/a%23b%3Fc");
+  assert.equal(urlShim.fileURLToPath(u), "/tmp/a#b?c");
+  assert.throws(() => urlShim.fileURLToPath("file://remote/x"), /host/i);
+  const path = await import("../src/path.ts");
+  path.setCwd("/rpg");
+  assert.equal(urlShim.pathToFileURL("foo").href, "file:///rpg/foo");
+});

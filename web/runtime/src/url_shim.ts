@@ -1,3 +1,5 @@
+import * as pathModule from "./path";
+
 // Minimal Node.js "url" and "querystring" shims for plugins.
 
 function qsDecode(s: string): string {
@@ -75,7 +77,7 @@ function parse(input: string, parseQueryString = false): any {
     if (rest.startsWith("[")) {
       const end = rest.indexOf("]");
       if (end >= 0) {
-        hostname = rest.slice(0, end + 1);
+        hostname = rest.slice(1, end);
         if (rest[end + 1] === ":") port = rest.slice(end + 2) || null;
       } else {
         hostname = rest;
@@ -91,7 +93,9 @@ function parse(input: string, parseQueryString = false): any {
     }
     if (hostname !== null) {
       hostname = hostname.toLowerCase();
-      host = hostname + (port ? ":" + port : "");
+      const hostForDisplay =
+        hostname.includes(":") && !hostname.startsWith("[") ? `[${hostname}]` : hostname;
+      host = hostForDisplay + (port ? ":" + port : "");
     }
   }
   const pathname = m[3] || (slashes ? "/" : "");
@@ -123,10 +127,13 @@ function format(obj: any): string {
   let protocol = obj.protocol ? String(obj.protocol) : "";
   if (protocol && !protocol.endsWith(":")) protocol += ":";
   href += protocol;
-  const host = obj.host || (obj.hostname ? obj.hostname + (obj.port ? ":" + obj.port : "") : "");
-  if (obj.slashes || (host && (protocol === "http:" || protocol === "https:" || protocol === "//"))) {
+  const rawHostname = obj.hostname ? String(obj.hostname) : "";
+  const formattedHostname =
+    rawHostname && rawHostname.includes(":") && !rawHostname.startsWith("[") ? `[${rawHostname}]` : rawHostname;
+  const host = obj.host || (formattedHostname ? formattedHostname + (obj.port ? ":" + obj.port : "") : "");
+  if (obj.slashes || (host && /^(?:https?|ftp|ws|wss|file):$/i.test(protocol))) {
     href += "//";
-  } else if (host) {
+  } else if (host && obj.slashes !== false && /^\/\//.test(host)) {
     href += "//";
   }
   if (obj.auth) href += obj.auth + "@";
@@ -186,14 +193,25 @@ export const urlShim = {
   URLSearchParams: (globalThis as any).URLSearchParams,
   fileURLToPath(url: any) {
     const s = String(url && url.href ? url.href : url);
-    if (!s.startsWith("file://")) throw new Error("The URL must be of scheme file");
+    let parsed: URL;
     try {
-      return decodeURIComponent(new URL(s).pathname);
+      parsed = new URL(s);
     } catch {
-      return s.slice("file://".length);
+      throw new Error("The URL must be of scheme file");
     }
+    if (parsed.protocol !== "file:") throw new Error("The URL must be of scheme file");
+    if (parsed.hostname && parsed.hostname !== "localhost") {
+      throw new Error("File URL host must be localhost or empty");
+    }
+    return decodeURIComponent(parsed.pathname);
   },
   pathToFileURL(p: string) {
-    return new URL("file://" + String(p));
+    const raw = String(p ?? "");
+    const abs = pathModule.isAbsolute(raw) ? pathModule.normalize(raw) : pathModule.resolve(raw);
+    const encoded = abs
+      .split("/")
+      .map((part, i) => (i === 0 && /^[A-Za-z]:$/.test(part) ? part : encodeURIComponent(part)))
+      .join("/");
+    return new URL("file://" + (encoded.startsWith("/") ? "" : "/") + encoded);
   },
 };
