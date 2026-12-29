@@ -611,6 +611,9 @@ func (a *App) routeAPI(w http.ResponseWriter, r *http.Request) {
 	case "/api/v1/me/profile":
 		a.handleMeProfile(w, r)
 		return
+	case "/api/v1/me/avatar":
+		a.handleMeAvatar(w, r)
+		return
 	case "/api/v1/register":
 		a.handleRegister(w, r)
 		return

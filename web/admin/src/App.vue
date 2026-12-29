@@ -434,7 +434,14 @@ watch(
 
             <el-dropdown trigger="click" popper-class="account-menu-popper" @command="onAccountCommand">
               <button type="button" class="account-trigger" aria-haspopup="menu" :aria-label="t('账号菜单')">
-                <span class="avatar">{{ auth.user?.username?.slice(0, 1).toUpperCase() }}</span>
+                <span class="avatar">
+                  <img
+                    v-if="auth.user?.avatar_updated_at"
+                    :src="`/api/v1/users/${auth.user.id}/avatar?v=${auth.user.avatar_updated_at}`"
+                    alt=""
+                  />
+                  <template v-else>{{ auth.user?.username?.slice(0, 1).toUpperCase() }}</template>
+                </span>
                 <span class="user-name">{{ auth.user?.username }}</span>
                 <span v-if="auth.user?.role === 'admin'" class="role-tag">{{ t("管理员") }}</span>
                 <el-icon class="account-caret"><ArrowDown /></el-icon>
@@ -442,7 +449,14 @@ watch(
               <template #dropdown>
                 <el-dropdown-menu>
                   <div class="account-menu-head">
-                    <span class="avatar">{{ auth.user?.username?.slice(0, 1).toUpperCase() }}</span>
+                    <span class="avatar">
+                      <img
+                        v-if="auth.user?.avatar_updated_at"
+                        :src="`/api/v1/users/${auth.user.id}/avatar?v=${auth.user.avatar_updated_at}`"
+                        alt=""
+                      />
+                      <template v-else>{{ auth.user?.username?.slice(0, 1).toUpperCase() }}</template>
+                    </span>
                     <div class="account-menu-identity">
                       <strong>{{ auth.user?.username }}</strong>
                       <small>{{ auth.user?.role === "admin" ? t("管理员") : t("玩家") }}</small>

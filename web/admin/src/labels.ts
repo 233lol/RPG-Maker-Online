@@ -12,6 +12,8 @@ const actionLabels: Record<string, string> = {
   session_revoke: "撤销登录设备",
   token_create: "创建访问令牌",
   profile_update: "更新个人简介",
+  avatar_update: "更新用户头像",
+  avatar_delete: "移除用户头像",
   token_revoke: "撤销访问令牌",
   user_create: "创建用户",
   user_update: "修改用户",

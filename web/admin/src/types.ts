@@ -19,6 +19,7 @@ export interface User extends Partial<StorageUsage> {
   totp_enabled?: boolean;
   created_at: number;
   bio?: string;
+  avatar_updated_at?: number;
 }
 
 export interface ProfileStats {
@@ -59,6 +60,7 @@ export interface UserProfile {
   username: string;
   role: string;
   bio: string;
+  avatar_updated_at?: number;
   created_at: number;
   stats: ProfileStats;
   achievements: AchievementProgress[];

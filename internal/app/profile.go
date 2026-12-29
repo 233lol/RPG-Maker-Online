@@ -44,22 +44,23 @@ type ProfileReview struct {
 }
 
 type UserProfile struct {
-	ID           int64                 `json:"id"`
-	Username     string                `json:"username"`
-	Role         string                `json:"role"`
-	Bio          string                `json:"bio"`
-	CreatedAt    int64                 `json:"created_at"`
-	Stats        ProfileStats          `json:"stats"`
-	Achievements []AchievementProgress `json:"achievements"`
-	Games        []ProfileGame         `json:"games"`
-	Reviews      []ProfileReview       `json:"reviews"`
+	ID              int64                 `json:"id"`
+	Username        string                `json:"username"`
+	Role            string                `json:"role"`
+	Bio             string                `json:"bio"`
+	AvatarUpdatedAt int64                 `json:"avatar_updated_at,omitempty"`
+	CreatedAt       int64                 `json:"created_at"`
+	Stats           ProfileStats          `json:"stats"`
+	Achievements    []AchievementProgress `json:"achievements"`
+	Games           []ProfileGame         `json:"games"`
+	Reviews         []ProfileReview       `json:"reviews"`
 }
 
 // BuildUserProfile assembles the public profile data of one user.
 func (s *Store) BuildUserProfile(userID int64) (UserProfile, error) {
 	var p UserProfile
-	err := s.rdb().QueryRow(`SELECT id,username,role,bio,created_at FROM users WHERE id=?`, userID).
-		Scan(&p.ID, &p.Username, &p.Role, &p.Bio, &p.CreatedAt)
+	err := s.rdb().QueryRow(`SELECT id,username,role,bio,avatar_updated_at,created_at FROM users WHERE id=?`, userID).
+		Scan(&p.ID, &p.Username, &p.Role, &p.Bio, &p.AvatarUpdatedAt, &p.CreatedAt)
 	if errors.Is(err, sql.ErrNoRows) {
 		return p, errNotFound
 	}
@@ -219,6 +220,10 @@ func (a *App) handleUserProfile(w http.ResponseWriter, r *http.Request) {
 	}
 	rest := strings.Trim(strings.TrimPrefix(r.URL.Path, "/api/v1/users/"), "/")
 	parts := strings.Split(rest, "/")
+	if len(parts) == 2 && parts[1] == "avatar" {
+		a.handleUserAvatar(w, r, viewer, parts)
+		return
+	}
 	if len(parts) != 2 || parts[1] != "profile" {
 		writeError(w, 404, "not found")
 		return

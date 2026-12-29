@@ -2,7 +2,7 @@
 import { computed, onMounted, ref } from "vue";
 import { useRoute } from "vue-router";
 import { ElMessage } from "element-plus";
-import { Refresh, Warning, Edit, Clock, VideoPlay, StarFilled, Files, Trophy } from "@element-plus/icons-vue";
+import { Refresh, Warning, Edit, Clock, VideoPlay, StarFilled, Files, Trophy, Upload, Delete } from "@element-plus/icons-vue";
 import { api, auth } from "../api";
 import type { UserProfile } from "../types";
 import { t } from "../i18n";
@@ -19,6 +19,8 @@ const editing = ref(false);
 const bioDraft = ref("");
 const savingBio = ref(false);
 const failedIcons = ref<Record<number, boolean>>({});
+const avatarInput = ref<HTMLInputElement | null>(null);
+const avatarUploading = ref(false);
 
 const isSelf = computed(() => auth.user?.id === userId);
 const roleLabel = computed(() => (profile.value?.role === "admin" ? t("管理员") : t("玩家")));
@@ -60,6 +62,50 @@ async function saveBio() {
   }
 }
 
+function pickAvatar() {
+  avatarInput.value?.click();
+}
+
+async function uploadAvatar(event: Event) {
+  const input = event.target as HTMLInputElement;
+  const file = input.files?.[0];
+  input.value = "";
+  if (!file) return;
+  if (file.size > 1024 * 1024) {
+    ElMessage.error(t("头像图片不能超过 1 MB"));
+    return;
+  }
+  const fd = new FormData();
+  fd.append("avatar", file, file.name);
+  avatarUploading.value = true;
+  try {
+    const res = await api<{ user: { avatar_updated_at?: number } }>("/me/avatar", { method: "POST", body: fd });
+    const ts = res.user?.avatar_updated_at || Date.now();
+    if (profile.value) profile.value.avatar_updated_at = ts;
+    if (auth.user) auth.user.avatar_updated_at = ts;
+    ElMessage.success(t("头像已更新"));
+  } catch (e: any) {
+    ElMessage.error(e?.message || t("更新头像失败"));
+  } finally {
+    avatarUploading.value = false;
+  }
+}
+
+async function removeAvatar() {
+  avatarUploading.value = true;
+  try {
+    const res = await api<{ user: { avatar_updated_at?: number } }>("/me/avatar", { method: "DELETE" });
+    const ts = res.user?.avatar_updated_at || Date.now();
+    if (profile.value) profile.value.avatar_updated_at = ts;
+    if (auth.user) auth.user.avatar_updated_at = ts;
+    ElMessage.success(t("头像已移除"));
+  } catch (e: any) {
+    ElMessage.error(e?.message || t("移除头像失败"));
+  } finally {
+    avatarUploading.value = false;
+  }
+}
+
 onMounted(() => void load());
 </script>
 
@@ -96,7 +142,43 @@ onMounted(() => void load());
 
     <template v-else-if="profile">
       <section class="panel profile-header">
-        <span class="profile-avatar" aria-hidden="true">{{ initial }}</span>
+        <div class="profile-avatar-wrap">
+          <span class="profile-avatar" aria-hidden="true">
+            <img
+              v-if="profile.avatar_updated_at"
+              :src="`/api/v1/users/${profile.id}/avatar?v=${profile.avatar_updated_at}`"
+              alt=""
+            />
+            <template v-else>{{ initial }}</template>
+          </span>
+          <template v-if="isSelf">
+            <input
+              ref="avatarInput"
+              type="file"
+              accept="image/png,image/jpeg,image/gif,image/webp"
+              class="avatar-file-input"
+              :aria-label="t('上传头像')"
+              @change="uploadAvatar"
+            />
+            <div class="avatar-actions">
+              <el-button size="small" :loading="avatarUploading" @click="pickAvatar">
+                <el-icon><Upload /></el-icon>
+                <span>{{ profile.avatar_updated_at ? t("更换头像") : t("上传头像") }}</span>
+              </el-button>
+              <el-button
+                v-if="profile.avatar_updated_at"
+                size="small"
+                type="danger"
+                plain
+                :loading="avatarUploading"
+                @click="removeAvatar"
+              >
+                <el-icon><Delete /></el-icon>
+                <span>{{ t("移除头像") }}</span>
+              </el-button>
+            </div>
+          </template>
+        </div>
         <div class="profile-main">
           <div class="profile-title">
             <h2>{{ profile.username }}</h2>
@@ -257,17 +339,43 @@ onMounted(() => void load());
   padding: 22px;
   margin-bottom: 16px;
 }
-.profile-avatar {
+.profile-avatar-wrap {
   flex: none;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 8px;
+  width: 128px;
+}
+.profile-avatar {
   display: grid;
   place-items: center;
   width: 72px;
   height: 72px;
   border-radius: 50%;
+  overflow: hidden;
   font-size: 30px;
   font-weight: 800;
   color: #fff;
   background: var(--cover-v0);
+}
+.profile-avatar img {
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  display: block;
+}
+.avatar-file-input {
+  display: none;
+}
+.avatar-actions {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: center;
+  gap: 6px;
+}
+.avatar-actions .el-button + .el-button {
+  margin-left: 0;
 }
 .profile-main {
   flex: 1;

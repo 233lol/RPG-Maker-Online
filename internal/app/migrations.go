@@ -73,6 +73,18 @@ var schemaMigrations = []schemaMigration{
 			`CREATE INDEX IF NOT EXISTS idx_events_created ON game_events(created_at)`,
 		})
 	}},
+	{Version: 7, Name: "user avatars", Apply: func(s *Store, q sqlExecutor, pg bool) error {
+		return execMigrationStmts(q, pg, []string{
+			`ALTER TABLE users ADD COLUMN avatar_updated_at INTEGER NOT NULL DEFAULT 0`,
+			`CREATE TABLE IF NOT EXISTS user_avatars (
+				user_id INTEGER PRIMARY KEY REFERENCES users(id) ON DELETE CASCADE,
+				data BLOB NOT NULL,
+				content_type TEXT NOT NULL,
+				size INTEGER NOT NULL,
+				updated_at INTEGER NOT NULL
+			)`,
+		})
+	}},
 }
 
 // execMigrationStmts runs schema statements in order, translating DDL for

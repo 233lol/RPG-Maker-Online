@@ -135,15 +135,16 @@ type managerSessionCacheEntry struct {
 }
 
 type User struct {
-	ID           int64  `json:"id"`
-	Username     string `json:"username"`
-	PasswordHash string `json:"-"`
-	Role         string `json:"role"`
-	Disabled     bool   `json:"disabled"`
-	QuotaBytes   int64  `json:"quota_bytes"`
-	Bio          string `json:"bio"`
-	TOTPEnabled  bool   `json:"totp_enabled"`
-	CreatedAt    int64  `json:"created_at"`
+	ID              int64  `json:"id"`
+	Username        string `json:"username"`
+	PasswordHash    string `json:"-"`
+	Role            string `json:"role"`
+	Disabled        bool   `json:"disabled"`
+	QuotaBytes      int64  `json:"quota_bytes"`
+	Bio             string `json:"bio"`
+	TOTPEnabled     bool   `json:"totp_enabled"`
+	AvatarUpdatedAt int64  `json:"avatar_updated_at,omitempty"`
+	CreatedAt       int64  `json:"created_at"`
 }
 
 type Game struct {
@@ -674,7 +675,7 @@ func (s *Store) CreateFirstAdmin(username, hash string) (User, error) {
 	return u, nil
 }
 
-const userCols = `id,username,password_hash,role,disabled,quota_bytes,totp_enabled,created_at,bio`
+const userCols = `id,username,password_hash,role,disabled,quota_bytes,totp_enabled,created_at,bio,avatar_updated_at`
 
 func (s *Store) GetUserByUsername(username string) (User, error) {
 	return scanUser(s.rdb().QueryRow(`SELECT `+userCols+` FROM users WHERE LOWER(username)=LOWER(?)`, username))
@@ -687,7 +688,7 @@ func (s *Store) GetUser(id int64) (User, error) {
 func scanUser(row *sql.Row) (User, error) {
 	var u User
 	var disabled, totpEnabled int
-	err := row.Scan(&u.ID, &u.Username, &u.PasswordHash, &u.Role, &disabled, &u.QuotaBytes, &totpEnabled, &u.CreatedAt, &u.Bio)
+	err := row.Scan(&u.ID, &u.Username, &u.PasswordHash, &u.Role, &disabled, &u.QuotaBytes, &totpEnabled, &u.CreatedAt, &u.Bio, &u.AvatarUpdatedAt)
 	if errors.Is(err, sql.ErrNoRows) {
 		return u, errNotFound
 	}
@@ -726,7 +727,7 @@ func (s *Store) listUsersQuery(query string, args ...any) ([]User, error) {
 	for rows.Next() {
 		var u User
 		var disabled, totpEnabled int
-		if err := rows.Scan(&u.ID, &u.Username, &u.PasswordHash, &u.Role, &disabled, &u.QuotaBytes, &totpEnabled, &u.CreatedAt, &u.Bio); err != nil {
+		if err := rows.Scan(&u.ID, &u.Username, &u.PasswordHash, &u.Role, &disabled, &u.QuotaBytes, &totpEnabled, &u.CreatedAt, &u.Bio, &u.AvatarUpdatedAt); err != nil {
 			return nil, err
 		}
 		u.Disabled = disabled != 0

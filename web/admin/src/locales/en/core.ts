@@ -530,4 +530,14 @@ export const enCore: Record<string, string> = {
   撤销访问令牌: "Revoke access token",
   "确定撤销访问令牌“{name}”吗？使用它的脚本或客户端将立即无法访问。":
     'Revoke access token "{name}"? Scripts or clients using it will lose access immediately.',
+  上传头像: "Upload avatar",
+  更换头像: "Change avatar",
+  移除头像: "Remove avatar",
+  "头像图片不能超过 1 MB": "Avatar image must be 1 MB or smaller",
+  头像已更新: "Avatar updated",
+  头像已移除: "Avatar removed",
+  更新头像失败: "Failed to update avatar",
+  移除头像失败: "Failed to remove avatar",
+  "更新用户头像": "Update user avatar",
+  "移除用户头像": "Remove user avatar",
 };

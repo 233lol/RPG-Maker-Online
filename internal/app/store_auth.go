@@ -158,9 +158,9 @@ func (s *Store) GetSessionUser(tokenHash string) (User, error) {
 		var u User
 		var disabled, totpEnabled int
 		var expires int64
-		err := s.rdb().QueryRow(`SELECT u.id,u.username,u.password_hash,u.role,u.disabled,u.quota_bytes,u.totp_enabled,u.created_at,u.bio,s.expires_at
+		err := s.rdb().QueryRow(`SELECT u.id,u.username,u.password_hash,u.role,u.disabled,u.quota_bytes,u.totp_enabled,u.created_at,u.bio,u.avatar_updated_at,s.expires_at
 			FROM sessions s JOIN users u ON u.id=s.user_id WHERE s.token_hash=? AND s.expires_at>?`, tokenHash, now()).
-			Scan(&u.ID, &u.Username, &u.PasswordHash, &u.Role, &disabled, &u.QuotaBytes, &totpEnabled, &u.CreatedAt, &u.Bio, &expires)
+			Scan(&u.ID, &u.Username, &u.PasswordHash, &u.Role, &disabled, &u.QuotaBytes, &totpEnabled, &u.CreatedAt, &u.Bio, &u.AvatarUpdatedAt, &expires)
 		if errors.Is(err, sql.ErrNoRows) {
 			return u, errNotFound
 		}
@@ -397,7 +397,7 @@ func (s *Store) GetRuntimeSession(tokenHash string, gameID int64, ttl time.Durat
 		var u User
 		var disabled, totpEnabled int
 		var expires int64
-		err := s.rdb().QueryRow(`SELECT u.id,u.username,u.password_hash,u.role,u.disabled,u.quota_bytes,u.totp_enabled,u.created_at,u.bio,rs.expires_at
+		err := s.rdb().QueryRow(`SELECT u.id,u.username,u.password_hash,u.role,u.disabled,u.quota_bytes,u.totp_enabled,u.created_at,u.bio,u.avatar_updated_at,rs.expires_at
 		FROM runtime_sessions rs
 		JOIN users u ON u.id=rs.user_id
 		JOIN games g ON g.id=rs.game_id
@@ -407,7 +407,7 @@ func (s *Store) GetRuntimeSession(tokenHash string, gameID int64, ttl time.Durat
 		       OR EXISTS(SELECT 1 FROM game_group_access gga
 		                 JOIN user_group_members ugm ON ugm.group_id=gga.group_id
 		                 WHERE gga.game_id=g.id AND ugm.user_id=u.id))`, tokenHash, gameID).
-			Scan(&u.ID, &u.Username, &u.PasswordHash, &u.Role, &disabled, &u.QuotaBytes, &totpEnabled, &u.CreatedAt, &u.Bio, &expires)
+			Scan(&u.ID, &u.Username, &u.PasswordHash, &u.Role, &disabled, &u.QuotaBytes, &totpEnabled, &u.CreatedAt, &u.Bio, &u.AvatarUpdatedAt, &expires)
 		if errors.Is(err, sql.ErrNoRows) {
 			s.removeCachedRuntimeSession(tokenHash, gameID)
 			return User{}, errNotFound
