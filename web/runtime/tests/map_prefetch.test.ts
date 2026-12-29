@@ -107,6 +107,45 @@ test("installMapPrefetch warms the reserved target map during transfer", async (
   assert.equal(fetched.length, 1);
 });
 
+test("installMapPrefetch skips plain image/audio prefetch for encrypted games", async () => {
+  const fetched: string[] = [];
+  const images: string[] = [];
+  const audio: string[] = [];
+  class FakeImage {
+    set src(value: string) {
+      images.push(value);
+    }
+  }
+  class FakeAudio {
+    src = "";
+    load() {
+      audio.push(this.src);
+    }
+  }
+  function FakeGamePlayer() {}
+  FakeGamePlayer.prototype.reserveTransfer = function (this: any, mapId: number) {
+    return mapId;
+  };
+  const win: any = {
+    Game_Player: FakeGamePlayer,
+    $dataTilesets: { 2: { tilesetNames: ["A1"] } },
+    Utils: { hasEncryptedImages: () => true, hasEncryptedAudio: () => true },
+    AudioManager: { audioFileExt: () => ".ogg" },
+    Image: FakeImage,
+    Audio: FakeAudio,
+    fetch: (url: string) => {
+      fetched.push(url);
+      return Promise.resolve({ ok: true, json: () => Promise.resolve({ tilesetId: 2, bgm: { name: "Town" } }) });
+    },
+  };
+  installMapPrefetch(win);
+  (new FakeGamePlayer() as any).reserveTransfer(7, 0, 0, 0, 0);
+  await new Promise((r) => setTimeout(r, 0));
+  assert.deepEqual(fetched, ["data/Map007.json"]);
+  assert.deepEqual(images, []);
+  assert.deepEqual(audio, []);
+});
+
 test("mapDependencyPaths honors autoplay flags and includes BGS", () => {
   const tilesets = { 1: { tilesetNames: ["A1"] } };
   const plan = mapDependencyPaths(

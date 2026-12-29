@@ -106,12 +106,36 @@ export class MapPrefetcher {
         if (generation !== this.generation) return;
         this.remember(mapId, Date.now());
         const plan = mapDependencyPaths(data, this.win && this.win.$dataTilesets, resolveAudioExt(this.win));
-        for (const url of plan.images) this.preloadImage(url);
-        for (const url of plan.audio) this.preloadAudio(url);
+        // Encrypted assets are fetched through the engine's decrypter (an
+        // XHR to "<name>_") and decoded in JS; plain HTMLImageElement /
+        // HTMLAudioElement prefetch URLs would miss the "_" suffix and
+        // produce noisy 404s, so leave them to the normal loader.
+        if (!this.assetsEncrypted("images")) {
+          for (const url of plan.images) this.preloadImage(url);
+        }
+        if (!this.assetsEncrypted("audio")) {
+          for (const url of plan.audio) this.preloadAudio(url);
+        }
       })
       .catch(() => {
         this.inFlight.delete(mapId);
       });
+  }
+
+  private assetsEncrypted(kind: "images" | "audio"): boolean {
+    try {
+      const utils = this.win && this.win.Utils;
+      if (utils) {
+        if (kind === "images" && typeof utils.hasEncryptedImages === "function" && utils.hasEncryptedImages()) return true;
+        if (kind === "audio" && typeof utils.hasEncryptedAudio === "function" && utils.hasEncryptedAudio()) return true;
+      }
+      const sys = this.win && this.win.$dataSystem;
+      if (kind === "images" && sys && sys.hasEncryptedImages) return true;
+      if (kind === "audio" && sys && sys.hasEncryptedAudio) return true;
+    } catch {
+      /* ignore */
+    }
+    return false;
   }
 
   private remember(mapId: number, now: number): void {
