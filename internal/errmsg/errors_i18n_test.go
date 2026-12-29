@@ -18,7 +18,8 @@ func TestLocalizeCatalogLookup(t *testing.T) {
 	if unknownCode == "" || unknownEn != "" {
 		t.Fatalf("unknown Localize() = %q, %q", unknownCode, unknownEn)
 	}
-	if CodeFor("k") != CodeFor("k") || CodeFor("k") == CodeFor("other") {
+	codeA := CodeFor("k")
+	if codeA != CodeFor("k") || codeA == CodeFor("other") {
 		t.Fatal("CodeFor should be deterministic and distinct")
 	}
 }

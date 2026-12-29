@@ -7,7 +7,6 @@ import (
 	"io"
 	"path"
 	"strings"
-	"time"
 )
 
 // remotePackSource reads a single archive/pack file stored on a storage node
@@ -135,12 +134,6 @@ func writeRemoteBytes(ctx context.Context, client nodeClient, root, path string,
 	return err
 }
 
-// writeRemoteReader uploads an io.Reader to a node file in bounded chunks,
-// truncating the destination on the first chunk.
-func writeRemoteReader(ctx context.Context, client nodeClient, root, destPath string, r io.Reader) (int64, error) {
-	return writeRemoteStream(ctx, client, root, destPath, r)
-}
-
 func writeRemoteStream(ctx context.Context, client nodeClient, root, destPath string, r io.Reader) (int64, error) {
 	const chunkSize = 512 << 10
 	buf := make([]byte, chunkSize)
@@ -168,12 +161,4 @@ func writeRemoteStream(ctx context.Context, client nodeClient, root, destPath st
 		}
 	}
 	return offset, nil
-}
-
-// remoteFileModTime converts node nanoseconds for callers that need a time.
-func remoteFileModTime(ns int64) time.Time {
-	if ns <= 0 {
-		return time.Time{}
-	}
-	return time.Unix(0, ns)
 }

@@ -11,9 +11,7 @@ import (
 	"time"
 )
 
-type rpcTestHandler struct {
-	closedStreams int
-}
+type rpcTestHandler struct{}
 
 func (h *rpcTestHandler) Unary(ctx context.Context, method string, params json.RawMessage) (any, error) {
 	switch method {

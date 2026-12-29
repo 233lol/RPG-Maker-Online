@@ -204,9 +204,7 @@ func parseGenericCatalog(body []byte, source, id, canonicalURL string) (Result, 
 	}
 	if len(tags) == 0 {
 		if kw := htmlMetaContent(body, "keywords"); kw != "" {
-			for _, part := range strings.FieldsFunc(kw, func(r rune) bool { return r == ',' || r == '、' || r == '，' }) {
-				tags = append(tags, part)
-			}
+			tags = append(tags, strings.FieldsFunc(kw, func(r rune) bool { return r == ',' || r == '、' || r == '，' })...)
 		}
 	}
 	if title == "" {

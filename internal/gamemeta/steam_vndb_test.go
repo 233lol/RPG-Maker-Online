@@ -66,7 +66,7 @@ func TestParseAndFetchSteam(t *testing.T) {
 		if r.URL.Query().Get("appids") != "123" {
 			t.Errorf("unexpected appids query: %s", r.URL.RawQuery)
 		}
-		_, _ = io.WriteString(w, string(body))
+		_, _ = w.Write(body)
 	}))
 	defer srv.Close()
 	f := NewFetcher("")
@@ -114,7 +114,7 @@ func TestParseAndFetchVNDB(t *testing.T) {
 		}
 		raw, _ := io.ReadAll(r.Body)
 		_ = json.Unmarshal(raw, &sent)
-		_, _ = io.WriteString(w, string(body))
+		_, _ = w.Write(body)
 	}))
 	defer srv.Close()
 	f := NewFetcher("")
