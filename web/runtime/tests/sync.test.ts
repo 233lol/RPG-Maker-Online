@@ -1933,3 +1933,48 @@ test("batch conflict resolution overwrites the cloud with all local versions", a
   assert.equal(snap.state, "synced");
   assert.equal(posts.length, 4);
 });
+
+test("local writes keep error backoff and partial remote pulls still notify", async () => {
+  const vfs = new VirtualFS("/rpg", "/rpg/www", [], () => null);
+  const syncer = new Syncer({ apiBase: "/_rmo/api" }, vfs, [], []);
+  (syncer as any).state = "error";
+  const guardTimer = setTimeout(() => {}, 1000);
+  (syncer as any).timer = guardTimer;
+  vfs.writeFileBytes("/rpg/www/save/a.rpgsave", new Uint8Array([1]));
+  syncer.markDirty("a.rpgsave");
+  assert.equal((syncer as any).timer, guardTimer);
+  clearTimeout(guardTimer);
+  (syncer as any).timer = null;
+
+  const initial = [
+    { name: "a.rpgsave", version: 1, bytes: new Uint8Array([1]) },
+    { name: "b.rpgsave", version: 1, bytes: new Uint8Array([2]) },
+  ];
+  const vfs2 = new VirtualFS("/rpg", "/rpg/www", initial, () => null);
+  const syncer2 = new Syncer({ apiBase: "/_rmo/api" }, vfs2, initial, []);
+  const notified: string[][] = [];
+  syncer2.onRemoteFilesChanged = (names) => notified.push(names);
+  (globalThis as any).fetch = async (url: string) => {
+    if (url.endsWith("/files")) {
+      return fakeResponse(200, { files: [{ name: "a.rpgsave", version: 2 }, { name: "b.rpgsave", version: 2 }] });
+    }
+    if (url.endsWith("/a.rpgsave")) return fakeResponse(200, new Uint8Array([9]), { "X-RMO-Version": "2" });
+    throw new Error("network down");
+  };
+  await syncer2.pullRemote();
+  assert.deepEqual(notified, [["a.rpgsave"]]);
+  assert.deepEqual(Array.from(vfs2.readFileBytes("/rpg/www/save/a.rpgsave")!), [9]);
+  assert.deepEqual(Array.from(vfs2.readFileBytes("/rpg/www/save/b.rpgsave")!), [2]);
+});
+
+test("sync run reschedules pending work after the guard limit", async () => {
+  const vfs = new VirtualFS("/rpg", "/rpg/www", [], () => null);
+  const syncer = new Syncer({ apiBase: "/_rmo/api" }, vfs, [], []);
+  vfs.writeFileBytes("/rpg/www/save/a.rpgsave", new Uint8Array([1]));
+  (syncer as any).execute = async () => true;
+  await (syncer as any).run();
+  assert.equal(syncer.snapshot().state, "syncing");
+  assert.notEqual((syncer as any).timer, null);
+  clearTimeout((syncer as any).timer);
+  (syncer as any).timer = null;
+});

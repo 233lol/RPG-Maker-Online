@@ -480,7 +480,11 @@ export class Syncer {
       this.emit();
       return;
     }
-    if (this.state !== "syncing" && this.state !== "conflict" && this.state !== "error") this.setState("syncing");
+    if (this.state === "error") {
+      this.emit();
+      return;
+    }
+    if (this.state !== "syncing" && this.state !== "conflict") this.setState("syncing");
     this.schedule(30);
   }
 
@@ -717,6 +721,8 @@ export class Syncer {
             }
           }, this.requestTimeoutMs)
         : null;
+    let changed = false;
+    const changedNames: string[] = [];
     try {
       const res = await fetch(`${this.apiBase}/files`, {
         method: "GET",
@@ -737,8 +743,6 @@ export class Syncer {
         if (!m || typeof m.name !== "string") continue;
         remote.set(m.name, { version: Number(m.version) || 0, deleted: !!m.deleted });
       }
-      let changed = false;
-      const changedNames: string[] = [];
       const names = new Set<string>([...this.synced.keys(), ...remote.keys()]);
       for (const name of names) {
         if ((this.state as SyncState) === "auth" || (this.state as SyncState) === "conflict") break;
@@ -797,6 +801,9 @@ export class Syncer {
         }
         changed = true;
       }
+    } catch {
+      /* best-effort; focus/online events will retry */
+    } finally {
       if (changed) {
         this.emit();
         if (changedNames.length) {
@@ -807,9 +814,6 @@ export class Syncer {
           }
         }
       }
-    } catch {
-      /* best-effort; focus/online events will retry */
-    } finally {
       if (timeout !== null) clearTimeout(timeout);
       releaseLock();
       this.pulling = false;
@@ -1186,6 +1190,9 @@ export class Syncer {
         this.setState(this.conflicts.length ? "conflict" : "synced", this.conflicts.length ? this.conflictMessage(this.conflicts[0]) : "");
       }
       this.emit();
+      if (!failed && this.state === "syncing" && this.pendingOps().length > 0 && !this.timer) {
+        this.schedule(0);
+      }
       if (this.peerChanged) {
         this.peerChanged = false;
         if (this.state === "synced" && !this.pulling && !this.running) void this.pullRemote();
