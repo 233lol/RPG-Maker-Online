@@ -476,3 +476,45 @@ test("zlib sync APIs return Buffers and reject truncated checksums", () => {
   const truncated = new Uint8Array(compressed.subarray(0, compressed.length - 2));
   assert.throws(() => zlibShim.inflateSync(truncated), /unexpected end|incorrect data check/);
 });
+
+test("crypto.randomInt uses rejection sampling, supports large ranges and fails on missing CSPRNG", () => {
+  const descriptor = Object.getOwnPropertyDescriptor(globalThis, "crypto");
+  const sequence: number[][] = [[15], [3], [1, 0, 0, 0, 0]];
+  Object.defineProperty(globalThis, "crypto", {
+    configurable: true,
+    writable: true,
+    value: {
+      getRandomValues(view: Uint8Array) {
+        const next = sequence.shift() || [0];
+        for (let i = 0; i < view.length; i++) view[i] = next[i] ?? 0;
+        return view;
+      },
+    },
+  });
+  try {
+    assert.equal(cryptoShim.randomInt(0, 10), 3);
+    assert.equal(cryptoShim.randomInt(0, 2 ** 40), 2 ** 32);
+    assert.throws(() => cryptoShim.randomInt(0, 2 ** 48), /out of range/);
+    assert.throws(() => cryptoShim.randomInt(0, 1.5), /RangeError/);
+    assert.equal(typeof cryptoShim.randomInt(0, 2 ** 32 + 5), "number");
+  } finally {
+    if (descriptor) Object.defineProperty(globalThis, "crypto", descriptor);
+  }
+  const failDesc = Object.getOwnPropertyDescriptor(globalThis, "crypto");
+  Object.defineProperty(globalThis, "crypto", {
+    configurable: true,
+    writable: true,
+    value: {
+      getRandomValues() {
+        throw new Error("rng failed");
+      },
+    },
+  });
+  try {
+    assert.throws(() => cryptoShim.randomBytes(4), /rng failed/);
+    assert.throws(() => cryptoShim.randomInt(10), /rng failed/);
+    assert.throws(() => cryptoShim.randomBytes(-1), /out of range/);
+  } finally {
+    if (failDesc) Object.defineProperty(globalThis, "crypto", failDesc);
+  }
+});

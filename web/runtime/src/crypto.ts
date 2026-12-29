@@ -928,29 +928,38 @@ class Hmac {
 }
 
 function fillRandom(bytes: Uint8Array) {
-  let filled = 0;
   const g: any = globalThis as any;
-  try {
-    if (g.crypto && typeof g.crypto.getRandomValues === "function") {
-      while (filled < bytes.length) {
-        const chunk = bytes.subarray(filled, Math.min(filled + 65536, bytes.length));
-        g.crypto.getRandomValues(chunk);
-        filled += chunk.length;
-      }
-      return;
-    }
-  } catch {
-    /* fall back to Math.random */
+  const source = g.crypto && typeof g.crypto.getRandomValues === "function" ? g.crypto : null;
+  if (!source) {
+    const err = new Error("Secure random number generation is not supported in this environment") as Error & { code?: string };
+    err.code = "ERR_CRYPTO_RANDOM";
+    throw err;
   }
-  for (let i = filled; i < bytes.length; i++) bytes[i] = Math.floor(Math.random() * 256);
+  let filled = 0;
+  while (filled < bytes.length) {
+    const chunk = bytes.subarray(filled, Math.min(filled + 65536, bytes.length));
+    source.getRandomValues(chunk);
+    filled += chunk.length;
+  }
 }
 
 function randomBytes(size: number, cb?: (err: Error | null, buf: Buffer) => void): Buffer {
-  const n = Math.max(0, Math.trunc(Number(size)) || 0);
+  const n = Number(size);
+  if (!Number.isInteger(n) || n < 0) {
+    const err = new RangeError('The value of "size" is out of range. It must be >= 0 and a finite integer. Received ' + size);
+    if (typeof cb === "function") {
+      queueMicrotask(() => cb(err, Buffer.alloc(0)));
+      return undefined as any;
+    }
+    throw err;
+  }
   const bytes = new Uint8Array(n);
   fillRandom(bytes);
   const buf = Buffer.from(bytes);
-  if (typeof cb === "function") queueMicrotask(() => cb(null, buf));
+  if (typeof cb === "function") {
+    queueMicrotask(() => cb(null, buf));
+    return undefined as any;
+  }
   return buf;
 }
 
@@ -1101,9 +1110,10 @@ export const cryptoShim = {
         hi = Number(max);
       }
     }
-    const low = Math.trunc(lo);
-    const high = Math.trunc(hi);
-    if (!Number.isFinite(low) || !Number.isFinite(high) || high <= low) {
+    const low = Number(lo);
+    const high = Number(hi);
+    const MAX_RANGE = 281474976710655; // 2^48 - 1
+    if (!Number.isSafeInteger(low) || !Number.isSafeInteger(high) || high <= low) {
       const err = new RangeError('The value of "max" must be greater than "min"');
       if (callback) {
         queueMicrotask(() => callback!(err, 0));
@@ -1112,9 +1122,38 @@ export const cryptoShim = {
       throw err;
     }
     const range = high - low;
-    const bytes = randomBytes(4);
-    const val = bytes.readUInt32BE(0) % range;
-    const out = low + val;
+    if (!Number.isSafeInteger(range) || range > MAX_RANGE) {
+      const err = new RangeError('The value of "max - min" is out of range. It must be <= 281474976710655. Received ' + range);
+      if (callback) {
+        queueMicrotask(() => callback!(err, 0));
+        return undefined;
+      }
+      throw err;
+    }
+    let out: number;
+    try {
+      if (range === 1) {
+        out = low;
+      } else {
+        const bits = Math.ceil(Math.log2(range));
+        const byteCount = Math.ceil(bits / 8);
+        const maxValue = 2 ** bits;
+        const limit = maxValue - (maxValue % range);
+        let val: number;
+        do {
+          const bytes = randomBytes(byteCount);
+          val = 0;
+          for (let i = 0; i < byteCount; i++) val = val * 256 + bytes[i];
+        } while (val >= limit);
+        out = low + (val % range);
+      }
+    } catch (e: any) {
+      if (callback) {
+        queueMicrotask(() => callback!(e as Error, 0));
+        return undefined;
+      }
+      throw e;
+    }
     if (callback) {
       queueMicrotask(() => callback!(null, out));
       return undefined;
