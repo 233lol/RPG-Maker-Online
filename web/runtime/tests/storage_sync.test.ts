@@ -1742,7 +1742,10 @@ test("storage push sends all changes in batches and orders deletes before puts",
     ...Array.from({ length: 104 }, (_, i) => ({ key: `ls:k${i}`, value: `v${i}`, base_version: 0 })),
   ];
   await (syncer as any).push(changes);
-  assert.deepEqual(bodies.map((b) => b.changes.length), [100, 5]);
+  assert.deepEqual(
+    bodies.map((b) => b.changes.length),
+    [100, 5]
+  );
   assert.equal(bodies[0].changes[0].key, "ls:delete-me");
   assert.equal(syncer.status().entries, 104);
 });

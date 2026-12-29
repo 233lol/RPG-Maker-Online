@@ -345,8 +345,7 @@ export class RuntimeUI {
         actions.append(cancel, confirm);
         modal.append(h, p, actions);
         wrap.appendChild(modal);
-        const previousFocus =
-          ((this.root && (this.root as any).activeElement) || document.activeElement) as HTMLElement | null;
+        const previousFocus = ((this.root && (this.root as any).activeElement) || document.activeElement) as HTMLElement | null;
         this.root.appendChild(wrap);
         try {
           cancel.focus({ preventScroll: true });

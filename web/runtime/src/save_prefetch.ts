@@ -89,7 +89,7 @@ export async function prefetchLazySaves(opts: SavePrefetchOptions): Promise<Save
         continue;
       }
       const declared = Number(res.headers?.get?.("Content-Length") || 0);
-      if (declared > maxTotalBytes || declared > 0 && committedBytes + reservedBytes + declared > maxTotalBytes) {
+      if (declared > maxTotalBytes || (declared > 0 && committedBytes + reservedBytes + declared > maxTotalBytes)) {
         result.skipped++;
         try {
           await res.body?.cancel?.();
@@ -115,10 +115,7 @@ export async function prefetchLazySaves(opts: SavePrefetchOptions): Promise<Save
               const chunk = value instanceof Uint8Array ? value : new Uint8Array(value);
               total += chunk.byteLength;
               const extra = Math.max(0, total - Math.max(declared, 0));
-              if (
-                total > maxTotalBytes ||
-                committedBytes + reservedBytes + extra > maxTotalBytes
-              ) {
+              if (total > maxTotalBytes || committedBytes + reservedBytes + extra > maxTotalBytes) {
                 tooLarge = true;
                 try {
                   await reader.cancel();
@@ -158,11 +155,7 @@ export async function prefetchLazySaves(opts: SavePrefetchOptions): Promise<Save
         continue;
       }
       if (declared > 0) reservedBytes = Math.max(0, reservedBytes - declared);
-      if (
-        tooLarge ||
-        bytes.byteLength === 0 ||
-        committedBytes + reservedBytes + bytes.byteLength > maxTotalBytes
-      ) {
+      if (tooLarge || bytes.byteLength === 0 || committedBytes + reservedBytes + bytes.byteLength > maxTotalBytes) {
         result.skipped++;
         continue;
       }

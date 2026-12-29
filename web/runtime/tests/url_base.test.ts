@@ -535,13 +535,13 @@ test("url_base handles whitespace, dot segments, srcset edge cases and HTML attr
   assert.equal(rewritePathModeSrcset(" /img/a.png 1x", base), "/play/key/img/a.png 1x");
   const html = rewritePathModeHtml(
     '<img data-src="/img/keep.png" src="/img/a.png" data-poster="/img/p.png">' +
-      '<div title="src=\'/img/text.png\'"></div>' +
+      "<div title=\"src='/img/text.png'\"></div>" +
       '<div style="background:url(/img/bg.png)"></div>',
     base
   );
   assert.ok(html.includes('data-src="/img/keep.png"'));
   assert.ok(html.includes('data-poster="/img/p.png"'));
-  assert.ok(html.includes('title="src=\'/img/text.png\'"'));
+  assert.ok(html.includes("title=\"src='/img/text.png'\""));
   assert.ok(html.includes('src="/play/key/img/a.png"'));
   assert.ok(html.includes("url(/play/key/img/bg.png)"));
   const versioned = rewriteGameAssetHtml('<script src="/play/key/_rmo/runtime.js"></script>', base, "42");

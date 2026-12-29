@@ -1956,7 +1956,12 @@ test("local writes keep error backoff and partial remote pulls still notify", as
   syncer2.onRemoteFilesChanged = (names) => notified.push(names);
   (globalThis as any).fetch = async (url: string) => {
     if (url.endsWith("/files")) {
-      return fakeResponse(200, { files: [{ name: "a.rpgsave", version: 2 }, { name: "b.rpgsave", version: 2 }] });
+      return fakeResponse(200, {
+        files: [
+          { name: "a.rpgsave", version: 2 },
+          { name: "b.rpgsave", version: 2 },
+        ],
+      });
     }
     if (url.endsWith("/a.rpgsave")) return fakeResponse(200, new Uint8Array([9]), { "X-RMO-Version": "2" });
     throw new Error("network down");

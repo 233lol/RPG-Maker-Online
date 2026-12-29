@@ -267,11 +267,14 @@ test("url and querystring shims parse/format common inputs", () => {
   assert.equal(rel.pathname, "/foo/bar");
   assert.equal(rel.query, "q=hi");
   assert.equal(urlShim.resolve("http://example.com/a/b", "../c d"), "http://example.com/c%20d");
-  assert.deepEqual({ ...querystringShim.parse("a=1&a=2&b=hello+world&c=%E4%BD%A0") }, {
-    a: ["1", "2"],
-    b: "hello world",
-    c: "你",
-  });
+  assert.deepEqual(
+    { ...querystringShim.parse("a=1&a=2&b=hello+world&c=%E4%BD%A0") },
+    {
+      a: ["1", "2"],
+      b: "hello world",
+      c: "你",
+    }
+  );
   assert.equal(querystringShim.stringify({ a: [1, 2], b: "x y" }), "a=1&a=2&b=x%20y");
 });
 

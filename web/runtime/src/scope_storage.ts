@@ -391,8 +391,7 @@ function installScopedStorageEventBridge(win: any): void {
   const origAdd = win.addEventListener.bind(win);
   const origRemove = win.removeEventListener.bind(win);
   const storageWrappers = new Map<any, Array<{ wrapped: Function; capture: boolean }>>();
-  const isStorageListener = (listener: any) =>
-    typeof listener === "function" || (listener && typeof listener.handleEvent === "function");
+  const isStorageListener = (listener: any) => typeof listener === "function" || (listener && typeof listener.handleEvent === "function");
   const captureOf = (options: any) => (typeof options === "object" && options ? !!options.capture : !!options);
   win.addEventListener = function (type: string, listener: any, options?: any) {
     if (type === "storage" && isStorageListener(listener)) {

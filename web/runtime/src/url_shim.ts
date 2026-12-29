@@ -93,8 +93,7 @@ function parse(input: string, parseQueryString = false): any {
     }
     if (hostname !== null) {
       hostname = hostname.toLowerCase();
-      const hostForDisplay =
-        hostname.includes(":") && !hostname.startsWith("[") ? `[${hostname}]` : hostname;
+      const hostForDisplay = hostname.includes(":") && !hostname.startsWith("[") ? `[${hostname}]` : hostname;
       host = hostForDisplay + (port ? ":" + port : "");
     }
   }
@@ -128,8 +127,7 @@ function format(obj: any): string {
   if (protocol && !protocol.endsWith(":")) protocol += ":";
   href += protocol;
   const rawHostname = obj.hostname ? String(obj.hostname) : "";
-  const formattedHostname =
-    rawHostname && rawHostname.includes(":") && !rawHostname.startsWith("[") ? `[${rawHostname}]` : rawHostname;
+  const formattedHostname = rawHostname && rawHostname.includes(":") && !rawHostname.startsWith("[") ? `[${rawHostname}]` : rawHostname;
   const host = obj.host || (formattedHostname ? formattedHostname + (obj.port ? ":" + obj.port : "") : "");
   if (obj.slashes || (host && /^(?:https?|ftp|ws|wss|file):$/i.test(protocol))) {
     href += "//";

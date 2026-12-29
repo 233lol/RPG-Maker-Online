@@ -129,8 +129,7 @@ function rewriteAsset(raw: string, ctx: RewriteContext): string {
   } else if (!path.startsWith("//")) {
     path = normalizeUrlPath(path);
   }
-  const underReservedRuntime =
-    !!ctx.root && path.startsWith(ctx.rootSlash) && isReservedRuntimeSuffix(path.slice(ctx.root.length));
+  const underReservedRuntime = !!ctx.root && path.startsWith(ctx.rootSlash) && isReservedRuntimeSuffix(path.slice(ctx.root.length));
   if (ctx.version && !path.endsWith("/") && !underReservedRuntime) suffix = withAssetVersion(suffix, ctx.version);
   return originPrefix + path + suffix;
 }
