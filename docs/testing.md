@@ -42,11 +42,13 @@ pnpm --dir web/admin test          # 管理端单测（i18n 完整性、存档/�
 
 Go fuzz 目标（正常 `go test ./...` 会执行它们的种子语料；`-fuzz` 模式用于持续变异，CI 对每个目标跑 3 秒冒烟）：
 
-- `internal/packfmt`：`FuzzParseHeader`、`FuzzParseFooter`、`FuzzParseIndex`、`FuzzNormalizeEntryName`；
-- `internal/app`：`FuzzWalkSaveZip`（存档 zip 上传/导入的条目校验与解压上限）；
+- `internal/packfmt`：`FuzzParseHeader`、`FuzzParseFooter`、`FuzzParseIndex`、`FuzzNormalizeEntryName`、`FuzzChunkedReader`（分块 zstd 读取）；
+- `internal/app`：`FuzzWalkSaveZip`（存档 zip 上传/导入的条目校验与解压上限）、`FuzzDirectArchiveIndexes`（直接读取的 zip/tar 游戏压缩包索引）；
 - `internal/backupcrypto`：`FuzzDecryptBackupFrames`（解密帧长度/认证/尾部校验）；
 - `internal/savemeta`：`FuzzLZDecompressBase64`、`FuzzDecodeSaveJSON`、`FuzzSummarizeSaveJSON`；
 - `internal/gamemeta`：`FuzzParseBangumi`、`FuzzParseDLsite`、`FuzzParseGenericCatalog`、`FuzzParseSteamAndVNDB`。
+
+除 CI 的 3 秒冒烟外，`.github/workflows/fuzz-schedule.yml` 每周一自动运行更长的 fuzz（默认每个目标 20 秒，可手动触发并用仓库变量 `RMO_FUZZ_TIME` 调整）。
 
 `fresh-ui.mjs`、`tablet.mjs`、`runtime-ui.mjs`、`features.mjs`、`cheat.mjs`、`snapshots.mjs`、`reviews-announcements.mjs` 默认连接 `http://localhost:8090`，请使用独立测试数据目录启动服务（例如 `.\rmo.exe -addr 127.0.0.1:8090 -data .\test-data`）。其中 `features.mjs` 会先删除管理员在测试实例中 MV/MZ 游戏下的现有云端存档再重新导入，`snapshots.mjs` 会执行整包回滚（移除快照之后新增的存档），`reviews-announcements.mjs` 会临时为测试游戏追加唯一标签并在结束后恢复、创建并删除测试玩家与公告，**均切勿指向存放真实进度的数据库**。
 

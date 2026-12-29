@@ -1,8 +1,12 @@
 package app
 
 import (
+	"archive/tar"
 	"archive/zip"
 	"bytes"
+	"context"
+	"fmt"
+	"io"
 	"testing"
 )
 
@@ -55,6 +59,67 @@ func FuzzWalkSaveZip(f *testing.F) {
 		}
 		if len(seen)+len(skipped) > 0 && len(seen) > 200 {
 			t.Fatalf("accepted too many entries: %d", len(seen))
+		}
+	})
+}
+
+type fuzzPackSource []byte
+
+func (s fuzzPackSource) Identity() string { return "fuzz" }
+func (s fuzzPackSource) CacheVersion(context.Context) (string, error) {
+	return fmt.Sprintf("%d", len(s)), nil
+}
+func (s fuzzPackSource) ReadMeta(context.Context) (packSourceMeta, error) {
+	return packSourceMeta{Size: int64(len(s)), ETag: "fuzz"}, nil
+}
+func (s fuzzPackSource) OpenRange(_ context.Context, off, length int64) (io.ReadCloser, error) {
+	if off < 0 || off > int64(len(s)) {
+		return nil, io.EOF
+	}
+	if length < 0 || off+length > int64(len(s)) {
+		length = int64(len(s)) - off
+	}
+	return io.NopCloser(bytes.NewReader(s[off : off+length])), nil
+}
+func (s fuzzPackSource) CacheFiles() bool      { return false }
+func (s fuzzPackSource) ReadAheadBlocks() bool { return false }
+
+func FuzzDirectArchiveIndexes(f *testing.F) {
+	var zbuf bytes.Buffer
+	zw := zip.NewWriter(&zbuf)
+	w, err := zw.Create("www/index.html")
+	if err != nil {
+		f.Fatal(err)
+	}
+	_, _ = w.Write([]byte("<html></html>"))
+	if err := zw.Close(); err != nil {
+		f.Fatal(err)
+	}
+	f.Add(zbuf.Bytes())
+
+	var tbuf bytes.Buffer
+	tw := tar.NewWriter(&tbuf)
+	if err := tw.WriteHeader(&tar.Header{Name: "www/index.html", Mode: 0o644, Size: 13, Typeflag: tar.TypeReg}); err != nil {
+		f.Fatal(err)
+	}
+	_, _ = tw.Write([]byte("<html></html>"))
+	if err := tw.Close(); err != nil {
+		f.Fatal(err)
+	}
+	f.Add(tbuf.Bytes())
+	f.Add([]byte{})
+	f.Add([]byte("PK\\x03\\x04"))
+	f.Fuzz(func(t *testing.T, data []byte) {
+		src := fuzzPackSource(data)
+		if idx, err := loadZipIndexUncached(context.Background(), src); err == nil {
+			if len(idx.Entries) == 0 {
+				t.Fatalf("zip index has no entries")
+			}
+		}
+		if idx, err := loadTarIndexUncached(context.Background(), src); err == nil {
+			if len(idx.Entries) == 0 {
+				t.Fatalf("tar index has no entries")
+			}
 		}
 	})
 }

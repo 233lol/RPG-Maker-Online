@@ -1,0 +1,47 @@
+name: Fuzz schedule
+
+on:
+  schedule:
+    - cron: "23 3 * * 1"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  fuzz:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-go@v7
+        with:
+          go-version-file: go.mod
+          cache: true
+      - name: Go fuzz (longer scheduled run)
+        env:
+          RMO_FUZZ_TIME: ${{ vars.RMO_FUZZ_TIME || '20s' }}
+        run: |
+          set -euo pipefail
+          targets=(
+            ./internal/packfmt/FuzzParseHeader
+            ./internal/packfmt/FuzzParseFooter
+            ./internal/packfmt/FuzzParseIndex
+            ./internal/packfmt/FuzzNormalizeEntryName
+            ./internal/packfmt/FuzzChunkedReader
+            ./internal/app/FuzzWalkSaveZip
+            ./internal/app/FuzzDirectArchiveIndexes
+            ./internal/backupcrypto/FuzzDecryptBackupFrames
+            ./internal/savemeta/FuzzLZDecompressBase64
+            ./internal/savemeta/FuzzDecodeSaveJSON
+            ./internal/savemeta/FuzzSummarizeSaveJSON
+            ./internal/gamemeta/FuzzParseBangumi
+            ./internal/gamemeta/FuzzParseDLsite
+            ./internal/gamemeta/FuzzParseGenericCatalog
+            ./internal/gamemeta/FuzzParseSteamAndVNDB
+          )
+          for target in "${targets[@]}"; do
+            pkg="${target%/*}"
+            name="${target##*/}"
+            echo "Fuzzing ${name} (${pkg}) for ${RMO_FUZZ_TIME}"
+            go test "${pkg}" -run='^$' -fuzz="^${name}$" -fuzztime="${RMO_FUZZ_TIME}"
+          done

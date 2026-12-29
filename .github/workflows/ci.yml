@@ -57,7 +57,9 @@ jobs:
             ./internal/packfmt/FuzzParseFooter
             ./internal/packfmt/FuzzParseIndex
             ./internal/packfmt/FuzzNormalizeEntryName
+            ./internal/packfmt/FuzzChunkedReader
             ./internal/app/FuzzWalkSaveZip
+            ./internal/app/FuzzDirectArchiveIndexes
             ./internal/backupcrypto/FuzzDecryptBackupFrames
             ./internal/savemeta/FuzzLZDecompressBase64
             ./internal/savemeta/FuzzDecodeSaveJSON

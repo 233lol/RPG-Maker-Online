@@ -1,7 +1,11 @@
 package packfmt
 
 import (
+	"bytes"
+	"io"
 	"testing"
+
+	"github.com/klauspost/compress/zstd"
 )
 
 func FuzzParseHeader(f *testing.F) {
@@ -145,6 +149,35 @@ func FuzzNormalizeEntryName(f *testing.F) {
 		again, ok := NormalizeEntryName(out)
 		if !ok || again != out {
 			t.Fatalf("NormalizeEntryName not idempotent for %q: %q, %v", name, again, ok)
+		}
+	})
+}
+
+func FuzzChunkedReader(f *testing.F) {
+	plain := []byte("chunked zstd payload 0123456789")
+	enc, err := zstd.NewWriter(nil, zstd.WithEncoderConcurrency(1))
+	if err != nil {
+		f.Fatal(err)
+	}
+	valid := enc.EncodeAll(plain, nil)
+	f.Add(valid)
+	f.Add([]byte{})
+	f.Add([]byte{0x28, 0xb5, 0x2f, 0xfd})
+	f.Fuzz(func(t *testing.T, data []byte) {
+		if len(data) == 0 {
+			return
+		}
+		cr, err := NewChunkedReader(bytes.NewReader(data), []uint32{uint32(len(data))}, 64, 64, nil)
+		if err != nil {
+			return
+		}
+		defer cr.Close()
+		out, err := io.ReadAll(io.LimitReader(cr, 1<<20))
+		if err != nil {
+			return
+		}
+		if len(out) != 64 {
+			t.Fatalf("decoded length = %d, want 64", len(out))
 		}
 	})
 }
