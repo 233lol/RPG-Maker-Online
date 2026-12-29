@@ -24,6 +24,7 @@
 │  │  ├─ security_headers.go / secrets.go / compat.go / disk_guard.go / maintenance.go / audit.go / errors_i18n.go   安全头、凭据加密、兼容策略、磁盘保护、维护任务、审计与错误本地化
 │  │  ├─ logging.go / observability.go / metrics.go   结构化日志、访问日志与 Prometheus 指标
 │  │  └─ app_test.go 等 *_test.go                  Go 单元/集成测试与基准
+│  ├─ apidoc/                                         HTTP API 操作目录与 OpenAPI/Markdown 生成
 │  ├─ packfmt / savemeta / backupcrypto / otp / clientip / localpath / diskfree / quickack / singleflight / lrucache / ratelimit / gamequery / gamemeta
 ├─ web/
 │  ├─ admin/                           Vue 3 + Element Plus 管理端
@@ -31,6 +32,7 @@
 │  └─ runtime/                         TypeScript 运行时（esbuild → 单文件 IIFE）
 ├─ third_party/cheat-ui/               Git 子模块：Cheat UI 源码与构建产物来源
 ├─ scripts/
+│  ├─ gen-openapi/main.go              由 internal/apidoc 生成 docs/openapi.json 与 docs/api.md
 │  ├─ gen-icons.ps1                    重新生成 PWA 图标的脚本
 │  ├─ build-cheat.mjs                  构建子模块作弊 UI 资源的脚本
 │  └─ check-go-coverage.mjs            Go 覆盖率门槛检查脚本
@@ -49,6 +51,10 @@
 
 - `internal/app/version.go` 中的 `Version`、`Commit`、`BuildTime` 由构建脚本通过 `-ldflags -X` 注入；`rmo version` 与 `/api/v1/status`、`/healthz`、`/readyz`、`rmo_build_info` 都读取同一份构建信息。
 - 本地构建用 `build.ps1` / `build.sh`；发布打包当前为手动流程。完整步骤与发版检查清单见 [`release.md`](release.md)，部署与升级见 [`operations.md`](operations.md)。
+
+## HTTP API 文档与校验
+
+`internal/apidoc/apidoc.go` 是 HTTP API 操作目录的单一数据源，`go run ./scripts/gen-openapi` 会生成 `docs/openapi.json`（OpenAPI 3.0）和 `docs/api.md` 的接口表格；请勿手工编辑这两个生成文件。`go test ./...` 会运行两项校验：`internal/apidoc` 检查文档是否与目录同步；`internal/app` 的 `TestOpenAPIDocumentedRoutesMatchRouter` 会对 OpenAPI 中每个操作向实际路由发起探测，发现路由/方法不存在或退回通用 404/405 即失败。新增或修改接口时请同步更新 `internal/apidoc` 并重新生成文档。
 
 ## 后续可扩展方向
 

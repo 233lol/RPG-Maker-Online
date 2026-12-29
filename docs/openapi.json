@@ -1,0 +1,6041 @@
+{
+  "components": {
+    "responses": {
+      "Error": {
+        "content": {
+          "application/json": {
+            "schema": {
+              "$ref": "#/components/schemas/Error"
+            }
+          }
+        },
+        "description": "错误响应（400/401/403/404/405/409/413/429 等）"
+      }
+    },
+    "schemas": {
+      "Error": {
+        "properties": {
+          "code": {
+            "description": "便于客户端分支判断的错误码",
+            "type": "string"
+          },
+          "error": {
+            "description": "人类可读错误消息（支持 Accept-Language 本地化）",
+            "type": "string"
+          }
+        },
+        "required": [
+          "error"
+        ],
+        "type": "object"
+      }
+    },
+    "securitySchemes": {
+      "bearerAuth": {
+        "description": "个人访问令牌 rmo_pat_…（按 read/write/admin 权限范围校验）",
+        "scheme": "bearer",
+        "type": "http"
+      },
+      "cookieAuth": {
+        "description": "管理器会话 Cookie（HttpOnly）",
+        "in": "cookie",
+        "name": "rmo_session",
+        "type": "apiKey"
+      },
+      "runtimeCookie": {
+        "description": "游戏运行时会话 Cookie（按游戏源隔离）",
+        "in": "cookie",
+        "name": "_rmo_rt",
+        "type": "apiKey"
+      }
+    }
+  },
+  "info": {
+    "description": "RPG Maker Online 管理器、管理端与游戏运行时 HTTP API。本文档由 internal/apidoc 生成并由 CI 与路由做一致性校验。",
+    "title": "RPG Maker Online API",
+    "version": "1.0.0"
+  },
+  "openapi": "3.0.3",
+  "paths": {
+    "/_rmo/api/assets": {
+      "get": {
+        "operationId": "getRmoApiAssets",
+        "responses": {
+          "200": {
+            "description": "成功"
+          },
+          "default": {
+            "$ref": "#/components/responses/Error"
+          }
+        },
+        "security": [
+          {
+            "runtimeCookie": []
+          }
+        ],
+        "summary": "列出游戏资源目录或探测元数据（`dir` / `path` 查询参数；隐藏路径、`save`、`_rmo` 不可见）",
+        "tags": [
+          "运行时 API"
+        ]
+      }
+    },
+    "/_rmo/api/events": {
+      "post": {
+        "operationId": "postRmoApiEvents",
+        "responses": {
+          "200": {
+            "description": "成功"
+          },
+          "default": {
+            "$ref": "#/components/responses/Error"
+          }
+        },
+        "security": [
+          {
+            "runtimeCookie": []
+          }
+        ],
+        "summary": "上报运行诊断事件（`{level, message}` 或 `{events: [...]}`，单次最多 50 条）",
+        "tags": [
+          "运行时 API"
+        ]
+      }
+    },
+    "/_rmo/api/files": {
+      "get": {
+        "operationId": "getRmoApiFiles",
+        "responses": {
+          "200": {
+            "description": "成功"
+          },
+          "default": {
+            "$ref": "#/components/responses/Error"
+          }
+        },
+        "security": [
+          {
+            "runtimeCookie": []
+          }
+        ],
+        "summary": "列出当前用户 + 游戏的存档文件及元数据摘要",
+        "tags": [
+          "运行时 API"
+        ]
+      }
+    },
+    "/_rmo/api/files/{name}": {
+      "delete": {
+        "operationId": "deleteRmoApiFilesName",
+        "responses": {
+          "200": {
+            "description": "成功"
+          },
+          "default": {
+            "$ref": "#/components/responses/Error"
+          }
+        },
+        "security": [
+          {
+            "runtimeCookie": []
+          }
+        ],
+        "summary": "删除单个存档文件（必须携带 `X-RMO-Base-Version`）",
+        "tags": [
+          "运行时 API"
+        ]
+      },
+      "get": {
+        "operationId": "getRmoApiFilesName",
+        "responses": {
+          "200": {
+            "description": "成功"
+          },
+          "default": {
+            "$ref": "#/components/responses/Error"
+          }
+        },
+        "security": [
+          {
+            "runtimeCookie": []
+          }
+        ],
+        "summary": "读取单个存档文件（响应头 `X-RMO-Version`）",
+        "tags": [
+          "运行时 API"
+        ]
+      },
+      "post": {
+        "operationId": "postRmoApiFilesName",
+        "responses": {
+          "200": {
+            "description": "成功"
+          },
+          "default": {
+            "$ref": "#/components/responses/Error"
+          }
+        },
+        "security": [
+          {
+            "runtimeCookie": []
+          }
+        ],
+        "summary": "同 PUT，写入单个存档文件",
+        "tags": [
+          "运行时 API"
+        ]
+      },
+      "put": {
+        "operationId": "putRmoApiFilesName",
+        "responses": {
+          "200": {
+            "description": "成功"
+          },
+          "default": {
+            "$ref": "#/components/responses/Error"
+          }
+        },
+        "security": [
+          {
+            "runtimeCookie": []
+          }
+        ],
+        "summary": "写入单个存档文件（必须携带 `X-RMO-Base-Version`，冲突返回 409 `SAVE_CONFLICT`）",
+        "tags": [
+          "运行时 API"
+        ]
+      }
+    },
+    "/_rmo/api/heartbeat": {
+      "post": {
+        "operationId": "postRmoApiHeartbeat",
+        "responses": {
+          "200": {
+            "description": "成功"
+          },
+          "default": {
+            "$ref": "#/components/responses/Error"
+          }
+        },
+        "security": [
+          {
+            "runtimeCookie": []
+          }
+        ],
+        "summary": "上报游玩心跳（`{hidden_seconds?}`），按 ≤180 秒步长累计游玩时间",
+        "tags": [
+          "运行时 API"
+        ]
+      }
+    },
+    "/_rmo/api/prefs": {
+      "get": {
+        "operationId": "getRmoApiPrefs",
+        "responses": {
+          "200": {
+            "description": "成功"
+          },
+          "default": {
+            "$ref": "#/components/responses/Error"
+          }
+        },
+        "security": [
+          {
+            "runtimeCookie": []
+          }
+        ],
+        "summary": "读取每用户+游戏的运行时偏好",
+        "tags": [
+          "运行时 API"
+        ]
+      },
+      "post": {
+        "operationId": "postRmoApiPrefs",
+        "responses": {
+          "200": {
+            "description": "成功"
+          },
+          "default": {
+            "$ref": "#/components/responses/Error"
+          }
+        },
+        "security": [
+          {
+            "runtimeCookie": []
+          }
+        ],
+        "summary": "保存每用户+游戏的运行时偏好",
+        "tags": [
+          "运行时 API"
+        ]
+      }
+    },
+    "/_rmo/api/prefs/global": {
+      "get": {
+        "operationId": "getRmoApiPrefsGlobal",
+        "responses": {
+          "200": {
+            "description": "成功"
+          },
+          "default": {
+            "$ref": "#/components/responses/Error"
+          }
+        },
+        "security": [
+          {
+            "runtimeCookie": []
+          }
+        ],
+        "summary": "读取每用户的全局运行时偏好",
+        "tags": [
+          "运行时 API"
+        ]
+      },
+      "post": {
+        "operationId": "postRmoApiPrefsGlobal",
+        "responses": {
+          "200": {
+            "description": "成功"
+          },
+          "default": {
+            "$ref": "#/components/responses/Error"
+          }
+        },
+        "security": [
+          {
+            "runtimeCookie": []
+          }
+        ],
+        "summary": "保存每用户的全局运行时偏好",
+        "tags": [
+          "运行时 API"
+        ]
+      }
+    },
+    "/_rmo/api/storage": {
+      "get": {
+        "operationId": "getRmoApiStorage",
+        "responses": {
+          "200": {
+            "description": "成功"
+          },
+          "default": {
+            "$ref": "#/components/responses/Error"
+          }
+        },
+        "security": [
+          {
+            "runtimeCookie": []
+          }
+        ],
+        "summary": "读取插件存储",
+        "tags": [
+          "运行时 API"
+        ]
+      },
+      "post": {
+        "operationId": "postRmoApiStorage",
+        "responses": {
+          "200": {
+            "description": "成功"
+          },
+          "default": {
+            "$ref": "#/components/responses/Error"
+          }
+        },
+        "security": [
+          {
+            "runtimeCookie": []
+          }
+        ],
+        "summary": "应用插件存储变更（`{changes: [...]}`，受条目/总大小/单条大小上限约束）",
+        "tags": [
+          "运行时 API"
+        ]
+      }
+    },
+    "/_rmo/api/uploads": {
+      "post": {
+        "operationId": "postRmoApiUploads",
+        "responses": {
+          "200": {
+            "description": "成功"
+          },
+          "default": {
+            "$ref": "#/components/responses/Error"
+          }
+        },
+        "security": [
+          {
+            "runtimeCookie": []
+          }
+        ],
+        "summary": "创建分片存档上传会话（`name`、`base_version`、`total_size`、`reason`、`encoding`）",
+        "tags": [
+          "运行时 API"
+        ]
+      }
+    },
+    "/_rmo/api/uploads/{id}": {
+      "post": {
+        "operationId": "postRmoApiUploadsId",
+        "responses": {
+          "200": {
+            "description": "成功"
+          },
+          "default": {
+            "$ref": "#/components/responses/Error"
+          }
+        },
+        "security": [
+          {
+            "runtimeCookie": []
+          }
+        ],
+        "summary": "追加存档上传分块（`X-RMO-Chunk-Offset`）",
+        "tags": [
+          "运行时 API"
+        ]
+      },
+      "put": {
+        "operationId": "putRmoApiUploadsId",
+        "responses": {
+          "200": {
+            "description": "成功"
+          },
+          "default": {
+            "$ref": "#/components/responses/Error"
+          }
+        },
+        "security": [
+          {
+            "runtimeCookie": []
+          }
+        ],
+        "summary": "追加存档上传分块（`X-RMO-Chunk-Offset`）",
+        "tags": [
+          "运行时 API"
+        ]
+      }
+    },
+    "/api/v1/admin/announcements": {
+      "get": {
+        "description": "站点公告列表（含停用）（需要管理员）",
+        "operationId": "getApiV1AdminAnnouncements",
+        "responses": {
+          "200": {
+            "description": "成功"
+          },
+          "default": {
+            "$ref": "#/components/responses/Error"
+          }
+        },
+        "security": [
+          {
+            "cookieAuth": []
+          },
+          {
+            "bearerAuth": []
+          }
+        ],
+        "summary": "站点公告列表（含停用）",
+        "tags": [
+          "管理端：用户与站点"
+        ]
+      },
+      "post": {
+        "description": "创建站点公告（级别 `info|success|warning|error`）（需要管理员）",
+        "operationId": "postApiV1AdminAnnouncements",
+        "responses": {
+          "200": {
+            "description": "成功"
+          },
+          "default": {
+            "$ref": "#/components/responses/Error"
+          }
+        },
+        "security": [
+          {
+            "cookieAuth": []
+          },
+          {
+            "bearerAuth": []
+          }
+        ],
+        "summary": "创建站点公告（级别 `info|success|warning|error`）",
+        "tags": [
+          "管理端：用户与站点"
+        ]
+      }
+    },
+    "/api/v1/admin/announcements/{id}": {
+      "delete": {
+        "description": "删除站点公告（需要管理员）",
+        "operationId": "deleteApiV1AdminAnnouncementsId",
+        "responses": {
+          "200": {
+            "description": "成功"
+          },
+          "default": {
+            "$ref": "#/components/responses/Error"
+          }
+        },
+        "security": [
+          {
+            "cookieAuth": []
+          },
+          {
+            "bearerAuth": []
+          }
+        ],
+        "summary": "删除站点公告",
+        "tags": [
+          "管理端：用户与站点"
+        ]
+      },
+      "patch": {
+        "description": "修改站点公告（需要管理员）",
+        "operationId": "patchApiV1AdminAnnouncementsId",
+        "responses": {
+          "200": {
+            "description": "成功"
+          },
+          "default": {
+            "$ref": "#/components/responses/Error"
+          }
+        },
+        "security": [
+          {
+            "cookieAuth": []
+          },
+          {
+            "bearerAuth": []
+          }
+        ],
+        "summary": "修改站点公告",
+        "tags": [
+          "管理端：用户与站点"
+        ]
+      }
+    },
+    "/api/v1/admin/audit": {
+      "get": {
+        "description": "审计日志（`limit`、`before_id` 分页，最新 5000 条内）（需要管理员）",
+        "operationId": "getApiV1AdminAudit",
+        "responses": {
+          "200": {
+            "description": "成功"
+          },
+          "default": {
+            "$ref": "#/components/responses/Error"
+          }
+        },
+        "security": [
+          {
+            "cookieAuth": []
+          },
+          {
+            "bearerAuth": []
+          }
+        ],
+        "summary": "审计日志（`limit`、`before_id` 分页，最新 5000 条内）",
+        "tags": [
+          "管理端：用户与站点"
+        ]
+      }
+    },
+    "/api/v1/admin/backup": {
+      "get": {
+        "description": "下载在线备份（配置了备份加密密钥时自动加密）（需要管理员）",
+        "operationId": "getApiV1AdminBackup",
+        "responses": {
+          "200": {
+            "description": "成功"
+          },
+          "default": {
+            "$ref": "#/components/responses/Error"
+          }
+        },
+        "security": [
+          {
+            "cookieAuth": []
+          },
+          {
+            "bearerAuth": []
+          }
+        ],
+        "summary": "下载在线备份（配置了备份加密密钥时自动加密）",
+        "tags": [
+          "管理端：存储、备份与运维"
+        ]
+      }
+    },
+    "/api/v1/admin/backup/verify": {
+      "post": {
+        "description": "对最新自动备份执行隔离恢复演练校验（需要管理员）",
+        "operationId": "postApiV1AdminBackupVerify",
+        "responses": {
+          "200": {
+            "description": "成功"
+          },
+          "default": {
+            "$ref": "#/components/responses/Error"
+          }
+        },
+        "security": [
+          {
+            "cookieAuth": []
+          },
+          {
+            "bearerAuth": []
+          }
+        ],
+        "summary": "对最新自动备份执行隔离恢复演练校验",
+        "tags": [
+          "管理端：存储、备份与运维"
+        ]
+      }
+    },
+    "/api/v1/admin/dlsite-settings": {
+      "get": {
+        "description": "读取 DLsite 图片加载模式设置（需要管理员）",
+        "operationId": "getApiV1AdminDlsiteSettings",
+        "responses": {
+          "200": {
+            "description": "成功"
+          },
+          "default": {
+            "$ref": "#/components/responses/Error"
+          }
+        },
+        "security": [
+          {
+            "cookieAuth": []
+          },
+          {
+            "bearerAuth": []
+          }
+        ],
+        "summary": "读取 DLsite 图片加载模式设置",
+        "tags": [
+          "管理端：存储、备份与运维"
+        ]
+      },
+      "post": {
+        "description": "保存 DLsite 图片加载模式设置（需要管理员）",
+        "operationId": "postApiV1AdminDlsiteSettings",
+        "responses": {
+          "200": {
+            "description": "成功"
+          },
+          "default": {
+            "$ref": "#/components/responses/Error"
+          }
+        },
+        "security": [
+          {
+            "cookieAuth": []
+          },
+          {
+            "bearerAuth": []
+          }
+        ],
+        "summary": "保存 DLsite 图片加载模式设置",
+        "tags": [
+          "管理端：存储、备份与运维"
+        ]
+      },
+      "put": {
+        "description": "保存 DLsite 图片加载模式设置（需要管理员）",
+        "operationId": "putApiV1AdminDlsiteSettings",
+        "responses": {
+          "200": {
+            "description": "成功"
+          },
+          "default": {
+            "$ref": "#/components/responses/Error"
+          }
+        },
+        "security": [
+          {
+            "cookieAuth": []
+          },
+          {
+            "bearerAuth": []
+          }
+        ],
+        "summary": "保存 DLsite 图片加载模式设置",
+        "tags": [
+          "管理端：存储、备份与运维"
+        ]
+      }
+    },
+    "/api/v1/admin/events/stream": {
+      "get": {
+        "description": "合并审计日志与游戏运行诊断的事件流（来源/游戏/用户/关键词筛选与游标分页）（需要管理员）",
+        "operationId": "getApiV1AdminEventsStream",
+        "responses": {
+          "200": {
+            "description": "成功"
+          },
+          "default": {
+            "$ref": "#/components/responses/Error"
+          }
+        },
+        "security": [
+          {
+            "cookieAuth": []
+          },
+          {
+            "bearerAuth": []
+          }
+        ],
+        "summary": "合并审计日志与游戏运行诊断的事件流（来源/游戏/用户/关键词筛选与游标分页）",
+        "tags": [
+          "管理端：用户与站点"
+        ]
+      }
+    },
+    "/api/v1/admin/games": {
+      "post": {
+        "description": "登记本地/SMB/S3 游戏目录（需要管理员）",
+        "operationId": "postApiV1AdminGames",
+        "responses": {
+          "200": {
+            "description": "成功"
+          },
+          "default": {
+            "$ref": "#/components/responses/Error"
+          }
+        },
+        "security": [
+          {
+            "cookieAuth": []
+          },
+          {
+            "bearerAuth": []
+          }
+        ],
+        "summary": "登记本地/SMB/S3 游戏目录",
+        "tags": [
+          "管理端：游戏、扫描与任务"
+        ]
+      }
+    },
+    "/api/v1/admin/games/batch": {
+      "post": {
+        "description": "批量更新存档上限、禁用开关、内容检查等（需要管理员）",
+        "operationId": "postApiV1AdminGamesBatch",
+        "responses": {
+          "200": {
+            "description": "成功"
+          },
+          "default": {
+            "$ref": "#/components/responses/Error"
+          }
+        },
+        "security": [
+          {
+            "cookieAuth": []
+          },
+          {
+            "bearerAuth": []
+          }
+        ],
+        "summary": "批量更新存档上限、禁用开关、内容检查等",
+        "tags": [
+          "管理端：游戏、扫描与任务"
+        ]
+      }
+    },
+    "/api/v1/admin/games/catalog/export": {
+      "get": {
+        "description": "导出游戏目录信息（需要管理员）",
+        "operationId": "getApiV1AdminGamesCatalogExport",
+        "responses": {
+          "200": {
+            "description": "成功"
+          },
+          "default": {
+            "$ref": "#/components/responses/Error"
+          }
+        },
+        "security": [
+          {
+            "cookieAuth": []
+          },
+          {
+            "bearerAuth": []
+          }
+        ],
+        "summary": "导出游戏目录信息",
+        "tags": [
+          "管理端：游戏、扫描与任务"
+        ]
+      }
+    },
+    "/api/v1/admin/games/catalog/import": {
+      "post": {
+        "description": "导入游戏目录信息（需要管理员）",
+        "operationId": "postApiV1AdminGamesCatalogImport",
+        "responses": {
+          "200": {
+            "description": "成功"
+          },
+          "default": {
+            "$ref": "#/components/responses/Error"
+          }
+        },
+        "security": [
+          {
+            "cookieAuth": []
+          },
+          {
+            "bearerAuth": []
+          }
+        ],
+        "summary": "导入游戏目录信息",
+        "tags": [
+          "管理端：游戏、扫描与任务"
+        ]
+      }
+    },
+    "/api/v1/admin/games/health/check": {
+      "post": {
+        "description": "对全部游戏执行存储健康检查（同步）（需要管理员）",
+        "operationId": "postApiV1AdminGamesHealthCheck",
+        "responses": {
+          "200": {
+            "description": "成功"
+          },
+          "default": {
+            "$ref": "#/components/responses/Error"
+          }
+        },
+        "security": [
+          {
+            "cookieAuth": []
+          },
+          {
+            "bearerAuth": []
+          }
+        ],
+        "summary": "对全部游戏执行存储健康检查（同步）",
+        "tags": [
+          "管理端：游戏、扫描与任务"
+        ]
+      }
+    },
+    "/api/v1/admin/games/health/check/jobs": {
+      "post": {
+        "description": "启动全量健康检查后台任务（需要管理员）",
+        "operationId": "postApiV1AdminGamesHealthCheckJobs",
+        "responses": {
+          "200": {
+            "description": "成功"
+          },
+          "default": {
+            "$ref": "#/components/responses/Error"
+          }
+        },
+        "security": [
+          {
+            "cookieAuth": []
+          },
+          {
+            "bearerAuth": []
+          }
+        ],
+        "summary": "启动全量健康检查后台任务",
+        "tags": [
+          "管理端：游戏、扫描与任务"
+        ]
+      }
+    },
+    "/api/v1/admin/games/health/check/jobs/{jobId}": {
+      "get": {
+        "description": "查询全量健康检查任务（需要管理员）",
+        "operationId": "getApiV1AdminGamesHealthCheckJobsJobId",
+        "responses": {
+          "200": {
+            "description": "成功"
+          },
+          "default": {
+            "$ref": "#/components/responses/Error"
+          }
+        },
+        "security": [
+          {
+            "cookieAuth": []
+          },
+          {
+            "bearerAuth": []
+          }
+        ],
+        "summary": "查询全量健康检查任务",
+        "tags": [
+          "管理端：游戏、扫描与任务"
+        ]
+      }
+    },
+    "/api/v1/admin/games/metadata/refresh": {
+      "post": {
+        "description": "启动批量元数据刷新任务（需要管理员）",
+        "operationId": "postApiV1AdminGamesMetadataRefresh",
+        "responses": {
+          "200": {
+            "description": "成功"
+          },
+          "default": {
+            "$ref": "#/components/responses/Error"
+          }
+        },
+        "security": [
+          {
+            "cookieAuth": []
+          },
+          {
+            "bearerAuth": []
+          }
+        ],
+        "summary": "启动批量元数据刷新任务",
+        "tags": [
+          "管理端：游戏、扫描与任务"
+        ]
+      }
+    },
+    "/api/v1/admin/games/metadata/refresh/{jobId}": {
+      "get": {
+        "description": "查询元数据刷新任务（需要管理员）",
+        "operationId": "getApiV1AdminGamesMetadataRefreshJobId",
+        "responses": {
+          "200": {
+            "description": "成功"
+          },
+          "default": {
+            "$ref": "#/components/responses/Error"
+          }
+        },
+        "security": [
+          {
+            "cookieAuth": []
+          },
+          {
+            "bearerAuth": []
+          }
+        ],
+        "summary": "查询元数据刷新任务",
+        "tags": [
+          "管理端：游戏、扫描与任务"
+        ]
+      }
+    },
+    "/api/v1/admin/games/query": {
+      "get": {
+        "description": "服务端分页/筛选/排序的游戏表格（`q`、`access`、`engine`、`storage`、`status`、`health`、`tag`、`sort`、`order`、`page`、`page_size`）（需要管理员）",
+        "operationId": "getApiV1AdminGamesQuery",
+        "responses": {
+          "200": {
+            "description": "成功"
+          },
+          "default": {
+            "$ref": "#/components/responses/Error"
+          }
+        },
+        "security": [
+          {
+            "cookieAuth": []
+          },
+          {
+            "bearerAuth": []
+          }
+        ],
+        "summary": "服务端分页/筛选/排序的游戏表格（`q`、`access`、`engine`、`storage`、`status`、`health`、`tag`、`sort`、`order`、`page`、`page_size`）",
+        "tags": [
+          "管理端：游戏、扫描与任务"
+        ]
+      }
+    },
+    "/api/v1/admin/games/trash": {
+      "get": {
+        "description": "回收站列表（需要管理员）",
+        "operationId": "getApiV1AdminGamesTrash",
+        "responses": {
+          "200": {
+            "description": "成功"
+          },
+          "default": {
+            "$ref": "#/components/responses/Error"
+          }
+        },
+        "security": [
+          {
+            "cookieAuth": []
+          },
+          {
+            "bearerAuth": []
+          }
+        ],
+        "summary": "回收站列表",
+        "tags": [
+          "管理端：游戏、扫描与任务"
+        ]
+      }
+    },
+    "/api/v1/admin/games/trash/batch": {
+      "post": {
+        "description": "回收站批量恢复/彻底删除（需要管理员）",
+        "operationId": "postApiV1AdminGamesTrashBatch",
+        "responses": {
+          "200": {
+            "description": "成功"
+          },
+          "default": {
+            "$ref": "#/components/responses/Error"
+          }
+        },
+        "security": [
+          {
+            "cookieAuth": []
+          },
+          {
+            "bearerAuth": []
+          }
+        ],
+        "summary": "回收站批量恢复/彻底删除",
+        "tags": [
+          "管理端：游戏、扫描与任务"
+        ]
+      }
+    },
+    "/api/v1/admin/games/upload": {
+      "post": {
+        "description": "直接上传游戏压缩包创建游戏（multipart）（需要管理员）",
+        "operationId": "postApiV1AdminGamesUpload",
+        "responses": {
+          "200": {
+            "description": "成功"
+          },
+          "default": {
+            "$ref": "#/components/responses/Error"
+          }
+        },
+        "security": [
+          {
+            "cookieAuth": []
+          },
+          {
+            "bearerAuth": []
+          }
+        ],
+        "summary": "直接上传游戏压缩包创建游戏（multipart）",
+        "tags": [
+          "管理端：游戏、扫描与任务"
+        ]
+      }
+    },
+    "/api/v1/admin/games/upload/init": {
+      "post": {
+        "description": "启动分片上传会话（需要管理员）",
+        "operationId": "postApiV1AdminGamesUploadInit",
+        "responses": {
+          "200": {
+            "description": "成功"
+          },
+          "default": {
+            "$ref": "#/components/responses/Error"
+          }
+        },
+        "security": [
+          {
+            "cookieAuth": []
+          },
+          {
+            "bearerAuth": []
+          }
+        ],
+        "summary": "启动分片上传会话",
+        "tags": [
+          "管理端：游戏、扫描与任务"
+        ]
+      }
+    },
+    "/api/v1/admin/games/upload/sessions/{id}": {
+      "delete": {
+        "description": "取消并删除分片上传会话（需要管理员）",
+        "operationId": "deleteApiV1AdminGamesUploadSessionsId",
+        "responses": {
+          "200": {
+            "description": "成功"
+          },
+          "default": {
+            "$ref": "#/components/responses/Error"
+          }
+        },
+        "security": [
+          {
+            "cookieAuth": []
+          },
+          {
+            "bearerAuth": []
+          }
+        ],
+        "summary": "取消并删除分片上传会话",
+        "tags": [
+          "管理端：游戏、扫描与任务"
+        ]
+      },
+      "get": {
+        "description": "查询分片上传会话进度（需要管理员）",
+        "operationId": "getApiV1AdminGamesUploadSessionsId",
+        "responses": {
+          "200": {
+            "description": "成功"
+          },
+          "default": {
+            "$ref": "#/components/responses/Error"
+          }
+        },
+        "security": [
+          {
+            "cookieAuth": []
+          },
+          {
+            "bearerAuth": []
+          }
+        ],
+        "summary": "查询分片上传会话进度",
+        "tags": [
+          "管理端：游戏、扫描与任务"
+        ]
+      },
+      "put": {
+        "description": "写入分块数据（需要管理员）",
+        "operationId": "putApiV1AdminGamesUploadSessionsId",
+        "responses": {
+          "200": {
+            "description": "成功"
+          },
+          "default": {
+            "$ref": "#/components/responses/Error"
+          }
+        },
+        "security": [
+          {
+            "cookieAuth": []
+          },
+          {
+            "bearerAuth": []
+          }
+        ],
+        "summary": "写入分块数据",
+        "tags": [
+          "管理端：游戏、扫描与任务"
+        ]
+      }
+    },
+    "/api/v1/admin/games/upload/sessions/{id}/complete": {
+      "post": {
+        "description": "完成分片上传并开始转换（需要管理员）",
+        "operationId": "postApiV1AdminGamesUploadSessionsIdComplete",
+        "responses": {
+          "200": {
+            "description": "成功"
+          },
+          "default": {
+            "$ref": "#/components/responses/Error"
+          }
+        },
+        "security": [
+          {
+            "cookieAuth": []
+          },
+          {
+            "bearerAuth": []
+          }
+        ],
+        "summary": "完成分片上传并开始转换",
+        "tags": [
+          "管理端：游戏、扫描与任务"
+        ]
+      }
+    },
+    "/api/v1/admin/games/upload/{jobId}": {
+      "delete": {
+        "description": "取消压缩包上传/转换任务（需要管理员）",
+        "operationId": "deleteApiV1AdminGamesUploadJobId",
+        "responses": {
+          "200": {
+            "description": "成功"
+          },
+          "default": {
+            "$ref": "#/components/responses/Error"
+          }
+        },
+        "security": [
+          {
+            "cookieAuth": []
+          },
+          {
+            "bearerAuth": []
+          }
+        ],
+        "summary": "取消压缩包上传/转换任务",
+        "tags": [
+          "管理端：游戏、扫描与任务"
+        ]
+      },
+      "get": {
+        "description": "查询压缩包上传/转换任务状态（需要管理员）",
+        "operationId": "getApiV1AdminGamesUploadJobId",
+        "responses": {
+          "200": {
+            "description": "成功"
+          },
+          "default": {
+            "$ref": "#/components/responses/Error"
+          }
+        },
+        "security": [
+          {
+            "cookieAuth": []
+          },
+          {
+            "bearerAuth": []
+          }
+        ],
+        "summary": "查询压缩包上传/转换任务状态",
+        "tags": [
+          "管理端：游戏、扫描与任务"
+        ]
+      }
+    },
+    "/api/v1/admin/games/{id}": {
+      "delete": {
+        "description": "默认软删除到回收站；`delete_files=1` 或 `purge=1` 时彻底删除（需要管理员）",
+        "operationId": "deleteApiV1AdminGamesId",
+        "responses": {
+          "200": {
+            "description": "成功"
+          },
+          "default": {
+            "$ref": "#/components/responses/Error"
+          }
+        },
+        "security": [
+          {
+            "cookieAuth": []
+          },
+          {
+            "bearerAuth": []
+          }
+        ],
+        "summary": "默认软删除到回收站；`delete_files=1` 或 `purge=1` 时彻底删除",
+        "tags": [
+          "管理端：游戏、扫描与任务"
+        ]
+      }
+    },
+    "/api/v1/admin/games/{id}/access": {
+      "get": {
+        "description": "读取游戏访问权限（公开、受限、分组）（需要管理员）",
+        "operationId": "getApiV1AdminGamesIdAccess",
+        "responses": {
+          "200": {
+            "description": "成功"
+          },
+          "default": {
+            "$ref": "#/components/responses/Error"
+          }
+        },
+        "security": [
+          {
+            "cookieAuth": []
+          },
+          {
+            "bearerAuth": []
+          }
+        ],
+        "summary": "读取游戏访问权限（公开、受限、分组）",
+        "tags": [
+          "管理端：游戏、扫描与任务"
+        ]
+      },
+      "put": {
+        "description": "设置游戏访问权限（需要管理员）",
+        "operationId": "putApiV1AdminGamesIdAccess",
+        "responses": {
+          "200": {
+            "description": "成功"
+          },
+          "default": {
+            "$ref": "#/components/responses/Error"
+          }
+        },
+        "security": [
+          {
+            "cookieAuth": []
+          },
+          {
+            "bearerAuth": []
+          }
+        ],
+        "summary": "设置游戏访问权限",
+        "tags": [
+          "管理端：游戏、扫描与任务"
+        ]
+      }
+    },
+    "/api/v1/admin/games/{id}/check-storage": {
+      "get": {
+        "description": "检查游戏存储可用性（需要管理员）",
+        "operationId": "getApiV1AdminGamesIdCheckStorage",
+        "responses": {
+          "200": {
+            "description": "成功"
+          },
+          "default": {
+            "$ref": "#/components/responses/Error"
+          }
+        },
+        "security": [
+          {
+            "cookieAuth": []
+          },
+          {
+            "bearerAuth": []
+          }
+        ],
+        "summary": "检查游戏存储可用性",
+        "tags": [
+          "管理端：游戏、扫描与任务"
+        ]
+      }
+    },
+    "/api/v1/admin/games/{id}/compat": {
+      "get": {
+        "description": "读取运行配置与兼容性诊断聚合 `missing_modules`、`static_requires`（需要管理员）",
+        "operationId": "getApiV1AdminGamesIdCompat",
+        "responses": {
+          "200": {
+            "description": "成功"
+          },
+          "default": {
+            "$ref": "#/components/responses/Error"
+          }
+        },
+        "security": [
+          {
+            "cookieAuth": []
+          },
+          {
+            "bearerAuth": []
+          }
+        ],
+        "summary": "读取运行配置与兼容性诊断聚合 `missing_modules`、`static_requires`",
+        "tags": [
+          "管理端：游戏、扫描与任务"
+        ]
+      },
+      "patch": {
+        "description": "保存单游戏运行配置（禁用存档、作弊开关、快照上限等）（需要管理员）",
+        "operationId": "patchApiV1AdminGamesIdCompat",
+        "responses": {
+          "200": {
+            "description": "成功"
+          },
+          "default": {
+            "$ref": "#/components/responses/Error"
+          }
+        },
+        "security": [
+          {
+            "cookieAuth": []
+          },
+          {
+            "bearerAuth": []
+          }
+        ],
+        "summary": "保存单游戏运行配置（禁用存档、作弊开关、快照上限等）",
+        "tags": [
+          "管理端：游戏、扫描与任务"
+        ]
+      }
+    },
+    "/api/v1/admin/games/{id}/content": {
+      "get": {
+        "description": "查看内容版本、内容备份与当前游戏版本（需要管理员）",
+        "operationId": "getApiV1AdminGamesIdContent",
+        "responses": {
+          "200": {
+            "description": "成功"
+          },
+          "default": {
+            "$ref": "#/components/responses/Error"
+          }
+        },
+        "security": [
+          {
+            "cookieAuth": []
+          },
+          {
+            "bearerAuth": []
+          }
+        ],
+        "summary": "查看内容版本、内容备份与当前游戏版本",
+        "tags": [
+          "管理端：游戏、扫描与任务"
+        ]
+      }
+    },
+    "/api/v1/admin/games/{id}/content/apply": {
+      "post": {
+        "description": "将最新内容版本应用为当前版本（需要管理员）",
+        "operationId": "postApiV1AdminGamesIdContentApply",
+        "responses": {
+          "200": {
+            "description": "成功"
+          },
+          "default": {
+            "$ref": "#/components/responses/Error"
+          }
+        },
+        "security": [
+          {
+            "cookieAuth": []
+          },
+          {
+            "bearerAuth": []
+          }
+        ],
+        "summary": "将最新内容版本应用为当前版本",
+        "tags": [
+          "管理端：游戏、扫描与任务"
+        ]
+      }
+    },
+    "/api/v1/admin/games/{id}/content/backups/{backupId}": {
+      "delete": {
+        "description": "删除内容备份（需要管理员）",
+        "operationId": "deleteApiV1AdminGamesIdContentBackupsBackupId",
+        "responses": {
+          "200": {
+            "description": "成功"
+          },
+          "default": {
+            "$ref": "#/components/responses/Error"
+          }
+        },
+        "security": [
+          {
+            "cookieAuth": []
+          },
+          {
+            "bearerAuth": []
+          }
+        ],
+        "summary": "删除内容备份",
+        "tags": [
+          "管理端：游戏、扫描与任务"
+        ]
+      }
+    },
+    "/api/v1/admin/games/{id}/content/check": {
+      "post": {
+        "description": "检查并记录游戏内容版本（基线/更新）（需要管理员）",
+        "operationId": "postApiV1AdminGamesIdContentCheck",
+        "responses": {
+          "200": {
+            "description": "成功"
+          },
+          "default": {
+            "$ref": "#/components/responses/Error"
+          }
+        },
+        "security": [
+          {
+            "cookieAuth": []
+          },
+          {
+            "bearerAuth": []
+          }
+        ],
+        "summary": "检查并记录游戏内容版本（基线/更新）",
+        "tags": [
+          "管理端：游戏、扫描与任务"
+        ]
+      }
+    },
+    "/api/v1/admin/games/{id}/content/rollback": {
+      "post": {
+        "description": "按内容备份 ID 回滚内容（需要管理员）",
+        "operationId": "postApiV1AdminGamesIdContentRollback",
+        "responses": {
+          "200": {
+            "description": "成功"
+          },
+          "default": {
+            "$ref": "#/components/responses/Error"
+          }
+        },
+        "security": [
+          {
+            "cookieAuth": []
+          },
+          {
+            "bearerAuth": []
+          }
+        ],
+        "summary": "按内容备份 ID 回滚内容",
+        "tags": [
+          "管理端：游戏、扫描与任务"
+        ]
+      }
+    },
+    "/api/v1/admin/games/{id}/content/versions/{versionId}": {
+      "delete": {
+        "description": "删除未锁定的内容版本（需要管理员）",
+        "operationId": "deleteApiV1AdminGamesIdContentVersionsVersionId",
+        "responses": {
+          "200": {
+            "description": "成功"
+          },
+          "default": {
+            "$ref": "#/components/responses/Error"
+          }
+        },
+        "security": [
+          {
+            "cookieAuth": []
+          },
+          {
+            "bearerAuth": []
+          }
+        ],
+        "summary": "删除未锁定的内容版本",
+        "tags": [
+          "管理端：游戏、扫描与任务"
+        ]
+      },
+      "patch": {
+        "description": "修改内容版本备注/锁定（需要管理员）",
+        "operationId": "patchApiV1AdminGamesIdContentVersionsVersionId",
+        "responses": {
+          "200": {
+            "description": "成功"
+          },
+          "default": {
+            "$ref": "#/components/responses/Error"
+          }
+        },
+        "security": [
+          {
+            "cookieAuth": []
+          },
+          {
+            "bearerAuth": []
+          }
+        ],
+        "summary": "修改内容版本备注/锁定",
+        "tags": [
+          "管理端：游戏、扫描与任务"
+        ]
+      }
+    },
+    "/api/v1/admin/games/{id}/cover": {
+      "delete": {
+        "description": "移除自定义封面（需要管理员）",
+        "operationId": "deleteApiV1AdminGamesIdCover",
+        "responses": {
+          "200": {
+            "description": "成功"
+          },
+          "default": {
+            "$ref": "#/components/responses/Error"
+          }
+        },
+        "security": [
+          {
+            "cookieAuth": []
+          },
+          {
+            "bearerAuth": []
+          }
+        ],
+        "summary": "移除自定义封面",
+        "tags": [
+          "管理端：游戏、扫描与任务"
+        ]
+      },
+      "post": {
+        "description": "上传自定义封面（multipart 字段 `cover` 或原始图片体，≤2 MB，PNG/JPEG/GIF/WebP）（需要管理员）",
+        "operationId": "postApiV1AdminGamesIdCover",
+        "responses": {
+          "200": {
+            "description": "成功"
+          },
+          "default": {
+            "$ref": "#/components/responses/Error"
+          }
+        },
+        "security": [
+          {
+            "cookieAuth": []
+          },
+          {
+            "bearerAuth": []
+          }
+        ],
+        "summary": "上传自定义封面（multipart 字段 `cover` 或原始图片体，≤2 MB，PNG/JPEG/GIF/WebP）",
+        "tags": [
+          "管理端：游戏、扫描与任务"
+        ]
+      }
+    },
+    "/api/v1/admin/games/{id}/download": {
+      "get": {
+        "description": "下载游戏内容（zip 或 `.rmopk`；`format` 查询参数）（需要管理员）",
+        "operationId": "getApiV1AdminGamesIdDownload",
+        "responses": {
+          "200": {
+            "description": "成功"
+          },
+          "default": {
+            "$ref": "#/components/responses/Error"
+          }
+        },
+        "security": [
+          {
+            "cookieAuth": []
+          },
+          {
+            "bearerAuth": []
+          }
+        ],
+        "summary": "下载游戏内容（zip 或 `.rmopk`；`format` 查询参数）",
+        "tags": [
+          "管理端：游戏、扫描与任务"
+        ]
+      }
+    },
+    "/api/v1/admin/games/{id}/events": {
+      "delete": {
+        "description": "清空该游戏运行诊断日志（需要管理员）",
+        "operationId": "deleteApiV1AdminGamesIdEvents",
+        "responses": {
+          "200": {
+            "description": "成功"
+          },
+          "default": {
+            "$ref": "#/components/responses/Error"
+          }
+        },
+        "security": [
+          {
+            "cookieAuth": []
+          },
+          {
+            "bearerAuth": []
+          }
+        ],
+        "summary": "清空该游戏运行诊断日志",
+        "tags": [
+          "管理端：游戏、扫描与任务"
+        ]
+      },
+      "get": {
+        "description": "运行诊断日志（`level`、`before_id`、`limit`）（需要管理员）",
+        "operationId": "getApiV1AdminGamesIdEvents",
+        "responses": {
+          "200": {
+            "description": "成功"
+          },
+          "default": {
+            "$ref": "#/components/responses/Error"
+          }
+        },
+        "security": [
+          {
+            "cookieAuth": []
+          },
+          {
+            "bearerAuth": []
+          }
+        ],
+        "summary": "运行诊断日志（`level`、`before_id`、`limit`）",
+        "tags": [
+          "管理端：游戏、扫描与任务"
+        ]
+      }
+    },
+    "/api/v1/admin/games/{id}/gallery": {
+      "get": {
+        "description": "游戏截图画廊列表（需要管理员）",
+        "operationId": "getApiV1AdminGamesIdGallery",
+        "responses": {
+          "200": {
+            "description": "成功"
+          },
+          "default": {
+            "$ref": "#/components/responses/Error"
+          }
+        },
+        "security": [
+          {
+            "cookieAuth": []
+          },
+          {
+            "bearerAuth": []
+          }
+        ],
+        "summary": "游戏截图画廊列表",
+        "tags": [
+          "管理端：游戏、扫描与任务"
+        ]
+      },
+      "post": {
+        "description": "上传截图（multipart `image`，可选 `caption`；也支持原始图片请求体）（需要管理员）",
+        "operationId": "postApiV1AdminGamesIdGallery",
+        "responses": {
+          "200": {
+            "description": "成功"
+          },
+          "default": {
+            "$ref": "#/components/responses/Error"
+          }
+        },
+        "security": [
+          {
+            "cookieAuth": []
+          },
+          {
+            "bearerAuth": []
+          }
+        ],
+        "summary": "上传截图（multipart `image`，可选 `caption`；也支持原始图片请求体）",
+        "tags": [
+          "管理端：游戏、扫描与任务"
+        ]
+      }
+    },
+    "/api/v1/admin/games/{id}/gallery/{imageId}": {
+      "delete": {
+        "description": "删除截图（需要管理员）",
+        "operationId": "deleteApiV1AdminGamesIdGalleryImageId",
+        "responses": {
+          "200": {
+            "description": "成功"
+          },
+          "default": {
+            "$ref": "#/components/responses/Error"
+          }
+        },
+        "security": [
+          {
+            "cookieAuth": []
+          },
+          {
+            "bearerAuth": []
+          }
+        ],
+        "summary": "删除截图",
+        "tags": [
+          "管理端：游戏、扫描与任务"
+        ]
+      },
+      "patch": {
+        "description": "修改截图说明（需要管理员）",
+        "operationId": "patchApiV1AdminGamesIdGalleryImageId",
+        "responses": {
+          "200": {
+            "description": "成功"
+          },
+          "default": {
+            "$ref": "#/components/responses/Error"
+          }
+        },
+        "security": [
+          {
+            "cookieAuth": []
+          },
+          {
+            "bearerAuth": []
+          }
+        ],
+        "summary": "修改截图说明",
+        "tags": [
+          "管理端：游戏、扫描与任务"
+        ]
+      }
+    },
+    "/api/v1/admin/games/{id}/health": {
+      "get": {
+        "description": "读取单游戏最近一次健康检查结果（需要管理员）",
+        "operationId": "getApiV1AdminGamesIdHealth",
+        "responses": {
+          "200": {
+            "description": "成功"
+          },
+          "default": {
+            "$ref": "#/components/responses/Error"
+          }
+        },
+        "security": [
+          {
+            "cookieAuth": []
+          },
+          {
+            "bearerAuth": []
+          }
+        ],
+        "summary": "读取单游戏最近一次健康检查结果",
+        "tags": [
+          "管理端：游戏、扫描与任务"
+        ]
+      },
+      "post": {
+        "description": "对单个游戏执行存储健康检查（需要管理员）",
+        "operationId": "postApiV1AdminGamesIdHealth",
+        "responses": {
+          "200": {
+            "description": "成功"
+          },
+          "default": {
+            "$ref": "#/components/responses/Error"
+          }
+        },
+        "security": [
+          {
+            "cookieAuth": []
+          },
+          {
+            "bearerAuth": []
+          }
+        ],
+        "summary": "对单个游戏执行存储健康检查",
+        "tags": [
+          "管理端：游戏、扫描与任务"
+        ]
+      }
+    },
+    "/api/v1/admin/games/{id}/import-local-saves": {
+      "post": {
+        "description": "把原游戏目录 `save/` 中的桌面存档导入管理员云端存档（需要管理员）",
+        "operationId": "postApiV1AdminGamesIdImportLocalSaves",
+        "responses": {
+          "200": {
+            "description": "成功"
+          },
+          "default": {
+            "$ref": "#/components/responses/Error"
+          }
+        },
+        "security": [
+          {
+            "cookieAuth": []
+          },
+          {
+            "bearerAuth": []
+          }
+        ],
+        "summary": "把原游戏目录 `save/` 中的桌面存档导入管理员云端存档",
+        "tags": [
+          "管理端：游戏、扫描与任务"
+        ]
+      }
+    },
+    "/api/v1/admin/games/{id}/pack": {
+      "delete": {
+        "description": "取消运行中的打包任务（需要管理员）",
+        "operationId": "deleteApiV1AdminGamesIdPack",
+        "responses": {
+          "200": {
+            "description": "成功"
+          },
+          "default": {
+            "$ref": "#/components/responses/Error"
+          }
+        },
+        "security": [
+          {
+            "cookieAuth": []
+          },
+          {
+            "bearerAuth": []
+          }
+        ],
+        "summary": "取消运行中的打包任务",
+        "tags": [
+          "管理端：游戏、扫描与任务"
+        ]
+      },
+      "get": {
+        "description": "查询 `.rmopk` 转换任务进度（需要管理员）",
+        "operationId": "getApiV1AdminGamesIdPack",
+        "responses": {
+          "200": {
+            "description": "成功"
+          },
+          "default": {
+            "$ref": "#/components/responses/Error"
+          }
+        },
+        "security": [
+          {
+            "cookieAuth": []
+          },
+          {
+            "bearerAuth": []
+          }
+        ],
+        "summary": "查询 `.rmopk` 转换任务进度",
+        "tags": [
+          "管理端：游戏、扫描与任务"
+        ]
+      },
+      "post": {
+        "description": "启动 `.rmopk` 转换（`compress`、`chunk_kb`、`level`、`source_id`）（需要管理员）",
+        "operationId": "postApiV1AdminGamesIdPack",
+        "responses": {
+          "200": {
+            "description": "成功"
+          },
+          "default": {
+            "$ref": "#/components/responses/Error"
+          }
+        },
+        "security": [
+          {
+            "cookieAuth": []
+          },
+          {
+            "bearerAuth": []
+          }
+        ],
+        "summary": "启动 `.rmopk` 转换（`compress`、`chunk_kb`、`level`、`source_id`）",
+        "tags": [
+          "管理端：游戏、扫描与任务"
+        ]
+      }
+    },
+    "/api/v1/admin/games/{id}/primary-cache": {
+      "delete": {
+        "description": "移除指定游戏的本地主缓存（需要管理员）",
+        "operationId": "deleteApiV1AdminGamesIdPrimaryCache",
+        "responses": {
+          "200": {
+            "description": "成功"
+          },
+          "default": {
+            "$ref": "#/components/responses/Error"
+          }
+        },
+        "security": [
+          {
+            "cookieAuth": []
+          },
+          {
+            "bearerAuth": []
+          }
+        ],
+        "summary": "移除指定游戏的本地主缓存",
+        "tags": [
+          "管理端：游戏、扫描与任务"
+        ]
+      },
+      "get": {
+        "description": "查看指定游戏的主缓存状态（需要管理员）",
+        "operationId": "getApiV1AdminGamesIdPrimaryCache",
+        "responses": {
+          "200": {
+            "description": "成功"
+          },
+          "default": {
+            "$ref": "#/components/responses/Error"
+          }
+        },
+        "security": [
+          {
+            "cookieAuth": []
+          },
+          {
+            "bearerAuth": []
+          }
+        ],
+        "summary": "查看指定游戏的主缓存状态",
+        "tags": [
+          "管理端：游戏、扫描与任务"
+        ]
+      },
+      "post": {
+        "description": "手动固定完整游戏到本地主缓存（需要管理员）",
+        "operationId": "postApiV1AdminGamesIdPrimaryCache",
+        "responses": {
+          "200": {
+            "description": "成功"
+          },
+          "default": {
+            "$ref": "#/components/responses/Error"
+          }
+        },
+        "security": [
+          {
+            "cookieAuth": []
+          },
+          {
+            "bearerAuth": []
+          }
+        ],
+        "summary": "手动固定完整游戏到本地主缓存",
+        "tags": [
+          "管理端：游戏、扫描与任务"
+        ]
+      }
+    },
+    "/api/v1/admin/games/{id}/purge": {
+      "delete": {
+        "description": "彻底删除回收站中的游戏（需要管理员）",
+        "operationId": "deleteApiV1AdminGamesIdPurge",
+        "responses": {
+          "200": {
+            "description": "成功"
+          },
+          "default": {
+            "$ref": "#/components/responses/Error"
+          }
+        },
+        "security": [
+          {
+            "cookieAuth": []
+          },
+          {
+            "bearerAuth": []
+          }
+        ],
+        "summary": "彻底删除回收站中的游戏",
+        "tags": [
+          "管理端：游戏、扫描与任务"
+        ]
+      }
+    },
+    "/api/v1/admin/games/{id}/refresh": {
+      "post": {
+        "description": "重新读取游戏元数据（需要管理员）",
+        "operationId": "postApiV1AdminGamesIdRefresh",
+        "responses": {
+          "200": {
+            "description": "成功"
+          },
+          "default": {
+            "$ref": "#/components/responses/Error"
+          }
+        },
+        "security": [
+          {
+            "cookieAuth": []
+          },
+          {
+            "bearerAuth": []
+          }
+        ],
+        "summary": "重新读取游戏元数据",
+        "tags": [
+          "管理端：游戏、扫描与任务"
+        ]
+      }
+    },
+    "/api/v1/admin/games/{id}/replace-content": {
+      "post": {
+        "description": "替换游戏内容包（需要管理员）",
+        "operationId": "postApiV1AdminGamesIdReplaceContent",
+        "responses": {
+          "200": {
+            "description": "成功"
+          },
+          "default": {
+            "$ref": "#/components/responses/Error"
+          }
+        },
+        "security": [
+          {
+            "cookieAuth": []
+          },
+          {
+            "bearerAuth": []
+          }
+        ],
+        "summary": "替换游戏内容包",
+        "tags": [
+          "管理端：游戏、扫描与任务"
+        ]
+      }
+    },
+    "/api/v1/admin/games/{id}/restore": {
+      "post": {
+        "description": "从回收站恢复游戏（需要管理员）",
+        "operationId": "postApiV1AdminGamesIdRestore",
+        "responses": {
+          "200": {
+            "description": "成功"
+          },
+          "default": {
+            "$ref": "#/components/responses/Error"
+          }
+        },
+        "security": [
+          {
+            "cookieAuth": []
+          },
+          {
+            "bearerAuth": []
+          }
+        ],
+        "summary": "从回收站恢复游戏",
+        "tags": [
+          "管理端：游戏、扫描与任务"
+        ]
+      }
+    },
+    "/api/v1/admin/games/{id}/sources": {
+      "get": {
+        "description": "列出游戏的存储来源（需要管理员）",
+        "operationId": "getApiV1AdminGamesIdSources",
+        "responses": {
+          "200": {
+            "description": "成功"
+          },
+          "default": {
+            "$ref": "#/components/responses/Error"
+          }
+        },
+        "security": [
+          {
+            "cookieAuth": []
+          },
+          {
+            "bearerAuth": []
+          }
+        ],
+        "summary": "列出游戏的存储来源",
+        "tags": [
+          "管理端：游戏、扫描与任务"
+        ]
+      },
+      "post": {
+        "description": "添加游戏存储来源（需要管理员）",
+        "operationId": "postApiV1AdminGamesIdSources",
+        "responses": {
+          "200": {
+            "description": "成功"
+          },
+          "default": {
+            "$ref": "#/components/responses/Error"
+          }
+        },
+        "security": [
+          {
+            "cookieAuth": []
+          },
+          {
+            "bearerAuth": []
+          }
+        ],
+        "summary": "添加游戏存储来源",
+        "tags": [
+          "管理端：游戏、扫描与任务"
+        ]
+      }
+    },
+    "/api/v1/admin/games/{id}/sources/{sourceId}": {
+      "delete": {
+        "description": "删除游戏存储来源（需要管理员）",
+        "operationId": "deleteApiV1AdminGamesIdSourcesSourceId",
+        "responses": {
+          "200": {
+            "description": "成功"
+          },
+          "default": {
+            "$ref": "#/components/responses/Error"
+          }
+        },
+        "security": [
+          {
+            "cookieAuth": []
+          },
+          {
+            "bearerAuth": []
+          }
+        ],
+        "summary": "删除游戏存储来源",
+        "tags": [
+          "管理端：游戏、扫描与任务"
+        ]
+      }
+    },
+    "/api/v1/admin/games/{id}/sources/{sourceId}/select": {
+      "post": {
+        "description": "切换游戏当前使用的存储来源（需要管理员）",
+        "operationId": "postApiV1AdminGamesIdSourcesSourceIdSelect",
+        "responses": {
+          "200": {
+            "description": "成功"
+          },
+          "default": {
+            "$ref": "#/components/responses/Error"
+          }
+        },
+        "security": [
+          {
+            "cookieAuth": []
+          },
+          {
+            "bearerAuth": []
+          }
+        ],
+        "summary": "切换游戏当前使用的存储来源",
+        "tags": [
+          "管理端：游戏、扫描与任务"
+        ]
+      }
+    },
+    "/api/v1/admin/games/{id}/stats": {
+      "get": {
+        "description": "查看该游戏统计（需要管理员）",
+        "operationId": "getApiV1AdminGamesIdStats",
+        "responses": {
+          "200": {
+            "description": "成功"
+          },
+          "default": {
+            "$ref": "#/components/responses/Error"
+          }
+        },
+        "security": [
+          {
+            "cookieAuth": []
+          },
+          {
+            "bearerAuth": []
+          }
+        ],
+        "summary": "查看该游戏统计",
+        "tags": [
+          "管理端：游戏、扫描与任务"
+        ]
+      }
+    },
+    "/api/v1/admin/games/{id}/upload-s3": {
+      "delete": {
+        "description": "取消运行中的 S3 上传任务（需要管理员）",
+        "operationId": "deleteApiV1AdminGamesIdUploadS3",
+        "responses": {
+          "200": {
+            "description": "成功"
+          },
+          "default": {
+            "$ref": "#/components/responses/Error"
+          }
+        },
+        "security": [
+          {
+            "cookieAuth": []
+          },
+          {
+            "bearerAuth": []
+          }
+        ],
+        "summary": "取消运行中的 S3 上传任务",
+        "tags": [
+          "管理端：游戏、扫描与任务"
+        ]
+      },
+      "get": {
+        "description": "查询 S3 上传任务状态（需要管理员）",
+        "operationId": "getApiV1AdminGamesIdUploadS3",
+        "responses": {
+          "200": {
+            "description": "成功"
+          },
+          "default": {
+            "$ref": "#/components/responses/Error"
+          }
+        },
+        "security": [
+          {
+            "cookieAuth": []
+          },
+          {
+            "bearerAuth": []
+          }
+        ],
+        "summary": "查询 S3 上传任务状态",
+        "tags": [
+          "管理端：游戏、扫描与任务"
+        ]
+      },
+      "post": {
+        "description": "上传游戏内容到 S3 并切换（任务启动）（需要管理员）",
+        "operationId": "postApiV1AdminGamesIdUploadS3",
+        "responses": {
+          "200": {
+            "description": "成功"
+          },
+          "default": {
+            "$ref": "#/components/responses/Error"
+          }
+        },
+        "security": [
+          {
+            "cookieAuth": []
+          },
+          {
+            "bearerAuth": []
+          }
+        ],
+        "summary": "上传游戏内容到 S3 并切换（任务启动）",
+        "tags": [
+          "管理端：游戏、扫描与任务"
+        ]
+      }
+    },
+    "/api/v1/admin/groups": {
+      "get": {
+        "description": "用户分组列表（需要管理员）",
+        "operationId": "getApiV1AdminGroups",
+        "responses": {
+          "200": {
+            "description": "成功"
+          },
+          "default": {
+            "$ref": "#/components/responses/Error"
+          }
+        },
+        "security": [
+          {
+            "cookieAuth": []
+          },
+          {
+            "bearerAuth": []
+          }
+        ],
+        "summary": "用户分组列表",
+        "tags": [
+          "管理端：用户与站点"
+        ]
+      },
+      "post": {
+        "description": "创建用户分组（需要管理员）",
+        "operationId": "postApiV1AdminGroups",
+        "responses": {
+          "200": {
+            "description": "成功"
+          },
+          "default": {
+            "$ref": "#/components/responses/Error"
+          }
+        },
+        "security": [
+          {
+            "cookieAuth": []
+          },
+          {
+            "bearerAuth": []
+          }
+        ],
+        "summary": "创建用户分组",
+        "tags": [
+          "管理端：用户与站点"
+        ]
+      }
+    },
+    "/api/v1/admin/groups/{id}": {
+      "delete": {
+        "description": "删除用户分组（需要管理员）",
+        "operationId": "deleteApiV1AdminGroupsId",
+        "responses": {
+          "200": {
+            "description": "成功"
+          },
+          "default": {
+            "$ref": "#/components/responses/Error"
+          }
+        },
+        "security": [
+          {
+            "cookieAuth": []
+          },
+          {
+            "bearerAuth": []
+          }
+        ],
+        "summary": "删除用户分组",
+        "tags": [
+          "管理端：用户与站点"
+        ]
+      },
+      "get": {
+        "description": "读取用户分组（需要管理员）",
+        "operationId": "getApiV1AdminGroupsId",
+        "responses": {
+          "200": {
+            "description": "成功"
+          },
+          "default": {
+            "$ref": "#/components/responses/Error"
+          }
+        },
+        "security": [
+          {
+            "cookieAuth": []
+          },
+          {
+            "bearerAuth": []
+          }
+        ],
+        "summary": "读取用户分组",
+        "tags": [
+          "管理端：用户与站点"
+        ]
+      },
+      "patch": {
+        "description": "修改用户分组（需要管理员）",
+        "operationId": "patchApiV1AdminGroupsId",
+        "responses": {
+          "200": {
+            "description": "成功"
+          },
+          "default": {
+            "$ref": "#/components/responses/Error"
+          }
+        },
+        "security": [
+          {
+            "cookieAuth": []
+          },
+          {
+            "bearerAuth": []
+          }
+        ],
+        "summary": "修改用户分组",
+        "tags": [
+          "管理端：用户与站点"
+        ]
+      }
+    },
+    "/api/v1/admin/groups/{id}/members": {
+      "put": {
+        "description": "替换分组成员（需要管理员）",
+        "operationId": "putApiV1AdminGroupsIdMembers",
+        "responses": {
+          "200": {
+            "description": "成功"
+          },
+          "default": {
+            "$ref": "#/components/responses/Error"
+          }
+        },
+        "security": [
+          {
+            "cookieAuth": []
+          },
+          {
+            "bearerAuth": []
+          }
+        ],
+        "summary": "替换分组成员",
+        "tags": [
+          "管理端：用户与站点"
+        ]
+      }
+    },
+    "/api/v1/admin/info": {
+      "get": {
+        "description": "服务/版本/存储配置信息（需要管理员）",
+        "operationId": "getApiV1AdminInfo",
+        "responses": {
+          "200": {
+            "description": "成功"
+          },
+          "default": {
+            "$ref": "#/components/responses/Error"
+          }
+        },
+        "security": [
+          {
+            "cookieAuth": []
+          },
+          {
+            "bearerAuth": []
+          }
+        ],
+        "summary": "服务/版本/存储配置信息",
+        "tags": [
+          "管理端：用户与站点"
+        ]
+      }
+    },
+    "/api/v1/admin/metadata/fetch": {
+      "post": {
+        "description": "抓取游戏元数据（bgm.tv、DLsite、Steam、VNDB、Getchu、FANZA 等）（需要管理员）",
+        "operationId": "postApiV1AdminMetadataFetch",
+        "responses": {
+          "200": {
+            "description": "成功"
+          },
+          "default": {
+            "$ref": "#/components/responses/Error"
+          }
+        },
+        "security": [
+          {
+            "cookieAuth": []
+          },
+          {
+            "bearerAuth": []
+          }
+        ],
+        "summary": "抓取游戏元数据（bgm.tv、DLsite、Steam、VNDB、Getchu、FANZA 等）",
+        "tags": [
+          "管理端：游戏、扫描与任务"
+        ]
+      }
+    },
+    "/api/v1/admin/overview": {
+      "get": {
+        "description": "管理概览：计数、热门游戏、最近审计、备份状态（需要管理员）",
+        "operationId": "getApiV1AdminOverview",
+        "responses": {
+          "200": {
+            "description": "成功"
+          },
+          "default": {
+            "$ref": "#/components/responses/Error"
+          }
+        },
+        "security": [
+          {
+            "cookieAuth": []
+          },
+          {
+            "bearerAuth": []
+          }
+        ],
+        "summary": "管理概览：计数、热门游戏、最近审计、备份状态",
+        "tags": [
+          "管理端：用户与站点"
+        ]
+      }
+    },
+    "/api/v1/admin/pack/jobs": {
+      "get": {
+        "description": "最近打包任务记录（需要管理员）",
+        "operationId": "getApiV1AdminPackJobs",
+        "responses": {
+          "200": {
+            "description": "成功"
+          },
+          "default": {
+            "$ref": "#/components/responses/Error"
+          }
+        },
+        "security": [
+          {
+            "cookieAuth": []
+          },
+          {
+            "bearerAuth": []
+          }
+        ],
+        "summary": "最近打包任务记录",
+        "tags": [
+          "管理端：游戏、扫描与任务"
+        ]
+      }
+    },
+    "/api/v1/admin/primary-cache": {
+      "delete": {
+        "description": "清理主存储缓存（`include_pinned` 可选）（需要管理员）",
+        "operationId": "deleteApiV1AdminPrimaryCache",
+        "responses": {
+          "200": {
+            "description": "成功"
+          },
+          "default": {
+            "$ref": "#/components/responses/Error"
+          }
+        },
+        "security": [
+          {
+            "cookieAuth": []
+          },
+          {
+            "bearerAuth": []
+          }
+        ],
+        "summary": "清理主存储缓存（`include_pinned` 可选）",
+        "tags": [
+          "管理端：存储、备份与运维"
+        ]
+      },
+      "get": {
+        "description": "查看主存储缓存状态（需要管理员）",
+        "operationId": "getApiV1AdminPrimaryCache",
+        "responses": {
+          "200": {
+            "description": "成功"
+          },
+          "default": {
+            "$ref": "#/components/responses/Error"
+          }
+        },
+        "security": [
+          {
+            "cookieAuth": []
+          },
+          {
+            "bearerAuth": []
+          }
+        ],
+        "summary": "查看主存储缓存状态",
+        "tags": [
+          "管理端：存储、备份与运维"
+        ]
+      }
+    },
+    "/api/v1/admin/primary-cache/settings": {
+      "post": {
+        "description": "设置主存储自动缓存（需要管理员）",
+        "operationId": "postApiV1AdminPrimaryCacheSettings",
+        "responses": {
+          "200": {
+            "description": "成功"
+          },
+          "default": {
+            "$ref": "#/components/responses/Error"
+          }
+        },
+        "security": [
+          {
+            "cookieAuth": []
+          },
+          {
+            "bearerAuth": []
+          }
+        ],
+        "summary": "设置主存储自动缓存",
+        "tags": [
+          "管理端：存储、备份与运维"
+        ]
+      },
+      "put": {
+        "description": "设置主存储自动缓存（`auto_cache`、`max_mb`）（需要管理员）",
+        "operationId": "putApiV1AdminPrimaryCacheSettings",
+        "responses": {
+          "200": {
+            "description": "成功"
+          },
+          "default": {
+            "$ref": "#/components/responses/Error"
+          }
+        },
+        "security": [
+          {
+            "cookieAuth": []
+          },
+          {
+            "bearerAuth": []
+          }
+        ],
+        "summary": "设置主存储自动缓存（`auto_cache`、`max_mb`）",
+        "tags": [
+          "管理端：存储、备份与运维"
+        ]
+      }
+    },
+    "/api/v1/admin/primary-storage": {
+      "delete": {
+        "description": "删除主存储文件（`path` 参数）（需要管理员）",
+        "operationId": "deleteApiV1AdminPrimaryStorage",
+        "responses": {
+          "200": {
+            "description": "成功"
+          },
+          "default": {
+            "$ref": "#/components/responses/Error"
+          }
+        },
+        "security": [
+          {
+            "cookieAuth": []
+          },
+          {
+            "bearerAuth": []
+          }
+        ],
+        "summary": "删除主存储文件（`path` 参数）",
+        "tags": [
+          "管理端：存储、备份与运维"
+        ]
+      },
+      "get": {
+        "description": "列出主存储内容（需要管理员）",
+        "operationId": "getApiV1AdminPrimaryStorage",
+        "responses": {
+          "200": {
+            "description": "成功"
+          },
+          "default": {
+            "$ref": "#/components/responses/Error"
+          }
+        },
+        "security": [
+          {
+            "cookieAuth": []
+          },
+          {
+            "bearerAuth": []
+          }
+        ],
+        "summary": "列出主存储内容",
+        "tags": [
+          "管理端：存储、备份与运维"
+        ]
+      }
+    },
+    "/api/v1/admin/primary-storage/move": {
+      "post": {
+        "description": "移动/重命名主存储文件（需要管理员）",
+        "operationId": "postApiV1AdminPrimaryStorageMove",
+        "responses": {
+          "200": {
+            "description": "成功"
+          },
+          "default": {
+            "$ref": "#/components/responses/Error"
+          }
+        },
+        "security": [
+          {
+            "cookieAuth": []
+          },
+          {
+            "bearerAuth": []
+          }
+        ],
+        "summary": "移动/重命名主存储文件",
+        "tags": [
+          "管理端：存储、备份与运维"
+        ]
+      }
+    },
+    "/api/v1/admin/restore": {
+      "post": {
+        "description": "上传备份恢复数据库（multipart，支持加密 `RMOBACKUP1` 与旧版明文备份）（需要管理员）",
+        "operationId": "postApiV1AdminRestore",
+        "responses": {
+          "200": {
+            "description": "成功"
+          },
+          "default": {
+            "$ref": "#/components/responses/Error"
+          }
+        },
+        "security": [
+          {
+            "cookieAuth": []
+          },
+          {
+            "bearerAuth": []
+          }
+        ],
+        "summary": "上传备份恢复数据库（multipart，支持加密 `RMOBACKUP1` 与旧版明文备份）",
+        "tags": [
+          "管理端：存储、备份与运维"
+        ]
+      }
+    },
+    "/api/v1/admin/s3/stats": {
+      "get": {
+        "description": "S3 请求、字节与缓存统计（需要管理员）",
+        "operationId": "getApiV1AdminS3Stats",
+        "responses": {
+          "200": {
+            "description": "成功"
+          },
+          "default": {
+            "$ref": "#/components/responses/Error"
+          }
+        },
+        "security": [
+          {
+            "cookieAuth": []
+          },
+          {
+            "bearerAuth": []
+          }
+        ],
+        "summary": "S3 请求、字节与缓存统计",
+        "tags": [
+          "管理端：存储、备份与运维"
+        ]
+      }
+    },
+    "/api/v1/admin/scan": {
+      "post": {
+        "description": "扫描目录 / 共享 / 对象存储（同步返回候选）（需要管理员）",
+        "operationId": "postApiV1AdminScan",
+        "responses": {
+          "200": {
+            "description": "成功"
+          },
+          "default": {
+            "$ref": "#/components/responses/Error"
+          }
+        },
+        "security": [
+          {
+            "cookieAuth": []
+          },
+          {
+            "bearerAuth": []
+          }
+        ],
+        "summary": "扫描目录 / 共享 / 对象存储（同步返回候选）",
+        "tags": [
+          "管理端：游戏、扫描与任务"
+        ]
+      }
+    },
+    "/api/v1/admin/scan/ignores": {
+      "delete": {
+        "description": "移除扫描忽略路径（需要管理员）",
+        "operationId": "deleteApiV1AdminScanIgnores",
+        "responses": {
+          "200": {
+            "description": "成功"
+          },
+          "default": {
+            "$ref": "#/components/responses/Error"
+          }
+        },
+        "security": [
+          {
+            "cookieAuth": []
+          },
+          {
+            "bearerAuth": []
+          }
+        ],
+        "summary": "移除扫描忽略路径",
+        "tags": [
+          "管理端：游戏、扫描与任务"
+        ]
+      },
+      "post": {
+        "description": "添加扫描忽略路径（需要管理员）",
+        "operationId": "postApiV1AdminScanIgnores",
+        "responses": {
+          "200": {
+            "description": "成功"
+          },
+          "default": {
+            "$ref": "#/components/responses/Error"
+          }
+        },
+        "security": [
+          {
+            "cookieAuth": []
+          },
+          {
+            "bearerAuth": []
+          }
+        ],
+        "summary": "添加扫描忽略路径",
+        "tags": [
+          "管理端：游戏、扫描与任务"
+        ]
+      }
+    },
+    "/api/v1/admin/scan/jobs": {
+      "get": {
+        "description": "列出扫描后台任务（需要管理员）",
+        "operationId": "getApiV1AdminScanJobs",
+        "responses": {
+          "200": {
+            "description": "成功"
+          },
+          "default": {
+            "$ref": "#/components/responses/Error"
+          }
+        },
+        "security": [
+          {
+            "cookieAuth": []
+          },
+          {
+            "bearerAuth": []
+          }
+        ],
+        "summary": "列出扫描后台任务",
+        "tags": [
+          "管理端：游戏、扫描与任务"
+        ]
+      },
+      "post": {
+        "description": "启动扫描后台任务（需要管理员）",
+        "operationId": "postApiV1AdminScanJobs",
+        "responses": {
+          "200": {
+            "description": "成功"
+          },
+          "default": {
+            "$ref": "#/components/responses/Error"
+          }
+        },
+        "security": [
+          {
+            "cookieAuth": []
+          },
+          {
+            "bearerAuth": []
+          }
+        ],
+        "summary": "启动扫描后台任务",
+        "tags": [
+          "管理端：游戏、扫描与任务"
+        ]
+      }
+    },
+    "/api/v1/admin/scan/jobs/{jobId}": {
+      "delete": {
+        "description": "取消扫描任务（需要管理员）",
+        "operationId": "deleteApiV1AdminScanJobsJobId",
+        "responses": {
+          "200": {
+            "description": "成功"
+          },
+          "default": {
+            "$ref": "#/components/responses/Error"
+          }
+        },
+        "security": [
+          {
+            "cookieAuth": []
+          },
+          {
+            "bearerAuth": []
+          }
+        ],
+        "summary": "取消扫描任务",
+        "tags": [
+          "管理端：游戏、扫描与任务"
+        ]
+      },
+      "get": {
+        "description": "查询扫描任务（需要管理员）",
+        "operationId": "getApiV1AdminScanJobsJobId",
+        "responses": {
+          "200": {
+            "description": "成功"
+          },
+          "default": {
+            "$ref": "#/components/responses/Error"
+          }
+        },
+        "security": [
+          {
+            "cookieAuth": []
+          },
+          {
+            "bearerAuth": []
+          }
+        ],
+        "summary": "查询扫描任务",
+        "tags": [
+          "管理端：游戏、扫描与任务"
+        ]
+      }
+    },
+    "/api/v1/admin/scan/rules": {
+      "get": {
+        "description": "读取扫描排除规则（需要管理员）",
+        "operationId": "getApiV1AdminScanRules",
+        "responses": {
+          "200": {
+            "description": "成功"
+          },
+          "default": {
+            "$ref": "#/components/responses/Error"
+          }
+        },
+        "security": [
+          {
+            "cookieAuth": []
+          },
+          {
+            "bearerAuth": []
+          }
+        ],
+        "summary": "读取扫描排除规则",
+        "tags": [
+          "管理端：游戏、扫描与任务"
+        ]
+      },
+      "put": {
+        "description": "保存扫描排除规则（需要管理员）",
+        "operationId": "putApiV1AdminScanRules",
+        "responses": {
+          "200": {
+            "description": "成功"
+          },
+          "default": {
+            "$ref": "#/components/responses/Error"
+          }
+        },
+        "security": [
+          {
+            "cookieAuth": []
+          },
+          {
+            "bearerAuth": []
+          }
+        ],
+        "summary": "保存扫描排除规则",
+        "tags": [
+          "管理端：游戏、扫描与任务"
+        ]
+      }
+    },
+    "/api/v1/admin/stats/playtime": {
+      "get": {
+        "description": "全站按天游玩统计（需要管理员）",
+        "operationId": "getApiV1AdminStatsPlaytime",
+        "responses": {
+          "200": {
+            "description": "成功"
+          },
+          "default": {
+            "$ref": "#/components/responses/Error"
+          }
+        },
+        "security": [
+          {
+            "cookieAuth": []
+          },
+          {
+            "bearerAuth": []
+          }
+        ],
+        "summary": "全站按天游玩统计",
+        "tags": [
+          "管理端：用户与站点"
+        ]
+      }
+    },
+    "/api/v1/admin/storage-backends": {
+      "get": {
+        "description": "列出存储后端（需要管理员）",
+        "operationId": "getApiV1AdminStorageBackends",
+        "responses": {
+          "200": {
+            "description": "成功"
+          },
+          "default": {
+            "$ref": "#/components/responses/Error"
+          }
+        },
+        "security": [
+          {
+            "cookieAuth": []
+          },
+          {
+            "bearerAuth": []
+          }
+        ],
+        "summary": "列出存储后端",
+        "tags": [
+          "管理端：存储、备份与运维"
+        ]
+      },
+      "post": {
+        "description": "创建存储后端（S3/SMB/本地/远程节点）（需要管理员）",
+        "operationId": "postApiV1AdminStorageBackends",
+        "responses": {
+          "200": {
+            "description": "成功"
+          },
+          "default": {
+            "$ref": "#/components/responses/Error"
+          }
+        },
+        "security": [
+          {
+            "cookieAuth": []
+          },
+          {
+            "bearerAuth": []
+          }
+        ],
+        "summary": "创建存储后端（S3/SMB/本地/远程节点）",
+        "tags": [
+          "管理端：存储、备份与运维"
+        ]
+      }
+    },
+    "/api/v1/admin/storage-backends/default": {
+      "post": {
+        "description": "设置默认/主存储后端（需要管理员）",
+        "operationId": "postApiV1AdminStorageBackendsDefault",
+        "responses": {
+          "200": {
+            "description": "成功"
+          },
+          "default": {
+            "$ref": "#/components/responses/Error"
+          }
+        },
+        "security": [
+          {
+            "cookieAuth": []
+          },
+          {
+            "bearerAuth": []
+          }
+        ],
+        "summary": "设置默认/主存储后端",
+        "tags": [
+          "管理端：存储、备份与运维"
+        ]
+      },
+      "put": {
+        "description": "设置默认/主存储后端（需要管理员）",
+        "operationId": "putApiV1AdminStorageBackendsDefault",
+        "responses": {
+          "200": {
+            "description": "成功"
+          },
+          "default": {
+            "$ref": "#/components/responses/Error"
+          }
+        },
+        "security": [
+          {
+            "cookieAuth": []
+          },
+          {
+            "bearerAuth": []
+          }
+        ],
+        "summary": "设置默认/主存储后端",
+        "tags": [
+          "管理端：存储、备份与运维"
+        ]
+      }
+    },
+    "/api/v1/admin/storage-backends/primary": {
+      "post": {
+        "description": "设置主存储后端（需要管理员）",
+        "operationId": "postApiV1AdminStorageBackendsPrimary",
+        "responses": {
+          "200": {
+            "description": "成功"
+          },
+          "default": {
+            "$ref": "#/components/responses/Error"
+          }
+        },
+        "security": [
+          {
+            "cookieAuth": []
+          },
+          {
+            "bearerAuth": []
+          }
+        ],
+        "summary": "设置主存储后端",
+        "tags": [
+          "管理端：存储、备份与运维"
+        ]
+      },
+      "put": {
+        "description": "设置主存储后端（需要管理员）",
+        "operationId": "putApiV1AdminStorageBackendsPrimary",
+        "responses": {
+          "200": {
+            "description": "成功"
+          },
+          "default": {
+            "$ref": "#/components/responses/Error"
+          }
+        },
+        "security": [
+          {
+            "cookieAuth": []
+          },
+          {
+            "bearerAuth": []
+          }
+        ],
+        "summary": "设置主存储后端",
+        "tags": [
+          "管理端：存储、备份与运维"
+        ]
+      }
+    },
+    "/api/v1/admin/storage-backends/{id}": {
+      "delete": {
+        "description": "删除存储后端（需要管理员）",
+        "operationId": "deleteApiV1AdminStorageBackendsId",
+        "responses": {
+          "200": {
+            "description": "成功"
+          },
+          "default": {
+            "$ref": "#/components/responses/Error"
+          }
+        },
+        "security": [
+          {
+            "cookieAuth": []
+          },
+          {
+            "bearerAuth": []
+          }
+        ],
+        "summary": "删除存储后端",
+        "tags": [
+          "管理端：存储、备份与运维"
+        ]
+      },
+      "patch": {
+        "description": "修改存储后端（需要管理员）",
+        "operationId": "patchApiV1AdminStorageBackendsId",
+        "responses": {
+          "200": {
+            "description": "成功"
+          },
+          "default": {
+            "$ref": "#/components/responses/Error"
+          }
+        },
+        "security": [
+          {
+            "cookieAuth": []
+          },
+          {
+            "bearerAuth": []
+          }
+        ],
+        "summary": "修改存储后端",
+        "tags": [
+          "管理端：存储、备份与运维"
+        ]
+      },
+      "put": {
+        "description": "修改存储后端（需要管理员）",
+        "operationId": "putApiV1AdminStorageBackendsId",
+        "responses": {
+          "200": {
+            "description": "成功"
+          },
+          "default": {
+            "$ref": "#/components/responses/Error"
+          }
+        },
+        "security": [
+          {
+            "cookieAuth": []
+          },
+          {
+            "bearerAuth": []
+          }
+        ],
+        "summary": "修改存储后端",
+        "tags": [
+          "管理端：存储、备份与运维"
+        ]
+      }
+    },
+    "/api/v1/admin/storage-backends/{id}/check": {
+      "post": {
+        "description": "测试存储后端连接（需要管理员）",
+        "operationId": "postApiV1AdminStorageBackendsIdCheck",
+        "responses": {
+          "200": {
+            "description": "成功"
+          },
+          "default": {
+            "$ref": "#/components/responses/Error"
+          }
+        },
+        "security": [
+          {
+            "cookieAuth": []
+          },
+          {
+            "bearerAuth": []
+          }
+        ],
+        "summary": "测试存储后端连接",
+        "tags": [
+          "管理端：存储、备份与运维"
+        ]
+      }
+    },
+    "/api/v1/admin/storage-browse": {
+      "get": {
+        "description": "浏览本地/主存储目录（`source`、`backend_id`、`path`）（需要管理员）",
+        "operationId": "getApiV1AdminStorageBrowse",
+        "responses": {
+          "200": {
+            "description": "成功"
+          },
+          "default": {
+            "$ref": "#/components/responses/Error"
+          }
+        },
+        "security": [
+          {
+            "cookieAuth": []
+          },
+          {
+            "bearerAuth": []
+          }
+        ],
+        "summary": "浏览本地/主存储目录（`source`、`backend_id`、`path`）",
+        "tags": [
+          "管理端：存储、备份与运维"
+        ]
+      }
+    },
+    "/api/v1/admin/tasks": {
+      "get": {
+        "description": "管理后台任务中心列表（`kind`、`status`、`limit`）（需要管理员）",
+        "operationId": "getApiV1AdminTasks",
+        "responses": {
+          "200": {
+            "description": "成功"
+          },
+          "default": {
+            "$ref": "#/components/responses/Error"
+          }
+        },
+        "security": [
+          {
+            "cookieAuth": []
+          },
+          {
+            "bearerAuth": []
+          }
+        ],
+        "summary": "管理后台任务中心列表（`kind`、`status`、`limit`）",
+        "tags": [
+          "管理端：用户与站点"
+        ]
+      }
+    },
+    "/api/v1/admin/tasks/{id}": {
+      "delete": {
+        "description": "清理后台任务记录（`{kind}:{taskId}`）（需要管理员）",
+        "operationId": "deleteApiV1AdminTasksId",
+        "responses": {
+          "200": {
+            "description": "成功"
+          },
+          "default": {
+            "$ref": "#/components/responses/Error"
+          }
+        },
+        "security": [
+          {
+            "cookieAuth": []
+          },
+          {
+            "bearerAuth": []
+          }
+        ],
+        "summary": "清理后台任务记录（`{kind}:{taskId}`）",
+        "tags": [
+          "管理端：用户与站点"
+        ]
+      },
+      "post": {
+        "description": "取消后台任务（`{kind}:{taskId}`）（需要管理员）",
+        "operationId": "postApiV1AdminTasksId",
+        "responses": {
+          "200": {
+            "description": "成功"
+          },
+          "default": {
+            "$ref": "#/components/responses/Error"
+          }
+        },
+        "security": [
+          {
+            "cookieAuth": []
+          },
+          {
+            "bearerAuth": []
+          }
+        ],
+        "summary": "取消后台任务（`{kind}:{taskId}`）",
+        "tags": [
+          "管理端：用户与站点"
+        ]
+      }
+    },
+    "/api/v1/admin/usage": {
+      "get": {
+        "description": "存储用量报告：`totals`、按游戏/用户占用、`suggestions` 清理建议（需要管理员）",
+        "operationId": "getApiV1AdminUsage",
+        "responses": {
+          "200": {
+            "description": "成功"
+          },
+          "default": {
+            "$ref": "#/components/responses/Error"
+          }
+        },
+        "security": [
+          {
+            "cookieAuth": []
+          },
+          {
+            "bearerAuth": []
+          }
+        ],
+        "summary": "存储用量报告：`totals`、按游戏/用户占用、`suggestions` 清理建议",
+        "tags": [
+          "管理端：存储、备份与运维"
+        ]
+      }
+    },
+    "/api/v1/admin/usage/cleanup": {
+      "post": {
+        "description": "执行清理动作：`{action}` 支持 `orphan_blobs`、`expired_uploads`（需要管理员）",
+        "operationId": "postApiV1AdminUsageCleanup",
+        "responses": {
+          "200": {
+            "description": "成功"
+          },
+          "default": {
+            "$ref": "#/components/responses/Error"
+          }
+        },
+        "security": [
+          {
+            "cookieAuth": []
+          },
+          {
+            "bearerAuth": []
+          }
+        ],
+        "summary": "执行清理动作：`{action}` 支持 `orphan_blobs`、`expired_uploads`",
+        "tags": [
+          "管理端：存储、备份与运维"
+        ]
+      }
+    },
+    "/api/v1/admin/users": {
+      "get": {
+        "description": "用户列表（需要管理员）",
+        "operationId": "getApiV1AdminUsers",
+        "responses": {
+          "200": {
+            "description": "成功"
+          },
+          "default": {
+            "$ref": "#/components/responses/Error"
+          }
+        },
+        "security": [
+          {
+            "cookieAuth": []
+          },
+          {
+            "bearerAuth": []
+          }
+        ],
+        "summary": "用户列表",
+        "tags": [
+          "管理端：用户与站点"
+        ]
+      },
+      "post": {
+        "description": "新建用户（需要管理员）",
+        "operationId": "postApiV1AdminUsers",
+        "responses": {
+          "200": {
+            "description": "成功"
+          },
+          "default": {
+            "$ref": "#/components/responses/Error"
+          }
+        },
+        "security": [
+          {
+            "cookieAuth": []
+          },
+          {
+            "bearerAuth": []
+          }
+        ],
+        "summary": "新建用户",
+        "tags": [
+          "管理端：用户与站点"
+        ]
+      }
+    },
+    "/api/v1/admin/users/batch": {
+      "post": {
+        "description": "批量修改禁用状态/角色/配额（需要管理员）",
+        "operationId": "postApiV1AdminUsersBatch",
+        "responses": {
+          "200": {
+            "description": "成功"
+          },
+          "default": {
+            "$ref": "#/components/responses/Error"
+          }
+        },
+        "security": [
+          {
+            "cookieAuth": []
+          },
+          {
+            "bearerAuth": []
+          }
+        ],
+        "summary": "批量修改禁用状态/角色/配额",
+        "tags": [
+          "管理端：用户与站点"
+        ]
+      }
+    },
+    "/api/v1/admin/users/import": {
+      "post": {
+        "description": "CSV 文本批量导入用户（全量校验，失败不写入）（需要管理员）",
+        "operationId": "postApiV1AdminUsersImport",
+        "responses": {
+          "200": {
+            "description": "成功"
+          },
+          "default": {
+            "$ref": "#/components/responses/Error"
+          }
+        },
+        "security": [
+          {
+            "cookieAuth": []
+          },
+          {
+            "bearerAuth": []
+          }
+        ],
+        "summary": "CSV 文本批量导入用户（全量校验，失败不写入）",
+        "tags": [
+          "管理端：用户与站点"
+        ]
+      }
+    },
+    "/api/v1/admin/users/{id}": {
+      "delete": {
+        "description": "删除用户（需要管理员）",
+        "operationId": "deleteApiV1AdminUsersId",
+        "responses": {
+          "200": {
+            "description": "成功"
+          },
+          "default": {
+            "$ref": "#/components/responses/Error"
+          }
+        },
+        "security": [
+          {
+            "cookieAuth": []
+          },
+          {
+            "bearerAuth": []
+          }
+        ],
+        "summary": "删除用户",
+        "tags": [
+          "管理端：用户与站点"
+        ]
+      },
+      "patch": {
+        "description": "修改角色、禁用、重置密码、重置 TOTP、配额（需要管理员）",
+        "operationId": "patchApiV1AdminUsersId",
+        "responses": {
+          "200": {
+            "description": "成功"
+          },
+          "default": {
+            "$ref": "#/components/responses/Error"
+          }
+        },
+        "security": [
+          {
+            "cookieAuth": []
+          },
+          {
+            "bearerAuth": []
+          }
+        ],
+        "summary": "修改角色、禁用、重置密码、重置 TOTP、配额",
+        "tags": [
+          "管理端：用户与站点"
+        ]
+      }
+    },
+    "/api/v1/admin/users/{id}/games": {
+      "get": {
+        "description": "指定用户的游戏存档概览（需要管理员）",
+        "operationId": "getApiV1AdminUsersIdGames",
+        "responses": {
+          "200": {
+            "description": "成功"
+          },
+          "default": {
+            "$ref": "#/components/responses/Error"
+          }
+        },
+        "security": [
+          {
+            "cookieAuth": []
+          },
+          {
+            "bearerAuth": []
+          }
+        ],
+        "summary": "指定用户的游戏存档概览",
+        "tags": [
+          "管理端：用户与站点"
+        ]
+      }
+    },
+    "/api/v1/admin/users/{id}/games/{gid}/saves": {
+      "get": {
+        "description": "管理员查看指定用户在某游戏的存档与快照（需要管理员）",
+        "operationId": "getApiV1AdminUsersIdGamesGidSaves",
+        "responses": {
+          "200": {
+            "description": "成功"
+          },
+          "default": {
+            "$ref": "#/components/responses/Error"
+          }
+        },
+        "security": [
+          {
+            "cookieAuth": []
+          },
+          {
+            "bearerAuth": []
+          }
+        ],
+        "summary": "管理员查看指定用户在某游戏的存档与快照",
+        "tags": [
+          "管理端：用户与站点"
+        ]
+      }
+    },
+    "/api/v1/admin/users/{id}/games/{gid}/saves/batch-delete": {
+      "post": {
+        "description": "管理员批量删除指定用户的存档（需要管理员）",
+        "operationId": "postApiV1AdminUsersIdGamesGidSavesBatchDelete",
+        "responses": {
+          "200": {
+            "description": "成功"
+          },
+          "default": {
+            "$ref": "#/components/responses/Error"
+          }
+        },
+        "security": [
+          {
+            "cookieAuth": []
+          },
+          {
+            "bearerAuth": []
+          }
+        ],
+        "summary": "管理员批量删除指定用户的存档",
+        "tags": [
+          "管理端：用户与站点"
+        ]
+      }
+    },
+    "/api/v1/admin/users/{id}/games/{gid}/saves/export": {
+      "get": {
+        "description": "管理员导出指定用户的存档 zip（`ids` 参数）（需要管理员）",
+        "operationId": "getApiV1AdminUsersIdGamesGidSavesExport",
+        "responses": {
+          "200": {
+            "description": "成功"
+          },
+          "default": {
+            "$ref": "#/components/responses/Error"
+          }
+        },
+        "security": [
+          {
+            "cookieAuth": []
+          },
+          {
+            "bearerAuth": []
+          }
+        ],
+        "summary": "管理员导出指定用户的存档 zip（`ids` 参数）",
+        "tags": [
+          "管理端：用户与站点"
+        ]
+      }
+    },
+    "/api/v1/admin/users/{id}/games/{gid}/saves/{sid}": {
+      "delete": {
+        "description": "管理员删除指定用户的存档（需要管理员）",
+        "operationId": "deleteApiV1AdminUsersIdGamesGidSavesSid",
+        "responses": {
+          "200": {
+            "description": "成功"
+          },
+          "default": {
+            "$ref": "#/components/responses/Error"
+          }
+        },
+        "security": [
+          {
+            "cookieAuth": []
+          },
+          {
+            "bearerAuth": []
+          }
+        ],
+        "summary": "管理员删除指定用户的存档",
+        "tags": [
+          "管理端：用户与站点"
+        ]
+      }
+    },
+    "/api/v1/admin/users/{id}/games/{gid}/saves/{sid}/download": {
+      "get": {
+        "description": "管理员下载指定用户的存档内容（需要管理员）",
+        "operationId": "getApiV1AdminUsersIdGamesGidSavesSidDownload",
+        "responses": {
+          "200": {
+            "description": "成功"
+          },
+          "default": {
+            "$ref": "#/components/responses/Error"
+          }
+        },
+        "security": [
+          {
+            "cookieAuth": []
+          },
+          {
+            "bearerAuth": []
+          }
+        ],
+        "summary": "管理员下载指定用户的存档内容",
+        "tags": [
+          "管理端：用户与站点"
+        ]
+      }
+    },
+    "/api/v1/admin/users/{id}/games/{gid}/saves/{sid}/restore": {
+      "post": {
+        "description": "管理员恢复指定用户存档的历史版本（需要管理员）",
+        "operationId": "postApiV1AdminUsersIdGamesGidSavesSidRestore",
+        "responses": {
+          "200": {
+            "description": "成功"
+          },
+          "default": {
+            "$ref": "#/components/responses/Error"
+          }
+        },
+        "security": [
+          {
+            "cookieAuth": []
+          },
+          {
+            "bearerAuth": []
+          }
+        ],
+        "summary": "管理员恢复指定用户存档的历史版本",
+        "tags": [
+          "管理端：用户与站点"
+        ]
+      }
+    },
+    "/api/v1/admin/users/{id}/games/{gid}/saves/{sid}/revisions": {
+      "get": {
+        "description": "管理员查看指定用户存档的历史版本（需要管理员）",
+        "operationId": "getApiV1AdminUsersIdGamesGidSavesSidRevisions",
+        "responses": {
+          "200": {
+            "description": "成功"
+          },
+          "default": {
+            "$ref": "#/components/responses/Error"
+          }
+        },
+        "security": [
+          {
+            "cookieAuth": []
+          },
+          {
+            "bearerAuth": []
+          }
+        ],
+        "summary": "管理员查看指定用户存档的历史版本",
+        "tags": [
+          "管理端：用户与站点"
+        ]
+      }
+    },
+    "/api/v1/admin/users/{id}/games/{gid}/saves/{sid}/revisions/{version}/download": {
+      "get": {
+        "description": "管理员下载指定用户存档的历史版本（需要管理员）",
+        "operationId": "getApiV1AdminUsersIdGamesGidSavesSidRevisionsVersionDownload",
+        "responses": {
+          "200": {
+            "description": "成功"
+          },
+          "default": {
+            "$ref": "#/components/responses/Error"
+          }
+        },
+        "security": [
+          {
+            "cookieAuth": []
+          },
+          {
+            "bearerAuth": []
+          }
+        ],
+        "summary": "管理员下载指定用户存档的历史版本",
+        "tags": [
+          "管理端：用户与站点"
+        ]
+      }
+    },
+    "/api/v1/admin/users/{id}/games/{gid}/snapshots": {
+      "get": {
+        "description": "管理员列出指定用户的快照（需要管理员）",
+        "operationId": "getApiV1AdminUsersIdGamesGidSnapshots",
+        "responses": {
+          "200": {
+            "description": "成功"
+          },
+          "default": {
+            "$ref": "#/components/responses/Error"
+          }
+        },
+        "security": [
+          {
+            "cookieAuth": []
+          },
+          {
+            "bearerAuth": []
+          }
+        ],
+        "summary": "管理员列出指定用户的快照",
+        "tags": [
+          "管理端：用户与站点"
+        ]
+      }
+    },
+    "/api/v1/admin/users/{id}/games/{gid}/snapshots/batch-delete": {
+      "post": {
+        "description": "管理员批量删除指定用户的快照（需要管理员）",
+        "operationId": "postApiV1AdminUsersIdGamesGidSnapshotsBatchDelete",
+        "responses": {
+          "200": {
+            "description": "成功"
+          },
+          "default": {
+            "$ref": "#/components/responses/Error"
+          }
+        },
+        "security": [
+          {
+            "cookieAuth": []
+          },
+          {
+            "bearerAuth": []
+          }
+        ],
+        "summary": "管理员批量删除指定用户的快照",
+        "tags": [
+          "管理端：用户与站点"
+        ]
+      }
+    },
+    "/api/v1/admin/users/{id}/games/{gid}/snapshots/{sid}": {
+      "delete": {
+        "description": "管理员删除指定用户的快照（需要管理员）",
+        "operationId": "deleteApiV1AdminUsersIdGamesGidSnapshotsSid",
+        "responses": {
+          "200": {
+            "description": "成功"
+          },
+          "default": {
+            "$ref": "#/components/responses/Error"
+          }
+        },
+        "security": [
+          {
+            "cookieAuth": []
+          },
+          {
+            "bearerAuth": []
+          }
+        ],
+        "summary": "管理员删除指定用户的快照",
+        "tags": [
+          "管理端：用户与站点"
+        ]
+      }
+    },
+    "/api/v1/admin/users/{id}/games/{gid}/snapshots/{sid}/download": {
+      "get": {
+        "description": "管理员下载指定用户的整包快照 zip（需要管理员）",
+        "operationId": "getApiV1AdminUsersIdGamesGidSnapshotsSidDownload",
+        "responses": {
+          "200": {
+            "description": "成功"
+          },
+          "default": {
+            "$ref": "#/components/responses/Error"
+          }
+        },
+        "security": [
+          {
+            "cookieAuth": []
+          },
+          {
+            "bearerAuth": []
+          }
+        ],
+        "summary": "管理员下载指定用户的整包快照 zip",
+        "tags": [
+          "管理端：用户与站点"
+        ]
+      }
+    },
+    "/api/v1/admin/users/{id}/games/{gid}/snapshots/{sid}/restore": {
+      "post": {
+        "description": "管理员回滚指定用户的快照（需要管理员）",
+        "operationId": "postApiV1AdminUsersIdGamesGidSnapshotsSidRestore",
+        "responses": {
+          "200": {
+            "description": "成功"
+          },
+          "default": {
+            "$ref": "#/components/responses/Error"
+          }
+        },
+        "security": [
+          {
+            "cookieAuth": []
+          },
+          {
+            "bearerAuth": []
+          }
+        ],
+        "summary": "管理员回滚指定用户的快照",
+        "tags": [
+          "管理端：用户与站点"
+        ]
+      }
+    },
+    "/api/v1/admin/users/{id}/logout": {
+      "post": {
+        "description": "强制该用户所有设备下线（需要管理员）",
+        "operationId": "postApiV1AdminUsersIdLogout",
+        "responses": {
+          "200": {
+            "description": "成功"
+          },
+          "default": {
+            "$ref": "#/components/responses/Error"
+          }
+        },
+        "security": [
+          {
+            "cookieAuth": []
+          },
+          {
+            "bearerAuth": []
+          }
+        ],
+        "summary": "强制该用户所有设备下线",
+        "tags": [
+          "管理端：用户与站点"
+        ]
+      }
+    },
+    "/api/v1/announcements": {
+      "get": {
+        "operationId": "getApiV1Announcements",
+        "responses": {
+          "200": {
+            "description": "成功"
+          },
+          "default": {
+            "$ref": "#/components/responses/Error"
+          }
+        },
+        "security": [
+          {
+            "cookieAuth": []
+          },
+          {
+            "bearerAuth": []
+          }
+        ],
+        "summary": "当前有效的站点公告（最多 5 条）",
+        "tags": [
+          "系统与账号"
+        ]
+      }
+    },
+    "/api/v1/collections": {
+      "get": {
+        "operationId": "getApiV1Collections",
+        "responses": {
+          "200": {
+            "description": "成功"
+          },
+          "default": {
+            "$ref": "#/components/responses/Error"
+          }
+        },
+        "security": [
+          {
+            "cookieAuth": []
+          },
+          {
+            "bearerAuth": []
+          }
+        ],
+        "summary": "列出当前用户的游戏清单",
+        "tags": [
+          "游戏清单"
+        ]
+      },
+      "post": {
+        "operationId": "postApiV1Collections",
+        "responses": {
+          "200": {
+            "description": "成功"
+          },
+          "default": {
+            "$ref": "#/components/responses/Error"
+          }
+        },
+        "security": [
+          {
+            "cookieAuth": []
+          },
+          {
+            "bearerAuth": []
+          }
+        ],
+        "summary": "创建游戏清单",
+        "tags": [
+          "游戏清单"
+        ]
+      }
+    },
+    "/api/v1/collections/public": {
+      "get": {
+        "operationId": "getApiV1CollectionsPublic",
+        "responses": {
+          "200": {
+            "description": "成功"
+          },
+          "default": {
+            "$ref": "#/components/responses/Error"
+          }
+        },
+        "security": [
+          {
+            "cookieAuth": []
+          },
+          {
+            "bearerAuth": []
+          }
+        ],
+        "summary": "列出公开游戏清单",
+        "tags": [
+          "游戏清单"
+        ]
+      }
+    },
+    "/api/v1/collections/{id}": {
+      "delete": {
+        "operationId": "deleteApiV1CollectionsId",
+        "responses": {
+          "200": {
+            "description": "成功"
+          },
+          "default": {
+            "$ref": "#/components/responses/Error"
+          }
+        },
+        "security": [
+          {
+            "cookieAuth": []
+          },
+          {
+            "bearerAuth": []
+          }
+        ],
+        "summary": "删除游戏清单",
+        "tags": [
+          "游戏清单"
+        ]
+      },
+      "get": {
+        "operationId": "getApiV1CollectionsId",
+        "responses": {
+          "200": {
+            "description": "成功"
+          },
+          "default": {
+            "$ref": "#/components/responses/Error"
+          }
+        },
+        "security": [
+          {
+            "cookieAuth": []
+          },
+          {
+            "bearerAuth": []
+          }
+        ],
+        "summary": "查看游戏清单",
+        "tags": [
+          "游戏清单"
+        ]
+      },
+      "patch": {
+        "operationId": "patchApiV1CollectionsId",
+        "responses": {
+          "200": {
+            "description": "成功"
+          },
+          "default": {
+            "$ref": "#/components/responses/Error"
+          }
+        },
+        "security": [
+          {
+            "cookieAuth": []
+          },
+          {
+            "bearerAuth": []
+          }
+        ],
+        "summary": "修改游戏清单名称、简介或公开状态",
+        "tags": [
+          "游戏清单"
+        ]
+      },
+      "put": {
+        "operationId": "putApiV1CollectionsId",
+        "responses": {
+          "200": {
+            "description": "成功"
+          },
+          "default": {
+            "$ref": "#/components/responses/Error"
+          }
+        },
+        "security": [
+          {
+            "cookieAuth": []
+          },
+          {
+            "bearerAuth": []
+          }
+        ],
+        "summary": "修改游戏清单名称、简介或公开状态",
+        "tags": [
+          "游戏清单"
+        ]
+      }
+    },
+    "/api/v1/collections/{id}/games/{gid}": {
+      "delete": {
+        "operationId": "deleteApiV1CollectionsIdGamesGid",
+        "responses": {
+          "200": {
+            "description": "成功"
+          },
+          "default": {
+            "$ref": "#/components/responses/Error"
+          }
+        },
+        "security": [
+          {
+            "cookieAuth": []
+          },
+          {
+            "bearerAuth": []
+          }
+        ],
+        "summary": "将游戏移出游戏清单",
+        "tags": [
+          "游戏清单"
+        ]
+      },
+      "post": {
+        "operationId": "postApiV1CollectionsIdGamesGid",
+        "responses": {
+          "200": {
+            "description": "成功"
+          },
+          "default": {
+            "$ref": "#/components/responses/Error"
+          }
+        },
+        "security": [
+          {
+            "cookieAuth": []
+          },
+          {
+            "bearerAuth": []
+          }
+        ],
+        "summary": "将游戏加入游戏清单",
+        "tags": [
+          "游戏清单"
+        ]
+      },
+      "put": {
+        "operationId": "putApiV1CollectionsIdGamesGid",
+        "responses": {
+          "200": {
+            "description": "成功"
+          },
+          "default": {
+            "$ref": "#/components/responses/Error"
+          }
+        },
+        "security": [
+          {
+            "cookieAuth": []
+          },
+          {
+            "bearerAuth": []
+          }
+        ],
+        "summary": "将游戏加入游戏清单",
+        "tags": [
+          "游戏清单"
+        ]
+      }
+    },
+    "/api/v1/games": {
+      "get": {
+        "operationId": "getApiV1Games",
+        "responses": {
+          "200": {
+            "description": "成功"
+          },
+          "default": {
+            "$ref": "#/components/responses/Error"
+          }
+        },
+        "security": [
+          {
+            "cookieAuth": []
+          },
+          {
+            "bearerAuth": []
+          }
+        ],
+        "summary": "当前用户可见的游戏列表（含收藏、游玩时长、存档数、评分聚合等）",
+        "tags": [
+          "游戏库与详情"
+        ]
+      }
+    },
+    "/api/v1/games/{id}": {
+      "get": {
+        "operationId": "getApiV1GamesId",
+        "responses": {
+          "200": {
+            "description": "成功"
+          },
+          "default": {
+            "$ref": "#/components/responses/Error"
+          }
+        },
+        "security": [
+          {
+            "cookieAuth": []
+          },
+          {
+            "bearerAuth": []
+          }
+        ],
+        "summary": "游戏详情（普通用户不会返回 `root_path` / `web_root`）",
+        "tags": [
+          "游戏库与详情"
+        ]
+      },
+      "patch": {
+        "operationId": "patchApiV1GamesId",
+        "responses": {
+          "200": {
+            "description": "成功"
+          },
+          "default": {
+            "$ref": "#/components/responses/Error"
+          }
+        },
+        "security": [
+          {
+            "cookieAuth": []
+          },
+          {
+            "bearerAuth": []
+          }
+        ],
+        "summary": "管理员编辑游戏信息（名称、简介、标签、本地化标签、启用状态等）",
+        "tags": [
+          "游戏库与详情"
+        ]
+      }
+    },
+    "/api/v1/games/{id}/dlsite": {
+      "get": {
+        "operationId": "getApiV1GamesIdDlsite",
+        "responses": {
+          "200": {
+            "description": "成功"
+          },
+          "default": {
+            "$ref": "#/components/responses/Error"
+          }
+        },
+        "security": [
+          {
+            "cookieAuth": []
+          },
+          {
+            "bearerAuth": []
+          }
+        ],
+        "summary": "读取游戏保存的 DLsite 来源页面",
+        "tags": [
+          "游戏库与详情"
+        ]
+      }
+    },
+    "/api/v1/games/{id}/dlsite/image": {
+      "get": {
+        "operationId": "getApiV1GamesIdDlsiteImage",
+        "responses": {
+          "200": {
+            "description": "成功"
+          },
+          "default": {
+            "$ref": "#/components/responses/Error"
+          }
+        },
+        "security": [
+          {
+            "cookieAuth": []
+          },
+          {
+            "bearerAuth": []
+          }
+        ],
+        "summary": "代理读取 DLsite 图片（`url` 查询参数）",
+        "tags": [
+          "游戏库与详情"
+        ]
+      }
+    },
+    "/api/v1/games/{id}/favorite": {
+      "post": {
+        "operationId": "postApiV1GamesIdFavorite",
+        "responses": {
+          "200": {
+            "description": "成功"
+          },
+          "default": {
+            "$ref": "#/components/responses/Error"
+          }
+        },
+        "security": [
+          {
+            "cookieAuth": []
+          },
+          {
+            "bearerAuth": []
+          }
+        ],
+        "summary": "切换收藏状态，返回 `{favorite}`",
+        "tags": [
+          "游戏库与详情"
+        ]
+      }
+    },
+    "/api/v1/games/{id}/gallery/{imageId}": {
+      "get": {
+        "operationId": "getApiV1GamesIdGalleryImageId",
+        "responses": {
+          "200": {
+            "description": "成功"
+          },
+          "default": {
+            "$ref": "#/components/responses/Error"
+          }
+        },
+        "security": [
+          {
+            "cookieAuth": []
+          },
+          {
+            "bearerAuth": []
+          }
+        ],
+        "summary": "读取游戏截图原图（需游戏访问权限）",
+        "tags": [
+          "游戏库与详情"
+        ]
+      }
+    },
+    "/api/v1/games/{id}/icon": {
+      "get": {
+        "operationId": "getApiV1GamesIdIcon",
+        "responses": {
+          "200": {
+            "description": "成功"
+          },
+          "default": {
+            "$ref": "#/components/responses/Error"
+          }
+        },
+        "security": [
+          {
+            "cookieAuth": []
+          },
+          {
+            "bearerAuth": []
+          }
+        ],
+        "summary": "游戏图标：优先自定义封面，其次游戏目录图标；支持 ETag / 304",
+        "tags": [
+          "游戏库与详情"
+        ]
+      }
+    },
+    "/api/v1/games/{id}/progress": {
+      "post": {
+        "operationId": "postApiV1GamesIdProgress",
+        "responses": {
+          "200": {
+            "description": "成功"
+          },
+          "default": {
+            "$ref": "#/components/responses/Error"
+          }
+        },
+        "security": [
+          {
+            "cookieAuth": []
+          },
+          {
+            "bearerAuth": []
+          }
+        ],
+        "summary": "同 PUT，设置个人游玩/通关状态",
+        "tags": [
+          "游戏库与详情"
+        ]
+      },
+      "put": {
+        "operationId": "putApiV1GamesIdProgress",
+        "responses": {
+          "200": {
+            "description": "成功"
+          },
+          "default": {
+            "$ref": "#/components/responses/Error"
+          }
+        },
+        "security": [
+          {
+            "cookieAuth": []
+          },
+          {
+            "bearerAuth": []
+          }
+        ],
+        "summary": "设置个人游玩/通关状态：`{status}` 可为 `want` / `playing` / `completed` / `dropped` 或空字符串清除",
+        "tags": [
+          "游戏库与详情"
+        ]
+      }
+    },
+    "/api/v1/games/{id}/review": {
+      "delete": {
+        "operationId": "deleteApiV1GamesIdReview",
+        "responses": {
+          "200": {
+            "description": "成功"
+          },
+          "default": {
+            "$ref": "#/components/responses/Error"
+          }
+        },
+        "security": [
+          {
+            "cookieAuth": []
+          },
+          {
+            "bearerAuth": []
+          }
+        ],
+        "summary": "删除当前用户对游戏的评分评价",
+        "tags": [
+          "游戏库与详情"
+        ]
+      },
+      "post": {
+        "operationId": "postApiV1GamesIdReview",
+        "responses": {
+          "200": {
+            "description": "成功"
+          },
+          "default": {
+            "$ref": "#/components/responses/Error"
+          }
+        },
+        "security": [
+          {
+            "cookieAuth": []
+          },
+          {
+            "bearerAuth": []
+          }
+        ],
+        "summary": "创建/更新当前用户对游戏的评分评价",
+        "tags": [
+          "游戏库与详情"
+        ]
+      },
+      "put": {
+        "operationId": "putApiV1GamesIdReview",
+        "responses": {
+          "200": {
+            "description": "成功"
+          },
+          "default": {
+            "$ref": "#/components/responses/Error"
+          }
+        },
+        "security": [
+          {
+            "cookieAuth": []
+          },
+          {
+            "bearerAuth": []
+          }
+        ],
+        "summary": "创建/更新当前用户对游戏的评分评价",
+        "tags": [
+          "游戏库与详情"
+        ]
+      }
+    },
+    "/api/v1/games/{id}/reviews": {
+      "get": {
+        "operationId": "getApiV1GamesIdReviews",
+        "responses": {
+          "200": {
+            "description": "成功"
+          },
+          "default": {
+            "$ref": "#/components/responses/Error"
+          }
+        },
+        "security": [
+          {
+            "cookieAuth": []
+          },
+          {
+            "bearerAuth": []
+          }
+        ],
+        "summary": "评价列表与统计",
+        "tags": [
+          "游戏库与详情"
+        ]
+      }
+    },
+    "/api/v1/games/{id}/reviews/{userId}": {
+      "delete": {
+        "operationId": "deleteApiV1GamesIdReviewsUserId",
+        "responses": {
+          "200": {
+            "description": "成功"
+          },
+          "default": {
+            "$ref": "#/components/responses/Error"
+          }
+        },
+        "security": [
+          {
+            "cookieAuth": []
+          },
+          {
+            "bearerAuth": []
+          }
+        ],
+        "summary": "管理员删除指定用户的评价",
+        "tags": [
+          "游戏库与详情"
+        ]
+      }
+    },
+    "/api/v1/games/{id}/saves": {
+      "get": {
+        "operationId": "getApiV1GamesIdSaves",
+        "responses": {
+          "200": {
+            "description": "成功"
+          },
+          "default": {
+            "$ref": "#/components/responses/Error"
+          }
+        },
+        "security": [
+          {
+            "cookieAuth": []
+          },
+          {
+            "bearerAuth": []
+          }
+        ],
+        "summary": "列出当前用户存档",
+        "tags": [
+          "存档与快照"
+        ]
+      },
+      "post": {
+        "operationId": "postApiV1GamesIdSaves",
+        "responses": {
+          "200": {
+            "description": "成功"
+          },
+          "default": {
+            "$ref": "#/components/responses/Error"
+          }
+        },
+        "security": [
+          {
+            "cookieAuth": []
+          },
+          {
+            "bearerAuth": []
+          }
+        ],
+        "summary": "上传 zip 导入存档（受单文件与 128 MiB 总大小上限约束）",
+        "tags": [
+          "存档与快照"
+        ]
+      }
+    },
+    "/api/v1/games/{id}/saves/batch-delete": {
+      "post": {
+        "operationId": "postApiV1GamesIdSavesBatchDelete",
+        "responses": {
+          "200": {
+            "description": "成功"
+          },
+          "default": {
+            "$ref": "#/components/responses/Error"
+          }
+        },
+        "security": [
+          {
+            "cookieAuth": []
+          },
+          {
+            "bearerAuth": []
+          }
+        ],
+        "summary": "批量删除存档",
+        "tags": [
+          "存档与快照"
+        ]
+      }
+    },
+    "/api/v1/games/{id}/saves/export": {
+      "get": {
+        "operationId": "getApiV1GamesIdSavesExport",
+        "responses": {
+          "200": {
+            "description": "成功"
+          },
+          "default": {
+            "$ref": "#/components/responses/Error"
+          }
+        },
+        "security": [
+          {
+            "cookieAuth": []
+          },
+          {
+            "bearerAuth": []
+          }
+        ],
+        "summary": "按 `ids` 导出指定存档为 zip",
+        "tags": [
+          "存档与快照"
+        ]
+      }
+    },
+    "/api/v1/games/{id}/saves/file": {
+      "post": {
+        "operationId": "postApiV1GamesIdSavesFile",
+        "responses": {
+          "200": {
+            "description": "成功"
+          },
+          "default": {
+            "$ref": "#/components/responses/Error"
+          }
+        },
+        "security": [
+          {
+            "cookieAuth": []
+          },
+          {
+            "bearerAuth": []
+          }
+        ],
+        "summary": "按 `name`、`base_version` 查询参数写入单个存档",
+        "tags": [
+          "存档与快照"
+        ]
+      },
+      "put": {
+        "operationId": "putApiV1GamesIdSavesFile",
+        "responses": {
+          "200": {
+            "description": "成功"
+          },
+          "default": {
+            "$ref": "#/components/responses/Error"
+          }
+        },
+        "security": [
+          {
+            "cookieAuth": []
+          },
+          {
+            "bearerAuth": []
+          }
+        ],
+        "summary": "按 `name`、`base_version` 查询参数写入单个存档",
+        "tags": [
+          "存档与快照"
+        ]
+      }
+    },
+    "/api/v1/games/{id}/saves/{sid}": {
+      "delete": {
+        "operationId": "deleteApiV1GamesIdSavesSid",
+        "responses": {
+          "200": {
+            "description": "成功"
+          },
+          "default": {
+            "$ref": "#/components/responses/Error"
+          }
+        },
+        "security": [
+          {
+            "cookieAuth": []
+          },
+          {
+            "bearerAuth": []
+          }
+        ],
+        "summary": "软删除单个存档（保留历史版本）",
+        "tags": [
+          "存档与快照"
+        ]
+      }
+    },
+    "/api/v1/games/{id}/saves/{sid}/diff": {
+      "get": {
+        "operationId": "getApiV1GamesIdSavesSidDiff",
+        "responses": {
+          "200": {
+            "description": "成功"
+          },
+          "default": {
+            "$ref": "#/components/responses/Error"
+          }
+        },
+        "security": [
+          {
+            "cookieAuth": []
+          },
+          {
+            "bearerAuth": []
+          }
+        ],
+        "summary": "对比两个历史版本（`from`、`to` 参数）",
+        "tags": [
+          "存档与快照"
+        ]
+      }
+    },
+    "/api/v1/games/{id}/saves/{sid}/download": {
+      "get": {
+        "operationId": "getApiV1GamesIdSavesSidDownload",
+        "responses": {
+          "200": {
+            "description": "成功"
+          },
+          "default": {
+            "$ref": "#/components/responses/Error"
+          }
+        },
+        "security": [
+          {
+            "cookieAuth": []
+          },
+          {
+            "bearerAuth": []
+          }
+        ],
+        "summary": "下载当前存档内容",
+        "tags": [
+          "存档与快照"
+        ]
+      }
+    },
+    "/api/v1/games/{id}/saves/{sid}/edit": {
+      "patch": {
+        "operationId": "patchApiV1GamesIdSavesSidEdit",
+        "responses": {
+          "200": {
+            "description": "成功"
+          },
+          "default": {
+            "$ref": "#/components/responses/Error"
+          }
+        },
+        "security": [
+          {
+            "cookieAuth": []
+          },
+          {
+            "bearerAuth": []
+          }
+        ],
+        "summary": "同 POST，轻量编辑 JsonEx 存档标量字段",
+        "tags": [
+          "存档与快照"
+        ]
+      },
+      "post": {
+        "operationId": "postApiV1GamesIdSavesSidEdit",
+        "responses": {
+          "200": {
+            "description": "成功"
+          },
+          "default": {
+            "$ref": "#/components/responses/Error"
+          }
+        },
+        "security": [
+          {
+            "cookieAuth": []
+          },
+          {
+            "bearerAuth": []
+          }
+        ],
+        "summary": "轻量编辑 JsonEx 存档标量字段（`{path, value, version}`，版本不匹配返回 409）",
+        "tags": [
+          "存档与快照"
+        ]
+      }
+    },
+    "/api/v1/games/{id}/saves/{sid}/inspect": {
+      "get": {
+        "operationId": "getApiV1GamesIdSavesSidInspect",
+        "responses": {
+          "200": {
+            "description": "成功"
+          },
+          "default": {
+            "$ref": "#/components/responses/Error"
+          }
+        },
+        "security": [
+          {
+            "cookieAuth": []
+          },
+          {
+            "bearerAuth": []
+          }
+        ],
+        "summary": "解码查看存档内容（JsonEx 返回结构化 `document`，否则只读文本/十六进制预览）",
+        "tags": [
+          "存档与快照"
+        ]
+      }
+    },
+    "/api/v1/games/{id}/saves/{sid}/restore": {
+      "post": {
+        "operationId": "postApiV1GamesIdSavesSidRestore",
+        "responses": {
+          "200": {
+            "description": "成功"
+          },
+          "default": {
+            "$ref": "#/components/responses/Error"
+          }
+        },
+        "security": [
+          {
+            "cookieAuth": []
+          },
+          {
+            "bearerAuth": []
+          }
+        ],
+        "summary": "恢复指定历史版本（`{version}`），生成新版本号",
+        "tags": [
+          "存档与快照"
+        ]
+      }
+    },
+    "/api/v1/games/{id}/saves/{sid}/revisions": {
+      "get": {
+        "operationId": "getApiV1GamesIdSavesSidRevisions",
+        "responses": {
+          "200": {
+            "description": "成功"
+          },
+          "default": {
+            "$ref": "#/components/responses/Error"
+          }
+        },
+        "security": [
+          {
+            "cookieAuth": []
+          },
+          {
+            "bearerAuth": []
+          }
+        ],
+        "summary": "历史版本列表",
+        "tags": [
+          "存档与快照"
+        ]
+      }
+    },
+    "/api/v1/games/{id}/saves/{sid}/revisions/{version}/download": {
+      "get": {
+        "operationId": "getApiV1GamesIdSavesSidRevisionsVersionDownload",
+        "responses": {
+          "200": {
+            "description": "成功"
+          },
+          "default": {
+            "$ref": "#/components/responses/Error"
+          }
+        },
+        "security": [
+          {
+            "cookieAuth": []
+          },
+          {
+            "bearerAuth": []
+          }
+        ],
+        "summary": "下载指定历史版本",
+        "tags": [
+          "存档与快照"
+        ]
+      }
+    },
+    "/api/v1/games/{id}/snapshots": {
+      "get": {
+        "operationId": "getApiV1GamesIdSnapshots",
+        "responses": {
+          "200": {
+            "description": "成功"
+          },
+          "default": {
+            "$ref": "#/components/responses/Error"
+          }
+        },
+        "security": [
+          {
+            "cookieAuth": []
+          },
+          {
+            "bearerAuth": []
+          }
+        ],
+        "summary": "列出快照",
+        "tags": [
+          "存档与快照"
+        ]
+      },
+      "post": {
+        "operationId": "postApiV1GamesIdSnapshots",
+        "responses": {
+          "200": {
+            "description": "成功"
+          },
+          "default": {
+            "$ref": "#/components/responses/Error"
+          }
+        },
+        "security": [
+          {
+            "cookieAuth": []
+          },
+          {
+            "bearerAuth": []
+          }
+        ],
+        "summary": "创建整包快照（`{name?, note?}`）",
+        "tags": [
+          "存档与快照"
+        ]
+      }
+    },
+    "/api/v1/games/{id}/snapshots/batch-delete": {
+      "post": {
+        "operationId": "postApiV1GamesIdSnapshotsBatchDelete",
+        "responses": {
+          "200": {
+            "description": "成功"
+          },
+          "default": {
+            "$ref": "#/components/responses/Error"
+          }
+        },
+        "security": [
+          {
+            "cookieAuth": []
+          },
+          {
+            "bearerAuth": []
+          }
+        ],
+        "summary": "批量删除快照（锁定快照需 `force`）",
+        "tags": [
+          "存档与快照"
+        ]
+      }
+    },
+    "/api/v1/games/{id}/snapshots/diff": {
+      "get": {
+        "operationId": "getApiV1GamesIdSnapshotsDiff",
+        "responses": {
+          "200": {
+            "description": "成功"
+          },
+          "default": {
+            "$ref": "#/components/responses/Error"
+          }
+        },
+        "security": [
+          {
+            "cookieAuth": []
+          },
+          {
+            "bearerAuth": []
+          }
+        ],
+        "summary": "对比两个快照（`from`、`to` 参数）",
+        "tags": [
+          "存档与快照"
+        ]
+      }
+    },
+    "/api/v1/games/{id}/snapshots/import": {
+      "post": {
+        "operationId": "postApiV1GamesIdSnapshotsImport",
+        "responses": {
+          "200": {
+            "description": "成功"
+          },
+          "default": {
+            "$ref": "#/components/responses/Error"
+          }
+        },
+        "security": [
+          {
+            "cookieAuth": []
+          },
+          {
+            "bearerAuth": []
+          }
+        ],
+        "summary": "上传快照 zip 导入（multipart：`file`、可选 `name`/`note`）",
+        "tags": [
+          "存档与快照"
+        ]
+      }
+    },
+    "/api/v1/games/{id}/snapshots/{sid}": {
+      "delete": {
+        "operationId": "deleteApiV1GamesIdSnapshotsSid",
+        "responses": {
+          "200": {
+            "description": "成功"
+          },
+          "default": {
+            "$ref": "#/components/responses/Error"
+          }
+        },
+        "security": [
+          {
+            "cookieAuth": []
+          },
+          {
+            "bearerAuth": []
+          }
+        ],
+        "summary": "删除快照（锁定快照需 `force=1`）",
+        "tags": [
+          "存档与快照"
+        ]
+      },
+      "patch": {
+        "operationId": "patchApiV1GamesIdSnapshotsSid",
+        "responses": {
+          "200": {
+            "description": "成功"
+          },
+          "default": {
+            "$ref": "#/components/responses/Error"
+          }
+        },
+        "security": [
+          {
+            "cookieAuth": []
+          },
+          {
+            "bearerAuth": []
+          }
+        ],
+        "summary": "修改快照名称/备注/锁定",
+        "tags": [
+          "存档与快照"
+        ]
+      }
+    },
+    "/api/v1/games/{id}/snapshots/{sid}/download": {
+      "get": {
+        "operationId": "getApiV1GamesIdSnapshotsSidDownload",
+        "responses": {
+          "200": {
+            "description": "成功"
+          },
+          "default": {
+            "$ref": "#/components/responses/Error"
+          }
+        },
+        "security": [
+          {
+            "cookieAuth": []
+          },
+          {
+            "bearerAuth": []
+          }
+        ],
+        "summary": "下载整包快照 zip",
+        "tags": [
+          "存档与快照"
+        ]
+      }
+    },
+    "/api/v1/games/{id}/snapshots/{sid}/file": {
+      "get": {
+        "operationId": "getApiV1GamesIdSnapshotsSidFile",
+        "responses": {
+          "200": {
+            "description": "成功"
+          },
+          "default": {
+            "$ref": "#/components/responses/Error"
+          }
+        },
+        "security": [
+          {
+            "cookieAuth": []
+          },
+          {
+            "bearerAuth": []
+          }
+        ],
+        "summary": "下载快照内单个存档文件（`name` 查询参数）",
+        "tags": [
+          "存档与快照"
+        ]
+      }
+    },
+    "/api/v1/games/{id}/snapshots/{sid}/files": {
+      "get": {
+        "operationId": "getApiV1GamesIdSnapshotsSidFiles",
+        "responses": {
+          "200": {
+            "description": "成功"
+          },
+          "default": {
+            "$ref": "#/components/responses/Error"
+          }
+        },
+        "security": [
+          {
+            "cookieAuth": []
+          },
+          {
+            "bearerAuth": []
+          }
+        ],
+        "summary": "列出快照内存档文件",
+        "tags": [
+          "存档与快照"
+        ]
+      }
+    },
+    "/api/v1/games/{id}/snapshots/{sid}/restore": {
+      "post": {
+        "operationId": "postApiV1GamesIdSnapshotsSidRestore",
+        "responses": {
+          "200": {
+            "description": "成功"
+          },
+          "default": {
+            "$ref": "#/components/responses/Error"
+          }
+        },
+        "security": [
+          {
+            "cookieAuth": []
+          },
+          {
+            "bearerAuth": []
+          }
+        ],
+        "summary": "回滚到快照",
+        "tags": [
+          "存档与快照"
+        ]
+      }
+    },
+    "/api/v1/games/{id}/snapshots/{sid}/restore-file": {
+      "post": {
+        "operationId": "postApiV1GamesIdSnapshotsSidRestoreFile",
+        "responses": {
+          "200": {
+            "description": "成功"
+          },
+          "default": {
+            "$ref": "#/components/responses/Error"
+          }
+        },
+        "security": [
+          {
+            "cookieAuth": []
+          },
+          {
+            "bearerAuth": []
+          }
+        ],
+        "summary": "单独恢复快照内某个存档文件",
+        "tags": [
+          "存档与快照"
+        ]
+      }
+    },
+    "/api/v1/games/{id}/storage": {
+      "get": {
+        "operationId": "getApiV1GamesIdStorage",
+        "responses": {
+          "200": {
+            "description": "成功"
+          },
+          "default": {
+            "$ref": "#/components/responses/Error"
+          }
+        },
+        "security": [
+          {
+            "cookieAuth": []
+          },
+          {
+            "bearerAuth": []
+          }
+        ],
+        "summary": "读取当前用户在该游戏的插件存储条目与限制",
+        "tags": [
+          "游戏库与详情"
+        ]
+      }
+    },
+    "/api/v1/games/{id}/storage/export": {
+      "get": {
+        "operationId": "getApiV1GamesIdStorageExport",
+        "responses": {
+          "200": {
+            "description": "成功"
+          },
+          "default": {
+            "$ref": "#/components/responses/Error"
+          }
+        },
+        "security": [
+          {
+            "cookieAuth": []
+          },
+          {
+            "bearerAuth": []
+          }
+        ],
+        "summary": "导出插件存储 JSON",
+        "tags": [
+          "游戏库与详情"
+        ]
+      }
+    },
+    "/api/v1/games/{id}/storage/history": {
+      "get": {
+        "operationId": "getApiV1GamesIdStorageHistory",
+        "responses": {
+          "200": {
+            "description": "成功"
+          },
+          "default": {
+            "$ref": "#/components/responses/Error"
+          }
+        },
+        "security": [
+          {
+            "cookieAuth": []
+          },
+          {
+            "bearerAuth": []
+          }
+        ],
+        "summary": "查看插件存储历史（`key`、`limit` 参数）",
+        "tags": [
+          "游戏库与详情"
+        ]
+      }
+    },
+    "/api/v1/games/{id}/storage/history/{historyId}/restore": {
+      "post": {
+        "operationId": "postApiV1GamesIdStorageHistoryHistoryIdRestore",
+        "responses": {
+          "200": {
+            "description": "成功"
+          },
+          "default": {
+            "$ref": "#/components/responses/Error"
+          }
+        },
+        "security": [
+          {
+            "cookieAuth": []
+          },
+          {
+            "bearerAuth": []
+          }
+        ],
+        "summary": "恢复指定插件存储历史版本",
+        "tags": [
+          "游戏库与详情"
+        ]
+      }
+    },
+    "/api/v1/games/{id}/storage/import": {
+      "post": {
+        "operationId": "postApiV1GamesIdStorageImport",
+        "responses": {
+          "200": {
+            "description": "成功"
+          },
+          "default": {
+            "$ref": "#/components/responses/Error"
+          }
+        },
+        "security": [
+          {
+            "cookieAuth": []
+          },
+          {
+            "bearerAuth": []
+          }
+        ],
+        "summary": "从导出 JSON 导入插件存储",
+        "tags": [
+          "游戏库与详情"
+        ]
+      }
+    },
+    "/api/v1/login": {
+      "post": {
+        "operationId": "postApiV1Login",
+        "responses": {
+          "200": {
+            "description": "成功"
+          },
+          "default": {
+            "$ref": "#/components/responses/Error"
+          }
+        },
+        "security": [],
+        "summary": "密码登录；启用 TOTP 时返回 `{totp_required: true, challenge}` 而不设置会话 Cookie",
+        "tags": [
+          "系统与账号"
+        ]
+      }
+    },
+    "/api/v1/login/totp": {
+      "post": {
+        "operationId": "postApiV1LoginTotp",
+        "responses": {
+          "200": {
+            "description": "成功"
+          },
+          "default": {
+            "$ref": "#/components/responses/Error"
+          }
+        },
+        "security": [],
+        "summary": "提交 TOTP 验证码或一次性恢复码完成登录",
+        "tags": [
+          "系统与账号"
+        ]
+      }
+    },
+    "/api/v1/logout": {
+      "post": {
+        "operationId": "postApiV1Logout",
+        "responses": {
+          "200": {
+            "description": "成功"
+          },
+          "default": {
+            "$ref": "#/components/responses/Error"
+          }
+        },
+        "security": [
+          {
+            "cookieAuth": []
+          },
+          {
+            "bearerAuth": []
+          }
+        ],
+        "summary": "退出当前管理器会话",
+        "tags": [
+          "系统与账号"
+        ]
+      }
+    },
+    "/api/v1/me": {
+      "get": {
+        "operationId": "getApiV1Me",
+        "responses": {
+          "200": {
+            "description": "成功"
+          },
+          "default": {
+            "$ref": "#/components/responses/Error"
+          }
+        },
+        "security": [
+          {
+            "cookieAuth": []
+          },
+          {
+            "bearerAuth": []
+          }
+        ],
+        "summary": "当前用户信息",
+        "tags": [
+          "系统与账号"
+        ]
+      }
+    },
+    "/api/v1/me/achievements": {
+      "get": {
+        "operationId": "getApiV1MeAchievements",
+        "responses": {
+          "200": {
+            "description": "成功"
+          },
+          "default": {
+            "$ref": "#/components/responses/Error"
+          }
+        },
+        "security": [
+          {
+            "cookieAuth": []
+          },
+          {
+            "bearerAuth": []
+          }
+        ],
+        "summary": "当前用户个人成就评估结果（`id`、`progress`、`target`、`unit`、`unlocked`、`unlocked_at`）",
+        "tags": [
+          "系统与账号"
+        ]
+      }
+    },
+    "/api/v1/me/avatar": {
+      "delete": {
+        "operationId": "deleteApiV1MeAvatar",
+        "responses": {
+          "200": {
+            "description": "成功"
+          },
+          "default": {
+            "$ref": "#/components/responses/Error"
+          }
+        },
+        "security": [
+          {
+            "cookieAuth": []
+          },
+          {
+            "bearerAuth": []
+          }
+        ],
+        "summary": "移除当前用户头像",
+        "tags": [
+          "系统与账号"
+        ]
+      },
+      "post": {
+        "operationId": "postApiV1MeAvatar",
+        "responses": {
+          "200": {
+            "description": "成功"
+          },
+          "default": {
+            "$ref": "#/components/responses/Error"
+          }
+        },
+        "security": [
+          {
+            "cookieAuth": []
+          },
+          {
+            "bearerAuth": []
+          }
+        ],
+        "summary": "上传当前用户头像（PNG/JPEG/GIF/WebP，≤1 MB）",
+        "tags": [
+          "系统与账号"
+        ]
+      }
+    },
+    "/api/v1/me/password": {
+      "post": {
+        "operationId": "postApiV1MePassword",
+        "responses": {
+          "200": {
+            "description": "成功"
+          },
+          "default": {
+            "$ref": "#/components/responses/Error"
+          }
+        },
+        "security": [
+          {
+            "cookieAuth": []
+          },
+          {
+            "bearerAuth": []
+          }
+        ],
+        "summary": "修改密码，并吊销其他管理器会话与全部游戏运行会话",
+        "tags": [
+          "系统与账号"
+        ]
+      }
+    },
+    "/api/v1/me/profile": {
+      "get": {
+        "operationId": "getApiV1MeProfile",
+        "responses": {
+          "200": {
+            "description": "成功"
+          },
+          "default": {
+            "$ref": "#/components/responses/Error"
+          }
+        },
+        "security": [
+          {
+            "cookieAuth": []
+          },
+          {
+            "bearerAuth": []
+          }
+        ],
+        "summary": "读取当前用户资料",
+        "tags": [
+          "系统与账号"
+        ]
+      },
+      "patch": {
+        "operationId": "patchApiV1MeProfile",
+        "responses": {
+          "200": {
+            "description": "成功"
+          },
+          "default": {
+            "$ref": "#/components/responses/Error"
+          }
+        },
+        "security": [
+          {
+            "cookieAuth": []
+          },
+          {
+            "bearerAuth": []
+          }
+        ],
+        "summary": "更新当前用户资料（简介、显示名称）",
+        "tags": [
+          "系统与账号"
+        ]
+      }
+    },
+    "/api/v1/me/sessions": {
+      "get": {
+        "operationId": "getApiV1MeSessions",
+        "responses": {
+          "200": {
+            "description": "成功"
+          },
+          "default": {
+            "$ref": "#/components/responses/Error"
+          }
+        },
+        "security": [
+          {
+            "cookieAuth": []
+          },
+          {
+            "bearerAuth": []
+          }
+        ],
+        "summary": "列出当前登录设备",
+        "tags": [
+          "系统与账号"
+        ]
+      }
+    },
+    "/api/v1/me/sessions/{id}": {
+      "delete": {
+        "operationId": "deleteApiV1MeSessionsId",
+        "responses": {
+          "200": {
+            "description": "成功"
+          },
+          "default": {
+            "$ref": "#/components/responses/Error"
+          }
+        },
+        "security": [
+          {
+            "cookieAuth": []
+          },
+          {
+            "bearerAuth": []
+          }
+        ],
+        "summary": "注销指定登录设备（`{id}` 为会话公开 ID）",
+        "tags": [
+          "系统与账号"
+        ]
+      }
+    },
+    "/api/v1/me/storage": {
+      "get": {
+        "operationId": "getApiV1MeStorage",
+        "responses": {
+          "200": {
+            "description": "成功"
+          },
+          "default": {
+            "$ref": "#/components/responses/Error"
+          }
+        },
+        "security": [
+          {
+            "cookieAuth": []
+          },
+          {
+            "bearerAuth": []
+          }
+        ],
+        "summary": "当前用户存储用量明细",
+        "tags": [
+          "系统与账号"
+        ]
+      }
+    },
+    "/api/v1/me/tokens": {
+      "get": {
+        "operationId": "getApiV1MeTokens",
+        "responses": {
+          "200": {
+            "description": "成功"
+          },
+          "default": {
+            "$ref": "#/components/responses/Error"
+          }
+        },
+        "security": [
+          {
+            "cookieAuth": []
+          },
+          {
+            "bearerAuth": []
+          }
+        ],
+        "summary": "列出个人访问令牌",
+        "tags": [
+          "系统与账号"
+        ]
+      },
+      "post": {
+        "operationId": "postApiV1MeTokens",
+        "responses": {
+          "200": {
+            "description": "成功"
+          },
+          "default": {
+            "$ref": "#/components/responses/Error"
+          }
+        },
+        "security": [
+          {
+            "cookieAuth": []
+          },
+          {
+            "bearerAuth": []
+          }
+        ],
+        "summary": "创建个人访问令牌（创建时返回一次完整令牌；`name`、`scopes`、`expires_in_days`）",
+        "tags": [
+          "系统与账号"
+        ]
+      }
+    },
+    "/api/v1/me/tokens/{id}": {
+      "delete": {
+        "operationId": "deleteApiV1MeTokensId",
+        "responses": {
+          "200": {
+            "description": "成功"
+          },
+          "default": {
+            "$ref": "#/components/responses/Error"
+          }
+        },
+        "security": [
+          {
+            "cookieAuth": []
+          },
+          {
+            "bearerAuth": []
+          }
+        ],
+        "summary": "撤销自己的访问令牌",
+        "tags": [
+          "系统与账号"
+        ]
+      }
+    },
+    "/api/v1/me/totp/disable": {
+      "post": {
+        "operationId": "postApiV1MeTotpDisable",
+        "responses": {
+          "200": {
+            "description": "成功"
+          },
+          "default": {
+            "$ref": "#/components/responses/Error"
+          }
+        },
+        "security": [
+          {
+            "cookieAuth": []
+          },
+          {
+            "bearerAuth": []
+          }
+        ],
+        "summary": "校验当前密码后关闭 TOTP",
+        "tags": [
+          "系统与账号"
+        ]
+      }
+    },
+    "/api/v1/me/totp/enable": {
+      "post": {
+        "operationId": "postApiV1MeTotpEnable",
+        "responses": {
+          "200": {
+            "description": "成功"
+          },
+          "default": {
+            "$ref": "#/components/responses/Error"
+          }
+        },
+        "security": [
+          {
+            "cookieAuth": []
+          },
+          {
+            "bearerAuth": []
+          }
+        ],
+        "summary": "校验验证码后启用 TOTP",
+        "tags": [
+          "系统与账号"
+        ]
+      }
+    },
+    "/api/v1/me/totp/setup": {
+      "post": {
+        "operationId": "postApiV1MeTotpSetup",
+        "responses": {
+          "200": {
+            "description": "成功"
+          },
+          "default": {
+            "$ref": "#/components/responses/Error"
+          }
+        },
+        "security": [
+          {
+            "cookieAuth": []
+          },
+          {
+            "bearerAuth": []
+          }
+        ],
+        "summary": "生成 TOTP 密钥与恢复码（尚未启用）",
+        "tags": [
+          "系统与账号"
+        ]
+      }
+    },
+    "/api/v1/register": {
+      "post": {
+        "operationId": "postApiV1Register",
+        "responses": {
+          "200": {
+            "description": "成功"
+          },
+          "default": {
+            "$ref": "#/components/responses/Error"
+          }
+        },
+        "security": [],
+        "summary": "开放注册（受配置、邀请码与频率限制控制）",
+        "tags": [
+          "系统与账号"
+        ]
+      }
+    },
+    "/api/v1/setup": {
+      "post": {
+        "operationId": "postApiV1Setup",
+        "responses": {
+          "200": {
+            "description": "成功"
+          },
+          "default": {
+            "$ref": "#/components/responses/Error"
+          }
+        },
+        "security": [],
+        "summary": "首次初始化管理员（仅当尚无用户时可用）",
+        "tags": [
+          "系统与账号"
+        ]
+      }
+    },
+    "/api/v1/stats/playtime": {
+      "get": {
+        "operationId": "getApiV1StatsPlaytime",
+        "responses": {
+          "200": {
+            "description": "成功"
+          },
+          "default": {
+            "$ref": "#/components/responses/Error"
+          }
+        },
+        "security": [
+          {
+            "cookieAuth": []
+          },
+          {
+            "bearerAuth": []
+          }
+        ],
+        "summary": "当前用户按天游玩统计（`days` 参数，含个人成就 `achievements`）",
+        "tags": [
+          "系统与账号"
+        ]
+      }
+    },
+    "/api/v1/status": {
+      "get": {
+        "operationId": "getApiV1Status",
+        "responses": {
+          "200": {
+            "description": "成功"
+          },
+          "default": {
+            "$ref": "#/components/responses/Error"
+          }
+        },
+        "security": [],
+        "summary": "初始化/登录页状态：`needs_setup`、当前用户、是否开放注册、是否需邀请码、密码最小长度、`version`、`commit`、`build_time`",
+        "tags": [
+          "系统与账号"
+        ]
+      }
+    },
+    "/api/v1/users/{id}/avatar": {
+      "get": {
+        "operationId": "getApiV1UsersIdAvatar",
+        "responses": {
+          "200": {
+            "description": "成功"
+          },
+          "default": {
+            "$ref": "#/components/responses/Error"
+          }
+        },
+        "security": [
+          {
+            "cookieAuth": []
+          },
+          {
+            "bearerAuth": []
+          }
+        ],
+        "summary": "读取用户头像",
+        "tags": [
+          "系统与账号"
+        ]
+      }
+    },
+    "/api/v1/users/{id}/profile": {
+      "get": {
+        "operationId": "getApiV1UsersIdProfile",
+        "responses": {
+          "200": {
+            "description": "成功"
+          },
+          "default": {
+            "$ref": "#/components/responses/Error"
+          }
+        },
+        "security": [
+          {
+            "cookieAuth": []
+          },
+          {
+            "bearerAuth": []
+          }
+        ],
+        "summary": "查看用户资料：简介、游玩统计、成就、游玩过的游戏与评价",
+        "tags": [
+          "系统与账号"
+        ]
+      }
+    },
+    "/launch/{id}": {
+      "post": {
+        "operationId": "postLaunchId",
+        "responses": {
+          "200": {
+            "description": "成功"
+          },
+          "default": {
+            "$ref": "#/components/responses/Error"
+          }
+        },
+        "security": [
+          {
+            "cookieAuth": []
+          },
+          {
+            "bearerAuth": []
+          }
+        ],
+        "summary": "生成一次性启动票据并跳转（或重定向）到游戏源",
+        "tags": [
+          "游戏库与详情"
+        ]
+      }
+    }
+  },
+  "servers": [
+    {
+      "url": "/"
+    }
+  ],
+  "tags": [
+    {
+      "name": "系统与账号"
+    },
+    {
+      "name": "游戏库与详情"
+    },
+    {
+      "name": "存档与快照"
+    },
+    {
+      "name": "游戏清单"
+    },
+    {
+      "name": "管理端：用户与站点"
+    },
+    {
+      "name": "管理端：游戏、扫描与任务"
+    },
+    {
+      "name": "管理端：存储、备份与运维"
+    },
+    {
+      "name": "运行时 API"
+    }
+  ]
+}
