@@ -838,3 +838,85 @@ func (s *Store) RestoreSnapshot(userID, gameID, snapshotID int64, keep int) ([]s
 	s.invalidateBoot(userID, gameID)
 	return restoredResult, removedResult, nil
 }
+
+// RestoreSnapshotFile restores a single save file from a snapshot as a new
+// version, leaving all other active saves untouched.
+func (s *Store) RestoreSnapshotFile(userID, gameID, snapshotID int64, name string, keep int) (SaveMeta, bool, error) {
+	var meta SaveMeta
+	restored := false
+	err := s.withTx(func(tx *sql.Tx) error {
+		if err := s.lockUserTx(tx, userID); err != nil {
+			return err
+		}
+		var exists int64
+		if err := tx.QueryRow(`SELECT id FROM save_snapshots WHERE id=? AND user_id=? AND game_id=?`, snapshotID, userID, gameID).Scan(&exists); err != nil {
+			if errors.Is(err, sql.ErrNoRows) {
+				return errNotFound
+			}
+			return err
+		}
+		var size int64
+		var sha string
+		err := tx.QueryRow(`SELECT size,sha256 FROM save_snapshot_files WHERE snapshot_id=? AND name=?`, snapshotID, name).Scan(&size, &sha)
+		if errors.Is(err, sql.ErrNoRows) {
+			return errNotFound
+		}
+		if err != nil {
+			return err
+		}
+		var fileID, version int64
+		var curSha string
+		var deleted sql.NullInt64
+		ts := now()
+		err = tx.QueryRow(`SELECT id,version,sha256,deleted_at FROM save_files WHERE user_id=? AND game_id=? AND name=?`, userID, gameID, name).
+			Scan(&fileID, &version, &curSha, &deleted)
+		if errors.Is(err, sql.ErrNoRows) {
+			if err := checkQuota(tx, userID, gameID, 0, size); err != nil {
+				return err
+			}
+			if err := tx.QueryRow(`INSERT INTO save_files(user_id,game_id,name,size,sha256,version,deleted_at,created_at,updated_at)
+				VALUES(?,?,?,?,?,1,NULL,?,?) RETURNING id`, userID, gameID, name, size, sha, ts, ts).Scan(&fileID); err != nil {
+				return err
+			}
+			if _, err := tx.Exec(`INSERT INTO save_revisions(save_file_id,version,size,sha256,reason,created_at)
+				VALUES(?,?,?,?,?,?)`, fileID, 1, size, sha, "snapshot", ts); err != nil {
+				return err
+			}
+			version = 1
+			restored = true
+		} else if err != nil {
+			return err
+		} else {
+			if !deleted.Valid && curSha == sha {
+				meta = SaveMeta{ID: fileID, Name: name, Size: size, SHA256: sha, Version: version, UpdatedAt: ts}
+				return nil
+			}
+			if err := checkQuota(tx, userID, gameID, fileID, size); err != nil {
+				return err
+			}
+			newVersion := version + 1
+			if _, err := tx.Exec(`UPDATE save_files SET size=?, sha256=?, version=?, deleted_at=NULL, updated_at=? WHERE id=?`,
+				size, sha, newVersion, ts, fileID); err != nil {
+				return err
+			}
+			if _, err := tx.Exec(`INSERT INTO save_revisions(save_file_id,version,size,sha256,reason,created_at)
+				VALUES(?,?,?,?,?,?)`, fileID, newVersion, size, sha, "snapshot", ts); err != nil {
+				return err
+			}
+			if err := s.trimRevisions(tx, fileID, keep); err != nil {
+				return err
+			}
+			version = newVersion
+			restored = true
+		}
+		meta = SaveMeta{ID: fileID, Name: name, Size: size, SHA256: sha, Version: version, CreatedAt: ts, UpdatedAt: ts}
+		return nil
+	})
+	if err != nil {
+		return SaveMeta{}, false, err
+	}
+	if restored {
+		s.invalidateBoot(userID, gameID)
+	}
+	return meta, restored, nil
+}

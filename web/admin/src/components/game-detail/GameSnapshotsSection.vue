@@ -120,6 +120,73 @@ async function restoreSnapshot(s: Snapshot) {
   }
 }
 
+const filesVisible = ref(false);
+const filesSnapshot = ref<Snapshot | null>(null);
+const snapshotFiles = ref<{ name: string; size: number; version: number }[]>([]);
+const filesLoading = ref(false);
+const fileBusy = ref("");
+
+async function openSnapshotFiles(s: Snapshot) {
+  filesSnapshot.value = s;
+  snapshotFiles.value = [];
+  filesVisible.value = true;
+  filesLoading.value = true;
+  try {
+    const res = await api<{ files: { name: string; size: number; version: number }[] }>(
+      `/games/${props.id}/snapshots/${s.id}/files`
+    );
+    snapshotFiles.value = res.files || [];
+  } catch (e: any) {
+    ElMessage.error(e?.message || t("读取快照文件失败"));
+  } finally {
+    filesLoading.value = false;
+  }
+}
+
+function downloadSnapshotFile(name: string) {
+  if (!filesSnapshot.value) return;
+  const a = document.createElement("a");
+  a.href = `/api/v1/games/${props.id}/snapshots/${filesSnapshot.value.id}/file?name=${encodeURIComponent(name)}`;
+  a.download = "";
+  document.body.appendChild(a);
+  a.click();
+  a.remove();
+}
+
+async function restoreSnapshotFile(file: { name: string; size: number; version: number }) {
+  const s = filesSnapshot.value;
+  if (!s) return;
+  try {
+    await ElMessageBox.confirm(
+      t("确定把快照“{name}”中的 {file} 恢复为当前存档吗？将生成一个新版本，其他存档不受影响。", {
+        name: s.name,
+        file: file.name,
+      }),
+      t("恢复单个存档文件"),
+      { type: "warning", confirmButtonText: t("恢复"), cancelButtonText: t("取消") }
+    );
+  } catch {
+    return;
+  }
+  fileBusy.value = file.name;
+  try {
+    const res = await api<{ restored: boolean; version: number }>(
+      `/games/${props.id}/snapshots/${s.id}/restore-file`,
+      { method: "POST", body: { name: file.name } }
+    );
+    if (res.restored) {
+      ElMessage.success(t("已恢复存档文件：{name} (v{version})", { name: file.name, version: res.version }));
+    } else {
+      ElMessage.info(t("存档内容与快照一致"));
+    }
+    emit("changed");
+  } catch (e: any) {
+    ElMessage.error(e?.message || t("恢复快照文件失败"));
+  } finally {
+    fileBusy.value = "";
+  }
+}
+
 function downloadSnapshot(s: Snapshot) {
   const a = document.createElement("a");
   a.href = `/api/v1/games/${props.id}/snapshots/${s.id}/download`;
@@ -377,8 +444,11 @@ function compareWith(s: Snapshot) {
       <el-table-column :label="t('创建时间')" width="175">
         <template #default="{ row }">{{ formatDateTime(row.created_at) }}</template>
       </el-table-column>
-      <el-table-column :label="t('操作')" width="230" fixed="right">
+      <el-table-column :label="t('操作')" width="290" fixed="right">
         <template #default="{ row }">
+          <el-button link type="primary" @click="openSnapshotFiles(row)">
+            <el-icon><Files /></el-icon>{{ t("文件") }}
+          </el-button>
           <el-button link type="warning" :loading="restoringId === row.id" @click="restoreSnapshot(row)">
             <el-icon><RefreshLeft /></el-icon>{{ t("回滚") }}
           </el-button>
@@ -414,6 +484,32 @@ function compareWith(s: Snapshot) {
       <div class="big">{{ t("还没有存档快照") }}</div>
       <p>{{ t("在重要剧情节点或尝试危险操作前创建一个快照，之后可以一键把整套云端存档恢复到当时的状态。") }}</p>
     </div>
+
+    <el-dialog v-model="filesVisible" :title="t('快照文件')" width="min(640px, 94vw)" append-to-body>
+      <p class="history-tip">
+        {{ t("查看快照中的存档文件，可单独下载或恢复到当前云端存档。") }}
+        <template v-if="filesSnapshot"> · {{ filesSnapshot.name }}</template>
+      </p>
+      <div v-if="filesLoading" class="muted">{{ t("正在读取…") }}</div>
+      <div v-else-if="!snapshotFiles.length" class="empty-box small">{{ t("快照中没有存档文件") }}</div>
+      <el-table v-else :data="snapshotFiles" size="small" style="width: 100%">
+        <el-table-column prop="name" :label="t('文件名')" min-width="200" show-overflow-tooltip />
+        <el-table-column :label="t('大小')" width="100">
+          <template #default="{ row }">{{ formatBytes(row.size) }}</template>
+        </el-table-column>
+        <el-table-column :label="t('操作')" width="170" fixed="right">
+          <template #default="{ row }">
+            <el-button link type="primary" @click="downloadSnapshotFile(row.name)">{{ t("下载") }}</el-button>
+            <el-button link type="warning" :loading="fileBusy === row.name" @click="restoreSnapshotFile(row)">
+              {{ t("恢复") }}
+            </el-button>
+          </template>
+        </el-table-column>
+      </el-table>
+      <template #footer>
+        <el-button @click="filesVisible = false">{{ t("关闭") }}</el-button>
+      </template>
+    </el-dialog>
 
     <el-dialog v-model="compareVisible" :title="t('对比快照')" width="min(520px, 94vw)" append-to-body>
       <p class="history-tip">{{ t("选择两个快照，查看期间新增、移除或修改的存档文件及进度变化。") }}</p>

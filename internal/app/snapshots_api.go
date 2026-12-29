@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"io"
 	"net/http"
+	"path"
 	"strconv"
 	"strings"
 	"time"
@@ -115,6 +116,111 @@ func (a *App) handleSnapshots(w http.ResponseWriter, r *http.Request, gameID int
 		}
 		a.audit(r, &u, "", "snapshot_restore", fmt.Sprintf("游戏 #%d：回滚快照 #%d（恢复 %d，移除 %d）", gameID, sid, len(restored), len(removed)))
 		writeJSON(w, 200, map[string]any{"restored": restored, "removed": removed})
+	case len(parts) == 2 && parts[1] == "files" && r.Method == http.MethodGet:
+		snap, err := a.store.GetSnapshotMeta(u.ID, gameID, sid)
+		if errors.Is(err, errNotFound) {
+			writeError(w, 404, "快照不存在")
+			return
+		}
+		if err != nil {
+			writeError(w, 500, "读取快照失败")
+			return
+		}
+		entries, err := a.store.GetSnapshotEntriesMeta(snap.ID)
+		if err != nil {
+			writeError(w, 500, "读取快照文件失败")
+			return
+		}
+		type snapshotFileView struct {
+			Name    string `json:"name"`
+			Size    int64  `json:"size"`
+			Version int64  `json:"version"`
+		}
+		files := make([]snapshotFileView, 0, len(entries))
+		for _, f := range entries {
+			files = append(files, snapshotFileView{Name: f.Name, Size: f.Size, Version: f.Version})
+		}
+		writeJSON(w, 200, map[string]any{"files": files})
+	case len(parts) == 2 && parts[1] == "file" && r.Method == http.MethodGet:
+		name := strings.TrimSpace(r.URL.Query().Get("name"))
+		if name == "" {
+			writeError(w, 400, "无效的存档文件名")
+			return
+		}
+		snap, err := a.store.GetSnapshotMeta(u.ID, gameID, sid)
+		if errors.Is(err, errNotFound) {
+			writeError(w, 404, "快照不存在")
+			return
+		}
+		if err != nil {
+			writeError(w, 500, "读取快照失败")
+			return
+		}
+		entries, err := a.store.GetSnapshotEntriesMeta(snap.ID)
+		if err != nil {
+			writeError(w, 500, "读取快照文件失败")
+			return
+		}
+		var target *SnapshotEntry
+		for i := range entries {
+			if entries[i].Name == name {
+				target = &entries[i]
+				break
+			}
+		}
+		if target == nil {
+			writeError(w, 404, "快照中不存在该存档文件")
+			return
+		}
+		data, err := a.store.GetSnapshotFileData(snap.ID, target.Name, target.SHA256)
+		if errors.Is(err, errNotFound) {
+			writeError(w, 404, "快照文件内容不存在")
+			return
+		}
+		if err != nil {
+			writeError(w, 500, "读取快照文件失败")
+			return
+		}
+		w.Header().Set("Content-Type", "application/octet-stream")
+		w.Header().Set("Content-Length", strconv.FormatInt(int64(len(data)), 10))
+		filename := path.Base(target.Name)
+		w.Header().Set("Content-Disposition", fmt.Sprintf(`attachment; filename="%s"`, strings.ReplaceAll(filename, `"`, "")))
+		w.Header().Set("Cache-Control", "no-store")
+		if r.Method != http.MethodHead {
+			_, _ = w.Write(data)
+		}
+	case len(parts) == 2 && parts[1] == "restore-file" && r.Method == http.MethodPost:
+		if a.gameSavesDisabled(game) {
+			writeError(w, 403, "该游戏已禁用存档")
+			return
+		}
+		var req struct {
+			Name string `json:"name"`
+		}
+		if err := readJSON(r, &req); err != nil {
+			writeError(w, 400, "请求格式错误")
+			return
+		}
+		name := strings.TrimSpace(req.Name)
+		if name == "" {
+			writeError(w, 400, "无效的存档文件名")
+			return
+		}
+		meta, restored, err := a.store.RestoreSnapshotFile(u.ID, gameID, sid, name, a.gameHistoryKeep(game))
+		if errors.Is(err, errNotFound) {
+			writeError(w, 404, "快照或存档文件不存在")
+			return
+		}
+		if errors.Is(err, errQuotaExceeded) {
+			writeError(w, 413, "超出账号存储配额，无法恢复该存档文件")
+			return
+		}
+		if err != nil {
+			writeError(w, 500, "恢复快照文件失败")
+			return
+		}
+		a.audit(r, &u, "", "snapshot_restore_file", fmt.Sprintf("游戏 #%d：从快照 #%d 恢复存档 %s", gameID, sid, name))
+		writeJSON(w, 200, map[string]any{"ok": true, "restored": restored, "name": meta.Name, "version": meta.Version})
 	case len(parts) == 2 && parts[1] == "download" && r.Method == http.MethodGet:
 		snap, err := a.store.GetSnapshotMeta(u.ID, gameID, sid)
 		if errors.Is(err, errNotFound) {
