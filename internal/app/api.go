@@ -170,6 +170,8 @@ func (a *App) apiGame(w http.ResponseWriter, r *http.Request) {
 		a.handleGameReview(w, r, id)
 	case "reviews":
 		a.handleGameReviews(w, r, id, parts[2:])
+	case "storage":
+		a.handleGameStorage(w, r, id, parts[2:])
 	case "saves":
 		a.handleSaves(w, r, id, parts[2:])
 	case "snapshots":

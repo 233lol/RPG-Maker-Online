@@ -112,6 +112,22 @@ var schemaMigrations = []schemaMigration{
 			`ALTER TABLE users ADD COLUMN display_name TEXT NOT NULL DEFAULT ''`,
 		})
 	}},
+	{Version: 10, Name: "plugin storage history", Apply: func(s *Store, q sqlExecutor, pg bool) error {
+		return execMigrationStmts(q, pg, []string{
+			`CREATE TABLE IF NOT EXISTS game_storage_history (
+				id INTEGER PRIMARY KEY AUTOINCREMENT,
+				user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+				game_id INTEGER NOT NULL REFERENCES games(id) ON DELETE CASCADE,
+				storage_key TEXT NOT NULL,
+				version INTEGER NOT NULL,
+				value TEXT NOT NULL DEFAULT '',
+				size_bytes INTEGER NOT NULL DEFAULT 0,
+				deleted INTEGER NOT NULL DEFAULT 0,
+				created_at INTEGER NOT NULL
+			)`,
+			`CREATE INDEX IF NOT EXISTS idx_game_storage_history_ug ON game_storage_history(user_id, game_id, id DESC)`,
+		})
+	}},
 }
 
 // execMigrationStmts runs schema statements in order, translating DDL for

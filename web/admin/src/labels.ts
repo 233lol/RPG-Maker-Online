@@ -15,6 +15,8 @@ const actionLabels: Record<string, string> = {
   avatar_update: "更新用户头像",
   avatar_delete: "移除用户头像",
   snapshot_restore_file: "恢复快照中的单个存档",
+  storage_import: "导入插件存储",
+  storage_history_restore: "恢复插件存储历史",
   token_revoke: "撤销访问令牌",
   user_create: "创建用户",
   user_update: "修改用户",

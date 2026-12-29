@@ -3,6 +3,7 @@ package app
 import (
 	"database/sql"
 	"errors"
+	"strings"
 )
 
 var (
@@ -157,6 +158,14 @@ func (s *Store) ApplyStorageChanges(userID, gameID int64, changes []StorageChang
 			}
 			if ch.Value == nil {
 				if ok {
+					var oldVal string
+					if err := tx.QueryRow(`SELECT value FROM game_storage WHERE user_id=? AND game_id=? AND storage_key=?`, userID, gameID, ch.Key).Scan(&oldVal); err == nil {
+						if err := recordStorageHistoryTx(tx, userID, gameID, ch.Key, cur.version, oldVal, ts); err != nil {
+							return err
+						}
+					} else if !errors.Is(err, sql.ErrNoRows) {
+						return err
+					}
 					if _, err := tx.Exec(`DELETE FROM game_storage WHERE user_id=? AND game_id=? AND storage_key=?`, userID, gameID, ch.Key); err != nil {
 						return err
 					}
@@ -186,6 +195,14 @@ func (s *Store) ApplyStorageChanges(userID, gameID int64, changes []StorageChang
 			}
 			newVersion := cur.version + 1
 			if ok {
+				var oldVal string
+				if err := tx.QueryRow(`SELECT value FROM game_storage WHERE user_id=? AND game_id=? AND storage_key=?`, userID, gameID, ch.Key).Scan(&oldVal); err == nil {
+					if err := recordStorageHistoryTx(tx, userID, gameID, ch.Key, cur.version, oldVal, ts); err != nil {
+						return err
+					}
+				} else if !errors.Is(err, sql.ErrNoRows) {
+					return err
+				}
 				if _, err := tx.Exec(`UPDATE game_storage SET value=?, version=?, updated_at=? WHERE user_id=? AND game_id=? AND storage_key=?`,
 					val, newVersion, ts, userID, gameID, ch.Key); err != nil {
 					return err
@@ -210,4 +227,154 @@ func (s *Store) ApplyStorageChanges(userID, gameID int64, changes []StorageChang
 	}
 	s.invalidateBoot(userID, gameID)
 	return res, nil
+}
+
+const storageHistoryMaxPerGame = 500
+
+func recordStorageHistoryTx(tx *sql.Tx, userID, gameID int64, key string, version int64, value string, ts int64) error {
+	if _, err := tx.Exec(`INSERT INTO game_storage_history(user_id,game_id,storage_key,version,value,size_bytes,deleted,created_at)
+		VALUES(?,?,?,?,?,?,0,?)`, userID, gameID, key, version, value, len(value), ts); err != nil {
+		return err
+	}
+	_, err := tx.Exec(`DELETE FROM game_storage_history WHERE user_id=? AND game_id=? AND id NOT IN (
+		SELECT id FROM game_storage_history WHERE user_id=? AND game_id=? ORDER BY id DESC LIMIT ?)`,
+		userID, gameID, userID, gameID, storageHistoryMaxPerGame)
+	return err
+}
+
+// StorageHistoryEntry is one historical version of a plugin storage key.
+type StorageHistoryEntry struct {
+	ID        int64  `json:"id"`
+	Key       string `json:"key"`
+	Version   int64  `json:"version"`
+	Size      int    `json:"size"`
+	Value     string `json:"value,omitempty"`
+	Deleted   bool   `json:"deleted"`
+	CreatedAt int64  `json:"created_at"`
+}
+
+func (s *Store) ListStorageHistory(userID, gameID int64, key string, limit int, includeValue bool) ([]StorageHistoryEntry, error) {
+	if limit <= 0 || limit > 500 {
+		limit = 100
+	}
+	q := `SELECT id,storage_key,version,size_bytes,deleted,created_at`
+	if includeValue {
+		q += `,value`
+	}
+	q += ` FROM game_storage_history WHERE user_id=? AND game_id=?`
+	args := []any{userID, gameID}
+	if key != "" {
+		q += ` AND storage_key=?`
+		args = append(args, key)
+	}
+	q += ` ORDER BY id DESC LIMIT ?`
+	args = append(args, limit)
+	rows, err := s.rdb().Query(q, args...)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	out := []StorageHistoryEntry{}
+	for rows.Next() {
+		var e StorageHistoryEntry
+		var del int
+		if includeValue {
+			if err := rows.Scan(&e.ID, &e.Key, &e.Version, &e.Size, &del, &e.CreatedAt, &e.Value); err != nil {
+				return nil, err
+			}
+		} else {
+			if err := rows.Scan(&e.ID, &e.Key, &e.Version, &e.Size, &del, &e.CreatedAt); err != nil {
+				return nil, err
+			}
+		}
+		e.Deleted = del != 0
+		out = append(out, e)
+	}
+	return out, rows.Err()
+}
+
+func (s *Store) GetStorageHistoryEntry(userID, gameID, id int64) (StorageHistoryEntry, error) {
+	var e StorageHistoryEntry
+	var del int
+	err := s.rdb().QueryRow(`SELECT id,storage_key,version,size_bytes,value,deleted,created_at
+		FROM game_storage_history WHERE id=? AND user_id=? AND game_id=?`, id, userID, gameID).
+		Scan(&e.ID, &e.Key, &e.Version, &e.Size, &e.Value, &del, &e.CreatedAt)
+	if errors.Is(err, sql.ErrNoRows) {
+		return e, errNotFound
+	}
+	if err != nil {
+		return e, err
+	}
+	e.Deleted = del != 0
+	return e, nil
+}
+
+// StorageExportEntry is one key/value pair in a plugin storage export file.
+type StorageExportEntry struct {
+	Key     string `json:"key"`
+	Value   string `json:"value"`
+	Version int64  `json:"version"`
+}
+
+func (s *Store) ExportStorage(userID, gameID int64) ([]StorageExportEntry, error) {
+	entries, err := s.ListStorage(userID, gameID)
+	if err != nil {
+		return nil, err
+	}
+	out := make([]StorageExportEntry, 0, len(entries))
+	for _, e := range entries {
+		if e.Deleted {
+			continue
+		}
+		out = append(out, StorageExportEntry{Key: e.Key, Value: e.Value, Version: e.Version})
+	}
+	return out, nil
+}
+
+// ImportStorage applies exported entries on top of the current plugin
+// storage. Entries not present in the import are left untouched.
+func (s *Store) ImportStorage(userID, gameID int64, entries []StorageExportEntry) (StorageUpdateResult, error) {
+	if len(entries) == 0 {
+		return StorageUpdateResult{Applied: []StorageEntry{}, Conflicts: []StorageEntry{}}, nil
+	}
+	versions, err := s.ListStorageVersions(userID, gameID)
+	if err != nil {
+		return StorageUpdateResult{}, err
+	}
+	cur := map[string]int64{}
+	for _, v := range versions {
+		cur[v.Key] = v.Version
+	}
+	changes := make([]StorageChange, 0, len(entries))
+	for _, e := range entries {
+		key := strings.TrimSpace(e.Key)
+		if !validStorageKey(key) {
+			return StorageUpdateResult{}, errStorageInvalid
+		}
+		val := e.Value
+		changes = append(changes, StorageChange{Key: key, Value: &val, BaseVersion: cur[key]})
+	}
+	return s.ApplyStorageChanges(userID, gameID, changes)
+}
+
+// RestoreStorageHistoryEntry writes a historical value back as a new current
+// version (recording the overwritten value in history as usual).
+func (s *Store) RestoreStorageHistoryEntry(userID, gameID, historyID int64) (StorageUpdateResult, error) {
+	entry, err := s.GetStorageHistoryEntry(userID, gameID, historyID)
+	if err != nil {
+		return StorageUpdateResult{}, err
+	}
+	versions, err := s.ListStorageVersions(userID, gameID)
+	if err != nil {
+		return StorageUpdateResult{}, err
+	}
+	var base int64
+	for _, v := range versions {
+		if v.Key == entry.Key {
+			base = v.Version
+			break
+		}
+	}
+	val := entry.Value
+	return s.ApplyStorageChanges(userID, gameID, []StorageChange{{Key: entry.Key, Value: &val, BaseVersion: base}})
 }

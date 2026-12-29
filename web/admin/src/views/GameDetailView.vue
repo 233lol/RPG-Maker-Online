@@ -22,6 +22,7 @@ import GameDetailHero from "../components/game-detail/GameDetailHero.vue";
 import GameDlsiteSection from "../components/game-detail/GameDlsiteSection.vue";
 import GameSavesSection from "../components/game-detail/GameSavesSection.vue";
 import GameSnapshotsSection from "../components/game-detail/GameSnapshotsSection.vue";
+import GameStorageSection from "../components/game-detail/GameStorageSection.vue";
 import GameDetailReviews from "../components/game-detail/GameDetailReviews.vue";
 import GameAdminSection from "../components/game-detail/GameAdminSection.vue";
 import GameContentSection from "../components/game-detail/GameContentSection.vue";
@@ -571,6 +572,7 @@ function retryDiff() {
           </button>
           <button type="button" class="detail-section-link" @click="scrollToSection('game-saves')">{{ t("云端存档") }}</button>
           <button type="button" class="detail-section-link" @click="scrollToSection('game-snapshots')">{{ t("存档快照") }}</button>
+          <button type="button" class="detail-section-link" @click="scrollToSection('game-storage')">{{ t("插件存储") }}</button>
           <button type="button" class="detail-section-link" @click="scrollToSection('game-reviews')">{{ t("玩家评价") }}</button>
           <template v-if="detail.is_admin">
             <button type="button" class="detail-section-link" @click="scrollToSection('game-stats')">{{ t("游戏统计") }}</button>
@@ -607,6 +609,9 @@ function retryDiff() {
             @changed="load(true)"
             @compare="openDiff"
           />
+        </div>
+        <div id="game-storage" class="detail-section-anchor">
+          <GameStorageSection :id="id" @changed="load(true)" />
         </div>
 
         <div id="game-reviews" class="detail-section-anchor">
