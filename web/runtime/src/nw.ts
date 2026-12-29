@@ -20,9 +20,11 @@ import {
   RMO_WORKER_MESSAGE,
   RMO_WORKER_ONLINE,
   RMO_WORKER_POST,
+  RMO_WORKER_SAVE,
   RMO_WORKER_TERMINATE,
+  RMO_WORKER_WARN,
   workerDependencySpecifiers,
-  workerSourceParallelSafe,
+  workerParallelBlocker,
 } from "./worker_protocol";
 import { Buffer } from "buffer";
 import pathModule, { setCwd as setPathCwd } from "./path";
@@ -1599,6 +1601,12 @@ export function installShims(boot: any, fsModule: any, hooks: ShimHooks): { nw: 
   const workerTextDecoder = typeof TextDecoder !== "undefined" ? new TextDecoder("utf-8") : null;
   const canUseParallelWebWorker = () =>
     typeof document !== "undefined" && typeof (globalThis as any).Worker === "function" && typeof (globalThis as any).URL === "function";
+  const warnedWorkerFallback = new Set<string>();
+  const warnWorkerFallback = (reason: string) => {
+    if (warnedWorkerFallback.has(reason)) return;
+    warnedWorkerFallback.add(reason);
+    warn(`worker_threads 回退到主线程协作执行：${reason}（重计算可能阻塞游戏主线程）`);
+  };
   let nextWorkerThreadId = 1;
   const cloneWorkerMessage = (value: any) => {
     if (typeof structuredClone !== "function") return value;
@@ -1651,6 +1659,8 @@ export function installShims(boot: any, fsModule: any, hooks: ShimHooks): { nw: 
           this._realWorker = real;
           return;
         }
+      } else {
+        warnWorkerFallback("当前环境不支持 Web Worker");
       }
       const begin = () => this._run(filename, opts);
       if (typeof queueMicrotask === "function") queueMicrotask(begin);
@@ -1742,10 +1752,16 @@ export function installShims(boot: any, fsModule: any, hooks: ShimHooks): { nw: 
           }
         }
         const resolved = resolveModuleFile(req, boot.virtual.webroot);
-        if (!resolved) return null;
+        if (!resolved) {
+          warnWorkerFallback(`找不到 Worker 入口脚本：${req}`);
+          return null;
+        }
         entry = this._normalizeWorkerPath(resolved);
         const raw = this._readWorkerFileText(resolved);
-        if (raw == null) return null;
+        if (raw == null) {
+          warnWorkerFallback(`无法读取 Worker 入口脚本：${req}`);
+          return null;
+        }
         entrySource = raw;
       }
       files[entry] = entrySource;
@@ -1755,18 +1771,34 @@ export function installShims(boot: any, fsModule: any, hooks: ShimHooks): { nw: 
         let totalBytes = entrySource.length;
         while (queue.length) {
           const current = queue.shift()!;
-          if (!workerSourceParallelSafe(current.source)) return null;
+          const blocker = workerParallelBlocker(current.source);
+          if (blocker) {
+            warnWorkerFallback(`${current.file}：${blocker}`);
+            return null;
+          }
           for (const spec of workerDependencySpecifiers(current.source)) {
             const dir = current.file.slice(0, Math.max(0, current.file.lastIndexOf("/"))) || "/";
             const resolved = resolveModuleFile(spec, dir);
-            if (!resolved) return null;
+            if (!resolved) {
+              warnWorkerFallback(`${current.file} 找不到本地依赖模块：${spec}`);
+              return null;
+            }
             const depPath = this._normalizeWorkerPath(resolved);
             if (visited.has(depPath)) continue;
-            if (visited.size >= 64) return null;
+            if (visited.size >= 64) {
+              warnWorkerFallback("本地依赖模块数量超过并行 Worker 限制（64 个）");
+              return null;
+            }
             const depSource = this._readWorkerFileText(resolved);
-            if (depSource == null) return null;
+            if (depSource == null) {
+              warnWorkerFallback(`无法读取本地依赖模块：${spec}`);
+              return null;
+            }
             totalBytes += depSource.length;
-            if (totalBytes > 4 << 20) return null;
+            if (totalBytes > 4 << 20) {
+              warnWorkerFallback("本地脚本总大小超过并行 Worker 限制（4 MB）");
+              return null;
+            }
             visited.add(depPath);
             files[depPath] = depSource;
             if (!depPath.endsWith(".json")) queue.push({ file: depPath, source: depSource });
@@ -1779,7 +1811,8 @@ export function installShims(boot: any, fsModule: any, hooks: ShimHooks): { nw: 
         const version = boot.runtimeVersion || "";
         const url = `${boot.base || ""}/_rmo/worker.js?v=${encodeURIComponent(version)}`;
         webWorker = new NativeWorker(url);
-      } catch {
+      } catch (e: any) {
+        warnWorkerFallback(`无法创建 Web Worker（${e && e.message ? e.message : String(e)}）`);
         return null;
       }
       webWorker.onmessage = (ev: any) => {
@@ -1805,6 +1838,12 @@ export function installShims(boot: any, fsModule: any, hooks: ShimHooks): { nw: 
             if (this._exited || this._terminated) break;
             this._finish(Number(msg.code) || 0);
             break;
+          case RMO_WORKER_WARN:
+            if (msg.message) warn(String(msg.message));
+            break;
+          case RMO_WORKER_SAVE:
+            if (typeof msg.name === "string" && msg.name) this._applyWorkerSave(msg.name, msg.bytes);
+            break;
         }
       };
       webWorker.onerror = (ev: any) => {
@@ -1820,16 +1859,45 @@ export function installShims(boot: any, fsModule: any, hooks: ShimHooks): { nw: 
           workerData: this.workerData,
           threadId: this.threadId,
           eval: !!(opts && opts.eval),
+          virtual: {
+            root: boot.virtual.root,
+            webroot: boot.virtual.webroot,
+            base: boot.base || "",
+            apiBase: boot.apiBase || "",
+            saves: (boot.files || []).map((f: any) => {
+              const save: any = { name: f.name, version: f.version };
+              if (f.data) save.data = f.data;
+              return save;
+            }),
+          },
         });
-      } catch {
+      } catch (e: any) {
         try {
           webWorker.terminate();
         } catch {
           /* ignore */
         }
+        warnWorkerFallback(`无法初始化 Web Worker（${e && e.message ? e.message : String(e)}）`);
         return null;
       }
       return webWorker;
+    }
+    private _applyWorkerSave(name: string, bytes: any) {
+      const full = `${boot.virtual.webroot}/save/${name}`;
+      try {
+        if (bytes == null) {
+          try {
+            fsModule.unlinkSync(full);
+          } catch (e: any) {
+            if (!e || e.code !== "ENOENT") throw e;
+          }
+        } else {
+          const data = bytes instanceof Uint8Array ? bytes : new Uint8Array(bytes);
+          fsModule.writeFileSync(full, data);
+        }
+      } catch (e: any) {
+        warn(`并行 Worker 写回存档失败：${name}（${e && e.message ? e.message : String(e)}）`);
+      }
     }
     ref() {
       return this;

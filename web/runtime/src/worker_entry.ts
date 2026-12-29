@@ -1,10 +1,11 @@
 import { Buffer } from "buffer";
-import pathModule from "./path";
+import pathModule, { setCwd as setPathCwd } from "./path";
 import { cryptoShim } from "./crypto";
 import { zlibShim } from "./zlib";
 import { querystringShim, urlShim } from "./url_shim";
 import * as streamShim from "./stream";
-import { SimpleEmitter } from "./nw_shims";
+import { createWorkerVirtualFS } from "./worker_vfs";
+import { NodeStringDecoder, SimpleEmitter, deepEqualValues, inspectValue, makeAssertModule, utilFormat } from "./nw_shims";
 import {
   RMO_WORKER_ERROR,
   RMO_WORKER_EXIT,
@@ -13,6 +14,7 @@ import {
   RMO_WORKER_ONLINE,
   RMO_WORKER_POST,
   RMO_WORKER_TERMINATE,
+  RMO_WORKER_WARN,
 } from "./worker_protocol";
 
 const selfCtx: any = self as any;
@@ -108,6 +110,17 @@ const parentPort = new WorkerParentPort();
 let workerData: any = null;
 let threadId = 1;
 let currentDir = "/";
+let cwdPath = "/rpg";
+let processShimRoot = "/rpg";
+let activeFsModule: any = null;
+
+function postWarn(message: string) {
+  try {
+    selfCtx.postMessage({ type: RMO_WORKER_WARN, message: String(message) });
+  } catch {
+    /* ignore */
+  }
+}
 
 const processShim: any = {
   env: { NODE_ENV: "production" },
@@ -124,9 +137,24 @@ const processShim: any = {
   nextTick: (fn: any, ...args: any[]) => {
     queueMicrotask(() => fn(...args));
   },
-  cwd: () => currentDir,
-  exit(code = 0) {
-    postExit(code);
+  cwd: () => cwdPath,
+  chdir: (dir: any) => {
+    const raw = String(dir ?? "").trim();
+    if (!raw) return;
+    const next = normalizePath(raw.startsWith("/") ? raw : cwdPath + "/" + raw);
+    const root = String(processShimRoot || "/rpg");
+    if (!(next === root || next.startsWith(root + "/"))) {
+      postWarn(`process.chdir blocked outside virtual root: ${raw}`);
+      return;
+    }
+    const fs = activeFsModule;
+    if (fs && !fs.existsSync(next)) {
+      const err: any = new Error(`ENOENT: no such file or directory, chdir '${raw}'`);
+      err.code = "ENOENT";
+      throw err;
+    }
+    cwdPath = next;
+    setPathCwd(next);
   },
   hrtime: Object.assign(() => [0, 0], { bigint: () => 0n }),
   memoryUsage: () => ({ rss: 0, heapTotal: 0, heapUsed: 0, external: 0, arrayBuffers: 0 }),
@@ -216,8 +244,148 @@ function makePathAliases() {
   };
 }
 
-function createBuiltins() {
+function createWorkerUtilModule() {
+  const utilTypes = {
+    isAnyArrayBuffer: (v: any) => v instanceof ArrayBuffer || (typeof SharedArrayBuffer !== "undefined" && v instanceof SharedArrayBuffer),
+    isArrayBuffer: (v: any) => v instanceof ArrayBuffer,
+    isArrayBufferView: (v: any) => ArrayBuffer.isView(v),
+    isTypedArray: (v: any) => ArrayBuffer.isView(v) && !(v instanceof DataView),
+    isUint8Array: (v: any) => v instanceof Uint8Array,
+    isInt8Array: (v: any) => v instanceof Int8Array,
+    isUint16Array: (v: any) => v instanceof Uint16Array,
+    isInt16Array: (v: any) => v instanceof Int16Array,
+    isUint32Array: (v: any) => v instanceof Uint32Array,
+    isInt32Array: (v: any) => v instanceof Int32Array,
+    isFloat32Array: (v: any) => v instanceof Float32Array,
+    isFloat64Array: (v: any) => v instanceof Float64Array,
+    isBigInt64Array: (v: any) => typeof BigInt64Array !== "undefined" && v instanceof BigInt64Array,
+    isBigUint64Array: (v: any) => typeof BigUint64Array !== "undefined" && v instanceof BigUint64Array,
+    isDataView: (v: any) => v instanceof DataView,
+    isDate: (v: any) => v instanceof Date,
+    isRegExp: (v: any) => v instanceof RegExp,
+    isMap: (v: any) => v instanceof Map,
+    isSet: (v: any) => v instanceof Set,
+    isWeakMap: (v: any) => v instanceof WeakMap,
+    isWeakSet: (v: any) => v instanceof WeakSet,
+    isPromise: (v: any) => v instanceof Promise || (!!v && typeof v.then === "function"),
+    isNativeError: (v: any) => v instanceof Error,
+    isBoxedPrimitive: (v: any) => v instanceof Number || v instanceof String || v instanceof Boolean,
+    isString: (v: any) => typeof v === "string",
+    isNumber: (v: any) => typeof v === "number",
+    isBigInt: (v: any) => typeof v === "bigint",
+    isBoolean: (v: any) => typeof v === "boolean",
+    isSymbol: (v: any) => typeof v === "symbol",
+    isFunction: (v: any) => typeof v === "function",
+    isObject: (v: any) => v !== null && typeof v === "object",
+    isNull: (v: any) => v === null,
+    isUndefined: (v: any) => v === undefined,
+    isBuffer: (v: any) => Buffer.isBuffer(v),
+    isUint8ClampedArray: (v: any) => v instanceof Uint8ClampedArray,
+  };
+  const customPromisifySymbol = Symbol.for("nodejs.util.promisify.custom");
+  const promisifyFn: any = (fn: any) => {
+    if (typeof fn !== "function") throw new TypeError("The original argument must be of type function");
+    if (typeof (fn as any)[customPromisifySymbol] === "function") return (fn as any)[customPromisifySymbol];
+    const wrapped: any = (...args: any[]) =>
+      new Promise((resolve, reject) => {
+        try {
+          fn(...args, (e: any, r: any) => (e ? reject(e) : resolve(r)));
+        } catch (e) {
+          reject(e);
+        }
+      });
+    return wrapped;
+  };
+  promisifyFn.custom = customPromisifySymbol;
+  return {
+    types: utilTypes,
+    inherits(ctor: any, superCtor: any) {
+      ctor.super_ = superCtor;
+      Object.setPrototypeOf(ctor.prototype, superCtor.prototype);
+    },
+    format: utilFormat,
+    formatWithOptions(_options: any, ...args: any[]) {
+      return (utilFormat as any)(...args);
+    },
+    inspect: Object.assign((v: any) => inspectValue(v), { custom: Symbol.for("nodejs.util.inspect.custom") }),
+    isDeepStrictEqual(a: any, b: any) {
+      return deepEqualValues(a, b);
+    },
+    isArray: Array.isArray,
+    isBoolean: (v: any) => typeof v === "boolean",
+    isNull: (v: any) => v === null,
+    isNullOrUndefined: (v: any) => v === null || v === undefined,
+    isNumber: (v: any) => typeof v === "number",
+    isString: (v: any) => typeof v === "string",
+    isSymbol: (v: any) => typeof v === "symbol",
+    isUndefined: (v: any) => v === undefined,
+    isRegExp: (v: any) => v instanceof RegExp,
+    isObject: (v: any) => v !== null && typeof v === "object",
+    isDate: (v: any) => v instanceof Date,
+    isError: (v: any) => v instanceof Error,
+    isFunction: (v: any) => typeof v === "function",
+    isBuffer: (v: any) => Buffer.isBuffer(v),
+    isPrimitive: (v: any) => v === null || (typeof v !== "object" && typeof v !== "function"),
+    deprecate(fn: any) {
+      return fn;
+    },
+    promisify: promisifyFn,
+    callbackify(fn: any) {
+      return (...args: any[]) => {
+        const cb = typeof args[args.length - 1] === "function" ? args.pop() : null;
+        const result = Promise.resolve().then(() => fn(...args));
+        if (typeof cb === "function") {
+          result.then(
+            (value: any) => queueMicrotask(() => cb(null, value)),
+            (err: any) => queueMicrotask(() => cb(err))
+          );
+          return undefined;
+        }
+        return result;
+      };
+    },
+    stripVTControlCharacters: (s: any) => String(s ?? "").replace(/\u001b\[[0-?]*[ -/]*[@-~]/g, ""),
+    debuglog: () => () => {},
+    TextEncoder: (globalThis as any).TextEncoder,
+    TextDecoder: (globalThis as any).TextDecoder,
+  };
+}
+
+function createBuiltins(fsModule: any) {
   const pathAlias = makePathAliases();
+  const utilModule = createWorkerUtilModule();
+  const assertModule = makeAssertModule();
+  const constantsModule = {
+    F_OK: 0,
+    R_OK: 4,
+    W_OK: 2,
+    X_OK: 1,
+    S_IFMT: 0o170000,
+    S_IFREG: 0o100000,
+    S_IFDIR: 0o040000,
+    S_IFLNK: 0o120000,
+    S_IFIFO: 0o010000,
+    S_IFSOCK: 0o140000,
+    O_RDONLY: 0,
+    O_WRONLY: 1,
+    O_RDWR: 2,
+    O_CREAT: 64,
+    O_EXCL: 128,
+    O_TRUNC: 512,
+    O_APPEND: 1024,
+    COPYFILE_EXCL: 1,
+    COPYFILE_FICLONE: 2,
+    COPYFILE_FICLONE_FORCE: 4,
+    SIGINT: 2,
+    SIGKILL: 9,
+    SIGTERM: 15,
+  };
+  try {
+    if (fsModule.constants) Object.assign(fsModule.constants, constantsModule);
+    else fsModule.constants = constantsModule;
+  } catch {
+    /* ignore */
+  }
   const streamWeb = {
     ReadableStream: (globalThis as any).ReadableStream,
     WritableStream: (globalThis as any).WritableStream,
@@ -291,6 +459,15 @@ function createBuiltins() {
         },
     },
     os: osModule,
+    fs: fsModule,
+    "fs/promises": fsModule.promises,
+    "original-fs": fsModule,
+    util: utilModule,
+    "util/types": utilModule.types,
+    assert: assertModule,
+    "assert/strict": assertModule,
+    string_decoder: { StringDecoder: NodeStringDecoder },
+    constants: constantsModule,
   };
   return builtins;
 }
@@ -327,7 +504,16 @@ function startWorker(msg: any) {
   workerThreadsModule.threadId = threadId;
   const files: Record<string, string> = msg.files || {};
   const entry = normalizePath(String(msg.entry || "/worker.js"));
-  const builtins = createBuiltins();
+  const virtual = createWorkerVirtualFS(msg.virtual, {
+    postMessage: (m: any) => selfCtx.postMessage(m),
+    xhr: selfCtx.XMLHttpRequest,
+    postWarn,
+  });
+  activeFsModule = virtual.fs;
+  processShimRoot = String(virtual.vfs.root || "/rpg");
+  cwdPath = processShimRoot;
+  setPathCwd(cwdPath);
+  const builtins = createBuiltins(virtual.fs);
   const cache: Record<string, any> = {};
   const decoder = new TextDecoder("utf-8");
 

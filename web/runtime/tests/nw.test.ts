@@ -3,6 +3,7 @@ import assert from "node:assert/strict";
 import { installShims } from "../src/nw.ts";
 import { createFS } from "../src/fs.ts";
 import { VirtualFS } from "../src/vfs.ts";
+import { RMO_WORKER_INIT, RMO_WORKER_SAVE, RMO_WORKER_WARN } from "../src/worker_protocol.ts";
 
 test("nw require loads local CommonJS modules from game assets", () => {
   const prevWindow = (globalThis as any).window;
@@ -516,5 +517,131 @@ test("nw process env, os.cpus and hrtime expose virtualized values", () => {
   } finally {
     if (prevWindow === undefined) delete (globalThis as any).window;
     else (globalThis as any).window = prevWindow;
+  }
+});
+
+test("worker_threads starts a parallel worker for fs scripts and forwards save mutations and warnings", () => {
+  const prevWindow = (globalThis as any).window;
+  const prevDocument = (globalThis as any).document;
+  const prevWorker = (globalThis as any).Worker;
+  (globalThis as any).window = { innerWidth: 640, innerHeight: 480 };
+  (globalThis as any).document = {};
+  class FakeWorker {
+    static created: FakeWorker[] = [];
+    onmessage: any = null;
+    onerror: any = null;
+    posted: any[] = [];
+    terminated = false;
+    constructor(public url: string) {
+      FakeWorker.created.push(this);
+    }
+    postMessage(msg: any) {
+      this.posted.push(msg);
+    }
+    terminate() {
+      this.terminated = true;
+    }
+  }
+  (globalThis as any).Worker = FakeWorker;
+  try {
+    const files: Record<string, Uint8Array> = {
+      "js/fs-worker.js": new TextEncoder().encode(
+        `const fs = require("fs"); const { parentPort, workerData } = require("worker_threads"); parentPort.postMessage(fs.readFileSync("/rpg/www/data/hello.txt", "utf8"));`
+      ),
+      "data/hello.txt": new TextEncoder().encode("hi"),
+    };
+    const vfs = new VirtualFS("/rpg", "/rpg/www", [{ name: "old.rpgsave", version: 5, data: "" }], (rel) => files[rel] ?? null);
+    const fs = createFS(vfs, () => {});
+    const warnings: string[] = [];
+    const { require } = installShims(
+      {
+        game: { name: "G" },
+        virtual: { root: "/rpg", webroot: "/rpg/www" },
+        base: "/play/k",
+        apiBase: "/play/k/_rmo/api",
+        files: [{ name: "old.rpgsave", version: 5 }],
+      },
+      fs,
+      { quit() {}, warn: (m) => warnings.push(m) }
+    );
+    const { Worker } = require("worker_threads");
+    const worker = new Worker("/rpg/www/js/fs-worker.js", { workerData: { n: 1 } });
+    assert.equal(FakeWorker.created.length, 1);
+    const fake = FakeWorker.created[0];
+    assert.equal(fake.url.includes("/_rmo/worker.js?v="), true);
+    const init = fake.posted[0];
+    assert.equal(init.type, RMO_WORKER_INIT);
+    assert.ok(init.files["/rpg/www/js/fs-worker.js"].includes("readFileSync"));
+    assert.deepEqual(init.virtual, {
+      root: "/rpg",
+      webroot: "/rpg/www",
+      base: "/play/k",
+      apiBase: "/play/k/_rmo/api",
+      saves: [{ name: "old.rpgsave", version: 5 }],
+    });
+
+    const messages: any[] = [];
+    worker.on("message", (m: any) => messages.push(m));
+    fake.onmessage({ data: { type: "rmo-worker-message", data: { ok: true } } });
+    fake.onmessage({ data: { type: RMO_WORKER_WARN, message: "worker warning" } });
+    fake.onmessage({ data: { type: RMO_WORKER_SAVE, name: "slot1.rpgsave", bytes: new Uint8Array([1, 2, 3]) } });
+    assert.deepEqual(messages, [{ ok: true }]);
+    assert.deepEqual(Array.from(fs.readFileSync("/rpg/www/save/slot1.rpgsave") as Uint8Array), [1, 2, 3]);
+    assert.ok(warnings.some((m) => m.includes("worker warning")));
+
+    fake.onmessage({ data: { type: RMO_WORKER_SAVE, name: "slot1.rpgsave", bytes: null } });
+    assert.equal(fs.existsSync("/rpg/www/save/slot1.rpgsave"), false);
+    fake.onmessage({ data: { type: "rmo-worker-exit", code: 0 } });
+  } finally {
+    if (prevWindow === undefined) delete (globalThis as any).window;
+    else (globalThis as any).window = prevWindow;
+    if (prevDocument === undefined) delete (globalThis as any).document;
+    else (globalThis as any).document = prevDocument;
+    if (prevWorker === undefined) delete (globalThis as any).Worker;
+    else (globalThis as any).Worker = prevWorker;
+  }
+});
+
+test("worker_threads records a compatibility warning when falling back to the main thread", async () => {
+  const prevWindow = (globalThis as any).window;
+  const prevDocument = (globalThis as any).document;
+  const prevWorker = (globalThis as any).Worker;
+  (globalThis as any).window = { innerWidth: 640, innerHeight: 480 };
+  (globalThis as any).document = {};
+  class FakeWorker {
+    static created: FakeWorker[] = [];
+    onmessage: any = null;
+    onerror: any = null;
+    constructor(public url: string) {
+      FakeWorker.created.push(this);
+    }
+    postMessage() {}
+    terminate() {}
+  }
+  (globalThis as any).Worker = FakeWorker;
+  try {
+    const files: Record<string, Uint8Array> = {
+      "js/child-worker.js": new TextEncoder().encode(`const cp = require("child_process");`),
+    };
+    const vfs = new VirtualFS("/rpg", "/rpg/www", [], (rel) => files[rel] ?? null);
+    const fs = createFS(vfs, () => {});
+    const warnings: string[] = [];
+    const { require } = installShims({ game: { name: "G" }, virtual: { root: "/rpg", webroot: "/rpg/www" } }, fs, {
+      quit() {},
+      warn: (m) => warnings.push(m),
+    });
+    const { Worker } = require("worker_threads");
+    const worker = new Worker("/rpg/www/js/child-worker.js");
+    await new Promise((resolve) => setTimeout(resolve, 10));
+    assert.equal(FakeWorker.created.length, 0);
+    assert.ok(warnings.some((m) => m.includes("worker_threads 回退到主线程协作执行") && m.includes("child_process")));
+    void worker;
+  } finally {
+    if (prevWindow === undefined) delete (globalThis as any).window;
+    else (globalThis as any).window = prevWindow;
+    if (prevDocument === undefined) delete (globalThis as any).document;
+    else (globalThis as any).document = prevDocument;
+    if (prevWorker === undefined) delete (globalThis as any).Worker;
+    else (globalThis as any).Worker = prevWorker;
   }
 });
