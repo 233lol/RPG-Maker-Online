@@ -49,6 +49,30 @@ jobs:
         env:
           RMO_GO_COVERAGE_MIN: "70"
         run: node scripts/check-go-coverage.mjs coverage.out
+      - name: Go fuzz smoke
+        run: |
+          set -euo pipefail
+          targets=(
+            ./internal/packfmt/FuzzParseHeader
+            ./internal/packfmt/FuzzParseFooter
+            ./internal/packfmt/FuzzParseIndex
+            ./internal/packfmt/FuzzNormalizeEntryName
+            ./internal/app/FuzzWalkSaveZip
+            ./internal/backupcrypto/FuzzDecryptBackupFrames
+            ./internal/savemeta/FuzzLZDecompressBase64
+            ./internal/savemeta/FuzzDecodeSaveJSON
+            ./internal/savemeta/FuzzSummarizeSaveJSON
+            ./internal/gamemeta/FuzzParseBangumi
+            ./internal/gamemeta/FuzzParseDLsite
+            ./internal/gamemeta/FuzzParseGenericCatalog
+            ./internal/gamemeta/FuzzParseSteamAndVNDB
+          )
+          for target in "${targets[@]}"; do
+            pkg="${target%/*}"
+            name="${target##*/}"
+            echo "Fuzzing ${name} (${pkg})"
+            go test "${pkg}" -run='^$' -fuzz="^${name}$" -fuzztime=3s
+          done
       - name: Build server
         run: go build -o rmo .
       - name: Synthetic fixture API regression

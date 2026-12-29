@@ -207,6 +207,25 @@ func DecryptBackupFile(src, dst, passphrase string) (int64, error) {
 		return 0, ErrDecrypt
 	}
 	aad := append([]byte(nil), header...)
+	written, err := decryptBackupFrames(in, out, aead, base, aad)
+	if err != nil {
+		return 0, err
+	}
+	if err := out.Sync(); err != nil {
+		return 0, err
+	}
+	if err := out.Close(); err != nil {
+		return 0, err
+	}
+	ok = true
+	return written, nil
+}
+
+// decryptBackupFrames verifies and decrypts a sequence of RMOBACKUP1 frames
+// from in into out. The caller has already validated the header and derived
+// the AEAD key. The stream must end with an authenticated empty frame and no
+// trailing bytes.
+func decryptBackupFrames(in io.Reader, out io.Writer, aead cipher.AEAD, base, aad []byte) (int64, error) {
 	written := int64(0)
 	var counter uint32
 	var lenBuf [4]byte
@@ -242,12 +261,5 @@ func DecryptBackupFile(src, dst, passphrase string) (int64, error) {
 		}
 		written += int64(len(plain))
 	}
-	if err := out.Sync(); err != nil {
-		return 0, err
-	}
-	if err := out.Close(); err != nil {
-		return 0, err
-	}
-	ok = true
 	return written, nil
 }

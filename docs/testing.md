@@ -2,7 +2,7 @@
 
 ## 测试
 
-CI（`.github/workflows/ci.yml`）除运行 Go 测试（带 `-race` 与覆盖率输出）、前端类型检查/构建与单测（输出覆盖率）、合成夹具 API/浏览器回归外，还会执行 `gofmt` 检查、`go vet ./...`、`go mod tidy -diff`、`staticcheck ./...`、`govulncheck ./...`、Go 覆盖率门禁（`RMO_GO_COVERAGE_MIN`，默认 70%）、ESLint/Prettier 检查以及 i18n 完整性单测；管理端构建完成后还会通过 `web/admin/scripts/check-bundle.mjs` 检查入口包/启动 gzip/总 JS 与 CSS 预算，并确认每个路由视图都独立分块。依赖更新由 `.github/dependabot.yml` 每周检查（Go、根/管理端/运行时/E2E 的 npm、GitHub Actions 与 Docker）。提交前可先在本地运行 `gofmt -l *.go`、`go vet ./...`、`go mod tidy -diff`、`go run honnef.co/go/tools/cmd/staticcheck@latest ./...`、`go run golang.org/x/vuln/cmd/govulncheck@latest ./...`、`pnpm run lint`、`pnpm run format:check`、`pnpm --dir web/admin test` 与 `pnpm --dir web/runtime test`。
+CI（`.github/workflows/ci.yml`）除运行 Go 测试（带 `-race` 与覆盖率输出）、前端类型检查/构建与单测（输出覆盖率）、合成夹具 API/浏览器回归外，还会执行 `gofmt` 检查、`go vet ./...`、`go mod tidy -diff`、`staticcheck ./...`、`govulncheck ./...`、Go 覆盖率门禁（`RMO_GO_COVERAGE_MIN`，默认 70%）、Go fuzz 快速冒烟（每个目标 3 秒）、ESLint/Prettier 检查以及 i18n 完整性单测；管理端构建完成后还会通过 `web/admin/scripts/check-bundle.mjs` 检查入口包/启动 gzip/总 JS 与 CSS 预算，并确认每个路由视图都独立分块。依赖更新由 `.github/dependabot.yml` 每周检查（Go、根/管理端/运行时/E2E 的 npm、GitHub Actions 与 Docker）。提交前可先在本地运行 `gofmt -l *.go`、`go vet ./...`、`go mod tidy -diff`、`go run honnef.co/go/tools/cmd/staticcheck@latest ./...`、`go run golang.org/x/vuln/cmd/govulncheck@latest ./...`、`pnpm run lint`、`pnpm run format:check`、`pnpm --dir web/admin test` 与 `pnpm --dir web/runtime test`。
 
 ```powershell
 go test ./...                       # Go 单元/集成测试（无需真实游戏）
@@ -11,6 +11,11 @@ go test -race ./...                 # Go 竞态检测（CI 同款，耗时较长
 go test ./... -count=1 -covermode=atomic -coverprofile=coverage.out
 go tool cover -func=coverage.out | tail -1   # Go 覆盖率摘要（当前约 77%）
 RMO_GO_COVERAGE_MIN=70 node scripts/check-go-coverage.mjs coverage.out  # 覆盖率门禁（CI 同款阈值）
+go test ./internal/packfmt -run='^$' -fuzz='^FuzzParseIndex$' -fuzztime=30s      # 压缩包索引解析 fuzz
+go test ./internal/app -run='^$' -fuzz='^FuzzWalkSaveZip$' -fuzztime=30s                  # 存档 zip 导入校验 fuzz
+go test ./internal/backupcrypto -run='^$' -fuzz='^FuzzDecryptBackupFrames$' -fuzztime=30s  # 加密备份帧解析 fuzz
+go test ./internal/savemeta -run='^$' -fuzz='^FuzzLZDecompressBase64$' -fuzztime=30s       # MV LZString 解压 fuzz
+go test ./internal/gamemeta -run='^$' -fuzz='^FuzzParseDLsite$' -fuzztime=30s              # 元数据页面解析 fuzz
 pnpm run test:runtime:coverage      # 运行时单测 + Node 覆盖率与阈值（当前基线 58%/48%/64%，行/函数/分支）
 pnpm run test:admin:coverage        # 管理端单测 + Vitest V8 覆盖率（当前基线阈值 26%/22%/24%/25%，行/函数/分支/语句）
 node tests/e2e/smoke.mjs            # 真实 MV/MZ 冒烟 + 截图（需先启动服务并登记游戏）
@@ -30,6 +35,14 @@ node tests/e2e/perf-browser.mjs     # 自包含真实浏览器响应耗时：合
 pnpm --dir web/runtime test        # 运行时纯逻辑单测（偏好规范化、虚拟文件系统、合成按键事件、路径模式 URL/CSS 重写）
 pnpm --dir web/admin test          # 管理端单测（i18n 完整性、存档/快照表格分页与页码收敛、Vue 组件交互）
 ```
+
+Go fuzz 目标（正常 `go test ./...` 会执行它们的种子语料；`-fuzz` 模式用于持续变异，CI 对每个目标跑 3 秒冒烟）：
+
+- `internal/packfmt`：`FuzzParseHeader`、`FuzzParseFooter`、`FuzzParseIndex`、`FuzzNormalizeEntryName`；
+- `internal/app`：`FuzzWalkSaveZip`（存档 zip 上传/导入的条目校验与解压上限）；
+- `internal/backupcrypto`：`FuzzDecryptBackupFrames`（解密帧长度/认证/尾部校验）；
+- `internal/savemeta`：`FuzzLZDecompressBase64`、`FuzzDecodeSaveJSON`、`FuzzSummarizeSaveJSON`；
+- `internal/gamemeta`：`FuzzParseBangumi`、`FuzzParseDLsite`、`FuzzParseGenericCatalog`、`FuzzParseSteamAndVNDB`。
 
 `fresh-ui.mjs`、`tablet.mjs`、`runtime-ui.mjs`、`features.mjs`、`cheat.mjs`、`snapshots.mjs`、`reviews-announcements.mjs` 默认连接 `http://localhost:8090`，请使用独立测试数据目录启动服务（例如 `.\rmo.exe -addr 127.0.0.1:8090 -data .\test-data`）。其中 `features.mjs` 会先删除管理员在测试实例中 MV/MZ 游戏下的现有云端存档再重新导入，`snapshots.mjs` 会执行整包回滚（移除快照之后新增的存档），`reviews-announcements.mjs` 会临时为测试游戏追加唯一标签并在结束后恢复、创建并删除测试玩家与公告，**均切勿指向存放真实进度的数据库**。
 
