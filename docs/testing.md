@@ -2,7 +2,7 @@
 
 ## 测试
 
-CI（`.github/workflows/ci.yml`）除运行 Go 测试（带 `-race` 与覆盖率输出）、前端类型检查/构建与单测（输出覆盖率）、合成夹具 API/浏览器回归外，还会执行 `gofmt` 检查、`go vet ./...`、`go mod tidy -diff`、`staticcheck ./...`、`govulncheck ./...`、Go 覆盖率门禁（`RMO_GO_COVERAGE_MIN`，默认 70%）、Go fuzz 快速冒烟（每个目标 3 秒）、OpenAPI/Markdown 文档同步与路由一致性校验（`internal/apidoc` 与 `TestOpenAPIDocumentedRoutesMatchRouter`）、ESLint/Prettier 检查以及 i18n 完整性单测；管理端构建完成后还会通过 `web/admin/scripts/check-bundle.mjs` 检查入口包/启动 gzip/总 JS 与 CSS 预算，并确认每个路由视图都独立分块。依赖更新由 `.github/dependabot.yml` 每周检查（Go、根/管理端/运行时/E2E 的 npm、GitHub Actions 与 Docker）。提交前可先在本地运行 `gofmt -l *.go`、`go vet ./...`、`go mod tidy -diff`、`go run honnef.co/go/tools/cmd/staticcheck@latest ./...`、`go run golang.org/x/vuln/cmd/govulncheck@latest ./...`、`pnpm run lint`、`pnpm run format:check`、`pnpm --dir web/admin test` 与 `pnpm --dir web/runtime test`。
+CI（`.github/workflows/ci.yml`）除运行 Go 测试（带 `-race` 与覆盖率输出）、前端类型检查/构建与单测（输出覆盖率）、合成夹具 API/浏览器回归、下载真实 MV/MZ 游戏的浏览器功能回归（含作弊 UI/平板/快照/公告/原目录导入/PWA/全新实例/新用户流程）以及合成夹具与真实游戏两套浏览器性能回归（`perf-browser.mjs`、`perf-real-games.mjs`，CI 使用 `RMO_PERF_SAMPLES=5` 与 `RMO_PERF_BUDGET_SCALE=1.5`）外，还会执行 `gofmt` 检查、`go vet ./...`、`go mod tidy -diff`、`staticcheck ./...`、`govulncheck ./...`、Go 覆盖率门禁（`RMO_GO_COVERAGE_MIN`，默认 70%）、Go fuzz 快速冒烟（每个目标 3 秒）、OpenAPI/Markdown 文档同步与路由一致性校验（`internal/apidoc` 与 `TestOpenAPIDocumentedRoutesMatchRouter`）、ESLint/Prettier 检查以及 i18n 完整性单测；管理端构建完成后还会通过 `web/admin/scripts/check-bundle.mjs` 检查入口包/启动 gzip/总 JS 与 CSS 预算，并确认每个路由视图都独立分块。依赖更新由 `.github/dependabot.yml` 每周检查（Go、根/管理端/运行时/E2E 的 npm、GitHub Actions 与 Docker）。提交前可先在本地运行 `gofmt -l *.go`、`go vet ./...`、`go mod tidy -diff`、`go run honnef.co/go/tools/cmd/staticcheck@latest ./...`、`go run golang.org/x/vuln/cmd/govulncheck@latest ./...`、`pnpm run lint`、`pnpm run format:check`、`pnpm --dir web/admin test` 与 `pnpm --dir web/runtime test`。
 
 ```powershell
 go test ./...                       # Go 单元/集成测试（无需真实游戏）
@@ -33,7 +33,8 @@ node tests/e2e/reviews-announcements.mjs  # 评价提交/修改/管理员删除�
 node tests/e2e/ui-shots.mjs         # 可选：截取管理器各页面用于目视检查
 node tests/e2e/api-fixtures.mjs     # 自包含 API 回归：用 tests/fixtures/games.mjs 生成合成 MV/MZ 夹具并自启服务，无需真实游戏或浏览器（含管理概览磁盘状态与存储密钥指纹）
 node tests/e2e/browser-fixtures.mjs # 自包含浏览器 E2E：用合成夹具验证初始化、扫描登记、详情页分页/跨页勾选、游戏管理/概览/存储页、路径模式游戏运行、设置/全局默认/预设导出、插件存储同步、并行 worker_threads 虚拟 fs 与回退诊断（CI 使用）
-node scripts/fetch-test-games.mjs && pnpm run e2e:real-games  # 下载/复用真实 MV/MZ 测试游戏并跑真实游戏 E2E（CI 用 --refresh）
+node scripts/fetch-test-games.mjs && pnpm run e2e:real-games  # 下载/复用真实 MV/MZ 测试游戏并跑真实游戏功能 E2E
+node tests/e2e/perf-real-games.mjs   # 真实游戏浏览器性能回归：冷启动到标题、资源读取、存档同步（CI 同款）
 node tests/e2e/perf-browser.mjs     # 自包含真实浏览器响应耗时：合成夹具 + 预置数据，测量管理端/运行时 API、冷/热启动缓存、gzip、304、页面导航与 SPA 点击耗时（需浏览器，见下）
 pnpm --dir web/runtime test        # 运行时纯逻辑单测（偏好规范化、虚拟文件系统、合成按键事件、路径模式 URL/CSS 重写）
 pnpm --dir web/admin test          # 管理端单测（i18n 完整性、存档/快照表格分页与页码收敛、Vue 组件交互）
@@ -66,11 +67,14 @@ E2E 脚本默认使用 `http://localhost:8080`、管理员 `admin / admin12345`�
 node scripts/fetch-test-games.mjs              # 本地：首次下载并校验，之后直接复用 test-games/ 缓存
 node scripts/fetch-test-games.mjs --refresh    # 忽略缓存强制重新下载（CI 使用）
 node scripts/fetch-test-games.mjs --list       # 查看清单
-pnpm run e2e:real-games                        # 起独立测试实例、登记两款游戏并运行 smoke/extended/journal/tablet/runtime-ui
+pnpm run e2e:real-games                        # 独立实例登记两款游戏并跑完整真实游戏功能套件
 node tests/e2e/real-games.mjs smoke cheat      # 只跑指定脚本（cheat 需要已构建内置作弊 UI）
+pnpm run e2e:perf:real                         # 真实游戏浏览器性能回归
 ```
 
-CI 不使用 `actions/cache` 保存游戏目录，每次都用 `--refresh` 重新下载并校验；本地只在首次下载后复用缓存。`real-games.mjs` 会自动设置 `RMO_MV_ROOT`、`RMO_MZ_ROOT`、`RMO_MV_DIR`、`RMO_MZ_DIR`、`RMO_GAME_PATH` 等变量；`cheat.mjs` 与 `fresh-ui.mjs` 的默认路径也已指向该缓存。`features.mjs` 仍依赖旧本地真实样本的桌面存档夹具（通过 `RMO_MV_DIR`/`RMO_MZ_DIR` 指定），未纳入自动下载游戏套件。
+默认真实游戏套件包含：`smoke`、`extended`、`journal`、`cheat`、`tablet`、`runtime-ui`、`snapshots`、`reviews-announcements`、`features`（用真实引擎生成存档夹具写入桌面 save 目录，验证 MV UI 导入与 MZ API 导入的槽位摘要、跳过非法文件名、原目录未修改、PWA/SW 离线外壳，结束后清理夹具）与 `fresh-ui`（独立干净实例验证初始化→扫描登记→建用户）。
+
+CI 不使用 `actions/cache` 保存游戏目录，每次都用 `--refresh` 重新下载并校验；本地只在首次下载后复用缓存。`real-games.mjs` 会自动设置 `RMO_MV_ROOT`、`RMO_MZ_ROOT`、`RMO_MV_DIR`、`RMO_MZ_DIR`、`RMO_GAME_PATH` 等变量；`cheat.mjs`、`fresh-ui.mjs`、`features.mjs` 的默认路径也已指向该缓存。CI 会先执行 `pnpm run build:cheat` 使内置作弊 UI 参与真实游戏断言。
 
 已用本机真实样本验证：
 
@@ -139,3 +143,24 @@ ETag 304（boot.js）                  首字节 0.40 ms   总耗时 1.05 ms
 ```
 
 这组基线用于发现后端缓存、gzip、分页、存档/快照等平台组件的延迟回归；不同机器与磁盘应使用 `RMO_PERF_BUDGET_SCALE` 调整预算。SPA 点击耗时包含路由组件懒加载、首次渲染和页面内 API 往返，不等同于后端接口响应耗时（管理端接口本身在表中通常为 1–3 ms；点击链路还曾包含 180 ms 页面离场过渡与路由守卫强制 `/status` 请求，已在管理端改为离场即时卸载并仅在未就绪时拉取状态）。
+
+### 真实游戏浏览器性能基准
+
+`tests/e2e/perf-real-games.mjs`（`pnpm run e2e:perf:real`）使用 `test-games/` 缓存里的真实 MV/MZ 游戏启动独立服务与无头 Chromium，测量真实资源与真实引擎路径：
+
+- 管理端 API：浏览器内 `fetch('/api/v1/games')` 热请求（先预热 2 次再采样）；
+- 真实游戏冷启动到 `Scene_Title` 就绪：记录 `DOMContentLoaded`、资源数量、传输/解码字节数与标题就绪耗时；
+- 真实静态资源读取：MV `img/system/Window.png`（明文）与 MZ `img/system/Window.png_`（加密）无缓存 `fetch` 往返；
+- 真实引擎存档同步：通过引擎自己的 `StorageManager` 写入 64 KiB 存档并等待 `__RMO__` 进入 synced/pending=0。
+
+支持 `RMO_PERF_SAMPLES`（默认 5）、`RMO_PERF_BUDGET_SCALE`、`RMO_PERF_JSON=1` 与 `RMO_PERF_REAL_PORT`（默认 18093）。CI 运行该基准时将样本设为 5、预算系数设为 1.5。示例（Linux / Chromium / `RMO_PERF_SAMPLES=3`，仅作参考）：
+
+```text
+浏览器 fetch /api/v1/games（热）                 中位 2.0 ms
+GameDev: The Beginning 冷启动到标题               中位 1.45 s   传输 1.71 MB / 解码 7.67 MB
+MV img/system/Window.png                           中位 170 ms
+MV 真实引擎 64 KiB 存档 → 云端同步                 中位 294 ms
+Hitori 冷启动到标题                                中位 1.16 s   传输 4.16 MB / 解码 22.79 MB
+MZ img/system/Window.png_（加密）                  中位 446 ms
+MZ 真实引擎 64 KiB 存档 → 云端同步                 中位 1.44 s
+```

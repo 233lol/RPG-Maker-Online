@@ -27,6 +27,7 @@
     "e2e:browser-fixtures": "node tests/e2e/browser-fixtures.mjs",
     "e2e:real-games": "node tests/e2e/real-games.mjs",
     "e2e:perf": "node tests/e2e/perf-browser.mjs",
+    "e2e:perf:real": "node tests/e2e/perf-real-games.mjs",
     "fetch:test-games": "node scripts/fetch-test-games.mjs",
     "test:runtime": "pnpm --dir web/runtime test",
     "test:admin": "pnpm --dir web/admin test",

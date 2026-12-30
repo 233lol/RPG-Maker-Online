@@ -852,7 +852,19 @@ export class Syncer {
   private writeJournal(name: string): Promise<void> {
     if (this.discarding) return Promise.resolve();
     const local = this.vfs.files.get(name);
-    const baseVersion = this.synced.get(name)?.version ?? 0;
+    const synced = this.synced.get(name);
+    // A file created and removed before it was ever synced (e.g. MZ's
+    // transient `.rmmzsave_` backup while saving) has nothing to sync or
+    // recover; drop any journal state instead of poisoning the next boot.
+    if (!local && !synced) {
+      void this.removeJournal(name);
+      return Promise.resolve();
+    }
+    if (!local && synced?.deleted) {
+      void this.removeJournal(name);
+      return Promise.resolve();
+    }
+    const baseVersion = synced?.version ?? 0;
     const rec: JournalRecord = { name, deleted: !local, baseVersion, savedAt: nextJournalStamp() };
     if (local && local.length <= LOCAL_JOURNAL_LIMIT) {
       rec.data = bytesToBase64(local);
@@ -873,6 +885,14 @@ export class Syncer {
       }
     }
     if (local) rec.bytes = local.buffer.slice(local.byteOffset, local.byteOffset + local.byteLength) as ArrayBuffer;
+    if (!local) {
+      // A deletion supersedes any older localStorage fallback copy.
+      try {
+        localStorage.removeItem(LS_PREFIX + name);
+      } catch {
+        /* ignore */
+      }
+    }
     const stamp = String(rec.savedAt);
     try {
       localStorage.setItem(LS_PENDING_IDB_PREFIX + name, stamp);
@@ -904,14 +924,14 @@ export class Syncer {
     });
   }
 
-  private removeJournal(name: string) {
+  private removeJournal(name: string): Promise<void> {
     try {
       localStorage.removeItem(LS_PREFIX + name);
       localStorage.removeItem(LS_PENDING_IDB_PREFIX + name);
     } catch {
       /* ignore */
     }
-    void this.enqueueJournal(async () => {
+    return this.enqueueJournal(async () => {
       await idbDelete(name);
     });
   }
@@ -1329,7 +1349,7 @@ export class Syncer {
       this.forceOps.delete(op.name);
     }
     this.invalidateOps(op.name);
-    this.refreshJournalAfterAck(op);
+    await this.refreshJournalAfterAck(op);
     this.notifyPeers(op.name);
     return true;
   }
@@ -1518,10 +1538,10 @@ export class Syncer {
   }
 
   /** Removes the journal only if the local state still matches what was acknowledged. */
-  private refreshJournalAfterAck(op: Op) {
+  private async refreshJournalAfterAck(op: Op) {
     const local = this.vfs.files.get(op.name);
     const stillMatches = op.kind === "put" ? !!local && !!op.data && bytesEqual(local, op.data) : !local;
-    if (stillMatches) this.removeJournal(op.name);
+    if (stillMatches) await this.removeJournal(op.name);
     else this.writeJournal(op.name);
   }
 }

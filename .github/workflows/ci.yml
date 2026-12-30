@@ -23,6 +23,7 @@ jobs:
         run: |
           pnpm --dir web/runtime install --frozen-lockfile
           pnpm --dir web/admin install --frozen-lockfile
+          pnpm run build:cheat
           pnpm run build:runtime
           pnpm run build:admin
       - name: Go formatting
@@ -100,6 +101,22 @@ jobs:
           RMO_BROWSER: ${{ steps.setup-chrome.outputs.chrome-path }}
           RMO_HEADLESS: "1"
         run: node tests/e2e/real-games.mjs
+      - name: Synthetic browser performance regression
+        env:
+          RMO_BIN: ./rmo
+          RMO_BROWSER: ${{ steps.setup-chrome.outputs.chrome-path }}
+          RMO_HEADLESS: "1"
+          RMO_PERF_SAMPLES: "5"
+          RMO_PERF_BUDGET_SCALE: "1.5"
+        run: node tests/e2e/perf-browser.mjs
+      - name: Real game browser performance regression
+        env:
+          RMO_BIN: ./rmo
+          RMO_BROWSER: ${{ steps.setup-chrome.outputs.chrome-path }}
+          RMO_HEADLESS: "1"
+          RMO_PERF_SAMPLES: "5"
+          RMO_PERF_BUDGET_SCALE: "1.5"
+        run: node tests/e2e/perf-real-games.mjs
 
   windows:
     runs-on: windows-latest

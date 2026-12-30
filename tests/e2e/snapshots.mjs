@@ -112,7 +112,15 @@ async function main() {
   const adminUsers = (await (await req.get(BASE + "/api/v1/admin/users")).json()).users;
   const updated = adminUsers.find((u) => u.id === createdUser.id);
   assert.equal(updated.quota_bytes, 128 * 1024 * 1024, "quota stored in bytes");
-  assert.ok((await userRow.textContent()).includes("128.0 MB"), "quota column updates");
+  await page.waitForFunction(
+    (name) => {
+      const row = [...document.querySelectorAll(".users-panel tr")].find((r) => r.textContent?.includes(name));
+      return row && /128(?:\.0+)? MB/.test(row.textContent || "");
+    },
+    userName,
+    { timeout: 5000 }
+  );
+  assert.ok(/128(?:\.0+)? MB/.test(await userRow.textContent()), "quota column updates");
   await page.screenshot({ path: `${SHOTS}/rmo-admin-quota.png` });
 
   // ---------- 3. self-service password change UI (for the test user) ----------

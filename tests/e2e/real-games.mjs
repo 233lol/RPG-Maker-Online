@@ -21,7 +21,18 @@ const gamesDir = path.resolve(process.env.RMO_TEST_GAMES_DIR || path.join(repoRo
 const basePort = Number(process.env.RMO_TEST_PORT || 18095);
 const ADMIN_USER = "admin";
 const ADMIN_PASS = "admin12345";
-const DEFAULT_SCRIPTS = ["smoke", "extended", "journal", "tablet", "runtime-ui"];
+const DEFAULT_SCRIPTS = [
+  "smoke",
+  "extended",
+  "journal",
+  "cheat",
+  "tablet",
+  "runtime-ui",
+  "snapshots",
+  "reviews-announcements",
+  "features",
+  "fresh-ui",
+];
 const selected = process.argv.slice(2).filter((a) => !a.startsWith("-"));
 const scripts = selected.length ? selected : DEFAULT_SCRIPTS;
 
@@ -45,15 +56,18 @@ const tmpRoot = fs.mkdtempSync(path.join(os.tmpdir(), "rmo-real-games-"));
 const shotsDir = process.env.RMO_SHOTS || path.join(tmpRoot, "shots");
 fs.mkdirSync(shotsDir, { recursive: true });
 
-function startServer(dataDir, port) {
-  const child = spawn(bin, ["-addr", `127.0.0.1:${port}`, "-data", dataDir, "-library-roots", gamesDir, "-backup-hours", "0"], {
+function startServer(dataDir, port, libraryRoots = gamesDir) {
+  // Write logs to a file instead of a pipe: runScript uses spawnSync, which
+  // blocks this process and would otherwise let the server block on a full
+  // stdout pipe after enough test traffic.
+  const logFile = path.join(tmpRoot, `server-${port}.log`);
+  const logFd = fs.openSync(logFile, "a");
+  const child = spawn(bin, ["-addr", `127.0.0.1:${port}`, "-data", dataDir, "-library-roots", libraryRoots, "-backup-hours", "0"], {
     cwd: repoRoot,
-    stdio: ["ignore", "pipe", "pipe"],
+    stdio: ["ignore", logFd, logFd],
   });
-  let logs = "";
-  child.stdout.on("data", (d) => (logs += d));
-  child.stderr.on("data", (d) => (logs += d));
-  child.getLogs = () => logs;
+  fs.closeSync(logFd);
+  child.getLogs = () => (fs.existsSync(logFile) ? fs.readFileSync(logFile, "utf8") : "");
   return child;
 }
 
@@ -163,7 +177,14 @@ async function mainSuite() {
       RMO_SHOTS: shotsDir,
     };
     console.log(`[real-games] registered MV=${mv.id} (${mv.name}), MZ=${mz.id} (${mz.name})`);
-    for (const name of scripts.filter((s) => s !== "fresh-ui")) runScript(name, env);
+    for (const name of scripts.filter((s) => s !== "fresh-ui")) {
+      try {
+        runScript(name, env);
+      } catch (err) {
+        console.error("[real-games] server log tail:\n" + child.getLogs().slice(-4000));
+        throw err;
+      }
+    }
   } finally {
     if (child.exitCode !== null && child.exitCode !== 0) {
       console.error("[real-games] server log tail:\n" + child.getLogs().slice(-4000));
@@ -176,16 +197,23 @@ async function freshUiSuite() {
   const port = basePort + 1;
   const BASE = `http://127.0.0.1:${port}`;
   const dataDir = path.join(tmpRoot, "fresh-data");
-  const child = startServer(dataDir, port);
+  const emptyRoots = path.join(tmpRoot, "fresh-library");
+  fs.mkdirSync(emptyRoots, { recursive: true });
+  const child = startServer(dataDir, port, emptyRoots);
   try {
     await waitForServer(BASE, child);
-    runScript("fresh-ui", {
-      RMO_BASE: BASE,
-      RMO_USER: ADMIN_USER,
-      RMO_PASS: ADMIN_PASS,
-      RMO_GAME_PATH: path.join(gamesDir, "gamedev-the-beginning"),
-      RMO_SHOTS: shotsDir,
-    });
+    try {
+      runScript("fresh-ui", {
+        RMO_BASE: BASE,
+        RMO_USER: ADMIN_USER,
+        RMO_PASS: ADMIN_PASS,
+        RMO_GAME_PATH: path.join(gamesDir, "gamedev-the-beginning"),
+        RMO_SHOTS: shotsDir,
+      });
+    } catch (err) {
+      console.error("[real-games] server log tail:\n" + child.getLogs().slice(-4000));
+      throw err;
+    }
   } finally {
     if (child.exitCode !== null && child.exitCode !== 0) {
       console.error("[real-games] server log tail:\n" + child.getLogs().slice(-4000));

@@ -454,6 +454,27 @@ test("discardPending removes journaled save changes", async () => {
   assert.equal(store.size, 0);
 });
 
+test("transient MZ backup save sequences leave no journal entries after sync", async () => {
+  const store = installLocalStorage();
+  (globalThis as any).fetch = async () => fakeResponse(200, { version: 2 });
+  const initial = [{ name: "slot.rmmzsave", version: 1, bytes: new Uint8Array([1]) }];
+  const vfs = new VirtualFS("/rpg", "/rpg/www", initial, () => null);
+  const syncer = new Syncer({ apiBase: "/_rmo/api" }, vfs, initial, []);
+  vfs.onLocalChange = (name) => syncer.markDirty(name);
+  // Mimic StorageManager.saveToLocalFile: rename main -> `.rmmzsave_`, write
+  // the new save, then unlink the transient backup.
+  vfs.rename("/rpg/www/save/slot.rmmzsave", "/rpg/www/save/slot.rmmzsave_");
+  vfs.writeFileBytes("/rpg/www/save/slot.rmmzsave", new Uint8Array([2]));
+  vfs.unlink("/rpg/www/save/slot.rmmzsave_");
+  await (syncer as any).run();
+  assert.equal(syncer.snapshot().state, "synced");
+  assert.deepEqual(
+    Array.from(store.keys()).filter((k) => k.includes("journal")),
+    []
+  );
+  assert.equal(vfs.readFileBytes("/rpg/www/save/slot.rmmzsave_"), null);
+});
+
 test("snapshot subscriptions and pause/retry state transitions", async () => {
   const vfs = new VirtualFS("/rpg", "/rpg/www", [], () => null);
   const syncer = new Syncer({ apiBase: "/_rmo/api" }, vfs, [], []);

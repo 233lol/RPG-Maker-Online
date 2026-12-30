@@ -18,7 +18,7 @@ await page.getByPlaceholder("至少 8 位").fill("admin12345");
 await page.getByPlaceholder("再次输入密码").fill("admin12345");
 await page.getByRole("button", { name: "创建并进入游戏库" }).click();
 await page.waitForURL("**/library", { timeout: 15000 });
-await page.waitForSelector(".empty-box");
+await page.waitForSelector(".state-box .state-title");
 console.log("setup OK; empty library shown");
 
 // 2. scan + register via UI

@@ -49,7 +49,7 @@ async function main() {
       { timeout: 30000 }
     );
     await page.waitForFunction(
-      () => window.__CHEAT_APPLIED__ === true && !!document.querySelector('link[href="cheat/css/main.css"]'),
+      () => window.__CHEAT_APPLIED__ === true && !!document.querySelector('link[href*="cheat/css/main.css"]'),
       null,
       { timeout: 20000 }
     );
