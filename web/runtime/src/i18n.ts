@@ -219,6 +219,11 @@ export const en = {
   "Tip: when multiple tabs play the same game, usually only the last page that saved can sync directly. Download the cloud version before overwriting if you want a backup.":
     "Tip: when multiple tabs play the same game, usually only the last page that saved can sync directly. Download the cloud version before overwriting if you want a backup.",
   "Fast button mode": "Fast button mode",
+  "Floating center": "Floating center",
+  "Fixed center": "Fixed center",
+  "Joystick deadzone": "Joystick deadzone",
+  "Joystick origin": "Joystick origin",
+  "Joystick sensitivity": "Joystick sensitivity",
   "Press and hold": "Press and hold",
   "Tap to toggle": "Tap to toggle",
   Toggle: "Toggle",
@@ -450,6 +455,11 @@ export const zh: Record<MessageKey, string> = {
   "Tip: when multiple tabs play the same game, usually only the last page that saved can sync directly. Download the cloud version before overwriting if you want a backup.":
     "提示：多个标签页同时游玩同一游戏时，通常只有最后保存的页面能直接同步成功。覆盖前可先下载云端版本备份。",
   "Fast button mode": "加速键模式",
+  "Floating center": "跟随按下位置",
+  "Fixed center": "固定中心",
+  "Joystick deadzone": "摇杆死区",
+  "Joystick origin": "摇杆起点",
+  "Joystick sensitivity": "摇杆灵敏度",
   "Press and hold": "按住不放",
   "Tap to toggle": "点按切换",
   Toggle: "切换",

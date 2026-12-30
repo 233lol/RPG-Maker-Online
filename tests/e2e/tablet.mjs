@@ -357,13 +357,20 @@ async function main() {
       assert.ok(box && box.width > 0 && box.height > 0, `${cls} button visible for real touch`);
       return { x: box.x + box.width / 2, y: box.y + box.height / 2 };
     };
-    const setTouchPref = async (field, value) => {
+    const setTouchPrefs = async (patch) => {
       await gp.locator("#rmo-sync-host .gear").click();
       await gp.waitForSelector("#rmo-sync-host .backdrop.show .modal", { state: "visible", timeout: 5000 });
-      await gp.locator(`#rmo-sync-host select[data-field="${field}"]`).selectOption(value);
+      for (const [field, value] of Object.entries(patch)) {
+        await gp.locator(`#rmo-sync-host select[data-field="${field}"]`).selectOption(value);
+      }
       await gp.locator('#rmo-sync-host button[data-action="save"]').click();
-      await gp.waitForFunction(({ field, value }) => window.__RMO__.prefs.prefs[field] === value, { field, value }, { timeout: 5000 });
+      await gp.waitForFunction(
+        (entries) => entries.every(([field, value]) => window.__RMO__.prefs.prefs[field] === value),
+        Object.entries(patch),
+        { timeout: 5000 }
+      );
     };
+    const setTouchPref = (field, value) => setTouchPrefs({ [field]: value });
     const setFastMode = (mode) => setTouchPref("touchFastMode", mode);
     const setExtraKeysText = async (text, count) => {
       await gp.locator("#rmo-sync-host .gear").click();
@@ -606,9 +613,26 @@ async function main() {
     assert.equal(dashOff.pressed, dashOff.alwaysDash, `${game.engine} second fast tap restores game default dash`);
     console.log(`  ${game.engine} real-touch map movement + latched dash OK`);
 
+    // Fixed-center joystick with a high deadzone still starts moving when the
+    // finger lands beyond the deadzone.
+    await setTouchPrefs({
+      touchPadMode: "joystick",
+      touchJoystickCenter: "fixed",
+      touchJoystickDeadzone: "high",
+      touchJoystickSensitivity: "medium",
+    });
+    const fixedPad = await gp.locator("#rmo-sync-host .rmo-touch .pad").boundingBox();
+    assert.ok(fixedPad && fixedPad.width > 100, "fixed joystick pad visible");
+    await touch.start(60, fixedPad.x + fixedPad.width * 0.75, fixedPad.y + fixedPad.height / 2);
+    await gp.waitForFunction(() => Input._currentState.right, null, { timeout: 2000 });
+    await touch.end();
+    await gp.waitForTimeout(80);
+    assert.equal(await keyState(gp, 39), false, "fixed-center joystick releases on lift");
+    console.log(`  ${game.engine} fixed-center joystick + high deadzone OK`);
+
     // Floating joystick: touching off-center must not immediately jump to a
     // direction; dragging from the touch origin steers and lifting clears it.
-    await setTouchPref("touchPadMode", "joystick");
+    await setTouchPrefs({ touchJoystickCenter: "floating", touchJoystickDeadzone: "medium" });
     const padBox = await gp.locator("#rmo-sync-host .rmo-touch .pad").boundingBox();
     assert.ok(padBox && padBox.width > 100, "joystick pad visible");
     const joyCx = padBox.x + padBox.width / 2;

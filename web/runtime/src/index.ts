@@ -568,6 +568,9 @@ function installRecoveryStartGate(ready: Promise<void>) {
       ui?.touch.applyOpacity(prefs.touchOpacity || "normal");
       ui?.touch.applyPadMode(prefs.touchPadMode === "joystick" ? "joystick" : "buttons");
       ui?.touch.applyFastMode(prefs.touchFastMode === "hold" ? "hold" : "toggle");
+      ui?.touch.applyJoystickDeadzone(prefs.touchJoystickDeadzone);
+      ui?.touch.applyJoystickSensitivity(prefs.touchJoystickSensitivity);
+      ui?.touch.applyJoystickCenter(prefs.touchJoystickCenter);
       applyPixelatedRendering(document, !!prefs.pixelated);
       ui?.touch.applyVibration(prefs.touchVibration !== false);
       ui?.touch.applyButtonSizes(prefs.buttonSizes);

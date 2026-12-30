@@ -7,6 +7,7 @@ import {
   type TouchButtonId,
   type TouchButtonSize,
   type TouchFastMode,
+  type TouchJoystickCenter,
   type TouchLayout,
   type TouchOpacity,
   type TouchPadMode,
@@ -210,12 +211,26 @@ function writeStored(value: boolean) {
   }
 }
 
-export function joystickDirectionIds(dx: number, dy: number, radius: number): TouchButtonId[] {
+export function joystickDeadzoneValue(level?: "low" | "medium" | "high"): number {
+  if (level === "low") return 0.16;
+  if (level === "high") return 0.42;
+  return 0.28;
+}
+
+export function joystickSensitivityValue(level?: "low" | "medium" | "high"): number {
+  if (level === "low") return 0.8;
+  if (level === "high") return 1.25;
+  return 1;
+}
+
+export function joystickDirectionIds(dx: number, dy: number, radius: number, deadzone = 0.28, sensitivity = 1): TouchButtonId[] {
   const r = Number(radius) > 0 ? Number(radius) : 72;
-  const nx = Number(dx) / r;
-  const ny = Number(dy) / r;
+  const scale = Number(sensitivity) > 0 ? Number(sensitivity) : 1;
+  const nx = (Number(dx) * scale) / r;
+  const ny = (Number(dy) * scale) / r;
   const mag = Math.hypot(nx, ny);
-  if (!Number.isFinite(mag) || mag < 0.28) return [];
+  const dz = Number(deadzone) > 0 ? Number(deadzone) : 0.28;
+  if (!Number.isFinite(mag) || mag < dz) return [];
   const ax = Math.abs(nx) / mag;
   const ay = Math.abs(ny) / mag;
   const ids: TouchButtonId[] = [];
@@ -283,6 +298,9 @@ export class TouchControls {
   private vibration = true;
   private keyMap: Record<TouchButtonId, number> = { ...DEFAULT_KEYS };
   private joystickMode = false;
+  private joystickDeadzone: "low" | "medium" | "high" = "medium";
+  private joystickSensitivity: "low" | "medium" | "high" = "medium";
+  private joystickCenterMode: TouchJoystickCenter = "floating";
   private fastMode: TouchFastMode = "toggle";
   private fastLatched = false;
   private fastLatchedKc: number | null = null;
@@ -473,6 +491,22 @@ export class TouchControls {
     this.joystickMode = mode === "joystick";
     this.layer.classList.toggle("joystick", this.joystickMode);
     if (!this.joystickMode) this.resetStick();
+  }
+
+  applyJoystickDeadzone(level?: "low" | "medium" | "high") {
+    this.joystickDeadzone = level === "low" || level === "high" ? level : "medium";
+  }
+
+  applyJoystickSensitivity(level?: "low" | "medium" | "high") {
+    this.joystickSensitivity = level === "low" || level === "high" ? level : "medium";
+  }
+
+  applyJoystickCenter(center?: TouchJoystickCenter) {
+    const next: TouchJoystickCenter = center === "fixed" ? "fixed" : "floating";
+    if (this.joystickCenterMode !== next) {
+      this.joystickCenterMode = next;
+      if (this.stickPointer !== null) this.resetStick();
+    }
   }
 
   applyFastMode(mode: TouchFastMode) {
@@ -919,7 +953,7 @@ export class TouchControls {
       const radius = Math.min(rect.width, rect.height) / 2;
       const cx = rect.left + rect.width / 2;
       const cy = rect.top + rect.height / 2;
-      const origin = joystickOrigin(e.clientX, e.clientY, cx, cy, radius);
+      const origin = this.joystickCenterMode === "fixed" ? { x: cx, y: cy } : joystickOrigin(e.clientX, e.clientY, cx, cy, radius);
       this.stickCenter = { x: origin.x, y: origin.y, radius };
       this.stickBase = { x: origin.x - cx, y: origin.y - cy };
     } else {
@@ -964,7 +998,13 @@ export class TouchControls {
       const ky = Math.round(this.stickBase.y + dy * scale);
       this.stickKnob.style.transform = `translate(${kx}px, ${ky}px)`;
     }
-    const ids = joystickDirectionIds(dx, dy, radius);
+    const ids = joystickDirectionIds(
+      dx,
+      dy,
+      radius,
+      joystickDeadzoneValue(this.joystickDeadzone),
+      joystickSensitivityValue(this.joystickSensitivity)
+    );
     const keys = ids.map((id) => this.keyMap[id] || DEFAULT_KEYS[id]);
     this.setStickKeys(keys);
   }

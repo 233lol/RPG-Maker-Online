@@ -9,6 +9,7 @@ export type TouchScale = "small" | "medium" | "large";
 export type TouchOpacity = "low" | "normal" | "high";
 export type TouchPadMode = "buttons" | "joystick";
 export type TouchFastMode = "toggle" | "hold";
+export type TouchJoystickCenter = "floating" | "fixed";
 export type TouchButtonSize = "xsmall" | "small" | "normal" | "large" | "xlarge";
 export type GamepadDeadzone = "low" | "medium" | "high";
 export interface ExtraTouchKey {
@@ -46,6 +47,9 @@ export interface RuntimePrefs {
   touchOpacity?: TouchOpacity;
   touchPadMode?: TouchPadMode;
   touchFastMode?: TouchFastMode;
+  touchJoystickDeadzone?: GamepadDeadzone;
+  touchJoystickSensitivity?: GamepadDeadzone;
+  touchJoystickCenter?: TouchJoystickCenter;
   touchVibration?: boolean;
   pixelated?: boolean;
   hideStatus?: boolean;
@@ -127,6 +131,13 @@ export function normalizePrefs(input: any): RuntimePrefs {
   if (raw.touchOpacity === "low" || raw.touchOpacity === "normal" || raw.touchOpacity === "high") out.touchOpacity = raw.touchOpacity;
   if (raw.touchPadMode === "buttons" || raw.touchPadMode === "joystick") out.touchPadMode = raw.touchPadMode;
   if (raw.touchFastMode === "toggle" || raw.touchFastMode === "hold") out.touchFastMode = raw.touchFastMode;
+  if (raw.touchJoystickDeadzone === "low" || raw.touchJoystickDeadzone === "medium" || raw.touchJoystickDeadzone === "high") {
+    out.touchJoystickDeadzone = raw.touchJoystickDeadzone;
+  }
+  if (raw.touchJoystickSensitivity === "low" || raw.touchJoystickSensitivity === "medium" || raw.touchJoystickSensitivity === "high") {
+    out.touchJoystickSensitivity = raw.touchJoystickSensitivity;
+  }
+  if (raw.touchJoystickCenter === "floating" || raw.touchJoystickCenter === "fixed") out.touchJoystickCenter = raw.touchJoystickCenter;
   if (typeof raw.touchVibration === "boolean") out.touchVibration = raw.touchVibration;
   if (typeof raw.pixelated === "boolean") out.pixelated = raw.pixelated;
   if (typeof raw.hideStatus === "boolean") out.hideStatus = raw.hideStatus;

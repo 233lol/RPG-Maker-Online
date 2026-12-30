@@ -217,6 +217,11 @@ export const ja: Record<MessageKey, string> = {
   "Tip: when multiple tabs play the same game, usually only the last page that saved can sync directly. Download the cloud version before overwriting if you want a backup.":
     "ヒント: 複数のタブで同じゲームをプレイする場合、通常は最後に保存したページのみ直接同期できます。バックアップが必要な場合は、上書きする前にクラウドバージョンをダウンロードしてください。",
   "Fast button mode": "高速ボタンの動作",
+  "Floating center": "タッチ位置に追従",
+  "Fixed center": "中央固定",
+  "Joystick deadzone": "スティックのデッドゾーン",
+  "Joystick origin": "スティックの起点",
+  "Joystick sensitivity": "スティック感度",
   "Press and hold": "長押し",
   "Tap to toggle": "タップで切り替え",
   Toggle: "切替",

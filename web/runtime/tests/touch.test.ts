@@ -1,6 +1,13 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { TouchControls, dpadDirectionAt, joystickDirectionIds, joystickOrigin } from "../src/touch.ts";
+import {
+  TouchControls,
+  dpadDirectionAt,
+  joystickDeadzoneValue,
+  joystickDirectionIds,
+  joystickOrigin,
+  joystickSensitivityValue,
+} from "../src/touch.ts";
 import { normalizePrefs } from "../src/prefs.ts";
 
 function makeElement() {
@@ -178,6 +185,21 @@ test("joystickDirectionIds maps stick offsets to four or eight directions with a
   assert.deepEqual(joystickDirectionIds(-50, 50, 72), ["down", "left"]);
   // Near the cardinal axis with a slight diagonal component stays cardinal.
   assert.deepEqual(joystickDirectionIds(70, -12, 72), ["right"]);
+});
+
+test("joystick deadzone and sensitivity settings change direction thresholds", () => {
+  assert.equal(joystickDeadzoneValue("low"), 0.16);
+  assert.equal(joystickDeadzoneValue("medium"), 0.28);
+  assert.equal(joystickDeadzoneValue("high"), 0.42);
+  assert.equal(joystickSensitivityValue("low"), 0.8);
+  assert.equal(joystickSensitivityValue("medium"), 1);
+  assert.equal(joystickSensitivityValue("high"), 1.25);
+  assert.deepEqual(joystickDirectionIds(12, 0, 72), []);
+  assert.deepEqual(joystickDirectionIds(12, 0, 72, joystickDeadzoneValue("low")), ["right"]);
+  assert.deepEqual(joystickDirectionIds(17, 0, 72), []);
+  assert.deepEqual(joystickDirectionIds(17, 0, 72, 0.28, joystickSensitivityValue("high")), ["right"]);
+  assert.deepEqual(joystickDirectionIds(17, 0, 72, 0.28, joystickSensitivityValue("low")), []);
+  assert.deepEqual(joystickDirectionIds(30, 0, 72, joystickDeadzoneValue("high")), []);
 });
 
 test("dpadDirectionAt picks the dominant cardinal direction with a center deadzone", () => {
@@ -415,6 +437,15 @@ test("normalizePrefs validates touchFastMode and extra key toggle flag", () => {
       { code: 82, label: "PV" },
     ]
   );
+  assert.deepEqual(
+    normalizePrefs({
+      touchJoystickDeadzone: "high",
+      touchJoystickSensitivity: "low",
+      touchJoystickCenter: "fixed",
+    }),
+    { touchJoystickDeadzone: "high", touchJoystickSensitivity: "low", touchJoystickCenter: "fixed" }
+  );
+  assert.deepEqual(normalizePrefs({ touchJoystickDeadzone: "huge", touchJoystickSensitivity: "max", touchJoystickCenter: "middle" }), {});
 });
 
 test("pad mode toggles the joystick class and releases keys when switching back", () => {

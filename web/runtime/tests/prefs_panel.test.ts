@@ -128,4 +128,7 @@ test("prefs panel exposes the fast button mode setting", () => {
   const panel = fs.readFileSync(path.join(dir, "prefs_panel.ts"), "utf8");
   assert.match(panel, /data-field="touchFastMode"/);
   assert.match(panel, /Fast button mode/);
+  assert.match(panel, /data-field="touchJoystickDeadzone"/);
+  assert.match(panel, /data-field="touchJoystickSensitivity"/);
+  assert.match(panel, /data-field="touchJoystickCenter"/);
 });

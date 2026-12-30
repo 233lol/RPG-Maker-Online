@@ -11,6 +11,7 @@ import {
   type TouchButtonId,
   type TouchButtonSize,
   type TouchFastMode,
+  type TouchJoystickCenter,
   type TouchLayout,
   type TouchOpacity,
   type TouchPadMode,
@@ -341,6 +342,9 @@ export class PrefsPanel {
     const layoutVal = p.layout || "default";
     const padModeVal = p.touchPadMode === "joystick" ? "joystick" : "buttons";
     const fastModeVal = p.touchFastMode === "hold" ? "hold" : "toggle";
+    const joyDeadzoneVal = p.touchJoystickDeadzone || "medium";
+    const joySensitivityVal = p.touchJoystickSensitivity || "medium";
+    const joyCenterVal = p.touchJoystickCenter === "fixed" ? "fixed" : "floating";
     const scaleVal = p.touchScale || "medium";
     const opacityVal = p.touchOpacity || "normal";
     const touchVibrationVal = p.touchVibration !== false;
@@ -403,6 +407,26 @@ export class PrefsPanel {
         <select id="rmo-pref-pad-mode" data-field="touchPadMode">
           <option value="buttons"${padModeVal === "buttons" ? " selected" : ""}>${t("Four buttons")}</option>
           <option value="joystick"${padModeVal === "joystick" ? " selected" : ""}>${t("Virtual joystick")}</option>
+        </select>
+      </div>
+      <div class="row"><label for="rmo-pref-joy-origin">${t("Joystick origin")}</label>
+        <select id="rmo-pref-joy-origin" data-field="touchJoystickCenter">
+          <option value="floating"${joyCenterVal === "floating" ? " selected" : ""}>${t("Floating center")}</option>
+          <option value="fixed"${joyCenterVal === "fixed" ? " selected" : ""}>${t("Fixed center")}</option>
+        </select>
+      </div>
+      <div class="row"><label for="rmo-pref-joy-deadzone">${t("Joystick deadzone")}</label>
+        <select id="rmo-pref-joy-deadzone" data-field="touchJoystickDeadzone">
+          <option value="low"${joyDeadzoneVal === "low" ? " selected" : ""}>${t("Small (more sensitive)")}</option>
+          <option value="medium"${joyDeadzoneVal === "medium" ? " selected" : ""}>${t("Medium")}</option>
+          <option value="high"${joyDeadzoneVal === "high" ? " selected" : ""}>${t("Large (less drift)")}</option>
+        </select>
+      </div>
+      <div class="row"><label for="rmo-pref-joy-sensitivity">${t("Joystick sensitivity")}</label>
+        <select id="rmo-pref-joy-sensitivity" data-field="touchJoystickSensitivity">
+          <option value="low"${joySensitivityVal === "low" ? " selected" : ""}>${t("Low")}</option>
+          <option value="medium"${joySensitivityVal === "medium" ? " selected" : ""}>${t("Medium")}</option>
+          <option value="high"${joySensitivityVal === "high" ? " selected" : ""}>${t("High")}</option>
         </select>
       </div>
       <div class="row"><label for="rmo-pref-fast-mode">${t("Fast button mode")}</label>
@@ -778,6 +802,9 @@ export class PrefsPanel {
         touchOpacity: "normal",
         touchPadMode: "buttons",
         touchFastMode: "toggle",
+        touchJoystickDeadzone: "medium",
+        touchJoystickSensitivity: "medium",
+        touchJoystickCenter: "floating",
         touchVibration: true,
         pixelated: false,
         hideStatus: false,
@@ -866,6 +893,11 @@ export class PrefsPanel {
       const touchOpacity = (sel("touchOpacity") || "normal") as TouchOpacity;
       const touchPadMode = (sel("touchPadMode") === "joystick" ? "joystick" : "buttons") as TouchPadMode;
       const touchFastMode = (sel("touchFastMode") === "hold" ? "hold" : "toggle") as TouchFastMode;
+      const joyDeadzone = sel("touchJoystickDeadzone");
+      const touchJoystickDeadzone: GamepadDeadzone = joyDeadzone === "low" || joyDeadzone === "high" ? joyDeadzone : "medium";
+      const joySensitivity = sel("touchJoystickSensitivity");
+      const touchJoystickSensitivity: GamepadDeadzone = joySensitivity === "low" || joySensitivity === "high" ? joySensitivity : "medium";
+      const touchJoystickCenter = (sel("touchJoystickCenter") === "fixed" ? "fixed" : "floating") as TouchJoystickCenter;
       const touchVibration = !!modal.querySelector<HTMLInputElement>('input[data-field="touchVibration"]')?.checked;
       const pixelated = !!modal.querySelector<HTMLInputElement>('input[data-field="pixelated"]')?.checked;
       const hideStatus = !!modal.querySelector<HTMLInputElement>('input[data-field="hideStatus"]')?.checked;
@@ -921,6 +953,9 @@ export class PrefsPanel {
         touchOpacity,
         touchPadMode,
         touchFastMode,
+        touchJoystickDeadzone,
+        touchJoystickSensitivity,
+        touchJoystickCenter,
         touchVibration,
         pixelated,
         hideStatus,
