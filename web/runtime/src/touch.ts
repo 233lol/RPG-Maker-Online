@@ -522,6 +522,7 @@ export class TouchControls {
     const btn = this.layer.querySelector<HTMLButtonElement>('.tbtn[data-btn="fast"]');
     if (!btn) return;
     btn.classList.toggle("latched", this.fastLatched);
+    btn.setAttribute("aria-pressed", this.fastLatched ? "true" : "false");
     const small = btn.querySelector?.("small");
     if (small) small.textContent = this.fastMode === "hold" ? t("Hold") : t("Toggle");
   }
@@ -587,7 +588,10 @@ export class TouchControls {
       btn.className = "tbtn extra-key";
       btn.dataset.btn = "extra_" + key.code;
       btn.dataset.key = String(key.code);
-      if (key.toggle) btn.dataset.toggle = "1";
+      if (key.toggle) {
+        btn.dataset.toggle = "1";
+        btn.setAttribute("aria-pressed", "false");
+      }
       btn.textContent = key.label || `K${key.code}`;
       btn.setAttribute("aria-label", key.label || `K${key.code}`);
       this.wireTouchButton(btn);
@@ -754,6 +758,7 @@ export class TouchControls {
   private apply() {
     this.layer.classList.toggle("hidden", !this.visible);
     this.toggleBtn.classList.toggle("on", this.visible);
+    this.toggleBtn.setAttribute("aria-pressed", this.visible ? "true" : "false");
     this.onVisibility(this.visible);
   }
 
@@ -822,6 +827,7 @@ export class TouchControls {
     if (latched) {
       this.extraLatched.delete(btn);
       btn.classList.remove("latched");
+      btn.setAttribute("aria-pressed", "false");
       this.releaseKey(latched.kc);
       return;
     }
@@ -829,16 +835,15 @@ export class TouchControls {
     this.vibrate();
     this.extraLatched.set(btn, { kc });
     btn.classList.add("latched");
+    btn.setAttribute("aria-pressed", "true");
   }
 
   private releaseLatchedFor(btn: HTMLButtonElement) {
-    const latched = this.extraLatched.get(btn);
-    if (!latched) {
-      btn.classList.remove("latched");
-      return;
-    }
-    this.extraLatched.delete(btn);
     btn.classList.remove("latched");
+    if (btn.dataset.toggle === "1") btn.setAttribute("aria-pressed", "false");
+    const latched = this.extraLatched.get(btn);
+    if (!latched) return;
+    this.extraLatched.delete(btn);
     this.releaseKey(latched.kc);
   }
 
@@ -876,6 +881,7 @@ export class TouchControls {
     rec.btn = nextBtn;
     rec.kc = nextKc;
     nextBtn.classList.add("pressed");
+    this.vibrate();
   }
 
   private directionAtPoint(x: number, y: number): TouchButtonId | null {
@@ -1011,6 +1017,15 @@ export class TouchControls {
 
   private setStickKeys(keys: number[]) {
     const next = new Set(keys);
+    let changed = next.size !== this.stickKeys.size;
+    if (!changed) {
+      for (const kc of next) {
+        if (!this.stickKeys.has(kc)) {
+          changed = true;
+          break;
+        }
+      }
+    }
     for (const kc of this.stickKeys) {
       if (!next.has(kc)) this.releaseKey(kc);
     }
@@ -1018,6 +1033,7 @@ export class TouchControls {
       if (!this.stickKeys.has(kc)) this.acquireKey(kc);
     }
     this.stickKeys = next;
+    if (changed && next.size) this.vibrate();
   }
 
   private acquireKey(kc: number) {

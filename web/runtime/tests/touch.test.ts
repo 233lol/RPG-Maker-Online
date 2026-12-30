@@ -242,11 +242,14 @@ test("touch fast button latches in toggle mode and releases on blur/reset", () =
     const fast = makeElement();
     fast.dataset.btn = "fast";
     fast.dataset.key = "16";
+    const originalQS = env.layer.querySelector;
+    env.layer.querySelector = (sel: string) => (sel.includes('data-btn="fast"') ? fast : originalQS(sel));
     const pointer = (id: number) => ({ pointerId: id, preventDefault() {}, stopPropagation() {} });
     (touch as any).toggleFast(fast, pointer(1));
     assert.equal(events.filter((e) => e.type === "keydown" && e.keyCode === 16).length, 1);
     assert.equal((touch as any).fastLatched, true);
     assert.equal((touch as any).keyCounts.get(16), 1);
+    assert.equal(fast.getAttribute("aria-pressed"), "true");
     // Lifting the finger does not release the latched fast key.
     (touch as any).release(pointer(1));
     assert.equal(events.filter((e) => e.type === "keyup").length, 0);
@@ -400,18 +403,21 @@ test("extra keys marked toggle latch until tapped again and clear on blur", () =
     assert.equal(events.filter((e) => e.type === "keydown" && e.keyCode === 81).length, 1);
     assert.equal((touch as any).keyCounts.get(81), 1);
     assert.equal(extra.classList.contains("latched"), true);
+    assert.equal(extra.getAttribute("aria-pressed"), "true");
     // Normal pointer release does nothing for a latched extra key.
     (touch as any).release(pointer(1));
     assert.equal(events.filter((e) => e.type === "keyup").length, 0);
     (touch as any).toggleExtraKey(extra, pointer(2));
     assert.equal(events.filter((e) => e.type === "keyup" && e.keyCode === 81).length, 1);
     assert.equal(extra.classList.contains("latched"), false);
+    assert.equal(extra.getAttribute("aria-pressed"), "false");
     // Blur/releaseAll clears it like the fast latch.
     (touch as any).toggleExtraKey(extra, pointer(3));
     assert.equal(extra.classList.contains("latched"), true);
     (touch as any).releaseAll();
     assert.equal(events.filter((e) => e.type === "keyup" && e.keyCode === 81).length, 2);
     assert.equal(extra.classList.contains("latched"), false);
+    assert.equal(extra.getAttribute("aria-pressed"), "false");
     assert.equal((touch as any).keyCounts.size, 0);
   } finally {
     if (prevWindow === undefined) delete (globalThis as any).window;

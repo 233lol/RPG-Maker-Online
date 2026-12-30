@@ -315,10 +315,12 @@ async function main() {
     await up("shift", 26);
     assert.equal(await keyState(gp, 16), shift1, "fast latch holds Shift only when the game needs it");
     assert.ok(await btn("shift").evaluate((el) => el.classList.contains("latched")), "fast latch style");
+    assert.equal(await btn("shift").getAttribute("aria-pressed"), "true", "fast latch aria-pressed");
     await down("shift", 27);
     await up("shift", 27);
     assert.equal(await keyState(gp, 16), false, "second fast tap releases shift");
     assert.equal(await btn("shift").evaluate((el) => el.classList.contains("latched")), false, "fast latch style removed");
+    assert.equal(await btn("shift").getAttribute("aria-pressed"), "false", "fast latch aria-pressed cleared");
     console.log("  all 8 buttons map to Input state OK (fast latches)");
 
     // Multi-touch: hold a direction while tapping fast, then release one at a time.
@@ -439,8 +441,10 @@ async function main() {
     await touch.tap(ex, ey);
     assert.equal(await keyState(gp, 81), true, "tapping extra toggle key latches it");
     assert.equal(await extra.evaluate((el) => el.classList.contains("latched")), true, "extra latch style");
+    assert.equal(await extra.getAttribute("aria-pressed"), "true", "extra key aria-pressed");
     await touch.tap(ex, ey);
     assert.equal(await keyState(gp, 81), false, "second tap releases extra toggle key");
+    assert.equal(await extra.getAttribute("aria-pressed"), "false", "extra key aria-pressed cleared");
     await touch.tap(ex, ey);
     await gp.evaluate(() => window.dispatchEvent(new Event("blur")));
     assert.equal(await keyState(gp, 81), false, "blur clears latched extra key");
