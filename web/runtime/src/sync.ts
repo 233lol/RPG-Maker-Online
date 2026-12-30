@@ -198,6 +198,8 @@ export class Syncer {
   private retryDelay = 1000;
   private conflicts: ConflictInfo[] = [];
   private conflicted = new Set<string>();
+  private dirtyJournal = new Set<string>();
+  private dirtyJournalScheduled = false;
   private lazyNames = new Set<string>();
   private requestTimeoutMs = 30000;
   private listeners = new Set<(s: SyncSnapshot) => void>();
@@ -432,6 +434,7 @@ export class Syncer {
   /** Cancels one queued local save change and restores the last synced state. */
   cancelPending(name: string): boolean {
     if (!this.hasLocalChange(name) && !this.forceOps.has(name)) return false;
+    this.dirtyJournal.delete(name);
     this.removeJournal(name);
     this.forceOps.delete(name);
     const idx = this.conflicts.findIndex((c) => c.name === name);
@@ -471,7 +474,7 @@ export class Syncer {
     const conflict = this.conflicts.find((c) => c.name === name);
     if (conflict) conflict.local = this.vfs.files.get(name) ?? null;
     this.invalidateOps(name);
-    this.writeJournal(name);
+    this.queueJournal(name);
     if (this.state === "auth") {
       this.emit();
       return;
@@ -617,6 +620,7 @@ export class Syncer {
    */
   async discardPending(): Promise<void> {
     this.discarding = true;
+    this.dirtyJournal.clear();
     await this.enqueueJournal(async () => {
       try {
         const keys: string[] = [];
@@ -925,6 +929,7 @@ export class Syncer {
   }
 
   private removeJournal(name: string): Promise<void> {
+    this.dirtyJournal.delete(name);
     try {
       localStorage.removeItem(LS_PREFIX + name);
       localStorage.removeItem(LS_PENDING_IDB_PREFIX + name);
@@ -1125,6 +1130,30 @@ export class Syncer {
       this.timer = null;
       void this.run();
     }, delay);
+  }
+
+  /**
+   * Coalesces synchronous save-directory mutation bursts (notably MZ's
+   * rename/write/unlink backup dance) into one journal flush next microtask.
+   * Intermediate/transient names that are gone before the flush never reach
+   * localStorage or the sync queue.
+   */
+  private queueJournal(name: string) {
+    this.dirtyJournal.add(name);
+    if (this.dirtyJournalScheduled) return;
+    this.dirtyJournalScheduled = true;
+    const flush = () => {
+      this.dirtyJournalScheduled = false;
+      const names = Array.from(this.dirtyJournal);
+      this.dirtyJournal.clear();
+      for (const dirty of names) void this.writeJournal(dirty);
+    };
+    try {
+      if (typeof queueMicrotask === "function") queueMicrotask(flush);
+      else Promise.resolve().then(flush);
+    } catch {
+      flush();
+    }
   }
 
   private computePendingOp(name: string): Op | null {

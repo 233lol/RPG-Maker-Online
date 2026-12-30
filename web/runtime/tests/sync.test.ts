@@ -454,6 +454,27 @@ test("discardPending removes journaled save changes", async () => {
   assert.equal(store.size, 0);
 });
 
+test("synchronous save mutation bursts coalesce into one journal write", async () => {
+  const store = installLocalStorage();
+  const initial = [{ name: "slot.rmmzsave", version: 1, bytes: new Uint8Array([1]) }];
+  const vfs = new VirtualFS("/rpg", "/rpg/www", initial, () => null);
+  const syncer = new Syncer({ apiBase: "/_rmo/api" }, vfs, initial, []);
+  syncer.setPaused(true);
+  vfs.onLocalChange = (name) => syncer.markDirty(name);
+  // Mimic MZ StorageManager.saveToLocalFile in one synchronous turn.
+  vfs.rename("/rpg/www/save/slot.rmmzsave", "/rpg/www/save/slot.rmmzsave_");
+  vfs.writeFileBytes("/rpg/www/save/slot.rmmzsave", new Uint8Array([2]));
+  vfs.unlink("/rpg/www/save/slot.rmmzsave_");
+  // No synchronous journal write while the burst is still in progress.
+  assert.equal(Array.from(store.keys()).filter((k) => k.startsWith("__rmo_journal_v1__:")).length, 0);
+  await tick(0);
+  const journalKeys = Array.from(store.keys()).filter((k) => k.startsWith("__rmo_journal_v1__:"));
+  assert.deepEqual(journalKeys, ["__rmo_journal_v1__:slot.rmmzsave"]);
+  const journal = JSON.parse(store.get(journalKeys[0])!);
+  assert.equal(journal.name, "slot.rmmzsave");
+  assert.deepEqual(Array.from(Buffer.from(journal.data, "base64")), [2]);
+});
+
 test("transient MZ backup save sequences leave no journal entries after sync", async () => {
   const store = installLocalStorage();
   (globalThis as any).fetch = async () => fakeResponse(200, { version: 2 });

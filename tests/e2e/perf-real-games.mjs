@@ -70,6 +70,85 @@ function fail(msg) {
   process.exit(1);
 }
 
+async function installScenePerfHarness(page) {
+  await page.evaluate(() => {
+    const perf = {
+      sceneStarted(scene = SceneManager._scene) {
+        if (!scene) return false;
+        if (typeof scene.isStarted === "function") return scene.isStarted();
+        return !!(SceneManager.isCurrentSceneStarted && SceneManager.isCurrentSceneStarted());
+      },
+      mapReady(mapId) {
+        const scene = SceneManager._scene;
+        if (!scene || scene.constructor?.name !== "Scene_Map") return false;
+        if (!this.sceneStarted(scene)) return false;
+        if (!$gameMap || typeof $gameMap.mapId !== "function" || $gameMap.mapId() !== mapId) return false;
+        if (!$dataMap || !Array.isArray($dataMap.data) || $dataMap.data.length === 0) return false;
+        return !!scene._spriteset || (scene.children || []).some((c) => c?.constructor?.name === "Spriteset_Map");
+      },
+      mapIdle(mapId) {
+        if (!this.mapReady(mapId)) return false;
+        const scene = SceneManager._scene;
+        return typeof scene.isBusy === "function" ? !scene.isBusy() : true;
+      },
+      sceneReady(name) {
+        const scene = SceneManager._scene;
+        if (!scene || scene.constructor?.name !== name) return false;
+        if (!this.sceneStarted(scene)) return false;
+        return (scene.children?.length || 0) > 0;
+      },
+      waitUntil(predicate, timeoutMs, label) {
+        return new Promise((resolve, reject) => {
+          const deadline = performance.now() + timeoutMs;
+          let done = false;
+          const step = () => {
+            if (done) return;
+            let ok;
+            try {
+              ok = !!predicate();
+            } catch (error) {
+              done = true;
+              reject(error);
+              return;
+            }
+            if (ok) {
+              requestAnimationFrame(() => {
+                if (done) return;
+                done = true;
+                resolve(performance.now());
+              });
+              return;
+            }
+            if (performance.now() >= deadline) {
+              done = true;
+              reject(new Error(`${label || "wait"} timeout after ${timeoutMs}ms`));
+              return;
+            }
+            requestAnimationFrame(step);
+          };
+          requestAnimationFrame(step);
+        });
+      },
+    };
+    window.__rmoPerf = perf;
+  });
+}
+
+async function errorOverlayText(page) {
+  return page.evaluate(() => {
+    const ids = ["errorPrinter", "errorName", "errorMessage", "errorTrace"];
+    return ids
+      .map((id) => document.getElementById(id)?.textContent?.trim() || "")
+      .filter(Boolean)
+      .join(" | ");
+  });
+}
+
+async function assertNoErrorOverlay(page, label) {
+  const overlay = await errorOverlayText(page);
+  if (overlay) throw new Error(`${label} error overlay: ${overlay}`);
+}
+
 for (const id of ["gamedev-the-beginning", "hitori"]) {
   if (!fs.existsSync(path.join(gamesDir, id, "index.html"))) {
     fail(`missing ${id} in ${gamesDir}; run: node scripts/fetch-test-games.mjs`);
@@ -347,6 +426,169 @@ async function main() {
           details: "64 KiB 存档；含本地 VFS 写入与服务器确认",
         })
       );
+
+      // ---------- Scene loading: new game, map transfer and menu/save/load scenes ----------
+      await installScenePerfHarness(session.page);
+      await session.page.waitForTimeout(300);
+
+      const newGame = await session.page.evaluate(async () => {
+        const perf = window.__rmoPerf;
+        const scene = SceneManager._scene;
+        if (scene && scene._pressStart) scene._pressStart = false;
+        if (scene && scene._commandWindow) {
+          try {
+            scene._commandWindow.open();
+            scene._commandWindow.activate();
+          } catch {
+            // ignore plugin-specific title windows
+          }
+        }
+        const startMapId = $dataSystem.startMapId;
+        const t0 = performance.now();
+        if (scene && typeof scene.commandNewGame === "function") scene.commandNewGame();
+        else {
+          DataManager.setupNewGame();
+          SceneManager.goto(Scene_Map);
+        }
+        await perf.waitUntil(() => perf.mapReady(startMapId), 30000, "new game map");
+        const ms = performance.now() - t0;
+        return {
+          ms,
+          mapId: $gameMap.mapId(),
+          mapName: $dataMapInfos?.[$gameMap.mapId()]?.name || "",
+        };
+      });
+      await assertNoErrorOverlay(session.page, `${game.engine} new game`);
+      results.push(
+        makeResult({
+          id: `newgame-${game.engine}`,
+          component: `真实游戏 ${game.engine.toUpperCase()}`,
+          title: "标题 → 新游戏地图场景就绪",
+          samples: [newGame.ms],
+          budgetMs: game.engine === "mv" ? 8000 : 15000,
+          details: `目标地图 ${newGame.mapName} (#${newGame.mapId})；含标题淡出与地图/图块资源加载`,
+        })
+      );
+      await session.page.waitForTimeout(1800);
+
+      const mapTargets = await session.page.evaluate(() => {
+        const current = $gameMap.mapId();
+        const targets = [];
+        for (let i = 1; i < $dataMapInfos.length; i++) {
+          const info = $dataMapInfos[i];
+          if (!info || !info.name || i === current) continue;
+          if (/(end\s*screen|credit|game\s*over|title|control)/i.test(info.name)) continue;
+          targets.push({ id: i, name: info.name });
+        }
+        return targets;
+      });
+      if (mapTargets.length === 0) {
+        throw new Error(`${game.engine} has no target map for scene loading test`);
+      }
+      const mapPlan = [];
+      for (let i = 0; i < SAMPLES; i++) mapPlan.push(mapTargets[i % mapTargets.length]);
+      const mapSamples = [];
+      const mapDetails = [];
+      for (const target of mapPlan) {
+        const moved = await session.page.evaluate(
+          async ({ targetId }) => {
+            const perf = window.__rmoPerf;
+            const t0 = performance.now();
+            $gamePlayer.reserveTransfer(targetId, 1, 1, 2, 2);
+            await perf.waitUntil(() => perf.mapReady(targetId), 20000, `map ${targetId}`);
+            const ms = performance.now() - t0;
+            const mapId = $gameMap.mapId();
+            return {
+              ms,
+              mapId,
+              mapName: $dataMapInfos?.[mapId]?.name || "",
+              width: $dataMap?.width || 0,
+              height: $dataMap?.height || 0,
+              events: $dataMap?.events?.length || 0,
+            };
+          },
+          { targetId: target.id }
+        );
+        await assertNoErrorOverlay(session.page, `${game.engine} map transfer ${target.id}`);
+        mapDetails.push(`${moved.mapName} (#${moved.mapId}, ${moved.width}×${moved.height}, 事件 ${moved.events})`);
+        mapSamples.push(moved.ms);
+        // Wait for the map scene to settle outside the measured window.
+        await session.page.evaluate(async (mapId) => {
+          await window.__rmoPerf.waitUntil(() => window.__rmoPerf.mapIdle(mapId), 15000, `map ${mapId} idle`);
+        }, target.id);
+        // Let MZ autosave / cloud sync settle outside the measured window.
+        await session.page.waitForTimeout(200);
+        await session.page
+          .waitForFunction(
+            () => {
+              const s = window.__RMO__?.status();
+              return !s || (s.state === "synced" && s.pending === 0);
+            },
+            null,
+            { timeout: 15000 }
+          )
+          .catch(() => {});
+      }
+      results.push(
+        makeResult({
+          id: `map-${game.engine}`,
+          component: `真实游戏 ${game.engine.toUpperCase()}`,
+          title: "地图切换场景就绪（无淡入淡出）",
+          samples: mapSamples,
+          budgetMs: 5000,
+          details: `目标地图：${mapDetails.join("；")}`,
+        })
+      );
+
+      for (const sceneName of ["Scene_Menu", "Scene_Save", "Scene_Load"]) {
+        const samples = await session.page.evaluate(
+          async ({ name, count }) => {
+            const perf = window.__rmoPerf;
+            const Ctor = window[name];
+            if (typeof Ctor !== "function") throw new Error(`missing ${name}`);
+            if (!$gameMap) throw new Error("no active game map");
+            const times = [];
+            for (let i = 0; i < count + 2; i++) {
+              if (!$gameMap) throw new Error("no active game map");
+              const mapId = $gameMap.mapId();
+              if (!perf.mapIdle(mapId)) {
+                await perf.waitUntil(() => perf.mapIdle(mapId), 15000, `${name} map idle`);
+              }
+              const t0 = performance.now();
+              SceneManager.push(Ctor);
+              await perf.waitUntil(() => perf.sceneReady(name), 10000, name);
+              const ms = performance.now() - t0;
+              if (i >= 2) times.push(ms);
+              SceneManager.pop();
+              await perf.waitUntil(() => perf.mapIdle(mapId), 15000, `${name} return to map`);
+            }
+            return times;
+          },
+          { name: sceneName, count: SAMPLES }
+        );
+        await assertNoErrorOverlay(session.page, `${game.engine} ${sceneName}`);
+        results.push(
+          makeResult({
+            id: `${sceneName.toLowerCase()}-${game.engine}`,
+            component: `真实游戏 ${game.engine.toUpperCase()}`,
+            title: `${sceneName} 场景加载`,
+            samples,
+            budgetMs: 3000,
+            details: "从地图打开并完成场景就绪；含插件定制场景初始化",
+          })
+        );
+      }
+      await session.page.waitForTimeout(200);
+      await session.page
+        .waitForFunction(
+          () => {
+            const s = window.__RMO__?.status();
+            return !s || (s.state === "synced" && s.pending === 0);
+          },
+          null,
+          { timeout: 15000 }
+        )
+        .catch(() => {});
     }
     await context.close();
   }
@@ -391,7 +633,7 @@ async function main() {
     }
     console.log("");
     console.log(
-      "冷启动从新页面导航到 Scene_Title 就绪计时；资源读取与存档同步先预热 2 次再采样，使用真实游戏资源（含 MZ 加密资源）与真实引擎 StorageManager。"
+      "冷启动从新页面导航到 Scene_Title 就绪计时；资源读取、Scene_Menu/Save/Load 与存档同步先预热 2 次再采样；新游戏与地图切换走真实引擎场景流转，地图切换关闭淡入淡出并在下一项前等待地图空闲/自动存档同步完成。"
     );
     console.log(
       `结果：${results.length - failed.length}/${results.length} 通过` +

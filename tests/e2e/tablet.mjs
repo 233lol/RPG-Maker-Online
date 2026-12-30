@@ -155,11 +155,14 @@ async function main() {
       null,
       { timeout: 25000 }
     );
-    // The bundled cheat plugin is injected on load; wait until its idle layer
-    // has been marked click-through so pointer hit-testing is representative.
-    await gp.waitForFunction(() => !!document.querySelector('#app[data-rmo-cheat-idle="1"]'), null, { timeout: 15000 });
     await gp.waitForFunction(() => SceneManager._scene?.constructor?.name === "Scene_Title", null, { timeout: 60000 });
     await gp.waitForTimeout(500);
+    // The bundled cheat plugin loads on demand; trigger it once with Ctrl+C and
+    // close it so the idle click-through layer exists for pointer hit-testing.
+    await gp.keyboard.press("Control+c");
+    await gp.waitForSelector("#cheat-modal", { state: "visible", timeout: 20000 });
+    await gp.locator("#cheat-modal .cheat-window-action--close").tap();
+    await gp.waitForFunction(() => !!document.querySelector('#app[data-rmo-cheat-idle="1"]'), null, { timeout: 10000 });
     // Keep the title command window idle during low-level Input mapping checks;
     // the dedicated title-touch test reopens/activates it before pressing A.
     await gp.evaluate(() => {

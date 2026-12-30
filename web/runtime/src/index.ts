@@ -17,7 +17,6 @@ import { installAssetUrlRewrite } from "./url_base";
 import {
   cheatDiagnostics,
   installCheatInputGuard,
-  isCheatMenuAvailable,
   isCheatMenuOpen,
   isCheatMenuReady,
   openCheatMenu,
@@ -391,12 +390,40 @@ function installRecoveryStartGate(ready: Promise<void>) {
   };
   try {
     const scheduleWarm = () => {
+      const titleStarted = () => {
+        try {
+          const sm: any = (window as any).SceneManager;
+          const scene = sm && sm._scene;
+          if (!scene || scene.constructor?.name !== "Scene_Title") return false;
+          if (typeof scene.isStarted === "function") return !!scene.isStarted();
+          return !!(sm.isCurrentSceneStarted && sm.isCurrentSceneStarted());
+        } catch {
+          return false;
+        }
+      };
+      const startIdleWarm = () => {
+        try {
+          const ric = (window as any).requestIdleCallback;
+          if (typeof ric === "function") ric(() => warmAssets(), { timeout: 2000 });
+          else window.setTimeout(warmAssets, 300);
+        } catch {
+          window.setTimeout(warmAssets, 300);
+        }
+      };
+      // Wait until the title scene has actually started before warming extra
+      // files so the prefetch does not compete with first-screen/resource loads.
+      let attempts = 0;
+      const waitTitle = () => {
+        if (titleStarted() || attempts++ >= 30) {
+          startIdleWarm();
+          return;
+        }
+        window.setTimeout(waitTitle, 500);
+      };
       try {
-        const ric = (window as any).requestIdleCallback;
-        if (typeof ric === "function") ric(() => warmAssets(), { timeout: 2000 });
-        else window.setTimeout(warmAssets, 300);
+        waitTitle();
       } catch {
-        window.setTimeout(warmAssets, 300);
+        startIdleWarm();
       }
     };
     if (document.readyState === "complete") scheduleWarm();
@@ -555,6 +582,8 @@ function installRecoveryStartGate(ready: Promise<void>) {
   const gamepad = new GamepadController();
   let prefsPanel: PrefsPanel | null = null;
   let prefsLauncher: PrefsLauncher | null = null;
+  let requestCheatLoad = () => {};
+  let openCheatFromPanel = () => {};
   let lastGamepadCount = 0;
   gamepad.onGamepadChange = (count) => {
     if (count > lastGamepadCount) ui?.notify(t("Gamepad connected"));
@@ -616,6 +645,9 @@ function installRecoveryStartGate(ready: Promise<void>) {
     return state;
   };
   const initPrefsPanel = (openImmediately = false) => {
+    // Opening/initializing the settings panel is also the point where the
+    // bundled cheat FAB may be needed; load the cheat bundle on demand.
+    if (boot.cheat) requestCheatLoad();
     if (prefsLauncher) {
       const launcher = prefsLauncher;
       prefsLauncher = null;
@@ -633,19 +665,7 @@ function installRecoveryStartGate(ready: Promise<void>) {
         confirm: (title, message, confirmLabel, cancelLabel, danger) =>
           ui ? ui.confirmChoice(title, message, confirmLabel, cancelLabel, danger) : Promise.resolve(window.confirm(message)),
         notify: (message) => ui?.notify(message),
-        onOpenCheat: () => {
-          const ok = openCheatMenu(window as any);
-          if (!ok) {
-            reportEvent("warn", "cheat open failed: " + cheatDiagnostics(window));
-            ui?.notify(t("Built-in cheat menu is unavailable; it may be disabled for this game."));
-          } else {
-            window.setTimeout(() => {
-              if (!isCheatMenuOpen(window as any)) {
-                reportEvent("warn", "cheat open requested but modal not visible: " + cheatDiagnostics(window));
-              }
-            }, 500);
-          }
-        },
+        onOpenCheat: () => openCheatFromPanel(),
         onReturnToManager: () => quit(),
         onEditTouchLayout: () => {
           ui?.touch.beginEdit();
@@ -959,8 +979,9 @@ function installRecoveryStartGate(ready: Promise<void>) {
     }
   });
 
-  // ---------- Load bundled cheat UI after the game has finished loading ----------
+  // ---------- Load bundled cheat UI on demand ----------
   let cheatLoadRequested = false;
+  let startCheatWatcher: (() => void) | null = null;
   const loadCheat = () => {
     if (!boot.cheat || cheatLoadRequested) return;
     if ((window as any).__CHEAT_APPLIED__ || (window as any).__RPG_CHEAT_UI_PATCH_LOADING__) return;
@@ -988,6 +1009,7 @@ function installRecoveryStartGate(ready: Promise<void>) {
         cheatLoadRequested = false;
       };
       (document.body || document.head || document.documentElement).appendChild(s);
+      startCheatWatcher?.();
       window.setTimeout(() => {
         if (!(window as any).__CHEAT_APPLIED__) {
           reportEvent("warn", "cheat loader did not apply: " + cheatDiagnostics(window));
@@ -999,13 +1021,33 @@ function installRecoveryStartGate(ready: Promise<void>) {
       reportEvent("error", "Failed to start cheat UI: " + (e && e.message ? e.message : String(e)));
     }
   };
-  if (boot.cheat) {
-    if (document.readyState === "complete") loadCheat();
-    else {
-      window.addEventListener("load", loadCheat, { once: true });
-      window.setTimeout(loadCheat, 2500);
+  requestCheatLoad = loadCheat;
+
+  const openCheatWhenReady = (attempt = 0) => {
+    loadCheat();
+    if (isCheatMenuReady(window as any)) {
+      const ok = openCheatMenu(window as any);
+      if (!ok) {
+        reportEvent("warn", "cheat open failed: " + cheatDiagnostics(window));
+        ui?.notify(t("Built-in cheat menu is unavailable; it may be disabled for this game."));
+        return;
+      }
+      window.setTimeout(() => {
+        if (!isCheatMenuOpen(window as any)) {
+          reportEvent("warn", "cheat open requested but modal not visible: " + cheatDiagnostics(window));
+        }
+      }, 500);
+      return;
     }
-  }
+    if (attempt < 200) {
+      window.setTimeout(() => openCheatWhenReady(attempt + 1), 100);
+      return;
+    }
+    const diag = cheatDiagnostics(window);
+    reportEvent("warn", "cheat open timed out waiting for cheat UI: " + diag);
+    ui?.notify(t("Built-in cheat menu is unavailable; it may be disabled for this game."));
+  };
+  openCheatFromPanel = () => openCheatWhenReady(0);
 
   if (boot.cheat) {
     // ---------- Cheat UI shortcuts while an off-screen input keeps focus ----------
@@ -1015,7 +1057,7 @@ function installRecoveryStartGate(ready: Promise<void>) {
     let pendingCheatShortcut: number | null = null;
     const completeCheatShortcut = (attempt: number) => {
       if (!isCheatMenuReady(window as any)) {
-        if (attempt < 50) {
+        if (attempt < 200) {
           pendingCheatShortcut = window.setTimeout(() => {
             pendingCheatShortcut = null;
             completeCheatShortcut(attempt + 1);
@@ -1043,12 +1085,11 @@ function installRecoveryStartGate(ready: Promise<void>) {
         if (String(ev.key || "").toLowerCase() !== "c" && ev.keyCode !== 67) return;
         const t = ev.target as HTMLElement | null;
         if (t && (t.tagName === "INPUT" || t.tagName === "TEXTAREA" || t.tagName === "SELECT" || t.isContentEditable)) return;
-        if (!isCheatMenuAvailable(window as any)) return;
         ev.preventDefault();
         ev.stopImmediatePropagation();
-        // The loader sets __CHEAT_APPLIED__ before its Vue app/controller has
-        // mounted (notably during slow real-game boot sequences). Queue the
-        // shortcut briefly so an early Ctrl+C opens the menu once it is ready.
+        // Load the bundle on first use; the loader sets __CHEAT_APPLIED__ before
+        // its Vue app/controller has mounted, so queue the shortcut briefly.
+        loadCheat();
         if (isCheatMenuReady(window as any)) {
           if (pendingCheatShortcut !== null) {
             window.clearTimeout(pendingCheatShortcut);
@@ -1205,7 +1246,7 @@ function installRecoveryStartGate(ready: Promise<void>) {
         cheatIdlePoll();
       }
     });
-    cheatIdlePoll();
+    startCheatWatcher = () => cheatIdlePoll();
   }
 
   // ---------- error reporting ----------

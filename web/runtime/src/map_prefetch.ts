@@ -233,6 +233,56 @@ export class MapPrefetcher {
 export function installMapPrefetch(win: any = typeof window !== "undefined" ? window : null): boolean {
   if (!win || win.__rmoMapPrefetchHooked) return false;
   win.__rmoMapPrefetchHooked = true;
+  let prefetcher: MapPrefetcher | null = null;
+
+  const scheduleStartMapPrefetch = (active: MapPrefetcher | null) => {
+    if (!active || !win.document || typeof win.setTimeout !== "function") return;
+    let attempts = 0;
+    const tryPrefetch = (): boolean => {
+      try {
+        const sm = win.SceneManager;
+        const scene = sm && sm._scene;
+        if (!scene || scene.constructor?.name !== "Scene_Title") return false;
+        const started =
+          typeof scene.isStarted === "function" ? scene.isStarted() : !!(sm.isCurrentSceneStarted && sm.isCurrentSceneStarted());
+        if (!started) return false;
+        const startMapId = Number(win.$dataSystem && win.$dataSystem.startMapId);
+        if (Number.isFinite(startMapId) && startMapId > 0) {
+          const run = () => {
+            try {
+              const current = sm && sm._scene;
+              if (!current || current.constructor?.name !== "Scene_Title") return;
+              active.reserve(startMapId);
+            } catch {
+              /* ignore */
+            }
+          };
+          if (typeof win.requestIdleCallback === "function") {
+            win.requestIdleCallback(run, { timeout: 2500 });
+          } else {
+            win.setTimeout(run, 1500);
+          }
+        }
+        return true;
+      } catch {
+        return false;
+      }
+    };
+    const tick = () => {
+      if (tryPrefetch()) return;
+      if (attempts++ >= 60) return;
+      try {
+        win.setTimeout(tick, 500);
+      } catch {
+        /* ignore */
+      }
+    };
+    try {
+      win.setTimeout(tick, 150);
+    } catch {
+      /* ignore */
+    }
+  };
 
   const patch = (): boolean => {
     try {
@@ -240,11 +290,11 @@ export function installMapPrefetch(win: any = typeof window !== "undefined" ? wi
       const proto = GamePlayer && GamePlayer.prototype;
       if (!proto || typeof proto.reserveTransfer !== "function") return false;
       if (proto.reserveTransfer.__rmoMapPrefetchWrapped) return true;
-      const prefetcher = new MapPrefetcher(win);
+      prefetcher = new MapPrefetcher(win);
       const original = proto.reserveTransfer;
       const wrapped = function (this: any, mapId: any, ...rest: any[]) {
         try {
-          prefetcher.reserve(mapId);
+          prefetcher?.reserve(mapId);
         } catch {
           /* prefetch must never affect the game */
         }
@@ -258,10 +308,16 @@ export function installMapPrefetch(win: any = typeof window !== "undefined" ? wi
     }
   };
 
-  if (patch()) return true;
+  if (patch()) {
+    scheduleStartMapPrefetch(prefetcher);
+    return true;
+  }
   let retries = 0;
   const retry = () => {
-    if (patch()) return;
+    if (patch()) {
+      scheduleStartMapPrefetch(prefetcher);
+      return;
+    }
     if (retries++ >= 20) return;
     try {
       (win.setTimeout ? win.setTimeout.bind(win) : setTimeout)(retry, 250);

@@ -108,6 +108,47 @@ test("installMapPrefetch warms the reserved target map during transfer", async (
   assert.equal(fetched.length, 1);
 });
 
+test("installMapPrefetch pre-warms the start map once Scene_Title is ready", async () => {
+  const fetched: string[] = [];
+  const images: string[] = [];
+  class FakeImage {
+    decoding = "";
+    set src(value: string) {
+      images.push(value);
+    }
+  }
+  function FakeGamePlayer() {}
+  FakeGamePlayer.prototype.reserveTransfer = function (this: any, mapId: number) {
+    return mapId;
+  };
+  class Scene_Title {
+    isStarted() {
+      return true;
+    }
+  }
+  const win: any = {
+    document: {},
+    SceneManager: { _scene: new Scene_Title() },
+    $dataSystem: { startMapId: 5 },
+    $dataTilesets: { 2: { tilesetNames: ["A1"] } },
+    AudioManager: { audioFileExt: () => ".ogg" },
+    Game_Player: FakeGamePlayer,
+    Image: FakeImage,
+    fetch: (url: string) => {
+      fetched.push(url);
+      return Promise.resolve({ ok: true, json: () => Promise.resolve({ tilesetId: 2 }) });
+    },
+    setTimeout: (fn: () => void) => {
+      fn();
+      return 1;
+    },
+  };
+  installMapPrefetch(win);
+  await new Promise((r) => setTimeout(r, 0));
+  assert.deepEqual(fetched, ["data/Map005.json"]);
+  assert.deepEqual(images, ["img/tilesets/A1.png"]);
+});
+
 test("installMapPrefetch skips plain image/audio prefetch for encrypted games", async () => {
   const fetched: string[] = [];
   const images: string[] = [];

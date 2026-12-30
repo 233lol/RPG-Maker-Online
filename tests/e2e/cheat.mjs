@@ -1,6 +1,6 @@
 // Verifies that the bundled Cheat UI (embedded from third_party/cheat-ui) is
-// automatically injected into real MV/MZ games, served from the binary, opens
-// with Ctrl+C, and does not write anything into the original game folders.
+// loaded on demand, opens with Ctrl+C, and does not write anything into the
+// original game folders.
 import fs from "node:fs";
 import path from "node:path";
 import assert from "node:assert/strict";
@@ -48,6 +48,20 @@ async function main() {
       null,
       { timeout: 30000 }
     );
+    const lazy = await page.evaluate(() => ({
+      applied: window.__CHEAT_APPLIED__ === true,
+      hasApp: !!document.getElementById("app"),
+      links: document.querySelectorAll('link[href*="cheat/"]').length,
+      scripts: [...document.scripts].filter((s) => (s.getAttribute("src") || "").includes("cheat/")).length,
+    }));
+    console.log("  before trigger:", JSON.stringify(lazy));
+    assert.equal(lazy.applied, false, "cheat bundle stays unloaded until requested");
+    assert.equal(lazy.hasApp, false, "#app not created before cheat UI is requested");
+    assert.equal(lazy.links, 0, "no cheat stylesheets injected before request");
+    assert.equal(lazy.scripts, 0, "no cheat script tags injected before request");
+
+    // Ctrl+C loads the on-demand cheat UI and opens it via a real keyboard event.
+    await page.keyboard.press("Control+c");
     await page.waitForFunction(
       () => window.__CHEAT_APPLIED__ === true && !!document.querySelector('link[href*="cheat/css/main.css"]'),
       null,
@@ -57,7 +71,10 @@ async function main() {
     // mounts #app. Wait for the mounted application (and its controller)
     // instead of a fixed delay so slow real-game boot sequences do not race.
     await page.waitForFunction(() => !!document.querySelector("#app .v-application"), null, { timeout: 20000 });
-    await page.waitForTimeout(500);
+    await page
+      .waitForFunction(() => !!document.querySelector("#cheat-modal, .cheat-window, .v-overlay--active"), null, { timeout: 10000 })
+      .catch(() => {});
+    await page.waitForTimeout(400);
 
     const state = await page.evaluate(() => {
       const app = document.getElementById("app");
@@ -110,20 +127,6 @@ async function main() {
     );
     assert.equal(state.rmo, true, "RMO runtime still active");
 
-    // While the cheat window is closed its full-screen #app layer must not
-    // swallow clicks / touches meant for the game canvas or touch gamepad.
-    const hitClosed = await page.evaluate(() => {
-      const el = document.elementFromPoint(innerWidth / 2, innerHeight / 2);
-      const app = document.getElementById("app");
-      return { inCheatApp: !!el?.closest("#app"), tag: el?.tagName || "", idle: app?.getAttribute("data-rmo-cheat-idle") || "" };
-    });
-    console.log("  pointer target while closed:", JSON.stringify(hitClosed));
-    assert.equal(hitClosed.inCheatApp, false, "closed cheat UI must not block pointer events to the game");
-    assert.equal(hitClosed.idle, "1", "idle cheat layer marked pointer-events:none");
-
-    // Ctrl+C toggles the cheat window open via a real keyboard event.
-    await page.keyboard.press("Control+c");
-    await page.waitForTimeout(900);
     const hitOpen = await page.evaluate(() => {
       const el = document.elementFromPoint(innerWidth / 2, innerHeight / 2);
       const app = document.getElementById("app");
@@ -168,6 +171,16 @@ async function main() {
     });
     console.log("  after second Ctrl+C, visible text:", JSON.stringify(closedText.slice(0, 80)));
     await page.waitForFunction(() => document.getElementById("app")?.getAttribute("data-rmo-cheat-idle") === "1", null, { timeout: 5000 });
+    // While the cheat window is closed its full-screen #app layer must not
+    // swallow clicks / touches meant for the game canvas or touch gamepad.
+    const hitClosed = await page.evaluate(() => {
+      const el = document.elementFromPoint(innerWidth / 2, innerHeight / 2);
+      const app = document.getElementById("app");
+      return { inCheatApp: !!el?.closest("#app"), tag: el?.tagName || "", idle: app?.getAttribute("data-rmo-cheat-idle") || "" };
+    });
+    console.log("  pointer target while closed:", JSON.stringify(hitClosed));
+    assert.equal(hitClosed.inCheatApp, false, "closed cheat UI must not block pointer events to the game");
+    assert.equal(hitClosed.idle, "1", "idle cheat layer marked pointer-events:none");
     const hitClosedAgain = await page.evaluate(() => !!document.elementFromPoint(innerWidth / 2, innerHeight / 2)?.closest("#app"));
     assert.equal(hitClosedAgain, false, "pointer events return to the game after closing cheat UI");
 

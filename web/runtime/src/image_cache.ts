@@ -35,6 +35,11 @@ export function defaultImageCacheLimits(deviceMemory?: number, saveData?: boolea
     } else if (mem <= 4) {
       maxPixels = 10_000_000;
       maxEntries = 256;
+    } else if (mem >= 8) {
+      // Large MZ titles (1920x1080) reuse dozens of shared tilesets/characters
+      // across transfer clears; keep more of them before evicting.
+      maxPixels = 24_000_000;
+      maxEntries = 512;
     }
   }
   if (saveData) {

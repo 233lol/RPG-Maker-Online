@@ -171,7 +171,7 @@ func (a *App) handleGameEnter(w http.ResponseWriter, r *http.Request, g Game, ba
 }
 
 // serveInjectedIndex injects runtime scripts into index.html; the runtime
-// itself loads the cheat UI entry when the boot payload enables it.
+// loads the cheat UI entry on demand when the boot payload enables it.
 func (a *App) serveInjectedIndex(w http.ResponseWriter, r *http.Request, g Game, u User, base string) {
 	gfs, err := a.gameStorageFor(g)
 	if err != nil {
@@ -232,8 +232,8 @@ func (a *App) serveInjectedIndex(w http.ResponseWriter, r *http.Request, g Game,
 
 	// Boot data is fetched by a separate, ETag-validated script so the index
 	// response stays small and reloads can reuse the cached save snapshot.
-	// The runtime itself loads the cheat entry on window load when the boot
-	// payload enables it, avoiding inline scripts in the game HTML.
+	// The runtime loads the cheat entry on demand (Ctrl+C or settings panel) so
+	// the game page carries no inline scripts and pays no cheat UI startup cost.
 	inject := bootScriptTagFor(base) + runtimeScriptTagFor(base)
 	out := []byte(injectGameHTML(raw, inject))
 	if base != "" || assetVersion != "" {

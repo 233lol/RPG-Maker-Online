@@ -32,7 +32,7 @@ node tests/e2e/fresh-ui.mjs         # 全新实例：初始化 → 扫描登记 
 node tests/e2e/tablet.mjs           # 平板回归：768/1024 响应式布局 + 触屏虚拟手柄按键/多指/切换（默认 8090）
 node tests/e2e/runtime-ui.mjs       # 运行时 UI 回归：设置状态/调试键/触屏布局拖拽/同步暂停/沉浸按钮恢复/重置（默认 8090）
 node tests/e2e/features.mjs         # 原目录存档导入、槽位/摘要解析、PWA 离线外壳（默认 8090，会清空测试账号存档！）
-node tests/e2e/cheat.mjs            # 内置作弊 UI：自动注入、Ctrl+C 开关、嵌入资源、原目录未修改（默认 8090）
+node tests/e2e/cheat.mjs            # 内置作弊 UI：按需加载（Ctrl+C 首次触发）、嵌入资源、原目录未修改（默认 8090）
 node tests/e2e/compat.mjs           # 单游戏运行配置：禁用内置作弊 UI 不注入、禁用存档显示提示并拒绝引擎存档
 node tests/e2e/snapshots.mjs        # 存档快照、用户配额、自助修改密码 UI 回归（默认 8090，建议独立测试库）
 node tests/e2e/reviews-announcements.mjs  # 评价提交/修改/管理员删除、游戏库标签筛选与评分、公告发布/关闭/编辑重显/停用/删除、管理概览（默认 8090）
@@ -40,7 +40,7 @@ node tests/e2e/ui-shots.mjs         # 可选：截取管理器各页面用于目
 node tests/e2e/api-fixtures.mjs     # 自包含 API 回归：用 tests/fixtures/games.mjs 生成合成 MV/MZ 夹具并自启服务，无需真实游戏或浏览器（含管理概览磁盘状态与存储密钥指纹）
 node tests/e2e/browser-fixtures.mjs # 自包含浏览器 E2E：用合成夹具验证初始化、扫描登记、详情页分页/跨页勾选、游戏管理/概览/存储页、路径模式游戏运行、设置/全局默认/预设导出、插件存储同步、并行 worker_threads 虚拟 fs 与回退诊断（CI 使用）
 node scripts/fetch-test-games.mjs && pnpm run e2e:real-games  # 下载/复用真实 MV/MZ 测试游戏并跑真实游戏功能 E2E
-node tests/e2e/perf-real-games.mjs   # 真实游戏浏览器性能回归：冷启动到标题、资源读取、存档同步（CI 同款）
+node tests/e2e/perf-real-games.mjs   # 真实游戏浏览器性能回归：冷启动到标题、资源读取、存档同步、新游戏/地图切换/Menu/Save/Load 场景加载（CI 同款）
 node tests/e2e/perf-browser.mjs     # 自包含真实浏览器响应耗时：合成夹具 + 预置数据，测量管理端/运行时 API、冷/热启动缓存、gzip、304、页面导航与 SPA 点击耗时（需浏览器，见下）
 pnpm --dir web/runtime test        # 运行时纯逻辑单测（偏好规范化、虚拟文件系统、合成按键事件、路径模式 URL/CSS 重写）
 pnpm --dir web/admin test          # 管理端单测（i18n 完整性、存档/快照表格分页与页码收敛、Vue 组件交互）
@@ -157,7 +157,11 @@ ETag 304（boot.js）                  首字节 0.40 ms   总耗时 1.05 ms
 - 管理端 API：浏览器内 `fetch('/api/v1/games')` 热请求（先预热 2 次再采样）；
 - 真实游戏冷启动到 `Scene_Title` 就绪：记录 `DOMContentLoaded`、资源数量、传输/解码字节数与标题就绪耗时；
 - 真实静态资源读取：MV `img/system/Window.png`（明文）与 MZ `img/system/Window.png_`（加密）无缓存 `fetch` 往返；
-- 真实引擎存档同步：通过引擎自己的 `StorageManager` 写入 64 KiB 存档并等待 `__RMO__` 进入 synced/pending=0。
+- 真实引擎存档同步：通过引擎自己的 `StorageManager` 写入 64 KiB 存档并等待 `__RMO__` 进入 synced/pending=0；
+- 场景加载（每个场景先在 `rAF` 内确认场景已 start 且子对象就绪，再等下一帧渲染）：
+  - 标题 → 新游戏地图：真实调用标题命令 `commandNewGame()` 到起始地图 `Scene_Map` 就绪（包含标题淡出、地图 JSON 与图块/事件资源加载）；
+  - 地图切换：通过 `$gamePlayer.reserveTransfer(id, 1, 1, 2, 2)` 切到不同的真实地图（`fadeType=2` 关闭淡入淡出以隔离地图加载），覆盖地图数据请求、场景重建、`Spriteset_Map` 与事件初始化；MZ 自动存档同步在测量窗口外等待完成；
+  - `Scene_Menu` / `Scene_Save` / `Scene_Load`：先等待地图场景淡入结束（`isBusy() === false`），再计时 `SceneManager.push()` 到插件定制场景就绪，采样前预热 2 次。
 
 支持 `RMO_PERF_SAMPLES`（默认 5）、`RMO_PERF_BUDGET_SCALE`、`RMO_PERF_JSON=1` 与 `RMO_PERF_REAL_PORT`（默认 18093）。CI 运行该基准时将样本设为 5、预算系数设为 1.5。示例（Linux / Chromium / `RMO_PERF_SAMPLES=3`，仅作参考）：
 
@@ -169,4 +173,15 @@ MV 真实引擎 64 KiB 存档 → 云端同步                 中位 294 ms
 Hitori 冷启动到标题                                中位 1.16 s   传输 4.16 MB / 解码 22.79 MB
 MZ img/system/Window.png_（加密）                  中位 446 ms
 MZ 真实引擎 64 KiB 存档 → 云端同步                 中位 1.44 s
+```
+
+场景加载新增项示例（Linux / Chromium 159 / `RMO_PERF_SAMPLES=5`，仅作参考；场景耗时包含场景就绪后的首帧渲染，Hitori 为 1920×1080 且无头软件渲染下帧间隔较大）：
+
+```text
+MV 标题 → 新游戏地图（Controls #9）                中位 2.15 s
+MV 地图切换（5 张不同地图，无淡入淡出）            中位 290 ms / p95 459 ms
+MV Scene_Menu / Scene_Save / Scene_Load            中位 86 / 83 / 89 ms
+Hitori 标题 → 新游戏地图（School Main #1）         中位 4.13 s
+Hitori 地图切换（Class/Hallway/Hallway2）          中位 444 ms / p95 523 ms
+Hitori Scene_Menu / Scene_Save / Scene_Load        中位 736 / 761 / 745 ms
 ```
