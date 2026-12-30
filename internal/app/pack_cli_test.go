@@ -26,7 +26,7 @@ func TestPackCLISubcommands(t *testing.T) {
 	big := strings.Repeat(`{"id":1,"text":"cli repack payload"}`, 2000)
 	writeFile("www/data/Big.json", big)
 	out := filepath.Join(t.TempDir(), "cli.rmopk")
-	if code := runPackCLI([]string{"-src", src, "-out", out, "-compress", "all", "-chunk-kb", "64", "-level", "5", "-verify=false", "-json"}); code != 0 {
+	if code := runPackCLI([]string{"-src", src, "-out", out, "-compress", "all", "-chunk-kb", "64", "-level", "5", "-dict-level", "5", "-verify=false", "-json"}); code != 0 {
 		t.Fatalf("build -json exit=%d", code)
 	}
 	for _, args := range [][]string{
@@ -54,7 +54,7 @@ func TestPackCLISubcommands(t *testing.T) {
 		t.Fatalf("extract -force exit=%d", code)
 	}
 	repacked := filepath.Join(t.TempDir(), "repacked.rmopk")
-	if code := runPackCLI([]string{"repack", out, "-out", repacked, "-compress", "none", "-verify=true", "-json"}); code != 0 {
+	if code := runPackCLI([]string{"repack", out, "-out", repacked, "-compress", "none", "-dict-level", "5", "-verify=true", "-json"}); code != 0 {
 		t.Fatalf("repack exit=%d", code)
 	}
 	idx, err := loadPackIndex(t.Context(), newLocalPackSource(repacked), nil)

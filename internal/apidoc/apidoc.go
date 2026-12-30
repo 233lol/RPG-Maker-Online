@@ -262,7 +262,7 @@ func buildOperations() []Operation {
 			{"GET", "/api/v1/admin/games/{id}/upload-s3", "查询 S3 上传任务状态"},
 			{"DELETE", "/api/v1/admin/games/{id}/upload-s3", "取消运行中的 S3 上传任务"},
 			{"GET", "/api/v1/admin/games/{id}/pack", "查询 `.rmopk` 转换任务进度"},
-			{"POST", "/api/v1/admin/games/{id}/pack", "启动 `.rmopk` 转换（`compress`、`chunk_kb`、`level`、`source_id`）"},
+			{"POST", "/api/v1/admin/games/{id}/pack", "启动 `.rmopk` 转换（`compress`、`chunk_kb`、`level`、`dict_level`、`source_id`）"},
 			{"DELETE", "/api/v1/admin/games/{id}/pack", "取消运行中的打包任务"},
 			{"GET", "/api/v1/admin/pack/jobs", "最近打包任务记录"},
 			{"GET", "/api/v1/admin/games/{id}/primary-cache", "查看指定游戏的主缓存状态"},

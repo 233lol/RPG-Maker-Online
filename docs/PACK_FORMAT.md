@@ -94,7 +94,7 @@ uint32 count
 
 - 字典可选：`dictSize == 0` 表示无字典；有字典时原始字典字节紧跟在固定头部之后（偏移 64 起），字典 CRC 记录在头部。字典不参与条目索引，也不额外压缩。
 - 入口文件压缩时使用该字典作为 zstd 历史内容，帧内带字典 ID（训练后固定为 1）；每个分块独立帧也使用同一字典。读取端加载索引时一并读取并缓存字典，所有 `zstd` 条目（以及 S3 块预读解码）使用带字典的 zstd 解码器，无字典帧也由同一解码器正常解码。
-- 自动训练条件：`compress` 不为 `none` 时，从目录、ZIP、7z、TAR/TAR.GZ/TAR.ZST/TAR.BZ2 或 `gamePackFS` 的文本候选扩展名（`.json/.js/.ts/.html/.css/.xml/.svg/.txt/.map/.yml/.yaml/.toml` 等）中抽取样本（每个最多 8 KiB、最多 128 个文件，FS 最多 32 个，总样本上限 1 MiB）；至少 8 个样本且总量 ≥128 KiB 才调用 `zstd.BuildDict`，以约 64 KiB 历史内容生成字典。训练后用同一批样本分别做无字典/有字典压缩并估算整包文本可节省字节，只有估算收益达到字典大小 2 倍才随包写入字典；训练失败、样本不足或无收益时静默跳过，不阻塞打包。
+- 自动训练条件：`compress` 不为 `none` 时，从目录、ZIP、7z、TAR/TAR.GZ/TAR.ZST/TAR.BZ2 或 `gamePackFS` 的文本候选扩展名（`.json/.js/.ts/.html/.css/.xml/.svg/.txt/.map/.yml/.yaml/.toml` 等）中抽取样本（每个最多 8 KiB、最多 128 个文件，FS 最多 32 个，总样本上限 1 MiB）；至少 8 个样本且总量 ≥128 KiB 才调用 `zstd.BuildDict`，以约 64 KiB 历史内容生成字典；字典训练级别可用 `WriteOptions.DictLevel` / `rmo pack -dict-level`（以及管理端/API 的 `dict_level`）设置，0 为默认 `SpeedFastest`，1–22 映射到对应 zstd 级别，只影响字典训练而不改变条目压缩级别。训练后用同一批样本分别做无字典/有字典压缩并估算整包文本可节省字节，只有估算收益达到字典大小 2 倍才随包写入字典；训练失败、样本不足或无收益时静默跳过，不阻塞打包。
 - 默认自动启用；`packBuildOptions.DisableDictionary` 可关闭（测试/对比用）。媒体占绝大多数的包通常达不到文本样本阈值，因而不会白付字典开销。
 
 ### 1.5 缓存与失效
@@ -133,7 +133,7 @@ uint32 count
 ### 2.3 压缩策略
 
 - 媒体/加密资源直接 `store`：按扩展名识别图片（PNG/JPG/WebP/GIF 等）、音频（OGG/M4A/MP3/FLAC 等）、视频（WebM/MP4 等）、Web 字体（WOFF/WOFF2）和 RPG Maker MV/MZ 加密资源（`.rpgmvp/.rpgmvo/.rpgmvm/.png_/.ogg_/.m4a_`），并按文件头识别常见已压缩格式和 `RPGMV`/`RPGMZ` 加密头；这些条目不做压缩。
-- `auto`（默认）：其余条目在 `0 < size <= 16 MiB` 时先取前 64 KiB 用 zstd 试压，只有节省至少 32 字节且至少 5% 才尝试压缩；所有压缩条目都写成统一分块格式，按配置的块大小（默认 256 KiB）切成独立 zstd 帧并计入分块头/表开销（小条目为单块）；压缩级别可用 `WriteOptions.Level` 或 `rmo pack -level` 调整（默认 0=SpeedDefault，1–22）。完整压缩后若实际收益不足（例如前段可压、后段不可压）会回退为 `store`，不会保留压后更大的条目。无法识别的扩展名、`.wasm`、字体等可压缩内容也能自动识别，避免只依赖扩展名白名单。
+- `auto`（默认）：其余条目在 `0 < size <= 16 MiB` 时先取前 64 KiB 用 zstd 试压，只有节省至少 32 字节且至少 5% 才尝试压缩；所有压缩条目都写成统一分块格式，按配置的块大小（默认 256 KiB）切成独立 zstd 帧并计入分块头/表开销（小条目为单块）；压缩级别可用 `WriteOptions.Level` 或 `rmo pack -level` 调整（默认 0=SpeedDefault，1–22），字典训练级别另由 `WriteOptions.DictLevel` / `-dict-level` 控制（默认 0=SpeedFastest，1–22）。完整压缩后若实际收益不足（例如前段可压、后段不可压）会回退为 `store`，不会保留压后更大的条目。无法识别的扩展名、`.wasm`、字体等可压缩内容也能自动识别，避免只依赖扩展名白名单。
 - `none`：所有条目 store。只减少文件数量、零解压开销时使用。
 - `all`：所有 `<= 64 MiB` 的候选条目按同样规则尝试（预压缩/加密资源仍直接 store，采样或最终收益不足则回退 store），适合文本/二进制混合且以压缩体积为目标的场景。
 - 压缩后的索引通常较小，会自动选择是否压缩索引。
@@ -180,7 +180,7 @@ rmo pack verify /srv/games/MyGame.rmopk -quick -json
 rmo pack info /srv/games/MyGame.rmopk -json
 rmo pack list /srv/games/MyGame.rmopk
 rmo pack extract /srv/games/MyGame.rmopk /srv/games/extracted -prefix www/data/ -exclude map_test
-rmo pack repack /srv/games/MyGame.rmopk -out /srv/games/MyGame-new.rmopk -compress all -level 9 -chunk-kb 64
+rmo pack repack /srv/games/MyGame.rmopk -out /srv/games/MyGame-new.rmopk -compress all -level 9 -dict-level 9 -chunk-kb 64
 
 # verify/info/list/extract/repack 也支持 s3://bucket/key.rmopk 远端对象
 RMO_S3_ENDPOINT=https://s3.example.com RMO_S3_ACCESS_KEY=... RMO_S3_SECRET_KEY=... \
@@ -196,7 +196,7 @@ RMO_S3_ENDPOINT=https://s3.example.com RMO_S3_ACCESS_KEY=... RMO_S3_SECRET_KEY=.
 在 **游戏管理 / 游戏详情 → 管理员信息** 中，本地目录游戏会出现 **“转换为压缩包”**：
 
 1. 服务端异步遍历游戏原目录（跳过规则同上），打包并写入目标存储：若在 **存储后端** 页配置了主存储后端，则按主存储后端类型保存到 S3 单对象 `.rmopk`、SMB 共享单文件 `.rmopk` 或本地目录后端的 `<根目录>/<游戏 key>.rmopk`；未配置主存储后端时保持原有位置（本地/SMB 源存到 `-pack-dir`（默认 `<数据目录>/packs/<游戏 key>.rmopk`），S3 源上传到其当前 S3 后端前缀）。**源为远程存储节点时**，转换在节点上执行（`rmo node serve` 只负责存储与打包），自动选择两种回传方式：投递目标支持随机写（内置 pack 目录、本地主存储、直接随机写的 SMB）使用**流式**，节点用前向流式 writer 边转边发，主程序直接写入目标临时文件并在结束时补写文件头（`NewStreamWriter` 不依赖回退/随机写，去重关闭，文件头由 `FinalHeader` 返回）；目标为 S3 或顺序写 SMB 时使用**后端缓存后顺序发送**，节点先在本地缓存生成并校验完整 `.rmopk`，主程序按顺序流入 S3 分片上传 / SMB 上传，整个过程主程序本地不缓存 pack 文件。**目标为 SMB 时默认直接通过 SMB 随机读写把 `.rmopk` 写入远端临时文件 `<key>.rmopk.tmp`，校验通过后重命名为最终 `<key>.rmopk`，不在本地磁盘生成打包结果临时文件**；失败或取消会删除远端临时文件，残留的 `.tmp` 会在下次转换时被覆盖。若 SMB 实现不支持可靠的随机读写，可在“存储后端”页面为该 SMB 后端启用“先写本地临时包再上传”，或设置全局默认 `-smb-pack-local-temp=true`（`RMO_SMB_PACK_LOCAL_TEMP=true`）。无论目标是哪种存储，原目录/原压缩包/原 S3 对象/原 SMB 文件都不会被修改或删除。
-2. 界面每秒轮询 `GET /api/v1/admin/games/{id}/pack` 显示已处理文件数/字节和进度；`POST /api/v1/admin/games/{id}/pack` 启动任务，可选 JSON 参数 `{"compress":"auto|none|all","chunk_kb":0,"level":0}`；`DELETE /api/v1/admin/games/{id}/pack` 可取消运行中的任务。上传到 S3 / SMB 前会核对远端包体大小、条目数与总大小（SMB 还会验证可识别的游戏目录）。任务受 `-long-op-timeout-minutes` 超时限制，完成的最近任务会记录在任务历史中（`GET /api/v1/admin/pack/jobs`，管理概览返回最近 10 条）。
+2. 界面每秒轮询 `GET /api/v1/admin/games/{id}/pack` 显示已处理文件数/字节和进度；`POST /api/v1/admin/games/{id}/pack` 启动任务，可选 JSON 参数 `{"compress":"auto|none|all","chunk_kb":0,"level":0,"dict_level":0}`；`DELETE /api/v1/admin/games/{id}/pack` 可取消运行中的任务。上传到 S3 / SMB 前会核对远端包体大小、条目数与总大小（SMB 还会验证可识别的游戏目录）。任务受 `-long-op-timeout-minutes` 超时限制，完成的最近任务会记录在任务历史中（`GET /api/v1/admin/pack/jobs`，管理概览返回最近 10 条）。
 3. 成功后在一个数据库事务里把游戏切换为 `storage_kind=pack`，写入 `root_path`（本地路径、`smb://<后端 id>/...` 或 `s3://<bucket>/<key>`）、`web_prefix`（包内 web 根）和展示用 `web_root`（`<包>!/<web 前缀>`）；记录审计 `game_pack`。
 4. 原目录完整保留但不再被读取；切换后“导入原目录存档”按钮禁用（需要在转换前完成）。运行会话通过现有 `gameFS` 立即从包读取。
 5. `刷新信息` 会重新读取包内元数据；`扫描目录` 也会识别 `.rmopk` 文件并直接登记（重复路径识别为已登记）。
@@ -245,7 +245,7 @@ RMO_S3_ENDPOINT=https://s3.example.com RMO_S3_ACCESS_KEY=... RMO_S3_SECRET_KEY=.
 游戏详情页（管理员信息）提供 **“下载游戏”**（`GET /api/v1/admin/games/{id}/download`）：
 
 - `format=zip`（默认）：按运行时文件清单流式打包为 ZIP（跳过 `save/`、`cheat-settings/`、隐藏项、`node_modules/` 与 `.rmo` 等临时目录），不占用整包临时磁盘，不修改原游戏文件；适用于本地、SMB、S3、`.rmopk`/`.tar`/`.zip`/`.7z` 任意来源。
-- `format=rmopk`：在请求期间按自定义选项重新打包并下载单个 `.rmopk` 文件，支持 `compress=auto|none|all`、`chunk_kb`（0 或 16–4096）与 `level`（0 或 1–22）；临时包写入 `-pack-dir` 并在响应结束后自动删除，原游戏文件保持不变。下载同样写审计日志 `game_download`。
+- `format=rmopk`：在请求期间按自定义选项重新打包并下载单个 `.rmopk` 文件，支持 `compress=auto|none|all`、`chunk_kb`（0 或 16–4096）、`level`（0 或 1–22）与 `dict_level`（0 或 1–22）；临时包写入 `-pack-dir` 并在响应结束后自动删除，原游戏文件保持不变。下载同样写审计日志 `game_download`。
 - 来源离线或不可访问时返回 `503` 与“无法访问该存储源”，前端只提示无法访问，不产生未处理异常。
 
 ---

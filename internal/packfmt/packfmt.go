@@ -656,6 +656,18 @@ type WriteOptions struct {
 	ChunkSize int64
 	// Level is the zstd compression level (0 = default, otherwise 1..22).
 	Level int
+	// DictLevel is the zstd level used to train a dictionary (0 = fastest,
+	// otherwise 1..22). It only affects dictionary training, not entry data.
+	DictLevel int
+}
+
+// DictEncoderLevel maps a dictionary training level (0 = fastest, 1..22) to
+// the zstd encoder level used by BuildDict.
+func DictEncoderLevel(level int) zstd.EncoderLevel {
+	if level <= 0 {
+		return zstd.SpeedFastest
+	}
+	return zstd.EncoderLevelFromZstd(NormalizeLevel(level))
 }
 
 func NormalizeLevel(level int) int {
@@ -906,6 +918,7 @@ func normalizeWriterOptions(opts WriteOptions) (WriteOptions, error) {
 	opts.Compress = mode
 	opts.ChunkSize = NormalizeChunkSize(opts.ChunkSize)
 	opts.Level = NormalizeLevel(opts.Level)
+	opts.DictLevel = NormalizeLevel(opts.DictLevel)
 	if len(opts.Dict) > MaxDictionaryBytes {
 		return opts, fmt.Errorf("压缩字典过大：%d 字节（上限 %d）", len(opts.Dict), MaxDictionaryBytes)
 	}

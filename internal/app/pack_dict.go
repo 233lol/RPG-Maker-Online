@@ -64,7 +64,7 @@ func (s *packDictSampler) add(data []byte) {
 	s.total += len(data)
 }
 
-func (s *packDictSampler) build() []byte {
+func (s *packDictSampler) build(dictLevel int) []byte {
 	if len(s.contents) < packDictionaryMinSamples || s.total < packDictionaryMinSampleSum {
 		return nil
 	}
@@ -93,10 +93,7 @@ func (s *packDictSampler) build() []byte {
 		ID:       packDictionaryID,
 		Contents: s.contents,
 		History:  history,
-		// The dictionary is trained once per pack; SpeedFastest keeps the
-		// training cost low while producing nearly the same dictionary and
-		// pack size (the runtime gain is still measured below).
-		Level: zstd.SpeedFastest,
+		Level:    packDictEncoderLevel(dictLevel),
 	})
 	if err != nil || len(dict) == 0 || len(dict) > packMaxDictionaryBytes {
 		return nil
@@ -193,7 +190,7 @@ func packPickUniform[T any](items []T, max int) []T {
 	return out
 }
 
-func samplePackDictionaryDir(ctx context.Context, srcAbs, outAbs string) []byte {
+func samplePackDictionaryDir(ctx context.Context, srcAbs, outAbs string, dictLevel int) []byte {
 	outDir := filepath.Dir(outAbs)
 	var paths []string
 	var totalText int64
@@ -250,7 +247,7 @@ func samplePackDictionaryDir(ctx context.Context, srcAbs, outAbs string) []byte 
 		}
 		sampler.add(data)
 	}
-	return sampler.build()
+	return sampler.build(dictLevel)
 }
 
 // readPackDictionarySamples reads bounded samples from selected local files
@@ -296,7 +293,7 @@ func readPackDictionarySamples(ctx context.Context, paths []string) [][]byte {
 	return out
 }
 
-func samplePackDictionaryZip(ctx context.Context, srcAbs string) []byte {
+func samplePackDictionaryZip(ctx context.Context, srcAbs string, dictLevel int) []byte {
 	zr, err := zip.OpenReader(srcAbs)
 	if err != nil {
 		return nil
@@ -336,10 +333,10 @@ func samplePackDictionaryZip(ctx context.Context, srcAbs string) []byte {
 		rc.Close()
 		sampler.add(data)
 	}
-	return sampler.build()
+	return sampler.build(dictLevel)
 }
 
-func samplePackDictionary7z(ctx context.Context, srcAbs string) (out []byte) {
+func samplePackDictionary7z(ctx context.Context, srcAbs string, dictLevel int) (out []byte) {
 	defer func() {
 		if r := recover(); r != nil {
 			out = nil
@@ -384,12 +381,12 @@ func samplePackDictionary7z(ctx context.Context, srcAbs string) (out []byte) {
 		rc.Close()
 		sampler.add(data)
 	}
-	return sampler.build()
+	return sampler.build(dictLevel)
 }
 
 const packDictionaryFSSamples = 32
 
-func samplePackDictionaryFS(ctx context.Context, gfs gameFS, files []packFSFile) []byte {
+func samplePackDictionaryFS(ctx context.Context, gfs gameFS, files []packFSFile, dictLevel int) []byte {
 	var candidates []packFSFile
 	for _, f := range files {
 		if packDictionaryCandidate(f.name) {
@@ -419,10 +416,10 @@ func samplePackDictionaryFS(ctx context.Context, gfs gameFS, files []packFSFile)
 	if opened > 0 {
 		sampler.totalTextBytes = sampledFull * int64(len(candidates)) / int64(opened)
 	}
-	return sampler.build()
+	return sampler.build(dictLevel)
 }
 
-func samplePackDictionaryTar(ctx context.Context, srcAbs string, open func() (io.ReadCloser, error)) []byte {
+func samplePackDictionaryTar(ctx context.Context, srcAbs string, open func() (io.ReadCloser, error), dictLevel int) []byte {
 	rc, err := open()
 	if err != nil {
 		return nil
@@ -458,27 +455,27 @@ func samplePackDictionaryTar(ctx context.Context, srcAbs string, open func() (io
 		}
 	}
 	sampler.totalTextBytes = totalText
-	return sampler.build()
+	return sampler.build(dictLevel)
 }
 
-func packSampleDictionaryPath(ctx context.Context, srcAbs, outAbs string, st os.FileInfo) []byte {
+func packSampleDictionaryPath(ctx context.Context, srcAbs, outAbs string, st os.FileInfo, dictLevel int) []byte {
 	if st.IsDir() {
-		return samplePackDictionaryDir(ctx, srcAbs, outAbs)
+		return samplePackDictionaryDir(ctx, srcAbs, outAbs, dictLevel)
 	}
 	low := strings.ToLower(srcAbs)
 	switch {
 	case strings.HasSuffix(low, ".zip"):
-		return samplePackDictionaryZip(ctx, srcAbs)
+		return samplePackDictionaryZip(ctx, srcAbs, dictLevel)
 	case strings.HasSuffix(low, ".7z"):
-		return samplePackDictionary7z(ctx, srcAbs)
+		return samplePackDictionary7z(ctx, srcAbs, dictLevel)
 	case strings.HasSuffix(low, ".tar"):
-		return samplePackDictionaryTar(ctx, srcAbs, func() (io.ReadCloser, error) { return os.Open(srcAbs) })
+		return samplePackDictionaryTar(ctx, srcAbs, func() (io.ReadCloser, error) { return os.Open(srcAbs) }, dictLevel)
 	case strings.HasSuffix(low, ".tar.gz") || strings.HasSuffix(low, ".tgz"):
-		return samplePackDictionaryTar(ctx, srcAbs, func() (io.ReadCloser, error) { return openGzipStream(srcAbs) })
+		return samplePackDictionaryTar(ctx, srcAbs, func() (io.ReadCloser, error) { return openGzipStream(srcAbs) }, dictLevel)
 	case strings.HasSuffix(low, ".tar.zst") || strings.HasSuffix(low, ".tzst"):
-		return samplePackDictionaryTar(ctx, srcAbs, func() (io.ReadCloser, error) { return openZstdStream(srcAbs) })
+		return samplePackDictionaryTar(ctx, srcAbs, func() (io.ReadCloser, error) { return openZstdStream(srcAbs) }, dictLevel)
 	case strings.HasSuffix(low, ".tar.bz2") || strings.HasSuffix(low, ".tbz2"):
-		return samplePackDictionaryTar(ctx, srcAbs, func() (io.ReadCloser, error) { return openBzip2Stream(srcAbs) })
+		return samplePackDictionaryTar(ctx, srcAbs, func() (io.ReadCloser, error) { return openBzip2Stream(srcAbs) }, dictLevel)
 	default:
 		return nil
 	}

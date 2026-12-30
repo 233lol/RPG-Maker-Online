@@ -295,6 +295,9 @@ func (a *nodeAgent) startPack(req nodeproto.PackRequest) (*nodePackJob, error) {
 	if req.Level < 0 || req.Level > 22 {
 		return nil, nodeproto.Errorf(nodeproto.CodeInvalid, "压缩级别无效（0 表示默认，或 1–22）")
 	}
+	if req.DictLevel < 0 || req.DictLevel > 22 {
+		return nil, nodeproto.Errorf(nodeproto.CodeInvalid, "字典训练级别无效（0 表示最快默认，或 1–22）")
+	}
 	_, root, _, rootErr := a.resolveRoot(req.Root)
 	if rootErr != nil {
 		return nil, rootErr
@@ -339,6 +342,7 @@ func (a *nodeAgent) startPack(req nodeproto.PackRequest) (*nodePackJob, error) {
 		Compress:  compress,
 		ChunkSize: int64(req.ChunkKB) << 10,
 		Level:     req.Level,
+		DictLevel: req.DictLevel,
 	}
 	workers := req.PrefetchWorkers
 	if workers < 1 {
@@ -387,7 +391,7 @@ func (a *nodeAgent) runStreamPackJob(ctx context.Context, job *nodePackJob, srcA
 		info, err := os.Stat(srcAbs)
 		if err == nil {
 			dummy := filepath.Join(a.cfg.CacheDir, ".sample-"+job.view.ID+".rmopk")
-			writeOpts.Dict = packSampleDictionaryPath(ctx, srcAbs, dummy, info)
+			writeOpts.Dict = packSampleDictionaryPath(ctx, srcAbs, dummy, info, writeOpts.DictLevel)
 		}
 	}
 	sw, err := packfmt.NewStreamWriter(job.queue, writeOpts)

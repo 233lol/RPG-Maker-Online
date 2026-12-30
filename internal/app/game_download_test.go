@@ -141,7 +141,7 @@ func TestAdminDownloadGameZipAndPack(t *testing.T) {
 	}
 
 	// Custom pack download with explicit pack options.
-	res = env.request(http.MethodGet, "localhost", idPath+"/download?format=rmopk&compress=none&chunk_kb=64&level=3", nil, cookie, nil)
+	res = env.request(http.MethodGet, "localhost", idPath+"/download?format=rmopk&compress=none&chunk_kb=64&level=3&dict_level=5", nil, cookie, nil)
 	packData, err := io.ReadAll(res.Body)
 	res.Body.Close()
 	if err != nil {
@@ -231,7 +231,7 @@ func TestAdminDownloadGameFromS3SourceAndValidation(t *testing.T) {
 	}
 
 	// Validation and missing game.
-	for _, q := range []string{"?format=bogus", "?format=rmopk&compress=bogus", "?format=rmopk&chunk_kb=4", "?format=rmopk&level=99"} {
+	for _, q := range []string{"?format=bogus", "?format=rmopk&compress=bogus", "?format=rmopk&chunk_kb=4", "?format=rmopk&level=99", "?format=rmopk&dict_level=99"} {
 		r := env.request(http.MethodGet, "localhost", base+q, nil, cookie, nil)
 		readBody(t, r)
 		if r.StatusCode != 400 {

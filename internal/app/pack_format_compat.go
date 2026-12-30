@@ -43,6 +43,7 @@ var (
 	parsePackIndexStream   = packfmt.ParseIndexStream
 	normalizePackEntryName = packfmt.NormalizeEntryName
 	normalizePackCompress  = packfmt.NormalizeCompress
+	packDictEncoderLevel   = packfmt.DictEncoderLevel
 	packZstdDecoderOptions = packfmt.ZstdDecoderOptions
 
 	packChunkUncompressedLen = packfmt.ChunkUncompressedLen

@@ -64,7 +64,7 @@ func packArchiveSourceDirect(ctx context.Context, pg *packGameFS, outAbs string,
 	sort.Slice(files, func(i, j int) bool { return files[i].name < files[j].name })
 	writeOpts := opts.Write
 	if !opts.DisableDictionary && opts.Write.Compress != "none" && len(writeOpts.Dict) == 0 {
-		writeOpts.Dict = samplePackDictionaryFS(ctx, pg, files)
+		writeOpts.Dict = samplePackDictionaryFS(ctx, pg, files, writeOpts.DictLevel)
 	}
 	w, err := openPackBuildWriter(outAbs, writeOpts, opts)
 	if err != nil {

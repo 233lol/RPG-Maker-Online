@@ -526,10 +526,11 @@ func (a *App) handleAdminPackGame(w http.ResponseWriter, r *http.Request, admin 
 	}
 	restoreEpoch := a.restoreEpoch.Load()
 	var req struct {
-		Compress string `json:"compress"`
-		ChunkKB  int    `json:"chunk_kb"`
-		Level    int    `json:"level"`
-		SourceID int64  `json:"source_id"`
+		Compress  string `json:"compress"`
+		ChunkKB   int    `json:"chunk_kb"`
+		Level     int    `json:"level"`
+		DictLevel int    `json:"dict_level"`
+		SourceID  int64  `json:"source_id"`
 	}
 	if r.Body != nil {
 		if err := json.NewDecoder(io.LimitReader(r.Body, 1<<20)).Decode(&req); err != nil && !errors.Is(err, io.EOF) {
@@ -548,6 +549,10 @@ func (a *App) handleAdminPackGame(w http.ResponseWriter, r *http.Request, admin 
 	}
 	if req.Level < 0 || req.Level > 22 {
 		writeError(w, 400, "压缩级别无效（0 表示默认，或 1–22）")
+		return
+	}
+	if req.DictLevel < 0 || req.DictLevel > 22 {
+		writeError(w, 400, "字典训练级别无效（0 表示最快默认，或 1–22）")
 		return
 	}
 	g, err := a.store.GetGame(id)
@@ -674,6 +679,7 @@ func (a *App) handleAdminPackGame(w http.ResponseWriter, r *http.Request, admin 
 		Compress:  compress,
 		ChunkSize: int64(req.ChunkKB) << 10,
 		Level:     req.Level,
+		DictLevel: req.DictLevel,
 	}
 	chunkKB := req.ChunkKB
 	if remoteSource {

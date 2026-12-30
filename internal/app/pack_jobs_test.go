@@ -41,6 +41,8 @@ func TestAdminPackOptionsValidationAndCancel(t *testing.T) {
 		`{"chunk_kb":4}`,
 		`{"chunk_kb":5000}`,
 		`{"level":99}`,
+		`{"dict_level":99}`,
+		`{"dict_level":-1}`,
 		`{bad`,
 	} {
 		res := env.request(http.MethodPost, "localhost", path, []byte(body), []*http.Cookie{env.cookie}, headers)
@@ -52,7 +54,7 @@ func TestAdminPackOptionsValidationAndCancel(t *testing.T) {
 	env.app.packMu.Lock()
 	delete(env.app.packJobs, id)
 	env.app.packMu.Unlock()
-	res := env.request(http.MethodPost, "localhost", path, []byte(`{"compress":"all","chunk_kb":64,"level":5}`), []*http.Cookie{env.cookie}, headers)
+	res := env.request(http.MethodPost, "localhost", path, []byte(`{"compress":"all","chunk_kb":64,"level":5,"dict_level":5}`), []*http.Cookie{env.cookie}, headers)
 	if res.StatusCode != 202 {
 		t.Fatalf("valid POST status=%d body=%s", res.StatusCode, readBody(t, res))
 	}

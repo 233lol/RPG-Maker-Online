@@ -278,6 +278,11 @@ func (a *App) streamGamePackDownload(w http.ResponseWriter, r *http.Request, g G
 		writeError(w, 400, "压缩级别无效（0 表示默认，或 1–22）")
 		return
 	}
+	dictLevel, err := parseOptionalQueryInt(q.Get("dict_level"))
+	if err != nil || dictLevel < 0 || dictLevel > 22 {
+		writeError(w, 400, "字典训练级别无效（0 表示最快默认，或 1–22）")
+		return
+	}
 	// HEAD only reports download metadata. Building the pack here would waste
 	// the full repack effort and temporary disk space for a request with no
 	// body; Content-Length is omitted because the packed size is only known
@@ -329,6 +334,7 @@ func (a *App) streamGamePackDownload(w http.ResponseWriter, r *http.Request, g G
 			Compress:  compress,
 			ChunkSize: int64(chunkKB) << 10,
 			Level:     level,
+			DictLevel: dictLevel,
 		},
 		Force:           true,
 		PrefetchWorkers: a.cfg.EffectivePackPrefetchWorkers(),

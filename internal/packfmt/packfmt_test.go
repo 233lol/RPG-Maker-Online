@@ -152,6 +152,18 @@ func TestNormalizeEntryNameAndValidation(t *testing.T) {
 	if got := EntryETag(&Entry{CRC32: 0x1234, Size: 9}); got != `W/"p-00001234-9"` {
 		t.Fatalf("EntryETag = %q", got)
 	}
+	if got := DictEncoderLevel(0); got != zstd.SpeedFastest {
+		t.Fatalf("DictEncoderLevel(0) = %v, want SpeedFastest", got)
+	}
+	if got := DictEncoderLevel(-3); got != zstd.SpeedFastest {
+		t.Fatalf("DictEncoderLevel(-3) = %v, want SpeedFastest", got)
+	}
+	if got, want := DictEncoderLevel(9), zstd.EncoderLevelFromZstd(9); got != want {
+		t.Fatalf("DictEncoderLevel(9) = %v, want %v", got, want)
+	}
+	if got, want := DictEncoderLevel(99), zstd.EncoderLevelFromZstd(22); got != want {
+		t.Fatalf("DictEncoderLevel(99) = %v, want %v", got, want)
+	}
 }
 
 func TestMaxEntryNameLengthRoundTrips(t *testing.T) {

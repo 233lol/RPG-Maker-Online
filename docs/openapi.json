@@ -3386,7 +3386,7 @@
         ]
       },
       "post": {
-        "description": "启动 `.rmopk` 转换（`compress`、`chunk_kb`、`level`、`source_id`）（需要管理员）",
+        "description": "启动 `.rmopk` 转换（`compress`、`chunk_kb`、`level`、`dict_level`、`source_id`）（需要管理员）",
         "operationId": "postApiV1AdminGamesIdPack",
         "parameters": [
           {
@@ -3429,7 +3429,7 @@
             "bearerAuth": []
           }
         ],
-        "summary": "启动 `.rmopk` 转换（`compress`、`chunk_kb`、`level`、`source_id`）",
+        "summary": "启动 `.rmopk` 转换（`compress`、`chunk_kb`、`level`、`dict_level`、`source_id`）",
         "tags": [
           "管理端：游戏、扫描与任务"
         ]

@@ -219,7 +219,7 @@ func PackToFile(ctx context.Context, srcPath, outPath string, opts packBuildOpti
 	res := packBuildResult{Source: srcAbs, Output: output, CompressMode: mode}
 	writeOpts := opts.Write
 	if !opts.DisableDictionary && mode != "none" && len(writeOpts.Dict) == 0 {
-		writeOpts.Dict = packSampleDictionaryPath(ctx, srcAbs, outAbs, st)
+		writeOpts.Dict = packSampleDictionaryPath(ctx, srcAbs, outAbs, st, writeOpts.DictLevel)
 	}
 	w, err := openPackBuildWriter(outAbs, writeOpts, opts)
 	if err != nil {
