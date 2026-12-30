@@ -93,7 +93,10 @@ func (s *packDictSampler) build() []byte {
 		ID:       packDictionaryID,
 		Contents: s.contents,
 		History:  history,
-		Level:    zstd.SpeedDefault,
+		// The dictionary is trained once per pack; SpeedFastest keeps the
+		// training cost low while producing nearly the same dictionary and
+		// pack size (the runtime gain is still measured below).
+		Level: zstd.SpeedFastest,
 	})
 	if err != nil || len(dict) == 0 || len(dict) > packMaxDictionaryBytes {
 		return nil
