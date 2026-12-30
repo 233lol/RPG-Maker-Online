@@ -17,6 +17,16 @@ jobs:
         with:
           go-version-file: go.mod
           cache: true
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 22
+      - uses: pnpm/action-setup@v6
+        with:
+          version: 10
+      - name: Build embedded runtime bundle
+        run: |
+          pnpm --dir web/runtime install --frozen-lockfile
+          pnpm run build:runtime
       - name: Go fuzz (longer scheduled run)
         env:
           RMO_FUZZ_TIME: ${{ vars.RMO_FUZZ_TIME || '20s' }}

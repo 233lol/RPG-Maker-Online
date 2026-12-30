@@ -13,7 +13,7 @@ const RID = Math.floor(100 + Math.random() * 800);
 
 async function main() {
   const browser = await launchBrowser();
-  const adminCtx = await browser.newContext({ viewport: { width: 1360, height: 900 } });
+  const adminCtx = await browser.newContext({ viewport: { width: 1360, height: 900 }, locale: "zh-CN" });
   const adminReq = adminCtx.request;
 
   await apiLogin(adminReq, { base: BASE, username: ADMIN_USER, password: ADMIN_PASS });
@@ -32,7 +32,7 @@ async function main() {
   assert.equal(res.status(), 201, "create test player: " + (await res.text()));
   const playerId = (await res.json()).user.id;
 
-  const playerCtx = await browser.newContext({ viewport: { width: 1360, height: 900 } });
+  const playerCtx = await browser.newContext({ viewport: { width: 1360, height: 900 }, locale: "zh-CN" });
   await apiLogin(playerCtx.request, { base: BASE, username: playerName, password: playerPass });
 
   const adminPage = await adminCtx.newPage();

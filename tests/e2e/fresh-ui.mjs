@@ -6,7 +6,7 @@ import { baseUrl, launchBrowser, testGamesDir } from "./common.mjs";
 const BASE = baseUrl("http://localhost:8090");
 const GAME_PATH = process.env.RMO_GAME_PATH || path.join(testGamesDir(), "gamedev-the-beginning");
 const browser = await launchBrowser();
-const page = await (await browser.newContext({ viewport: { width: 1360, height: 900 } })).newPage();
+const page = await (await browser.newContext({ viewport: { width: 1360, height: 900 }, locale: "zh-CN" })).newPage();
 page.on("pageerror", (e) => console.log("[pageerror]", e.message));
 page.on("dialog", (d) => d.accept().catch(() => {}));
 

@@ -113,7 +113,7 @@ async function generateSaves(req, context, game, slot) {
 
 async function main() {
   const browser = await launchBrowser({ args: ["--autoplay-policy=no-user-gesture-required"] });
-  const context = await browser.newContext({ viewport: { width: 1360, height: 900 } });
+  const context = await browser.newContext({ viewport: { width: 1360, height: 900 }, locale: "zh-CN" });
   const req = context.request;
   await apiLogin(req, { base: BASE });
   const games = (await (await req.get(BASE + "/api/v1/games")).json()).games;

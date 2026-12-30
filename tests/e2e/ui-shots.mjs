@@ -5,7 +5,7 @@ import { baseUrl, launchBrowser, loginManager, SHOTS } from "./common.mjs";
 const BASE = baseUrl("http://localhost:8080");
 const OUT = SHOTS;
 const browser = await launchBrowser({ headless: true });
-const context = await browser.newContext({ viewport: { width: 1360, height: 900 }, deviceScaleFactor: 1 });
+const context = await browser.newContext({ viewport: { width: 1360, height: 900 }, deviceScaleFactor: 1, locale: "zh-CN" });
 const page = await context.newPage();
 page.on("pageerror", (e) => console.log("[pageerror]", e.message));
 page.on("console", (m) => {

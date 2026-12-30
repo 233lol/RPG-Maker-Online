@@ -10,7 +10,7 @@ const RID = Math.floor(100 + Math.random() * 800);
 
 async function main() {
   const browser = await launchBrowser();
-  const context = await browser.newContext({ viewport: { width: 1360, height: 900 } });
+  const context = await browser.newContext({ viewport: { width: 1360, height: 900 }, locale: "zh-CN" });
   const req = context.request;
   await apiLogin(req, { base: BASE });
   const games = (await (await req.get(BASE + "/api/v1/games")).json()).games;
@@ -125,7 +125,7 @@ async function main() {
 
   // ---------- 3. self-service password change UI (for the test user) ----------
   console.log("[3] change password UI");
-  const userCtx = await browser.newContext({ viewport: { width: 1280, height: 860 } });
+  const userCtx = await browser.newContext({ viewport: { width: 1280, height: 860 }, locale: "zh-CN" });
   const loginRes = await userCtx.request.post(BASE + "/api/v1/login", { data: { username: userName, password: "oldpass123" } });
   assert.equal(loginRes.status(), 200);
   const userPage = await userCtx.newPage();
