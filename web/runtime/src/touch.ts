@@ -287,6 +287,7 @@ export class TouchControls {
   private fastLatched = false;
   private fastLatchedKc: number | null = null;
   private fastKeyHeld = false;
+  private extraLatched = new Map<HTMLButtonElement, { kc: number }>();
   private stickKnob: HTMLElement | null = null;
   private stickPointer: number | null = null;
   private stickKeys = new Set<number>();
@@ -516,6 +517,7 @@ export class TouchControls {
   private wireTouchButton(btn: HTMLButtonElement) {
     btn.addEventListener("pointerdown", (e) => {
       if (btn.dataset.btn === "fast" && this.fastMode === "toggle") this.toggleFast(btn, e);
+      else if (btn.dataset.toggle === "1") this.toggleExtraKey(btn, e);
       else this.press(btn, e);
     });
     btn.addEventListener("pointerup", (e) => this.release(e));
@@ -539,8 +541,10 @@ export class TouchControls {
     this.extraKeys = Array.isArray(keys) ? keys.slice(0, 16) : [];
     if (!this.debugEl) return;
     this.debugEl.querySelectorAll(".extra-key").forEach((el) => {
-      this.releasePointersFor(el as HTMLButtonElement);
-      el.remove();
+      const btn = el as HTMLButtonElement;
+      this.releasePointersFor(btn);
+      this.releaseLatchedFor(btn);
+      btn.remove();
     });
     for (const key of this.extraKeys) {
       const btn = document.createElement("button");
@@ -549,6 +553,7 @@ export class TouchControls {
       btn.className = "tbtn extra-key";
       btn.dataset.btn = "extra_" + key.code;
       btn.dataset.key = String(key.code);
+      if (key.toggle) btn.dataset.toggle = "1";
       btn.textContent = key.label || `K${key.code}`;
       btn.setAttribute("aria-label", key.label || `K${key.code}`);
       this.wireTouchButton(btn);
@@ -773,6 +778,36 @@ export class TouchControls {
     this.updateFastButtonLabel();
   }
 
+  private toggleExtraKey(btn: HTMLButtonElement, e: PointerEvent) {
+    e.preventDefault();
+    e.stopPropagation();
+    if (this.pointers.has(e.pointerId)) return;
+    const kc = Number(btn.dataset.key);
+    if (!kc) return;
+    const latched = this.extraLatched.get(btn);
+    if (latched) {
+      this.extraLatched.delete(btn);
+      btn.classList.remove("latched");
+      this.releaseKey(latched.kc);
+      return;
+    }
+    this.acquireKey(kc);
+    this.vibrate();
+    this.extraLatched.set(btn, { kc });
+    btn.classList.add("latched");
+  }
+
+  private releaseLatchedFor(btn: HTMLButtonElement) {
+    const latched = this.extraLatched.get(btn);
+    if (!latched) {
+      btn.classList.remove("latched");
+      return;
+    }
+    this.extraLatched.delete(btn);
+    btn.classList.remove("latched");
+    this.releaseKey(latched.kc);
+  }
+
   private releaseFastLatch() {
     if (!this.fastLatched) {
       this.fastKeyHeld = false;
@@ -977,6 +1012,7 @@ export class TouchControls {
 
   private releaseAll() {
     this.releaseFastLatch();
+    for (const btn of Array.from(this.extraLatched.keys())) this.releaseLatchedFor(btn);
     const keys = new Set(this.keyCounts.keys());
     for (const [id, rec] of Array.from(this.pointers)) {
       this.pointers.delete(id);

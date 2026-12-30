@@ -53,6 +53,8 @@ export const ko: Record<string, string> = {
   Confirm: "확인",
   Conflict: "갈등",
   "Copied to clipboard": "클립보드에 복사됨",
+  "Append :toggle to an extra key to keep it pressed until tapped again":
+    "추가 키 뒤에 :toggle을 붙이면 다시 탭할 때까지 눌린 상태를 유지합니다",
   "Custom extra keys (code:label, comma separated)": "맞춤 추가 키(코드:라벨, 쉼표로 구분)",
   "D-pad": "D 패드",
   "D-pad down": "D 패드 아래로",

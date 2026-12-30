@@ -365,6 +365,16 @@ async function main() {
       await gp.waitForFunction(({ field, value }) => window.__RMO__.prefs.prefs[field] === value, { field, value }, { timeout: 5000 });
     };
     const setFastMode = (mode) => setTouchPref("touchFastMode", mode);
+    const setExtraKeysText = async (text, count) => {
+      await gp.locator("#rmo-sync-host .gear").click();
+      await gp.waitForSelector("#rmo-sync-host .backdrop.show .modal", { state: "visible", timeout: 5000 });
+      await gp.locator('#rmo-sync-host button[data-tab="touch"]').click();
+      await gp.locator('#rmo-sync-host input[data-field="extraKeys"]').fill(text);
+      await gp.locator('#rmo-sync-host button[data-action="save"]').click();
+      await gp.waitForFunction((n) => (window.__RMO__.prefs.prefs.extraKeys || []).length === n, count, {
+        timeout: 5000,
+      });
+    };
 
     assert.equal(
       await gp.evaluate(() => window.__RMO__.prefs.prefs.touchFastMode || "toggle"),
@@ -410,6 +420,28 @@ async function main() {
     await touch.end();
     assert.equal(await keyState(gp, 39), false, "multi-touch direction released");
     console.log("  real multi-touch hold OK");
+
+    // Custom extra keys can opt into tap-to-toggle with a :toggle suffix.
+    await setExtraKeysText("81:PU:toggle", 1);
+    const extra = gp.locator("#rmo-sync-host .rmo-touch .extra-key");
+    await extra.waitFor({ state: "visible", timeout: 5000 });
+    const extraBox = await extra.boundingBox();
+    assert.ok(extraBox && extraBox.width >= 44 && extraBox.height >= 44, "extra key is a 44px touch target");
+    const ex = extraBox.x + extraBox.width / 2;
+    const ey = extraBox.y + extraBox.height / 2;
+    await touch.tap(ex, ey);
+    assert.equal(await keyState(gp, 81), true, "tapping extra toggle key latches it");
+    assert.equal(await extra.evaluate((el) => el.classList.contains("latched")), true, "extra latch style");
+    await touch.tap(ex, ey);
+    assert.equal(await keyState(gp, 81), false, "second tap releases extra toggle key");
+    await touch.tap(ex, ey);
+    await gp.evaluate(() => window.dispatchEvent(new Event("blur")));
+    assert.equal(await keyState(gp, 81), false, "blur clears latched extra key");
+    await setExtraKeysText("", 0);
+    await gp.waitForFunction(() => !document.querySelector("#rmo-sync-host")?.shadowRoot?.querySelector(".extra-key"), null, {
+      timeout: 5000,
+    });
+    console.log("  extra toggle key OK");
 
     // Rotating/resizing while holding a direction releases keys instead of
     // leaving them stuck when the browser does not deliver pointercancel.

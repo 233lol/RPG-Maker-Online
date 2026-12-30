@@ -353,10 +353,68 @@ test("fast button leaves Shift released when the game enables Always Dash", () =
   }
 });
 
-test("normalizePrefs validates touchFastMode", () => {
+test("extra keys marked toggle latch until tapped again and clear on blur", () => {
+  const prevWindow = (globalThis as any).window;
+  const prevDocument = (globalThis as any).document;
+  const env = makeEnv();
+  const events: any[] = [];
+  const doc = {
+    ...env.doc,
+    dispatchEvent(ev: any) {
+      events.push({ type: ev.type, keyCode: (ev as any).keyCode });
+      return true;
+    },
+  };
+  (globalThis as any).window = env.win;
+  (globalThis as any).document = doc;
+  try {
+    const touch = new TouchControls(env.root, () => {});
+    const extra = makeElement();
+    extra.dataset.btn = "extra_81";
+    extra.dataset.key = "81";
+    extra.dataset.toggle = "1";
+    const pointer = (id: number) => ({ pointerId: id, preventDefault() {}, stopPropagation() {} });
+    (touch as any).toggleExtraKey(extra, pointer(1));
+    assert.equal(events.filter((e) => e.type === "keydown" && e.keyCode === 81).length, 1);
+    assert.equal((touch as any).keyCounts.get(81), 1);
+    assert.equal(extra.classList.contains("latched"), true);
+    // Normal pointer release does nothing for a latched extra key.
+    (touch as any).release(pointer(1));
+    assert.equal(events.filter((e) => e.type === "keyup").length, 0);
+    (touch as any).toggleExtraKey(extra, pointer(2));
+    assert.equal(events.filter((e) => e.type === "keyup" && e.keyCode === 81).length, 1);
+    assert.equal(extra.classList.contains("latched"), false);
+    // Blur/releaseAll clears it like the fast latch.
+    (touch as any).toggleExtraKey(extra, pointer(3));
+    assert.equal(extra.classList.contains("latched"), true);
+    (touch as any).releaseAll();
+    assert.equal(events.filter((e) => e.type === "keyup" && e.keyCode === 81).length, 2);
+    assert.equal(extra.classList.contains("latched"), false);
+    assert.equal((touch as any).keyCounts.size, 0);
+  } finally {
+    if (prevWindow === undefined) delete (globalThis as any).window;
+    else (globalThis as any).window = prevWindow;
+    if (prevDocument === undefined) delete (globalThis as any).document;
+    else (globalThis as any).document = prevDocument;
+  }
+});
+
+test("normalizePrefs validates touchFastMode and extra key toggle flag", () => {
   assert.equal(normalizePrefs({ touchFastMode: "toggle" }).touchFastMode, "toggle");
   assert.equal(normalizePrefs({ touchFastMode: "hold" }).touchFastMode, "hold");
   assert.equal(normalizePrefs({ touchFastMode: "invalid" }).touchFastMode, undefined);
+  assert.deepEqual(
+    normalizePrefs({
+      extraKeys: [
+        { code: 81, label: "PU", toggle: true },
+        { code: 82, label: "PV", toggle: false },
+      ],
+    }).extraKeys,
+    [
+      { code: 81, label: "PU", toggle: true },
+      { code: 82, label: "PV" },
+    ]
+  );
 });
 
 test("pad mode toggles the joystick class and releases keys when switching back", () => {

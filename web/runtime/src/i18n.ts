@@ -59,6 +59,8 @@ export const en = {
   Confirm: "Confirm",
   Conflict: "Conflict",
   "Copied to clipboard": "Copied to clipboard",
+  "Append :toggle to an extra key to keep it pressed until tapped again":
+    "Append :toggle to an extra key to keep it pressed until tapped again",
   "Custom extra keys (code:label, comma separated)": "Custom extra keys (code:label, comma separated)",
   "D-pad": "D-pad",
   "D-pad down": "D-pad down",
@@ -290,6 +292,7 @@ export const zh: Record<MessageKey, string> = {
   Confirm: "确认",
   Conflict: "存档冲突",
   "Copied to clipboard": "已复制到剪贴板",
+  "Append :toggle to an extra key to keep it pressed until tapped again": "在自定义按键后追加 :toggle 可点按锁定，再点取消",
   "Custom extra keys (code:label, comma separated)": "自定义额外按键（键码:标签，逗号分隔）",
   "D-pad": "方向键",
   "D-pad down": "方向：下",

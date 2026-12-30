@@ -353,7 +353,7 @@ export class PrefsPanel {
     const vibrationVal = p.gamepadVibration !== false;
     const keys = { ...DEFAULT_KEYS, ...(p.keys || {}) };
     const buttonSizes = p.buttonSizes || {};
-    const extraKeysText = (p.extraKeys || []).map((k) => `${k.code}:${k.label}`).join(", ");
+    const extraKeysText = (p.extraKeys || []).map((k) => `${k.code}:${k.label}${k.toggle ? ":toggle" : ""}`).join(", ");
     const gkeys: Record<GamepadAction, number> = { ...DEFAULT_GAMEPAD_KEYS };
     for (const id of Object.keys(DEFAULT_GAMEPAD_KEYS) as GamepadAction[]) {
       if ((id as string) in keys) gkeys[id] = (keys as any)[id];
@@ -466,8 +466,9 @@ export class PrefsPanel {
         }).join("")}
       </div>
       <div class="row"><label for="rmo-pref-extra-keys">${t("Custom extra keys (code:label, comma separated)")}</label>
-        <input id="rmo-pref-extra-keys" type="text" data-field="extraKeys" value="${extraKeysText.replace(/"/g, "&quot;")}" placeholder="117:F6, 118:F7" />
+        <input id="rmo-pref-extra-keys" type="text" data-field="extraKeys" value="${extraKeysText.replace(/"/g, "&quot;")}" placeholder="117:F6, 118:F7:toggle" />
       </div>
+      <div class="tip">${t("Append :toggle to an extra key to keep it pressed until tapped again")}</div>
       </div>
       <div class="panel" id="tab-panel-gamepad" data-panel="gamepad" role="tabpanel" aria-labelledby="rmo-prefs-tab-gamepad" hidden>
       <div class="row"><label for="rmo-pref-gamepad">${t("Native gamepad (Gamepad API)")}</label>
@@ -902,8 +903,15 @@ export class PrefsPanel {
         if (!m) continue;
         const code = Number(m[1]);
         if (!Number.isInteger(code) || code <= 0 || code > 255) continue;
-        const label = (m[2] || `K${code}`).trim().slice(0, 8);
-        nextExtraKeys.push({ code, label });
+        let labelText = (m[2] || "").trim();
+        let toggle = false;
+        const toggleMatch = /^(.*?)(?:\s*[:=]\s*toggle)$/i.exec(labelText);
+        if (toggleMatch) {
+          toggle = true;
+          labelText = toggleMatch[1].trim();
+        }
+        const label = (labelText || `K${code}`).trim().slice(0, 8);
+        nextExtraKeys.push(toggle ? { code, label, toggle: true } : { code, label });
         if (nextExtraKeys.length >= 16) break;
       }
       const next: Partial<RuntimePrefs> = {

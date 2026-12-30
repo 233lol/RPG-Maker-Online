@@ -14,6 +14,8 @@ export type GamepadDeadzone = "low" | "medium" | "high";
 export interface ExtraTouchKey {
   code: number;
   label: string;
+  /** Tap toggles the key instead of only holding it while touched. */
+  toggle?: boolean;
 }
 export type GamepadAction =
   | "a"
@@ -160,14 +162,16 @@ export function normalizePrefs(input: any): RuntimePrefs {
     for (const item of raw.extraKeys.slice(0, 16)) {
       let code = NaN;
       let label = "";
+      let toggle = false;
       if (typeof item === "number") code = Number(item);
       else if (item && typeof item === "object") {
         code = Number(item.code);
         label = typeof item.label === "string" ? item.label.trim().slice(0, 8) : "";
+        toggle = item.toggle === true;
       }
       if (!Number.isInteger(code) || code <= 0 || code > 255) continue;
       if (!label) label = `K${code}`;
-      extras.push({ code, label });
+      extras.push(toggle ? { code, label, toggle: true } : { code, label });
     }
     if (extras.length) out.extraKeys = extras;
   }

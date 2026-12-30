@@ -55,6 +55,8 @@ export const ja: Record<MessageKey, string> = {
   Confirm: "確認",
   Conflict: "競合",
   "Copied to clipboard": "クリップボードにコピーしました",
+  "Append :toggle to an extra key to keep it pressed until tapped again":
+    "追加キーに :toggle を付けると、再タップするまで押したままにします",
   "Custom extra keys (code:label, comma separated)": "カスタム追加キー（コード:ラベル、カンマ区切り）",
   "D-pad": "方向パッド",
   "D-pad down": "方向パッド下",

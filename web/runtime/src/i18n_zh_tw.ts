@@ -54,6 +54,7 @@ export const zh_tw: Record<MessageKey, string> = {
   Confirm: "確認",
   Conflict: "存檔衝突",
   "Copied to clipboard": "已複製到剪貼簿",
+  "Append :toggle to an extra key to keep it pressed until tapped again": "在自訂按鍵後追加 :toggle 可點按鎖定，再點取消",
   "Custom extra keys (code:label, comma separated)": "自訂額外按鍵（代碼:標籤，逗號分隔）",
   "D-pad": "方向鍵",
   "D-pad down": "方向：下",
