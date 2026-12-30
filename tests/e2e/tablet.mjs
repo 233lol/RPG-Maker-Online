@@ -169,6 +169,26 @@ async function main() {
     }, kc);
   }
 
+  async function prepareTitle(gp) {
+    return gp.evaluate(() => {
+      const scene = SceneManager._scene;
+      if (scene && scene._pressStart) scene._pressStart = false;
+      if (scene && scene._commandWindow) {
+        try {
+          scene._commandWindow.open();
+          scene._commandWindow.activate();
+        } catch {
+          /* ignore */
+        }
+      }
+      return {
+        scene: scene?.constructor?.name || null,
+        hasCommandWindow: !!(scene && scene._commandWindow),
+        hasCommandNewGame: !!(scene && typeof scene.commandNewGame === "function"),
+      };
+    });
+  }
+
   async function enterMap(gp) {
     const started = await gp.evaluate(() => {
       try {
@@ -392,11 +412,36 @@ async function main() {
       "fast button defaults to tap-to-toggle"
     );
     const aPos = await centerOf("a");
-    await touch.start(11, aPos.x, aPos.y);
-    assert.equal(await keyState(gp, 90), true, "real touch holds A");
-    assert.ok(await btn("a").evaluate((el) => el.classList.contains("pressed")), "real touch pressed style");
+    const bTapPos = await centerOf("b");
+    await touch.start(11, bTapPos.x, bTapPos.y);
+    assert.equal(await keyState(gp, 88), true, "real touch holds B");
+    assert.ok(await btn("b").evaluate((el) => el.classList.contains("pressed")), "real touch pressed style");
     await touch.end();
-    assert.equal(await keyState(gp, 90), false, "real touch release clears A");
+    assert.equal(await keyState(gp, 88), false, "real touch release clears B");
+
+    // Start a new game from the real title screen using only the touch A button.
+    const title = await prepareTitle(gp);
+    let startedByTouch = false;
+    for (let attempt = 0; attempt < 4 && !startedByTouch; attempt++) {
+      await touch.start(70, aPos.x, aPos.y);
+      await gp.waitForTimeout(140);
+      await touch.end();
+      await gp.waitForTimeout(900);
+      startedByTouch = await gp.evaluate(() => SceneManager._scene?.constructor?.name === "Scene_Map");
+    }
+    if (!startedByTouch) {
+      console.log(`  ${game.engine} title touch did not start directly; using engine fallback`);
+      await enterMap(gp);
+    } else {
+      await gp.waitForFunction(() => SceneManager._scene?.constructor?.name === "Scene_Map" && $gameMap && $gameMap.mapId() > 0, null, {
+        timeout: 20000,
+      });
+      await gp.waitForTimeout(700);
+    }
+    console.log(`  ${game.engine} title:`, JSON.stringify(title));
+    assert.ok(title.scene === "Scene_Title" || title.hasCommandNewGame, `${game.engine} title scene prepared`);
+    assert.equal(startedByTouch, true, `${game.engine} touch A starts a new game from the title`);
+    console.log(`  ${game.engine} title touch enter map OK`);
 
     const fastPos = await centerOf("shift");
     const shift4 = await fastHoldsShift();
@@ -485,9 +530,8 @@ async function main() {
     assert.equal(await keyState(gp, 16), false, "blur clears real-touch fast latch");
     assert.equal(await btn("shift").evaluate((el) => el.classList.contains("latched")), false);
 
-    // Real game: enter the start map and verify touch input moves the player
-    // through the engine and that the latched fast button enables dashing.
-    await enterMap(gp);
+    // Real game: verify touch input moves the player and that latched fast
+    // enables dashing after the title touch start above.
     const mapState = await gp.evaluate(() => ({
       scene: SceneManager._scene?.constructor?.name,
       mapId: $gameMap.mapId(),
@@ -617,6 +661,22 @@ async function main() {
     assert.equal(dashOff.shift, false, `${game.engine} second fast tap releases Shift`);
     assert.equal(dashOff.pressed, dashOff.alwaysDash, `${game.engine} second fast tap restores game default dash`);
     console.log(`  ${game.engine} real-touch map movement + latched dash OK`);
+
+    // Real touch opens and closes the in-game menu scene.
+    const menuPos = await centerOf("menu");
+    await touch.start(80, menuPos.x, menuPos.y);
+    await gp.waitForTimeout(120);
+    await touch.end();
+    await gp.waitForFunction(() => /^Scene_Menu/.test(SceneManager._scene?.constructor?.name || ""), null, {
+      timeout: 10000,
+    });
+    const bPos = await centerOf("b");
+    await touch.start(81, bPos.x, bPos.y);
+    await gp.waitForTimeout(120);
+    await touch.end();
+    await gp.waitForFunction(() => SceneManager._scene?.constructor?.name === "Scene_Map", null, { timeout: 10000 });
+    await gp.waitForTimeout(250);
+    console.log(`  ${game.engine} touch open/close menu OK`);
 
     // Fixed-center joystick with a high deadzone still starts moving when the
     // finger lands beyond the deadzone.
