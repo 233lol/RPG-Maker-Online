@@ -26,6 +26,7 @@ const DEFAULT_SCRIPTS = [
   "gameplay",
   "archive",
   "convert",
+  "pathmode",
   "extended",
   "journal",
   "cheat",
@@ -182,6 +183,7 @@ async function mainSuite() {
       RMO_TEST_GAMES_DIR: gamesDir,
       RMO_ARCHIVE_PORT: String(basePort + 2),
       RMO_CONVERT_PORT: String(basePort + 3),
+      RMO_PATHMODE_PORT: String(basePort + 4),
     };
     console.log(`[real-games] registered MV=${mv.id} (${mv.name}), MZ=${mz.id} (${mz.name})`);
     for (const name of scripts.filter((s) => s !== "fresh-ui")) {

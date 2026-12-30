@@ -56,7 +56,7 @@ async function launchGame(req, context, game, label) {
   assert.ok(location, `${label} launch redirect location`);
   const page = await context.newPage();
   const events = watchPage(page);
-  await page.goto(location, { waitUntil: "domcontentloaded" });
+  await page.goto(new URL(location, BASE).href, { waitUntil: "domcontentloaded" });
   await waitForTitle(page, game.engine);
   return { page, events };
 }
