@@ -105,6 +105,35 @@ async function checkGame(req, context, game) {
     assert.ok(title.startMapId > 0, `${label} defines a start map`);
     assert.equal(await errorOverlayText(page), "", `${label} no title error overlay`);
 
+    // A real user gesture unlocks audio; real-game title music (including
+    // encrypted MZ .ogg_ assets) should load and start playing.
+    const box = await page.locator("canvas").first().boundingBox();
+    assert.ok(box && box.width > 0 && box.height > 0, `${label} title canvas is clickable`);
+    await page.mouse.click(box.x + box.width / 2, box.y + box.height / 2);
+    const audioReady = await page
+      .waitForFunction(
+        () => {
+          if (typeof AudioManager === "undefined" || !AudioManager._currentBgm) return false;
+          const buf = AudioManager._bgmBuffer;
+          if (!buf) return false;
+          return typeof buf.isPlaying === "function" ? buf.isPlaying() : true;
+        },
+        null,
+        { timeout: 15000 }
+      )
+      .then(() => true)
+      .catch(() => false);
+    const audio = await page.evaluate(() => {
+      const buf = typeof AudioManager !== "undefined" ? AudioManager._bgmBuffer : null;
+      return {
+        bgm: typeof AudioManager !== "undefined" ? AudioManager._currentBgm?.name || null : null,
+        hasBuffer: !!buf,
+        playing: !!buf && (typeof buf.isPlaying === "function" ? !!buf.isPlaying() : true),
+      };
+    });
+    console.log("  audio:", JSON.stringify(audio));
+    assert.ok(audioReady && audio.bgm && audio.playing, `${label} title BGM loaded and playing after gesture`);
+
     const started = await page.evaluate(() => {
       try {
         const scene = SceneManager._scene;
@@ -162,6 +191,43 @@ async function checkGame(req, context, game) {
     );
     assert.equal(map.overlay, "", `${label} no map error overlay`);
 
+    // Exercise the real games' plugin-customized menu / save / load scenes.
+    for (const sceneName of ["Scene_Menu", "Scene_Save", "Scene_Load"]) {
+      const pushed = await page.evaluate((name) => {
+        try {
+          const Ctor = window[name];
+          if (typeof Ctor !== "function") return `missing ${name}`;
+          if (SceneManager._scene?.constructor?.name !== "Scene_Map") SceneManager.goto(Scene_Map);
+          SceneManager.push(Ctor);
+          return "ok";
+        } catch (e) {
+          return String((e && e.stack) || e);
+        }
+      }, sceneName);
+      assert.equal(pushed, "ok", `${label} open ${sceneName}: ${pushed}`);
+      await page.waitForFunction((name) => SceneManager._scene?.constructor?.name === name, sceneName, { timeout: 10000 });
+      await page.waitForTimeout(500);
+      const scene = await page.evaluate(() => ({
+        scene: SceneManager._scene?.constructor?.name,
+        children: SceneManager._scene?.children?.length || 0,
+      }));
+      assert.equal(scene.scene, sceneName, `${label} ${sceneName} active`);
+      assert.ok(scene.children > 0, `${label} ${sceneName} rendered children`);
+      assert.equal(await errorOverlayText(page), "", `${label} no error overlay in ${sceneName}`);
+      const returned = await page.evaluate(() => {
+        try {
+          SceneManager.goto(Scene_Map);
+          return "ok";
+        } catch (e) {
+          return String((e && e.stack) || e);
+        }
+      });
+      assert.equal(returned, "ok", `${label} return to map from ${sceneName}`);
+      await page.waitForFunction(() => SceneManager._scene?.constructor?.name === "Scene_Map", null, { timeout: 10000 });
+      await page.waitForTimeout(300);
+    }
+    console.log("  menu/save/load scenes OK");
+
     // Wait for any map-start plugin saves/requests to settle, then save slot 90.
     const saved = await page.evaluate(
       async ({ engine, slot }) => {
@@ -192,6 +258,52 @@ async function checkGame(req, context, game) {
     assert.equal(entry.slot, SLOT, `${label} save slot ${SLOT}`);
     assert.equal(entry.location, map.mapName, `${label} save summary location matches map name`);
     assert.ok(entry.characters?.includes(map.party[0]), `${label} save summary includes party leader`);
+
+    // Transfer to another normal map to exercise real map loading, event setup,
+    // prefetch/cache handling and encrypted assets beyond the starting map.
+    const targetMap = await page.evaluate(() => {
+      const start = $gameMap.mapId();
+      for (let i = 1; i < $dataMapInfos.length; i++) {
+        const info = $dataMapInfos[i];
+        if (!info || !info.name || i === start) continue;
+        if (/(end\s*screen|credit|game\s*over|title)/i.test(info.name)) continue;
+        return { id: i, name: info.name };
+      }
+      return null;
+    });
+    assert.ok(targetMap, `${label} has another normal map to transfer to`);
+    const reserved = await page.evaluate(
+      ({ id }) => {
+        try {
+          $gamePlayer.reserveTransfer(id, 1, 1, 2, 0);
+          return true;
+        } catch (e) {
+          return String((e && e.stack) || e);
+        }
+      },
+      { id: targetMap.id }
+    );
+    assert.equal(reserved, true, `${label} reserve map transfer: ${reserved}`);
+    await page.waitForFunction(
+      (id) => SceneManager._scene?.constructor?.name === "Scene_Map" && typeof $gameMap !== "undefined" && $gameMap?._mapId === id,
+      targetMap.id,
+      { timeout: 15000 }
+    );
+    await page.waitForTimeout(800);
+    const transferred = await page.evaluate(() => {
+      const id = $gameMap.mapId();
+      return {
+        id,
+        name: $dataMapInfos?.[id]?.name || "",
+        tiles: $dataMap?.data?.length || 0,
+        spriteset: SceneManager._scene?.children?.some((c) => c?.constructor?.name === "Spriteset_Map") || false,
+      };
+    });
+    console.log("  transferred map:", JSON.stringify({ from: map.mapName, to: transferred.name }));
+    assert.equal(transferred.id, targetMap.id, `${label} transferred to target map`);
+    assert.ok(transferred.tiles > 0, `${label} transferred map data loaded`);
+    assert.ok(transferred.spriteset, `${label} transferred map spriteset created`);
+    assert.equal(await errorOverlayText(page), "", `${label} no error overlay after map transfer`);
 
     const eventsRes = await req.get(`${BASE}/api/v1/admin/games/${game.id}/events?limit=200`);
     assert.equal(eventsRes.status(), 200, `${label} diagnostics events endpoint`);
