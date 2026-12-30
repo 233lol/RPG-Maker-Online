@@ -713,6 +713,8 @@ async function main() {
       for (const [w, h, label] of [
         [390, 844, "phone-portrait"],
         [844, 390, "phone-landscape"],
+        [360, 640, "phone-small-portrait"],
+        [640, 360, "phone-small-landscape"],
       ]) {
         await gp.setViewportSize({ width: w, height: h });
         await gp.waitForTimeout(500);
@@ -728,6 +730,8 @@ async function main() {
           const pad = box(sr.querySelector(".rmo-touch .pad"));
           const actions = box(sr.querySelector(".rmo-touch .actions"));
           const toggle = box(sr.querySelector(".rmo-touch-toggle"));
+          const rotateEl = sr.querySelector(".rotate-hint");
+          const rotateHint = getComputedStyle(rotateEl).display !== "none" ? box(rotateEl) : null;
           const overlap = (a, b) =>
             Math.min(a.right, b.right) - Math.max(a.left, b.left) > 0.5 && Math.min(a.bottom, b.bottom) - Math.max(a.top, b.top) > 0.5;
           const inside = (r) => r.left >= -0.5 && r.top >= -0.5 && r.right <= innerWidth + 0.5 && r.bottom <= innerHeight + 0.5;
@@ -744,15 +748,21 @@ async function main() {
             },
             toggle: { left: Math.round(toggle.left), top: Math.round(toggle.top), w: Math.round(toggle.w), h: Math.round(toggle.h) },
             inside: inside(pad) && inside(actions) && inside(toggle) && controls.every(inside),
+            padActionsOverlap: overlap(pad, actions),
             toggleOverlap: overlap(toggle, pad) || overlap(toggle, actions),
+            toggleHintOverlap: !!rotateHint && overlap(toggle, rotateHint),
+            hintVisible: !!rotateHint,
           };
         });
         console.log(`  phone ${label}:`, JSON.stringify(phone));
         assert.ok(phone.inside, `${label} touch controls stay inside the viewport`);
+        assert.ok(!phone.padActionsOverlap, `${label} D-pad and action buttons do not overlap`);
         assert.ok(!phone.toggleOverlap, `${label} toggle does not cover the pads`);
+        assert.ok(!phone.toggleHintOverlap, `${label} toggle does not cover the rotate hint`);
         assert.ok(phone.minW >= 44 && phone.minH >= 44, `${label} touch targets are at least 44px: ${phone.minW}x${phone.minH}`);
-        if (label === "phone-portrait") {
+        if (label.includes("portrait")) {
           assert.ok(phone.toggle.top < 80 && phone.toggle.left < 80, "narrow-screen toggle moves to the top-left corner");
+          assert.ok(phone.hintVisible, `${label} rotate hint visible`);
         }
         await gp.screenshot({ path: path.join(SHOTS, `rmo-touch-${label}.png`) });
       }
