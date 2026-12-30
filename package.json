@@ -17,6 +17,7 @@
     "e2e:archive": "node tests/e2e/archive.mjs",
     "e2e:convert": "node tests/e2e/convert.mjs",
     "e2e:pathmode": "node tests/e2e/pathmode.mjs",
+    "e2e:upload": "node tests/e2e/upload.mjs",
     "e2e:extended": "node tests/e2e/extended.mjs",
     "e2e:journal": "node tests/e2e/journal.mjs",
     "e2e:fresh-ui": "node tests/e2e/fresh-ui.mjs",
