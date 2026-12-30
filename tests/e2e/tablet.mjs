@@ -411,6 +411,18 @@ async function main() {
     assert.equal(await keyState(gp, 39), false, "multi-touch direction released");
     console.log("  real multi-touch hold OK");
 
+    // Rotating/resizing while holding a direction releases keys instead of
+    // leaving them stuck when the browser does not deliver pointercancel.
+    await touch.start(23, rightPos.x, rightPos.y);
+    assert.equal(await keyState(gp, 39), true, "direction held before rotation");
+    await gp.setViewportSize({ width: 768, height: 1024 });
+    await gp.waitForFunction(() => !Input._currentState.right, null, { timeout: 3000 });
+    assert.equal(await keyState(gp, 39), false, "resize/orientation change releases held keys");
+    await touch.end();
+    await gp.setViewportSize({ width: 1024, height: 768 });
+    await gp.waitForTimeout(400);
+    console.log("  viewport rotation releases keys OK");
+
     // Hold mode keeps classic press-and-hold behavior for fast.
     await setFastMode("hold");
     assert.match(await btn("shift").locator("small").innerText(), /Hold|按住|長押し|길게/);

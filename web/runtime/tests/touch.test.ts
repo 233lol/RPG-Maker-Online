@@ -254,6 +254,63 @@ test("touch fast button latches in toggle mode and releases on blur/reset", () =
   }
 });
 
+test("viewport resize/orientation change releases held and latched keys", () => {
+  const prevWindow = (globalThis as any).window;
+  const prevDocument = (globalThis as any).document;
+  const env = makeEnv();
+  const winListeners = new Map<string, Function[]>();
+  const win: any = {
+    ...env.win,
+    addEventListener(type: string, fn: Function) {
+      winListeners.set(type, [...(winListeners.get(type) || []), fn]);
+    },
+  };
+  const events: any[] = [];
+  const doc = {
+    ...env.doc,
+    dispatchEvent(ev: any) {
+      events.push({ type: ev.type, keyCode: (ev as any).keyCode });
+      return true;
+    },
+  };
+  (globalThis as any).window = win;
+  (globalThis as any).document = doc;
+  try {
+    const touch = new TouchControls(env.root, () => {});
+    const dir = makeElement();
+    dir.dataset.btn = "right";
+    dir.dataset.key = "39";
+    const fast = makeElement();
+    fast.dataset.btn = "fast";
+    fast.dataset.key = "16";
+    const pointer = (id: number) => ({ pointerId: id, preventDefault() {}, stopPropagation() {} });
+    (touch as any).press(dir, pointer(1));
+    (touch as any).toggleFast(fast, pointer(2));
+    assert.equal(events.filter((e) => e.type === "keydown").length, 2);
+    for (const listener of winListeners.get("resize") || []) listener({});
+    assert.deepEqual(
+      events
+        .filter((e) => e.type === "keyup" && (e.keyCode === 39 || e.keyCode === 16))
+        .map((e) => e.keyCode)
+        .sort(),
+      [16, 39]
+    );
+    assert.equal((touch as any).keyCounts.size, 0);
+    assert.equal((touch as any).fastLatched, false);
+
+    // Orientation changes hit the same cleanup path.
+    (touch as any).press(dir, pointer(3));
+    for (const listener of winListeners.get("orientationchange") || []) listener({});
+    assert.equal(events.filter((e) => e.type === "keyup" && e.keyCode === 39).length, 2);
+    assert.equal((touch as any).keyCounts.size, 0);
+  } finally {
+    if (prevWindow === undefined) delete (globalThis as any).window;
+    else (globalThis as any).window = prevWindow;
+    if (prevDocument === undefined) delete (globalThis as any).document;
+    else (globalThis as any).document = prevDocument;
+  }
+});
+
 test("fast button leaves Shift released when the game enables Always Dash", () => {
   const prevWindow = (globalThis as any).window;
   const prevDocument = (globalThis as any).document;

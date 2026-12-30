@@ -431,6 +431,11 @@ export class TouchControls {
     this.layer.querySelectorAll<HTMLButtonElement>("[data-key]").forEach((btn) => this.wireTouchButton(btn));
 
     window.addEventListener("blur", () => this.releaseAll());
+    const releaseOnViewportChange = () => {
+      if (this.pointers.size || this.stickPointer !== null || this.keyCounts.size || this.fastLatched) this.releaseAll();
+    };
+    window.addEventListener("resize", releaseOnViewportChange);
+    window.addEventListener("orientationchange", releaseOnViewportChange);
     document.addEventListener("visibilitychange", () => {
       if (document.hidden) this.releaseAll();
     });
