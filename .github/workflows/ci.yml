@@ -5,7 +5,7 @@ on:
   pull_request:
 
 jobs:
-  go:
+  build:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v7
@@ -15,8 +15,10 @@ jobs:
         with:
           go-version-file: go.mod
           cache: true
-      - name: Setup pnpm
-        uses: pnpm/action-setup@v6
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 22
+      - uses: pnpm/action-setup@v6
         with:
           version: 10
       - name: Build embedded web assets
@@ -26,6 +28,25 @@ jobs:
           pnpm run build:cheat
           pnpm run build:runtime
           pnpm run build:admin
+      - name: Build server
+        run: go build -o rmo .
+      - name: Upload server binary
+        uses: actions/upload-artifact@v4
+        with:
+          name: rmo
+          path: rmo
+          retention-days: 1
+
+  go-checks:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          submodules: recursive
+      - uses: actions/setup-go@v7
+        with:
+          go-version-file: go.mod
+          cache: true
       - name: Go formatting
         run: |
           unformatted="$(gofmt -l *.go internal)"
@@ -42,6 +63,30 @@ jobs:
         run: go run honnef.co/go/tools/cmd/staticcheck@latest ./...
       - name: Go vulnerability check
         run: go run golang.org/x/vuln/cmd/govulncheck@latest ./...
+
+  go-test:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          submodules: recursive
+      - uses: actions/setup-go@v7
+        with:
+          go-version-file: go.mod
+          cache: true
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 22
+      - uses: pnpm/action-setup@v6
+        with:
+          version: 10
+      - name: Build embedded web assets
+        run: |
+          pnpm --dir web/runtime install --frozen-lockfile
+          pnpm --dir web/admin install --frozen-lockfile
+          pnpm run build:cheat
+          pnpm run build:runtime
+          pnpm run build:admin
       - name: Go tests (race + coverage)
         run: go test -race ./... -count=1 -covermode=atomic -coverprofile=coverage.out
       - name: Go coverage summary
@@ -50,49 +95,104 @@ jobs:
         env:
           RMO_GO_COVERAGE_MIN: "70"
         run: node scripts/check-go-coverage.mjs coverage.out
+
+  go-fuzz:
+    name: go-fuzz (${{ matrix.name }})
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - name: packfmt
+            targets: ./internal/packfmt/FuzzParseHeader ./internal/packfmt/FuzzParseFooter ./internal/packfmt/FuzzParseIndex ./internal/packfmt/FuzzNormalizeEntryName ./internal/packfmt/FuzzChunkedReader
+          - name: app-save
+            targets: ./internal/app/FuzzWalkSaveZip ./internal/app/FuzzDirectArchiveIndexes ./internal/backupcrypto/FuzzDecryptBackupFrames ./internal/savemeta/FuzzLZDecompressBase64 ./internal/savemeta/FuzzDecodeSaveJSON ./internal/savemeta/FuzzSummarizeSaveJSON
+          - name: gamemeta
+            targets: ./internal/gamemeta/FuzzParseBangumi ./internal/gamemeta/FuzzParseDLsite ./internal/gamemeta/FuzzParseGenericCatalog ./internal/gamemeta/FuzzParseSteamAndVNDB
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-go@v7
+        with:
+          go-version-file: go.mod
+          cache: true
       - name: Go fuzz smoke
         run: |
           set -euo pipefail
-          targets=(
-            ./internal/packfmt/FuzzParseHeader
-            ./internal/packfmt/FuzzParseFooter
-            ./internal/packfmt/FuzzParseIndex
-            ./internal/packfmt/FuzzNormalizeEntryName
-            ./internal/packfmt/FuzzChunkedReader
-            ./internal/app/FuzzWalkSaveZip
-            ./internal/app/FuzzDirectArchiveIndexes
-            ./internal/backupcrypto/FuzzDecryptBackupFrames
-            ./internal/savemeta/FuzzLZDecompressBase64
-            ./internal/savemeta/FuzzDecodeSaveJSON
-            ./internal/savemeta/FuzzSummarizeSaveJSON
-            ./internal/gamemeta/FuzzParseBangumi
-            ./internal/gamemeta/FuzzParseDLsite
-            ./internal/gamemeta/FuzzParseGenericCatalog
-            ./internal/gamemeta/FuzzParseSteamAndVNDB
-          )
-          for target in "${targets[@]}"; do
+          for target in ${{ matrix.targets }}; do
             pkg="${target%/*}"
             name="${target##*/}"
             echo "Fuzzing ${name} (${pkg})"
             go test "${pkg}" -run='^$' -fuzz="^${name}$" -fuzztime=3s
           done
-      - name: Build server
-        run: go build -o rmo .
-      - name: Synthetic fixture API regression
-        env:
-          RMO_BIN: ./rmo
-        run: node tests/e2e/api-fixtures.mjs
+
+  fixtures:
+    needs: build
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/download-artifact@v4
+        with:
+          name: rmo
+          path: .
+      - name: Prepare server binary
+        run: chmod +x rmo
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 22
+      - uses: pnpm/action-setup@v6
+        with:
+          version: 10
       - name: Install E2E browser dependencies
         run: pnpm --dir tests/e2e install --frozen-lockfile
       - name: Setup Chrome for browser E2E
         id: setup-chrome
         uses: browser-actions/setup-chrome@v2
+      - name: Synthetic fixture API regression
+        env:
+          RMO_BIN: ./rmo
+        run: node tests/e2e/api-fixtures.mjs
       - name: Synthetic fixture browser regression
         env:
           RMO_BIN: ./rmo
           RMO_BROWSER: ${{ steps.setup-chrome.outputs.chrome-path }}
           RMO_HEADLESS: "1"
         run: node tests/e2e/browser-fixtures.mjs
+
+  real-games:
+    name: real-games (${{ matrix.name }})
+    needs: build
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - name: core
+            scripts: smoke gameplay extended journal
+          - name: storage
+            scripts: archive convert pathmode upload
+          - name: ui
+            scripts: cheat compat tablet runtime-ui
+          - name: admin
+            scripts: snapshots reviews-announcements features fresh-ui
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/download-artifact@v4
+        with:
+          name: rmo
+          path: .
+      - name: Prepare server binary
+        run: chmod +x rmo
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 22
+      - uses: pnpm/action-setup@v6
+        with:
+          version: 10
+      - name: Install E2E browser dependencies
+        run: pnpm --dir tests/e2e install --frozen-lockfile
+      - name: Setup Chrome for browser E2E
+        id: setup-chrome
+        uses: browser-actions/setup-chrome@v2
       - name: Fetch real test games
         run: node scripts/fetch-test-games.mjs --refresh
       - name: Real game browser regression
@@ -100,23 +200,52 @@ jobs:
           RMO_BIN: ./rmo
           RMO_BROWSER: ${{ steps.setup-chrome.outputs.chrome-path }}
           RMO_HEADLESS: "1"
-        run: node tests/e2e/real-games.mjs
-      - name: Synthetic browser performance regression
+        run: node tests/e2e/real-games.mjs ${{ matrix.scripts }}
+
+  perf:
+    name: perf (${{ matrix.name }})
+    needs: build
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - name: browser
+            script: perf-browser.mjs
+            fetch_games: false
+          - name: real
+            script: perf-real-games.mjs
+            fetch_games: true
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/download-artifact@v4
+        with:
+          name: rmo
+          path: .
+      - name: Prepare server binary
+        run: chmod +x rmo
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 22
+      - uses: pnpm/action-setup@v6
+        with:
+          version: 10
+      - name: Install E2E browser dependencies
+        run: pnpm --dir tests/e2e install --frozen-lockfile
+      - name: Setup Chrome for browser E2E
+        id: setup-chrome
+        uses: browser-actions/setup-chrome@v2
+      - name: Fetch real test games
+        if: matrix.fetch_games
+        run: node scripts/fetch-test-games.mjs --refresh
+      - name: Run performance regression
         env:
           RMO_BIN: ./rmo
           RMO_BROWSER: ${{ steps.setup-chrome.outputs.chrome-path }}
           RMO_HEADLESS: "1"
           RMO_PERF_SAMPLES: "5"
           RMO_PERF_BUDGET_SCALE: "1.5"
-        run: node tests/e2e/perf-browser.mjs
-      - name: Real game browser performance regression
-        env:
-          RMO_BIN: ./rmo
-          RMO_BROWSER: ${{ steps.setup-chrome.outputs.chrome-path }}
-          RMO_HEADLESS: "1"
-          RMO_PERF_SAMPLES: "5"
-          RMO_PERF_BUDGET_SCALE: "1.5"
-        run: node tests/e2e/perf-real-games.mjs
+        run: node tests/e2e/${{ matrix.script }}
 
   windows:
     runs-on: windows-latest
