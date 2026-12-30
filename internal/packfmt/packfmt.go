@@ -1068,8 +1068,17 @@ func (w *Writer) NewEntryEncoder() (*zstd.Encoder, error) {
 // compressData decides whether data is worth compressing and returns the
 // concatenated zstd frames plus the per-chunk sizes stored in the index.
 func (w *Writer) compressData(enc *zstd.Encoder, name string, data []byte) (byte, []byte, uint32, []uint32) {
+	if enc == nil {
+		return MethodStore, nil, 0, nil
+	}
+	return w.compressDataWith(name, data, enc.EncodeAll)
+}
+
+// compressDataWith is compressData with an injectable encoder so tests can
+// verify the probe and chunk encode passes are not duplicated.
+func (w *Writer) compressDataWith(name string, data []byte, encode func(src, dst []byte) []byte) (byte, []byte, uint32, []uint32) {
 	size := int64(len(data))
-	if enc == nil || size <= 0 || !w.packMayCompress(name, size) {
+	if encode == nil || size <= 0 || !w.packMayCompress(name, size) {
 		return MethodStore, nil, 0, nil
 	}
 	head := data
@@ -1079,20 +1088,41 @@ func (w *Writer) compressData(enc *zstd.Encoder, name string, data []byte) (byte
 	if len(head) < minCompressGain || PrecompressedMagic(head) {
 		return MethodStore, nil, 0, nil
 	}
-	if !CompressionWorthwhile(int64(len(head)), int64(len(enc.EncodeAll(head, nil)))) {
+	probe := encode(head, nil)
+	if !CompressionWorthwhile(int64(len(head)), int64(len(probe))) {
 		return MethodStore, nil, 0, nil
 	}
 	chunkSize := w.chunkSizeForEntry(size)
 	count := int((size + chunkSize - 1) / chunkSize)
+	// When the probe covers a whole single chunk (all entries up to 64 KiB, or
+	// any entry whose configured chunk size matches the probe size), reuse its
+	// compressed bytes instead of encoding the same data a second time.
+	reuseFull := count == 1 && int64(len(head)) == size
+	reuseFirst := !reuseFull && int64(len(head)) == chunkSize && count >= 1
+	if (reuseFull || reuseFirst) && uint64(len(probe)) > 0xffffffff {
+		return MethodStore, nil, 0, nil
+	}
 	out := make([]byte, 0, int(size))
 	sizes := make([]uint32, count)
-	for i := 0; i < count; i++ {
+	firstChunk := 0
+	if reuseFull {
+		if !CompressionWorthwhile(size, int64(len(probe))+4) {
+			return MethodStore, nil, 0, nil
+		}
+		return MethodZstd, probe, uint32(chunkSize), []uint32{uint32(len(probe))}
+	}
+	if reuseFirst {
+		sizes[0] = uint32(len(probe))
+		out = append(out, probe...)
+		firstChunk = 1
+	}
+	for i := firstChunk; i < count; i++ {
 		start := int64(i) * chunkSize
 		end := start + chunkSize
 		if end > size {
 			end = size
 		}
-		comp := enc.EncodeAll(data[start:end], nil)
+		comp := encode(data[start:end], nil)
 		if uint64(len(comp)) > 0xffffffff {
 			return MethodStore, nil, 0, nil
 		}

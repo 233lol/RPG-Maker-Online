@@ -602,3 +602,61 @@ func TestChunkedReaderRejectsOversizedChunkSize(t *testing.T) {
 		t.Fatalf("oversized chunk size error = %v, want ErrCorrupt", err)
 	}
 }
+
+func TestCompressDataReusesProbeCompression(t *testing.T) {
+	enc, err := zstd.NewWriter(io.Discard, zstd.WithEncoderConcurrency(1))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer enc.Close()
+	w := &Writer{opts: WriteOptions{Compress: "all"}}
+	cases := []struct {
+		name      string
+		size      int
+		wantCalls int
+	}{
+		{"wholeSingleChunk", 16 << 10, 1},
+		{"probeIsFirstChunk", 300 << 10, 5},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			var buf strings.Builder
+			line := `{"id":1,"name":"compressible probe reuse","text":"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"}` + "\n"
+			for buf.Len() < tc.size {
+				buf.WriteString(line)
+			}
+			data := []byte(buf.String())[:tc.size]
+			calls := 0
+			encode := func(src, dst []byte) []byte {
+				calls++
+				return enc.EncodeAll(src, dst)
+			}
+			method, out, chunkSize, chunks := w.compressDataWith("www/data/Map001.json", data, encode)
+			if method != MethodZstd {
+				t.Fatalf("method = %d, want zstd", method)
+			}
+			if calls != tc.wantCalls {
+				t.Fatalf("encode calls = %d, want %d", calls, tc.wantCalls)
+			}
+			cr, err := NewChunkedReader(bytes.NewReader(out), chunks, chunkSize, int64(len(data)), nil)
+			if err != nil {
+				t.Fatal(err)
+			}
+			decoded, err := io.ReadAll(cr)
+			if err != nil {
+				t.Fatal(err)
+			}
+			cr.Close()
+			if !bytes.Equal(decoded, data) {
+				t.Fatalf("decoded data mismatch (len %d vs %d)", len(decoded), len(data))
+			}
+			total := 0
+			for _, c := range chunks {
+				total += int(c)
+			}
+			if total != len(out) {
+				t.Fatalf("chunk sizes sum = %d, want %d", total, len(out))
+			}
+		})
+	}
+}
