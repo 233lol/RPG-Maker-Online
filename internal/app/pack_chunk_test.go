@@ -135,6 +135,17 @@ func TestPackChunkedZstdRangeReads(t *testing.T) {
 	if err != nil || !bytes.Equal(decoded, big) {
 		t.Fatalf("entryDataFromBlock chunked: len=%d err=%v", len(decoded), err)
 	}
+	poolCache := newPackRuntimeCache(cfg)
+	decoded, err = entryDataFromBlockWithCache(poolCache, idx, bigEntry, span, bigEntry.Offset)
+	if err != nil || !bytes.Equal(decoded, big) {
+		t.Fatalf("entryDataFromBlockWithCache chunked: len=%d err=%v", len(decoded), err)
+	}
+	poolCache.decoderMu.Lock()
+	decoderPools := len(poolCache.decoders)
+	poolCache.decoderMu.Unlock()
+	if decoderPools != 1 {
+		t.Fatalf("block decode did not use cached decoder pool: pools=%d", decoderPools)
+	}
 
 	vr, err := VerifyPackFile(ctx, out, false, nil)
 	if err != nil {

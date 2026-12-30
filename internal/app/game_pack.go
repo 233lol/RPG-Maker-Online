@@ -1216,6 +1216,10 @@ func (p *packGameFS) countCacheableEntriesInBlock(idx *packIndex, blockStart, bl
 }
 
 func entryDataFromBlock(idx *packIndex, e *packEntry, block []byte, blockStart int64) ([]byte, error) {
+	return entryDataFromBlockWithCache(nil, idx, e, block, blockStart)
+}
+
+func entryDataFromBlockWithCache(cache *packRuntimeCache, idx *packIndex, e *packEntry, block []byte, blockStart int64) ([]byte, error) {
 	off := e.Offset - blockStart
 	if off < 0 || e.CompSize < 0 || off+e.CompSize > int64(len(block)) {
 		return nil, errPackCorrupt
@@ -1228,21 +1232,42 @@ func entryDataFromBlock(idx *packIndex, e *packEntry, block []byte, blockStart i
 		}
 		return append([]byte(nil), span...), nil
 	case packMethodZstd:
+		if e.Size <= 0 || e.ChunkSize == 0 || len(e.Chunks) == 0 {
+			return nil, errPackCorrupt
+		}
+		expected := (e.Size + int64(e.ChunkSize) - 1) / int64(e.ChunkSize)
+		if expected != int64(len(e.Chunks)) {
+			return nil, errPackCorrupt
+		}
+		for _, size := range e.Chunks {
+			if size == 0 {
+				return nil, errPackCorrupt
+			}
+		}
 		var dict []byte
 		if idx != nil {
 			dict = idx.Dict
 		}
-		cr, err := newPackChunkedReader(bytes.NewReader(span), e.Chunks, e.ChunkSize, e.Size, dict)
+		cr := &packChunkedReader{
+			body:       io.NopCloser(bytes.NewReader(span)),
+			dict:       dict,
+			cache:      cache,
+			chunkSize:  e.ChunkSize,
+			sizes:      e.Chunks,
+			uncompSize: e.Size,
+			remaining:  e.Size,
+		}
+		data := make([]byte, e.Size)
+		_, err := io.ReadFull(cr, data)
+		closeErr := cr.Close()
 		if err != nil {
+			if errors.Is(err, io.EOF) || errors.Is(err, io.ErrUnexpectedEOF) {
+				return nil, errPackCorrupt
+			}
 			return nil, fmt.Errorf("%w: %v", errPackCorrupt, err)
 		}
-		defer cr.Close()
-		data, err := io.ReadAll(io.LimitReader(cr, e.Size+1))
-		if err != nil {
-			return nil, fmt.Errorf("%w: %v", errPackCorrupt, err)
-		}
-		if int64(len(data)) != e.Size {
-			return nil, errPackCorrupt
+		if closeErr != nil {
+			return nil, fmt.Errorf("%w: %v", errPackCorrupt, closeErr)
 		}
 		return data, nil
 	default:
@@ -1261,7 +1286,7 @@ func (p *packGameFS) readEntryForCache(ctx context.Context, ver string, idx *pac
 				return p.readEntryData(ctx, idx, e, e.Size)
 			}
 			if block, hit := p.cache.blocks.Get(blockKey); hit {
-				return entryDataFromBlock(idx, e, block, blockStart)
+				return entryDataFromBlockWithCache(p.cache, idx, e, block, blockStart)
 			}
 			skipKey := fmt.Sprintf("%s|skipblock|%d|%d|%d", ver, blockStart, blockLen, p.cachedFileLimit)
 			if _, skip := p.cache.blockSkip.Get(skipKey); !skip {
@@ -1282,7 +1307,7 @@ func (p *packGameFS) readEntryForCache(ctx context.Context, ver string, idx *pac
 					if err != nil {
 						return nil, err
 					}
-					return entryDataFromBlock(idx, e, block, blockStart)
+					return entryDataFromBlockWithCache(p.cache, idx, e, block, blockStart)
 				}
 			}
 		}
