@@ -210,6 +210,10 @@ export const ko: Record<string, string> = {
     "이 저장 파일은 클라우드에서 삭제되었습니다. 로컬 버전으로 다시 생성하거나 로컬 변경 사항을 취소하고 다시 로드할 수 있습니다.",
   "Tip: when multiple tabs play the same game, usually only the last page that saved can sync directly. Download the cloud version before overwriting if you want a backup.":
     "팁: 여러 탭에서 동일한 게임을 플레이하는 경우 일반적으로 저장된 마지막 페이지만 직접 동기화할 수 있습니다. 백업을 원하시면 덮어쓰기 전에 클라우드 버전을 다운로드하세요.",
+  "Fast button mode": "빠르게 버튼 모드",
+  "Press and hold": "길게 누르기",
+  "Tap to toggle": "탭하여 전환",
+  Toggle: "전환",
   "Touch button sizes": "터치 버튼 크기",
   "Touch vibration feedback": "터치 진동 피드백",
   "Touch control opacity": "터치 컨트롤 불투명도",

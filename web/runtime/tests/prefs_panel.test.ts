@@ -119,4 +119,13 @@ test("prefs and touch panels declare 44px coarse-pointer targets", () => {
   const touch = fs.readFileSync(path.join(dir, "touch.ts"), "utf8");
   assert.match(touch, /@media \(pointer: coarse\)[\s\S]*?\.rmo-touch-toggle\s*\{\s*min-height:\s*44px/);
   assert.match(touch, /@media \(pointer: coarse\)[\s\S]*?\.rmo-touch \.edit-done\s*\{\s*min-height:\s*44px/);
+  assert.match(touch, /@media \(pointer: coarse\)[\s\S]*?\.rmo-touch \.pad \.tbtn[\s\S]*?min-height:\s*44px/);
+  assert.match(touch, /@media \(max-width: 640px\)[\s\S]*?\.rmo-touch-toggle[\s\S]*?top:\s*calc\(8px/);
+});
+
+test("prefs panel exposes the fast button mode setting", () => {
+  const dir = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "../src");
+  const panel = fs.readFileSync(path.join(dir, "prefs_panel.ts"), "utf8");
+  assert.match(panel, /data-field="touchFastMode"/);
+  assert.match(panel, /Fast button mode/);
 });

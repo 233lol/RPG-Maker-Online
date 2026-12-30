@@ -6,6 +6,7 @@ import {
   type PointOffset,
   type TouchButtonId,
   type TouchButtonSize,
+  type TouchFastMode,
   type TouchLayout,
   type TouchOpacity,
   type TouchPadMode,
@@ -43,7 +44,7 @@ const CSS = `
 .rmo-touch .actions {
   position: fixed; right: calc(16px + env(safe-area-inset-right));
   bottom: calc(16px + env(safe-area-inset-bottom));
-  width: 196px; height: 156px; pointer-events: none;
+  width: 204px; height: 160px; pointer-events: none;
   transform: translate(var(--rmo-tx, 0px), var(--rmo-ty, 0px)) scale(var(--rmo-touch-base)); transform-origin: right bottom;
 }
 .rmo-touch .debug {
@@ -91,9 +92,12 @@ const CSS = `
 }
 .rmo-touch .tbtn svg { width: 22px; height: 22px; display: block; opacity: .92; }
 .rmo-touch .tbtn small { font-size: 9.5px; font-weight: 600; opacity: .62; letter-spacing: .5px; }
-.rmo-touch .tbtn.pressed {
+.rmo-touch .tbtn.pressed, .rmo-touch .tbtn.latched {
   background: rgba(127, 143, 255, .58); border-color: rgba(200, 208, 255, .9);
   transform: scale(calc(var(--rmo-btn-scale, 1) * .94)); color: #fff;
+}
+.rmo-touch .tbtn.latched {
+  box-shadow: 0 0 0 2px rgba(200, 208, 255, .45), 0 5px 18px rgba(0, 0, 0, .22);
 }
 .rmo-touch .pad .tbtn { width: 54px; height: 54px; border-radius: 16px; }
 .rmo-touch .pad .up { left: 54px; top: 0; }
@@ -123,8 +127,8 @@ const CSS = `
   background: rgba(127, 143, 255, .3); border-color: rgba(178, 190, 255, .5);
 }
 .rmo-touch .actions .b { right: 80px; bottom: 48px; width: 58px; height: 58px; border-radius: 50%; font-size: 17px; }
-.rmo-touch .actions .shift { right: 6px; bottom: 92px; width: 58px; height: 40px; border-radius: 14px; font-size: 12.5px; }
-.rmo-touch .actions .menu { right: 140px; bottom: 6px; width: 48px; height: 40px; border-radius: 14px; font-size: 17px; }
+.rmo-touch .actions .shift { right: 4px; bottom: 92px; width: 64px; height: 54px; border-radius: 16px; font-size: 12.5px; }
+.rmo-touch .actions .menu { right: 142px; bottom: 4px; width: 58px; height: 54px; border-radius: 16px; font-size: 17px; }
 .rmo-touch .rotate-hint {
   display: none; position: fixed; top: calc(10px + env(safe-area-inset-top)); left: 50%; transform: translateX(-50%);
   padding: 6px 12px; border-radius: 999px; white-space: nowrap; pointer-events: none;
@@ -158,14 +162,28 @@ const CSS = `
 .rmo-touch-toggle.scale-small { font-size: 10px; padding: 4px 8px; }
 .rmo-touch-toggle.scale-large { font-size: 13px; padding: 8px 14px; }
 .rmo-touch-toggle svg { width: 14px; height: 14px; display: block; }
+@media (max-width: 640px) {
+  .rmo-touch-toggle {
+    left: calc(8px + env(safe-area-inset-left)); top: calc(8px + env(safe-area-inset-top));
+    bottom: auto; transform: none;
+  }
+  .rmo-touch .debug {
+    top: calc(60px + env(safe-area-inset-top)); left: calc(8px + env(safe-area-inset-left));
+  }
+}
 .rmo-touch .tbtn:focus-visible, .rmo-touch .edit-done:focus-visible, .rmo-touch-toggle:focus-visible {
   outline: 2px solid #aab4ff; outline-offset: 2px;
 }
 @media (pointer: coarse) {
+  /* Keep every primary touch target at least 44 CSS px even with the small
+     scale preset, the compact phone scale and the compact action layout. */
+  .rmo-touch.scale-small { --rmo-touch-base: .95; }
   .rmo-touch-toggle { min-height: 44px; padding: 10px 16px; }
   .rmo-touch .edit-done { min-height: 44px; padding: 10px 18px; }
   .rmo-touch .edit-reset { min-height: 44px; padding: 10px 16px; }
   .rmo-touch .debug .tbtn { min-height: 44px; }
+  .rmo-touch .pad .tbtn, .rmo-touch .actions .a, .rmo-touch .actions .b,
+  .rmo-touch .actions .shift, .rmo-touch .actions .menu { min-width: 44px; min-height: 44px; }
 }
 @media (prefers-reduced-motion: reduce) {
   .rmo-touch *, .rmo-touch *::before, .rmo-touch *::after {
@@ -206,13 +224,45 @@ export function joystickDirectionIds(dx: number, dy: number, radius: number): To
   return ids;
 }
 
+/** Dominant cardinal direction for a D-pad finger position relative to its center. */
+export function dpadDirectionAt(dx: number, dy: number, size: number): TouchButtonId | null {
+  const span = Number(size) > 0 ? Number(size) : 162;
+  const adx = Math.abs(Number(dx) || 0);
+  const ady = Math.abs(Number(dy) || 0);
+  if (!Number.isFinite(adx) || !Number.isFinite(ady)) return null;
+  if (Math.max(adx, ady) < span * 0.16) return null;
+  if (adx >= ady) return dx < 0 ? "left" : "right";
+  return dy < 0 ? "up" : "down";
+}
+
+/**
+ * Floating joystick origin: start from the touch point but keep it near the
+ * pad center so the stick still has a full travel range in every direction.
+ */
+export function joystickOrigin(
+  clientX: number,
+  clientY: number,
+  centerX: number,
+  centerY: number,
+  radius: number
+): { x: number; y: number } {
+  const r = Number(radius) > 0 ? Number(radius) : 72;
+  const dx = Number(clientX) - Number(centerX);
+  const dy = Number(clientY) - Number(centerY);
+  const maxShift = r * 0.28;
+  const mag = Math.hypot(dx, dy);
+  if (!Number.isFinite(mag) || mag <= maxShift) return { x: Number(clientX), y: Number(clientY) };
+  const k = maxShift / mag;
+  return { x: centerX + dx * k, y: centerY + dy * k };
+}
+
 export class TouchControls {
   private root: ShadowRoot;
   private layer: HTMLDivElement;
   private toggleBtn: HTMLButtonElement;
   private supported: boolean;
   private visible = false;
-  private pointers = new Map<number, { btn: HTMLButtonElement; kc: number }>();
+  private pointers = new Map<number, { btn: HTMLButtonElement; kc: number; slide: boolean; suppress?: boolean }>();
   private keyCounts = new Map<number, number>();
   private onVisibility: (visible: boolean) => void;
   private preference: TouchVisibility = "auto";
@@ -233,10 +283,15 @@ export class TouchControls {
   private vibration = true;
   private keyMap: Record<TouchButtonId, number> = { ...DEFAULT_KEYS };
   private joystickMode = false;
+  private fastMode: TouchFastMode = "toggle";
+  private fastLatched = false;
+  private fastLatchedKc: number | null = null;
+  private fastKeyHeld = false;
   private stickKnob: HTMLElement | null = null;
   private stickPointer: number | null = null;
   private stickKeys = new Set<number>();
   private stickCenter = { x: 0, y: 0, radius: 72 };
+  private stickBase = { x: 0, y: 0 };
   onToggle?: (visible: boolean) => void;
   onOffsetsChange?: (pad: PointOffset, actions: PointOffset) => void;
 
@@ -275,7 +330,7 @@ export class TouchControls {
       </div>
       <div class="actions" role="group" aria-label="${t("Action buttons")}">
         <button type="button" tabindex="-1" class="tbtn menu" data-btn="menu" data-key="27" aria-label="${t("Menu")}">≡<small>${t("Menu")}</small></button>
-        <button type="button" tabindex="-1" class="tbtn shift" data-btn="fast" data-key="16" aria-label="${t("Fast")}">${t("Fast")}<small>${t("Hold")}</small></button>
+        <button type="button" tabindex="-1" class="tbtn shift" data-btn="fast" data-key="16" aria-label="${t("Fast")}">${t("Fast")}<small>${t("Toggle")}</small></button>
         <button type="button" tabindex="-1" class="tbtn b" data-btn="b" data-key="88" aria-label="${t("Cancel")}">B<small>${t("Cancel")}</small></button>
         <button type="button" tabindex="-1" class="tbtn a" data-btn="a" data-key="90" aria-label="${t("Confirm")}">A<small>${t("Confirm")}</small></button>
       </div>
@@ -330,6 +385,15 @@ export class TouchControls {
     };
     window.addEventListener("pointerup", onWindowPointerEnd, true);
     window.addEventListener("pointercancel", onWindowPointerEnd, true);
+    window.addEventListener("pointermove", (e: PointerEvent) => this.onPointerMove(e));
+    this.layer.addEventListener("contextmenu", (e) => e.preventDefault());
+    // RPG Maker's TouchInput listens for touch events on document; without
+    // stopping them here a tap on the RMO overlay also counts as a screen tap
+    // (setting a move destination in MZ or triggering touch UI in games).
+    const stopGameTouch = (e: Event) => e.stopPropagation();
+    for (const type of ["touchstart", "touchmove", "touchend", "touchcancel"]) {
+      this.layer.addEventListener(type, stopGameTouch, { passive: true });
+    }
 
     this.toggleBtn = document.createElement("button");
     this.toggleBtn.type = "button";
@@ -337,6 +401,10 @@ export class TouchControls {
     this.toggleBtn.setAttribute("aria-label", t("Show or hide touch controls"));
     this.toggleBtn.innerHTML = `<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M7.2 7.5h9.6a4.2 4.2 0 0 1 4.1 3.4l.7 4.1a2.8 2.8 0 0 1-4.9 2.2l-1.1-1.2H8.4l-1.1 1.2a2.8 2.8 0 0 1-4.9-2.2l.7-4.1a4.2 4.2 0 0 1 4.1-3.4Zm.3 3v1.6H5.9v1.7h1.6v1.6h1.7v-1.6h1.6v-1.7H9.2V10.5H7.5Zm8.5.2a1 1 0 1 0 0 2 1 1 0 0 0 0-2Zm-2.2 2.4a1 1 0 1 0 0 2 1 1 0 0 0 0-2Z" fill="currentColor"/></svg><span>${t("Pad")}</span>`;
     root.appendChild(this.toggleBtn);
+    this.toggleBtn.addEventListener("contextmenu", (e) => e.preventDefault());
+    for (const type of ["touchstart", "touchmove", "touchend", "touchcancel"]) {
+      this.toggleBtn.addEventListener(type, (e) => e.stopPropagation(), { passive: true });
+    }
 
     if (!this.supported) {
       this.layer.remove();
@@ -390,13 +458,32 @@ export class TouchControls {
   }
 
   applyLayout(layout: TouchLayout) {
-    this.layer.classList.toggle("layout-left", layout === "left");
+    const left = layout === "left";
+    if (this.layer.classList.contains("layout-left") !== left) this.releaseFastLatch();
+    this.layer.classList.toggle("layout-left", left);
   }
 
   applyPadMode(mode: TouchPadMode) {
     this.joystickMode = mode === "joystick";
     this.layer.classList.toggle("joystick", this.joystickMode);
     if (!this.joystickMode) this.resetStick();
+  }
+
+  applyFastMode(mode: TouchFastMode) {
+    const next: TouchFastMode = mode === "hold" ? "hold" : "toggle";
+    if (this.fastMode !== next) {
+      this.releaseFastLatch();
+      this.fastMode = next;
+    }
+    this.updateFastButtonLabel();
+  }
+
+  private updateFastButtonLabel() {
+    const btn = this.layer.querySelector<HTMLButtonElement>('.tbtn[data-btn="fast"]');
+    if (!btn) return;
+    btn.classList.toggle("latched", this.fastLatched);
+    const small = btn.querySelector?.("small");
+    if (small) small.textContent = this.fastMode === "hold" ? t("Hold") : t("Toggle");
   }
 
   applyScale(scale: TouchScale) {
@@ -422,7 +509,10 @@ export class TouchControls {
   }
 
   private wireTouchButton(btn: HTMLButtonElement) {
-    btn.addEventListener("pointerdown", (e) => this.press(btn, e));
+    btn.addEventListener("pointerdown", (e) => {
+      if (btn.dataset.btn === "fast" && this.fastMode === "toggle") this.toggleFast(btn, e);
+      else this.press(btn, e);
+    });
     btn.addEventListener("pointerup", (e) => this.release(e));
     btn.addEventListener("pointercancel", (e) => this.release(e));
     btn.addEventListener("lostpointercapture", (e) => this.release(e));
@@ -600,6 +690,7 @@ export class TouchControls {
 
   applyKeyMap(keys?: Partial<Record<TouchButtonId, number>>) {
     const merged: Record<TouchButtonId, number> = { ...DEFAULT_KEYS, ...(keys || {}) };
+    if (this.fastLatched && merged.fast !== this.fastLatchedKc) this.releaseFastLatch();
     this.keyMap = merged;
     this.layer.querySelectorAll<HTMLButtonElement>("[data-btn]").forEach((btn) => {
       const id = btn.dataset.btn as TouchButtonId;
@@ -633,12 +724,103 @@ export class TouchControls {
     } catch {
       /* ignore */
     }
-    this.pointers.set(e.pointerId, { btn, kc });
-    const count = this.keyCounts.get(kc) || 0;
-    if (count === 0) this.vibrate();
-    this.keyCounts.set(kc, count + 1);
+    const id = btn.dataset.btn as TouchButtonId | undefined;
+    const slide = !this.joystickMode && (id === "up" || id === "down" || id === "left" || id === "right");
+    // With in-game "Always Dash" enabled, Shift actually walks; leave Shift
+    // released so the Fast button still means fast.
+    const suppress = id === "fast" && this.fastKeyDisabled();
+    this.pointers.set(e.pointerId, { btn, kc, slide, suppress });
+    if (!suppress) {
+      const count = this.keyCounts.get(kc) || 0;
+      if (count === 0) this.vibrate();
+      this.keyCounts.set(kc, count + 1);
+      if (count === 0) dispatchKey("keydown", kc);
+    }
     btn.classList.add("pressed");
-    if (count === 0) dispatchKey("keydown", kc);
+  }
+
+  private fastKeyDisabled(): boolean {
+    try {
+      const cm = typeof window !== "undefined" ? (window as any).ConfigManager : null;
+      return !!(cm && cm.alwaysDash);
+    } catch {
+      return false;
+    }
+  }
+
+  private toggleFast(btn: HTMLButtonElement, e: PointerEvent) {
+    e.preventDefault();
+    e.stopPropagation();
+    if (this.pointers.has(e.pointerId)) return;
+    const kc = Number(btn.dataset.key);
+    if (!kc) return;
+    if (this.fastLatched && this.fastLatchedKc === kc) {
+      this.releaseFastLatch();
+      return;
+    }
+    this.releaseFastLatch();
+    const suppress = this.fastKeyDisabled();
+    if (!suppress) this.acquireKey(kc);
+    this.vibrate();
+    this.fastLatched = true;
+    this.fastLatchedKc = kc;
+    this.fastKeyHeld = !suppress;
+    this.updateFastButtonLabel();
+  }
+
+  private releaseFastLatch() {
+    if (!this.fastLatched) {
+      this.fastKeyHeld = false;
+      if (this.fastLatchedKc !== null) this.fastLatchedKc = null;
+      this.updateFastButtonLabel();
+      return;
+    }
+    const kc = this.fastLatchedKc;
+    const held = this.fastKeyHeld;
+    this.fastLatched = false;
+    this.fastLatchedKc = null;
+    this.fastKeyHeld = false;
+    if (held && kc !== null) this.releaseKey(kc);
+    this.updateFastButtonLabel();
+  }
+
+  private onPointerMove(e: PointerEvent) {
+    const rec = this.pointers.get(e.pointerId);
+    if (!rec || !rec.slide || this.joystickMode) return;
+    const next = this.directionAtPoint(e.clientX, e.clientY);
+    if (!next) return;
+    const nextBtn = this.findPadButton(next);
+    if (!nextBtn || nextBtn === rec.btn) return;
+    const nextKc = Number(nextBtn.dataset.key) || this.keyMap[next] || DEFAULT_KEYS[next];
+    const oldBtn = rec.btn;
+    const oldKc = rec.kc;
+    oldBtn.classList.remove("pressed");
+    if (nextKc !== oldKc) {
+      this.releaseKey(oldKc);
+      this.acquireKey(nextKc);
+    }
+    rec.btn = nextBtn;
+    rec.kc = nextKc;
+    nextBtn.classList.add("pressed");
+  }
+
+  private directionAtPoint(x: number, y: number): TouchButtonId | null {
+    if (!Number.isFinite(x) || !Number.isFinite(y)) return null;
+    const rect = typeof this.padEl.getBoundingClientRect === "function" ? this.padEl.getBoundingClientRect() : null;
+    if (!rect || !(rect.width > 0) || !(rect.height > 0)) return null;
+    const size = Math.min(rect.width, rect.height);
+    const cx = rect.left + rect.width / 2;
+    const cy = rect.top + rect.height / 2;
+    // Forgive a thumb drifting slightly outside the pad while sliding.
+    const margin = size * 0.16;
+    if (x < rect.left - margin || x > rect.right + margin || y < rect.top - margin || y > rect.bottom + margin) return null;
+    return dpadDirectionAt(x - cx, y - cy, size);
+  }
+
+  private findPadButton(id: TouchButtonId): HTMLButtonElement | null {
+    if (typeof this.padEl.querySelectorAll !== "function") return null;
+    const buttons = Array.from(this.padEl.querySelectorAll<HTMLButtonElement>(".tbtn"));
+    return buttons.find((btn) => btn.dataset.btn === id) || null;
   }
 
   private release(e: PointerEvent) {
@@ -660,7 +842,7 @@ export class TouchControls {
       }
     }
     if (!stillOnButton) rec.btn.classList.remove("pressed");
-    this.releaseKey(rec.kc);
+    if (!rec.suppress) this.releaseKey(rec.kc);
   }
 
   private releasePointersFor(btn: HTMLButtonElement) {
@@ -673,7 +855,7 @@ export class TouchControls {
         /* ignore */
       }
       btn.classList.remove("pressed");
-      this.releaseKey(rec.kc);
+      if (!rec.suppress) this.releaseKey(rec.kc);
     }
   }
 
@@ -694,13 +876,15 @@ export class TouchControls {
     e.stopPropagation();
     const rect = typeof this.padEl.getBoundingClientRect === "function" ? this.padEl.getBoundingClientRect() : null;
     if (rect && rect.width > 0 && rect.height > 0) {
-      this.stickCenter = {
-        x: rect.left + rect.width / 2,
-        y: rect.top + rect.height / 2,
-        radius: Math.min(rect.width, rect.height) / 2,
-      };
+      const radius = Math.min(rect.width, rect.height) / 2;
+      const cx = rect.left + rect.width / 2;
+      const cy = rect.top + rect.height / 2;
+      const origin = joystickOrigin(e.clientX, e.clientY, cx, cy, radius);
+      this.stickCenter = { x: origin.x, y: origin.y, radius };
+      this.stickBase = { x: origin.x - cx, y: origin.y - cy };
     } else {
       this.stickCenter = { x: e.clientX, y: e.clientY, radius: 72 };
+      this.stickBase = { x: 0, y: 0 };
     }
     this.stickPointer = e.pointerId;
     try {
@@ -736,7 +920,9 @@ export class TouchControls {
     const maxOffset = radius * 0.72;
     const scale = mag > maxOffset && mag > 0 ? maxOffset / mag : 1;
     if (this.stickKnob) {
-      this.stickKnob.style.transform = `translate(${Math.round(dx * scale)}px, ${Math.round(dy * scale)}px)`;
+      const kx = Math.round(this.stickBase.x + dx * scale);
+      const ky = Math.round(this.stickBase.y + dy * scale);
+      this.stickKnob.style.transform = `translate(${kx}px, ${ky}px)`;
     }
     const ids = joystickDirectionIds(dx, dy, radius);
     const keys = ids.map((id) => this.keyMap[id] || DEFAULT_KEYS[id]);
@@ -779,11 +965,13 @@ export class TouchControls {
       }
     }
     this.stickPointer = null;
+    this.stickBase = { x: 0, y: 0 };
     if (this.stickKeys.size) this.setStickKeys([]);
     if (this.stickKnob) this.stickKnob.style.transform = "translate(0px, 0px)";
   }
 
   private releaseAll() {
+    this.releaseFastLatch();
     const keys = new Set(this.keyCounts.keys());
     for (const [id, rec] of Array.from(this.pointers)) {
       this.pointers.delete(id);
@@ -802,6 +990,7 @@ export class TouchControls {
       }
     }
     this.stickPointer = null;
+    this.stickBase = { x: 0, y: 0 };
     this.stickKeys.clear();
     if (this.stickKnob) this.stickKnob.style.transform = "translate(0px, 0px)";
     this.keyCounts.clear();

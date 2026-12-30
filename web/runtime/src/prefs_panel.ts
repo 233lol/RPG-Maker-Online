@@ -10,6 +10,7 @@ import {
   type RuntimePrefs,
   type TouchButtonId,
   type TouchButtonSize,
+  type TouchFastMode,
   type TouchLayout,
   type TouchOpacity,
   type TouchPadMode,
@@ -339,6 +340,7 @@ export class PrefsPanel {
     const touchVal = p.touch || "auto";
     const layoutVal = p.layout || "default";
     const padModeVal = p.touchPadMode === "joystick" ? "joystick" : "buttons";
+    const fastModeVal = p.touchFastMode === "hold" ? "hold" : "toggle";
     const scaleVal = p.touchScale || "medium";
     const opacityVal = p.touchOpacity || "normal";
     const touchVibrationVal = p.touchVibration !== false;
@@ -401,6 +403,12 @@ export class PrefsPanel {
         <select id="rmo-pref-pad-mode" data-field="touchPadMode">
           <option value="buttons"${padModeVal === "buttons" ? " selected" : ""}>${t("Four buttons")}</option>
           <option value="joystick"${padModeVal === "joystick" ? " selected" : ""}>${t("Virtual joystick")}</option>
+        </select>
+      </div>
+      <div class="row"><label for="rmo-pref-fast-mode">${t("Fast button mode")}</label>
+        <select id="rmo-pref-fast-mode" data-field="touchFastMode">
+          <option value="toggle"${fastModeVal === "toggle" ? " selected" : ""}>${t("Tap to toggle")}</option>
+          <option value="hold"${fastModeVal === "hold" ? " selected" : ""}>${t("Press and hold")}</option>
         </select>
       </div>
       <div class="row"><label for="rmo-pref-touch-scale">${t("Touch control size")}</label>
@@ -768,6 +776,7 @@ export class PrefsPanel {
         touchScale: "medium",
         touchOpacity: "normal",
         touchPadMode: "buttons",
+        touchFastMode: "toggle",
         touchVibration: true,
         pixelated: false,
         hideStatus: false,
@@ -855,6 +864,7 @@ export class PrefsPanel {
       const touchScale = (sel("touchScale") || "medium") as TouchScale;
       const touchOpacity = (sel("touchOpacity") || "normal") as TouchOpacity;
       const touchPadMode = (sel("touchPadMode") === "joystick" ? "joystick" : "buttons") as TouchPadMode;
+      const touchFastMode = (sel("touchFastMode") === "hold" ? "hold" : "toggle") as TouchFastMode;
       const touchVibration = !!modal.querySelector<HTMLInputElement>('input[data-field="touchVibration"]')?.checked;
       const pixelated = !!modal.querySelector<HTMLInputElement>('input[data-field="pixelated"]')?.checked;
       const hideStatus = !!modal.querySelector<HTMLInputElement>('input[data-field="hideStatus"]')?.checked;
@@ -902,6 +912,7 @@ export class PrefsPanel {
         touchScale,
         touchOpacity,
         touchPadMode,
+        touchFastMode,
         touchVibration,
         pixelated,
         hideStatus,

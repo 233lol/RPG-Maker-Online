@@ -216,6 +216,10 @@ export const en = {
     "This save has been deleted in the cloud. You can recreate it with the local version, or discard local changes and reload.",
   "Tip: when multiple tabs play the same game, usually only the last page that saved can sync directly. Download the cloud version before overwriting if you want a backup.":
     "Tip: when multiple tabs play the same game, usually only the last page that saved can sync directly. Download the cloud version before overwriting if you want a backup.",
+  "Fast button mode": "Fast button mode",
+  "Press and hold": "Press and hold",
+  "Tap to toggle": "Tap to toggle",
+  Toggle: "Toggle",
   "Touch button sizes": "Touch button sizes",
   "Touch vibration feedback": "Touch vibration feedback",
   "Touch control opacity": "Touch control opacity",
@@ -442,6 +446,10 @@ export const zh: Record<MessageKey, string> = {
     "云端当前已删除该存档。你可以用本地版本重新创建它，或放弃本地更改并重新加载。",
   "Tip: when multiple tabs play the same game, usually only the last page that saved can sync directly. Download the cloud version before overwriting if you want a backup.":
     "提示：多个标签页同时游玩同一游戏时，通常只有最后保存的页面能直接同步成功。覆盖前可先下载云端版本备份。",
+  "Fast button mode": "加速键模式",
+  "Press and hold": "按住不放",
+  "Tap to toggle": "点按切换",
+  Toggle: "切换",
   "Touch button sizes": "触屏单键大小",
   "Touch vibration feedback": "触屏按键震动反馈",
   "Touch control opacity": "触屏按键透明度",

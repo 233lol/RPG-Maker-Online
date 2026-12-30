@@ -210,6 +210,10 @@ export const zh_tw: Record<MessageKey, string> = {
     "雲端目前已刪除此存檔。您可以用本機版本重新建立，或放棄本機修改並重新載入。",
   "Tip: when multiple tabs play the same game, usually only the last page that saved can sync directly. Download the cloud version before overwriting if you want a backup.":
     "提示：當多個分頁同時遊玩同一遊戲時，通常只有最後儲存的分頁可以成功直接同步。若想保留備份，請在覆寫前先下載雲端版本。",
+  "Fast button mode": "加速鍵模式",
+  "Press and hold": "按住不放",
+  "Tap to toggle": "點按切換",
+  Toggle: "切換",
   "Touch button sizes": "觸控按鈕大小",
   "Touch vibration feedback": "觸控震動回饋",
   "Touch control opacity": "觸控按鍵透明度",

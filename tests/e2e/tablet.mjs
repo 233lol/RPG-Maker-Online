@@ -6,6 +6,51 @@ import { baseUrl, launchBrowser, apiLogin, SHOTS } from "./common.mjs";
 
 const BASE = baseUrl("http://localhost:8090");
 
+// Dispatches real browser touch input through CDP (not synthetic DOM PointerEvents)
+// so pointer capture, touch-action and multi-touch follow the production path.
+function createTouch(cdp) {
+  const active = new Map();
+  const point = (id, p) => ({ id, x: p.x, y: p.y, radiusX: 4, radiusY: 4, force: 1 });
+  const send = (type, points) => cdp.send("Input.dispatchTouchEvent", { type, touchPoints: points });
+  const list = () => [...active.entries()].map(([id, p]) => point(id, p));
+  return {
+    async start(id, x, y) {
+      active.set(id, { x, y });
+      await send("touchStart", list());
+    },
+    async startMany(points) {
+      for (const p of points) active.set(p.id, { x: p.x, y: p.y });
+      await send("touchStart", list());
+    },
+    async move(id, x, y) {
+      const p = active.get(id);
+      if (!p) throw new Error(`touch ${id} is not active`);
+      p.x = x;
+      p.y = y;
+      await send("touchMove", list());
+    },
+    async end(ids) {
+      if (ids === undefined) {
+        await send("touchEnd", []);
+        active.clear();
+        return;
+      }
+      const ending = Array.isArray(ids) ? ids : [ids];
+      const points = ending.map((id) => {
+        const p = active.get(id);
+        if (!p) throw new Error(`touch ${id} is not active`);
+        active.delete(id);
+        return point(id, p);
+      });
+      await send("touchEnd", points);
+    },
+    async tap(x, y) {
+      await this.start(901, x, y);
+      await this.end();
+    },
+  };
+}
+
 async function main() {
   const browser = await launchBrowser({ args: ["--autoplay-policy=no-user-gesture-required"] });
   const context = await browser.newContext({
@@ -124,10 +169,46 @@ async function main() {
     }, kc);
   }
 
+  async function enterMap(gp) {
+    const started = await gp.evaluate(() => {
+      try {
+        const scene = SceneManager._scene;
+        if (scene && scene._pressStart) scene._pressStart = false;
+        if (scene && scene._commandWindow) {
+          try {
+            scene._commandWindow.open();
+            scene._commandWindow.activate();
+          } catch {
+            /* ignore */
+          }
+        }
+        if (scene && typeof scene.commandNewGame === "function") scene.commandNewGame();
+        else {
+          DataManager.setupNewGame();
+          SceneManager.goto(Scene_Map);
+        }
+        return { ok: true };
+      } catch (e) {
+        return { ok: false, error: String((e && e.stack) || e) };
+      }
+    });
+    assert.ok(started.ok, `start new game failed: ${started.error || ""}`);
+    await gp.waitForFunction(
+      () => SceneManager._scene?.constructor?.name === "Scene_Map" && typeof $gameMap !== "undefined" && $gameMap && $gameMap.mapId() > 0,
+      null,
+      { timeout: 20000 }
+    );
+    await gp.waitForTimeout(900);
+  }
+
   for (const game of [mv, mz]) {
     console.log(`\n[gamepad ${game.engine}] ${game.name}`);
     const gp = await openGame(game.id);
     await gp.waitForFunction(() => window.__RMO__.status().state === "synced", null, { timeout: 15000 });
+    // Some real games (or plugins during scene setup) enable
+    // ConfigManager.alwaysDash; Shift then walks instead of dashing, and the
+    // Fast button must leave Shift released. Read it at press time.
+    const fastHoldsShift = () => gp.evaluate(() => typeof ConfigManager === "undefined" || !ConfigManager.alwaysDash);
 
     const meta = await gp.evaluate(() => {
       const host = document.querySelector("#rmo-sync-host");
@@ -214,7 +295,6 @@ async function main() {
       ["a", 90],
       ["b", 88],
       ["menu", 27],
-      ["shift", 16],
       ["up", 38],
       ["down", 40],
       ["left", 37],
@@ -228,27 +308,302 @@ async function main() {
       assert.equal(await keyState(gp, kc), false, `${cls} (${kc}) should be released after pointerup`);
       assert.equal(await btn(cls).evaluate((el) => el.classList.contains("pressed")), false, `${cls} pressed style removed`);
     }
-    console.log("  all 8 buttons map to Input state OK");
+    // Fast defaults to tap-to-toggle: one tap latches it after the finger
+    // lifts, a second tap releases it.
+    const shift1 = await fastHoldsShift();
+    await down("shift", 26);
+    await up("shift", 26);
+    assert.equal(await keyState(gp, 16), shift1, "fast latch holds Shift only when the game needs it");
+    assert.ok(await btn("shift").evaluate((el) => el.classList.contains("latched")), "fast latch style");
+    await down("shift", 27);
+    await up("shift", 27);
+    assert.equal(await keyState(gp, 16), false, "second fast tap releases shift");
+    assert.equal(await btn("shift").evaluate((el) => el.classList.contains("latched")), false, "fast latch style removed");
+    console.log("  all 8 buttons map to Input state OK (fast latches)");
 
-    // Multi-touch: hold direction + dash simultaneously, then release one at a time.
+    // Multi-touch: hold a direction while tapping fast, then release one at a time.
+    const shift2 = await fastHoldsShift();
     await down("right", 201);
     await down("shift", 202);
+    await up("shift", 202);
     assert.equal(await keyState(gp, 39), true, "right held in multi-touch");
-    assert.equal(await keyState(gp, 16), true, "shift held in multi-touch");
+    assert.equal(await keyState(gp, 16), shift2, "fast latched while holding right");
     await up("right", 201);
     assert.equal(await keyState(gp, 39), false, "right released independently");
-    assert.equal(await keyState(gp, 16), true, "shift still held");
-    await up("shift", 202);
-    assert.equal(await keyState(gp, 16), false, "shift released");
+    assert.equal(await keyState(gp, 16), shift2, "latched fast still held");
+    await down("shift", 203);
+    await up("shift", 203);
+    assert.equal(await keyState(gp, 16), false, "fast released");
     console.log("  multi-touch hold OK");
 
-    // Window blur releases stuck keys.
+    // Window blur releases stuck keys and clears the fast latch.
+    const shift3 = await fastHoldsShift();
     await down("left", 301);
+    await down("shift", 302);
+    await up("shift", 302);
     assert.equal(await keyState(gp, 37), true);
+    assert.equal(await keyState(gp, 16), shift3);
     await gp.evaluate(() => window.dispatchEvent(new Event("blur")));
     assert.equal(await keyState(gp, 37), false, "blur should release held keys");
+    assert.equal(await keyState(gp, 16), false, "blur should clear latched fast");
     await up("left", 301);
     console.log("  blur release OK");
+
+    // Real touch events through CDP: pointer capture, slides and multi-touch.
+    const cdp = await context.newCDPSession(gp);
+    const touch = createTouch(cdp);
+    const centerOf = async (cls) => {
+      const box = await gp.locator(`#rmo-sync-host .rmo-touch .tbtn.${cls}`).boundingBox();
+      assert.ok(box && box.width > 0 && box.height > 0, `${cls} button visible for real touch`);
+      return { x: box.x + box.width / 2, y: box.y + box.height / 2 };
+    };
+    const setTouchPref = async (field, value) => {
+      await gp.locator("#rmo-sync-host .gear").click();
+      await gp.waitForSelector("#rmo-sync-host .backdrop.show .modal", { state: "visible", timeout: 5000 });
+      await gp.locator(`#rmo-sync-host select[data-field="${field}"]`).selectOption(value);
+      await gp.locator('#rmo-sync-host button[data-action="save"]').click();
+      await gp.waitForFunction(({ field, value }) => window.__RMO__.prefs.prefs[field] === value, { field, value }, { timeout: 5000 });
+    };
+    const setFastMode = (mode) => setTouchPref("touchFastMode", mode);
+
+    assert.equal(
+      await gp.evaluate(() => window.__RMO__.prefs.prefs.touchFastMode || "toggle"),
+      "toggle",
+      "fast button defaults to tap-to-toggle"
+    );
+    const aPos = await centerOf("a");
+    await touch.start(11, aPos.x, aPos.y);
+    assert.equal(await keyState(gp, 90), true, "real touch holds A");
+    assert.ok(await btn("a").evaluate((el) => el.classList.contains("pressed")), "real touch pressed style");
+    await touch.end();
+    assert.equal(await keyState(gp, 90), false, "real touch release clears A");
+
+    const fastPos = await centerOf("shift");
+    const shift4 = await fastHoldsShift();
+    await touch.tap(fastPos.x, fastPos.y);
+    assert.equal(await keyState(gp, 16), shift4, "real tap latches fast after release");
+    assert.ok(await btn("shift").evaluate((el) => el.classList.contains("latched")), "real tap latch style");
+    await touch.tap(fastPos.x, fastPos.y);
+    assert.equal(await keyState(gp, 16), false, "second real tap clears fast");
+
+    const upPos = await centerOf("up");
+    const rightPos = await centerOf("right");
+    await touch.start(13, upPos.x, upPos.y);
+    assert.equal(await keyState(gp, 38), true, "real touch press on D-pad up");
+    await touch.move(13, (upPos.x + rightPos.x) / 2, (upPos.y + rightPos.y) / 2);
+    await touch.move(13, rightPos.x, rightPos.y);
+    await gp.waitForFunction(() => !Input._currentState.up && Input._currentState.right, null, { timeout: 2000 });
+    assert.equal(await keyState(gp, 38), false, "sliding releases the old direction");
+    assert.equal(await keyState(gp, 39), true, "sliding holds the new direction");
+    await touch.end();
+    assert.equal(await keyState(gp, 39), false, "releasing after slide clears direction");
+    console.log("  real touch press/latch/slide OK");
+
+    // Two real fingers at once; lift A while keeping the direction held.
+    await touch.startMany([
+      { id: 21, x: rightPos.x, y: rightPos.y },
+      { id: 22, x: aPos.x, y: aPos.y },
+    ]);
+    await gp.waitForFunction(() => Input._currentState.right && Input._currentState.ok, null, { timeout: 2000 });
+    await touch.end(22);
+    await gp.waitForFunction(() => Input._currentState.right && !Input._currentState.ok, null, { timeout: 2000 });
+    await touch.end();
+    assert.equal(await keyState(gp, 39), false, "multi-touch direction released");
+    console.log("  real multi-touch hold OK");
+
+    // Hold mode keeps classic press-and-hold behavior for fast.
+    await setFastMode("hold");
+    assert.match(await btn("shift").locator("small").innerText(), /Hold|按住|長押し|길게/);
+    const shift5 = await fastHoldsShift();
+    await touch.start(31, fastPos.x, fastPos.y);
+    assert.equal(await keyState(gp, 16), shift5, "hold mode fast state while touching");
+    assert.ok(await btn("shift").evaluate((el) => el.classList.contains("pressed")), "hold mode pressed style");
+    await touch.end();
+    assert.equal(await keyState(gp, 16), false, "hold mode releases fast on lift");
+    await setFastMode("toggle");
+    assert.match(await btn("shift").locator("small").innerText(), /Toggle|切换|切換|切替|전환/);
+    const shift6 = await fastHoldsShift();
+    await touch.tap(fastPos.x, fastPos.y);
+    assert.equal(await keyState(gp, 16), shift6, "toggle mode latched before blur");
+    await gp.evaluate(() => window.dispatchEvent(new Event("blur")));
+    assert.equal(await keyState(gp, 16), false, "blur clears real-touch fast latch");
+    assert.equal(await btn("shift").evaluate((el) => el.classList.contains("latched")), false);
+
+    // Real game: enter the start map and verify touch input moves the player
+    // through the engine and that the latched fast button enables dashing.
+    await enterMap(gp);
+    const mapState = await gp.evaluate(() => ({
+      scene: SceneManager._scene?.constructor?.name,
+      mapId: $gameMap.mapId(),
+      overlay: ["errorPrinter", "errorName", "errorMessage", "errorTrace"]
+        .map((id) => document.getElementById(id)?.textContent?.trim() || "")
+        .filter(Boolean)
+        .join(" | "),
+    }));
+    assert.equal(mapState.scene, "Scene_Map", `${game.engine} real touch reached Scene_Map`);
+    assert.ok(mapState.mapId > 0, `${game.engine} real touch map loaded`);
+    assert.equal(mapState.overlay, "", `${game.engine} no error overlay during touch test`);
+
+    const passableMove = () =>
+      gp.evaluate(() => {
+        const p = $gamePlayer;
+        const dirs = [
+          [6, "right", 39],
+          [2, "down", 40],
+          [4, "left", 37],
+          [8, "up", 38],
+        ];
+        for (const [d, cls, kc] of dirs) {
+          if (p.canPass(p.x, p.y, d)) return { d, cls, kc };
+        }
+        return null;
+      });
+    let move = await passableMove();
+    if (!move) {
+      // Some real games open on a cutscene map that advances when the player
+      // presses confirm (the MV test game does this via a parallel event).
+      for (let attempt = 0; attempt < 4 && !move; attempt++) {
+        const startPos = await centerOf("a");
+        await touch.start(51, startPos.x, startPos.y);
+        await gp.waitForTimeout(120);
+        await touch.end();
+        await gp.waitForTimeout(900);
+        move = await passableMove();
+      }
+    }
+    assert.ok(move, `${game.engine} start map reaches a passable tile`);
+    // Clear map events so an intro autorun cannot pin the party in place while
+    // the movement/dash checks exercise the real engine input path.
+    await gp.evaluate(() => {
+      try {
+        if (typeof $gameMap !== "undefined" && $gameMap) {
+          $gameMap.events().forEach((e) => e.erase());
+          if ($gameMap._interpreter && typeof $gameMap._interpreter.clear === "function") $gameMap._interpreter.clear();
+        }
+        if (typeof $gameMessage !== "undefined" && $gameMessage && typeof $gameMessage.clear === "function") $gameMessage.clear();
+        if (typeof $gameTemp !== "undefined" && $gameTemp && typeof $gameTemp.clearDestination === "function") $gameTemp.clearDestination();
+      } catch {
+        /* ignore */
+      }
+    });
+    await gp.waitForTimeout(250);
+    const movePos = await centerOf(move.cls);
+    const beforeMove = await gp.evaluate(() => ({ x: $gamePlayer._realX, y: $gamePlayer._realY }));
+    await touch.start(41, movePos.x, movePos.y);
+    await gp.waitForTimeout(550);
+    const dashDisabled = await gp.evaluate(() => $gameMap.isDashDisabled());
+    const whileMove = await gp.evaluate(() => ({
+      x: $gamePlayer._realX,
+      y: $gamePlayer._realY,
+      dashing: $gamePlayer._dashing,
+      shift: !!Input._currentState.shift,
+      alwaysDash: !!ConfigManager.alwaysDash,
+      dashPressed: $gamePlayer.isDashButtonPressed(),
+    }));
+    await touch.end();
+    await gp.waitForTimeout(450);
+    const afterMove = await gp.evaluate(() => ({ x: $gamePlayer._realX, y: $gamePlayer._realY }));
+    assert.ok(
+      Math.hypot(afterMove.x - beforeMove.x, afterMove.y - beforeMove.y) > 0.1,
+      `${game.engine} real touch moves the real game player`
+    );
+    assert.equal(whileMove.shift, false, `${game.engine} shift is not held without fast`);
+    assert.equal(whileMove.dashPressed, whileMove.alwaysDash, `${game.engine} no-fast dash matches the game default`);
+    if (!dashDisabled) {
+      assert.equal(whileMove.dashing, whileMove.dashPressed, `${game.engine} dashing follows dash button state`);
+    }
+    assert.equal(await keyState(gp, move.kc), false, "movement key released after real touch lift");
+
+    // The MV test game's opening map disables dashing; lift that map flag only
+    // for the assertion so the real engine dash pipeline is exercised.
+    await gp.evaluate(() => {
+      if ($gameMap.isDashDisabled()) $gameMap.isDashDisabled = () => false;
+    });
+    await touch.tap(fastPos.x, fastPos.y);
+    await gp.waitForTimeout(200);
+    const dashReady = await gp.evaluate(() => ({
+      pressed: $gamePlayer.isDashButtonPressed(),
+      dashing: $gamePlayer._dashing,
+      speed: $gamePlayer.realMoveSpeed(),
+      base: $gamePlayer._moveSpeed,
+      disabled: $gameMap.isDashDisabled(),
+      alwaysDash: !!ConfigManager.alwaysDash,
+      shift: !!Input._currentState.shift,
+    }));
+    console.log(`  ${game.engine} dash:`, JSON.stringify(dashReady));
+    assert.equal(dashReady.shift, !dashReady.alwaysDash, `${game.engine} fast presses Shift unless Always Dash inverts it`);
+    assert.equal(dashReady.pressed, true, `${game.engine} latched fast makes the dash button active`);
+    if (!dashReady.disabled) {
+      assert.equal(dashReady.dashing, true, `${game.engine} player enters dashing state without holding`);
+      assert.equal(dashReady.speed, dashReady.base + 1, `${game.engine} dashing raises real move speed`);
+    }
+    const dashMove = await passableMove();
+    assert.ok(dashMove, `${game.engine} passable direction for dash movement`);
+    const dashCenter = await centerOf(dashMove.cls);
+    const beforeDash = await gp.evaluate(() => ({ x: $gamePlayer._realX, y: $gamePlayer._realY }));
+    await touch.start(42, dashCenter.x, dashCenter.y);
+    await gp.waitForTimeout(550);
+    const whileDash = await gp.evaluate(() => ({ x: $gamePlayer._realX, y: $gamePlayer._realY, dashing: $gamePlayer._dashing }));
+    await touch.end();
+    await gp.waitForTimeout(350);
+    assert.ok(
+      Math.hypot(whileDash.x - beforeDash.x, whileDash.y - beforeDash.y) > 0.1,
+      `${game.engine} latched fast + single-finger move advances the player`
+    );
+    if (!dashReady.disabled) assert.equal(whileDash.dashing, true, `${game.engine} movement stays dashing`);
+    await touch.tap(fastPos.x, fastPos.y);
+    await gp.waitForTimeout(120);
+    const dashOff = await gp.evaluate(() => ({
+      pressed: $gamePlayer.isDashButtonPressed(),
+      alwaysDash: !!ConfigManager.alwaysDash,
+      shift: !!Input._currentState.shift,
+    }));
+    assert.equal(dashOff.shift, false, `${game.engine} second fast tap releases Shift`);
+    assert.equal(dashOff.pressed, dashOff.alwaysDash, `${game.engine} second fast tap restores game default dash`);
+    console.log(`  ${game.engine} real-touch map movement + latched dash OK`);
+
+    // Floating joystick: touching off-center must not immediately jump to a
+    // direction; dragging from the touch origin steers and lifting clears it.
+    await setTouchPref("touchPadMode", "joystick");
+    const padBox = await gp.locator("#rmo-sync-host .rmo-touch .pad").boundingBox();
+    assert.ok(padBox && padBox.width > 100, "joystick pad visible");
+    const joyCx = padBox.x + padBox.width / 2;
+    const joyCy = padBox.y + padBox.height / 2;
+    const startX = joyCx + padBox.width * 0.22;
+    const startY = joyCy;
+    await touch.start(61, startX, startY);
+    await gp.waitForTimeout(120);
+    const joyDown = await gp.evaluate(() => {
+      const sr = document.querySelector("#rmo-sync-host").shadowRoot;
+      const state = Input._currentState;
+      return {
+        up: !!state.up,
+        down: !!state.down,
+        left: !!state.left,
+        right: !!state.right,
+        knob: sr.querySelector(".stick-knob").style.transform,
+      };
+    });
+    assert.deepEqual(
+      [joyDown.up, joyDown.down, joyDown.left, joyDown.right],
+      [false, false, false, false],
+      `${game.engine} floating joystick does not jump on touch-down`
+    );
+    assert.notEqual(joyDown.knob, "translate(0px, 0px)", `${game.engine} knob appears under the touching finger`);
+    await touch.move(61, startX, startY - 70);
+    await gp.waitForFunction(() => Input._currentState.up && !Input._currentState.right, null, { timeout: 2000 });
+    await touch.end();
+    await gp.waitForTimeout(80);
+    const joyUp = await gp.evaluate(() => ({
+      up: !!Input._currentState.up,
+      right: !!Input._currentState.right,
+      knob: document.querySelector("#rmo-sync-host").shadowRoot.querySelector(".stick-knob").style.transform,
+    }));
+    assert.equal(joyUp.up, false, `${game.engine} joystick direction releases on lift`);
+    assert.equal(joyUp.knob, "translate(0px, 0px)", `${game.engine} knob recenters on lift`);
+    await setTouchPref("touchPadMode", "buttons");
+    console.log(`  ${game.engine} floating joystick real touch OK`);
+    await gp.screenshot({ path: path.join(SHOTS, `rmo-touch-real-${game.engine}.png`) });
 
     if (game.engine === "mv") {
       await gp.screenshot({ path: path.join(SHOTS, "rmo-tablet-game-mv.png") });
@@ -284,6 +639,55 @@ async function main() {
       assert.ok(portrait.toggle.bottom >= 0, "toggle fits in portrait");
       assert.ok(portrait.rotateHint, "portrait rotate hint visible");
       await gp.screenshot({ path: path.join(SHOTS, "rmo-tablet-game-mv-portrait.png") });
+
+      // Phone portrait/landscape: controls fit, keep >=44px targets and the
+      // toggle no longer sits under the action pad on narrow screens.
+      for (const [w, h, label] of [
+        [390, 844, "phone-portrait"],
+        [844, 390, "phone-landscape"],
+      ]) {
+        await gp.setViewportSize({ width: w, height: h });
+        await gp.waitForTimeout(500);
+        const phone = await gp.evaluate(() => {
+          const sr = document.querySelector("#rmo-sync-host").shadowRoot;
+          const box = (el) => {
+            const r = el.getBoundingClientRect();
+            return { left: r.left, top: r.top, right: r.right, bottom: r.bottom, w: r.width, h: r.height };
+          };
+          const controls = [...sr.querySelectorAll(".rmo-touch .tbtn")].map(box).filter((r) => r.w > 0 && r.h > 0);
+          const minW = Math.min(...controls.map((r) => r.w));
+          const minH = Math.min(...controls.map((r) => r.h));
+          const pad = box(sr.querySelector(".rmo-touch .pad"));
+          const actions = box(sr.querySelector(".rmo-touch .actions"));
+          const toggle = box(sr.querySelector(".rmo-touch-toggle"));
+          const overlap = (a, b) =>
+            Math.min(a.right, b.right) - Math.max(a.left, b.left) > 0.5 && Math.min(a.bottom, b.bottom) - Math.max(a.top, b.top) > 0.5;
+          const inside = (r) => r.left >= -0.5 && r.top >= -0.5 && r.right <= innerWidth + 0.5 && r.bottom <= innerHeight + 0.5;
+          return {
+            innerWidth,
+            innerHeight,
+            minW: Math.round(minW * 10) / 10,
+            minH: Math.round(minH * 10) / 10,
+            pad: { left: Math.round(pad.left), top: Math.round(pad.top), w: Math.round(pad.w) },
+            actions: {
+              right: Math.round(innerWidth - actions.right),
+              bottom: Math.round(innerHeight - actions.bottom),
+              w: Math.round(actions.w),
+            },
+            toggle: { left: Math.round(toggle.left), top: Math.round(toggle.top), w: Math.round(toggle.w), h: Math.round(toggle.h) },
+            inside: inside(pad) && inside(actions) && inside(toggle) && controls.every(inside),
+            toggleOverlap: overlap(toggle, pad) || overlap(toggle, actions),
+          };
+        });
+        console.log(`  phone ${label}:`, JSON.stringify(phone));
+        assert.ok(phone.inside, `${label} touch controls stay inside the viewport`);
+        assert.ok(!phone.toggleOverlap, `${label} toggle does not cover the pads`);
+        assert.ok(phone.minW >= 44 && phone.minH >= 44, `${label} touch targets are at least 44px: ${phone.minW}x${phone.minH}`);
+        if (label === "phone-portrait") {
+          assert.ok(phone.toggle.top < 80 && phone.toggle.left < 80, "narrow-screen toggle moves to the top-left corner");
+        }
+        await gp.screenshot({ path: path.join(SHOTS, `rmo-touch-${label}.png`) });
+      }
       await gp.setViewportSize({ width: 1024, height: 768 });
       await gp.waitForTimeout(500);
     } else {

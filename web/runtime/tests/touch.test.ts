@@ -1,6 +1,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { TouchControls, joystickDirectionIds } from "../src/touch.ts";
+import { TouchControls, dpadDirectionAt, joystickDirectionIds, joystickOrigin } from "../src/touch.ts";
+import { normalizePrefs } from "../src/prefs.ts";
 
 function makeElement() {
   const classes = new Set<string>();
@@ -177,6 +178,128 @@ test("joystickDirectionIds maps stick offsets to four or eight directions with a
   assert.deepEqual(joystickDirectionIds(-50, 50, 72), ["down", "left"]);
   // Near the cardinal axis with a slight diagonal component stays cardinal.
   assert.deepEqual(joystickDirectionIds(70, -12, 72), ["right"]);
+});
+
+test("dpadDirectionAt picks the dominant cardinal direction with a center deadzone", () => {
+  assert.equal(dpadDirectionAt(0, 0, 162), null);
+  assert.equal(dpadDirectionAt(10, 8, 162), null);
+  assert.equal(dpadDirectionAt(0, -54, 162), "up");
+  assert.equal(dpadDirectionAt(0, 54, 162), "down");
+  assert.equal(dpadDirectionAt(-54, 0, 162), "left");
+  assert.equal(dpadDirectionAt(54, 0, 162), "right");
+  assert.equal(dpadDirectionAt(52, -14, 162), "right");
+  assert.equal(dpadDirectionAt(-12, 52, 162), "down");
+});
+
+test("joystickOrigin recenters within the pad while staying near the touch point", () => {
+  assert.deepEqual(joystickOrigin(100, 100, 100, 100, 72), { x: 100, y: 100 });
+  const near = joystickOrigin(112, 104, 100, 100, 72);
+  assert.equal(Math.round(near.x), 112);
+  assert.equal(Math.round(near.y), 104);
+  const edge = joystickOrigin(172, 100, 100, 100, 72);
+  assert.ok(edge.x > 110 && edge.x < 130, "touch at edge is clamped near center");
+  assert.equal(edge.y, 100);
+});
+
+test("touch fast button latches in toggle mode and releases on blur/reset", () => {
+  const prevWindow = (globalThis as any).window;
+  const prevDocument = (globalThis as any).document;
+  const env = makeEnv();
+  const events: any[] = [];
+  const doc = {
+    ...env.doc,
+    dispatchEvent(ev: any) {
+      events.push({ type: ev.type, keyCode: (ev as any).keyCode });
+      return true;
+    },
+  };
+  (globalThis as any).window = env.win;
+  (globalThis as any).document = doc;
+  try {
+    const touch = new TouchControls(env.root, () => {});
+    const fast = makeElement();
+    fast.dataset.btn = "fast";
+    fast.dataset.key = "16";
+    const pointer = (id: number) => ({ pointerId: id, preventDefault() {}, stopPropagation() {} });
+    (touch as any).toggleFast(fast, pointer(1));
+    assert.equal(events.filter((e) => e.type === "keydown" && e.keyCode === 16).length, 1);
+    assert.equal((touch as any).fastLatched, true);
+    assert.equal((touch as any).keyCounts.get(16), 1);
+    // Lifting the finger does not release the latched fast key.
+    (touch as any).release(pointer(1));
+    assert.equal(events.filter((e) => e.type === "keyup").length, 0);
+    // A second tap toggles it off.
+    (touch as any).toggleFast(fast, pointer(2));
+    assert.equal(events.filter((e) => e.type === "keyup" && e.keyCode === 16).length, 1);
+    assert.equal((touch as any).fastLatched, false);
+    assert.equal((touch as any).keyCounts.size, 0);
+    // Blur/releaseAll clears a latched key.
+    (touch as any).toggleFast(fast, pointer(3));
+    assert.equal((touch as any).fastLatched, true);
+    (touch as any).releaseAll();
+    assert.equal((touch as any).fastLatched, false);
+    assert.equal(events.filter((e) => e.type === "keyup" && e.keyCode === 16).length, 2);
+    // Hold mode behaves like a normal momentary button.
+    touch.applyFastMode("hold");
+    (touch as any).press(fast, pointer(4));
+    assert.equal(events.filter((e) => e.type === "keydown" && e.keyCode === 16).length, 3);
+    (touch as any).release(pointer(4));
+    assert.equal(events.filter((e) => e.type === "keyup" && e.keyCode === 16).length, 3);
+    assert.equal((touch as any).fastLatched, false);
+  } finally {
+    if (prevWindow === undefined) delete (globalThis as any).window;
+    else (globalThis as any).window = prevWindow;
+    if (prevDocument === undefined) delete (globalThis as any).document;
+    else (globalThis as any).document = prevDocument;
+  }
+});
+
+test("fast button leaves Shift released when the game enables Always Dash", () => {
+  const prevWindow = (globalThis as any).window;
+  const prevDocument = (globalThis as any).document;
+  const env = makeEnv();
+  env.win.ConfigManager = { alwaysDash: true };
+  const events: any[] = [];
+  const doc = {
+    ...env.doc,
+    dispatchEvent(ev: any) {
+      events.push({ type: ev.type, keyCode: (ev as any).keyCode });
+      return true;
+    },
+  };
+  (globalThis as any).window = env.win;
+  (globalThis as any).document = doc;
+  try {
+    const touch = new TouchControls(env.root, () => {});
+    const fast = makeElement();
+    fast.dataset.btn = "fast";
+    fast.dataset.key = "16";
+    const pointer = (id: number) => ({ pointerId: id, preventDefault() {}, stopPropagation() {} });
+    (touch as any).toggleFast(fast, pointer(1));
+    assert.equal((touch as any).fastLatched, true);
+    assert.equal(events.filter((e) => e.type === "keydown").length, 0, "Always Dash does not press Shift");
+    (touch as any).release(pointer(1));
+    (touch as any).toggleFast(fast, pointer(2));
+    assert.equal((touch as any).fastLatched, false);
+    assert.equal(events.filter((e) => e.type === "keyup").length, 0, "no unmatched Shift keyup");
+    // Hold mode is also a no-op for Shift while Always Dash is on.
+    touch.applyFastMode("hold");
+    (touch as any).press(fast, pointer(3));
+    assert.equal(events.filter((e) => e.type === "keydown").length, 0);
+    (touch as any).release(pointer(3));
+    assert.equal(events.filter((e) => e.type === "keyup").length, 0);
+  } finally {
+    if (prevWindow === undefined) delete (globalThis as any).window;
+    else (globalThis as any).window = prevWindow;
+    if (prevDocument === undefined) delete (globalThis as any).document;
+    else (globalThis as any).document = prevDocument;
+  }
+});
+
+test("normalizePrefs validates touchFastMode", () => {
+  assert.equal(normalizePrefs({ touchFastMode: "toggle" }).touchFastMode, "toggle");
+  assert.equal(normalizePrefs({ touchFastMode: "hold" }).touchFastMode, "hold");
+  assert.equal(normalizePrefs({ touchFastMode: "invalid" }).touchFastMode, undefined);
 });
 
 test("pad mode toggles the joystick class and releases keys when switching back", () => {
