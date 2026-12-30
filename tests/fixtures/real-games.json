@@ -1,0 +1,29 @@
+{
+  "version": 1,
+  "games": [
+    {
+      "id": "gamedev-the-beginning",
+      "name": "GameDev: The Beginning",
+      "engine": "mv",
+      "source": {
+        "kind": "git-sparse",
+        "repo": "https://github.com/yancharkin/game_jams.git",
+        "commit": "a3c3ec739071ca285045025f9b619d17877a7193",
+        "path": "[igmc_2017]_gamedev_the_beginning"
+      },
+      "license": "Code MIT; author assets CC BY-SA 4.0; bundled plugins keep their own licenses"
+    },
+    {
+      "id": "hitori",
+      "name": "Hitori",
+      "engine": "mz",
+      "source": {
+        "kind": "zip",
+        "url": "https://github.com/J10Official/Hitori/releases/download/itch-build-2026-10-21/Hitori.zip",
+        "sha256": "b41b10969a61795b085f94213e3efde48cd368ca19a4c5bfc130b8a2c92c7397",
+        "strip": "Hitori"
+      },
+      "license": "Free game; third-party assets and plugins are not redistributable"
+    }
+  ]
+}

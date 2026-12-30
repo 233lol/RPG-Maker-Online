@@ -4,14 +4,15 @@
 import fs from "node:fs";
 import path from "node:path";
 import assert from "node:assert/strict";
-import { baseUrl, launchBrowser, apiLogin, SHOTS } from "./common.mjs";
+import { baseUrl, launchBrowser, apiLogin, SHOTS, testGamesDir } from "./common.mjs";
 
 const BASE = baseUrl("http://localhost:8090");
-const MV_ROOT = process.env.RMO_MV_ROOT || "C:\\Users\\fjf\\Desktop\\game\\CallGate";
-const MZ_ROOT = process.env.RMO_MZ_ROOT || "C:\\Users\\fjf\\Desktop\\game\\Chronicles of Pleasure with Monster Girls in Another World-1.00";
+const MV_ROOT = process.env.RMO_MV_ROOT || path.join(testGamesDir(), "gamedev-the-beginning");
+const MZ_ROOT = process.env.RMO_MZ_ROOT || path.join(testGamesDir(), "hitori");
+const MV_WEB_ROOT = fs.existsSync(path.join(MV_ROOT, "www", "index.html")) ? path.join(MV_ROOT, "www") : MV_ROOT;
 
 async function main() {
-  const mvCheatBefore = fs.existsSync(path.join(MV_ROOT, "www", "cheat"));
+  const mvCheatBefore = fs.existsSync(path.join(MV_WEB_ROOT, "cheat"));
   const mzCheatBefore = fs.existsSync(path.join(MZ_ROOT, "cheat"));
   const browser = await launchBrowser({ args: ["--autoplay-policy=no-user-gesture-required"] });
   const context = await browser.newContext({ viewport: { width: 1366, height: 820 } });
@@ -198,7 +199,7 @@ async function main() {
   }
 
   // Original game folders must not have been modified by runtime injection/cheat.
-  assert.equal(fs.existsSync(path.join(MV_ROOT, "www", "cheat")), mvCheatBefore, "MV original folder must not gain a cheat directory");
+  assert.equal(fs.existsSync(path.join(MV_WEB_ROOT, "cheat")), mvCheatBefore, "MV original folder must not gain a cheat directory");
   assert.equal(fs.existsSync(path.join(MZ_ROOT, "cheat")), mzCheatBefore, "MZ original folder must not gain a cheat directory");
   console.log("\noriginal game directories untouched");
 

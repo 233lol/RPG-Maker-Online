@@ -4,6 +4,7 @@
 /dev-data/
 /test-data/
 /bench-data/
+/test-games/
 /feature-data/
 /cheat-data/
 *.db

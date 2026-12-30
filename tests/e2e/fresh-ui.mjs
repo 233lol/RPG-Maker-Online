@@ -1,9 +1,10 @@
 // Fresh-instance UI flow: first-run setup → scan/register a game → library → create user.
+import path from "node:path";
 import assert from "node:assert/strict";
-import { baseUrl, launchBrowser } from "./common.mjs";
+import { baseUrl, launchBrowser, testGamesDir } from "./common.mjs";
 
 const BASE = baseUrl("http://localhost:8090");
-const GAME_PATH = process.env.RMO_GAME_PATH || "C:\\Users\\fjf\\Desktop\\game\\CallGate";
+const GAME_PATH = process.env.RMO_GAME_PATH || path.join(testGamesDir(), "gamedev-the-beginning");
 const browser = await launchBrowser();
 const page = await (await browser.newContext({ viewport: { width: 1360, height: 900 } })).newPage();
 page.on("pageerror", (e) => console.log("[pageerror]", e.message));

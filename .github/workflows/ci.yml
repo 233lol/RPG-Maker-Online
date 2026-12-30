@@ -92,6 +92,14 @@ jobs:
           RMO_BROWSER: ${{ steps.setup-chrome.outputs.chrome-path }}
           RMO_HEADLESS: "1"
         run: node tests/e2e/browser-fixtures.mjs
+      - name: Fetch real test games
+        run: node scripts/fetch-test-games.mjs --refresh
+      - name: Real game browser regression
+        env:
+          RMO_BIN: ./rmo
+          RMO_BROWSER: ${{ steps.setup-chrome.outputs.chrome-path }}
+          RMO_HEADLESS: "1"
+        run: node tests/e2e/real-games.mjs
 
   windows:
     runs-on: windows-latest

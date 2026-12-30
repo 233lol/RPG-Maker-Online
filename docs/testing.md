@@ -33,6 +33,7 @@ node tests/e2e/reviews-announcements.mjs  # 评价提交/修改/管理员删除�
 node tests/e2e/ui-shots.mjs         # 可选：截取管理器各页面用于目视检查
 node tests/e2e/api-fixtures.mjs     # 自包含 API 回归：用 tests/fixtures/games.mjs 生成合成 MV/MZ 夹具并自启服务，无需真实游戏或浏览器（含管理概览磁盘状态与存储密钥指纹）
 node tests/e2e/browser-fixtures.mjs # 自包含浏览器 E2E：用合成夹具验证初始化、扫描登记、详情页分页/跨页勾选、游戏管理/概览/存储页、路径模式游戏运行、设置/全局默认/预设导出、插件存储同步、并行 worker_threads 虚拟 fs 与回退诊断（CI 使用）
+node scripts/fetch-test-games.mjs && pnpm run e2e:real-games  # 下载/复用真实 MV/MZ 测试游戏并跑真实游戏 E2E（CI 用 --refresh）
 node tests/e2e/perf-browser.mjs     # 自包含真实浏览器响应耗时：合成夹具 + 预置数据，测量管理端/运行时 API、冷/热启动缓存、gzip、304、页面导航与 SPA 点击耗时（需浏览器，见下）
 pnpm --dir web/runtime test        # 运行时纯逻辑单测（偏好规范化、虚拟文件系统、合成按键事件、路径模式 URL/CSS 重写）
 pnpm --dir web/admin test          # 管理端单测（i18n 完整性、存档/快照表格分页与页码收敛、Vue 组件交互）
@@ -53,6 +54,23 @@ Go fuzz 目标（正常 `go test ./...` 会执行它们的种子语料；`-fuzz`
 `fresh-ui.mjs`、`tablet.mjs`、`runtime-ui.mjs`、`features.mjs`、`cheat.mjs`、`snapshots.mjs`、`reviews-announcements.mjs` 默认连接 `http://localhost:8090`，请使用独立测试数据目录启动服务（例如 `.\rmo.exe -addr 127.0.0.1:8090 -data .\test-data`）。其中 `features.mjs` 会先删除管理员在测试实例中 MV/MZ 游戏下的现有云端存档再重新导入，`snapshots.mjs` 会执行整包回滚（移除快照之后新增的存档），`reviews-announcements.mjs` 会临时为测试游戏追加唯一标签并在结束后恢复、创建并删除测试玩家与公告，**均切勿指向存放真实进度的数据库**。
 
 E2E 脚本默认使用 `http://localhost:8080`、管理员 `admin / admin12345`，需要库中至少各有一个 MV 与 MZ 游戏；可用环境变量 `RMO_BASE`、`RMO_USER`、`RMO_PASS`、`RMO_BROWSER`、`RMO_HEADLESS=0` 覆盖。脚本位于 `tests/e2e`，使用 `playwright-core` 驱动本机 Edge/Chrome，不额外下载浏览器。
+
+### 真实测试游戏（自动下载 + 本地缓存）
+
+真实游戏不提交到仓库。`tests/fixtures/real-games.json` 固定了两个公开游戏及来源版本，`scripts/fetch-test-games.mjs` 按需下载到被 gitignore 的 `test-games/`（可用 `RMO_TEST_GAMES_DIR` 覆盖）：
+
+- MV：`GameDev: The Beginning`（`yancharkin/game_jams` 仓库 `[igmc_2017]_gamedev_the_beginning`，固定 commit，约 26 MB；代码 MIT、作者素材 CC BY-SA 4.0，内嵌插件保留各自许可）。
+- MZ：`Hitori`（`J10Official/Hitori` Release `itch-build-2026-10-21`，固定 SHA-256，约 139 MB；免费游戏，内含 MZ 加密资源与 VisuStella 插件，第三方素材/插件不可再分发，仅从上游按需下载）。
+
+```bash
+node scripts/fetch-test-games.mjs              # 本地：首次下载并校验，之后直接复用 test-games/ 缓存
+node scripts/fetch-test-games.mjs --refresh    # 忽略缓存强制重新下载（CI 使用）
+node scripts/fetch-test-games.mjs --list       # 查看清单
+pnpm run e2e:real-games                        # 起独立测试实例、登记两款游戏并运行 smoke/extended/journal/tablet/runtime-ui
+node tests/e2e/real-games.mjs smoke cheat      # 只跑指定脚本（cheat 需要已构建内置作弊 UI）
+```
+
+CI 不使用 `actions/cache` 保存游戏目录，每次都用 `--refresh` 重新下载并校验；本地只在首次下载后复用缓存。`real-games.mjs` 会自动设置 `RMO_MV_ROOT`、`RMO_MZ_ROOT`、`RMO_MV_DIR`、`RMO_MZ_DIR`、`RMO_GAME_PATH` 等变量；`cheat.mjs` 与 `fresh-ui.mjs` 的默认路径也已指向该缓存。`features.mjs` 仍依赖旧本地真实样本的桌面存档夹具（通过 `RMO_MV_DIR`/`RMO_MZ_DIR` 指定），未纳入自动下载游戏套件。
 
 已用本机真实样本验证：
 

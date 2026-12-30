@@ -4,6 +4,13 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import assert from "node:assert/strict";
+import { fileURLToPath } from "node:url";
+
+export const REPO_ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "../..");
+
+export function testGamesDir() {
+  return path.resolve(process.env.RMO_TEST_GAMES_DIR || path.join(REPO_ROOT, "test-games"));
+}
 
 export const USER = process.env.RMO_USER || "admin";
 export const PASS = process.env.RMO_PASS || "admin12345";
