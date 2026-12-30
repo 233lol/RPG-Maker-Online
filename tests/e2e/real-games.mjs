@@ -23,6 +23,7 @@ const ADMIN_USER = "admin";
 const ADMIN_PASS = "admin12345";
 const DEFAULT_SCRIPTS = [
   "smoke",
+  "gameplay",
   "extended",
   "journal",
   "cheat",
