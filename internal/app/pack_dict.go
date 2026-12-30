@@ -7,7 +7,10 @@ import (
 	"io"
 	"os"
 	"path/filepath"
+	"runtime"
 	"strings"
+	"sync"
+	"sync/atomic"
 
 	"github.com/bodgit/sevenzip"
 	"github.com/klauspost/compress/zstd"
@@ -100,24 +103,10 @@ func (s *packDictSampler) build() []byte {
 	}
 	// Measure the dictionary's benefit on the samples and scale it to the
 	// game's text volume. The dictionary is stored in the pack itself, so skip
-	// it unless the estimated entry savings cover its size.
-	plainEnc, err := zstd.NewWriter(nil, zstd.WithEncoderLevel(zstd.SpeedDefault), zstd.WithEncoderConcurrency(1))
-	if err != nil {
-		return nil
-	}
-	dictEnc, err := zstd.NewWriter(nil, zstd.WithEncoderLevel(zstd.SpeedDefault), zstd.WithEncoderConcurrency(1), zstd.WithEncoderDict(dict))
-	if err != nil {
-		plainEnc.Close()
-		return nil
-	}
-	var plainTotal, dictTotal int64
-	for _, c := range s.contents {
-		plainTotal += int64(len(plainEnc.EncodeAll(c, nil)))
-		dictTotal += int64(len(dictEnc.EncodeAll(c, nil)))
-	}
-	plainEnc.Close()
-	dictEnc.Close()
-	if dictTotal >= plainTotal {
+	// it unless the estimated entry savings cover its size. Encode samples in
+	// parallel because each EncodeAll call runs on one goroutine.
+	plainTotal, dictTotal, ok := measurePackDictionarySamples(s.contents, dict)
+	if !ok || dictTotal >= plainTotal {
 		return nil
 	}
 	estimatedSaving := (plainTotal - dictTotal) * s.totalTextBytes / int64(s.total)
@@ -125,6 +114,66 @@ func (s *packDictSampler) build() []byte {
 		return nil
 	}
 	return dict
+}
+
+// measurePackDictionarySamples compares zstd output with and without dict
+// across the sampled contents using a small worker pool. Each worker owns its
+// encoder pair, keeping results identical to the sequential loop.
+func measurePackDictionarySamples(contents [][]byte, dict []byte) (plainTotal, dictTotal int64, ok bool) {
+	if len(contents) == 0 {
+		return 0, 0, true
+	}
+	workers := runtime.GOMAXPROCS(0)
+	if workers < 1 {
+		workers = 1
+	}
+	if workers > 8 {
+		workers = 8
+	}
+	if workers > len(contents) {
+		workers = len(contents)
+	}
+	var next atomic.Int64
+	var mu sync.Mutex
+	var failed atomic.Bool
+	var wg sync.WaitGroup
+	for i := 0; i < workers; i++ {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			plainEnc, err := zstd.NewWriter(nil, zstd.WithEncoderLevel(zstd.SpeedDefault), zstd.WithEncoderConcurrency(1))
+			if err != nil {
+				failed.Store(true)
+				return
+			}
+			defer plainEnc.Close()
+			dictEnc, err := zstd.NewWriter(nil, zstd.WithEncoderLevel(zstd.SpeedDefault), zstd.WithEncoderConcurrency(1), zstd.WithEncoderDict(dict))
+			if err != nil {
+				failed.Store(true)
+				return
+			}
+			defer dictEnc.Close()
+			var plain, dictSum int64
+			for {
+				idx := int(next.Add(1) - 1)
+				if idx >= len(contents) {
+					break
+				}
+				c := contents[idx]
+				plain += int64(len(plainEnc.EncodeAll(c, nil)))
+				dictSum += int64(len(dictEnc.EncodeAll(c, nil)))
+			}
+			mu.Lock()
+			plainTotal += plain
+			dictTotal += dictSum
+			mu.Unlock()
+		}()
+	}
+	wg.Wait()
+	if failed.Load() {
+		return 0, 0, false
+	}
+	return plainTotal, dictTotal, true
 }
 
 // samplePackDictionaryDir samples a bounded amount of text from a game
@@ -190,19 +239,58 @@ func samplePackDictionaryDir(ctx context.Context, srcAbs, outAbs string) []byte 
 		return nil
 	})
 	sampler := packDictSampler{totalTextBytes: totalText}
-	for _, p := range packPickUniform(paths, packDictionaryMaxSamples) {
+	selected := packPickUniform(paths, packDictionaryMaxSamples)
+	samples := readPackDictionarySamples(ctx, selected)
+	for _, data := range samples {
 		if ctx.Err() != nil || sampler.full() {
 			break
 		}
-		f, err := os.Open(p)
-		if err != nil {
-			continue
-		}
-		data, _ := io.ReadAll(io.LimitReader(f, packDictionaryMaxSample))
-		f.Close()
 		sampler.add(data)
 	}
 	return sampler.build()
+}
+
+// readPackDictionarySamples reads bounded samples from selected local files
+// in parallel while preserving their order for deterministic dictionary
+// training.
+func readPackDictionarySamples(ctx context.Context, paths []string) [][]byte {
+	out := make([][]byte, len(paths))
+	if len(paths) == 0 {
+		return out
+	}
+	workers := runtime.GOMAXPROCS(0)
+	if workers < 1 {
+		workers = 1
+	}
+	if workers > 8 {
+		workers = 8
+	}
+	if workers > len(paths) {
+		workers = len(paths)
+	}
+	var next atomic.Int64
+	var wg sync.WaitGroup
+	for i := 0; i < workers; i++ {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			for {
+				idx := int(next.Add(1) - 1)
+				if idx >= len(paths) || ctx.Err() != nil {
+					return
+				}
+				f, err := os.Open(paths[idx])
+				if err != nil {
+					continue
+				}
+				data, _ := io.ReadAll(io.LimitReader(f, packDictionaryMaxSample))
+				f.Close()
+				out[idx] = data
+			}
+		}()
+	}
+	wg.Wait()
+	return out
 }
 
 func samplePackDictionaryZip(ctx context.Context, srcAbs string) []byte {
