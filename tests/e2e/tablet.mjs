@@ -442,10 +442,16 @@ async function main() {
     let startedByTouch = false;
     for (let attempt = 0; attempt < 4 && !startedByTouch; attempt++) {
       await touch.start(70, aPos.x, aPos.y);
-      await gp.waitForTimeout(140);
+      // Hold across at least a few frames: on loaded CI machines a very short
+      // tap can fall between Scene_Title updates and miss Input.isTriggered().
+      await gp.waitForTimeout(350);
       await touch.end();
-      await gp.waitForTimeout(900);
-      startedByTouch = await gp.evaluate(() => SceneManager._scene?.constructor?.name === "Scene_Map");
+      try {
+        await gp.waitForFunction(() => SceneManager._scene?.constructor?.name === "Scene_Map", null, { timeout: 3000 });
+        startedByTouch = true;
+      } catch {
+        startedByTouch = false;
+      }
     }
     if (!startedByTouch) {
       console.log(`  ${game.engine} title touch did not start directly; using engine fallback`);
