@@ -603,6 +603,35 @@ func TestChunkedReaderRejectsOversizedChunkSize(t *testing.T) {
 	}
 }
 
+func TestWriterAutoLargeEntrySkipsSpool(t *testing.T) {
+	out := filepath.Join(t.TempDir(), "auto-large.rmopk")
+	w, err := NewWriter(out, WriteOptions{Compress: "auto"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	body := bytes.Repeat([]byte("auto mode large compressible entry line\n"), 150000)
+	if int64(len(body)) <= packFastPathMaxBytes {
+		t.Fatalf("test payload too small: %d", len(body))
+	}
+	if err := w.Add("www/data/big.js", time.Unix(1700000000, 0), int64(len(body)), bytes.NewReader(body)); err != nil {
+		t.Fatal(err)
+	}
+	if w.spoolPath != "" {
+		t.Fatal("auto mode large compressible entry unexpectedly used the spool")
+	}
+	if err := w.Close(); err != nil {
+		t.Fatal(err)
+	}
+	idx, err := loadTestPackIndex(out)
+	if err != nil {
+		t.Fatal(err)
+	}
+	e, ok := idx.Lookup("www/data/big.js")
+	if !ok || e.Method != MethodZstd || e.Size != int64(len(body)) || e.CRC32 != crc32.ChecksumIEEE(body) {
+		t.Fatalf("entry = %+v ok=%v", e, ok)
+	}
+}
+
 func TestCompressDataReusesProbeCompression(t *testing.T) {
 	enc, err := zstd.NewWriter(io.Discard, zstd.WithEncoderConcurrency(1))
 	if err != nil {

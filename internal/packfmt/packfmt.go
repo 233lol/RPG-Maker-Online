@@ -1443,6 +1443,29 @@ func (w *Writer) recordEntry(name string, modTime time.Time, method byte, offset
 	}
 }
 
+// readPackEntryBytes reads a declared-size entry without the repeated buffer
+// growth of io.ReadAll while still detecting sources that grew by reading one
+// extra byte.
+func readPackEntryBytes(r io.Reader, size int64) ([]byte, error) {
+	data := make([]byte, size)
+	n, err := io.ReadFull(r, data)
+	if err != nil && !errors.Is(err, io.EOF) && !errors.Is(err, io.ErrUnexpectedEOF) {
+		return nil, err
+	}
+	if n != len(data) {
+		return data[:n], nil
+	}
+	var extra [1]byte
+	extraN, extraErr := io.ReadFull(r, extra[:])
+	if extraN > 0 {
+		return append(data, extra[:extraN]...), nil
+	}
+	if extraErr != nil && !errors.Is(extraErr, io.EOF) && !errors.Is(extraErr, io.ErrUnexpectedEOF) {
+		return nil, extraErr
+	}
+	return data, nil
+}
+
 func (w *Writer) Add(name string, modTime time.Time, size int64, r io.Reader) error {
 	if w.closed {
 		return errors.New("pack writer already closed")
@@ -1455,8 +1478,16 @@ func (w *Writer) Add(name string, modTime time.Time, size int64, r io.Reader) er
 	}
 	w.seen[name] = true
 	start := w.off
-	if size >= 0 && size <= packFastPathMaxBytes {
-		data, err := io.ReadAll(io.LimitReader(r, size+1))
+	buffered := size >= 0 && size <= packFastPathMaxBytes
+	// Local seekable outputs (directory, tar, repack) in auto mode can also
+	// prepare compressible entries up to the auto-compression limit in memory,
+	// so the writer emits the final representation once instead of writing the
+	// original bytes and then rewriting the compressed chunks.
+	if !buffered && !w.direct && w.opts.Compress == "auto" && size >= 0 && size <= autoCompressMaxSize && w.packMayCompress(name, size) {
+		buffered = true
+	}
+	if buffered {
+		data, err := readPackEntryBytes(r, size)
 		if err != nil {
 			return err
 		}
