@@ -31,6 +31,7 @@ const DEFAULT_SCRIPTS = [
   "extended",
   "journal",
   "cheat",
+  "compat",
   "tablet",
   "runtime-ui",
   "snapshots",

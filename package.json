@@ -25,6 +25,7 @@
     "e2e:runtime-ui": "node tests/e2e/runtime-ui.mjs",
     "e2e:features": "node tests/e2e/features.mjs",
     "e2e:cheat": "node tests/e2e/cheat.mjs",
+    "e2e:compat": "node tests/e2e/compat.mjs",
     "e2e:snapshots": "node tests/e2e/snapshots.mjs",
     "e2e:reviews": "node tests/e2e/reviews-announcements.mjs",
     "package": "node scripts/package.mjs",

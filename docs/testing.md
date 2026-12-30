@@ -33,6 +33,7 @@ node tests/e2e/tablet.mjs           # 平板回归：768/1024 响应式布局 + 
 node tests/e2e/runtime-ui.mjs       # 运行时 UI 回归：设置状态/调试键/触屏布局拖拽/同步暂停/沉浸按钮恢复/重置（默认 8090）
 node tests/e2e/features.mjs         # 原目录存档导入、槽位/摘要解析、PWA 离线外壳（默认 8090，会清空测试账号存档！）
 node tests/e2e/cheat.mjs            # 内置作弊 UI：自动注入、Ctrl+C 开关、嵌入资源、原目录未修改（默认 8090）
+node tests/e2e/compat.mjs           # 单游戏运行配置：禁用内置作弊 UI 不注入、禁用存档显示提示并拒绝引擎存档
 node tests/e2e/snapshots.mjs        # 存档快照、用户配额、自助修改密码 UI 回归（默认 8090，建议独立测试库）
 node tests/e2e/reviews-announcements.mjs  # 评价提交/修改/管理员删除、游戏库标签筛选与评分、公告发布/关闭/编辑重显/停用/删除、管理概览（默认 8090）
 node tests/e2e/ui-shots.mjs         # 可选：截取管理器各页面用于目视检查
@@ -77,7 +78,7 @@ node tests/e2e/real-games.mjs smoke cheat      # 只跑指定脚本（cheat 需�
 pnpm run e2e:perf:real                         # 真实游戏浏览器性能回归
 ```
 
-默认真实游戏套件包含：`smoke`、`gameplay`（真实游戏标题画面与用户手势音频解锁验证标题 BGM 播放，含 MZ 加密 `.ogg_` 资源；新游戏进入起始地图并检查插件/精灵集/无错误；进入真实插件定制的菜单/存档/读档场景；在运行中的地图上存档并验证云端槽位摘要；切换到另一张地图验证地图加载与精灵集；重新加载页面后通过引擎读档恢复原地图与队伍；同时确认运行诊断无错误且无失败资源请求）、`archive`（用 `rmo pack` 把两款真实游戏打成 `.rmopk`，在独立实例中仅扫描并登记压缩包，再验证打包内启动标题与 BGM、进入新游戏地图以及视频媒体 Range 读取）、`convert`（先扫描登记真实游戏原目录，再通过管理端 `POST /api/v1/admin/games/{id}/pack` 打包转换并轮询任务进度，确认输出包路径/大小、原目录与原始源保留、游戏切换到 pack 存储并从生成包运行；随后把 MV 游戏切换回保留的原目录源再切回压缩包并刷新信息）、`pathmode`（以 `-game-routing=path` 启动独立实例，确认真实游戏 launch 跳转为 `/play/<key>/_rmo/enter?...`，并在路径前缀下完整运行 gameplay 回归覆盖标题/音频/菜单与存读档场景/换图/跨页读档）、`upload`（把真实 MV 游戏目录以带包装目录的未压缩 `.tar` 经 `POST /api/v1/admin/games/upload` 上传，轮询转换任务并校验游戏元数据/输出包/原目录未修改/审计日志，再从服务端生成的 `.rmopk` 启动标题与新游戏地图）、`extended`、`journal`、`cheat`、`tablet`、`runtime-ui`、`snapshots`、`reviews-announcements`、`features`（用真实引擎生成存档夹具写入桌面 save 目录，验证 MV UI 导入与 MZ API 导入的槽位摘要、跳过非法文件名、原目录未修改、PWA/SW 离线外壳，结束后清理夹具）与 `fresh-ui`（独立干净实例验证初始化→扫描登记→建用户）。
+默认真实游戏套件包含：`smoke`、`gameplay`（真实游戏标题画面与用户手势音频解锁验证标题 BGM 播放，含 MZ 加密 `.ogg_` 资源；新游戏进入起始地图并检查插件/精灵集/无错误；进入真实插件定制的菜单/存档/读档场景；在运行中的地图上存档并验证云端槽位摘要；切换到另一张地图验证地图加载与精灵集；重新加载页面后通过引擎读档恢复原地图与队伍；同时确认运行诊断无错误且无失败资源请求）、`archive`（用 `rmo pack` 把两款真实游戏打成 `.rmopk`，在独立实例中仅扫描并登记压缩包，再验证打包内启动标题与 BGM、进入新游戏地图以及视频媒体 Range 读取）、`convert`（先扫描登记真实游戏原目录，再通过管理端 `POST /api/v1/admin/games/{id}/pack` 打包转换并轮询任务进度，确认输出包路径/大小、原目录与原始源保留、游戏切换到 pack 存储并从生成包运行；随后把 MV 游戏切换回保留的原目录源再切回压缩包并刷新信息）、`pathmode`（以 `-game-routing=path` 启动独立实例，确认真实游戏 launch 跳转为 `/play/<key>/_rmo/enter?...`，并在路径前缀下完整运行 gameplay 回归覆盖标题/音频/菜单与存读档场景/换图/跨页读档）、`upload`（把真实 MV 游戏目录以带包装目录的未压缩 `.tar` 经 `POST /api/v1/admin/games/upload` 上传，轮询转换任务并校验游戏元数据/输出包/原目录未修改/审计日志，再从服务端生成的 `.rmopk` 启动标题与新游戏地图）、`extended`、`journal`、`cheat`、`compat`（通过管理端 PATCH 单游戏运行配置：禁用作弊 UI 后真实 MV 启动无 `cheat` boot/脚本/样式请求与 `#app` 但游戏仍正常显示标题；禁用存档后真实 MZ 显示禁用横幅、引擎存档被服务端 403 拒绝且云端不落盘，结束后恢复配置）、`tablet`、`runtime-ui`、`snapshots`、`reviews-announcements`、`features`（用真实引擎生成存档夹具写入桌面 save 目录，验证 MV UI 导入与 MZ API 导入的槽位摘要、跳过非法文件名、原目录未修改、PWA/SW 离线外壳，结束后清理夹具）与 `fresh-ui`（独立干净实例验证初始化→扫描登记→建用户）。
 
 CI 不使用 `actions/cache` 保存游戏目录，每次都用 `--refresh` 重新下载并校验；本地只在首次下载后复用缓存。`real-games.mjs` 会自动设置 `RMO_MV_ROOT`、`RMO_MZ_ROOT`、`RMO_MV_DIR`、`RMO_MZ_DIR`、`RMO_GAME_PATH` 等变量；`cheat.mjs`、`fresh-ui.mjs`、`features.mjs` 的默认路径也已指向该缓存。CI 会先执行 `pnpm run build:cheat` 使内置作弊 UI 参与真实游戏断言。
 
