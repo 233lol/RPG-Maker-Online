@@ -14,7 +14,7 @@
 /rpgmaker-online
 /rmo.exe~
 *.log
-
+/rmo
 # 依赖与构建缓存
 node_modules/
 .vite/
