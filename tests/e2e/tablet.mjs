@@ -191,6 +191,13 @@ async function main() {
         try {
           scene._commandWindow.open();
           scene._commandWindow.activate();
+          // With an existing save MV/MZ preselect "Continue"; always target
+          // "New Game" so touch A deterministically enters the map.
+          if (typeof scene._commandWindow.selectSymbol === "function") {
+            scene._commandWindow.selectSymbol("newGame");
+          } else if (typeof scene._commandWindow.select === "function") {
+            scene._commandWindow.select(0);
+          }
         } catch {
           /* ignore */
         }
@@ -199,6 +206,10 @@ async function main() {
         scene: scene?.constructor?.name || null,
         hasCommandWindow: !!(scene && scene._commandWindow),
         hasCommandNewGame: !!(scene && typeof scene.commandNewGame === "function"),
+        selectedCommand:
+          scene && scene._commandWindow && typeof scene._commandWindow.currentSymbol === "function"
+            ? scene._commandWindow.currentSymbol()
+            : null,
       };
     });
   }
