@@ -110,23 +110,25 @@ function runScript(name, env) {
   if (res.status !== 0) throw new Error(`${name}.mjs exited with ${res.status ?? res.signal}`);
 }
 
+async function expectStatus(res, expected, label) {
+  if (res.status !== expected) throw new Error(`${label} failed (${res.status}): ${await res.text()}`);
+}
+
 async function launchAndRegister(base) {
   const api = makeApiClient(base);
   const status = await (await api("/status")).json();
   if (status.needs_setup) {
-    const setup = await api("/setup", { method: "POST", body: { username: ADMIN_USER, password: ADMIN_PASS } });
-    assert.equal(setup.status, 201, `setup failed: ${await setup.text()}`);
+    await expectStatus(await api("/setup", { method: "POST", body: { username: ADMIN_USER, password: ADMIN_PASS } }), 201, "setup");
   } else {
-    const login = await api("/login", { method: "POST", body: { username: ADMIN_USER, password: ADMIN_PASS } });
-    assert.equal(login.status, 200, `login failed: ${await login.text()}`);
+    await expectStatus(await api("/login", { method: "POST", body: { username: ADMIN_USER, password: ADMIN_PASS } }), 200, "login");
   }
   const scan = await api("/admin/scan", { method: "POST", body: { path: gamesDir } });
-  assert.equal(scan.status, 200, `scan failed: ${await scan.text()}`);
+  await expectStatus(scan, 200, "scan");
   const candidates = (await scan.json()).candidates || [];
   const paths = candidates.map((c) => c.path);
   assert.ok(paths.length >= 2, `expected two scanned games, got ${paths.length}`);
   const register = await api("/admin/games", { method: "POST", body: { paths } });
-  assert.equal(register.status, 200, `register failed: ${await register.text()}`);
+  await expectStatus(register, 200, "register");
   const games = (await (await api("/games")).json()).games || [];
   const mv = games.find((g) => g.engine === "mv");
   const mz = games.find((g) => g.engine === "mz");

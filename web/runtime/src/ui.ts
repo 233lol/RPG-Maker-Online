@@ -100,7 +100,7 @@ button:disabled { opacity: .4; cursor: not-allowed; }
 }
 .audio-hint.show { opacity: 1; }
 .choice-backdrop {
-  position: fixed; inset: 0; z-index: 2147483646; display: flex; align-items: center; justify-content: center; padding: 20px;
+  position: fixed; inset: 0; z-index: 2147483647; display: flex; align-items: center; justify-content: center; padding: 20px; pointer-events: auto;
   background: rgba(6, 7, 12, .72); backdrop-filter: blur(4px); color: #e9ecf5;
   font: 14px/1.6 "Microsoft YaHei", system-ui, -apple-system, "Segoe UI", sans-serif;
 }

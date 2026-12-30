@@ -48,7 +48,7 @@ async function main() {
   await gp.waitForFunction(() => window.__RMO__.status().state === "synced" || window.__RMO__.status().state === "paused", null, {
     timeout: 15000,
   });
-  await gp.waitForSelector(HOST, { timeout: 15000 });
+  await gp.waitForSelector(HOST, { state: "attached", timeout: 15000 });
 
   // ---------- 1. Debug metrics API ----------
   const metrics = await gp.evaluate(() => window.__RMO__.metrics());
@@ -61,7 +61,15 @@ async function main() {
   // ---------- 2. Settings panel live status ----------
   await openSettings(gp);
   await selectTab(gp, "sync");
-  const statusText = await gp.locator(`${HOST} .status`).innerText();
+  await gp.waitForFunction(
+    () => {
+      const el = document.querySelector("#rmo-sync-host")?.shadowRoot?.querySelector('[data-field="status"]');
+      return el && /存档同步|Save sync/.test(el.textContent || "");
+    },
+    null,
+    { timeout: 10000 }
+  );
+  const statusText = await gp.locator(`${HOST} [data-field="status"]`).innerText();
   console.log("[status]", JSON.stringify(statusText));
   assert.match(statusText, /存档同步|Save sync/);
   assert.match(statusText, /插件存储|Plugin storage/);
@@ -140,6 +148,7 @@ async function main() {
   await openSettings(gp);
   await selectTab(gp, "sync");
   await gp.locator(`${HOST} button[data-action="reset"]`).click();
+  await gp.locator(`${HOST} .choice-backdrop button.danger`).click();
   await gp.waitForFunction(() => window.__RMO__.prefs.prefs.showDebugKeys !== true && !window.__RMO__.prefs.prefs.touchPadOffset?.x, null, {
     timeout: 5000,
   });

@@ -25,17 +25,12 @@ async function main() {
 
   for (const gameId of GAMES) {
     console.log(`\n=== game ${gameId} ===`);
-    const [gamePage] = await Promise.all([
-      context.waitForEvent("page", { timeout: 15000 }),
-      page.evaluate((id) => {
-        const f = document.createElement("form");
-        f.method = "post";
-        f.action = `/launch/${id}`;
-        f.target = "_blank";
-        document.body.appendChild(f);
-        f.submit();
-      }, gameId),
-    ]);
+    const launch = await context.request.post(`${BASE}/launch/${gameId}`, { maxRedirects: 0 });
+    if (launch.status() !== 303) throw new Error(`launch ${gameId} failed: ${launch.status()} ${await launch.text()}`);
+    const location = launch.headers()["location"];
+    if (!location) throw new Error(`launch ${gameId} missing location`);
+    const gamePage = await context.newPage();
+    await gamePage.goto(location, { waitUntil: "domcontentloaded" });
     gamePage.on("console", (m) => {
       if (m.type() === "error" || m.type() === "warning") logs.push(`[game${gameId} console.${m.type()}] ${m.text()}`);
     });
@@ -44,7 +39,6 @@ async function main() {
     gamePage.on("response", (r) => {
       if (r.status() >= 400 && !r.url().includes("favicon")) reqFailures.push(`${r.status()} ${r.url()}`);
     });
-    await gamePage.waitForLoadState("domcontentloaded");
     await sleep(5000);
     console.log("game url:", gamePage.url(), "title:", await gamePage.title());
     const state = await gamePage.evaluate(() => {

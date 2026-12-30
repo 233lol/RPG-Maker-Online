@@ -17,6 +17,7 @@ const saveName = FILE;
 const launch = await req.post(`${BASE}/launch/${mz.id}`, { maxRedirects: 0 });
 const page = await context.newPage();
 page.on("dialog", (d) => d.accept().catch(() => {}));
+page.on("dialog", (d) => d.accept().catch(() => {}));
 await page.goto(launch.headers()["location"], { waitUntil: "domcontentloaded" });
 await page.waitForFunction(
   () => window.__RMO__ && typeof StorageManager !== "undefined" && typeof StorageManager.saveObject === "function",

@@ -153,15 +153,36 @@ async function main() {
   console.log("\n[3] Two tabs save the same new slot → conflict → overwrite with local");
   const a = await openGame(mz.id);
   const b = await openGame(mz.id);
+  // Keep tab B on its boot snapshot while A uploads so B's save really uses
+  // base version 0; otherwise the cross-tab BroadcastChannel pull can make B
+  // adopt A's version first and turn the race into a normal overwrite.
+  const blockPeerPull = (route) => (route.request().method() === "GET" ? route.abort() : route.continue());
+  await b.route("**/_rmo/api/files", blockPeerPull);
   await a.evaluate(async (name) => StorageManager.saveObject(name, { marker: "tab-A", from: "A" }), CONF_FILE);
   await waitSynced(a);
   await b.evaluate(async (name) => StorageManager.saveObject(name, { marker: "tab-B", from: "B" }), CONF_FILE);
   await b.waitForFunction(() => window.__RMO__.status().state === "conflict", null, { timeout: 15000 });
+  await b.unroute("**/_rmo/api/files", blockPeerPull);
   const cs = await b.evaluate(() => window.__RMO__.status());
   assert.equal(cs.conflict.name, CONF_NAME);
   assert.equal(cs.conflict.serverVersion, 1);
-  await b.waitForSelector("#rmo-sync-host button.danger", { state: "visible", timeout: 5000 });
-  await b.locator("#rmo-sync-host button.danger").click();
+  // Games that write plugin storage on boot (e.g. Hitori) may also raise a
+  // plugin-storage conflict dialog; keep the cloud value and dismiss it so it
+  // cannot cover the save-conflict controls.
+  for (let i = 0; i < 5; i++) {
+    const dialog = b.locator("#rmo-sync-host .choice-backdrop");
+    if (!(await dialog.count())) break;
+    const label = (await dialog.getAttribute("aria-label")) || "";
+    if (!/冲突|conflict/i.test(label)) break;
+    await dialog.locator("button").first().click();
+    await b.waitForTimeout(100);
+  }
+  const overwrite = b.locator("#rmo-sync-host .backdrop.show button.danger");
+  await overwrite.waitFor({ state: "visible", timeout: 5000 });
+  await overwrite.click();
+  const confirm = b.locator("#rmo-sync-host .choice-backdrop button.danger");
+  await confirm.waitFor({ state: "visible", timeout: 5000 });
+  await confirm.click();
   await waitSynced(b);
   await b.waitForFunction(
     () => {
