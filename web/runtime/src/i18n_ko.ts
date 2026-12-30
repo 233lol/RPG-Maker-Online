@@ -213,6 +213,7 @@ export const ko: Record<string, string> = {
   "Tip: when multiple tabs play the same game, usually only the last page that saved can sync directly. Download the cloud version before overwriting if you want a backup.":
     "팁: 여러 탭에서 동일한 게임을 플레이하는 경우 일반적으로 저장된 마지막 페이지만 직접 동기화할 수 있습니다. 백업을 원하시면 덮어쓰기 전에 클라우드 버전을 다운로드하세요.",
   "Fast button mode": "빠르게 버튼 모드",
+  "D-pad sliding diagonals": "D-pad 슬라이드 대각선",
   "Floating center": "누른 위치 따라가기",
   "Fixed center": "고정 중심",
   "Joystick deadzone": "조이스틱 데드존",

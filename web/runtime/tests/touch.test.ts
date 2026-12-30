@@ -3,6 +3,7 @@ import assert from "node:assert/strict";
 import {
   TouchControls,
   dpadDirectionAt,
+  dpadDirectionsAt,
   joystickDeadzoneValue,
   joystickDirectionIds,
   joystickOrigin,
@@ -211,6 +212,11 @@ test("dpadDirectionAt picks the dominant cardinal direction with a center deadzo
   assert.equal(dpadDirectionAt(54, 0, 162), "right");
   assert.equal(dpadDirectionAt(52, -14, 162), "right");
   assert.equal(dpadDirectionAt(-12, 52, 162), "down");
+  assert.deepEqual(dpadDirectionsAt(52, -14, 162), ["right"]);
+  assert.deepEqual(dpadDirectionsAt(52, -52, 162), ["right"]);
+  assert.deepEqual(dpadDirectionsAt(52, -52, 162, true), ["right", "up"]);
+  assert.deepEqual(dpadDirectionsAt(-52, 56, 162, true), ["down", "left"]);
+  assert.deepEqual(dpadDirectionsAt(0, -54, 162, true), ["up"]);
 });
 
 test("joystickOrigin recenters within the pad while staying near the touch point", () => {
@@ -452,6 +458,8 @@ test("normalizePrefs validates touchFastMode and extra key toggle flag", () => {
     { touchJoystickDeadzone: "high", touchJoystickSensitivity: "low", touchJoystickCenter: "fixed" }
   );
   assert.deepEqual(normalizePrefs({ touchJoystickDeadzone: "huge", touchJoystickSensitivity: "max", touchJoystickCenter: "middle" }), {});
+  assert.equal(normalizePrefs({ touchDpadDiagonal: true }).touchDpadDiagonal, true);
+  assert.equal(normalizePrefs({ touchDpadDiagonal: "yes" }).touchDpadDiagonal, undefined);
 });
 
 test("pad mode toggles the joystick class and releases keys when switching back", () => {

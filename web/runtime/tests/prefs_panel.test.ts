@@ -137,4 +137,5 @@ test("prefs panel exposes the fast button mode setting", () => {
   assert.match(panel, /data-field="touchJoystickDeadzone"/);
   assert.match(panel, /data-field="touchJoystickSensitivity"/);
   assert.match(panel, /data-field="touchJoystickCenter"/);
+  assert.match(panel, /data-field="touchDpadDiagonal"/);
 });

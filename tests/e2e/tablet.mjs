@@ -158,6 +158,14 @@ async function main() {
     // The bundled cheat plugin is injected on load; wait until its idle layer
     // has been marked click-through so pointer hit-testing is representative.
     await gp.waitForFunction(() => !!document.querySelector('#app[data-rmo-cheat-idle="1"]'), null, { timeout: 15000 });
+    await gp.waitForFunction(() => SceneManager._scene?.constructor?.name === "Scene_Title", null, { timeout: 60000 });
+    await gp.waitForTimeout(500);
+    // Keep the title command window idle during low-level Input mapping checks;
+    // the dedicated title-touch test reopens/activates it before pressing A.
+    await gp.evaluate(() => {
+      const win = SceneManager._scene?._commandWindow;
+      if (win && typeof win.deactivate === "function") win.deactivate();
+    });
     return gp;
   }
 
@@ -384,7 +392,13 @@ async function main() {
       await gp.waitForSelector("#rmo-sync-host .backdrop.show .modal", { state: "visible", timeout: 5000 });
       await gp.locator('#rmo-sync-host button[data-tab="general"]').click();
       for (const [field, value] of Object.entries(patch)) {
-        await gp.locator(`#rmo-sync-host select[data-field="${field}"]`).selectOption(value);
+        const select = gp.locator(`#rmo-sync-host select[data-field="${field}"]`);
+        if ((await select.count()) > 0) await select.selectOption(value);
+        else {
+          const checkbox = gp.locator(`#rmo-sync-host input[type="checkbox"][data-field="${field}"]`);
+          if (value) await checkbox.check();
+          else await checkbox.uncheck();
+        }
       }
       await gp.locator('#rmo-sync-host button[data-action="save"]').click();
       await gp.waitForFunction(
@@ -420,6 +434,7 @@ async function main() {
     assert.equal(await keyState(gp, 88), false, "real touch release clears B");
 
     // Start a new game from the real title screen using only the touch A button.
+    await gp.waitForFunction(() => SceneManager._scene?.constructor?.name === "Scene_Title", null, { timeout: 30000 });
     const title = await prepareTitle(gp);
     let startedByTouch = false;
     for (let attempt = 0; attempt < 4 && !startedByTouch; attempt++) {
@@ -453,16 +468,21 @@ async function main() {
 
     const upPos = await centerOf("up");
     const rightPos = await centerOf("right");
+    await setTouchPrefs({ touchDpadDiagonal: true });
+    const dpadBox = await gp.locator("#rmo-sync-host .rmo-touch .pad").boundingBox();
     await touch.start(13, upPos.x, upPos.y);
     assert.equal(await keyState(gp, 38), true, "real touch press on D-pad up");
-    await touch.move(13, (upPos.x + rightPos.x) / 2, (upPos.y + rightPos.y) / 2);
+    await touch.move(13, dpadBox.x + dpadBox.width * 0.85, dpadBox.y + dpadBox.height * 0.15);
+    await gp.waitForFunction(() => Input._currentState.up && Input._currentState.right, null, { timeout: 2000 });
+    assert.equal(await keyState(gp, 38), true, "sliding to a corner keeps up");
+    assert.equal(await keyState(gp, 39), true, "sliding to a corner adds right diagonal");
     await touch.move(13, rightPos.x, rightPos.y);
     await gp.waitForFunction(() => !Input._currentState.up && Input._currentState.right, null, { timeout: 2000 });
     assert.equal(await keyState(gp, 38), false, "sliding releases the old direction");
     assert.equal(await keyState(gp, 39), true, "sliding holds the new direction");
     await touch.end();
     assert.equal(await keyState(gp, 39), false, "releasing after slide clears direction");
-    console.log("  real touch press/latch/slide OK");
+    console.log("  real touch press/latch/slide + diagonal OK");
 
     // Two real fingers at once; lift A while keeping the direction held.
     await touch.startMany([

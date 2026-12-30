@@ -50,6 +50,7 @@ export interface RuntimePrefs {
   touchJoystickDeadzone?: GamepadDeadzone;
   touchJoystickSensitivity?: GamepadDeadzone;
   touchJoystickCenter?: TouchJoystickCenter;
+  touchDpadDiagonal?: boolean;
   touchVibration?: boolean;
   pixelated?: boolean;
   hideStatus?: boolean;
@@ -138,6 +139,7 @@ export function normalizePrefs(input: any): RuntimePrefs {
     out.touchJoystickSensitivity = raw.touchJoystickSensitivity;
   }
   if (raw.touchJoystickCenter === "floating" || raw.touchJoystickCenter === "fixed") out.touchJoystickCenter = raw.touchJoystickCenter;
+  if (typeof raw.touchDpadDiagonal === "boolean") out.touchDpadDiagonal = raw.touchDpadDiagonal;
   if (typeof raw.touchVibration === "boolean") out.touchVibration = raw.touchVibration;
   if (typeof raw.pixelated === "boolean") out.pixelated = raw.pixelated;
   if (typeof raw.hideStatus === "boolean") out.hideStatus = raw.hideStatus;

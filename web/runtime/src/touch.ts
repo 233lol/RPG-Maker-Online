@@ -250,6 +250,20 @@ export function dpadDirectionAt(dx: number, dy: number, size: number): TouchButt
   return dy < 0 ? "up" : "down";
 }
 
+/** Directions for a sliding D-pad pointer, optionally including corner diagonals. */
+export function dpadDirectionsAt(dx: number, dy: number, size: number, diagonal = false): TouchButtonId[] {
+  const single = dpadDirectionAt(dx, dy, size);
+  if (!single) return [];
+  if (!diagonal) return [single];
+  const span = Number(size) > 0 ? Number(size) : 162;
+  const adx = Math.abs(Number(dx) || 0);
+  const ady = Math.abs(Number(dy) || 0);
+  if (adx < span * 0.22 || ady < span * 0.22) return [single];
+  const horizontal: TouchButtonId = dx < 0 ? "left" : "right";
+  const vertical: TouchButtonId = dy < 0 ? "up" : "down";
+  return adx >= ady ? [horizontal, vertical] : [vertical, horizontal];
+}
+
 /**
  * Floating joystick origin: start from the touch point but keep it near the
  * pad center so the stick still has a full travel range in every direction.
@@ -277,7 +291,10 @@ export class TouchControls {
   private toggleBtn: HTMLButtonElement;
   private supported: boolean;
   private visible = false;
-  private pointers = new Map<number, { btn: HTMLButtonElement; kc: number; slide: boolean; suppress?: boolean }>();
+  private pointers = new Map<
+    number,
+    { btns: HTMLButtonElement[]; kcs: number[]; slide: boolean; suppress?: boolean; captureBtn: HTMLButtonElement }
+  >();
   private keyCounts = new Map<number, number>();
   private onVisibility: (visible: boolean) => void;
   private preference: TouchVisibility = "auto";
@@ -298,6 +315,7 @@ export class TouchControls {
   private vibration = true;
   private keyMap: Record<TouchButtonId, number> = { ...DEFAULT_KEYS };
   private joystickMode = false;
+  private dpadDiagonal = false;
   private joystickDeadzone: "low" | "medium" | "high" = "medium";
   private joystickSensitivity: "low" | "medium" | "high" = "medium";
   private joystickCenterMode: TouchJoystickCenter = "floating";
@@ -491,6 +509,10 @@ export class TouchControls {
     this.joystickMode = mode === "joystick";
     this.layer.classList.toggle("joystick", this.joystickMode);
     if (!this.joystickMode) this.resetStick();
+  }
+
+  applyDpadDiagonal(enabled: boolean) {
+    this.dpadDiagonal = !!enabled;
   }
 
   applyJoystickDeadzone(level?: "low" | "medium" | "high") {
@@ -778,7 +800,7 @@ export class TouchControls {
     // With in-game "Always Dash" enabled, Shift actually walks; leave Shift
     // released so the Fast button still means fast.
     const suppress = id === "fast" && this.fastKeyDisabled();
-    this.pointers.set(e.pointerId, { btn, kc, slide, suppress });
+    this.pointers.set(e.pointerId, { btns: [btn], kcs: [kc], slide, suppress, captureBtn: btn });
     if (!suppress) {
       const count = this.keyCounts.get(kc) || 0;
       if (count === 0) this.vibrate();
@@ -866,35 +888,56 @@ export class TouchControls {
   private onPointerMove(e: PointerEvent) {
     const rec = this.pointers.get(e.pointerId);
     if (!rec || !rec.slide || this.joystickMode) return;
-    const next = this.directionAtPoint(e.clientX, e.clientY);
-    if (!next) return;
-    const nextBtn = this.findPadButton(next);
-    if (!nextBtn || nextBtn === rec.btn) return;
-    const nextKc = Number(nextBtn.dataset.key) || this.keyMap[next] || DEFAULT_KEYS[next];
-    const oldBtn = rec.btn;
-    const oldKc = rec.kc;
-    oldBtn.classList.remove("pressed");
-    if (nextKc !== oldKc) {
-      this.releaseKey(oldKc);
-      this.acquireKey(nextKc);
+    const nextDirs = this.directionsAtPoint(e.clientX, e.clientY);
+    if (!nextDirs.length) return;
+    const nextBtns: HTMLButtonElement[] = [];
+    const nextKcs: number[] = [];
+    for (const id of nextDirs) {
+      const btn = this.findPadButton(id);
+      if (!btn) continue;
+      const kc = Number(btn.dataset.key) || this.keyMap[id] || DEFAULT_KEYS[id];
+      if (nextBtns.includes(btn) || nextKcs.includes(kc)) continue;
+      nextBtns.push(btn);
+      nextKcs.push(kc);
     }
-    rec.btn = nextBtn;
-    rec.kc = nextKc;
-    nextBtn.classList.add("pressed");
+    if (!nextBtns.length) return;
+    const same = nextBtns.length === rec.btns.length && nextBtns.every((b, i) => b === rec.btns[i] && nextKcs[i] === rec.kcs[i]);
+    if (same) return;
+    const oldBtns = rec.btns.slice();
+    const oldKcs = rec.kcs.slice();
+    rec.btns = nextBtns;
+    rec.kcs = nextKcs;
+    for (const kc of oldKcs) {
+      if (!nextKcs.includes(kc)) this.releaseKey(kc);
+    }
+    for (const kc of nextKcs) {
+      if (!oldKcs.includes(kc)) this.acquireKey(kc);
+    }
+    for (const btn of oldBtns) {
+      if (!nextBtns.includes(btn) && !this.buttonHeldByOther(btn, e.pointerId)) btn.classList.remove("pressed");
+    }
+    for (const btn of nextBtns) btn.classList.add("pressed");
     this.vibrate();
   }
 
-  private directionAtPoint(x: number, y: number): TouchButtonId | null {
-    if (!Number.isFinite(x) || !Number.isFinite(y)) return null;
+  private buttonHeldByOther(btn: HTMLButtonElement, pointerId: number): boolean {
+    for (const [id, rec] of this.pointers) {
+      if (id !== pointerId && rec.btns.includes(btn)) return true;
+    }
+    return false;
+  }
+
+  private directionsAtPoint(x: number, y: number): TouchButtonId[] {
+    if (!Number.isFinite(x) || !Number.isFinite(y)) return [];
     const rect = typeof this.padEl.getBoundingClientRect === "function" ? this.padEl.getBoundingClientRect() : null;
-    if (!rect || !(rect.width > 0) || !(rect.height > 0)) return null;
+    if (!rect || !(rect.width > 0) || !(rect.height > 0)) return [];
     const size = Math.min(rect.width, rect.height);
     const cx = rect.left + rect.width / 2;
     const cy = rect.top + rect.height / 2;
     // Forgive a thumb drifting slightly outside the pad while sliding.
     const margin = size * 0.16;
-    if (x < rect.left - margin || x > rect.right + margin || y < rect.top - margin || y > rect.bottom + margin) return null;
-    return dpadDirectionAt(x - cx, y - cy, size);
+    if (x < rect.left - margin || x > rect.right + margin || y < rect.top - margin || y > rect.bottom + margin) return [];
+    return dpadDirectionsAt(x - cx, y - cy, size, this.dpadDiagonal);
   }
 
   private findPadButton(id: TouchButtonId): HTMLButtonElement | null {
@@ -910,32 +953,33 @@ export class TouchControls {
     e.stopPropagation();
     this.pointers.delete(e.pointerId);
     try {
-      rec.btn.releasePointerCapture?.(e.pointerId);
+      rec.captureBtn.releasePointerCapture?.(e.pointerId);
     } catch {
       /* ignore */
     }
-    let stillOnButton = false;
-    for (const other of this.pointers.values()) {
-      if (other.btn === rec.btn) {
-        stillOnButton = true;
-        break;
-      }
+    for (const btn of rec.btns) {
+      if (!this.buttonHeldByOther(btn, e.pointerId)) btn.classList.remove("pressed");
     }
-    if (!stillOnButton) rec.btn.classList.remove("pressed");
-    if (!rec.suppress) this.releaseKey(rec.kc);
+    if (!rec.suppress) {
+      for (const kc of rec.kcs) this.releaseKey(kc);
+    }
   }
 
   private releasePointersFor(btn: HTMLButtonElement) {
     for (const [id, rec] of Array.from(this.pointers)) {
-      if (rec.btn !== btn) continue;
+      if (!rec.btns.includes(btn)) continue;
       this.pointers.delete(id);
       try {
-        btn.releasePointerCapture?.(id);
+        rec.captureBtn.releasePointerCapture?.(id);
       } catch {
         /* ignore */
       }
-      btn.classList.remove("pressed");
-      if (!rec.suppress) this.releaseKey(rec.kc);
+      for (const held of rec.btns) {
+        if (!this.buttonHeldByOther(held, id)) held.classList.remove("pressed");
+      }
+      if (!rec.suppress) {
+        for (const kc of rec.kcs) this.releaseKey(kc);
+      }
     }
   }
 
@@ -1073,11 +1117,11 @@ export class TouchControls {
     for (const [id, rec] of Array.from(this.pointers)) {
       this.pointers.delete(id);
       try {
-        rec.btn.releasePointerCapture?.(id);
+        rec.captureBtn.releasePointerCapture?.(id);
       } catch {
         /* ignore */
       }
-      rec.btn.classList.remove("pressed");
+      for (const btn of rec.btns) btn.classList.remove("pressed");
     }
     if (this.stickPointer !== null) {
       try {

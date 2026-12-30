@@ -346,6 +346,7 @@ export class PrefsPanel {
     const joyDeadzoneVal = p.touchJoystickDeadzone || "medium";
     const joySensitivityVal = p.touchJoystickSensitivity || "medium";
     const joyCenterVal = p.touchJoystickCenter === "fixed" ? "fixed" : "floating";
+    const dpadDiagonalVal = !!p.touchDpadDiagonal;
     const scaleVal = p.touchScale || "medium";
     const opacityVal = p.touchOpacity || "normal";
     const touchVibrationVal = p.touchVibration !== false;
@@ -409,6 +410,9 @@ export class PrefsPanel {
           <option value="buttons"${padModeVal === "buttons" ? " selected" : ""}>${t("Four buttons")}</option>
           <option value="joystick"${padModeVal === "joystick" ? " selected" : ""}>${t("Virtual joystick")}</option>
         </select>
+      </div>
+      <div class="row"><label for="rmo-pref-dpad-diagonal">${t("D-pad sliding diagonals")}</label>
+        <input id="rmo-pref-dpad-diagonal" type="checkbox" data-field="touchDpadDiagonal"${dpadDiagonalVal ? " checked" : ""} />
       </div>
       <div class="row"><label for="rmo-pref-joy-origin">${t("Joystick origin")}</label>
         <select id="rmo-pref-joy-origin" data-field="touchJoystickCenter">
@@ -808,6 +812,7 @@ export class PrefsPanel {
         touchJoystickDeadzone: "medium",
         touchJoystickSensitivity: "medium",
         touchJoystickCenter: "floating",
+        touchDpadDiagonal: false,
         touchVibration: true,
         pixelated: false,
         hideStatus: false,
@@ -901,6 +906,7 @@ export class PrefsPanel {
       const joySensitivity = sel("touchJoystickSensitivity");
       const touchJoystickSensitivity: GamepadDeadzone = joySensitivity === "low" || joySensitivity === "high" ? joySensitivity : "medium";
       const touchJoystickCenter = (sel("touchJoystickCenter") === "fixed" ? "fixed" : "floating") as TouchJoystickCenter;
+      const touchDpadDiagonal = !!modal.querySelector<HTMLInputElement>('input[data-field="touchDpadDiagonal"]')?.checked;
       const touchVibration = !!modal.querySelector<HTMLInputElement>('input[data-field="touchVibration"]')?.checked;
       const pixelated = !!modal.querySelector<HTMLInputElement>('input[data-field="pixelated"]')?.checked;
       const hideStatus = !!modal.querySelector<HTMLInputElement>('input[data-field="hideStatus"]')?.checked;
@@ -959,6 +965,7 @@ export class PrefsPanel {
         touchJoystickDeadzone,
         touchJoystickSensitivity,
         touchJoystickCenter,
+        touchDpadDiagonal,
         touchVibration,
         pixelated,
         hideStatus,
