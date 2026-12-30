@@ -17,6 +17,7 @@ import { installAssetUrlRewrite } from "./url_base";
 import {
   cheatDiagnostics,
   installCheatInputGuard,
+  isCheatMenuAvailable,
   isCheatMenuOpen,
   isCheatMenuReady,
   openCheatMenu,
@@ -1006,6 +1007,30 @@ function installRecoveryStartGate(ready: Promise<void>) {
     // Handle Ctrl+C directly through the mounted cheat controller so it works
     // even when the game keeps focus elsewhere or the plugin shortcut config was
     // customized; skip editable fields so normal copy still works.
+    let pendingCheatShortcut: number | null = null;
+    const completeCheatShortcut = (attempt: number) => {
+      if (!isCheatMenuReady(window as any)) {
+        if (attempt < 50) {
+          pendingCheatShortcut = window.setTimeout(() => {
+            pendingCheatShortcut = null;
+            completeCheatShortcut(attempt + 1);
+          }, 100);
+        } else {
+          reportEvent("warn", "cheat shortcut timed out waiting for cheat UI: " + cheatDiagnostics(window));
+        }
+        return;
+      }
+      const ok = toggleCheatMenu(window as any);
+      if (!ok) {
+        reportEvent("warn", "cheat shortcut failed: " + cheatDiagnostics(window));
+      } else {
+        window.setTimeout(() => {
+          if (!isCheatMenuOpen(window as any)) {
+            reportEvent("warn", "cheat shortcut requested but modal not visible: " + cheatDiagnostics(window));
+          }
+        }, 500);
+      }
+    };
     window.addEventListener(
       "keydown",
       (ev) => {
@@ -1013,18 +1038,20 @@ function installRecoveryStartGate(ready: Promise<void>) {
         if (String(ev.key || "").toLowerCase() !== "c" && ev.keyCode !== 67) return;
         const t = ev.target as HTMLElement | null;
         if (t && (t.tagName === "INPUT" || t.tagName === "TEXTAREA" || t.tagName === "SELECT" || t.isContentEditable)) return;
-        if (!isCheatMenuReady(window as any)) return;
+        if (!isCheatMenuAvailable(window as any)) return;
         ev.preventDefault();
         ev.stopImmediatePropagation();
-        const ok = toggleCheatMenu(window as any);
-        if (!ok) {
-          reportEvent("warn", "cheat shortcut failed: " + cheatDiagnostics(window));
-        } else {
-          window.setTimeout(() => {
-            if (!isCheatMenuOpen(window as any)) {
-              reportEvent("warn", "cheat shortcut requested but modal not visible: " + cheatDiagnostics(window));
-            }
-          }, 500);
+        // The loader sets __CHEAT_APPLIED__ before its Vue app/controller has
+        // mounted (notably during slow real-game boot sequences). Queue the
+        // shortcut briefly so an early Ctrl+C opens the menu once it is ready.
+        if (isCheatMenuReady(window as any)) {
+          if (pendingCheatShortcut !== null) {
+            window.clearTimeout(pendingCheatShortcut);
+            pendingCheatShortcut = null;
+          }
+          completeCheatShortcut(50);
+        } else if (pendingCheatShortcut === null) {
+          completeCheatShortcut(0);
         }
       },
       true

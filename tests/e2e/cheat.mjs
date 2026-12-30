@@ -53,7 +53,11 @@ async function main() {
       null,
       { timeout: 20000 }
     );
-    await page.waitForTimeout(2500);
+    // The injected loader sets __CHEAT_APPLIED__ before its async Vue bundle
+    // mounts #app. Wait for the mounted application (and its controller)
+    // instead of a fixed delay so slow real-game boot sequences do not race.
+    await page.waitForFunction(() => !!document.querySelector("#app .v-application"), null, { timeout: 20000 });
+    await page.waitForTimeout(500);
 
     const state = await page.evaluate(() => {
       const app = document.getElementById("app");
