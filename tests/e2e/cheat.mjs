@@ -147,7 +147,8 @@ async function main() {
         overlayCount: overlay,
         textSample: visibleText.slice(0, 400),
         activeEl: document.activeElement?.tagName,
-        hasCheatText: /作弊|修改|Cheat|角色|数据库|全局变量/.test(visibleText),
+        // Match all shipped cheat-ui locales; English titles are uppercased by CSS.
+        hasCheatText: /作弊|修改|cheat|角色|数据库|全局变量|チート|치트/i.test(visibleText),
       };
     });
     console.log(
