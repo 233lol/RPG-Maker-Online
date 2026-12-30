@@ -77,8 +77,19 @@ async function main() {
   await gp.locator(`${HOST} button[data-action="cancel"]`).click();
   await waitClosed(gp);
 
-  // ---------- 3. Touch debug keys F5/F8 ----------
+  // Reopening remembers the last tab (sync), then switch back to general.
   await openSettings(gp);
+  const remembered = await gp.evaluate(() => {
+    const sr = document.querySelector("#rmo-sync-host").shadowRoot;
+    return {
+      tab: sr.querySelector(".tab.active")?.dataset.tab,
+      syncVisible: !sr.querySelector('.panel[data-panel="sync"]').hidden,
+    };
+  });
+  assert.deepEqual(remembered, { tab: "sync", syncVisible: true }, "settings reopen on the last tab");
+  await selectTab(gp, "general");
+
+  // ---------- 3. Touch debug keys F5/F8 ----------
   await gp.locator(`${HOST} input[data-field="showDebugKeys"]`).check();
   await gp.locator(`${HOST} button[data-action="save"]`).click();
   await gp.waitForFunction(() => window.__RMO__.prefs.prefs.showDebugKeys === true, null, { timeout: 5000 });
@@ -127,6 +138,7 @@ async function main() {
 
   // ---------- 6. Immersive hidden gear + corner triple tap ----------
   await openSettings(gp);
+  await selectTab(gp, "general");
   await gp.locator(`${HOST} input[data-field="hideGear"]`).check();
   await gp.locator(`${HOST} button[data-action="save"]`).click();
   await gp.waitForFunction(() => window.__RMO__.prefs.prefs.hideGear === true, null, { timeout: 5000 });

@@ -362,6 +362,7 @@ async function main() {
     const setTouchPrefs = async (patch) => {
       await gp.locator("#rmo-sync-host .gear").click();
       await gp.waitForSelector("#rmo-sync-host .backdrop.show .modal", { state: "visible", timeout: 5000 });
+      await gp.locator('#rmo-sync-host button[data-tab="general"]').click();
       for (const [field, value] of Object.entries(patch)) {
         await gp.locator(`#rmo-sync-host select[data-field="${field}"]`).selectOption(value);
       }

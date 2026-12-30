@@ -116,6 +116,12 @@ test("prefs and touch panels declare 44px coarse-pointer targets", () => {
   assert.match(prefs, /@media \(pointer: coarse\)[\s\S]*?\.modal-close\s*\{\s*width:\s*44px;\s*height:\s*44px;/);
   assert.match(prefs, /@media \(pointer: coarse\)[\s\S]*?\.tab\s*\{[^}]*min-height:\s*44px/);
   assert.match(prefs, /@media \(pointer: coarse\)[\s\S]*?\.quick button\.btn[\s\S]*?min-height:\s*44px/);
+  assert.match(prefs, /@media \(pointer: coarse\)[\s\S]*?\.row\s*\{\s*min-height:\s*44px/);
+  assert.match(prefs, /@media \(max-width: 480px\)[\s\S]*?\.keys\s*\{\s*grid-template-columns:\s*1fr/);
+  assert.match(prefs, /max-height:\s*min\(86dvh,\s*720px\)/);
+  const panel = fs.readFileSync(path.join(dir, "prefs_panel.ts"), "utf8");
+  assert.match(panel, /private lastTab = "general"/);
+  assert.match(panel, /selectTab\(this\.lastTab\)/);
   const touch = fs.readFileSync(path.join(dir, "touch.ts"), "utf8");
   assert.match(touch, /@media \(pointer: coarse\)[\s\S]*?\.rmo-touch-toggle\s*\{\s*min-height:\s*44px/);
   assert.match(touch, /@media \(pointer: coarse\)[\s\S]*?\.rmo-touch \.edit-done\s*\{\s*min-height:\s*44px/);

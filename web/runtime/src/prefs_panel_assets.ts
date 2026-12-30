@@ -54,7 +54,7 @@ ${PREFS_GEAR_CSS}
 }
 .backdrop.show { display: flex; }
 .modal {
-  width: min(560px, 100%); max-height: min(86vh, 720px); overflow: auto; padding: 22px 24px 18px; border-radius: 16px;
+  width: min(560px, 100%); max-height: min(86vh, 720px); max-height: min(86dvh, 720px); overflow: auto; padding: 22px 24px 18px; border-radius: 16px;
   background: linear-gradient(180deg, #23263a, #1a1c2b); border: 1px solid rgba(255,255,255,.12);
   box-shadow: 0 24px 70px rgba(0,0,0,.5);
 }
@@ -130,6 +130,12 @@ button.btn.ghost { background: rgba(255,255,255,.1); color: #e9ecf5; }
 button:focus-visible, select:focus-visible, input:focus-visible, textarea:focus-visible {
   outline: 2px solid #aab4ff; outline-offset: 2px;
 }
+@media (max-width: 480px) {
+  .modal { padding: 16px 14px 14px; }
+  .keys { grid-template-columns: 1fr; }
+  .row { flex-wrap: wrap; }
+  select, input[type=text] { max-width: 100%; }
+}
 @media (pointer: coarse) {
   .cheat-fab { min-height: 44px; padding: 0 14px; }
   .modal-close { width: 44px; height: 44px; }
@@ -138,7 +144,9 @@ button:focus-visible, select:focus-visible, input:focus-visible, textarea:focus-
     min-height: 44px; padding: 10px 14px; display: inline-flex; align-items: center; justify-content: center;
   }
   select, input[type=text] { min-height: 44px; }
+  .row { min-height: 44px; }
   input[type=checkbox] { width: 22px; height: 22px; }
+  textarea[data-field=preset] { min-height: 88px; }
 }
 @media (prefers-reduced-motion: reduce) {
   *, *::before, *::after {

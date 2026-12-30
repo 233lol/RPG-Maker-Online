@@ -174,6 +174,7 @@ export class PrefsPanel {
   private gearHidden = false;
   private cheatReady = false;
   private statusTimer: number | null = null;
+  private lastTab = "general";
   private observedBody: HTMLElement | null = null;
   private domObserver: MutationObserver | null = null;
 
@@ -567,6 +568,7 @@ export class PrefsPanel {
         tab.tabIndex = active ? 0 : -1;
       }
       if (!matched) return;
+      this.lastTab = name;
       for (const panel of panels) panel.hidden = panel.dataset.panel !== name;
       modal.scrollTop = 0;
     };
@@ -582,6 +584,7 @@ export class PrefsPanel {
         next.focus();
       });
     }
+    selectTab(this.lastTab);
     try {
       modal.querySelector<HTMLButtonElement>('[data-action="close-top"]')?.focus({ preventScroll: true });
     } catch {
