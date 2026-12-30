@@ -183,6 +183,9 @@ func loadTarIndexUncached(ctx context.Context, src packSource) (*packIndex, erro
 			ModTime:  modTime,
 		}
 	}
+	if len(entriesByName) == 0 {
+		return nil, errPackFormat
+	}
 	entries := make([]packEntry, 0, len(entriesByName))
 	var nameBytes int64
 	for _, e := range entriesByName {

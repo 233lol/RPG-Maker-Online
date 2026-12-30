@@ -373,6 +373,22 @@ func TestTarIndexCorruptAndRangeRead(t *testing.T) {
 	if _, err := loadTarIndex(ctx, newLocalPackSource(bad), nil); err == nil {
 		t.Fatal("invalid tar was accepted")
 	}
+	// A tar with no regular files must not produce an empty valid index.
+	var dirOnly bytes.Buffer
+	dtw := tar.NewWriter(&dirOnly)
+	if err := dtw.WriteHeader(&tar.Header{Name: "www/", Mode: 0o755, Typeflag: tar.TypeDir}); err != nil {
+		t.Fatal(err)
+	}
+	if err := dtw.Close(); err != nil {
+		t.Fatal(err)
+	}
+	emptyTar := filepath.Join(base, "dirs-only.tar")
+	if err := os.WriteFile(emptyTar, dirOnly.Bytes(), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if idx, err := loadTarIndex(ctx, newLocalPackSource(emptyTar), nil); err == nil {
+		t.Fatalf("empty tar index was accepted: %+v", idx)
+	}
 	if _, err := gfs.ReadFile(ctx, "www/missing.txt", 100); !errors.Is(err, errGameFileNotFound) {
 		t.Fatalf("missing tar entry err=%v", err)
 	}
