@@ -14,6 +14,7 @@
     "check": "pnpm run typecheck && pnpm run build",
     "e2e:smoke": "node tests/e2e/smoke.mjs",
     "e2e:gameplay": "node tests/e2e/gameplay.mjs",
+    "e2e:archive": "node tests/e2e/archive.mjs",
     "e2e:extended": "node tests/e2e/extended.mjs",
     "e2e:journal": "node tests/e2e/journal.mjs",
     "e2e:fresh-ui": "node tests/e2e/fresh-ui.mjs",

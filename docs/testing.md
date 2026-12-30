@@ -22,6 +22,7 @@ pnpm run test:runtime:coverage      # 运行时单测 + Node 覆盖率与阈值�
 pnpm run test:admin:coverage        # 管理端单测 + Vitest V8 覆盖率（当前基线阈值 26%/22%/24%/25%，行/函数/分支/语句）
 node tests/e2e/smoke.mjs            # 真实 MV/MZ 冒烟 + 截图（需先启动服务并登记游戏）
 node tests/e2e/gameplay.mjs         # 真实游戏流程：标题与音频解锁 → 新游戏地图 → 菜单/存读档场景 → 切换地图 → 存档摘要 → 重载读档
+node tests/e2e/archive.mjs          # 真实游戏打包 .rmopk → 扫描登记 → 打包内启动标题/音频/新游戏地图与 Range 媒体读取
 node tests/e2e/extended.mjs         # 持久化、版本恢复、双标签冲突、导入导出、删除/恢复
 node tests/e2e/journal.mjs          # 断网写入 → 刷新后日志恢复上传
 node tests/e2e/fresh-ui.mjs         # 全新实例：初始化 → 扫描登记 → 游戏库 → 创建用户（默认 8090 端口）
@@ -73,7 +74,7 @@ node tests/e2e/real-games.mjs smoke cheat      # 只跑指定脚本（cheat 需�
 pnpm run e2e:perf:real                         # 真实游戏浏览器性能回归
 ```
 
-默认真实游戏套件包含：`smoke`、`gameplay`（真实游戏标题画面与用户手势音频解锁验证标题 BGM 播放，含 MZ 加密 `.ogg_` 资源；新游戏进入起始地图并检查插件/精灵集/无错误；进入真实插件定制的菜单/存档/读档场景；在运行中的地图上存档并验证云端槽位摘要；切换到另一张地图验证地图加载与精灵集；重新加载页面后通过引擎读档恢复原地图与队伍；同时确认运行诊断无错误且无失败资源请求）、`extended`、`journal`、`cheat`、`tablet`、`runtime-ui`、`snapshots`、`reviews-announcements`、`features`（用真实引擎生成存档夹具写入桌面 save 目录，验证 MV UI 导入与 MZ API 导入的槽位摘要、跳过非法文件名、原目录未修改、PWA/SW 离线外壳，结束后清理夹具）与 `fresh-ui`（独立干净实例验证初始化→扫描登记→建用户）。
+默认真实游戏套件包含：`smoke`、`gameplay`（真实游戏标题画面与用户手势音频解锁验证标题 BGM 播放，含 MZ 加密 `.ogg_` 资源；新游戏进入起始地图并检查插件/精灵集/无错误；进入真实插件定制的菜单/存档/读档场景；在运行中的地图上存档并验证云端槽位摘要；切换到另一张地图验证地图加载与精灵集；重新加载页面后通过引擎读档恢复原地图与队伍；同时确认运行诊断无错误且无失败资源请求）、`archive`（用 `rmo pack` 把两款真实游戏打成 `.rmopk`，在独立实例中仅扫描并登记压缩包，再验证打包内启动标题与 BGM、进入新游戏地图以及视频媒体 Range 读取）、`extended`、`journal`、`cheat`、`tablet`、`runtime-ui`、`snapshots`、`reviews-announcements`、`features`（用真实引擎生成存档夹具写入桌面 save 目录，验证 MV UI 导入与 MZ API 导入的槽位摘要、跳过非法文件名、原目录未修改、PWA/SW 离线外壳，结束后清理夹具）与 `fresh-ui`（独立干净实例验证初始化→扫描登记→建用户）。
 
 CI 不使用 `actions/cache` 保存游戏目录，每次都用 `--refresh` 重新下载并校验；本地只在首次下载后复用缓存。`real-games.mjs` 会自动设置 `RMO_MV_ROOT`、`RMO_MZ_ROOT`、`RMO_MV_DIR`、`RMO_MZ_DIR`、`RMO_GAME_PATH` 等变量；`cheat.mjs`、`fresh-ui.mjs`、`features.mjs` 的默认路径也已指向该缓存。CI 会先执行 `pnpm run build:cheat` 使内置作弊 UI 参与真实游戏断言。
 

@@ -24,6 +24,7 @@ const ADMIN_PASS = "admin12345";
 const DEFAULT_SCRIPTS = [
   "smoke",
   "gameplay",
+  "archive",
   "extended",
   "journal",
   "cheat",
@@ -176,6 +177,9 @@ async function mainSuite() {
       RMO_MZ_DIR: path.join(mzWebRoot, "save"),
       RMO_GAME_PATH: mvRoot,
       RMO_SHOTS: shotsDir,
+      RMO_BIN: bin,
+      RMO_TEST_GAMES_DIR: gamesDir,
+      RMO_ARCHIVE_PORT: String(basePort + 2),
     };
     console.log(`[real-games] registered MV=${mv.id} (${mv.name}), MZ=${mz.id} (${mz.name})`);
     for (const name of scripts.filter((s) => s !== "fresh-ui")) {
