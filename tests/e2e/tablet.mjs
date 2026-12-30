@@ -132,6 +132,9 @@ async function main() {
     const res = await req.post(`${BASE}/launch/${gameId}`, { maxRedirects: 0 });
     assert.equal(res.status(), 303, "launch ticket");
     const gp = await context.newPage();
+    // Keep the game tab foregrounded so requestAnimationFrame is not throttled
+    // in headless CI; title touch input is processed by the game loop.
+    await gp.bringToFront();
     gp.on("dialog", (d) => d.accept().catch(() => {}));
     await gp.goto(res.headers()["location"], { waitUntil: "domcontentloaded" });
     await gp.waitForFunction(() => !!window.__RMO__, null, { timeout: 20000 });
