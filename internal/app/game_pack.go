@@ -962,6 +962,7 @@ type packChunkedReader struct {
 	next       int
 	skip       int64
 	remaining  int64
+	lr         io.LimitedReader
 	buf        []byte
 	pos        int
 	dec        *zstd.Decoder
@@ -980,7 +981,8 @@ func (r *packChunkedReader) Read(p []byte) (int, error) {
 			return 0, errPackCorrupt
 		}
 		compLen := int64(r.sizes[r.next])
-		lr := &io.LimitedReader{R: r.body, N: compLen}
+		r.lr = io.LimitedReader{R: r.body, N: compLen}
+		lr := &r.lr
 		var err error
 		if r.dec == nil && r.cache != nil {
 			r.dec, err = r.cache.getDecoder(r.dict)
@@ -1021,40 +1023,48 @@ func (r *packChunkedReader) Read(p []byte) (int, error) {
 			take = r.remaining
 			partial = true
 		}
-		var data []byte
-		if partial {
-			data, err = io.ReadAll(io.LimitReader(r.dec, take))
-		} else {
-			data, err = io.ReadAll(io.LimitReader(r.dec, take+1))
-			if err == nil && int64(len(data)) != take {
-				err = errPackCorrupt
-			}
-		}
-		if err == nil && !partial {
-			if _, drainErr := io.Copy(io.Discard, lr); drainErr != nil {
-				err = drainErr
-			}
-		}
-		if err != nil {
+		if take <= 0 {
 			r.dec.Close()
 			r.dec = nil
+			return 0, errPackCorrupt
+		}
+		if cap(r.buf) < int(take) {
+			r.buf = make([]byte, take)
+		} else {
+			r.buf = r.buf[:take]
+		}
+		if _, err := io.ReadFull(r.dec, r.buf); err != nil {
+			r.dec.Close()
+			r.dec = nil
+			if errors.Is(err, io.EOF) || errors.Is(err, io.ErrUnexpectedEOF) {
+				return 0, errPackCorrupt
+			}
 			return 0, fmt.Errorf("%w: %v", errPackCorrupt, err)
 		}
-		if partial {
-			if int64(len(data)) != take {
+		if !partial {
+			var extra [1]byte
+			if n, extraErr := io.ReadFull(r.dec, extra[:]); n > 0 {
 				r.dec.Close()
 				r.dec = nil
 				return 0, errPackCorrupt
+			} else if extraErr != nil && !errors.Is(extraErr, io.EOF) && !errors.Is(extraErr, io.ErrUnexpectedEOF) {
+				r.dec.Close()
+				r.dec = nil
+				return 0, fmt.Errorf("%w: %v", errPackCorrupt, extraErr)
 			}
+			if _, drainErr := io.Copy(io.Discard, lr); drainErr != nil {
+				r.dec.Close()
+				r.dec = nil
+				return 0, fmt.Errorf("%w: %v", errPackCorrupt, drainErr)
+			}
+			_ = r.dec.Reset(nil)
+		} else {
 			// The requested range ends inside this chunk; abort the decoder
 			// instead of decompressing the rest of the chunk.
 			r.dec.Close()
 			r.dec = nil
-		} else {
-			_ = r.dec.Reset(nil)
 		}
 		r.next++
-		r.buf = data
 		r.pos = 0
 	}
 	n := copy(p, r.buf[r.pos:])
