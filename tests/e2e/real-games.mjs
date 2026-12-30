@@ -25,6 +25,7 @@ const DEFAULT_SCRIPTS = [
   "smoke",
   "gameplay",
   "archive",
+  "convert",
   "extended",
   "journal",
   "cheat",
@@ -180,6 +181,7 @@ async function mainSuite() {
       RMO_BIN: bin,
       RMO_TEST_GAMES_DIR: gamesDir,
       RMO_ARCHIVE_PORT: String(basePort + 2),
+      RMO_CONVERT_PORT: String(basePort + 3),
     };
     console.log(`[real-games] registered MV=${mv.id} (${mv.name}), MZ=${mz.id} (${mz.name})`);
     for (const name of scripts.filter((s) => s !== "fresh-ui")) {
