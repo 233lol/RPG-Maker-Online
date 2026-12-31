@@ -134,15 +134,6 @@ func (t *remoteTarget) clearCaches() {
 	}
 }
 
-// clearMissingCache only drops negative lookups, keeping hot metadata and
-// content caches intact for running games.
-func (t *remoteTarget) clearMissingCache() {
-	if t == nil || t.missing == nil {
-		return
-	}
-	t.missing.Clear()
-}
-
 // RemoteCacheStats is the admin-visible snapshot of one remote node backend's
 // in-memory caches.
 type RemoteCacheStats struct {
