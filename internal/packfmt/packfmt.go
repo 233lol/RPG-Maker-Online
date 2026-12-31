@@ -113,6 +113,9 @@ type Index struct {
 	DataStart int64  // first byte after the fixed header and optional dictionary
 	DataLimit int64  // pack index offset (end of entry data region)
 	Dict      []byte // optional per-game zstd dictionary
+	// DictKey is an optional cache key for Dict computed once by the loader so
+	// decoder pools do not copy the dictionary bytes on every small-file read.
+	DictKey string
 	// Version is the source version this index was loaded from; local reads
 	// verify the opened file still has this version to avoid mixing indexes
 	// and data across a pack replacement.

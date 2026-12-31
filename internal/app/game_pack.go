@@ -309,11 +309,13 @@ func (c *packRuntimeCache) clear() {
 	c.decoderMu.Unlock()
 }
 
-func (c *packRuntimeCache) getDecoder(dict []byte) (*zstd.Decoder, error) {
+func (c *packRuntimeCache) getDecoder(key string, dict []byte) (*zstd.Decoder, error) {
 	if c == nil {
 		return nil, nil
 	}
-	key := string(dict)
+	if key == "" && len(dict) > 0 {
+		key = string(dict)
+	}
 	c.decoderMu.Lock()
 	if c.decoders == nil {
 		c.decoders = map[string]*sync.Pool{}
@@ -342,7 +344,7 @@ func (c *packRuntimeCache) getDecoder(dict []byte) (*zstd.Decoder, error) {
 	return v.(*zstd.Decoder), nil
 }
 
-func (c *packRuntimeCache) putDecoder(dict []byte, dec *zstd.Decoder) {
+func (c *packRuntimeCache) putDecoder(key string, dec *zstd.Decoder) {
 	if dec == nil {
 		return
 	}
@@ -355,7 +357,7 @@ func (c *packRuntimeCache) putDecoder(dict []byte, dec *zstd.Decoder) {
 	if c.decoders == nil {
 		c.decoders = map[string]*sync.Pool{}
 	}
-	pool := c.decoders[string(dict)]
+	pool := c.decoders[key]
 	c.decoderMu.Unlock()
 	if pool == nil {
 		dec.Close()
@@ -778,6 +780,9 @@ func loadPackIndexFromHeaderPrefix(ctx context.Context, src packSource, header p
 	idx.DataStart = dataStart
 	idx.DataLimit = header.IndexOffset
 	idx.Dict = dict
+	if len(dict) > 0 {
+		idx.DictKey = string(dict)
+	}
 	return idx, nil
 }
 
@@ -954,6 +959,7 @@ func (p *packGameFS) openEntry(ctx context.Context, idx *packIndex, e *packEntry
 type packChunkedReader struct {
 	body       io.ReadCloser
 	dict       []byte
+	dictKey    string
 	cache      *packRuntimeCache
 	chunkSize  uint32
 	sizes      []uint32
@@ -977,6 +983,8 @@ func (r *packChunkedReader) Read(p []byte) (int, error) {
 		return 0, nil
 	}
 	for r.pos >= len(r.buf) {
+		r.buf = nil
+		r.pos = 0
 		if r.next >= len(r.sizes) {
 			return 0, errPackCorrupt
 		}
@@ -985,7 +993,7 @@ func (r *packChunkedReader) Read(p []byte) (int, error) {
 		lr := &r.lr
 		var err error
 		if r.dec == nil && r.cache != nil {
-			r.dec, err = r.cache.getDecoder(r.dict)
+			r.dec, err = r.cache.getDecoder(r.dictKey, r.dict)
 		}
 		if err != nil {
 			return 0, fmt.Errorf("%w: %v", errPackCorrupt, err)
@@ -1028,12 +1036,21 @@ func (r *packChunkedReader) Read(p []byte) (int, error) {
 			r.dec = nil
 			return 0, errPackCorrupt
 		}
-		if cap(r.buf) < int(take) {
-			r.buf = make([]byte, take)
+		// Decode directly into the caller's buffer when it is large enough;
+		// full-file reads then avoid an intermediate chunk allocation/copy.
+		direct := len(p) >= int(take)
+		var target []byte
+		if direct {
+			target = p[:take]
 		} else {
-			r.buf = r.buf[:take]
+			if cap(r.buf) < int(take) {
+				r.buf = make([]byte, take)
+			} else {
+				r.buf = r.buf[:take]
+			}
+			target = r.buf
 		}
-		if _, err := io.ReadFull(r.dec, r.buf); err != nil {
+		if _, err := io.ReadFull(r.dec, target); err != nil {
 			r.dec.Close()
 			r.dec = nil
 			if errors.Is(err, io.EOF) || errors.Is(err, io.ErrUnexpectedEOF) {
@@ -1065,7 +1082,10 @@ func (r *packChunkedReader) Read(p []byte) (int, error) {
 			r.dec = nil
 		}
 		r.next++
-		r.pos = 0
+		if direct {
+			r.remaining -= take
+			return int(take), nil
+		}
 	}
 	n := copy(p, r.buf[r.pos:])
 	r.pos += n
@@ -1080,7 +1100,7 @@ func (r *packChunkedReader) Close() error {
 	r.closed = true
 	if r.dec != nil {
 		if r.cache != nil {
-			r.cache.putDecoder(r.dict, r.dec)
+			r.cache.putDecoder(r.dictKey, r.dec)
 		} else {
 			r.dec.Close()
 		}
@@ -1116,12 +1136,9 @@ func (p *packGameFS) openChunkedEntry(ctx context.Context, idx *packIndex, e *pa
 	if err != nil {
 		return nil, err
 	}
-	var dict []byte
-	if idx != nil {
-		dict = idx.Dict
-	}
+	dict, dictKey := packIndexDict(idx)
 	return &packChunkedReader{
-		body: body, dict: dict, cache: p.cache, chunkSize: e.ChunkSize,
+		body: body, dict: dict, dictKey: dictKey, cache: p.cache, chunkSize: e.ChunkSize,
 		sizes: e.Chunks[first : last+1], uncompSize: e.Size,
 		startChunk: first, skip: offset - int64(first)*chunkSize,
 		remaining: length,
@@ -1219,6 +1236,21 @@ func entryDataFromBlock(idx *packIndex, e *packEntry, block []byte, blockStart i
 	return entryDataFromBlockWithCache(nil, idx, e, block, blockStart)
 }
 
+func packIndexDict(idx *packIndex) ([]byte, string) {
+	if idx == nil {
+		return nil, ""
+	}
+	dict := idx.Dict
+	if len(dict) == 0 {
+		return nil, ""
+	}
+	key := idx.DictKey
+	if key == "" {
+		key = string(dict)
+	}
+	return dict, key
+}
+
 func entryDataFromBlockWithCache(cache *packRuntimeCache, idx *packIndex, e *packEntry, block []byte, blockStart int64) ([]byte, error) {
 	off := e.Offset - blockStart
 	if off < 0 || e.CompSize < 0 || off+e.CompSize > int64(len(block)) {
@@ -1244,13 +1276,11 @@ func entryDataFromBlockWithCache(cache *packRuntimeCache, idx *packIndex, e *pac
 				return nil, errPackCorrupt
 			}
 		}
-		var dict []byte
-		if idx != nil {
-			dict = idx.Dict
-		}
+		dict, dictKey := packIndexDict(idx)
 		cr := &packChunkedReader{
 			body:       io.NopCloser(bytes.NewReader(span)),
 			dict:       dict,
+			dictKey:    dictKey,
 			cache:      cache,
 			chunkSize:  e.ChunkSize,
 			sizes:      e.Chunks,
@@ -1431,16 +1461,17 @@ func (p *packGameFS) readEntryData(ctx context.Context, idx *packIndex, e *packE
 	if err != nil {
 		return nil, err
 	}
-	data, readErr := io.ReadAll(io.LimitReader(rc, want))
+	data := make([]byte, want)
+	_, readErr := io.ReadFull(rc, data)
 	closeErr := rc.Close()
 	if readErr != nil {
+		if errors.Is(readErr, io.EOF) || errors.Is(readErr, io.ErrUnexpectedEOF) {
+			return nil, errPackCorrupt
+		}
 		return nil, readErr
 	}
 	if closeErr != nil {
 		return nil, closeErr
-	}
-	if int64(len(data)) != want {
-		return nil, errPackCorrupt
 	}
 	return data, nil
 }

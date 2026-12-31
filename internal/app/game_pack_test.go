@@ -682,6 +682,9 @@ func TestPackGameDictionary(t *testing.T) {
 	if len(idx.Dict) != int(header.DictSize) || !bytes.Equal(idx.Dict, dict) {
 		t.Fatalf("loaded dictionary len=%d want %d", len(idx.Dict), header.DictSize)
 	}
+	if idx.DictKey != string(dict) {
+		t.Fatal("loaded dictionary cache key does not match dictionary content")
+	}
 	mapEntry, ok := idx.Lookup("www/data/Map000.json")
 	if !ok || mapEntry.Method != packMethodZstd {
 		t.Fatalf("Map000 entry = %+v", mapEntry)
