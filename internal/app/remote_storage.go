@@ -64,13 +64,14 @@ type remoteTarget struct {
 	cfg         StorageBackendConfig
 	forward     *httpNodeClient
 
-	maxEntryBytes int64
-	files         *lruCache[string, remoteCachedFile]
-	meta          *lruCache[string, gameFileInfo]
-	dirs          *lruCache[string, []gameDirEntry]
-	readFlight    flightGroup[remoteReadFileResult]
-	statFlight    flightGroup[gameFileInfo]
-	listFlight    flightGroup[[]gameDirEntry]
+	cacheLimitBytes int64
+	maxEntryBytes   int64
+	files           *lruCache[string, remoteCachedFile]
+	meta            *lruCache[string, gameFileInfo]
+	dirs            *lruCache[string, []gameDirEntry]
+	readFlight      flightGroup[remoteReadFileResult]
+	statFlight      flightGroup[gameFileInfo]
+	listFlight      flightGroup[[]gameDirEntry]
 }
 
 type remoteCachedFile struct {
@@ -90,8 +91,8 @@ func newRemoteTarget(backendID int64, backendName string, cfg StorageBackendConf
 	meta.Sliding = true
 	t := &remoteTarget{
 		backendID: backendID, backendName: backendName, cfg: cfg,
-		maxEntryBytes: cacheCfg.S3CacheEntryLimit(),
-		files:         files, meta: meta,
+		cacheLimitBytes: cacheCfg.S3CacheBytes(), maxEntryBytes: cacheCfg.S3CacheEntryLimit(),
+		files: files, meta: meta,
 		dirs: newLRUCache[string, []gameDirEntry](s3DirCacheMaxEntries, 0, s3DirCacheTTL),
 	}
 	if strings.TrimSpace(cfg.Endpoint) != "" {
@@ -117,6 +118,33 @@ func (t *remoteTarget) clearCaches() {
 	if t.dirs != nil {
 		t.dirs.Clear()
 	}
+}
+
+// RemoteCacheStats is the admin-visible snapshot of one remote node backend's
+// in-memory caches.
+type RemoteCacheStats struct {
+	FileCache            CacheStats `json:"file_cache"`
+	MetaCache            CacheStats `json:"meta_cache"`
+	DirCache             CacheStats `json:"dir_cache"`
+	CacheLimitBytes      int64      `json:"cache_limit_bytes"`
+	CacheEntryLimitBytes int64      `json:"cache_entry_limit_bytes"`
+}
+
+func (t *remoteTarget) stats() RemoteCacheStats {
+	if t == nil {
+		return RemoteCacheStats{}
+	}
+	st := RemoteCacheStats{CacheLimitBytes: t.cacheLimitBytes, CacheEntryLimitBytes: t.maxEntryBytes}
+	if t.files != nil {
+		st.FileCache = t.files.Stats()
+	}
+	if t.meta != nil {
+		st.MetaCache = t.meta.Stats()
+	}
+	if t.dirs != nil {
+		st.DirCache = t.dirs.Stats()
+	}
+	return st
 }
 
 func (t *remoteTarget) rootName() string {

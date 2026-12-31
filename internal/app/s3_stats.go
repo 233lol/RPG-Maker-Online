@@ -3,6 +3,7 @@ package app
 import (
 	"io"
 	"net/http"
+	"sort"
 	"sync/atomic"
 )
 
@@ -13,19 +14,31 @@ type s3ServiceMetrics struct {
 	bytesOut atomic.Int64
 }
 
+// BackendCacheStats groups cache statistics for one managed storage backend.
+// Exactly one of S3 or Remote is populated for S3 and remote-node backends.
+type BackendCacheStats struct {
+	BackendID int64             `json:"backend_id"`
+	Name      string            `json:"name"`
+	Kind      string            `json:"kind"`
+	Enabled   bool              `json:"enabled"`
+	S3        *S3Stats          `json:"s3,omitempty"`
+	Remote    *RemoteCacheStats `json:"remote,omitempty"`
+}
+
 // S3Stats is the admin-visible snapshot of S3 traffic and cache efficiency.
 type S3Stats struct {
-	Configured           bool       `json:"configured"`
-	Requests             int64      `json:"requests"`
-	Errors               int64      `json:"errors"`
-	BytesIn              int64      `json:"bytes_in"`
-	BytesOut             int64      `json:"bytes_out"`
-	FileCache            CacheStats `json:"file_cache"`
-	DirCache             CacheStats `json:"dir_cache"`
-	MetaCache            CacheStats `json:"meta_cache"`
-	MissingCache         CacheStats `json:"missing_cache"`
-	CacheLimitBytes      int64      `json:"cache_limit_bytes"`
-	CacheEntryLimitBytes int64      `json:"cache_entry_limit_bytes"`
+	Configured           bool                `json:"configured"`
+	Requests             int64               `json:"requests"`
+	Errors               int64               `json:"errors"`
+	BytesIn              int64               `json:"bytes_in"`
+	BytesOut             int64               `json:"bytes_out"`
+	FileCache            CacheStats          `json:"file_cache"`
+	DirCache             CacheStats          `json:"dir_cache"`
+	MetaCache            CacheStats          `json:"meta_cache"`
+	MissingCache         CacheStats          `json:"missing_cache"`
+	CacheLimitBytes      int64               `json:"cache_limit_bytes"`
+	CacheEntryLimitBytes int64               `json:"cache_entry_limit_bytes"`
+	Backends             []BackendCacheStats `json:"backends,omitempty"`
 }
 
 type s3MetricsTransport struct {
@@ -100,8 +113,43 @@ func (s *s3Service) stats() S3Stats {
 }
 
 func (a *App) s3Stats() S3Stats {
-	if a.s3 == nil {
-		return S3Stats{}
+	var st S3Stats
+	if a.s3 != nil {
+		st = a.s3.stats()
 	}
-	return a.s3.stats()
+	type backendSnap struct {
+		id      int64
+		name    string
+		kind    string
+		enabled bool
+		s3      *s3Service
+		remote  *remoteTarget
+	}
+	a.backendsMu.RLock()
+	snaps := make([]backendSnap, 0, len(a.backends))
+	for _, rt := range a.backends {
+		if rt == nil || (rt.s3 == nil && rt.remote == nil) {
+			continue
+		}
+		snaps = append(snaps, backendSnap{
+			id: rt.rec.ID, name: rt.rec.Name, kind: normalizeStorageBackendKind(rt.rec.Kind),
+			enabled: rt.rec.Enabled, s3: rt.s3, remote: rt.remote,
+		})
+	}
+	a.backendsMu.RUnlock()
+	sort.Slice(snaps, func(i, j int) bool { return snaps[i].id < snaps[j].id })
+	for _, b := range snaps {
+		entry := BackendCacheStats{BackendID: b.id, Name: b.name, Kind: b.kind, Enabled: b.enabled}
+		if b.s3 != nil {
+			sub := b.s3.stats()
+			sub.Backends = nil
+			entry.S3 = &sub
+		}
+		if b.remote != nil {
+			sub := b.remote.stats()
+			entry.Remote = &sub
+		}
+		st.Backends = append(st.Backends, entry)
+	}
+	return st
 }

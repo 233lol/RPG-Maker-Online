@@ -492,3 +492,38 @@ func TestS3ListPopulatesMetadataCache(t *testing.T) {
 		t.Fatalf("list+open issued %d GET requests, want 1", got)
 	}
 }
+
+func TestAdminS3StatsIncludesManagedBackends(t *testing.T) {
+	env := newTestEnv(t)
+	env.setupAndRegister()
+	backend, fake := setupS3PrimaryBackendForTest(t, env)
+	fake.put("rmo/Stats/js/app.js", []byte("console.log('managed');"))
+	target, err := env.app.resolveS3Target(backend.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	fs := newS3GameFS(target.svc, "cache-bucket", "rmo/Stats", "")
+	ctx := context.Background()
+	if _, err := fs.ReadFile(ctx, "js/app.js", 1<<20); err != nil {
+		t.Fatal(err)
+	}
+	res := env.request(http.MethodGet, "localhost", "/api/v1/admin/s3/stats", nil, []*http.Cookie{env.cookie}, nil)
+	defer res.Body.Close()
+	if res.StatusCode != 200 {
+		t.Fatalf("stats status=%d", res.StatusCode)
+	}
+	var st S3Stats
+	if err := json.NewDecoder(res.Body).Decode(&st); err != nil {
+		t.Fatal(err)
+	}
+	if len(st.Backends) != 1 {
+		t.Fatalf("managed backends stats = %+v", st.Backends)
+	}
+	b := st.Backends[0]
+	if b.BackendID != backend.ID || b.Kind != storageBackendKindS3 || b.Name != "S3 主存储" || b.S3 == nil || b.Remote != nil {
+		t.Fatalf("backend stats entry = %+v", b)
+	}
+	if b.S3.Requests < 1 || b.S3.FileCache.Misses < 1 || b.S3.FileCache.Entries != 1 {
+		t.Fatalf("managed S3 stats = %+v", b.S3)
+	}
+}

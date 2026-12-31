@@ -439,6 +439,10 @@ func TestRemoteNodeAssetMemoryCacheAndCoalescing(t *testing.T) {
 	} else {
 		res.Body.Close()
 	}
+	stats := s.env.app.s3Stats()
+	if len(stats.Backends) != 1 || stats.Backends[0].Kind != storageBackendKindRemote || stats.Backends[0].Remote == nil || stats.Backends[0].Remote.FileCache.Entries < 1 {
+		t.Fatalf("remote backend cache stats = %+v", stats.Backends)
+	}
 	// With the node unreachable, a small hot asset still comes from the
 	// per-backend memory cache.
 	s.server.Close()
