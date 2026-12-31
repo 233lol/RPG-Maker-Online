@@ -91,6 +91,14 @@ func rpcErrorFrom(err error) *RPCError {
 	return &RPCError{Code: CodeInternal, Message: err.Error()}
 }
 
+// writeJob is one encoded frame queued for the connection's dedicated writer
+// goroutine. release (when set) returns pooled buffers after the write, whether
+// it succeeded or failed.
+type writeJob struct {
+	frame   []byte
+	release func()
+}
+
 // Server serves requests received over a WebSocket connection. The peer (main
 // program) is the RPC client.
 type Server struct {
@@ -99,7 +107,11 @@ type Server struct {
 	ctx     context.Context
 	cancel  context.CancelFunc
 
-	writeMu sync.Mutex
+	writeCh   chan writeJob
+	writeStop chan struct{}
+	writeDone chan struct{}
+	stopOnce  sync.Once
+	writeErr  error
 
 	streamsMu      sync.Mutex
 	streams        map[uint32]*serverStream
@@ -113,10 +125,13 @@ func ServeWebSocket(ctx context.Context, conn *websocket.Conn, handler Handler) 
 	sctx, cancel := context.WithCancel(ctx)
 	s := &Server{
 		conn: conn, handler: handler, ctx: sctx, cancel: cancel,
+		writeCh: make(chan writeJob, 64), writeStop: make(chan struct{}), writeDone: make(chan struct{}),
 		streams: map[uint32]*serverStream{}, requests: map[uint32]bool{}, pendingCancels: map[uint32]bool{},
 	}
+	go s.writeLoop()
 	defer func() {
 		cancel()
+		s.stopWriter()
 		s.closeAllStreams()
 		_ = conn.Close(websocket.StatusNormalClosure, "")
 	}()
@@ -208,15 +223,62 @@ func (s *Server) closeAllStreams() {
 	}
 }
 
-func (s *Server) writeFrame(kind byte, id uint32, payload []byte) error {
-	return s.writeRawFrame(encodeFrame(kind, id, payload))
+func (s *Server) stopWriter() {
+	s.stopOnce.Do(func() {
+		close(s.writeStop)
+	})
+	<-s.writeDone
 }
 
-// writeRawFrame writes a fully encoded frame (header included).
+func (s *Server) writeLoop() {
+	defer close(s.writeDone)
+	for {
+		select {
+		case <-s.writeStop:
+			return
+		case job := <-s.writeCh:
+			err := s.conn.Write(s.ctx, websocket.MessageBinary, job.frame)
+			if job.release != nil {
+				job.release()
+			}
+			if err != nil {
+				s.writeErr = err
+				s.cancel()
+				return
+			}
+		}
+	}
+}
+
+func (s *Server) enqueue(job writeJob) error {
+	select {
+	case <-s.writeDone:
+		if s.writeErr != nil {
+			return s.writeErr
+		}
+		return Errorf(CodeUnavailable, "connection closed")
+	default:
+	}
+	select {
+	case s.writeCh <- job:
+		return nil
+	case <-s.writeDone:
+		if s.writeErr != nil {
+			return s.writeErr
+		}
+		return Errorf(CodeUnavailable, "connection closed")
+	case <-s.ctx.Done():
+		return Errorf(CodeUnavailable, "connection closed")
+	}
+}
+
+func (s *Server) writeFrame(kind byte, id uint32, payload []byte) error {
+	return s.enqueue(writeJob{frame: encodeFrame(kind, id, payload)})
+}
+
+// writeRawFrame queues a fully encoded frame (header included).
 func (s *Server) writeRawFrame(frame []byte) error {
-	s.writeMu.Lock()
-	defer s.writeMu.Unlock()
-	return s.conn.Write(s.ctx, websocket.MessageBinary, frame)
+	return s.enqueue(writeJob{frame: frame})
 }
 
 func (s *Server) writeResult(id uint32, result any, rpcErr *RPCError) {
@@ -291,17 +353,21 @@ func (s *Server) handleRequest(id uint32, req requestPayload) {
 			frame[0] = kindData
 			binary.BigEndian.PutUint32(frame[1:5], id)
 			n, readErr := fillStreamFrame(body, frame[frameHeaderSize:])
+			owned := false
+			var sendErr error
 			if n > 0 {
-				if err := s.sendStreamFrame(st, reqCtx, id, frame, n); err != nil {
-					dataFramePool.Put(framePtr)
-					if rpcErr, ok := err.(*RPCError); ok {
-						streamErr = rpcErr
-						break
-					}
-					return
-				}
+				owned, sendErr = s.sendStreamFrame(st, reqCtx, id, framePtr, frame, n)
 			}
-			dataFramePool.Put(framePtr)
+			if !owned {
+				dataFramePool.Put(framePtr)
+			}
+			if sendErr != nil {
+				if rpcErr, ok := sendErr.(*RPCError); ok {
+					streamErr = rpcErr
+					break
+				}
+				return
+			}
 			if readErr != nil {
 				if !errors.Is(readErr, io.EOF) {
 					streamErr = rpcErrorFrom(readErr)
@@ -335,33 +401,39 @@ func fillStreamFrame(body io.Reader, buf []byte) (int, error) {
 	return n, nil
 }
 
-// sendStreamFrame writes n payload bytes from frame under flow control. If the
+// sendStreamFrame queues n payload bytes from frame under flow control. If the
 // peer's window is smaller than n the frame is split so partial credits are
-// used immediately instead of stalling the stream.
-func (s *Server) sendStreamFrame(st *serverStream, ctx context.Context, id uint32, frame []byte, n int) error {
+// used immediately instead of stalling the stream. It reports whether the
+// caller's pooled frame buffer was handed to the writer (which releases it
+// after writing); otherwise the caller must return it to the pool.
+func (s *Server) sendStreamFrame(st *serverStream, ctx context.Context, id uint32, framePtr *[]byte, frame []byte, n int) (bool, error) {
 	offset := 0
 	for offset < n {
 		take, err := st.waitCredit(ctx, int64(n-offset))
 		if err != nil {
-			return err
+			return false, err
 		}
 		remain := int(take)
 		if offset == 0 && remain == n {
-			if err := s.writeRawFrame(frame[:frameHeaderSize+n]); err != nil {
-				return err
+			job := writeJob{
+				frame:   frame[:frameHeaderSize+n],
+				release: func() { dataFramePool.Put(framePtr) },
 			}
-			return nil
+			if err := s.enqueue(job); err != nil {
+				return false, err
+			}
+			return true, nil
 		}
 		part := make([]byte, frameHeaderSize+remain)
 		part[0] = kindData
 		binary.BigEndian.PutUint32(part[1:5], id)
 		copy(part[frameHeaderSize:], frame[frameHeaderSize+offset:frameHeaderSize+offset+remain])
 		if err := s.writeRawFrame(part); err != nil {
-			return err
+			return false, err
 		}
 		offset += remain
 	}
-	return nil
+	return false, nil
 }
 
 type serverStream struct {
@@ -419,7 +491,7 @@ type Client struct {
 	ctx    context.Context
 	cancel context.CancelFunc
 
-	writeMu sync.Mutex
+	writeCh chan writeJob
 	nextID  atomic.Uint32
 
 	mu       sync.Mutex
@@ -432,15 +504,16 @@ type Client struct {
 }
 
 // NewWebSocketClient wraps an established WebSocket connection and starts its
-// reader loop. Close releases the connection and fails pending calls.
+// reader and writer loops. Close releases the connection and fails pending calls.
 func NewWebSocketClient(parent context.Context, conn *websocket.Conn) *Client {
 	ctx, cancel := context.WithCancel(parent)
 	c := &Client{
-		conn: conn, ctx: ctx, cancel: cancel,
+		conn: conn, ctx: ctx, cancel: cancel, writeCh: make(chan writeJob, 128),
 		calls: map[uint32]chan resultPayload{}, heads: map[uint32]chan streamHeadPayload{},
 		streams: map[uint32]*ClientStream{}, done: make(chan struct{}),
 	}
 	conn.SetReadLimit(readLimit)
+	go c.writeLoop()
 	go c.readLoop()
 	return c
 }
@@ -487,14 +560,52 @@ func (c *Client) fail(err error) {
 	close(c.done)
 }
 
-func (c *Client) writeFrame(kind byte, id uint32, payload []byte) error {
-	c.writeMu.Lock()
-	defer c.writeMu.Unlock()
-	err := c.conn.Write(c.ctx, websocket.MessageBinary, encodeFrame(kind, id, payload))
-	if err != nil {
-		go c.fail(Errorf(CodeUnavailable, "connection write failed: %v", err))
+func (c *Client) closedError() error {
+	c.mu.Lock()
+	err := c.closeErr
+	c.mu.Unlock()
+	if err == nil {
+		err = Errorf(CodeUnavailable, "connection closed")
 	}
 	return err
+}
+
+func (c *Client) writeLoop() {
+	for {
+		select {
+		case <-c.ctx.Done():
+			return
+		case job := <-c.writeCh:
+			err := c.conn.Write(c.ctx, websocket.MessageBinary, job.frame)
+			if job.release != nil {
+				job.release()
+			}
+			if err != nil {
+				go c.fail(Errorf(CodeUnavailable, "connection write failed: %v", err))
+				return
+			}
+		}
+	}
+}
+
+func (c *Client) enqueue(job writeJob) error {
+	select {
+	case <-c.done:
+		return c.closedError()
+	default:
+	}
+	select {
+	case c.writeCh <- job:
+		return nil
+	case <-c.done:
+		return c.closedError()
+	case <-c.ctx.Done():
+		return c.closedError()
+	}
+}
+
+func (c *Client) writeFrame(kind byte, id uint32, payload []byte) error {
+	return c.enqueue(writeJob{frame: encodeFrame(kind, id, payload)})
 }
 
 func (c *Client) readLoop() {
