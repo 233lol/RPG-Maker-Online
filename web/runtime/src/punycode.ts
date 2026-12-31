@@ -53,9 +53,9 @@ function digitToBasic(digit: number): number {
 }
 
 function basicToDigit(codePoint: number): number {
-  if (codePoint - 48 < 10) return codePoint - 22;
-  if (codePoint - 65 < 26) return codePoint - 65;
-  if (codePoint - 97 < 26) return codePoint - 97;
+  if (codePoint >= 48 && codePoint < 58) return codePoint - 22;
+  if (codePoint >= 65 && codePoint < 91) return codePoint - 65;
+  if (codePoint >= 97 && codePoint < 123) return codePoint - 97;
   return base;
 }
 

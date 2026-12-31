@@ -66,6 +66,33 @@ test("partial compat shims expose shaped fallbacks and diagnostics", async () =>
   }
 });
 
+test("runtime resolves punycode, _process and nw.gui without unsupported warnings", () => {
+  const prevWindow = (globalThis as any).window;
+  (globalThis as any).window = { innerWidth: 640, innerHeight: 480 };
+  try {
+    const vfs = new VirtualFS("/rpg", "/rpg/www", [], () => null);
+    const fs = createFS(vfs, () => {});
+    const warnings: string[] = [];
+    const shims = installShims({ game: { name: "G" }, virtual: { root: "/rpg", webroot: "/rpg/www" } }, fs, {
+      quit() {},
+      warn: (m) => warnings.push(m),
+    });
+    assert.equal(shims.require("punycode").encode("mañana"), "maana-pta");
+    assert.equal(shims.require("node:punycode").decode("maana-pta"), "mañana");
+    assert.equal(shims.require("module").isBuiltin("punycode"), true);
+    assert.equal(shims.require("module").isBuiltin("node:punycode"), true);
+    assert.equal(shims.require("_process"), shims.process);
+    assert.equal(shims.require("nw.gui"), shims.nw);
+    assert.equal(
+      warnings.some((w) => w.includes("punycode") || w.includes("_process") || w.includes("nw.gui")),
+      false
+    );
+  } finally {
+    if (prevWindow === undefined) delete (globalThis as any).window;
+    else (globalThis as any).window = prevWindow;
+  }
+});
+
 test("asset cache registration builds legacy URLs and retires the old worker", async () => {
   const host = buildAssetCacheRegistration({
     base: "",
