@@ -13,11 +13,11 @@ const (
 )
 
 var packReadAheadBufPool = sync.Pool{
-	New: func() any { return make([]byte, packReadAheadChunkSize) },
+	New: func() any { return new([packReadAheadChunkSize]byte) },
 }
 
 type packReadAheadChunk struct {
-	buf []byte
+	buf *[packReadAheadChunkSize]byte
 	n   int
 	err error
 }
@@ -32,7 +32,7 @@ type packReadAheadReader struct {
 	closeOnce sync.Once
 	wg        sync.WaitGroup
 
-	buf    []byte
+	buf    *[packReadAheadChunkSize]byte
 	off    int
 	n      int
 	err    error
@@ -54,13 +54,8 @@ func (r *packReadAheadReader) run() {
 	defer r.wg.Done()
 	defer close(r.chunks)
 	for {
-		buf := packReadAheadBufPool.Get().([]byte)
-		if cap(buf) < packReadAheadChunkSize {
-			buf = make([]byte, packReadAheadChunkSize)
-		} else {
-			buf = buf[:packReadAheadChunkSize]
-		}
-		n, err := r.rc.Read(buf)
+		buf := packReadAheadBufPool.Get().(*[packReadAheadChunkSize]byte)
+		n, err := r.rc.Read(buf[:])
 		if n > 0 {
 			select {
 			case r.chunks <- packReadAheadChunk{buf: buf, n: n}:
@@ -85,11 +80,11 @@ func (r *packReadAheadReader) run() {
 	}
 }
 
-func putPackReadAheadBuf(buf []byte) {
+func putPackReadAheadBuf(buf *[packReadAheadChunkSize]byte) {
 	if buf == nil {
 		return
 	}
-	packReadAheadBufPool.Put(buf[:packReadAheadChunkSize])
+	packReadAheadBufPool.Put(buf)
 }
 
 func (r *packReadAheadReader) releaseBuf() {

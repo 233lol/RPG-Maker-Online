@@ -731,10 +731,6 @@ func (w *Writer) encoderConfig() ZstdEncoderConfig {
 	}
 }
 
-func (w *Writer) encoderOptions() []zstd.EOption {
-	return zstdEncoderOptionsFor(w.encoderConfig())
-}
-
 // packSampleLooksText reports whether a sample has text-like byte content.
 // A small fraction of control bytes allows UTF-8 and normal text while
 // random or structured binary data is classified as binary.
@@ -1655,8 +1651,8 @@ func verifyWrittenEntry(f io.ReaderAt, dec **zstd.Decoder, dict []byte, e Entry,
 
 func (w *Writer) verifyWorker() {
 	defer w.verifyWG.Done()
-	buf := packCompareBufPool.Get().([]byte)
-	defer packCompareBufPool.Put(buf)
+	bufp := packCompareBufPool.Get().(*[packCompareBufSize]byte)
+	defer packCompareBufPool.Put(bufp)
 	var dec *zstd.Decoder
 	defer func() {
 		if dec != nil {
@@ -1664,7 +1660,7 @@ func (w *Writer) verifyWorker() {
 		}
 	}()
 	for e := range w.verifyCh {
-		if err := verifyWrittenEntry(w.f, &dec, w.dict, e, buf); err != nil {
+		if err := verifyWrittenEntry(w.f, &dec, w.dict, e, bufp[:]); err != nil {
 			w.verifyMu.Lock()
 			if w.verifyErr == nil {
 				w.verifyErr = fmt.Errorf("entry %q: %w", e.Name, err)
@@ -1761,19 +1757,22 @@ func (w *Writer) openDedupTarget(t packDedupTarget, size int64) (io.Reader, func
 	}
 }
 
+const packCompareBufSize = 64 << 10
+
 var packCompareBufPool = sync.Pool{
-	New: func() any { return make([]byte, 64<<10) },
+	New: func() any { return new([packCompareBufSize]byte) },
 }
 
 var packCompressSampleBufPool = sync.Pool{
-	New: func() any { return make([]byte, compressSampleSize) },
+	New: func() any { return new([compressSampleSize]byte) },
 }
 
 func packReadersEqual(a, b io.Reader, size int64) (bool, error) {
-	bufA := packCompareBufPool.Get().([]byte)
-	defer packCompareBufPool.Put(bufA)
-	bufB := packCompareBufPool.Get().([]byte)
-	defer packCompareBufPool.Put(bufB)
+	bufAp := packCompareBufPool.Get().(*[packCompareBufSize]byte)
+	defer packCompareBufPool.Put(bufAp)
+	bufBp := packCompareBufPool.Get().(*[packCompareBufSize]byte)
+	defer packCompareBufPool.Put(bufBp)
+	bufA, bufB := bufAp[:], bufBp[:]
 	for remaining := size; remaining > 0; {
 		n := int64(len(bufA))
 		if remaining < n {
@@ -2034,13 +2033,9 @@ func (w *Writer) Add(name string, modTime time.Time, size int64, r io.Reader) er
 	compress := false
 	sampleLevel := w.encoderConfig().Level
 	if w.packMayCompress(name, size) {
-		headBuf := packCompressSampleBufPool.Get().([]byte)
-		if cap(headBuf) < compressSampleSize {
-			headBuf = make([]byte, compressSampleSize)
-		} else {
-			headBuf = headBuf[:compressSampleSize]
-		}
-		defer packCompressSampleBufPool.Put(headBuf)
+		headBufp := packCompressSampleBufPool.Get().(*[compressSampleSize]byte)
+		defer packCompressSampleBufPool.Put(headBufp)
+		headBuf := headBufp[:]
 		n, readErr := io.ReadFull(r, headBuf)
 		if readErr != nil && readErr != io.EOF && readErr != io.ErrUnexpectedEOF {
 			return readErr

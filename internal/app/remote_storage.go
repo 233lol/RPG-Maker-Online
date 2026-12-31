@@ -328,7 +328,7 @@ func (r *remoteGameFS) ReadFileForServing(ctx context.Context, rel string, limit
 			if entry.info.Size > limit {
 				return remoteReadFileResult{info: entry.info}, nil
 			}
-			return remoteReadFileResult{data: entry.data, info: entry.info}, nil
+			return remoteReadFileResult(entry), nil
 		}
 		data, info, err := r.readFileForServingUncached(ctx, full, limit)
 		if err != nil {

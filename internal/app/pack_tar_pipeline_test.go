@@ -105,17 +105,6 @@ func TestPackTarPipelineMixedSizes(t *testing.T) {
 	}
 }
 
-type countingOpenRC struct {
-	io.ReadCloser
-	reads *atomic.Int64
-}
-
-func (c *countingOpenRC) Read(p []byte) (int, error) {
-	n, err := c.ReadCloser.Read(p)
-	c.reads.Add(int64(n))
-	return n, err
-}
-
 type countingSeekFile struct {
 	f     *os.File
 	reads atomic.Int64

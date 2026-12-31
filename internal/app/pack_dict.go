@@ -32,20 +32,15 @@ const (
 )
 
 var packDictSampleBufPool = sync.Pool{
-	New: func() any { return make([]byte, packDictionaryMaxSample) },
+	New: func() any { return new([packDictionaryMaxSample]byte) },
 }
 
 // readPackDictionarySample reads at most packDictionaryMaxSample bytes using a
 // pooled fixed-size buffer and returns an owned copy. Dictionary sampling only
 // needs the prefix of each candidate file.
 func readPackDictionarySample(r io.Reader) []byte {
-	buf := packDictSampleBufPool.Get().([]byte)
-	if cap(buf) < packDictionaryMaxSample {
-		buf = make([]byte, packDictionaryMaxSample)
-	} else {
-		buf = buf[:packDictionaryMaxSample]
-	}
-	n, _ := io.ReadFull(r, buf)
+	buf := packDictSampleBufPool.Get().(*[packDictionaryMaxSample]byte)
+	n, _ := io.ReadFull(r, buf[:])
 	out := append([]byte(nil), buf[:n]...)
 	packDictSampleBufPool.Put(buf)
 	return out
