@@ -92,7 +92,7 @@ func (s *localPackSource) ReadMeta(ctx context.Context) (packSourceMeta, error) 
 }
 
 type packFileReader struct {
-	io.Reader
+	*io.SectionReader
 	f *os.File
 }
 
@@ -115,7 +115,7 @@ func (s *localPackSource) openRangeFile(off, length int64, st os.FileInfo, f *os
 		f.Close()
 		return io.NopCloser(strings.NewReader("")), nil
 	}
-	return &packFileReader{Reader: io.NewSectionReader(f, off, length), f: f}, nil
+	return &packFileReader{SectionReader: io.NewSectionReader(f, off, length), f: f}, nil
 }
 
 func (s *localPackSource) OpenRangeVersion(ctx context.Context, off, length int64, version string) (io.ReadCloser, error) {
@@ -806,7 +806,7 @@ func packIndexList(idx *packIndex, rel string) ([]gameDirEntry, error) {
 			}
 			continue
 		}
-		out = append(out, gameDirEntry{Name: rest, IsDir: false})
+		out = append(out, gameDirEntry{Name: rest, IsDir: false, Size: idx.Entries[i].Size})
 	}
 	if len(out) == 0 {
 		return nil, errGameFileNotFound

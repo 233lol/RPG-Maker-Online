@@ -307,7 +307,7 @@ func (s *s3Service) ListDelimited(ctx context.Context, bucket, prefix string) ([
 				continue
 			}
 			seen[rest] = true
-			out = append(out, gameDirEntry{Name: rest, IsDir: false})
+			out = append(out, gameDirEntry{Name: rest, IsDir: false, Size: aws.ToInt64(obj.Size)})
 		}
 		if !aws.ToBool(res.IsTruncated) || res.NextContinuationToken == nil {
 			break

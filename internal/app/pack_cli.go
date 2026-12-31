@@ -614,7 +614,7 @@ func runPackRepackCLI(args []string) int {
 	} else if mode != "none" {
 		files := make([]packFSFile, len(idx.Entries))
 		for i := range idx.Entries {
-			files[i] = packFSFile{rel: idx.Entries[i].Name, name: idx.Entries[i].Name}
+			files[i] = packFSFile{rel: idx.Entries[i].Name, name: idx.Entries[i].Name, size: idx.Entries[i].Size, sizeKnown: true}
 		}
 		writeOpts.Dict = samplePackDictionaryFS(context.Background(), gfs, files, writeOpts.DictLevel)
 	}

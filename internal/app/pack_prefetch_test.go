@@ -60,6 +60,14 @@ type blockingPrefetchFS struct {
 	started   chan struct{}
 	release   chan struct{}
 	startOnce sync.Once
+	bodySize  int64
+}
+
+func (b *blockingPrefetchFS) fileSize(rel string) int64 {
+	if b.bodySize > 0 {
+		return b.bodySize
+	}
+	return int64(len(rel) + 16)
 }
 
 func (b *blockingPrefetchFS) Identity() string { return "blocking-prefetch" }
@@ -67,10 +75,10 @@ func (b *blockingPrefetchFS) List(ctx context.Context, rel string) ([]gameDirEnt
 	return nil, errGameFileNotFound
 }
 func (b *blockingPrefetchFS) Stat(ctx context.Context, rel string) (gameFileInfo, error) {
-	return gameFileInfo{Size: int64(len(rel) + 16)}, nil
+	return gameFileInfo{Size: b.fileSize(rel)}, nil
 }
 func (b *blockingPrefetchFS) ReadFile(ctx context.Context, rel string, limit int64) ([]byte, error) {
-	return []byte(strings.Repeat("x", len(rel)+16)), nil
+	return []byte(strings.Repeat("x", int(b.fileSize(rel)))), nil
 }
 func (b *blockingPrefetchFS) Open(ctx context.Context, rel string, offset, length int64) (io.ReadCloser, gameFileInfo, error) {
 	b.opened.Add(1)
@@ -78,7 +86,7 @@ func (b *blockingPrefetchFS) Open(ctx context.Context, rel string, offset, lengt
 		b.startOnce.Do(func() { close(b.started) })
 		<-b.release
 	}
-	body := strings.Repeat("x", len(rel)+16)
+	body := strings.Repeat("x", int(b.fileSize(rel)))
 	return io.NopCloser(strings.NewReader(body)), gameFileInfo{Size: int64(len(body))}, nil
 }
 
@@ -128,5 +136,87 @@ func TestPackPrefetchMemoryIsBounded(t *testing.T) {
 	}
 	if got := len(w.Entries); got != files {
 		t.Fatalf("entries = %d, want %d", got, files)
+	}
+}
+
+func runBlockingPrefetchWindowCase(t *testing.T, workers int, maxFile, bodySize int64, wantMin, wantMax int32) {
+	t.Helper()
+	const files = 20
+	list := make([]packFSFile, 0, files)
+	for i := 0; i < files; i++ {
+		rel := fmt.Sprintf("f%03d", i)
+		list = append(list, packFSFile{rel: rel, name: rel, size: bodySize, sizeKnown: true})
+	}
+	out := filepath.Join(t.TempDir(), "window.rmopk")
+	w, err := newPackWriter(out, packWriteOptions{Compress: "none"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer w.Abort()
+	gfs := &blockingPrefetchFS{started: make(chan struct{}), release: make(chan struct{}), bodySize: bodySize}
+	done := make(chan error, 1)
+	go func() {
+		done <- addPackFSFilesConcurrent(context.Background(), gfs, w, list, workers, maxFile)
+	}()
+	select {
+	case <-gfs.started:
+	case <-time.After(3 * time.Second):
+		t.Fatal("first fetch did not start")
+	}
+	deadline := time.Now().Add(2 * time.Second)
+	for time.Now().Before(deadline) {
+		if gfs.opened.Load() >= wantMin {
+			break
+		}
+		time.Sleep(5 * time.Millisecond)
+	}
+	// Let workers reach the window limit; a little extra time also catches
+	// overshooting the bound.
+	time.Sleep(50 * time.Millisecond)
+	got := gfs.opened.Load()
+	close(gfs.release)
+	select {
+	case err := <-done:
+		if err != nil {
+			t.Fatalf("addPackFSFilesConcurrent: %v", err)
+		}
+	case <-time.After(5 * time.Second):
+		t.Fatal("addPackFSFilesConcurrent did not finish")
+	}
+	if got < wantMin || got > wantMax {
+		t.Fatalf("opened %d files while head blocked, want [%d, %d]", got, wantMin, wantMax)
+	}
+	if err := w.Close(); err != nil {
+		t.Fatal(err)
+	}
+	if got := len(w.Entries); got != files {
+		t.Fatalf("entries = %d, want %d", got, files)
+	}
+}
+
+func TestPackPrefetchWindowLookaheadBoundedByBytes(t *testing.T) {
+	// Known small files can fill the extra item window beyond worker count.
+	maxItems, _ := packPendingWindowLimits(2, 1<<20)
+	runBlockingPrefetchWindowCase(t, 2, 1<<20, 1024, int32(maxItems), int32(maxItems))
+	// Large files consume most of the byte budget, so only one per worker fits.
+	runBlockingPrefetchWindowCase(t, 2, 1<<20, 700<<10, 2, 2)
+}
+
+func TestPackPendingWindowLimits(t *testing.T) {
+	items, bytes := packPendingWindowLimits(4, 8<<20)
+	if items <= 4 || items > packPendingMaxItems {
+		t.Fatalf("items = %d, want > workers and <= %d", items, packPendingMaxItems)
+	}
+	if bytes != 4*(8<<20) {
+		t.Fatalf("bytes = %d, want %d", bytes, 4*(8<<20))
+	}
+	if w := packPendingItemWeight(100, true, 1<<20); w != 100 {
+		t.Fatalf("known small weight = %d", w)
+	}
+	if w := packPendingItemWeight(0, false, 1<<20); w != 1<<20 {
+		t.Fatalf("unknown size weight = %d", w)
+	}
+	if w := packPendingItemWeight(2<<20, true, 1<<20); w != 1 {
+		t.Fatalf("big file weight = %d", w)
 	}
 }

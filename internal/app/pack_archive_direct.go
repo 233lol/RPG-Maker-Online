@@ -56,7 +56,7 @@ func packArchiveSourceDirect(ctx context.Context, pg *packGameFS, outAbs string,
 			return res, fmt.Errorf("压缩包内存在重复路径：%s", rel)
 		}
 		seen[rel] = true
-		files = append(files, packFSFile{rel: entryName, name: rel})
+		files = append(files, packFSFile{rel: entryName, name: rel, size: idx.Entries[i].Size, sizeKnown: true})
 	}
 	if len(files) == 0 {
 		return res, errPackNoGame

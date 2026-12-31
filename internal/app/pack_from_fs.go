@@ -23,8 +23,10 @@ const (
 )
 
 type packFSFile struct {
-	rel  string // path passed to gameFS
-	name string // normalized pack entry name
+	rel       string // path passed to gameFS
+	name      string // normalized pack entry name
+	size      int64  // listed size when sizeKnown is true
+	sizeKnown bool
 }
 
 type packPrefetchResult struct {
@@ -288,7 +290,7 @@ func collectPackFSFiles(ctx context.Context, gfs gameFS) ([]packFSFile, error) {
 			if !ok || skipPackArchivePath(clean) {
 				continue
 			}
-			out = append(out, packFSFile{rel: child, name: clean})
+			out = append(out, packFSFile{rel: child, name: clean, size: e.Size, sizeKnown: e.Size > 0})
 		}
 		return nil
 	}
@@ -356,26 +358,36 @@ func fetchPackFSFile(ctx context.Context, gfs gameFS, f packFSFile, idx int, max
 }
 
 // addPackFSFilesConcurrent prefetches small files with a sliding pipeline of
-// bounded workers and writes them in the original order. Files above
-// packPrefetchMaxFile are streamed sequentially to keep memory usage bounded.
+// bounded workers and writes them in the original order. The pending window
+// is bounded by both item count and bytes; small known-size files can be
+// prefetched ahead of a slow head entry while large or unknown-size files
+// reserve the full per-file budget.
 func addPackFSFilesConcurrent(ctx context.Context, gfs gameFS, w *packWriter, files []packFSFile, workers int, maxFile int64) error {
 	if len(files) == 0 {
 		return nil
 	}
+	if workers < 1 {
+		workers = 1
+	}
+	if workers > len(files) {
+		workers = len(files)
+	}
 	ctx, cancel := context.WithCancel(ctx)
 	defer cancel()
+	maxItems, maxBytes := packPendingWindowLimits(workers, maxFile)
+	weights := make([]int64, len(files))
+	for i := range files {
+		weights[i] = packPendingItemWeight(files[i].size, files[i].sizeKnown, maxFile)
+	}
+	window := newPackWindow(maxItems, maxBytes)
 	jobs := make(chan int)
-	results := make(chan packPrefetchResult, workers)
-	// slots bounds the number of fetched-but-not-yet-written files. Without
-	// this backpressure a slow head file lets workers prefetch every remaining
-	// small file into pending, blowing past the configured memory bound.
-	slots := make(chan struct{}, workers)
+	results := make(chan packPrefetchResult, maxItems)
 	encoders := make([]*zstd.Encoder, workers)
 	for i := range encoders {
 		enc, err := w.NewEntryEncoder()
 		if err != nil {
 			for j := 0; j < i; j++ {
-				encoders[j].Close()
+				w.ReleaseEntryEncoder(encoders[j])
 			}
 			return err
 		}
@@ -383,7 +395,7 @@ func addPackFSFilesConcurrent(ctx context.Context, gfs gameFS, w *packWriter, fi
 	}
 	defer func() {
 		for _, enc := range encoders {
-			enc.Close()
+			w.ReleaseEntryEncoder(enc)
 		}
 	}()
 	var wg sync.WaitGroup
@@ -409,14 +421,13 @@ func addPackFSFilesConcurrent(ctx context.Context, gfs gameFS, w *packWriter, fi
 	go func() {
 		defer close(jobs)
 		for i := range files {
-			select {
-			case slots <- struct{}{}:
-			case <-ctx.Done():
+			if err := window.acquire(ctx, weights[i]); err != nil {
 				return
 			}
 			select {
 			case jobs <- i:
 			case <-ctx.Done():
+				window.release(weights[i])
 				return
 			}
 		}
@@ -449,7 +460,7 @@ func addPackFSFilesConcurrent(ctx context.Context, gfs gameFS, w *packWriter, fi
 				cancel()
 				break
 			}
-			<-slots
+			window.release(weights[next])
 			next++
 		}
 	}

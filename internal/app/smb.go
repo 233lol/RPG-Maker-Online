@@ -366,7 +366,12 @@ func (s *smbService) List(ctx context.Context, rel string) ([]gameDirEntry, erro
 			return err
 		}
 		for _, info := range infos {
-			entries = append(entries, gameDirEntry{Name: info.Name(), IsDir: info.IsDir()})
+			entry := gameDirEntry{Name: info.Name(), IsDir: info.IsDir()}
+			if !entry.IsDir {
+				entry.Size = info.Size()
+				entry.ModTime = info.ModTime()
+			}
+			entries = append(entries, entry)
 		}
 		return nil
 	})

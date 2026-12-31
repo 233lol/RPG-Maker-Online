@@ -708,22 +708,21 @@ func encoderWindowSize(maxChunk int64, dictLen int) int {
 	return int(window)
 }
 
-func (w *Writer) encoderOptions() []zstd.EOption {
+func (w *Writer) encoderConfig() ZstdEncoderConfig {
 	level := w.opts.Level
 	encLevel := zstd.SpeedDefault
 	if level > 0 {
 		encLevel = zstd.EncoderLevelFromZstd(NormalizeLevel(level))
 	}
-	window := encoderWindowSize(w.opts.ChunkSize, len(w.dict))
-	opts := []zstd.EOption{
-		zstd.WithEncoderLevel(encLevel),
-		zstd.WithEncoderConcurrency(1),
-		zstd.WithWindowSize(window),
+	return ZstdEncoderConfig{
+		Level:      encLevel,
+		WindowSize: encoderWindowSize(w.opts.ChunkSize, len(w.dict)),
+		Dict:       w.dict,
 	}
-	if len(w.dict) > 0 {
-		opts = append(opts, zstd.WithEncoderDict(w.dict))
-	}
-	return opts
+}
+
+func (w *Writer) encoderOptions() []zstd.EOption {
+	return zstdEncoderOptionsFor(w.encoderConfig())
 }
 
 func NormalizeChunkSize(size int64) int64 {
@@ -987,7 +986,7 @@ func newWriterOnFile(f OutputFile, opts WriteOptions, outPath, tmpPath string, d
 			return nil, err
 		}
 	}
-	enc, err := zstd.NewWriter(io.Discard, w.encoderOptions()...)
+	enc, err := AcquireZstdEncoder(w.encoderConfig())
 	if err != nil {
 		return nil, fmt.Errorf("无效的压缩字典：%w", err)
 	}
@@ -1119,7 +1118,15 @@ func (w *Writer) FinalHeader() []byte {
 // writer's own encoder. Workers can each own one and call PrepareEntry
 // concurrently without contending with the writer.
 func (w *Writer) NewEntryEncoder() (*zstd.Encoder, error) {
-	return zstd.NewWriter(io.Discard, w.encoderOptions()...)
+	return AcquireZstdEncoder(w.encoderConfig())
+}
+
+// ReleaseEntryEncoder returns an encoder obtained from NewEntryEncoder to the
+// bounded shared encoder pool instead of closing it. Encoders are configured
+// from the writer's current level, window and dictionary, so returning them
+// lets later pack jobs reuse them without reallocating zstd history tables.
+func (w *Writer) ReleaseEntryEncoder(enc *zstd.Encoder) {
+	ReleaseZstdEncoder(enc, w.encoderConfig())
 }
 
 const maxChunkEncodeWorkers = 4
@@ -1157,7 +1164,7 @@ func (w *Writer) chunkEncoderPool() ([]*zstd.Encoder, error) {
 func (w *Writer) closeChunkEncoders() {
 	for _, enc := range w.chunkEncoders {
 		if enc != nil {
-			enc.Close()
+			w.ReleaseEntryEncoder(enc)
 		}
 	}
 	w.chunkEncoders = nil
@@ -1451,7 +1458,7 @@ func (w *Writer) Abort() {
 		return
 	}
 	if w.enc != nil {
-		w.enc.Close()
+		w.ReleaseEntryEncoder(w.enc)
 		w.enc = nil
 	}
 	w.closeChunkEncoders()
@@ -1977,7 +1984,7 @@ func (w *Writer) Finalize() error {
 	}
 	w.closed = true
 	if w.enc != nil {
-		w.enc.Close()
+		w.ReleaseEntryEncoder(w.enc)
 		w.enc = nil
 	}
 	w.closeChunkEncoders()

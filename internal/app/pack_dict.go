@@ -14,6 +14,8 @@ import (
 
 	"github.com/bodgit/sevenzip"
 	"github.com/klauspost/compress/zstd"
+
+	"rpgmaker-online/internal/packfmt"
 )
 
 const (
@@ -153,6 +155,8 @@ func measurePackDictionarySamples(contents [][]byte, dict []byte) (plainTotal, d
 		workers = len(contents)
 	}
 	windowSize := packSampleEncoderWindow(len(dict))
+	plainCfg := packfmt.ZstdEncoderConfig{Level: zstd.SpeedFastest, WindowSize: windowSize}
+	dictCfg := packfmt.ZstdEncoderConfig{Level: zstd.SpeedFastest, WindowSize: windowSize, Dict: dict}
 	var next atomic.Int64
 	var mu sync.Mutex
 	var failed atomic.Bool
@@ -164,25 +168,18 @@ func measurePackDictionarySamples(contents [][]byte, dict []byte) (plainTotal, d
 			// Measurement only needs a relative estimate, so the fastest
 			// level keeps this probe cheap while tracking real dictionary
 			// savings closely.
-			plainEnc, err := zstd.NewWriter(nil,
-				zstd.WithEncoderLevel(zstd.SpeedFastest),
-				zstd.WithEncoderConcurrency(1),
-				zstd.WithWindowSize(windowSize))
+			plainEnc, err := packfmt.AcquireZstdEncoder(plainCfg)
 			if err != nil {
 				failed.Store(true)
 				return
 			}
-			defer plainEnc.Close()
-			dictEnc, err := zstd.NewWriter(nil,
-				zstd.WithEncoderLevel(zstd.SpeedFastest),
-				zstd.WithEncoderConcurrency(1),
-				zstd.WithWindowSize(windowSize),
-				zstd.WithEncoderDict(dict))
+			defer packfmt.ReleaseZstdEncoder(plainEnc, plainCfg)
+			dictEnc, err := packfmt.AcquireZstdEncoder(dictCfg)
 			if err != nil {
 				failed.Store(true)
 				return
 			}
-			defer dictEnc.Close()
+			defer packfmt.ReleaseZstdEncoder(dictEnc, dictCfg)
 			var plain, dictSum int64
 			for {
 				idx := int(next.Add(1) - 1)
