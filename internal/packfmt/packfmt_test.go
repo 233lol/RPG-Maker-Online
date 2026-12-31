@@ -657,6 +657,7 @@ func TestCompressDataReusesProbeCompression(t *testing.T) {
 		wantCalls int
 	}{
 		{"wholeSingleChunk", 16 << 10, 1},
+		{"singleChunkOverProbe", 100 << 10, 1},
 		{"probeIsFirstChunk", 300 << 10, 5},
 	}
 	for _, tc := range cases {

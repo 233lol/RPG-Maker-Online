@@ -1127,29 +1127,38 @@ func (w *Writer) compressDataWith(name string, data []byte, encode func(src, dst
 	if len(head) < minCompressGain || PrecompressedMagic(head) {
 		return MethodStore, nil, 0, nil
 	}
+	chunkSize := w.chunkSizeForEntry(size)
+	count := int((size + chunkSize - 1) / chunkSize)
+	// A single-chunk entry is cheaper to encode once in full than to probe
+	// 64 KiB and then encode the whole chunk again (common for 64-256 KiB maps
+	// and scripts, whose automatic chunk is 256 KiB).
+	if count == 1 {
+		out := encode(data, nil)
+		if len(out) == 0 || uint64(len(out)) > 0xffffffff || !CompressionWorthwhile(size, int64(len(out))+4) {
+			return MethodStore, nil, 0, nil
+		}
+		return MethodZstd, out, uint32(chunkSize), []uint32{uint32(len(out))}
+	}
 	probe := encode(head, nil)
 	if !CompressionWorthwhile(int64(len(head)), int64(len(probe))) {
 		return MethodStore, nil, 0, nil
 	}
-	chunkSize := w.chunkSizeForEntry(size)
-	count := int((size + chunkSize - 1) / chunkSize)
-	// When the probe covers a whole single chunk (all entries up to 64 KiB, or
-	// any entry whose configured chunk size matches the probe size), reuse its
-	// compressed bytes instead of encoding the same data a second time.
-	reuseFull := count == 1 && int64(len(head)) == size
-	reuseFirst := !reuseFull && int64(len(head)) == chunkSize && count >= 1
-	if (reuseFull || reuseFirst) && uint64(len(probe)) > 0xffffffff {
+	// When the probe covers the first whole chunk (typical 64 KiB chunks),
+	// reuse its compressed frame instead of encoding the same bytes twice.
+	reuseFirst := int64(len(head)) == chunkSize
+	if reuseFirst && uint64(len(probe)) > 0xffffffff {
 		return MethodStore, nil, 0, nil
 	}
-	out := make([]byte, 0, int(size))
+	// Estimate capacity from the probe ratio; fall back to the input size if
+	// the estimate is unrealistic. Writing chunks directly into out avoids a
+	// temporary allocation and copy per chunk.
+	estCap := int64(len(probe)) * size / int64(len(head))
+	if estCap < 64 || estCap > size {
+		estCap = size
+	}
+	out := make([]byte, 0, int(estCap))
 	sizes := make([]uint32, count)
 	firstChunk := 0
-	if reuseFull {
-		if !CompressionWorthwhile(size, int64(len(probe))+4) {
-			return MethodStore, nil, 0, nil
-		}
-		return MethodZstd, probe, uint32(chunkSize), []uint32{uint32(len(probe))}
-	}
 	if reuseFirst {
 		sizes[0] = uint32(len(probe))
 		out = append(out, probe...)
