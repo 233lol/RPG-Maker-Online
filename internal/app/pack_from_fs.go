@@ -102,17 +102,7 @@ func PackGameFSToFile(ctx context.Context, gfs gameFS, outPath string, opts pack
 		return res, err
 	}
 	w.Progress = opts.Progress
-	workers := opts.PrefetchWorkers
-	if workers < 1 {
-		workers = defaultPackPrefetchWorkers
-	}
-	if workers > 32 {
-		workers = 32
-	}
-	maxFile := opts.PrefetchMaxFile
-	if maxFile <= 0 {
-		maxFile = defaultPackPrefetchMaxFile
-	}
+	workers, maxFile := packPipelineLimits(opts)
 	if err := addPackFSFilesConcurrent(ctx, gfs, w, files, workers, maxFile); err != nil {
 		w.Abort()
 		return res, err
@@ -373,14 +363,16 @@ func addPackFSFilesConcurrent(ctx context.Context, gfs gameFS, w *packWriter, fi
 	if len(files) == 0 {
 		return nil
 	}
-	if workers < 1 {
-		workers = 1
-	}
-	if workers > len(files) {
-		workers = len(files)
-	}
 	ctx, cancel := context.WithCancel(ctx)
 	defer cancel()
+	sizes := make([]int64, len(files))
+	known := make([]bool, len(files))
+	for i := range files {
+		sizes[i] = files[i].size
+		known[i] = files[i].sizeKnown
+	}
+	avgSize, sizeKnown := pipelineAverageSmallSize(sizes, known, maxFile)
+	workers = resolvePackPrefetchWorkers(workers, len(files), maxFile, avgSize, sizeKnown)
 	maxItems, maxBytes := packPendingWindowLimits(workers, maxFile)
 	weights := make([]int64, len(files))
 	for i := range files {

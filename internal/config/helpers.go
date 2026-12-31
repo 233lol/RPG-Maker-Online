@@ -23,7 +23,7 @@ const (
 	DefaultDBWriteConns = 4
 	MaxDBWriteConns     = 32
 
-	DefaultPackPrefetchWorkers = 4
+	DefaultPackPrefetchWorkers = 0 // 0 = auto
 	DefaultPackPrefetchMaxFile = 8 << 20
 	DefaultPackReadAheadKB     = 256
 	MaxPackCompressMB          = 65536

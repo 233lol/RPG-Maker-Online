@@ -427,12 +427,14 @@ func packTarToFile(ctx context.Context, outAbs string, opts packBuildOptions, re
 }
 
 func writePackTarStreaming(ctx context.Context, w *packWriter, open func() (io.ReadCloser, error), selected map[string]packTarSelectedItem, ordered []packTarSelectedItem, workers int, maxFile int64) error {
-	if workers > len(ordered) {
-		workers = len(ordered)
+	sizes := make([]int64, len(ordered))
+	known := make([]bool, len(ordered))
+	for i := range ordered {
+		sizes[i] = ordered[i].size
+		known[i] = true
 	}
-	if workers < 1 {
-		workers = 1
-	}
+	avgSize, sizeKnown := pipelineAverageSmallSize(sizes, known, maxFile)
+	workers = resolvePackPrefetchWorkers(workers, len(ordered), maxFile, avgSize, sizeKnown)
 	rc, err := open()
 	if err != nil {
 		return err

@@ -14,8 +14,8 @@ import (
 
 func TestPackPrefetchConfig(t *testing.T) {
 	cfg := Config{}
-	if got := cfg.EffectivePackPrefetchWorkers(); got != defaultPackPrefetchWorkers {
-		t.Fatalf("default workers = %d", got)
+	if got := cfg.EffectivePackPrefetchWorkers(); got != 0 {
+		t.Fatalf("default workers = %d, want auto (0)", got)
 	}
 	if got := cfg.PackPrefetchMaxFile(); got != defaultPackPrefetchMaxFile {
 		t.Fatalf("default max file = %d", got)
@@ -218,5 +218,34 @@ func TestPackPendingWindowLimits(t *testing.T) {
 	}
 	if w := packPendingItemWeight(2<<20, true, 1<<20); w != 1 {
 		t.Fatalf("big file weight = %d", w)
+	}
+}
+
+func TestResolvePackPrefetchWorkersAuto(t *testing.T) {
+	const maxFile = 8 << 20
+	cases := []struct {
+		name       string
+		configured int
+		files      int
+		avg        int64
+		known      bool
+		procs      int
+		want       int
+	}{
+		{"explicit wins", 3, 100, 1024, true, 16, 3},
+		{"auto small on 8 cores", 0, 100, 4096, true, 8, 8},
+		{"auto single core", 0, 100, 4096, true, 1, 1},
+		{"auto caps cpus", 0, 100, 4096, true, 32, maxAutoPackPrefetchWorkers},
+		{"auto medium files cap 4", 0, 100, maxFile / 3, true, 8, 4},
+		{"auto large files cap 2", 0, 100, maxFile / 2, true, 8, 2},
+		{"auto fewer files", 0, 3, 4096, true, 8, 3},
+		{"auto unknown sizes", 0, 100, 0, false, 6, 6},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			if got := resolvePackPrefetchWorkersFor(tc.configured, tc.files, maxFile, tc.avg, tc.known, tc.procs); got != tc.want {
+				t.Fatalf("workers = %d, want %d", got, tc.want)
+			}
+		})
 	}
 }

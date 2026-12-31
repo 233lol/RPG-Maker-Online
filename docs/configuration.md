@@ -73,7 +73,7 @@
 | `-smb-stream-idle-timeout-minutes` | `RMO_SMB_STREAM_IDLE_TIMEOUT_MINUTES` | `10` | SMB 流式文件读取的空闲读超时（分钟）：持续无进展超时后取消读取并关闭连接，避免慢速/停滞客户端长期占用连接槽；`0` 关闭该超时 |
 | `-smb-pack-local-temp` | `RMO_SMB_PACK_LOCAL_TEMP` | `false` | 全局默认值：转换为 `.rmopk` 且目标为 SMB 时默认直接通过 SMB 随机读写写入远端临时文件并重命名；设为 `true` 改为先写本地临时包再上传。可在“存储后端”页面按每个 SMB 后端单独覆盖 |
 | `-s3-archive-direct` | `RMO_S3_ARCHIVE_DIRECT` | `false` | 全局默认值：转换 S3 上的 `.tar` / `.zip` / `.7z` 压缩包时直接通过 Range 读取索引和条目并流式打包，不下载整包到本地临时文件（网络请求数可能增加）；可在“存储后端”页面按每个 S3 后端单独覆盖 |
-| `-pack-prefetch-workers` | `RMO_PACK_PREFETCH_WORKERS` | `4` | 转换为 `.rmopk` 时的并发预取/预压缩 worker 数（1–32，适用于本地目录、ZIP 与 S3 目录型游戏） |
+| `-pack-prefetch-workers` | `RMO_PACK_PREFETCH_WORKERS` | `0` | 转换为 `.rmopk` 时的并发预取/预压缩 worker 数（0=自动按 `GOMAXPROCS` 和文件大小调整，或 1–32 显式指定；适用于本地目录、ZIP 与 S3 目录型游戏） |
 | `-pack-prefetch-max-mb` | `RMO_PACK_PREFETCH_MAX_MB` | `8` | 转换 `.rmopk` 时可并发预取/预压缩的单文件大小上限（MiB）；更大的文件保持顺序流式读取 |
 | `-pack-readahead-kb` | `RMO_PACK_READAHEAD_KB` | `256` | S3 单对象 `.rmopk` 小文件预读对齐块大小（KiB，16–4096） |
 | `-pack-max-compress-mb` | `RMO_PACK_MAX_COMPRESS_MB` | `0` | 转换 `.rmopk` 时允许尝试压缩的单文件大小上限（MiB，0 使用内置默认：`auto` 16、`all` 64；1–65536 覆盖）。超过上限的文件保持 store；预压缩媒体和加密资源仍直接 store |

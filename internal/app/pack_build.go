@@ -426,11 +426,11 @@ type packPipelineItem struct {
 
 func packPipelineLimits(opts packBuildOptions) (workers int, maxFile int64) {
 	workers = opts.PrefetchWorkers
-	if workers < 1 {
-		workers = defaultPackPrefetchWorkers
-	}
 	if workers > 32 {
 		workers = 32
+	}
+	if workers < 0 {
+		workers = 0
 	}
 	maxFile = opts.PrefetchMaxFile
 	if maxFile <= 0 {
@@ -448,12 +448,14 @@ func addPackItemsConcurrent(ctx context.Context, w *packWriter, items []packPipe
 	if len(items) == 0 {
 		return nil
 	}
-	if workers < 1 {
-		workers = 1
+	sizes := make([]int64, len(items))
+	known := make([]bool, len(items))
+	for i := range items {
+		sizes[i] = items[i].size
+		known[i] = items[i].size >= 0
 	}
-	if workers > len(items) {
-		workers = len(items)
-	}
+	avgSize, sizeKnown := pipelineAverageSmallSize(sizes, known, maxFile)
+	workers = resolvePackPrefetchWorkers(workers, len(items), maxFile, avgSize, sizeKnown)
 	maxItems, maxBytes := packPendingWindowLimits(workers, maxFile)
 	weights := make([]int64, len(items))
 	for i := range items {

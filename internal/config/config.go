@@ -211,8 +211,8 @@ func (c Config) longOperationTimeout() time.Duration {
 
 func (c Config) packPrefetchWorkers() int {
 	w := c.PackPrefetchWorkers
-	if w < 1 {
-		w = defaultPackPrefetchWorkers
+	if w <= 0 {
+		return 0 // auto based on GOMAXPROCS and file sizes
 	}
 	if w > 32 {
 		w = 32

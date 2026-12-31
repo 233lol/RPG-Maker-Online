@@ -3,13 +3,15 @@ package app
 import (
 	"context"
 	"math"
+	"runtime"
 	"sync"
 )
 
 const (
-	packPendingItemsPerWorker = 4
-	packPendingMaxItems       = 64
-	packPendingMaxBytes       = 256 << 20
+	maxAutoPackPrefetchWorkers = 8
+	packPendingItemsPerWorker  = 4
+	packPendingMaxItems        = 64
+	packPendingMaxBytes        = 256 << 20
 )
 
 // packPendingWindowLimits returns the bounds for fetched-but-not-yet-written
@@ -133,4 +135,68 @@ func (w *packWindow) release(weight int64) {
 	close(w.notify)
 	w.notify = make(chan struct{})
 	w.mu.Unlock()
+}
+
+// resolvePackPrefetchWorkers turns the configured worker count (0 = auto) into
+// the effective worker count. Auto mode follows GOMAXPROCS, caps concurrency
+// for large entries to keep memory/CPU pressure bounded, and never runs more
+// workers than there are files.
+func resolvePackPrefetchWorkers(configured, fileCount int, maxFile, avgSize int64, sizeKnown bool) int {
+	procs := runtime.GOMAXPROCS(0)
+	return resolvePackPrefetchWorkersFor(configured, fileCount, maxFile, avgSize, sizeKnown, procs)
+}
+
+func resolvePackPrefetchWorkersFor(configured, fileCount int, maxFile, avgSize int64, sizeKnown bool, procs int) int {
+	workers := configured
+	if workers <= 0 {
+		if procs < 1 {
+			procs = 1
+		}
+		workers = procs
+		if workers > maxAutoPackPrefetchWorkers {
+			workers = maxAutoPackPrefetchWorkers
+		}
+		if sizeKnown && maxFile > 0 && avgSize > 0 {
+			switch {
+			case avgSize >= maxFile/2:
+				if workers > 2 {
+					workers = 2
+				}
+			case avgSize >= maxFile/4:
+				if workers > 4 {
+					workers = 4
+				}
+			}
+		}
+	}
+	if workers > 32 {
+		workers = 32
+	}
+	if fileCount > 0 && workers > fileCount {
+		workers = fileCount
+	}
+	if workers < 1 {
+		workers = 1
+	}
+	return workers
+}
+
+func pipelineAverageSmallSize(sizes []int64, known []bool, maxFile int64) (avg int64, anyKnown bool) {
+	var total int64
+	var count int
+	for i, size := range sizes {
+		if known != nil && !known[i] {
+			continue
+		}
+		if size < 0 || (maxFile > 0 && size > maxFile) {
+			continue
+		}
+		total += size
+		count++
+		anyKnown = true
+	}
+	if count > 0 {
+		avg = total / int64(count)
+	}
+	return avg, anyKnown
 }

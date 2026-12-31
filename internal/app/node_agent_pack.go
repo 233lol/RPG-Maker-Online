@@ -350,8 +350,8 @@ func (a *nodeAgent) startPack(req nodeproto.PackRequest) (*nodePackJob, error) {
 		NoSync:           req.NoSync,
 	}
 	workers := req.PrefetchWorkers
-	if workers < 1 {
-		workers = defaultPackPrefetchWorkers
+	if workers < 0 {
+		workers = 0
 	}
 	if workers > 32 {
 		workers = 32
