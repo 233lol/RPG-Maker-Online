@@ -680,13 +680,39 @@ func NormalizeLevel(level int) int {
 	return level
 }
 
+// encoderWindowSize bounds the zstd history window to the largest frame we
+// encode (one chunk plus the dictionary). Each entry chunk is an independent
+// zstd frame, so a larger window cannot improve compression; the library's
+// 8 MiB default would only make every worker allocate and clear megabytes of
+// unused history per encoder.
+func encoderWindowSize(maxChunk int64, dictLen int) int {
+	if maxChunk <= 0 {
+		// Largest automatic chunk chosen by chunkSizeForEntry (entries > 16 MiB).
+		maxChunk = 512 << 10
+	}
+	need := maxChunk + int64(dictLen)
+	window := int64(zstd.MinWindowSize)
+	for window < need && window < int64(zstd.MaxWindowSize) {
+		window <<= 1
+	}
+	if window > int64(zstd.MaxWindowSize) {
+		window = int64(zstd.MaxWindowSize)
+	}
+	return int(window)
+}
+
 func (w *Writer) encoderOptions() []zstd.EOption {
 	level := w.opts.Level
 	encLevel := zstd.SpeedDefault
 	if level > 0 {
 		encLevel = zstd.EncoderLevelFromZstd(NormalizeLevel(level))
 	}
-	opts := []zstd.EOption{zstd.WithEncoderLevel(encLevel), zstd.WithEncoderConcurrency(1)}
+	window := encoderWindowSize(w.opts.ChunkSize, len(w.dict))
+	opts := []zstd.EOption{
+		zstd.WithEncoderLevel(encLevel),
+		zstd.WithEncoderConcurrency(1),
+		zstd.WithWindowSize(window),
+	}
 	if len(w.dict) > 0 {
 		opts = append(opts, zstd.WithEncoderDict(w.dict))
 	}
