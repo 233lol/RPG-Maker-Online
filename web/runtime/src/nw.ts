@@ -35,6 +35,7 @@ import { querystringShim, urlShim } from "./url_shim";
 import * as streamShim from "./stream";
 import { zlibShim } from "./zlib";
 import { httpShim, httpsShim, netShim, tlsShim, dnsShim } from "./net_shim";
+import { punycodeModule } from "./punycode";
 
 export interface ShimHooks {
   quit: () => void;
@@ -2196,6 +2197,7 @@ export function installShims(boot: any, fsModule: any, hooks: ShimHooks): { nw: 
     "path/win32",
     "perf_hooks",
     "process",
+    "punycode",
     "querystring",
     "readline",
     "repl",
@@ -2297,6 +2299,8 @@ export function installShims(boot: any, fsModule: any, hooks: ShimHooks): { nw: 
     "stream/web": streamWebModule,
     "stream/consumers": streamConsumersModule,
     process: processObj,
+    _process: processObj,
+    punycode: punycodeModule,
     assert: assertModule,
     "assert/strict": assertModule,
     constants: constantsModule,

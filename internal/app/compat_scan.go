@@ -50,6 +50,7 @@ var runtimeNodeSupport = map[string]string{
 	"path/win32":          "full",
 	"perf_hooks":          "full",
 	"process":             "full",
+	"punycode":            "full",
 	"querystring":         "full",
 	"readline":            "full",
 	"stream":              "full",
@@ -75,6 +76,11 @@ var runtimeNodeSupport = map[string]string{
 	"repl":                "partial",
 	"wasi":                "partial",
 	"worker_threads":      "partial",
+	// NW.js compatibility modules already provided by the browser runtime.
+	"nw":          "full",
+	"nw.gui":      "full",
+	"original-fs": "full",
+	"_process":    "full",
 }
 
 var nodeBuiltinNames = map[string]bool{

@@ -29,6 +29,8 @@ export const WORKER_PURE_MODULES = [
   "assert/strict",
   "string_decoder",
   "constants",
+  "punycode",
+  "_process",
 ] as const;
 
 export const WORKER_PURE_MODULE_SET: ReadonlySet<string> = new Set(WORKER_PURE_MODULES);

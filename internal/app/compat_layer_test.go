@@ -144,6 +144,28 @@ const dyn = require("./local2");
 	}
 }
 
+func TestStaticNodeRequireClassifiesPunycodeAndNWModules(t *testing.T) {
+	for _, tc := range []struct {
+		input       string
+		wantModule  string
+		wantSupport string
+	}{
+		{"punycode", "punycode", "full"},
+		{"node:punycode", "punycode", "full"},
+		{"nw.gui", "nw.gui", "full"},
+		{"nw", "nw", "full"},
+		{"original-fs", "original-fs", "full"},
+		{"_process", "_process", "full"},
+		{"timers/promises", "timers/promises", "full"},
+		{"worker_threads", "worker_threads", "partial"},
+	} {
+		mod, support, ok := classifyStaticNodeRequire(tc.input)
+		if !ok || mod != tc.wantModule || support != tc.wantSupport {
+			t.Fatalf("classify(%q) = %q,%q,%v; want %q,%q,true", tc.input, mod, support, ok, tc.wantModule, tc.wantSupport)
+		}
+	}
+}
+
 func TestStaticCompatScanRecursiveESMAndDynamicImport(t *testing.T) {
 	env := newTestEnv(t)
 	nested := filepath.Join(env.gameDir, "www", "js", "plugins", "sub")

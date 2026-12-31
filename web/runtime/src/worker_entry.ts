@@ -7,6 +7,7 @@ import * as streamShim from "./stream";
 import { createWorkerVirtualFS } from "./worker_vfs";
 import { hasEsmSyntax, transformEsmToCommonJs } from "./esm_transform";
 import { NodeStringDecoder, SimpleEmitter, deepEqualValues, inspectValue, makeAssertModule, utilFormat } from "./nw_shims";
+import { punycodeModule } from "./punycode";
 import {
   RMO_WORKER_ERROR,
   RMO_WORKER_EXIT,
@@ -469,6 +470,9 @@ function createBuiltins(fsModule: any) {
     "assert/strict": assertModule,
     string_decoder: { StringDecoder: NodeStringDecoder },
     constants: constantsModule,
+    punycode: punycodeModule,
+    process: processShim,
+    _process: processShim,
   };
   return builtins;
 }
