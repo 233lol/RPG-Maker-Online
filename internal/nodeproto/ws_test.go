@@ -1,6 +1,7 @@
 package nodeproto
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
@@ -69,7 +70,7 @@ func (h *testStreamHandler) Stream(ctx context.Context, method string, params js
 	return map[string]any{"ok": true}, h.body, nil
 }
 
-func startStreamTest(t *testing.T, handler Handler) (*Client, func()) {
+func startStreamTest(t testing.TB, handler Handler) (*Client, func()) {
 	t.Helper()
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		conn, err := websocket.Accept(w, r, &websocket.AcceptOptions{InsecureSkipVerify: true, CompressionMode: websocket.CompressionDisabled})
@@ -151,7 +152,7 @@ func (h *bytesStreamHandler) Stream(ctx context.Context, method string, params j
 		}
 		data = data[p.Offset:end]
 	}
-	return map[string]any{"ok": true}, io.NopCloser(strings.NewReader(string(data))), nil
+	return map[string]any{"ok": true}, io.NopCloser(bytes.NewReader(data)), nil
 }
 
 func TestServerStreamCreditsAccumulateWithoutLoss(t *testing.T) {
