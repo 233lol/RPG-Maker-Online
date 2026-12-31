@@ -441,73 +441,103 @@ func nodeMovePath(rootPath, from, to string) error {
 	return nil
 }
 
+func (a *nodeAgent) infoResult() nodeproto.Info {
+	files, bytes := a.packCacheUsage()
+	return nodeproto.Info{
+		NodeID: a.cfg.NodeID, Version: currentBuildInfo().Version, Roots: a.rootList,
+		CacheFiles: files, CacheBytes: bytes, CacheMaxBytes: int64(a.cfg.CacheMaxMB) << 20,
+	}
+}
+
+// listEntries is shared by the JSON RPC and HTTP transports so the HTTP path
+// does not marshal params only to unmarshal them again.
+func (a *nodeAgent) listEntries(ctx context.Context, root, rel string) (nodeproto.ListResult, error) {
+	fs, err := a.rootFS(root)
+	if err != nil {
+		return nodeproto.ListResult{}, err
+	}
+	entries, err := fs.List(ctx, rel)
+	if err != nil {
+		return nodeproto.ListResult{}, nodeErr(err)
+	}
+	out := nodeproto.ListResult{Entries: make([]nodeproto.Entry, 0, len(entries))}
+	for _, e := range entries {
+		entry := nodeproto.Entry{Name: e.Name, IsDir: e.IsDir, Size: e.Size, ETag: e.ETag}
+		if !e.ModTime.IsZero() {
+			entry.ModTime = e.ModTime.UnixNano()
+		} else if !e.IsDir {
+			// Metadata comes from the directory listing for local roots;
+			// only fall back to a per-entry stat for sources that do not
+			// provide it.
+			if info, err := fs.Stat(ctx, joinGameRel(rel, e.Name)); err == nil {
+				entry.Size = info.Size
+				entry.ModTime = info.ModTime.UnixNano()
+				entry.ETag = info.ETag
+			}
+		}
+		out.Entries = append(out.Entries, entry)
+	}
+	return out, nil
+}
+
+func (a *nodeAgent) statFile(ctx context.Context, root, rel string) (nodeproto.FileMeta, error) {
+	fs, err := a.rootFS(root)
+	if err != nil {
+		return nodeproto.FileMeta{}, err
+	}
+	info, err := fs.Stat(ctx, rel)
+	if err != nil {
+		return nodeproto.FileMeta{}, nodeErr(err)
+	}
+	return fileMetaFromInfo(info), nil
+}
+
+func (a *nodeAgent) readFileResult(ctx context.Context, root, rel string, limit int64) (nodeproto.ReadResult, error) {
+	fs, err := a.rootFS(root)
+	if err != nil {
+		return nodeproto.ReadResult{}, err
+	}
+	data, err := fs.ReadFile(ctx, rel, limit)
+	if err != nil {
+		return nodeproto.ReadResult{}, nodeErr(err)
+	}
+	return nodeproto.ReadResult{Data: data}, nil
+}
+
+func (a *nodeAgent) openFileStream(ctx context.Context, root, rel string, offset, length int64) (any, io.ReadCloser, error) {
+	fs, err := a.rootFS(root)
+	if err != nil {
+		return nil, nil, err
+	}
+	rc, info, err := fs.Open(ctx, rel, offset, length)
+	if err != nil {
+		return nil, nil, nodeErr(err)
+	}
+	return fileMetaFromInfo(info), rc, nil
+}
+
 func (a *nodeAgent) Unary(ctx context.Context, method string, params json.RawMessage) (any, error) {
 	switch method {
 	case nodeproto.MethodInfo:
-		files, bytes := a.packCacheUsage()
-		return nodeproto.Info{
-			NodeID: a.cfg.NodeID, Version: currentBuildInfo().Version, Roots: a.rootList,
-			CacheFiles: files, CacheBytes: bytes, CacheMaxBytes: int64(a.cfg.CacheMaxMB) << 20,
-		}, nil
+		return a.infoResult(), nil
 	case nodeproto.MethodList:
 		var p nodeproto.ListParams
 		if err := json.Unmarshal(params, &p); err != nil {
 			return nil, nodeproto.Errorf(nodeproto.CodeInvalid, "请求格式错误")
 		}
-		fs, err := a.rootFS(p.Root)
-		if err != nil {
-			return nil, err
-		}
-		entries, err := fs.List(ctx, p.Path)
-		if err != nil {
-			return nil, nodeErr(err)
-		}
-		out := nodeproto.ListResult{Entries: make([]nodeproto.Entry, 0, len(entries))}
-		for _, e := range entries {
-			entry := nodeproto.Entry{Name: e.Name, IsDir: e.IsDir, Size: e.Size, ETag: e.ETag}
-			if !e.ModTime.IsZero() {
-				entry.ModTime = e.ModTime.UnixNano()
-			} else if !e.IsDir {
-				// Metadata comes from the directory listing for local roots;
-				// only fall back to a per-entry stat for sources that do not
-				// provide it.
-				if info, err := fs.Stat(ctx, joinGameRel(p.Path, e.Name)); err == nil {
-					entry.Size = info.Size
-					entry.ModTime = info.ModTime.UnixNano()
-					entry.ETag = info.ETag
-				}
-			}
-			out.Entries = append(out.Entries, entry)
-		}
-		return out, nil
+		return a.listEntries(ctx, p.Root, p.Path)
 	case nodeproto.MethodStat:
 		var p nodeproto.StatParams
 		if err := json.Unmarshal(params, &p); err != nil {
 			return nil, nodeproto.Errorf(nodeproto.CodeInvalid, "请求格式错误")
 		}
-		fs, err := a.rootFS(p.Root)
-		if err != nil {
-			return nil, err
-		}
-		info, err := fs.Stat(ctx, p.Path)
-		if err != nil {
-			return nil, nodeErr(err)
-		}
-		return fileMetaFromInfo(info), nil
+		return a.statFile(ctx, p.Root, p.Path)
 	case nodeproto.MethodRead:
 		var p nodeproto.ReadParams
 		if err := json.Unmarshal(params, &p); err != nil {
 			return nil, nodeproto.Errorf(nodeproto.CodeInvalid, "请求格式错误")
 		}
-		fs, err := a.rootFS(p.Root)
-		if err != nil {
-			return nil, err
-		}
-		data, err := fs.ReadFile(ctx, p.Path, p.Limit)
-		if err != nil {
-			return nil, nodeErr(err)
-		}
-		return nodeproto.ReadResult{Data: data}, nil
+		return a.readFileResult(ctx, p.Root, p.Path, p.Limit)
 	case nodeproto.MethodWrite:
 		var p nodeproto.WriteParams
 		if err := json.Unmarshal(params, &p); err != nil {
@@ -603,15 +633,7 @@ func (a *nodeAgent) Stream(ctx context.Context, method string, params json.RawMe
 		if err := json.Unmarshal(params, &p); err != nil {
 			return nil, nil, nodeproto.Errorf(nodeproto.CodeInvalid, "请求格式错误")
 		}
-		fs, err := a.rootFS(p.Root)
-		if err != nil {
-			return nil, nil, err
-		}
-		rc, info, err := fs.Open(ctx, p.Path, p.Offset, p.Length)
-		if err != nil {
-			return nil, nil, nodeErr(err)
-		}
-		return fileMetaFromInfo(info), rc, nil
+		return a.openFileStream(ctx, p.Root, p.Path, p.Offset, p.Length)
 	case nodeproto.MethodPackStream:
 		var p nodeproto.PackStatusParams
 		if err := json.Unmarshal(params, &p); err != nil {
@@ -733,31 +755,23 @@ func (a *nodeAgent) httpHandler() http.Handler {
 			writeNodeHTTPError(w, http.StatusMethodNotAllowed, nodeproto.Errorf(nodeproto.CodeInvalid, "method not allowed"))
 			return
 		}
-		res, err := a.Unary(r.Context(), nodeproto.MethodInfo, json.RawMessage(`{}`))
-		writeNodeHTTPJSON(w, res, err)
+		writeNodeHTTPJSON(w, a.infoResult(), nil)
 	})
 	handle("/v1/fs/list", func(w http.ResponseWriter, r *http.Request) {
 		q := r.URL.Query()
-		raw, _ := json.Marshal(nodeproto.ListParams{Root: q.Get("root"), Path: q.Get("path")})
-		res, err := a.Unary(r.Context(), nodeproto.MethodList, raw)
+		res, err := a.listEntries(r.Context(), q.Get("root"), q.Get("path"))
 		writeNodeHTTPJSON(w, res, err)
 	})
 	handle("/v1/fs/stat", func(w http.ResponseWriter, r *http.Request) {
 		q := r.URL.Query()
-		raw, _ := json.Marshal(nodeproto.StatParams{Root: q.Get("root"), Path: q.Get("path")})
-		res, err := a.Unary(r.Context(), nodeproto.MethodStat, raw)
+		res, err := a.statFile(r.Context(), q.Get("root"), q.Get("path"))
 		writeNodeHTTPJSON(w, res, err)
 	})
 	handle("/v1/fs/read", func(w http.ResponseWriter, r *http.Request) {
 		q := r.URL.Query()
 		limit, _ := strconv.ParseInt(q.Get("limit"), 10, 64)
-		raw, _ := json.Marshal(nodeproto.ReadParams{Root: q.Get("root"), Path: q.Get("path"), Limit: limit})
-		res, err := a.Unary(r.Context(), nodeproto.MethodRead, raw)
-		if err != nil {
-			writeNodeHTTPJSON(w, res, err)
-			return
-		}
-		writeNodeHTTPJSON(w, res, nil)
+		res, err := a.readFileResult(r.Context(), q.Get("root"), q.Get("path"), limit)
+		writeNodeHTTPJSON(w, res, err)
 	})
 	handle("/v1/fs/open", func(w http.ResponseWriter, r *http.Request) {
 		q := r.URL.Query()
@@ -766,8 +780,7 @@ func (a *nodeAgent) httpHandler() http.Handler {
 		if q.Get("length") == "" {
 			length = -1
 		}
-		raw, _ := json.Marshal(nodeproto.OpenParams{Root: q.Get("root"), Path: q.Get("path"), Offset: offset, Length: length})
-		meta, body, err := a.Stream(r.Context(), nodeproto.MethodOpen, raw)
+		meta, body, err := a.openFileStream(r.Context(), q.Get("root"), q.Get("path"), offset, length)
 		if err != nil {
 			writeNodeHTTPError(w, nodeHTTPStatus(err), toNodeRPCError(err))
 			return
