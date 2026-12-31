@@ -25,6 +25,9 @@ const (
 	// primaryCacheRevalidateTTL bounds how long a cached file/archive may be
 	// served without comparing its metadata against the origin backend.
 	primaryCacheRevalidateTTL = 60
+	// primaryCacheMetaFlushDelay coalesces the per-file metadata updates made
+	// while auto-caching a directory game into batched meta.json writes.
+	primaryCacheMetaFlushDelay = 200 * time.Millisecond
 )
 
 type primaryCacheFileMeta struct {
@@ -56,20 +59,26 @@ type primaryCacheMeta struct {
 // primaryCacheStore keeps a content-addressed local mirror of primary SMB/S3
 // game files under <data>/primary-cache/<key>/.
 type primaryCacheStore struct {
-	mu         sync.Mutex
-	root       string
-	metas      map[string]*primaryCacheMeta
-	loaded     map[string]bool
-	validated  map[string]int64
-	prefetchMu sync.Mutex
+	mu          sync.Mutex
+	root        string
+	metas       map[string]*primaryCacheMeta
+	loaded      map[string]bool
+	validated   map[string]int64
+	prefetchMu  sync.Mutex
+	rootScanned bool
+	dirty       map[string]bool
+	flushTimer  *time.Timer
+	flushDelay  time.Duration
 }
 
 func newPrimaryCacheStore(root string) *primaryCacheStore {
 	return &primaryCacheStore{
-		root:      root,
-		metas:     map[string]*primaryCacheMeta{},
-		loaded:    map[string]bool{},
-		validated: map[string]int64{},
+		root:       root,
+		metas:      map[string]*primaryCacheMeta{},
+		loaded:     map[string]bool{},
+		validated:  map[string]int64{},
+		dirty:      map[string]bool{},
+		flushDelay: primaryCacheMetaFlushDelay,
 	}
 }
 
@@ -177,6 +186,56 @@ func (c *primaryCacheStore) saveMetaLocked(key string, m *primaryCacheMeta) erro
 	return nil
 }
 
+// markMetaDirtyLocked schedules a coalesced meta.json write instead of
+// rewriting the whole per-game index on every cached file.
+func (c *primaryCacheStore) markMetaDirtyLocked(key string) {
+	if c.dirty == nil {
+		c.dirty = map[string]bool{}
+	}
+	c.dirty[key] = true
+	if c.flushTimer == nil {
+		delay := c.flushDelay
+		if delay <= 0 {
+			delay = primaryCacheMetaFlushDelay
+		}
+		c.flushTimer = time.AfterFunc(delay, c.flushDirtyMetas)
+	}
+}
+
+// flushDirtyMetas persists all pending metadata updates. Callers that need an
+// immediate durable snapshot can invoke flushMetaNow.
+func (c *primaryCacheStore) flushDirtyMetas() {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	c.flushDirtyLocked()
+}
+
+func (c *primaryCacheStore) flushDirtyLocked() {
+	if c.flushTimer != nil {
+		c.flushTimer.Stop()
+		c.flushTimer = nil
+	}
+	if len(c.dirty) == 0 {
+		return
+	}
+	for key := range c.dirty {
+		delete(c.dirty, key)
+		m := c.metas[key]
+		if m == nil {
+			continue
+		}
+		if err := c.saveMetaLocked(key, m); err != nil {
+			log.Printf("primary cache save meta %s: %v", key, err)
+		}
+	}
+}
+
+func (c *primaryCacheStore) flushMetaNow() {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	c.flushDirtyLocked()
+}
+
 func (c *primaryCacheStore) recalcMetaLocked(m *primaryCacheMeta) {
 	var total int64
 	for _, f := range m.Files {
@@ -205,10 +264,13 @@ func (c *primaryCacheStore) allMetasLocked() []*primaryCacheMeta {
 	for k := range c.metas {
 		keys[k] = true
 	}
-	if entries, err := os.ReadDir(c.root); err == nil {
-		for _, e := range entries {
-			if e.IsDir() && !strings.HasPrefix(e.Name(), ".") {
-				keys[e.Name()] = true
+	if !c.rootScanned {
+		if entries, err := os.ReadDir(c.root); err == nil {
+			c.rootScanned = true
+			for _, e := range entries {
+				if e.IsDir() && !strings.HasPrefix(e.Name(), ".") {
+					keys[e.Name()] = true
+				}
 			}
 		}
 	}
@@ -235,6 +297,7 @@ func (c *primaryCacheStore) removeDirLocked(key string) {
 	delete(c.metas, key)
 	delete(c.loaded, key)
 	delete(c.validated, key)
+	delete(c.dirty, key)
 }
 
 // enforceLimitLocked evicts unpinned cache entries (or, for the entry currently
@@ -243,16 +306,14 @@ func (c *primaryCacheStore) enforceLimitLocked(maxBytes int64, keepKey string) {
 	if maxBytes <= 0 {
 		return
 	}
-	unpinnedBytes := func() int64 {
-		var total int64
-		for _, m := range c.allMetasLocked() {
-			if !m.Pinned {
-				total += m.TotalBytes
-			}
+	_ = c.allMetasLocked()
+	var unpinned int64
+	for _, m := range c.metas {
+		if m != nil && !m.Pinned {
+			unpinned += m.TotalBytes
 		}
-		return total
 	}
-	for unpinnedBytes() > maxBytes {
+	for unpinned > maxBytes {
 		var candidateKey string
 		var candidate *primaryCacheMeta
 		for k, m := range c.metas {
@@ -278,12 +339,17 @@ func (c *primaryCacheStore) enforceLimitLocked(maxBytes int64, keepKey string) {
 			if !first {
 				_ = os.Remove(c.filePath(candidateKey, oldestRel))
 				delete(candidate.Files, oldestRel)
+				if oldest.Size > 0 {
+					unpinned -= oldest.Size
+				}
 				c.recalcMetaLocked(candidate)
-				_ = c.saveMetaLocked(candidateKey, candidate)
+				c.markMetaDirtyLocked(candidateKey)
 				continue
 			}
 		}
+		removed := candidate.TotalBytes
 		c.removeDirLocked(candidateKey)
+		unpinned -= removed
 	}
 }
 
@@ -406,7 +472,7 @@ func (c *primaryCacheStore) cachedFile(key, rel string) (path string, fm primary
 		if mm := c.loadMetaLocked(key); mm != nil {
 			delete(mm.Files, clean)
 			c.recalcMetaLocked(mm)
-			_ = c.saveMetaLocked(key, mm)
+			c.markMetaDirtyLocked(key)
 		}
 		c.mu.Unlock()
 		return "", primaryCacheFileMeta{}, false
@@ -477,13 +543,13 @@ func (a *App) primaryCachePutFile(g Game, key, rel string, data []byte, info gam
 	}
 	c.touchMetaLocked(m, key, g)
 	c.recalcMetaLocked(m)
+	c.loaded[key] = true
+	c.metas[key] = m
 	if c.validated == nil {
 		c.validated = map[string]int64{}
 	}
 	c.validated[key] = ts
-	if err := c.saveMetaLocked(key, m); err != nil {
-		log.Printf("primary cache save meta %s: %v", key, err)
-	}
+	c.markMetaDirtyLocked(key)
 	c.enforceLimitLocked(max, key)
 }
 
@@ -553,13 +619,13 @@ func (c *primaryCacheStore) commitFileTemp(key string, g Game, rel, tmpPath stri
 	}
 	c.touchMetaLocked(m, key, g)
 	c.recalcMetaLocked(m)
+	c.loaded[key] = true
+	c.metas[key] = m
 	if c.validated == nil {
 		c.validated = map[string]int64{}
 	}
 	c.validated[key] = ts
-	if err := c.saveMetaLocked(key, m); err != nil {
-		return err
-	}
+	c.markMetaDirtyLocked(key)
 	if !pinned {
 		c.enforceLimitLocked(maxBytes, key)
 	}
@@ -586,13 +652,13 @@ func (c *primaryCacheStore) commitArchive(g Game, key, tmpPath string, info game
 	}
 	c.touchMetaLocked(m, key, g)
 	c.recalcMetaLocked(m)
+	c.loaded[key] = true
+	c.metas[key] = m
 	if c.validated == nil {
 		c.validated = map[string]int64{}
 	}
 	c.validated[key] = ts
-	if err := c.saveMetaLocked(key, m); err != nil {
-		return err
-	}
+	c.markMetaDirtyLocked(key)
 	if !pinned {
 		c.enforceLimitLocked(maxBytes, key)
 	}

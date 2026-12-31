@@ -290,6 +290,47 @@ func TestPrimaryCacheLimitSkipsOversizeAndEvictsOldest(t *testing.T) {
 	}
 }
 
+func TestPrimaryCacheBatchesMetadataAndPersistsAllFiles(t *testing.T) {
+	env := newTestEnv(t)
+	env.setupAndRegister()
+	setPrimaryCacheSettingsForTest(t, env, true, 0)
+	c := env.app.primaryCache
+	if err := os.MkdirAll(c.root, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	g := Game{ID: 301, Key: "batch", Name: "Batch", StorageKind: storageKindS3(), BackendID: 1, RootPath: "s3://b/batch"}
+	key := cKeyForTest(t, env, g, "batch")
+	for i := 0; i < 20; i++ {
+		rel := "files/f" + jsonNumber(int64(i)) + ".txt"
+		data := []byte("payload")
+		if err := c.commitFileTemp(key, g, rel, writeTempTestFile(t, c.root, data), int64(len(data)), gameFileInfo{Size: int64(len(data))}, 0, false); err != nil {
+			t.Fatalf("commit %d: %v", i, err)
+		}
+	}
+	c.flushMetaNow()
+	c.mu.Lock()
+	raw, err := os.ReadFile(c.metaPath(key))
+	c.mu.Unlock()
+	if err != nil {
+		t.Fatal(err)
+	}
+	var meta primaryCacheMeta
+	if err := json.Unmarshal(raw, &meta); err != nil {
+		t.Fatal(err)
+	}
+	if len(meta.Files) != 20 || meta.TotalBytes != 20*int64(len("payload")) {
+		t.Fatalf("persisted meta files=%d total=%d", len(meta.Files), meta.TotalBytes)
+	}
+	// A fresh store loads all batched entries from disk.
+	reloaded := newPrimaryCacheStore(c.root)
+	reloaded.mu.Lock()
+	m := reloaded.loadMetaLocked(key)
+	reloaded.mu.Unlock()
+	if m == nil || len(m.Files) != 20 || m.TotalBytes != meta.TotalBytes {
+		t.Fatalf("reloaded meta = %+v", m)
+	}
+}
+
 func TestPrimaryCacheRevalidatesSourceAndRefreshClearsCache(t *testing.T) {
 	env := newTestEnv(t)
 	env.setupAndRegister()
