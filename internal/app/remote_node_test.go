@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"net/http"
@@ -451,6 +452,41 @@ func TestRemoteNodeAssetMemoryCacheAndCoalescing(t *testing.T) {
 		t.Fatalf("cached remote asset status=%d body=%s", res.StatusCode, body)
 	} else {
 		res.Body.Close()
+	}
+}
+
+func TestRemoteNodeReadFileStreamsRawBytes(t *testing.T) {
+	for _, mode := range []string{"forward", "reverse"} {
+		t.Run(mode, func(t *testing.T) {
+			s := newRemoteTestSetup(t, mode, "auto")
+			target, err := s.env.app.resolveRemoteTarget(s.backend)
+			if err != nil {
+				t.Fatal(err)
+			}
+			client, err := target.client(s.env.app)
+			if err != nil {
+				t.Fatal(err)
+			}
+			ctx := context.Background()
+			root := target.rootName()
+			data, err := client.ReadFile(ctx, root, "FixtureGame/package.json", 0)
+			if err != nil {
+				t.Fatalf("ReadFile: %v", err)
+			}
+			if !strings.Contains(string(data), "fixture") {
+				t.Fatalf("unexpected data: %q", data)
+			}
+			trunc, err := client.ReadFile(ctx, root, "FixtureGame/www/js/plugin.js", 7)
+			if err != nil {
+				t.Fatalf("truncated ReadFile: %v", err)
+			}
+			if string(trunc) != "console" {
+				t.Fatalf("truncated ReadFile = %q, want %q", trunc, "console")
+			}
+			if _, err := client.ReadFile(ctx, root, "FixtureGame/no-such-file", 0); !errors.Is(err, errGameFileNotFound) {
+				t.Fatalf("missing ReadFile err = %v, want not found", err)
+			}
+		})
 	}
 }
 

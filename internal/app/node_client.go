@@ -241,18 +241,27 @@ func (c *httpNodeClient) Stat(ctx context.Context, root, path string) (gameFileI
 	return gameFileInfo{Size: out.Size, ModTime: time.Unix(0, out.ModTime), ETag: out.ETag}, nil
 }
 
-func (c *httpNodeClient) ReadFile(ctx context.Context, root, path string, limit int64) ([]byte, error) {
-	q := url.Values{}
-	q.Set("root", root)
-	q.Set("path", path)
-	if limit > 0 {
-		q.Set("limit", strconv.FormatInt(limit, 10))
+// readNodeStreamFile reads up to limit bytes from an opened node stream and
+// closes it. Node reads use the raw streaming endpoint instead of the legacy
+// JSON/base64 fs.read RPC so large files avoid 33% encoding overhead.
+func readNodeStreamFile(rc io.ReadCloser, limit int64) ([]byte, error) {
+	defer rc.Close()
+	if limit <= 0 {
+		limit = defaultGameReadLimit
 	}
-	var out nodeproto.ReadResult
-	if err := c.callJSON(ctx, http.MethodGet, "/v1/fs/read", q, nil, &out); err != nil {
+	data, err := io.ReadAll(io.LimitReader(rc, limit))
+	if err != nil {
 		return nil, nodeStorageErr(err)
 	}
-	return out.Data, nil
+	return data, nil
+}
+
+func (c *httpNodeClient) ReadFile(ctx context.Context, root, path string, limit int64) ([]byte, error) {
+	rc, _, err := c.Open(ctx, root, path, 0, -1)
+	if err != nil {
+		return nil, err
+	}
+	return readNodeStreamFile(rc, limit)
 }
 
 func (c *httpNodeClient) Open(ctx context.Context, root, path string, offset, length int64) (io.ReadCloser, gameFileInfo, error) {
@@ -378,11 +387,11 @@ func (w *wsNodeClient) Stat(ctx context.Context, root, path string) (gameFileInf
 }
 
 func (w *wsNodeClient) ReadFile(ctx context.Context, root, path string, limit int64) ([]byte, error) {
-	var out nodeproto.ReadResult
-	if err := w.c.Call(ctx, nodeproto.MethodRead, nodeproto.ReadParams{Root: root, Path: path, Limit: limit}, &out); err != nil {
-		return nil, nodeStorageErr(err)
+	rc, _, err := w.Open(ctx, root, path, 0, -1)
+	if err != nil {
+		return nil, err
 	}
-	return out.Data, nil
+	return readNodeStreamFile(rc, limit)
 }
 
 func (w *wsNodeClient) Open(ctx context.Context, root, path string, offset, length int64) (io.ReadCloser, gameFileInfo, error) {
