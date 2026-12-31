@@ -1419,7 +1419,7 @@ func (w *Writer) AddPrepared(p PreparedEntry) error {
 	}
 	w.seen[p.Name] = true
 	start := w.off
-	if p.Size > 0 && !w.streaming {
+	if p.Size > 0 {
 		if target, dup, err := w.findDuplicateData(p.Size, p.CRC32, p.Data); err != nil {
 			return err
 		} else if dup {
@@ -1453,9 +1453,7 @@ func (w *Writer) AddPrepared(p PreparedEntry) error {
 	}
 	w.off += int64(n)
 	compSize := int64(len(out))
-	if !w.streaming {
-		w.registerDedupTarget(p.Size, p.CRC32, packDedupTarget{offset: start, method: method, compSize: compSize, chunkSize: chunkSize, chunks: chunks})
-	}
+	w.registerDedupTargetData(p.Size, p.CRC32, packDedupTarget{offset: start, method: method, compSize: compSize, chunkSize: chunkSize, chunks: chunks}, p.Data)
 	w.recordEntry(p.Name, p.ModTime, method, start, compSize, p.Size, p.CRC32, chunkSize, chunks)
 	return nil
 }
@@ -1690,6 +1688,17 @@ func (w *Writer) registerDedupTarget(size int64, crc uint32, t packDedupTarget) 
 	w.dedupMu.Unlock()
 }
 
+func (w *Writer) registerDedupTargetData(size int64, crc uint32, t packDedupTarget, data []byte) {
+	if w.streaming {
+		// Forward-only stream outputs cannot read back earlier entries to
+		// compute a digest later, so record it from the in-memory entry data
+		// when the target is committed.
+		t.digest = sha256.Sum256(data)
+		t.digestSet = true
+	}
+	w.registerDedupTarget(size, crc, t)
+}
+
 func (w *Writer) hasCommittedDedupKey(size int64, crc uint32) bool {
 	if size <= 0 {
 		return false
@@ -1772,13 +1781,11 @@ func (w *Writer) Add(name string, modTime time.Time, size int64, r io.Reader) er
 			return fmt.Errorf("条目大小不一致：%s（声明 %d，实际 %d）", name, size, len(data))
 		}
 		crc := crc32.ChecksumIEEE(data)
-		if !w.streaming {
-			if target, dup, err := w.findDuplicateData(size, crc, data); err != nil {
-				return err
-			} else if dup {
-				w.recordEntry(name, modTime, target.method, target.offset, target.compSize, size, crc, target.chunkSize, target.chunks)
-				return nil
-			}
+		if target, dup, err := w.findDuplicateData(size, crc, data); err != nil {
+			return err
+		} else if dup {
+			w.recordEntry(name, modTime, target.method, target.offset, target.compSize, size, crc, target.chunkSize, target.chunks)
+			return nil
 		}
 		method, out, chunkSize, chunks := w.compressData(w.enc, name, data)
 		if method == MethodStore {
@@ -1794,9 +1801,7 @@ func (w *Writer) Add(name string, modTime time.Time, size int64, r io.Reader) er
 		}
 		w.off += int64(n)
 		compSize := int64(len(out))
-		if !w.streaming {
-			w.registerDedupTarget(size, crc, packDedupTarget{offset: start, method: method, compSize: compSize, chunkSize: chunkSize, chunks: chunks})
-		}
+		w.registerDedupTargetData(size, crc, packDedupTarget{offset: start, method: method, compSize: compSize, chunkSize: chunkSize, chunks: chunks}, data)
 		w.recordEntry(name, modTime, method, start, compSize, size, crc, chunkSize, chunks)
 		return nil
 	}

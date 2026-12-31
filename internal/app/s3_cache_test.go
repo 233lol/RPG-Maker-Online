@@ -386,3 +386,39 @@ func TestS3ConcurrentStatAndReadCoalescing(t *testing.T) {
 		t.Fatalf("concurrent ReadFile requests=%d, want 2 (one HEAD + one GET)", got)
 	}
 }
+
+func TestS3ListPopulatesMetadataCache(t *testing.T) {
+	fake, fs := newTestS3FS(t)
+	ctx := context.Background()
+	key := "rmo/cache/js/app.js"
+	content := []byte("console.log('listed');")
+	fake.put(key, content)
+
+	entries, err := fs.List(ctx, "js")
+	if err != nil || len(entries) != 1 {
+		t.Fatalf("List = %+v err=%v", entries, err)
+	}
+	if entries[0].Name != "app.js" || entries[0].Size != int64(len(content)) || entries[0].ETag == "" || entries[0].ModTime.IsZero() {
+		t.Fatalf("listed entry missing metadata: %+v", entries[0])
+	}
+	// Stat and Open should reuse the listing metadata instead of issuing HEAD.
+	info, err := fs.Stat(ctx, "js/app.js")
+	if err != nil || info.Size != int64(len(content)) || info.ETag != entries[0].ETag {
+		t.Fatalf("Stat after List = %+v err=%v", info, err)
+	}
+	rc, openInfo, err := fs.Open(ctx, "js/app.js", 0, -1)
+	if err != nil || openInfo.Size != int64(len(content)) {
+		t.Fatalf("Open after List = %+v err=%v", openInfo, err)
+	}
+	data, readErr := io.ReadAll(rc)
+	_ = rc.Close()
+	if readErr != nil || !bytes.Equal(data, content) {
+		t.Fatalf("Open data = %q err=%v", data, readErr)
+	}
+	if got := fake.keyMethodCount(key, http.MethodHead); got != 0 {
+		t.Fatalf("list+stat+open issued %d HEAD requests, want 0", got)
+	}
+	if got := fake.keyMethodCount(key, http.MethodGet); got != 1 {
+		t.Fatalf("list+open issued %d GET requests, want 1", got)
+	}
+}

@@ -307,7 +307,10 @@ func (s *s3Service) ListDelimited(ctx context.Context, bucket, prefix string) ([
 				continue
 			}
 			seen[rest] = true
-			out = append(out, gameDirEntry{Name: rest, IsDir: false, Size: aws.ToInt64(obj.Size)})
+			out = append(out, gameDirEntry{
+				Name: rest, IsDir: false, Size: aws.ToInt64(obj.Size),
+				ModTime: aws.ToTime(obj.LastModified), ETag: normalizeETag(aws.ToString(obj.ETag)),
+			})
 		}
 		if !aws.ToBool(res.IsTruncated) || res.NextContinuationToken == nil {
 			break
@@ -629,6 +632,22 @@ func (s *s3GameFS) ReadFile(ctx context.Context, rel string, limit int64) ([]byt
 	return data, nil
 }
 
+func (s *s3GameFS) cacheListedMeta(clean string, entries []gameDirEntry) {
+	for _, e := range entries {
+		if e.IsDir {
+			continue
+		}
+		if e.ETag == "" && e.ModTime.IsZero() {
+			continue
+		}
+		rel := joinGameRel(clean, e.Name)
+		if rel == "" {
+			continue
+		}
+		s.svc.meta.Put(s.fileCacheKey(rel), s3ObjectMeta{Size: e.Size, ETag: e.ETag, ModTime: e.ModTime}, 0)
+	}
+}
+
 func (s *s3GameFS) List(ctx context.Context, rel string) ([]gameDirEntry, error) {
 	clean, ok := cleanGameRel(rel)
 	if !ok {
@@ -639,6 +658,7 @@ func (s *s3GameFS) List(ctx context.Context, rel string) ([]gameDirEntry, error)
 		if len(cached) == 0 {
 			return nil, errGameFileNotFound
 		}
+		s.cacheListedMeta(clean, cached)
 		out := make([]gameDirEntry, len(cached))
 		copy(out, cached)
 		return out, nil
@@ -668,6 +688,7 @@ func (s *s3GameFS) List(ctx context.Context, rel string) ([]gameDirEntry, error)
 	if len(entries) == 0 {
 		return nil, errGameFileNotFound
 	}
+	s.cacheListedMeta(clean, entries)
 	out := make([]gameDirEntry, len(entries))
 	copy(out, entries)
 	return out, nil

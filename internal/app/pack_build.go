@@ -576,6 +576,7 @@ func addPackItemsConcurrent(ctx context.Context, w *packWriter, items []packPipe
 					cancel()
 					break
 				}
+				rc = wrapPackReadAhead(rc, it.size)
 				var addErr error
 				if it.size >= 0 {
 					addErr = w.Add(it.name, it.modTime, it.size, rc)

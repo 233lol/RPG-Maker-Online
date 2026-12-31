@@ -283,3 +283,27 @@ func TestPackFSConcurrentAndDiskSpace(t *testing.T) {
 		t.Fatalf("ensureDiskSpace failed when free space is unknown: %v", err)
 	}
 }
+
+func TestFetchPackFSFileUsesListedSizeWithoutExtraStat(t *testing.T) {
+	ctx := context.Background()
+	gfs := &scriptedGameFS{
+		statErr: errors.New("stat should not be called"),
+		files:   map[string]string{"a": "12345"},
+	}
+	res := fetchPackFSFile(ctx, gfs, packFSFile{rel: "a", name: "a", size: 5, sizeKnown: true}, 0, 100)
+	if res.err != nil || res.big || string(res.data) != "12345" {
+		t.Fatalf("known-size fetch = %+v", res)
+	}
+
+	// A listed oversized file is classified as big without opening it during
+	// prefetch; the writer streams it in order later.
+	bigGfs := &scriptedGameFS{
+		statErr: errors.New("stat should not be called"),
+		openErr: errors.New("open should not be called"),
+		files:   map[string]string{"b": strings.Repeat("x", 10)},
+	}
+	bigRes := fetchPackFSFile(ctx, bigGfs, packFSFile{rel: "b", name: "b", size: 10, sizeKnown: true}, 0, 5)
+	if bigRes.err != nil || !bigRes.big {
+		t.Fatalf("known-size big prefetch = %+v", bigRes)
+	}
+}

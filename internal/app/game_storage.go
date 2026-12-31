@@ -29,6 +29,9 @@ type gameDirEntry struct {
 	IsDir   bool
 	Size    int64
 	ModTime time.Time
+	// ETag is populated by listings that already include object metadata
+	// (currently S3 ListObjectsV2) so packers can reuse it without a HEAD.
+	ETag string
 }
 
 var (

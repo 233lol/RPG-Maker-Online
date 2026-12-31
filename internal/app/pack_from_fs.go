@@ -318,14 +318,21 @@ func readPackFileBytes(r io.Reader, size int64) ([]byte, error) {
 
 func fetchPackFSFile(ctx context.Context, gfs gameFS, f packFSFile, idx int, maxFile int64) packPrefetchResult {
 	r := packPrefetchResult{idx: idx, rel: f.rel, name: f.name}
-	info, err := gfs.Stat(ctx, f.rel)
-	if err != nil {
-		r.err = err
-		return r
-	}
-	if info.Size > maxFile {
+	if !f.sizeKnown {
+		info, err := gfs.Stat(ctx, f.rel)
+		if err != nil {
+			r.err = err
+			return r
+		}
+		if info.Size > maxFile {
+			r.big = true
+			r.info = info
+			return r
+		}
+	} else if f.size > maxFile {
+		// The directory listing already supplied the size; the writer streams
+		// this entry later, so no Stat/Open is needed during prefetch.
 		r.big = true
-		r.info = info
 		return r
 	}
 	rc, openedInfo, err := gfs.Open(ctx, f.rel, 0, -1)
@@ -484,6 +491,7 @@ func writePrefetchedPackFile(ctx context.Context, gfs gameFS, w *packWriter, f p
 	if err != nil {
 		return err
 	}
+	rc = wrapPackReadAhead(rc, info.Size)
 	addErr := w.Add(f.name, info.ModTime, info.Size, rc)
 	closeErr := rc.Close()
 	if addErr != nil {
