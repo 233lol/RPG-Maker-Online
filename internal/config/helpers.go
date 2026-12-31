@@ -26,6 +26,7 @@ const (
 	DefaultPackPrefetchWorkers = 4
 	DefaultPackPrefetchMaxFile = 8 << 20
 	DefaultPackReadAheadKB     = 256
+	MaxPackCompressMB          = 65536
 
 	BootLazyBytesThreshold = 2 << 20
 
@@ -52,6 +53,7 @@ const (
 	defaultPackPrefetchWorkers   = DefaultPackPrefetchWorkers
 	defaultPackPrefetchMaxFile   = DefaultPackPrefetchMaxFile
 	defaultPackReadAheadKB       = DefaultPackReadAheadKB
+	maxPackCompressMB            = MaxPackCompressMB
 	bootLazyBytesThreshold       = BootLazyBytesThreshold
 	storageMaxValueBytes         = StorageMaxValueBytes
 	storageMaxEntries            = StorageMaxEntries
@@ -156,6 +158,7 @@ func (c Config) LongOperationTimeout() time.Duration  { return c.longOperationTi
 func (c Config) EffectivePackPrefetchWorkers() int    { return c.packPrefetchWorkers() }
 func (c Config) PackPrefetchMaxFile() int64           { return c.packPrefetchMaxFile() }
 func (c Config) PackReadAheadBlockSize() int64        { return c.packReadAheadBlockSize() }
+func (c Config) PackMaxCompressBytes() int64          { return c.packMaxCompressBytes() }
 func (c Config) GameStreamIdleTimeout() time.Duration { return c.gameStreamIdleTimeout() }
 func (c Config) ArchiveUploadTimeout() time.Duration  { return c.archiveUploadTimeout() }
 func (c Config) MaintenanceInterval() time.Duration   { return c.maintenanceInterval() }

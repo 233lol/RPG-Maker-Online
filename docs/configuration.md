@@ -76,6 +76,7 @@
 | `-pack-prefetch-workers` | `RMO_PACK_PREFETCH_WORKERS` | `4` | 转换为 `.rmopk` 时的并发预取/预压缩 worker 数（1–32，适用于本地目录、ZIP 与 S3 目录型游戏） |
 | `-pack-prefetch-max-mb` | `RMO_PACK_PREFETCH_MAX_MB` | `8` | 转换 `.rmopk` 时可并发预取/预压缩的单文件大小上限（MiB）；更大的文件保持顺序流式读取 |
 | `-pack-readahead-kb` | `RMO_PACK_READAHEAD_KB` | `256` | S3 单对象 `.rmopk` 小文件预读对齐块大小（KiB，16–4096） |
+| `-pack-max-compress-mb` | `RMO_PACK_MAX_COMPRESS_MB` | `0` | 转换 `.rmopk` 时允许尝试压缩的单文件大小上限（MiB，0 使用内置默认：`auto` 16、`all` 64；1–65536 覆盖）。超过上限的文件保持 store；预压缩媒体和加密资源仍直接 store |
 | `-backup-hours` | `RMO_BACKUP_HOURS` | `24` | 自动数据库备份间隔小时数，`0` 关闭 |
 | `-backup-keep` | `RMO_BACKUP_KEEP` | `7` | 保留的自动备份份数（超出时删除最旧的自动备份） |
 | `-login-max-fails` | `RMO_LOGIN_MAX_FAILS` | `10` | 同一来源 IP 连续登录失败多少次后临时锁定（`0` 关闭限流） |

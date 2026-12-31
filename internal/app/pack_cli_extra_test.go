@@ -134,6 +134,8 @@ func TestPackCLIHelpersAndEdgeCommands(t *testing.T) {
 	for _, args := range [][]string{
 		{}, {"-bogus"}, {"verify"}, {"info"}, {"info", "a", "b"}, {"list"},
 		{"extract", "only-one"}, {"repack"},
+		{"-src", gameDir, "-max-compress-mb", "65537"},
+		{"-src", gameDir, "-max-compress-mb", "-1"},
 	} {
 		if code := runPackCLI(args); code != 2 {
 			t.Errorf("runPackCLI(%v) = %d, want 2", args, code)

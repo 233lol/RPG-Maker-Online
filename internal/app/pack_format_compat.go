@@ -1,6 +1,9 @@
 package app
 
-import "rpgmaker-online/internal/packfmt"
+import (
+	"rpgmaker-online/internal/config"
+	"rpgmaker-online/internal/packfmt"
+)
 
 // Compatibility aliases for the pack format types, constants and helpers that
 // now live in internal/packfmt. Keeping these aliases lets the runtime pack
@@ -29,6 +32,7 @@ const (
 	packMaxEntries         = packfmt.MaxEntries
 	packMaxNameBytes       = packfmt.MaxNameBytes
 	packMaxDictionaryBytes = packfmt.MaxDictionaryBytes
+	maxPackCompressMB      = config.MaxPackCompressMB
 )
 
 var (

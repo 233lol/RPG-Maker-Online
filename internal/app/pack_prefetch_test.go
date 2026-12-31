@@ -44,6 +44,15 @@ func TestPackPrefetchConfig(t *testing.T) {
 	if got := (Config{PackReadAheadKB: 9999}).PackReadAheadBlockSize(); got != 4096<<10 {
 		t.Fatalf("clamped high readahead = %d", got)
 	}
+	if got := (Config{}).PackMaxCompressBytes(); got != 0 {
+		t.Fatalf("default max compress = %d", got)
+	}
+	if got := (Config{PackMaxCompressMB: 256}).PackMaxCompressBytes(); got != 256<<20 {
+		t.Fatalf("configured max compress = %d", got)
+	}
+	if got := (Config{PackMaxCompressMB: 1 << 20}).PackMaxCompressBytes(); got != int64(maxPackCompressMB)<<20 {
+		t.Fatalf("clamped max compress = %d", got)
+	}
 }
 
 type blockingPrefetchFS struct {

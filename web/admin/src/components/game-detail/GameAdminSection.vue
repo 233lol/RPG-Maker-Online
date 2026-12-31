@@ -41,6 +41,7 @@ const packCompress = ref<"auto" | "none" | "all">("auto");
 const packChunkKB = ref(0);
 const packLevel = ref(0);
 const packDictLevel = ref(0);
+const packMaxCompressMB = ref(0);
 const packSourceId = ref(0);
 const downloadVisible = ref(false);
 const downloadFormat = ref<"zip" | "rmopk">("zip");
@@ -49,6 +50,7 @@ const downloadCompress = ref<"auto" | "none" | "all">("auto");
 const downloadChunkKB = ref(0);
 const downloadLevel = ref(0);
 const downloadDictLevel = ref(0);
+const downloadMaxCompressMB = ref(0);
 const storageChecking = ref(false);
 const storageCheck = ref<StorageCheck | null>(null);
 const sources = ref<GameSourceView[]>([]);
@@ -519,11 +521,12 @@ async function startPack() {
   }
   packStarting.value = true;
   try {
-    const body: { compress: string; chunk_kb: number; level: number; dict_level: number; source_id?: number } = {
+    const body: { compress: string; chunk_kb: number; level: number; dict_level: number; max_compress_mb: number; source_id?: number } = {
       compress: packCompress.value,
       chunk_kb: packChunkKB.value,
       level: packLevel.value,
       dict_level: packDictLevel.value,
+      max_compress_mb: packMaxCompressMB.value,
     };
     if (isPack.value) body.source_id = packSourceId.value;
     const res = await api<{ job: PackJob }>(`/admin/games/${props.id}/pack`, {
@@ -662,6 +665,7 @@ function openDownload() {
   downloadChunkKB.value = 0;
   downloadLevel.value = 0;
   downloadDictLevel.value = 0;
+  downloadMaxCompressMB.value = 0;
   downloadVisible.value = true;
 }
 
@@ -675,6 +679,7 @@ function startDownload() {
     params.set("chunk_kb", String(downloadChunkKB.value));
     params.set("level", String(downloadLevel.value));
     params.set("dict_level", String(downloadDictLevel.value));
+    params.set("max_compress_mb", String(downloadMaxCompressMB.value));
   }
   const link = document.createElement("a");
   link.href = `/api/v1/admin/games/${props.id}/download?${params.toString()}`;
@@ -1174,6 +1179,8 @@ watch(
       <el-input-number v-model="packLevel" :min="0" :max="22" size="small" :disabled="packActive" />
       <span>{{ t("字典级别") }}</span>
       <el-input-number v-model="packDictLevel" :min="0" :max="22" size="small" :disabled="packActive" />
+      <span>{{ t("最大压缩文件 (MiB)") }}</span>
+      <el-input-number v-model="packMaxCompressMB" :min="0" :max="65536" size="small" :disabled="packActive" />
       <template v-if="isPack">
         <span>{{ t("重新打包来源") }}</span>
         <el-select v-model="packSourceId" size="small" :disabled="packActive || packSourceOptions.length === 0" style="min-width: 240px">
@@ -1596,7 +1603,7 @@ watch(
         <template v-if="isArchive">
           <el-checkbox v-model="downloadRawArchive">{{ t("直接下载原始压缩包（不重新打包）") }}</el-checkbox>
           <p v-if="downloadRawArchive" class="download-hint">
-            {{ t("将直接流式发送当前压缩包/归档文件，忽略格式、压缩模式、分块大小、压缩级别与字典级别选项。") }}
+            {{ t("将直接流式发送当前压缩包/归档文件，忽略格式、压缩模式、分块大小、压缩级别、字典级别与最大压缩文件大小选项。") }}
           </p>
         </template>
         <template v-if="downloadFormat === 'rmopk' && !(isArchive && downloadRawArchive)">
@@ -1616,6 +1623,9 @@ watch(
             </el-form-item>
             <el-form-item :label="t('字典级别')">
               <el-input-number v-model="downloadDictLevel" :min="0" :max="22" style="width: 100%" />
+            </el-form-item>
+            <el-form-item :label="t('最大压缩文件 (MiB)')">
+              <el-input-number v-model="downloadMaxCompressMB" :min="0" :max="65536" style="width: 100%" />
             </el-form-item>
           </div>
         </template>

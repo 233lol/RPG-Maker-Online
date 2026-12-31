@@ -384,6 +384,7 @@ func (a *App) runRemotePackJob(job *packJob, g Game, admin User, ip, buildPath s
 	req := nodeproto.PackRequest{
 		Root: root, Path: rel, Compress: writeOpts.Compress,
 		ChunkKB: chunkKB, Level: writeOpts.Level, DictLevel: writeOpts.DictLevel, Mode: mode,
+		MaxCompressMB:   int(writeOpts.MaxCompressBytes >> 20),
 		PrefetchWorkers: a.cfg.EffectivePackPrefetchWorkers(),
 		PrefetchMaxKB:   int(a.cfg.PackPrefetchMaxFile() >> 10),
 	}

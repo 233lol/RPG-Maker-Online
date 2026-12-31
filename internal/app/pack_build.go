@@ -52,6 +52,16 @@ type packBuildOptions struct {
 	Target            *packOutputTarget
 }
 
+// resolvePackMaxCompressBytes returns the effective compression size cap for
+// a pack operation: an explicit per-request MiB value wins, otherwise the
+// server default is used (0 keeps the packfmt per-mode defaults).
+func resolvePackMaxCompressBytes(cfg Config, requestedMB int) int64 {
+	if requestedMB > 0 {
+		return int64(requestedMB) << 20
+	}
+	return cfg.PackMaxCompressBytes()
+}
+
 func skipPackDirSegment(name string) bool {
 	low := strings.ToLower(strings.TrimSpace(name))
 	if low == "" || strings.HasPrefix(low, ".") {

@@ -2800,7 +2800,7 @@
     },
     "/api/v1/admin/games/{id}/download": {
       "get": {
-        "description": "下载游戏内容（zip 或 `.rmopk`；`format` 查询参数）（需要管理员）",
+        "description": "下载游戏内容（zip 或 `.rmopk`；`format` 查询参数，`.rmopk` 支持 `compress`、`chunk_kb`、`level`、`dict_level`、`max_compress_mb`）（需要管理员）",
         "operationId": "getApiV1AdminGamesIdDownload",
         "parameters": [
           {
@@ -2837,7 +2837,7 @@
             "bearerAuth": []
           }
         ],
-        "summary": "下载游戏内容（zip 或 `.rmopk`；`format` 查询参数）",
+        "summary": "下载游戏内容（zip 或 `.rmopk`；`format` 查询参数，`.rmopk` 支持 `compress`、`chunk_kb`、`level`、`dict_level`、`max_compress_mb`）",
         "tags": [
           "管理端：游戏、扫描与任务"
         ]
@@ -3386,7 +3386,7 @@
         ]
       },
       "post": {
-        "description": "启动 `.rmopk` 转换（`compress`、`chunk_kb`、`level`、`dict_level`、`source_id`）（需要管理员）",
+        "description": "启动 `.rmopk` 转换（`compress`、`chunk_kb`、`level`、`dict_level`、`max_compress_mb`、`source_id`）（需要管理员）",
         "operationId": "postApiV1AdminGamesIdPack",
         "parameters": [
           {
@@ -3429,7 +3429,7 @@
             "bearerAuth": []
           }
         ],
-        "summary": "启动 `.rmopk` 转换（`compress`、`chunk_kb`、`level`、`dict_level`、`source_id`）",
+        "summary": "启动 `.rmopk` 转换（`compress`、`chunk_kb`、`level`、`dict_level`、`max_compress_mb`、`source_id`）",
         "tags": [
           "管理端：游戏、扫描与任务"
         ]

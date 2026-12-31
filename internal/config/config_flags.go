@@ -333,6 +333,7 @@ func registerConfigFlags(cf *configFlags, cfg *Config, roots, trustedProxiesRaw 
 	cf.IntVar(&cfg.PackPrefetchWorkers, "pack-prefetch-workers", "RMO_PACK_PREFETCH_WORKERS", defaultPackPrefetchWorkers, "concurrent prefetch workers when packing S3 directory games (1-32)")
 	cf.IntVar(&cfg.PackPrefetchMaxMB, "pack-prefetch-max-mb", "RMO_PACK_PREFETCH_MAX_MB", defaultPackPrefetchMaxFile>>20, "maximum file size in MiB prefetched in parallel when packing S3 directory games; larger files stream sequentially")
 	cf.IntVar(&cfg.PackReadAheadKB, "pack-readahead-kb", "RMO_PACK_READAHEAD_KB", defaultPackReadAheadKB, "S3 pack small-file read-ahead block size in KiB (16-4096)")
+	cf.NonNegIntVar(&cfg.PackMaxCompressMB, "pack-max-compress-mb", "RMO_PACK_MAX_COMPRESS_MB", 0, "maximum file size in MiB eligible for compression when packing (0 uses built-in limits: auto 16, all 64)")
 }
 
 func loadConfig() Config {

@@ -108,6 +108,7 @@ type Config struct {
 	PackPrefetchWorkers          int
 	PackPrefetchMaxMB            int
 	PackReadAheadKB              int
+	PackMaxCompressMB            int
 }
 
 func (c Config) s3Configured() bool {
@@ -241,6 +242,17 @@ func (c Config) packReadAheadBlockSize() int64 {
 		kb = 4096
 	}
 	return int64(kb) << 10
+}
+
+func (c Config) packMaxCompressBytes() int64 {
+	mb := c.PackMaxCompressMB
+	if mb <= 0 {
+		return 0
+	}
+	if mb > maxPackCompressMB {
+		mb = maxPackCompressMB
+	}
+	return int64(mb) << 20
 }
 
 func (c Config) gameStreamIdleTimeout() time.Duration {

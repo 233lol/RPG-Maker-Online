@@ -502,7 +502,7 @@ describe("GameAdminSection", () => {
     await flushPromises();
     expect(mockedApi).toHaveBeenCalledWith("/admin/games/5/pack", {
       method: "POST",
-      body: { compress: "auto", chunk_kb: 0, level: 0, dict_level: 0 },
+      body: { compress: "auto", chunk_kb: 0, level: 0, dict_level: 0, max_compress_mb: 0 },
     });
     expect(wrapper.text()).toContain("转换为压缩包 · 打包中");
     expect(wrapper.text()).toContain("/games/example.rmopk");
@@ -679,7 +679,7 @@ describe("GameAdminSection", () => {
     expect(String(confirm.mock.calls.at(-1)![0])).toContain("/games/example");
     expect(String(confirm.mock.calls.at(-1)![1])).toBe("重新生成压缩包");
     expect(confirm.mock.calls.at(-1)![2]).toMatchObject({ confirmButtonText: "开始重新生成" });
-    expect(postedBody).toEqual({ compress: "auto", chunk_kb: 0, level: 0, dict_level: 0, source_id: 12 });
+    expect(postedBody).toEqual({ compress: "auto", chunk_kb: 0, level: 0, dict_level: 0, max_compress_mb: 0, source_id: 12 });
     expect(wrapper.text()).toContain("重新生成压缩包 · 打包中");
 
     currentPackJob = packJob({ status: "done", rebuild: true, stored_bytes: 2048, finished_at: 1700000010 });

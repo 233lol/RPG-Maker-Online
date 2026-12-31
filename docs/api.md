@@ -202,7 +202,7 @@
 | DELETE | `/api/v1/admin/games/{id}/content/versions/{versionId}` | 删除未锁定的内容版本（需要管理员） |
 | POST | `/api/v1/admin/games/{id}/cover` | 上传自定义封面（multipart 字段 `cover` 或原始图片体，≤2 MB，PNG/JPEG/GIF/WebP）（需要管理员） |
 | DELETE | `/api/v1/admin/games/{id}/cover` | 移除自定义封面（需要管理员） |
-| GET | `/api/v1/admin/games/{id}/download` | 下载游戏内容（zip 或 `.rmopk`；`format` 查询参数）（需要管理员） |
+| GET | `/api/v1/admin/games/{id}/download` | 下载游戏内容（zip 或 `.rmopk`；`format` 查询参数，`.rmopk` 支持 `compress`、`chunk_kb`、`level`、`dict_level`、`max_compress_mb`）（需要管理员） |
 | GET | `/api/v1/admin/games/{id}/events` | 运行诊断日志（`level`、`before_id`、`limit`）（需要管理员） |
 | DELETE | `/api/v1/admin/games/{id}/events` | 清空该游戏运行诊断日志（需要管理员） |
 | GET | `/api/v1/admin/games/{id}/gallery` | 游戏截图画廊列表（需要管理员） |
@@ -213,7 +213,7 @@
 | POST | `/api/v1/admin/games/{id}/health` | 对单个游戏执行存储健康检查（需要管理员） |
 | POST | `/api/v1/admin/games/{id}/import-local-saves` | 把原游戏目录 `save/` 中的桌面存档导入管理员云端存档（需要管理员） |
 | GET | `/api/v1/admin/games/{id}/pack` | 查询 `.rmopk` 转换任务进度（需要管理员） |
-| POST | `/api/v1/admin/games/{id}/pack` | 启动 `.rmopk` 转换（`compress`、`chunk_kb`、`level`、`dict_level`、`source_id`）（需要管理员） |
+| POST | `/api/v1/admin/games/{id}/pack` | 启动 `.rmopk` 转换（`compress`、`chunk_kb`、`level`、`dict_level`、`max_compress_mb`、`source_id`）（需要管理员） |
 | DELETE | `/api/v1/admin/games/{id}/pack` | 取消运行中的打包任务（需要管理员） |
 | GET | `/api/v1/admin/games/{id}/primary-cache` | 查看指定游戏的主缓存状态（需要管理员） |
 | POST | `/api/v1/admin/games/{id}/primary-cache` | 手动固定完整游戏到本地主缓存（需要管理员） |

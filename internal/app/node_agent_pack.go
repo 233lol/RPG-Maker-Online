@@ -298,6 +298,9 @@ func (a *nodeAgent) startPack(req nodeproto.PackRequest) (*nodePackJob, error) {
 	if req.DictLevel < 0 || req.DictLevel > 22 {
 		return nil, nodeproto.Errorf(nodeproto.CodeInvalid, "字典训练级别无效（0 表示最快默认，或 1–22）")
 	}
+	if req.MaxCompressMB < 0 || req.MaxCompressMB > maxPackCompressMB {
+		return nil, nodeproto.Errorf(nodeproto.CodeInvalid, "最大压缩文件大小无效（0 表示默认，或 1–65536 MiB）")
+	}
 	_, root, _, rootErr := a.resolveRoot(req.Root)
 	if rootErr != nil {
 		return nil, rootErr
@@ -339,10 +342,11 @@ func (a *nodeAgent) startPack(req nodeproto.PackRequest) (*nodePackJob, error) {
 	a.jobs[id] = job
 	a.jobsMu.Unlock()
 	writeOpts := packWriteOptions{
-		Compress:  compress,
-		ChunkSize: int64(req.ChunkKB) << 10,
-		Level:     req.Level,
-		DictLevel: req.DictLevel,
+		Compress:         compress,
+		ChunkSize:        int64(req.ChunkKB) << 10,
+		Level:            req.Level,
+		DictLevel:        req.DictLevel,
+		MaxCompressBytes: int64(req.MaxCompressMB) << 20,
 	}
 	workers := req.PrefetchWorkers
 	if workers < 1 {

@@ -232,6 +232,7 @@ export const enExtra: Record<string, string> = {
   "分块大小 (KiB)": "Chunk size (KiB)",
   压缩级别: "Compression level",
   字典级别: "Dictionary training level",
+  "最大压缩文件 (MiB)": "Max compressible file (MiB)",
   取消任务: "Cancel task",
   已取消: "Canceled",
   "确定取消当前打包任务？": "Cancel the current pack task?",
@@ -458,6 +459,8 @@ export const enExtra: Record<string, string> = {
     "The current archive file is streamed as-is; format, compression mode, chunk size and compression level are ignored.",
   "将直接流式发送当前压缩包/归档文件，忽略格式、压缩模式、分块大小、压缩级别与字典级别选项。":
     "The current archive file is streamed as-is; format, compression mode, chunk size, compression level and dictionary level are ignored.",
+  "将直接流式发送当前压缩包/归档文件，忽略格式、压缩模式、分块大小、压缩级别、字典级别与最大压缩文件大小选项。":
+    "The current archive file is streamed as-is; format, compression mode, chunk size, compression level, dictionary level and max compressible file size are ignored.",
   存储源: "Storage sources",
   "这个游戏可以保留多个存储源，并选择其中一个作为当前读取位置；切换不会影响云端存档。":
     "This game can keep multiple storage sources and use one of them as the active read location. Switching does not affect cloud saves.",

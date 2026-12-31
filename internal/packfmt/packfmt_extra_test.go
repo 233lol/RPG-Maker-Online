@@ -605,6 +605,13 @@ func TestChunkHelpersAndHeuristics(t *testing.T) {
 	if w.packMayCompress("a.png", 100) || w.packMayCompress("a.txt", 0) || !w.packMayCompress("a.txt", 100) {
 		t.Fatal("packMayCompress broken")
 	}
+	wMax := &Writer{opts: WriteOptions{Compress: "auto", MaxCompressBytes: 1 << 20}}
+	if !wMax.packMayCompress("a.txt", 1<<20) || wMax.packMayCompress("a.txt", (1<<20)+1) || wMax.packMayCompress("a.png", 100) {
+		t.Fatal("MaxCompressBytes override broken")
+	}
+	if _, err := NewWriter(filepath.Join(t.TempDir(), "neg.rmopk"), WriteOptions{Compress: "auto", MaxCompressBytes: -1}); err == nil {
+		t.Fatal("negative MaxCompressBytes accepted")
+	}
 }
 
 func TestCommitTempRenameFailure(t *testing.T) {

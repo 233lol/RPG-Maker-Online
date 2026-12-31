@@ -659,6 +659,9 @@ type WriteOptions struct {
 	// DictLevel is the zstd level used to train a dictionary (0 = fastest,
 	// otherwise 1..22). It only affects dictionary training, not entry data.
 	DictLevel int
+	// MaxCompressBytes overrides the per-mode compressible entry size limit
+	// when > 0. Zero keeps the built-in limits (auto 16 MiB, all 64 MiB).
+	MaxCompressBytes int64
 }
 
 // DictEncoderLevel maps a dictionary training level (0 = fastest, 1..22) to
@@ -847,8 +850,15 @@ func CompressLimit(mode string) int64 {
 // packMayCompress reports whether an entry is worth probing. Media and
 // encrypted assets are stored directly; other entries are sampled and then
 // checked after compression so incompressible data falls back to store.
+func (w *Writer) compressLimit() int64 {
+	if w.opts.MaxCompressBytes > 0 {
+		return w.opts.MaxCompressBytes
+	}
+	return CompressLimit(w.opts.Compress)
+}
+
 func (w *Writer) packMayCompress(name string, size int64) bool {
-	limit := CompressLimit(w.opts.Compress)
+	limit := w.compressLimit()
 	if limit <= 0 || size <= 0 || size > limit {
 		return false
 	}
@@ -945,6 +955,9 @@ func normalizeWriterOptions(opts WriteOptions) (WriteOptions, error) {
 	opts.ChunkSize = NormalizeChunkSize(opts.ChunkSize)
 	opts.Level = NormalizeLevel(opts.Level)
 	opts.DictLevel = NormalizeLevel(opts.DictLevel)
+	if opts.MaxCompressBytes < 0 {
+		return opts, fmt.Errorf("最大压缩文件大小无效")
+	}
 	if len(opts.Dict) > MaxDictionaryBytes {
 		return opts, fmt.Errorf("压缩字典过大：%d 字节（上限 %d）", len(opts.Dict), MaxDictionaryBytes)
 	}
@@ -1170,12 +1183,13 @@ func (w *Writer) compressDataWith(name string, data []byte, encode func(src, dst
 		if end > size {
 			end = size
 		}
-		comp := encode(data[start:end], nil)
-		if uint64(len(comp)) > 0xffffffff {
+		off := len(out)
+		out = encode(data[start:end], out)
+		compLen := len(out) - off
+		if compLen == 0 || uint64(compLen) > 0xffffffff {
 			return MethodStore, nil, 0, nil
 		}
-		sizes[i] = uint32(len(comp))
-		out = append(out, comp...)
+		sizes[i] = uint32(compLen)
 	}
 	totalCost := int64(len(out)) + int64(len(sizes))*4
 	if CompressionWorthwhile(size, totalCost) {
