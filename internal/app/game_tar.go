@@ -6,6 +6,7 @@ import (
 	"errors"
 	"hash/crc32"
 	"io"
+	"os"
 	"sort"
 	"strconv"
 )
@@ -23,6 +24,9 @@ type tarWindowReader struct {
 	buf      []byte
 	bufStart int64
 	bufEnd   int64
+	// ra is an optional already-open local file used to scan headers with
+	// fewer syscalls and smaller reads than the general range-source path.
+	ra io.ReaderAt
 }
 
 func newTarWindowReader(ctx context.Context, src packSource, size int64) *tarWindowReader {
@@ -40,25 +44,38 @@ func (r *tarWindowReader) fetch(at int64) error {
 	if n > r.chunk {
 		n = r.chunk
 	}
-	rc, err := r.src.OpenRange(r.ctx, at, n)
-	if err != nil {
-		return err
-	}
 	if cap(r.buf) < int(n) {
 		r.buf = make([]byte, n)
 	} else {
 		r.buf = r.buf[:n]
 	}
-	_, readErr := io.ReadFull(rc, r.buf)
-	closeErr := rc.Close()
-	if readErr != nil {
-		if errors.Is(readErr, io.EOF) || errors.Is(readErr, io.ErrUnexpectedEOF) {
+	if r.ra != nil {
+		read, err := r.ra.ReadAt(r.buf, at)
+		if err != nil {
+			if errors.Is(err, io.EOF) || errors.Is(err, io.ErrUnexpectedEOF) {
+				return errPackCorrupt
+			}
+			return err
+		}
+		if int64(read) != n {
 			return errPackCorrupt
 		}
-		return readErr
-	}
-	if closeErr != nil {
-		return closeErr
+	} else {
+		rc, err := r.src.OpenRange(r.ctx, at, n)
+		if err != nil {
+			return err
+		}
+		_, readErr := io.ReadFull(rc, r.buf)
+		closeErr := rc.Close()
+		if readErr != nil {
+			if errors.Is(readErr, io.EOF) || errors.Is(readErr, io.ErrUnexpectedEOF) {
+				return errPackCorrupt
+			}
+			return readErr
+		}
+		if closeErr != nil {
+			return closeErr
+		}
 	}
 	r.bufStart = at
 	r.bufEnd = at + n
@@ -145,8 +162,21 @@ func loadTarIndexUncached(ctx context.Context, src packSource) (*packIndex, erro
 		return nil, errPackFormat
 	}
 	window := newTarWindowReader(ctx, src, meta.Size)
+	if ls, ok := src.(*localPackSource); ok {
+		if f, openErr := os.Open(ls.path); openErr == nil {
+			st, statErr := f.Stat()
+			if statErr == nil && st.Mode().IsRegular() && st.Size() == meta.Size {
+				window.ra = f
+				window.chunk = 16 << 10
+				defer f.Close()
+			} else {
+				f.Close()
+			}
+		}
+	}
 	tr := tar.NewReader(window)
-	entriesByName := map[string]packEntry{}
+	entriesByName := make(map[string]packEntry, 256)
+	var hashBuf []byte
 	for {
 		hdr, err := tr.Next()
 		if err == io.EOF {
@@ -172,7 +202,13 @@ func loadTarIndexUncached(ctx context.Context, src packSource) (*packIndex, erro
 		}
 		// Tar has no per-file CRC; fold archive identity + path + size into the
 		// existing CRC slot so ETags change when the archive is replaced.
-		etagHash := crc32.ChecksumIEEE([]byte(meta.ETag + "|" + clean + "|" + strconv.FormatInt(hdr.Size, 10)))
+		hashBuf = hashBuf[:0]
+		hashBuf = append(hashBuf, meta.ETag...)
+		hashBuf = append(hashBuf, '|')
+		hashBuf = append(hashBuf, clean...)
+		hashBuf = append(hashBuf, '|')
+		hashBuf = strconv.AppendInt(hashBuf, hdr.Size, 10)
+		etagHash := crc32.ChecksumIEEE(hashBuf)
 		entriesByName[clean] = packEntry{
 			Name:     clean,
 			Method:   packMethodStore,

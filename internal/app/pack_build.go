@@ -93,15 +93,20 @@ func skipPackFileSegment(name string) bool {
 // skipped (hidden/junk dirs, desktop saves, cheat settings, node_modules, OS
 // metadata).
 func skipPackArchivePath(p string) bool {
-	segs := strings.Split(p, "/")
-	for i, seg := range segs {
-		if i == len(segs)-1 {
+	start := 0
+	for i := 0; i <= len(p); i++ {
+		if i != len(p) && p[i] != '/' {
+			continue
+		}
+		seg := p[start:i]
+		if i == len(p) {
 			if skipPackFileSegment(seg) {
 				return true
 			}
 		} else if skipPackDirSegment(seg) {
 			return true
 		}
+		start = i + 1
 	}
 	return false
 }

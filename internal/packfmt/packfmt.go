@@ -214,25 +214,26 @@ func ValidName(name string) bool {
 // or a leading "./") into a safe pack entry name. Returns ok=false for paths
 // that must be skipped (absolute paths, traversal, empty).
 func NormalizeEntryName(name string) (string, bool) {
-	name = strings.ReplaceAll(name, "\\", "/")
+	if strings.Contains(name, "\\") {
+		name = strings.ReplaceAll(name, "\\", "/")
+	}
 	name = strings.TrimPrefix(name, "./")
 	if name == "" || strings.HasPrefix(name, "/") || strings.HasSuffix(name, "/") {
 		return "", false
 	}
-	if strings.ContainsRune(name, 0) {
+	if strings.ContainsRune(name, 0) || !utf8.ValidString(name) {
 		return "", false
 	}
-	segs := strings.Split(name, "/")
-	out := make([]string, 0, len(segs))
-	for _, seg := range segs {
+	start := 0
+	for i := 0; i <= len(name); i++ {
+		if i != len(name) && name[i] != '/' {
+			continue
+		}
+		seg := name[start:i]
 		if seg == "" || seg == "." || seg == ".." {
 			return "", false
 		}
-		out = append(out, seg)
-	}
-	name = strings.Join(out, "/")
-	if !utf8.ValidString(name) {
-		return "", false
+		start = i + 1
 	}
 	return name, true
 }
