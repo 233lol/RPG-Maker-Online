@@ -94,11 +94,14 @@ CI 不使用 `actions/cache` 保存游戏目录，每次都用 `--refresh` 重�
 ```bash
 go test -run '^$' -bench . -benchmem ./...   # 或 pnpm run bench
 go test -run '^$' -bench 'BenchmarkExportSavesZip|BenchmarkServeBoot' -benchmem -benchtime=2s ./...
-go test -run '^$' -bench '^BenchmarkPackRealGame$' -benchmem -benchtime=1s .   # 真实规模 pack/tar/目录；夹具在 ./bench-data（可用 RMO_BENCH_DIR 覆盖）
+go test ./internal/app -run '^$' -bench '^BenchmarkPackRealGame$' -benchmem -benchtime=1s   # 真实规模 pack/tar/目录；夹具在 ./bench-data（可用 RMO_BENCH_DIR 覆盖）
+go test ./internal/app -run '^$' -bench 'BenchmarkPack(Build|Read)RealCache' -benchmem -benchtime=1s   # 真实缓存 MV/MZ 游戏打包与资源读取；需要 test-games 缓存
 go test -race ./... -count=1                 # 竞态检测
 ```
 
 `BenchmarkPackRealGame` 会在仓库下 `bench-data/`（gitignore，可用 `RMO_BENCH_DIR` 改到其他磁盘目录，勿用 `/tmp` 内存盘）生成约 560 MiB / 3,054 文件的夹具并复用；`-bench '^BenchmarkPackRealGame$/ColdDisk'` 只跑逐次驱逐页缓存的冷磁盘场景。完整说明与结果见 [`docs/PACK_FORMAT.md`](PACK_FORMAT.md)。
+
+`BenchmarkPackBuildRealCache` / `BenchmarkPackReadRealCache` 直接读取由 `scripts/fetch-test-games.mjs` 缓存的 `test-games/gamedev-the-beginning`（MV）与 `test-games/hitori`（MZ），可用 `RMO_TEST_GAMES_DIR` 指向其他缓存目录；缓存缺失时自动 skip。构建基准区分 `Core` 与 `CLIIncrementalVerify`（含写时增量校验 + 快速结构校验），读取基准对比 `LocalDir` 与 `PackZstdAuto` 的小文件资源读取以及最大资源的流式读取。
 
 示例基线（Linux / i5-12500 / `-benchtime=5x`，用于回归对比，不代表所有机器）：
 

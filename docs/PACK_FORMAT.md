@@ -18,6 +18,7 @@
 | `pack_cli.go` / `pack_verify.go` | `rmo pack` 离线命令与 `verify` 完整性校验 |
 | `game_pack_test.go` / `game_pack_bench_test.go` | 正确性测试与本地性能基准 |
 | `game_pack_real_bench_test.go` | 约 560 MiB / 3,054 文件的磁盘目录真实规模基准（顺序/随机、热缓存/冷磁盘） |
+| `game_pack_real_cache_bench_test.go` | 缓存真实 MV/MZ 游戏的打包（Core / CLIIncrementalVerify）与资源读取（本地目录 vs pack）基准 |
 | `s3_pack_bench_test.go` | 真实 S3（Garage / SeaweedFS）目录 vs 单对象包延迟/请求数基准 |
 | `s3_io_bench_test.go` | 真实 S3 上传/下载 I/O 吞吐基准（含 32MiB 大文件） |
 | `s3_real_bench_test.go` | 真实游戏规模（约 560 MiB / 3,054 文件）S3 上传与读取对比：目录 vs `.tar` vs `.rmopk`（Silo 实测见 4.4） |
