@@ -731,6 +731,35 @@ func (w *Writer) encoderOptions() []zstd.EOption {
 	return zstdEncoderOptionsFor(w.encoderConfig())
 }
 
+// entryEncoderLevel implements the default adaptive strategy: an explicit
+// -level wins, otherwise very large entries trade a little ratio for
+// SpeedFastest throughput while ordinary text/JSON stays at SpeedDefault.
+func (w *Writer) entryEncoderLevel(size int64) zstd.EncoderLevel {
+	if w.opts.Level > 0 {
+		return zstd.EncoderLevelFromZstd(NormalizeLevel(w.opts.Level))
+	}
+	if size >= autoFastLevelBytes {
+		return zstd.SpeedFastest
+	}
+	return zstd.SpeedDefault
+}
+
+func (w *Writer) compressDataAdaptive(enc *zstd.Encoder, name string, data []byte) (byte, []byte, uint32, []uint32) {
+	cfg := w.encoderConfig()
+	level := w.entryEncoderLevel(int64(len(data)))
+	if level == cfg.Level || enc == nil {
+		return w.compressData(enc, name, data)
+	}
+	cfg.Level = level
+	tmp, err := AcquireZstdEncoder(cfg)
+	if err != nil {
+		return w.compressData(enc, name, data)
+	}
+	method, out, chunkSize, chunks := w.compressData(tmp, name, data)
+	ReleaseZstdEncoder(tmp, cfg)
+	return method, out, chunkSize, chunks
+}
+
 func NormalizeChunkSize(size int64) int64 {
 	if size <= 0 {
 		return 0 // auto per entry
@@ -806,6 +835,11 @@ const (
 	// compressSampleSize bounds the content probe used to decide whether
 	// an entry is worth compressing.
 	compressSampleSize = 64 << 10
+
+	// autoFastLevelBytes switches the default auto strategy to zstd's fastest
+	// level for very large entries; small/medium text keeps SpeedDefault for
+	// its better ratio.
+	autoFastLevelBytes = 8 << 20
 
 	// minCompressGain is the minimum absolute saving, and
 	// compressGainDiv requires saving at least 1/20 (5%) of the input.
@@ -925,25 +959,27 @@ type OutputFile interface {
 }
 
 type Writer struct {
-	f             OutputFile
-	TmpPath       string
-	outPath       string
-	direct        bool
-	off           int64
-	opts          WriteOptions
-	dict          []byte
-	enc           *zstd.Encoder
-	chunkEncoders []*zstd.Encoder
-	spool         *os.File
-	spoolPath     string
-	Entries       []Entry
-	seen          map[string]bool
-	dedup         map[packDedupKey][]*packDedupTarget
-	dedupMu       sync.RWMutex
-	dedupKeys     map[packDedupKey]struct{}
-	prepMu        sync.Mutex
-	prepMap       map[packDedupKey]*prepFuture
-	closed        bool
+	f                 OutputFile
+	TmpPath           string
+	outPath           string
+	direct            bool
+	off               int64
+	opts              WriteOptions
+	dict              []byte
+	enc               *zstd.Encoder
+	chunkEncoders     []*zstd.Encoder
+	chunkEncoderLevel zstd.EncoderLevel
+	chunkEncoderIsSet bool
+	spool             *os.File
+	spoolPath         string
+	Entries           []Entry
+	seen              map[string]bool
+	dedup             map[packDedupKey][]*packDedupTarget
+	dedupMu           sync.RWMutex
+	dedupKeys         map[packDedupKey]struct{}
+	prepMu            sync.Mutex
+	prepMap           map[packDedupKey]*prepFuture
+	closed            bool
 	// streaming disables random-access features (dedup verification) and
 	// defers the final header bytes to FinalHeader instead of WriteAt(0).
 	streaming   bool
@@ -1187,32 +1223,44 @@ func chunkEncodeWorkerCount() int {
 	return workers
 }
 
-func (w *Writer) chunkEncoderPool() ([]*zstd.Encoder, error) {
-	if len(w.chunkEncoders) > 0 {
+func (w *Writer) chunkEncoderPool(level zstd.EncoderLevel) ([]*zstd.Encoder, error) {
+	cfg := w.encoderConfig()
+	cfg.Level = level
+	if len(w.chunkEncoders) > 0 && w.chunkEncoderIsSet && w.chunkEncoderLevel == level {
 		return w.chunkEncoders, nil
+	}
+	if len(w.chunkEncoders) > 0 {
+		w.closeChunkEncoders()
 	}
 	encoders := make([]*zstd.Encoder, chunkEncodeWorkerCount())
 	for i := range encoders {
-		enc, err := w.NewEntryEncoder()
+		enc, err := AcquireZstdEncoder(cfg)
 		if err != nil {
 			for j := 0; j < i; j++ {
-				encoders[j].Close()
+				ReleaseZstdEncoder(encoders[j], cfg)
 			}
 			return nil, err
 		}
 		encoders[i] = enc
 	}
 	w.chunkEncoders = encoders
+	w.chunkEncoderLevel = level
+	w.chunkEncoderIsSet = true
 	return encoders, nil
 }
 
 func (w *Writer) closeChunkEncoders() {
+	cfg := w.encoderConfig()
+	if w.chunkEncoderIsSet {
+		cfg.Level = w.chunkEncoderLevel
+	}
 	for _, enc := range w.chunkEncoders {
 		if enc != nil {
-			w.ReleaseEntryEncoder(enc)
+			ReleaseZstdEncoder(enc, cfg)
 		}
 	}
 	w.chunkEncoders = nil
+	w.chunkEncoderIsSet = false
 }
 
 // encodeChunksStream reads a declared-size stream in bounded batches, encodes
@@ -1224,7 +1272,7 @@ func (w *Writer) encodeChunksStream(src io.Reader, name string, size, chunkSize 
 	if chunkCount <= 0 || chunkCount > maxChunkCount {
 		return nil, 0, fmt.Errorf("条目过大无法分块压缩：%s", name)
 	}
-	encoders, err := w.chunkEncoderPool()
+	encoders, err := w.chunkEncoderPool(w.entryEncoderLevel(size))
 	if err != nil {
 		return nil, 0, err
 	}
@@ -1428,13 +1476,13 @@ func (w *Writer) PrepareEntry(enc *zstd.Encoder, name string, modTime time.Time,
 			p.Chunks = shared.Chunks
 			return p
 		}
-		p.Method, p.Compressed, p.ChunkSize, p.Chunks = w.compressData(enc, name, data)
+		p.Method, p.Compressed, p.ChunkSize, p.Chunks = w.compressDataAdaptive(enc, name, data)
 		return p
 	}
 	fut := &prepFuture{done: make(chan struct{}), refs: 1}
 	w.prepMap[key] = fut
 	w.prepMu.Unlock()
-	p.Method, p.Compressed, p.ChunkSize, p.Chunks = w.compressData(enc, name, data)
+	p.Method, p.Compressed, p.ChunkSize, p.Chunks = w.compressDataAdaptive(enc, name, data)
 	fut.result = p
 	close(fut.done)
 	w.prepMu.Lock()
@@ -1907,7 +1955,7 @@ func (w *Writer) Add(name string, modTime time.Time, size int64, r io.Reader) er
 			w.recordEntry(name, modTime, target.method, target.offset, target.compSize, size, crc, target.chunkSize, target.chunks)
 			return nil
 		}
-		method, out, chunkSize, chunks := w.compressData(w.enc, name, data)
+		method, out, chunkSize, chunks := w.compressDataAdaptive(w.enc, name, data)
 		if method == MethodStore {
 			out = data
 			chunkSize, chunks = 0, nil
