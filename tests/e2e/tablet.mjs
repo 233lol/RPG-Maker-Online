@@ -214,6 +214,22 @@ async function main() {
     });
   }
 
+  async function waitForMapReady(gp, timeout = 20000) {
+    await gp.waitForFunction(
+      () => {
+        if (typeof SceneManager === "undefined" || SceneManager._scene?.constructor?.name !== "Scene_Map") return false;
+        if (typeof $dataMap === "undefined" || !$dataMap || !$dataMap.data) return false;
+        if (typeof $gamePlayer === "undefined" || !$gamePlayer) return false;
+        if (typeof DataManager !== "undefined" && typeof DataManager.isMapLoaded === "function" && !DataManager.isMapLoaded()) {
+          return false;
+        }
+        return true;
+      },
+      null,
+      { timeout }
+    );
+  }
+
   async function enterMap(gp) {
     const started = await gp.evaluate(() => {
       try {
@@ -243,6 +259,7 @@ async function main() {
       null,
       { timeout: 20000 }
     );
+    await waitForMapReady(gp);
     await gp.waitForTimeout(900);
   }
 
@@ -474,6 +491,7 @@ async function main() {
       await gp.waitForFunction(() => SceneManager._scene?.constructor?.name === "Scene_Map" && $gameMap && $gameMap.mapId() > 0, null, {
         timeout: 20000,
       });
+      await waitForMapReady(gp);
       await gp.waitForTimeout(700);
     }
     console.log(`  ${game.engine} title:`, JSON.stringify(title));
@@ -587,8 +605,15 @@ async function main() {
     assert.ok(mapState.mapId > 0, `${game.engine} real touch map loaded`);
     assert.equal(mapState.overlay, "", `${game.engine} no error overlay during touch test`);
 
-    const passableMove = () =>
-      gp.evaluate(() => {
+    // The MV test game transfers maps after the opening confirm press; wait for
+    // the asynchronous map data load before querying passability.
+    const passableMove = async () => {
+      try {
+        await waitForMapReady(gp);
+      } catch {
+        return null;
+      }
+      return gp.evaluate(() => {
         const p = $gamePlayer;
         const dirs = [
           [6, "right", 39],
@@ -601,6 +626,7 @@ async function main() {
         }
         return null;
       });
+    };
     let move = await passableMove();
     if (!move) {
       // Some real games open on a cutscene map that advances when the player

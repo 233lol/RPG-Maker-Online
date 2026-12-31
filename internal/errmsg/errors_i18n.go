@@ -564,9 +564,9 @@ var errorTranslations = map[string]string{
 	`主存储后端不是 SMB 或对象存储，无需缓存`:          `The primary storage backend is not SMB or object storage; caching is not needed`,
 	`请选择当前压缩包以外的存储源作为重新打包来源`:          `Please choose a storage source other than the current pack as the repack source`,
 	`重新打包来源不能是当前压缩包本身`:                `The repack source cannot be the current pack file itself`,
-	`没有可用于重新生成压缩包的存储源，请先添加存储源`: `No storage source is available for regenerating the pack; add one first`,
-	`当前压缩包路径为空`:          `The current pack path is empty`,
-	`当前压缩包不在本地主存储后端根目录内`: `The current pack is not inside the local primary storage backend root`,
+	`没有可用于重新生成压缩包的存储源，请先添加存储源`:        `No storage source is available for regenerating the pack; add one first`,
+	`当前压缩包路径为空`:                       `The current pack path is empty`,
+	`当前压缩包不在本地主存储后端根目录内`:              `The current pack is not inside the local primary storage backend root`,
 }
 
 type errorPrefix struct{ zh, en string }
