@@ -2170,12 +2170,16 @@ func (w *Writer) Finalize() error {
 	stored := raw
 	flags := uint32(0)
 	if w.opts.Compress != "none" {
-		enc, err := zstd.NewWriter(nil, zstd.WithEncoderLevel(zstd.SpeedFastest), zstd.WithEncoderConcurrency(1))
+		cfg := ZstdEncoderConfig{
+			Level:      zstd.SpeedFastest,
+			WindowSize: encoderWindowSize(int64(len(raw)), 0),
+		}
+		enc, err := AcquireZstdEncoder(cfg)
 		if err != nil {
 			return err
 		}
 		comp := enc.EncodeAll(raw, nil)
-		enc.Close()
+		ReleaseZstdEncoder(enc, cfg)
 		if len(comp) > 0 && len(comp) < len(raw) {
 			stored = comp
 			flags |= FlagIndexZstd
