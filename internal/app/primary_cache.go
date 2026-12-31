@@ -399,41 +399,88 @@ func primaryCacheKeyForGame(g Game) string {
 	return sha256hex("primary-cache|" + gameStorageIdentity(g))
 }
 
-// primaryCacheApplies reports whether g's active storage lives on the primary
-// backend and is an SMB/S3 storage (directory or archive).
+// primaryCacheApplies reports whether g's active storage is an S3, SMB or
+// remote-node source whose files can be mirrored into the local disk cache.
+// This applies to any configured backend, not only the primary one.
 func (a *App) primaryCacheApplies(g Game) (key, backendKind string, ok bool) {
-	id := a.defaultStorageBackendID()
-	if id <= 0 {
-		return "", "", false
-	}
-	rt, found := a.backendRuntimeByID(id)
-	if !found {
-		return "", "", false
-	}
-	bkind := normalizeStorageBackendKind(rt.rec.Kind)
-	if bkind != storageBackendKindS3 && bkind != storageBackendKindSMB {
-		return "", "", false
-	}
-	matched := g.BackendID == id
-	if !matched && bkind == storageBackendKindSMB {
-		if refID, _, refOK := parseSMBRef(g.RootPath); refOK && refID == id {
-			matched = true
-		}
-	}
-	if !matched {
-		return "", "", false
-	}
 	kind := normalizeStorageKind(g.StorageKind)
-	if isArchiveStorageKind(kind) {
-		return primaryCacheKeyForGame(g), bkind, true
+	backendMatches := func(backendID int64, want string) bool {
+		if backendID <= 0 {
+			// Legacy environment-configured S3 backend uses id 0.
+			return want == storageBackendKindS3 && a.s3 != nil && a.cfg.S3Configured()
+		}
+		rt, found := a.backendRuntimeByID(backendID)
+		if !found {
+			return false
+		}
+		return normalizeStorageBackendKind(rt.rec.Kind) == want
 	}
-	if kind == storageKindSMB() || kind == storageKindS3() {
-		if kind != bkind {
+	if isArchiveStorageKind(kind) {
+		root := strings.TrimSpace(g.RootPath)
+		switch {
+		case isPackRootPath(root):
+			_, objectKey, ok := parseS3Ref(root)
+			if !ok || objectKey == "" {
+				return "", "", false
+			}
+			if !backendMatches(g.BackendID, storageBackendKindS3) {
+				return "", "", false
+			}
+			return primaryCacheKeyForGame(g), storageBackendKindS3, true
+		case isSMBRootPath(root):
+			refID, rel, ok := parseSMBRef(root)
+			if !ok || rel == "" {
+				return "", "", false
+			}
+			backendID := g.BackendID
+			if backendID <= 0 {
+				backendID = refID
+			} else if backendID != refID {
+				return "", "", false
+			}
+			if !backendMatches(backendID, storageBackendKindSMB) {
+				return "", "", false
+			}
+			return primaryCacheKeyForGame(g), storageBackendKindSMB, true
+		case isRemoteRootPath(root):
+			refID, rel, ok := parseRemoteRef(root)
+			if !ok || rel == "" {
+				return "", "", false
+			}
+			backendID := g.BackendID
+			if backendID <= 0 {
+				backendID = refID
+			} else if backendID != refID {
+				return "", "", false
+			}
+			if !backendMatches(backendID, storageBackendKindRemote) {
+				return "", "", false
+			}
+			return primaryCacheKeyForGame(g), storageBackendKindRemote, true
+		default:
 			return "", "", false
 		}
-		return primaryCacheKeyForGame(g), bkind, true
 	}
-	return "", "", false
+	switch kind {
+	case storageKindS3(), storageKindSMB(), storageKindRemote():
+		backendID := g.BackendID
+		if backendID <= 0 && kind == storageKindSMB() {
+			if refID, _, ok := parseSMBRef(g.RootPath); ok {
+				backendID = refID
+			}
+		}
+		if backendID <= 0 && kind == storageKindRemote() {
+			if refID, _, ok := parseRemoteRef(g.RootPath); ok {
+				backendID = refID
+			}
+		}
+		if !backendMatches(backendID, kind) {
+			return "", "", false
+		}
+		return primaryCacheKeyForGame(g), kind, true
+	default:
+		return "", "", false
+	}
 }
 
 func cacheFileInfo(fm primaryCacheFileMeta) gameFileInfo {
@@ -891,23 +938,14 @@ func (a *App) handleAdminGamePrimaryCache(w http.ResponseWriter, r *http.Request
 		a.audit(r, &admin, "", "game_primary_cache_remove", "移除游戏本地缓存："+g.Name)
 		writeJSON(w, 200, map[string]any{"ok": true, "cache": a.primaryCacheStatusForGame(g)})
 	case http.MethodPost:
-		ps, err := a.resolvePrimaryStorage()
-		if err != nil {
-			writePrimaryStorageError(w, err)
-			return
-		}
-		if ps.kind != storageBackendKindSMB && ps.kind != storageBackendKindS3 {
-			writeError(w, 400, "主存储后端不是 SMB 或对象存储，无需缓存")
-			return
-		}
 		key, _, ok := a.primaryCacheApplies(g)
 		if !ok {
-			writeError(w, 400, "该游戏不在主存储后端上")
+			writeError(w, 400, "该游戏所在存储不支持本地缓存")
 			return
 		}
 		ctx, cancel := context.WithTimeout(r.Context(), a.cfg.LongOperationTimeout())
 		defer cancel()
-		if err := a.manualPrimaryCache(ctx, g, key, ps.kind); err != nil {
+		if err := a.manualPrimaryCache(ctx, g, key); err != nil {
 			if errors.Is(err, errStorageUnavailable) || isStorageUnavailable(err) {
 				writeError(w, 503, "无法访问该存储源")
 			} else if errors.Is(err, errStorageBackendDisabled) {
@@ -959,12 +997,30 @@ func (a *App) originArchivePackSource(g Game) (packSource, error) {
 		}
 		return newSMBPackSource(target.svc, rel), nil
 	}
+	if isRemoteRootPath(root) {
+		refID, rel, ok := parseRemoteRef(root)
+		if !ok || rel == "" {
+			return nil, errGameFileNotFound
+		}
+		if g.BackendID > 0 && g.BackendID != refID {
+			return nil, errStorageUnavailable
+		}
+		target, err := a.resolveRemoteTarget(refID)
+		if err != nil {
+			return nil, err
+		}
+		client, err := target.client(a)
+		if err != nil {
+			return nil, err
+		}
+		return newRemotePackSource(target, client, target.rootName(), rel), nil
+	}
 	return nil, errGameFileNotFound
 }
 
 // manualPrimaryCache downloads the entire active game into the local cache and
 // pins it so it is not evicted by the automatic cache size limit.
-func (a *App) manualPrimaryCache(ctx context.Context, g Game, key, primaryKind string) error {
+func (a *App) manualPrimaryCache(ctx context.Context, g Game, key string) error {
 	c := a.primaryCache
 	c.prefetchMu.Lock()
 	defer c.prefetchMu.Unlock()

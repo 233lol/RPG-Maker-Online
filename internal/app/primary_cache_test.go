@@ -466,3 +466,31 @@ func writeTempTestFile(t *testing.T, root string, data []byte) string {
 	}
 	return f.Name()
 }
+
+func TestPrimaryCacheCoversRemoteNodeGames(t *testing.T) {
+	s := newRemoteTestSetup(t, "forward", "auto")
+	setPrimaryCacheSettingsForTest(t, s.env, true, 64)
+	status := gameCacheStatusForTest(t, s.env, s.game.ID)
+	if status["eligible"] != true || status["cached"] != false {
+		t.Fatalf("remote cache status = %+v", status)
+	}
+	rt := issueRuntimeCookieForTest(t, s.env, s.game)
+	res := s.env.request(http.MethodGet, s.game.Key+".localhost", "/js/plugin.js", nil, []*http.Cookie{rt}, nil)
+	body := readBody(t, res)
+	if res.StatusCode != 200 || !strings.Contains(body, "plugin") {
+		t.Fatalf("remote asset status=%d body=%s", res.StatusCode, body)
+	}
+	cacheKey := primaryCacheKeyForGame(s.game)
+	cachedPath := filepath.Join(s.env.app.primaryCache.root, cacheKey, "files", "www", "js", "plugin.js")
+	if _, err := os.Stat(cachedPath); err != nil {
+		t.Fatalf("remote game file was not cached locally: %v", err)
+	}
+	// Once the node is unreachable, the cached copy keeps serving.
+	s.server.Close()
+	s.env.app.clearGameCaches()
+	res = s.env.request(http.MethodGet, s.game.Key+".localhost", "/js/plugin.js", nil, []*http.Cookie{rt}, nil)
+	body = readBody(t, res)
+	if res.StatusCode != 200 || !strings.Contains(body, "plugin") {
+		t.Fatalf("offline remote cached asset status=%d body=%s", res.StatusCode, body)
+	}
+}

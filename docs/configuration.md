@@ -169,7 +169,7 @@ RMO_DATABASE_URL='postgres://rmo:change-me@127.0.0.1:5432/rmo?sslmode=disable' .
 - **本地目录**：名称与服务器本机目录路径（例如 `D:\Games` 或挂载后的 NAS 路径 `/mnt/nas/games`）。该目录不可访问时（例如 NAS 离线）只会在扫描、检查与运行时提示“无法访问/暂时不可用”，不会影响其他存储源与游戏。
 - **主存储后端**：可在同一页面选择一个已启用的后端作为“主存储后端”（`PUT /api/v1/admin/storage-backends/primary`，旧路径 `/default` 与 `default_storage_backend_id` / `is_default` 字段继续兼容，设置项保存在 `app_settings` 表并随数据库备份/恢复一起迁移）。它是系统自有的主存储位置：从其他来源转换为 `.rmopk` 压缩包时将优先写入该后端；未设置时沿用原存储位置。删除正在被游戏使用的后端或把它设为主存储会被拒绝；删除主存储后端会自动清空该设置。
 - **主存储文件管理**：设置主存储后端后，存储管理页可浏览其上的文件/目录，并支持重命名/移动（`POST /api/v1/admin/primary-storage/move`，自动同步更新关联游戏及存储源的路径）、删除未被引用的文件/目录（`DELETE /api/v1/admin/primary-storage?path=`，仍被游戏引用的路径会被拒绝）、以及删除游戏时选择一并删除其在主存储上的当前文件/目录（`DELETE /api/v1/admin/games/{id}?delete_files=1`）。位于主存储后端上的游戏还可在详情页“替换游戏内容”：上传 zip/7z/tar 等压缩包，重新生成 `.rmopk` 写入主存储并替换游戏当前存储位置（云端存档、快照、评价和权限保留，旧主存储文件在替换成功后清理）。
-- **主存储本地缓存（SMB / 对象存储）**：主存储后端类型为 SMB 或对象存储时，可在“存储后端”页配置本地磁盘缓存（目录为 `<data>/primary-cache`，随主存储文件内容缓存，不写入数据库）：
+- **远程存储本地缓存（SMB / 对象存储 / 远程存储节点）**：任意 S3、SMB 或远程存储节点上的游戏（不限于主存储，含目录型与压缩包型）都可使用本地磁盘缓存（目录为 `<data>/primary-cache`，不写入数据库）：
   - **自动缓存**：`PUT /api/v1/admin/primary-cache/settings`（`auto_cache`、`max_mb`，0 表示不限制）设置是否在访问游戏文件时按需写入本地缓存及未固定缓存的总容量上限；超过上限时按最近访问时间淘汰未固定的缓存条目。目录型游戏按访问的文件缓存，S3/SMB 单压缩包首次访问时整体缓存到本地；主存储不可用时会回退读取已缓存的文件/压缩包。
   - **手动指定**：游戏详情页“本地缓存”区域可将整个游戏（目录或压缩包）完整缓存到本地并固定（`POST /api/v1/admin/games/{id}/primary-cache`），固定条目不受自动缓存容量上限淘汰，主存储离线时仍可完整游玩；可随时移除（`DELETE /api/v1/admin/games/{id}/primary-cache`）或查看状态（`GET /api/v1/admin/games/{id}/primary-cache`）。
   - 全局状态与清理：`GET /api/v1/admin/primary-cache` 返回设置、占用统计与缓存条目，`DELETE /api/v1/admin/primary-cache` 清理未固定的自动缓存（`?include_pinned=1` 一并清理固定缓存）。替换游戏内容、移动/切换主存储路径或删除游戏时会自动失效对应缓存。主存储为本地目录时无需缓存。

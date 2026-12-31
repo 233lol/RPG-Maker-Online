@@ -33,7 +33,7 @@ func (a *App) primaryCachedStorageFor(g Game) (gameFS, bool, error) {
 		if a.primaryCacheAuto() {
 			src := &cachedPackSource{app: a, g: g, key: key}
 			fileLimit := int64(localPackCacheFileLimit)
-			if bkind == storageBackendKindS3 && a.cfg.S3CacheEntryLimit() > 0 {
+			if (bkind == storageBackendKindS3 || bkind == storageBackendKindRemote) && a.cfg.S3CacheEntryLimit() > 0 {
 				fileLimit = a.cfg.S3CacheEntryLimit()
 			}
 			return newArchiveGameFSForKind(kind, src, a.packCache, webPrefix, fileLimit), true, nil

@@ -303,6 +303,7 @@ var errorTranslations = map[string]string{
 	`对象存储未配置`:                         `Object storage is not configured`,
 	`对象存储暂时不可用`:                       `Object storage is temporarily unavailable`,
 	`游戏存储暂时不可用`:                       `Game storage is temporarily unavailable`,
+	`该游戏所在存储不支持本地缓存`:                  `This game's storage backend does not support local caching`,
 	`游戏存储不可用`:                         `Game storage is unavailable`,
 	`无效的对象存储地址`:                       `Invalid object storage address`,
 	`对象存储地址必须使用配置的桶`:                  `Object storage address must use the configured bucket`,
