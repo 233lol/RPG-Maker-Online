@@ -10,10 +10,15 @@ import (
 	"sort"
 	"strconv"
 	"strings"
+	"sync"
 	"time"
 
 	"rpgmaker-online/internal/httpcache"
 )
+
+// remoteScanWorkers bounds concurrent directory/candidate probes during a
+// remote node scan so high-latency links are not scanned sequentially.
+const remoteScanWorkers = 8
 
 func storageKindRemote() string { return "remote" }
 
@@ -929,46 +934,87 @@ func (a *App) ScanRemoteBackendGames(backendID int64, rel string) ([]GameCandida
 	seen := map[string]bool{}
 	pending := []string{rel}
 	for depth := 0; depth <= 2 && len(pending) > 0; depth++ {
+		if err := ctx.Err(); err != nil {
+			return nil, fmt.Errorf("%w: %v", errStorageUnavailable, err)
+		}
+		scanCtx, scanCancel := context.WithCancel(ctx)
 		next := []string{}
+		var mu sync.Mutex
+		var firstErr error
+		sem := make(chan struct{}, remoteScanWorkers)
+		var wg sync.WaitGroup
 		for _, node := range pending {
-			if err := ctx.Err(); err != nil {
-				return nil, fmt.Errorf("%w: %v", errStorageUnavailable, err)
-			}
-			if c, ok := a.buildRemoteGameCandidate(ctx, target, client, node); ok {
-				if !seen[c.Path] {
-					seen[c.Path] = true
-					out = append(out, c)
+			node := node
+			wg.Add(1)
+			go func() {
+				defer wg.Done()
+				select {
+				case sem <- struct{}{}:
+				case <-scanCtx.Done():
+					return
 				}
-				continue
-			}
-			entries, err := client.List(ctx, target.rootName(), node)
-			if err != nil {
-				if storageErrorIsNotFound(nodeStorageErr(err)) {
-					continue
+				defer func() { <-sem }()
+				if scanCtx.Err() != nil {
+					return
 				}
-				return nil, nodeStorageErr(err)
-			}
-			for _, entry := range entries {
-				if !entry.IsDir {
-					if kind := directArchiveKindForPath(entry.Name); kind != "" {
-						fp := joinGameRel(node, entry.Name)
-						if c, ok := a.buildRemoteArchiveCandidate(ctx, target, client, fp, kind); ok {
-							if !seen[c.Path] {
-								seen[c.Path] = true
-								out = append(out, c)
+				if c, ok := a.buildRemoteGameCandidate(scanCtx, target, client, node); ok {
+					mu.Lock()
+					if !seen[c.Path] {
+						seen[c.Path] = true
+						out = append(out, c)
+					}
+					mu.Unlock()
+					return
+				}
+				entries, err := client.List(scanCtx, target.rootName(), node)
+				if err != nil {
+					mapped := nodeStorageErr(err)
+					if storageErrorIsNotFound(mapped) {
+						return
+					}
+					mu.Lock()
+					if firstErr == nil {
+						firstErr = mapped
+					}
+					mu.Unlock()
+					scanCancel()
+					return
+				}
+				for _, entry := range entries {
+					if !entry.IsDir {
+						if kind := directArchiveKindForPath(entry.Name); kind != "" {
+							fp := joinGameRel(node, entry.Name)
+							if c, ok := a.buildRemoteArchiveCandidate(scanCtx, target, client, fp, kind); ok {
+								mu.Lock()
+								if !seen[c.Path] {
+									seen[c.Path] = true
+									out = append(out, c)
+								}
+								mu.Unlock()
 							}
 						}
+						continue
 					}
-					continue
+					if skipScanDirName(entry.Name) {
+						continue
+					}
+					if depth < 2 {
+						mu.Lock()
+						next = append(next, joinGameRel(node, entry.Name))
+						mu.Unlock()
+					}
 				}
-				if skipScanDirName(entry.Name) {
-					continue
-				}
-				if depth < 2 {
-					next = append(next, joinGameRel(node, entry.Name))
-				}
-			}
+			}()
 		}
+		wg.Wait()
+		scanCancel()
+		if firstErr != nil {
+			return nil, firstErr
+		}
+		if err := ctx.Err(); err != nil {
+			return nil, fmt.Errorf("%w: %v", errStorageUnavailable, err)
+		}
+		sort.Strings(next)
 		pending = next
 	}
 	sort.Slice(out, func(i, j int) bool { return out[i].Path < out[j].Path })
