@@ -1083,7 +1083,7 @@ func newWriterOnFile(f OutputFile, opts WriteOptions, outPath, tmpPath string, d
 		w.verify = true
 		w.verifyCh = make(chan Entry, 64)
 		w.verifySeen = map[packVerifyKey]struct{}{}
-		workers := runtime.GOMAXPROCS(0)
+		workers := runtime.GOMAXPROCS(0) / 2
 		if workers > 4 {
 			workers = 4
 		}
@@ -1573,29 +1573,72 @@ func (w *Writer) AddPrepared(p PreparedEntry) error {
 	return nil
 }
 
-func verifyWrittenEntry(f io.ReaderAt, dict []byte, e Entry) error {
+func verifyWrittenEntry(f io.ReaderAt, dec **zstd.Decoder, dict []byte, e Entry, buf []byte) error {
 	r := io.NewSectionReader(f, e.Offset, e.CompSize)
-	hash := crc32.NewIEEE()
+	var crc uint32
 	var n int64
-	var err error
 	switch e.Method {
 	case MethodStore:
 		if e.CompSize != e.Size {
 			return errors.New("stored size mismatch")
 		}
-		n, err = io.Copy(hash, r)
-		if err != nil {
-			return err
+		for n < e.Size {
+			want := int64(len(buf))
+			if remain := e.Size - n; remain < want {
+				want = remain
+			}
+			if _, err := io.ReadFull(r, buf[:want]); err != nil {
+				return err
+			}
+			crc = crc32.Update(crc, crc32.IEEETable, buf[:want])
+			n += want
 		}
 	case MethodZstd:
-		cr, err := NewChunkedReader(r, e.Chunks, e.ChunkSize, e.Size, dict)
-		if err != nil {
-			return err
+		if e.Size <= 0 || e.ChunkSize == 0 || len(e.Chunks) == 0 || len(e.Chunks) > maxChunkCount {
+			return ErrCorrupt
 		}
-		n, err = io.Copy(hash, cr)
-		cr.Close()
-		if err != nil {
-			return err
+		expected := (e.Size + int64(e.ChunkSize) - 1) / int64(e.ChunkSize)
+		if expected != int64(len(e.Chunks)) {
+			return ErrCorrupt
+		}
+		if *dec == nil {
+			var err error
+			*dec, err = zstd.NewReader(nil, ZstdDecoderOptions(dict)...)
+			if err != nil {
+				return err
+			}
+		}
+		for i, compSize := range e.Chunks {
+			if compSize == 0 {
+				return ErrCorrupt
+			}
+			lr := &io.LimitedReader{R: r, N: int64(compSize)}
+			if err := (*dec).Reset(lr); err != nil {
+				return err
+			}
+			want := ChunkUncompressedLen(e.Size, e.ChunkSize, i)
+			for remain := want; remain > 0; {
+				take := int64(len(buf))
+				if remain < take {
+					take = remain
+				}
+				if _, err := io.ReadFull(*dec, buf[:take]); err != nil {
+					return err
+				}
+				crc = crc32.Update(crc, crc32.IEEETable, buf[:take])
+				remain -= take
+			}
+			var extra [1]byte
+			if extraN, extraErr := (*dec).Read(extra[:]); extraN > 0 {
+				return errors.New("size mismatch")
+			} else if extraErr != nil && !errors.Is(extraErr, io.EOF) {
+				return extraErr
+			}
+			if _, err := io.Copy(io.Discard, lr); err != nil {
+				return err
+			}
+			_ = (*dec).Reset(nil)
+			n += want
 		}
 	default:
 		return ErrCorrupt
@@ -1603,16 +1646,24 @@ func verifyWrittenEntry(f io.ReaderAt, dict []byte, e Entry) error {
 	if n != e.Size {
 		return fmt.Errorf("size mismatch: got %d, want %d", n, e.Size)
 	}
-	if hash.Sum32() != e.CRC32 {
-		return fmt.Errorf("CRC32 mismatch: got %08x, want %08x", hash.Sum32(), e.CRC32)
+	if crc != e.CRC32 {
+		return fmt.Errorf("CRC32 mismatch: got %08x, want %08x", crc, e.CRC32)
 	}
 	return nil
 }
 
 func (w *Writer) verifyWorker() {
 	defer w.verifyWG.Done()
+	buf := packCompareBufPool.Get().([]byte)
+	defer packCompareBufPool.Put(buf)
+	var dec *zstd.Decoder
+	defer func() {
+		if dec != nil {
+			dec.Close()
+		}
+	}()
 	for e := range w.verifyCh {
-		if err := verifyWrittenEntry(w.f, w.dict, e); err != nil {
+		if err := verifyWrittenEntry(w.f, &dec, w.dict, e, buf); err != nil {
 			w.verifyMu.Lock()
 			if w.verifyErr == nil {
 				w.verifyErr = fmt.Errorf("entry %q: %w", e.Name, err)
