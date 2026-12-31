@@ -734,14 +734,30 @@ func (w *Writer) encoderOptions() []zstd.EOption {
 	return zstdEncoderOptionsFor(w.encoderConfig())
 }
 
+// packSampleLooksText reports whether a sample has text-like byte content.
+// A small fraction of control bytes allows UTF-8 and normal text while
+// random or structured binary data is classified as binary.
+func packSampleLooksText(sample []byte) bool {
+	if len(sample) == 0 {
+		return true
+	}
+	controls := 0
+	for _, b := range sample {
+		if b < 0x20 && b != '\n' && b != '\r' && b != '\t' {
+			controls++
+		}
+	}
+	return controls*20 <= len(sample)
+}
+
 // entryEncoderLevel implements the default adaptive strategy: an explicit
-// -level wins, otherwise very large entries trade a little ratio for
-// SpeedFastest throughput while ordinary text/JSON stays at SpeedDefault.
-func (w *Writer) entryEncoderLevel(size int64) zstd.EncoderLevel {
+// -level wins; otherwise very large text keeps SpeedDefault for compression
+// ratio while very large binary entries use SpeedFastest for throughput.
+func (w *Writer) entryEncoderLevel(size int64, sample []byte) zstd.EncoderLevel {
 	if w.opts.Level > 0 {
 		return zstd.EncoderLevelFromZstd(NormalizeLevel(w.opts.Level))
 	}
-	if size >= autoFastLevelBytes {
+	if size >= autoFastLevelBytes && !packSampleLooksText(sample) {
 		return zstd.SpeedFastest
 	}
 	return zstd.SpeedDefault
@@ -749,7 +765,11 @@ func (w *Writer) entryEncoderLevel(size int64) zstd.EncoderLevel {
 
 func (w *Writer) compressDataAdaptive(enc *zstd.Encoder, name string, data []byte) (byte, []byte, uint32, []uint32) {
 	cfg := w.encoderConfig()
-	level := w.entryEncoderLevel(int64(len(data)))
+	sample := data
+	if len(sample) > compressSampleSize {
+		sample = sample[:compressSampleSize]
+	}
+	level := w.entryEncoderLevel(int64(len(data)), sample)
 	if level == cfg.Level || enc == nil {
 		return w.compressData(enc, name, data)
 	}
@@ -1271,11 +1291,11 @@ func (w *Writer) closeChunkEncoders() {
 // writes the compressed chunks in order through writeComp. onRaw, when set,
 // is called in stream order for every raw chunk (used by non-seekable sources
 // that keep the original bytes until compression benefit is known).
-func (w *Writer) encodeChunksStream(src io.Reader, name string, size, chunkSize int64, chunkCount int, onRaw func([]byte) error, writeComp func([]byte) error) ([]uint32, uint32, error) {
+func (w *Writer) encodeChunksStream(src io.Reader, name string, size, chunkSize int64, chunkCount int, level zstd.EncoderLevel, onRaw func([]byte) error, writeComp func([]byte) error) ([]uint32, uint32, error) {
 	if chunkCount <= 0 || chunkCount > maxChunkCount {
 		return nil, 0, fmt.Errorf("条目过大无法分块压缩：%s", name)
 	}
-	encoders, err := w.chunkEncoderPool(w.entryEncoderLevel(size))
+	encoders, err := w.chunkEncoderPool(level)
 	if err != nil {
 		return nil, 0, err
 	}
@@ -1986,6 +2006,7 @@ func (w *Writer) Add(name string, modTime time.Time, size int64, r io.Reader) er
 		}
 	}
 	compress := false
+	sampleLevel := w.encoderConfig().Level
 	if w.packMayCompress(name, size) {
 		headBuf := packCompressSampleBufPool.Get().([]byte)
 		if cap(headBuf) < compressSampleSize {
@@ -1999,6 +2020,9 @@ func (w *Writer) Add(name string, modTime time.Time, size int64, r io.Reader) er
 			return readErr
 		}
 		head := headBuf[:n]
+		if size >= 0 {
+			sampleLevel = w.entryEncoderLevel(size, head)
+		}
 		if n > 0 {
 			src = io.MultiReader(bytes.NewReader(head), r)
 		}
@@ -2018,7 +2042,7 @@ func (w *Writer) Add(name string, modTime time.Time, size int64, r io.Reader) er
 				return fmt.Errorf("条目过大无法分块压缩：%s", name)
 			}
 			cw := countingWriter{w: w.f, n: &w.off}
-			sizes, crcSum, err := w.encodeChunksStream(src, name, size, chunkSize, chunkCount, nil, func(comp []byte) error {
+			sizes, crcSum, err := w.encodeChunksStream(src, name, size, chunkSize, chunkCount, sampleLevel, nil, func(comp []byte) error {
 				_, err := cw.Write(comp)
 				return err
 			})
@@ -2062,7 +2086,7 @@ func (w *Writer) Add(name string, modTime time.Time, size int64, r io.Reader) er
 			return fmt.Errorf("条目过大无法分块压缩：%s", name)
 		}
 		cw := countingWriter{w: w.f, n: &w.off}
-		sizes, crcSum, err := w.encodeChunksStream(src, name, size, chunkSize, chunkCount, nil, func(comp []byte) error {
+		sizes, crcSum, err := w.encodeChunksStream(src, name, size, chunkSize, chunkCount, sampleLevel, nil, func(comp []byte) error {
 			_, err := cw.Write(comp)
 			return err
 		})
@@ -2132,7 +2156,7 @@ func (w *Writer) Add(name string, modTime time.Time, size int64, r io.Reader) er
 			return fmt.Errorf("条目过大无法分块压缩：%s", name)
 		}
 		cw := countingWriter{w: w.f, n: &w.off}
-		sizes, crcSum, err := w.encodeChunksStream(src, name, size, chunkSize, chunkCount,
+		sizes, crcSum, err := w.encodeChunksStream(src, name, size, chunkSize, chunkCount, sampleLevel,
 			func(chunk []byte) error {
 				_, err := cw.Write(chunk)
 				return err

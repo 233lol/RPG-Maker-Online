@@ -16,11 +16,16 @@ func TestWriterAdaptiveAutoEncoderLevel(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer w.Abort()
-	if got := w.entryEncoderLevel(1 << 20); got != zstd.SpeedDefault {
+	textSample := []byte("{\"id\":1,\"name\":\"text\"}\n")
+	binarySample := []byte{0, 1, 2, 3, 4, 5, 6, 7, 8, 9}
+	if got := w.entryEncoderLevel(1<<20, textSample); got != zstd.SpeedDefault {
 		t.Fatalf("small entry level = %v, want SpeedDefault", got)
 	}
-	if got := w.entryEncoderLevel(autoFastLevelBytes); got != zstd.SpeedFastest {
-		t.Fatalf("large entry level = %v, want SpeedFastest", got)
+	if got := w.entryEncoderLevel(autoFastLevelBytes, textSample); got != zstd.SpeedDefault {
+		t.Fatalf("large text entry level = %v, want SpeedDefault", got)
+	}
+	if got := w.entryEncoderLevel(autoFastLevelBytes, binarySample); got != zstd.SpeedFastest {
+		t.Fatalf("large binary entry level = %v, want SpeedFastest", got)
 	}
 	explicit, err := NewWriter(filepath.Join(t.TempDir(), "explicit.rmopk"), WriteOptions{Compress: "auto", Level: 3})
 	if err != nil {
@@ -28,7 +33,7 @@ func TestWriterAdaptiveAutoEncoderLevel(t *testing.T) {
 	}
 	defer explicit.Abort()
 	wantExplicit := zstd.EncoderLevelFromZstd(3)
-	if got := explicit.entryEncoderLevel(autoFastLevelBytes * 4); got != wantExplicit {
+	if got := explicit.entryEncoderLevel(autoFastLevelBytes*4, binarySample); got != wantExplicit {
 		t.Fatalf("explicit level = %v, want %v", got, wantExplicit)
 	}
 
