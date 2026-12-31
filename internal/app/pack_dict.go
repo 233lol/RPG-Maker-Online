@@ -116,6 +116,25 @@ func (s *packDictSampler) build(dictLevel int) []byte {
 	return dict
 }
 
+// packSampleEncoderWindow returns the smallest power-of-two zstd window that
+// can hold the dictionary plus one bounded sample. The samples are tiny, so
+// using the library's 8 MiB default would only allocate unused history per
+// encoder.
+func packSampleEncoderWindow(dictLen int) int {
+	need := int64(dictLen) + int64(packDictionaryMaxSample)
+	window := int64(zstd.MinWindowSize)
+	for window < need && window < 1<<20 {
+		window <<= 1
+	}
+	if window < 128<<10 {
+		window = 128 << 10
+	}
+	if window > 1<<20 {
+		window = 1 << 20
+	}
+	return int(window)
+}
+
 // measurePackDictionarySamples compares zstd output with and without dict
 // across the sampled contents using a small worker pool. Each worker owns its
 // encoder pair, keeping results identical to the sequential loop.
@@ -133,6 +152,7 @@ func measurePackDictionarySamples(contents [][]byte, dict []byte) (plainTotal, d
 	if workers > len(contents) {
 		workers = len(contents)
 	}
+	windowSize := packSampleEncoderWindow(len(dict))
 	var next atomic.Int64
 	var mu sync.Mutex
 	var failed atomic.Bool
@@ -141,13 +161,23 @@ func measurePackDictionarySamples(contents [][]byte, dict []byte) (plainTotal, d
 		wg.Add(1)
 		go func() {
 			defer wg.Done()
-			plainEnc, err := zstd.NewWriter(nil, zstd.WithEncoderLevel(zstd.SpeedDefault), zstd.WithEncoderConcurrency(1))
+			// Measurement only needs a relative estimate, so the fastest
+			// level keeps this probe cheap while tracking real dictionary
+			// savings closely.
+			plainEnc, err := zstd.NewWriter(nil,
+				zstd.WithEncoderLevel(zstd.SpeedFastest),
+				zstd.WithEncoderConcurrency(1),
+				zstd.WithWindowSize(windowSize))
 			if err != nil {
 				failed.Store(true)
 				return
 			}
 			defer plainEnc.Close()
-			dictEnc, err := zstd.NewWriter(nil, zstd.WithEncoderLevel(zstd.SpeedDefault), zstd.WithEncoderConcurrency(1), zstd.WithEncoderDict(dict))
+			dictEnc, err := zstd.NewWriter(nil,
+				zstd.WithEncoderLevel(zstd.SpeedFastest),
+				zstd.WithEncoderConcurrency(1),
+				zstd.WithWindowSize(windowSize),
+				zstd.WithEncoderDict(dict))
 			if err != nil {
 				failed.Store(true)
 				return
