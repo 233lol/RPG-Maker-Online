@@ -28,6 +28,7 @@ import (
 	"time"
 
 	"rpgmaker-online/internal/nodeproto"
+	"rpgmaker-online/internal/quickack"
 
 	"github.com/BurntSushi/toml"
 	"github.com/coder/websocket"
@@ -231,15 +232,23 @@ func serveNode(configPath string) error {
 		if err != nil {
 			return fmt.Errorf("listen %s: %w", cfg.Listen, err)
 		}
+		ln = &quickAckListener{Listener: ln}
 		if cfg.TLSCert != "" {
 			cert, err := tls.LoadX509KeyPair(cfg.TLSCert, cfg.TLSKey)
 			if err != nil {
 				_ = ln.Close()
 				return fmt.Errorf("load TLS cert: %w", err)
 			}
-			ln = tls.NewListener(ln, &tls.Config{Certificates: []tls.Certificate{cert}, MinVersion: tls.VersionTLS12})
+			ln = tls.NewListener(ln, &tls.Config{
+				Certificates: []tls.Certificate{cert},
+				MinVersion:   tls.VersionTLS12,
+				NextProtos:   []string{"h2", "http/1.1"},
+			})
 		}
-		srv = &http.Server{Handler: agent.httpHandler(), ReadHeaderTimeout: 10 * time.Second, IdleTimeout: 120 * time.Second}
+		protocols := new(http.Protocols)
+		protocols.SetHTTP1(true)
+		protocols.SetHTTP2(true)
+		srv = &http.Server{Handler: agent.httpHandler(), ReadHeaderTimeout: 10 * time.Second, IdleTimeout: 120 * time.Second, Protocols: protocols}
 		go func() {
 			scheme := "http"
 			if cfg.TLSCert != "" {
@@ -455,10 +464,18 @@ func (a *nodeAgent) Unary(ctx context.Context, method string, params json.RawMes
 		}
 		out := nodeproto.ListResult{Entries: make([]nodeproto.Entry, 0, len(entries))}
 		for _, e := range entries {
-			entry := nodeproto.Entry{Name: e.Name, IsDir: e.IsDir}
-			if info, err := fs.Stat(ctx, joinGameRel(p.Path, e.Name)); err == nil {
-				entry.Size = info.Size
-				entry.ModTime = info.ModTime.UnixNano()
+			entry := nodeproto.Entry{Name: e.Name, IsDir: e.IsDir, Size: e.Size, ETag: e.ETag}
+			if !e.ModTime.IsZero() {
+				entry.ModTime = e.ModTime.UnixNano()
+			} else if !e.IsDir {
+				// Metadata comes from the directory listing for local roots;
+				// only fall back to a per-entry stat for sources that do not
+				// provide it.
+				if info, err := fs.Stat(ctx, joinGameRel(p.Path, e.Name)); err == nil {
+					entry.Size = info.Size
+					entry.ModTime = info.ModTime.UnixNano()
+					entry.ETag = info.ETag
+				}
 			}
 			out.Entries = append(out.Entries, entry)
 		}
@@ -662,6 +679,33 @@ func (a *nodeAgent) packCacheUsage() (int, int64) {
 	return files, total
 }
 
+// quickAckListener re-arms TCP_QUICKACK on accepted connections before the
+// TLS listener wraps them, matching the client-side transport behaviour.
+type quickAckListener struct {
+	net.Listener
+}
+
+func (l *quickAckListener) Accept() (net.Conn, error) {
+	conn, err := l.Listener.Accept()
+	if err != nil {
+		return nil, err
+	}
+	return quickack.Enable(conn), nil
+}
+
+var nodeStreamCopyPool = sync.Pool{
+	New: func() any {
+		b := make([]byte, 128<<10)
+		return &b
+	},
+}
+
+func copyNodeStream(w io.Writer, r io.Reader) (int64, error) {
+	buf := nodeStreamCopyPool.Get().(*[]byte)
+	defer nodeStreamCopyPool.Put(buf)
+	return io.CopyBuffer(w, r, *buf)
+}
+
 // authHTTP checks the shared bearer token on the forward HTTP API.
 func (a *nodeAgent) authHTTP(r *http.Request) bool {
 	auth := strings.TrimSpace(r.Header.Get("Authorization"))
@@ -749,7 +793,7 @@ func (a *nodeAgent) httpHandler() http.Handler {
 			w.Header().Set("Content-Length", strconv.FormatInt(remaining, 10))
 		}
 		w.WriteHeader(http.StatusOK)
-		_, _ = io.Copy(w, body)
+		_, _ = copyNodeStream(w, body)
 	})
 	handle("/v1/fs/write", func(w http.ResponseWriter, r *http.Request) {
 		if r.Method != http.MethodPost {
@@ -839,7 +883,7 @@ func (a *nodeAgent) httpHandler() http.Handler {
 		}
 		defer body.Close()
 		w.WriteHeader(http.StatusOK)
-		_, _ = io.Copy(w, body)
+		_, _ = copyNodeStream(w, body)
 	})
 	handle("/v1/pack/download", func(w http.ResponseWriter, r *http.Request) {
 		q := r.URL.Query()
@@ -863,7 +907,7 @@ func (a *nodeAgent) httpHandler() http.Handler {
 			w.Header().Set("Content-Length", strconv.FormatInt(fm.Size-start, 10))
 		}
 		w.WriteHeader(http.StatusOK)
-		_, _ = io.Copy(w, body)
+		_, _ = copyNodeStream(w, body)
 	})
 	return mux
 }

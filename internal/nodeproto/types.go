@@ -83,6 +83,7 @@ type Entry struct {
 	IsDir   bool   `json:"is_dir"`
 	Size    int64  `json:"size,omitempty"`
 	ModTime int64  `json:"mod_time,omitempty"`
+	ETag    string `json:"etag,omitempty"`
 }
 
 type FileMeta struct {

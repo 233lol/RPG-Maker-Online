@@ -454,6 +454,38 @@ func TestRemoteNodeAssetMemoryCacheAndCoalescing(t *testing.T) {
 	}
 }
 
+func TestRemoteNodeListIncludesFileMetadata(t *testing.T) {
+	s := newRemoteTestSetup(t, "forward", "auto")
+	target, err := s.env.app.resolveRemoteTarget(s.backend)
+	if err != nil {
+		t.Fatal(err)
+	}
+	client, err := target.client(s.env.app)
+	if err != nil {
+		t.Fatal(err)
+	}
+	entries, err := client.List(context.Background(), target.rootName(), "FixtureGame/www/js")
+	if err != nil {
+		t.Fatal(err)
+	}
+	var plugin *gameDirEntry
+	for i := range entries {
+		if entries[i].Name == "plugin.js" {
+			plugin = &entries[i]
+			break
+		}
+	}
+	if plugin == nil {
+		t.Fatalf("plugin.js missing from list: %+v", entries)
+	}
+	if plugin.Size != int64(len("console.log('plugin');")) {
+		t.Fatalf("plugin.js size = %d", plugin.Size)
+	}
+	if plugin.ModTime.IsZero() || plugin.ETag == "" {
+		t.Fatalf("plugin.js metadata missing: %+v", plugin)
+	}
+}
+
 func TestRemoteNodeCachesFilesUpToConfiguredEntryLimit(t *testing.T) {
 	s := newRemoteTestSetup(t, "forward", "auto")
 	fs, err := s.env.app.gameStorageFor(s.game)

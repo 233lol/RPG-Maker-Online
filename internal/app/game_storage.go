@@ -422,7 +422,15 @@ func (l *localGameFS) List(ctx context.Context, rel string) ([]gameDirEntry, err
 	}
 	out := make([]gameDirEntry, 0, len(entries))
 	for _, e := range entries {
-		out = append(out, gameDirEntry{Name: e.Name(), IsDir: e.IsDir()})
+		entry := gameDirEntry{Name: e.Name(), IsDir: e.IsDir()}
+		if !entry.IsDir {
+			if info, err := e.Info(); err == nil {
+				entry.Size = info.Size()
+				entry.ModTime = info.ModTime()
+				entry.ETag = localFileETag(info)
+			}
+		}
+		out = append(out, entry)
 	}
 	return out, nil
 }

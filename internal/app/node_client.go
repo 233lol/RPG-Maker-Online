@@ -96,10 +96,14 @@ func newHTTPNodeClient(endpoint, token, proxy string, insecureSkipVerify bool) (
 		},
 		MaxIdleConns:          256,
 		MaxIdleConnsPerHost:   64,
-		MaxConnsPerHost:       64,
+		MaxConnsPerHost:       128,
 		IdleConnTimeout:       90 * time.Second,
 		TLSHandshakeTimeout:   10 * time.Second,
 		ResponseHeaderTimeout: 30 * time.Second,
+		// A custom DialContext disables automatic HTTP/2 unless this is set;
+		// HTTPS nodes can multiplex concurrent asset range requests on one
+		// connection.
+		ForceAttemptHTTP2: true,
 	}
 	if proxy = strings.TrimSpace(proxy); proxy != "" {
 		pu, err := url.Parse(proxy)
@@ -221,7 +225,7 @@ func (c *httpNodeClient) List(ctx context.Context, root, path string) ([]gameDir
 	}
 	entries := make([]gameDirEntry, 0, len(out.Entries))
 	for _, e := range out.Entries {
-		entries = append(entries, gameDirEntry{Name: e.Name, IsDir: e.IsDir, Size: e.Size, ModTime: time.Unix(0, e.ModTime)})
+		entries = append(entries, gameDirEntry{Name: e.Name, IsDir: e.IsDir, Size: e.Size, ModTime: time.Unix(0, e.ModTime), ETag: e.ETag})
 	}
 	return entries, nil
 }
@@ -360,7 +364,7 @@ func (w *wsNodeClient) List(ctx context.Context, root, path string) ([]gameDirEn
 	}
 	entries := make([]gameDirEntry, 0, len(out.Entries))
 	for _, e := range out.Entries {
-		entries = append(entries, gameDirEntry{Name: e.Name, IsDir: e.IsDir, Size: e.Size, ModTime: time.Unix(0, e.ModTime)})
+		entries = append(entries, gameDirEntry{Name: e.Name, IsDir: e.IsDir, Size: e.Size, ModTime: time.Unix(0, e.ModTime), ETag: e.ETag})
 	}
 	return entries, nil
 }
