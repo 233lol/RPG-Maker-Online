@@ -1375,9 +1375,15 @@ func (w *Writer) openDedupTarget(t packDedupTarget, size int64) (io.Reader, func
 	}
 }
 
+var packCompareBufPool = sync.Pool{
+	New: func() any { return make([]byte, 64<<10) },
+}
+
 func packReadersEqual(a, b io.Reader, size int64) (bool, error) {
-	bufA := make([]byte, 64<<10)
-	bufB := make([]byte, 64<<10)
+	bufA := packCompareBufPool.Get().([]byte)
+	defer packCompareBufPool.Put(bufA)
+	bufB := packCompareBufPool.Get().([]byte)
+	defer packCompareBufPool.Put(bufB)
 	for remaining := size; remaining > 0; {
 		n := int64(len(bufA))
 		if remaining < n {
