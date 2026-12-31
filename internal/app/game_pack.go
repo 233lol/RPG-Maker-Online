@@ -244,11 +244,20 @@ func newPackRuntimeCache(cfg Config) *packRuntimeCache {
 	sevenz.OnRemove = func(a *sevenzipArchive) {
 		_ = a.release()
 	}
+	indexes := newLRUCache[string, *packIndex](128, int64(packMaxIndexBytes), cfg.S3CacheTTL())
+	indexes.Sliding = true
+	sourceVersions := newLRUCache[string, string](512, 0, cfg.S3CacheTTL())
+	sourceVersions.Sliding = true
+	files := newLRUCache[string, []byte](8192, totalBytes, cfg.S3CacheTTL())
+	files.Sliding = true
+	blocks := newLRUCache[string, []byte](4096, blockBytes, cfg.S3CacheTTL())
+	blocks.Sliding = true
+	sevenz.Sliding = true
 	return &packRuntimeCache{
-		indexes:            newLRUCache[string, *packIndex](128, int64(packMaxIndexBytes), cfg.S3CacheTTL()),
-		sourceVersions:     newLRUCache[string, string](512, 0, cfg.S3CacheTTL()),
-		files:              newLRUCache[string, []byte](8192, totalBytes, cfg.S3CacheTTL()),
-		blocks:             newLRUCache[string, []byte](4096, blockBytes, cfg.S3CacheTTL()),
+		indexes:            indexes,
+		sourceVersions:     sourceVersions,
+		files:              files,
+		blocks:             blocks,
 		blockSkip:          newLRUCache[string, struct{}](8192, 0, cfg.S3CacheTTL()),
 		sevenz:             sevenz,
 		readAheadBlockSize: cfg.PackReadAheadBlockSize(),

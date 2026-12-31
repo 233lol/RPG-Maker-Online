@@ -110,6 +110,18 @@ func TestPrimaryCacheAutoAndManualForS3Directory(t *testing.T) {
 		t.Fatalf("cached index file missing: %v", err)
 	}
 
+	// A browser-style open-ended Range request streams and caches the file.
+	largeAsset := []byte(strings.Repeat("OggS-data-", 200000)) // ~1.8 MB
+	fake.put("rmo/CachedGame/audio/theme.ogg", largeAsset)
+	res = env.request(http.MethodGet, g.Key+".localhost", "/audio/theme.ogg", nil, []*http.Cookie{rt}, map[string]string{"Range": "bytes=0-"})
+	gotAsset := readBody(t, res)
+	if res.StatusCode != http.StatusPartialContent || len(gotAsset) != len(largeAsset) {
+		t.Fatalf("range media status=%d len=%d", res.StatusCode, len(gotAsset))
+	}
+	if st, err := os.Stat(filepath.Join(env.app.primaryCache.root, cacheKey, "files", "audio", "theme.ogg")); err != nil || st.Size() != int64(len(largeAsset)) {
+		t.Fatalf("range-streamed media was not cached: st=%v err=%v", st, err)
+	}
+
 	// Primary offline: cached index still loads, uncached asset is unavailable.
 	fake.setFailAll(true)
 	env.app.clearGameCaches()

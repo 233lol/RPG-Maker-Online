@@ -410,6 +410,53 @@ func TestS3RuntimeReadSeedsMetadataFromParentListing(t *testing.T) {
 	}
 }
 
+func TestS3LargeObjectRangeBlocksAreCached(t *testing.T) {
+	fake, srv := newFakeS3(t, "block-bucket")
+	cfg := Config{
+		S3Endpoint: srv.URL, S3Region: "garage", S3Bucket: "block-bucket", S3Prefix: "rmo/block",
+		S3AccessKey: "test-access", S3SecretKey: "test-secret", S3PathStyle: true,
+		S3CacheMB: 16, S3CacheEntryMB: 1, S3CacheTTLMinutes: 5,
+	}
+	svc, err := newS3Service(cfg)
+	if err != nil {
+		t.Fatal(err)
+	}
+	fs := newS3GameFS(svc, "block-bucket", "rmo/block", "")
+	ctx := context.Background()
+	key := "rmo/block/audio/theme.ogg"
+	content := bytes.Repeat([]byte("0123456789abcdef"), 160000) // 2.5 MiB
+	fake.put(key, content)
+	readAll := func(off, length int64) []byte {
+		t.Helper()
+		rc, info, err := fs.Open(ctx, "audio/theme.ogg", off, length)
+		if err != nil {
+			t.Fatalf("open off=%d len=%d: %v", off, length, err)
+		}
+		data, err := io.ReadAll(rc)
+		rc.Close()
+		if err != nil || info.Size != int64(len(content)) {
+			t.Fatalf("read off=%d len=%d info=%+v err=%v", off, length, info, err)
+		}
+		return data
+	}
+	if got := readAll(-1, -1); !bytes.Equal(got, content) {
+		t.Fatalf("full read mismatch len=%d", len(got))
+	}
+	gets := fake.keyMethodCount(key, http.MethodGet)
+	if gets != 1 {
+		t.Fatalf("2.5 MiB cold full read issued %d GETs, want 1 streaming GET", gets)
+	}
+	if got := readAll(-1, -1); !bytes.Equal(got, content) {
+		t.Fatalf("second full read mismatch")
+	}
+	if got := readAll(s3RangeBlockSize/2, s3RangeBlockSize); !bytes.Equal(got, content[s3RangeBlockSize/2:s3RangeBlockSize/2+s3RangeBlockSize]) {
+		t.Fatalf("range read mismatch")
+	}
+	if after := fake.keyMethodCount(key, http.MethodGet); after != gets {
+		t.Fatalf("cached block reads hit S3: before=%d after=%d", gets, after)
+	}
+}
+
 func TestS3ListPopulatesMetadataCache(t *testing.T) {
 	fake, fs := newTestS3FS(t)
 	ctx := context.Background()

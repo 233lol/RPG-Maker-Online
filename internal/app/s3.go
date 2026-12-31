@@ -41,6 +41,7 @@ const (
 	s3UploadMaxWorkers        = config.S3UploadMaxWorkers
 	s3HeadJSONReadLimit       = 4 << 20
 	s3ManifestListMaxKeys     = 1000
+	s3RangeBlockSize          = 1 << 20
 )
 
 type s3CachedFile struct {
@@ -110,13 +111,17 @@ func newS3Service(cfg Config) (*s3Service, error) {
 		u.LeavePartsOnError = false
 		u.RequestChecksumCalculation = aws.RequestChecksumCalculationWhenRequired
 	})
+	files := newLRUCache[string, s3CachedFile](8192, cfg.S3CacheBytes(), cfg.S3CacheTTL())
+	files.Sliding = true
+	meta := newLRUCache[string, s3ObjectMeta](s3MetaCacheMaxEntries, 0, s3MetaCacheTTL)
+	meta.Sliding = true
 	return &s3Service{
 		cfg:      cfg,
 		client:   client,
 		uploader: uploader,
-		files:    newLRUCache[string, s3CachedFile](8192, cfg.S3CacheBytes(), cfg.S3CacheTTL()),
+		files:    files,
 		dirs:     newLRUCache[string, []gameDirEntry](s3DirCacheMaxEntries, 0, s3DirCacheTTL),
-		meta:     newLRUCache[string, s3ObjectMeta](s3MetaCacheMaxEntries, 0, s3MetaCacheTTL),
+		meta:     meta,
 		missing:  newLRUCache[string, struct{}](s3MissingCacheMax, 0, s3MissingCacheTTL),
 		metrics:  metrics,
 	}, nil
@@ -556,12 +561,186 @@ func (s *s3GameFS) Open(ctx context.Context, rel string, offset, length int64) (
 		return nil, gameFileInfo{}, err
 	}
 	info := s3FileInfo(meta)
-	body, err := s.svc.GetObject(ctx, s.bucket, s.objectKey(clean), offset, length)
+	key := s.objectKey(clean)
+	start := offset
+	if start < 0 {
+		start = 0
+	}
+	span := length
+	if span < 0 || start+span > meta.Size {
+		span = meta.Size - start
+	}
+	if span <= 0 {
+		return io.NopCloser(strings.NewReader("")), info, nil
+	}
+	if meta.Size > s.svc.cfg.S3CacheEntryLimit() {
+		if rc, ok := s.openCachedRangeBlocks(ctx, clean, key, meta, start, span); ok {
+			return rc, info, nil
+		}
+		if start == 0 && span >= s3RangeBlockSize {
+			body, err := s.svc.GetObject(ctx, s.bucket, key, offset, length)
+			if err != nil {
+				return nil, gameFileInfo{}, err
+			}
+			return &s3TeeBlockReader{
+				body: body, svc: s.svc, total: meta.Size, pos: 0,
+				cachePrefix: "s3|" + s.bucket + "|" + key + "|blk|" + meta.ETag + "|",
+			}, info, nil
+		}
+	}
+	body, err := s.svc.GetObject(ctx, s.bucket, key, offset, length)
 	if err != nil {
 		return nil, gameFileInfo{}, err
 	}
 	return body, info, nil
 }
+
+func s3BlockCacheKey(bucket, key string, meta s3ObjectMeta, blockStart int64) string {
+	return "s3|" + bucket + "|" + key + "|blk|" + meta.ETag + "|" + fmt.Sprintf("%d-%d", blockStart, meta.Size)
+}
+
+func s3BlockLength(total, blockStart int64) int64 {
+	length := int64(s3RangeBlockSize)
+	if blockStart+length > total {
+		length = total - blockStart
+	}
+	return length
+}
+
+// openCachedRangeBlocks serves a range from already-cached 1 MiB blocks when
+// every block covering the range is resident. It never issues new S3 requests.
+func (s *s3GameFS) openCachedRangeBlocks(ctx context.Context, clean, key string, meta s3ObjectMeta, start, span int64) (io.ReadCloser, bool) {
+	end := start + span
+	first := start / s3RangeBlockSize
+	last := (end - 1) / s3RangeBlockSize
+	for idx := first; idx <= last; idx++ {
+		blockStart := idx * s3RangeBlockSize
+		entry, hit := s.svc.files.Get(s3BlockCacheKey(s.bucket, key, meta, blockStart))
+		if !hit || int64(len(entry.data)) != s3BlockLength(meta.Size, blockStart) {
+			return nil, false
+		}
+	}
+	fetch := func(fctx context.Context, blockStart, blockLen int64) ([]byte, error) {
+		cacheKey := s3BlockCacheKey(s.bucket, key, meta, blockStart)
+		if entry, hit := s.svc.files.Get(cacheKey); hit && int64(len(entry.data)) == blockLen {
+			return entry.data, nil
+		}
+		body, err := s.svc.GetObject(fctx, s.bucket, key, blockStart, blockLen)
+		if err != nil {
+			return nil, err
+		}
+		data, readErr := io.ReadAll(io.LimitReader(body, blockLen+1))
+		body.Close()
+		if readErr != nil {
+			return nil, fmt.Errorf("%w: %v", errStorageUnavailable, readErr)
+		}
+		if int64(len(data)) != blockLen {
+			return nil, fmt.Errorf("%w: object changed while reading", errStorageUnavailable)
+		}
+		s.svc.files.Put(cacheKey, s3CachedFile{data: data}, int64(len(data)))
+		return data, nil
+	}
+	return &s3BlockReader{ctx: ctx, fetch: fetch, total: meta.Size, pos: start, end: end, curIdx: -1}, true
+}
+
+// s3TeeBlockReader streams one S3 GET sequentially and stores each completed
+// 1 MiB block in the shared content cache, keeping latency unchanged on the
+// first read while making later plays and seeks local.
+type s3TeeBlockReader struct {
+	body        io.ReadCloser
+	svc         *s3Service
+	total       int64
+	pos         int64
+	cachePrefix string
+	buf         []byte
+	bufStart    int64
+	closed      bool
+}
+
+func (r *s3TeeBlockReader) Read(p []byte) (int, error) {
+	n, err := r.body.Read(p)
+	if n > 0 {
+		r.pos = r.appendCached(p[:n], r.pos)
+	}
+	return n, err
+}
+
+func (r *s3TeeBlockReader) appendCached(chunk []byte, pos int64) int64 {
+	for len(chunk) > 0 {
+		blockIdx := pos / s3RangeBlockSize
+		blockStart := blockIdx * s3RangeBlockSize
+		if r.buf == nil || r.bufStart != blockStart {
+			r.buf = r.buf[:0]
+			r.bufStart = blockStart
+		}
+		want := s3BlockLength(r.total, blockStart)
+		if pos-blockStart != int64(len(r.buf)) {
+			return pos
+		}
+		take := int64(len(chunk))
+		if remain := want - int64(len(r.buf)); take > remain {
+			take = remain
+		}
+		r.buf = append(r.buf, chunk[:take]...)
+		chunk = chunk[take:]
+		pos += take
+		if int64(len(r.buf)) == want {
+			key := r.cachePrefix + fmt.Sprintf("%d-%d", blockStart, r.total)
+			r.svc.files.Put(key, s3CachedFile{data: append([]byte(nil), r.buf...)}, int64(len(r.buf)))
+			r.buf = nil
+		}
+	}
+	return pos
+}
+
+func (r *s3TeeBlockReader) Close() error {
+	if r.closed {
+		return nil
+	}
+	r.closed = true
+	return r.body.Close()
+}
+
+type s3BlockReader struct {
+	ctx    context.Context
+	fetch  func(context.Context, int64, int64) ([]byte, error)
+	total  int64
+	pos    int64
+	end    int64
+	cur    []byte
+	curIdx int64
+}
+
+func (r *s3BlockReader) Read(p []byte) (int, error) {
+	if r.pos >= r.end {
+		return 0, io.EOF
+	}
+	if len(p) == 0 {
+		return 0, nil
+	}
+	idx := r.pos / s3RangeBlockSize
+	if r.cur == nil || r.curIdx != idx {
+		blockStart := idx * s3RangeBlockSize
+		blockLen := s3BlockLength(r.total, blockStart)
+		data, err := r.fetch(r.ctx, blockStart, blockLen)
+		if err != nil {
+			return 0, err
+		}
+		r.cur, r.curIdx = data, idx
+	}
+	off := r.pos - idx*s3RangeBlockSize
+	if off >= int64(len(r.cur)) {
+		return 0, fmt.Errorf("%w: short range block", errStorageUnavailable)
+	}
+	n := copy(p, r.cur[off:])
+	if max := r.end - r.pos; int64(n) > max {
+		n = int(max)
+	}
+	r.pos += int64(n)
+	return n, nil
+}
+
+func (r *s3BlockReader) Close() error { return nil }
 
 func (s *s3GameFS) ReadFileForServing(ctx context.Context, rel string, limit int64) ([]byte, gameFileInfo, error) {
 	clean, ok := cleanGameRel(rel)

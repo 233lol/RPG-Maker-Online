@@ -216,7 +216,10 @@ func (p *primaryCachedGameFS) Open(ctx context.Context, rel string, offset, leng
 	if err != nil {
 		return nil, gameFileInfo{}, err
 	}
-	if p.app.primaryCacheAuto() && offset == 0 && length < 0 {
+	// Treat an open-ended or whole-file Range (browsers use bytes=0- for
+	// media) as a full read so large audio/video gets cached while streaming.
+	fullRead := offset == 0 && (length < 0 || (info.Size > 0 && length >= info.Size))
+	if p.app.primaryCacheAuto() && fullRead {
 		max := p.app.primaryCacheMaxBytes()
 		if max <= 0 || info.Size <= max {
 			if tee := newPrimaryCacheTee(p.app, p.g, p.key, rel, info, rc); tee != nil {

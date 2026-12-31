@@ -66,6 +66,28 @@ func TestTTLExpirationAndClockInjection(t *testing.T) {
 	}
 }
 
+func TestSlidingTTLRefreshesOnHit(t *testing.T) {
+	c := New[string, int](10, 0, time.Hour)
+	c.Sliding = true
+	now := time.Unix(1000, 0)
+	c.Now = func() time.Time { return now }
+	c.Put("hot", 1, 1)
+	c.Put("cold", 2, 1)
+	for i := 0; i < 3; i++ {
+		now = now.Add(40 * time.Minute)
+		if v, ok := c.Get("hot"); !ok || v != 1 {
+			t.Fatalf("hot entry expired on iteration %d", i)
+		}
+	}
+	now = now.Add(40 * time.Minute)
+	if _, ok := c.Get("cold"); ok {
+		t.Fatal("untouched entry should expire")
+	}
+	if v, ok := c.Get("hot"); !ok || v != 1 {
+		t.Fatal("sliding entry should still be warm")
+	}
+}
+
 func TestDeleteDeleteFuncOnRemoveAndNilCache(t *testing.T) {
 	c := New[string, int](0, 0, time.Minute)
 	var removed []int

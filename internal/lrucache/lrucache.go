@@ -47,6 +47,9 @@ type Cache[K comparable, V any] struct {
 	// the cache lock is held, so it must be quick and must not call back into
 	// the cache.
 	OnRemove func(V)
+	// Sliding extends an entry's TTL on every successful Get so frequently
+	// requested entries stay warm instead of expiring after a fixed time.
+	Sliding bool
 }
 
 // New creates a cache with the given limits.
@@ -96,6 +99,9 @@ func (c *Cache[K, V]) Get(key K) (V, bool) {
 		c.expirations++
 		c.misses++
 		return zero, false
+	}
+	if c.Sliding && c.ttl > 0 {
+		it.expiresAt = c.currentTime().Add(c.ttl)
 	}
 	c.ll.MoveToFront(el)
 	c.hits++
