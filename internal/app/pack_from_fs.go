@@ -190,7 +190,7 @@ func packTarSourceToFile(ctx context.Context, pg *packGameFS, outAbs string, opt
 			return os.Open(tmpName)
 		}
 	}
-	prefix, err := packTarStream(ctx, w, "", open)
+	prefix, err := packTarStream(ctx, w, "", open, opts)
 	if err != nil {
 		w.Abort()
 		return res, err

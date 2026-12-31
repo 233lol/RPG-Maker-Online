@@ -253,22 +253,22 @@ func PackToFile(ctx context.Context, srcPath, outPath string, opts packBuildOpti
 			res.InputFormat = "tar"
 			prefix, err = packTarStream(ctx, w, srcAbs, func() (io.ReadCloser, error) {
 				return os.Open(srcAbs)
-			})
+			}, opts)
 		case strings.HasSuffix(low, ".tar.gz") || strings.HasSuffix(low, ".tgz"):
 			res.InputFormat = "tar.gz"
 			prefix, err = packTarStream(ctx, w, srcAbs, func() (io.ReadCloser, error) {
 				return openGzipStream(srcAbs)
-			})
+			}, opts)
 		case strings.HasSuffix(low, ".tar.zst") || strings.HasSuffix(low, ".tzst"):
 			res.InputFormat = "tar.zst"
 			prefix, err = packTarStream(ctx, w, srcAbs, func() (io.ReadCloser, error) {
 				return openZstdStream(srcAbs)
-			})
+			}, opts)
 		case strings.HasSuffix(low, ".tar.bz2") || strings.HasSuffix(low, ".tbz2"):
 			res.InputFormat = "tar.bz2"
 			prefix, err = packTarStream(ctx, w, srcAbs, func() (io.ReadCloser, error) {
 				return openBzip2Stream(srcAbs)
-			})
+			}, opts)
 		default:
 			w.Abort()
 			return res, fmt.Errorf("不支持的输入格式：%s（支持目录、zip、7z、tar、tar.gz、tar.zst、tar.bz2，其他压缩包请先转换）", filepath.Base(srcAbs))
@@ -657,7 +657,7 @@ type tarItemMeta struct {
 	modTime time.Time
 }
 
-func packTarStream(ctx context.Context, w *packWriter, srcAbs string, open func() (io.ReadCloser, error)) (string, error) {
+func packTarStream(ctx context.Context, w *packWriter, srcAbs string, open func() (io.ReadCloser, error), opts packBuildOptions) (string, error) {
 	// First pass: list regular files and find a wrapper directory.
 	var items []tarItemMeta
 	rawNames := []string{}
@@ -691,8 +691,9 @@ func packTarStream(ctx context.Context, w *packWriter, srcAbs string, open func(
 	}
 	rc.Close()
 	prefix := detectPackRootPrefix(rawNames)
-	// Second pass: stream files into the pack.
+	// Select entries and keep them in archive order for the second pass.
 	selected := map[string]tarItemMeta{}
+	ordered := make([]tarItemMeta, 0, len(items))
 	for _, it := range items {
 		rel, ok := stripArchivePrefix(it.name, prefix)
 		if !ok || skipPackArchivePath(rel) {
@@ -703,6 +704,7 @@ func packTarStream(ctx context.Context, w *packWriter, srcAbs string, open func(
 		}
 		it.rel = rel
 		selected[it.name] = it
+		ordered = append(ordered, it)
 	}
 	if len(selected) == 0 {
 		return prefix, errPackNoGame
@@ -713,31 +715,239 @@ func packTarStream(ctx context.Context, w *packWriter, srcAbs string, open func(
 	}
 	defer rc.Close()
 	tr = tar.NewReader(rc)
-	for {
+
+	workers, maxFile := packPipelineLimits(opts)
+	if workers > len(ordered) {
+		workers = len(ordered)
+	}
+	if workers < 1 {
+		workers = 1
+	}
+	encoders := make([]*zstd.Encoder, workers)
+	for i := range encoders {
+		enc, err := w.NewEntryEncoder()
+		if err != nil {
+			for j := 0; j < i; j++ {
+				encoders[j].Close()
+			}
+			return prefix, err
+		}
+		encoders[i] = enc
+	}
+	defer func() {
+		for _, enc := range encoders {
+			enc.Close()
+		}
+	}()
+
+	ctx, cancel := context.WithCancel(ctx)
+	defer cancel()
+	type tarSmallJob struct {
+		idx     int
+		name    string
+		modTime time.Time
+		data    []byte
+	}
+	type tarSmallResult struct {
+		idx      int
+		prepared packPreparedEntry
+	}
+	type tarBigCommand struct {
+		idx     int
+		name    string
+		modTime time.Time
+		size    int64
+		ack     chan error
+	}
+	jobs := make(chan tarSmallJob)
+	results := make(chan tarSmallResult, workers)
+	bigs := make(chan tarBigCommand)
+	slots := make(chan struct{}, workers)
+	var wg sync.WaitGroup
+	for i := 0; i < workers; i++ {
+		wg.Add(1)
+		go func(worker int) {
+			defer wg.Done()
+			enc := encoders[worker]
+			for job := range jobs {
+				prep := w.PrepareEntry(enc, job.name, job.modTime, job.data)
+				select {
+				case results <- tarSmallResult{idx: job.idx, prepared: prep}:
+				case <-ctx.Done():
+					return
+				}
+			}
+		}(i)
+	}
+	producerErr := make(chan error, 1)
+	go func() {
+		err := func() error {
+			idx := 0
+			for {
+				if err := ctx.Err(); err != nil {
+					return err
+				}
+				hdr, err := tr.Next()
+				if err == io.EOF {
+					break
+				}
+				if err != nil {
+					return err
+				}
+				if hdr.Typeflag != tar.TypeReg {
+					continue
+				}
+				clean, ok := normalizePackEntryName(hdr.Name)
+				if !ok {
+					continue
+				}
+				it, ok := selected[clean]
+				if !ok {
+					continue
+				}
+				if idx >= len(ordered) || ordered[idx].rel != it.rel || ordered[idx].name != it.name || hdr.Size != it.size {
+					return fmt.Errorf("压缩包在读取期间发生变化：%s", it.name)
+				}
+				if it.size > maxFile {
+					cmd := tarBigCommand{idx: idx, name: it.rel, modTime: it.modTime, size: it.size, ack: make(chan error, 1)}
+					select {
+					case bigs <- cmd:
+					case <-ctx.Done():
+						return ctx.Err()
+					}
+					select {
+					case err := <-cmd.ack:
+						if err != nil {
+							return err
+						}
+					case <-ctx.Done():
+						return ctx.Err()
+					}
+					idx++
+					continue
+				}
+				select {
+				case slots <- struct{}{}:
+				case <-ctx.Done():
+					return ctx.Err()
+				}
+				data := make([]byte, it.size)
+				if _, err := io.ReadFull(tr, data); err != nil {
+					if errors.Is(err, io.EOF) || errors.Is(err, io.ErrUnexpectedEOF) {
+						return fmt.Errorf("条目大小不一致：%s（声明 %d，实际 %d）", it.name, it.size, len(data))
+					}
+					return err
+				}
+				job := tarSmallJob{idx: idx, name: it.rel, modTime: it.modTime, data: data}
+				select {
+				case jobs <- job:
+				case <-ctx.Done():
+					return ctx.Err()
+				}
+				idx++
+			}
+			if idx != len(ordered) {
+				return fmt.Errorf("压缩包在读取期间发生变化：仅读取 %d/%d 个文件", idx, len(ordered))
+			}
+			return nil
+		}()
+		close(jobs)
+		producerErr <- err
+	}()
+	go func() {
+		wg.Wait()
+		close(results)
+	}()
+
+	pending := map[int]packPreparedEntry{}
+	var bigCmd *tarBigCommand
+	var writeErr error
+	producerDone := false
+	resultsClosed := false
+	next := 0
+	maybeCommit := func() {
+		for writeErr == nil {
+			if bigCmd != nil && bigCmd.idx == next {
+				cmd := bigCmd
+				bigCmd = nil
+				err := w.Add(cmd.name, cmd.modTime, cmd.size, tr)
+				cmd.ack <- err
+				if err != nil {
+					writeErr = err
+					cancel()
+					break
+				}
+				next++
+				continue
+			}
+			prep, ok := pending[next]
+			if !ok {
+				break
+			}
+			delete(pending, next)
+			if err := w.AddPrepared(prep); err != nil {
+				writeErr = err
+				cancel()
+				break
+			}
+			<-slots
+			next++
+		}
+	}
+	for !(producerDone && resultsClosed) {
+		select {
+		case r, ok := <-results:
+			if !ok {
+				resultsClosed = true
+				continue
+			}
+			if writeErr != nil {
+				continue
+			}
+			pending[r.idx] = r.prepared
+			maybeCommit()
+		case cmd := <-bigs:
+			if writeErr != nil {
+				cmd.ack <- writeErr
+				continue
+			}
+			bigCmd = &cmd
+			maybeCommit()
+		case err := <-producerErr:
+			producerDone = true
+			if err != nil && writeErr == nil {
+				writeErr = err
+				cancel()
+			}
+		case <-ctx.Done():
+			if writeErr == nil && ctx.Err() != nil {
+				writeErr = ctx.Err()
+			}
+		}
+		if writeErr != nil && bigCmd != nil {
+			bigCmd.ack <- writeErr
+			bigCmd = nil
+		}
+	}
+	if bigCmd != nil {
+		ackErr := writeErr
+		if ackErr == nil {
+			if err := ctx.Err(); err != nil {
+				ackErr = err
+			} else {
+				ackErr = errors.New("打包已取消")
+			}
+		}
+		bigCmd.ack <- ackErr
+	}
+	if writeErr != nil {
+		return prefix, writeErr
+	}
+	if next < len(ordered) {
 		if err := ctx.Err(); err != nil {
 			return prefix, err
 		}
-		hdr, err := tr.Next()
-		if err == io.EOF {
-			break
-		}
-		if err != nil {
-			return prefix, err
-		}
-		if hdr.Typeflag != tar.TypeReg {
-			continue
-		}
-		clean, ok := normalizePackEntryName(hdr.Name)
-		if !ok {
-			continue
-		}
-		it, ok := selected[clean]
-		if !ok {
-			continue
-		}
-		if err := w.Add(it.rel, it.modTime, it.size, tr); err != nil {
-			return prefix, err
-		}
+		return prefix, fmt.Errorf("打包中断：仅写入 %d/%d 个文件", next, len(ordered))
 	}
 	return prefix, nil
 }
