@@ -29,13 +29,28 @@ const (
 
 const (
 	frameHeaderSize = 5
-	maxDataFrame    = 64 << 10
-	initialWindow   = 1 << 20
-	maxFramePayload = 4 << 20
+	maxDataFrame    = 256 << 10
+	initialWindow   = 4 << 20
+	// windowUpdateThreshold is how many consumed bytes a stream accumulates
+	// before sending a batched window update. It must stay well below
+	// initialWindow so a stream with buffered data can always reach the next
+	// update even if the peer has exhausted its window.
+	windowUpdateThreshold = initialWindow / 4
+	maxFramePayload       = 4 << 20
 	// readLimit leaves room for JSON control frames, including base64
 	// fs.read results up to the 8 MiB game read limit.
 	readLimit = 16 << 20
 )
+
+// dataFramePool recycles frame buffers used for stream data frames. The
+// buffer holds a complete frame (header + payload) so payload bytes are read
+// from the stream body directly into their final location.
+var dataFramePool = sync.Pool{
+	New: func() any {
+		b := make([]byte, frameHeaderSize+maxDataFrame)
+		return &b
+	},
+}
 
 // Handler implements the node API over any transport.
 type Handler interface {
@@ -88,6 +103,7 @@ type Server struct {
 
 	streamsMu      sync.Mutex
 	streams        map[uint32]*serverStream
+	requests       map[uint32]bool
 	pendingCancels map[uint32]bool
 }
 
@@ -95,7 +111,10 @@ type Server struct {
 // connection closes or ctx is canceled.
 func ServeWebSocket(ctx context.Context, conn *websocket.Conn, handler Handler) error {
 	sctx, cancel := context.WithCancel(ctx)
-	s := &Server{conn: conn, handler: handler, ctx: sctx, cancel: cancel, streams: map[uint32]*serverStream{}, pendingCancels: map[uint32]bool{}}
+	s := &Server{
+		conn: conn, handler: handler, ctx: sctx, cancel: cancel,
+		streams: map[uint32]*serverStream{}, requests: map[uint32]bool{}, pendingCancels: map[uint32]bool{},
+	}
 	defer func() {
 		cancel()
 		s.closeAllStreams()
@@ -124,6 +143,9 @@ func ServeWebSocket(ctx context.Context, conn *websocket.Conn, handler Handler) 
 				s.writeResult(id, nil, Errorf(CodeInvalid, "invalid request: %v", err))
 				continue
 			}
+			s.streamsMu.Lock()
+			s.requests[id] = true
+			s.streamsMu.Unlock()
 			go s.handleRequest(id, req)
 		case kindCancel:
 			s.cancelStream(id)
@@ -149,9 +171,12 @@ func (s *Server) cancelStream(id uint32) {
 	s.streamsMu.Lock()
 	st := s.streams[id]
 	if st == nil {
-		// The request may still be opening its handler stream. Remember the
-		// cancellation so handleRequest can close the body as soon as it exists.
-		s.pendingCancels[id] = true
+		// Only remember cancellations for requests that are still active. A
+		// cancel that arrives after the request finished must not leak an
+		// entry in pendingCancels.
+		if s.requests[id] {
+			s.pendingCancels[id] = true
+		}
 		s.streamsMu.Unlock()
 		return
 	}
@@ -160,8 +185,9 @@ func (s *Server) cancelStream(id uint32) {
 	st.closeBody()
 }
 
-func (s *Server) clearPendingCancel(id uint32) {
+func (s *Server) finishRequest(id uint32) {
 	s.streamsMu.Lock()
+	delete(s.requests, id)
 	delete(s.pendingCancels, id)
 	s.streamsMu.Unlock()
 }
@@ -173,6 +199,7 @@ func (s *Server) closeAllStreams() {
 		streams = append(streams, st)
 	}
 	s.streams = map[uint32]*serverStream{}
+	s.requests = map[uint32]bool{}
 	s.pendingCancels = map[uint32]bool{}
 	s.streamsMu.Unlock()
 	for _, st := range streams {
@@ -182,9 +209,14 @@ func (s *Server) closeAllStreams() {
 }
 
 func (s *Server) writeFrame(kind byte, id uint32, payload []byte) error {
+	return s.writeRawFrame(encodeFrame(kind, id, payload))
+}
+
+// writeRawFrame writes a fully encoded frame (header included).
+func (s *Server) writeRawFrame(frame []byte) error {
 	s.writeMu.Lock()
 	defer s.writeMu.Unlock()
-	return s.conn.Write(s.ctx, websocket.MessageBinary, encodeFrame(kind, id, payload))
+	return s.conn.Write(s.ctx, websocket.MessageBinary, frame)
 }
 
 func (s *Server) writeResult(id uint32, result any, rpcErr *RPCError) {
@@ -204,7 +236,7 @@ func (s *Server) writeResult(id uint32, result any, rpcErr *RPCError) {
 func (s *Server) handleRequest(id uint32, req requestPayload) {
 	reqCtx, cancel := context.WithCancel(s.ctx)
 	defer cancel()
-	defer s.clearPendingCancel(id)
+	defer s.finishRequest(id)
 	// Peek which methods are streams: try unary first only for unary methods.
 	switch req.Method {
 	case MethodOpen, MethodPackStream, MethodPackDownload:
@@ -223,7 +255,7 @@ func (s *Server) handleRequest(id uint32, req requestPayload) {
 			})
 		}
 		defer closeBody()
-		st := &serverStream{ctx: reqCtx, cancel: cancel, creditChan: make(chan int64, 256), window: initialWindow, body: body, closeBody: closeBody}
+		st := &serverStream{ctx: reqCtx, cancel: cancel, notify: make(chan struct{}, 1), window: initialWindow, body: body, closeBody: closeBody}
 		s.streamsMu.Lock()
 		canceled := s.pendingCancels[id]
 		if canceled {
@@ -252,20 +284,24 @@ func (s *Server) handleRequest(id uint32, req requestPayload) {
 		if err := s.writeFrame(kindStreamHead, id, head); err != nil {
 			return
 		}
-		buf := make([]byte, maxDataFrame)
 		var streamErr *RPCError
 		for {
-			n, readErr := body.Read(buf)
+			framePtr := dataFramePool.Get().(*[]byte)
+			frame := *framePtr
+			frame[0] = kindData
+			binary.BigEndian.PutUint32(frame[1:5], id)
+			n, readErr := fillStreamFrame(body, frame[frameHeaderSize:])
 			if n > 0 {
-				if err := st.waitCredit(reqCtx, int64(n)); err != nil {
-					streamErr = rpcErrorFrom(err)
-					break
-				}
-				chunk := append([]byte(nil), buf[:n]...)
-				if err := s.writeFrame(kindData, id, chunk); err != nil {
+				if err := s.sendStreamFrame(st, reqCtx, id, frame, n); err != nil {
+					dataFramePool.Put(framePtr)
+					if rpcErr, ok := err.(*RPCError); ok {
+						streamErr = rpcErr
+						break
+					}
 					return
 				}
 			}
+			dataFramePool.Put(framePtr)
 			if readErr != nil {
 				if !errors.Is(readErr, io.EOF) {
 					streamErr = rpcErrorFrom(readErr)
@@ -285,40 +321,96 @@ func (s *Server) handleRequest(id uint32, req requestPayload) {
 	}
 }
 
+// fillStreamFrame reads up to len(buf) bytes from body, coalescing short reads
+// so stream bodies that return small chunks still produce full data frames.
+func fillStreamFrame(body io.Reader, buf []byte) (int, error) {
+	n := 0
+	for n < len(buf) {
+		m, err := body.Read(buf[n:])
+		n += m
+		if err != nil {
+			return n, err
+		}
+	}
+	return n, nil
+}
+
+// sendStreamFrame writes n payload bytes from frame under flow control. If the
+// peer's window is smaller than n the frame is split so partial credits are
+// used immediately instead of stalling the stream.
+func (s *Server) sendStreamFrame(st *serverStream, ctx context.Context, id uint32, frame []byte, n int) error {
+	offset := 0
+	for offset < n {
+		take, err := st.waitCredit(ctx, int64(n-offset))
+		if err != nil {
+			return err
+		}
+		remain := int(take)
+		if offset == 0 && remain == n {
+			if err := s.writeRawFrame(frame[:frameHeaderSize+n]); err != nil {
+				return err
+			}
+			return nil
+		}
+		part := make([]byte, frameHeaderSize+remain)
+		part[0] = kindData
+		binary.BigEndian.PutUint32(part[1:5], id)
+		copy(part[frameHeaderSize:], frame[frameHeaderSize+offset:frameHeaderSize+offset+remain])
+		if err := s.writeRawFrame(part); err != nil {
+			return err
+		}
+		offset += remain
+	}
+	return nil
+}
+
 type serverStream struct {
 	ctx       context.Context
 	cancel    context.CancelFunc
 	body      io.Closer
 	closeBody func()
 
-	creditChan chan int64
-	window     int64
+	mu     sync.Mutex
+	window int64
+	notify chan struct{}
 }
 
 func (st *serverStream) addCredit(n int64) {
 	if n <= 0 {
 		return
 	}
+	st.mu.Lock()
+	st.window += n
+	st.mu.Unlock()
 	select {
-	case st.creditChan <- n:
+	case st.notify <- struct{}{}:
 	default:
 	}
 }
 
-// waitCredit blocks until n bytes of send credit are available.
-func (st *serverStream) waitCredit(ctx context.Context, n int64) error {
-	for st.window < n {
+// waitCredit waits until at least one byte of send credit is available and
+// consumes up to want bytes, returning how many were granted.
+func (st *serverStream) waitCredit(ctx context.Context, want int64) (int64, error) {
+	for {
+		st.mu.Lock()
+		if st.window > 0 {
+			take := want
+			if st.window < take {
+				take = st.window
+			}
+			st.window -= take
+			st.mu.Unlock()
+			return take, nil
+		}
+		st.mu.Unlock()
 		select {
-		case add := <-st.creditChan:
-			st.window += add
+		case <-st.notify:
 		case <-st.ctx.Done():
-			return Errorf(CodeUnavailable, "stream canceled")
+			return 0, Errorf(CodeUnavailable, "stream canceled")
 		case <-ctx.Done():
-			return Errorf(CodeUnavailable, "stream canceled")
+			return 0, Errorf(CodeUnavailable, "stream canceled")
 		}
 	}
-	st.window -= n
-	return nil
 }
 
 // Client is the main-program side of a WebSocket RPC connection.
@@ -604,7 +696,10 @@ func (c *Client) OpenStream(ctx context.Context, method string, params any) (*Cl
 	return st, nil
 }
 
-// ClientStream is a readable RPC stream with byte-level flow control.
+// ClientStream is a readable RPC stream with byte-level flow control. Incoming
+// chunks are kept in a byte-bounded queue (bounded by the peer's send window)
+// so the connection reader loop never blocks on one slow consumer and stalls
+// unrelated streams.
 type ClientStream struct {
 	id   uint32
 	c    *Client
@@ -613,18 +708,19 @@ type ClientStream struct {
 	ctx    context.Context
 	cancel context.CancelFunc
 
-	chunks chan []byte
-	done   chan struct{}
-	once   sync.Once
+	done chan struct{}
+	once sync.Once
 
-	mu     sync.Mutex
-	cur    []byte
-	err    *RPCError
-	closed bool
+	mu            sync.Mutex
+	queue         [][]byte
+	err           *RPCError
+	closed        bool
+	pendingCredit int64
+	notify        chan struct{}
 }
 
 func newClientStream(c *Client, id uint32, ctx context.Context, cancel context.CancelFunc) *ClientStream {
-	return &ClientStream{id: id, c: c, ctx: ctx, cancel: cancel, chunks: make(chan []byte, 32), done: make(chan struct{})}
+	return &ClientStream{id: id, c: c, ctx: ctx, cancel: cancel, done: make(chan struct{}), notify: make(chan struct{}, 1)}
 }
 
 // Meta decodes the stream head metadata.
@@ -635,11 +731,22 @@ func (s *ClientStream) Meta(out any) error {
 	return json.Unmarshal(s.meta, out)
 }
 
-func (s *ClientStream) push(chunk []byte) {
+func (s *ClientStream) signal() {
 	select {
-	case s.chunks <- chunk:
-	case <-s.done:
+	case s.notify <- struct{}{}:
+	default:
 	}
+}
+
+func (s *ClientStream) push(chunk []byte) {
+	s.mu.Lock()
+	if s.closed {
+		s.mu.Unlock()
+		return
+	}
+	s.queue = append(s.queue, chunk)
+	s.mu.Unlock()
+	s.signal()
 }
 
 func (s *ClientStream) finish(err *RPCError) {
@@ -655,66 +762,59 @@ func (s *ClientStream) Read(p []byte) (int, error) {
 	if len(p) == 0 {
 		return 0, nil
 	}
-	for len(s.cur) == 0 {
+	for {
+		s.mu.Lock()
+		if len(s.queue) > 0 {
+			chunk := s.queue[0]
+			n := copy(p, chunk)
+			if n == len(chunk) {
+				s.queue[0] = nil
+				s.queue = s.queue[1:]
+			} else {
+				s.queue[0] = chunk[n:]
+			}
+			var credit int64
+			if n > 0 {
+				s.pendingCredit += int64(n)
+				if s.pendingCredit >= windowUpdateThreshold {
+					credit = s.pendingCredit
+					s.pendingCredit = 0
+				}
+			}
+			s.mu.Unlock()
+			if credit > 0 {
+				var payload [4]byte
+				binary.BigEndian.PutUint32(payload[:], uint32(credit))
+				_ = s.c.writeFrame(kindWindow, s.id, payload[:])
+			}
+			return n, nil
+		}
+		err := s.err
+		s.mu.Unlock()
+		if err != nil {
+			return 0, err
+		}
 		select {
 		case <-s.ctx.Done():
-			err := s.ctx.Err()
+			ctxErr := s.ctx.Err()
 			_ = s.Close()
-			return 0, err
-		case chunk, ok := <-s.chunks:
-			if !ok {
-				chunk = nil
-			}
-			if len(chunk) > 0 {
-				s.cur = chunk
-				break
-			}
-			select {
-			case chunk2 := <-s.chunks:
-				if len(chunk2) > 0 {
-					s.cur = chunk2
-					break
-				}
-			case <-s.ctx.Done():
-				err := s.ctx.Err()
-				_ = s.Close()
-				return 0, err
-			case <-s.done:
-				s.mu.Lock()
-				err := s.err
-				s.mu.Unlock()
+			return 0, ctxErr
+		case <-s.notify:
+		case <-s.done:
+			// Loop once more: queued chunks that arrived before the end frame
+			// must be drained before reporting EOF or the stream error.
+			s.mu.Lock()
+			empty := len(s.queue) == 0
+			err := s.err
+			s.mu.Unlock()
+			if empty {
 				if err != nil {
 					return 0, err
 				}
 				return 0, io.EOF
 			}
-		case <-s.done:
-			// Drain any chunks that arrived before the end frame.
-			select {
-			case chunk := <-s.chunks:
-				if len(chunk) > 0 {
-					s.cur = chunk
-					continue
-				}
-			default:
-			}
-			s.mu.Lock()
-			err := s.err
-			s.mu.Unlock()
-			if err != nil {
-				return 0, err
-			}
-			return 0, io.EOF
 		}
 	}
-	n := copy(p, s.cur)
-	s.cur = s.cur[n:]
-	if n > 0 {
-		var payload [4]byte
-		binary.BigEndian.PutUint32(payload[:], uint32(n))
-		_ = s.c.writeFrame(kindWindow, s.id, payload[:])
-	}
-	return n, nil
 }
 
 // Close cancels the stream and releases its resources.
@@ -725,6 +825,7 @@ func (s *ClientStream) Close() error {
 		return nil
 	}
 	s.closed = true
+	s.queue = nil
 	s.mu.Unlock()
 	s.c.mu.Lock()
 	delete(s.c.streams, s.id)

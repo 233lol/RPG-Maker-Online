@@ -130,6 +130,96 @@ func TestClientStreamReadUnblocksOnContextCancel(t *testing.T) {
 	}
 }
 
+type bytesStreamHandler struct {
+	data []byte
+}
+
+func (h *bytesStreamHandler) Unary(context.Context, string, json.RawMessage) (any, error) {
+	return nil, errors.New("unary not used")
+}
+
+func (h *bytesStreamHandler) Stream(ctx context.Context, method string, params json.RawMessage) (any, io.ReadCloser, error) {
+	data := h.data
+	var p struct {
+		Offset int64 `json:"offset"`
+		Length int64 `json:"length"`
+	}
+	if len(params) > 0 && json.Unmarshal(params, &p) == nil && p.Length > 0 {
+		end := p.Offset + p.Length
+		if end > int64(len(data)) {
+			end = int64(len(data))
+		}
+		data = data[p.Offset:end]
+	}
+	return map[string]any{"ok": true}, io.NopCloser(strings.NewReader(string(data))), nil
+}
+
+func TestServerStreamCreditsAccumulateWithoutLoss(t *testing.T) {
+	st := &serverStream{ctx: context.Background(), notify: make(chan struct{}, 1), window: 0}
+	const updates = 1000
+	const credit = int64(7)
+	for i := 0; i < updates; i++ {
+		st.addCredit(credit)
+	}
+	got, err := st.waitCredit(context.Background(), updates*credit)
+	if err != nil {
+		t.Fatalf("waitCredit: %v", err)
+	}
+	if got != updates*credit {
+		t.Fatalf("granted = %d, want %d", got, updates*credit)
+	}
+	if st.window != 0 {
+		t.Fatalf("window = %d, want 0", st.window)
+	}
+}
+
+func TestClientStreamLargeTransferWithSmallReads(t *testing.T) {
+	data := make([]byte, 3*initialWindow+12345)
+	for i := range data {
+		data[i] = byte(i*31 + i>>8)
+	}
+	client, cleanup := startStreamTest(t, &bytesStreamHandler{data: data})
+	defer cleanup()
+	stream, err := client.OpenStream(context.Background(), MethodOpen, OpenParams{})
+	if err != nil {
+		t.Fatalf("OpenStream: %v", err)
+	}
+	defer stream.Close()
+	readDone := make(chan error, 1)
+	got := make([]byte, 0, len(data))
+	go func() {
+		buf := make([]byte, 1000) // deliberately small, non-aligned reads
+		for {
+			n, err := stream.Read(buf)
+			got = append(got, buf[:n]...)
+			if err == io.EOF {
+				readDone <- nil
+				return
+			}
+			if err != nil {
+				readDone <- err
+				return
+			}
+		}
+	}()
+	select {
+	case err := <-readDone:
+		if err != nil {
+			t.Fatalf("stream read failed: %v", err)
+		}
+	case <-time.After(10 * time.Second):
+		t.Fatal("large stream transfer stalled (window credits lost?)")
+	}
+	if len(got) != len(data) {
+		t.Fatalf("received %d bytes, want %d", len(got), len(data))
+	}
+	for i := range data {
+		if got[i] != data[i] {
+			t.Fatalf("byte %d = %d, want %d", i, got[i], data[i])
+		}
+	}
+}
+
 func TestOpenStreamCancellationClosesPendingServerBody(t *testing.T) {
 	body := newBlockingStreamBody()
 	handler := &testStreamHandler{
