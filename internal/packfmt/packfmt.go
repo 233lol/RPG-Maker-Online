@@ -9,6 +9,7 @@ import (
 	"io"
 	"os"
 	"path/filepath"
+	"runtime"
 	"sort"
 	"strings"
 	"sync"
@@ -910,24 +911,25 @@ type OutputFile interface {
 }
 
 type Writer struct {
-	f         OutputFile
-	TmpPath   string
-	outPath   string
-	direct    bool
-	off       int64
-	opts      WriteOptions
-	dict      []byte
-	enc       *zstd.Encoder
-	spool     *os.File
-	spoolPath string
-	Entries   []Entry
-	seen      map[string]bool
-	dedup     map[packDedupKey][]packDedupTarget
-	dedupMu   sync.RWMutex
-	dedupKeys map[packDedupKey]struct{}
-	prepMu    sync.Mutex
-	prepMap   map[packDedupKey]*prepFuture
-	closed    bool
+	f             OutputFile
+	TmpPath       string
+	outPath       string
+	direct        bool
+	off           int64
+	opts          WriteOptions
+	dict          []byte
+	enc           *zstd.Encoder
+	chunkEncoders []*zstd.Encoder
+	spool         *os.File
+	spoolPath     string
+	Entries       []Entry
+	seen          map[string]bool
+	dedup         map[packDedupKey][]packDedupTarget
+	dedupMu       sync.RWMutex
+	dedupKeys     map[packDedupKey]struct{}
+	prepMu        sync.Mutex
+	prepMap       map[packDedupKey]*prepFuture
+	closed        bool
 	// streaming disables random-access features (dedup verification) and
 	// defers the final header bytes to FinalHeader instead of WriteAt(0).
 	streaming   bool
@@ -1115,6 +1117,129 @@ func (w *Writer) FinalHeader() []byte {
 // concurrently without contending with the writer.
 func (w *Writer) NewEntryEncoder() (*zstd.Encoder, error) {
 	return zstd.NewWriter(io.Discard, w.encoderOptions()...)
+}
+
+const maxChunkEncodeWorkers = 4
+
+func chunkEncodeWorkerCount() int {
+	workers := runtime.GOMAXPROCS(0)
+	if workers > maxChunkEncodeWorkers {
+		workers = maxChunkEncodeWorkers
+	}
+	if workers < 1 {
+		workers = 1
+	}
+	return workers
+}
+
+func (w *Writer) chunkEncoderPool() ([]*zstd.Encoder, error) {
+	if len(w.chunkEncoders) > 0 {
+		return w.chunkEncoders, nil
+	}
+	encoders := make([]*zstd.Encoder, chunkEncodeWorkerCount())
+	for i := range encoders {
+		enc, err := w.NewEntryEncoder()
+		if err != nil {
+			for j := 0; j < i; j++ {
+				encoders[j].Close()
+			}
+			return nil, err
+		}
+		encoders[i] = enc
+	}
+	w.chunkEncoders = encoders
+	return encoders, nil
+}
+
+func (w *Writer) closeChunkEncoders() {
+	for _, enc := range w.chunkEncoders {
+		if enc != nil {
+			enc.Close()
+		}
+	}
+	w.chunkEncoders = nil
+}
+
+// encodeChunksStream reads a declared-size stream in bounded batches, encodes
+// each batch's chunks concurrently on the writer's reusable encoder pool, and
+// writes the compressed chunks in order through writeComp. onRaw, when set,
+// is called in stream order for every raw chunk (used by non-seekable sources
+// that keep the original bytes until compression benefit is known).
+func (w *Writer) encodeChunksStream(src io.Reader, name string, size, chunkSize int64, chunkCount int, onRaw func([]byte) error, writeComp func([]byte) error) ([]uint32, uint32, error) {
+	if chunkCount <= 0 || chunkCount > maxChunkCount {
+		return nil, 0, fmt.Errorf("条目过大无法分块压缩：%s", name)
+	}
+	encoders, err := w.chunkEncoderPool()
+	if err != nil {
+		return nil, 0, err
+	}
+	sizes := make([]uint32, chunkCount)
+	crc := crc32.NewIEEE()
+	var copied int64
+	batchSize := len(encoders)
+	for base := 0; base < chunkCount; base += batchSize {
+		n := batchSize
+		if remain := chunkCount - base; remain < n {
+			n = remain
+		}
+		raw := make([][]byte, n)
+		for j := 0; j < n; j++ {
+			want := chunkSize
+			if remain := size - copied; remain < want {
+				want = remain
+			}
+			chunk := make([]byte, want)
+			if _, err := io.ReadFull(src, chunk); err != nil {
+				if errors.Is(err, io.EOF) || errors.Is(err, io.ErrUnexpectedEOF) {
+					return nil, 0, fmt.Errorf("条目大小不一致：%s（声明 %d，实际 %d）", name, size, copied)
+				}
+				return nil, 0, err
+			}
+			if onRaw != nil {
+				if err := onRaw(chunk); err != nil {
+					return nil, 0, err
+				}
+			}
+			_, _ = crc.Write(chunk)
+			raw[j] = chunk
+			copied += want
+		}
+		compressed := make([][]byte, n)
+		var wg sync.WaitGroup
+		for j := 0; j < n; j++ {
+			wg.Add(1)
+			go func(j int) {
+				defer wg.Done()
+				compressed[j] = encoders[j].EncodeAll(raw[j], nil)
+			}(j)
+		}
+		wg.Wait()
+		for j := 0; j < n; j++ {
+			comp := compressed[j]
+			if len(comp) == 0 || uint64(len(comp)) > 0xffffffff {
+				return nil, 0, fmt.Errorf("压缩条目失败：%s", name)
+			}
+			sizes[base+j] = uint32(len(comp))
+			if err := writeComp(comp); err != nil {
+				return nil, 0, err
+			}
+		}
+	}
+	var extra [1]byte
+	if n, extraErr := src.Read(extra[:]); n > 0 {
+		return nil, 0, fmt.Errorf("条目大小不一致：%s（声明 %d，实际超过）", name, size)
+	} else if extraErr != nil && extraErr != io.EOF {
+		return nil, 0, extraErr
+	}
+	return sizes, crc.Sum32(), nil
+}
+
+func chunkSizesTotal(sizes []uint32) int64 {
+	var total int64
+	for _, s := range sizes {
+		total += int64(s)
+	}
+	return total
 }
 
 // compressData decides whether data is worth compressing and returns the
@@ -1326,6 +1451,7 @@ func (w *Writer) Abort() {
 		w.enc.Close()
 		w.enc = nil
 	}
+	w.closeChunkEncoders()
 	if w.f != nil {
 		w.f.Close()
 		w.f = nil
@@ -1436,6 +1562,32 @@ func (w *Writer) findDuplicate(size int64, crc uint32, currentOffset int64) (pac
 	}
 	for _, t := range w.dedup[packDedupKey{size: size, crc: crc}] {
 		equal, err := w.packContentEqual(t, currentOffset, size)
+		if err != nil {
+			return packDedupTarget{}, false, err
+		}
+		if equal {
+			return t, true, nil
+		}
+	}
+	return packDedupTarget{}, false, nil
+}
+
+// findDuplicateSource compares previously written targets with the original
+// source bytes (seekable input) without keeping those bytes in the output.
+func (w *Writer) findDuplicateSource(size int64, crc uint32, r io.Reader, seeker io.Seeker, startPos int64) (packDedupTarget, bool, error) {
+	if size <= 0 {
+		return packDedupTarget{}, false, nil
+	}
+	for _, t := range w.dedup[packDedupKey{size: size, crc: crc}] {
+		if _, err := seeker.Seek(startPos, io.SeekStart); err != nil {
+			return packDedupTarget{}, false, err
+		}
+		existing, cleanup, err := w.openDedupTarget(t, size)
+		if err != nil {
+			return packDedupTarget{}, false, err
+		}
+		equal, err := packReadersEqual(existing, r, size)
+		cleanup()
 		if err != nil {
 			return packDedupTarget{}, false, err
 		}
@@ -1592,6 +1744,14 @@ func (w *Writer) Add(name string, modTime time.Time, size int64, r io.Reader) er
 		return nil
 	}
 	src := r
+	var srcSeeker io.Seeker
+	var srcStart int64
+	if s, ok := r.(io.Seeker); ok {
+		if pos, err := s.Seek(0, io.SeekCurrent); err == nil {
+			srcSeeker = s
+			srcStart = pos
+		}
+	}
 	compress := false
 	if w.packMayCompress(name, size) {
 		head := make([]byte, compressSampleSize)
@@ -1618,51 +1778,21 @@ func (w *Writer) Add(name string, modTime time.Time, size int64, r io.Reader) er
 			if chunkCount <= 0 || chunkCount > maxChunkCount {
 				return fmt.Errorf("条目过大无法分块压缩：%s", name)
 			}
-			sizes := make([]uint32, chunkCount)
-			buf := make([]byte, chunkSize)
-			var copied int64
-			var totalComp int64
-			for i := 0; i < chunkCount; i++ {
-				want := chunkSize
-				if remain := size - copied; remain < want {
-					want = remain
-				}
-				if _, err := io.ReadFull(src, buf[:want]); err != nil {
-					if errors.Is(err, io.EOF) || errors.Is(err, io.ErrUnexpectedEOF) {
-						return fmt.Errorf("条目大小不一致：%s（声明 %d，实际 %d）", name, size, copied)
-					}
-					return err
-				}
-				chunk := buf[:want]
-				crc.Write(chunk)
-				copied += want
-				comp := w.enc.EncodeAll(chunk, nil)
-				if len(comp) == 0 || uint64(len(comp)) > 0xffffffff {
-					return fmt.Errorf("压缩条目失败：%s", name)
-				}
-				sizes[i] = uint32(len(comp))
-				n, err := w.f.Write(comp)
-				if err != nil {
-					return err
-				}
-				if n != len(comp) {
-					return io.ErrShortWrite
-				}
-				w.off += int64(n)
-				totalComp += int64(n)
+			cw := countingWriter{w: w.f, n: &w.off}
+			sizes, crcSum, err := w.encodeChunksStream(src, name, size, chunkSize, chunkCount, nil, func(comp []byte) error {
+				_, err := cw.Write(comp)
+				return err
+			})
+			if err != nil {
+				return err
 			}
-			var extra [1]byte
-			if n, extraErr := src.Read(extra[:]); n > 0 {
-				return fmt.Errorf("条目大小不一致：%s（声明 %d，实际超过）", name, size)
-			} else if extraErr != nil && extraErr != io.EOF {
-				return extraErr
-			}
+			totalComp := chunkSizesTotal(sizes)
 			if !w.streaming {
-				w.registerDedupTarget(copied, crc.Sum32(), packDedupTarget{
+				w.registerDedupTarget(size, crcSum, packDedupTarget{
 					offset: start, method: MethodZstd, compSize: totalComp, chunkSize: uint32(chunkSize), chunks: sizes,
 				})
 			}
-			w.recordEntry(name, modTime, MethodZstd, start, totalComp, copied, crc.Sum32(), uint32(chunkSize), sizes)
+			w.recordEntry(name, modTime, MethodZstd, start, totalComp, size, crcSum, uint32(chunkSize), sizes)
 			return nil
 		}
 		crcReader := io.TeeReader(src, crc)
@@ -1682,11 +1812,76 @@ func (w *Writer) Add(name string, modTime time.Time, size int64, r io.Reader) er
 		w.recordEntry(name, modTime, MethodStore, start, n, n, crc.Sum32(), 0, nil)
 		return nil
 	}
+	if compress && size >= 0 && srcSeeker != nil {
+		// Seekable local input: write compressed chunks directly in one pass,
+		// then keep them if worthwhile; otherwise rewind the source and
+		// overwrite them with the original bytes. This avoids the double
+		// write of the old output-then-spool-then-overwrite path.
+		chunkSize := w.chunkSizeForEntry(size)
+		chunkCount := int((size + chunkSize - 1) / chunkSize)
+		if chunkCount <= 0 || chunkCount > maxChunkCount {
+			return fmt.Errorf("条目过大无法分块压缩：%s", name)
+		}
+		cw := countingWriter{w: w.f, n: &w.off}
+		sizes, crcSum, err := w.encodeChunksStream(src, name, size, chunkSize, chunkCount, nil, func(comp []byte) error {
+			_, err := cw.Write(comp)
+			return err
+		})
+		if err != nil {
+			return err
+		}
+		totalComp := chunkSizesTotal(sizes)
+		if !w.streaming {
+			if target, dup, err := w.findDuplicateSource(size, crcSum, r, srcSeeker, srcStart); err != nil {
+				return err
+			} else if dup {
+				if err := w.rewindOutput(start); err != nil {
+					return err
+				}
+				w.recordEntry(name, modTime, target.method, target.offset, target.compSize, size, crcSum, target.chunkSize, target.chunks)
+				return nil
+			}
+		}
+		totalCost := totalComp + int64(len(sizes))*4
+		if CompressionWorthwhile(size, totalCost) {
+			if !w.streaming {
+				w.registerDedupTarget(size, crcSum, packDedupTarget{
+					offset: start, method: MethodZstd, compSize: totalComp, chunkSize: uint32(chunkSize), chunks: sizes,
+				})
+			}
+			w.recordEntry(name, modTime, MethodZstd, start, totalComp, size, crcSum, uint32(chunkSize), sizes)
+			return nil
+		}
+		if err := w.rewindOutput(start); err != nil {
+			return err
+		}
+		if _, err := srcSeeker.Seek(srcStart, io.SeekStart); err != nil {
+			return err
+		}
+		crc2 := crc32.NewIEEE()
+		cw2 := countingWriter{w: w.f, n: &w.off}
+		n, err := io.Copy(cw2, io.TeeReader(io.LimitReader(r, size), crc2))
+		if err != nil {
+			return err
+		}
+		if n != size {
+			return fmt.Errorf("条目大小不一致：%s（声明 %d，实际 %d）", name, size, n)
+		}
+		if crc2.Sum32() != crcSum {
+			return fmt.Errorf("文件在转换期间发生变化：%s", name)
+		}
+		if !w.streaming {
+			w.registerDedupTarget(size, crcSum, packDedupTarget{offset: start, method: MethodStore, compSize: size})
+		}
+		w.recordEntry(name, modTime, MethodStore, start, size, size, crcSum, 0, nil)
+		return nil
+	}
 	method := MethodStore
 	var copied int64
 	var compSize int64
 	var entryChunkSize uint32
 	var entryChunks []uint32
+	var entryCRC uint32
 	if compress {
 		spool, err := w.spoolWriter()
 		if err != nil {
@@ -1697,54 +1892,31 @@ func (w *Writer) Add(name string, modTime time.Time, size int64, r io.Reader) er
 		if chunkCount <= 0 || chunkCount > maxChunkCount {
 			return fmt.Errorf("条目过大无法分块压缩：%s", name)
 		}
-		sizes := make([]uint32, chunkCount)
-		buf := make([]byte, chunkSize)
 		cw := countingWriter{w: w.f, n: &w.off}
-		for i := 0; i < chunkCount; i++ {
-			want := chunkSize
-			if remain := size - copied; remain < want {
-				want = remain
-			}
-			if _, err := io.ReadFull(src, buf[:want]); err != nil {
-				if errors.Is(err, io.EOF) || errors.Is(err, io.ErrUnexpectedEOF) {
-					return fmt.Errorf("条目大小不一致：%s（声明 %d，实际 %d）", name, size, copied)
-				}
+		sizes, crcSum, err := w.encodeChunksStream(src, name, size, chunkSize, chunkCount,
+			func(chunk []byte) error {
+				_, err := cw.Write(chunk)
 				return err
-			}
-			chunk := buf[:want]
-			if _, err := cw.Write(chunk); err != nil {
+			},
+			func(comp []byte) error {
+				_, err := spool.Write(comp)
 				return err
-			}
-			crc.Write(chunk)
-			copied += want
-			comp := w.enc.EncodeAll(chunk, nil)
-			if len(comp) == 0 || uint64(len(comp)) > 0xffffffff {
-				return fmt.Errorf("压缩条目失败：%s", name)
-			}
-			sizes[i] = uint32(len(comp))
-			if _, err := spool.Write(comp); err != nil {
-				return err
-			}
+			})
+		if err != nil {
+			return err
 		}
-		var extra [1]byte
-		if n, extraErr := src.Read(extra[:]); n > 0 {
-			return fmt.Errorf("条目大小不一致：%s（声明 %d，实际超过）", name, size)
-		} else if extraErr != nil && extraErr != io.EOF {
-			return extraErr
-		}
-		if target, dup, err := w.findDuplicate(copied, crc.Sum32(), start); err != nil {
+		copied = size
+		entryCRC = crcSum
+		if target, dup, err := w.findDuplicate(copied, crcSum, start); err != nil {
 			return err
 		} else if dup {
 			if err := w.rewindOutput(start); err != nil {
 				return err
 			}
-			w.recordEntry(name, modTime, target.method, target.offset, target.compSize, copied, crc.Sum32(), target.chunkSize, target.chunks)
+			w.recordEntry(name, modTime, target.method, target.offset, target.compSize, copied, crcSum, target.chunkSize, target.chunks)
 			return nil
 		}
-		totalComp := int64(0)
-		for _, s := range sizes {
-			totalComp += int64(s)
-		}
+		totalComp := chunkSizesTotal(sizes)
 		totalCost := totalComp + int64(len(sizes))*4
 		if CompressionWorthwhile(copied, totalCost) {
 			if _, err := w.f.Seek(start, io.SeekStart); err != nil {
@@ -1788,9 +1960,10 @@ func (w *Writer) Add(name string, modTime time.Time, size int64, r io.Reader) er
 			return nil
 		}
 		compSize = copied
+		entryCRC = crc.Sum32()
 	}
-	w.registerDedupTarget(copied, crc.Sum32(), packDedupTarget{offset: start, method: method, compSize: compSize, chunkSize: entryChunkSize, chunks: entryChunks})
-	w.recordEntry(name, modTime, method, start, compSize, copied, crc.Sum32(), entryChunkSize, entryChunks)
+	w.registerDedupTarget(copied, entryCRC, packDedupTarget{offset: start, method: method, compSize: compSize, chunkSize: entryChunkSize, chunks: entryChunks})
+	w.recordEntry(name, modTime, method, start, compSize, copied, entryCRC, entryChunkSize, entryChunks)
 	return nil
 }
 
@@ -1804,6 +1977,7 @@ func (w *Writer) Finalize() error {
 		w.enc.Close()
 		w.enc = nil
 	}
+	w.closeChunkEncoders()
 	raw := EncodeIndex(w.Entries)
 	stored := raw
 	flags := uint32(0)

@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"encoding/binary"
 	"errors"
+	"hash/crc32"
 	"io"
 	"os"
 	"path/filepath"
@@ -11,6 +12,10 @@ import (
 	"testing"
 	"time"
 )
+
+type unseekableReader struct {
+	io.Reader
+}
 
 type failingReader struct {
 	after int
@@ -308,7 +313,7 @@ func TestWriterStreamingLargeEntriesDedupAndSpool(t *testing.T) {
 	}
 	var progressCalls int
 	w.Progress = func(files int, bytes int64) { progressCalls++ }
-	if err := w.Add("www/data/big.js", mt, int64(len(bigText)), strings.NewReader(bigText)); err != nil {
+	if err := w.Add("www/data/big.js", mt, int64(len(bigText)), unseekableReader{strings.NewReader(bigText)}); err != nil {
 		t.Fatalf("add big compressible: %v", err)
 	}
 	if w.spoolPath == "" {
@@ -316,7 +321,7 @@ func TestWriterStreamingLargeEntriesDedupAndSpool(t *testing.T) {
 	}
 	spoolPath := w.spoolPath
 	// Same content again exercises spool reuse/truncate and streaming dedup.
-	if err := w.Add("www/data/big2.js", mt, int64(len(bigText)), strings.NewReader(bigText)); err != nil {
+	if err := w.Add("www/data/big2.js", mt, int64(len(bigText)), unseekableReader{strings.NewReader(bigText)}); err != nil {
 		t.Fatalf("add duplicate big compressible: %v", err)
 	}
 	// Precompressed magic skips compression but still uses the streaming writer.
@@ -384,6 +389,85 @@ func TestWriterStreamingLargeEntriesDedupAndSpool(t *testing.T) {
 	mixedEntry, _ := idx.Lookup("www/data/mixed.bin")
 	if mixedEntry == nil || mixedEntry.Method != MethodStore || mixedEntry.Size != int64(len(mixed)) {
 		t.Fatalf("mixed entry = %+v", mixedEntry)
+	}
+}
+
+func TestWriterSeekableLargeStreamingSinglePass(t *testing.T) {
+	dir := t.TempDir()
+	out := filepath.Join(dir, "seekable.rmopk")
+	w, err := NewWriter(out, WriteOptions{Compress: "all", ChunkSize: 64 << 10})
+	if err != nil {
+		t.Fatal(err)
+	}
+	mt := time.Unix(1700000000, 0)
+	bigText := strings.Repeat("seekable large compressible entry line\n", 120000)
+	if len(bigText) <= packFastPathMaxBytes {
+		t.Fatalf("test payload too small: %d", len(bigText))
+	}
+	if err := w.Add("www/data/big.js", mt, int64(len(bigText)), strings.NewReader(bigText)); err != nil {
+		t.Fatalf("add seekable compressible: %v", err)
+	}
+	if w.spoolPath != "" {
+		t.Fatal("seekable compressible entry unexpectedly used a spool file")
+	}
+	if err := w.Add("www/data/big2.js", mt, int64(len(bigText)), strings.NewReader(bigText)); err != nil {
+		t.Fatalf("add seekable duplicate: %v", err)
+	}
+	mixed := make([]byte, 4<<20+4096)
+	for i := 0; i < 64<<10; i++ {
+		mixed[i] = 'a'
+	}
+	x := uint32(123456789)
+	for i := 64 << 10; i < len(mixed); i++ {
+		x ^= x << 13
+		x ^= x >> 17
+		x ^= x << 5
+		mixed[i] = byte(x)
+	}
+	if err := w.Add("www/data/mixed.bin", mt, int64(len(mixed)), bytes.NewReader(mixed)); err != nil {
+		t.Fatalf("add seekable mixed fallback: %v", err)
+	}
+	if w.spoolPath != "" {
+		t.Fatal("seekable fallback entry unexpectedly used a spool file")
+	}
+	tail := []byte("tail entry after fallback")
+	if err := w.Add("www/data/tail.txt", mt, int64(len(tail)), bytes.NewReader(tail)); err != nil {
+		t.Fatalf("add tail: %v", err)
+	}
+	if err := w.Close(); err != nil {
+		t.Fatal(err)
+	}
+	idx, err := loadTestPackIndex(out)
+	if err != nil {
+		t.Fatal(err)
+	}
+	e1, _ := idx.Lookup("www/data/big.js")
+	e2, _ := idx.Lookup("www/data/big2.js")
+	if e1 == nil || e2 == nil || e1.Method != MethodZstd || e2.Method != MethodZstd ||
+		e1.Size != int64(len(bigText)) || e1.CRC32 != crc32.ChecksumIEEE([]byte(bigText)) {
+		t.Fatalf("seekable big entries = %+v / %+v", e1, e2)
+	}
+	if e1.Offset != e2.Offset || e1.CompSize != e2.CompSize {
+		t.Fatalf("seekable duplicate was not shared: %+v vs %+v", e1, e2)
+	}
+	mixedEntry, _ := idx.Lookup("www/data/mixed.bin")
+	if mixedEntry == nil || mixedEntry.Method != MethodStore || mixedEntry.Size != int64(len(mixed)) ||
+		mixedEntry.CRC32 != crc32.ChecksumIEEE(mixed) {
+		t.Fatalf("seekable mixed fallback entry = %+v", mixedEntry)
+	}
+	raw, err := os.ReadFile(out)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !bytes.Equal(raw[mixedEntry.Offset:mixedEntry.Offset+mixedEntry.CompSize], mixed) {
+		t.Fatal("seekable fallback stored bytes mismatch")
+	}
+	tailEntry, _ := idx.Lookup("www/data/tail.txt")
+	if tailEntry == nil || tailEntry.Method != MethodStore || tailEntry.Offset != mixedEntry.Offset+mixedEntry.CompSize {
+		t.Fatalf("tail entry after fallback = %+v (mixed=%+v)", tailEntry, mixedEntry)
+	}
+	if !bytes.Equal(raw[tailEntry.Offset:tailEntry.Offset+tailEntry.CompSize], tail) {
+		t.Fatal("tail entry bytes mismatch")
 	}
 }
 
