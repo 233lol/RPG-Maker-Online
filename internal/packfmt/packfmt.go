@@ -667,6 +667,11 @@ type WriteOptions struct {
 	// NoSync skips the final fsync for locally built temporary packs. Direct
 	// outputs (SMB/remote targets) always sync.
 	NoSync bool
+	// VerifyWrite decodes every unique committed entry range and checks its size
+	// and CRC32 on a bounded background pool while later entries are packed.
+	// Finalize waits for those checks and fails if any entry is corrupt. It is
+	// only supported for local temporary pack outputs (NewWriter).
+	VerifyWrite bool
 }
 
 // DictEncoderLevel maps a dictionary training level (0 = fastest, 1..22) to
@@ -947,6 +952,23 @@ type Writer struct {
 	// total input bytes written so far.
 	Progress func(files int, bytes int64)
 	totalIn  int64
+
+	// Incremental write-time verification state (VerifyWrite).
+	verify     bool
+	verifyCh   chan Entry
+	verifyWG   sync.WaitGroup
+	verifyOnce sync.Once
+	verifyMu   sync.Mutex
+	verifyErr  error
+	verifySeen map[packVerifyKey]struct{}
+}
+
+type packVerifyKey struct {
+	offset   int64
+	compSize int64
+	size     int64
+	method   byte
+	crc      uint32
 }
 
 func ZstdDecoderOptions(dict []byte) []zstd.DOption {
@@ -998,6 +1020,22 @@ func newWriterOnFile(f OutputFile, opts WriteOptions, outPath, tmpPath string, d
 		return nil, fmt.Errorf("无效的压缩字典：%w", err)
 	}
 	w.enc = enc
+	if opts.VerifyWrite && !direct && tmpPath != "" {
+		w.verify = true
+		w.verifyCh = make(chan Entry, 64)
+		w.verifySeen = map[packVerifyKey]struct{}{}
+		workers := runtime.GOMAXPROCS(0)
+		if workers > 4 {
+			workers = 4
+		}
+		if workers < 1 {
+			workers = 1
+		}
+		for i := 0; i < workers; i++ {
+			w.verifyWG.Add(1)
+			go w.verifyWorker()
+		}
+	}
 	return w, nil
 }
 
@@ -1458,6 +1496,69 @@ func (w *Writer) AddPrepared(p PreparedEntry) error {
 	return nil
 }
 
+func verifyWrittenEntry(f io.ReaderAt, dict []byte, e Entry) error {
+	r := io.NewSectionReader(f, e.Offset, e.CompSize)
+	hash := crc32.NewIEEE()
+	var n int64
+	var err error
+	switch e.Method {
+	case MethodStore:
+		if e.CompSize != e.Size {
+			return errors.New("stored size mismatch")
+		}
+		n, err = io.Copy(hash, r)
+		if err != nil {
+			return err
+		}
+	case MethodZstd:
+		cr, err := NewChunkedReader(r, e.Chunks, e.ChunkSize, e.Size, dict)
+		if err != nil {
+			return err
+		}
+		n, err = io.Copy(hash, cr)
+		cr.Close()
+		if err != nil {
+			return err
+		}
+	default:
+		return ErrCorrupt
+	}
+	if n != e.Size {
+		return fmt.Errorf("size mismatch: got %d, want %d", n, e.Size)
+	}
+	if hash.Sum32() != e.CRC32 {
+		return fmt.Errorf("CRC32 mismatch: got %08x, want %08x", hash.Sum32(), e.CRC32)
+	}
+	return nil
+}
+
+func (w *Writer) verifyWorker() {
+	defer w.verifyWG.Done()
+	for e := range w.verifyCh {
+		if err := verifyWrittenEntry(w.f, w.dict, e); err != nil {
+			w.verifyMu.Lock()
+			if w.verifyErr == nil {
+				w.verifyErr = fmt.Errorf("entry %q: %w", e.Name, err)
+			}
+			w.verifyMu.Unlock()
+		}
+	}
+}
+
+func (w *Writer) finishVerify() error {
+	if !w.verify {
+		return nil
+	}
+	w.verifyOnce.Do(func() {
+		close(w.verifyCh)
+		w.verifyWG.Wait()
+	})
+	w.verifyMu.Lock()
+	err := w.verifyErr
+	w.verifyMu.Unlock()
+	return err
+}
+
 func (w *Writer) Abort() {
 	if w == nil {
 		return
@@ -1467,6 +1568,7 @@ func (w *Writer) Abort() {
 		w.enc = nil
 	}
 	w.closeChunkEncoders()
+	_ = w.finishVerify()
 	if w.f != nil {
 		w.f.Close()
 		w.f = nil
@@ -1718,11 +1820,19 @@ func (w *Writer) rewindOutput(off int64) error {
 }
 
 func (w *Writer) recordEntry(name string, modTime time.Time, method byte, offset, compSize, size int64, crc uint32, chunkSize uint32, chunks []uint32) {
-	w.Entries = append(w.Entries, Entry{
+	entry := Entry{
 		Name: name, Method: method, Offset: offset, CompSize: compSize,
 		Size: size, CRC32: crc, ModTime: modTime.Unix(),
 		ChunkSize: chunkSize, Chunks: chunks,
-	})
+	}
+	w.Entries = append(w.Entries, entry)
+	if w.verify {
+		key := packVerifyKey{offset: offset, compSize: compSize, size: size, method: method, crc: crc}
+		if _, seen := w.verifySeen[key]; !seen {
+			w.verifySeen[key] = struct{}{}
+			w.verifyCh <- entry
+		}
+	}
 	w.totalIn += size
 	if w.Progress != nil {
 		w.Progress(len(w.Entries), w.totalIn)
@@ -2090,6 +2200,9 @@ func (w *Writer) Finalize() error {
 		}
 		w.closeSpool()
 		return nil
+	}
+	if err := w.finishVerify(); err != nil {
+		return fmt.Errorf("pack verification failed: %w", err)
 	}
 	if _, err := w.f.WriteAt(header, 0); err != nil {
 		return err

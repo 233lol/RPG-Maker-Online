@@ -576,22 +576,21 @@ func (a *App) runSMBUpload(job *s3UploadJob, g Game, admin User, ip string, targ
 			return
 		}
 		size := st.Size()
-		localMD5, _, hashErr := localFileHashes(g.RootPath, size)
-		if hashErr != nil {
-			fail(fmt.Errorf("读取游戏压缩包失败：%w", hashErr))
-			return
-		}
 		job.update(func(p *S3UploadProgress) {
 			p.TotalFiles = 1
 			p.TotalBytes = size
 		})
-		reader := &uploadProgressReader{r: f, onBytes: func(done int64) {
+		// Hash the archive while uploading instead of reading the whole file a
+		// second time before the upload starts.
+		localHash := md5.New()
+		reader := &uploadProgressReader{r: io.TeeReader(f, localHash), onBytes: func(done int64) {
 			job.update(func(p *S3UploadProgress) { p.ProcessedBytes = done })
 		}}
 		if err := target.svc.Upload(ctx, targetRel, reader, size); err != nil {
 			fail(fmt.Errorf("上传压缩包 %s 失败：%w", targetRel, err))
 			return
 		}
+		localMD5 := hex.EncodeToString(localHash.Sum(nil))
 		job.update(func(p *S3UploadProgress) {
 			p.Status = "verifying"
 			p.ProcessedFiles = 1
@@ -767,31 +766,80 @@ sendLoop:
 	job.update(func(p *S3UploadProgress) { p.Status = "verifying" })
 	verifyCtx, verifyCancel := context.WithTimeout(ctx, 2*time.Minute)
 	defer verifyCancel()
-	var verifiedBytes int64
-	for _, f := range manifest {
-		info, err := target.svc.Stat(verifyCtx, joinGameRel(targetRel, f.rel))
-		if err != nil {
-			if storageErrorIsNotFound(err) {
-				fail(fmt.Errorf("校验失败：远端缺失 %s", f.rel))
-			} else {
-				fail(fmt.Errorf("校验远端文件 %s 失败：%w", f.rel, err))
+	// Verify many uploaded files in parallel with the same bounded worker count
+	// used for uploads; each worker checks size and streams the remote hash.
+	type smbVerifyResult struct {
+		idx int
+		err error
+	}
+	verifyJobs := make(chan int)
+	verifyResults := make(chan smbVerifyResult, len(manifest))
+	verifyWorkers := a.cfg.EffectiveS3UploadWorkers()
+	if verifyWorkers > len(manifest) {
+		verifyWorkers = len(manifest)
+	}
+	if verifyWorkers < 1 {
+		verifyWorkers = 1
+	}
+	var verifyWG sync.WaitGroup
+	for i := 0; i < verifyWorkers; i++ {
+		verifyWG.Add(1)
+		go func() {
+			defer verifyWG.Done()
+			for idx := range verifyJobs {
+				f := manifest[idx]
+				remoteRel := joinGameRel(targetRel, f.rel)
+				info, err := target.svc.Stat(verifyCtx, remoteRel)
+				if err != nil {
+					if storageErrorIsNotFound(err) {
+						verifyResults <- smbVerifyResult{idx: idx, err: fmt.Errorf("校验失败：远端缺失 %s", f.rel)}
+					} else {
+						verifyResults <- smbVerifyResult{idx: idx, err: fmt.Errorf("校验远端文件 %s 失败：%w", f.rel, err)}
+					}
+					continue
+				}
+				if info.Size != f.size {
+					verifyResults <- smbVerifyResult{idx: idx, err: fmt.Errorf("校验失败：远端大小不一致 %s（本地 %d，远端 %d）", f.rel, f.size, info.Size)}
+					continue
+				}
+				remoteMD5, md5Err := remoteSMBMD5(verifyCtx, target.svc, remoteRel, f.size)
+				if md5Err != nil {
+					verifyResults <- smbVerifyResult{idx: idx, err: fmt.Errorf("校验远端文件 %s 失败：%w", f.rel, md5Err)}
+					continue
+				}
+				if remoteMD5 != f.md5 {
+					verifyResults <- smbVerifyResult{idx: idx, err: fmt.Errorf("校验失败：远端文件内容哈希不一致 %s", f.rel)}
+					continue
+				}
+				verifyResults <- smbVerifyResult{idx: idx}
 			}
+		}()
+	}
+	go func() {
+		defer close(verifyJobs)
+		for i := range manifest {
+			verifyJobs <- i
+		}
+	}()
+	go func() {
+		verifyWG.Wait()
+		close(verifyResults)
+	}()
+	verifyErrs := make([]error, len(manifest))
+	verified := make([]bool, len(manifest))
+	for res := range verifyResults {
+		verifyErrs[res.idx] = res.err
+		verified[res.idx] = res.err == nil
+	}
+	var verifiedBytes int64
+	for i, f := range manifest {
+		if verifyErrs[i] != nil {
+			fail(verifyErrs[i])
 			return
 		}
-		if info.Size != f.size {
-			fail(fmt.Errorf("校验失败：远端大小不一致 %s（本地 %d，远端 %d）", f.rel, f.size, info.Size))
-			return
+		if verified[i] {
+			verifiedBytes += f.size
 		}
-		remoteMD5, md5Err := remoteSMBMD5(verifyCtx, target.svc, joinGameRel(targetRel, f.rel), f.size)
-		if md5Err != nil {
-			fail(fmt.Errorf("校验远端文件 %s 失败：%w", f.rel, md5Err))
-			return
-		}
-		if remoteMD5 != f.md5 {
-			fail(fmt.Errorf("校验失败：远端文件内容哈希不一致 %s", f.rel))
-			return
-		}
-		verifiedBytes += info.Size
 	}
 	if verifiedBytes != totalBytes {
 		fail(fmt.Errorf("校验失败：文件总大小不一致（本地 %d 字节，远端 %d 字节）", totalBytes, verifiedBytes))

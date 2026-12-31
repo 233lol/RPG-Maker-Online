@@ -208,7 +208,7 @@ func runPackBuildCLI(args []string) int {
 	fs.BoolVar(&noSync, "no-sync", config.EnvBool("RMO_PACK_NO_SYNC", false), "skip the final fsync for locally built temporary packs (direct outputs still sync)")
 	fs.BoolVar(&jsonOut, "json", false, "print build result as JSON")
 	fs.BoolVar(&force, "force", false, "overwrite an existing output file")
-	fs.BoolVar(&verify, "verify", true, "verify the produced pack by decoding every entry and checking its size and CRC32 (use -verify=false to skip)")
+	fs.BoolVar(&verify, "verify", true, "verify entry payloads incrementally while writing and check final pack structure (use -verify=false to skip)")
 	if err := fs.Parse(args); err != nil {
 		if err == flag.ErrHelp {
 			return 0
@@ -235,7 +235,7 @@ func runPackBuildCLI(args []string) int {
 	}
 	lastPrint := time.Time{}
 	res, err := PackToFile(context.Background(), src, out, packBuildOptions{
-		Write: packWriteOptions{Compress: compress, ChunkSize: int64(chunkKB) << 10, Level: level, DictLevel: dictLevel, MaxCompressBytes: int64(maxCompressMB) << 20, NoSync: noSync},
+		Write: packWriteOptions{Compress: compress, ChunkSize: int64(chunkKB) << 10, Level: level, DictLevel: dictLevel, MaxCompressBytes: int64(maxCompressMB) << 20, NoSync: noSync, VerifyWrite: verify},
 		Force: force,
 		SourceScanned: func(files int, totalBytes int64) {
 			estFiles, estBytes = files, totalBytes
@@ -271,7 +271,10 @@ func runPackBuildCLI(args []string) int {
 	}
 	fmt.Fprintf(os.Stderr, "\r%60s\r", "")
 	if verify {
-		vr, verr := VerifyPackFile(context.Background(), res.Output, false, nil)
+		// Payload CRCs were verified incrementally while writing; this pass
+		// checks the finalized header/footer/index structure without decoding
+		// every entry a second time.
+		vr, verr := VerifyPackFile(context.Background(), res.Output, true, nil)
 		if verr != nil {
 			fmt.Fprintf(os.Stderr, "pack verification failed: %v\n", verr)
 			return 1
@@ -536,7 +539,7 @@ func runPackRepackCLI(args []string) int {
 	fs.IntVar(&maxCompressMB, "max-compress-mb", config.EnvNonNegInt("RMO_PACK_MAX_COMPRESS_MB", 0), "maximum file size in MiB eligible for compression (0 uses mode defaults: auto 16, all 64)")
 	fs.BoolVar(&noSync, "no-sync", config.EnvBool("RMO_PACK_NO_SYNC", false), "skip the final fsync for locally built temporary packs (direct outputs still sync)")
 	fs.BoolVar(&force, "force", false, "overwrite an existing output file")
-	fs.BoolVar(&verify, "verify", true, "verify the produced pack")
+	fs.BoolVar(&verify, "verify", true, "verify entry payloads incrementally while writing and check final pack structure")
 	fs.BoolVar(&jsonOut, "json", false, "print result as JSON")
 	var flagArgs, positional []string
 	valueFlags := map[string]bool{"out": true, "compress": true, "chunk-kb": true, "level": true, "dict-level": true, "max-compress-mb": true}
@@ -614,7 +617,7 @@ func runPackRepackCLI(args []string) int {
 	}
 	gfs := newPackGameFS(src, nil, "", 0)
 	gfs.loadIndexFunc = func(context.Context) (*packIndex, error) { return idx, nil }
-	writeOpts := packWriteOptions{Compress: compress, ChunkSize: int64(chunkKB) << 10, Level: level, DictLevel: dictLevel, MaxCompressBytes: int64(maxCompressMB) << 20, NoSync: noSync}
+	writeOpts := packWriteOptions{Compress: compress, ChunkSize: int64(chunkKB) << 10, Level: level, DictLevel: dictLevel, MaxCompressBytes: int64(maxCompressMB) << 20, NoSync: noSync, VerifyWrite: verify}
 	if mode := normalizePackCompress(compress); mode == "" {
 		fmt.Fprintf(os.Stderr, "pack repack failed: 不支持的压缩模式：%s\n", compress)
 		return 1
@@ -661,7 +664,9 @@ func runPackRepackCLI(args []string) int {
 	}
 	var vr *PackVerifyResult
 	if verify {
-		r, verr := VerifyPackFile(ctx, outAbs, false, nil)
+		// Entry payloads were verified while writing; verify the final pack
+		// structure quickly instead of decoding every entry again.
+		r, verr := VerifyPackFile(ctx, outAbs, true, nil)
 		if verr != nil {
 			fmt.Fprintf(os.Stderr, "pack verification failed: %v\n", verr)
 			return 1
