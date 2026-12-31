@@ -1,6 +1,7 @@
 package app
 
 import (
+	"bytes"
 	"context"
 	"errors"
 	"fmt"
@@ -10,6 +11,8 @@ import (
 	"strconv"
 	"strings"
 	"time"
+
+	"rpgmaker-online/internal/httpcache"
 )
 
 func storageKindRemote() string { return "remote" }
@@ -69,9 +72,11 @@ type remoteTarget struct {
 	files           *lruCache[string, remoteCachedFile]
 	meta            *lruCache[string, gameFileInfo]
 	dirs            *lruCache[string, []gameDirEntry]
+	missing         *lruCache[string, struct{}]
 	readFlight      flightGroup[remoteReadFileResult]
 	statFlight      flightGroup[gameFileInfo]
 	listFlight      flightGroup[[]gameDirEntry]
+	blockFlight     flightGroup[[]byte]
 }
 
 type remoteCachedFile struct {
@@ -93,7 +98,8 @@ func newRemoteTarget(backendID int64, backendName string, cfg StorageBackendConf
 		backendID: backendID, backendName: backendName, cfg: cfg,
 		cacheLimitBytes: cacheCfg.S3CacheBytes(), maxEntryBytes: cacheCfg.S3CacheEntryLimit(),
 		files: files, meta: meta,
-		dirs: newLRUCache[string, []gameDirEntry](s3DirCacheMaxEntries, 0, s3DirCacheTTL),
+		dirs:    newLRUCache[string, []gameDirEntry](s3DirCacheMaxEntries, 0, s3DirCacheTTL),
+		missing: newLRUCache[string, struct{}](s3MissingCacheMax, 0, s3MissingCacheTTL),
 	}
 	if strings.TrimSpace(cfg.Endpoint) != "" {
 		fc, err := newHTTPNodeClient(cfg.Endpoint, cfg.Token, cfg.Proxy, cfg.TLSInsecureSkipVerify)
@@ -118,6 +124,18 @@ func (t *remoteTarget) clearCaches() {
 	if t.dirs != nil {
 		t.dirs.Clear()
 	}
+	if t.missing != nil {
+		t.missing.Clear()
+	}
+}
+
+// clearMissingCache only drops negative lookups, keeping hot metadata and
+// content caches intact for running games.
+func (t *remoteTarget) clearMissingCache() {
+	if t == nil || t.missing == nil {
+		return
+	}
+	t.missing.Clear()
 }
 
 // RemoteCacheStats is the admin-visible snapshot of one remote node backend's
@@ -126,6 +144,7 @@ type RemoteCacheStats struct {
 	FileCache            CacheStats `json:"file_cache"`
 	MetaCache            CacheStats `json:"meta_cache"`
 	DirCache             CacheStats `json:"dir_cache"`
+	MissingCache         CacheStats `json:"missing_cache"`
 	CacheLimitBytes      int64      `json:"cache_limit_bytes"`
 	CacheEntryLimitBytes int64      `json:"cache_entry_limit_bytes"`
 }
@@ -143,6 +162,9 @@ func (t *remoteTarget) stats() RemoteCacheStats {
 	}
 	if t.dirs != nil {
 		st.DirCache = t.dirs.Stats()
+	}
+	if t.missing != nil {
+		st.MissingCache = t.missing.Stats()
 	}
 	return st
 }
@@ -229,6 +251,41 @@ func (r *remoteGameFS) cacheKey(full string) string {
 
 func (r *remoteGameFS) Identity() string { return r.identity }
 
+// CachedFileLimit is the largest file size the remote backend caches in
+// memory; runtime serving uses it instead of the 1 MiB default.
+func (r *remoteGameFS) CachedFileLimit() int64 {
+	if r.target == nil {
+		return 0
+	}
+	return r.target.maxEntryBytes
+}
+
+func (r *remoteGameFS) missingKey(full string) string {
+	return r.identity + "|missing|" + full
+}
+
+func (r *remoteGameFS) hasMissing(full string) bool {
+	if r.target == nil || r.target.missing == nil {
+		return false
+	}
+	_, hit := r.target.missing.Get(r.missingKey(full))
+	return hit
+}
+
+func (r *remoteGameFS) markMissing(full string) {
+	if r.target == nil || r.target.missing == nil {
+		return
+	}
+	r.target.missing.Put(r.missingKey(full), struct{}{}, 0)
+}
+
+func (r *remoteGameFS) clearMissing(full string) {
+	if r.target == nil || r.target.missing == nil {
+		return
+	}
+	r.target.missing.Delete(r.missingKey(full))
+}
+
 func (r *remoteGameFS) fullRel(rel string) (string, error) {
 	clean, ok := cleanGameRel(rel)
 	if !ok {
@@ -255,6 +312,9 @@ func (r *remoteGameFS) Stat(ctx context.Context, rel string) (gameFileInfo, erro
 		}
 		return info, nil
 	}
+	if r.hasMissing(full) {
+		return gameFileInfo{}, errGameFileNotFound
+	}
 	key := r.cacheKey(full)
 	if info, hit := r.target.meta.Get(key); hit {
 		return info, nil
@@ -263,23 +323,96 @@ func (r *remoteGameFS) Stat(ctx context.Context, rel string) (gameFileInfo, erro
 		if info, hit := r.target.meta.Get(key); hit {
 			return info, nil
 		}
+		if r.hasMissing(full) {
+			return gameFileInfo{}, errGameFileNotFound
+		}
 		info, err := r.client.Stat(ctx, r.root, full)
 		if err != nil {
-			return gameFileInfo{}, nodeStorageErr(err)
+			mapped := nodeStorageErr(err)
+			if storageErrorIsNotFound(mapped) {
+				r.markMissing(full)
+			}
+			return gameFileInfo{}, mapped
 		}
+		r.clearMissing(full)
 		r.target.meta.Put(key, info, 0)
 		return info, nil
 	})
 }
 
+// Open streams a byte range of a remote file. Small files already in memory
+// are served locally, large files use the shared 1 MiB block cache (with a
+// tee writer for sequential reads), and missing files are negatively cached.
 func (r *remoteGameFS) Open(ctx context.Context, rel string, offset, length int64) (io.ReadCloser, gameFileInfo, error) {
 	full, err := r.fullRel(rel)
 	if err != nil {
 		return nil, gameFileInfo{}, err
 	}
+	if r.hasMissing(full) {
+		return nil, gameFileInfo{}, errGameFileNotFound
+	}
+	key := r.cacheKey(full)
+	if entry, hit := r.target.files.Get(key); hit {
+		info := entry.info
+		start := offset
+		if start < 0 {
+			start = 0
+		}
+		if start > info.Size {
+			start = info.Size
+		}
+		end := info.Size
+		if length >= 0 && start+length < end {
+			end = start + length
+		}
+		if int64(len(entry.data)) < end {
+			end = int64(len(entry.data))
+		}
+		if start >= end {
+			return io.NopCloser(bytes.NewReader(nil)), info, nil
+		}
+		return io.NopCloser(bytes.NewReader(entry.data[start:end])), info, nil
+	}
+	maxEntry := r.maxCachedFileBytes()
+	if info, hit := r.target.meta.Get(key); hit && info.Size > maxEntry && maxEntry > 0 {
+		start := offset
+		if start < 0 {
+			start = 0
+		}
+		span := length
+		if span < 0 || start+span > info.Size {
+			span = info.Size - start
+		}
+		if span > 0 {
+			if rc, ok := r.openCachedRangeBlocks(ctx, full, info, start, span); ok {
+				return rc, info, nil
+			}
+		}
+	}
 	rc, info, err := r.client.Open(ctx, r.root, full, offset, length)
 	if err != nil {
-		return nil, gameFileInfo{}, nodeStorageErr(err)
+		mapped := nodeStorageErr(err)
+		if storageErrorIsNotFound(mapped) {
+			r.markMissing(full)
+		}
+		return nil, gameFileInfo{}, mapped
+	}
+	r.clearMissing(full)
+	if r.target != nil && r.target.meta != nil {
+		r.target.meta.Put(key, info, 0)
+	}
+	start := offset
+	if start < 0 {
+		start = 0
+	}
+	span := length
+	if span < 0 || start+span > info.Size {
+		span = info.Size - start
+	}
+	if maxEntry > 0 && info.Size > maxEntry && start == 0 && span >= s3RangeBlockSize {
+		return &remoteTeeBlockReader{
+			body: rc, fs: r, full: full, info: info, total: info.Size, pos: 0,
+		}, info, nil
 	}
 	return rc, info, nil
 }
@@ -292,10 +425,38 @@ func (r *remoteGameFS) ReadFile(ctx context.Context, rel string, limit int64) ([
 	if limit <= 0 {
 		limit = defaultGameReadLimit
 	}
+	if r.hasMissing(full) {
+		return nil, errGameFileNotFound
+	}
+	key := r.cacheKey(full)
+	if entry, hit := r.target.files.Get(key); hit {
+		data := entry.data
+		if int64(len(data)) > limit {
+			data = data[:limit]
+		}
+		return append([]byte(nil), data...), nil
+	}
+	if info, hit := r.target.meta.Get(key); hit {
+		maxEntry := r.maxCachedFileBytes()
+		if maxEntry > 0 && info.Size <= limit && info.Size <= maxEntry {
+			data, _, err := r.ReadFileForServing(ctx, rel, limit)
+			if err != nil {
+				return nil, err
+			}
+			if data != nil {
+				return data, nil
+			}
+		}
+	}
 	data, err := r.client.ReadFile(ctx, r.root, full, limit)
 	if err != nil {
-		return nil, nodeStorageErr(err)
+		mapped := nodeStorageErr(err)
+		if storageErrorIsNotFound(mapped) {
+			r.markMissing(full)
+		}
+		return nil, mapped
 	}
+	r.clearMissing(full)
 	return data, nil
 }
 
@@ -311,6 +472,9 @@ func (r *remoteGameFS) ReadFileForServing(ctx context.Context, rel string, limit
 	if r.target == nil || r.target.files == nil {
 		return r.readFileForServingUncached(ctx, full, limit)
 	}
+	if r.hasMissing(full) {
+		return nil, gameFileInfo{}, errGameFileNotFound
+	}
 	key := r.cacheKey(full)
 	if entry, hit := r.target.files.Get(key); hit {
 		if limit <= 0 || entry.info.Size > limit {
@@ -324,6 +488,9 @@ func (r *remoteGameFS) ReadFileForServing(ctx context.Context, rel string, limit
 	}
 	flightKey := key + "|" + strconv.FormatInt(limit, 10)
 	res, err := r.target.readFlight.Do(flightKey, func() (remoteReadFileResult, error) {
+		if r.hasMissing(full) {
+			return remoteReadFileResult{}, errGameFileNotFound
+		}
 		if entry, hit := r.target.files.Get(key); hit {
 			if entry.info.Size > limit {
 				return remoteReadFileResult{info: entry.info}, nil
@@ -332,8 +499,12 @@ func (r *remoteGameFS) ReadFileForServing(ctx context.Context, rel string, limit
 		}
 		data, info, err := r.readFileForServingUncached(ctx, full, limit)
 		if err != nil {
+			if storageErrorIsNotFound(err) {
+				r.markMissing(full)
+			}
 			return remoteReadFileResult{}, err
 		}
+		r.clearMissing(full)
 		r.target.meta.Put(key, info, 0)
 		maxEntry := r.maxCachedFileBytes()
 		if data != nil && maxEntry > 0 && info.Size <= maxEntry && int64(len(data)) == info.Size {
@@ -385,6 +556,9 @@ func (r *remoteGameFS) List(ctx context.Context, rel string) ([]gameDirEntry, er
 		}
 		return entries, nil
 	}
+	if r.hasMissing(full) {
+		return nil, errGameFileNotFound
+	}
 	key := r.cacheKey(full)
 	if cached, hit := r.target.dirs.Get(key); hit {
 		out := make([]gameDirEntry, len(cached))
@@ -397,8 +571,13 @@ func (r *remoteGameFS) List(ctx context.Context, rel string) ([]gameDirEntry, er
 		}
 		entries, err := r.client.List(ctx, r.root, full)
 		if err != nil {
-			return nil, nodeStorageErr(err)
+			mapped := nodeStorageErr(err)
+			if storageErrorIsNotFound(mapped) {
+				r.markMissing(full)
+			}
+			return nil, mapped
 		}
+		r.clearMissing(full)
 		r.target.dirs.Put(key, entries, int64(len(entries)*64))
 		return entries, nil
 	})
@@ -416,6 +595,173 @@ func (r *remoteGameFS) List(ctx context.Context, rel string) ([]gameDirEntry, er
 		r.target.meta.Put(r.cacheKey(child), gameFileInfo{Size: e.Size, ModTime: e.ModTime, ETag: e.ETag}, 0)
 	}
 	return out, nil
+}
+
+func remoteBlockCacheKey(identity, full string, info gameFileInfo, blockStart int64) string {
+	etag := info.ETag
+	if etag == "" {
+		etag = httpcache.FileETag(info.ModTime, info.Size)
+	}
+	return identity + "|blk|" + full + "|" + etag + "|" + strconv.FormatInt(blockStart, 10) + "-" + strconv.FormatInt(info.Size, 10)
+}
+
+func remoteBlockLength(total, blockStart int64) int64 {
+	length := int64(s3RangeBlockSize)
+	if blockStart+length > total {
+		length = total - blockStart
+	}
+	return length
+}
+
+// openCachedRangeBlocks serves a range from already-cached 1 MiB blocks when
+// every block covering the range is resident. It never issues new node
+// requests itself; the returned reader fetches missing blocks lazily.
+func (r *remoteGameFS) openCachedRangeBlocks(ctx context.Context, full string, info gameFileInfo, start, span int64) (io.ReadCloser, bool) {
+	if span <= 0 || r.target == nil || r.target.files == nil {
+		return nil, false
+	}
+	end := start + span
+	first := start / s3RangeBlockSize
+	last := (end - 1) / s3RangeBlockSize
+	for idx := first; idx <= last; idx++ {
+		blockStart := idx * s3RangeBlockSize
+		entry, hit := r.target.files.Get(remoteBlockCacheKey(r.identity, full, info, blockStart))
+		if !hit || int64(len(entry.data)) != remoteBlockLength(info.Size, blockStart) {
+			return nil, false
+		}
+	}
+	fetch := func(fctx context.Context, blockStart, blockLen int64) ([]byte, error) {
+		cacheKey := remoteBlockCacheKey(r.identity, full, info, blockStart)
+		if entry, hit := r.target.files.Get(cacheKey); hit && int64(len(entry.data)) == blockLen {
+			return entry.data, nil
+		}
+		return r.target.blockFlight.Do(cacheKey, func() ([]byte, error) {
+			if entry, hit := r.target.files.Get(cacheKey); hit && int64(len(entry.data)) == blockLen {
+				return entry.data, nil
+			}
+			rc, _, err := r.client.Open(fctx, r.root, full, blockStart, blockLen)
+			if err != nil {
+				mapped := nodeStorageErr(err)
+				if storageErrorIsNotFound(mapped) {
+					r.markMissing(full)
+				}
+				return nil, mapped
+			}
+			defer rc.Close()
+			data, readErr := io.ReadAll(io.LimitReader(rc, blockLen+1))
+			if readErr != nil {
+				return nil, nodeStorageErr(readErr)
+			}
+			if int64(len(data)) != blockLen {
+				return nil, fmt.Errorf("%w: remote file changed while reading", errStorageUnavailable)
+			}
+			r.target.files.Put(cacheKey, remoteCachedFile{data: data}, int64(len(data)))
+			return data, nil
+		})
+	}
+	return &remoteBlockReader{ctx: ctx, fetch: fetch, total: info.Size, pos: start, end: end, curIdx: -1}, true
+}
+
+type remoteBlockReader struct {
+	ctx    context.Context
+	fetch  func(context.Context, int64, int64) ([]byte, error)
+	total  int64
+	pos    int64
+	end    int64
+	cur    []byte
+	curIdx int64
+}
+
+func (r *remoteBlockReader) Read(p []byte) (int, error) {
+	if r.pos >= r.end {
+		return 0, io.EOF
+	}
+	if len(p) == 0 {
+		return 0, nil
+	}
+	idx := r.pos / s3RangeBlockSize
+	if r.cur == nil || r.curIdx != idx {
+		blockStart := idx * s3RangeBlockSize
+		blockLen := remoteBlockLength(r.total, blockStart)
+		data, err := r.fetch(r.ctx, blockStart, blockLen)
+		if err != nil {
+			return 0, err
+		}
+		r.cur, r.curIdx = data, idx
+	}
+	off := r.pos - idx*s3RangeBlockSize
+	if off >= int64(len(r.cur)) {
+		return 0, fmt.Errorf("%w: short remote range block", errStorageUnavailable)
+	}
+	n := copy(p, r.cur[off:])
+	if max := r.end - r.pos; int64(n) > max {
+		n = int(max)
+	}
+	r.pos += int64(n)
+	return n, nil
+}
+
+func (r *remoteBlockReader) Close() error { return nil }
+
+// remoteTeeBlockReader streams a sequential remote read while storing each
+// completed 1 MiB block in the shared content cache, making repeat plays and
+// seeks local without adding latency to the first read.
+type remoteTeeBlockReader struct {
+	body     io.ReadCloser
+	fs       *remoteGameFS
+	full     string
+	info     gameFileInfo
+	total    int64
+	pos      int64
+	buf      []byte
+	bufStart int64
+	closed   bool
+}
+
+func (r *remoteTeeBlockReader) Read(p []byte) (int, error) {
+	n, err := r.body.Read(p)
+	if n > 0 {
+		r.pos = r.appendCached(p[:n], r.pos)
+	}
+	return n, err
+}
+
+func (r *remoteTeeBlockReader) appendCached(chunk []byte, pos int64) int64 {
+	for len(chunk) > 0 {
+		blockIdx := pos / s3RangeBlockSize
+		blockStart := blockIdx * s3RangeBlockSize
+		if r.buf == nil || r.bufStart != blockStart {
+			r.buf = r.buf[:0]
+			r.bufStart = blockStart
+		}
+		want := remoteBlockLength(r.total, blockStart)
+		if pos-blockStart != int64(len(r.buf)) {
+			return pos
+		}
+		take := int64(len(chunk))
+		if remain := want - int64(len(r.buf)); take > remain {
+			take = remain
+		}
+		r.buf = append(r.buf, chunk[:take]...)
+		chunk = chunk[take:]
+		pos += take
+		if int64(len(r.buf)) == want {
+			if r.fs != nil && r.fs.target != nil && r.fs.target.files != nil {
+				key := remoteBlockCacheKey(r.fs.identity, r.full, r.info, blockStart)
+				r.fs.target.files.Put(key, remoteCachedFile{data: append([]byte(nil), r.buf...)}, int64(len(r.buf)))
+			}
+			r.buf = nil
+		}
+	}
+	return pos
+}
+
+func (r *remoteTeeBlockReader) Close() error {
+	if r.closed {
+		return nil
+	}
+	r.closed = true
+	return r.body.Close()
 }
 
 // remoteRefForGame resolves the node and relative path of a remote game.

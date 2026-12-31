@@ -352,6 +352,7 @@ func (a *App) deliverReplacePack(ctx context.Context, ps *primaryStorage, localF
 			_ = client.Delete(context.Background(), root, tmpRel)
 			return nodeStorageErr(err)
 		}
+		ps.remote.clearCaches()
 		return nil
 	default:
 		if _, err := f.Seek(0, io.SeekStart); err != nil {

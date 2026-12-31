@@ -301,6 +301,7 @@ func (ps *primaryStorage) writeFile(ctx context.Context, rel string, data []byte
 			_ = client.Delete(context.Background(), root, tmpRel)
 			return nodeStorageErr(err)
 		}
+		ps.remote.clearCaches()
 		return nil
 	default:
 		key := ps.s3FullKey(clean)
@@ -519,6 +520,7 @@ func (ps *primaryStorage) deletePath(ctx context.Context, rel string) error {
 			}
 			return mapped
 		}
+		ps.remote.clearCaches()
 		return nil
 	default:
 		objs, err := ps.s3ObjectsAt(ctx, rel)
@@ -609,6 +611,7 @@ func (ps *primaryStorage) movePath(ctx context.Context, from, to string) error {
 			}
 			return mapped
 		}
+		ps.remote.clearCaches()
 		return nil
 	default:
 		objs, err := ps.s3ObjectsAt(ctx, from)

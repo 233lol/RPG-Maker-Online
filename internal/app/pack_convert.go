@@ -1003,6 +1003,7 @@ func (a *App) deliverPackToRemote(ctx context.Context, g Game, d *packDelivery, 
 		cleanup()
 		return fmt.Errorf("提交压缩包到存储节点失败：%w", nodeStorageErr(err))
 	}
+	d.remote.clearCaches()
 	webRoot := packPathDisplay(d.rootPath, res.WebPrefix)
 	if err := a.store.SwitchGameStorageArchiveBackend(g.ID, d.backendID, storageKindPack(), d.rootPath, webRoot, res.WebPrefix); err != nil {
 		return fmt.Errorf("保存存储切换失败：%w", err)

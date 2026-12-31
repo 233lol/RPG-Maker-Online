@@ -453,3 +453,104 @@ func TestRemoteNodeAssetMemoryCacheAndCoalescing(t *testing.T) {
 		res.Body.Close()
 	}
 }
+
+func TestRemoteNodeCachesFilesUpToConfiguredEntryLimit(t *testing.T) {
+	s := newRemoteTestSetup(t, "forward", "auto")
+	fs, err := s.env.app.gameStorageFor(s.game)
+	if err != nil {
+		t.Fatal(err)
+	}
+	limit, ok := fs.(interface{ CachedFileLimit() int64 })
+	if !ok || limit.CachedFileLimit() != s.env.app.cfg.S3CacheEntryLimit() {
+		t.Fatalf("remote CachedFileLimit = %v (ok=%v), want %d", limit, ok, s.env.app.cfg.S3CacheEntryLimit())
+	}
+	// 2 MiB is above the old 1 MiB serving fallback but below the configured
+	// 8 MiB entry limit, so it must be cached in memory.
+	big := bytes.Repeat([]byte("0123456789abcdef"), 2<<16)
+	if err := os.WriteFile(filepath.Join(s.env.gameDir, "www", "big.bin"), big, 0o644); err != nil {
+		t.Fatal(err)
+	}
+	rt := issueRuntimeCookieForTest(t, s.env, s.game)
+	res := s.env.request(http.MethodGet, s.game.Key+".localhost", "/big.bin", nil, []*http.Cookie{rt}, nil)
+	if res.StatusCode != 200 {
+		t.Fatalf("big asset status=%d", res.StatusCode)
+	}
+	got := readBody(t, res)
+	if len(got) != len(big) {
+		t.Fatalf("big asset size=%d, want %d", len(got), len(big))
+	}
+	s.server.Close()
+	res = s.env.request(http.MethodGet, s.game.Key+".localhost", "/big.bin", nil, []*http.Cookie{rt}, nil)
+	if res.StatusCode != 200 {
+		t.Fatalf("cached big asset offline status=%d", res.StatusCode)
+	}
+	res.Body.Close()
+}
+
+func TestRemoteNodeNegativeCacheAvoidsRepeatRequests(t *testing.T) {
+	s := newRemoteTestSetup(t, "forward", "auto")
+	rt := issueRuntimeCookieForTest(t, s.env, s.game)
+	res := s.env.request(http.MethodGet, s.game.Key+".localhost", "/missing-asset.js", nil, []*http.Cookie{rt}, nil)
+	if res.StatusCode != 404 {
+		t.Fatalf("missing asset status=%d, want 404", res.StatusCode)
+	}
+	res.Body.Close()
+	target, err := s.env.app.resolveRemoteTarget(s.backend)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if target.missing == nil || target.missing.Stats().Entries == 0 {
+		t.Fatalf("missing cache was not populated: %+v", target.missing)
+	}
+	s.server.Close()
+	res = s.env.request(http.MethodGet, s.game.Key+".localhost", "/missing-asset.js", nil, []*http.Cookie{rt}, nil)
+	if res.StatusCode != 404 {
+		t.Fatalf("negative cached missing asset offline status=%d, want 404", res.StatusCode)
+	}
+	res.Body.Close()
+}
+
+func TestRemoteNodeLargeFileBlockCache(t *testing.T) {
+	s := newRemoteTestSetup(t, "forward", "auto")
+	target, err := s.env.app.resolveRemoteTarget(s.backend)
+	if err != nil {
+		t.Fatal(err)
+	}
+	target.maxEntryBytes = 1024 // force the range-block cache path for a small test file
+	data := bytes.Repeat([]byte("0123456789abcdef"), 2<<16)
+	if err := os.WriteFile(filepath.Join(s.env.gameDir, "www", "large.bin"), data, 0o644); err != nil {
+		t.Fatal(err)
+	}
+	fs, err := s.env.app.gameStorageFor(s.game)
+	if err != nil {
+		t.Fatal(err)
+	}
+	ctx := context.Background()
+	rc, info, err := fs.Open(ctx, "www/large.bin", 0, -1)
+	if err != nil {
+		t.Fatalf("first open: %v", err)
+	}
+	first, err := io.ReadAll(rc)
+	_ = rc.Close()
+	if err != nil || len(first) != len(data) || !bytes.Equal(first, data) {
+		t.Fatalf("first read: err=%v len=%d want=%d", err, len(first), len(data))
+	}
+	if info.Size != int64(len(data)) {
+		t.Fatalf("info.Size = %d, want %d", info.Size, len(data))
+	}
+	// The sequential read tees completed 1 MiB blocks into memory; with the
+	// node offline a ranged seek inside a cached block must still succeed.
+	s.server.Close()
+	rc, _, err = fs.Open(ctx, "www/large.bin", 1<<20+123, 4096)
+	if err != nil {
+		t.Fatalf("cached range open: %v", err)
+	}
+	part, err := io.ReadAll(rc)
+	_ = rc.Close()
+	if err != nil {
+		t.Fatalf("cached range read: %v", err)
+	}
+	if !bytes.Equal(part, data[1<<20+123:1<<20+123+4096]) {
+		t.Fatalf("cached range content mismatch (len=%d)", len(part))
+	}
+}
