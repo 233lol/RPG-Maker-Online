@@ -108,6 +108,12 @@ type Store struct {
 	eventCount      int64
 	eventCountKnown bool
 
+	// settingsMu guards the read-through cache for app_settings rows queried
+	// on hot runtime asset paths. SetAppSetting and database restores
+	// invalidate it.
+	settingsMu    sync.RWMutex
+	settingsCache map[string]string
+
 	// onBootChange is set by App so writes affecting the runtime boot payload
 	// can invalidate cached payloads and ETags immediately.
 	onBootChange func(userID, gameID int64)

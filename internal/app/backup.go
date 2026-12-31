@@ -661,6 +661,7 @@ func schemaColumns(ctx context.Context, q interface {
 func (s *Store) RestoreFromFile(path string) error {
 	s.txGate.Lock()
 	defer s.txGate.Unlock()
+	defer s.invalidateAllAppSettings()
 	if s.isPostgres() {
 		// withTx callers are already excluded by txGate, but direct SQL writes
 		// (EXEC/QueryRow outside withTx) do not take txGate. Reserve all but one
