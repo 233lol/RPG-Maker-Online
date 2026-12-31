@@ -426,11 +426,13 @@ func addPackItemsConcurrent(ctx context.Context, w *packWriter, items []packPipe
 					results <- pipelineResult{idx: idx, err: err}
 					continue
 				}
-				limit := it.size + 1
-				if it.size < 0 {
-					limit = maxFile + 1
+				var data []byte
+				var readErr error
+				if it.size >= 0 {
+					data, readErr = readPackFileBytes(rc, it.size)
+				} else {
+					data, readErr = io.ReadAll(io.LimitReader(rc, maxFile+1))
 				}
-				data, readErr := io.ReadAll(io.LimitReader(rc, limit))
 				closeErr := rc.Close()
 				if readErr == nil {
 					readErr = closeErr

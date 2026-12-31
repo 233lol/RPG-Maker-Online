@@ -2,6 +2,7 @@ package app
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"io"
 	"os"
@@ -300,6 +301,19 @@ func collectPackFSFiles(ctx context.Context, gfs gameFS) ([]packFSFile, error) {
 	return out, nil
 }
 
+// readPackFileBytes reads exactly size bytes without io.ReadAll's geometric
+// buffer growth, while still reading one extra byte to detect files that grew
+// during conversion. Short reads return the partial slice with a nil error;
+// callers compare the length against size.
+func readPackFileBytes(r io.Reader, size int64) ([]byte, error) {
+	data := make([]byte, size+1)
+	n, err := io.ReadFull(r, data)
+	if err != nil && !errors.Is(err, io.EOF) && !errors.Is(err, io.ErrUnexpectedEOF) {
+		return nil, err
+	}
+	return data[:n], nil
+}
+
 func fetchPackFSFile(ctx context.Context, gfs gameFS, f packFSFile, idx int, maxFile int64) packPrefetchResult {
 	r := packPrefetchResult{idx: idx, rel: f.rel, name: f.name}
 	info, err := gfs.Stat(ctx, f.rel)
@@ -323,7 +337,7 @@ func fetchPackFSFile(ctx context.Context, gfs gameFS, f packFSFile, idx int, max
 		r.info = openedInfo
 		return r
 	}
-	data, readErr := io.ReadAll(io.LimitReader(rc, openedInfo.Size+1))
+	data, readErr := readPackFileBytes(rc, openedInfo.Size)
 	closeErr := rc.Close()
 	if readErr == nil {
 		readErr = closeErr
