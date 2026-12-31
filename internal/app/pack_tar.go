@@ -293,8 +293,7 @@ func scanPackTar(ctx context.Context, open func() (io.ReadCloser, error), opts p
 				sampler.totalTextBytes += hdr.Size
 			}
 			if !sampler.full() && hdr.Size >= 16 {
-				data, _ := io.ReadAll(io.LimitReader(tr, packDictionaryMaxSample))
-				sampler.add(data)
+				sampler.add(readPackDictionarySample(tr))
 			}
 		}
 	}

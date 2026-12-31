@@ -31,6 +31,26 @@ const (
 	packDictionaryID           = 1
 )
 
+var packDictSampleBufPool = sync.Pool{
+	New: func() any { return make([]byte, packDictionaryMaxSample) },
+}
+
+// readPackDictionarySample reads at most packDictionaryMaxSample bytes using a
+// pooled fixed-size buffer and returns an owned copy. Dictionary sampling only
+// needs the prefix of each candidate file.
+func readPackDictionarySample(r io.Reader) []byte {
+	buf := packDictSampleBufPool.Get().([]byte)
+	if cap(buf) < packDictionaryMaxSample {
+		buf = make([]byte, packDictionaryMaxSample)
+	} else {
+		buf = buf[:packDictionaryMaxSample]
+	}
+	n, _ := io.ReadFull(r, buf)
+	out := append([]byte(nil), buf[:n]...)
+	packDictSampleBufPool.Put(buf)
+	return out
+}
+
 var packDictionaryExtensions = map[string]bool{
 	".json": true, ".js": true, ".mjs": true, ".cjs": true, ".jsx": true,
 	".ts": true, ".tsx": true, ".html": true, ".htm": true, ".css": true,
@@ -310,9 +330,8 @@ func readPackDictionarySamples(ctx context.Context, paths []string) [][]byte {
 				if err != nil {
 					continue
 				}
-				data, _ := io.ReadAll(io.LimitReader(f, packDictionaryMaxSample))
+				out[idx] = readPackDictionarySample(f)
 				f.Close()
-				out[idx] = data
 			}
 		}()
 	}
@@ -356,7 +375,7 @@ func samplePackDictionaryZip(ctx context.Context, srcAbs string, dictLevel int) 
 		if err != nil {
 			continue
 		}
-		data, _ := io.ReadAll(io.LimitReader(rc, packDictionaryMaxSample))
+		data := readPackDictionarySample(rc)
 		rc.Close()
 		sampler.add(data)
 	}
@@ -404,7 +423,7 @@ func samplePackDictionary7z(ctx context.Context, srcAbs string, dictLevel int) (
 		if err != nil {
 			continue
 		}
-		data, _ := io.ReadAll(io.LimitReader(rc, packDictionaryMaxSample))
+		data := readPackDictionarySample(rc)
 		rc.Close()
 		sampler.add(data)
 	}
@@ -432,7 +451,7 @@ func samplePackDictionaryFS(ctx context.Context, gfs gameFS, files []packFSFile,
 		if err != nil {
 			continue
 		}
-		data, _ := io.ReadAll(io.LimitReader(rc, packDictionaryMaxSample))
+		data := readPackDictionarySample(rc)
 		rc.Close()
 		opened++
 		if info.Size > 0 {
@@ -477,8 +496,7 @@ func samplePackDictionaryTar(ctx context.Context, srcAbs string, open func() (io
 			totalText += hdr.Size
 		}
 		if !sampler.full() && hdr.Size >= 16 {
-			data, _ := io.ReadAll(io.LimitReader(tr, packDictionaryMaxSample))
-			sampler.add(data)
+			sampler.add(readPackDictionarySample(tr))
 		}
 	}
 	sampler.totalTextBytes = totalText

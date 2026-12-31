@@ -1232,18 +1232,24 @@ func (w *Writer) encodeChunksStream(src io.Reader, name string, size, chunkSize 
 	crc := crc32.NewIEEE()
 	var copied int64
 	batchSize := len(encoders)
+	rawBuf := make([][]byte, batchSize)
 	for base := 0; base < chunkCount; base += batchSize {
 		n := batchSize
 		if remain := chunkCount - base; remain < n {
 			n = remain
 		}
-		raw := make([][]byte, n)
+		raw := rawBuf[:n]
 		for j := 0; j < n; j++ {
 			want := chunkSize
 			if remain := size - copied; remain < want {
 				want = remain
 			}
-			chunk := make([]byte, want)
+			if cap(rawBuf[j]) < int(want) {
+				rawBuf[j] = make([]byte, want)
+			} else {
+				rawBuf[j] = rawBuf[j][:want]
+			}
+			chunk := rawBuf[j]
 			if _, err := io.ReadFull(src, chunk); err != nil {
 				if errors.Is(err, io.EOF) || errors.Is(err, io.ErrUnexpectedEOF) {
 					return nil, 0, fmt.Errorf("条目大小不一致：%s（声明 %d，实际 %d）", name, size, copied)
@@ -1636,6 +1642,10 @@ var packCompareBufPool = sync.Pool{
 	New: func() any { return make([]byte, 64<<10) },
 }
 
+var packCompressSampleBufPool = sync.Pool{
+	New: func() any { return make([]byte, compressSampleSize) },
+}
+
 func packReadersEqual(a, b io.Reader, size int64) (bool, error) {
 	bufA := packCompareBufPool.Get().([]byte)
 	defer packCompareBufPool.Put(bufA)
@@ -1926,12 +1936,18 @@ func (w *Writer) Add(name string, modTime time.Time, size int64, r io.Reader) er
 	}
 	compress := false
 	if w.packMayCompress(name, size) {
-		head := make([]byte, compressSampleSize)
-		n, readErr := io.ReadFull(r, head)
+		headBuf := packCompressSampleBufPool.Get().([]byte)
+		if cap(headBuf) < compressSampleSize {
+			headBuf = make([]byte, compressSampleSize)
+		} else {
+			headBuf = headBuf[:compressSampleSize]
+		}
+		defer packCompressSampleBufPool.Put(headBuf)
+		n, readErr := io.ReadFull(r, headBuf)
 		if readErr != nil && readErr != io.EOF && readErr != io.ErrUnexpectedEOF {
 			return readErr
 		}
-		head = head[:n]
+		head := headBuf[:n]
 		if n > 0 {
 			src = io.MultiReader(bytes.NewReader(head), r)
 		}
