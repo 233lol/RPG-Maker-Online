@@ -560,7 +560,7 @@ func (a *App) RefreshGame(id int64) (Game, error) {
 		if rel == "" {
 			dirName = target.backendName
 		}
-		meta, ok = detectGameFS(ctx, newRemoteGameFS(client, root, rel, "", target.backendID), dirName)
+		meta, ok = detectGameFS(ctx, newRemoteGameFS(target, client, root, rel, "", target.backendID), dirName)
 		if !ok {
 			return g, errors.New("存储节点中已找不到可识别的游戏文件")
 		}

@@ -15,6 +15,7 @@ import (
 	"time"
 
 	"rpgmaker-online/internal/nodeproto"
+	"rpgmaker-online/internal/quickack"
 )
 
 // nodeClient is the transport-neutral view of a storage node. Forward mode
@@ -83,7 +84,23 @@ func newHTTPNodeClient(endpoint, token, proxy string, insecureSkipVerify bool) (
 	if err != nil || u.Host == "" || (u.Scheme != "http" && u.Scheme != "https") {
 		return nil, errors.New("远程存储后端 address 必须是 http:// 或 https:// 地址")
 	}
-	transport := &http.Transport{Proxy: http.ProxyFromEnvironment, ResponseHeaderTimeout: 30 * time.Second}
+	dialer := &net.Dialer{Timeout: 10 * time.Second, KeepAlive: 30 * time.Second}
+	transport := &http.Transport{
+		Proxy: http.ProxyFromEnvironment,
+		DialContext: func(ctx context.Context, network, addr string) (net.Conn, error) {
+			conn, err := dialer.DialContext(ctx, network, addr)
+			if err != nil {
+				return nil, err
+			}
+			return quickack.Enable(conn), nil
+		},
+		MaxIdleConns:          256,
+		MaxIdleConnsPerHost:   64,
+		MaxConnsPerHost:       64,
+		IdleConnTimeout:       90 * time.Second,
+		TLSHandshakeTimeout:   10 * time.Second,
+		ResponseHeaderTimeout: 30 * time.Second,
+	}
 	if proxy = strings.TrimSpace(proxy); proxy != "" {
 		pu, err := url.Parse(proxy)
 		if err != nil || pu.Host == "" {

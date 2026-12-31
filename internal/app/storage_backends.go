@@ -477,7 +477,7 @@ func (a *App) reloadBackends() error {
 				rt.smb = svc
 			}
 		case storageBackendKindRemote:
-			target, err := newRemoteTarget(rec.ID, rec.Name, cfg)
+			target, err := newRemoteTarget(rec.ID, rec.Name, cfg, a.cfg)
 			if err != nil {
 				rt.initErr = err
 				log.Printf("storage backend #%d (%s) remote init failed: %v", rec.ID, rec.Name, err)

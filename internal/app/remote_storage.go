@@ -63,10 +63,37 @@ type remoteTarget struct {
 	backendName string
 	cfg         StorageBackendConfig
 	forward     *httpNodeClient
+
+	maxEntryBytes int64
+	files         *lruCache[string, remoteCachedFile]
+	meta          *lruCache[string, gameFileInfo]
+	dirs          *lruCache[string, []gameDirEntry]
+	readFlight    flightGroup[remoteReadFileResult]
+	statFlight    flightGroup[gameFileInfo]
+	listFlight    flightGroup[[]gameDirEntry]
 }
 
-func newRemoteTarget(backendID int64, backendName string, cfg StorageBackendConfig) (*remoteTarget, error) {
-	t := &remoteTarget{backendID: backendID, backendName: backendName, cfg: cfg}
+type remoteCachedFile struct {
+	data []byte
+	info gameFileInfo
+}
+
+type remoteReadFileResult struct {
+	data []byte
+	info gameFileInfo
+}
+
+func newRemoteTarget(backendID int64, backendName string, cfg StorageBackendConfig, cacheCfg Config) (*remoteTarget, error) {
+	files := newLRUCache[string, remoteCachedFile](8192, cacheCfg.S3CacheBytes(), cacheCfg.S3CacheTTL())
+	files.Sliding = true
+	meta := newLRUCache[string, gameFileInfo](s3MetaCacheMaxEntries, 0, s3MetaCacheTTL)
+	meta.Sliding = true
+	t := &remoteTarget{
+		backendID: backendID, backendName: backendName, cfg: cfg,
+		maxEntryBytes: cacheCfg.S3CacheEntryLimit(),
+		files:         files, meta: meta,
+		dirs: newLRUCache[string, []gameDirEntry](s3DirCacheMaxEntries, 0, s3DirCacheTTL),
+	}
 	if strings.TrimSpace(cfg.Endpoint) != "" {
 		fc, err := newHTTPNodeClient(cfg.Endpoint, cfg.Token, cfg.Proxy, cfg.TLSInsecureSkipVerify)
 		if err != nil {
@@ -75,6 +102,21 @@ func newRemoteTarget(backendID int64, backendName string, cfg StorageBackendConf
 		t.forward = fc
 	}
 	return t, nil
+}
+
+func (t *remoteTarget) clearCaches() {
+	if t == nil {
+		return
+	}
+	if t.files != nil {
+		t.files.Clear()
+	}
+	if t.meta != nil {
+		t.meta.Clear()
+	}
+	if t.dirs != nil {
+		t.dirs.Clear()
+	}
 }
 
 func (t *remoteTarget) rootName() string {
@@ -136,6 +178,7 @@ func (a *App) resolveRemoteTarget(backendID int64) (*remoteTarget, error) {
 
 // remoteGameFS implements gameFS over a storage node's file API.
 type remoteGameFS struct {
+	target    *remoteTarget
 	client    nodeClient
 	root      string
 	rel       string
@@ -143,13 +186,17 @@ type remoteGameFS struct {
 	identity  string
 }
 
-func newRemoteGameFS(client nodeClient, root, rel, webPrefix string, backendID int64) *remoteGameFS {
+func newRemoteGameFS(target *remoteTarget, client nodeClient, root, rel, webPrefix string, backendID int64) *remoteGameFS {
 	rel = strings.Trim(normalizeExtensionPath(rel), "/")
 	webPrefix = normalizeExtensionPath(webPrefix)
 	return &remoteGameFS{
-		client: client, root: root, rel: rel, webPrefix: webPrefix,
+		target: target, client: client, root: root, rel: rel, webPrefix: webPrefix,
 		identity: fmt.Sprintf("remote|%d|%s|%s", backendID, rel, webPrefix),
 	}
+}
+
+func (r *remoteGameFS) cacheKey(full string) string {
+	return r.identity + "|" + full
 }
 
 func (r *remoteGameFS) Identity() string { return r.identity }
@@ -173,11 +220,28 @@ func (r *remoteGameFS) Stat(ctx context.Context, rel string) (gameFileInfo, erro
 	if err != nil {
 		return gameFileInfo{}, err
 	}
-	info, err := r.client.Stat(ctx, r.root, full)
-	if err != nil {
-		return gameFileInfo{}, nodeStorageErr(err)
+	if r.target == nil || r.target.meta == nil {
+		info, err := r.client.Stat(ctx, r.root, full)
+		if err != nil {
+			return gameFileInfo{}, nodeStorageErr(err)
+		}
+		return info, nil
 	}
-	return info, nil
+	key := r.cacheKey(full)
+	if info, hit := r.target.meta.Get(key); hit {
+		return info, nil
+	}
+	return r.target.statFlight.Do(key, func() (gameFileInfo, error) {
+		if info, hit := r.target.meta.Get(key); hit {
+			return info, nil
+		}
+		info, err := r.client.Stat(ctx, r.root, full)
+		if err != nil {
+			return gameFileInfo{}, nodeStorageErr(err)
+		}
+		r.target.meta.Put(key, info, 0)
+		return info, nil
+	})
 }
 
 func (r *remoteGameFS) Open(ctx context.Context, rel string, offset, length int64) (io.ReadCloser, gameFileInfo, error) {
@@ -209,12 +273,60 @@ func (r *remoteGameFS) ReadFile(ctx context.Context, rel string, limit int64) ([
 
 // ReadFileForServing fetches metadata and body in a single node request via the
 // streaming open endpoint, avoiding the separate Stat round-trip for small
-// runtime assets.
+// runtime assets. Small files are cached in memory and concurrent misses for
+// the same file are coalesced.
 func (r *remoteGameFS) ReadFileForServing(ctx context.Context, rel string, limit int64) ([]byte, gameFileInfo, error) {
 	full, err := r.fullRel(rel)
 	if err != nil {
 		return nil, gameFileInfo{}, err
 	}
+	if r.target == nil || r.target.files == nil {
+		return r.readFileForServingUncached(ctx, full, limit)
+	}
+	key := r.cacheKey(full)
+	if entry, hit := r.target.files.Get(key); hit {
+		if limit <= 0 || entry.info.Size > limit {
+			return nil, entry.info, nil
+		}
+		return entry.data, entry.info, nil
+	}
+	if limit <= 0 {
+		info, err := r.Stat(ctx, rel)
+		return nil, info, err
+	}
+	flightKey := key + "|" + strconv.FormatInt(limit, 10)
+	res, err := r.target.readFlight.Do(flightKey, func() (remoteReadFileResult, error) {
+		if entry, hit := r.target.files.Get(key); hit {
+			if entry.info.Size > limit {
+				return remoteReadFileResult{info: entry.info}, nil
+			}
+			return remoteReadFileResult{data: entry.data, info: entry.info}, nil
+		}
+		data, info, err := r.readFileForServingUncached(ctx, full, limit)
+		if err != nil {
+			return remoteReadFileResult{}, err
+		}
+		r.target.meta.Put(key, info, 0)
+		maxEntry := r.maxCachedFileBytes()
+		if data != nil && maxEntry > 0 && info.Size <= maxEntry && int64(len(data)) == info.Size {
+			r.target.files.Put(key, remoteCachedFile{data: data, info: info}, int64(len(data)))
+		}
+		return remoteReadFileResult{data: data, info: info}, nil
+	})
+	if err != nil {
+		return nil, gameFileInfo{}, err
+	}
+	return res.data, res.info, nil
+}
+
+func (r *remoteGameFS) maxCachedFileBytes() int64 {
+	if r.target == nil || r.target.files == nil {
+		return 0
+	}
+	return r.target.maxEntryBytes
+}
+
+func (r *remoteGameFS) readFileForServingUncached(ctx context.Context, full string, limit int64) ([]byte, gameFileInfo, error) {
 	rc, info, err := r.client.Open(ctx, r.root, full, -1, -1)
 	if err != nil {
 		return nil, gameFileInfo{}, nodeStorageErr(err)
@@ -238,11 +350,44 @@ func (r *remoteGameFS) List(ctx context.Context, rel string) ([]gameDirEntry, er
 	if err != nil {
 		return nil, errGameFileNotFound
 	}
-	entries, err := r.client.List(ctx, r.root, full)
-	if err != nil {
-		return nil, nodeStorageErr(err)
+	if r.target == nil || r.target.dirs == nil {
+		entries, err := r.client.List(ctx, r.root, full)
+		if err != nil {
+			return nil, nodeStorageErr(err)
+		}
+		return entries, nil
 	}
-	return entries, nil
+	key := r.cacheKey(full)
+	if cached, hit := r.target.dirs.Get(key); hit {
+		out := make([]gameDirEntry, len(cached))
+		copy(out, cached)
+		return out, nil
+	}
+	entries, err := r.target.listFlight.Do(key, func() ([]gameDirEntry, error) {
+		if cached, hit := r.target.dirs.Get(key); hit {
+			return cached, nil
+		}
+		entries, err := r.client.List(ctx, r.root, full)
+		if err != nil {
+			return nil, nodeStorageErr(err)
+		}
+		r.target.dirs.Put(key, entries, int64(len(entries)*64))
+		return entries, nil
+	})
+	if err != nil {
+		return nil, err
+	}
+	out := make([]gameDirEntry, len(entries))
+	copy(out, entries)
+	// Cache listing metadata for sibling Stat calls.
+	for _, e := range out {
+		if e.IsDir {
+			continue
+		}
+		child := joinGameRel(full, e.Name)
+		r.target.meta.Put(r.cacheKey(child), gameFileInfo{Size: e.Size, ModTime: e.ModTime, ETag: e.ETag}, 0)
+	}
+	return out, nil
 }
 
 // remoteRefForGame resolves the node and relative path of a remote game.
@@ -278,7 +423,7 @@ func (a *App) remoteGameFSForGame(g Game) (gameFS, error) {
 	if err != nil {
 		return nil, err
 	}
-	return newRemoteGameFS(client, root, rel, gameWebPrefix(g), target.backendID), nil
+	return newRemoteGameFS(target, client, root, rel, gameWebPrefix(g), target.backendID), nil
 }
 
 // ---------- scan / register ----------
@@ -296,7 +441,7 @@ func (a *App) buildRemoteGameCandidate(ctx context.Context, target *remoteTarget
 	if kind := directArchiveKindForPath(rel); kind != "" {
 		return a.buildRemoteArchiveCandidate(ctx, target, client, rel, kind)
 	}
-	meta, ok := detectGameFS(ctx, newRemoteGameFS(client, target.rootName(), rel, "", target.backendID), dirName)
+	meta, ok := detectGameFS(ctx, newRemoteGameFS(target, client, target.rootName(), rel, "", target.backendID), dirName)
 	if !ok {
 		return GameCandidate{}, false
 	}

@@ -140,6 +140,9 @@ func (a *App) clearGameCaches() {
 		if rt.s3 != nil {
 			rt.s3.clearCaches()
 		}
+		if rt.remote != nil {
+			rt.remote.clearCaches()
+		}
 	}
 	a.backendsMu.RUnlock()
 	if a.packCache != nil {

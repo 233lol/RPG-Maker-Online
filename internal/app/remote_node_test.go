@@ -429,3 +429,23 @@ func TestRemotePackModeAutoSelection(t *testing.T) {
 		t.Fatal("forced stream on S3 should fail")
 	}
 }
+
+func TestRemoteNodeAssetMemoryCacheAndCoalescing(t *testing.T) {
+	s := newRemoteTestSetup(t, "forward", "auto")
+	rt := issueRuntimeCookieForTest(t, s.env, s.game)
+	if res := s.env.request(http.MethodGet, s.game.Key+".localhost", "/js/plugin.js", nil, []*http.Cookie{rt}, nil); res.StatusCode != 200 {
+		body := readBody(t, res)
+		t.Fatalf("first remote asset status=%d body=%s", res.StatusCode, body)
+	} else {
+		res.Body.Close()
+	}
+	// With the node unreachable, a small hot asset still comes from the
+	// per-backend memory cache.
+	s.server.Close()
+	if res := s.env.request(http.MethodGet, s.game.Key+".localhost", "/js/plugin.js", nil, []*http.Cookie{rt}, nil); res.StatusCode != 200 {
+		body := readBody(t, res)
+		t.Fatalf("cached remote asset status=%d body=%s", res.StatusCode, body)
+	} else {
+		res.Body.Close()
+	}
+}
