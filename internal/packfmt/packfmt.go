@@ -2,6 +2,7 @@ package packfmt
 
 import (
 	"bytes"
+	"crypto/sha256"
 	"encoding/binary"
 	"errors"
 	"fmt"
@@ -898,6 +899,12 @@ type packDedupTarget struct {
 	compSize  int64
 	chunkSize uint32
 	chunks    []uint32
+
+	// digest is the SHA-256 of the target's decoded content. It is computed
+	// lazily on the first candidate comparison and reused for every later
+	// duplicate so repeated large files do not decode the same target again.
+	digest    [32]byte
+	digestSet bool
 }
 
 // OutputFile is the seekable output contract used by Writer. *os.File
@@ -926,7 +933,7 @@ type Writer struct {
 	spoolPath     string
 	Entries       []Entry
 	seen          map[string]bool
-	dedup         map[packDedupKey][]packDedupTarget
+	dedup         map[packDedupKey][]*packDedupTarget
 	dedupMu       sync.RWMutex
 	dedupKeys     map[packDedupKey]struct{}
 	prepMu        sync.Mutex
@@ -972,7 +979,7 @@ func newWriterOnFile(f OutputFile, opts WriteOptions, outPath, tmpPath string, d
 	dict := append([]byte(nil), opts.Dict...)
 	w := &Writer{
 		f: f, TmpPath: tmpPath, outPath: outPath, direct: direct, opts: opts, dict: dict,
-		seen: map[string]bool{}, dedup: map[packDedupKey][]packDedupTarget{},
+		seen: map[string]bool{}, dedup: map[packDedupKey][]*packDedupTarget{},
 		dedupKeys: map[packDedupKey]struct{}{},
 		off:       int64(HeaderSize) + int64(len(dict)),
 	}
@@ -1554,9 +1561,7 @@ func packReadersEqual(a, b io.Reader, size int64) (bool, error) {
 }
 
 // packContentEqual compares a previously written target with the original
-// bytes currently located at currentOffset in the output file. Existing
-// entries are verified before sharing their data so a CRC/size collision can
-// never make two different files alias each other.
+// bytes currently located at currentOffset in the output file.
 func (w *Writer) packContentEqual(t packDedupTarget, currentOffset, size int64) (bool, error) {
 	existing, cleanup, err := w.openDedupTarget(t, size)
 	if err != nil {
@@ -1566,17 +1571,55 @@ func (w *Writer) packContentEqual(t packDedupTarget, currentOffset, size int64) 
 	return packReadersEqual(existing, io.NewSectionReader(w.f, currentOffset, size), size)
 }
 
+func packReaderDigest(r io.Reader) ([32]byte, error) {
+	h := sha256.New()
+	if _, err := io.Copy(h, r); err != nil {
+		return [32]byte{}, err
+	}
+	var sum [32]byte
+	copy(sum[:], h.Sum(nil))
+	return sum, nil
+}
+
+// dedupTargetDigest returns the cached content digest for a committed target,
+// decoding/reading its stored representation only on the first comparison.
+func (w *Writer) dedupTargetDigest(t *packDedupTarget, size int64) ([32]byte, error) {
+	if t.digestSet {
+		return t.digest, nil
+	}
+	existing, cleanup, err := w.openDedupTarget(*t, size)
+	if err != nil {
+		return [32]byte{}, err
+	}
+	defer cleanup()
+	sum, err := packReaderDigest(existing)
+	if err != nil {
+		return [32]byte{}, err
+	}
+	t.digest = sum
+	t.digestSet = true
+	return sum, nil
+}
+
 func (w *Writer) findDuplicate(size int64, crc uint32, currentOffset int64) (packDedupTarget, bool, error) {
 	if size <= 0 {
 		return packDedupTarget{}, false, nil
 	}
-	for _, t := range w.dedup[packDedupKey{size: size, crc: crc}] {
-		equal, err := w.packContentEqual(t, currentOffset, size)
+	targets := w.dedup[packDedupKey{size: size, crc: crc}]
+	if len(targets) == 0 {
+		return packDedupTarget{}, false, nil
+	}
+	inputDigest, err := packReaderDigest(io.NewSectionReader(w.f, currentOffset, size))
+	if err != nil {
+		return packDedupTarget{}, false, err
+	}
+	for _, t := range targets {
+		targetDigest, err := w.dedupTargetDigest(t, size)
 		if err != nil {
 			return packDedupTarget{}, false, err
 		}
-		if equal {
-			return t, true, nil
+		if targetDigest == inputDigest {
+			return *t, true, nil
 		}
 	}
 	return packDedupTarget{}, false, nil
@@ -1588,21 +1631,24 @@ func (w *Writer) findDuplicateSource(size int64, crc uint32, r io.Reader, seeker
 	if size <= 0 {
 		return packDedupTarget{}, false, nil
 	}
-	for _, t := range w.dedup[packDedupKey{size: size, crc: crc}] {
-		if _, err := seeker.Seek(startPos, io.SeekStart); err != nil {
-			return packDedupTarget{}, false, err
-		}
-		existing, cleanup, err := w.openDedupTarget(t, size)
+	targets := w.dedup[packDedupKey{size: size, crc: crc}]
+	if len(targets) == 0 {
+		return packDedupTarget{}, false, nil
+	}
+	if _, err := seeker.Seek(startPos, io.SeekStart); err != nil {
+		return packDedupTarget{}, false, err
+	}
+	inputDigest, err := packReaderDigest(io.LimitReader(r, size))
+	if err != nil {
+		return packDedupTarget{}, false, err
+	}
+	for _, t := range targets {
+		targetDigest, err := w.dedupTargetDigest(t, size)
 		if err != nil {
 			return packDedupTarget{}, false, err
 		}
-		equal, err := packReadersEqual(existing, r, size)
-		cleanup()
-		if err != nil {
-			return packDedupTarget{}, false, err
-		}
-		if equal {
-			return t, true, nil
+		if targetDigest == inputDigest {
+			return *t, true, nil
 		}
 	}
 	return packDedupTarget{}, false, nil
@@ -1612,18 +1658,18 @@ func (w *Writer) findDuplicateData(size int64, crc uint32, data []byte) (packDed
 	if size <= 0 {
 		return packDedupTarget{}, false, nil
 	}
-	for _, t := range w.dedup[packDedupKey{size: size, crc: crc}] {
-		existing, cleanup, err := w.openDedupTarget(t, size)
+	targets := w.dedup[packDedupKey{size: size, crc: crc}]
+	if len(targets) == 0 {
+		return packDedupTarget{}, false, nil
+	}
+	inputDigest := sha256.Sum256(data)
+	for _, t := range targets {
+		targetDigest, err := w.dedupTargetDigest(t, size)
 		if err != nil {
 			return packDedupTarget{}, false, err
 		}
-		equal, err := packReadersEqual(existing, bytes.NewReader(data), size)
-		cleanup()
-		if err != nil {
-			return packDedupTarget{}, false, err
-		}
-		if equal {
-			return t, true, nil
+		if targetDigest == inputDigest {
+			return *t, true, nil
 		}
 	}
 	return packDedupTarget{}, false, nil
@@ -1634,7 +1680,8 @@ func (w *Writer) registerDedupTarget(size int64, crc uint32, t packDedupTarget) 
 		return
 	}
 	key := packDedupKey{size: size, crc: crc}
-	w.dedup[key] = append(w.dedup[key], t)
+	target := t
+	w.dedup[key] = append(w.dedup[key], &target)
 	w.dedupMu.Lock()
 	if w.dedupKeys == nil {
 		w.dedupKeys = map[packDedupKey]struct{}{}
