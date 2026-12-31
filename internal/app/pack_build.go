@@ -49,6 +49,10 @@ type packBuildOptions struct {
 	DisableDictionary bool
 	ArchiveDirect     bool
 	Target            *packOutputTarget
+	// SourceScanned is called after the local source metadata/dictionary scan
+	// completes, before entries are written. CLI progress uses it to report an
+	// estimate without walking the directory a second time.
+	SourceScanned func(files int, totalBytes int64)
 }
 
 // resolvePackMaxCompressBytes returns the effective compression size cap for
@@ -226,11 +230,14 @@ func PackToFile(ctx context.Context, srcPath, outPath string, opts packBuildOpti
 		output = opts.Target.Output
 	}
 	res := packBuildResult{Source: srcAbs, Output: output, CompressMode: mode}
-	if !st.IsDir() {
-		if format, ok := packTarInputFormat(strings.ToLower(srcAbs)); ok {
-			res.InputFormat = format
-			return packTarToFile(ctx, outAbs, opts, res, packTarInputOpener(format, srcAbs))
-		}
+	if st.IsDir() {
+		res.InputFormat = "directory"
+		sampleDict := !opts.DisableDictionary && mode != "none" && len(opts.Write.Dict) == 0
+		return packDirectoryToFile(ctx, srcAbs, outAbs, opts, res, sampleDict)
+	}
+	if format, ok := packTarInputFormat(strings.ToLower(srcAbs)); ok {
+		res.InputFormat = format
+		return packTarToFile(ctx, outAbs, opts, res, packTarInputOpener(format, srcAbs))
 	}
 	writeOpts := opts.Write
 	if !opts.DisableDictionary && mode != "none" && len(writeOpts.Dict) == 0 {
@@ -242,22 +249,17 @@ func PackToFile(ctx context.Context, srcPath, outPath string, opts packBuildOpti
 	}
 	w.Progress = opts.Progress
 	var prefix string
-	if st.IsDir() {
-		res.InputFormat = "directory"
-		err = packDirectory(ctx, w, srcAbs, outAbs, opts)
-	} else {
-		low := strings.ToLower(srcAbs)
-		switch {
-		case strings.HasSuffix(low, ".zip"):
-			res.InputFormat = "zip"
-			prefix, err = packZip(ctx, w, srcAbs, opts)
-		case strings.HasSuffix(low, ".7z"):
-			res.InputFormat = "7z"
-			prefix, err = pack7z(ctx, w, srcAbs, opts)
-		default:
-			w.Abort()
-			return res, fmt.Errorf("不支持的输入格式：%s（支持目录、zip、7z、tar、tar.gz、tar.zst、tar.bz2，其他压缩包请先转换）", filepath.Base(srcAbs))
-		}
+	low := strings.ToLower(srcAbs)
+	switch {
+	case strings.HasSuffix(low, ".zip"):
+		res.InputFormat = "zip"
+		prefix, err = packZip(ctx, w, srcAbs, opts)
+	case strings.HasSuffix(low, ".7z"):
+		res.InputFormat = "7z"
+		prefix, err = pack7z(ctx, w, srcAbs, opts)
+	default:
+		w.Abort()
+		return res, fmt.Errorf("不支持的输入格式：%s（支持目录、zip、7z、tar、tar.gz、tar.zst、tar.bz2，其他压缩包请先转换）", filepath.Base(srcAbs))
 	}
 	if err != nil {
 		w.Abort()
@@ -267,53 +269,60 @@ func PackToFile(ctx context.Context, srcPath, outPath string, opts packBuildOpti
 	return completePackBuild(ctx, w, outAbs, opts, res)
 }
 
-func packDirectory(ctx context.Context, w *packWriter, srcAbs, outAbs string, opts packBuildOptions) error {
-	outDir := filepath.Dir(outAbs)
-	type dirItem struct {
-		path    string
-		entry   string
-		modTime time.Time
-		size    int64
+type packDirItem struct {
+	path    string
+	entry   string
+	modTime time.Time
+	size    int64
+}
+
+type packDirScan struct {
+	srcAbs     string
+	outAbs     string
+	items      []packDirItem
+	dictionary []byte
+}
+
+// scanPackDirectory walks a game directory once, collecting the normalized
+// entry list and (optionally) dictionary samples from the same pass. Output
+// files and temporary pack files inside the source tree are skipped.
+func scanPackDirectory(ctx context.Context, srcAbs, outAbs string, sampleDictionary bool, dictLevel int) (*packDirScan, error) {
+	srcAbs, err := filepath.Abs(srcAbs)
+	if err != nil {
+		return nil, err
 	}
-	var items []dirItem
-	err := filepath.WalkDir(srcAbs, func(p string, d fs.DirEntry, walkErr error) error {
+	outAbs, err = filepath.Abs(outAbs)
+	if err != nil {
+		return nil, err
+	}
+	outDir := filepath.Dir(outAbs)
+	var items []packDirItem
+	var dictPaths []string
+	var totalText int64
+	err = filepath.WalkDir(srcAbs, func(p string, d fs.DirEntry, walkErr error) error {
 		if walkErr != nil {
 			return walkErr
 		}
 		if err := ctx.Err(); err != nil {
 			return err
 		}
-		rel, err := filepath.Rel(srcAbs, p)
-		if err != nil {
-			return err
-		}
-		if rel == "." {
+		if p == srcAbs {
 			return nil
 		}
 		name := d.Name()
 		if d.IsDir() {
-			if skipPackDirSegment(name) {
-				return filepath.SkipDir
-			}
-			if abs, err := filepath.Abs(p); err == nil && abs == outDir {
+			if skipPackDirSegment(name) || p == outDir {
 				return filepath.SkipDir
 			}
 			return nil
 		}
-		abs, err := filepath.Abs(p)
-		if err != nil {
-			return err
-		}
-		if abs == outAbs || (filepath.Dir(abs) == outDir && strings.HasPrefix(name, ".rmopk-") && strings.HasSuffix(name, ".tmp")) {
+		if p == outAbs || (strings.HasPrefix(name, ".rmopk-") && strings.HasSuffix(name, ".tmp") && filepath.Dir(p) == outDir) {
 			return nil
 		}
-		if skipPackFileSegment(name) {
+		if skipPackFileSegment(name) || !d.Type().IsRegular() {
 			return nil
 		}
-		if !d.Type().IsRegular() {
-			return nil
-		}
-		info, err := d.Info()
+		rel, err := filepath.Rel(srcAbs, p)
 		if err != nil {
 			return err
 		}
@@ -321,17 +330,44 @@ func packDirectory(ctx context.Context, w *packWriter, srcAbs, outAbs string, op
 		if !ok || skipPackArchivePath(entry) {
 			return nil
 		}
-		items = append(items, dirItem{path: p, entry: entry, modTime: info.ModTime(), size: info.Size()})
+		info, err := d.Info()
+		if err != nil {
+			return err
+		}
+		items = append(items, packDirItem{path: p, entry: entry, modTime: info.ModTime(), size: info.Size()})
+		if sampleDictionary && packDictionaryCandidate(entry) {
+			dictPaths = append(dictPaths, p)
+			if info.Size() > 0 {
+				totalText += info.Size()
+			}
+		}
 		return nil
 	})
 	if err != nil {
-		return err
+		return nil, err
 	}
+	scan := &packDirScan{srcAbs: srcAbs, outAbs: outAbs, items: items}
+	if sampleDictionary {
+		sampler := packDictSampler{totalTextBytes: totalText}
+		selected := packPickUniform(dictPaths, packDictionaryMaxSamples)
+		samples := readPackDictionarySamples(ctx, selected)
+		for _, data := range samples {
+			if ctx.Err() != nil || sampler.full() {
+				break
+			}
+			sampler.add(data)
+		}
+		scan.dictionary = sampler.build(dictLevel)
+	}
+	return scan, nil
+}
+
+func packDirectoryItems(ctx context.Context, w *packWriter, scan *packDirScan, opts packBuildOptions) error {
 	// Write entries in normalized path order so co-located game data (for
 	// example www/data/*.json and www/js) stays contiguous in the pack.
-	sort.Slice(items, func(i, j int) bool { return items[i].entry < items[j].entry })
-	pipe := make([]packPipelineItem, len(items))
-	for i, it := range items {
+	sort.Slice(scan.items, func(i, j int) bool { return scan.items[i].entry < scan.items[j].entry })
+	pipe := make([]packPipelineItem, len(scan.items))
+	for i, it := range scan.items {
 		path := it.path
 		pipe[i] = packPipelineItem{
 			name: it.entry, modTime: it.modTime, size: it.size,
@@ -340,6 +376,45 @@ func packDirectory(ctx context.Context, w *packWriter, srcAbs, outAbs string, op
 	}
 	workers, maxFile := packPipelineLimits(opts)
 	return addPackItemsConcurrent(ctx, w, pipe, workers, maxFile)
+}
+
+func packDirectoryToFile(ctx context.Context, srcAbs, outAbs string, opts packBuildOptions, res packBuildResult, sampleDict bool) (packBuildResult, error) {
+	scan, err := scanPackDirectory(ctx, srcAbs, outAbs, sampleDict, opts.Write.DictLevel)
+	if err != nil {
+		return res, err
+	}
+	if opts.SourceScanned != nil {
+		var total int64
+		for i := range scan.items {
+			total += scan.items[i].size
+		}
+		opts.SourceScanned(len(scan.items), total)
+	}
+	writeOpts := opts.Write
+	if sampleDict {
+		writeOpts.Dict = scan.dictionary
+	}
+	w, err := openPackBuildWriter(outAbs, writeOpts, opts)
+	if err != nil {
+		return res, err
+	}
+	w.Progress = opts.Progress
+	if err := packDirectoryItems(ctx, w, scan, opts); err != nil {
+		w.Abort()
+		return res, err
+	}
+	return completePackBuild(ctx, w, outAbs, opts, res)
+}
+
+// packDirectory converts a local directory with an already-open writer. It is
+// kept for callers that already prepared dictionary options (e.g. streaming
+// remote packs); PackToFile uses the combined scan-to-file path above.
+func packDirectory(ctx context.Context, w *packWriter, srcAbs, outAbs string, opts packBuildOptions) error {
+	scan, err := scanPackDirectory(ctx, srcAbs, outAbs, false, 0)
+	if err != nil {
+		return err
+	}
+	return packDirectoryItems(ctx, w, scan, opts)
 }
 
 type packPipelineItem struct {

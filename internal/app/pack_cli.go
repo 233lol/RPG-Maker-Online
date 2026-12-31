@@ -228,11 +228,18 @@ func runPackBuildCLI(args []string) int {
 		out = defaultPackOutput(src)
 	}
 	started := time.Now()
-	estFiles, estBytes := estimatePackSource(src)
+	var estFiles int
+	var estBytes int64
+	if st, statErr := os.Stat(src); statErr != nil || !st.IsDir() {
+		estFiles, estBytes = estimatePackSource(src)
+	}
 	lastPrint := time.Time{}
 	res, err := PackToFile(context.Background(), src, out, packBuildOptions{
 		Write: packWriteOptions{Compress: compress, ChunkSize: int64(chunkKB) << 10, Level: level, DictLevel: dictLevel, MaxCompressBytes: int64(maxCompressMB) << 20, NoSync: noSync},
 		Force: force,
+		SourceScanned: func(files int, totalBytes int64) {
+			estFiles, estBytes = files, totalBytes
+		},
 		Progress: func(files int, bytes int64) {
 			now := time.Now()
 			if files%200 == 0 || now.Sub(lastPrint) >= 500*time.Millisecond {

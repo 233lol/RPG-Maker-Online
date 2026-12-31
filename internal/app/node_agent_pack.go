@@ -392,12 +392,15 @@ func (a *nodeAgent) runStreamPackJob(ctx context.Context, job *nodePackJob, srcA
 		return
 	}
 	writeOpts := opts.Write
-	if writeOpts.Compress != "none" && len(writeOpts.Dict) == 0 {
-		info, err := os.Stat(srcAbs)
-		if err == nil {
-			dummy := filepath.Join(a.cfg.CacheDir, ".sample-"+job.view.ID+".rmopk")
-			writeOpts.Dict = packSampleDictionaryPath(ctx, srcAbs, dummy, info, writeOpts.DictLevel)
-		}
+	sampleDict := writeOpts.Compress != "none" && len(writeOpts.Dict) == 0
+	dummy := filepath.Join(a.cfg.CacheDir, ".stream-out-"+job.view.ID+".rmopk")
+	scan, err := scanPackDirectory(ctx, srcAbs, dummy, sampleDict, writeOpts.DictLevel)
+	if err != nil {
+		job.finish("failed", err)
+		return
+	}
+	if sampleDict {
+		writeOpts.Dict = scan.dictionary
 	}
 	sw, err := packfmt.NewStreamWriter(job.queue, writeOpts)
 	if err != nil {
@@ -405,9 +408,8 @@ func (a *nodeAgent) runStreamPackJob(ctx context.Context, job *nodePackJob, srcA
 		return
 	}
 	sw.Progress = opts.Progress
-	dummy := filepath.Join(a.cfg.CacheDir, ".stream-out-"+job.view.ID+".rmopk")
 	opts.Write = writeOpts
-	err = packDirectory(ctx, sw, srcAbs, dummy, opts)
+	err = packDirectoryItems(ctx, sw, scan, opts)
 	if err == nil {
 		err = sw.Finalize()
 	}
