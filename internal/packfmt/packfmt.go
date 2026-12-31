@@ -962,9 +962,9 @@ type packDedupTarget struct {
 	chunkSize uint32
 	chunks    []uint32
 
-	// digest is the SHA-256 of the target's decoded content. It is computed
-	// lazily on the first candidate comparison and reused for every later
-	// duplicate so repeated large files do not decode the same target again.
+	// digest is recorded for forward-only streaming writers, whose output
+	// cannot be read back for byte comparison. Random-access writers compare
+	// the decoded target bytes directly instead of hashing both sides.
 	digest    [32]byte
 	digestSet bool
 }
@@ -1752,54 +1752,16 @@ func (w *Writer) packContentEqual(t packDedupTarget, currentOffset, size int64) 
 	return packReadersEqual(existing, io.NewSectionReader(w.f, currentOffset, size), size)
 }
 
-func packReaderDigest(r io.Reader) ([32]byte, error) {
-	h := sha256.New()
-	if _, err := io.Copy(h, r); err != nil {
-		return [32]byte{}, err
-	}
-	var sum [32]byte
-	copy(sum[:], h.Sum(nil))
-	return sum, nil
-}
-
-// dedupTargetDigest returns the cached content digest for a committed target,
-// decoding/reading its stored representation only on the first comparison.
-func (w *Writer) dedupTargetDigest(t *packDedupTarget, size int64) ([32]byte, error) {
-	if t.digestSet {
-		return t.digest, nil
-	}
-	existing, cleanup, err := w.openDedupTarget(*t, size)
-	if err != nil {
-		return [32]byte{}, err
-	}
-	defer cleanup()
-	sum, err := packReaderDigest(existing)
-	if err != nil {
-		return [32]byte{}, err
-	}
-	t.digest = sum
-	t.digestSet = true
-	return sum, nil
-}
-
 func (w *Writer) findDuplicate(size int64, crc uint32, currentOffset int64) (packDedupTarget, bool, error) {
 	if size <= 0 {
 		return packDedupTarget{}, false, nil
 	}
-	targets := w.dedup[packDedupKey{size: size, crc: crc}]
-	if len(targets) == 0 {
-		return packDedupTarget{}, false, nil
-	}
-	inputDigest, err := packReaderDigest(io.NewSectionReader(w.f, currentOffset, size))
-	if err != nil {
-		return packDedupTarget{}, false, err
-	}
-	for _, t := range targets {
-		targetDigest, err := w.dedupTargetDigest(t, size)
+	for _, t := range w.dedup[packDedupKey{size: size, crc: crc}] {
+		equal, err := w.packContentEqual(*t, currentOffset, size)
 		if err != nil {
 			return packDedupTarget{}, false, err
 		}
-		if targetDigest == inputDigest {
+		if equal {
 			return *t, true, nil
 		}
 	}
@@ -1812,23 +1774,20 @@ func (w *Writer) findDuplicateSource(size int64, crc uint32, r io.Reader, seeker
 	if size <= 0 {
 		return packDedupTarget{}, false, nil
 	}
-	targets := w.dedup[packDedupKey{size: size, crc: crc}]
-	if len(targets) == 0 {
-		return packDedupTarget{}, false, nil
-	}
-	if _, err := seeker.Seek(startPos, io.SeekStart); err != nil {
-		return packDedupTarget{}, false, err
-	}
-	inputDigest, err := packReaderDigest(io.LimitReader(r, size))
-	if err != nil {
-		return packDedupTarget{}, false, err
-	}
-	for _, t := range targets {
-		targetDigest, err := w.dedupTargetDigest(t, size)
+	for _, t := range w.dedup[packDedupKey{size: size, crc: crc}] {
+		if _, err := seeker.Seek(startPos, io.SeekStart); err != nil {
+			return packDedupTarget{}, false, err
+		}
+		existing, cleanup, err := w.openDedupTarget(*t, size)
 		if err != nil {
 			return packDedupTarget{}, false, err
 		}
-		if targetDigest == inputDigest {
+		equal, err := packReadersEqual(existing, r, size)
+		cleanup()
+		if err != nil {
+			return packDedupTarget{}, false, err
+		}
+		if equal {
 			return *t, true, nil
 		}
 	}
@@ -1843,13 +1802,28 @@ func (w *Writer) findDuplicateData(size int64, crc uint32, data []byte) (packDed
 	if len(targets) == 0 {
 		return packDedupTarget{}, false, nil
 	}
-	inputDigest := sha256.Sum256(data)
+	if w.streaming {
+		// Forward-only output has no readable target file; compare the strong
+		// digest recorded from the in-memory target data at commit time.
+		inputDigest := sha256.Sum256(data)
+		for _, t := range targets {
+			if t.digestSet && t.digest == inputDigest {
+				return *t, true, nil
+			}
+		}
+		return packDedupTarget{}, false, nil
+	}
 	for _, t := range targets {
-		targetDigest, err := w.dedupTargetDigest(t, size)
+		existing, cleanup, err := w.openDedupTarget(*t, size)
 		if err != nil {
 			return packDedupTarget{}, false, err
 		}
-		if targetDigest == inputDigest {
+		equal, err := packReadersEqual(existing, bytes.NewReader(data), size)
+		cleanup()
+		if err != nil {
+			return packDedupTarget{}, false, err
+		}
+		if equal {
 			return *t, true, nil
 		}
 	}

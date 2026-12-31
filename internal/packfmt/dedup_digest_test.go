@@ -8,7 +8,7 @@ import (
 	"time"
 )
 
-func TestDedupTargetDigestCacheAndCollisionRejection(t *testing.T) {
+func TestDedupRandomAccessByteCompareAndCollisionRejection(t *testing.T) {
 	out := filepath.Join(t.TempDir(), "dedup-digest.rmopk")
 	w, err := NewWriter(out, WriteOptions{Compress: "auto"})
 	if err != nil {
@@ -33,10 +33,10 @@ func TestDedupTargetDigestCacheAndCollisionRejection(t *testing.T) {
 		t.Fatalf("dedup targets = %d, want 1", len(targets))
 	}
 	if targets[0].digestSet {
-		t.Fatal("target digest should be computed lazily on first comparison")
+		t.Fatal("random-access targets should not compute a streaming digest")
 	}
 	// Different bytes with the same size/CRC key must not be treated as a
-	// duplicate; the comparison computes and caches the target digest.
+	// duplicate; random-access verification compares content directly.
 	dataB := append([]byte(nil), dataA...)
 	dataB[len(dataB)-1] ^= 0xff
 	if _, dup, err := w.findDuplicateData(size, crc, dataB); err != nil {
@@ -44,10 +44,10 @@ func TestDedupTargetDigestCacheAndCollisionRejection(t *testing.T) {
 	} else if dup {
 		t.Fatal("colliding content was incorrectly deduplicated")
 	}
-	if !targets[0].digestSet {
-		t.Fatal("target digest was not cached after comparison")
+	if targets[0].digestSet {
+		t.Fatal("byte comparison must not populate streaming digest")
 	}
-	// A real duplicate reuses the cached digest and aliases the first entry.
+	// A real duplicate aliases the first entry.
 	dupPrep := prep
 	dupPrep.Name = "b.json"
 	if err := w.AddPrepared(dupPrep); err != nil {
