@@ -341,6 +341,7 @@ func (a *App) streamGamePackDownload(w http.ResponseWriter, r *http.Request, g G
 			Level:            level,
 			DictLevel:        dictLevel,
 			MaxCompressBytes: resolvePackMaxCompressBytes(a.cfg, maxCompressMB),
+			NoSync:           a.cfg.PackNoSync,
 		},
 		Force:           true,
 		PrefetchWorkers: a.cfg.EffectivePackPrefetchWorkers(),

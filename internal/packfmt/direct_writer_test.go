@@ -4,6 +4,8 @@ import (
 	"bytes"
 	"errors"
 	"io"
+	"os"
+	"path/filepath"
 	"testing"
 	"time"
 
@@ -14,6 +16,7 @@ type memOutputFile struct {
 	data   []byte
 	offset int64
 	closed bool
+	syncs  int
 }
 
 func (f *memOutputFile) ensure(n int) {
@@ -85,8 +88,40 @@ func (f *memOutputFile) Truncate(size int64) error {
 	return nil
 }
 
-func (f *memOutputFile) Sync() error  { return nil }
+func (f *memOutputFile) Sync() error  { f.syncs++; return nil }
 func (f *memOutputFile) Close() error { f.closed = true; return nil }
+
+func TestWriterNoSyncStillSyncsDirectOutput(t *testing.T) {
+	mem := &memOutputFile{}
+	w, err := NewWriterToFile(mem, WriteOptions{Compress: "none", NoSync: true})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := w.Add("a.txt", time.Unix(1700000000, 0), 3, bytes.NewReader([]byte("abc"))); err != nil {
+		t.Fatal(err)
+	}
+	if err := w.Finalize(); err != nil {
+		t.Fatal(err)
+	}
+	if mem.syncs != 1 {
+		t.Fatalf("direct output sync calls = %d, want 1", mem.syncs)
+	}
+	// Local temporary output with NoSync remains a valid pack.
+	out := filepath.Join(t.TempDir(), "nosync.rmopk")
+	lw, err := NewWriter(out, WriteOptions{Compress: "auto", NoSync: true})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := lw.Add("a.txt", time.Unix(1700000000, 0), 3, bytes.NewReader([]byte("abc"))); err != nil {
+		t.Fatal(err)
+	}
+	if err := lw.Close(); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := os.Stat(out); err != nil {
+		t.Fatal(err)
+	}
+}
 
 func TestNewWriterToFileWritesDirectlyWithoutTempPath(t *testing.T) {
 	mem := &memOutputFile{}

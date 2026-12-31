@@ -347,6 +347,7 @@ func (a *nodeAgent) startPack(req nodeproto.PackRequest) (*nodePackJob, error) {
 		Level:            req.Level,
 		DictLevel:        req.DictLevel,
 		MaxCompressBytes: int64(req.MaxCompressMB) << 20,
+		NoSync:           req.NoSync,
 	}
 	workers := req.PrefetchWorkers
 	if workers < 1 {

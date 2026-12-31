@@ -165,7 +165,7 @@ func TestPackCLIHelpersAndEdgeCommands(t *testing.T) {
 	if code := runPackCLI([]string{"-src", gameDir, "-out", out}); code != 1 {
 		t.Fatalf("overwrite without -force exit=%d", code)
 	}
-	if code := runPackCLI([]string{"-src", gameDir, "-out", out, "-force", "-verify=false"}); code != 0 {
+	if code := runPackCLI([]string{"-src", gameDir, "-out", out, "-force", "-verify=false", "-no-sync"}); code != 0 {
 		t.Fatalf("overwrite with -force exit=%d", code)
 	}
 

@@ -109,6 +109,7 @@ type Config struct {
 	PackPrefetchMaxMB            int
 	PackReadAheadKB              int
 	PackMaxCompressMB            int
+	PackNoSync                   bool
 }
 
 func (c Config) s3Configured() bool {

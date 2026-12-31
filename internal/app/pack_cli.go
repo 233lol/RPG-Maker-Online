@@ -96,12 +96,12 @@ func runPackCLI(args []string) int {
 
 func printPackCLIUsage() {
 	fmt.Fprintf(os.Stderr, `Usage:
-  rmo pack -src <directory|archive> [-out <file.rmopk>] [-compress auto|none|all] [-chunk-kb 0] [-level 0] [-dict-level 0] [-max-compress-mb 0] [-force] [-verify=true] [-json]
+  rmo pack -src <directory|archive> [-out <file.rmopk>] [-compress auto|none|all] [-chunk-kb 0] [-level 0] [-dict-level 0] [-max-compress-mb 0] [-no-sync] [-force] [-verify=true] [-json]
   rmo pack verify <file.rmopk|s3://bucket/key.rmopk> [-quick] [-json]
   rmo pack info <file.rmopk|s3://bucket/key.rmopk> [-json]
   rmo pack list <file.rmopk|s3://bucket/key.rmopk> [-json]
   rmo pack extract <file.rmopk|s3://bucket/key.rmopk> <dest-dir> [-prefix path] [-exclude a,b] [-force]
-  rmo pack repack <file.rmopk|s3://bucket/key.rmopk> [-out <file.rmopk>] [-compress auto|none|all] [-chunk-kb 0] [-level 0] [-dict-level 0] [-max-compress-mb 0] [-force] [-verify=true] [-json]
+  rmo pack repack <file.rmopk|s3://bucket/key.rmopk> [-out <file.rmopk>] [-compress auto|none|all] [-chunk-kb 0] [-level 0] [-dict-level 0] [-max-compress-mb 0] [-no-sync] [-force] [-verify=true] [-json]
 
 Build converts an RPG Maker MV/MZ game directory, zip, 7z, tar, tar.gz, tar.zst or tar.bz2 archive
 into the custom RMO pack format (.rmopk). Builds verify the output by default.
@@ -189,14 +189,14 @@ func runPackBuildCLI(args []string) int {
 	fs := flag.NewFlagSet("pack", flag.ContinueOnError)
 	fs.SetOutput(os.Stderr)
 	fs.Usage = func() {
-		fmt.Fprintf(os.Stderr, "Usage: rmo pack -src <directory|archive> [-out <file.rmopk>] [-compress auto|none|all] [-chunk-kb 0] [-level 0] [-dict-level 0] [-max-compress-mb 0] [-force] [-verify=true] [-json]\n\n")
+		fmt.Fprintf(os.Stderr, "Usage: rmo pack -src <directory|archive> [-out <file.rmopk>] [-compress auto|none|all] [-chunk-kb 0] [-level 0] [-dict-level 0] [-max-compress-mb 0] [-no-sync] [-force] [-verify=true] [-json]\n\n")
 		fmt.Fprintf(os.Stderr, "Convert an RPG Maker MV/MZ game directory, zip, 7z, tar, tar.gz, tar.zst or tar.bz2 archive\n")
 		fmt.Fprintf(os.Stderr, "into the custom RMO pack format (.rmopk).\n")
 		fmt.Fprintf(os.Stderr, "Use 'rmo pack verify <file.rmopk>' to validate an existing pack.\n\n")
 		fs.PrintDefaults()
 	}
 	var src, out, compress string
-	var force, verify, jsonOut bool
+	var force, verify, jsonOut, noSync bool
 	var chunkKB, level, dictLevel, maxCompressMB int
 	fs.StringVar(&src, "src", "", "game directory or archive path")
 	fs.StringVar(&out, "out", "", "output .rmopk path (default: <src>.rmopk)")
@@ -205,6 +205,7 @@ func runPackBuildCLI(args []string) int {
 	fs.IntVar(&level, "level", 0, "zstd compression level (0=default, 1-22)")
 	fs.IntVar(&dictLevel, "dict-level", 0, "zstd dictionary training level (0=fastest, 1-22)")
 	fs.IntVar(&maxCompressMB, "max-compress-mb", config.EnvNonNegInt("RMO_PACK_MAX_COMPRESS_MB", 0), "maximum file size in MiB eligible for compression (0 uses mode defaults: auto 16, all 64)")
+	fs.BoolVar(&noSync, "no-sync", config.EnvBool("RMO_PACK_NO_SYNC", false), "skip the final fsync for locally built temporary packs (direct outputs still sync)")
 	fs.BoolVar(&jsonOut, "json", false, "print build result as JSON")
 	fs.BoolVar(&force, "force", false, "overwrite an existing output file")
 	fs.BoolVar(&verify, "verify", true, "verify the produced pack by decoding every entry and checking its size and CRC32 (use -verify=false to skip)")
@@ -230,7 +231,7 @@ func runPackBuildCLI(args []string) int {
 	estFiles, estBytes := estimatePackSource(src)
 	lastPrint := time.Time{}
 	res, err := PackToFile(context.Background(), src, out, packBuildOptions{
-		Write: packWriteOptions{Compress: compress, ChunkSize: int64(chunkKB) << 10, Level: level, DictLevel: dictLevel, MaxCompressBytes: int64(maxCompressMB) << 20},
+		Write: packWriteOptions{Compress: compress, ChunkSize: int64(chunkKB) << 10, Level: level, DictLevel: dictLevel, MaxCompressBytes: int64(maxCompressMB) << 20, NoSync: noSync},
 		Force: force,
 		Progress: func(files int, bytes int64) {
 			now := time.Now()
@@ -519,13 +520,14 @@ func runPackRepackCLI(args []string) int {
 	fs.SetOutput(os.Stderr)
 	var out, compress string
 	var chunkKB, level, dictLevel, maxCompressMB int
-	var force, verify, jsonOut bool
+	var force, verify, jsonOut, noSync bool
 	fs.StringVar(&out, "out", "", "output .rmopk path")
 	fs.StringVar(&compress, "compress", "auto", "entry compression: auto, none or all")
 	fs.IntVar(&chunkKB, "chunk-kb", 0, "zstd entry chunk size in KiB (0=auto, 16-4096)")
 	fs.IntVar(&level, "level", 0, "zstd compression level (0=default, 1-22)")
 	fs.IntVar(&dictLevel, "dict-level", 0, "zstd dictionary training level (0=fastest, 1-22)")
 	fs.IntVar(&maxCompressMB, "max-compress-mb", config.EnvNonNegInt("RMO_PACK_MAX_COMPRESS_MB", 0), "maximum file size in MiB eligible for compression (0 uses mode defaults: auto 16, all 64)")
+	fs.BoolVar(&noSync, "no-sync", config.EnvBool("RMO_PACK_NO_SYNC", false), "skip the final fsync for locally built temporary packs (direct outputs still sync)")
 	fs.BoolVar(&force, "force", false, "overwrite an existing output file")
 	fs.BoolVar(&verify, "verify", true, "verify the produced pack")
 	fs.BoolVar(&jsonOut, "json", false, "print result as JSON")
@@ -605,7 +607,7 @@ func runPackRepackCLI(args []string) int {
 	}
 	gfs := newPackGameFS(src, nil, "", 0)
 	gfs.loadIndexFunc = func(context.Context) (*packIndex, error) { return idx, nil }
-	writeOpts := packWriteOptions{Compress: compress, ChunkSize: int64(chunkKB) << 10, Level: level, DictLevel: dictLevel, MaxCompressBytes: int64(maxCompressMB) << 20}
+	writeOpts := packWriteOptions{Compress: compress, ChunkSize: int64(chunkKB) << 10, Level: level, DictLevel: dictLevel, MaxCompressBytes: int64(maxCompressMB) << 20, NoSync: noSync}
 	if mode := normalizePackCompress(compress); mode == "" {
 		fmt.Fprintf(os.Stderr, "pack repack failed: 不支持的压缩模式：%s\n", compress)
 		return 1

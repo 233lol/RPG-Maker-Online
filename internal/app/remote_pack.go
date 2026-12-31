@@ -385,6 +385,7 @@ func (a *App) runRemotePackJob(job *packJob, g Game, admin User, ip, buildPath s
 		Root: root, Path: rel, Compress: writeOpts.Compress,
 		ChunkKB: chunkKB, Level: writeOpts.Level, DictLevel: writeOpts.DictLevel, Mode: mode,
 		MaxCompressMB:   int(writeOpts.MaxCompressBytes >> 20),
+		NoSync:          writeOpts.NoSync,
 		PrefetchWorkers: a.cfg.EffectivePackPrefetchWorkers(),
 		PrefetchMaxKB:   int(a.cfg.PackPrefetchMaxFile() >> 10),
 	}

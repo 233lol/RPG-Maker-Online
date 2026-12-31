@@ -142,7 +142,7 @@ uint32 count
 
 ### 2.4 校验与原子写入
 
-- 先写入同目录隐藏临时文件 `.rmopk-*.tmp`，全部条目、字典、索引写完后再回填 64 字节固定头部并 `fsync`。
+- 先写入同目录隐藏临时文件 `.rmopk-*.tmp`，全部条目、字典、索引写完后再回填 64 字节固定头部并 `fsync` 一次。可通过 `WriteOptions.NoSync` / `rmo pack -no-sync` / `-pack-no-sync`（`RMO_PACK_NO_SYNC`）让本地临时包跳过最终 `fsync`；SMB/远程直写和流式输出目标仍保持同步。
 - 写完后用 `packGameFS` + `detectGameFS` 验证包内确实存在可识别的 MV/MZ 游戏（`index.html` + 核心脚本）；
 - 验证通过后再原子重命名为目标 `.rmopk`；任一步失败删除临时文件，不覆盖已有输出（除非显式 `-force`）。
 
@@ -170,8 +170,9 @@ rmo pack -src /srv/games/MyGame.tar.zst -out /srv/games/MyGame.rmopk
 rmo pack -src /srv/games/MyGame -out /srv/games/MyGame.rmopk -compress none
 rmo pack -src /srv/games/MyGame -out /srv/games/MyGame.rmopk -compress all
 
-# 覆盖已有输出
+# 覆盖已有输出；本地临时包可跳过最终 fsync（慢盘更快，断电持久性需要自行权衡）
 rmo pack -src /srv/games/MyGame -out /srv/games/MyGame.rmopk -force
+rmo pack -src /srv/games/MyGame -out /srv/games/MyGame.rmopk -force -no-sync
 
 # 校验已有包：完整校验（默认）或快速结构校验，支持 -json 供脚本读取
 rmo pack verify /srv/games/MyGame.rmopk

@@ -686,6 +686,7 @@ func (a *App) handleAdminPackGame(w http.ResponseWriter, r *http.Request, admin 
 		Level:            req.Level,
 		DictLevel:        req.DictLevel,
 		MaxCompressBytes: resolvePackMaxCompressBytes(a.cfg, req.MaxCompressMB),
+		NoSync:           a.cfg.PackNoSync,
 	}
 	chunkKB := req.ChunkKB
 	if remoteSource {

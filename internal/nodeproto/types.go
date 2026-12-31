@@ -152,6 +152,7 @@ type PackRequest struct {
 	Level           int    `json:"level,omitempty"`
 	DictLevel       int    `json:"dict_level,omitempty"`
 	MaxCompressMB   int    `json:"max_compress_mb,omitempty"`
+	NoSync          bool   `json:"no_sync,omitempty"`
 	Mode            string `json:"mode"`
 	PrefetchWorkers int    `json:"prefetch_workers,omitempty"`
 	PrefetchMaxKB   int    `json:"prefetch_max_kb,omitempty"`

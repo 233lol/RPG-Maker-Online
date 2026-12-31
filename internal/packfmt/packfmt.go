@@ -663,6 +663,9 @@ type WriteOptions struct {
 	// MaxCompressBytes overrides the per-mode compressible entry size limit
 	// when > 0. Zero keeps the built-in limits (auto 16 MiB, all 64 MiB).
 	MaxCompressBytes int64
+	// NoSync skips the final fsync for locally built temporary packs. Direct
+	// outputs (SMB/remote targets) always sync.
+	NoSync bool
 }
 
 // DictEncoderLevel maps a dictionary training level (0 = fastest, 1..22) to
@@ -2035,8 +2038,10 @@ func (w *Writer) Finalize() error {
 	if err := w.f.Truncate(w.off); err != nil {
 		return err
 	}
-	if err := w.f.Sync(); err != nil {
-		return err
+	if !w.opts.NoSync || w.direct || w.TmpPath == "" {
+		if err := w.f.Sync(); err != nil {
+			return err
+		}
 	}
 	if err := w.f.Close(); err != nil {
 		return err
