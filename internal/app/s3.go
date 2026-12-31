@@ -495,6 +495,34 @@ func (s *s3GameFS) statMeta(ctx context.Context, clean string) (s3ObjectMeta, er
 	})
 }
 
+// readMeta resolves metadata for a runtime read. Before issuing a per-object
+// HEAD it seeds the metadata cache by listing the parent directory once, so a
+// game load that touches many files in the same directory costs one LIST plus
+// one GET per object instead of one HEAD plus one GET per object.
+func (s *s3GameFS) readMeta(ctx context.Context, clean string) (s3ObjectMeta, error) {
+	cacheKey := s.fileCacheKey(clean)
+	if meta, hit := s.svc.meta.Get(cacheKey); hit {
+		return meta, nil
+	}
+	missingKey := s.missingCacheKey(clean)
+	if _, hit := s.svc.missing.Get(missingKey); hit {
+		return s3ObjectMeta{}, errGameFileNotFound
+	}
+	parent := path.Dir(clean)
+	if parent == "." {
+		parent = ""
+	}
+	_, listErr := s.List(ctx, parent)
+	if listErr == nil || errors.Is(listErr, errGameFileNotFound) {
+		if meta, hit := s.svc.meta.Get(cacheKey); hit {
+			return meta, nil
+		}
+		s.svc.missing.Put(missingKey, struct{}{}, 0)
+		return s3ObjectMeta{}, errGameFileNotFound
+	}
+	return s.statMeta(ctx, clean)
+}
+
 func s3FileInfo(meta s3ObjectMeta) gameFileInfo {
 	etag := meta.ETag
 	if etag == "" {
@@ -523,7 +551,7 @@ func (s *s3GameFS) Open(ctx context.Context, rel string, offset, length int64) (
 	if !ok {
 		return nil, gameFileInfo{}, errGameFileNotFound
 	}
-	meta, err := s.statMeta(ctx, clean)
+	meta, err := s.readMeta(ctx, clean)
 	if err != nil {
 		return nil, gameFileInfo{}, err
 	}
@@ -546,7 +574,7 @@ func (s *s3GameFS) ReadFileForServing(ctx context.Context, rel string, limit int
 		}
 		return entry.data, entry.info, nil
 	}
-	meta, err := s.statMeta(ctx, clean)
+	meta, err := s.readMeta(ctx, clean)
 	if err != nil {
 		return nil, gameFileInfo{}, err
 	}
@@ -577,7 +605,7 @@ func (s *s3GameFS) ReadFile(ctx context.Context, rel string, limit int64) ([]byt
 		}
 		return data, nil
 	}
-	meta, err := s.statMeta(ctx, clean)
+	meta, err := s.readMeta(ctx, clean)
 	if err != nil {
 		return nil, err
 	}

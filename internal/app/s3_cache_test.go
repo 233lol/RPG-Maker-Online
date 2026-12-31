@@ -124,8 +124,8 @@ func TestAdminS3Stats(t *testing.T) {
 	if status != 200 || !st.Configured {
 		t.Fatalf("configured s3 stats status=%d stats=%+v", status, st)
 	}
-	if st.Requests != 3 || st.Errors != 1 || st.BytesIn != int64(len(content)) {
-		t.Fatalf("unexpected traffic stats: %+v (want requests=3 errors=1 bytes_in=%d)", st, len(content))
+	if st.Requests != 3 || st.Errors != 1 || st.BytesIn < int64(len(content)) {
+		t.Fatalf("unexpected traffic stats: %+v (want requests=3 errors=1 bytes_in>=%d)", st, len(content))
 	}
 	if st.FileCache.Hits < 1 || st.FileCache.Misses < 1 {
 		t.Fatalf("file cache stats = %+v", st.FileCache)
@@ -239,8 +239,8 @@ func TestS3InvalidatePrefixIsScoped(t *testing.T) {
 	if data, err := fsA.ReadFile(ctx, "file.bin", 1024); err != nil || string(data) != "game-a" {
 		t.Fatalf("refetch a: %q err=%v", data, err)
 	}
-	if got := fake.keyRequestCount(keyA); got != beforeA+2 {
-		t.Fatalf("invalidated game refetch requests=%d, want %d (HEAD+GET)", got, beforeA+2)
+	if got := fake.keyRequestCount(keyA); got != beforeA+1 {
+		t.Fatalf("invalidated game refetch requests=%d, want %d (directory LIST + GET)", got, beforeA+1)
 	}
 }
 
@@ -382,8 +382,31 @@ func TestS3ConcurrentStatAndReadCoalescing(t *testing.T) {
 	for err := range errs {
 		t.Fatal(err)
 	}
-	if got := fake.keyRequestCount(key) - baseRequests; got != 2 {
-		t.Fatalf("concurrent ReadFile requests=%d, want 2 (one HEAD + one GET)", got)
+	if got := fake.keyRequestCount(key) - baseRequests; got != 1 {
+		t.Fatalf("concurrent ReadFile requests=%d, want 1 GET after parent directory listing", got)
+	}
+}
+
+func TestS3RuntimeReadSeedsMetadataFromParentListing(t *testing.T) {
+	fake, fs := newTestS3FS(t)
+	ctx := context.Background()
+	keyA, keyB := "rmo/cache/img/a.png", "rmo/cache/img/b.png"
+	fake.put(keyA, []byte("image-a"))
+	fake.put(keyB, []byte("image-b"))
+	want := map[string]string{"img/a.png": "image-a", "img/b.png": "image-b"}
+	for i, rel := range []string{"img/a.png", "img/b.png"} {
+		data, info, err := fs.ReadFileForServing(ctx, rel, 1<<20)
+		if err != nil || info.Size != int64(len(want[rel])) || string(data) != want[rel] {
+			t.Fatalf("read #%d rel=%s info=%+v data=%q err=%v", i, rel, info, data, err)
+		}
+	}
+	for _, key := range []string{keyA, keyB} {
+		if heads := fake.keyMethodCount(key, http.MethodHead); heads != 0 {
+			t.Fatalf("%s issued %d HEAD requests, want 0", key, heads)
+		}
+		if gets := fake.keyMethodCount(key, http.MethodGet); gets != 1 {
+			t.Fatalf("%s issued %d GET requests, want 1", key, gets)
+		}
 	}
 }
 

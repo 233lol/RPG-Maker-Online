@@ -261,16 +261,16 @@ func TestS3ScanRegisterServeAndSync(t *testing.T) {
 	if res.StatusCode != 200 || !bytes.Equal(largeBody, largePng) || largeETag == "" {
 		t.Fatalf("large S3 image status=%d len=%d etag=%q", res.StatusCode, len(largeBody), largeETag)
 	}
-	if got := fake.keyRequestCount(largeKey); got != 2 {
-		t.Fatalf("large S3 image cold requests=%d, want HEAD+GET (2)", got)
+	if got := fake.keyRequestCount(largeKey); got != 1 {
+		t.Fatalf("large S3 image cold requests=%d, want 1 GET after parent directory LIST", got)
 	}
 	res = env.request(http.MethodGet, host, "/img/pics/large.png", nil, rc, map[string]string{"If-None-Match": largeETag})
 	res.Body.Close()
 	if res.StatusCode != http.StatusNotModified {
 		t.Fatalf("cached large image status=%d, want 304", res.StatusCode)
 	}
-	if got := fake.keyRequestCount(largeKey); got != 2 {
-		t.Fatalf("cached large image hit S3: requests=%d, want 2", got)
+	if got := fake.keyRequestCount(largeKey); got != 1 {
+		t.Fatalf("cached large image hit S3: requests=%d, want 1", got)
 	}
 
 	// Missing object, blocked paths, and CSS content.

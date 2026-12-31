@@ -207,6 +207,32 @@ func (r *remoteGameFS) ReadFile(ctx context.Context, rel string, limit int64) ([
 	return data, nil
 }
 
+// ReadFileForServing fetches metadata and body in a single node request via the
+// streaming open endpoint, avoiding the separate Stat round-trip for small
+// runtime assets.
+func (r *remoteGameFS) ReadFileForServing(ctx context.Context, rel string, limit int64) ([]byte, gameFileInfo, error) {
+	full, err := r.fullRel(rel)
+	if err != nil {
+		return nil, gameFileInfo{}, err
+	}
+	rc, info, err := r.client.Open(ctx, r.root, full, -1, -1)
+	if err != nil {
+		return nil, gameFileInfo{}, nodeStorageErr(err)
+	}
+	defer rc.Close()
+	if limit <= 0 || info.Size > limit {
+		return nil, info, nil
+	}
+	data, readErr := io.ReadAll(io.LimitReader(rc, limit+1))
+	if readErr != nil {
+		return nil, info, nodeStorageErr(readErr)
+	}
+	if int64(len(data)) > limit {
+		return nil, info, nil
+	}
+	return data, info, nil
+}
+
 func (r *remoteGameFS) List(ctx context.Context, rel string) ([]gameDirEntry, error) {
 	full, err := r.fullRel(rel)
 	if err != nil {
