@@ -200,6 +200,7 @@ export class Syncer {
   private conflicted = new Set<string>();
   private dirtyJournal = new Set<string>();
   private dirtyJournalScheduled = false;
+  private syncSoonScheduled = false;
   private lazyNames = new Set<string>();
   private requestTimeoutMs = 30000;
   private listeners = new Set<(s: SyncSnapshot) => void>();
@@ -488,7 +489,7 @@ export class Syncer {
       return;
     }
     if (this.state !== "syncing" && this.state !== "conflict") this.setState("syncing");
-    this.schedule(30);
+    this.scheduleSoon();
   }
 
   retryNow() {
@@ -1132,6 +1133,30 @@ export class Syncer {
     }, delay);
   }
 
+  // scheduleSoon starts the sync in a microtask after the current save
+  // mutation stack (and the queued journal write) instead of waiting for a
+  // timer task, which can be delayed by a slow game frame under heavy scenes.
+  private scheduleSoon() {
+    if (this.state === "auth" || this.paused) return;
+    if (this.syncSoonScheduled) return;
+    this.syncSoonScheduled = true;
+    const start = () => {
+      this.syncSoonScheduled = false;
+      if (this.state === "auth" || this.paused || this.running) return;
+      if (this.timer !== null) {
+        clearTimeout(this.timer);
+        this.timer = null;
+      }
+      void this.run();
+    };
+    try {
+      if (typeof queueMicrotask === "function") queueMicrotask(start);
+      else Promise.resolve().then(start);
+    } catch {
+      start();
+    }
+  }
+
   /**
    * Coalesces synchronous save-directory mutation bursts (notably MZ's
    * rename/write/unlink backup dance) into one journal flush next microtask.
@@ -1378,7 +1403,9 @@ export class Syncer {
       this.forceOps.delete(op.name);
     }
     this.invalidateOps(op.name);
-    await this.refreshJournalAfterAck(op);
+    // The server acknowledgement is durable; clearing the local journal
+    // (IndexedDB delete) must not delay reporting the synced state.
+    void this.refreshJournalAfterAck(op);
     this.notifyPeers(op.name);
     return true;
   }
