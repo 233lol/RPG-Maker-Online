@@ -11,7 +11,7 @@
 | `internal/packfmt/packfmt.go` | 包格式常量、头部/尾部/索引编解码、`packWriter`、分块 zstd 条目编解码（含预压缩与单次写入快路径） |
 | `game_pack.go` | `packSource`（本地/S3 Range）、`packGameFS`、索引与解码缓存 |
 | `pack_dict.go` | 按游戏文本采样并训练每游戏 zstd 字典 |
-| `game_tar.go` | 直接读取 `.tar`：按 1MiB 窗口扫描 header/Seek 跳过数据、复用 `packGameFS` 读取 |
+| `game_tar.go` / `game_tar_scan.go` | 直接读取 `.tar`：轻量 header 扫描器 + 本地 16KiB / 远端自适应窗口、`Seek` 跳过数据、复用 `packGameFS` 读取 |
 | `game_archive.go` | 直接读取 `.zip` / `.7z`：解析中央目录/7z 头建立索引，本地文件或 S3 范围读取后按条目流式解压 |
 | `pack_build.go` | 目录/zip/7z/tar/tar.gz/tar.zst/tar.bz2 转 `.rmopk`，跳过规则与包装目录剥离 |
 | `pack_convert.go` | 管理端“转换为压缩包”后台任务 |
@@ -228,7 +228,7 @@ RMO_S3_ENDPOINT=https://s3.example.com RMO_S3_ACCESS_KEY=... RMO_S3_SECRET_KEY=.
 除转换到 `.rmopk` 外，也可以直接登记和运行未压缩的 `.tar`（支持 ustar / PAX / GNU tar，支持普通文件条目）：
 
 - 存储类型为 `storage_kind=tar`，本地文件路径或 S3 单对象 `s3://bucket/key.tar` 均可；`root_path` 存文件/对象地址，`web_prefix` 存包内 Web 根（可包含包装目录，例如 `Game/www`）。
-- 索引扫描利用 tar 的 `Seek` 语义直接跳过文件数据，不读取整个归档内容；远端来源按 1MiB 窗口 Range 读取 header，本地 `.tar` 复用单个已打开文件句柄并以 16KiB 窗口 `ReadAt` 扫描，同时避免路径规范化/CRC 计算中的逐条目临时分配。条目数据仍按原始字节偏移通过 `ReadFile`/`Open(offset,length)` 读取，支持 HTTP Range。
+- 索引扫描使用轻量 USTAR/PAX/GNU header 扫描器并利用 tar 的 `Seek` 语义直接跳过文件数据，不读取整个归档内容、不逐条分配 `archive/tar.Header`；本地 `.tar` 复用单个已打开文件句柄并以 16KiB 窗口 `ReadAt` 扫描。远端来源在连续小文件段按 1MiB 窗口 Range 合并读取，跳过大文件 payload 后只取 4KiB 小窗口读取孤立 header，减少范围传输量；路径规范化/ETag 计算复用缓冲避免逐条目临时分配。条目数据仍按原始字节偏移通过 `ReadFile`/`Open(offset,length)` 读取，支持 HTTP Range。
 - 自动识别压缩包内 1–2 层包装目录（`Game/www/...` 或 `Game/js/...`），把包装前缀并入 `web_prefix`；扫描、登记、刷新、启动检查、图标、运行时虚拟 FS、存档元数据识别都走同一路径。跳过 `save/`、`cheat-settings/`、隐藏项、`node_modules/`、`__MACOSX/`。
 - 管理端可本地扫描 `.tar` 或对象存储扫描前缀中的 `.tar` 对象并登记；本地 tar 也可“上传到对象存储”为单个 `<key>.tar` 对象。详情页显示“TAR 压缩包”，本地 tar 和 S3 tar 都可直接使用“转换为压缩包”转成 `.rmopk`（转换后去掉包装前缀为标准 `.rmopk`）；S3 tar 在线转换默认先把对象顺序流式下载到本地临时文件，再本地两遍解析并生成/上传 S3 单对象 `.rmopk`（原 `.tar` 对象保留）；可在“存储后端”页面为该 S3 后端启用“转换压缩包时直接通过 Range 读取”，或设置全局默认 `-s3-archive-direct=true`（`RMO_S3_ARCHIVE_DIRECT=true`）；启用后 S3 上的 `.tar` / `.zip` / `.7z` 转换直接通过 Range 读取索引和条目，不下载整包本地临时文件（网络请求更多），无需再下载后使用离线 `rmo pack` 命令；默认本地临时模式转换前会检查 `-pack-dir` 所在磁盘剩余空间（需要约 tar 大小 + 64 MiB），空间不足时会失败并提示，可通过 `-pack-dir` 更换临时目录。
 - 仅支持未压缩 `.tar`；`.tar.gz`/`.tar.zst` 无法直接随机定位，仍需先转换为 `.rmopk`（`rmo pack` 已支持作为输入格式）。

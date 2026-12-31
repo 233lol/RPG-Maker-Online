@@ -1,19 +1,21 @@
 package app
 
 import (
-	"archive/tar"
 	"context"
 	"errors"
-	"hash/crc32"
 	"io"
 	"os"
-	"sort"
-	"strconv"
 )
 
 // Direct .tar support: scan headers with a bounded random-access window
 // (skipping file data via Seek) and reuse the pack index/read path because a
 // regular tar entry is simply a raw byte range in the archive file.
+
+const (
+	tarLocalHeaderChunk       = 16 << 10
+	tarRemoteHeaderSmallChunk = 4 << 10
+	tarRemoteHeaderGap        = 256 << 10
+)
 
 type tarWindowReader struct {
 	ctx      context.Context
@@ -40,9 +42,15 @@ func (r *tarWindowReader) fetch(at int64) error {
 	if at >= r.size {
 		return io.EOF
 	}
+	chunk := r.chunk
+	if r.ra == nil && (r.bufEnd == 0 || (at > r.bufEnd && at-r.bufEnd > tarRemoteHeaderGap)) {
+		// A large file payload was skipped; fetch only a small header window
+		// instead of transferring a full 1 MiB range for an isolated header.
+		chunk = tarRemoteHeaderSmallChunk
+	}
 	n := r.size - at
-	if n > r.chunk {
-		n = r.chunk
+	if n > chunk {
+		n = chunk
 	}
 	if cap(r.buf) < int(n) {
 		r.buf = make([]byte, n)
@@ -167,73 +175,14 @@ func loadTarIndexUncached(ctx context.Context, src packSource) (*packIndex, erro
 			st, statErr := f.Stat()
 			if statErr == nil && st.Mode().IsRegular() && st.Size() == meta.Size {
 				window.ra = f
-				window.chunk = 16 << 10
+				window.chunk = tarLocalHeaderChunk
 				defer f.Close()
 			} else {
 				f.Close()
 			}
 		}
 	}
-	tr := tar.NewReader(window)
-	entriesByName := make(map[string]packEntry, 256)
-	var hashBuf []byte
-	for {
-		hdr, err := tr.Next()
-		if err == io.EOF {
-			break
-		}
-		if err != nil {
-			return nil, normalizeIndexError(err)
-		}
-		dataOff := window.pos
-		if hdr.Typeflag != tar.TypeReg {
-			continue
-		}
-		clean, ok := normalizePackEntryName(hdr.Name)
-		if !ok || skipPackArchivePath(clean) {
-			continue
-		}
-		if hdr.Size < 0 || dataOff < 0 || dataOff > meta.Size || hdr.Size > meta.Size-dataOff {
-			return nil, errPackCorrupt
-		}
-		modTime := int64(0)
-		if !hdr.ModTime.IsZero() {
-			modTime = hdr.ModTime.Unix()
-		}
-		// Tar has no per-file CRC; fold archive identity + path + size into the
-		// existing CRC slot so ETags change when the archive is replaced.
-		hashBuf = hashBuf[:0]
-		hashBuf = append(hashBuf, meta.ETag...)
-		hashBuf = append(hashBuf, '|')
-		hashBuf = append(hashBuf, clean...)
-		hashBuf = append(hashBuf, '|')
-		hashBuf = strconv.AppendInt(hashBuf, hdr.Size, 10)
-		etagHash := crc32.ChecksumIEEE(hashBuf)
-		entriesByName[clean] = packEntry{
-			Name:     clean,
-			Method:   packMethodStore,
-			Offset:   dataOff,
-			CompSize: hdr.Size,
-			Size:     hdr.Size,
-			CRC32:    etagHash,
-			ModTime:  modTime,
-		}
-	}
-	if len(entriesByName) == 0 {
-		return nil, errPackFormat
-	}
-	entries := make([]packEntry, 0, len(entriesByName))
-	var nameBytes int64
-	for _, e := range entriesByName {
-		entries = append(entries, e)
-		nameBytes += int64(len(e.Name))
-	}
-	sort.Slice(entries, func(i, j int) bool { return entries[i].Name < entries[j].Name })
-	rawBytes := int64(len(entries))*64 + nameBytes
-	if rawBytes < 1 {
-		rawBytes = 1
-	}
-	return &packIndex{Entries: entries, Meta: meta, RawBytes: rawBytes}, nil
+	return loadTarIndexUncachedFromWindow(ctx, window, meta)
 }
 
 func newTarGameFS(src packSource, cache *packRuntimeCache, webPrefix string, cachedFileLimit int64) *packGameFS {
