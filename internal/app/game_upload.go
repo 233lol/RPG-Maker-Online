@@ -372,15 +372,18 @@ func (a *App) runArchiveUploadJob(job *archiveUploadJob, tmpDir, tmpPath, filena
 		a.recordArchiveUploadHistory(job.snapshot())
 		log.Printf("archive upload %q failed: %v", filename, err)
 	}
+	progress := newPackProgressBatcher(func(files int, bytes int64) {
+		job.update(func(p *ArchiveUploadJob) {
+			p.ProcessedFiles = files
+			p.ProcessedBytes = bytes
+		})
+	}, packProgressBatchInterval, packProgressBatchFiles)
+	defer progress.Flush()
 	res, err := PackToFile(ctx, tmpPath, outPath, packBuildOptions{
-		Write: packWriteOptions{Compress: "auto"},
-		Progress: func(files int, bytes int64) {
-			job.update(func(p *ArchiveUploadJob) {
-				p.ProcessedFiles = files
-				p.ProcessedBytes = bytes
-			})
-		},
+		Write:    packWriteOptions{Compress: "auto"},
+		Progress: progress.Report,
 	})
+	progress.Flush()
 	if err != nil {
 		if errors.Is(ctx.Err(), context.DeadlineExceeded) {
 			fail(errors.New("压缩包转换超时"))

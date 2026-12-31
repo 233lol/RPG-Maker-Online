@@ -407,9 +407,12 @@ func (a *nodeAgent) runStreamPackJob(ctx context.Context, job *nodePackJob, srcA
 		job.finish("failed", err)
 		return
 	}
-	sw.Progress = opts.Progress
+	progress := newPackProgressBatcher(opts.Progress, packProgressBatchInterval, packProgressBatchFiles)
+	defer progress.Flush()
+	sw.Progress = progress.Report
 	opts.Write = writeOpts
 	err = packDirectoryItems(ctx, sw, scan, opts)
+	progress.Flush()
 	if err == nil {
 		err = sw.Finalize()
 	}
@@ -458,7 +461,11 @@ func (a *nodeAgent) runCachedPackJob(ctx context.Context, job *nodePackJob, srcA
 	job.mu.Unlock()
 	opts.Force = true
 	opts.DisableDictionary = false
+	progress := newPackProgressBatcher(opts.Progress, packProgressBatchInterval, packProgressBatchFiles)
+	defer progress.Flush()
+	opts.Progress = progress.Report
 	res, err := PackToFile(ctx, srcAbs, cachePath, opts)
+	progress.Flush()
 	if err != nil {
 		_ = os.Remove(cachePath)
 		job.finish("failed", err)

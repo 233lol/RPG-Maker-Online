@@ -762,6 +762,13 @@ func (a *App) runPackJob(job *packJob, g Game, admin User, ip, buildPath string,
 		a.addPackJobHistory(job.snapshot())
 		log.Printf("pack game %d (%s) failed: %v", g.ID, g.Name, err)
 	}
+	progress := newPackProgressBatcher(func(files int, bytes int64) {
+		job.update(func(p *PackJob) {
+			p.ProcessedFiles = files
+			p.ProcessedBytes = bytes
+		})
+	}, packProgressBatchInterval, packProgressBatchFiles)
+	defer progress.Flush()
 	opts := packBuildOptions{
 		Write:           writeOpts,
 		Force:           true,
@@ -769,12 +776,7 @@ func (a *App) runPackJob(job *packJob, g Game, admin User, ip, buildPath string,
 		PrefetchMaxFile: a.cfg.PackPrefetchMaxFile(),
 		ArchiveDirect:   a.s3ArchiveDirectForGame(g),
 		Target:          target,
-		Progress: func(files int, bytes int64) {
-			job.update(func(p *PackJob) {
-				p.ProcessedFiles = files
-				p.ProcessedBytes = bytes
-			})
-		},
+		Progress:        progress.Report,
 	}
 	var res packBuildResult
 	var err error
@@ -783,6 +785,7 @@ func (a *App) runPackJob(job *packJob, g Game, admin User, ip, buildPath string,
 	} else {
 		res, err = PackGameFSToFile(ctx, gfs, buildPath, opts)
 	}
+	progress.Flush()
 	if err != nil {
 		markCanceledIf(ctx, markCanceled)
 		if errors.Is(ctx.Err(), context.Canceled) {
