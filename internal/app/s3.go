@@ -36,12 +36,14 @@ const (
 	s3DirCacheMaxEntries      = 2048
 	s3DirCacheTTL             = 60 * time.Second
 	s3UploadPartSize          = 8 << 20
-	s3UploadConcurrency       = 2
-	s3UploadDefaultWorkers    = config.S3UploadDefaultWorkers
-	s3UploadMaxWorkers        = config.S3UploadMaxWorkers
-	s3HeadJSONReadLimit       = 4 << 20
-	s3ManifestListMaxKeys     = 1000
-	s3RangeBlockSize          = 1 << 20
+	// 8 concurrent part uploads saturate a local Garage/NAS link (~78 MiB/s
+	// measured vs ~45 MiB/s with 2); higher values gave no further gain.
+	s3UploadConcurrency    = 8
+	s3UploadDefaultWorkers = config.S3UploadDefaultWorkers
+	s3UploadMaxWorkers     = config.S3UploadMaxWorkers
+	s3HeadJSONReadLimit    = 4 << 20
+	s3ManifestListMaxKeys  = 1000
+	s3RangeBlockSize       = 1 << 20
 )
 
 type s3CachedFile struct {

@@ -1,7 +1,6 @@
 package app
 
 import (
-	"bytes"
 	"context"
 	"crypto/md5"
 	"encoding/hex"
@@ -17,6 +16,7 @@ import (
 	"strconv"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 )
 
@@ -334,6 +334,13 @@ type uploadManifestFile struct {
 	etags []string
 }
 
+var s3HashBufPool = sync.Pool{
+	New: func() any {
+		b := make([]byte, 256<<10)
+		return &b
+	},
+}
+
 // localFileHashes computes the whole-file MD5 and the S3 ETag variants the
 // uploader may produce (single-part MD5, and the AWS multipart ETag shape).
 func localFileHashes(path string, size int64) (string, []string, error) {
@@ -342,12 +349,31 @@ func localFileHashes(path string, size int64) (string, []string, error) {
 		return "", nil, err
 	}
 	defer f.Close()
+	bufp := s3HashBufPool.Get().(*[]byte)
+	defer s3HashBufPool.Put(bufp)
+	buf := *bufp
+	// Small files are uploaded as a single part, so the whole-file MD5 is the
+	// only ETag candidate. Hash once instead of maintaining a duplicate part
+	// hash for every small game file in the manifest.
+	if size >= 0 && size <= s3UploadPartSize {
+		h := md5.New()
+		n, copyErr := io.CopyBuffer(h, f, buf)
+		if copyErr != nil {
+			return "", nil, copyErr
+		}
+		if n <= s3UploadPartSize {
+			wholeHex := hex.EncodeToString(h.Sum(nil))
+			return wholeHex, []string{`"` + wholeHex + `"`}, nil
+		}
+		if _, seekErr := f.Seek(0, io.SeekStart); seekErr != nil {
+			return "", nil, seekErr
+		}
+	}
 	whole := md5.New()
 	part := md5.New()
-	var concat bytes.Buffer
+	concat := md5.New()
 	partRemaining := int64(s3UploadPartSize)
 	parts := 0
-	buf := make([]byte, 64<<10)
 	for {
 		n, readErr := f.Read(buf)
 		if n > 0 {
@@ -383,10 +409,8 @@ func localFileHashes(path string, size int64) (string, []string, error) {
 	wholeHex := hex.EncodeToString(whole.Sum(nil))
 	etags := []string{`"` + wholeHex + `"`}
 	if parts > 1 {
-		final := md5.Sum(concat.Bytes())
-		etags = append(etags, `"`+hex.EncodeToString(final[:])+"-"+strconv.Itoa(parts)+`"`)
+		etags = append(etags, `"`+hex.EncodeToString(concat.Sum(nil))+"-"+strconv.Itoa(parts)+`"`)
 	}
-	_ = size
 	return wholeHex, etags, nil
 }
 
@@ -1181,6 +1205,59 @@ func (u *uploadProgressReader) Read(p []byte) (int, error) {
 	return n, err
 }
 
+// uploadProgressFile is a seekable/ReaderAt progress wrapper. Implementing
+// io.ReaderAt + io.Seeker lets the AWS uploader stream multipart ranges
+// directly from the file concurrently instead of buffering every part in
+// memory through the non-seekable fallback path.
+type uploadProgressFile struct {
+	f       *os.File
+	done    atomic.Int64
+	last    atomic.Int64
+	mu      sync.Mutex
+	onBytes func(int64)
+}
+
+var (
+	_ io.Reader   = (*uploadProgressFile)(nil)
+	_ io.ReaderAt = (*uploadProgressFile)(nil)
+	_ io.Seeker   = (*uploadProgressFile)(nil)
+)
+
+func (u *uploadProgressFile) add(n int) {
+	if n <= 0 {
+		return
+	}
+	u.done.Add(int64(n))
+	if u.done.Load()-u.last.Load() < 1<<20 {
+		return
+	}
+	u.mu.Lock()
+	done := u.done.Load()
+	if done-u.last.Load() >= 1<<20 {
+		u.last.Store(done)
+		if u.onBytes != nil {
+			u.onBytes(done)
+		}
+	}
+	u.mu.Unlock()
+}
+
+func (u *uploadProgressFile) Read(p []byte) (int, error) {
+	n, err := u.f.Read(p)
+	u.add(n)
+	return n, err
+}
+
+func (u *uploadProgressFile) ReadAt(p []byte, off int64) (int, error) {
+	n, err := u.f.ReadAt(p, off)
+	u.add(n)
+	return n, err
+}
+
+func (u *uploadProgressFile) Seek(offset int64, whence int) (int64, error) {
+	return u.f.Seek(offset, whence)
+}
+
 // runArchiveS3Upload uploads a local .rmopk/.tar as one S3 object and switches
 // the game to reading that archive via HTTP Range requests.
 func (a *App) runArchiveS3Upload(job *s3UploadJob, g Game, admin User, ip, objectKey string, target *s3Target) {
@@ -1222,16 +1299,23 @@ func (a *App) runArchiveS3Upload(job *s3UploadJob, g Game, admin User, ip, objec
 		return
 	}
 	size := st.Size()
-	_, localETags, hashErr := localFileHashes(g.RootPath, size)
-	if hashErr != nil {
-		fail(fmt.Errorf("读取本地压缩包失败：%w", hashErr))
-		return
-	}
 	job.update(func(p *S3UploadProgress) {
 		p.TotalFiles = 1
 		p.TotalBytes = size
 	})
-	reader := &uploadProgressReader{r: f, onBytes: func(done int64) {
+	// Hash the archive concurrently with the network upload; verification
+	// only needs the result after the object is uploaded. This hides the
+	// whole-file MD5 pass behind the S3 transfer.
+	type hashResult struct {
+		etags []string
+		err   error
+	}
+	hashCh := make(chan hashResult, 1)
+	go func() {
+		_, etags, err := localFileHashes(g.RootPath, size)
+		hashCh <- hashResult{etags: etags, err: err}
+	}()
+	reader := &uploadProgressFile{f: f, onBytes: func(done int64) {
 		job.update(func(p *S3UploadProgress) { p.ProcessedBytes = done })
 	}}
 	if err := target.svc.Upload(ctx, bucket, objectKey, reader, size); err != nil {
@@ -1256,7 +1340,12 @@ func (a *App) runArchiveS3Upload(job *s3UploadJob, g Game, admin User, ip, objec
 		fail(fmt.Errorf("校验失败：对象大小不一致（本地 %d，远端 %d）", size, meta.Size))
 		return
 	}
-	if etagLooksLikeMD5(meta.ETag) && !s3ETagMatches(meta.ETag, localETags) {
+	hashed := <-hashCh
+	if hashed.err != nil {
+		fail(fmt.Errorf("读取本地压缩包失败：%w", hashed.err))
+		return
+	}
+	if etagLooksLikeMD5(meta.ETag) && !s3ETagMatches(meta.ETag, hashed.etags) {
 		fail(errors.New("校验失败：对象内容哈希不一致"))
 		return
 	}
