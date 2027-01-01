@@ -141,7 +141,9 @@ function hasLegacyPoisonedGamepadKeys(value: any): boolean {
 }
 
 export function hasLegacyPrefsPoison(input: any): boolean {
-  return !!input && typeof input === "object" && (hasLegacyPoisonedDirections(input.keys) || hasLegacyPoisonedGamepadKeys(input.gamepadKeys));
+  return (
+    !!input && typeof input === "object" && (hasLegacyPoisonedDirections(input.keys) || hasLegacyPoisonedGamepadKeys(input.gamepadKeys))
+  );
 }
 
 function readDirtyFlag(): boolean {
