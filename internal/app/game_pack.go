@@ -1223,6 +1223,10 @@ func (r *packChunkedReader) Close() error {
 const (
 	packChunkPrefetchChunkSize = 4 << 20
 	packChunkPrefetchWorkers   = 4
+	// Below ~8 MiB compressed, single-connection streaming overlaps
+	// decompression and is faster on a local link; large entries benefit from
+	// parallel ranges.
+	packChunkPrefetchMinSpan = 8 << 20
 )
 
 type packRangeChunk struct {
@@ -1378,7 +1382,7 @@ func (p *packGameFS) openChunkedEntry(ctx context.Context, idx *packIndex, e *pa
 	compSpan := endRel - startRel
 	absStart := e.Offset + startRel
 	var body io.ReadCloser
-	if _, ok := p.src.(*s3PackSource); ok && compSpan > packChunkPrefetchChunkSize {
+	if _, ok := p.src.(*s3PackSource); ok && compSpan > packChunkPrefetchMinSpan {
 		fetch := func(fctx context.Context, off, n int64) ([]byte, error) {
 			rc, err := p.openSourceRange(fctx, idx, off, n)
 			if err != nil {

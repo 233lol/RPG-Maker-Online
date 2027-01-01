@@ -183,9 +183,9 @@ func TestS3PackCompressedEntryParallelPrefetch(t *testing.T) {
 	write("package.json", []byte(`{"name":"parallel-pack","version":"1.0.0"}`))
 	write("www/index.html", []byte(`<html><body><script src="js/rpg_core.js"></script></body></html>`))
 	write("www/js/rpg_core.js", []byte("window.RPGMAKER_NAME='MV';"))
-	// 8 MiB incompressible + 8 MiB compressible pattern: keeps the stored zstd
-	// index entry well above the 4 MiB prefetch chunk threshold.
-	big := make([]byte, 16<<20)
+	// 8 MiB compressible pattern + 12 MiB incompressible data keeps the stored
+	// zstd entry above the 8 MiB parallel prefetch threshold.
+	big := make([]byte, 20<<20)
 	for i := 0; i < 8<<20; i++ {
 		big[i] = byte(i % 251)
 	}
