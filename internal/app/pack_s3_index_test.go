@@ -168,6 +168,77 @@ func TestS3PackIndexSingleRangeFetch(t *testing.T) {
 	}
 }
 
+func TestS3PackCompressedEntryParallelPrefetch(t *testing.T) {
+	dir := t.TempDir()
+	write := func(rel string, data []byte) {
+		t.Helper()
+		p := filepath.Join(dir, filepath.FromSlash(rel))
+		if err := os.MkdirAll(filepath.Dir(p), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(p, data, 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	write("package.json", []byte(`{"name":"parallel-pack","version":"1.0.0"}`))
+	write("www/index.html", []byte(`<html><body><script src="js/rpg_core.js"></script></body></html>`))
+	write("www/js/rpg_core.js", []byte("window.RPGMAKER_NAME='MV';"))
+	// 8 MiB incompressible + 8 MiB compressible pattern: keeps the stored zstd
+	// index entry well above the 4 MiB prefetch chunk threshold.
+	big := make([]byte, 16<<20)
+	for i := 0; i < 8<<20; i++ {
+		big[i] = byte(i % 251)
+	}
+	rng := rand.New(rand.NewSource(42))
+	if _, err := rng.Read(big[8<<20:]); err != nil {
+		t.Fatal(err)
+	}
+	write("www/data/big.txt", big)
+	out := filepath.Join(t.TempDir(), "parallel.rmopk")
+	if _, err := PackToFile(context.Background(), dir, out, packBuildOptions{
+		Write: packWriteOptions{Compress: "all"}, Force: true,
+	}); err != nil {
+		t.Fatal(err)
+	}
+	raw, err := os.ReadFile(out)
+	if err != nil {
+		t.Fatal(err)
+	}
+	fake, srv := newFakeS3(t, "bucket")
+	const key = "parallel.rmopk"
+	fake.put(key, raw)
+	cfg := Config{
+		S3Endpoint: srv.URL, S3Region: "garage", S3Bucket: "bucket",
+		S3AccessKey: "test-access", S3SecretKey: "test-secret", S3PathStyle: true,
+		S3CacheMB: 8, S3CacheEntryMB: 1, S3CacheTTLMinutes: 5,
+	}
+	svc, err := newS3Service(cfg)
+	if err != nil {
+		t.Fatal(err)
+	}
+	cache := newPackRuntimeCache(cfg)
+	src := newS3PackSource(svc, "bucket", key)
+	idx, err := loadPackIndex(context.Background(), src, cache)
+	if err != nil {
+		t.Fatal(err)
+	}
+	e, ok := idx.Lookup("www/data/big.txt")
+	if !ok || e.Method != packMethodZstd || e.CompSize <= packChunkPrefetchChunkSize {
+		t.Fatalf("big entry method=%d comp=%d, want large zstd entry", e.Method, e.CompSize)
+	}
+	before := fake.keyMethodCount(key, http.MethodGet)
+	gfs := newPackGameFS(src, cache, "", cfg.S3CacheEntryLimit())
+	got, err := gfs.ReadFile(context.Background(), "www/data/big.txt", int64(len(big)))
+	if err != nil || !bytes.Equal(got, big) {
+		t.Fatalf("parallel pack read len=%d err=%v", len(got), err)
+	}
+	delta := fake.keyMethodCount(key, http.MethodGet) - before
+	want := int((e.CompSize + packChunkPrefetchChunkSize - 1) / packChunkPrefetchChunkSize)
+	if delta != want {
+		t.Fatalf("compressed entry GETs=%d, want %d parallel prefetch chunks", delta, want)
+	}
+}
+
 func TestS3PackCacheVersionFollowsETag(t *testing.T) {
 	dir := t.TempDir()
 	write := func(rel string, data []byte) {

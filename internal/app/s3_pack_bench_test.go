@@ -53,6 +53,7 @@ func s3BenchSetup(tb testing.TB) s3BenchSetupResult {
 		S3CacheMB:         128,
 		S3CacheEntryMB:    8,
 		S3CacheTTLMinutes: 5,
+		PackReadAheadKB:   config.EnvInt("RMO_TEST_PACK_READAHEAD_KB", 0),
 	}
 	svc, err := newS3Service(cfg)
 	if err != nil {

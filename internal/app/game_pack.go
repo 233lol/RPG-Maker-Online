@@ -1220,6 +1220,141 @@ func (r *packChunkedReader) Close() error {
 	return nil
 }
 
+const (
+	packChunkPrefetchChunkSize = 4 << 20
+	packChunkPrefetchWorkers   = 4
+)
+
+type packRangeChunk struct {
+	start int64
+	data  []byte
+}
+
+// packRangePrefetchReader prefetches a compressed pack range with several
+// concurrent Range GETs and delivers the bytes in order. Compressed entries
+// larger than one prefetch chunk use it so S3 downloads overlap with zstd
+// decompression instead of streaming over a single connection.
+type packRangePrefetchReader struct {
+	ctx       context.Context
+	cancel    context.CancelFunc
+	end       int64
+	nextRead  int64
+	results   chan packRangeChunk
+	errCh     chan error
+	pending   map[int64][]byte
+	cur       []byte
+	curOff    int
+	wg        sync.WaitGroup
+	closeOnce sync.Once
+}
+
+func newPackRangePrefetchReader(ctx context.Context, start, end int64, fetch func(context.Context, int64, int64) ([]byte, error)) io.ReadCloser {
+	rctx, cancel := context.WithCancel(ctx)
+	r := &packRangePrefetchReader{
+		ctx: rctx, cancel: cancel, end: end, nextRead: start,
+		results: make(chan packRangeChunk, packChunkPrefetchWorkers),
+		errCh:   make(chan error, 1),
+		pending: make(map[int64][]byte),
+	}
+	type job struct{ start, end int64 }
+	jobs := make(chan job)
+	for i := 0; i < packChunkPrefetchWorkers; i++ {
+		r.wg.Add(1)
+		go func() {
+			defer r.wg.Done()
+			for j := range jobs {
+				data, err := fetch(rctx, j.start, j.end-j.start)
+				if err != nil {
+					select {
+					case r.errCh <- err:
+					default:
+					}
+					cancel()
+					return
+				}
+				select {
+				case r.results <- packRangeChunk{start: j.start, data: data}:
+				case <-rctx.Done():
+					return
+				}
+			}
+		}()
+	}
+	r.wg.Add(1)
+	go func() {
+		defer r.wg.Done()
+		defer close(jobs)
+		for off := start; off < end; off += packChunkPrefetchChunkSize {
+			next := off + packChunkPrefetchChunkSize
+			if next > end {
+				next = end
+			}
+			select {
+			case jobs <- job{start: off, end: next}:
+			case <-rctx.Done():
+				return
+			}
+		}
+	}()
+	return r
+}
+
+func (r *packRangePrefetchReader) loadNextChunk() error {
+	for {
+		if data, ok := r.pending[r.nextRead]; ok {
+			delete(r.pending, r.nextRead)
+			r.cur = data
+			r.nextRead += int64(len(data))
+			return nil
+		}
+		select {
+		case chunk := <-r.results:
+			if chunk.start == r.nextRead {
+				r.cur = chunk.data
+				r.nextRead += int64(len(chunk.data))
+				return nil
+			}
+			r.pending[chunk.start] = chunk.data
+		case err := <-r.errCh:
+			return err
+		case <-r.ctx.Done():
+			select {
+			case err := <-r.errCh:
+				return err
+			default:
+			}
+			return r.ctx.Err()
+		}
+	}
+}
+
+func (r *packRangePrefetchReader) Read(p []byte) (int, error) {
+	if len(p) == 0 {
+		return 0, nil
+	}
+	if r.curOff >= len(r.cur) {
+		r.cur = nil
+		r.curOff = 0
+		if r.nextRead >= r.end {
+			return 0, io.EOF
+		}
+		if err := r.loadNextChunk(); err != nil {
+			return 0, err
+		}
+	}
+	n := copy(p, r.cur[r.curOff:])
+	r.curOff += n
+	return n, nil
+}
+
+func (r *packRangePrefetchReader) Close() error {
+	r.closeOnce.Do(func() {
+		r.cancel()
+		r.wg.Wait()
+	})
+	return nil
+}
+
 func (p *packGameFS) openChunkedEntry(ctx context.Context, idx *packIndex, e *packEntry, offset, length int64) (io.ReadCloser, error) {
 	if e.ChunkSize == 0 || len(e.Chunks) == 0 {
 		return nil, errPackCorrupt
@@ -1240,9 +1375,35 @@ func (p *packGameFS) openChunkedEntry(ctx context.Context, idx *packIndex, e *pa
 	if startRel < 0 || endRel <= startRel {
 		return nil, errPackCorrupt
 	}
-	body, err := p.openSourceRange(ctx, idx, e.Offset+startRel, endRel-startRel)
-	if err != nil {
-		return nil, err
+	compSpan := endRel - startRel
+	absStart := e.Offset + startRel
+	var body io.ReadCloser
+	if _, ok := p.src.(*s3PackSource); ok && compSpan > packChunkPrefetchChunkSize {
+		fetch := func(fctx context.Context, off, n int64) ([]byte, error) {
+			rc, err := p.openSourceRange(fctx, idx, off, n)
+			if err != nil {
+				return nil, err
+			}
+			data, readErr := io.ReadAll(io.LimitReader(rc, n+1))
+			closeErr := rc.Close()
+			if readErr != nil {
+				return nil, fmt.Errorf("%w: %v", errStorageUnavailable, readErr)
+			}
+			if closeErr != nil {
+				return nil, closeErr
+			}
+			if int64(len(data)) != n {
+				return nil, fmt.Errorf("%w: short pack prefetch range", errStorageUnavailable)
+			}
+			return data, nil
+		}
+		body = newPackRangePrefetchReader(ctx, absStart, absStart+compSpan, fetch)
+	} else {
+		var err error
+		body, err = p.openSourceRange(ctx, idx, absStart, compSpan)
+		if err != nil {
+			return nil, err
+		}
 	}
 	dict, dictKey := packIndexDict(idx)
 	return &packChunkedReader{
