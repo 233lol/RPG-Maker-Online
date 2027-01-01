@@ -410,6 +410,60 @@ func TestS3RuntimeReadSeedsMetadataFromParentListing(t *testing.T) {
 	}
 }
 
+func TestS3ParallelRangePrefetchForLargeObjects(t *testing.T) {
+	fake, srv := newFakeS3(t, "parallel-bucket")
+	cfg := Config{
+		S3Endpoint: srv.URL, S3Region: "garage", S3Bucket: "parallel-bucket", S3Prefix: "rmo/par",
+		S3AccessKey: "test-access", S3SecretKey: "test-secret", S3PathStyle: true,
+		S3CacheMB: 32, S3CacheEntryMB: 1, S3CacheTTLMinutes: 5,
+	}
+	svc, err := newS3Service(cfg)
+	if err != nil {
+		t.Fatal(err)
+	}
+	fs := newS3GameFS(svc, "parallel-bucket", "rmo/par", "")
+	ctx := context.Background()
+	key := "rmo/par/video/big.bin"
+	// 10 MiB > 8 MiB parallel threshold: 4 MiB + 4 MiB + 2 MiB chunks.
+	content := make([]byte, 10<<20)
+	for i := range content {
+		content[i] = byte(i*31 + i>>8)
+	}
+	fake.put(key, content)
+	readAll := func(off, length int64) []byte {
+		t.Helper()
+		rc, info, err := fs.Open(ctx, "video/big.bin", off, length)
+		if err != nil {
+			t.Fatalf("open off=%d len=%d: %v", off, length, err)
+		}
+		data, err := io.ReadAll(rc)
+		closeErr := rc.Close()
+		if err != nil || closeErr != nil || info.Size != int64(len(content)) {
+			t.Fatalf("read off=%d len=%d info=%+v err=%v close=%v", off, length, info, err, closeErr)
+		}
+		return data
+	}
+	if got := readAll(-1, -1); !bytes.Equal(got, content) {
+		t.Fatalf("parallel full read mismatch len=%d", len(got))
+	}
+	wantGets := (len(content) + s3ParallelRangeChunkSize - 1) / s3ParallelRangeChunkSize
+	if gets := fake.keyMethodCount(key, http.MethodGet); gets != wantGets {
+		t.Fatalf("cold full read issued %d GETs, want %d parallel range chunks", gets, wantGets)
+	}
+	// The parallel fetch populated complete 1 MiB blocks, so a second full or
+	// partial range read is served entirely from cache.
+	if got := readAll(-1, -1); !bytes.Equal(got, content) {
+		t.Fatalf("cached full read mismatch")
+	}
+	part := readAll(1<<20, 2<<20)
+	if !bytes.Equal(part, content[1<<20:3<<20]) {
+		t.Fatalf("cached partial read mismatch len=%d", len(part))
+	}
+	if after := fake.keyMethodCount(key, http.MethodGet); after != wantGets {
+		t.Fatalf("cached block reads hit S3: before=%d after=%d", wantGets, after)
+	}
+}
+
 func TestS3LargeObjectRangeBlocksAreCached(t *testing.T) {
 	fake, srv := newFakeS3(t, "block-bucket")
 	cfg := Config{

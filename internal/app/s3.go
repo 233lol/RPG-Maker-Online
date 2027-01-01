@@ -10,6 +10,7 @@ import (
 	"path"
 	"sort"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/aws/aws-sdk-go-v2/aws"
@@ -44,6 +45,12 @@ const (
 	s3HeadJSONReadLimit    = 4 << 20
 	s3ManifestListMaxKeys  = 1000
 	s3RangeBlockSize       = 1 << 20
+	// Parallel range prefetch for large streamed files. 4 MiB chunks with 4
+	// workers saturate the local S3 link (~73 MiB/s vs ~43 MiB/s single GET on
+	// Garage); more workers gave no additional gain.
+	s3ParallelRangeChunkSize = 4 << 20
+	s3ParallelRangeWorkers   = 4
+	s3ParallelRangeMinSpan   = 8 << 20
 )
 
 type s3CachedFile struct {
@@ -580,6 +587,9 @@ func (s *s3GameFS) Open(ctx context.Context, rel string, offset, length int64) (
 		if rc, ok := s.openCachedRangeBlocks(ctx, clean, key, meta, start, span); ok {
 			return rc, info, nil
 		}
+		if span >= s3ParallelRangeMinSpan {
+			return newS3ParallelRangeReader(ctx, s.svc, s.bucket, key, meta, start, span), info, nil
+		}
 		if start == 0 && span >= s3RangeBlockSize {
 			body, err := s.svc.GetObject(ctx, s.bucket, key, offset, length)
 			if err != nil {
@@ -628,17 +638,9 @@ func (s *s3GameFS) openCachedRangeBlocks(ctx context.Context, clean, key string,
 		if entry, hit := s.svc.files.Get(cacheKey); hit && int64(len(entry.data)) == blockLen {
 			return entry.data, nil
 		}
-		body, err := s.svc.GetObject(fctx, s.bucket, key, blockStart, blockLen)
+		data, err := s.svc.readRangeBytes(fctx, s.bucket, key, blockStart, blockLen)
 		if err != nil {
 			return nil, err
-		}
-		data, readErr := io.ReadAll(io.LimitReader(body, blockLen+1))
-		body.Close()
-		if readErr != nil {
-			return nil, fmt.Errorf("%w: %v", errStorageUnavailable, readErr)
-		}
-		if int64(len(data)) != blockLen {
-			return nil, fmt.Errorf("%w: object changed while reading", errStorageUnavailable)
 		}
 		s.svc.files.Put(cacheKey, s3CachedFile{data: data}, int64(len(data)))
 		return data, nil
@@ -702,6 +704,176 @@ func (r *s3TeeBlockReader) Close() error {
 	}
 	r.closed = true
 	return r.body.Close()
+}
+
+func (s *s3Service) readRangeBytes(ctx context.Context, bucket, key string, off, length int64) ([]byte, error) {
+	body, err := s.GetObject(ctx, bucket, key, off, length)
+	if err != nil {
+		return nil, err
+	}
+	data, readErr := io.ReadAll(io.LimitReader(body, length+1))
+	_ = body.Close()
+	if readErr != nil {
+		return nil, fmt.Errorf("%w: %v", errStorageUnavailable, readErr)
+	}
+	if int64(len(data)) != length {
+		return nil, fmt.Errorf("%w: object changed while reading", errStorageUnavailable)
+	}
+	return data, nil
+}
+
+// cacheRangeBlocks stores the aligned 1 MiB blocks fully contained in a
+// prefetched range so later opens/seeks can be served from the shared cache.
+func (s *s3Service) cacheRangeBlocks(bucket, key string, meta s3ObjectMeta, off int64, data []byte) {
+	if s == nil || s.files == nil || len(data) == 0 || meta.Size <= 0 {
+		return
+	}
+	end := off + int64(len(data))
+	firstIdx := (off + s3RangeBlockSize - 1) / s3RangeBlockSize
+	for blockStart := firstIdx * s3RangeBlockSize; blockStart < end; blockStart += s3RangeBlockSize {
+		blockLen := s3BlockLength(meta.Size, blockStart)
+		if blockLen <= 0 || blockStart < off || blockStart+blockLen > end {
+			continue
+		}
+		start := int(blockStart - off)
+		block := make([]byte, blockLen)
+		copy(block, data[start:start+int(blockLen)])
+		s.files.Put(s3BlockCacheKey(bucket, key, meta, blockStart), s3CachedFile{data: block}, blockLen)
+	}
+}
+
+type s3ParallelChunk struct {
+	start int64
+	data  []byte
+}
+
+// s3ParallelRangeReader streams a contiguous byte range using multiple
+// concurrent Range GETs in order. It bounds both in-flight requests and
+// out-of-order buffered chunks to workers, so memory stays around
+// workers*chunkSize (16 MiB by default) while a large file streams.
+type s3ParallelRangeReader struct {
+	ctx       context.Context
+	cancel    context.CancelFunc
+	end       int64
+	nextRead  int64
+	chunkSize int64
+	results   chan s3ParallelChunk
+	errCh     chan error
+	pending   map[int64][]byte
+	cur       []byte
+	curOff    int
+	wg        sync.WaitGroup
+	closeOnce sync.Once
+}
+
+func newS3ParallelRangeReader(ctx context.Context, svc *s3Service, bucket, key string, meta s3ObjectMeta, start, span int64) io.ReadCloser {
+	rctx, cancel := context.WithCancel(ctx)
+	r := &s3ParallelRangeReader{
+		ctx: rctx, cancel: cancel,
+		end:       start + span,
+		nextRead:  start,
+		chunkSize: s3ParallelRangeChunkSize,
+		results:   make(chan s3ParallelChunk, s3ParallelRangeWorkers),
+		errCh:     make(chan error, 1),
+		pending:   make(map[int64][]byte),
+	}
+	jobs := make(chan int64)
+	for i := 0; i < s3ParallelRangeWorkers; i++ {
+		r.wg.Add(1)
+		go func() {
+			defer r.wg.Done()
+			for off := range jobs {
+				n := r.chunkSize
+				if off+n > r.end {
+					n = r.end - off
+				}
+				data, err := svc.readRangeBytes(rctx, bucket, key, off, n)
+				if err != nil {
+					select {
+					case r.errCh <- err:
+					default:
+					}
+					cancel()
+					return
+				}
+				svc.cacheRangeBlocks(bucket, key, meta, off, data)
+				select {
+				case r.results <- s3ParallelChunk{start: off, data: data}:
+				case <-rctx.Done():
+					return
+				}
+			}
+		}()
+	}
+	r.wg.Add(1)
+	go func() {
+		defer r.wg.Done()
+		defer close(jobs)
+		for off := start; off < r.end; off += s3ParallelRangeChunkSize {
+			select {
+			case jobs <- off:
+			case <-rctx.Done():
+				return
+			}
+		}
+	}()
+	return r
+}
+
+func (r *s3ParallelRangeReader) loadNextChunk() error {
+	for {
+		if data, ok := r.pending[r.nextRead]; ok {
+			delete(r.pending, r.nextRead)
+			r.cur = data
+			r.nextRead += int64(len(data))
+			return nil
+		}
+		select {
+		case chunk := <-r.results:
+			if chunk.start == r.nextRead {
+				r.cur = chunk.data
+				r.nextRead += int64(len(chunk.data))
+				return nil
+			}
+			r.pending[chunk.start] = chunk.data
+		case err := <-r.errCh:
+			return err
+		case <-r.ctx.Done():
+			select {
+			case err := <-r.errCh:
+				return err
+			default:
+			}
+			return r.ctx.Err()
+		}
+	}
+}
+
+func (r *s3ParallelRangeReader) Read(p []byte) (int, error) {
+	if len(p) == 0 {
+		return 0, nil
+	}
+	if r.curOff >= len(r.cur) {
+		r.cur = nil
+		r.curOff = 0
+		if r.nextRead >= r.end {
+			return 0, io.EOF
+		}
+		if err := r.loadNextChunk(); err != nil {
+			return 0, err
+		}
+	}
+	n := copy(p, r.cur[r.curOff:])
+	r.curOff += n
+	return n, nil
+}
+
+func (r *s3ParallelRangeReader) Close() error {
+	r.closeOnce.Do(func() {
+		r.cancel()
+		r.wg.Wait()
+	})
+	return nil
 }
 
 type s3BlockReader struct {
@@ -829,6 +1001,18 @@ func (s *s3GameFS) ReadFile(ctx context.Context, rel string, limit int64) ([]byt
 	}
 	if readLen <= 0 {
 		return []byte{}, nil
+	}
+	if readLen >= s3ParallelRangeMinSpan {
+		rc := newS3ParallelRangeReader(ctx, s.svc, s.bucket, key, meta, 0, readLen)
+		defer rc.Close()
+		data, err := io.ReadAll(io.LimitReader(rc, readLen))
+		if err != nil {
+			if errors.Is(err, errStorageUnavailable) {
+				return nil, err
+			}
+			return nil, fmt.Errorf("%w: %v", errStorageUnavailable, err)
+		}
+		return data, nil
 	}
 	body, err := s.svc.GetObject(ctx, s.bucket, key, 0, readLen)
 	if err != nil {
