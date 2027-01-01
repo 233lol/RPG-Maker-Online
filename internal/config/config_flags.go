@@ -334,7 +334,7 @@ func registerConfigFlags(cf *configFlags, cfg *Config, roots, trustedProxiesRaw 
 	cf.IntVar(&cfg.PackPrefetchMaxMB, "pack-prefetch-max-mb", "RMO_PACK_PREFETCH_MAX_MB", defaultPackPrefetchMaxFile>>20, "maximum file size in MiB prefetched in parallel when packing S3 directory games; larger files stream sequentially")
 	cf.IntVar(&cfg.PackReadAheadKB, "pack-readahead-kb", "RMO_PACK_READAHEAD_KB", defaultPackReadAheadKB, "S3 pack small-file read-ahead block size in KiB (16-4096)")
 	cf.NonNegIntVar(&cfg.PackMaxCompressMB, "pack-max-compress-mb", "RMO_PACK_MAX_COMPRESS_MB", 0, "maximum file size in MiB eligible for compression when packing (0 uses built-in limits: auto 16, all 64)")
-	cf.BoolVar(&cfg.PackNoSync, "pack-no-sync", "RMO_PACK_NO_SYNC", false, "skip the final fsync for locally built temporary .rmopk packs (direct/remote outputs still sync)")
+	cf.BoolVar(&cfg.PackNoSync, "pack-no-sync", "RMO_PACK_NO_SYNC", false, "skip the final fsync for locally built temporary .rmopk packs and remote-node stream/cached pack sinks (direct SMB/local pack writer outputs still sync)")
 }
 
 func loadConfig() Config {

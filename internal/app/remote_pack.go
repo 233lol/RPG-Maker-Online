@@ -96,12 +96,13 @@ type localPackSink struct {
 	finalPath string
 	f         *os.File
 	out       packSinkBuffer
+	noSync    bool
 	written   int64
 	closed    bool
 	committed bool
 }
 
-func newLocalPackSink(finalPath string) (*localPackSink, error) {
+func newLocalPackSink(finalPath string, noSync bool) (*localPackSink, error) {
 	dir := filepath.Dir(finalPath)
 	if err := os.MkdirAll(dir, 0o755); err != nil {
 		return nil, err
@@ -110,7 +111,7 @@ func newLocalPackSink(finalPath string) (*localPackSink, error) {
 	if err != nil {
 		return nil, err
 	}
-	s := &localPackSink{tmpPath: f.Name(), finalPath: finalPath, f: f}
+	s := &localPackSink{tmpPath: f.Name(), finalPath: finalPath, f: f, noSync: noSync}
 	s.out.dst = f
 	return s, nil
 }
@@ -134,8 +135,10 @@ func (s *localPackSink) PatchHeader(header []byte) error {
 	if err := s.f.Truncate(s.written); err != nil {
 		return err
 	}
-	if err := s.f.Sync(); err != nil {
-		return err
+	if !s.noSync {
+		if err := s.f.Sync(); err != nil {
+			return err
+		}
 	}
 	s.closed = true
 	return s.f.Close()
@@ -148,8 +151,10 @@ func (s *localPackSink) Finalize() error {
 	if err := s.out.flush(); err != nil {
 		return err
 	}
-	if err := s.f.Sync(); err != nil {
-		return err
+	if !s.noSync {
+		if err := s.f.Sync(); err != nil {
+			return err
+		}
 	}
 	s.closed = true
 	return s.f.Close()
@@ -188,18 +193,19 @@ type smbPackSink struct {
 	finalKey  string
 	out       *smbOutputFile
 	buf       packSinkBuffer
+	noSync    bool
 	written   int64
 	closed    bool
 	committed bool
 }
 
-func newSMBPackSink(ctx context.Context, delivery *packDelivery) (*smbPackSink, error) {
+func newSMBPackSink(ctx context.Context, delivery *packDelivery, noSync bool) (*smbPackSink, error) {
 	tmpKey := delivery.smbKey + ".tmp"
 	out, err := delivery.smb.svc.OpenOutput(ctx, tmpKey)
 	if err != nil {
 		return nil, err
 	}
-	s := &smbPackSink{svc: delivery.smb.svc, tmpKey: tmpKey, finalKey: delivery.smbKey, out: out}
+	s := &smbPackSink{svc: delivery.smb.svc, tmpKey: tmpKey, finalKey: delivery.smbKey, out: out, noSync: noSync}
 	s.buf.dst = out
 	return s, nil
 }
@@ -223,8 +229,10 @@ func (s *smbPackSink) PatchHeader(header []byte) error {
 	if err := s.out.Truncate(s.written); err != nil {
 		return err
 	}
-	if err := s.out.Sync(); err != nil {
-		return err
+	if !s.noSync {
+		if err := s.out.Sync(); err != nil {
+			return err
+		}
 	}
 	s.closed = true
 	return s.out.Close()
@@ -237,8 +245,10 @@ func (s *smbPackSink) Finalize() error {
 	if err := s.buf.flush(); err != nil {
 		return err
 	}
-	if err := s.out.Sync(); err != nil {
-		return err
+	if !s.noSync {
+		if err := s.out.Sync(); err != nil {
+			return err
+		}
 	}
 	s.closed = true
 	return s.out.Close()
@@ -275,12 +285,12 @@ func (s *smbPackSink) Abort() {
 
 func (s *smbPackSink) PackPath() string { return s.finalKey }
 
-func (a *App) newRemotePackSink(ctx context.Context, delivery *packDelivery, buildPath string) (remotePackSink, error) {
+func (a *App) newRemotePackSink(ctx context.Context, delivery *packDelivery, buildPath string, noSync bool) (remotePackSink, error) {
 	switch delivery.kind {
 	case storageBackendKindLocal:
-		return newLocalPackSink(buildPath)
+		return newLocalPackSink(buildPath, noSync)
 	case storageBackendKindSMB:
-		return newSMBPackSink(ctx, delivery)
+		return newSMBPackSink(ctx, delivery, noSync)
 	case storageBackendKindRemote:
 		if delivery.remote == nil {
 			return nil, errors.New("远程打包目标缺少存储节点配置")
@@ -533,9 +543,9 @@ func (a *App) runRemotePackJob(job *packJob, g Game, admin User, ip, buildPath s
 	var status nodeproto.PackJob
 	switch mode {
 	case "stream":
-		status, err = a.runRemoteStreamPack(ctx, job, client, jobID, delivery, buildPath, updateProgress, waitJobDone)
+		status, err = a.runRemoteStreamPack(ctx, job, client, jobID, delivery, buildPath, writeOpts.NoSync, updateProgress, waitJobDone)
 	case "cached":
-		status, err = a.runRemoteCachedPack(ctx, g, job, client, jobID, delivery, buildPath, updateProgress, waitJobDone)
+		status, err = a.runRemoteCachedPack(ctx, g, job, client, jobID, delivery, buildPath, writeOpts.NoSync, updateProgress, waitJobDone)
 	default:
 		err = fmt.Errorf("不支持的传输模式：%s", mode)
 	}
@@ -600,8 +610,8 @@ func (a *App) validateReceivedPack(ctx context.Context, src packSource, displayN
 	return meta, nil
 }
 
-func (a *App) runRemoteStreamPack(ctx context.Context, job *packJob, client nodeClient, jobID string, delivery *packDelivery, buildPath string, updateProgress func(nodeproto.PackJob), waitJobDone func() (nodeproto.PackJob, error)) (nodeproto.PackJob, error) {
-	sink, err := a.newRemotePackSink(ctx, delivery, buildPath)
+func (a *App) runRemoteStreamPack(ctx context.Context, job *packJob, client nodeClient, jobID string, delivery *packDelivery, buildPath string, noSync bool, updateProgress func(nodeproto.PackJob), waitJobDone func() (nodeproto.PackJob, error)) (nodeproto.PackJob, error) {
+	sink, err := a.newRemotePackSink(ctx, delivery, buildPath, noSync)
 	if err != nil {
 		return nodeproto.PackJob{}, err
 	}
@@ -663,7 +673,7 @@ func (a *App) runRemoteStreamPack(ctx context.Context, job *packJob, client node
 	return st, nil
 }
 
-func (a *App) runRemoteCachedPack(ctx context.Context, g Game, job *packJob, client nodeClient, jobID string, delivery *packDelivery, buildPath string, updateProgress func(nodeproto.PackJob), waitJobDone func() (nodeproto.PackJob, error)) (nodeproto.PackJob, error) {
+func (a *App) runRemoteCachedPack(ctx context.Context, g Game, job *packJob, client nodeClient, jobID string, delivery *packDelivery, buildPath string, noSync bool, updateProgress func(nodeproto.PackJob), waitJobDone func() (nodeproto.PackJob, error)) (nodeproto.PackJob, error) {
 	// Wait until the node has finished converting and verified the cached pack.
 	for {
 		st, err := client.PackStatus(ctx, jobID)
@@ -714,7 +724,7 @@ func (a *App) runRemoteCachedPack(ctx context.Context, g Game, job *packJob, cli
 			return nodeproto.PackJob{}, err
 		}
 	case storageBackendKindLocal:
-		sink, err := newLocalPackSink(buildPath)
+		sink, err := newLocalPackSink(buildPath, noSync)
 		if err != nil {
 			return nodeproto.PackJob{}, err
 		}

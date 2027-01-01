@@ -52,37 +52,41 @@ func TestPackSinkBufferBatchesSmallWrites(t *testing.T) {
 }
 
 func TestLocalPackSinkPatchesBufferedHeader(t *testing.T) {
-	dir := t.TempDir()
-	finalPath := filepath.Join(dir, "game.rmopk")
-	sink, err := newLocalPackSink(finalPath)
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer sink.Abort()
-	chunk := bytes.Repeat([]byte{0}, 32<<10)
-	for i := 0; i < 40; i++ {
-		if _, err := sink.Write(chunk); err != nil {
-			t.Fatalf("write: %v", err)
-		}
-	}
-	header := bytes.Repeat([]byte{0x5a}, packHeaderSize)
-	if err := sink.PatchHeader(header); err != nil {
-		t.Fatalf("patch header: %v", err)
-	}
-	data, err := os.ReadFile(sink.tmpPath)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if len(data) != 40*len(chunk) {
-		t.Fatalf("size = %d, want %d", len(data), 40*len(chunk))
-	}
-	if !bytes.Equal(data[:packHeaderSize], header) {
-		t.Fatal("patched header mismatch")
-	}
-	if err := sink.Commit(t.Context()); err != nil {
-		t.Fatalf("commit: %v", err)
-	}
-	if _, err := os.Stat(finalPath); err != nil {
-		t.Fatalf("final pack missing: %v", err)
+	for _, noSync := range []bool{false, true} {
+		t.Run(map[bool]string{false: "Sync", true: "NoSync"}[noSync], func(t *testing.T) {
+			dir := t.TempDir()
+			finalPath := filepath.Join(dir, "game.rmopk")
+			sink, err := newLocalPackSink(finalPath, noSync)
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer sink.Abort()
+			chunk := bytes.Repeat([]byte{0}, 32<<10)
+			for i := 0; i < 40; i++ {
+				if _, err := sink.Write(chunk); err != nil {
+					t.Fatalf("write: %v", err)
+				}
+			}
+			header := bytes.Repeat([]byte{0x5a}, packHeaderSize)
+			if err := sink.PatchHeader(header); err != nil {
+				t.Fatalf("patch header: %v", err)
+			}
+			data, err := os.ReadFile(sink.tmpPath)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if len(data) != 40*len(chunk) {
+				t.Fatalf("size = %d, want %d", len(data), 40*len(chunk))
+			}
+			if !bytes.Equal(data[:packHeaderSize], header) {
+				t.Fatal("patched header mismatch")
+			}
+			if err := sink.Commit(t.Context()); err != nil {
+				t.Fatalf("commit: %v", err)
+			}
+			if _, err := os.Stat(finalPath); err != nil {
+				t.Fatalf("final pack missing: %v", err)
+			}
+		})
 	}
 }
