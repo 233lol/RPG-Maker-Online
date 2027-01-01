@@ -148,9 +148,6 @@ func (s *localPackSink) PatchHeader(header []byte) error {
 	if _, err := s.f.WriteAt(header, 0); err != nil {
 		return err
 	}
-	if err := s.f.Truncate(s.written); err != nil {
-		return err
-	}
 	if !s.noSync {
 		if err := s.f.Sync(); err != nil {
 			return err
@@ -240,9 +237,6 @@ func (s *smbPackSink) PatchHeader(header []byte) error {
 		return err
 	}
 	if _, err := s.out.WriteAt(header, 0); err != nil {
-		return err
-	}
-	if err := s.out.Truncate(s.written); err != nil {
 		return err
 	}
 	if !s.noSync {

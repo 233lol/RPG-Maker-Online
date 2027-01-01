@@ -438,16 +438,21 @@ func (r *smbOpenedReader) Close() error {
 
 // OpenRange opens a byte range from a file relative to the backend base path.
 func (s *smbService) OpenRange(ctx context.Context, rel string, off, length int64) (io.ReadCloser, error) {
+	rc, _, err := s.openRangeWithInfo(ctx, rel, off, length)
+	return rc, err
+}
+
+func (s *smbService) openRangeWithInfo(ctx context.Context, rel string, off, length int64) (io.ReadCloser, gameFileInfo, error) {
 	c, err := s.acquire(ctx)
 	if err != nil {
-		return nil, err
+		return nil, gameFileInfo{}, err
 	}
 	streamCtx, cancel := context.WithCancel(ctx)
 	share := c.share.WithContext(streamCtx)
-	fail := func(healthy bool, err error) (io.ReadCloser, error) {
+	fail := func(healthy bool, err error) (io.ReadCloser, gameFileInfo, error) {
 		cancel()
 		s.release(c, healthy)
-		return nil, err
+		return nil, gameFileInfo{}, err
 	}
 	f, err := share.Open(s.fullPath(rel))
 	if err != nil {
@@ -462,6 +467,7 @@ func (s *smbService) OpenRange(ctx context.Context, rel string, off, length int6
 		_ = f.Close()
 		return fail(true, errGameFileNotFound)
 	}
+	info := smbGameFileInfo(st)
 	if off < 0 {
 		off = 0
 	}
@@ -478,7 +484,7 @@ func (s *smbService) OpenRange(ctx context.Context, rel string, off, length int6
 		_ = f.Close()
 		cancel()
 		s.release(c, true)
-		return io.NopCloser(strings.NewReader("")), nil
+		return io.NopCloser(strings.NewReader("")), info, nil
 	}
 	if off > 0 {
 		if _, err := f.Seek(off, io.SeekStart); err != nil {
@@ -502,7 +508,7 @@ func (s *smbService) OpenRange(ctx context.Context, rel string, off, length int6
 		release: func(healthy bool) {
 			s.release(c, healthy)
 		},
-	}, nil
+	}, info, nil
 }
 
 func (s *smbService) ReadFile(ctx context.Context, rel string, limit int64) ([]byte, error) {
@@ -519,14 +525,14 @@ func (s *smbService) ReadFile(ctx context.Context, rel string, limit int64) ([]b
 		s.release(c, smbIsNotFound(err))
 		return nil, classifySMBError(err)
 	}
+	healthy := true
 	defer func() {
 		_ = f.Close()
-		s.release(c, true)
+		s.release(c, healthy)
 	}()
 	st, err := f.Stat()
 	if err != nil {
-		s.release(c, false)
-		c = nil
+		healthy = false
 		return nil, classifySMBError(err)
 	}
 	if st.IsDir() {
@@ -534,11 +540,52 @@ func (s *smbService) ReadFile(ctx context.Context, rel string, limit int64) ([]b
 	}
 	data, err := io.ReadAll(io.LimitReader(f, limit))
 	if err != nil {
-		s.release(c, false)
-		c = nil
+		healthy = false
 		return nil, classifySMBError(err)
 	}
 	return data, nil
+}
+
+// readFileForServing opens and stats a file once, reading its body only when
+// it fits within limit. It avoids the extra Stat + reopen round trips of
+// calling Stat and ReadFile separately on every served asset.
+func (s *smbService) readFileForServing(ctx context.Context, rel string, limit int64) ([]byte, gameFileInfo, error) {
+	c, err := s.acquire(ctx)
+	if err != nil {
+		return nil, gameFileInfo{}, err
+	}
+	share := c.share.WithContext(ctx)
+	f, err := share.Open(s.fullPath(rel))
+	if err != nil {
+		s.release(c, smbIsNotFound(err))
+		return nil, gameFileInfo{}, classifySMBError(err)
+	}
+	healthy := true
+	defer func() {
+		_ = f.Close()
+		s.release(c, healthy)
+	}()
+	st, err := f.Stat()
+	if err != nil {
+		healthy = false
+		return nil, gameFileInfo{}, classifySMBError(err)
+	}
+	if st.IsDir() {
+		return nil, gameFileInfo{}, errGameFileNotFound
+	}
+	info := smbGameFileInfo(st)
+	if limit <= 0 || info.Size > limit {
+		return nil, info, nil
+	}
+	data, err := io.ReadAll(io.LimitReader(f, info.Size+1))
+	if err != nil {
+		healthy = false
+		return nil, info, classifySMBError(err)
+	}
+	if int64(len(data)) != info.Size {
+		return nil, info, fmt.Errorf("%w: file size changed while reading", errStorageUnavailable)
+	}
+	return data, info, nil
 }
 
 // Upload creates parent directories and writes content to rel (backend-relative).
@@ -929,18 +976,7 @@ func (s *smbGameFS) ReadFileForServing(ctx context.Context, rel string, limit in
 	if !ok {
 		return nil, gameFileInfo{}, errGameFileNotFound
 	}
-	info, err := s.svc.Stat(ctx, full)
-	if err != nil {
-		return nil, gameFileInfo{}, err
-	}
-	if limit <= 0 || info.Size > limit {
-		return nil, info, nil
-	}
-	data, err := s.svc.ReadFile(ctx, full, limit)
-	if err != nil {
-		return nil, info, err
-	}
-	return data, info, nil
+	return s.svc.readFileForServing(ctx, full, limit)
 }
 
 func (s *smbGameFS) Open(ctx context.Context, rel string, offset, length int64) (io.ReadCloser, gameFileInfo, error) {
@@ -948,15 +984,7 @@ func (s *smbGameFS) Open(ctx context.Context, rel string, offset, length int64) 
 	if !ok {
 		return nil, gameFileInfo{}, errGameFileNotFound
 	}
-	info, err := s.svc.Stat(ctx, full)
-	if err != nil {
-		return nil, gameFileInfo{}, err
-	}
-	body, err := s.svc.OpenRange(ctx, full, offset, length)
-	if err != nil {
-		return nil, gameFileInfo{}, err
-	}
-	return body, info, nil
+	return s.svc.openRangeWithInfo(ctx, full, offset, length)
 }
 
 func (s *smbGameFS) List(ctx context.Context, rel string) ([]gameDirEntry, error) {
