@@ -600,13 +600,30 @@ func parentSMBPath(p string) string {
 	return ""
 }
 
+// smbFile is the subset of *smb2.File used by smbOutputFile, allowing unit
+// tests to exercise buffering and offset semantics in memory.
+type smbFile interface {
+	WriteAt(p []byte, off int64) (int, error)
+	ReadAt(p []byte, off int64) (int, error)
+	Seek(offset int64, whence int) (int64, error)
+	Truncate(size int64) error
+	Sync() error
+	Close() error
+}
+
+const smbOutputBufferSize = 1 << 20
+
 // smbOutputFile is a seekable remote file used as a direct pack writer output.
 // It holds one SMB connection until Close so Write/WriteAt/Seek/Truncate can
-// be used in any order without reopening the share.
+// be used in any order without reopening the share. Sequential Write calls
+// are batched into 1 MiB chunks so pack writers that emit one small write per
+// entry do not incur one synchronous SMB round trip per file.
 type smbOutputFile struct {
 	svc    *smbService
 	c      *smbConn
-	f      *smb2.File
+	f      smbFile
+	buf    []byte
+	pos    int64
 	closed bool
 	failed bool
 }
@@ -619,20 +636,70 @@ func (f *smbOutputFile) noteErr(err error) error {
 	return nil
 }
 
+func (f *smbOutputFile) flush() error {
+	if len(f.buf) == 0 {
+		return nil
+	}
+	start := f.pos - int64(len(f.buf))
+	n, err := f.f.WriteAt(f.buf, start)
+	if err != nil {
+		return f.noteErr(err)
+	}
+	if n != len(f.buf) {
+		return f.noteErr(io.ErrShortWrite)
+	}
+	f.buf = f.buf[:0]
+	return nil
+}
+
 func (f *smbOutputFile) Write(p []byte) (int, error) {
 	if f.closed {
 		return 0, os.ErrClosed
 	}
-	n, err := f.f.Write(p)
-	if err != nil {
-		return n, f.noteErr(err)
+	total := 0
+	for len(p) > 0 {
+		if len(f.buf) == 0 && len(p) >= smbOutputBufferSize {
+			n, err := f.f.WriteAt(p, f.pos)
+			if n > 0 {
+				f.pos += int64(n)
+				total += n
+			}
+			if err != nil {
+				return total, f.noteErr(err)
+			}
+			if n != len(p) {
+				return total, f.noteErr(io.ErrShortWrite)
+			}
+			p = p[n:]
+			continue
+		}
+		if f.buf == nil {
+			f.buf = make([]byte, 0, smbOutputBufferSize)
+		}
+		space := smbOutputBufferSize - len(f.buf)
+		take := len(p)
+		if take > space {
+			take = space
+		}
+		f.buf = append(f.buf, p[:take]...)
+		f.pos += int64(take)
+		total += take
+		p = p[take:]
+		if len(f.buf) >= smbOutputBufferSize {
+			if err := f.flush(); err != nil {
+				return total, err
+			}
+		}
 	}
-	return n, nil
+	return total, nil
 }
 
 func (f *smbOutputFile) ReadAt(p []byte, off int64) (int, error) {
 	if f.closed {
 		return 0, os.ErrClosed
+	}
+	if err := f.flush(); err != nil {
+		return 0, err
 	}
 	n, err := f.f.ReadAt(p, off)
 	if err != nil && !errors.Is(err, io.EOF) {
@@ -648,6 +715,9 @@ func (f *smbOutputFile) WriteAt(p []byte, off int64) (int, error) {
 	if f.closed {
 		return 0, os.ErrClosed
 	}
+	if err := f.flush(); err != nil {
+		return 0, err
+	}
 	n, err := f.f.WriteAt(p, off)
 	if err != nil {
 		return n, f.noteErr(err)
@@ -659,16 +729,34 @@ func (f *smbOutputFile) Seek(offset int64, whence int) (int64, error) {
 	if f.closed {
 		return 0, os.ErrClosed
 	}
-	pos, err := f.f.Seek(offset, whence)
-	if err != nil {
-		return pos, f.noteErr(err)
+	if err := f.flush(); err != nil {
+		return 0, err
 	}
+	var pos int64
+	switch whence {
+	case io.SeekStart:
+		pos = offset
+	case io.SeekCurrent:
+		pos = f.pos + offset
+	case io.SeekEnd:
+		end, err := f.f.Seek(0, io.SeekEnd)
+		if err != nil {
+			return 0, f.noteErr(err)
+		}
+		pos = end + offset
+	default:
+		return 0, f.noteErr(os.ErrInvalid)
+	}
+	f.pos = pos
 	return pos, nil
 }
 
 func (f *smbOutputFile) Truncate(size int64) error {
 	if f.closed {
 		return os.ErrClosed
+	}
+	if err := f.flush(); err != nil {
+		return err
 	}
 	if err := f.f.Truncate(size); err != nil {
 		return f.noteErr(err)
@@ -680,13 +768,16 @@ func (f *smbOutputFile) Sync() error {
 	if f.closed {
 		return os.ErrClosed
 	}
+	if err := f.flush(); err != nil {
+		return err
+	}
 	if err := f.f.Sync(); err != nil {
 		return f.noteErr(err)
 	}
 	return nil
 }
 
-func (f *smbOutputFile) Close() error {
+func (f *smbOutputFile) close(releaseHealthy bool) error {
 	if f.closed {
 		return nil
 	}
@@ -696,10 +787,33 @@ func (f *smbOutputFile) Close() error {
 		f.failed = true
 		err = classifySMBError(err)
 	}
-	f.svc.release(f.c, !f.failed && err == nil)
+	f.svc.release(f.c, releaseHealthy && !f.failed && err == nil)
 	f.c = nil
 	f.f = nil
+	f.buf = nil
 	return err
+}
+
+func (f *smbOutputFile) Close() error {
+	if f.closed {
+		return nil
+	}
+	flushErr := f.flush()
+	closeErr := f.close(true)
+	if flushErr != nil {
+		return flushErr
+	}
+	return closeErr
+}
+
+// CloseDiscard drops any buffered sequential writes and closes the file
+// without flushing, used when an aborted pack should not upload partial data.
+func (f *smbOutputFile) CloseDiscard() error {
+	if f.closed {
+		return nil
+	}
+	f.buf = f.buf[:0]
+	return f.close(false)
 }
 
 // OpenOutput opens or creates rel for random-access writing. The returned

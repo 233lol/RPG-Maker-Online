@@ -271,7 +271,7 @@ func (s *smbPackSink) Commit(ctx context.Context) error {
 
 func (s *smbPackSink) Abort() {
 	if !s.closed {
-		_ = s.out.Close()
+		_ = s.out.CloseDiscard()
 		s.closed = true
 	}
 	if !s.committed {
