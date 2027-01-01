@@ -464,6 +464,83 @@ func TestS3ParallelRangePrefetchForLargeObjects(t *testing.T) {
 	}
 }
 
+func TestS3OpenServingStreamsAndTeesSmallFiles(t *testing.T) {
+	fake, srv := newFakeS3(t, "serve-bucket")
+	cfg := Config{
+		S3Endpoint: srv.URL, S3Region: "garage", S3Bucket: "serve-bucket", S3Prefix: "rmo/serve",
+		S3AccessKey: "test-access", S3SecretKey: "test-secret", S3PathStyle: true,
+		S3CacheMB: 16, S3CacheEntryMB: 8, S3CacheTTLMinutes: 5,
+	}
+	svc, err := newS3Service(cfg)
+	if err != nil {
+		t.Fatal(err)
+	}
+	fs := newS3GameFS(svc, "serve-bucket", "rmo/serve", "")
+	ctx := context.Background()
+	key := "rmo/serve/audio/track.ogg"
+	content := make([]byte, 2<<20)
+	for i := range content {
+		content[i] = byte(i*29 + i>>7)
+	}
+	fake.put(key, content)
+
+	// Opening should be lazy: metadata is resolved without downloading bytes.
+	rc, info, err := fs.OpenServing(ctx, "audio/track.ogg")
+	if err != nil || info.Size != int64(len(content)) {
+		t.Fatalf("OpenServing info=%+v err=%v", info, err)
+	}
+	if gets := fake.keyMethodCount(key, http.MethodGet); gets != 0 {
+		t.Fatalf("OpenServing issued %d GETs before first Read, want 0", gets)
+	}
+	buf := make([]byte, 64<<10)
+	n, err := io.ReadFull(rc, buf)
+	if err != nil || n != len(buf) || !bytes.Equal(buf, content[:n]) {
+		t.Fatalf("first read n=%d err=%v", n, err)
+	}
+	if gets := fake.keyMethodCount(key, http.MethodGet); gets != 1 {
+		t.Fatalf("first read issued %d GETs, want 1", gets)
+	}
+	_ = rc.Close()
+	if _, hit := svc.files.Get(fs.fileCacheKey("audio/track.ogg")); hit {
+		t.Fatal("aborted partial stream should not be cached as a full file")
+	}
+
+	// A complete read tees the body into the shared cache.
+	rc, _, err = fs.OpenServing(ctx, "audio/track.ogg")
+	if err != nil {
+		t.Fatal(err)
+	}
+	got, err := io.ReadAll(rc)
+	closeErr := rc.Close()
+	if err != nil || closeErr != nil || !bytes.Equal(got, content) {
+		t.Fatalf("full stream read len=%d err=%v close=%v", len(got), err, closeErr)
+	}
+	if gets := fake.keyMethodCount(key, http.MethodGet); gets != 2 {
+		t.Fatalf("full stream issued %d total GETs, want 2", gets)
+	}
+	entry, hit := svc.files.Get(fs.fileCacheKey("audio/track.ogg"))
+	if !hit || !bytes.Equal(entry.data, content) || entry.info.Size != int64(len(content)) {
+		t.Fatalf("teed full file missing from cache hit=%v len=%d", hit, len(entry.data))
+	}
+
+	// Subsequent opens are served from memory with seek/range support.
+	rc, _, err = fs.OpenServing(ctx, "audio/track.ogg")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if pos, err := rc.Seek(1<<20, io.SeekStart); err != nil || pos != 1<<20 {
+		t.Fatalf("seek pos=%d err=%v", pos, err)
+	}
+	part := make([]byte, 128<<10)
+	if _, err := io.ReadFull(rc, part); err != nil || !bytes.Equal(part, content[1<<20:1<<20+len(part)]) {
+		t.Fatalf("cached seek read mismatch err=%v", err)
+	}
+	_ = rc.Close()
+	if gets := fake.keyMethodCount(key, http.MethodGet); gets != 2 {
+		t.Fatalf("cached seek read hit S3: gets=%d want 2", gets)
+	}
+}
+
 func TestS3MixedRangeCacheAndPrefetch(t *testing.T) {
 	fake, srv := newFakeS3(t, "mixed-bucket")
 	cfg := Config{

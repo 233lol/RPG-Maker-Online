@@ -1,6 +1,7 @@
 package app
 
 import (
+	"bytes"
 	"context"
 	"errors"
 	"fmt"
@@ -559,6 +560,160 @@ func (s *s3GameFS) Stat(ctx context.Context, rel string) (gameFileInfo, error) {
 		return gameFileInfo{}, err
 	}
 	return s3FileInfo(meta), nil
+}
+
+type readSeekNopCloser struct {
+	io.ReadSeeker
+}
+
+func (readSeekNopCloser) Close() error { return nil }
+
+// OpenServing streams non-compressible S3 resources directly instead of
+// buffering the whole object before the response starts. Small objects are
+// still teed into the shared file cache once fully read; large objects fill
+// the block cache through the range readers used by Open.
+func (s *s3GameFS) OpenServing(ctx context.Context, rel string) (io.ReadSeekCloser, gameFileInfo, error) {
+	clean, ok := cleanGameRel(rel)
+	if !ok {
+		return nil, gameFileInfo{}, errGameFileNotFound
+	}
+	if entry, hit := s.svc.files.Get(s.fileCacheKey(clean)); hit {
+		return readSeekNopCloser{bytes.NewReader(entry.data)}, entry.info, nil
+	}
+	meta, err := s.readMeta(ctx, clean)
+	if err != nil {
+		return nil, gameFileInfo{}, err
+	}
+	info := s3FileInfo(meta)
+	limit := s.svc.cfg.S3CacheEntryLimit()
+	return &s3ServingReader{
+		ctx: ctx, fs: s, clean: clean, meta: meta, info: info,
+		cacheable: meta.Size > 0 && meta.Size <= limit,
+	}, info, nil
+}
+
+type s3ServingReader struct {
+	ctx       context.Context
+	fs        *s3GameFS
+	clean     string
+	meta      s3ObjectMeta
+	info      gameFileInfo
+	pos       int64
+	stream    io.ReadCloser
+	cacheable bool
+	cacheBuf  []byte
+	finished  bool
+	closed    bool
+}
+
+func (r *s3ServingReader) closeStream() {
+	if r.stream != nil {
+		_ = r.stream.Close()
+		r.stream = nil
+	}
+}
+
+func (r *s3ServingReader) commitCache() {
+	if r.finished {
+		return
+	}
+	r.finished = true
+	r.closeStream()
+	if r.cacheable && r.cacheBuf != nil && int64(len(r.cacheBuf)) == r.meta.Size &&
+		r.meta.Size <= r.fs.svc.cfg.S3CacheEntryLimit() {
+		data := r.cacheBuf
+		r.fs.svc.files.Put(r.fs.fileCacheKey(r.clean), s3CachedFile{data: data, info: r.info}, int64(len(data)))
+	}
+	r.cacheBuf = nil
+	r.cacheable = false
+}
+
+func (r *s3ServingReader) Read(p []byte) (int, error) {
+	if r.closed {
+		return 0, io.ErrClosedPipe
+	}
+	if len(p) == 0 {
+		return 0, nil
+	}
+	if r.pos >= r.meta.Size {
+		r.commitCache()
+		return 0, io.EOF
+	}
+	if r.stream == nil {
+		if r.cacheable && (r.pos != 0 || r.cacheBuf != nil) {
+			r.cacheable = false
+			r.cacheBuf = nil
+		}
+		rc, _, err := r.fs.Open(r.ctx, r.clean, r.pos, -1)
+		if err != nil {
+			return 0, err
+		}
+		r.stream = rc
+	}
+	n, err := r.stream.Read(p)
+	if n > 0 {
+		r.pos += int64(n)
+		if r.cacheable {
+			if r.cacheBuf == nil {
+				r.cacheBuf = make([]byte, 0, r.meta.Size)
+			}
+			r.cacheBuf = append(r.cacheBuf, p[:n]...)
+		}
+		if r.pos >= r.meta.Size {
+			r.commitCache()
+		}
+	}
+	if err != nil {
+		if errors.Is(err, io.EOF) && r.pos >= r.meta.Size {
+			r.commitCache()
+		} else {
+			r.closeStream()
+			if !errors.Is(err, io.EOF) {
+				r.cacheBuf = nil
+				r.cacheable = false
+			}
+		}
+	}
+	return n, err
+}
+
+func (r *s3ServingReader) Seek(offset int64, whence int) (int64, error) {
+	if r.closed {
+		return 0, errors.New("s3 serving reader closed")
+	}
+	var abs int64
+	switch whence {
+	case io.SeekStart:
+		abs = offset
+	case io.SeekCurrent:
+		abs = r.pos + offset
+	case io.SeekEnd:
+		abs = r.meta.Size + offset
+	default:
+		return 0, errors.New("s3 serving reader: invalid whence")
+	}
+	if abs < 0 {
+		return 0, errors.New("s3 serving reader: negative position")
+	}
+	if abs != r.pos {
+		r.closeStream()
+		if r.cacheBuf != nil {
+			r.cacheBuf = nil
+			r.cacheable = false
+		}
+	}
+	r.pos = abs
+	return abs, nil
+}
+
+func (r *s3ServingReader) Close() error {
+	if r.closed {
+		return nil
+	}
+	r.closed = true
+	r.closeStream()
+	r.cacheBuf = nil
+	return nil
 }
 
 func (s *s3GameFS) Open(ctx context.Context, rel string, offset, length int64) (io.ReadCloser, gameFileInfo, error) {
