@@ -2,6 +2,8 @@ package app
 
 import (
 	"bytes"
+	"context"
+	"io"
 	"os"
 	"path/filepath"
 	"testing"
@@ -48,6 +50,41 @@ func TestPackSinkBufferBatchesSmallWrites(t *testing.T) {
 	}
 	if len(bigRec.writes) != 1 || len(bigRec.writes[0]) != len(payload) {
 		t.Fatalf("large write was not passed through directly: %d writes", len(bigRec.writes))
+	}
+}
+
+type headerCountingPackSource struct {
+	packSource
+	headerReads int
+}
+
+func (s *headerCountingPackSource) OpenRange(ctx context.Context, off, length int64) (io.ReadCloser, error) {
+	if off == 0 {
+		s.headerReads++
+	}
+	return s.packSource.OpenRange(ctx, off, length)
+}
+
+func TestValidateReceivedPackLoadsIndexOnce(t *testing.T) {
+	fx := newBenchFixture(t)
+	packPath := filepath.Join(t.TempDir(), "game.rmopk")
+	res, err := PackToFile(context.Background(), fx.dir, packPath, packBuildOptions{
+		Write: packWriteOptions{Compress: "auto"}, Force: true,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	src := &headerCountingPackSource{packSource: newLocalPackSource(packPath)}
+	app := &App{}
+	meta, err := app.validateReceivedPack(context.Background(), src, "BenchGame", res.Files, res.TotalBytes)
+	if err != nil {
+		t.Fatalf("validateReceivedPack: %v", err)
+	}
+	if meta.Engine == "" {
+		t.Fatal("missing detected engine")
+	}
+	if src.headerReads != 1 {
+		t.Fatalf("header/index read %d times, want 1", src.headerReads)
 	}
 }
 

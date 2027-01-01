@@ -805,7 +805,9 @@ func (a *App) runPackJob(job *packJob, g Game, admin User, ip, buildPath string,
 		if smbLocalTemp {
 			deliverErr = a.deliverPackToSMB(ctx, g, delivery, buildPath, res)
 		} else {
-			deliverErr = a.finishSMBPackDelivery(ctx, g, delivery, res, 0)
+			// completePackBuild already validated the SMB staging file index and
+			// game metadata before the atomic rename; avoid re-reading it.
+			deliverErr = a.switchSMBPackStorage(g, delivery, res.WebPrefix)
 		}
 		if deliverErr != nil {
 			if errors.Is(ctx.Err(), context.Canceled) {
@@ -995,7 +997,9 @@ func (a *App) deliverPackToRemote(ctx context.Context, g Game, d *packDelivery, 
 		cleanup()
 		return fmt.Errorf("核对上传压缩包失败：远端总大小不一致（本地 %d，远端 %d）", res.TotalBytes, remoteTotal)
 	}
-	if _, ok := detectGameFS(ctx, newPackGameFS(src, a.packCache, "", int64(localPackCacheFileLimit)), path.Base(d.remoteKey)); !ok {
+	pfs := newPackGameFS(src, a.packCache, "", int64(localPackCacheFileLimit))
+	pfs.loadIndexFunc = func(context.Context) (*packIndex, error) { return idx, nil }
+	if _, ok := detectGameFS(ctx, pfs, path.Base(d.remoteKey)); !ok {
 		cleanup()
 		return errors.New("核对上传压缩包失败：上传的文件不是可识别的游戏压缩包")
 	}
@@ -1019,7 +1023,8 @@ func (a *App) verifySMBPackDelivery(ctx context.Context, d *packDelivery, res pa
 	if expectedSize > 0 && info.Size != expectedSize {
 		return fmt.Errorf("核对上传压缩包失败：压缩包大小不一致（本地 %d，远端 %d）", expectedSize, info.Size)
 	}
-	remoteIdx, err := loadPackIndexUncached(ctx, newSMBPackSource(d.smb.svc, d.smbKey))
+	src := newSMBPackSource(d.smb.svc, d.smbKey)
+	remoteIdx, err := loadPackIndexUncached(ctx, src)
 	if err != nil {
 		return fmt.Errorf("核对上传压缩包失败：%w", err)
 	}
@@ -1033,8 +1038,18 @@ func (a *App) verifySMBPackDelivery(ctx context.Context, d *packDelivery, res pa
 	if remoteTotal != res.TotalBytes {
 		return fmt.Errorf("核对上传压缩包失败：远端总大小不一致（本地 %d，远端 %d）", res.TotalBytes, remoteTotal)
 	}
-	if _, ok := detectGameFS(ctx, newPackGameFS(newSMBPackSource(d.smb.svc, d.smbKey), a.packCache, "", int64(localPackCacheFileLimit)), path.Base(d.smbKey)); !ok {
+	pfs := newPackGameFS(src, a.packCache, "", int64(localPackCacheFileLimit))
+	pfs.loadIndexFunc = func(context.Context) (*packIndex, error) { return remoteIdx, nil }
+	if _, ok := detectGameFS(ctx, pfs, path.Base(d.smbKey)); !ok {
 		return errors.New("核对上传压缩包失败：上传的文件不是可识别的游戏压缩包")
+	}
+	return nil
+}
+
+func (a *App) switchSMBPackStorage(g Game, d *packDelivery, webPrefix string) error {
+	webRoot := packPathDisplay(d.rootPath, webPrefix)
+	if err := a.store.SwitchGameStorageArchiveBackend(g.ID, d.smb.backendID, storageKindPack(), d.rootPath, webRoot, webPrefix); err != nil {
+		return fmt.Errorf("保存存储切换失败：%w", err)
 	}
 	return nil
 }
@@ -1045,11 +1060,7 @@ func (a *App) finishSMBPackDelivery(ctx context.Context, g Game, d *packDelivery
 	if err := a.verifySMBPackDelivery(verifyCtx, d, res, expectedSize); err != nil {
 		return err
 	}
-	webRoot := packPathDisplay(d.rootPath, res.WebPrefix)
-	if err := a.store.SwitchGameStorageArchiveBackend(g.ID, d.smb.backendID, storageKindPack(), d.rootPath, webRoot, res.WebPrefix); err != nil {
-		return fmt.Errorf("保存存储切换失败：%w", err)
-	}
-	return nil
+	return a.switchSMBPackStorage(g, d, res.WebPrefix)
 }
 
 // newSMBPackOutputTarget writes the .rmopk directly into an SMB staging file

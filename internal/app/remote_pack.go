@@ -603,6 +603,7 @@ func (a *App) validateReceivedPack(ctx context.Context, src packSource, displayN
 		return scannedMeta{}, fmt.Errorf("收到的压缩包总大小不一致（期望 %d，实际 %d）", wantTotal, total)
 	}
 	pfs := newPackGameFS(src, a.packCache, "", 0)
+	pfs.loadIndexFunc = func(context.Context) (*packIndex, error) { return idx, nil }
 	meta, ok := detectGameFS(ctx, pfs, displayName)
 	if !ok {
 		return scannedMeta{}, errors.New("收到的压缩包不是可识别的游戏")
@@ -816,7 +817,9 @@ func (a *App) deliverRemoteCachedToRemote(ctx context.Context, g Game, srcClient
 		cleanup()
 		return fmt.Errorf("远端总大小不一致（期望 %d，实际 %d）", st.TotalBytes, remoteTotal)
 	}
-	if _, ok := detectGameFS(verifyCtx, newPackGameFS(src, a.packCache, "", int64(localPackCacheFileLimit)), path.Base(delivery.remoteKey)); !ok {
+	pfs := newPackGameFS(src, a.packCache, "", int64(localPackCacheFileLimit))
+	pfs.loadIndexFunc = func(context.Context) (*packIndex, error) { return idx, nil }
+	if _, ok := detectGameFS(verifyCtx, pfs, path.Base(delivery.remoteKey)); !ok {
 		cleanup()
 		return errors.New("上传的文件不是可识别的游戏压缩包")
 	}
@@ -923,9 +926,6 @@ func (a *App) deliverRemoteCachedToSMB(ctx context.Context, g Game, client nodeC
 	}
 	verifyCtx, verifyCancel := context.WithTimeout(ctx, 2*time.Minute)
 	defer verifyCancel()
-	if err := a.verifySMBPackDelivery(verifyCtx, delivery, res, st.Size); err != nil {
-		return err
-	}
 	return a.finishSMBPackDelivery(verifyCtx, g, delivery, res, st.Size)
 }
 

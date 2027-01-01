@@ -668,7 +668,8 @@ func loadPackIndex(ctx context.Context, src packSource, cache *packRuntimeCache)
 const packS3IndexPrefixProbe = packHeaderSize + 64<<10
 
 func loadPackIndexUncached(ctx context.Context, src packSource) (*packIndex, error) {
-	if _, ok := src.(*s3PackSource); ok {
+	switch src.(type) {
+	case *s3PackSource, *smbPackSource:
 		prefix, err := readPackRangeUpTo(ctx, src, 0, packS3IndexPrefixProbe)
 		if err != nil {
 			return nil, err
