@@ -1,8 +1,10 @@
 package app
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
+	"io"
 	"net/http"
 	"os"
 	"path/filepath"
@@ -188,6 +190,96 @@ func TestPrimaryCacheAutoAndManualForS3Directory(t *testing.T) {
 	readBody(t, res)
 	if res.StatusCode != 200 {
 		t.Fatalf("clear cache status=%d", res.StatusCode)
+	}
+}
+
+func TestPrimaryCacheOpenServingStreamsAndServesLocal(t *testing.T) {
+	env := newTestEnv(t)
+	env.setupAndRegister()
+	backend, fake := setupS3PrimaryBackendForTest(t, env)
+	seed := map[string]string{
+		"package.json":     `{"name":"cached-stream","version":"1.0.0"}`,
+		"index.html":       `<!doctype html><html><body>STREAM-INDEX</body></html>`,
+		"js/rpg_core.js":   "window.RPGMAKER_NAME='MV';",
+		"data/System.json": `{"gameTitle":"Cached Stream"}`,
+	}
+	for rel, content := range seed {
+		fake.put("rmo/CacheStream/"+rel, []byte(content))
+	}
+	content := make([]byte, 2<<20)
+	for i := range content {
+		content[i] = byte(i*13 + i>>8)
+	}
+	key := "rmo/CacheStream/audio/big.ogg"
+	fake.put(key, content)
+	g, _, err := env.app.RegisterGameWithBackend("s3://cache-bucket/rmo/CacheStream", backend.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	setPrimaryCacheSettingsForTest(t, env, true, 64)
+	gfs, handled, err := env.app.primaryCachedStorageFor(g)
+	if err != nil || !handled {
+		t.Fatalf("primaryCachedStorageFor handled=%v err=%v", handled, err)
+	}
+	opener, ok := gfs.(gameServingFS)
+	if !ok {
+		t.Fatal("primary cached FS does not implement OpenServing")
+	}
+	ctx := context.Background()
+	rc, info, err := opener.OpenServing(ctx, "audio/big.ogg")
+	if err != nil || info.Size != int64(len(content)) {
+		t.Fatalf("OpenServing info=%+v err=%v", info, err)
+	}
+	got, err := io.ReadAll(rc)
+	closeErr := rc.Close()
+	if err != nil || closeErr != nil || !bytes.Equal(got, content) {
+		t.Fatalf("first stream len=%d err=%v close=%v", len(got), err, closeErr)
+	}
+	if gets := fake.keyMethodCount(key, http.MethodGet); gets != 1 {
+		t.Fatalf("cold serving GETs=%d, want 1", gets)
+	}
+	cachePath := filepath.Join(env.app.primaryCache.root, primaryCacheKeyForGame(g), "files", "audio", "big.ogg")
+	if st, err := os.Stat(cachePath); err != nil || st.Size() != int64(len(content)) {
+		t.Fatalf("served stream was not cached: st=%v err=%v", st, err)
+	}
+
+	// Cached hits serve local file ranges without touching origin, even offline.
+	fake.setFailAll(true)
+	env.app.clearGameCaches()
+	rc, _, err = opener.OpenServing(ctx, "audio/big.ogg")
+	if err != nil {
+		t.Fatalf("offline cached OpenServing: %v", err)
+	}
+	if pos, err := rc.Seek(1<<20, io.SeekStart); err != nil || pos != 1<<20 {
+		t.Fatalf("cached seek pos=%d err=%v", pos, err)
+	}
+	part := make([]byte, 128<<10)
+	if _, err := io.ReadFull(rc, part); err != nil || !bytes.Equal(part, content[1<<20:1<<20+len(part)]) {
+		t.Fatalf("cached range mismatch err=%v", err)
+	}
+	_ = rc.Close()
+	if gets := fake.keyMethodCount(key, http.MethodGet); gets != 1 {
+		t.Fatalf("offline cached range hit origin: GETs=%d want 1", gets)
+	}
+
+	// A partial non-sequential stream must not commit a partial cache file.
+	fake.setFailAll(false)
+	rangeKey := "rmo/CacheStream/audio/range.ogg"
+	fake.put(rangeKey, content[:512<<10])
+	rc, _, err = opener.OpenServing(ctx, "audio/range.ogg")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := rc.Seek(64<<10, io.SeekStart); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := io.ReadFull(rc, make([]byte, 4096)); err != nil {
+		t.Fatal(err)
+	}
+	_ = rc.Close()
+	rangeCachePath := filepath.Join(env.app.primaryCache.root, primaryCacheKeyForGame(g), "files", "audio", "range.ogg")
+	if _, err := os.Stat(rangeCachePath); !os.IsNotExist(err) {
+		t.Fatalf("partial range stream committed cache file: err=%v", err)
 	}
 }
 

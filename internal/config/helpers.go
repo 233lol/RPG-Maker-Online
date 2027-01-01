@@ -12,9 +12,9 @@ const (
 	DefaultSMBPoolSize = 6
 	MaxSMBPoolSize     = 64
 
-	S3FileCacheDefaultMB      = 128
-	S3FileCacheDefaultEntryMB = 8
-	S3FileCacheDefaultTTLMin  = 5
+	S3FileCacheDefaultMB      = 256
+	S3FileCacheDefaultEntryMB = 16
+	S3FileCacheDefaultTTLMin  = 15
 	S3UploadDefaultWorkers    = 8
 	S3UploadMaxWorkers        = 32
 
