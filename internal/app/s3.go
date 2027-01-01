@@ -587,18 +587,8 @@ func (s *s3GameFS) Open(ctx context.Context, rel string, offset, length int64) (
 		if rc, ok := s.openCachedRangeBlocks(ctx, clean, key, meta, start, span); ok {
 			return rc, info, nil
 		}
-		if span >= s3ParallelRangeMinSpan {
+		if span >= s3RangeBlockSize || s.hasCachedRangeBlock(key, meta, start, span) {
 			return newS3ParallelRangeReader(ctx, s.svc, s.bucket, key, meta, start, span), info, nil
-		}
-		if start == 0 && span >= s3RangeBlockSize {
-			body, err := s.svc.GetObject(ctx, s.bucket, key, offset, length)
-			if err != nil {
-				return nil, gameFileInfo{}, err
-			}
-			return &s3TeeBlockReader{
-				body: body, svc: s.svc, total: meta.Size, pos: 0,
-				cachePrefix: "s3|" + s.bucket + "|" + key + "|blk|" + meta.ETag + "|",
-			}, info, nil
 		}
 	}
 	body, err := s.svc.GetObject(ctx, s.bucket, key, offset, length)
@@ -648,62 +638,21 @@ func (s *s3GameFS) openCachedRangeBlocks(ctx context.Context, clean, key string,
 	return &s3BlockReader{ctx: ctx, fetch: fetch, total: meta.Size, pos: start, end: end, curIdx: -1}, true
 }
 
-// s3TeeBlockReader streams one S3 GET sequentially and stores each completed
-// 1 MiB block in the shared content cache, keeping latency unchanged on the
-// first read while making later plays and seeks local.
-type s3TeeBlockReader struct {
-	body        io.ReadCloser
-	svc         *s3Service
-	total       int64
-	pos         int64
-	cachePrefix string
-	buf         []byte
-	bufStart    int64
-	closed      bool
-}
-
-func (r *s3TeeBlockReader) Read(p []byte) (int, error) {
-	n, err := r.body.Read(p)
-	if n > 0 {
-		r.pos = r.appendCached(p[:n], r.pos)
+func (s *s3GameFS) hasCachedRangeBlock(key string, meta s3ObjectMeta, start, span int64) bool {
+	if span <= 0 {
+		return false
 	}
-	return n, err
-}
-
-func (r *s3TeeBlockReader) appendCached(chunk []byte, pos int64) int64 {
-	for len(chunk) > 0 {
-		blockIdx := pos / s3RangeBlockSize
-		blockStart := blockIdx * s3RangeBlockSize
-		if r.buf == nil || r.bufStart != blockStart {
-			r.buf = r.buf[:0]
-			r.bufStart = blockStart
-		}
-		want := s3BlockLength(r.total, blockStart)
-		if pos-blockStart != int64(len(r.buf)) {
-			return pos
-		}
-		take := int64(len(chunk))
-		if remain := want - int64(len(r.buf)); take > remain {
-			take = remain
-		}
-		r.buf = append(r.buf, chunk[:take]...)
-		chunk = chunk[take:]
-		pos += take
-		if int64(len(r.buf)) == want {
-			key := r.cachePrefix + fmt.Sprintf("%d-%d", blockStart, r.total)
-			r.svc.files.Put(key, s3CachedFile{data: append([]byte(nil), r.buf...)}, int64(len(r.buf)))
-			r.buf = nil
+	end := start + span
+	first := start / s3RangeBlockSize
+	last := (end - 1) / s3RangeBlockSize
+	for idx := first; idx <= last; idx++ {
+		blockStart := idx * s3RangeBlockSize
+		blockLen := s3BlockLength(meta.Size, blockStart)
+		if entry, hit := s.svc.files.Get(s3BlockCacheKey(s.bucket, key, meta, blockStart)); hit && int64(len(entry.data)) == blockLen {
+			return true
 		}
 	}
-	return pos
-}
-
-func (r *s3TeeBlockReader) Close() error {
-	if r.closed {
-		return nil
-	}
-	r.closed = true
-	return r.body.Close()
+	return false
 }
 
 func (s *s3Service) readRangeBytes(ctx context.Context, bucket, key string, off, length int64) ([]byte, error) {
@@ -742,21 +691,84 @@ func (s *s3Service) cacheRangeBlocks(bucket, key string, meta s3ObjectMeta, off 
 	}
 }
 
+// readRangeWithCache returns raw bytes [start,end) for an object, serving
+// already cached 1 MiB blocks locally and fetching only missing byte spans.
+// Complete blocks contained in fetched spans are cached for later seeks.
+func (s *s3Service) readRangeWithCache(ctx context.Context, bucket, key string, meta s3ObjectMeta, start, end int64) ([]byte, error) {
+	if start < 0 {
+		start = 0
+	}
+	if end > meta.Size {
+		end = meta.Size
+	}
+	if start >= end {
+		return []byte{}, nil
+	}
+	out := make([]byte, end-start)
+	pos := start
+	for pos < end {
+		idx := pos / s3RangeBlockSize
+		blockStart := idx * s3RangeBlockSize
+		blockLen := s3BlockLength(meta.Size, blockStart)
+		blockEnd := blockStart + blockLen
+		if entry, hit := s.files.Get(s3BlockCacheKey(bucket, key, meta, blockStart)); hit && int64(len(entry.data)) == blockLen {
+			segEnd := end
+			if segEnd > blockEnd {
+				segEnd = blockEnd
+			}
+			copy(out[pos-start:segEnd-start], entry.data[pos-blockStart:segEnd-blockStart])
+			pos = segEnd
+			continue
+		}
+		fetchStart := pos
+		fetchEnd := pos
+		for fetchEnd < end {
+			bIdx := fetchEnd / s3RangeBlockSize
+			bStart := bIdx * s3RangeBlockSize
+			bLen := s3BlockLength(meta.Size, bStart)
+			bEnd := bStart + bLen
+			if fetchEnd != fetchStart && fetchEnd == bStart {
+				if entry, hit := s.files.Get(s3BlockCacheKey(bucket, key, meta, bStart)); hit && int64(len(entry.data)) == bLen {
+					break
+				}
+			}
+			if bEnd > end {
+				fetchEnd = end
+				break
+			}
+			fetchEnd = bEnd
+		}
+		data, err := s.readRangeBytes(ctx, bucket, key, fetchStart, fetchEnd-fetchStart)
+		if err != nil {
+			return nil, err
+		}
+		copy(out[fetchStart-start:fetchEnd-start], data)
+		s.cacheRangeBlocks(bucket, key, meta, fetchStart, data)
+		pos = fetchEnd
+	}
+	return out, nil
+}
+
 type s3ParallelChunk struct {
 	start int64
 	data  []byte
 }
 
+type s3ParallelJob struct {
+	start int64
+	end   int64
+}
+
 // s3ParallelRangeReader streams a contiguous byte range using multiple
-// concurrent Range GETs in order. It bounds both in-flight requests and
-// out-of-order buffered chunks to workers, so memory stays around
-// workers*chunkSize (16 MiB by default) while a large file streams.
+// concurrent Range GETs in order. Chunks are aligned to 4 MiB boundaries so
+// every fetched chunk fills complete cache blocks and later overlapping reads
+// reuse them. It bounds both in-flight requests and out-of-order buffered
+// chunks to workers, so memory stays around workers*chunkSize (16 MiB).
 type s3ParallelRangeReader struct {
 	ctx       context.Context
 	cancel    context.CancelFunc
 	end       int64
 	nextRead  int64
-	chunkSize int64
 	results   chan s3ParallelChunk
 	errCh     chan error
 	pending   map[int64][]byte
@@ -770,24 +782,19 @@ func newS3ParallelRangeReader(ctx context.Context, svc *s3Service, bucket, key s
 	rctx, cancel := context.WithCancel(ctx)
 	r := &s3ParallelRangeReader{
 		ctx: rctx, cancel: cancel,
-		end:       start + span,
-		nextRead:  start,
-		chunkSize: s3ParallelRangeChunkSize,
-		results:   make(chan s3ParallelChunk, s3ParallelRangeWorkers),
-		errCh:     make(chan error, 1),
-		pending:   make(map[int64][]byte),
+		end:      start + span,
+		nextRead: start,
+		results:  make(chan s3ParallelChunk, s3ParallelRangeWorkers),
+		errCh:    make(chan error, 1),
+		pending:  make(map[int64][]byte),
 	}
-	jobs := make(chan int64)
+	jobs := make(chan s3ParallelJob)
 	for i := 0; i < s3ParallelRangeWorkers; i++ {
 		r.wg.Add(1)
 		go func() {
 			defer r.wg.Done()
-			for off := range jobs {
-				n := r.chunkSize
-				if off+n > r.end {
-					n = r.end - off
-				}
-				data, err := svc.readRangeBytes(rctx, bucket, key, off, n)
+			for job := range jobs {
+				data, err := svc.readRangeWithCache(rctx, bucket, key, meta, job.start, job.end)
 				if err != nil {
 					select {
 					case r.errCh <- err:
@@ -796,9 +803,8 @@ func newS3ParallelRangeReader(ctx context.Context, svc *s3Service, bucket, key s
 					cancel()
 					return
 				}
-				svc.cacheRangeBlocks(bucket, key, meta, off, data)
 				select {
-				case r.results <- s3ParallelChunk{start: off, data: data}:
+				case r.results <- s3ParallelChunk{start: job.start, data: data}:
 				case <-rctx.Done():
 					return
 				}
@@ -809,12 +815,17 @@ func newS3ParallelRangeReader(ctx context.Context, svc *s3Service, bucket, key s
 	go func() {
 		defer r.wg.Done()
 		defer close(jobs)
-		for off := start; off < r.end; off += s3ParallelRangeChunkSize {
+		for off := start; off < r.end; {
+			next := (off/s3ParallelRangeChunkSize + 1) * s3ParallelRangeChunkSize
+			if next <= off || next > r.end {
+				next = r.end
+			}
 			select {
-			case jobs <- off:
+			case jobs <- s3ParallelJob{start: off, end: next}:
 			case <-rctx.Done():
 				return
 			}
+			off = next
 		}
 	}()
 	return r

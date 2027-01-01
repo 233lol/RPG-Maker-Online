@@ -464,6 +464,73 @@ func TestS3ParallelRangePrefetchForLargeObjects(t *testing.T) {
 	}
 }
 
+func TestS3MixedRangeCacheAndPrefetch(t *testing.T) {
+	fake, srv := newFakeS3(t, "mixed-bucket")
+	cfg := Config{
+		S3Endpoint: srv.URL, S3Region: "garage", S3Bucket: "mixed-bucket", S3Prefix: "rmo/mix",
+		S3AccessKey: "test-access", S3SecretKey: "test-secret", S3PathStyle: true,
+		S3CacheMB: 32, S3CacheEntryMB: 1, S3CacheTTLMinutes: 5,
+	}
+	svc, err := newS3Service(cfg)
+	if err != nil {
+		t.Fatal(err)
+	}
+	fs := newS3GameFS(svc, "mixed-bucket", "rmo/mix", "")
+	ctx := context.Background()
+	key := "rmo/mix/audio/mixed.bin"
+	content := make([]byte, 10<<20)
+	for i := range content {
+		content[i] = byte(i*17 + i>>9)
+	}
+	fake.put(key, content)
+	meta, err := fs.readMeta(ctx, "audio/mixed.bin")
+	if err != nil {
+		t.Fatal(err)
+	}
+	// Seed block 2 so a range covering blocks 1..3 is a mixed cache hit.
+	block2Start := int64(2 * s3RangeBlockSize)
+	svc.files.Put(s3BlockCacheKey("mixed-bucket", key, meta, block2Start),
+		s3CachedFile{data: append([]byte(nil), content[block2Start:block2Start+s3RangeBlockSize]...)}, s3RangeBlockSize)
+	readRange := func(start, length int64) []byte {
+		t.Helper()
+		rc, _, err := fs.Open(ctx, "audio/mixed.bin", start, length)
+		if err != nil {
+			t.Fatalf("open start=%d len=%d: %v", start, length, err)
+		}
+		data, err := io.ReadAll(rc)
+		closeErr := rc.Close()
+		if err != nil || closeErr != nil {
+			t.Fatalf("read start=%d len=%d: err=%v close=%v", start, length, err, closeErr)
+		}
+		return data
+	}
+	got := readRange(1<<20, 3<<20)
+	if !bytes.Equal(got, content[1<<20:4<<20]) {
+		t.Fatalf("mixed range data mismatch len=%d", len(got))
+	}
+	// Only the two missing blocks are fetched; the cached middle block is reused.
+	if gets := fake.keyMethodCount(key, http.MethodGet); gets != 2 {
+		t.Fatalf("mixed range issued %d GETs, want 2 missing blocks", gets)
+	}
+	// The fetched missing blocks are now cached too, so a repeat is fully local.
+	got = readRange(1<<20, 3<<20)
+	if !bytes.Equal(got, content[1<<20:4<<20]) {
+		t.Fatalf("repeat mixed range data mismatch")
+	}
+	if gets := fake.keyMethodCount(key, http.MethodGet); gets != 2 {
+		t.Fatalf("repeat mixed range hit S3: gets=%d want 2", gets)
+	}
+	// A cold non-aligned large range also prefetches aligned chunks and caches
+	// complete blocks along its path.
+	got = readRange(5<<20, 4<<20)
+	if !bytes.Equal(got, content[5<<20:9<<20]) {
+		t.Fatalf("cold non-aligned range data mismatch")
+	}
+	if gets := fake.keyMethodCount(key, http.MethodGet); gets != 4 {
+		t.Fatalf("cold non-aligned range gets=%d, want 2 more (4 total)", gets)
+	}
+}
+
 func TestS3LargeObjectRangeBlocksAreCached(t *testing.T) {
 	fake, srv := newFakeS3(t, "block-bucket")
 	cfg := Config{
