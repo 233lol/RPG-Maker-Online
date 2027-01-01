@@ -32,10 +32,70 @@ type remotePackSink interface {
 	PackPath() string
 }
 
+// remotePackSinkBufferSize batches the many small writes produced by
+// io.Copy/stream readers before hitting the delivery writer. Network targets
+// (SMB in particular) issue one synchronous round trip per Write, so writing
+// 32 KiB chunks directly cuts throughput by several times.
+const remotePackSinkBufferSize = 1 << 20
+
+type packSinkBuffer struct {
+	dst io.Writer
+	buf []byte
+}
+
+func (b *packSinkBuffer) write(p []byte) (int, error) {
+	total := 0
+	for len(p) > 0 {
+		if len(b.buf) == 0 && len(p) >= remotePackSinkBufferSize {
+			n, err := b.dst.Write(p)
+			total += n
+			if err != nil {
+				return total, err
+			}
+			if n != len(p) {
+				return total, io.ErrShortWrite
+			}
+			p = p[n:]
+			continue
+		}
+		if b.buf == nil {
+			b.buf = make([]byte, 0, remotePackSinkBufferSize)
+		}
+		space := remotePackSinkBufferSize - len(b.buf)
+		take := len(p)
+		if take > space {
+			take = space
+		}
+		b.buf = append(b.buf, p[:take]...)
+		total += take
+		p = p[take:]
+		if len(b.buf) >= remotePackSinkBufferSize {
+			if err := b.flush(); err != nil {
+				return total, err
+			}
+		}
+	}
+	return total, nil
+}
+
+func (b *packSinkBuffer) flush() error {
+	if len(b.buf) == 0 {
+		return nil
+	}
+	data := b.buf
+	b.buf = b.buf[:0]
+	n, err := b.dst.Write(data)
+	if err == nil && n != len(data) {
+		err = io.ErrShortWrite
+	}
+	return err
+}
+
 type localPackSink struct {
 	tmpPath   string
 	finalPath string
 	f         *os.File
+	out       packSinkBuffer
 	written   int64
 	closed    bool
 	committed bool
@@ -50,11 +110,13 @@ func newLocalPackSink(finalPath string) (*localPackSink, error) {
 	if err != nil {
 		return nil, err
 	}
-	return &localPackSink{tmpPath: f.Name(), finalPath: finalPath, f: f}, nil
+	s := &localPackSink{tmpPath: f.Name(), finalPath: finalPath, f: f}
+	s.out.dst = f
+	return s, nil
 }
 
 func (s *localPackSink) Write(p []byte) (int, error) {
-	n, err := s.f.Write(p)
+	n, err := s.out.write(p)
 	s.written += int64(n)
 	return n, err
 }
@@ -62,6 +124,9 @@ func (s *localPackSink) Write(p []byte) (int, error) {
 func (s *localPackSink) PatchHeader(header []byte) error {
 	if len(header) != packHeaderSize {
 		return fmt.Errorf("压缩包文件头长度无效（%d）", len(header))
+	}
+	if err := s.out.flush(); err != nil {
+		return err
 	}
 	if _, err := s.f.WriteAt(header, 0); err != nil {
 		return err
@@ -79,6 +144,9 @@ func (s *localPackSink) PatchHeader(header []byte) error {
 func (s *localPackSink) Finalize() error {
 	if s.closed {
 		return nil
+	}
+	if err := s.out.flush(); err != nil {
+		return err
 	}
 	if err := s.f.Sync(); err != nil {
 		return err
@@ -119,6 +187,7 @@ type smbPackSink struct {
 	tmpKey    string
 	finalKey  string
 	out       *smbOutputFile
+	buf       packSinkBuffer
 	written   int64
 	closed    bool
 	committed bool
@@ -130,11 +199,13 @@ func newSMBPackSink(ctx context.Context, delivery *packDelivery) (*smbPackSink, 
 	if err != nil {
 		return nil, err
 	}
-	return &smbPackSink{svc: delivery.smb.svc, tmpKey: tmpKey, finalKey: delivery.smbKey, out: out}, nil
+	s := &smbPackSink{svc: delivery.smb.svc, tmpKey: tmpKey, finalKey: delivery.smbKey, out: out}
+	s.buf.dst = out
+	return s, nil
 }
 
 func (s *smbPackSink) Write(p []byte) (int, error) {
-	n, err := s.out.Write(p)
+	n, err := s.buf.write(p)
 	s.written += int64(n)
 	return n, err
 }
@@ -142,6 +213,9 @@ func (s *smbPackSink) Write(p []byte) (int, error) {
 func (s *smbPackSink) PatchHeader(header []byte) error {
 	if len(header) != packHeaderSize {
 		return fmt.Errorf("压缩包文件头长度无效（%d）", len(header))
+	}
+	if err := s.buf.flush(); err != nil {
+		return err
 	}
 	if _, err := s.out.WriteAt(header, 0); err != nil {
 		return err
@@ -159,6 +233,9 @@ func (s *smbPackSink) PatchHeader(header []byte) error {
 func (s *smbPackSink) Finalize() error {
 	if s.closed {
 		return nil
+	}
+	if err := s.buf.flush(); err != nil {
+		return err
 	}
 	if err := s.out.Sync(); err != nil {
 		return err
