@@ -11,6 +11,7 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/klauspost/compress/zstd"
 )
@@ -100,10 +101,10 @@ func TestS3PackIndexPrefixCoversDictionary(t *testing.T) {
 	if heads := fake.keyMethodCount(key, http.MethodHead); heads != 0 {
 		t.Fatalf("index load issued %d HEAD requests, want 0", heads)
 	}
-	// One prefix GET covers header + dictionary; one index chunk GET follows
+	// One prefix GET covers header + dictionary; one combined index GET follows
 	// because the index sits past the prefix in this pack.
 	if gets := fake.keyMethodCount(key, http.MethodGet); gets != 2 {
-		t.Fatalf("initial load GET requests = %d, want 2 (prefix + index chunk)", gets)
+		t.Fatalf("initial load GET requests = %d, want 2 (prefix + combined index)", gets)
 	}
 	want, err := os.ReadFile(filepath.Join(dir, "www/data/Map000.json"))
 	if err != nil {
@@ -112,6 +113,58 @@ func TestS3PackIndexPrefixCoversDictionary(t *testing.T) {
 	got, err := gfs.ReadFile(ctx, "www/data/Map000.json", 1<<20)
 	if err != nil || !bytes.Equal(got, want) {
 		t.Fatalf("ReadFile Map000 len=%d err=%v", len(got), err)
+	}
+}
+
+func TestS3PackIndexSingleRangeFetch(t *testing.T) {
+	pack := filepath.Join(t.TempDir(), "many.rmopk")
+	w, err := newPackWriter(pack, packWriteOptions{Compress: "none"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	const count = 20000
+	content := []byte("{}")
+	for i := 0; i < count; i++ {
+		name := fmt.Sprintf("www/data/entries/item-%05d-with-a-reasonably-long-entry-name-for-index-chunking.json", i)
+		if err := w.Add(name, time.Unix(1700000000, 0), int64(len(content)), bytes.NewReader(content)); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := w.Close(); err != nil {
+		t.Fatal(err)
+	}
+	raw, err := os.ReadFile(pack)
+	if err != nil {
+		t.Fatal(err)
+	}
+	header, err := parsePackHeader(raw[:packHeaderSize])
+	if err != nil {
+		t.Fatal(err)
+	}
+	if header.IndexSize <= packIndexChunkSize {
+		t.Fatalf("test pack stored index = %d bytes, want > chunk size %d", header.IndexSize, packIndexChunkSize)
+	}
+	fake, srv := newFakeS3(t, "bucket")
+	const key = "many.rmopk"
+	fake.put(key, raw)
+	cfg := Config{
+		S3Endpoint: srv.URL, S3Region: "garage", S3Bucket: "bucket",
+		S3AccessKey: "test-access", S3SecretKey: "test-secret", S3PathStyle: true,
+		S3CacheMB: 8, S3CacheEntryMB: 1, S3CacheTTLMinutes: 5,
+	}
+	svc, err := newS3Service(cfg)
+	if err != nil {
+		t.Fatal(err)
+	}
+	idx, err := loadPackIndex(context.Background(), newS3PackSource(svc, "bucket", key), nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(idx.Entries) != count {
+		t.Fatalf("entries = %d, want %d", len(idx.Entries), count)
+	}
+	if gets := fake.keyMethodCount(key, http.MethodGet); gets != 2 {
+		t.Fatalf("S3 index load GETs = %d, want 2 (prefix + single combined index range)", gets)
 	}
 }
 

@@ -580,11 +580,99 @@ func loadPackIndexUncachedS3WithETag(ctx context.Context, src *s3PackSource) (*p
 	if err != nil {
 		return nil, "", err
 	}
-	idx, err := loadPackIndexFromHeaderPrefix(ctx, src, header, prefix)
+	idx, err := loadPackIndexFromHeaderS3(ctx, src, header, prefix)
 	if err != nil {
 		return nil, "", err
 	}
 	return idx, etag, nil
+}
+
+// loadPackIndexFromHeaderS3 loads the remaining dictionary bytes (if the
+// prefix probe did not cover the whole dictionary) and the index together.
+// The index is fetched as a single range instead of 1 MiB chunk requests, and
+// any separate dictionary remainder download runs in parallel with it, cutting
+// cold-start round trips and request count.
+func loadPackIndexFromHeaderS3(ctx context.Context, src *s3PackSource, header packHeader, prefix []byte) (*packIndex, error) {
+	prefixLen := int64(len(prefix))
+	dictStart := int64(packHeaderSize)
+	dictEnd := dictStart + int64(header.DictSize)
+	var dictPrefix []byte
+	var dictFetchOff, dictFetchLen int64
+	if header.DictSize > 0 {
+		haveEnd := prefixLen
+		if haveEnd > dictEnd {
+			haveEnd = dictEnd
+		}
+		if haveEnd > dictStart {
+			dictPrefix = prefix[dictStart:haveEnd]
+		}
+		if haveEnd < dictEnd {
+			dictFetchOff = haveEnd
+			dictFetchLen = dictEnd - haveEnd
+		}
+	}
+	idxStart := header.IndexOffset
+	idxEnd := idxStart + header.IndexSize
+	var idxPrefix []byte
+	var idxFetchOff, idxFetchLen int64
+	if prefixLen > idxStart {
+		haveEnd := prefixLen
+		if haveEnd > idxEnd {
+			haveEnd = idxEnd
+		}
+		if haveEnd > idxStart {
+			idxPrefix = prefix[idxStart:haveEnd]
+		}
+		idxFetchOff = haveEnd
+		idxFetchLen = idxEnd - haveEnd
+	} else {
+		idxFetchOff = idxStart
+		idxFetchLen = header.IndexSize
+	}
+	if idxFetchLen > packS3IndexSingleFetchMax {
+		// Very large indexes keep the bounded streaming chunk path.
+		return loadPackIndexFromHeaderPrefix(ctx, src, header, prefix)
+	}
+	var dictRest, idxRest []byte
+	var dictErr, idxErr error
+	var wg sync.WaitGroup
+	if dictFetchLen > 0 {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			dictRest, dictErr = readPackRange(ctx, src, dictFetchOff, dictFetchLen)
+		}()
+	}
+	if idxFetchLen > 0 {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			idxRest, idxErr = readPackRange(ctx, src, idxFetchOff, idxFetchLen)
+		}()
+	}
+	wg.Wait()
+	if dictErr != nil {
+		return nil, dictErr
+	}
+	if idxErr != nil {
+		return nil, idxErr
+	}
+	var dict []byte
+	if header.DictSize > 0 {
+		dict = make([]byte, 0, int(header.DictSize))
+		dict = append(dict, dictPrefix...)
+		dict = append(dict, dictRest...)
+		if crc32.ChecksumIEEE(dict) != header.DictCRC {
+			return nil, errPackCorrupt
+		}
+	}
+	idxBytes := make([]byte, 0, int(header.IndexSize))
+	idxBytes = append(idxBytes, idxPrefix...)
+	idxBytes = append(idxBytes, idxRest...)
+	if int64(len(idxBytes)) != header.IndexSize {
+		return nil, errPackCorrupt
+	}
+	return parsePackIndexStored(bytes.NewReader(idxBytes), header, dict)
 }
 
 func loadS3PackIndexVersioned(ctx context.Context, src *s3PackSource, cache *packRuntimeCache) (*packIndex, string, error) {
@@ -665,11 +753,17 @@ func loadPackIndex(ctx context.Context, src packSource, cache *packRuntimeCache)
 	return idx, err
 }
 
-const packS3IndexPrefixProbe = packHeaderSize + 64<<10
+const (
+	packS3IndexPrefixProbe    = packHeaderSize + 64<<10
+	packS3IndexSingleFetchMax = 16 << 20
+)
 
 func loadPackIndexUncached(ctx context.Context, src packSource) (*packIndex, error) {
-	switch src.(type) {
-	case *s3PackSource, *smbPackSource:
+	switch s := src.(type) {
+	case *s3PackSource:
+		idx, _, err := loadPackIndexUncachedS3WithETag(ctx, s)
+		return idx, err
+	case *smbPackSource:
 		prefix, err := readPackRangeUpTo(ctx, src, 0, packS3IndexPrefixProbe)
 		if err != nil {
 			return nil, err
@@ -699,7 +793,6 @@ func loadPackIndexFromHeader(ctx context.Context, src packSource, header packHea
 }
 
 func loadPackIndexFromHeaderPrefix(ctx context.Context, src packSource, header packHeader, prefix []byte) (*packIndex, error) {
-	dataStart := int64(packHeaderSize) + int64(header.DictSize)
 	var dict []byte
 	if header.DictSize > 0 {
 		dictStart := int64(packHeaderSize)
@@ -727,10 +820,6 @@ func loadPackIndexFromHeaderPrefix(ctx context.Context, src packSource, header p
 			return nil, errPackCorrupt
 		}
 	}
-	if header.Flags&packFlagIndexZstd == 0 && header.IndexRaw != header.IndexSize {
-		return nil, errPackCorrupt
-	}
-	storedHash := crc32.NewIEEE()
 	var chunk io.Reader
 	if int64(len(prefix)) > header.IndexOffset {
 		avail := int64(len(prefix)) - header.IndexOffset
@@ -747,6 +836,15 @@ func loadPackIndexFromHeaderPrefix(ctx context.Context, src packSource, header p
 	} else {
 		chunk = newPackChunkReader(ctx, src, header.IndexOffset, header.IndexSize)
 	}
+	return parsePackIndexStored(chunk, header, dict)
+}
+
+func parsePackIndexStored(chunk io.Reader, header packHeader, dict []byte) (*packIndex, error) {
+	if header.Flags&packFlagIndexZstd == 0 && header.IndexRaw != header.IndexSize {
+		return nil, errPackCorrupt
+	}
+	dataStart := int64(packHeaderSize) + int64(header.DictSize)
+	storedHash := crc32.NewIEEE()
 	stored := &countingReader{r: io.TeeReader(chunk, storedHash)}
 	var dec *zstd.Decoder
 	var stream io.Reader = stored
