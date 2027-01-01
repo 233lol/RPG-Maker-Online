@@ -365,6 +365,7 @@ export class PrefsPanel {
       if ((id as string) in keys) gkeys[id] = (keys as any)[id];
       if (p.gamepadKeys && typeof p.gamepadKeys[id] === "number") gkeys[id] = p.gamepadKeys[id]!;
     }
+    const initialGkeys: Record<GamepadAction, number> = { ...gkeys };
     // Installed PWAs launched in display-mode: fullscreen are already
     // immersive; requesting DOM fullscreen there would trigger the browser's
     // native fullscreen toast/UI again, so hide the in-game fullscreen toggle.
@@ -925,7 +926,12 @@ export class PrefsPanel {
       modal.querySelectorAll<HTMLSelectElement>("select[data-gkey]").forEach((s) => {
         const id = s.dataset.gkey as GamepadAction;
         const v = Number(s.value);
-        if (id && v > 0) nextGamepadKeys[id] = v;
+        if (!id || !(v > 0)) return;
+        // Only persist gamepad actions the user actually changed (or that
+        // already had an explicit override) so untouched actions keep
+        // inheriting touch keys and future default fixes.
+        const wasExplicit = !!(p.gamepadKeys && typeof p.gamepadKeys[id] === "number" && p.gamepadKeys[id] === v);
+        if (v !== initialGkeys[id] || wasExplicit) nextGamepadKeys[id] = v;
       });
       const nextButtonSizes: Partial<Record<TouchButtonId, TouchButtonSize>> = {};
       modal.querySelectorAll<HTMLSelectElement>("select[data-btnsize]").forEach((s) => {

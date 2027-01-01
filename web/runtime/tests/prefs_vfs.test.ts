@@ -1,6 +1,14 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { DEFAULT_KEYS, DEFAULT_GAMEPAD_KEYS, PrefsStore, normalizePrefs, parsePreset, serializePreset } from "../src/prefs.ts";
+import {
+  DEFAULT_KEYS,
+  DEFAULT_GAMEPAD_KEYS,
+  PrefsStore,
+  hasLegacyPrefsPoison,
+  normalizePrefs,
+  parsePreset,
+  serializePreset,
+} from "../src/prefs.ts";
 import { VirtualFS } from "../src/vfs.ts";
 import { KEY_INFO, KEY_OPTIONS, dispatchKey } from "../src/input.ts";
 import { GAMEPAD_BUTTONS, GamepadController, deadzoneFor, gamepadKeyMap } from "../src/gamepad.ts";
@@ -61,6 +69,45 @@ test("normalizePrefs rejects malformed input and restores defaults", () => {
   assert.deepEqual(normalizePrefs({ touch: "maybe", layout: "right", keys: [] }), {});
   assert.equal(DEFAULT_KEYS.up, 38);
   assert.equal(DEFAULT_KEYS.a, 90);
+});
+
+test("normalizePrefs drops legacy all-Z mappings without touching valid custom keys", () => {
+  const legacy = {
+    keys: { up: 90, down: 90, left: 90, right: 90, a: 90, b: 88, menu: 27, fast: 16 },
+    gamepadKeys: {
+      a: 90,
+      b: 88,
+      fast: 16,
+      menu: 27,
+      up: 90,
+      down: 90,
+      left: 90,
+      right: 90,
+      shoulderL: 90,
+      shoulderR: 90,
+      triggerL: 90,
+      triggerR: 90,
+      back: 27,
+      stickL: 90,
+      stickR: 90,
+    },
+  };
+  assert.equal(hasLegacyPrefsPoison(legacy), true);
+  assert.deepEqual(normalizePrefs(legacy), {
+    keys: { a: 90, b: 88, menu: 27, fast: 16 },
+    gamepadKeys: { a: 90, b: 88, fast: 16, menu: 27, back: 27 },
+  });
+  const custom = {
+    keys: { up: 87, down: 83, left: 65, right: 68, a: 67 },
+    gamepadKeys: { up: 87, shoulderL: 81 },
+  };
+  assert.equal(hasLegacyPrefsPoison(custom), false);
+  assert.deepEqual(normalizePrefs(custom), custom);
+  // Only the full legacy shotgun pattern is treated as poisoned, not a user
+  // who deliberately bound one or two gamepad actions to Z.
+  const partial = { gamepadKeys: { up: 90, down: 90, left: 90, right: 90, shoulderL: 81 } };
+  assert.equal(hasLegacyPrefsPoison(partial), false);
+  assert.deepEqual(normalizePrefs(partial), partial);
 });
 
 test("runtime control presets serialize and parse safely", () => {
@@ -181,6 +228,62 @@ test("PrefsStore merges global defaults and can save or reset them", async () =>
     // Without saved global defaults the reset action reports false.
     const empty = new PrefsStore("/_rmo/api", {}, 0, {}, 0);
     assert.equal(empty.resetToGlobalDefaults(), false);
+  } finally {
+    if (prevWindow === undefined) delete (globalThis as any).window;
+    else (globalThis as any).window = prevWindow;
+    if (prevFetch === undefined) delete (globalThis as any).fetch;
+    else (globalThis as any).fetch = prevFetch;
+    if (prevLS === undefined) delete (globalThis as any).localStorage;
+    else (globalThis as any).localStorage = prevLS;
+  }
+});
+
+test("PrefsStore repairs legacy all-Z prefs on load and pushes the clean copy", async () => {
+  const prevWindow = (globalThis as any).window;
+  const prevFetch = (globalThis as any).fetch;
+  const prevLS = (globalThis as any).localStorage;
+  const mem = new Map<string, string>();
+  (globalThis as any).window = { addEventListener() {} };
+  (globalThis as any).localStorage = {
+    getItem: (k: string) => (mem.has(k) ? mem.get(k)! : null),
+    setItem: (k: string, v: string) => void mem.set(k, String(v)),
+    removeItem: (k: string) => void mem.delete(k),
+    clear: () => mem.clear(),
+  };
+  const calls: any[] = [];
+  (globalThis as any).fetch = async (url: string, init?: any) => {
+    calls.push({ url, body: init?.body ? JSON.parse(init.body) : null });
+    return { ok: true, status: 200, json: async () => ({ version: 9 }) };
+  };
+  try {
+    const poisoned = {
+      layout: "left",
+      keys: { up: 90, down: 90, left: 90, right: 90, a: 90, b: 88 },
+      gamepadKeys: {
+        a: 90,
+        b: 88,
+        up: 90,
+        down: 90,
+        left: 90,
+        right: 90,
+        shoulderL: 90,
+        shoulderR: 90,
+        triggerL: 90,
+        triggerR: 90,
+        stickL: 90,
+        stickR: 90,
+      },
+    };
+    const store = new PrefsStore("/_rmo/api", poisoned, 4, {}, 0);
+    assert.equal(store.prefs.layout, "left");
+    assert.deepEqual(store.prefs.keys, { a: 90, b: 88 });
+    assert.deepEqual(store.prefs.gamepadKeys, { a: 90, b: 88 });
+    await new Promise((r) => setTimeout(r, 0));
+    assert.equal(calls.length, 1);
+    assert.deepEqual(calls[0].body.prefs.keys, { a: 90, b: 88 });
+    assert.equal(calls[0].body.prefs.gamepadKeys.up, undefined);
+    assert.equal(calls[0].body.prefs.gamepadKeys.shoulderL, undefined);
+    assert.equal(JSON.parse(mem.get("__rmo_runtime_prefs__") || "{}").keys.up, undefined);
   } finally {
     if (prevWindow === undefined) delete (globalThis as any).window;
     else (globalThis as any).window = prevWindow;

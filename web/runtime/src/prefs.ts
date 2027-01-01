@@ -99,6 +99,51 @@ export const DEFAULT_GAMEPAD_KEYS: Record<GamepadAction, number> = {
 const LOCAL_KEY = "__rmo_runtime_prefs__";
 const DIRTY_KEY = "__rmo_runtime_prefs_dirty__";
 
+// Older builds rendered default arrow/PageUp/PageDown mappings as the first
+// select option (Z / 90) because those codes were missing from KEY_OPTIONS.
+// Saving any setting then persisted all of them as 90, making every gamepad
+// button trigger Z. Detect and drop that poisoned legacy mapping on load.
+const LEGACY_POISONED_DIRECTIONS = ["up", "down", "left", "right"] as const;
+const LEGACY_POISONED_GAMEPAD_ACTIONS: GamepadAction[] = [
+  "up",
+  "down",
+  "left",
+  "right",
+  "shoulderL",
+  "shoulderR",
+  "triggerL",
+  "triggerR",
+  "stickL",
+  "stickR",
+];
+
+function hasLegacyPoisonedDirections(value: any): boolean {
+  return (
+    !!value &&
+    typeof value === "object" &&
+    Number(value.up) === 90 &&
+    Number(value.down) === 90 &&
+    Number(value.left) === 90 &&
+    Number(value.right) === 90
+  );
+}
+
+function hasLegacyPoisonedGamepadKeys(value: any): boolean {
+  return (
+    hasLegacyPoisonedDirections(value) &&
+    Number(value.shoulderL) === 90 &&
+    Number(value.shoulderR) === 90 &&
+    Number(value.triggerL) === 90 &&
+    Number(value.triggerR) === 90 &&
+    Number(value.stickL) === 90 &&
+    Number(value.stickR) === 90
+  );
+}
+
+export function hasLegacyPrefsPoison(input: any): boolean {
+  return !!input && typeof input === "object" && (hasLegacyPoisonedDirections(input.keys) || hasLegacyPoisonedGamepadKeys(input.gamepadKeys));
+}
+
 function readDirtyFlag(): boolean {
   try {
     return typeof localStorage !== "undefined" && localStorage.getItem(DIRTY_KEY) === "1";
@@ -189,16 +234,20 @@ export function normalizePrefs(input: any): RuntimePrefs {
     if (extras.length) out.extraKeys = extras;
   }
   if (raw.keys && typeof raw.keys === "object") {
+    const poisonedDirections = hasLegacyPoisonedDirections(raw.keys);
     const keys: Partial<Record<TouchButtonId, number>> = {};
     for (const id of Object.keys(DEFAULT_KEYS) as TouchButtonId[]) {
+      if (poisonedDirections && (LEGACY_POISONED_DIRECTIONS as readonly string[]).includes(id)) continue;
       const v = Number(raw.keys[id]);
       if (Number.isInteger(v) && v > 0 && v < 256) keys[id] = v;
     }
     if (Object.keys(keys).length) out.keys = keys;
   }
   if (raw.gamepadKeys && typeof raw.gamepadKeys === "object") {
+    const poisonedGamepad = hasLegacyPoisonedGamepadKeys(raw.gamepadKeys);
     const gkeys: Partial<Record<GamepadAction, number>> = {};
     for (const id of Object.keys(DEFAULT_GAMEPAD_KEYS) as GamepadAction[]) {
+      if (poisonedGamepad && LEGACY_POISONED_GAMEPAD_ACTIONS.includes(id)) continue;
       const v = Number(raw.gamepadKeys[id]);
       if (Number.isInteger(v) && v > 0 && v < 256) gkeys[id] = v;
     }
@@ -291,10 +340,11 @@ export class PrefsStore {
     this.apiBase = apiBase;
     this.version = bootVersion || 0;
     this.globalVersion = bootGlobalVersion || 0;
+    const gameRaw = bootPrefs && typeof bootPrefs === "object" ? bootPrefs : {};
+    const gamePoisoned = hasLegacyPrefsPoison(gameRaw) || hasLegacyPrefsPoison(bootGamePrefs);
     this.gameDefaults = normalizePrefs(bootGamePrefs);
     this.globalPrefs = normalizePrefs(bootGlobalPrefs);
     const base = { ...this.gameDefaults, ...this.globalPrefs };
-    const gameRaw = bootPrefs && typeof bootPrefs === "object" ? bootPrefs : {};
     let local: any = null;
     const hasPendingLocal = this.version > 0 ? readDirtyFlag() : true;
     if (hasPendingLocal) {
@@ -305,12 +355,19 @@ export class PrefsStore {
         /* ignore */
       }
     }
-    if (this.version > 0 && !local) {
+    const localPoisoned = hasLegacyPrefsPoison(local);
+    if (this.version > 0 && !local && !gamePoisoned) {
       this.prefs = normalizePrefs({ ...base, ...gameRaw });
     } else {
       this.prefs = normalizePrefs(local ? { ...base, ...local } : { ...base, ...gameRaw });
-      // Adopt unsent local prefs from a previous session / first boot.
-      if (local) {
+      // Adopt unsent local prefs from a previous session / first boot, or
+      // persist repaired prefs so the legacy all-Z mapping is removed remotely.
+      if (local || gamePoisoned || localPoisoned) {
+        try {
+          localStorage.setItem(LOCAL_KEY, JSON.stringify(this.prefs));
+        } catch {
+          /* ignore */
+        }
         this.dirty = true;
         writeDirtyFlag();
         void this.push();
