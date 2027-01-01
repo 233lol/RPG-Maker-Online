@@ -10,6 +10,7 @@ import (
 	"os"
 	"path"
 	"path/filepath"
+	"sync"
 	"time"
 
 	"rpgmaker-online/internal/nodeproto"
@@ -37,6 +38,21 @@ type remotePackSink interface {
 // (SMB in particular) issue one synchronous round trip per Write, so writing
 // 32 KiB chunks directly cuts throughput by several times.
 const remotePackSinkBufferSize = 1 << 20
+
+const remotePackStreamCopyBufferSize = 256 << 10
+
+var remotePackStreamCopyPool = sync.Pool{
+	New: func() any {
+		b := make([]byte, remotePackStreamCopyBufferSize)
+		return &b
+	},
+}
+
+func copyRemotePackStream(dst io.Writer, src io.Reader) (int64, error) {
+	buf := remotePackStreamCopyPool.Get().(*[]byte)
+	defer remotePackStreamCopyPool.Put(buf)
+	return io.CopyBuffer(dst, src, *buf)
+}
 
 type packSinkBuffer struct {
 	dst io.Writer
@@ -639,7 +655,7 @@ func (a *App) runRemoteStreamPack(ctx context.Context, job *packJob, client node
 			}
 		}
 	}()
-	_, copyErr := io.Copy(sink, rc)
+	_, copyErr := copyRemotePackStream(sink, rc)
 	_ = rc.Close()
 	close(stopPoll)
 	st, waitErr := waitJobDone()
@@ -734,7 +750,7 @@ func (a *App) runRemoteCachedPack(ctx context.Context, g Game, job *packJob, cli
 		if err != nil {
 			return nodeproto.PackJob{}, fmt.Errorf("下载存储节点打包缓存失败：%w", err)
 		}
-		_, copyErr := io.Copy(sink, rc)
+		_, copyErr := copyRemotePackStream(sink, rc)
 		_ = rc.Close()
 		if copyErr != nil {
 			return nodeproto.PackJob{}, fmt.Errorf("下载存储节点打包缓存失败：%w", copyErr)

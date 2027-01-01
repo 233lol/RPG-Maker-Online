@@ -15,7 +15,31 @@ import (
 	"rpgmaker-online/internal/packfmt"
 )
 
-const nodeStreamQueueMaxBytes = 1 << 20
+const nodeStreamQueueMaxBytes = 2 << 20
+
+const nodePackChunkSize = 64 << 10
+
+var nodePackChunkPool = sync.Pool{
+	New: func() any {
+		b := make([]byte, 0, nodePackChunkSize)
+		return &b
+	},
+}
+
+type packChunk struct {
+	data []byte
+	buf  *[]byte
+}
+
+func releasePackChunk(c *packChunk) {
+	if c == nil || c.buf == nil {
+		return
+	}
+	*c.buf = (*c.buf)[:0]
+	nodePackChunkPool.Put(c.buf)
+	c.buf = nil
+	c.data = nil
+}
 
 // packChunkQueue is a bounded byte queue connecting the streaming pack writer
 // to the transport reader. Write blocks when the unread buffer is full, giving
@@ -23,7 +47,7 @@ const nodeStreamQueueMaxBytes = 1 << 20
 type packChunkQueue struct {
 	mu       sync.Mutex
 	cond     *sync.Cond
-	chunks   [][]byte
+	chunks   []packChunk
 	buffered int64
 	max      int64
 	closed   bool
@@ -40,8 +64,8 @@ func (q *packChunkQueue) Write(p []byte) (int, error) {
 	total := 0
 	for len(p) > 0 {
 		chunk := p
-		if len(chunk) > 64<<10 {
-			chunk = chunk[:64<<10]
+		if len(chunk) > nodePackChunkSize {
+			chunk = chunk[:nodePackChunkSize]
 		}
 		q.mu.Lock()
 		for !q.closed && q.buffered >= q.max {
@@ -51,7 +75,10 @@ func (q *packChunkQueue) Write(p []byte) (int, error) {
 			q.mu.Unlock()
 			return total, io.ErrClosedPipe
 		}
-		q.chunks = append(q.chunks, append([]byte(nil), chunk...))
+		buf := nodePackChunkPool.Get().(*[]byte)
+		data := append((*buf)[:0], chunk...)
+		*buf = data
+		q.chunks = append(q.chunks, packChunk{data: data, buf: buf})
 		q.buffered += int64(len(chunk))
 		q.cond.Broadcast()
 		q.mu.Unlock()
@@ -73,12 +100,13 @@ func (q *packChunkQueue) Read(p []byte) (int, error) {
 		}
 		q.cond.Wait()
 	}
-	chunk := q.chunks[0]
-	n := copy(p, chunk)
-	if n == len(chunk) {
+	chunk := &q.chunks[0]
+	n := copy(p, chunk.data)
+	if n == len(chunk.data) {
 		q.chunks = q.chunks[1:]
+		releasePackChunk(chunk)
 	} else {
-		q.chunks[0] = chunk[n:]
+		chunk.data = chunk.data[n:]
 	}
 	q.buffered -= int64(n)
 	q.cond.Broadcast()
@@ -386,17 +414,17 @@ func (a *nodeAgent) runStreamPackJob(ctx context.Context, job *nodePackJob, srcA
 			job.finish("failed", rpcErrorFromAny(r))
 		}
 	}()
-	meta, ok := detectGameFS(ctx, newLocalGameFS(srcAbs, ""), filepath.Base(srcAbs))
-	if !ok {
-		job.finish("failed", errors.New("未检测到 RPG Maker MV / MZ 游戏"))
-		return
-	}
 	writeOpts := opts.Write
 	sampleDict := writeOpts.Compress != "none" && len(writeOpts.Dict) == 0
 	dummy := filepath.Join(a.cfg.CacheDir, ".stream-out-"+job.view.ID+".rmopk")
 	scan, err := scanPackDirectory(ctx, srcAbs, dummy, sampleDict, writeOpts.DictLevel)
 	if err != nil {
 		job.finish("failed", err)
+		return
+	}
+	meta, ok := detectGameFromPackScan(ctx, srcAbs, scan)
+	if !ok {
+		job.finish("failed", errors.New("未检测到 RPG Maker MV / MZ 游戏"))
 		return
 	}
 	if sampleDict {
@@ -549,4 +577,34 @@ func (a *nodeAgent) cleanupPackCache() {
 		}
 		total += f.size
 	}
+}
+
+// scanGameFS answers Stat probes from the entries collected by
+// scanPackDirectory, avoiding a second filesystem pass during node-side
+// streaming game detection. File reads still use the local filesystem.
+type scanGameFS struct {
+	*localGameFS
+	files map[string]gameFileInfo
+}
+
+func (s *scanGameFS) Stat(ctx context.Context, rel string) (gameFileInfo, error) {
+	clean, ok := cleanGameRel(rel)
+	if !ok || clean == "" {
+		return gameFileInfo{}, errGameFileNotFound
+	}
+	info, ok := s.files[clean]
+	if !ok {
+		return gameFileInfo{}, errGameFileNotFound
+	}
+	return info, nil
+}
+
+func detectGameFromPackScan(ctx context.Context, srcAbs string, scan *packDirScan) (scannedMeta, bool) {
+	files := make(map[string]gameFileInfo, len(scan.items))
+	for i := range scan.items {
+		it := scan.items[i]
+		files[it.entry] = gameFileInfo{Size: it.size, ModTime: it.modTime}
+	}
+	gfs := &scanGameFS{localGameFS: newLocalGameFS(srcAbs, ""), files: files}
+	return detectGameFS(ctx, gfs, filepath.Base(srcAbs))
 }
