@@ -57,7 +57,7 @@ func normalizeGameDefaultPrefs(input map[string]any) (map[string]any, bool) {
 				return nil, false
 			}
 			out[k] = s
-		case "hideStatus", "hideGear", "showDebugKeys", "gamepad", "gamepadVibration":
+		case "hideStatus", "hideGear", "showDebugKeys", "gamepad", "gamepadVibration", "autoFullscreen":
 			b, ok := v.(bool)
 			if !ok {
 				return nil, false

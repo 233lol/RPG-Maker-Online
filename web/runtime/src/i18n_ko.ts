@@ -13,6 +13,7 @@ export const ko: Record<string, string> = {
   "Always on": "항상 켜짐",
   "Apply pasted settings": "붙여넣은 설정 적용",
   Auto: "자동",
+  "Auto fullscreen on start": "시작 시 자동 전체 화면",
   "Auto-merged cloud and local changes: ": "자동 병합된 클라우드 및 로컬 변경 사항: ",
   "Available: {from} – {to}": "사용 가능: {from} – {to}",
   "Available from: {time}": "사용 가능: {time}",

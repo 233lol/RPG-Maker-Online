@@ -63,16 +63,16 @@ const CSS = `
 }
 .actions { display: flex; flex-wrap: wrap; gap: 9px; margin-top: 16px; }
 .actions-danger { margin-top: 10px; padding-top: 10px; border-top: 1px solid rgba(255,255,255,.1); }
-button {
+.modal button, .choice-actions button {
   font: 600 13px/1 "Microsoft YaHei", system-ui, sans-serif; color: #0e1020;
   padding: 10px 14px; border-radius: 9px; border: 0; cursor: pointer;
   background: #aab4ff; transition: filter .15s ease, transform .05s ease;
 }
-button:hover { filter: brightness(1.08); }
-button:active { transform: translateY(1px); }
-button.ghost { background: rgba(255,255,255,.1); color: #e9ecf5; }
-button.danger { background: #ff8d8d; color: #2a0d10; }
-button:disabled { opacity: .4; cursor: not-allowed; }
+.modal button:hover, .choice-actions button:hover { filter: brightness(1.08); }
+.modal button:active, .choice-actions button:active { transform: translateY(1px); }
+.modal button.ghost, .choice-actions button.ghost { background: rgba(255,255,255,.1); color: #e9ecf5; }
+.modal button.danger, .choice-actions button.danger { background: #ff8d8d; color: #2a0d10; }
+.modal button:disabled { opacity: .4; cursor: not-allowed; }
 .hint { font-size: 12px; color: #8e95ad; margin-top: 12px; }
 .diff {
   margin-top: 10px; padding: 10px 12px; max-height: 200px; overflow: auto; border-radius: 9px;
@@ -112,11 +112,25 @@ button:disabled { opacity: .4; cursor: not-allowed; }
 .choice-modal h3 { margin: 0 0 10px; font-size: 17px; font-weight: 700; color: #fff; }
 .choice-modal p { margin: 0 0 12px; color: #c3c8dc; white-space: pre-wrap; word-break: break-word; font: 12px/1.6 ui-monospace, Consolas, monospace; max-height: 240px; overflow: auto; }
 .choice-actions { display: flex; justify-content: flex-end; gap: 9px; margin-top: 14px; }
-.choice-actions button {
-  font: 600 13px/1 "Microsoft YaHei", system-ui, sans-serif; color: #0e1020; padding: 10px 14px; border-radius: 9px; border: 0; cursor: pointer;
-  background: #aab4ff;
+.rmo-fs-btn {
+  position: fixed; right: calc(14px + env(safe-area-inset-right)); bottom: calc(100px + env(safe-area-inset-bottom));
+  z-index: 2147483647; width: 38px; height: 38px; border-radius: 50%; pointer-events: auto; cursor: pointer;
+  border: 1px solid rgba(255,255,255,.16); background: rgba(20, 22, 34, .72); color: #eef1ff;
+  display: grid; place-items: center; box-shadow: 0 4px 16px rgba(0,0,0,.26);
+  backdrop-filter: blur(8px); -webkit-backdrop-filter: blur(8px); opacity: .55;
+  transition: opacity .2s ease, background .2s ease; padding: 0;
 }
-.choice-actions button.ghost { background: rgba(255,255,255,.1); color: #e9ecf5; }
+.rmo-fs-btn:hover { opacity: 1; background: rgba(40, 44, 68, .9); }
+.rmo-fs-btn.hidden { display: none; }
+.rmo-fs-btn svg { width: 18px; height: 18px; display: block; }
+.rmo-fs-btn:focus-visible { outline: 2px solid #aab4ff; outline-offset: 2px; }
+:host([data-touch="1"]) .rmo-fs-btn {
+  top: calc(100px + env(safe-area-inset-top)); bottom: auto; right: calc(12px + env(safe-area-inset-right));
+}
+@media (pointer: coarse) {
+  .rmo-fs-btn { width: 44px; height: 44px; }
+  .rmo-fs-btn svg { width: 20px; height: 20px; }
+}
 .game-closed {
   position: fixed; inset: 0; z-index: 2147483647; display: flex; align-items: center; justify-content: center; padding: 32px;
   background: radial-gradient(700px 360px at 50% 0%, rgba(104, 120, 255, .18), transparent 65%), #15161c;
@@ -133,7 +147,7 @@ button:disabled { opacity: .4; cursor: not-allowed; }
 }
 .game-closed a:hover { filter: brightness(1.08); }
 .game-closed a:focus-visible { outline: 2px solid #fff; outline-offset: 2px; }
-button:focus-visible { outline: 2px solid #aab4ff; outline-offset: 2px; }
+.modal button:focus-visible, .choice-actions button:focus-visible { outline: 2px solid #aab4ff; outline-offset: 2px; }
 @media (prefers-reduced-motion: reduce) {
   *, *::before, *::after {
     animation-duration: .01ms !important;
@@ -142,6 +156,9 @@ button:focus-visible { outline: 2px solid #aab4ff; outline-offset: 2px; }
   }
 }
 `;
+
+const FULLSCREEN_ENTER_SVG = `<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 9V4h5M20 9V4h-5M20 15v5h-5M4 15v5h5" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></svg>`;
+const FULLSCREEN_EXIT_SVG = `<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M9 4v5H4M15 4v5h5M15 20v-5h5M9 20v-5H4" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></svg>`;
 
 function formatBytes(n: number): string {
   if (!Number.isFinite(n) || n <= 0) return "0 B";
@@ -161,6 +178,7 @@ export class RuntimeUI {
   private notice: HTMLElement;
   private noticeTimer: number | null = null;
   private audioHint: HTMLElement;
+  private fullscreenBtn: HTMLButtonElement;
   private syncer: Syncer;
   private managerUrl: string;
   private lastConflictKey = "";
@@ -170,6 +188,7 @@ export class RuntimeUI {
   private observedBody: HTMLElement | null = null;
   private domObserver: MutationObserver | null = null;
   readonly touch: TouchControls;
+  onFullscreenToggle?: () => void;
 
   constructor(syncer: Syncer, managerUrl: string) {
     this.syncer = syncer;
@@ -194,6 +213,19 @@ export class RuntimeUI {
     this.pill.append(this.dot, this.label);
     this.pill.style.pointerEvents = "auto";
     this.root.appendChild(this.pill);
+
+    this.fullscreenBtn = document.createElement("button");
+    this.fullscreenBtn.type = "button";
+    this.fullscreenBtn.className = "rmo-fs-btn hidden";
+    this.fullscreenBtn.innerHTML = FULLSCREEN_ENTER_SVG;
+    this.fullscreenBtn.addEventListener("click", (e) => {
+      e.preventDefault();
+      e.stopPropagation();
+      this.onFullscreenToggle?.();
+    });
+    this.fullscreenBtn.addEventListener("contextmenu", (e) => e.preventDefault());
+    this.root.appendChild(this.fullscreenBtn);
+    this.setFullscreenState(false, false);
 
     this.backdrop = document.createElement("div");
     this.backdrop.className = "backdrop";
@@ -302,6 +334,30 @@ export class RuntimeUI {
 
   setStatusVisible(visible: boolean) {
     this.pill.style.display = visible ? "" : "none";
+  }
+
+  isFullscreenControlEvent(ev: any): boolean {
+    try {
+      const path = typeof ev?.composedPath === "function" ? ev.composedPath() : null;
+      if (!Array.isArray(path)) return false;
+      return path.some((el: any) => el === this.fullscreenBtn || el?.dataset?.action === "fullscreen");
+    } catch {
+      return false;
+    }
+  }
+
+  setFullscreenState(full: boolean, available = true) {
+    if (!this.fullscreenBtn) return;
+    this.fullscreenBtn.classList.toggle("hidden", !available);
+    const state = full ? "exit" : "enter";
+    if (this.fullscreenBtn.dataset.state !== state) {
+      this.fullscreenBtn.dataset.state = state;
+      this.fullscreenBtn.innerHTML = full ? FULLSCREEN_EXIT_SVG : FULLSCREEN_ENTER_SVG;
+    }
+    const label = full ? t("Exit fullscreen") : t("Enter fullscreen");
+    this.fullscreenBtn.title = label;
+    this.fullscreenBtn.setAttribute("aria-label", label);
+    this.fullscreenBtn.setAttribute("aria-pressed", full ? "true" : "false");
   }
 
   notify(message: string, durationMs = 5000) {

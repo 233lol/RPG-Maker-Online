@@ -15,6 +15,7 @@ export const zh_tw: Record<MessageKey, string> = {
   "Always on": "永遠顯示",
   "Apply pasted settings": "套用貼上的設定",
   Auto: "自動",
+  "Auto fullscreen on start": "進入遊戲時自動全螢幕",
   "Auto-merged cloud and local changes: ": "已自動合併雲端與本機修改：",
   "Available: {from} – {to}": "開放時間：{from} – {to}",
   "Available from: {time}": "開放時間：{time} 起",

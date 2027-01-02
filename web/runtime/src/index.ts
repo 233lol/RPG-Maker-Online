@@ -29,6 +29,7 @@ import { assetCacheVersion, installGameAssetCache } from "./asset_cache";
 import { installMapPrefetch } from "./map_prefetch";
 import { installImageCache } from "./image_cache";
 import { applyPixelatedRendering } from "./display_opts";
+import { FullscreenController } from "./fullscreen";
 import { prefetchLazySaves } from "./save_prefetch";
 import { planAssetPrefetch, prefetchAssetCache, type AssetDirEntry } from "./asset_prefetch";
 
@@ -509,11 +510,13 @@ function installRecoveryStartGate(ready: Promise<void>) {
 
   // ---------- NW.js / Node compatibility layer ----------
   let ui: RuntimeUI | null = null;
+  let fullscreen: FullscreenController | null = null;
   const nativeClose = window.close ? window.close.bind(window) : null;
   let quitting = false;
   const quit = () => {
     if (quitting) return;
     quitting = true;
+    fullscreen?.markLeaving();
     void (async () => {
       // Give pending saves and plugin storage a short window to reach the
       // server; the journal keeps anything that still has not been acknowledged.
@@ -579,6 +582,17 @@ function installRecoveryStartGate(ready: Promise<void>) {
     boot.globalPrefsVersion || 0,
     boot.gamePrefs
   );
+  const fsCtl = new FullscreenController({
+    doc: document,
+    win: window,
+    ignoreEvent: (ev) => ui.isFullscreenControlEvent(ev),
+  });
+  fullscreen = fsCtl;
+  ui.onFullscreenToggle = () => {
+    void fsCtl.toggle();
+  };
+  fsCtl.onStateChange = (full, available) => ui?.setFullscreenState(full, available);
+  fsCtl.onWantChange = (want) => prefsStore.update({ autoFullscreen: want });
   const gamepad = new GamepadController();
   let prefsPanel: PrefsPanel | null = null;
   let prefsLauncher: PrefsLauncher | null = null;
@@ -613,6 +627,7 @@ function installRecoveryStartGate(ready: Promise<void>) {
     } catch {
       /* touch pad unavailable */
     }
+    fsCtl.setWanted(prefs.autoFullscreen !== false);
     const showGear = !prefs.hideGear;
     prefsPanel?.setGearVisible(showGear);
     if (prefsLauncher) {
@@ -666,6 +681,7 @@ function installRecoveryStartGate(ready: Promise<void>) {
           ui ? ui.confirmChoice(title, message, confirmLabel, cancelLabel, danger) : Promise.resolve(window.confirm(message)),
         notify: (message) => ui?.notify(message),
         onOpenCheat: () => openCheatFromPanel(),
+        onToggleFullscreen: () => fsCtl.toggle(),
         onReturnToManager: () => quit(),
         onEditTouchLayout: () => {
           ui?.touch.beginEdit();

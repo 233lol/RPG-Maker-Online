@@ -19,6 +19,7 @@ import {
   type TouchVisibility,
 } from "./prefs";
 import { KEY_OPTIONS } from "./input";
+import { enterFullscreen, exitFullscreen, isDisplayFullscreen, isFullscreen } from "./fullscreen";
 import { t } from "./i18n";
 import { BUTTON_LABELS, GAMEPAD_KEY_LABELS, PREFS_GEAR_CSS, PREFS_PANEL_CSS } from "./prefs_panel_assets";
 
@@ -129,16 +130,6 @@ export function handlePrefsModalKeydown(event: KeyboardEvent, modal: HTMLElement
   }
 }
 
-function isDisplayFullscreen(): boolean {
-  try {
-    return (
-      typeof window !== "undefined" && typeof window.matchMedia === "function" && window.matchMedia("(display-mode: fullscreen)").matches
-    );
-  } catch {
-    return false;
-  }
-}
-
 export interface RuntimeStatusSnapshot {
   sync: string;
   storage: string;
@@ -156,6 +147,7 @@ export interface PrefsPanelActions {
   isSyncPaused?: () => boolean;
   onCancelPendingFile?: (name: string) => void;
   onOpenCheat?: () => void;
+  onToggleFullscreen?: () => boolean | Promise<boolean>;
   getStatus?: () => RuntimeStatusSnapshot;
   getDiagnostics?: () => string;
   confirm?: (title: string, message: string, confirmLabel: string, cancelLabel: string, danger?: boolean) => Promise<boolean>;
@@ -351,6 +343,7 @@ export class PrefsPanel {
     const opacityVal = p.touchOpacity || "normal";
     const touchVibrationVal = p.touchVibration !== false;
     const pixelatedVal = !!p.pixelated;
+    const autoFullscreenVal = p.autoFullscreen !== false;
     const hideStatusVal = !!p.hideStatus;
     const hideGearVal = !!p.hideGear;
     const debugKeysVal = !!p.showDebugKeys;
@@ -461,6 +454,9 @@ export class PrefsPanel {
       <div class="row"><label for="rmo-pref-pixelated">${t("Pixelated scaling (pixel-art games)")}</label>
         <input id="rmo-pref-pixelated" type="checkbox" data-field="pixelated"${pixelatedVal ? " checked" : ""} />
       </div>
+      <div class="row"><label for="rmo-pref-auto-fullscreen">${t("Auto fullscreen on start")}</label>
+        <input id="rmo-pref-auto-fullscreen" type="checkbox" data-field="autoFullscreen"${autoFullscreenVal ? " checked" : ""} />
+      </div>
       <div class="row"><label for="rmo-pref-hide-status">${t("Hide sync status pill")}</label>
         <input id="rmo-pref-hide-status" type="checkbox" data-field="hideStatus"${hideStatusVal ? " checked" : ""} />
       </div>
@@ -531,7 +527,7 @@ export class PrefsPanel {
         <button type="button" class="btn ghost" data-action="pause">${this.actions.isSyncPaused?.() ? t("Resume sync") : t("Pause sync")}</button>
         <button type="button" class="btn ghost" data-action="edit-layout">${t("Move touch controls")}</button>
         <button type="button" class="btn ghost" data-action="orientation">${t("Lock landscape")}</button>
-        ${displayFullscreen ? "" : `<button type="button" class="btn ghost" data-action="fullscreen">${document.fullscreenElement ? t("Exit fullscreen") : t("Enter fullscreen")}</button>`}
+        ${displayFullscreen ? "" : `<button type="button" class="btn ghost" data-action="fullscreen">${isFullscreen(document) ? t("Exit fullscreen") : t("Enter fullscreen")}</button>`}
         <button type="button" class="btn ghost" data-action="manager">${t("Return to manager")}</button>
       </div>
       <div class="section-title">${t("Runtime diagnostics")}</div>
@@ -598,6 +594,7 @@ export class PrefsPanel {
 
     let keyTarget: EventTarget | null = null;
     let onModalKeydown: ((e: Event) => void) | null = null;
+    let onFsChange: (() => void) | null = null;
     const close = () => {
       if (keyTarget && onModalKeydown) {
         try {
@@ -605,6 +602,15 @@ export class PrefsPanel {
         } catch {
           /* ignore */
         }
+      }
+      if (onFsChange) {
+        try {
+          document.removeEventListener("fullscreenchange", onFsChange);
+          document.removeEventListener("webkitfullscreenchange", onFsChange);
+        } catch {
+          /* ignore */
+        }
+        onFsChange = null;
       }
       if (this.statusTimer !== null) {
         clearInterval(this.statusTimer);
@@ -727,26 +733,36 @@ export class PrefsPanel {
       btn.textContent = paused ? t("Resume sync") : t("Pause sync");
       renderStatus();
     });
-    modal.querySelector<HTMLButtonElement>('[data-action="fullscreen"]')?.addEventListener("click", async (e) => {
-      const btn = e.currentTarget as HTMLButtonElement;
-      const docEl: any = document.documentElement;
-      const docAny: any = document;
+    const fsBtn = modal.querySelector<HTMLButtonElement>('[data-action="fullscreen"]');
+    const updateFsLabel = () => {
+      if (!fsBtn || !fsBtn.isConnected) return;
+      fsBtn.textContent = isFullscreen(document) ? t("Exit fullscreen") : t("Enter fullscreen");
+    };
+    if (fsBtn) {
+      onFsChange = updateFsLabel;
       try {
-        if (document.fullscreenElement || docAny.webkitFullscreenElement) {
-          await (document.exitFullscreen?.() || docAny.webkitExitFullscreen?.());
-        } else if (docEl.requestFullscreen) {
-          await docEl.requestFullscreen();
-        } else if (docEl.webkitRequestFullscreen) {
-          docEl.webkitRequestFullscreen();
-        } else {
-          btn.textContent = t("Fullscreen unsupported");
-          return;
-        }
+        document.addEventListener("fullscreenchange", updateFsLabel);
+        document.addEventListener("webkitfullscreenchange", updateFsLabel);
       } catch {
-        /* fullscreen may be blocked by browser policy */
+        /* ignore */
       }
-      const full = !!(document.fullscreenElement || docAny.webkitFullscreenElement);
-      btn.textContent = full ? t("Exit fullscreen") : t("Enter fullscreen");
+    }
+    fsBtn?.addEventListener("click", async (e) => {
+      const btn = e.currentTarget as HTMLButtonElement;
+      let ok = true;
+      if (this.actions.onToggleFullscreen) {
+        ok = (await this.actions.onToggleFullscreen()) !== false;
+      } else if (isFullscreen(document)) {
+        ok = await exitFullscreen(document);
+      } else {
+        ok = await enterFullscreen(document);
+      }
+      if (!ok && !isFullscreen(document)) {
+        btn.textContent = t("Fullscreen unsupported");
+        setTimeout(updateFsLabel, 1600);
+        return;
+      }
+      updateFsLabel();
     });
     modal.querySelector<HTMLButtonElement>('[data-action="manager"]')?.addEventListener("click", () => {
       close();
@@ -816,6 +832,7 @@ export class PrefsPanel {
         touchDpadDiagonal: false,
         touchVibration: true,
         pixelated: false,
+        autoFullscreen: true,
         hideStatus: false,
         hideGear: false,
         showDebugKeys: false,
@@ -910,6 +927,7 @@ export class PrefsPanel {
       const touchDpadDiagonal = !!modal.querySelector<HTMLInputElement>('input[data-field="touchDpadDiagonal"]')?.checked;
       const touchVibration = !!modal.querySelector<HTMLInputElement>('input[data-field="touchVibration"]')?.checked;
       const pixelated = !!modal.querySelector<HTMLInputElement>('input[data-field="pixelated"]')?.checked;
+      const autoFullscreen = !!modal.querySelector<HTMLInputElement>('input[data-field="autoFullscreen"]')?.checked;
       const hideStatus = !!modal.querySelector<HTMLInputElement>('input[data-field="hideStatus"]')?.checked;
       const hideGear = !!modal.querySelector<HTMLInputElement>('input[data-field="hideGear"]')?.checked;
       const showDebugKeys = !!modal.querySelector<HTMLInputElement>('input[data-field="showDebugKeys"]')?.checked;
@@ -974,6 +992,7 @@ export class PrefsPanel {
         touchDpadDiagonal,
         touchVibration,
         pixelated,
+        autoFullscreen,
         hideStatus,
         hideGear,
         showDebugKeys,

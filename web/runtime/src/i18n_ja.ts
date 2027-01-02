@@ -15,6 +15,7 @@ export const ja: Record<MessageKey, string> = {
   "Always on": "常に表示",
   "Apply pasted settings": "貼り付けた設定を適用",
   Auto: "自動",
+  "Auto fullscreen on start": "開始時に自動で全画面表示",
   "Auto-merged cloud and local changes: ": "クラウドとローカルの変更を自動マージしました: ",
   "Available: {from} – {to}": "利用可能時間: {from} – {to}",
   "Available from: {time}": "利用可能: {time} から",

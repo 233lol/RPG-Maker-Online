@@ -67,6 +67,9 @@ test("normalizePrefs rejects malformed input and restores defaults", () => {
   assert.deepEqual(normalizePrefs(null), {});
   assert.deepEqual(normalizePrefs("nope"), {});
   assert.deepEqual(normalizePrefs({ touch: "maybe", layout: "right", keys: [] }), {});
+  assert.deepEqual(normalizePrefs({ autoFullscreen: false }), { autoFullscreen: false });
+  assert.deepEqual(normalizePrefs({ autoFullscreen: true }), { autoFullscreen: true });
+  assert.deepEqual(normalizePrefs({ autoFullscreen: "false" }), {});
   assert.equal(DEFAULT_KEYS.up, 38);
   assert.equal(DEFAULT_KEYS.a, 90);
 });

@@ -138,4 +138,18 @@ test("prefs panel exposes the fast button mode setting", () => {
   assert.match(panel, /data-field="touchJoystickSensitivity"/);
   assert.match(panel, /data-field="touchJoystickCenter"/);
   assert.match(panel, /data-field="touchDpadDiagonal"/);
+  assert.match(panel, /data-field="autoFullscreen"/);
+  assert.match(panel, /Auto fullscreen on start/);
+});
+
+test("runtime UI styles do not leak generic button transforms into shared overlays", () => {
+  const dir = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "../src");
+  const ui = fs.readFileSync(path.join(dir, "ui.ts"), "utf8");
+  // Shared shadow-root CSS used to have a bare `button:active { transform:
+  // translateY(1px) }`, which overrode `.rmo-touch-toggle`'s translateX(-50%)
+  // and made the gamepad button jump right / miss half its taps.
+  assert.doesNotMatch(ui, /^\s*button(?=[\s:{,.])/m, "generic button selectors must stay scoped");
+  assert.match(ui, /\.rmo-fs-btn\s*\{/);
+  assert.match(ui, /\.rmo-fs-btn\.hidden\s*\{\s*display:\s*none/);
+  assert.match(ui, /:host\(\[data-touch="1"\]\)\s*\.rmo-fs-btn/);
 });

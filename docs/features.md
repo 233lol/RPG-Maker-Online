@@ -19,7 +19,7 @@
 - **`worker_threads` 并行计算**：仅使用纯 Node 模块或虚拟 `fs` 与本地相对依赖（CommonJS 及 ESM `import`/`export`/`import.meta`）的 Worker 脚本会在独立浏览器 Web Worker 中真正并行执行，不阻塞游戏主线程；并行 Worker 内置虚拟文件系统副本，静态资源与存档通过同源同步 XHR 读取，存档写入/删除回传主线程由同步引擎持久化；依赖 DOM/NW、嵌套 Worker、动态非字面量 `import()`/`require()` 或不支持模块的脚本回退到协作式模拟并在运行诊断中记录回退原因。
 - **兼容层增强**：静态兼容性扫描递归遍历 `js/` 下所有插件与子目录（跳过 `node_modules`），识别 CommonJS `require`、ESM `import`/`export ... from` 与动态 `import()` 的 Node/外部模块依赖，并在管理端按 `full / partial / unsupported / unknown` 分类展示文件来源，同时汇总生成单游戏“兼容画像”（兼容等级、不支持/部分支持/外部依赖模块与排查建议）；运行设置面板新增“清除浏览器资源缓存”操作，可手动推进本地缓存代次并清理旧版 Cache Storage 缓存。
 - **游戏资源浏览器缓存与兼容层**：运行时为静态资源 URL 追加游戏内容版本参数（`rmo_v`），后端对当前版本返回长期 `immutable` 浏览器 HTTP 缓存，游戏更新或手动清理缓存后自动切换 URL 版本；切图淡出期间会预取目标地图 JSON、图块/远景与 BGM，旧版 `/_rmo/sw.js` 不再注册并在启动时清理；Node 兼容层补齐 `child_process` / `dgram` / `repl` / `wasi` 的形状化占位实现（明确返回 `ERR_RMO_UNSUPPORTED`）并补全 `fs/promises`、`path/posix`、`util/types` 等内置模块名；管理端兼容性诊断新增插件脚本静态扫描，预先列出 `full` / `partial` / `unsupported` / `unknown` 的 Node 与外部模块依赖。
-- **运行时云端偏好**：每用户+游戏的运行设置（触屏手柄显示/布局、按键映射、原生手柄开关）云端同步；支持 Web Gamepad API 原生手柄。
+- **运行时云端偏好**：每用户+游戏的运行设置（触屏手柄显示/布局、按键映射、原生手柄开关、默认自动全屏）云端同步；游戏内提供独立全屏切换按钮并按游戏记住全屏偏好，默认进入游戏自动全屏；支持 Web Gamepad API 原生手柄。
 
 ## 账号、安全与管理
 

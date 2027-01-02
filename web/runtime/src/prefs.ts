@@ -53,6 +53,7 @@ export interface RuntimePrefs {
   touchDpadDiagonal?: boolean;
   touchVibration?: boolean;
   pixelated?: boolean;
+  autoFullscreen?: boolean;
   hideStatus?: boolean;
   hideGear?: boolean;
   showDebugKeys?: boolean;
@@ -189,6 +190,7 @@ export function normalizePrefs(input: any): RuntimePrefs {
   if (typeof raw.touchDpadDiagonal === "boolean") out.touchDpadDiagonal = raw.touchDpadDiagonal;
   if (typeof raw.touchVibration === "boolean") out.touchVibration = raw.touchVibration;
   if (typeof raw.pixelated === "boolean") out.pixelated = raw.pixelated;
+  if (typeof raw.autoFullscreen === "boolean") out.autoFullscreen = raw.autoFullscreen;
   if (typeof raw.hideStatus === "boolean") out.hideStatus = raw.hideStatus;
   if (typeof raw.hideGear === "boolean") out.hideGear = raw.hideGear;
   if (typeof raw.showDebugKeys === "boolean") out.showDebugKeys = raw.showDebugKeys;
