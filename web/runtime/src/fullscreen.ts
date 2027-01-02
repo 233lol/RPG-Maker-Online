@@ -183,12 +183,8 @@ export class FullscreenController {
     if (!this.available() || this.isFullscreen()) return this.isFullscreen();
     if (this.requesting) return false;
     this.requesting = true;
-    let ok = false;
-    try {
-      ok = await enterFullscreen(this.doc);
-    } finally {
-      this.requesting = false;
-    }
+    const ok = await enterFullscreen(this.doc).catch(() => false);
+    this.requesting = false;
     this.emitState();
     if (!ok && armOnFail && this.wanted && !this.leaving) this.armGestureRetry();
     return ok;
@@ -238,6 +234,10 @@ export class FullscreenController {
       this.cancelRetry();
       return;
     }
+    // Synthetic key events from the touch pad/gamepad bridge must not count
+    // as the user gesture that enters fullscreen (and must not disturb held
+    // controller keys by triggering a focus/fullscreen transition).
+    if (ev && ev.isTrusted === false) return;
     if (this.ignoreEvent) {
       try {
         if (this.ignoreEvent(ev)) return;

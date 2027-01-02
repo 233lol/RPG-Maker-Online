@@ -173,7 +173,11 @@ test("FullscreenController enters automatically and retries on the first user ge
   rejected.win.gesture("pointerup", { ignored: true });
   await flush();
   assert.equal(ctl3.isFullscreen(), false);
-  rejected.win.gesture("pointerup", {});
+  // Synthetic events (touch/gamepad bridge) must not trigger the gesture retry.
+  rejected.win.gesture("keydown", { isTrusted: false });
+  await flush();
+  assert.equal(ctl3.isFullscreen(), false);
+  rejected.win.gesture("pointerup", { isTrusted: true });
   await flush();
   assert.equal(ctl3.isFullscreen(), true);
 });

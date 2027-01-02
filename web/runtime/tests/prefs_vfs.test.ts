@@ -11,7 +11,7 @@ import {
 } from "../src/prefs.ts";
 import { VirtualFS } from "../src/vfs.ts";
 import { KEY_INFO, KEY_OPTIONS, dispatchKey } from "../src/input.ts";
-import { GAMEPAD_BUTTONS, GamepadController, deadzoneFor, gamepadKeyMap } from "../src/gamepad.ts";
+import { GAMEPAD_BUTTONS, GamepadController, claimNativeGamepads, deadzoneFor, gamepadKeyMap } from "../src/gamepad.ts";
 
 test("normalizePrefs keeps valid fields and drops invalid key codes", () => {
   const p = normalizePrefs({
@@ -1020,6 +1020,25 @@ test("VirtualFS renames non-empty scratch directories and persists moved setting
     if (prevLocal === undefined) delete (globalThis as any).localStorage;
     else (globalThis as any).localStorage = prevLocal;
   }
+});
+
+test("claimNativeGamepads hides engine polling while preserving the runtime bridge getter", () => {
+  const pad = { index: 0, connected: true, id: "Xbox", buttons: [], axes: [] };
+  const nav: any = {
+    pads: [pad],
+    getGamepads() {
+      return this.pads;
+    },
+  };
+  const native = claimNativeGamepads(nav);
+  assert.ok(native);
+  // Game engine / plugins see no connected pads, so RPG Maker's native
+  // gamepad mapper cannot double-trigger B alongside synthetic key events.
+  assert.deepEqual(nav.getGamepads(), []);
+  // The runtime bridge still uses the original getter.
+  assert.deepEqual(native!(), [pad]);
+  assert.equal(claimNativeGamepads({}), null);
+  assert.equal(claimNativeGamepads(null), null);
 });
 
 test("GamepadController polls buttons, sticks, triggers, visibility and vibration", () => {

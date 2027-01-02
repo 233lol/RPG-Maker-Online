@@ -62,6 +62,32 @@ export function gamepadKeyMap(
   return out;
 }
 
+export type GamepadsProvider = () => ArrayLike<Gamepad | null> | null | undefined;
+
+// RPG Maker MV/MZ poll navigator.getGamepads() natively (Input._pollGamepads).
+// The runtime already bridges gamepads to synthetic keyboard events with
+// configurable mappings, so leaving the engine's mapper active makes buttons
+// such as Xbox B dispatch twice (native "cancel" + synthetic Escape). Claim the
+// native getter for the runtime bridge and return an empty list to game code.
+export function claimNativeGamepads(nav: any): GamepadsProvider | null {
+  if (!nav || typeof nav.getGamepads !== "function") return null;
+  const native = nav.getGamepads.bind(nav);
+  try {
+    Object.defineProperty(nav, "getGamepads", {
+      configurable: true,
+      writable: true,
+      value: () => [],
+    });
+  } catch {
+    try {
+      nav.getGamepads = () => [];
+    } catch {
+      /* ignore read-only navigator */
+    }
+  }
+  return native;
+}
+
 export interface GamepadStatusEntry {
   index: number;
   id: string;
@@ -95,7 +121,17 @@ export class GamepadController {
   private seenIds = new Set<string>();
   private connectedIdsScratch: string[] = [];
   private statusScratch: GamepadStatusEntry[] = [];
+  private getGamepadsFn: GamepadsProvider | null = null;
   onGamepadChange?: (count: number, status: GamepadStatusEntry[]) => void;
+
+  constructor(getGamepads?: GamepadsProvider | null) {
+    if (getGamepads) {
+      this.getGamepadsFn = getGamepads;
+    } else if (typeof navigator !== "undefined" && typeof navigator.getGamepads === "function") {
+      const nav = navigator;
+      this.getGamepadsFn = () => nav.getGamepads();
+    }
+  }
 
   setDeadzone(level?: GamepadDeadzone) {
     this.deadzone = deadzoneFor(level);
@@ -214,7 +250,8 @@ export class GamepadController {
     if (!this.enabled || !this.focused) return false;
     let pads: (Gamepad | null)[];
     try {
-      pads = navigator.getGamepads ? Array.from(navigator.getGamepads()) : [];
+      const list = this.getGamepadsFn ? this.getGamepadsFn() : [];
+      pads = list ? Array.from(list) : [];
     } catch {
       return false;
     }

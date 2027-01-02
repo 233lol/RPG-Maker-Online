@@ -4,7 +4,7 @@ import { installShims } from "./nw";
 import { Syncer, SyncSnapshot } from "./sync";
 import { StorageSyncer, StorageBootEntry } from "./storage_sync";
 import { RuntimeUI } from "./ui";
-import { GamepadController } from "./gamepad";
+import { GamepadController, claimNativeGamepads } from "./gamepad";
 import { PrefsStore, type RuntimePrefs } from "./prefs";
 import { PrefsPanel, createPrefsLauncher, type PrefsLauncher } from "./prefs_panel";
 import { runtimeAcceptLanguage, utf8Decode, utf8Encode } from "./util";
@@ -593,7 +593,8 @@ function installRecoveryStartGate(ready: Promise<void>) {
   };
   fsCtl.onStateChange = (full, available) => ui?.setFullscreenState(full, available);
   fsCtl.onWantChange = (want) => prefsStore.update({ autoFullscreen: want });
-  const gamepad = new GamepadController();
+  const nativeGamepads = claimNativeGamepads(typeof navigator !== "undefined" ? navigator : null);
+  const gamepad = new GamepadController(nativeGamepads);
   let prefsPanel: PrefsPanel | null = null;
   let prefsLauncher: PrefsLauncher | null = null;
   let requestCheatLoad = () => {};
