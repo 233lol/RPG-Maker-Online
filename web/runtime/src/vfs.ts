@@ -9,18 +9,19 @@ export interface InitialFile {
   version: number;
 }
 
-export type AssetLoader = (relUrlPath: string) => Uint8Array | null;
+export type AssetScope = "web" | "root";
+export type AssetLoader = (relUrlPath: string, scope?: AssetScope) => Uint8Array | null;
 export interface AssetDirEntry {
   name: string;
   dir: boolean;
 }
-export type AssetDirLoader = (relUrlPath: string) => AssetDirEntry[] | null;
+export type AssetDirLoader = (relUrlPath: string, scope?: AssetScope) => AssetDirEntry[] | null;
 export interface AssetMeta {
   exists: boolean;
   dir: boolean;
   size: number;
 }
-export type AssetMetaLoader = (relUrlPath: string) => AssetMeta | null;
+export type AssetMetaLoader = (relUrlPath: string, scope?: AssetScope) => AssetMeta | null;
 export interface LoadedSaveFile {
   bytes: Uint8Array;
   version: number | null;
@@ -40,6 +41,12 @@ function fsError(code: string, message: string): Error {
   const e = new Error(message) as Error & { code?: string };
   e.code = code;
   return e;
+}
+
+const ROOT_ASSET_KEY_PREFIX = "\u0000root:";
+
+function assetKey(rel: string, scope: AssetScope): string {
+  return scope === "root" ? ROOT_ASSET_KEY_PREFIX + rel : rel;
 }
 
 function normalizeVirtualPath(p: string): string {
@@ -320,9 +327,9 @@ export class VirtualFS {
     const name = this.saveNameOf(n);
     if (name) return this.files.has(name) || this.lazySaves.has(name) || this.saveSubdirExists(name);
     if (this.settingsRelOf(n) !== null) return false;
-    const rel = this.webRelOf(n);
-    if (rel === null) return false;
-    return this.assetMetadata(rel) !== null;
+    const asset = this.assetRelOf(n);
+    if (!asset) return false;
+    return this.assetMetadata(asset.rel, asset.scope) !== null;
   }
 
   isLazySave(name: string): boolean {
@@ -540,10 +547,17 @@ export class VirtualFS {
     return this.normalizeCached(p) === this.saveDir;
   }
 
-  private webRelOf(p: string): string | null {
+  // Game-root assets live outside the webroot (for example TyranoScript's
+  // sibling `scenario/` folder in an MV wrapper). Keep them read-only and
+  // addressable from the virtual game root (/rpg/...).
+  private assetRelOf(p: string): { rel: string; scope: AssetScope } | null {
     const n = this.normalizeCached(p);
-    if (n === this.webroot) return "";
-    if (n.startsWith(this.webroot + "/")) return n.slice(this.webroot.length + 1);
+    if (n === this.webroot) return { rel: "", scope: "web" };
+    if (n.startsWith(this.webroot + "/")) return { rel: n.slice(this.webroot.length + 1), scope: "web" };
+    if (this.root !== this.webroot) {
+      if (n === this.root) return { rel: "", scope: "root" };
+      if (n.startsWith(this.root + "/")) return { rel: n.slice(this.root.length + 1), scope: "root" };
+    }
     return null;
   }
 
@@ -589,41 +603,45 @@ export class VirtualFS {
   }
 
   private loadAsset(p: string): Uint8Array | null {
-    const rel = this.webRelOf(p);
-    if (rel === null || rel === "") return null;
-    const cached = this.assetCache.get(rel);
+    const asset = this.assetRelOf(p);
+    if (!asset || asset.rel === "") return null;
+    const rel = asset.rel;
+    const scope = asset.scope;
+    const key = assetKey(rel, scope);
+    const cached = this.assetCache.get(key);
     if (cached) {
-      this.touchAssetCache(rel, cached);
+      this.touchAssetCache(key, cached);
       return cached;
     }
-    if (this.missingAssets.has(rel)) return null;
+    if (this.missingAssets.has(key)) return null;
     let data: Uint8Array | null;
     try {
-      data = this.loader(rel);
+      data = this.loader(rel, scope);
     } catch {
       data = null;
     }
-    if (data) this.storeAssetCache(rel, data);
-    else this.rememberMissing(this.missingAssets, rel);
+    if (data) this.storeAssetCache(key, data);
+    else this.rememberMissing(this.missingAssets, key);
     return data;
   }
 
-  private loadAssetDir(rel: string): AssetDirEntry[] | null {
+  private loadAssetDir(rel: string, scope: AssetScope = "web"): AssetDirEntry[] | null {
     if (!this.dirLoader) return null;
-    const cached = this.assetDirs.get(rel);
+    const key = assetKey(rel, scope);
+    const cached = this.assetDirs.get(key);
     if (cached) {
-      this.touchAssetDir(rel, cached);
+      this.touchAssetDir(key, cached);
       return cached;
     }
-    if (this.missingDirs.has(rel)) return null;
+    if (this.missingDirs.has(key)) return null;
     let data: AssetDirEntry[] | null;
     try {
-      data = this.dirLoader(rel);
+      data = this.dirLoader(rel, scope);
     } catch {
       data = null;
     }
-    if (data) this.touchAssetDir(rel, data);
-    else this.rememberMissing(this.missingDirs, rel);
+    if (data) this.touchAssetDir(key, data);
+    else this.rememberMissing(this.missingDirs, key);
     return data;
   }
 
@@ -670,17 +688,18 @@ export class VirtualFS {
     };
   }
 
-  private assetMetadata(rel: string): AssetMeta | null {
+  private assetMetadata(rel: string, scope: AssetScope = "web"): AssetMeta | null {
+    const key = assetKey(rel, scope);
     if (rel === "") return { exists: true, dir: true, size: 0 };
-    const cachedBytes = this.assetCache.get(rel);
+    const cachedBytes = this.assetCache.get(key);
     if (cachedBytes) return { exists: true, dir: false, size: cachedBytes.length };
-    const cached = this.assetMeta.get(rel);
+    const cached = this.assetMeta.get(key);
     if (cached) return cached;
-    if (this.missingMeta.has(rel)) return null;
+    if (this.missingMeta.has(key)) return null;
     let meta: AssetMeta | null = null;
     if (this.metaLoader) {
       try {
-        meta = this.metaLoader(rel);
+        meta = this.metaLoader(rel, scope);
       } catch {
         meta = null;
       }
@@ -688,7 +707,7 @@ export class VirtualFS {
       const slash = rel.lastIndexOf("/");
       const parentRel = slash >= 0 ? rel.slice(0, slash) : "";
       const name = slash >= 0 ? rel.slice(slash + 1) : rel;
-      const list = this.loadAssetDir(parentRel);
+      const list = this.loadAssetDir(parentRel, scope);
       const entry = list?.find((e) => e.name === name);
       if (entry) {
         meta = { exists: true, dir: entry.dir, size: typeof (entry as any).size === "number" ? (entry as any).size : 0 };
@@ -696,7 +715,8 @@ export class VirtualFS {
     } else {
       // Legacy loader-only VirtualFS instances (tests/embedders without the
       // directory or metadata backend) keep the old probe behavior.
-      const data = this.loadAsset(this.webroot + "/" + rel);
+      const base = scope === "root" ? this.root : this.webroot;
+      const data = this.loadAsset(base + "/" + rel);
       if (data) meta = { exists: true, dir: false, size: data.length };
     }
     if (meta) {
@@ -704,20 +724,20 @@ export class VirtualFS {
         const oldest = this.assetMeta.keys().next().value as string | undefined;
         if (oldest !== undefined) this.assetMeta.delete(oldest);
       }
-      this.assetMeta.set(rel, meta);
-      this.missingMeta.delete(rel);
+      this.assetMeta.set(key, meta);
+      this.missingMeta.delete(key);
       return meta;
     }
-    this.rememberMissing(this.missingMeta, rel);
+    this.rememberMissing(this.missingMeta, key);
     return null;
   }
 
   private assetIsDirectory(n: string): boolean {
     if (this.settingsRelOf(n) !== null) return false;
-    const rel = this.webRelOf(n);
-    if (rel === null) return false;
-    if (rel === "") return true;
-    const meta = this.assetMetadata(rel);
+    const asset = this.assetRelOf(n);
+    if (!asset) return false;
+    if (asset.rel === "") return true;
+    const meta = this.assetMetadata(asset.rel, asset.scope);
     return !!meta && meta.dir;
   }
 
@@ -1138,9 +1158,9 @@ export class VirtualFS {
     const scratch = this.scratch.get(n);
     if (scratch) return statFile(scratch.length, this.mtimeOf(n), this.modeOf(n, 0o100644));
     if (this.settingsRelOf(n) === null) {
-      const rel = this.webRelOf(n);
-      if (rel !== null) {
-        const meta = this.assetMetadata(rel);
+      const asset = this.assetRelOf(n);
+      if (asset) {
+        const meta = this.assetMetadata(asset.rel, asset.scope);
         if (meta) {
           if (meta.dir) return statDir(this.mtimeOf(n), this.modeOf(n, 0o040755));
           return statFile(meta.size, this.mtimeOf(n), this.modeOf(n, 0o100644));
@@ -1179,9 +1199,9 @@ export class VirtualFS {
     for (const k of this.scratch.keys()) add(k);
     for (const k of this.symlinks.keys()) add(k);
     for (const k of this.scratchDirs) add(k);
-    const rel = this.webRelOf(n);
-    if (rel !== null && this.dirLoader) {
-      const list = this.loadAssetDir(rel);
+    const asset = this.assetRelOf(n);
+    if (asset && this.dirLoader) {
+      const list = this.loadAssetDir(asset.rel, asset.scope);
       if (list) for (const e of list) names.add(e.name);
     }
     return Array.from(names);
@@ -1253,9 +1273,9 @@ export class VirtualFS {
     } else if (this.scratch.has(n)) {
       isFile = true;
     } else if (this.settingsRelOf(n) === null) {
-      const rel = this.webRelOf(n);
-      if (rel !== null) {
-        const meta = this.assetMetadata(rel);
+      const asset = this.assetRelOf(n);
+      if (asset) {
+        const meta = this.assetMetadata(asset.rel, asset.scope);
         isFile = !!meta && !meta.dir;
       }
     }

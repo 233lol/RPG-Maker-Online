@@ -11,7 +11,7 @@ import { runtimeAcceptLanguage, utf8Decode, utf8Encode } from "./util";
 import { syncXhrRequest } from "./sync_xhr";
 import { t } from "./i18n";
 import { DiagnosticsReporter, FpsMeter, formatRuntimeDiagnostics, installConsoleCapture } from "./diagnostics";
-import { VirtualFS, type AssetMeta } from "./vfs";
+import { VirtualFS, type AssetMeta, type AssetScope } from "./vfs";
 import { installStorageScope } from "./scope_storage";
 import { installAssetUrlRewrite } from "./url_base";
 import {
@@ -275,9 +275,13 @@ function installRecoveryStartGate(ready: Promise<void>) {
   }));
 
   // ---------- read-only access to original game assets for fake fs ----------
-  const assetLoader = (rel: string): Uint8Array | null => {
+  const assetLoader = (rel: string, scope?: AssetScope): Uint8Array | null => {
     try {
-      const url = assetBase + "/" + rel.split("/").map(encodeURIComponent).join("/");
+      const encoded = rel.split("/").map(encodeURIComponent).join("/");
+      const url =
+        scope === "root"
+          ? boot.apiBase + "/assets?root=1&raw=1&path=" + encodeURIComponent(rel)
+          : assetBase + "/" + encoded;
       const res = syncXhrRequest(url, { binary: true });
       if (res.status >= 200 && res.status < 300 && res.bytes) return res.bytes;
     } catch {
@@ -286,9 +290,13 @@ function installRecoveryStartGate(ready: Promise<void>) {
     return null;
   };
 
-  const assetDirLoader = (rel: string) => {
+  const assetDirLoader = (rel: string, scope?: AssetScope) => {
     try {
-      const url = boot.apiBase + "/assets?dir=" + encodeURIComponent(rel);
+      const url =
+        boot.apiBase +
+        "/assets?dir=" +
+        encodeURIComponent(rel) +
+        (scope === "root" ? "&root=1" : "");
       const xhr = new XMLHttpRequest();
       xhr.open("GET", url, false);
       xhr.send();
@@ -305,9 +313,13 @@ function installRecoveryStartGate(ready: Promise<void>) {
     return null;
   };
 
-  const assetMetaLoader = (rel: string): AssetMeta | null => {
+  const assetMetaLoader = (rel: string, scope?: AssetScope): AssetMeta | null => {
     try {
-      const url = boot.apiBase + "/assets?path=" + encodeURIComponent(rel);
+      const url =
+        boot.apiBase +
+        "/assets?path=" +
+        encodeURIComponent(rel) +
+        (scope === "root" ? "&root=1" : "");
       const xhr = new XMLHttpRequest();
       xhr.open("GET", url, false);
       xhr.send();

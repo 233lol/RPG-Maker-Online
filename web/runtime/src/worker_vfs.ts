@@ -4,7 +4,7 @@
 // real VirtualFS + sync engine persist them.
 
 import { createFS } from "./fs";
-import { VirtualFS } from "./vfs";
+import { VirtualFS, type AssetScope } from "./vfs";
 import { syncXhrRequest } from "./sync_xhr";
 import { RMO_WORKER_SAVE } from "./worker_protocol";
 
@@ -39,9 +39,12 @@ export function createWorkerVirtualFS(cfg: WorkerVirtualFSConfig | undefined, io
           }))
       : [];
   const failedSaveLoads = new Set<string>();
-  const assetLoader = (rel: string): Uint8Array | null => {
+  const assetLoader = (rel: string, scope?: AssetScope): Uint8Array | null => {
     try {
-      const url = base + "/" + rel.split("/").map(encodeURIComponent).join("/");
+      const url =
+        scope === "root"
+          ? apiBase + "/assets?root=1&raw=1&path=" + encodeURIComponent(rel)
+          : base + "/" + rel.split("/").map(encodeURIComponent).join("/");
       const res = syncXhrRequest(url, { binary: true, xhr: xhrCtor });
       if (res.status >= 200 && res.status < 300 && res.bytes) return res.bytes;
     } catch {
@@ -49,9 +52,10 @@ export function createWorkerVirtualFS(cfg: WorkerVirtualFSConfig | undefined, io
     }
     return null;
   };
-  const assetDirLoader = (rel: string) => {
+  const assetDirLoader = (rel: string, scope?: AssetScope) => {
     try {
-      const res = syncXhrRequest(apiBase + "/assets?dir=" + encodeURIComponent(rel), { xhr: xhrCtor });
+      const url = apiBase + "/assets?dir=" + encodeURIComponent(rel) + (scope === "root" ? "&root=1" : "");
+      const res = syncXhrRequest(url, { xhr: xhrCtor });
       if (res.status >= 200 && res.status < 300 && res.text) {
         const data = JSON.parse(res.text);
         if (data && Array.isArray(data.entries)) {
@@ -64,9 +68,10 @@ export function createWorkerVirtualFS(cfg: WorkerVirtualFSConfig | undefined, io
     }
     return null;
   };
-  const assetMetaLoader = (rel: string) => {
+  const assetMetaLoader = (rel: string, scope?: AssetScope) => {
     try {
-      const res = syncXhrRequest(apiBase + "/assets?path=" + encodeURIComponent(rel), { xhr: xhrCtor });
+      const url = apiBase + "/assets?path=" + encodeURIComponent(rel) + (scope === "root" ? "&root=1" : "");
+      const res = syncXhrRequest(url, { xhr: xhrCtor });
       if (res.status >= 200 && res.status < 300 && res.text) {
         const data = JSON.parse(res.text);
         if (data && data.exists) {

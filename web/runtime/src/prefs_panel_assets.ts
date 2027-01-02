@@ -76,22 +76,22 @@ ${PREFS_GEAR_CSS}
   display: flex; gap: 4px; overflow-x: auto; scrollbar-width: none; margin: 0 -2px; padding: 0 2px 9px;
 }
 .tabs::-webkit-scrollbar { display: none; }
-.tab {
+.modal .tab {
   flex: none; padding: 7px 12px; border-radius: 8px; border: 1px solid transparent;
   background: transparent; color: #a9b0c9; font: 600 12.5px/1 "Microsoft YaHei", system-ui, sans-serif;
   cursor: pointer; white-space: nowrap;
 }
-.tab:hover { color: #fff; background: rgba(255,255,255,.06); }
-.tab.active { color: #fff; background: rgba(143,155,255,.18); border-color: rgba(143,155,255,.5); }
+.modal .tab:hover { color: #fff; background: rgba(255,255,255,.06); }
+.modal .tab.active { color: #fff; background: rgba(143,155,255,.18); border-color: rgba(143,155,255,.5); }
 .panel[hidden] { display: none; }
 .panel > .section-title:first-child { margin-top: 0; padding-top: 0; border-top: 0; }
-.modal-close {
+.modal .modal-close {
   flex: none; width: 30px; height: 30px; padding: 0; border-radius: 8px;
   border: 1px solid rgba(255,255,255,.14); background: rgba(255,255,255,.06);
   color: #dfe3f5; font: 400 20px/1 system-ui, sans-serif; cursor: pointer;
   display: grid; place-items: center;
 }
-.modal-close:hover { background: rgba(255,255,255,.12); color: #fff; }
+.modal .modal-close:hover { background: rgba(255,255,255,.12); color: #fff; }
 .row { display: flex; align-items: center; justify-content: space-between; gap: 12px; padding: 8px 0; border-bottom: 1px solid rgba(255,255,255,.08); }
 .row label { color: #c3c8dc; }
 select {
@@ -138,8 +138,8 @@ button:focus-visible, select:focus-visible, input:focus-visible, textarea:focus-
 }
 @media (pointer: coarse) {
   .cheat-fab { min-height: 44px; padding: 0 14px; }
-  .modal-close { width: 44px; height: 44px; }
-  .tab { min-height: 44px; padding: 8px 14px; display: inline-flex; align-items: center; }
+  .modal .modal-close { width: 44px; height: 44px; }
+  .modal .tab { min-height: 44px; padding: 8px 14px; display: inline-flex; align-items: center; }
   .quick button.btn, .preset-actions button.btn, .actions button.btn, .pending button {
     min-height: 44px; padding: 10px 14px; display: inline-flex; align-items: center; justify-content: center;
   }

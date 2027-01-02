@@ -115,6 +115,10 @@ test("prefs and touch panels declare 44px coarse-pointer targets", () => {
   assert.match(prefs, /@media \(pointer: coarse\)[\s\S]*?\.gear\s*\{\s*width:\s*44px;\s*height:\s*44px;/);
   assert.match(prefs, /@media \(pointer: coarse\)[\s\S]*?\.modal-close\s*\{\s*width:\s*44px;\s*height:\s*44px;/);
   assert.match(prefs, /@media \(pointer: coarse\)[\s\S]*?\.tab\s*\{[^}]*min-height:\s*44px/);
+  // The settings panel shares the overlay shadow root with ui.ts, whose
+  // `.modal button` rule would otherwise override tab/close button styles.
+  assert.match(prefs, /\.modal \.modal-close\s*\{/);
+  assert.match(prefs, /\.modal \.tab\s*\{/);
   assert.match(prefs, /@media \(pointer: coarse\)[\s\S]*?\.quick button\.btn[\s\S]*?min-height:\s*44px/);
   assert.match(prefs, /@media \(pointer: coarse\)[\s\S]*?\.row\s*\{\s*min-height:\s*44px/);
   assert.match(prefs, /@media \(max-width: 480px\)[\s\S]*?\.keys\s*\{\s*grid-template-columns:\s*1fr/);

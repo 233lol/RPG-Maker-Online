@@ -60,6 +60,16 @@ test("parallel worker virtual fs reads assets, directories, metadata and saves o
     "/play/k/_rmo/api/assets?path=js": { status: 200, body: JSON.stringify({ exists: true, dir: true, size: 0 }) },
     "/play/k/_rmo/api/assets?path=data/Test.json": { status: 200, body: JSON.stringify({ exists: true, dir: false, size: 11 }) },
     "/play/k/_rmo/api/assets?path=missing.txt": { status: 200, body: JSON.stringify({ exists: false }) },
+    "/play/k/_rmo/api/assets?path=scenario&root=1": { status: 200, body: JSON.stringify({ exists: true, dir: true, size: 0 }) },
+    "/play/k/_rmo/api/assets?dir=scenario&root=1": {
+      status: 200,
+      body: JSON.stringify({ entries: [{ name: "rplist.sl", dir: false }] }),
+    },
+    "/play/k/_rmo/api/assets?path=scenario%2Frplist.sl&root=1": {
+      status: 200,
+      body: JSON.stringify({ exists: true, dir: false, size: 5 }),
+    },
+    "/play/k/_rmo/api/assets?root=1&raw=1&path=scenario%2Frplist.sl": { status: 200, body: "REPLY" },
     "/play/k/_rmo/api/files/file1.rpgsave": { status: 200, body: "SAVE1", version: "7" },
   };
   const config: WorkerVirtualFSConfig = {
@@ -83,6 +93,10 @@ test("parallel worker virtual fs reads assets, directories, metadata and saves o
   assert.equal(fs.existsSync("/rpg/www/missing.txt"), false);
   assert.equal(fs.existsSync("/rpg/www/data"), true);
   assert.equal(fs.statSync("/rpg/www/data").isDirectory(), true);
+  assert.equal(fs.existsSync("/rpg/scenario"), true);
+  assert.equal(fs.statSync("/rpg/scenario").isDirectory(), true);
+  assert.deepEqual(fs.readdirSync("/rpg/scenario"), ["rplist.sl"]);
+  assert.equal(fs.readFileSync("/rpg/scenario/rplist.sl", "utf8"), "REPLY");
   assert.equal(fs.readFileSync("/rpg/www/save/file1.rpgsave", "utf8"), "SAVE1");
   assert.equal(fs.readFileSync("/rpg/www/save/file1.rpgsave", "utf8"), "SAVE1");
   assert.deepEqual(warnings, []);

@@ -159,6 +159,14 @@ func (a *App) handleRuntimeAPI(w http.ResponseWriter, r *http.Request, g Game) {
 			}
 			return clean, true
 		}
+		rootQuery := strings.TrimSpace(r.URL.Query().Get("root"))
+		useRoot := rootQuery == "1" || strings.EqualFold(rootQuery, "true")
+		assetPrefix := gameWebPrefix(g)
+		if useRoot {
+			assetPrefix = ""
+		}
+		rawQuery := strings.TrimSpace(r.URL.Query().Get("raw"))
+		wantRaw := rawQuery == "1" || strings.EqualFold(rawQuery, "true")
 		// Lightweight metadata lookup used by the runtime fs.exists/stat shims
 		// so probing assets does not download their full content.
 		if rawPath := strings.TrimSpace(r.URL.Query().Get("path")); rawPath != "" {
@@ -180,7 +188,28 @@ func (a *App) handleRuntimeAPI(w http.ResponseWriter, r *http.Request, g Game) {
 				writeError(w, 404, "游戏目录不可用")
 				return
 			}
-			rel := joinGameRel(gameWebPrefix(g), clean)
+			rel := joinGameRel(assetPrefix, clean)
+			if wantRaw {
+				body, info, err := gfs.Open(r.Context(), rel, 0, -1)
+				if err != nil {
+					writeStorageError(w, r, rel, err)
+					return
+				}
+				defer body.Close()
+				h := w.Header()
+				h.Set("Content-Type", "application/octet-stream")
+				h.Set("Content-Length", strconv.FormatInt(info.Size, 10))
+				h.Set("X-Content-Type-Options", "nosniff")
+				if r.Method == http.MethodHead {
+					w.WriteHeader(http.StatusOK)
+					return
+				}
+				w.WriteHeader(http.StatusOK)
+				if _, copyErr := io.Copy(a.streamingGameWriter(w), body); copyErr != nil {
+					log.Printf("stream runtime asset %q failed: %v", rel, copyErr)
+				}
+				return
+			}
 			if info, err := gfs.Stat(r.Context(), rel); err == nil {
 				writeJSON(w, 200, map[string]any{"exists": true, "dir": false, "size": info.Size})
 				return
@@ -211,7 +240,7 @@ func (a *App) handleRuntimeAPI(w http.ResponseWriter, r *http.Request, g Game) {
 			writeError(w, 404, "游戏目录不可用")
 			return
 		}
-		dirRel := joinGameRel(gameWebPrefix(g), clean)
+		dirRel := joinGameRel(assetPrefix, clean)
 		entries, err := gfs.List(r.Context(), dirRel)
 		if err != nil {
 			if storageErrorIsNotFound(err) {

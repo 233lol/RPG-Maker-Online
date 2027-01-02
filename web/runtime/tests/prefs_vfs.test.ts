@@ -481,6 +481,44 @@ test("VirtualFS lists and detects real asset directories through dirLoader", () 
   assert.deepEqual(prefetched.readdir("/rpg/www/data"), ["System.json"]);
 });
 
+test("VirtualFS exposes read-only game-root assets outside the webroot", () => {
+	const calls: string[] = [];
+	const bytes = new TextEncoder().encode("SCENARIO");
+	const vfs = new VirtualFS(
+		"/rpg",
+		"/rpg/www",
+		[],
+		(rel, scope) => {
+			calls.push(`${scope || "web"}:${rel}`);
+			return scope === "root" && rel === "scenario/rplist.sl" ? bytes : null;
+		},
+		(rel, scope) => {
+			if (scope !== "root") return null;
+			if (rel === "") return [{ name: "scenario", dir: true }];
+			if (rel === "scenario") return [{ name: "rplist.sl", dir: false }];
+			return null;
+		},
+		undefined,
+		(rel, scope) => {
+			if (scope !== "root") return null;
+			if (rel === "scenario") return { exists: true, dir: true, size: 0 };
+			if (rel === "scenario/rplist.sl") return { exists: true, dir: false, size: bytes.length };
+			return null;
+		}
+	);
+	assert.equal(vfs.exists("/rpg/scenario"), true);
+	assert.equal(vfs.isDirectory("/rpg/scenario"), true);
+	assert.equal(vfs.stat("/rpg/scenario/rplist.sl").size, bytes.length);
+	assert.deepEqual(vfs.readdir("/rpg/scenario"), ["rplist.sl"]);
+	assert.equal(vfs.readdir("/rpg").includes("scenario"), true);
+	assert.deepEqual(Array.from(vfs.readFileBytes("/rpg/scenario/rplist.sl") || []), Array.from(bytes));
+	assert.deepEqual(calls, ["root:scenario/rplist.sl"]);
+	// Writes to the same virtual path stay in scratch space instead of touching the game.
+	vfs.writeFileBytes("/rpg/scenario/rplist.sl", new TextEncoder().encode("LOCAL"));
+	assert.equal(new TextDecoder().decode(vfs.readFileBytes("/rpg/scenario/rplist.sl") || new Uint8Array()), "LOCAL");
+	assert.equal(vfs.exists("/rpg/www/scenario"), false);
+});
+
 test("VirtualFS caches asset loads and remembers missing assets", () => {
   const calls: string[] = [];
   const vfs = new VirtualFS("/rpg", "/rpg/www", [], (rel) => {

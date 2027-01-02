@@ -299,6 +299,78 @@ func TestRuntimeAssetDirectoryListing(t *testing.T) {
 	}
 }
 
+func TestRuntimeRootAssetsForSiblingGameFolders(t *testing.T) {
+	env := newTestEnv(t)
+	scenarioDir := filepath.Join(env.gameDir, "scenario")
+	if err := os.MkdirAll(scenarioDir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(scenarioDir, "rplist.sl"), []byte("SCENARIO REPLAY LIST"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	env.setupAndRegister()
+	_, rt := env.launchRuntime()
+	host := env.game.Key + ".localhost"
+	cookie := []*http.Cookie{rt}
+
+	meta := func(target string) (int, map[string]any) {
+		res := env.request(http.MethodGet, host, target, nil, cookie, nil)
+		defer res.Body.Close()
+		var body map[string]any
+		if res.StatusCode == 200 {
+			if err := json.NewDecoder(res.Body).Decode(&body); err != nil {
+				t.Fatalf("decode %s: %v", target, err)
+			}
+		}
+		return res.StatusCode, body
+	}
+
+	// Game-root assets outside the webroot (e.g. TyranoScript scenario/) are
+	// addressable with root=1 while the default continues to resolve against www/.
+	status, body := meta("/_rmo/api/assets?root=1&path=scenario")
+	if status != 200 || body["exists"] != true || body["dir"] != true {
+		t.Fatalf("root scenario metadata = %d %+v", status, body)
+	}
+	if status, _ := meta("/_rmo/api/assets?path=scenario"); status != 204 {
+		t.Fatalf("webroot scenario metadata status=%d, want 204", status)
+	}
+	status, body = meta("/_rmo/api/assets?root=1&dir=scenario")
+	if status != 200 {
+		t.Fatalf("root scenario listing status=%d body=%+v", status, body)
+	}
+	entries, _ := body["entries"].([]any)
+	found := false
+	for _, raw := range entries {
+		entry, _ := raw.(map[string]any)
+		if entry["name"] == "rplist.sl" && entry["dir"] == false {
+			found = true
+		}
+	}
+	if !found {
+		t.Fatalf("rplist.sl missing from root scenario listing: %+v", body)
+	}
+
+	res := env.request(http.MethodGet, host, "/_rmo/api/assets?root=1&raw=1&path=scenario%2Frplist.sl", nil, cookie, nil)
+	if res.StatusCode != 200 {
+		t.Fatalf("root asset raw status=%d", res.StatusCode)
+	}
+	if got := readBody(t, res); got != "SCENARIO REPLAY LIST" {
+		t.Fatalf("root asset raw body=%q", got)
+	}
+	res = env.request(http.MethodGet, host, "/_rmo/api/assets?root=1&raw=1&path=scenario%2Fmissing.sl", nil, cookie, nil)
+	res.Body.Close()
+	if res.StatusCode != 404 {
+		t.Fatalf("missing root asset raw status=%d, want 404", res.StatusCode)
+	}
+	// Root scope still rejects traversal and local save folders.
+	if status, _ := meta("/_rmo/api/assets?root=1&path=..%2Fsecret"); status != 400 && status != 404 {
+		t.Fatalf("root traversal status=%d, want 400/404", status)
+	}
+	if status, _ := meta("/_rmo/api/assets?root=1&path=save"); status != 404 {
+		t.Fatalf("root save metadata status=%d, want 404", status)
+	}
+}
+
 func TestRuntimeSaveGzipUpload(t *testing.T) {
 	env := newTestEnv(t)
 	env.setupAndRegister()
