@@ -506,6 +506,9 @@ test("nw process env, os.cpus and hrtime expose virtualized values", () => {
     });
     assert.match(String(process.env.APPDATA), /\/rpg\/www\/cheat-settings\//);
     assert.match(String(process.env.LOCALAPPDATA), /\/rpg\/www\/cheat-settings\//);
+    // Legacy bundled cheat UIs compare process.versions["node-webkit"] directly.
+    assert.equal(process.versions["node-webkit"], process.versions.nw);
+    assert.ok(process.versions["node-webkit"].localeCompare("0.44.0", undefined, { numeric: true }) >= 0);
     const os = require("os");
     assert.ok(os.cpus().length >= 1);
     const t0 = process.hrtime();

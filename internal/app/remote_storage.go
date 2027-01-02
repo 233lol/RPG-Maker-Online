@@ -552,9 +552,11 @@ func (r *remoteGameFS) List(ctx context.Context, rel string) ([]gameDirEntry, er
 		}
 		return entries, nil
 	}
-	if r.hasMissing(full) {
-		return nil, errGameFileNotFound
-	}
+	// Do not gate listings on the shared missing cache: Stat() reports
+	// directories as not-found (it only accepts files), so probing a directory
+	// through the runtime asset metadata endpoint marks it missing right before
+	// List() checks whether it is a directory. A successful listing clears the
+	// marker again.
 	key := r.cacheKey(full)
 	if cached, hit := r.target.dirs.Get(key); hit {
 		out := make([]gameDirEntry, len(cached))

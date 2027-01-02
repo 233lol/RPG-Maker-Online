@@ -923,7 +923,7 @@ export function installShims(boot: any, fsModule: any, hooks: ShimHooks): { nw: 
       },
       destroy() {},
     },
-    versions: { node: "18.18.0", nw: "0.0.0-rmo", chrome: "120.0.0.0", v8: "12.0.0.0" },
+    versions: { node: "18.18.0", nw: "0.50.0", "node-webkit": "0.50.0", chrome: "120.0.0.0", v8: "12.0.0.0" },
     release: { name: "node", sourceUrl: "" },
     mainModule: {
       id: ".",
