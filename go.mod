@@ -10,7 +10,7 @@ require (
 	github.com/aws/aws-sdk-go-v2/feature/s3/manager v1.23.42
 	github.com/aws/aws-sdk-go-v2/service/s3 v1.119.3
 	github.com/aws/smithy-go v1.32.1
-	github.com/bodgit/sevenzip v1.6.5
+	github.com/bodgit/sevenzip v1.6.7
 	github.com/cloudsoda/go-smb2 v0.0.0-20261105190815-95be04a983b8
 	github.com/coder/websocket v1.8.17
 	github.com/jackc/pgx/v5 v5.14.0
